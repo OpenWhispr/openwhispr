@@ -62,7 +62,7 @@ export function resolveAgentImageTarget({
 
 // Decides which reasoning path ("agent" | "cleanup" | "skip") a finished
 // dictation takes. A recording started via the voice agent hotkey always takes
-// the agent path — no wake word needed — and never falls back to cleanup.
+// the agent path and never falls back to cleanup.
 export function resolveDictationTranslationReachability({
   useDictationTranslation,
   translationTargetLanguage,
@@ -141,40 +141,18 @@ export function resolveTranslationDisplayProvider({ translationMode, translation
   return resolveModeDisplayProvider(translationMode, translationProvider);
 }
 
-const ARABIC_SCRIPT_RE = /\p{Script=Arabic}/u;
-
-// Wake-word cues gate on the explicit dictation language, then the language
-// detected by STT. Some local and streaming providers do not report their
-// auto-detected language, so Arabic script is a deterministic hint before the
-// UI language fallback. Explicit and provider-reported languages stay
-// authoritative, preventing foreign-language cues from broadening those modes.
-export function resolveWakeWordLanguage(
-  { preferredLanguage, uiLanguage },
-  detectedLanguage,
-  transcript
-) {
-  const language = typeof preferredLanguage === "string" ? preferredLanguage.trim() : "";
-  if (language && language.toLowerCase() !== "auto") return language;
-  const detected = typeof detectedLanguage === "string" ? detectedLanguage.trim() : "";
-  if (detected && detected.toLowerCase() !== "auto") return detected;
-  if (typeof transcript === "string" && ARABIC_SCRIPT_RE.test(transcript)) return "ar";
-  return typeof uiLanguage === "string" ? uiLanguage : undefined;
-}
-
 // Decides which reasoning path ("translation" | "agent" | "cleanup" | "skip")
 // a finished dictation takes. A recording started via the voice assistant
-// hotkey always takes the agent path — no wake word needed, and it wins over
-// a stale translation flag. Standalone commands stream into
-// the agent window (which resolves the Voice Assistant scope itself and
-// reports configuration problems in-conversation), so the dictation
-// agent's reachability only gates selection edits — that check happens at the
-// selection disposition, not here. A translation recording degrades to
-// cleanup instead: the transcript is still a useful dictation without the
+// hotkey always takes the agent path, winning over a stale translation flag.
+// Standalone commands stream into the agent window (which resolves the Voice
+// Assistant scope itself and reports configuration problems in-conversation),
+// so the dictation agent's reachability only gates selection edits — that
+// check happens at the selection disposition, not here. Normal dictation only
+// runs cleanup (or skips when unconfigured). A translation recording degrades
+// to cleanup instead: the transcript is still a useful dictation without the
 // translation step.
 export function resolveDictationRouteKind({
   cleanupReachable,
-  agentReachable,
-  agentInvoked,
   voiceAgentRequested,
   translationRequested,
   translationReachable,
@@ -186,13 +164,22 @@ export function resolveDictationRouteKind({
     if (translationReachable) return "translation";
     return cleanupReachable ? "cleanup" : "skip";
   }
-  if (agentReachable && agentInvoked) {
-    return "agent";
-  }
   if (cleanupReachable) {
     return "cleanup";
   }
   return "skip";
+}
+
+// Whether text a transcription provider already rewrote (AssemblyAI Dictation)
+// stands in for the app's own cleanup, sparing a second model call. The user's
+// cleanup prompt and Tone & Style only reach the app's cleanup, so that runs
+// when it can; with nothing to run it, the provider's text still beats the raw
+// transcript. `providerLlmAllowed` is the org's verdict on a provider-run model:
+// a workspace that keeps AI processing on the device gets no cloud rewrite.
+export function providerCleanupStandsIn(settings, { cleanupReachable, providerLlmAllowed }) {
+  if (!settings.useCleanupModel || !providerLlmAllowed) return false;
+  const usesOwnCleanup = !!settings.customPrompts?.cleanup || !!settings.toneStyleEnabled;
+  return !(cleanupReachable && usesOwnCleanup);
 }
 
 // A dictation skipped while cleanup is switched on goes out raw, which looks like

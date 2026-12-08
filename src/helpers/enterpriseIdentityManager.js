@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 const fs = require("fs");
 const {
+  CONFIG_REFRESH_MS,
   ENTERPRISE_TRANSCRIPTION_SCOPE,
   resolveManagedEnterpriseScope,
   validateManagedEnterpriseEnvelope,
@@ -10,7 +11,6 @@ const { AuthContextError } = require("./cloudApiRequest");
 const { CLIENT_CAPABILITIES } = require("./policyRequestHeaders");
 
 const CONFIG_CACHE_VERSION = 1;
-const CONFIG_REFRESH_MS = 5 * 60 * 1000;
 const CREDENTIAL_REFRESH_WINDOW_MS = 60 * 1000;
 const AZURE_SCOPE = "https://cognitiveservices.azure.com/.default";
 
@@ -48,6 +48,16 @@ function credentialPrefix(cacheKey) {
   return cacheKey.split("\n", 2).join("\n");
 }
 
+function scopeKey(accountId, workspaceId) {
+  return `${accountId}\n${workspaceId}`;
+}
+
+// Cache, config, relay and credential keys all start with the identity's cache
+// key: API origin, credential hash, account, workspace.
+function keyScope(key) {
+  return typeof key === "string" ? key.split("\n", 4).slice(2).join("\n") : null;
+}
+
 function writeCache(cachePath, identity, config) {
   const envelope = readCache(cachePath);
   // A rotated or replaced credential never matches its old entries again.
@@ -71,9 +81,10 @@ function cachedConfig(cachePath, identity) {
   return validateManagedEnterpriseEnvelope(entry?.config, identity.workspaceId);
 }
 
-function removeCachedConfig(cachePath, identity) {
+function removeCachedEntries(cachePath, remove) {
   const envelope = readCache(cachePath);
-  const entries = envelope.entries.filter((entry) => entry?.key !== identity.cacheKey);
+  const entries = envelope.entries.filter((entry) => !remove(entry));
+  if (entries.length === envelope.entries.length) return;
   try {
     fs.writeFileSync(cachePath, JSON.stringify({ version: CONFIG_CACHE_VERSION, entries }), {
       mode: 0o600,
@@ -104,6 +115,12 @@ function isAuthorizationError(error) {
       "POLICY_UNRESOLVABLE",
     ].includes(error?.code)
   );
+}
+
+function anthropicVersion(config) {
+  return config.providers.find(
+    (record) => record.provider === "anthropic" && record.mode !== "disabled"
+  )?.version;
 }
 
 function requiresEnforcedManagedAccess(config) {
@@ -166,9 +183,28 @@ function createEnterpriseIdentityManager({
   const configRequests = new Map();
   const cloudCredentials = new Map();
   const cloudCredentialRequests = new Map();
+  const relayControllers = new Map();
+  // Keyed by account and workspace, so clearing one window's identity leaves
+  // every other identity's requests running.
+  const sessionControllers = new Map();
   let credentialEpoch = 0;
 
-  function clearIdentityCredentials(identity) {
+  function sessionSignalFor(scope) {
+    let controller = sessionControllers.get(scope);
+    if (!controller) {
+      controller = new AbortController();
+      sessionControllers.set(scope, controller);
+    }
+    return controller.signal;
+  }
+
+  function abortRelay(identity) {
+    const scope = scopeKey(identity.accountId, identity.workspaceId);
+    relayControllers.get(scope)?.abort();
+    relayControllers.delete(scope);
+  }
+
+  function clearCloudCredentials(identity) {
     credentialEpoch += 1;
     const prefix = `${identity.cacheKey}\n`;
     for (const key of cloudCredentials.keys()) {
@@ -188,8 +224,9 @@ function createEnterpriseIdentityManager({
   ) {
     configs.delete(identity.cacheKey);
     configRequests.delete(identity.cacheKey);
-    clearIdentityCredentials(identity);
-    removeCachedConfig(cachePath, identity);
+    abortRelay(identity);
+    clearCloudCredentials(identity);
+    removeCachedEntries(cachePath, (entry) => entry?.key === identity.cacheKey);
     broadcast?.({
       accountId: identity.accountId,
       workspaceId: identity.workspaceId,
@@ -236,6 +273,7 @@ function createEnterpriseIdentityManager({
     return {
       accountId,
       workspaceId,
+      sessionSignal: sessionSignalFor(scopeKey(accountId, workspaceId)),
       apiUrl,
       apiOrigin,
       authHeaders,
@@ -246,6 +284,7 @@ function createEnterpriseIdentityManager({
   }
 
   function assertIdentityCurrent(identity) {
+    identity.sessionSignal.throwIfAborted();
     const current = tokenStore.getState();
     if (
       current.generation !== identity.authGeneration ||
@@ -349,9 +388,11 @@ function createEnterpriseIdentityManager({
       throw error;
     }
     const previous = configs.get(identity.cacheKey)?.config;
-    if (previous && previous.generation !== config.generation) {
-      clearIdentityCredentials(identity);
-    }
+    if (previous && previous.generation !== config.generation) clearCloudCredentials(identity);
+    // Only disabling or removing Anthropic stops open relay streams; adding a
+    // model or updating defaults lets already-accepted streams finish. Check
+    // unconditionally so streams preserved across a routine token rotation stop too.
+    if (anthropicVersion(config) == null) abortRelay(identity);
     configs.set(identity.cacheKey, { config, refreshedAt: now() });
     try {
       writeCache(cachePath, identity, config);
@@ -380,6 +421,7 @@ function createEnterpriseIdentityManager({
     }
     const pending = fetchConfig(identity)
       .catch((error) => {
+        assertIdentityCurrent(identity);
         if (isAuthorizationError(error) || error?.code === "MANAGED_CONFIG_INVALID") {
           const prior = configs.get(identity.cacheKey)?.config || cachedConfig(cachePath, identity);
           recordPriorEnforcement(error, prior);
@@ -518,8 +560,87 @@ function createEnterpriseIdentityManager({
     return pending;
   }
 
+  // The relay refused the Anthropic record as stale, removed or no longer
+  // allowed. Removed/disallowed records stop open streams immediately, while a
+  // version bump (e.g., an admin adding a model) refetches without cutting
+  // already-accepted streams. The envelope is never emptied here: other
+  // providers stay authorized, and a confirmed access loss evicts with prior
+  // enforcement intact.
+  function refreshChangedConfig(identity, { abortOpenStreams = true } = {}) {
+    if (abortOpenStreams) abortRelay(identity);
+    const current = configs.get(identity.cacheKey);
+    if (current) current.refreshedAt = 0;
+    resolveConfig(identity, true).catch(() => {});
+  }
+
+  function createAnthropicRelay(identity, resolution) {
+    const baseURL = `${identity.apiUrl}/api/workspaces/${encodeURIComponent(identity.workspaceId)}/enterprise-providers/anthropic`;
+    const scope = scopeKey(identity.accountId, identity.workspaceId);
+    let controller = relayControllers.get(scope);
+    if (!controller) {
+      controller = new AbortController();
+      relayControllers.set(scope, controller);
+    }
+    const identitySignal = AbortSignal.any([controller.signal, identity.sessionSignal]);
+    return {
+      baseURL,
+      signal: identitySignal,
+      send: async (body, requestSignal) => {
+        assertIdentityCurrent(identity);
+        // Single replies carry their scope deadline. Streams reset their idle timer on progress.
+        const signal = requestSignal
+          ? AbortSignal.any([identitySignal, requestSignal])
+          : identitySignal;
+        signal.throwIfAborted();
+        const live = configs.get(identity.cacheKey)?.config;
+        if (live && anthropicVersion(live) !== resolution.record.version)
+          throw Object.assign(
+            new Error("Managed enterprise configuration changed. Retry the request."),
+            { code: "MANAGED_CONFIG_CHANGED" }
+          );
+        if (!resolution.record.config.allowedModels.includes(body.model))
+          throw Object.assign(new Error("Model is not allowed by workspace policy"), {
+            code: "MODEL_NOT_ALLOWED",
+          });
+        const response = await proxyFetch(`${baseURL}/messages`, {
+          method: "POST",
+          redirect: "error",
+          headers: requestHeaders(identity, true),
+          body: JSON.stringify({
+            ...body,
+            configVersion: resolution.record.version,
+            inferenceScope: resolution.inferenceScope,
+          }),
+          signal,
+        });
+        signal.throwIfAborted();
+        if (response.ok) return response;
+        // A record the workspace changed, removed or no longer allows refetches
+        // the envelope; concurrent refusals share that one request. Any other
+        // refusal affects this call only.
+        const refusal = await response.json().catch(() => null);
+        signal.throwIfAborted();
+        const code = refusal?.code ?? refusal?.error?.type;
+        if (
+          (response.status === 404 && code === "PROVIDER_NOT_CONFIGURED") ||
+          (response.status === 403 && code === "PROVIDER_NOT_ALLOWED")
+        ) {
+          refreshChangedConfig(identity, { abortOpenStreams: true });
+        } else if (response.status === 409 && code === "MANAGED_CONFIG_CHANGED") {
+          refreshChangedConfig(identity, { abortOpenStreams: false });
+        }
+        throw Object.assign(new Error("The workspace Anthropic request was declined."), {
+          status: response.status,
+          code,
+        });
+      },
+    };
+  }
+
   function managedProviderFunctions(identity, resolution) {
     const record = resolution.record;
+    if (record.provider === "anthropic")
+      return { anthropicRelay: createAnthropicRelay(identity, resolution) };
     const tokenScope =
       resolution.operation === "realtime"
         ? (record.config.realtime?.tokenScope ??
@@ -624,6 +745,7 @@ function createEnterpriseIdentityManager({
   async function resolveProvider(request) {
     const identity = captureIdentity(request);
     const { config } = await resolveConfig(identity);
+    assertIdentityCurrent(identity);
     const resolution = resolveManagedEnterpriseScope(
       config,
       request.inferenceScope,
@@ -658,12 +780,36 @@ function createEnterpriseIdentityManager({
     };
   }
 
-  function clear() {
+  // Without `keep` everything goes (sign-out, reset). On a routine token
+  // rotation (`preserveActiveStreams: true`), cached configs/credentials clear
+  // so subsequent requests re-fetch, while already-running relay streams stay
+  // alive. With `keep`, a window moving to `keep` ends every other identity and
+  // leaves that one's requests and cache in place.
+  function clear({ keep, preserveActiveStreams = false } = {}) {
+    const keepAccountId = normalizeId(keep?.accountId);
+    const keepWorkspaceId = normalizeId(keep?.workspaceId);
+    const kept = keepAccountId && keepWorkspaceId ? scopeKey(keepAccountId, keepWorkspaceId) : null;
+    const leaving = (key) => !kept || keyScope(key) !== kept;
+    if (!preserveActiveStreams) {
+      for (const [scope, controller] of sessionControllers) {
+        if (scope === kept) continue;
+        controller.abort();
+        sessionControllers.delete(scope);
+      }
+      for (const [scope, controller] of relayControllers) {
+        if (scope === kept) continue;
+        controller.abort();
+        relayControllers.delete(scope);
+      }
+    }
+    for (const entries of [configs, configRequests, cloudCredentials, cloudCredentialRequests]) {
+      for (const key of entries.keys()) if (leaving(key)) entries.delete(key);
+    }
+    if (kept) {
+      removeCachedEntries(cachePath, (entry) => leaving(entry?.key));
+      return;
+    }
     credentialEpoch += 1;
-    configs.clear();
-    configRequests.clear();
-    cloudCredentials.clear();
-    cloudCredentialRequests.clear();
     try {
       fs.unlinkSync(cachePath);
     } catch (error) {
@@ -674,4 +820,4 @@ function createEnterpriseIdentityManager({
   return { getConfig, resolveProvider, clear };
 }
 
-module.exports = { createEnterpriseIdentityManager };
+module.exports = { createEnterpriseIdentityManager, CONFIG_REFRESH_MS };

@@ -7,8 +7,10 @@ import { toolCallStepText, visibleToolCalls } from "../chat/toolCallText";
 import type { Message, ToolCallInfo } from "../chat/types";
 import { useAgentInteractionStore } from "../../stores/agentInteractionStore";
 import { approvalKey, useConnectorApprovalStore } from "../../stores/connectorApprovalStore";
+import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
 import githubMark from "../../assets/icons/github.svg";
 import linearMark from "../../assets/icons/linear.svg";
+import salesforceMark from "../../assets/icons/salesforce.svg";
 import slackMark from "../../assets/icons/slack.svg";
 
 // A connector's own tools show its app's logo, by the tool-name prefix.
@@ -16,6 +18,7 @@ const APP_LOGOS: Record<string, { src: string; monochrome: boolean }> = {
   slack: { src: slackMark, monochrome: false },
   linear: { src: linearMark, monochrome: true },
   github: { src: githubMark, monochrome: true },
+  salesforce: { src: salesforceMark, monochrome: false },
 };
 const MAX_GROUPED_ICONS = 3;
 
@@ -82,7 +85,15 @@ function useCardedSteps(messageId: string, stepIds: string[]): Set<string> {
       })
       .join("\n")
   );
-  return new Set(`${asking}\n${answering}`.split("\n").filter(Boolean));
+  const approving = useNoteApprovalStore((state) =>
+    stepIds
+      .filter((id) => {
+        const entry = state.entries[approvalKey(messageId, id)];
+        return entry?.state === "pending" || entry?.state === "saving";
+      })
+      .join("\n")
+  );
+  return new Set(`${asking}\n${answering}\n${approving}`.split("\n").filter(Boolean));
 }
 
 /**
@@ -118,7 +129,7 @@ export function AgentProgressRow({ message }: { message: Message }) {
         {executing.slice(0, MAX_GROUPED_ICONS).map((step) => (
           <span
             key={step.id}
-            className="agent-step-badge flex size-[18px] items-center justify-center rounded-full border border-transparent bg-surface-2 bg-clip-padding"
+            className="agent-step-badge flex size-[18px] items-center justify-center rounded-full border border-transparent bg-surface-primary bg-clip-padding dark:bg-surface-tertiary"
           >
             <ToolMark name={step.name} size={11} />
           </span>
@@ -174,7 +185,7 @@ export function AgentProgressRow({ message }: { message: Message }) {
     <div
       className={cn(
         "text-[15px]",
-        active ? "text-foreground" : failed ? "text-destructive/80" : "text-muted-foreground"
+        active ? "text-primary" : failed ? "text-red/80" : "text-secondary"
       )}
     >
       <button
@@ -182,7 +193,7 @@ export function AgentProgressRow({ message }: { message: Message }) {
         disabled={!expandable}
         onClick={() => setExpanded((value) => !value)}
         aria-expanded={expandable ? expanded : undefined}
-        className="flex max-w-full items-center gap-2.5 rounded-md py-0.5 text-start transition-colors hover:text-foreground focus:outline-none focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-default disabled:hover:text-inherit"
+        className="flex max-w-full items-center gap-2.5 rounded-md py-0.5 text-start transition-colors hover:text-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/40 disabled:cursor-default disabled:hover:text-inherit"
       >
         {icon}
         <span className={cn("truncate", active && "agent-shimmer-text")}>{label}</span>
@@ -194,22 +205,16 @@ export function AgentProgressRow({ message }: { message: Message }) {
         )}
       </button>
       {expanded && (
-        <div className="ms-2 mt-2 flex flex-col gap-2.5 border-s border-border ps-4 text-muted-foreground">
+        <div className="ms-2 mt-2 flex flex-col gap-2.5 border-s border-default ps-4 text-secondary">
           {reasoning && (
-            <p
-              dir="auto"
-              className="whitespace-pre-wrap text-[13px] leading-5 text-muted-foreground/80"
-            >
+            <p dir="auto" className="whitespace-pre-wrap text-[13px] leading-5 text-secondary/80">
               {reasoning}
             </p>
           )}
           {steps.map((step) => (
             <div
               key={step.id}
-              className={cn(
-                "flex min-w-0 items-center gap-2",
-                stepFailed(step) && "text-destructive/80"
-              )}
+              className={cn("flex min-w-0 items-center gap-2", stepFailed(step) && "text-red/80")}
             >
               <ToolMark name={step.name} />
               <span dir="auto" className="truncate">

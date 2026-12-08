@@ -6,6 +6,7 @@ const path = require("node:path");
 const Module = require("node:module");
 const sourceRoot = process.env.OPENWHISPR_TEST_SOURCE || path.resolve(__dirname, "../..");
 const { createRoot } = require("react-dom/client");
+const en = require(path.join(sourceRoot, "src/locales/en/translation.json"));
 const { createRendererServer, installBrowserGlobals, installHookDom } = require(
   path.join(sourceRoot, "test/lib/rendererTestHarness")
 );
@@ -60,6 +61,7 @@ export default class FakeAudioManager {
   emit() { this.callbacks?.onStateChange(this.getState()); }
   setCallbacks(callbacks) { this.callbacks = callbacks; }
   setVoiceAgentRequested(value) { this.voiceAgentRequested = value; }
+  beginSelectionCapture() {}
   setTranslationRequested(value) { this.translationRequested = value; }
   shouldUseStreaming() { return false; }
   isSttConfigStale() { return false; }
@@ -80,6 +82,7 @@ export default class FakeAudioManager {
     if (fixture.open) await fixture.open();
     this.state.isRecording = fixture.startResult;
     if (fixture.startResult) this.emit();
+    if (fixture.afterOpen) await fixture.afterOpen();
     return fixture.startResult;
   }
 }
@@ -130,17 +133,18 @@ async function mountRecording(t, fixture = {}) {
         onPrepareDictation: listen("PrepareDictation"),
         onCancelDictationPreparation: listen("CancelDictationPreparation"),
         onStopDictation: listen("StopDictation"),
+        onActiveAccountScopeChanged: listen("ActiveAccountScopeChanged"),
         onAgentRecordingChanged: (callback) => {
           listeners.agentRecording = callback;
           return () => {};
         },
         dictationLifecycleStateChanged:
           fixture.admission ??
-          (async (state, attempt) => {
+          (async (state, attempt, voiceAgentRequested) => {
             reported.push(state);
             // 9425 used a one-way send. Transporting its real state mutation must
             // not fail the base probe merely because that method returned void.
-            const result = main.setDictationLifecycleState(state, attempt);
+            const result = main.setDictationLifecycleState(state, attempt, voiceAgentRequested);
             return result === undefined ? true : result;
           }),
       },
@@ -159,7 +163,8 @@ async function mountRecording(t, fixture = {}) {
   const { useAudioRecording } = await vite.ssrLoadModule("/hooks/useAudioRecording.js");
 
   let api;
-  const toast = () => {};
+  const toasts = [];
+  const toast = (value) => toasts.push(value);
   const options = { onDemoEvent: () => {} };
   function Harness() {
     api = useAudioRecording(toast, options);
@@ -184,6 +189,7 @@ async function mountRecording(t, fixture = {}) {
     api: () => api,
     vite,
     reported,
+    toasts,
     listeners,
     fixture,
     main,
@@ -196,6 +202,38 @@ async function mountRecording(t, fixture = {}) {
     },
   };
 }
+
+test("only dictation and translation warm cleanup across successive assistant and plain takes", async (t) => {
+  const h = await mountRecording(t, { startResult: true });
+  const { createLocalCleanupPrewarm } = require(
+    path.join(sourceRoot, "src/helpers/localCleanupPrewarm")
+  );
+  const starts = [];
+  const prewarm = createLocalCleanupPrewarm({
+    prewarmServer: async (id, signal) => starts.push({ id, signal }),
+  });
+  h.main.onDictationStateChanged = prewarm.setLifecycleState;
+  prewarm.setModel("cleanup");
+
+  for (const [start, expectedStarts] of [
+    [() => h.listeners.ToggleVoiceAgent(), 0],
+    [() => h.api().startRecording({ translationRequested: true }), 1],
+    [() => h.api().startRecording({ voiceAgentRequested: true }), 1],
+    [() => h.listeners.ToggleDictation(), 2],
+  ]) {
+    await React.act(async () => {
+      await start();
+      await flush();
+    });
+    assert.equal(h.main._dictationLifecycleState, "recording");
+    assert.equal(starts.length, expectedStarts);
+    await React.act(async () => {
+      await h.api().cancelRecording();
+    });
+    assert.equal(h.main._dictationLifecycleState, "idle");
+    assert.ok(starts.every(({ signal }) => signal.aborted));
+  }
+});
 
 test("a failed dictation start reports the lifecycle back to idle instead of sticking on preparing", async (t) => {
   const { api, reported } = await mountRecording(t);
@@ -256,6 +294,79 @@ test("stale lifecycle releases cannot revoke a newer owner", () => {
   agent.setVoiceState(sender, "recording", "a2");
   agent.setVoiceState(sender, "idle", "a1");
   assert.equal(agent.isRecording(), true);
+});
+
+test("managed route changes stop an active recording and invalidate a pending microphone admission", async (t) => {
+  const h = await mountRecording(t, { startResult: true });
+  const { useEnterpriseIdentityStore } = await h.vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  const enter = (workspaceId) =>
+    useEnterpriseIdentityStore.setState({
+      accountId: "member",
+      authGeneration: 1,
+      workspaceId,
+      managedScopes: ["dictationCleanup"],
+    });
+  let previewsDismissed = 0;
+  globalThis.window.electronAPI.dismissDictationPreview = async () => {
+    previewsDismissed++;
+    return { success: true };
+  };
+  enter("a");
+  const capturing = deferred();
+  const target = deferred();
+  globalThis.window.electronAPI.captureDictationTarget = () => {
+    capturing.resolve();
+    return target.promise;
+  };
+  await React.act(async () => {
+    const pending = h.api().startRecording();
+    await capturing.promise;
+    enter("b");
+    enter("a");
+    target.resolve();
+    assert.equal(await pending, false);
+  });
+  assert.equal(h.fixture.starts, 0);
+  await React.act(async () => {
+    assert.equal(await h.api().startRecording(), true);
+  });
+  assert.equal(h.main.isDictationActive(), true);
+  const dismissedBefore = previewsDismissed;
+  const toastsBefore = h.toasts.length;
+  await React.act(async () => {
+    enter("b");
+  });
+  assert.equal(h.main.isDictationActive(), false);
+  assert.equal(previewsDismissed, dismissedBefore + 1, "the live preview closes");
+  assert.equal(h.toasts.length, toastsBefore + 1);
+  const copy = en.hooks.audioRecording.workspaceChanged;
+  assert.equal(h.toasts.at(-1).title, copy.title);
+  assert.equal(h.toasts.at(-1).description, copy.description);
+});
+
+test("a personal workspace switch, token rotation or account switch leaves a recording alone", async (t) => {
+  const h = await mountRecording(t, { startResult: true });
+  const { useEnterpriseIdentityStore } = await h.vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  const auth = await h.vite.ssrLoadModule("/lib/authRequestContext.ts");
+  h.fixture.manager.invalidateSttConfig = () => {};
+  useEnterpriseIdentityStore.setState({ accountId: "member", authGeneration: 1, workspaceId: "a" });
+  await React.act(async () => {
+    assert.equal(await h.api().startRecording(), true);
+  });
+  await React.act(async () => {
+    useEnterpriseIdentityStore.setState({ workspaceId: "b" });
+    auth.observeAuthTokenStateEvent({ generation: 2, hasToken: true });
+    useEnterpriseIdentityStore.setState({ authGeneration: 2 });
+    // The dictation is filed under the account it was spoken in (accountChangedSince).
+    h.listeners.ActiveAccountScopeChanged({ accountId: "another-account", authGeneration: 3 });
+  });
+  assert.equal(h.main.isDictationActive(), true);
+  assert.equal(h.fixture.manager.getState().isRecording, true);
+  assert.deepEqual(h.toasts, []);
 });
 
 test("a held dictation target reserves ownership before real AudioManager capture", async (t) => {
@@ -333,6 +444,7 @@ test("a held dictation target reserves ownership before real AudioManager captur
 for (const phase of ["admission", "target", "microphone"]) {
   test(`cancelling dictation during ${phase} abandons capture and releases ownership`, async (t) => {
     const gate = deferred();
+    const recovery = deferred();
     const fixture = { startResult: true };
     let h;
     if (phase === "admission")
@@ -341,8 +453,13 @@ for (const phase of ["admission", "target", "microphone"]) {
         if (state === "preparing") await gate.promise;
         return result === undefined ? true : result;
       };
-    if (phase === "microphone") fixture.open = () => gate.promise;
+    if (phase === "microphone") {
+      fixture.open = () => gate.promise;
+      fixture.afterOpen = () => recovery.promise;
+    }
     h = await mountRecording(t, fixture);
+    const acceptedStates = [];
+    h.main.onDictationStateChanged = (state) => acceptedStates.push(state);
     if (phase === "target")
       globalThis.window.electronAPI.captureDictationTarget = () => gate.promise;
     let starting;
@@ -356,10 +473,19 @@ for (const phase of ["admission", "target", "microphone"]) {
     if (phase === "microphone") assert.equal(h.admitAgent(), false, "opening still owns the mic");
     await React.act(async () => {
       gate.resolve();
+      if (phase === "microphone") {
+        await flush();
+        // The device opened after Esc. Releasing Fn now reads the manager's snapshot
+        // while its stale start is still finishing microphone recovery.
+        h.listeners.CancelDictationPreparation();
+        assert.equal(h.admitAgent(), false);
+        recovery.resolve();
+      }
       await starting;
     });
     assert.equal(h.fixture.manager.getState().isRecording ?? false, false);
     assert.equal(h.main.isDictationActive(), false);
+    assert.ok(!acceptedStates.includes("recording"), "a discarded start never confirms recording");
     assert.equal(h.admitAgent(), true);
   });
 }

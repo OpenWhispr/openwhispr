@@ -4,10 +4,11 @@ import { useInviteSeatLines } from "../../hooks/useInviteSeatLines";
 import { workspaceCan } from "../../lib/capabilities";
 import { seatsWarningMessage, shortfall } from "../../lib/inviteFlow";
 import { WorkspaceErrorBar } from "../workspace/WorkspaceErrorBar";
+import { seatNoticeBillingTarget } from "./seatNoticeBillingTarget";
 
 interface SpaceInviteSeatNoticeProps {
   workspaceId: string;
-  /** The new addresses staged in the teamspace's people field. */
+  /** The new addresses staged in the people field. */
   addressCount: number;
 }
 
@@ -44,14 +45,17 @@ export function SpaceInviteSeatNotice({
                   label: t("workspaces.invite.upgrade"),
                   // A named section remounts Settings, which closes a dialog hosted there. One
                   // hosted by the sidebar or a note stays open underneath Billing.
-                  onClick: () => void window.electronAPI?.openSettingsSection?.("plansBilling"),
+                  onClick: () =>
+                    void window.electronAPI?.openSettingsSection?.(
+                      seatNoticeBillingTarget(workspace)
+                    ),
                 }
               : undefined
           }
         />
       ) : null}
-      {seatLine ? <p className="text-xs text-muted-foreground">{seatLine}</p> : null}
-      {seatCostLine ? <p className="text-xs text-muted-foreground">{seatCostLine}</p> : null}
+      {seatLine ? <p className="text-xs text-secondary">{seatLine}</p> : null}
+      {seatCostLine ? <p className="text-xs text-secondary">{seatCostLine}</p> : null}
     </div>
   );
 }

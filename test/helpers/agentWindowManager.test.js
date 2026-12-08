@@ -807,6 +807,53 @@ test("a wake-word command carries its selection as context from another app", as
   ]);
 });
 
+test("a wake-word command carries the route and workspace it was spoken on", async () => {
+  const { manager, win } = await openedManager();
+  win.sent.length = 0;
+
+  manager.deliverCommand({
+    text: "what's next",
+    inferenceRoute: "managed:member:workspace-a",
+    workspaceId: "workspace-a",
+  });
+  assert.deepEqual(win.sent, [
+    {
+      channel: "agent-window-command",
+      payload: {
+        text: "what's next",
+        inferenceRoute: "managed:member:workspace-a",
+        workspaceId: "workspace-a",
+        attachment: null,
+        selectedContext: null,
+      },
+    },
+  ]);
+});
+
+test("a command waiting for the renderer is dropped if its account was replaced meanwhile", async () => {
+  const { manager, win } = await openedManager();
+  win.contentsListeners.get("did-navigate")({}, "http://app/?agent=true", 200, "OK");
+  win.sent.length = 0;
+
+  let current = true;
+  const droppedDelivery = manager.deliverCommand(
+    { text: "what's next" },
+    { isCurrent: () => current }
+  );
+  assert.deepEqual(win.sent, [], "the new renderer is not ready yet");
+  current = false;
+  manager.markReady(fromAgent(win));
+  assert.equal(await droppedDelivery, false);
+  assert.equal(win.visible, false, "the window hides instead of staying open empty");
+  assert.deepEqual(win.sent, []);
+
+  win.contentsListeners.get("did-navigate")({}, "http://app/?agent=true", 200, "OK");
+  const delivered = manager.deliverCommand({ text: "what's next" }, { isCurrent: () => true });
+  manager.markReady(fromAgent(win));
+  assert.equal(await delivered, true);
+  assert.equal(win.sent.at(-1).channel, "agent-window-command");
+});
+
 test("when its display goes away the window moves to the cursor's", async () => {
   cursor = { x: 1500, y: 100 };
   const { win } = await openedManager();
@@ -842,4 +889,82 @@ test("on KDE the window stays above each monitor's own panel", async () => {
   } finally {
     plasmaCorrections.clear();
   }
+});
+
+test("a request takes the Slack window title of the latest press, and keeps it while the window shows", async (t) => {
+  const eng = {
+    appSignature: "Slack com.tinyspeck.slackmacgap",
+    windowTitle: "eng (Channel) - Acme - Slack",
+  };
+  let context = eng;
+  const { manager, win } = await openedManager({
+    windowManager: createWindowManager({
+      selectionManager: { captureTarget: async () => {}, getTargetAppContext: async () => context },
+    }),
+  });
+  t.after(() => manager.dragManager.cleanup());
+  const title = () => manager.slackWindowTitle(fromAgent(win));
+  const startRequest = () => manager.requestStarted(fromAgent(win));
+  const otherWindow = { sender: {}, senderFrame: {} };
+
+  assert.equal(await title(), null, "a press alone starts no request");
+  manager.requestStarted(otherWindow);
+  assert.equal(await title(), null, "only this window starts its requests");
+  startRequest();
+  assert.equal(await title(), eng.windowTitle);
+  assert.equal(await manager.slackWindowTitle(otherWindow), null, "never another window's request");
+
+  // A press that starts no request (answering a card by voice, showing the
+  // running reply) never moves the running request's post.
+  context = { appSignature: "Slack", windowTitle: "random (Channel) - Acme - Slack" };
+  manager.handleHotkey();
+  assert.equal(await title(), eng.windowTitle, "the running request keeps its press");
+  startRequest();
+  assert.equal(await title(), "random (Channel) - Acme - Slack", "the next request takes it");
+
+  manager.hide(fromAgent(win));
+  assert.equal(await title(), null, "gone once the window hides");
+  startRequest();
+  assert.equal(await title(), null, "a request after the hide was pressed over nothing");
+
+  // A wake word reads the window it was spoken over.
+  context = eng;
+  manager.deliverCommand({ text: "post my update to Slack" });
+  startRequest();
+  assert.equal(await title(), eng.windowTitle);
+
+  context = { appSignature: "TextEdit com.apple.TextEdit", windowTitle: "eng" };
+  manager.handleHotkey();
+  startRequest();
+  assert.equal(await title(), null, "a press over another app");
+
+  context = { appSignature: "Slack", windowTitle: "leads (Channel) - Acme - Slack" };
+  manager.handleHotkey();
+  manager._forget();
+  // The tray's Ask assistant makes a new window, which was pressed over nothing.
+  manager.open();
+  manager.requestStarted(fromAgent(manager.window));
+  assert.equal(await manager.slackWindowTitle(fromAgent(manager.window)), null);
+});
+
+test("a Slack window title that can't be read is no title, and nothing is left unhandled", async (t) => {
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  t.after(() => process.off("unhandledRejection", onUnhandled));
+  const { manager, win } = await openedManager({
+    windowManager: createWindowManager({
+      selectionManager: {
+        captureTarget: async () => {},
+        getTargetAppContext: () => {
+          throw new Error("helper gone");
+        },
+      },
+    }),
+  });
+  t.after(() => manager.dragManager.cleanup());
+  manager.requestStarted(fromAgent(win));
+  assert.equal(await manager.slackWindowTitle(fromAgent(win)), null);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(unhandled, []);
 });

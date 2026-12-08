@@ -8,6 +8,7 @@ const { findElement, installInteractiveDom } = require("../lib/interactiveDom");
 // Upload audio, with the stores and services it reads at mount stood in for: a managed
 // transcription scope makes the provider ready, so the idle drop zone shows.
 const MOCKS = {
+  "/ui/useToast": "export const useToast = () => ({ toast: () => {} });",
   "react-i18next": `
     const t = (key, values) => (values ? key + JSON.stringify(values) : key);
     export const useTranslation = () => ({ t, i18n: { language: "en" } });
@@ -17,8 +18,8 @@ const MOCKS = {
     export const useAuth = () => ({ isLoaded: true, isSignedIn: false, user: null });
   `,
   "/hooks/useUsage": `export const useUsage = () => null;`,
-  "/hooks/useSettings": `export const useSettings = () => ({});`,
   "/stores/settingsStore": `
+    import { create } from "zustand";
     const state = {
       setUploadTranscriptionMode() {},
       setUploadCloudTranscriptionMode() {},
@@ -26,16 +27,17 @@ const MOCKS = {
       useCleanupModel: false,
       preferredLanguage: "en",
     };
-    export const useSettingsStore = (selector) => selector(state);
-    export const getSettings = () => state;
+    export const useSettingsStore = create(() => state);
+    export const getSettings = useSettingsStore.getState;
     export const selectPolicyEffectiveSettings = (settings) => settings;
     export const selectIsCloudCleanupMode = () => false;
-    export const selectResolvedUploadTranscription = () => ({
+    export const selectResolvedUploadTranscription = (settings) => ({
       useLocalWhisper: false,
       cloudTranscriptionMode: "openwhispr",
       cloudTranscriptionProvider: "openai",
       cloudTranscriptionModel: "whisper-1",
       transcriptionMode: "cloud",
+      ...settings.uploadRoute,
     });
   `,
   "/stores/batchQueueStore": `export const useBatchQueue = () => globalThis.__uploadBatch;`,
@@ -78,17 +80,22 @@ function dispatch(element, type, init = {}) {
 
 const settle = () => React.act(async () => new Promise((resolve) => setImmediate(resolve)));
 
-async function renderUploadAudio(t) {
+async function renderUploadAudio(
+  t,
+  { affiliate = false, batch = {}, electronAPI = {}, mocks = {} } = {}
+) {
   let root = null;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
   });
-  const calls = { browses: [], added: [] };
+  const calls = { browses: [], added: [], checkouts: 0 };
+  let candidate = { link: "", clickId: "creator-click", saved: false };
   globalThis.__uploadBatch = {
     isProcessing: false,
     hasQueue: false,
     queue: [],
     addFiles: (items) => calls.added.push(items),
+    ...batch,
   };
   t.after(() => delete globalThis.__uploadBatch);
   installBrowserGlobals(t, {
@@ -102,6 +109,15 @@ async function renderUploadAudio(t) {
         getDiarizationModelStatus: async () => ({ modelsDownloaded: false }),
         cancelUrlDownload() {},
         deleteTempFile() {},
+        getAffiliateCandidate: async () => ({
+          config: { domain: "try.openwhispr.com" },
+          candidate,
+          generation: 7,
+        }),
+        saveAffiliateCandidate: async (input) => {
+          candidate = input;
+        },
+        ...electronAPI,
       },
     },
   });
@@ -110,8 +126,33 @@ async function renderUploadAudio(t) {
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-upload-audio-drop-zone-test-",
     noExternal: ["react-i18next"],
-    mockModules: MOCKS,
+    mockModules: {
+      ...MOCKS,
+      ...(affiliate
+        ? {
+            "/hooks/useAuth": `export const useAuth = () => ({ isLoaded: true, isSignedIn: true, user: {id:'a'} });`,
+            "/hooks/useUsage": `export const useUsage = () => ({ hasPaidAccessOptimistic: false, openCheckout: () => globalThis.__uploadCheckout() });`,
+            "/services/managedTranscription": `export const isManagedTranscriptionActive = () => false;`,
+            "/stores/enterpriseIdentityStore": `export const useManagedScopeResolution = () => ({kind: "unmanaged"});`,
+            "/stores/settingsStore":
+              MOCKS["/stores/settingsStore"] +
+              `\nuseSettingsStore.getState = () => ({telemetryEnabled: false});`,
+            "/lib/authRequestContext": `export const getValidatedAuthGeneration=()=>7; export const getAuthRequestContextSnapshot=()=>({observedGeneration:7}); export const subscribeAuthRequestContext=()=>()=>{};`,
+            "/services/cloudApi": `export const cloudGetForAuthGeneration=async()=>({data:{persisted:false,status:null}}); export const cloudPostForAuthGeneration=async()=>{throw new Error('No tracking consent');};`,
+          }
+        : {}),
+      ...mocks,
+    },
   });
+  if (affiliate) {
+    const { prepareAffiliateCheckout } = await vite.ssrLoadModule("/stores/affiliateStore.ts");
+    globalThis.__uploadCheckout = async () => {
+      if (!(await prepareAffiliateCheckout())) return { success: false };
+      calls.checkouts++;
+      return { success: true };
+    };
+    t.after(() => delete globalThis.__uploadCheckout);
+  }
   const { default: UploadAudioView } = await vite.ssrLoadModule(
     "/components/notes/UploadAudioView.tsx"
   );
@@ -125,8 +166,28 @@ async function renderUploadAudio(t) {
       container,
       (node) => node.getAttribute("aria-label") === "notes.upload.dropOrBrowse"
     );
-  return { container, calls, zone, usePolicyStore };
+  return { container, calls, zone, usePolicyStore, vite };
 }
+
+test("an upload upgrade exposes and clears a click-only referral before retrying checkout", async (t) => {
+  const { container, calls, zone } = await renderUploadAudio(t, { affiliate: true });
+  await React.act(async () =>
+    dispatch(zone(), "drop", {
+      dataTransfer: { files: [{ name: "meeting.mp3", size: 30 * 1024 * 1024 }] },
+    })
+  );
+  const button = (label) =>
+    findElement(container, (node) => node.tagName === "BUTTON" && node.textContent === label);
+  assert.ok(button("notes.upload.upgrade"));
+  await React.act(async () => dispatch(button("notes.upload.upgrade"), "click"));
+  assert.equal(calls.checkouts, 0);
+  assert.match(container.textContent, /affiliate\.privacy/);
+  assert.ok(button("affiliate.remove"));
+  await React.act(async () => dispatch(button("affiliate.remove"), "click"));
+  assert.doesNotMatch(container.textContent, /affiliate\.privacy/);
+  await React.act(async () => dispatch(button("notes.upload.upgrade"), "click"));
+  assert.equal(calls.checkouts, 1);
+});
 
 test("the upload drop zone is a keyboard button that browses on Enter and Space", async (t) => {
   const { calls, zone } = await renderUploadAudio(t);
@@ -149,7 +210,7 @@ test("dragging over shows Drop to upload and the pulse, and leaving clears it", 
   assert.match(target.textContent, /notes\.upload\.dropToUpload/);
   assert.doesNotMatch(target.textContent, /notes\.upload\.supportedFormats/);
   assert.equal(target.style.animation, "drag-pulse 1.5s ease-in-out infinite");
-  assert.match(target.getAttribute("class"), /border-primary\/60/);
+  assert.match(target.getAttribute("class"), /border-brand-solid\/60/);
 
   await React.act(async () => dispatch(target, "dragleave"));
   assert.match(target.textContent, /notes\.upload\.dropOrBrowse/);
@@ -231,4 +292,106 @@ test("the shared upload zone blocks restricted inputs and resumes when policy al
     })
   );
   assert.match(container.textContent, /allowed\.mp3/);
+});
+
+test("the default Meetings folder and its subfolders are listed but take no uploads", async (t) => {
+  const folder = (id, name, is_default = 0, parent_folder_id = null) => ({
+    id,
+    name,
+    is_default,
+    space_id: 1,
+    parent_folder_id,
+  });
+  const { container } = await renderUploadAudio(t, {
+    batch: { hasQueue: true, hasPending: true },
+    electronAPI: {
+      getSpaces: async () => [{ id: 1, kind: "private" }],
+      getFolders: async () => [
+        folder(3, "Client A", 0, 2),
+        folder(1, "Personal", 1),
+        folder(2, "Meetings", 1),
+        folder(4, "Work"),
+        folder(5, "Q1", 0, 4),
+      ],
+    },
+    mocks: {
+      "/ui/select": `
+        import { createElement } from "react";
+        const pass = ({ children }) => children;
+        export const Select = pass;
+        export const SelectTrigger = pass;
+        export const SelectValue = () => null;
+        export const SelectContent = pass;
+        export const SelectSeparator = () => null;
+        export const SelectItem = ({ value, disabled, children }) =>
+          createElement("div", { "data-folder": value, "aria-disabled": String(!!disabled) }, children);
+      `,
+    },
+  });
+  await settle();
+
+  const options = [];
+  findElement(container, (node) => {
+    if (node.getAttribute("data-folder")) {
+      options.push([node.getAttribute("data-folder"), node.getAttribute("aria-disabled")]);
+    }
+    return false;
+  });
+  assert.deepEqual(options, [
+    ["1", "false"],
+    ["2", "true"],
+    ["3", "true"],
+    ["4", "false"],
+    ["5", "false"],
+  ]);
+});
+
+test("unavailable local upload models clear a previously ready route", async (t) => {
+  const exactChecks = [];
+  const offered = [{ model: "base", success: false, downloaded: false, filesPresent: true }];
+  const { container, zone, vite } = await renderUploadAudio(t, {
+    mocks: {
+      "/stores/enterpriseIdentityStore": `export const useManagedScopeResolution = () => ({ kind: "manual" });`,
+    },
+    electronAPI: {
+      listWhisperModels: async () => ({
+        success: true,
+        models: offered,
+      }),
+      checkModelStatus: async (model) => {
+        exactChecks.push(model);
+        if (model === "retired-working") return { success: true, downloaded: true };
+        throw new Error("Model is unreadable");
+      },
+    },
+  });
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore");
+  const selectModel = async (whisperModel) => {
+    await React.act(async () =>
+      useSettingsStore.setState({
+        uploadRoute: { useLocalWhisper: true, localTranscriptionProvider: "whisper", whisperModel },
+      })
+    );
+    await settle();
+  };
+
+  await selectModel("retired-working");
+  assert.ok(zone(), "a readable retired selection can upload");
+  await selectModel("base");
+  assert.deepEqual(exactChecks, ["retired-working"], "the offered row already gives its status");
+  assert.equal(zone(), null);
+  assert.match(container.textContent, /notes\.upload\.noProviderTitle/);
+
+  await selectModel("retired-working");
+  assert.ok(zone());
+  await selectModel("retired-unreadable");
+  assert.deepEqual(exactChecks, ["retired-working", "retired-working", "retired-unreadable"]);
+  assert.equal(zone(), null);
+  assert.match(container.textContent, /notes\.upload\.noProviderTitle/);
+
+  offered.push({ model: "small", success: true, downloaded: true });
+  await selectModel("base");
+  assert.equal(zone(), null, "another installed model cannot run the selected upload route");
+  await selectModel("small");
+  assert.ok(zone());
 });

@@ -409,12 +409,18 @@ async function emailCards(t, commitImpl = () => SENT) {
   t.after(() => keys.forEach((key) => store?.cancelApproval(key)));
   const electron = fakeElectron(commitImpl);
   installBrowserGlobals(t, { window: { electronAPI: electron.api } });
+  const { useConnectorStatusStore } = await import("../../src/stores/connectorStatusStore.ts");
+  useConnectorStatusStore.setState({ loaded: false });
   store = await freshStore();
-  const request = (toolCallId, preview = EMAIL_PREVIEW) => {
+  const request = (
+    toolCallId,
+    preview = EMAIL_PREVIEW,
+    connectorId = preview === EMAIL_PREVIEW ? "gmail" : "slack"
+  ) => {
     keys.push(keyOf(store, toolCallId));
     return store.requestApproval(context(toolCallId).value, {
       actionId: `a-${toolCallId}`,
-      connectorId: preview === EMAIL_PREVIEW ? "gmail" : "slack",
+      connectorId,
       preview,
     });
   };
@@ -447,6 +453,34 @@ test("an email card starts from the preview's fields and Send commits exactly wh
   assert.deepEqual(electron.calls.commit, [{ actionId: "a-call-20", edits: edited }]);
   assert.deepEqual(await outcome, { ...SENT, final: edited });
   assert.deepEqual(EMAIL_FIELDS.to, ["josh@acme.test"], "the preview is untouched");
+});
+
+test("an edit keeps nothing the card would show as nothing, so Send commits what it shows", async (t) => {
+  const { store, electron, request, draftOf, key } = await emailCards(t);
+  const hidden = "\u{E0061}\u{E0074}\u200B\u2060";
+  const email = request("call-2c");
+  const message = request("call-2d", PREVIEW);
+
+  store.updateApprovalDraft(key("call-2c"), {
+    fields: { subject: `Q3${hidden} numbers`, body: `Numbers${hidden}\u{1F44D}\uFE0F` },
+  });
+  store.updateApprovalDraft(key("call-2d"), {
+    body: `Hello${hidden} team, ZWJ \u{1F469}\u{200D}\u{1F4BB} kept, a\u{200D}b not`,
+  });
+  assert.equal(draftOf("call-2c").fields.subject, "Q3 numbers");
+  assert.equal(draftOf("call-2c").fields.body, "Numbers\u{1F44D}\uFE0F");
+  assert.equal(draftOf("call-2d").body, "Hello team, ZWJ \u{1F469}\u{200D}\u{1F4BB} kept, ab not");
+
+  await store.approveAction(key("call-2c"));
+  await store.approveAction(key("call-2d"));
+  assert.deepEqual(
+    electron.calls.commit.map((call) => [call.edits.subject, call.edits.body]),
+    [
+      ["Q3 numbers", "Numbers\u{1F44D}\uFE0F"],
+      [undefined, "Hello team, ZWJ \u{1F469}\u{200D}\u{1F4BB} kept, ab not"],
+    ]
+  );
+  await Promise.all([email, message]);
 });
 
 test("an unedited email, or one edited back to the original, reports no final fields", async (t) => {
@@ -1141,4 +1175,64 @@ test("identical display labels after reconnect cannot authorize a newly prepared
   await card.store.approveAction(card.key);
   assert.equal((await card.outcome).state, "sent");
   assert.equal(card.calls.commit[0].actionId, "other-account-action");
+});
+
+test("Salesforce activity titles stay on one line and CRM edits preserve other characters", async (t) => {
+  const { store, electron, request, key } = await emailCards(t);
+  const value = "葛\u{E0100} 3\u200F/12";
+  const activity = request(
+    "activity",
+    { ...PREVIEW, verbKey: "salesforceActivity", title: "Meeting", body: value },
+    "salesforce"
+  );
+  store.updateApprovalDraft(key("activity"), {
+    title: "Q3\u2028Review\u2029meeting",
+    body: value + ".",
+  });
+  await store.approveAction(key("activity"));
+  await activity;
+  assert.deepEqual(electron.calls.commit[0].edits, {
+    title: "Q3 Review meeting",
+    body: value + ".",
+  });
+
+  const fields = request(
+    "fields",
+    { ...PREVIEW, verbKey: "salesforceFields", fields: { value0: value } },
+    "salesforce"
+  );
+  store.updateApprovalDraft(key("fields"), { fields: { value0: value + "." } });
+  await store.approveAction(key("fields"));
+  await fields;
+  assert.deepEqual(electron.calls.commit[1].edits, { value0: value + "." });
+});
+
+test("issue titles keep spaces during typing and finalize the same title on Send and receipt", async (t) => {
+  const { store, electron, request, key, draftOf } = await emailCards(t);
+  const outcome = request(
+    "issue",
+    { ...PREVIEW, verbKey: "issue", fields: { title: "Old", body: "" } },
+    "linear"
+  );
+  store.updateApprovalDraft(key("issue"), { fields: { title: "  Fix\u2028a  bug " } });
+  assert.equal(draftOf("issue").fields.title, "  Fix a  bug ");
+  await store.approveAction(key("issue"));
+  assert.equal((await outcome).final.title, "Fix a  bug");
+  assert.equal(draftOf("issue").fields.title, electron.calls.commit[0].edits.title);
+});
+
+test("the Gmail receipt and Send both count a repeated recipient once, in To", async (t) => {
+  const { store, electron, request, key, draftOf } = await emailCards(t);
+  const outcome = request("repeat");
+  store.updateApprovalDraft(key("repeat"), {
+    fields: {
+      to: ["first@example.com", "first@example.com"],
+      cc: ["FIRST@example.com", "other@example.com"],
+    },
+  });
+  await store.approveAction(key("repeat"));
+  const { final } = await outcome;
+  assert.deepEqual(final.to, ["first@example.com"]);
+  assert.deepEqual(final.cc, ["other@example.com"]);
+  assert.deepEqual(draftOf("repeat").fields, electron.calls.commit[0].edits);
 });

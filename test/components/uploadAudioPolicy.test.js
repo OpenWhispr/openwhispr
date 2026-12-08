@@ -64,6 +64,7 @@ for (const phase of ["title", "save"]) {
       getSettings: () => ({}),
       downloadedTempPath: null,
       runIdRef: { current: 0 },
+      captureInferenceOwner: () => () => true,
       activeRequestIdRef,
       singleDownloadIdRef: { current: null },
       crypto: { randomUUID: () => "upload-request" },
@@ -79,6 +80,7 @@ for (const phase of ["title", "save"]) {
       selectedFolderId: "",
       isOpenWhisprCloud: false,
       managedActive: false,
+      uploadInPieces: false,
       isLargeFile: false,
       progressRef: { current: null },
       progressCleanupRef: { current: null },
@@ -125,6 +127,73 @@ for (const phase of ["title", "save"]) {
   });
 }
 
+test("switching workspaces mid-upload skips AI title generation and uses fallback", async () => {
+  let ownerCurrent = true;
+  let titleCalls = 0;
+  const saved = [];
+  const noop = () => {};
+  const context = {
+    file: { path: "/tmp/audio.wav", name: "audio.wav", fromUrl: false },
+    batch: { isProcessing: false },
+    usePolicyStore: { getState: () => ({ allowed: true }) },
+    isAudioFeatureAllowed: () => true,
+    isManagedTranscriptionActive: () => false,
+    isTranscriptionContextAllowed: () => true,
+    getSettings: () => ({}),
+    downloadedTempPath: null,
+    runIdRef: { current: 0 },
+    captureInferenceOwner: (scope) => {
+      assert.equal(scope, "noteFormatting");
+      return () => ownerCurrent;
+    },
+    activeRequestIdRef: { current: null },
+    noteSpaceIdRef: { current: null },
+    singleDownloadIdRef: { current: null },
+    crypto: { randomUUID: () => "upload-request" },
+    setState: noop,
+    setError: noop,
+    setProgress: noop,
+    setChunkProgress: noop,
+    setDiarizationWarning: noop,
+    setResult: noop,
+    setPartialWarning: noop,
+    setNoteId: noop,
+    setDownloadedTempPath: noop,
+    selectedFolderId: "",
+    isOpenWhisprCloud: false,
+    managedActive: false,
+    uploadInPieces: false,
+    isLargeFile: false,
+    progressRef: { current: null },
+    progressCleanupRef: { current: null },
+    setInterval: () => 1,
+    clearInterval: noop,
+    buildDiarizationSettings: async () => ({ enabled: false }),
+    buildTranscriptionConfig: () => ({}),
+    transcribeFileWithSpeakers: async () => {
+      ownerCurrent = false;
+      return { success: true, text: "Workspace A transcript" };
+    },
+    generateTitle: async () => {
+      titleCalls += 1;
+      return "Leaked title";
+    },
+    uploadTitleFallback: () => "Fallback title",
+    saveUploadNote: async (note) => {
+      saved.push(note);
+      return { success: true, note: { id: 1 } };
+    },
+    onNoteCreated: noop,
+    transcriptionErrorKey: () => undefined,
+    window: { electronAPI: {} },
+    t: (key) => key,
+  };
+  await vm.runInNewContext(callbacks, context).transcribe();
+  assert.equal(titleCalls, 0);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].title, "Fallback title");
+});
+
 test("main policy refusals appear in Spanish upload errors", async (t) => {
   const previousLanguage = i18nMain.language;
   changeLanguage("es");
@@ -150,6 +219,7 @@ test("main policy refusals appear in Spanish upload errors", async (t) => {
       getSettings: () => ({}),
       downloadedTempPath: null,
       runIdRef: { current: 0 },
+      captureInferenceOwner: () => () => true,
       activeRequestIdRef: { current: null },
       crypto: { randomUUID: () => "upload-request" },
       setState: (state) => states.push(state),
@@ -159,6 +229,7 @@ test("main policy refusals appear in Spanish upload errors", async (t) => {
       setDiarizationWarning: noop,
       isOpenWhisprCloud: false,
       managedActive: false,
+      uploadInPieces: false,
       progressRef: { current: null },
       progressCleanupRef: { current: null },
       setInterval: () => 1,

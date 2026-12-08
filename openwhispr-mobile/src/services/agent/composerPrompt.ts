@@ -5,7 +5,7 @@ import { sharedDictionaryHint } from '@/lib/sharedDictionaryHints';
 // Any change here must stay in sync with the server-side source.
 export const TONE_INSTRUCTIONS: Partial<Record<KeyboardTone, string>> = {
   formal:
-    "Apply this tone: formal and polished. Use complete sentences with standard capitalization and full punctuation, spell out informal contractions (in English: I will, do not) but keep any the language's grammar requires, and leave out slang, filler, texting shorthand, emoji and em dashes. Restyle only; do not add or remove information.",
+    "Apply this tone: formal and polished. Use complete sentences with standard capitalization and full punctuation, spell out informal contractions where the result still reads as natural written language (in English: I will, do not), but keep a contraction in a question or fixed phrase where spelling it out would be ungrammatical or stilted (in English: Don't you think?, Let's go), and keep any the language's grammar requires, and leave out slang, filler, texting shorthand, emoji and em dashes. Restyle only; do not add or remove information.",
   casual:
     "Apply this tone: casual and friendly, like a quick note to a colleague. Use the language's everyday contractions (in English: I'll, it's, don't) and everyday wording, standard capitalization and light punctuation with no semicolons or em dashes; a final period can be dropped. Restyle only; do not add or remove information.",
   very_casual:
@@ -33,6 +33,62 @@ OUTPUT RULES:
 MEDIUM:
 Infer the medium from the instruction and any surrounding text. Emails get a greeting and sign-off. DMs and chat replies are 1–3 sentences. When unclear, default to 1–3 sentences.`;
 
+// Tone block: the exact sentence from the server-side TONE_INSTRUCTIONS mapping, followed by a
+// clarifier: in composition context "restyle only" governs voice and style; structural additions
+// required by the instructions above (greetings, sign-offs, placeholders) still apply.
+function composerToneSentence(tone: KeyboardTone | undefined): string | null {
+  if (!tone || tone === 'default') return null;
+  const toneInstruction = TONE_INSTRUCTIONS[tone];
+  if (!toneInstruction) return null;
+  return `${toneInstruction} In this composition context, the tone governs voice and style only — structural additions required by the instructions above (greetings, sign-offs, placeholders) still apply.`;
+}
+
+// What follows the tone: the dictionaries and the output language.
+function composerPromptSuffix(options: {
+  customDictionary?: string[];
+  sharedDictionary?: string[];
+  language?: string;
+}): string {
+  const { customDictionary, sharedDictionary } = options;
+  const language = (options.language ?? '').trim();
+  const parts: string[] = [];
+  if (customDictionary && customDictionary.length > 0) {
+    parts.push(
+      `Custom Dictionary (use these exact spellings when they appear): ${customDictionary.join(', ')}`,
+    );
+  }
+  if (sharedDictionary && sharedDictionary.length > 0) {
+    parts.push(sharedDictionaryHint(sharedDictionary));
+  }
+  if (language) parts.push(`Output in language code: ${language}`);
+  return parts.join('\n\n');
+}
+
+/**
+ * The parts of the prompt that don't depend on the field, for the keyboard, which writes the
+ * request itself when the app isn't running (DirectAssistant.swift). It joins, with blank lines:
+ * `prefix`, the REWRITE TARGET and FIELD CONTEXT blocks it builds from the field, the picked
+ * tone's entry in `tones`, then `suffix`, leaving out whatever is empty.
+ */
+export interface ComposerPromptParts {
+  prefix: string;
+  suffix: string;
+  tones: Record<string, string>;
+}
+
+export function composerPromptParts(options: {
+  customDictionary?: string[];
+  sharedDictionary?: string[];
+  language?: string;
+}): ComposerPromptParts {
+  const tones: Record<string, string> = {};
+  for (const tone of Object.keys(TONE_INSTRUCTIONS) as KeyboardTone[]) {
+    const sentence = composerToneSentence(tone);
+    if (sentence) tones[tone] = sentence;
+  }
+  return { prefix: BASE_PROMPT, suffix: composerPromptSuffix(options), tones };
+}
+
 export interface ComposerPromptOptions {
   tone?: KeyboardTone;
   customDictionary?: string[];
@@ -56,7 +112,7 @@ export function buildComposerSystemPrompt(options: ComposerPromptOptions): strin
   const selectedText = (options.selectedText ?? '').trim();
   const contextBefore = (options.contextBefore ?? '').trim();
   const contextAfter = (options.contextAfter ?? '').trim();
-  const language = (options.language ?? '').trim();
+  const language = options.language;
 
   const parts: string[] = [BASE_PROMPT];
 
@@ -78,31 +134,11 @@ export function buildComposerSystemPrompt(options: ComposerPromptOptions): strin
     parts.push(contextLines.join('\n'));
   }
 
-  // Tone block — exact sentence from the server-side TONE_INSTRUCTIONS mapping,
-  // followed by a clarifier: in composition context "restyle only" governs voice and
-  // style; structural additions required by the instructions above (greetings,
-  // sign-offs, placeholders) still apply.
-  if (tone && tone !== 'default') {
-    const toneInstruction = TONE_INSTRUCTIONS[tone];
-    if (toneInstruction) {
-      parts.push(
-        `${toneInstruction} In this composition context, the tone governs voice and style only — structural additions required by the instructions above (greetings, sign-offs, placeholders) still apply.`,
-      );
-    }
-  }
+  const toneSentence = composerToneSentence(tone);
+  if (toneSentence) parts.push(toneSentence);
 
-  if (customDictionary && customDictionary.length > 0) {
-    parts.push(
-      `Custom Dictionary (use these exact spellings when they appear): ${customDictionary.join(', ')}`,
-    );
-  }
-  if (sharedDictionary && sharedDictionary.length > 0) {
-    parts.push(sharedDictionaryHint(sharedDictionary));
-  }
-
-  if (language) {
-    parts.push(`Output in language code: ${language}`);
-  }
+  const suffix = composerPromptSuffix({ customDictionary, sharedDictionary, language });
+  if (suffix) parts.push(suffix);
 
   return parts.join('\n\n');
 }

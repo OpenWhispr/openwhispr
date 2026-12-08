@@ -1,15 +1,16 @@
 {
   "version": 1,
-  "basis": "Design §8 as tightened 2026-10-26 (Titan 7f688d9e3; Part A report, 'Tightening pass'), Macs keyed by chip (Titan f794efae2; Part A report, 'Macs by chip'). M = measured on Josh's M5 Pro, P = predicted. graphicsPackBytes are the llama.cpp b9763 Vulkan release asset sizes.",
+  "basis": "Design §8 as tightened 2026-10-26 (Titan 7f688d9e3; Part A report, 'Tightening pass'), Macs keyed by chip (Titan f794efae2; Part A report, 'Macs by chip'). M = measured on Josh's M5 Pro, P = predicted. graphicsPackBytes are the llama.cpp b12110 Vulkan release asset sizes.",
   "models": {
     "dictation": {
-      "english": "parakeet-unified-en-0.6b",
-      "european": "orukeet-v0.1.0",
+      "english": "openwhispr-ribbon-1",
+      "european": "openwhispr-ribbon-1",
       "hindi": "nemotron-3.5-asr-streaming-0.6b",
+      "cohere": "cohere-transcribe-2.0-nano",
       "other": "small",
       "olderMac": "small"
     },
-    "cleanup": "qwen3.5-2b-q4_k_m",
+    "cleanup": "openwhispr-text-edit-2b-v1-q4_k_m",
     "assistant": "qwen3.5-4b-q4_k_m"
   },
   "classification": {
@@ -27,8 +28,8 @@
     }
   },
   "graphicsPackBytes": {
-    "win32-x64": 38939043,
-    "linux-x64": 38540299
+    "win32-x64": 37661146,
+    "linux-x64": 35858360
   },
   "olderMacDictation": {
     "label": "slower",
@@ -47,6 +48,10 @@
           "seconds": [1, 2.5]
         },
         "hindi": {
+          "label": "fast",
+          "seconds": [1, 2.5]
+        },
+        "cohere": {
           "label": "fast",
           "seconds": [1, 2.5]
         },
@@ -81,6 +86,10 @@
           "label": "fast",
           "seconds": [1, 2.5]
         },
+        "cohere": {
+          "label": "fast",
+          "seconds": [1, 2.5]
+        },
         "other": {
           "label": "slower",
           "seconds": [3, 4]
@@ -112,6 +121,10 @@
           "label": "fast",
           "seconds": [1, 2.5]
         },
+        "cohere": {
+          "label": "fast",
+          "seconds": [1, 2.5]
+        },
         "other": {
           "label": "slower",
           "seconds": [3, 4]
@@ -138,6 +151,10 @@
           "seconds": [1, 2]
         },
         "hindi": {
+          "label": "fast",
+          "seconds": [1, 2]
+        },
+        "cohere": {
           "label": "fast",
           "seconds": [1, 2]
         },
@@ -172,6 +189,10 @@
           "label": "fast",
           "seconds": [1, 2]
         },
+        "cohere": {
+          "label": "fast",
+          "seconds": [1, 2]
+        },
         "other": {
           "label": "fast",
           "seconds": [1, 2]
@@ -199,6 +220,10 @@
           "seconds": [1, 2]
         },
         "hindi": {
+          "label": "fast",
+          "seconds": [1, 2]
+        },
+        "cohere": {
           "label": "fast",
           "seconds": [1, 2]
         },
@@ -232,6 +257,10 @@
           "label": "fast",
           "seconds": [1, 2]
         },
+        "cohere": {
+          "label": "fast",
+          "seconds": [1, 2]
+        },
         "other": {
           "label": "fast",
           "seconds": [1, 2]
@@ -259,6 +288,10 @@
           "seconds": [1, 2]
         },
         "hindi": {
+          "label": "fast",
+          "seconds": [1, 2]
+        },
+        "cohere": {
           "label": "fast",
           "seconds": [1, 2]
         },
@@ -292,6 +325,10 @@
           "label": "fast",
           "seconds": [1, 2]
         },
+        "cohere": {
+          "label": "fast",
+          "seconds": [1, 2]
+        },
         "other": {
           "label": "fast",
           "seconds": [1, 2]
@@ -322,6 +359,10 @@
           "label": "fast",
           "seconds": [1, 2]
         },
+        "cohere": {
+          "label": "fast",
+          "seconds": [1, 2]
+        },
         "other": {
           "label": "fast",
           "seconds": [1, 2]
@@ -329,7 +370,7 @@
       },
       "cleanup": {
         "label": "fast",
-        "addedSeconds": [1.0, 1.0]
+        "addedSeconds": [1, 1]
       },
       "assistant": {
         "label": "unavailable",
@@ -349,6 +390,10 @@
           "seconds": [1, 2]
         },
         "hindi": {
+          "label": "fast",
+          "seconds": [1, 2]
+        },
+        "cohere": {
           "label": "fast",
           "seconds": [1, 2]
         },
@@ -378,6 +423,10 @@
           "seconds": [1, 2]
         },
         "hindi": {
+          "label": "fast",
+          "seconds": [1, 2]
+        },
+        "cohere": {
           "label": "fast",
           "seconds": [1, 2]
         },
@@ -411,6 +460,10 @@
           "label": "fast",
           "seconds": [1, 2]
         },
+        "cohere": {
+          "label": "fast",
+          "seconds": [1, 2]
+        },
         "other": {
           "label": "fast",
           "seconds": [1, 2]
@@ -441,6 +494,10 @@
           "label": "fast",
           "seconds": [1, 2]
         },
+        "cohere": {
+          "label": "fast",
+          "seconds": [1, 2]
+        },
         "other": {
           "label": "fast",
           "seconds": [1, 2]
@@ -467,6 +524,10 @@
           "seconds": [1, 2]
         },
         "hindi": {
+          "label": "fast",
+          "seconds": [1, 2]
+        },
+        "cohere": {
           "label": "fast",
           "seconds": [1, 2]
         },
@@ -500,6 +561,10 @@
           "label": "fast",
           "seconds": [1, 2]
         },
+        "cohere": {
+          "label": "fast",
+          "seconds": [1, 2]
+        },
         "other": {
           "label": "fast",
           "seconds": [1, 2]
@@ -527,6 +592,10 @@
           "seconds": [1, 2]
         },
         "hindi": {
+          "label": "fast",
+          "seconds": [1, 2]
+        },
+        "cohere": {
           "label": "fast",
           "seconds": [1, 2]
         },
@@ -559,6 +628,10 @@
           "label": "fast",
           "seconds": [1, 2]
         },
+        "cohere": {
+          "label": "fast",
+          "seconds": [1, 2]
+        },
         "other": {
           "label": "fast",
           "seconds": [1, 2]
@@ -588,6 +661,10 @@
           "label": "fast",
           "seconds": [2, 2]
         },
+        "cohere": {
+          "label": "fast",
+          "seconds": [2, 2]
+        },
         "other": {
           "label": "fast",
           "seconds": [2, 2]
@@ -614,6 +691,10 @@
           "seconds": [1, 2]
         },
         "hindi": {
+          "label": "fast",
+          "seconds": [1, 2]
+        },
+        "cohere": {
           "label": "fast",
           "seconds": [1, 2]
         },

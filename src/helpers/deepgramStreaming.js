@@ -1,5 +1,11 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const {
+  closedBeforeReady,
+  connectTimeoutError,
+  tagWebSocketError,
+} = require("./streamingCloseError");
+const { WARM_IDLE_TIMEOUT_MS, WarmConnectionIdleTimer } = require("./warmConnectionIdleTimer");
 const { getRegistryData } = require("../models/registryData.js");
 
 const SAMPLE_RATE = 16000;
@@ -65,8 +71,7 @@ const NOVA3_LANGUAGES = new Set([
   "multi",
 ]);
 
-// 100ms of silence at 16kHz 16-bit mono — sent to warm connections to prevent
-// Deepgram's net0001 idle timeout (which only resets on audio data, not KeepAlive).
+// 100ms of silence at 16kHz 16-bit mono to keep cached warm sockets alive.
 const SILENCE_FRAME = Buffer.alloc((SAMPLE_RATE / 10) * 2);
 
 // Deepgram binds the scheme to the credential: a raw API key (BYOK) is accepted
@@ -105,7 +110,7 @@ const urlIdentity = (options) =>
   ]);
 
 class DeepgramStreaming {
-  constructor() {
+  constructor(options = {}) {
     this.ws = null;
     this.sessionId = null;
     this.isConnected = false;
@@ -132,6 +137,14 @@ class DeepgramStreaming {
     this.rewarmAttempts = 0;
     this.rewarmTimer = null;
     this.keepAliveInterval = null;
+    this.warmIdleTimeoutMs = options?.warmIdleTimeoutMs ?? WARM_IDLE_TIMEOUT_MS;
+    this._warmIdle = new WarmConnectionIdleTimer({
+      defaultTimeoutMs: this.warmIdleTimeoutMs,
+      onTimeout: () => {
+        debugLogger.debug("Deepgram warm connection idle timeout reached, closing connection");
+        this.cleanupWarmConnection();
+      },
+    });
     this.isDisconnecting = false;
     this.coldStartBuffer = [];
     this.coldStartBufferSize = 0;
@@ -230,9 +243,7 @@ class DeepgramStreaming {
     this.keepAliveInterval = setInterval(() => {
       if (target && target.readyState === WebSocket.OPEN) {
         try {
-          // Warm connections send silence audio — Deepgram's net0001 idle timeout
-          // only resets on audio data, not KeepAlive messages, for pre-audio sessions.
-          // Active connections use KeepAlive JSON (audio flow already resets the timer).
+          // KeepAlive also prevents idle timeouts before capture starts sending audio.
           target.send(isWarm ? SILENCE_FRAME : JSON.stringify({ type: "KeepAlive" }));
         } catch (err) {
           debugLogger.debug("Deepgram keep-alive failed", { error: err.message });
@@ -258,6 +269,24 @@ class DeepgramStreaming {
     }
   }
 
+  get warmIdleTimer() {
+    return this._warmIdle.timer;
+  }
+
+  startWarmIdleTimer(timeoutMs) {
+    this._warmIdle.start(timeoutMs);
+  }
+
+  stopWarmIdleTimer() {
+    this._warmIdle.stop();
+  }
+
+  resetWarmIdleTimer(timeoutMs) {
+    if (this.hasWarmConnection()) {
+      this._warmIdle.start(timeoutMs);
+    }
+  }
+
   async warmup(options = {}) {
     const { token } = options;
     if (!token) {
@@ -266,6 +295,9 @@ class DeepgramStreaming {
 
     this.adoptMode(options);
     if (this.warmConnection) {
+      if (this.warmConnectionReady) {
+        this.resetWarmIdleTimer(options.idleTimeoutMs);
+      }
       debugLogger.debug(
         this.warmConnectionReady
           ? "Deepgram connection already warm"
@@ -309,6 +341,11 @@ class DeepgramStreaming {
         }
         this.startKeepAlive();
         this.scheduleProactiveRefresh();
+        if (Object.prototype.hasOwnProperty.call(options, "_warmIdleDeadline")) {
+          this._warmIdle.armUntil(options._warmIdleDeadline);
+        } else {
+          this.startWarmIdleTimer(options.idleTimeoutMs);
+        }
         debugLogger.debug("Deepgram connection warmed up", {
           sessionId: this.warmSessionId,
           via: meta.via || "unknown",
@@ -370,9 +407,11 @@ class DeepgramStreaming {
           }
           return;
         }
-        this.stopKeepAlive();
         const wasReady = this.warmConnectionReady;
         const savedOptions = this.warmConnectionOptions ? { ...this.warmConnectionOptions } : null;
+        // Read before cleanupWarmConnection() clears the idle timer so a server-side drop
+        // keeps the original idle deadline instead of resetting to a fresh window.
+        const idleDeadline = this._warmIdle.expiresAt;
         debugLogger.debug("Deepgram warm connection closed", {
           wasReady,
           code,
@@ -384,8 +423,11 @@ class DeepgramStreaming {
           reject(new Error(`Deepgram warmup connection closed (code: ${code})`));
           return;
         }
-        if (wasReady && savedOptions) {
-          this.warmConnectionOptions = savedOptions;
+        if (wasReady && savedOptions && !this._warmIdle.hasExpired(idleDeadline)) {
+          this.warmConnectionOptions =
+            idleDeadline !== null
+              ? { ...savedOptions, _warmIdleDeadline: idleDeadline }
+              : savedOptions;
           this.scheduleRewarm();
         }
       });
@@ -402,6 +444,10 @@ class DeepgramStreaming {
     }
     if (!this.warmConnectionOptions) {
       debugLogger.debug("Deepgram cannot re-warm: no saved options");
+      return;
+    }
+    if (this._warmIdle.hasExpired(this.warmConnectionOptions._warmIdleDeadline)) {
+      debugLogger.debug("Deepgram warm connection idle window expired, skipping re-warm");
       return;
     }
 
@@ -423,6 +469,10 @@ class DeepgramStreaming {
         debugLogger.debug("Deepgram cannot re-warm: options dropped before the timer fired");
         return;
       }
+      if (this._warmIdle.hasExpired(savedOptions._warmIdleDeadline)) {
+        debugLogger.debug("Deepgram warm connection idle window expired, skipping re-warm");
+        return;
+      }
 
       let token = this.getCachedToken();
       if (!token && this.tokenRefreshFn) {
@@ -437,6 +487,9 @@ class DeepgramStreaming {
       }
       if (!token) {
         debugLogger.debug("Deepgram cannot re-warm: no valid token");
+        return;
+      }
+      if (this.isConnected || this._warmIdle.hasExpired(savedOptions._warmIdleDeadline)) {
         return;
       }
 
@@ -454,7 +507,8 @@ class DeepgramStreaming {
       if (!this.hasWarmConnection() || this.isConnected) return;
 
       const savedOptions = this.warmConnectionOptions ? { ...this.warmConnectionOptions } : null;
-      if (!savedOptions || !this.tokenRefreshFn) return;
+      const idleDeadline = this._warmIdle.expiresAt;
+      if (!savedOptions || !this.tokenRefreshFn || this._warmIdle.hasExpired(idleDeadline)) return;
 
       let newToken;
       try {
@@ -465,13 +519,17 @@ class DeepgramStreaming {
         });
         return;
       }
-      if (!newToken || this.isConnected) return;
+      if (!newToken || this.isConnected || this._warmIdle.hasExpired(idleDeadline)) return;
 
       debugLogger.debug("Deepgram rotating warm connection with fresh token");
       this.cleanupWarmConnection();
       this.cacheToken(newToken);
       this.rewarmAttempts = 0;
-      this.warmup({ ...savedOptions, token: newToken }).catch((err) => {
+      const nextOptions =
+        idleDeadline !== null
+          ? { ...savedOptions, token: newToken, _warmIdleDeadline: idleDeadline }
+          : { ...savedOptions, token: newToken };
+      this.warmup(nextOptions).catch((err) => {
         debugLogger.debug("Deepgram proactive re-warm failed", { error: err.message });
       });
     }, refreshDelay);
@@ -491,8 +549,12 @@ class DeepgramStreaming {
     }
 
     this.stopKeepAlive();
+    this.stopWarmIdleTimer();
     clearTimeout(this.proactiveRefreshTimer);
     this.proactiveRefreshTimer = null;
+    clearTimeout(this.rewarmTimer);
+    this.rewarmTimer = null;
+    this.rewarmAttempts = 0;
 
     this.ws = this.warmConnection;
     this.isConnected = true;
@@ -539,15 +601,19 @@ class DeepgramStreaming {
 
   cleanupWarmConnection() {
     this.stopKeepAlive();
+    this.stopWarmIdleTimer();
     clearTimeout(this.proactiveRefreshTimer);
     this.proactiveRefreshTimer = null;
+    clearTimeout(this.rewarmTimer);
+    this.rewarmTimer = null;
     if (this.warmConnection) {
+      const socket = this.warmConnection;
+      this.warmConnection = null;
       try {
-        this.warmConnection.close();
+        socket.close();
       } catch (err) {
         // Ignore
       }
-      this.warmConnection = null;
     }
     this.warmConnectionReady = false;
     this.warmConnectionOptions = null;
@@ -643,6 +709,7 @@ class DeepgramStreaming {
     };
     this.accumulatedText = "";
     this.finalSegments = [];
+    this.sessionStartedAt = null;
     this.audioBytesSent = 0;
     this.resultsReceived = 0;
     this.connectionLossNotified = false;
@@ -690,22 +757,36 @@ class DeepgramStreaming {
 
       this.connectionTimeout = setTimeout(() => {
         this.cleanup();
-        reject(new Error("Deepgram WebSocket connection timeout"));
+        reject(connectTimeoutError("Deepgram WebSocket connection timeout"));
       }, WEBSOCKET_TIMEOUT_MS);
 
-      this.ws = new WebSocket(url, {
+      const socket = new WebSocket(url, {
         headers: { Authorization: authorizationHeader(this.mode, token) },
       });
+      this.ws = socket;
 
-      this.ws.on("open", () => {
+      socket.on("open", () => {
+        if (this.ws !== socket) return;
         debugLogger.debug("Deepgram WebSocket connected");
+        // Deepgram may send nothing until audio arrives, while meeting capture
+        // waits for connect(). Start keep-alive now to cover slow capture setup.
+        this.isConnected = true;
+        clearTimeout(this.connectionTimeout);
+        this.connectionTimeout = null;
+        this.startKeepAlive(this.ws);
+        this.pendingResolve?.();
+        this.pendingResolve = null;
+        this.pendingReject = null;
       });
 
-      this.ws.on("message", (data) => {
+      socket.on("message", (data) => {
+        if (this.ws !== socket) return;
         this.handleMessage(data);
       });
 
-      this.ws.on("error", (error) => {
+      socket.on("error", (error) => {
+        if (this.ws !== socket) return;
+        tagWebSocketError(error);
         const wasActive = this.isConnected;
         debugLogger.error("Deepgram WebSocket error", { error: error.message });
         // Invalidate cached token on auth failure so next attempt fetches fresh
@@ -726,7 +807,8 @@ class DeepgramStreaming {
         }
       });
 
-      this.ws.on("close", (code, reason) => {
+      socket.on("close", (code, reason) => {
+        if (this.ws !== socket) return;
         const wasActive = this.isConnected;
         debugLogger.debug("Deepgram WebSocket closed", {
           code,
@@ -734,7 +816,9 @@ class DeepgramStreaming {
           wasActive,
         });
         if (this.pendingReject) {
-          this.pendingReject(new Error(`WebSocket closed before ready (code: ${code})`));
+          this.pendingReject(
+            closedBeforeReady(`WebSocket closed before ready (code: ${code})`, code)
+          );
           this.pendingReject = null;
           this.pendingResolve = null;
         }
@@ -762,26 +846,6 @@ class DeepgramStreaming {
   handleMessage(data) {
     try {
       const message = JSON.parse(data.toString());
-
-      // Resolve pending connect() promise on first valid message.
-      // With nova-3, when audio is already flowing, Deepgram may skip
-      // the Metadata message and jump straight to SpeechStarted/Results.
-      if (this.pendingResolve) {
-        this.isConnected = true;
-        this.sessionStartedAt = Date.now();
-        clearTimeout(this.connectionTimeout);
-        this.startKeepAlive(this.ws);
-        if (message.type === "Metadata") {
-          this.sessionId = message.request_id;
-        }
-        debugLogger.debug("Deepgram session started", {
-          sessionId: this.sessionId,
-          firstMessageType: message.type,
-        });
-        this.pendingResolve();
-        this.pendingResolve = null;
-        this.pendingReject = null;
-      }
 
       switch (message.type) {
         case "Metadata":
@@ -869,6 +933,11 @@ class DeepgramStreaming {
       this.stopKeepAlive();
     }
 
+    // Deepgram offsets start with PCM audio, not the earlier socket handshake.
+    if (this.audioBytesSent === 0) {
+      this.sessionStartedAt = Date.now();
+    }
+
     // Flush any audio buffered during cold start
     if (this.coldStartBuffer.length > 0) {
       debugLogger.debug("Deepgram flushing cold-start buffer", {
@@ -903,7 +972,7 @@ class DeepgramStreaming {
     return true;
   }
 
-  async disconnect(closeStream = true) {
+  async disconnect({ commit = true } = {}) {
     this._generation++;
     clearTimeout(this.livenessTimer);
     this.livenessTimer = null;
@@ -914,11 +983,24 @@ class DeepgramStreaming {
       textLength: this.accumulatedText.length,
     });
 
+    if (this.pendingReject) {
+      this.pendingReject(new Error("Realtime connection cancelled"));
+      this.pendingReject = null;
+      this.pendingResolve = null;
+      this.isDisconnecting = true;
+      const result = { text: this.accumulatedText };
+      this.cleanup();
+      this.isDisconnecting = false;
+      this.accumulatedText = "";
+      this.finalSegments = [];
+      return result;
+    }
+
     if (!this.ws) return { text: this.accumulatedText };
 
     this.isDisconnecting = true;
 
-    if (closeStream && this.ws.readyState === WebSocket.OPEN) {
+    if (commit && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: "CloseStream" }));
 
       let timeoutId;

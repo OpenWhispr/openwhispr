@@ -1,3 +1,10 @@
+import {
+  captureInferenceOwner,
+  getManagedScopeResolution,
+  refreshEnterpriseIdentityForUse,
+  subscribeInferenceRouteChange,
+} from "../../stores/enterpriseIdentityStore";
+import type { NoteItem, NoteWriteGuard } from "../../types/electron";
 import i18n from "../../i18n";
 import ReasoningService, { type AgentStreamChunk } from "../../services/ReasoningService";
 import {
@@ -22,6 +29,7 @@ import {
   isAgentAllowed,
   isConnectorsAllowed,
   isConnectorsBlockedByOrg,
+  isHostedProcessingAllowed,
   isLlmSelectionAllowed,
   isScreenContextAllowed,
   isWebSearchAllowed,
@@ -30,6 +38,13 @@ import {
 } from "../../stores/policyRules";
 import { usePolicyStore } from "../../stores/policyStore";
 import { readSkillCardRecord, SKILL_CARD_TOOLS } from "./skillCardRecord";
+import {
+  createdNoteFolder,
+  isSavingNote,
+  noteCardRecordFrom,
+  wroteNoteOrFolder,
+} from "./noteCardRecord";
+import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
 import { getUsageState } from "../../lib/usageStore";
 import { readIsSubscribed } from "../../lib/subscriptionFlag";
 import { hasConnectorPlan } from "../../utils/connectorEligibility";
@@ -41,10 +56,12 @@ import {
 } from "../../stores/connectorStatusStore";
 import {
   appendDictionarySuffix,
+  appendPlainTextResponseSuffix,
   appendScreenContextSuffix,
   buildMessageContext,
   getAgentSystemPrompt,
 } from "../../config/prompts";
+import { formatActiveWindowSuffix } from "../../utils/activeWindowContext";
 import {
   CONNECTOR_NAMES,
   calendarProviders,
@@ -69,13 +86,10 @@ import { getLlmDictionaryWords } from "../../utils/snippets";
 import { noteAttendeesContext, withoutAttendeesFence } from "../../utils/noteAttendees";
 import { FULL_TRANSCRIPT_MAX_TOKENS } from "../../utils/transcriptEvidence";
 import { createToolRegistry } from "../../services/tools";
-import {
-  createLookAtScreenTool,
-  LOOK_AT_SCREEN_PROMPT,
-} from "../../services/tools/lookAtScreenTool";
 import type { SharedDictionaryWord } from "../../services/tools/dictionaryTool";
 import { setSharedWordsHidden } from "../../services/sharedDictionaryActions";
 import { readActiveWorkspaceId } from "../../stores/workspaceStore";
+import { resolveAssistantNoteScope } from "../../lib/assistantNoteScope";
 import { selectAppliedSharedWords } from "../../utils/sharedDictionaryHints";
 import { executeTool, type ToolRegistry, type ToolResult } from "../../services/tools/ToolRegistry";
 import { createToolExecutionScope, type ToolExecutionScope } from "./toolExecutionScope";
@@ -103,6 +117,7 @@ import {
   type ToolHistory,
 } from "./historyMessages";
 import { isUnbackedClaim } from "./actionClaims";
+import { readCaretResponse } from "./caretResponse";
 import type { ContainerScope } from "../../types/chat";
 import type { NoteAttendeesRequest } from "../../types/connectors";
 import type { ConversationClaim } from "./useChatPersistence";
@@ -110,6 +125,8 @@ import {
   buildAgentRequestText,
   type AgentSelectionContext,
 } from "../../utils/agentSelectionContext";
+
+class ConversationPrivacyError extends Error {}
 
 const RAG_NOTE_LIMIT = 5;
 const RAG_NOTE_SNIPPET_LENGTH = 500;
@@ -149,7 +166,7 @@ function estimateModelSizeB(modelId: string): number {
   return match ? parseFloat(match[1]) : 0;
 }
 
-const CONNECTOR_CONNECTION_TARGETS = ["gmail", "slack", "linear", "github"] as const;
+const CONNECTOR_CONNECTION_TARGETS = ["gmail", "slack", "linear", "github", "salesforce"] as const;
 
 // What the user can connect from the chat: connectors this build can connect
 // that aren't ready, and a calendar while none is connected.
@@ -186,32 +203,42 @@ function completedActionKeys(messages: ReadonlyArray<Message>): string[] {
 // the user (their OpenWhispr address included) and rooms with find_contact's
 // rules; a failed lookup just leaves the block out.
 async function buildNoteAttendeesContext(
-  meeting: NoteAttendeesRequest | undefined
+  meeting: NoteAttendeesRequest | undefined,
+  gmailSend: boolean
 ): Promise<string> {
   if (!meeting || !window.electronAPI?.connectorNoteAttendees) return "";
   try {
     const result = await window.electronAPI.connectorNoteAttendees(meeting);
-    return noteAttendeesContext(result?.attendees ?? []);
+    return noteAttendeesContext(result?.attendees ?? [], { gmailSend });
   } catch {
     return "";
   }
 }
 
-async function buildRAGContext(userText: string, scope?: ContainerScope): Promise<string> {
+// Notes from the turn's scope only (the same spaces its tools read), within the container when
+// the chat has one.
+async function buildRAGContext(
+  userText: string,
+  scopeSpaceIds: number[],
+  scope: ContainerScope | undefined,
+  protectNotes: (notes: ReadonlyArray<Pick<NoteItem, "id" | "space_id">>) => Promise<void>
+): Promise<string> {
   if (!window.electronAPI?.semanticSearchNotes) return "";
   try {
     const results = await window.electronAPI.semanticSearchNotes(
       userText,
       RAG_NOTE_LIMIT,
       scope?.spaceId ?? null,
-      scope?.folderId ?? null
+      scope?.folderId ?? null,
+      scopeSpaceIds
     );
     if (!results || results.length === 0) return "";
 
     const snippets = await Promise.all(
       results.map(async (r: { id: number; title: string; score?: number }) => {
         const note = await window.electronAPI.getNote(r.id);
-        if (!note) return null;
+        if (!note || !scopeSpaceIds.includes(note.space_id)) return null;
+        await protectNotes([note]);
         const content = [
           note.enhanced_content?.slice(0, RAG_NOTE_SNIPPET_LENGTH),
           note.content?.slice(0, RAG_NOTE_SNIPPET_LENGTH),
@@ -223,7 +250,8 @@ async function buildRAGContext(userText: string, scope?: ContainerScope): Promis
     );
 
     return snippets.filter(Boolean).join("\n\n");
-  } catch {
+  } catch (error) {
+    if (error instanceof ConversationPrivacyError) throw error;
     return "";
   }
 }
@@ -254,6 +282,19 @@ export interface ChatTurnOptions {
   /** Optional container scope applied to RAG and the search_notes tool (container overview chat). */
   searchScope?: ContainerScope;
   /**
+   * The note a note's chat is about. Its tools read and edit it even outside the active
+   * workspace's scope: its text is the chat's subject already. Every other note stays in scope.
+   */
+  openNoteId?: number | null;
+  /**
+   * The space of `openNote` when it isn't the note on screen but a Chat-section conversation's
+   * source note: the conversation list spans every workspace, so the note is sent only while its
+   * space is in the turn's scope (null, unknown: never). Unset, the note is always sent.
+   */
+  openNoteSpaceId?: number | null;
+  /** A saved conversation’s source, checked before any of its history reaches the model. */
+  sourceNoteId?: number;
+  /**
    * The agent chat: offer the interaction tools (questions, connect cards,
    * access, keys, settings), show and save each turn's notes (status, timing,
    * reasoning), and keep a stopped reply. Only on surfaces that render them;
@@ -265,6 +306,12 @@ export interface ChatTurnOptions {
    * policy allow them. Off unless a surface opts in: they act outside the app.
    */
   allowConnectors?: boolean;
+  /**
+   * The surface shows note cards: a note other people read (one created in a teamspace, an
+   * edit of a teamspace or shared note) is written once the user approves it there. Off, the
+   * note tools never write such a note.
+   */
+  allowNoteApprovals?: boolean;
   /**
    * Name capabilities that exist but aren't usable here, and how to turn them
    * on. Off only where the request already says what to do without them (the
@@ -287,6 +334,8 @@ export interface ChatTurnOptions {
    * with a claim this window didn't hold yet. False when another window has it.
    */
   claimConversation?: (id: number) => Promise<false | ConversationClaim>;
+  /** Main chat already holds its claim when the stream starts. */
+  holdForNoteReceipt?: ConversationClaim["holdForNoteReceipt"];
   /**
    * Saves a turn that is still running: before it streams, when it starts or
    * stops waiting on the user (a question survives the app closing, an
@@ -336,15 +385,22 @@ export interface SendToAIOptions {
   removedSkills?: string[];
   /** The app picked a skill for a model without tools; the surface shows its chip. */
   onSkillPicked?: (skill: { name: string; displayName: string }) => void;
+  /** The answer is typed at the user's caret in another app: ask for plain prose. */
+  plainTextResponse?: boolean;
   /** Per-request completion hook used to deliver a finished voice response. */
   onComplete?: (result: {
     assistantId: string;
     content: string;
     toolCalls?: ToolCallInfo[];
+    /**
+     * A finished turn (not paused at the step limit, no unbacked claim) with no
+     * question to the user and no tool that writes or sends: the reply is the whole result.
+     */
+    onlyRead: boolean;
   }) => void | Promise<void>;
   /**
    * Regenerates this reply in place (same message, same saved row) instead of
-   * adding one. The sends it made stay on it: the conversation never forgets them.
+   * adding one. Sends and completed note writes stay with the reply.
    */
   replaceMessage?: Message;
   /** A regenerate that failed before anything new: its old reply is back, and the caller can say so. */
@@ -397,8 +453,9 @@ export function createChatTurnEngine(
   const cancel = ({ explicit }: { explicit: boolean }): void => {
     stops += 1;
     if (!current) return;
-    // Leaving after Stop must not turn a discarded answer back into one worth saving.
-    current.explicit ||= explicit;
+    // The first stop decides whether this turn was explicitly discarded (Stop)
+    // or implicitly fenced/detached (route change, leaving a note, unmount).
+    if (!current.controller.signal.aborted) current.explicit = explicit;
     current.controller.abort();
     current.scope.abort();
     current.clearTimers();
@@ -413,19 +470,32 @@ export function createChatTurnEngine(
     allMessages: Message[],
     options?: SendToAIOptions
   ): Promise<void> => {
+    // Stop releases the stream immediately. A write already approved still owns its
+    // reply row until it reports, so a replacement must not start in that interval.
+    if (
+      options?.replaceMessage &&
+      isSavingNote(options.replaceMessage, useNoteApprovalStore.getState().entries)
+    ) {
+      return;
+    }
     cancel({ explicit: true });
+    const turnOptions = getOptions();
+    const routeScope = turnOptions.inferenceScope ?? "chatIntelligence";
+    const sameRoute = captureInferenceOwner(routeScope);
     const sendNumber = ++latestSend;
     const stopsAtStart = stops;
-    const { claimConversation } = getOptions();
+    const pendingWriteGuard = window.electronAPI.getNoteWriteGuard?.().catch(() => null);
+    const { claimConversation } = turnOptions;
     const claim =
       options?.conversationId != null && claimConversation
         ? await claimConversation(options.conversationId)
         : undefined;
     if (claim === false) {
-      options?.onReplaceFailed?.();
+      if (ownerCurrent()) options?.onReplaceFailed?.();
       return;
     }
-    if (sendNumber !== latestSend || stops !== stopsAtStart) {
+    const holdForNoteReceipt = claim?.holdForNoteReceipt ?? turnOptions.holdForNoteReceipt;
+    if (!sameRoute() || !ownerCurrent() || sendNumber !== latestSend || stops !== stopsAtStart) {
       // A newer send holds the same claim now, and gives it back when it ends.
       if (sendNumber === latestSend) await claim?.release();
       return;
@@ -481,6 +551,11 @@ export function createChatTurnEngine(
       clearTimers,
     };
     current = control;
+    // Leaving the managed route stops the turn like an unmount, so its partial
+    // reply is kept: the conversation belongs to the account, which is unchanged.
+    const offRouteChange = subscribeInferenceRouteChange(() => {
+      if (current === control && !sameRoute()) cancel({ explicit: false });
+    }, routeScope);
     const isCurrent = (): boolean => current === control && ownerCurrent();
     const cancelled = (): boolean => control.controller.signal.aborted || !ownerCurrent();
     const setMessages: ChatTurnSink["setMessages"] = (update) => {
@@ -518,17 +593,51 @@ export function createChatTurnEngine(
       inferenceScope = "chatIntelligence",
       allowInteractions = false,
       allowConnectors = false,
+      allowNoteApprovals = false,
       nameUnavailableCapabilities = true,
       productHelpEnabled = true,
       skillsEnabled = false,
       onStreamComplete,
       onTurnCheckpoint,
-    } = getOptions();
+    } = turnOptions;
+    // Capture the account before any note reads. Every exposure rechecks main's
+    // ownership; a cancelled or switched conversation never receives the result.
+    const accountScope =
+      options?.conversationId != null
+        ? window.electronAPI.getDatabaseAccountScope?.().catch(() => undefined)
+        : undefined;
+    const getWriteGuard = async (): Promise<NoteWriteGuard | undefined> => {
+      const guard = await pendingWriteGuard;
+      if (cancelled() || (!guard && (pendingWriteGuard || options?.conversationId != null))) {
+        throw new Error("Note write account could not be verified");
+      }
+      return guard ?? undefined;
+    };
+    const protectNotes = async (
+      notes: ReadonlyArray<Pick<NoteItem, "id" | "space_id">>,
+      deviceOnly = false
+    ): Promise<void> => {
+      if (options?.conversationId == null || (!notes.length && !deviceOnly)) return;
+      const expected = await accountScope;
+      if (cancelled() || !expected)
+        throw new ConversationPrivacyError("Conversation privacy could not be verified");
+      const result = await window.electronAPI
+        .protectConversation?.(
+          options.conversationId,
+          notes.map(({ id, space_id }) => ({ id, space_id })),
+          deviceOnly,
+          expected.accountId
+        )
+        .catch(() => undefined);
+      if (!result?.success || cancelled())
+        throw new ConversationPrivacyError("Conversation privacy could not be saved");
+    };
     const t = i18n.t.bind(i18n);
     let carriedSkillNames: ReadonlySet<string> = new Set();
     try {
       if (!cancelled()) await runSend();
     } finally {
+      offRouteChange();
       toolScope.abort();
       flushPendingContent();
       setAgentState("idle");
@@ -549,7 +658,17 @@ export function createChatTurnEngine(
           },
         ]);
       };
-      const currentOpenNote = getOptions().openNote;
+      const refresh = refreshEnterpriseIdentityForUse();
+      if (refresh) {
+        try {
+          await refresh;
+        } catch (err) {
+          if (err instanceof Error && err.name === "AbortError") return;
+          throw err;
+        }
+        if (cancelled()) return;
+      }
+      const currentOpenNote = turnOptions.openNote;
       const settings = getSettings();
       const { config: llmConfig, attachScreenContext } = resolveChatStreamingInference(settings, {
         inferenceScope,
@@ -562,6 +681,15 @@ export function createChatTurnEngine(
           : null;
       const llmMode = llmConfig.mode || "openwhispr";
       const policyState = usePolicyStore.getState();
+      if (!isAgentAllowed(policyState)) {
+        answerWithLine(t("common.policyAgentRestricted"));
+        return;
+      }
+      const managedScope = getManagedScopeResolution(inferenceScope, settings.enterpriseSetupMode);
+      if (managedScope.kind === "error") {
+        answerWithLine(managedScope.messageKey ? t(managedScope.messageKey) : managedScope.message);
+        return;
+      }
       const policyProvider =
         llmMode === "openwhispr"
           ? "openwhispr"
@@ -569,20 +697,15 @@ export function createChatTurnEngine(
             ? "local"
             : llmConfig.provider;
       if (
-        !isAgentAllowed(policyState) ||
         !isLlmSelectionAllowed(policyState, {
           mode: llmMode,
           provider: policyProvider,
           model: llmConfig.model,
         })
       ) {
-        const agentAllowed = isAgentAllowed(policyState);
-        const refusal =
-          agentAllowed && llmMode === "local" ? localChoiceRefusal(policyState, "llm") : null;
+        const refusal = llmMode === "local" ? localChoiceRefusal(policyState, "llm") : null;
         answerWithLine(
-          !agentAllowed
-            ? t("common.policyAgentRestricted")
-            : t(refusal?.messageKey ?? "common.policyAiProcessingRestricted"),
+          t(refusal?.messageKey ?? "common.policyAiProcessingRestricted"),
           refusal ? { settingsTarget: refusal.settingsTarget } : undefined
         );
         return;
@@ -634,24 +757,45 @@ export function createChatTurnEngine(
             (ref) => ref.builtin || !removedSkills.has(ref.name)
           )
         : [];
+      const scope = turnOptions.searchScope;
+      // Refresh active skills and resolve note scope in parallel to save an IPC hop.
+      const [, noteScope] = await Promise.all([
+        skillsEnabled ? refreshSkills() : Promise.resolve(),
+        resolveAssistantNoteScope(),
+      ]);
       if (skillsEnabled) {
-        // Read fresh: a skill switched off or edited since the last send is never offered.
-        await refreshSkills();
         usableSkills = useSkillsStore
           .getState()
           .skills.filter((skill) => skill.enabled && skill.valid);
         offeredSkills = usableSkills.filter((skill) => !removedSkills.has(skill.name));
       }
-
-      const scope = getOptions().searchScope;
+      const scopeSpaceIds = noteScope.spaceIds;
+      if (cancelled()) return;
+      const { openNoteSpaceId, sourceNoteId } = turnOptions;
+      if (sourceNoteId != null) {
+        const note = await window.electronAPI.getNote?.(sourceNoteId);
+        if (cancelled()) return;
+        if (note && !scopeSpaceIds.includes(note.space_id)) {
+          throw new Error("This conversation’s source note is outside the active workspace");
+        }
+      }
+      const groundingNote =
+        openNoteSpaceId === undefined ||
+        (openNoteSpaceId !== null && scopeSpaceIds.includes(openNoteSpaceId))
+          ? currentOpenNote
+          : undefined;
       const policy = usePolicyStore.getState();
       const calendarConnected = selectCalendarConnected(settings);
+      const managedAnthropic = llmMode === "enterprise" && llmConfig.provider === "anthropic";
+      // Policy rules already gate hosted web search (including Anthropic-only
+      // workspaces via keepsTextOffHostedProcessing) and connectors.
       const webSearchEnabled = isWebSearchAllowed(policy);
       const connectorPlan = hasConnectorPlan(getUsageState(), readIsSubscribed());
       const connectorsAvailable =
         allowConnectors && settings.isSignedIn && connectorPlan && isConnectorsAllowed(policy);
       let registry: ToolRegistry | null = null;
       let connectorsOffered = false;
+      let draftsSendFromGmail = false;
       let interactions: InteractionToolOptions | undefined;
       if (supportsTools) {
         // The first send in a window must not miss a connector that is already connected.
@@ -667,10 +811,13 @@ export function createChatTurnEngine(
                 connectorsAvailable,
                 calendarConnected,
               }),
-              missingKeyProviders: API_KEY_PROVIDERS.filter(
-                (provider) =>
-                  !settings[`${provider}ApiKey`] && isApiKeySetupAllowed(provider, inferenceScope)
-              ),
+              missingKeyProviders: managedAnthropic
+                ? []
+                : API_KEY_PROVIDERS.filter(
+                    (provider) =>
+                      isApiKeySetupAllowed(provider, inferenceScope) &&
+                      !settings[`${provider}ApiKey`]
+                  ),
               // A screenshot reaches a BYOK model that can see; Cloud's chat
               // path doesn't route images yet.
               screenAccess:
@@ -697,13 +844,21 @@ export function createChatTurnEngine(
             }
           : undefined;
         connectorsOffered = connectors !== undefined;
+        draftsSendFromGmail = connectors?.emailDraftTarget === "gmailSend";
         const creatorAttached = Boolean(options?.attachedSkill?.builtin);
         const keepNotesUnchanged = !!options?.keepNotesUnchanged;
         registry = createToolRegistry({
           isSignedIn: settings.isSignedIn,
+          cloudBackupEnabled:
+            (!managedAnthropic || isHostedProcessingAllowed(policy)) && settings.cloudBackupEnabled,
           calendarConnected,
-          cloudBackupEnabled: settings.cloudBackupEnabled,
           searchScope: scope,
+          scopeSpaceIds,
+          protectNotes,
+          getWriteGuard,
+          privateWorkspaceId: noteScope.privateWorkspaceId,
+          privateCreationAllowed: noteScope.privateCreationAllowed,
+          openNoteId: turnOptions.openNoteId,
           webSearchEnabled,
           productHelpEnabled,
           vocabulary: {
@@ -717,6 +872,7 @@ export function createChatTurnEngine(
           },
           connectors,
           keepNotesUnchanged,
+          noteApprovals: allowNoteApprovals,
           interactions,
           skills: skillsEnabled
             ? {
@@ -832,11 +988,34 @@ export function createChatTurnEngine(
         options?.onSkillPicked?.({ name: picked.name, displayName: picked.displayName });
       }
 
-      // A note's chat is about its note: other notes up front would compete with
-      // it, and search_notes still reaches them when it doesn't answer.
+      if (groundingNote) {
+        const noteId = turnOptions.openNoteId ?? turnOptions.sourceNoteId;
+        if (noteId != null) {
+          const note = await window.electronAPI.getNote(noteId);
+          if (!note) throw new Error("Conversation source note is unavailable");
+          await protectNotes([note]);
+        } else {
+          // A caller providing raw local context without its source cannot prove
+          // it is team content. Demos without a persisted conversation are exempt.
+          await protectNotes([], true);
+        }
+      }
+      if (turnOptions.noteContext) await protectNotes([], true);
+      if (cancelled()) return;
+
+      // A note's chat is about its note, and a screenshot-grounded voice-assistant
+      // command already has search_notes callable on demand without blocking on
+      // local embedding + Qdrant before the stream starts.
+      const skipAutomaticRag =
+        Boolean(groundingNote) ||
+        (inferenceScope === "dictationAgent" &&
+          Boolean(requestedAttachment) &&
+          Boolean(registry?.get("search_notes")));
       const [ragContext, attendeesContext] = await Promise.all([
-        currentOpenNote ? "" : buildRAGContext(userText, scope),
-        connectorsOffered ? buildNoteAttendeesContext(getOptions().noteMeeting) : "",
+        skipAutomaticRag ? "" : buildRAGContext(userText, scopeSpaceIds, scope, protectNotes),
+        connectorsOffered
+          ? buildNoteAttendeesContext(turnOptions.noteMeeting, draftsSendFromGmail)
+          : "",
       ]);
       if (cancelled()) return;
       // A transcript too long for the model is read through get_note, except
@@ -846,16 +1025,16 @@ export function createChatTurnEngine(
           ? FULL_TRANSCRIPT_MAX_TOKENS[contextTier]
           : Infinity;
       const currentNote: OpenNoteContext =
-        typeof currentOpenNote === "function"
-          ? currentOpenNote(maxTranscriptTokens)
-          : { text: currentOpenNote ?? "", transcriptPreview: false };
+        typeof groundingNote === "function"
+          ? groundingNote(maxTranscriptTokens)
+          : { text: groundingNote ?? "", transcriptPreview: false };
       // Only main's attendee block may carry its fence: note text and search
       // results can't fake a second list.
       const openNoteContext = [withoutAttendeesFence(currentNote.text), attendeesContext]
         .filter(Boolean)
         .join("\n\n");
       const libraryContext = [
-        withoutAttendeesFence(getOptions().noteContext ?? ""),
+        withoutAttendeesFence(turnOptions.noteContext ?? ""),
         withoutAttendeesFence(ragContext),
       ]
         .filter(Boolean)
@@ -868,37 +1047,21 @@ export function createChatTurnEngine(
           : !isCloudAgent && (isLocalProvider || isLanAgent || isCustomAgent)
             ? "text"
             : "parts";
-      // In the agent window, a Cloud screenshot is read through look_at_screen
-      // instead of riding with the request: the API sends any request with an
-      // image to its vision model, so small talk would switch models and see
-      // the screen.
-      const cloudScreen =
-        requestedAttachment && isCloudAgent
-          ? { data: requestedAttachment.image, mediaType: requestedAttachment.mediaType }
-          : null;
-      const lookAtScreen =
-        cloudScreen && registry && allowInteractions
-          ? createLookAtScreenTool((question) =>
-              ReasoningService.askAboutScreen(
-                question,
-                cloudScreen,
-                LOOK_AT_SCREEN_PROMPT,
-                toolScope.signal
-              )
-            )
-          : null;
-      const offeredTools = registry
-        ? [...registry.getAll(), ...(lookAtScreen ? [lookAtScreen] : [])]
-        : undefined;
+      const offeredTools = registry?.getAll();
+      const requireCaretDisposition = Boolean(
+        options?.plainTextResponse && !registry?.get("ask_user")
+      );
       // The user's dictionary rides on every conversation so replies use their
       // jargon — same suffix the dictation prompts carry.
       let systemPrompt = appendDictionarySuffix(
         getAgentSystemPrompt(offeredTools, {
-          unavailable: nameUnavailableCapabilities ? unavailable : [],
+          // An answer typed into another app carries no hint about what to connect.
+          unavailable:
+            nameUnavailableCapabilities && !options?.plainTextResponse ? unavailable : [],
           ...(toolHistory !== "none" ? { toolHistory } : {}),
           openNote: openNoteContext || undefined,
           openNoteTranscriptPreview: currentNote.transcriptPreview,
-          userName: getOptions().userName,
+          userName: turnOptions.userName,
           writingStyle: settings.toneStyleEnabled ? { tones: settings.toneStyles } : undefined,
           skillCatalog: registry?.get("load_skill")
             ? buildSkillCatalog(offeredSkills, SKILL_CATALOG_MAX_TOKENS[contextTier])
@@ -956,17 +1119,30 @@ export function createChatTurnEngine(
           : message
       );
 
-      // A screenshot the resolver kept rides with the command it came with:
-      // BYOK models get it as an image part, the cloud agent (outside the
-      // agent window's look_at_screen) as a dedicated field the server
-      // vision-routes. A dropped one costs nothing but the image — the
-      // command still runs.
+      // A screenshot the resolver kept rides on the first request of the
+      // command it came with, so the answer needs no extra model calls: BYOK
+      // models get it as an image part, the cloud agent as a dedicated field
+      // the server vision-routes. A dropped one costs nothing but the image —
+      // the command still runs.
       const attachment = requestedAttachment && !isCloudAgent ? requestedAttachment : null;
-      const cloudScreenContext = lookAtScreen ? null : cloudScreen;
-      if (requestedAttachment && !lookAtScreen) {
+      const cloudScreenContext =
+        requestedAttachment && isCloudAgent
+          ? { data: requestedAttachment.image, mediaType: requestedAttachment.mediaType }
+          : null;
+      let textOnlySystemPrompt = systemPrompt;
+      if (requestedAttachment) {
         // Either way it needs its grounding instruction, as the dictation path
         // pairs the suffix with an attached image.
-        systemPrompt = appendScreenContextSuffix(systemPrompt, settings.uiLanguage);
+        systemPrompt =
+          appendScreenContextSuffix(systemPrompt, settings.uiLanguage) +
+          formatActiveWindowSuffix(requestedAttachment.activeWindow);
+      }
+      if (options?.plainTextResponse) {
+        systemPrompt = appendPlainTextResponseSuffix(systemPrompt, requireCaretDisposition);
+        textOnlySystemPrompt = appendPlainTextResponseSuffix(
+          textOnlySystemPrompt,
+          requireCaretDisposition
+        );
       }
       if (attachment) {
         transformLastUserMessage(history, (message) => ({
@@ -983,14 +1159,41 @@ export function createChatTurnEngine(
       const replaced = options?.replaceMessage;
       const assistantId = replaced?.id ?? crypto.randomUUID();
       let turn: AssistantTurn = { startedAt: Date.now(), status: "running" };
-      let toolCalls: ToolCallInfo[] = replaced?.toolCalls?.filter((call) => call.actionKey) ?? [];
+      let toolCalls: ToolCallInfo[] =
+        replaced?.toolCalls?.filter((call) => call.actionKey || wroteNoteOrFolder(call)) ?? [];
       const carriedCallCount = toolCalls.length;
-      // Providers can reuse an earlier request's IDs; its receipts keep their own.
-      const carriedCallIds = new Map(toolCalls.map((call) => [call.id, crypto.randomUUID()]));
-      const currentToolCallId = (id: string): string => carriedCallIds.get(id) ?? id;
+      // A replacement keeps the message ID. Give its calls fresh keys so a provider
+      // reusing an ID can't overwrite a receipt or display an earlier declined card.
+      const replacementIds = new Map<string, string>();
+      const currentToolCallId = (id: string): string => {
+        if (!replaced) return id;
+        const key = replacementIds.get(id) ?? crypto.randomUUID();
+        replacementIds.set(id, key);
+        return key;
+      };
+      const toolContext = (id: string, signal?: AbortSignal) => {
+        const toolCallId = currentToolCallId(id);
+        const context = toolScope.createContext({ messageId: assistantId, toolCallId, signal });
+        context.holdForNoteReceipt = holdForNoteReceipt;
+        return context;
+      };
       let reasoning = "";
       let rawContent = "";
       let fullContent = "";
+      const renderedAnswers = new Map<string, string>();
+      const modelContent = (): string =>
+        withoutEchoedToolTrace(
+          requireCaretDisposition ? readCaretResponse(rawContent).content : rawContent
+        );
+      // A tool's rendered evidence follows the model's own words, kept whole so
+      // a card placed in them (textOffset) never lands inside it. A rule sets
+      // the evidence apart, so nothing the model wrote reads as part of it.
+      const responseContent = (): string => {
+        const text = modelContent();
+        if (!renderedAnswers.size) return text;
+        const answers = [...renderedAnswers.values()].join("\n\n---\n\n");
+        return text.trim() ? `${text}\n\n---\n\n${answers}` : answers;
+      };
       // A tool may report before the stream shows its call (it can ask the
       // user at once), so what it reports waits here for the call.
       const annotations = new Map<string, Partial<ToolCallInfo>>();
@@ -1102,12 +1305,20 @@ export function createChatTurnEngine(
       };
 
       const recordExecutedResult = (id: string, result: ToolResult): void => {
-        if (cancelled()) {
-          const call = toolCalls.find((call) => call.id === id);
-          if (call && !SKILL_CARD_TOOLS.has(call.name)) return;
+        // Evidence tools own their answer: a later model paraphrase must not replace verified facts.
+        if (!cancelled() && ownerCurrent() && result.success && result.renderedAnswer) {
+          renderedAnswers.set(result.renderedAnswer.key, result.renderedAnswer.content);
+          fullContent = responseContent();
+          scheduleContentFlush();
         }
+        // Stop withdraws a pending card, but a save in progress can still succeed or fail.
+        const current = toolCalls.find((call) => call.id === id);
+        const name = current?.name;
+        const noteCard = name && result.success ? noteCardRecordFrom(name, result.data) : null;
         const metadata =
-          result.success && result.data && typeof result.data === "object"
+          (result.success || (name && createdNoteFolder(name, result.data))) &&
+          result.data &&
+          typeof result.data === "object"
             ? (result.data as ToolCallInfo["metadata"])
             : undefined;
         const patch: Partial<ToolCallInfo> = {
@@ -1116,10 +1327,13 @@ export function createChatTurnEngine(
           ...(metadata && !isQueryResultData(metadata) ? { metadata } : {}),
           ...(result.success ? {} : { failed: true }),
         };
+        const noteReceipt = noteCard || (current && wroteNoteOrFolder({ ...current, ...patch }));
+        if (noteReceipt && !result.success) patch.status = "error";
+        if (cancelled() && name && !SKILL_CARD_TOOLS.has(name) && !noteReceipt) return;
         turnHooks.annotate?.(id, patch);
         const call = toolCalls.find((call) => call.id === id);
-        // Stop can discard a partial answer, but cannot undo a skill already saved.
-        if (call && readSkillCardRecord(call)?.status === "saved") {
+        // Keep the settled receipt even if Stop discards the partial answer or already saved it.
+        if (call && (noteReceipt || readSkillCardRecord(call)?.status === "saved")) {
           save(
             options?.persistAssistantMessage ?? onTurnCheckpoint ?? onStreamComplete,
             allowInteractions ||
@@ -1193,6 +1407,7 @@ export function createChatTurnEngine(
       let afterToolCall = false;
       let reasoningAfterToolCall = false;
       let stepLimitReached = false;
+      let finishReason: string | undefined;
       // Where the text of the step now streaming starts, so an answer asked
       // again (an unbacked claim) can be withdrawn.
       let stepTextStart = 0;
@@ -1203,7 +1418,7 @@ export function createChatTurnEngine(
       const replaceAskedReply = (): void => {
         if (askedAgainFrom === null) return;
         rawContent = rawContent.slice(0, askedAgainFrom);
-        fullContent = withoutEchoedToolTrace(rawContent);
+        fullContent = responseContent();
         afterToolCall = true;
         askedAgainFrom = null;
       };
@@ -1248,8 +1463,7 @@ export function createChatTurnEngine(
         if (isCloudAgent) {
           const executeToolCall = registry
             ? async (name: string, argsJson: string, toolCallId: string) => {
-                const tool =
-                  registry.get(name) ?? (name === lookAtScreen?.name ? lookAtScreen : undefined);
+                const tool = registry.get(name);
                 if (!tool)
                   return {
                     data: `Unknown tool: ${name}`,
@@ -1266,14 +1480,8 @@ export function createChatTurnEngine(
                     isError: true,
                   };
                 }
-                const result = await executeTool(
-                  tool,
-                  args,
-                  toolScope.createContext({
-                    messageId: assistantId,
-                    toolCallId: currentToolCallId(toolCallId),
-                  }),
-                  (result) => recordExecutedResult(currentToolCallId(toolCallId), result)
+                const result = await executeTool(tool, args, toolContext(toolCallId), (result) =>
+                  recordExecutedResult(currentToolCallId(toolCallId), result)
                 );
                 const data = result.success
                   ? typeof result.data === "string"
@@ -1303,24 +1511,18 @@ export function createChatTurnEngine(
                 parameters: t.parameters,
               })),
               executeToolCall,
-              ...(cloudScreenContext ? { screenContext: cloudScreenContext } : {}),
+              ...(cloudScreenContext
+                ? { screenContext: cloudScreenContext, textOnlySystemPrompt }
+                : {}),
               isUnbackedClaim: isUnbacked,
             },
             control.controller.signal
           );
         } else {
-          const aiTools = registry?.toAISDKFormat(
-            (toolCallId, abortSignal) =>
-              toolScope.createContext({
-                messageId: assistantId,
-                toolCallId: currentToolCallId(toolCallId),
-                signal: abortSignal,
-              }),
-            (id, text, result) => {
-              toolDisplayTexts.set(currentToolCallId(id), text);
-              recordExecutedResult(currentToolCallId(id), result);
-            }
-          );
+          const aiTools = registry?.toAISDKFormat(toolContext, (id, text, result) => {
+            toolDisplayTexts.set(currentToolCallId(id), text);
+            recordExecutedResult(currentToolCallId(id), result);
+          });
           stream = ReasoningService.processTextStreamingAI(
             llmMessages,
             llmConfig.model,
@@ -1357,7 +1559,7 @@ export function createChatTurnEngine(
             if (afterToolCall && rawContent && !/\s$/.test(rawContent)) rawContent += "\n\n";
             afterToolCall = false;
             rawContent += chunk.text;
-            fullContent = withoutEchoedToolTrace(rawContent);
+            fullContent = responseContent();
             scheduleContentFlush();
           } else if (chunk.type === "reasoning") {
             if (reasoningAfterToolCall && reasoning && !/\s$/.test(reasoning)) reasoning += "\n\n";
@@ -1390,11 +1592,10 @@ export function createChatTurnEngine(
                 {
                   id: currentToolCallId(call.id),
                   name: call.name,
-                  // A question to look_at_screen can quote an earlier read.
-                  arguments: call.name === lookAtScreen?.name ? "{}" : call.arguments,
+                  arguments: call.arguments,
                   status: "executing",
                   startedAt: Date.now(),
-                  textOffset: fullContent.length,
+                  textOffset: modelContent().length,
                   ...annotations.get(currentToolCallId(call.id)),
                 },
               ];
@@ -1428,6 +1629,7 @@ export function createChatTurnEngine(
             setAgentState("streaming");
             completeToolActivity();
           } else if (chunk.type === "done") {
+            finishReason = chunk.finishReason;
             // Ended from outside the turn: it stops, rather than counting as answered.
             if (chunk.finishReason === "abort") {
               control.controller.abort();
@@ -1449,7 +1651,7 @@ export function createChatTurnEngine(
 
         const hasDeliverableContent = fullContent.trim().length > 0;
         // Visible text or a tool call of this stream; one with neither still ends in a reply.
-        const responseShown = Boolean(fullContent) || toolCalls.length > carriedCallCount;
+        const responseShown = hasDeliverableContent || toolCalls.length > carriedCallCount;
         if (!responseShown) {
           // The stream ended without a visible token or tool call (think-only
           // local model, empty completion). Show that as a reply so every
@@ -1471,10 +1673,25 @@ export function createChatTurnEngine(
 
         saveReply();
         if (hasDeliverableContent) {
+          const calls = currentToolCalls();
           await options?.onComplete?.({
             assistantId,
             content: fullContent,
-            toolCalls: currentToolCalls(),
+            toolCalls: calls,
+            // A rendered answer (a Salesforce briefing) is Markdown with
+            // citations, made to be read here, never typed into another app.
+            onlyRead:
+              renderedAnswers.size === 0 &&
+              !stepLimitReached &&
+              !unbackedClaim &&
+              finishReason === "stop" &&
+              (!requireCaretDisposition ||
+                readCaretResponse(rawContent).disposition === "answer") &&
+              (calls ?? []).every(
+                (call) =>
+                  !call.interaction &&
+                  offeredTools?.some((tool) => tool.name === call.name && tool.readOnly)
+              ),
           });
         }
       } catch (error) {
@@ -1541,7 +1758,7 @@ export function createChatTurnEngine(
               m.id === assistantId
                 ? {
                     ...m,
-                    content: `${t("agentMode.chat.errorPrefix")}: ${failure.description}`,
+                    content: `${renderedAnswers.size ? `${fullContent}\n\n` : ""}${t("agentMode.chat.errorPrefix")}: ${failure.description}`,
                     isStreaming: false,
                     toolCalls: currentToolCalls(),
                     turn: currentTurn(),

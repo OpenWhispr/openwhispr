@@ -33,6 +33,7 @@ test("safe assistant edits and atomic Undo", async (t) => {
     window: {
       electronAPI: {
         getNote: async (id) => database.getNote(id),
+        getSpaces: async () => database.getSpaces(),
         updateNote: async (id, updates, options) => database.updateNote(id, updates, options),
         getFolders: async (spaceId) => database.getFolders(spaceId),
         createFolder: async (name, spaceId) => database.createFolder(name, spaceId),
@@ -43,7 +44,9 @@ test("safe assistant edits and atomic Undo", async (t) => {
   const { syncService } = await vite.ssrLoadModule("/services/SyncService.ts");
   const pushes = [];
   t.mock.method(syncService, "debouncedPush", (...args) => pushes.push(args));
-  const { updateNoteTool } = await vite.ssrLoadModule("/services/tools/updateNoteTool.ts");
+  const { createUpdateNoteTool } = await vite.ssrLoadModule("/services/tools/updateNoteTool.ts");
+  // Made for each edit, as a turn makes it: its scope is the Private of whoever is signed in.
+  const updateNoteTool = () => createUpdateNoteTool({ spaceIds: [database.getPrivateSpaceId()] });
   const { executeTool } = await vite.ssrLoadModule("/services/tools/ToolRegistry.ts");
   const fresh = () => {
     const note = database.saveNote("Workshop", "Private notes", "meeting").note;
@@ -57,7 +60,7 @@ test("safe assistant edits and atomic Undo", async (t) => {
   };
   const tokenFor = (id) => database.getNoteUndos().find((edit) => edit.noteId === id)?.token;
   const edit = (note, updates, turn) =>
-    updateNoteTool.execute(
+    updateNoteTool().execute(
       { id: note.id, ...updates },
       turn && { messageId: turn, signal: new AbortController().signal }
     );
@@ -312,7 +315,7 @@ test("safe assistant edits and atomic Undo", async (t) => {
       // later edit would wait on it forever.
       try {
         const pending = executeTool(
-          updateNoteTool,
+          updateNoteTool(),
           { id: note.id, content: "Assistant replacement" },
           { signal: controller.signal }
         );
@@ -445,6 +448,102 @@ test("safe assistant edits and atomic Undo", async (t) => {
     assert.equal(tokenFor(note.id), undefined);
   });
 
+  await t.test(
+    "a backed-up Private note: only an unreachable server or a clean private answer skips the card",
+    async (tt) => {
+      const { NoteSharingService } = await vite.ssrLoadModule("/services/NoteSharingService.ts");
+      const backedUp = () => {
+        const note = fresh();
+        database.db
+          .prepare("UPDATE notes SET cloud_id = ? WHERE id = ?")
+          .run(`cloud-${note.id}`, note.id);
+        return database.getNote(note.id);
+      };
+      const lookup = tt.mock.method(NoteSharingService, "getShareAudienceState", async () => {
+        throw new Error("Offline");
+      });
+
+      // Offline, signed out, a 404 or a 5xx: the note stays Private and the edit saves.
+      const offline = backedUp();
+      const saved = await edit(offline, { title: "Fixed offline" });
+      assert.equal(saved.success, true);
+      assert.equal(database.getNote(offline.id).title, "Fixed offline");
+      assert.equal(lookup.mock.callCount(), 1);
+      // A move by folder name checks again after the folder lookup, with the same rule.
+      const moved = backedUp();
+      const target = database.createFolder(`Offline ${moved.id}`, moved.space_id).folder;
+      assert.equal((await edit(moved, { folder: target.name })).success, true);
+      assert.equal(database.getNote(moved.id).folder_id, target.id);
+
+      // An answer this build can't read could hide a share: it asks, which this call can't show.
+      lookup.mock.mockImplementation(async () => ({ share: { visibility: "public-ish" } }));
+      const odd = backedUp();
+      assert.equal((await edit(odd, { title: "Not without a card" })).success, false);
+      assert.equal(database.getNote(odd.id).title, odd.title);
+
+      // A share the server confirms still needs a card, which this call can't show.
+      lookup.mock.mockImplementation(async () => ({ share: { visibility: "link" } }));
+      const shared = backedUp();
+      assert.equal((await edit(shared, { title: "Not without a card" })).success, false);
+      assert.equal(database.getNote(shared.id).title, shared.title);
+    }
+  );
+
+  await t.test("the sharing lookup runs without the note lock", async (tt) => {
+    const { NoteSharingService } = await vite.ssrLoadModule("/services/NoteSharingService.ts");
+    const note = fresh();
+    database.db
+      .prepare("UPDATE notes SET cloud_id = ? WHERE id = ?")
+      .run(`cloud-${note.id}`, note.id);
+    const stalled = Promise.withResolvers();
+    let calls = 0;
+    tt.mock.method(NoteSharingService, "getShareAudienceState", () =>
+      ++calls === 1
+        ? stalled.promise
+        : Promise.resolve({
+            share: { visibility: "private" },
+            access: { my_permission: "owner", grants: [] },
+          })
+    );
+    const first = edit(database.getNote(note.id), { title: "From the slow chat" });
+    while (calls === 0) await new Promise((resolve) => setImmediate(resolve));
+    // Another chat edits the same note while the first lookup is still waiting.
+    const second = await edit(database.getNote(note.id), { content: "From the other chat" });
+    assert.equal(second.success, true);
+    assert.equal(database.getNote(note.id).content, "From the other chat");
+
+    stalled.resolve({
+      share: { visibility: "private" },
+      access: { my_permission: "owner", grants: [] },
+    });
+    assert.equal((await first).success, true);
+    const after = database.getNote(note.id);
+    assert.equal(after.title, "From the slow chat");
+    assert.equal(after.content, "From the other chat");
+  });
+
+  await t.test("a share made while the lookup ran is checked again", async (tt) => {
+    const { NoteSharingService } = await vite.ssrLoadModule("/services/NoteSharingService.ts");
+    const note = fresh();
+    database.db
+      .prepare("UPDATE notes SET cloud_id = ? WHERE id = ?")
+      .run(`cloud-${note.id}`, note.id);
+    const answers = [];
+    tt.mock.method(NoteSharingService, "getShareAudienceState", () => {
+      const reply = Promise.withResolvers();
+      answers.push(reply);
+      return reply.promise;
+    });
+    const pending = edit(database.getNote(note.id), { title: "Too late" });
+    while (answers.length === 0) await new Promise((resolve) => setImmediate(resolve));
+    // Shared from this device meanwhile: its local state now reads shared.
+    database.db.prepare("UPDATE notes SET share_token = 'tok' WHERE id = ?").run(note.id);
+    answers[0].resolve({ share: { visibility: "private" } });
+    assert.equal((await pending).success, false);
+    assert.equal(database.getNote(note.id).title, note.title);
+    assert.equal(answers.length, 1);
+  });
+
   await t.test("an unchanged or unsupported edit writes nothing", async () => {
     const note = fresh();
     database.updateNote(note.id, { sync_status: "synced" });
@@ -559,6 +658,11 @@ test("safe assistant edits and atomic Undo", async (t) => {
       const note = fresh();
       assert.equal((await edit(note, { title: "No journal" })).success, true);
       assert.equal(database.getNote(note.id).title, "No journal");
+      const expected = database.getNote(note.id);
+      database.updateNoteShareState(note.id, { is_shared: 1 });
+      const stale = database.updateNote(note.id, { title: "Stale" }, { undoable: true, expected });
+      assert.equal(stale.success, false);
+      assert.equal(database.getNote(note.id).title, "No journal");
       assert.deepEqual(database.getNoteUndos(), []);
       assert.equal(database.claimNoteUndo("any"), false);
       database.discardNoteUndo(note.id);
@@ -584,14 +688,14 @@ test("safe assistant edits and atomic Undo", async (t) => {
   });
 
   await t.test(
-    "recovery remains bound to the originating account even for a shared local note",
+    "recovery remains bound to the originating account even for a signed-out note",
     async () => {
       database.setActiveAccountId(null);
       const note = fresh();
       await edit(note, { title: "Signed-out edit" });
       const token = tokenFor(note.id);
       database.setActiveAccountId("another-account");
-      assert.ok(database.getNote(note.id), "legacy local note remains readable by design");
+      assert.equal(database.getNote(note.id), null, "a signed-out note is seen only signed out");
       assert.equal(tokenFor(note.id), undefined);
       assert.equal(database.undoNoteUpdate(token).success, false);
       database.setActiveAccountId(null);

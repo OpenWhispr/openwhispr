@@ -36,6 +36,7 @@ import SnippetsView from "./SnippetsView";
 import DictionaryEmptyIllustration from "./DictionaryEmptyIllustration";
 import { DictionaryListPicker } from "./dictionary/DictionaryListPicker";
 import { DictionaryToolbar } from "./dictionary/DictionaryToolbar";
+import { SnippetsToolbar } from "./dictionary/SnippetsToolbar";
 import {
   DictionaryAddField,
   type AddTarget,
@@ -63,12 +64,16 @@ import {
   SORT_LABEL_KEYS,
   type SortKey,
 } from "./dictionary/dictionaryViewModel";
-import { useSettings } from "../hooks/useSettings";
-import { getSettings } from "../stores/settingsStore";
+import { useListsOwnerRevision } from "../hooks/useListsOwnerRevision";
+import {
+  getSettings,
+  selectPolicyEffectiveSettings,
+  useSettingsStore,
+} from "../stores/settingsStore";
 import { useWorkspace } from "../hooks/useWorkspace";
 import { useAuth } from "../hooks/useAuth";
 import { useSharedDictionaryStore, type ListKey } from "../stores/sharedDictionaryStore";
-import { getAgentName } from "../utils/agentName";
+import { useAgentName } from "../utils/agentName";
 import { parseDictionaryImportText } from "../helpers/dictionaryImport";
 import {
   DICTIONARY_MAX_WORDS,
@@ -78,8 +83,17 @@ import {
   planDragonImport,
 } from "../helpers/dragonImport";
 import { dictionaryWordKey, getDictionaryHintTiers } from "../utils/snippets";
-import { formatDictionaryPrompt, WHISPER_DECODER_PROMPT_CHARS } from "../utils/dictionaryPromptCap";
+import {
+  formatDictionaryPrompt,
+  WHISPER_DECODER_PROMPT_CHARS,
+  dictionaryReachesTranscriptionModel,
+} from "../utils/dictionaryPromptCap";
+import { getSherpaHotwordsScore, MAX_SHERPA_HOTWORDS } from "../utils/sherpaHotwords";
+import { getParakeetModelInfo } from "../models/ModelRegistry";
 import { workspaceCan } from "../lib/capabilities";
+import { usePolicySnapshot } from "../hooks/usePolicy";
+import { useManagedScopeResolution } from "../stores/enterpriseIdentityStore";
+import { resolveTranscriptionRoute } from "../helpers/transcriptionRoute";
 
 interface DragonImportScope {
   workspaceId: string | null;
@@ -165,9 +179,27 @@ interface DictionaryViewProps {
   onUpgrade: () => void;
 }
 
+// Remounted when the personal lists start belonging to another account, which
+// closes any open editor or selection; an edit from the old instance carries
+// its owner and is refused.
 export default function DictionaryView({ onUpgrade }: DictionaryViewProps): ReactElement {
+  const listsOwner = useListsOwnerRevision();
+  return <DictionaryPage key={listsOwner} listsOwner={listsOwner} onUpgrade={onUpgrade} />;
+}
+
+function DictionaryPage({
+  onUpgrade,
+  listsOwner,
+}: DictionaryViewProps & { listsOwner: number }): ReactElement {
   const { t, i18n } = useTranslation();
-  const { customDictionary, updateCustomDictionary, snippets } = useSettings();
+  const customDictionary = useSettingsStore((settings) => settings.customDictionary);
+  const updateStoredDictionary = useSettingsStore((settings) => settings.updateCustomDictionary);
+  const snippets = useSettingsStore((settings) => settings.snippets);
+  const updateCustomDictionary = useCallback(
+    (changes: { add?: string[]; remove?: string[] }): void =>
+      updateStoredDictionary(changes, listsOwner),
+    [updateStoredDictionary, listsOwner]
+  );
   const { active: workspace } = useWorkspace();
   const { isSignedIn, user } = useAuth();
   const workspaceId = workspace?.id ?? null;
@@ -178,7 +210,7 @@ export default function DictionaryView({ onUpgrade }: DictionaryViewProps): Reac
   );
   const currentSharingScope = useRef(sharingScope);
   currentSharingScope.current = sharingScope;
-  const agentName = getAgentName();
+  const { agentName } = useAgentName();
   const { toast } = useToast();
 
   const status = useSharedDictionaryStore((state) => state.status);
@@ -191,6 +223,8 @@ export default function DictionaryView({ onUpgrade }: DictionaryViewProps): Reac
   const [tab, setTab] = useState("dictionary");
   const [list, setList] = useState<ListKey>(requestedList ?? "all");
   const [search, setSearch] = useState("");
+  const [snippetSearch, setSnippetSearch] = useState("");
+  const [createSnippetRequest, setCreateSnippetRequest] = useState(0);
   const [sort, setSort] = useState<SortKey>(readSort);
   const [rememberedTarget, setRememberedTarget] = useState<RememberedTarget | undefined>(
     readRememberedTarget
@@ -286,6 +320,43 @@ export default function DictionaryView({ onUpgrade }: DictionaryViewProps): Reac
       (snapshot?.entries.length ?? 0) > 0 ||
       (snapshot?.meta?.scopes ?? []).some((scope) => scope.word_count > 0),
   });
+
+  // Where dictation posts when it uses a bring-your-own-key batch provider,
+  // resolved the way dictation resolves it (audioManager.resolveBatchRoute).
+  // OpenWhispr Cloud and managed workspaces get the dictionary their own way,
+  // local Whisper as a prompt and measured sherpa models as hotwords.
+  const policyState = usePolicySnapshot();
+  const enterpriseTranscriptionSetupMode = useSettingsStore(
+    (s) => s.enterpriseTranscriptionSetupMode
+  );
+  const personalDictation =
+    useManagedScopeResolution("transcription", enterpriseTranscriptionSetupMode).kind === "manual";
+  const dictationEndpoint = useSettingsStore((settings) => {
+    const s = selectPolicyEffectiveSettings(settings, policyState);
+    if (s.useLocalWhisper || s.cloudTranscriptionMode === "openwhispr") return null;
+    const route = resolveTranscriptionRoute({ settings: s });
+    return route.transport === "http-batch" ? route.endpoint : null;
+  });
+  const dictionaryIgnored =
+    personalDictation &&
+    dictationEndpoint !== null &&
+    !dictionaryReachesTranscriptionModel(dictationEndpoint);
+  // The local sherpa model dictation runs, the way audioManager picks it.
+  const localSherpaModel = useSettingsStore((settings) => {
+    const s = selectPolicyEffectiveSettings(settings, policyState);
+    if (!s.useLocalWhisper) return null;
+    if (s.localTranscriptionProvider === "nvidia") return s.parakeetModel || null;
+    if (s.localTranscriptionProvider === "cohere") return s.cohereModel || null;
+    return null;
+  });
+  let localSherpaNotice: string | null = null;
+  if (personalDictation && localSherpaModel) {
+    const model = getParakeetModelInfo(localSherpaModel)?.name ?? localSherpaModel;
+    localSherpaNotice =
+      getSherpaHotwordsScore(localSherpaModel) === null
+        ? t("dictionary.localModelIgnoredNotice", { model })
+        : t("dictionary.localModelHotwordsLimitNotice", { model, limit: MAX_SHERPA_HOTWORDS });
+  }
 
   // Same membership rule as agentNameDictionaryChanges: a stored spelling that
   // differs only by case is still the agent name's entry, so keep it hidden.
@@ -546,7 +617,7 @@ export default function DictionaryView({ onUpgrade }: DictionaryViewProps): Reac
       <>
         {sentences.join(" ")}
         {notes.length > 0 && (
-          <span className="mt-2 block text-xs text-foreground/45">{notes.join(" ")}</span>
+          <span className="mt-2 block text-xs text-primary/45">{notes.join(" ")}</span>
         )}
       </>
     );
@@ -665,8 +736,8 @@ export default function DictionaryView({ onUpgrade }: DictionaryViewProps): Reac
   const emptyPersonalState = (
     <div className="flex min-h-64 items-start px-6 py-6">
       <div className="relative z-10 w-full min-w-0 md:w-3/5">
-        <h2 className="text-xl font-normal text-foreground">{t("dictionary.emptyTitle")}</h2>
-        <p className="mt-3 max-w-xl text-base leading-relaxed text-foreground/50 dark:text-foreground/65">
+        <h2 className="text-xl font-normal text-primary">{t("dictionary.emptyTitle")}</h2>
+        <p className="mt-3 max-w-xl text-base leading-relaxed text-primary/50 dark:text-primary/65">
           {t("dictionary.emptyDescription", { agentName })}
         </p>
         <Button className="mt-6 px-5 font-normal" onClick={() => addInputRef.current?.focus()}>
@@ -698,7 +769,7 @@ export default function DictionaryView({ onUpgrade }: DictionaryViewProps): Reac
       <div
         className={cn(
           CARD_SURFACE_CLASS,
-          "relative overflow-hidden rounded-3xl shadow-sm dark:bg-surface-window"
+          "relative overflow-hidden rounded-3xl shadow-sm dark:bg-surface-secondary"
         )}
       >
         {emptyPersonalState}
@@ -712,8 +783,8 @@ export default function DictionaryView({ onUpgrade }: DictionaryViewProps): Reac
         )}
         style={selectionActive ? { paddingBottom: selectionBarClearance } : undefined}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-dashed border-foreground/10 pb-2 dark:border-white/10">
-          <h3 dir="auto" className="truncate text-[11px] font-semibold text-foreground/45">
+        <div className="flex items-center justify-between gap-3 border-b border-dashed border-text-primary/10 pb-2">
+          <h3 dir="auto" className="truncate text-[11px] font-semibold text-primary/45">
             {openEntry?.label} · {headerDetail}
           </h3>
           <div className="flex shrink-0 items-center gap-3">
@@ -722,24 +793,24 @@ export default function DictionaryView({ onUpgrade }: DictionaryViewProps): Reac
                 <button
                   onClick={() => setConfirmClear(true)}
                   aria-label={t("dictionary.clearAll")}
-                  className="text-[11px] text-foreground/45 transition-colors hover:text-destructive/70"
+                  className="text-[11px] text-primary/45 transition-colors hover:text-red/70"
                 >
                   {t("dictionary.clearAll")}
                 </button>
                 <button
                   onClick={() => void actions.exportPersonal()}
                   aria-label={t("dictionary.exportDictionary")}
-                  className="text-foreground/45 transition-colors hover:text-foreground/60"
+                  className="text-primary/45 transition-colors hover:text-primary/60"
                 >
                   <Download size={12} />
                 </button>
               </>
             )}
-            <span className="text-[10px] text-foreground/40">{t(SORT_LABEL_KEYS[sort])}</span>
+            <span className="text-[10px] text-primary/40">{t(SORT_LABEL_KEYS[sort])}</span>
           </div>
         </div>
         {rows.length === 0 ? (
-          <p dir="auto" className="py-6 text-center text-xs text-foreground/45">
+          <p dir="auto" className="py-6 text-center text-xs text-primary/45">
             {!listIsEmpty
               ? t("dictionary.shared.noMatches", { query: search.trim() })
               : openListHasEntries
@@ -865,6 +936,13 @@ export default function DictionaryView({ onUpgrade }: DictionaryViewProps): Reac
             onSync={() => void actions.sync()}
           />
         )}
+        {tab === "snippets" && snippets.length > 0 && (
+          <SnippetsToolbar
+            search={snippetSearch}
+            onSearchChange={setSnippetSearch}
+            onNewSnippet={() => setCreateSnippetRequest((count) => count + 1)}
+          />
+        )}
       </div>
 
       <TabsContent
@@ -915,7 +993,7 @@ export default function DictionaryView({ onUpgrade }: DictionaryViewProps): Reac
                           <button
                             type="button"
                             aria-label={t("dictionary.importWords")}
-                            className="flex h-6 shrink-0 items-center gap-1 rounded-[5px] px-1 text-foreground/45 transition-colors hover:bg-foreground/5 hover:text-foreground/70"
+                            className="flex h-6 shrink-0 items-center gap-1 rounded-[5px] px-1 text-primary/45 transition-colors hover:bg-text-primary/5 hover:text-primary/70"
                           >
                             <Upload size={13} />
                             <ChevronDown size={11} />
@@ -929,7 +1007,7 @@ export default function DictionaryView({ onUpgrade }: DictionaryViewProps): Reac
 
                 {/* ─── Bulk import ─── */}
                 {showBulkImport && !readOnlyList && (
-                  <div className="rounded-md border border-primary/30 dark:border-primary/40 px-3 pt-2.5 pb-2">
+                  <div className="rounded-md border border-brand-solid/30 dark:border-brand-solid/40 px-3 pt-2.5 pb-2">
                     <Textarea
                       ref={bulkTextareaRef}
                       dir="auto"
@@ -938,13 +1016,13 @@ export default function DictionaryView({ onUpgrade }: DictionaryViewProps): Reac
                       onChange={(e) => setBulkText(e.target.value)}
                       placeholder={t("dictionary.importPlaceholder")}
                       rows={4}
-                      className="input-inline min-h-[72px] resize-none border-0 shadow-none rounded-none bg-transparent p-0 text-xs text-foreground placeholder:text-foreground/45 hover:border-0 focus:border-0 focus:ring-0"
+                      className="input-inline min-h-[72px] resize-none border-0 shadow-none rounded-none bg-transparent p-0 text-xs text-primary placeholder:text-primary/45 hover:border-0 focus:border-0 focus:ring-0"
                     />
                     <div className="flex items-center justify-between pt-1.5">
-                      <p className="text-xs text-foreground/45">
+                      <p className="text-xs text-primary/45">
                         {t("dictionary.separateWithCommas")}
                         {pendingImportCount > 0 && (
-                          <span className="text-success">
+                          <span className="text-green">
                             {" • "}
                             {t("dictionary.wordsReady", { count: pendingImportCount })}
                           </span>
@@ -975,14 +1053,14 @@ export default function DictionaryView({ onUpgrade }: DictionaryViewProps): Reac
 
                 {/* ─── Agent name (always recognized) ─── */}
                 {personalView && !listIsEmpty && (
-                  <div className="flex items-center justify-between gap-3 rounded-lg border border-primary/15 bg-primary/3 px-4 py-2.5 dark:border-primary/20 dark:bg-primary/6">
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-brand-solid/15 bg-brand-solid/3 px-4 py-2.5 dark:border-brand-solid/20 dark:bg-brand-solid/6">
                     <div className="flex items-center gap-2 min-w-0">
-                      <Sparkles size={11} className="text-primary/70 shrink-0" />
-                      <span dir="auto" className="text-xs font-medium text-primary truncate">
+                      <Sparkles size={11} className="text-brand-solid/70 shrink-0" />
+                      <span dir="auto" className="text-xs font-medium text-brand-solid truncate">
                         {agentName}
                       </span>
                     </div>
-                    <span className="text-xs text-foreground/45 shrink-0">
+                    <span className="text-xs text-primary/45 shrink-0">
                       {t("dictionary.agentDefault")}
                     </span>
                   </div>
@@ -1026,18 +1104,26 @@ export default function DictionaryView({ onUpgrade }: DictionaryViewProps): Reac
               </>
             )}
 
-            {/* ─── Provider prompt-limit notice ─── */}
-            {promptChars > WHISPER_DECODER_PROMPT_CHARS && (
-              <p className="text-xs text-foreground/45 leading-relaxed">
-                {t("dictionary.promptLimitNotice", { chars: promptChars })}
+            {/* ─── Provider notices ─── */}
+            {dictionaryIgnored ? (
+              <p className="text-xs text-primary/45 leading-relaxed">
+                {t("dictionary.openRouterIgnoredNotice")}
               </p>
+            ) : localSherpaNotice ? (
+              <p className="text-xs text-primary/45 leading-relaxed">{localSherpaNotice}</p>
+            ) : (
+              promptChars > WHISPER_DECODER_PROMPT_CHARS && (
+                <p className="text-xs text-primary/45 leading-relaxed">
+                  {t("dictionary.promptLimitNotice", { chars: promptChars })}
+                </p>
+              )
             )}
           </div>
         </div>
       </TabsContent>
 
       <TabsContent value="snippets" className="flex-1 min-h-0 mt-0 overflow-y-auto">
-        <SnippetsView />
+        <SnippetsView search={snippetSearch} createRequest={createSnippetRequest} />
       </TabsContent>
     </Tabs>
   );

@@ -11,7 +11,7 @@ import {
 } from "../ui/dropdown-menu";
 import { cn } from "../lib/utils";
 import ShareVisibilityMenu from "./ShareVisibilityMenu";
-import { notesInputClass } from "./shared";
+import { folderPathLabel, notesInputClass } from "./shared";
 import {
   canManageAccessGrant,
   currentShareToken,
@@ -20,6 +20,7 @@ import {
   type LocalShareState,
 } from "./shareNoteRules";
 import { useAuth } from "../../hooks/useAuth";
+import { getValidatedAuthGeneration } from "../../lib/authRequestContext";
 import {
   NoteSharingService,
   type AccessPrincipalSuggestion,
@@ -31,6 +32,7 @@ import {
   getShareCacheEntry,
   persistNoteShareState,
   updateShareCache,
+  useFolders,
   useSpaces,
   useShareCacheEntry,
 } from "../../stores/noteStore";
@@ -43,10 +45,12 @@ import {
   type SharePolicyAction,
 } from "../../stores/policyRules";
 import { usePolicySnapshot } from "../../hooks/usePolicy";
-import { emailDomain, isPersonalEmailDomain } from "../../utils/personalEmailDomains";
+import { emailDomain, workEmailDomain } from "../../utils/personalEmailDomains";
 import { EMAIL_REGEX } from "../../utils/validation";
 import type {
+  FolderItem,
   NoteAccessGrant,
+  NoteAccessPrincipal,
   NoteAccessState,
   NoteItem,
   NoteShareInvitation,
@@ -83,29 +87,85 @@ export default function ShareNoteDialog({
   exportOptions = [],
   copyLinkOnOpen = false,
 }: ShareNoteDialogProps) {
-  const { user } = useAuth();
+  const { user, isSignedIn } = useAuth();
   const ownerName: string | null = user?.name ?? null;
   const ownerEmail: string = user?.email ?? "";
   const { t } = useTranslation();
   const { toast } = useToast();
   const spaces = useSpaces();
+  const folders = useFolders();
   const space = useMemo(
     () => spaces.find((candidate) => candidate.id === note.space_id) ?? null,
     [spaces, note.space_id]
   );
   const isTeamNote = space?.kind === "team";
 
-  // A note synced from this dialog: the create acknowledgement doesn't
-  // broadcast, so the note prop can lag behind the local DB until the next
-  // note-updated event.
-  const [syncedFor, setSyncedFor] = useState<{ noteId: number; cloudId: string } | null>(null);
-  const cloudId = note.cloud_id ?? (syncedFor?.noteId === note.id ? syncedFor.cloudId : null);
+  // A sync receipt belongs to the same local identity and sign-in, even if
+  // its note prop has not caught up with the database acknowledgment yet.
+  const [syncedFor, setSyncedFor] = useState<{
+    noteId: number;
+    clientNoteId: string | null;
+    spaceId: number;
+    accountId: string | null;
+    cloudId: string;
+  } | null>(null);
+  const context = useRef({
+    open,
+    noteId: note.id,
+    clientNoteId: note.client_note_id,
+    spaceId: note.space_id,
+    accountId: user?.id,
+    version: 0,
+  });
+  if (
+    context.current.open !== open ||
+    context.current.noteId !== note.id ||
+    context.current.clientNoteId !== note.client_note_id ||
+    context.current.spaceId !== note.space_id ||
+    context.current.accountId !== user?.id
+  ) {
+    context.current = {
+      open,
+      noteId: note.id,
+      clientNoteId: note.client_note_id,
+      spaceId: note.space_id,
+      accountId: user?.id,
+      version: context.current.version + 1,
+    };
+  }
+  const requestVersion = context.current.version;
+  const captureRequest = useCallback((): (() => boolean) => {
+    const generation = getValidatedAuthGeneration();
+    return () =>
+      context.current.open &&
+      context.current.version === requestVersion &&
+      getValidatedAuthGeneration() === generation;
+  }, [requestVersion]);
+  const rememberSynced = useCallback(
+    (cloudId: string): void => {
+      setSyncedFor({
+        noteId: note.id,
+        clientNoteId: note.client_note_id ?? null,
+        spaceId: note.space_id,
+        accountId: user?.id ?? null,
+        cloudId,
+      });
+    },
+    [note.id, note.client_note_id, note.space_id, user?.id]
+  );
+  const syncedHere =
+    syncedFor?.noteId === note.id &&
+    syncedFor.clientNoteId === (note.client_note_id ?? null) &&
+    syncedFor.spaceId === note.space_id &&
+    syncedFor.accountId === (user?.id ?? null);
+  const cloudId = note.cloud_id ?? (syncedHere ? syncedFor.cloudId : null);
   const cached = useShareCacheEntry(cloudId);
 
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [syncing, setSyncing] = useState(false);
+  useEffect(() => setSyncing(false), [requestVersion]);
   const [savingVisibility, setSavingVisibility] = useState(false);
   const [linkBusy, setLinkBusy] = useState(false);
   const [emailInput, setEmailInput] = useState("");
@@ -138,7 +198,7 @@ export default function ShareNoteDialog({
   const policyState = usePolicySnapshot();
 
   const ownerDomain = useMemo(() => emailDomain(ownerEmail), [ownerEmail]);
-  const showDomainOption = Boolean(ownerDomain && !isPersonalEmailDomain(ownerDomain));
+  const showDomainOption = workEmailDomain(ownerEmail) !== null;
 
   const share = cached?.share ?? null;
   const access = cached?.access;
@@ -155,7 +215,7 @@ export default function ShareNoteDialog({
     policyState,
     showDomainOption
   );
-  const canBeginSharing = canManageAccess && !sharingRestrictedByPolicy;
+  const canBeginSharing = isSignedIn && canManageAccess && !sharingRestrictedByPolicy;
   const linkActionAllowedByPolicy = shareActionAllowed(
     currentVisibility === "private" ? "create-link" : "copy-link"
   );
@@ -190,8 +250,10 @@ export default function ShareNoteDialog({
     async (
       resolveFallbackAccess?: (current: NoteAccessState | undefined) => NoteAccessState | undefined
     ): Promise<ShareStateResponse | null> => {
-      if (!cloudId) return null;
+      const stillCurrent = captureRequest();
+      if (!cloudId || !stillCurrent()) return null;
       const refreshed = await NoteSharingService.getShareSettings(cloudId);
+      if (!stillCurrent()) return null;
       updateShareCache(cloudId, (entry) => ({
         share: refreshed.share,
         invitations: refreshed.invitations,
@@ -200,37 +262,77 @@ export default function ShareNoteDialog({
       }));
       return refreshed;
     },
-    [cloudId]
+    [cloudId, captureRequest]
   );
 
-  // The store's note can miss a cloud_id assigned by a background sync (the
-  // create acknowledgement doesn't broadcast); read the DB before offering to
-  // sync.
+  // Background Backup may already have assigned an id without broadcasting it.
+  // This read never uploads a Private note before deliberate sharing consent.
   useEffect(() => {
     if (!open || note.cloud_id) return;
     let cancelled = false;
+    const stillCurrent = captureRequest();
     window.electronAPI
       .getNote?.(note.id)
       ?.then((fresh) => {
-        if (!cancelled && fresh?.cloud_id) {
-          setSyncedFor({ noteId: note.id, cloudId: fresh.cloud_id });
+        if (
+          !cancelled &&
+          stillCurrent() &&
+          fresh?.cloud_id &&
+          fresh.client_note_id === note.client_note_id &&
+          fresh.space_id === note.space_id
+        ) {
+          rememberSynced(fresh.cloud_id);
         }
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [open, note.id, note.cloud_id]);
+  }, [
+    open,
+    note.id,
+    note.cloud_id,
+    note.client_note_id,
+    note.space_id,
+    captureRequest,
+    rememberSynced,
+  ]);
+
+  // Team notes already sync independently of Backup and need no upload consent.
+  useEffect(() => {
+    if (!open || !isTeamNote || cloudId) return;
+    let cancelled = false;
+    const stillCurrent = captureRequest();
+    setLoading(true);
+    setLoadError(false);
+    syncService
+      .ensureNoteSynced(note.id)
+      .then((assignedCloudId) => {
+        if (cancelled || !stillCurrent()) return;
+        if (!assignedCloudId) throw new Error("Note sync did not assign a cloud id");
+        rememberSynced(assignedCloudId);
+      })
+      .catch((error) => {
+        if (cancelled || !stillCurrent()) return;
+        console.error("Note sync for sharing failed:", error);
+        setLoadError(true);
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, isTeamNote, cloudId, note.id, captureRequest, rememberSynced, loadAttempt]);
 
   // Loading also reconciles the local is_shared flag with server truth.
   useEffect(() => {
     if (!open || !cloudId) return;
     let cancelled = false;
+    const stillCurrent = captureRequest();
     setLoading(true);
     setLoadError(false);
     refreshShareCache()
       .then((res) => {
-        if (cancelled || !res) return;
+        if (cancelled || !stillCurrent() || !res) return;
         setRefreshedCloudId(cloudId);
         const update = reconcileLocalShareState(localShareStateRef.current, res.share);
         if (update) {
@@ -250,7 +352,7 @@ export default function ShareNoteDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, cloudId, note.id, loadAttempt, refreshShareCache]);
+  }, [open, cloudId, note.id, loadAttempt, refreshShareCache, captureRequest]);
 
   useEffect(() => {
     if (open) {
@@ -304,7 +406,8 @@ export default function ShareNoteDialog({
 
   const applyVisibility = useCallback(
     async (next: ShareVisibility): Promise<ShareMutationResponse | null> => {
-      if (!cloudId || !canManageAccess) return null;
+      const stillCurrent = captureRequest();
+      if (!cloudId || !canManageAccess || !stillCurrent()) return null;
       const previous = getShareCacheEntry(cloudId);
       if (!previous || previous.share.visibility === next) return null;
       const action: SharePolicyAction =
@@ -335,6 +438,7 @@ export default function ShareNoteDialog({
       try {
         if (next === "private") {
           const res = await NoteSharingService.clearShare(cloudId);
+          if (!stillCurrent()) return null;
           updateShareCache(cloudId, (entry) => ({
             share: res.share,
             invitations: entry?.invitations ?? [],
@@ -352,6 +456,7 @@ export default function ShareNoteDialog({
           next,
           next === "domain" && ownerDomain ? [ownerDomain] : []
         );
+        if (!stillCurrent()) return null;
         updateShareCache(cloudId, (entry) => ({
           share: res.share,
           invitations: entry?.invitations ?? [],
@@ -363,6 +468,7 @@ export default function ShareNoteDialog({
         ).catch((err) => console.error("Share flag persist failed:", err));
         return res;
       } catch (err) {
+        if (!stillCurrent()) return null;
         console.error("Failed to update sharing:", err);
         updateShareCache(cloudId, (entry) => ({
           share: previous.share,
@@ -378,7 +484,7 @@ export default function ShareNoteDialog({
         setSavingVisibility(false);
       }
     },
-    [cloudId, canManageAccess, ownerDomain, note.id, t, toast, shareActionAllowed]
+    [cloudId, canManageAccess, ownerDomain, note.id, t, toast, shareActionAllowed, captureRequest]
   );
 
   const copyLink = useCallback(
@@ -401,12 +507,15 @@ export default function ShareNoteDialog({
   // way to recover a copyable link (the old one stops working by design).
   const rotateAndCopy = useCallback(
     async (visibility: ShareVisibility) => {
+      const stillCurrent = captureRequest();
+      if (!stillCurrent()) return;
       if (!cloudId || !canManageAccess || !shareActionAllowed("rotate-link", visibility)) {
         toast({ title: t("noteEditor.share.dialog.error.copyFailed"), variant: "destructive" });
         return;
       }
       try {
         const res = await NoteSharingService.rotateToken(cloudId);
+        if (!stillCurrent()) return;
         updateShareCache(cloudId, (entry) => ({
           share: res.share,
           invitations: entry?.invitations ?? [],
@@ -423,7 +532,7 @@ export default function ShareNoteDialog({
         toast({ title: t("noteEditor.share.dialog.error.copyFailed"), variant: "destructive" });
       }
     },
-    [cloudId, canManageAccess, note.id, copyLink, t, toast, shareActionAllowed]
+    [cloudId, canManageAccess, note.id, copyLink, t, toast, shareActionAllowed, captureRequest]
   );
 
   // Reads the cache rather than render state: a Create link click, or a
@@ -705,19 +814,23 @@ export default function ShareNoteDialog({
   );
 
   const handleSyncAndShare = useCallback(async () => {
-    if (!canBeginSharing) return;
+    if (!canBeginSharing || syncing) return;
+    const stillCurrent = captureRequest();
+    if (!stillCurrent()) return;
     setSyncing(true);
     try {
       const assignedCloudId = await syncService.ensureNoteSynced(note.id);
+      if (!stillCurrent()) return;
       if (!assignedCloudId) throw new Error("Note sync did not assign a cloud id");
-      setSyncedFor({ noteId: note.id, cloudId: assignedCloudId });
+      rememberSynced(assignedCloudId);
     } catch (err) {
+      if (!stillCurrent()) return;
       console.error("Note sync for sharing failed:", err);
       toast({ title: t("noteEditor.share.dialog.error.syncFailed"), variant: "destructive" });
     } finally {
       setSyncing(false);
     }
-  }, [canBeginSharing, note.id, t, toast]);
+  }, [canBeginSharing, syncing, note.id, captureRequest, rememberSynced, t, toast]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter" || (e.metaKey && e.key === "Enter")) {
@@ -731,9 +844,16 @@ export default function ShareNoteDialog({
       <DialogContent className="max-w-md gap-3 p-5">
         <DialogTitle className="text-base">{t("noteEditor.share.dialog.title")}</DialogTitle>
 
-        {!cloudId ? (
+        {!space || (isTeamNote && !cloudId && !loadError) ? (
+          <div className="flex items-center justify-center py-6">
+            <DialogDescription className="sr-only">
+              {t("noteEditor.share.dialog.description")}
+            </DialogDescription>
+            <Loader2 size={14} className="animate-spin text-primary/45" />
+          </div>
+        ) : !cloudId && !isTeamNote ? (
           <>
-            <DialogDescription className="text-xs text-foreground/50">
+            <DialogDescription className="text-xs text-primary/50">
               {sharingRestrictedByPolicy
                 ? t("common.managedByOrg")
                 : t("noteEditor.share.dialog.syncPrompt")}
@@ -752,7 +872,7 @@ export default function ShareNoteDialog({
           </>
         ) : loadError ? (
           <div className="flex items-center justify-between gap-2 py-1">
-            <p className="text-xs text-foreground/50">
+            <p className="text-xs text-primary/50">
               {t("noteEditor.share.dialog.error.loadFailed")}
             </p>
             <Button
@@ -807,14 +927,14 @@ export default function ShareNoteDialog({
                 {access &&
                   emailInput.trim() &&
                   (searchingSuggestions || suggestions.length > 0 || suggestionsSettled) && (
-                    <div className="absolute z-20 top-9 start-0 end-[72px] max-h-44 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
+                    <div className="absolute z-20 top-9 start-0 end-[72px] max-h-44 overflow-y-auto rounded-lg border border-default bg-surface-primary p-1 shadow-lg">
                       {searchingSuggestions && suggestions.length === 0 ? (
                         <div className="h-8 flex items-center justify-center">
-                          <Loader2 size={12} className="animate-spin text-foreground/45" />
+                          <Loader2 size={12} className="animate-spin text-primary/45" />
                         </div>
                       ) : suggestions.length === 0 ? (
                         <div className="h-8 flex items-center justify-center">
-                          <span className="text-xs text-foreground/45">
+                          <span className="text-xs text-primary/45">
                             {t("noteEditor.share.dialog.noResults")}
                           </span>
                         </div>
@@ -824,7 +944,7 @@ export default function ShareNoteDialog({
                             key={`${principal.type}:${principal.id ?? principal.email}`}
                             type="button"
                             onClick={() => void handlePrincipalGrant(principal)}
-                            className="flex items-center gap-2 w-full min-w-0 px-2 h-9 rounded-md text-start hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                            className="flex items-center gap-2 w-full min-w-0 px-2 h-9 rounded-md text-start hover:bg-text-primary/5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus"
                           >
                             {principal.type === "team" ||
                             principal.type === "folder" ||
@@ -838,13 +958,13 @@ export default function ShareNoteDialog({
                               />
                             )}
                             <span className="min-w-0 flex-1">
-                              <span dir="auto" className="block text-xs text-foreground truncate">
-                                {principal.name || principal.email}
+                              <span dir="auto" className="block text-xs text-primary truncate">
+                                {principalLabel(principal, folders, t)}
                               </span>
                               {principal.name && principal.email && (
                                 <span
                                   dir="ltr"
-                                  className="block text-[11px] text-foreground/45 truncate"
+                                  className="block text-[11px] text-primary/45 truncate"
                                 >
                                   {principal.email}
                                 </span>
@@ -862,7 +982,7 @@ export default function ShareNoteDialog({
               <p
                 id="share-invite-error"
                 aria-live="polite"
-                className={cn("text-xs text-red-500/90 -mt-1", !inputError && "sr-only")}
+                className={cn("text-xs text-red/90 -mt-1", !inputError && "sr-only")}
               >
                 {inputError}
               </p>
@@ -884,7 +1004,7 @@ export default function ShareNoteDialog({
                   }
                   secondaryDir="ltr"
                   trailing={
-                    <span className="text-[11px] text-foreground/45">
+                    <span className="text-[11px] text-primary/45">
                       {t("noteEditor.share.dialog.owner")}
                     </span>
                   }
@@ -920,7 +1040,7 @@ export default function ShareNoteDialog({
                     primary={space.name}
                     secondary={t("noteEditor.share.dialog.teamAudience")}
                     trailing={
-                      <span className="text-[11px] text-foreground/45">
+                      <span className="text-[11px] text-primary/45">
                         {t("noteEditor.share.dialog.editor")}
                       </span>
                     }
@@ -946,13 +1066,13 @@ export default function ShareNoteDialog({
                             type="button"
                             className={cn(
                               "h-6 w-6 flex items-center justify-center rounded-md",
-                              "hover:bg-foreground/8 dark:hover:bg-white/8",
-                              "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                              "hover:bg-text-primary/8",
+                              "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus",
                               "transition-colors"
                             )}
                             aria-label={t("noteEditor.share.dialog.invitationActions")}
                           >
-                            <MoreHorizontal size={13} className="text-foreground/50" />
+                            <MoreHorizontal size={13} className="text-primary/50" />
                           </button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end" sideOffset={4}>
@@ -966,7 +1086,7 @@ export default function ShareNoteDialog({
                             </DropdownMenuItem>
                           )}
                           <DropdownMenuItem
-                            className="text-xs text-red-500"
+                            className="text-xs text-red"
                             onClick={() => void handleRevoke(invitation)}
                           >
                             {t("noteEditor.share.dialog.revoke")}
@@ -974,7 +1094,7 @@ export default function ShareNoteDialog({
                         </DropdownMenuContent>
                       </DropdownMenu>
                     ) : (
-                      <span className="text-[11px] text-foreground/45">
+                      <span className="text-[11px] text-primary/45">
                         {t("noteEditor.share.dialog.viewer")}
                       </span>
                     )
@@ -983,7 +1103,7 @@ export default function ShareNoteDialog({
               ))}
             </div>
 
-            <div className="flex items-center gap-2 pt-3 mt-1 border-t border-border/70">
+            <div className="flex items-center gap-2 pt-3 mt-1 border-t border-default/70">
               <ShareVisibilityMenu
                 value={share?.visibility ?? "private"}
                 ownerDomain={ownerDomain}
@@ -1031,8 +1151,8 @@ export default function ShareNoteDialog({
         )}
 
         {exportOptions.length > 0 && (
-          <div className="mt-1 border-t border-border/70 pt-3">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-foreground/55">
+          <div className="mt-1 border-t border-default/70 pt-3">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-primary/55">
               {t("noteEditor.share.dialog.export")}
             </p>
             <div className="mt-2 grid grid-cols-2 gap-2">
@@ -1044,9 +1164,9 @@ export default function ShareNoteDialog({
                     option.onSelect();
                     onOpenChange(false);
                   }}
-                  className="flex items-center gap-2.5 rounded-xl border border-border/70 px-3 py-2.5 text-start text-xs font-medium text-foreground/80 transition-colors hover:bg-surface-3 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/30 dark:border-white/10 dark:hover:bg-surface-2"
+                  className="flex items-center gap-2.5 rounded-xl border border-default/70 px-3 py-2.5 text-start text-xs font-medium text-primary/80 transition-colors hover:bg-surface-tertiary hover:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus/30"
                 >
-                  <FileText size={14} className="shrink-0 text-foreground/55" />
+                  <FileText size={14} className="shrink-0 text-primary/55" />
                   {option.label}
                 </button>
               ))}
@@ -1090,11 +1210,11 @@ function MemberRow({
     <div className="flex items-center gap-2 py-1.5 px-1">
       {leading}
       <div className="flex-1 min-w-0">
-        <p dir={primaryDir} className="text-xs text-foreground truncate">
+        <p dir={primaryDir} className="text-xs text-primary truncate">
           {primary}
         </p>
         {secondary && (
-          <p dir={secondaryDir} className="text-[11px] text-foreground/45 truncate">
+          <p dir={secondaryDir} className="text-[11px] text-primary/45 truncate">
             {secondary}
           </p>
         )}
@@ -1104,9 +1224,22 @@ function MemberRow({
   );
 }
 
+// A folder principal names a cloud folder; one synced here shows its parent too.
+function principalLabel(
+  principal: NoteAccessPrincipal,
+  folders: FolderItem[],
+  t: (key: string) => string
+): string {
+  const folder =
+    principal.type === "folder" && principal.id
+      ? folders.find((f) => f.cloud_id === principal.id)
+      : undefined;
+  return folder ? folderPathLabel(folder, folders, t) : principal.name || principal.email || "";
+}
+
 function AudienceIcon() {
   return (
-    <span className="w-7 h-7 rounded-md bg-primary/10 text-primary flex items-center justify-center shrink-0">
+    <span className="w-7 h-7 rounded-md bg-brand-solid/10 text-brand-solid flex items-center justify-center shrink-0">
       <Users size={14} />
     </span>
   );
@@ -1130,10 +1263,11 @@ function AccessGrantRow({
   onRemove: () => void;
 }) {
   const { t } = useTranslation();
+  const folders = useFolders();
   const principal = grant.principal;
   const isGroup =
     principal.type === "team" || principal.type === "folder" || principal.type === "workspace";
-  const primary = principal.name || principal.email || "";
+  const primary = principalLabel(principal, folders, t);
   const secondary = grant.pending
     ? t("noteEditor.share.dialog.pending")
     : principal.type === "team"
@@ -1177,9 +1311,9 @@ function AccessGrantRow({
                 disabled={busy}
                 aria-label={t("noteEditor.share.dialog.invitationActions")}
                 className={cn(
-                  "h-7 px-2 flex items-center gap-1 rounded-md text-[11px] text-foreground/50",
-                  "hover:bg-foreground/8 dark:hover:bg-white/8",
-                  "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                  "h-7 px-2 flex items-center gap-1 rounded-md text-[11px] text-primary/50",
+                  "hover:bg-text-primary/8",
+                  "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus",
                   "disabled:opacity-50 transition-colors"
                 )}
               >
@@ -1209,7 +1343,7 @@ function AccessGrantRow({
                 </>
               )}
               <DropdownMenuItem
-                className="text-xs text-red-500"
+                className="text-xs text-red"
                 disabled={!canRemove}
                 onClick={onRemove}
               >
@@ -1218,7 +1352,7 @@ function AccessGrantRow({
             </DropdownMenuContent>
           </DropdownMenu>
         ) : (
-          <span className="text-[11px] text-foreground/45">{permissionLabel}</span>
+          <span className="text-[11px] text-primary/45">{permissionLabel}</span>
         )
       }
     />

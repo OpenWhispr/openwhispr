@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { Square } from "../icons";
+import { Loader2, MicOff, Square } from "../icons";
 import { stopRecording, useMeetingRecordingStore } from "../../stores/meetingRecordingStore";
 import { cn } from "../lib/utils";
 import { isControlPanelWindow } from "../../utils/windowContext";
@@ -33,12 +33,18 @@ export default function MeetingRecordingPill({
   onReturnToNote,
 }: MeetingRecordingPillProps) {
   const { t } = useTranslation();
+  const descriptionId = useId();
   const isRecording = useMeetingRecordingStore((s) => s.isRecording);
   const recordingNoteId = useMeetingRecordingStore((s) => s.recordingNoteId);
   const recordingNoteTitle = useMeetingRecordingStore((s) => s.recordingNoteTitle);
   const micLevel = useMeetingRecordingStore((s) => s.currentMicLevel);
   const micCaptureStatus = useMeetingRecordingStore((s) => s.micCaptureStatus);
-  const isWaitingForMic = micCaptureStatus === "reconnecting" || micCaptureStatus === "unavailable";
+  const micMuted = useMeetingRecordingStore((s) => s.micMuted);
+  const isRetryingConnection = useMeetingRecordingStore(
+    (s) => s.connectionStartStatus === "retrying"
+  );
+  const isWaitingForMic =
+    !micMuted && (micCaptureStatus === "reconnecting" || micCaptureStatus === "unavailable");
   const [isStopping, setIsStopping] = useState(false);
 
   const isViewingRecordingNote =
@@ -75,9 +81,9 @@ export default function MeetingRecordingPill({
       <div
         className={cn(
           "flex items-center gap-2 h-9 px-3 rounded-xl",
-          "bg-card/95 dark:bg-surface-2/95",
+          "bg-surface-primary/95",
           "backdrop-blur-xl",
-          "border border-primary/25 dark:border-primary/30",
+          "border border-brand-solid/25 dark:border-brand-solid/30",
           "shadow-elevated"
         )}
       >
@@ -85,28 +91,48 @@ export default function MeetingRecordingPill({
           type="button"
           onClick={onReturnToNote}
           aria-label={returnLabel}
+          aria-describedby={descriptionId}
           title={returnLabel}
           className={cn(
             "flex items-center gap-3 px-1 -mx-1 rounded-md",
             "transition-colors",
-            "hover:bg-primary/8 active:bg-primary/14",
-            "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/30"
+            "hover:bg-brand-solid/8 active:bg-brand-solid/14",
+            "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus/30"
           )}
         >
-          <div className="flex items-end gap-0.75 h-4">
-            {Array.from({ length: BAR_COUNT }, (_, i) => (
-              <div
-                key={i}
-                className={cn(
-                  "w-0.75 rounded-full origin-bottom",
-                  isWaitingForMic ? "bg-amber-500" : "bg-primary/60 dark:bg-primary/70"
-                )}
-                style={{ height: computeBarHeight(micLevel, i) }}
-              />
-            ))}
-          </div>
-          <span className="text-xs font-medium text-foreground/80 truncate max-w-[12rem]">
-            {isWaitingForMic ? t("notes.meetingPill.waitingForMicrophone") : title}
+          {isRetryingConnection ? (
+            <Loader2
+              aria-hidden="true"
+              size={14}
+              className="shrink-0 animate-spin text-primary/60"
+            />
+          ) : micMuted ? (
+            <MicOff size={14} className="text-amber-solid" />
+          ) : (
+            <div className="flex items-end gap-0.75 h-4">
+              {Array.from({ length: BAR_COUNT }, (_, i) => (
+                <div
+                  key={i}
+                  className={cn(
+                    "w-0.75 rounded-full origin-bottom",
+                    isWaitingForMic ? "bg-amber-solid" : "bg-brand-solid/60 dark:bg-brand-solid/70"
+                  )}
+                  style={{ height: computeBarHeight(micLevel, i) }}
+                />
+              ))}
+            </div>
+          )}
+          <span
+            id={descriptionId}
+            className="text-xs font-medium text-primary/80 truncate max-w-[12rem]"
+          >
+            {isRetryingConnection
+              ? t("notes.editor.retryingConnection")
+              : micMuted
+                ? t("notes.meetingPill.micMuted")
+                : isWaitingForMic
+                  ? t("notes.meetingPill.waitingForMicrophone")
+                  : title}
           </span>
         </button>
 
@@ -119,10 +145,10 @@ export default function MeetingRecordingPill({
           className={cn(
             "flex items-center justify-center w-7 h-7 rounded-lg",
             "transition-colors duration-150",
-            "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/30",
+            "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus/30",
             isStopping
-              ? "bg-primary/6 text-primary/40 cursor-not-allowed"
-              : "bg-primary/10 hover:bg-primary/18 active:bg-primary/25 text-primary"
+              ? "bg-brand-solid/6 text-brand-solid/40 cursor-not-allowed"
+              : "bg-brand-solid/10 hover:bg-brand-solid/18 active:bg-brand-solid/25 text-brand-solid"
           )}
         >
           <Square size={12} fill="currentColor" />

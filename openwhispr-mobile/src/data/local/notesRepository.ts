@@ -1,4 +1,4 @@
-import { isManagedMeetingAudioUri } from '@/lib/transcriptAudio';
+import { clearPendingBackfill, isManagedMeetingAudioUri } from '@/lib/transcriptAudio';
 import {
   eq,
   ne,
@@ -34,6 +34,7 @@ import {
   spaces,
 } from '@/db/schema';
 import { isTranscriptionStatus } from '@/lib/diarization/diarizer';
+import { isTranscriptionInProgress } from '@/lib/diarization/transcriptionStatus';
 import {
   decodeEmbedding,
   encodeEmbedding,
@@ -41,6 +42,7 @@ import {
 } from '@/lib/diarization/embeddingCodec';
 import type { TranscriptionStatus } from '@/lib/diarization/diarizer';
 import type {
+  CreateFolderOptions,
   NotesRepository,
   Note,
   Folder,
@@ -49,6 +51,7 @@ import type {
   ActionUpdate,
   MeetingNoteUpdate,
   MeetingCalendarContextUpdate,
+  CalendarLinkedNote,
   ApplyRemoteOptions,
   ApplyRemoteNoteOptions,
   RemoteFolder,
@@ -396,12 +399,19 @@ export class LocalNotesRepository implements NotesRepository {
     return Object.fromEntries(rows.map((r) => [r.folderId!, r.count]));
   }
 
-  createFolder(name: string, spaceId?: number): Folder {
+  createFolder(name: string, spaceId?: number, options: CreateFolderOptions = {}): Folder {
+    const privateSpaceId = this.getPrivateSpaceId();
+    const targetSpaceId = spaceId ?? privateSpaceId;
     return this.database
       .insert(folders)
       .values({
         name,
-        spaceId: spaceId ?? this.getPrivateSpaceId(),
+        spaceId: targetSpaceId,
+        // Placement names a Private section; a team folder never carries one.
+        privateWorkspaceId:
+          targetSpaceId === privateSpaceId ? (options.privateWorkspaceId ?? null) : null,
+        ...(options.isDefault ? { isDefault: 1 } : {}),
+        ...(options.sortOrder !== undefined ? { sortOrder: options.sortOrder } : {}),
         pendingSync: 1,
         updatedAt: sql`datetime('now')`,
       })
@@ -662,6 +672,8 @@ export class LocalNotesRepository implements NotesRepository {
       .get();
     if (row?.sourceFile && isManagedMeetingAudioUri(id, row.sourceFile)) {
       FileSystem.deleteAsync(row.sourceFile, { idempotent: true }).catch(() => {});
+      // What the recording still owed the transcript goes with it.
+      clearPendingBackfill(id).catch(() => {});
     }
     this.database.delete(transcriptSegments).where(eq(transcriptSegments.noteId, id)).run();
     this.database.delete(speakers).where(eq(speakers.noteId, id)).run();
@@ -947,6 +959,7 @@ export class LocalNotesRepository implements NotesRepository {
           isDefault: remote.is_default ? 1 : 0,
           sortOrder: remote.sort_order,
           clientFolderId: remote.client_folder_id,
+          privateWorkspaceId: remote.private_workspace_id ?? null,
           remoteId: remote.id,
           deletedAt: remote.deleted_at,
           pendingSync: 0,
@@ -959,6 +972,14 @@ export class LocalNotesRepository implements NotesRepository {
       return;
     }
 
+    // Placement is remote metadata; learning it must not overwrite a pending rename.
+    if (remote.private_workspace_id !== undefined) {
+      this.database
+        .update(folders)
+        .set({ privateWorkspaceId: remote.private_workspace_id })
+        .where(eq(folders.id, local.id))
+        .run();
+    }
     if (local.pendingSync === 1) return;
 
     if (remote.deleted_at) {
@@ -1030,6 +1051,51 @@ export class LocalNotesRepository implements NotesRepository {
         updatedAt: sql`datetime('now')`,
       })
       .where(eq(notes.id, noteId))
+      .run();
+  }
+
+  resetRejectedNotePrivateWorkspace(pushed: Note): void {
+    const current = this.getNoteById(pushed.id);
+    // The refusal describes the create we sent, never a later move, privacy change, or identity.
+    if (
+      !pushed.privateWorkspaceId ||
+      !pushed.clientNoteId ||
+      pushed.remoteId ||
+      pushed.folderId != null ||
+      !current ||
+      current.clientNoteId !== pushed.clientNoteId ||
+      current.privateWorkspaceId !== pushed.privateWorkspaceId ||
+      current.remoteId ||
+      current.folderId != null ||
+      current.isPrivate === 1 ||
+      current.deletedAt ||
+      (current.spaceId != null && current.spaceId !== this.getPrivateSpaceId())
+    ) {
+      return;
+    }
+    this.database
+      .update(notes)
+      .set({ privateWorkspaceId: null, pendingSync: 1, updatedAt: sql`datetime('now')` })
+      .where(eq(notes.id, current.id))
+      .run();
+  }
+
+  resetRejectedFolderPrivateWorkspace(pushed: Folder): void {
+    const current = this.database.select().from(folders).where(eq(folders.id, pushed.id)).get();
+    // The refusal describes the create we sent, never a later placement, identity, or delete.
+    if (
+      !current ||
+      current.clientFolderId !== pushed.clientFolderId ||
+      current.privateWorkspaceId !== pushed.privateWorkspaceId ||
+      current.remoteId ||
+      current.deletedAt
+    ) {
+      return;
+    }
+    this.database
+      .update(folders)
+      .set({ privateWorkspaceId: null, pendingSync: 1, updatedAt: sql`datetime('now')` })
+      .where(eq(folders.id, current.id))
       .run();
   }
 
@@ -1109,6 +1175,7 @@ export class LocalNotesRepository implements NotesRepository {
           deletedAt: remote.deleted_at,
           pendingSync: 0,
           isPrivate: 0,
+          privateWorkspaceId: remote.private_workspace_id ?? null,
           // Never leave space_id NULL: the personal pass owns the private
           // space, the team pass passes the space it resolved.
           spaceId: options.spaceId ?? this.getPrivateSpaceId(),
@@ -1122,6 +1189,19 @@ export class LocalNotesRepository implements NotesRepository {
       if (remote.transcript != null) {
         this.applyRemoteTranscript(inserted.id, remote.transcript);
       }
+      return;
+    }
+
+    // Live segments are intentionally clean until the final replacement. A concurrent
+    // transcript must not overwrite them or become the base for that replacement.
+    // A late content-only push can also clear the parent flag while segments remain dirty.
+    if (
+      remote.transcript != null &&
+      remote.transcript !== local.transcript &&
+      (isTranscriptionInProgress(local.transcriptionStatus) ||
+        (local.pendingSync !== 1 && this.hasDirtyTranscript(local.id)))
+    ) {
+      this.parkNoteConflict(local.id, remote);
       return;
     }
 
@@ -1181,6 +1261,10 @@ export class LocalNotesRepository implements NotesRepository {
         // Only the team pass relocates an existing note; without an explicit
         // space the row keeps whatever space it already sits in.
         ...(options.spaceId !== undefined ? { spaceId: options.spaceId } : {}),
+        // An API that omits placement (an older one, or another owner's note) leaves it as is.
+        ...(remote.private_workspace_id !== undefined
+          ? { privateWorkspaceId: remote.private_workspace_id }
+          : {}),
         ...this.remoteOwnershipValues(remote, options.applyOwnership),
         // Also repairs rows pulled before created_at synced, which carry their pull time.
         ...(remote.created_at ? { createdAt: remote.created_at } : {}),
@@ -1441,7 +1525,7 @@ export class LocalNotesRepository implements NotesRepository {
 
   resolveConflictUseServer(noteId: number): void {
     const local = this.database.select().from(notes).where(eq(notes.id, noteId)).get();
-    if (!local?.conflictServerNote) return;
+    if (!local?.conflictServerNote || isTranscriptionInProgress(local.transcriptionStatus)) return;
     const remote = this.parseStoredConflictNote(local.conflictServerNote);
     // Corrupt stashed JSON: unlike keep-mine, there is no local-only fallback
     // here — "use server" has nothing to apply, so leave the row parked rather
@@ -1589,6 +1673,7 @@ export class LocalNotesRepository implements NotesRepository {
     for (const row of rows) {
       if (row.sourceFile && isManagedMeetingAudioUri(row.id, row.sourceFile)) {
         FileSystem.deleteAsync(row.sourceFile, { idempotent: true }).catch(() => {});
+        clearPendingBackfill(row.id).catch(() => {});
       }
     }
     this.database.delete(transcriptSegments).run();
@@ -1633,6 +1718,20 @@ export class LocalNotesRepository implements NotesRepository {
       });
     });
     this.markNoteTranscriptDirty(noteId);
+  }
+
+  // Live meeting transcription saves each utterance as it arrives. The rows stay
+  // clean (pendingSync 0) because getPendingNotes admits any note with a pending
+  // segment, and a half-recorded meeting must not be pushed; the final
+  // replaceSegments does that.
+  appendSegments(noteId: number, segments: NewSegment[]): void {
+    this.database.transaction((tx) => {
+      segments.forEach((seg, index) => {
+        tx.insert(transcriptSegments)
+          .values({ ...seg, noteId, sortOrder: seg.sortOrder ?? index, pendingSync: 0 })
+          .run();
+      });
+    });
   }
 
   // A transcript edit (segments/speakers) must dirty the parent note so the sync
@@ -2067,5 +2166,27 @@ export class LocalNotesRepository implements NotesRepository {
       })
       .where(eq(notes.id, noteId))
       .run();
+  }
+
+  getCalendarLinkedNotes(userId: string): CalendarLinkedNote[] {
+    return this.database
+      .select({ id: notes.id, calendarEventId: notes.calendarEventId })
+      .from(notes)
+      .leftJoin(spaces, eq(spaces.id, notes.spaceId))
+      .where(
+        and(
+          isNotNull(notes.calendarEventId),
+          isNull(notes.deletedAt),
+          eq(notes.leftTeam, 0),
+          or(
+            eq(notes.ownerUserId, userId),
+            and(
+              isNull(notes.ownerUserId),
+              or(isNull(notes.remoteId), isNull(notes.spaceId), eq(spaces.kind, 'private')),
+            ),
+          ),
+        ),
+      )
+      .all();
   }
 }

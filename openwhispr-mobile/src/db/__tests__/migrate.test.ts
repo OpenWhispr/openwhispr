@@ -256,6 +256,68 @@ describe('runMigrations — spaces', () => {
     ).not.toThrow();
   });
 
+  it('does not assign legacy calendar connections to the next signed-in user', () => {
+    raw.exec(`
+      CREATE TABLE google_calendar_accounts (id INTEGER PRIMARY KEY, google_subject TEXT NOT NULL);
+      CREATE UNIQUE INDEX idx_google_calendar_accounts_subject ON google_calendar_accounts(google_subject);
+      INSERT INTO google_calendar_accounts VALUES (1, 'old');
+    `);
+    const { runMigrations } = loadMigrate();
+    runMigrations();
+    runMigrations();
+    expect(raw.prepare('SELECT owner_user_id FROM google_calendar_accounts').get()).toEqual({
+      owner_user_id: null,
+    });
+    raw.exec("UPDATE google_calendar_accounts SET owner_user_id = 'first'");
+    raw.exec(
+      "INSERT INTO google_calendar_accounts (owner_user_id, google_subject) VALUES ('second', 'old')",
+    );
+    runMigrations();
+    expect(() =>
+      raw.exec(
+        "INSERT INTO google_calendar_accounts (owner_user_id, google_subject) VALUES ('second','old')",
+      ),
+    ).toThrow();
+  });
+
+  it('adds event type and transparency to stored calendar events, leaving old rows included', () => {
+    raw.exec(`
+      CREATE TABLE google_calendar_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL,
+        calendar_local_id INTEGER NOT NULL,
+        google_calendar_id TEXT NOT NULL,
+        google_event_id TEXT NOT NULL,
+        start_at TEXT NOT NULL,
+        end_at TEXT NOT NULL
+      );
+      INSERT INTO google_calendar_events
+        (account_id, calendar_local_id, google_calendar_id, google_event_id, start_at, end_at)
+        VALUES (1, 1, 'primary', 'old', '2026-06-24T09:00:00.000Z', '2026-06-24T10:00:00.000Z');
+    `);
+
+    const { runMigrations } = loadMigrate();
+    runMigrations();
+    runMigrations();
+
+    expect(
+      raw
+        .prepare(
+          "SELECT google_event_id, event_type, transparency FROM google_calendar_events WHERE google_event_id = 'old'",
+        )
+        .get(),
+    ).toEqual({ google_event_id: 'old', event_type: null, transparency: null });
+  });
+
+  it('creates calendar events with event type and transparency on a fresh install', () => {
+    const { runMigrations } = loadMigrate();
+    runMigrations();
+    const columns = (
+      raw.prepare('PRAGMA table_info(google_calendar_events)').all() as { name: string }[]
+    ).map((column) => column.name);
+    expect(columns).toEqual(expect.arrayContaining(['event_type', 'transparency']));
+  });
+
   it('creates the chat tables', () => {
     const { runMigrations } = loadMigrate();
     runMigrations();
@@ -269,5 +331,39 @@ describe('runMigrations — spaces', () => {
       raw.prepare('PRAGMA table_info(chat_conversations)').all() as { name: string }[]
     ).map((column) => column.name);
     expect(conversationColumns).toEqual(['id', 'title', 'created_at', 'updated_at']);
+  });
+  it('adds Private placement and replays the personal cursors only once', () => {
+    createLegacyNotesAndFolders();
+    raw.exec(
+      "CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT); INSERT INTO sync_state VALUES ('folders.last_sync_at', 'old-cursor'), ('notes.last_sync_at', 'old-notes'), ('dictionary.last_sync_at', 'keep');",
+    );
+    const { runMigrations } = loadMigrate();
+    runMigrations();
+    // Rows the API hid from the older build come back on the next personal pull.
+    expect(
+      raw.prepare("SELECT value FROM sync_state WHERE key='folders.last_sync_at'").get(),
+    ).toBeUndefined();
+    expect(
+      raw.prepare("SELECT value FROM sync_state WHERE key='notes.last_sync_at'").get(),
+    ).toBeUndefined();
+    expect(
+      raw.prepare("SELECT value FROM sync_state WHERE key='dictionary.last_sync_at'").get(),
+    ).toEqual({ value: 'keep' });
+    expect(raw.prepare('SELECT private_workspace_id FROM folders LIMIT 1').get()).toEqual({
+      private_workspace_id: null,
+    });
+    expect(
+      (raw.prepare('PRAGMA table_info(notes)').all() as { name: string }[]).map((c) => c.name),
+    ).toContain('private_workspace_id');
+    raw.exec(
+      "INSERT INTO sync_state VALUES ('folders.last_sync_at', 'new-cursor'), ('notes.last_sync_at', 'new-notes');",
+    );
+    runMigrations();
+    expect(
+      raw.prepare("SELECT value FROM sync_state WHERE key='folders.last_sync_at'").get(),
+    ).toEqual({ value: 'new-cursor' });
+    expect(
+      raw.prepare("SELECT value FROM sync_state WHERE key='notes.last_sync_at'").get(),
+    ).toEqual({ value: 'new-notes' });
   });
 });

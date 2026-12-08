@@ -1,11 +1,14 @@
+const { parseSelfHostedSttHeaders, selfHostedSttRequest } = require("./selfHostedSttHeaders.js");
 const {
   registryData: modelRegistryData,
   getRunnableSpeechModel,
   listRunnableLocalModels,
 } = require("../models/registryData.js");
 const { isLocalModelPolicyRefusal } = require("./localModelPolicyGate");
+const { transcribeWithDictionary } = require("./localWhisperDictionary");
 const { OrukeetStreaming, MANAGED_STREAM_OPTIONS } = require("./orukeetStreaming");
-const { connectManagedOrukeet } = require("./orukeetCloudSession");
+const { connectManagedOrukeet, relayCleanupUsage } = require("./orukeetCloudSession");
+const { WARM_IDLE_TIMEOUT_MS } = require("./warmConnectionIdleTimer");
 const {
   ipcMain,
   app,
@@ -21,28 +24,56 @@ const fs = require("fs");
 const os = require("os");
 const { isRestorablePasteTarget } = require("./windowsPasteTarget");
 const crypto = require("crypto");
+const { getSafeTempDir, getUserTempDir } = require("./safeTempDir");
+const { AsyncLocalStorage } = require("node:async_hooks");
 const debugLogger = require("./debugLogger");
 const { ANALYTICS_HISTORY_BACKFILL_VERSION } = require("./analytics");
 const { PARAKEET_UNSUPPORTED_OS_CODE } = require("./parakeetCapability");
-const { getModelType, isSherpaLocalProvider } = require("./parakeetModelInfo");
+const { getModelType, isCohereModelType, isSherpaLocalProvider } = require("./parakeetModelInfo");
+const { resolveMeetingLocalModel } = require("./meetingTranscriptionRouting");
 const { broadcastToWindows } = require("./windowBroadcast");
 const { isFromWindow } = require("./ipcSender");
 const { openExternalUrl } = require("./externalUrlOpener");
+const { hasLinuxMailtoHandler } = require("./connectors/emailConnector");
+const { PRIVACY_SETTINGS_URL, usesAppControlPicker } = require("./macAppControl");
 const { resolveFailedGpuBackends } = require("./whisper");
 const { WHISPER_GPU_FAILURE_REASON_KEYS } = require("./whisperGpuFailureReason");
 const { BYOK_API_KEYS } = require("../config/secretKeys");
+const { dictionaryWordKey } = require("../utils/dictionaryWordKey");
 const tokenStore = require("./tokenStore");
+const oauthDeepLinkGuard = require("./oauthDeepLinkGuard");
 const accountScopeBinding = require("./accountScopeBinding");
+const {
+  getAuthBasePath,
+  getRendererAuthUrl: getRendererAuthUrlFor,
+  getSessionUrl,
+} = require("./authSessionUrl");
+const affiliateLinks = require("./affiliateLinks");
+const { createNoteFilesSync } = require("./noteFilesSync");
 const { registerProductHelpIpc, remoteHelpPolicyState } = require("./productHelp");
-const { createCloudApiRequestHandler } = require("./cloudApiRequest");
+const { captureAuthFence, createCloudApiRequestHandler } = require("./cloudApiRequest");
 const { MetaActivation } = require("./metaActivation");
+const { ProductEvents, createFileStore: createProductEventsStore } = require("./productEvents");
 const { decodeLeaderboardPngDataUrl, leaderboardImageFilename } = require("./leaderboardImage");
-const { withPolicyRequestHeaders } = require("./policyRequestHeaders");
+const { withPolicyRequestHeaders, withWorkspaceHeader } = require("./policyRequestHeaders");
 const {
   createWorkspacePolicyManager,
   isScreenContextBlocked,
 } = require("./workspacePolicyManager");
-const { createEnterpriseIdentityManager } = require("./enterpriseIdentityManager");
+const {
+  createEnterpriseIdentityManager,
+  CONFIG_REFRESH_MS,
+} = require("./enterpriseIdentityManager");
+const { createMeetingRecordingAdmission } = require("./meetingRecordingAdmission");
+const { createEffectivePolicyManager } = require("./effectivePolicyManager");
+const { devicePolicyNetworkAllowed } = require("./devicePolicyNetwork");
+const {
+  policyRefusalKey,
+  productOperationAllowed,
+  productPolicyState,
+  realtimeSelection,
+  runningOperationAllowed,
+} = require("./productPolicy");
 const { createCloudConfigRequestHandler } = require("./cloudConfigRequest");
 const { extractAnthropicText, describeMissingAnthropicText } = require("./anthropicResponse");
 const {
@@ -52,6 +83,7 @@ const {
 } = require("./policyResponseError");
 const { classifyAndLog } = require("./networkErrors");
 const { resolveSystemDefaultMicrophone } = require("./systemDefaultMicrophone");
+const { openRecordingDevicesSettings } = require("./recordingDevicesSettings");
 const { ipcErrorFields } = require("./ipcErrorFields");
 const {
   PROVIDER_ERROR_CODES,
@@ -61,21 +93,56 @@ const {
   asProviderError,
   redactProviderBody,
 } = require("./providerHttpErrors");
-const { isSettingsTarget } = require("./settingsTargets");
+const { getLlmRequestTimeoutSeconds, llmRequestTimeoutError } = require("./llmRequestTimeout");
+const {
+  isSettingsTarget,
+  isPlansBillingTarget,
+  UPGRADE_PROMPT_TARGET,
+} = require("./settingsTargets");
 const {
   registerConnectorIpc,
   createConnectorPolicyResolver,
   createConnectorAuthLookup,
+  POLICY_TIMEOUT_MS,
 } = require("./connectors/connectorIpc");
 const { createNoteAttendeesLookup, searchContacts } = require("./connectors/contactSearch");
-// The renderer's ModelRegistry is not main-loadable; the raw registry data is
-// packaged, and the route resolver only needs {id, baseUrl} per provider.
-const transcriptionProviderBaseUrls = () =>
-  require("../models/modelRegistryData.json").transcriptionProviders;
-// Classified errors show the provider's display name; routes only carry its id.
+// The renderer's ModelRegistry is not main-loadable; the route resolver only
+// needs {id, baseUrl} per provider.
+const transcriptionProviderBaseUrls = () => modelRegistryData.transcriptionProviders;
+// Zoom Scribe Fast for the batch routes (retry, upload). The dictation batch
+// fallback reaches the same client through proxy-zoom-scribe-transcription.
+const zoomScribeDeps = (apiKey, signal) => ({
+  apiKey,
+  signal,
+  proxyFetch: (url, init = {}) => net.fetch(url, { ...init, useSessionCookies: false }),
+  transcodeToM4a: (buffer, options) => require("./ffmpegUtils").convertBufferToM4a(buffer, options),
+});
+// Batch routes (retry, upload) have no custom-dictionary input, matching the
+// other providers on those paths; the content is sniffed rather than trusted.
+const transcribeZoomScribeRoute = ({ apiKey, audioBuffer, mimeType, model, language, signal }) =>
+  transcribeWithZoomScribe({
+    ...zoomScribeDeps(apiKey, signal),
+    audioBuffer,
+    mimeType,
+    model,
+    language,
+  });
+
+// Classified errors show the provider display name; routes only carry its id.
 const transcriptionProviderName = (id) =>
-  require("../models/modelRegistryData.json").transcriptionProviders.find((p) => p.id === id)
-    ?.name || id;
+  modelRegistryData.transcriptionProviders.find((p) => p.id === id)?.name || id;
+// Thinking counts toward max_tokens; the catalog names the value that turns it off.
+// A pinned revision (claude-…-YYYYMMDD) shares its family alias's entry.
+const anthropicThinkingOff = (modelId) => {
+  const models =
+    modelRegistryData.cloudProviders.find((provider) => provider.id === "anthropic")?.models ?? [];
+  const alias = /^claude-[a-z0-9.-]+-\d{8}$/.test(modelId) ? modelId.slice(0, -9) : null;
+  return (
+    models.find((model) => model.id === modelId) ?? models.find((model) => model.id === alias)
+  )?.thinkingOff;
+};
+// With thinking turned off, Claude can open its text with a <thinking> block.
+const stripLeakedThinking = (text) => text.replace(/^<thinking>[\s\S]*?<\/thinking>\s*/i, "");
 // ipcMain.handle keeps only the message when a promise rejects, dropping custom
 // props — proxy handlers return the classified fields so the renderer can
 // rebuild the error.
@@ -109,6 +176,94 @@ function assertAnalyticsSyncContext(context) {
   }
   return context.accountId;
 }
+const STALE_SYNC_ACK = { success: false, changes: 0, stale: true };
+const AUTH_CONTEXT_CHANGED = { success: false, code: "AUTH_CONTEXT_CHANGED" };
+
+function generationChanged(expectedGeneration) {
+  return (
+    expectedGeneration !== undefined && expectedGeneration !== tokenStore.getState().generation
+  );
+}
+
+function normalizeCloudApiPath(rawPath) {
+  if (typeof rawPath !== "string") return "";
+  let pathname;
+  try {
+    pathname = new URL(rawPath, "https://api.example.test").pathname;
+  } catch {
+    return "";
+  }
+  try {
+    pathname = decodeURIComponent(pathname);
+  } catch {
+    // Keep the undecoded pathname when percent-encoding is malformed.
+  }
+  return pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "");
+}
+
+// Folder and account deletes hand main the rows of other local accounts' notes
+// they released, for the Markdown mirror; those rows never go to the renderer.
+function withoutOtherAccountsNotes(result, field = "relocatedNotes") {
+  if (!result || typeof result !== "object") return result;
+  const reply = { ...result };
+  delete reply[field];
+  return reply;
+}
+
+// Mirrors include inactive accounts; their speaker names need the same scope.
+function mirrorSpeakerMappings(db, noteId) {
+  return Object.fromEntries(
+    db
+      .prepare("SELECT speaker_id, display_name FROM speaker_mappings WHERE note_id = ?")
+      .all(noteId)
+      .map((mapping) => [mapping.speaker_id, mapping.display_name])
+  );
+}
+
+// The account each sign-in (token generation) was scoped to. A chat ack names
+// the account it was sent as, and main accepts that only when it is the one
+// the push's sign-in was scoped to, so a window left over from another sign-in
+// can't move a row. A renderer can only name an account it has scoped to.
+const scopedAccountByGeneration = new Map();
+function syncSenderAccount(accountId, authGeneration) {
+  return typeof accountId === "string" &&
+    accountId &&
+    scopedAccountByGeneration.get(authGeneration) === accountId
+    ? accountId
+    : null;
+}
+// A workspace id from the renderer: a non-empty string, or null for none.
+// The note queues a sync pass reads (DatabaseManager.getPendingNotes).
+const SYNC_NOTE_QUEUES = new Set([null, undefined, "private", "team", "syncable"]);
+
+function isWorkspaceIdArgument(value) {
+  return value === null || (typeof value === "string" && value.trim().length > 0);
+}
+// A local row id from the renderer.
+function isRowIdArgument(value) {
+  return Number.isInteger(value) && value > 0;
+}
+// The spaces a search may read: null when the caller names none, and nothing
+// when it names them in any other shape than a list of row ids.
+function spaceIdsArgument(value) {
+  if (value == null) return null;
+  return Array.isArray(value) && value.every(isRowIdArgument) ? value : [];
+}
+// Workspace calls may name the account they were made for. One that arrives
+// after another account signed in is refused rather than applied to it.
+function isForOtherAccount(accountId, activeAccountId) {
+  return accountId !== undefined && accountId !== activeAccountId;
+}
+const INVALID_DEVICE_NOTES_REQUEST = {
+  success: false,
+  code: "invalid_request",
+  error: "The request is malformed",
+};
+const ACCOUNT_CHANGED_RESULT = {
+  success: false,
+  code: "ACCOUNT_CHANGED",
+  error: "The account changed before the workspace call arrived",
+};
 // Local engines resolve a failed decode instead of throwing. Retry turns that
 // into a coded error so the toast says what went wrong rather than blaming a
 // missing engine.
@@ -122,6 +277,13 @@ function localTranscriptionFailure(result) {
   }
   return error;
 }
+// The answer product work gets when the policy refuses or retires it.
+const policyBlockedMessage = (snapshot) => i18nMain.t(policyRefusalKey(snapshot));
+const policyBlockedFailure = (snapshot) => ({
+  success: false,
+  code: "DEVICE_POLICY_BLOCKED",
+  error: policyBlockedMessage(snapshot),
+});
 // Which diarization dialect a resolved endpoint speaks, for Custom endpoints
 // that front a known provider. Null when the host offers no known dialect.
 const diarizationHost = (endpoint) => {
@@ -132,6 +294,7 @@ const diarizationHost = (endpoint) => {
   } catch {}
   return null;
 };
+const { createLocalCleanupPrewarm } = require("./localCleanupPrewarm");
 const { resolveLocalServerNeeds, shouldStopLocalServer } = require("./localServerPolicy");
 const autoStart = require("./autoStart");
 const { getRelaunchOptions, getRelaunchWaiter } = require("./autoStartPolicy");
@@ -146,14 +309,31 @@ const {
 } = require("./geminiLiveStreaming");
 const CortiStreaming = require("./cortiStreaming");
 const OpenAIRealtimeStreaming = require("./openaiRealtimeStreaming");
+const {
+  DEFAULT_OPENAI_REALTIME_MODEL,
+  getCloudTranscriptionLanguageHint,
+} = require("../utils/languageSupport.ts");
 const { getCortiToken } = require("./cortiAuth");
 const { ONBOARDING_DEMO_KINDS, ONBOARDING_DEMO_STATUSES } = require("./onboardingInputPolicy");
 const { focusWindowsHotkeyCaptureWindow } = require("./hotkeyCaptureFocus");
+const { parseHotkeyList } = require("./hotkeyList");
 const { createTinfoilRealtimeSocket } = require("./tinfoilSecureClient");
 const { TINFOIL_REALTIME_MODEL } = require("./tinfoilRealtimeStreaming");
 const { getTinfoilChatModels } = require("./tinfoilCatalog");
 const { transcribeWithTinfoil } = require("./tinfoilTranscription");
+const { SarvamRealtimeStreaming } = require("./sarvamRealtimeStreaming");
+const { captureStartFromDelivery, createMeetingCaptureClock } = require("./meetingCaptureClock");
+const { transcribeWithSarvam, SARVAM_UPLOAD_LIMITS } = require("./sarvamTranscription");
 const { transcribeWithGemini } = require("./geminiTranscription");
+const { ZoomScribeStreaming } = require("./zoomScribeStreaming");
+const { ZOOM_SCRIBE_WARM_IDLE_MS } = require("./zoomScribeProtocol");
+const {
+  transcribeWithZoomScribe,
+  transcribeZoomScribeProxyRequest,
+} = require("./zoomScribeTranscription");
+const { transcribeAssemblyAiRecording } = require("./assemblyAiDictation");
+const { transcribeWithElevenLabs } = require("./elevenLabsTranscription");
+const { transcribeWithCohere } = require("./cohereTranscription");
 const AudioStorageManager = require("./audioStorage");
 const { SkillLibrary } = require("./skills/skillLibrary");
 const { registerSkillsIpc } = require("./skills/skillsIpc");
@@ -161,8 +341,22 @@ const LocalModelDownloadStatus = require("./localModelDownloadStatus");
 const { readLocalSetupSpace } = require("./localSetupSpace");
 const AgentStreamRequestRegistry = require("./agentStreamRequestRegistry");
 const createMeetingTranscriptionLifecycle = require("./meetingTranscriptionLifecycle");
+const {
+  connectMeetingWithRetry,
+  isTransientMeetingConnectionError,
+} = require("./meetingConnectionStartup");
 const liveSpeakerIdentifier = require("./liveSpeakerIdentifier");
 const { supportsLiveSpeakerIdentification } = require("./liveSpeakerIdPolicy");
+const { resolveLiveSpeakerLimit, autoDisplayCount } = require("./liveSpeakerLimit");
+const {
+  rangeOverlapMs,
+  pickSpeakerForRange,
+  pickIdentificationForPoint,
+  rangedLabelChanges,
+  pruneIdentifications,
+  takesRowFromOtherSpeaker,
+  retroactiveMayMoveRangedRow,
+} = require("./speakerRangeMatch");
 const MeetingEchoLeakDetector = require("./meetingEchoLeakDetector");
 const createMeetingSystemAudioWatchdog = require("./meetingSystemAudioWatchdog");
 const createMeetingSystemAudioHandover = require("./meetingSystemAudioHandover");
@@ -173,6 +367,8 @@ const {
   selectRacingMicEntryIndices,
   partitionOverlappingPendingMicFinals,
 } = require("./meetingMicHoldback");
+const { fragmentFilterLanguages, isWrongScriptFragment } = require("./meetingFragmentFilter");
+const { localBufferEntry, describeLocalChunk } = require("./meetingLocalChunk");
 const {
   computeChunkStats,
   resolveMicChunkAction,
@@ -196,7 +392,6 @@ const {
   applyConfirmedSpeaker,
   applySuggestedSpeaker,
   canAutoRelabelSpeaker,
-  isSpeakerLocked,
 } = require("./speakerAssignmentPolicy");
 const { normalizeStoredSpeakerCount } = require("./speakerCount");
 const {
@@ -210,6 +405,7 @@ const screenContextCapture = require("./screenContextCapture");
 const { classifyToneAppCategory } = require("./toneAppCategories");
 const {
   DEFAULT_EXPECTED_SPEAKER_COUNT,
+  EMBEDDING_VERSION,
   MAX_SPEAKER_COUNT,
 } = require("../constants/speakerDetection.json");
 const { UPLOAD_AUDIO_EXTENSIONS } = require("../constants/uploadAudioFormats.json");
@@ -223,13 +419,15 @@ const {
 const {
   ALLOWED_MEETING_PROVIDERS,
   getMeetingStreamingClient,
-  getMeetingConnectionKey,
+  getMeetingConnectionKey: buildMeetingConnectionKey,
+  sendMeetingStreamingAudio,
 } = require("./meetingStreamingProviders");
 const {
   createServerTokenPoster,
   fetchRealtimeTokenForProvider,
   isSignInRefusal,
 } = require("./realtimeTokenProviders");
+const { createMeetingUsageMeter, isCloudMeteredMeeting } = require("./meetingUsageMeter");
 const { getCalendarAvailability } = require("./calendarAvailabilityService");
 const { CALENDAR_LOOKBACK_MS } = require("./calendarCacheWindow");
 
@@ -259,6 +457,11 @@ const byokSizeCapError = (sizeCapBytes) =>
   `File too large. Maximum size for bring-your-own-key is ${Math.floor(sizeCapBytes / (1024 * 1024))} MB.`;
 
 const CLOUD_INLINE_LIMIT = 4 * 1024 * 1024;
+// Hosted Fourier pilot: an offer older than the recheck window is refreshed in
+// the background; one older than the max age (or none) asks for no model.
+const FOURIER_MODEL = "oruk-fourier-2b";
+const FOURIER_OFFER_RECHECK_MS = 30 * 1000;
+const FOURIER_OFFER_MAX_AGE_MS = 15 * 60 * 1000;
 // The enterprise "Test Connection" probe only needs one word back, but the
 // Azure Responses API rejects max_output_tokens below 16.
 const CONNECTION_TEST_MAX_OUTPUT_TOKENS = 16;
@@ -268,6 +471,7 @@ const { createAbortError } = require("./abortError");
 const { describeCortiTokenFailure, testProviderConnection } = require("./providerConnectionTest");
 const { createConnectionCheckCache } = require("./connectionCheckCache");
 const { PAID_KEY_CHECKS_FILE, createPaidKeyCheck } = require("./paidKeyCheck");
+const productEventsFile = () => path.join(app.getPath("userData"), "product-events.json");
 const {
   ENTERPRISE_AUDIO_DEVICE_ID_FILE,
   registerEnterpriseAudioSetup,
@@ -294,6 +498,7 @@ const {
   createUploadSlots,
   withoutChunkAnalytics,
 } = require("./cloudChunkPolicy");
+const { transcribeOpenRouterChunks } = require("./openRouterChunkedUpload");
 const { isAudioPolicyRefusal } = require("./audioPolicyRefusals");
 
 // Chunk retries need their own connection pool: recovering a wedged chunk pool
@@ -340,16 +545,22 @@ const {
   mergeSpeakersWithText,
   formatSpeakerTranscript,
 } = require("./speakerMerge");
-const { timestampRequestFields, mapVerboseSegments } = require("./uploadTimestamps");
+const { dropNoSpeechSegments } = require("./noSpeechSegments");
+const { SCRIBE_SILENCE_MARKER } = require("../utils/scribeSilence.js");
+const {
+  supportsWhisperSegments,
+  timestampRequestFields,
+  mapVerboseSegments,
+} = require("./uploadTimestamps");
 const { listLocalTranscriptionModels } = require("./localTranscriptionModels");
 
 // Canonicalize allowed dirs so realpath'd inputs match on macOS (/var -> /private/var).
 // Deliberately narrow: user-picked paths anywhere else are approved individually via
 // approvedAudioPaths, so a compromised renderer can't read arbitrary files.
 function getCanonicalAllowedAudioDirs() {
-  const os = require("os");
-  const { getSafeTempDir } = require("./safeTempDir");
-  const dirs = [os.tmpdir(), getSafeTempDir(), app.getPath("userData")];
+  const dirs = [os.tmpdir(), app.getPath("userData")];
+  // POSIX scratch folders are already under tmpdir. Only Windows may stage elsewhere.
+  if (process.platform === "win32") dirs.push(getSafeTempDir());
   return dirs.map((d) => {
     try {
       return fs.realpathSync(d);
@@ -375,20 +586,32 @@ function approveAudioPath(filePath) {
 // __Secure-openwhispr.session_token in production, and the names older builds used.
 const SESSION_COOKIE_PATTERN = /(?:^|;\s*)[^=;]*session_token=/;
 
-// Signed out, nothing restricts audio: guests keep every feature.
-function guestAudioPolicy(authGeneration) {
-  return { success: true, managed: false, authGeneration };
-}
+// A draft loses its dictation exemption as soon as cleanup is requested.
+// Keep the path for a later cleanup attempt if the file is still locked.
+const voiceDraftAudioPaths = new Map();
 
-// Recordings save-temp-audio wrote for the chat voice draft, until deleted.
-const voiceDraftAudioPaths = new Set();
+async function removeTemporaryAudio(filePath) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.unlinkSync(filePath);
+      return { success: true };
+    } catch (error) {
+      if (error.code === "ENOENT") return { success: true };
+      if (attempt >= 3 || !["EBUSY", "EACCES", "EPERM"].includes(error.code)) {
+        debugLogger.warn("Failed to remove temporary audio", { error: error.message });
+        return { success: false, error: error.message };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
+    }
+  }
+}
 
 // The audio controls exempt dictation, so only a voice draft main itself saved
 // counts as one; any other file the renderer names is an upload.
 function audioFilePurpose(filePath, requestedPurpose) {
   return requestedPurpose === "dictation" &&
     typeof filePath === "string" &&
-    voiceDraftAudioPaths.has(path.resolve(filePath))
+    voiceDraftAudioPaths.get(path.resolve(filePath)) === "dictation"
     ? "dictation"
     : "upload";
 }
@@ -439,7 +662,7 @@ async function postMultipart(
   body,
   boundary,
   headers = {},
-  { signal, session: fetchSession } = {}
+  { signal, session: fetchSession, redirect } = {}
 ) {
   const response = await (fetchSession ?? net).fetch(url.toString(), {
     method: "POST",
@@ -450,6 +673,7 @@ async function postMultipart(
     body,
     useSessionCookies: false,
     signal,
+    redirect,
   });
   const text = await response.text();
   try {
@@ -461,6 +685,22 @@ async function postMultipart(
       statusCode: response.status,
     });
   }
+}
+
+async function transcribeElevenLabsSpeech(options) {
+  const result = await transcribeWithElevenLabs(options);
+  if (!result.text) {
+    throw Object.assign(new Error("No speech detected in audio"), { code: "NO_SPEECH_DETECTED" });
+  }
+  return result;
+}
+
+async function transcribeCohereSpeech(options) {
+  const result = await transcribeWithCohere(options);
+  if (!result.text) {
+    throw Object.assign(new Error("No speech detected in audio"), { code: "NO_SPEECH_DETECTED" });
+  }
+  return result;
 }
 
 function interpretTranscribeResponse(data) {
@@ -498,6 +738,7 @@ async function chunkedCloudTranscribe({
   segmentDuration = CLOUD_CHUNK_SEGMENT_SECONDS,
 }) {
   const { splitAudioFile } = require("./ffmpegUtils");
+  const chunkDir = fs.mkdtempSync(path.join(getUserTempDir(), "ow-chunks-"));
 
   // Aborted by the caller cancelling or by the first fatal chunk error, so a
   // doomed job stops uploading its remaining chunks immediately.
@@ -507,20 +748,12 @@ async function chunkedCloudTranscribe({
   signal?.addEventListener("abort", abortJob, { once: true });
   if (signal?.aborted) abortJob();
 
-  const jobId = `${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
-  const chunkDir = path.join(os.tmpdir(), `ow-chunks-${jobId}`);
-  let tmpInputPath = null;
-
-  let inputPath = filePath;
-  if (!inputPath && buffer) {
-    tmpInputPath = path.join(os.tmpdir(), `ow-audio-${jobId}.webm`);
-    fs.writeFileSync(tmpInputPath, buffer);
-    inputPath = tmpInputPath;
-  }
-
-  fs.mkdirSync(chunkDir, { recursive: true });
-
   try {
+    let inputPath = filePath;
+    if (!inputPath && buffer) {
+      inputPath = path.join(chunkDir, "input.webm");
+      fs.writeFileSync(inputPath, buffer, { flag: "wx", mode: 0o600 });
+    }
     onProgress?.({ stage: "splitting", chunksTotal: 0, chunksCompleted: 0 });
 
     const { chunkPaths, durationSeconds } = await splitAudioFile(inputPath, chunkDir, {
@@ -672,13 +905,6 @@ async function chunkedCloudTranscribe({
     };
   } finally {
     signal?.removeEventListener("abort", abortJob);
-    if (tmpInputPath) {
-      try {
-        fs.unlinkSync(tmpInputPath);
-      } catch {
-        // ignore
-      }
-    }
     try {
       fs.rmSync(chunkDir, { recursive: true, force: true });
     } catch (cleanupErr) {
@@ -699,6 +925,59 @@ const {
   meetingDestinationContext,
 } = require("./meetingNotificationDestination");
 
+// A replaced or revoked session must go quiet and drop what it holds: a commit
+// would send its audio on, and a late final or socket error would land in the
+// renderer as if it came from the live session.
+function retireStreaming(streaming) {
+  if (!streaming) return;
+  streaming.onPartialTranscript = null;
+  streaming.onFinalTranscript = null;
+  streaming.onError = null;
+  streaming.onSessionEnd = null;
+  streaming.disconnect({ commit: false }).catch(() => {});
+  if (streaming.cleanupAll) streaming.cleanupAll();
+  else streaming.cleanupWarmConnection?.();
+}
+
+// The dictation's renderer hears of the revocation at once and falls back,
+// rather than streaming into a closed session behind a frozen preview.
+function retireProductStream(handlers, property) {
+  if (property === "geminiStreaming" && handlers._geminiIdleTimer) {
+    clearTimeout(handlers._geminiIdleTimer);
+    handlers._geminiIdleTimer = null;
+  }
+  handlers[property]?.onError?.(new Error(i18nMain.t("common.policyTranscriptionRestricted")));
+  retireStreaming(handlers[property]);
+  handlers[property] = null;
+  handlers._remoteStreamPolicies.delete(property);
+}
+
+function cancelWindowRequests(registry) {
+  for (const win of BrowserWindow.getAllWindows()) registry.cancelSender(win.webContents.id);
+}
+
+// What both policy retirements end: a disallowed preview, product request or
+// cloud request. `remoteStopped` also ends every request that leaves the device.
+function abortDisallowedRequests(handlers, snapshot, remoteStopped = false) {
+  const allowed = (channel, args, accountId = snapshot.accountId) =>
+    runningOperationAllowed(snapshot, accountId, app.getVersion(), channel, args);
+  if (!allowed("start-dictation-preview")) handlers._stopLocalDictationPreview?.();
+  for (const [controller, operation] of handlers._productRequests ?? []) {
+    if (
+      (remoteStopped && operation.remote) ||
+      !allowed(operation.channel, operation.args, operation.accountId)
+    )
+      controller.abort();
+  }
+  for (const [channel, registry] of [
+    ["cloud-agent-stream-start", handlers._agentStreamRequests],
+    ["cloud-reason", handlers._cloudReasonRequests],
+    ["cloud-transcribe", handlers._cloudTranscriptionRequests],
+  ]) {
+    if (remoteStopped || !allowed(channel)) cancelWindowRequests(registry);
+  }
+}
+
 class IPCHandlers {
   constructor(managers) {
     this.environmentManager = managers.environmentManager;
@@ -706,7 +985,9 @@ class IPCHandlers {
     this.clipboardManager = managers.clipboardManager;
     this.whisperManager = managers.whisperManager;
     this.parakeetManager = managers.parakeetManager;
-    this._initLocalModelPolicy(require("./modelManagerBridge").default);
+    const localModelManager = require("./modelManagerBridge").default;
+    this._initLocalModelPolicy(localModelManager);
+    this.dictationCleanupPrewarm = createLocalCleanupPrewarm(localModelManager);
 
     this.diarizationManager = managers.diarizationManager;
     this.windowManager = managers.windowManager;
@@ -723,6 +1004,10 @@ class IPCHandlers {
     this.microsoftCalendarManager = managers.microsoftCalendarManager;
     this.appleCalendarManager = managers.appleCalendarManager;
     this.meetingDetectionEngine = managers.meetingDetectionEngine;
+    this.managedMeetingPolicy = managers.managedMeetingPolicy;
+    this.managedDevicePolicy = managers.managedDevicePolicy;
+    this.meetingAuditLog = managers.meetingAuditLog;
+    this._remoteProductRetirement = new AbortController();
     this.audioTapManager = managers.audioTapManager;
     this.linuxPortalAudioManager = managers.linuxPortalAudioManager;
     this.windowsLoopbackAudioManager = managers.windowsLoopbackAudioManager;
@@ -732,8 +1017,8 @@ class IPCHandlers {
     this.oauthProtocol = managers.oauthProtocol || "openwhispr";
     this.sessionId = crypto.randomUUID();
     // requestId -> AbortControllers for in-flight audio-upload work (cloud
-    // upload, or local transcription + diarization sharing one id), so a
-    // cancel can abort the exact job.
+    // upload, bring-your-own-key upload, or local transcription + diarization
+    // sharing one id), so a cancel can abort the exact job.
     this._uploadCancelRegistry = createUploadCancelRegistry();
     this._agentStreamRequests = new AgentStreamRequestRegistry();
     this._cloudReasonRequests = new AgentStreamRequestRegistry();
@@ -749,6 +1034,7 @@ class IPCHandlers {
     this._dictationStreaming = null;
     this._dictationConnectPromise = null;
     this._dictationIdleTimer = null;
+    this._geminiIdleTimer = null;
     this._dictationPreviewEnabled = false;
     this._meetingMicStreaming = null;
     this._meetingSystemStreaming = null;
@@ -756,11 +1042,10 @@ class IPCHandlers {
     this._autoLearnEnabled = true; // Default on, synced from renderer
     this._autoLearnDebounceTimer = null;
     this._autoLearnLatestData = null;
-    // The active workspace's applying shared words, as the renderer last sent
-    // them (dictionary-set-shared-hints). Empty until the first send.
     this._sharedDictionaryHints = { space: [], workspace: [] };
+    this._dictionaryHotwordHints = null;
+    this.parakeetManager.setDictionaryProvider(() => this._getDictionaryHotwords());
     this._textEditHandler = null;
-    this._activeRecordingPipeline = null;
     this._onboardingDemoSession = null;
     this.audioStorageManager = new AudioStorageManager();
     this.skillLibrary = new SkillLibrary({
@@ -772,8 +1057,8 @@ class IPCHandlers {
     this._retentionCleanupInterval = null;
     this._retentionSettings = { ...DEFAULT_RETENTION_SETTINGS }; // Synced from renderer
     this._retentionSettingsSynced = false;
-    this._noteFilesEnabled = false;
     this._granolaImportPending = null;
+    this._granolaImportRequest = 0;
     this._analyticsHistoryBackfillPromise = null;
     this.speakerDiarizationEnabled = true;
     // Default for the saved process-detection toggle. The engine keeps both detectors
@@ -804,15 +1089,12 @@ class IPCHandlers {
     }
   }
 
-  createFolderWithEffects(name, spaceId) {
-    const result = this.databaseManager.createFolder(name, spaceId);
+  createFolderWithEffects(name, spaceId, parentFolderId, destination) {
+    const result = this.databaseManager.createFolder(name, spaceId, parentFolderId, destination);
     if (result?.success && result?.folder) {
       setImmediate(() => {
         broadcastToWindows("folder-created", result.folder);
-        if (this._noteFilesEnabled) {
-          const markdownMirror = require("./markdownMirror");
-          markdownMirror.ensureFolder(result.folder.name);
-        }
+        this.noteFiles.ensureFolder(result.folder.id);
       });
     }
     return result;
@@ -921,6 +1203,31 @@ class IPCHandlers {
     }
   }
 
+  // Every window caches the dictionary and snippets in its store and in
+  // localStorage, and a whole-list save writes that cache back. After an
+  // account switch the cache must hold the new account's lists, or the next
+  // save would copy the previous account's words into this one.
+  // The account the database scopes rows by, and whose rows are in view. The
+  // credential scope broadcast says neither: it stays quiet on a token rotation,
+  // and it is null on any sign-out, even when the device's only account stays
+  // in view.
+  _broadcastDatabaseAccountScope() {
+    broadcastToWindows("database-account-scope-changed", this.databaseManager.getAccountScope());
+  }
+
+  _broadcastAccountScopedSettings() {
+    try {
+      broadcastToWindows("dictionary-updated", this.databaseManager.getDictionary());
+      broadcastToWindows("snippets-updated", this.databaseManager.getSnippets());
+    } catch (error) {
+      debugLogger.error(
+        "Failed to broadcast account-scoped dictionary and snippets",
+        { error: error.message },
+        "database"
+      );
+    }
+  }
+
   _initLocalModelPolicy(localLlmManager) {
     this._authTokenHeld = Boolean(tokenStore.get());
     const { createLocalModelPolicyGate } = require("./localModelPolicyGate");
@@ -948,8 +1255,10 @@ class IPCHandlers {
       ],
     ];
     this._localModelPolicy = createLocalModelPolicyGate({
-      getPolicy: (options) => this._getMainModelPolicy?.({}, options) ?? { success: false },
-      getHeldPolicy: () => this._getMainModelPolicy?.({}, { held: true }) ?? { success: false },
+      getPolicy: (options) =>
+        this.refreshEffectivePolicy?.(undefined, options) ?? { success: false },
+      getHeldPolicy: () =>
+        this.refreshEffectivePolicy?.(undefined, { held: true }) ?? { success: false },
       getIdentity: () => tokenStore.getState().generation,
       getAppVersion: () => app.getVersion(),
       isSnapshotCurrent: (snapshot) =>
@@ -958,7 +1267,7 @@ class IPCHandlers {
       onChange: () => {
         for (const [scope, server, modelId] of localServers) {
           if (server.isRemote || !modelId()) continue;
-          const denied = this._localModelPolicy.failure(scope, modelId());
+          const denied = this._localModelPolicy.activeFailure(scope, modelId());
           if (denied) {
             void server.stop().catch((error) =>
               debugLogger.warn("Could not stop policy-blocked local server", {
@@ -1015,6 +1324,7 @@ class IPCHandlers {
   }
 
   _handleAuthTokenChange({ generation, token }) {
+    this._meetingAdmission?.cancelPending();
     this._cancelCalendarAuthorizations();
     // A new bearer may belong to another account, so its policy is fetched
     // before new work; only a sign-out ends the work already running. A real
@@ -1029,8 +1339,7 @@ class IPCHandlers {
       this._audioFeaturePolicy?.invalidate();
     } else {
       if (!provenGuest) this._localModelPolicy?.cancelJobs();
-      this._localModelPolicy?.invalidate(guestAudioPolicy(generation));
-      this._audioFeaturePolicy?.invalidate(guestAudioPolicy(generation));
+      this._audioFeaturePolicy?.invalidate();
       if (!provenGuest) {
         this._audioFeaturePolicy?.cancelJobs();
         this._stopMeetingForPolicy?.("accountChanged");
@@ -1040,26 +1349,104 @@ class IPCHandlers {
     // Like the jobs above, enterprise audio outlives a token rotation; a
     // different account or workspace retires it once it is learned.
     if (!token) {
+      if (!provenGuest) this._retireAccountProductStreams?.(this.databaseManager.activeAccountId);
       this._retireEnterpriseAudio?.(false, "accountChanged");
       this._enterpriseAudioOwner = null;
     }
     this._enterpriseAudioBinding = null;
     this._enterpriseAudioScope = null;
     this._enterpriseAudioScopeRevision = (this._enterpriseAudioScopeRevision ?? 0) + 1;
-    this.enterpriseIdentityManager?.clear();
+    this.enterpriseIdentityManager?.clear({ preserveActiveStreams: Boolean(token) });
     if (!token) {
+      this._activeAccountSessionStartGeneration = generation;
+      const scopeChanged = this.databaseManager.activeAccountId !== null;
+      this._noteFilesSync?.flushSync();
       this.databaseManager.setActiveAccountId(null);
+      this.databaseManager.ensureAccountDefaultFolders();
+      this._flushAccountRepairMirrors();
+      if (scopeChanged) this._noteFilesSync?.accountChanged();
+      this._clearDictionaryHotwordHints();
       accountScopeBinding.clear();
       broadcastToWindows("active-account-scope-changed", null);
+      this._broadcastDatabaseAccountScope();
+      if (scopeChanged) this._broadcastAccountScopedSettings();
       // As set-active-account-scope does: a connect can't outlive its account.
       this.connectorManager?.accountChanged();
+      if (scopeChanged) this._calendarAccountsChanged();
     }
+    this.updateManager?.invalidatePolicy();
+    const effectivePolicy = this.effectivePolicyManager?.invalidate();
+    // Signed out is a guest, whose verdict (the device's policy, if any) is known.
+    if (!token) this._localModelPolicy?.invalidate(effectivePolicy);
+    void this.updateManager?.refreshPolicy();
+    void this.refreshEffectivePolicy?.();
     broadcastToWindows("auth-token-state-changed", {
       generation,
       hasToken: Boolean(token),
     });
     // A sign-out or another account changes whose login shows.
     void this.connectorManager?.notifyStatusChanged();
+  }
+
+  // A failed claim leaves the notes where they were, visible signed out, and
+  // must not stop the sign-in that runs it.
+  _claimSignedOutPrivateNotes() {
+    try {
+      const claimed = this.databaseManager.claimSignedOutPrivateNotes();
+      if (claimed.notes > 0 || claimed.folders > 0) this.notifyVectorChanges();
+      if (claimed.notes > 0) {
+        this.noteFiles.notesMoved();
+        broadcastToWindows("device-notes-changed");
+      }
+      return true;
+    } catch (error) {
+      debugLogger.error(
+        "Claiming signed-out private notes at sign-in failed",
+        { error: error.message },
+        "database"
+      );
+      return false;
+    }
+  }
+
+  // Google and Microsoft calendar logins are per account: the previous
+  // account's stop syncing and leave every window, and this one's take over.
+  // Apple Calendar is the device's and carries on.
+  _calendarAccountsChanged({ retryOnly = false } = {}) {
+    const managers = retryOnly
+      ? this._pendingCalendarReloads
+      : [this.googleCalendarManager, this.microsoftCalendarManager];
+    if (!managers?.length) return;
+    this._pendingCalendarReloads = [];
+    for (const manager of managers) {
+      try {
+        manager?.accountChanged?.();
+      } catch (error) {
+        this._pendingCalendarReloads.push(manager);
+        debugLogger.error(
+          "Switching calendar logins to the new account failed",
+          { error: error.message },
+          "calendar"
+        );
+      }
+    }
+  }
+
+  // A failed claim leaves the logins with the signed-out view and must not
+  // stop the sign-in that runs it.
+  _claimSignedOutCalendarLogins() {
+    try {
+      this._calendarClaimPending = false;
+      return this.databaseManager.claimSignedOutCalendarLogins() > 0;
+    } catch (error) {
+      this._calendarClaimPending = true;
+      debugLogger.error(
+        "Claiming signed-out calendar logins at sign-in failed",
+        { error: error.message },
+        "calendar"
+      );
+      return false;
+    }
   }
 
   _cancelCalendarAuthorizations() {
@@ -1230,14 +1617,45 @@ class IPCHandlers {
   // Shared by the upload IPC handler and the CLI bridge. `filePath` must
   // already have passed resolveAllowedAudioPath (or approveAudioPath).
   async transcribeLocalFile(filePath, options = {}) {
-    const audioBuffer = fs.readFileSync(filePath);
-    if (isSherpaLocalProvider(options.provider)) {
-      return this.parakeetManager.transcribeLocalParakeet(audioBuffer, options);
-    }
-    return this.whisperManager.transcribeLocalWhisper(audioBuffer, {
-      ...options,
-      ...this._resolveWhisperVadOptions("noteRecording"),
+    void this.refreshEffectivePolicy();
+    if (
+      !productOperationAllowed(
+        this.effectivePolicyManager.getCurrent(),
+        app.getVersion(),
+        "transcribe-audio-file"
+      )
+    )
+      return policyBlockedFailure(this.effectivePolicyManager.getCurrent());
+    const controller = new AbortController();
+    this._productRequests.set(controller, {
+      channel: "transcribe-audio-file",
+      args: [],
+      remote: false,
     });
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, controller.signal])
+      : controller.signal;
+    try {
+      signal.throwIfAborted();
+      const audioBuffer = fs.readFileSync(filePath);
+      const result = isSherpaLocalProvider(options.provider)
+        ? await this.parakeetManager.transcribeLocalParakeet(audioBuffer, { ...options, signal })
+        : await transcribeWithDictionary(
+            this.whisperManager,
+            audioBuffer,
+            { ...options, ...this._resolveWhisperVadOptions("noteRecording"), signal },
+            this._getDictionaryTiers()
+          );
+      return controller.signal.aborted
+        ? policyBlockedFailure(this.effectivePolicyManager.getCurrent())
+        : result;
+    } catch (error) {
+      if (controller.signal.aborted)
+        return policyBlockedFailure(this.effectivePolicyManager.getCurrent());
+      throw error;
+    } finally {
+      this._productRequests.delete(controller);
+    }
   }
 
   approveAudioPath(filePath) {
@@ -1271,55 +1689,74 @@ class IPCHandlers {
     this.getSemanticSearch?.()?.notifyChanges();
   }
 
-  _mirrorDeleteFolderIfUnshared(folderName) {
-    if (!this._noteFilesEnabled) return;
-    // Folder names are only unique per space — a live same-named folder in
-    // another space shares the mirror directory, so leave it on disk.
-    const stillLive = this.databaseManager.db
-      .prepare("SELECT 1 FROM folders WHERE name = ? AND deleted_at IS NULL")
-      .get(folderName);
-    if (stillLive) return;
-    const markdownMirror = require("./markdownMirror");
-    markdownMirror.deleteFolder(folderName);
+  get noteFiles() {
+    this._noteFilesSync ??= createNoteFilesSync({
+      getDatabase: () => this.databaseManager,
+      getSpeakerMappings: (noteId) => mirrorSpeakerMappings(this.databaseManager.db, noteId),
+    });
+    return this._noteFilesSync;
   }
 
   _asyncMirrorWrite(note) {
-    if (!this._noteFilesEnabled) {
-      debugLogger.debug(
-        "Mirror write skipped: note files disabled",
-        { noteId: note.id },
-        "note-files"
-      );
-      return;
-    }
-    setImmediate(() => {
-      const markdownMirror = require("./markdownMirror");
-      const folderName = this._getFolderName(note.folder_id);
-      markdownMirror.writeNote(note, folderName);
-      if (note.transcript) {
-        markdownMirror.writeTranscript(note, folderName, this._buildSpeakerMappings(note.id));
-      }
-    });
+    this.noteFiles.writeNote(note);
   }
 
-  _asyncMirrorDelete(noteId) {
-    if (!this._noteFilesEnabled) {
-      debugLogger.debug("Mirror delete skipped: note files disabled", { noteId }, "note-files");
-      return;
-    }
-    setImmediate(() => {
-      const markdownMirror = require("./markdownMirror");
-      markdownMirror.deleteNote(noteId);
-    });
+  _flushAccountRepairMirrors() {
+    const { noteFiles } = this;
+    if (!noteFiles.enabled) return;
+    noteFiles.queueAccountRepairNotes();
+    noteFiles.containersChanged();
   }
 
-  _buildFolderMap() {
-    const folders = this.databaseManager.getFolders();
-    const map = {};
-    for (const f of folders) {
-      map[f.id] = f.name;
+  _captureMirrorDeletionNotes(filter) {
+    if (!this.noteFiles.enabled) return new Map();
+    const notes =
+      filter.id !== undefined
+        ? this.databaseManager.getNotesForMirror([filter.id])
+        : this.databaseManager.getNotesForMirrorDeletion(filter);
+    return new Map(
+      notes.map((note) => [
+        note.id,
+        {
+          note,
+          speakerMappings: filter.remoteDeletionConfirmed
+            ? mirrorSpeakerMappings(this.databaseManager.db, note.id)
+            : this._buildSpeakerMappings(note.id),
+        },
+      ])
+    );
+  }
+
+  _asyncMirrorDelete(noteId, snapshots) {
+    const snapshot = snapshots?.get(noteId);
+    this.noteFiles.deleteNote(noteId, snapshot?.note, snapshot?.speakerMappings);
+  }
+
+  // A deleted folder's files go by note id, not with its directory: another
+  // account's folder can share that directory, and so can files of the user's.
+  // Other accounts' notes were released to the space root, so they're rewritten.
+  _mirrorRemovedFolder({ noteIds = [], relocatedNotes = [] }, snapshots) {
+    const removedIds = new Set(noteIds);
+    // Local folder deletes also erase tombstones omitted from the live-note result.
+    const otherIds = [...(snapshots?.keys() ?? [])].filter((noteId) => !removedIds.has(noteId));
+    if (otherIds.length > 0) {
+      const existingIds = new Set(this.databaseManager.getExistingNoteIds(otherIds));
+      for (const noteId of otherIds) if (!existingIds.has(noteId)) removedIds.add(noteId);
     }
-    return map;
+    for (const noteId of removedIds) this._asyncMirrorDelete(noteId, snapshots);
+    for (const note of relocatedNotes) {
+      if (!note.deleted_at) this._asyncMirrorWrite(note);
+    }
+    this.noteFiles.containersChanged();
+  }
+
+  // Deleting a folder deletes its subfolders, and their notes, with it.
+  _captureSubfolderDeletionNotes(folderId, snapshots) {
+    if (!this.noteFiles.enabled) return;
+    for (const subfolder of this.databaseManager.getSubfolders(folderId)) {
+      const subfolderSnapshots = this._captureMirrorDeletionNotes({ folder_id: subfolder.id });
+      for (const [noteId, snapshot] of subfolderSnapshots) snapshots.set(noteId, snapshot);
+    }
   }
 
   _buildSpeakerMappings(noteId) {
@@ -1363,8 +1800,10 @@ class IPCHandlers {
     }
   }
 
-  _resolveOneOnOneOtherParticipant(participantsJson) {
-    const others = this._parseNonSelfParticipants(participantsJson);
+  _resolveOneOnOneOtherParticipant(note) {
+    // A manually expanded meeting can have guests missing from its calendar roster.
+    if (normalizeStoredSpeakerCount(note?.expected_speaker_count) > 2) return null;
+    const others = this._parseNonSelfParticipants(note?.participants);
     if (others.length !== 1) return null;
     const displayName = others[0].displayName || others[0].email;
     if (!displayName) return null;
@@ -1384,10 +1823,8 @@ class IPCHandlers {
     return null;
   }
 
-  _resolveNoteExpectedSpeakerCount(note) {
-    return this._noteExpectedSpeakerCountOrNull(note) ?? DEFAULT_EXPECTED_SPEAKER_COUNT;
-  }
-
+  // A note with neither a stored count nor attendees starts in automatic mode:
+  // `expectedCount` is then only the number the stepper shows.
   _resolveInitialMeetingSpeakerConfig(noteId) {
     let note = null;
     if (noteId != null) {
@@ -1401,7 +1838,59 @@ class IPCHandlers {
       (note?.diarization_enabled == null
         ? this.speakerDiarizationEnabled
         : note.diarization_enabled !== 0) !== false;
-    return { enabled, expectedCount: this._resolveNoteExpectedSpeakerCount(note) };
+    const noteCount = this._noteExpectedSpeakerCountOrNull(note);
+    return {
+      enabled,
+      expectedCount: noteCount ?? DEFAULT_EXPECTED_SPEAKER_COUNT,
+      auto: noteCount == null,
+    };
+  }
+
+  _applyLiveSpeakerLimit() {
+    const config = this.activeMeetingSpeakerConfig;
+    if (!config) return;
+    liveSpeakerIdentifier.setSpeakerLimit(
+      resolveLiveSpeakerLimit(config, liveSpeakerIdentifier.getConfirmedSpeakerCount())
+    );
+  }
+
+  _setSessionSpeakerConfig(payload) {
+    const enabled = payload?.enabled !== false;
+    if (payload?.countIsExplicit === true) {
+      const expectedCount = Math.max(
+        1,
+        Math.min(MAX_SPEAKER_COUNT, Number(payload.expectedCount) || DEFAULT_EXPECTED_SPEAKER_COUNT)
+      );
+      this.activeMeetingSpeakerConfig = { enabled, expectedCount, explicit: true };
+    } else if (this.activeMeetingSpeakerConfig) {
+      // The diarization toggle reuses this channel and only carries the count
+      // along, so it changes `enabled` alone: it must neither end automatic mode
+      // nor freeze the count against roster-driven refreshes.
+      this.activeMeetingSpeakerConfig = { ...this.activeMeetingSpeakerConfig, enabled };
+    }
+    // A toggle push with no session config is a debounced one landing after stop
+    // (or before start): building a config then would hand the next session a
+    // stale one, since start keeps a config it finds. Start resolves its own.
+    liveSpeakerIdentifier.setEnabled(enabled);
+    this._applyLiveSpeakerLimit();
+  }
+
+  // In automatic mode the stepper follows the speakers live identification has
+  // confirmed, down as well as up. The number is never written to the note:
+  // only a stepper press sets the note's count.
+  _syncAutoSpeakerDisplayCount() {
+    const config = this.activeMeetingSpeakerConfig;
+    if (!config?.auto) return;
+
+    const expectedCount = autoDisplayCount(liveSpeakerIdentifier.getConfirmedSpeakerCount());
+    if (expectedCount === config.expectedCount) return;
+
+    this.activeMeetingSpeakerConfig = { ...config, expectedCount };
+    broadcastToWindows("meeting-session-speaker-config-updated", {
+      enabled: config.enabled,
+      expectedCount,
+      auto: true,
+    });
   }
 
   // Participants added mid-meeting must raise the speaker cap that was derived
@@ -1412,16 +1901,40 @@ class IPCHandlers {
   // _assignOrForceCluster fold every later voice onto an existing speaker — the
   // exact identity collapse this refresh exists to prevent. A roster that shrinks
   // (or empties) mid-meeting therefore leaves the cap where it is.
+  //
+  // In automatic mode the count is only a display number, so any count the note
+  // yields ends automatic mode. The stepper then never shows fewer than the
+  // speakers already on screen (new placeholder ids are minted from it), and the
+  // live cap never drops below the speakers already confirmed
+  // (resolveLiveSpeakerLimit), nor does the after-call cap (_resolveSpeakerCap). When the
+  // attendees that ended automatic mode are all removed again, it resumes.
+  //
+  // A stepper press never lands here: it writes only the note's count, and this
+  // runs for participants writes alone. Its debounced push makes the config
+  // explicit (_setSessionSpeakerConfig).
   _refreshMeetingSpeakerConfigFromNote(noteId, note) {
     const config = this.activeMeetingSpeakerConfig;
     if (!config || config.explicit) return;
     if (noteId == null || this._activeMeetingNoteId !== noteId) return;
 
-    const expectedCount = this._noteExpectedSpeakerCountOrNull(note);
-    if (expectedCount == null || expectedCount <= config.expectedCount) return;
+    const noteCount = this._noteExpectedSpeakerCountOrNull(note);
+    if (noteCount == null) {
+      if (config.autoEnded) this._resumeAutoSpeakerMode(config);
+      return;
+    }
+    if (!config.auto && noteCount <= config.expectedCount) return;
 
-    this.activeMeetingSpeakerConfig = { ...config, expectedCount };
-    liveSpeakerIdentifier.setMaxSpeakers(Math.max(1, expectedCount - 1));
+    const expectedCount = config.auto
+      ? Math.max(noteCount, autoDisplayCount(liveSpeakerIdentifier.getConfirmedSpeakerCount()))
+      : noteCount;
+
+    this.activeMeetingSpeakerConfig = {
+      ...config,
+      expectedCount,
+      auto: false,
+      ...(config.auto && { autoEnded: true }),
+    };
+    this._applyLiveSpeakerLimit();
     broadcastToWindows("meeting-session-speaker-config-updated", {
       enabled: config.enabled,
       expectedCount,
@@ -1433,41 +1946,53 @@ class IPCHandlers {
     );
   }
 
-  _rebuildMirror(basePath) {
-    const markdownMirror = require("./markdownMirror");
-    if (basePath) markdownMirror.init(basePath);
-    const notes = this.databaseManager.getNotes(null, 99999);
-    const speakerMappingsMap = {};
-    for (const note of notes) {
-      if (note.transcript) {
-        speakerMappingsMap[note.id] = this._buildSpeakerMappings(note.id);
-      }
-    }
-    markdownMirror.rebuildAll(notes, this._buildFolderMap(), speakerMappingsMap);
+  _resumeAutoSpeakerMode({ autoEnded: _autoEnded, ...config }) {
+    const expectedCount = autoDisplayCount(liveSpeakerIdentifier.getConfirmedSpeakerCount());
+    this.activeMeetingSpeakerConfig = { ...config, expectedCount, auto: true };
+    this._applyLiveSpeakerLimit();
+    broadcastToWindows("meeting-session-speaker-config-updated", {
+      enabled: config.enabled,
+      expectedCount,
+      auto: true,
+    });
   }
 
-  _getFolderName(folderId) {
-    if (!folderId) return "Personal";
-    const folder = this.databaseManager.db
-      .prepare("SELECT name FROM folders WHERE id = ?")
-      .get(folderId);
-    return folder?.name || "Personal";
-  }
-
-  // Every word that already reaches the transcription prompt: personal plus the
-  // active workspace's shared words that fit beside them. The renderer sends
-  // only those (sharedWordsReachingPrompt in settingsStore), so a team word cut
-  // from the prompt, or a hidden, paused or other workspace's word, can still
-  // be learned into Personal.
-  _getDictionarySafe() {
-    let personal;
+  _getPersonalDictionarySafe() {
     try {
-      personal = this.databaseManager.getDictionary();
+      return this.databaseManager.getDictionary();
     } catch {
-      personal = [];
+      return [];
     }
+  }
+
+  // Auto-learn excludes the personal dictionary and shared words that already
+  // reach the prompt. A shared word cut by the prompt budget can still be learned.
+  _getDictionarySafe() {
     const { space, workspace } = this._sharedDictionaryHints;
-    return [...personal, ...space, ...workspace];
+    return [...this._getPersonalDictionarySafe(), ...space, ...workspace];
+  }
+
+  _getDictionaryTiers() {
+    const personal = this._getPersonalDictionarySafe();
+    const hints = this._dictionaryHotwordHints;
+    if (!hints || hints.accountId !== this.databaseManager.activeAccountId) {
+      return [personal, [], []];
+    }
+    const { space, workspace, suppressedPersonal } = hints;
+    return [
+      personal.filter((word) => !suppressedPersonal.has(dictionaryWordKey(word))),
+      space,
+      workspace,
+    ];
+  }
+
+  _getDictionaryHotwords() {
+    return this._getDictionaryTiers().flat();
+  }
+
+  _clearDictionaryHotwordHints() {
+    this._dictionaryHotwordHints = null;
+    this.parakeetManager.refreshHotwordsSoon();
   }
 
   _cleanupTextEditMonitor() {
@@ -1599,6 +2124,7 @@ class IPCHandlers {
         // Broadcast the post-save normalized list, not the raw input (which
         // still has case-variant dupes), so renderers don't flash ghost rows.
         broadcastToWindows("dictionary-updated", this.databaseManager.getDictionary());
+        this.parakeetManager.refreshHotwordsSoon();
 
         // Show the overlay so the toast is visible (it may have been hidden after dictation)
         this.windowManager.showDictationPanel();
@@ -1616,18 +2142,22 @@ class IPCHandlers {
 
   _attachWhisperServerListeners(serverManager) {
     // Landing on the Vulkan pack or a bundled GPU build (#2168) keeps the GPU:
-    // no "switched to CPU" pop-up, but every GPU card re-reads to follow the server
-    serverManager.on("cuda-fallback", ({ reason, fallbackBackend }) => {
-      this._recordWhisperGpuFailure("cuda", reason);
-      if (fallbackBackend !== "cpu") {
+    // no "switched to CPU" pop-up, but every GPU card re-reads to follow the server.
+    // WhisperManager keeps a proven backend's failure for the session only, so it
+    // isn't remembered here, and a wake re-warm retries it on its own, so its CPU
+    // fallback there isn't announced either: the cards only re-read. See #2265.
+    const isSilent = (proven) => proven && this.whisperManager.isRewarmingAfterWake();
+    serverManager.on("cuda-fallback", ({ reason, fallbackBackend, proven }) => {
+      if (!proven) this._recordWhisperGpuFailure("cuda", reason);
+      if (fallbackBackend !== "cpu" || isSilent(proven)) {
         broadcastToWindows("whisper-gpu-status-changed");
       } else {
         broadcastToWindows("cuda-fallback-notification", {});
       }
     });
-    serverManager.on("gpu-fallback", ({ reason, fallbackBackend }) => {
-      this._recordWhisperGpuFailure("vulkan", reason);
-      if (fallbackBackend !== "cpu") {
+    serverManager.on("gpu-fallback", ({ reason, fallbackBackend, proven }) => {
+      if (!proven) this._recordWhisperGpuFailure("vulkan", reason);
+      if (fallbackBackend !== "cpu" || isSilent(proven)) {
         broadcastToWindows("whisper-gpu-status-changed");
       } else {
         broadcastToWindows("gpu-fallback-notification", {});
@@ -1643,6 +2173,18 @@ class IPCHandlers {
     });
     // The GPU card and banner stop offering a pack (see _whisperBundledGpu)
     serverManager.on("bundled-gpu", () => broadcastToWindows("whisper-gpu-status-changed"));
+    // A wake re-warm retried a GPU that failed this session: only main knows
+    // whether a saved failure still holds, so the cards re-read
+    this.whisperManager.on("gpu-status-changed", () =>
+      broadcastToWindows("whisper-gpu-status-changed")
+    );
+  }
+
+  // A pack switched off with WHISPER_*_ENABLED=false is never used, so the GPU
+  // card must not call it ready or ask to re-download it. A Remove that
+  // couldn't delete the files leaves a pack in this state (#3511).
+  _whisperGpuPackEnabled(enabledEnvVar) {
+    return (process.env[enabledEnvVar] || "").toLowerCase() !== "false";
   }
 
   // A bundled whisper-server built for the GPU runs on it with no pack (#2168),
@@ -1671,6 +2213,8 @@ class IPCHandlers {
   }
 
   _clearWhisperGpuFailure(backend) {
+    this.whisperManager.forgetSessionGpuFailures(backend);
+    this.whisperManager.serverManager.forgetGpuProofs(backend);
     const failed = this._whisperGpuFailedBackends().filter((b) => b !== backend);
     const reasonKey = WHISPER_GPU_FAILURE_REASON_KEYS[backend];
     if (failed.length > 0) {
@@ -1689,9 +2233,14 @@ class IPCHandlers {
     return null;
   }
 
+  // Includes a proven backend's failure kept for the session only (#2265),
+  // whose reason is newer than a saved one
   _whisperGpuFailureStatus(backend) {
-    const gpuFailed = this._whisperGpuFailedBackends().includes(backend);
-    const reason = gpuFailed ? process.env[WHISPER_GPU_FAILURE_REASON_KEYS[backend]] : null;
+    const gpuFailed = this.whisperManager.getFailedGpuBackends().includes(backend);
+    const reason = gpuFailed
+      ? this.whisperManager.getSessionGpuFailureReason(backend) ||
+        process.env[WHISPER_GPU_FAILURE_REASON_KEYS[backend]]
+      : null;
     return { gpuFailed, gpuFailReason: reason || null };
   }
 
@@ -1752,7 +2301,7 @@ class IPCHandlers {
 
   // Mints a Corti access token from stored BYOK credentials. Shared by the
   // dictation streaming handlers and the meeting realtime-token resolver.
-  async _mintStoredCortiToken(options = {}) {
+  async _mintStoredCortiToken(options = {}, signal) {
     const clientId = this.environmentManager.getCortiClientId();
     const clientSecret = this.environmentManager.getCortiClientSecret();
     if (!clientId || !clientSecret) {
@@ -1762,21 +2311,514 @@ class IPCHandlers {
     }
     const environment = options.environment || "us";
     const tenant = (options.tenant || "").trim() || "base";
-    const token = await getCortiToken({ environment, tenant, clientId, clientSecret });
+    const token = await getCortiToken(
+      { environment, tenant, clientId, clientSecret },
+      undefined,
+      signal
+    );
     return { token, environment, tenant };
   }
 
+  _stopRemoteProductWork() {
+    this._remoteProductRetirement?.abort();
+    this._remoteProductRetirement = new AbortController();
+    for (const controller of this.enterpriseStreamAborts?.values() ?? []) controller.abort();
+    for (const controller of this.activeUrlDownloads?.values() ?? []) controller.abort();
+    this._remoteCalendarsStarted = false;
+    abortDisallowedRequests(this, this.effectivePolicyManager.getCurrent(), true);
+    cancelWindowRequests(this._enterpriseReasoningRequests);
+    if (
+      this._meetingMicStreaming ||
+      this._meetingSystemStreaming ||
+      this._isRemoteMeetingStartInProgress?.()
+    )
+      this._stopMeetingForPolicy?.("policyRestricted");
+    for (const key of [
+      "assemblyAiStreaming",
+      "deepgramStreaming",
+      "geminiStreaming",
+      "cortiStreaming",
+      "_dictationStreaming",
+    ])
+      retireProductStream(this, key);
+    // The meeting stop above already told the meeting's renderer.
+    for (const key of ["_meetingMicStreaming", "_meetingSystemStreaming"]) {
+      retireStreaming(this[key]);
+      this[key] = null;
+    }
+    this.googleCalendarManager?.stop();
+    this.microsoftCalendarManager?.stop();
+  }
+
+  _retireDisallowedProductWork(snapshot) {
+    abortDisallowedRequests(this, snapshot);
+    const allowed = (channel, args, accountId = snapshot.accountId) =>
+      runningOperationAllowed(snapshot, accountId, app.getVersion(), channel, args);
+    for (const [property, operation] of this._remoteStreamPolicies) {
+      if (!allowed(operation.channel, operation.args, operation.accountId))
+        retireProductStream(this, property);
+    }
+    for (const [streamId, provider] of this._enterpriseStreamProviders) {
+      if (!allowed("enterprise-stream-start", [{ provider }]))
+        this.enterpriseStreamAborts.get(streamId)?.abort();
+    }
+    const meetingOptions = this.getMeetingTranscriptionOptions?.();
+    if (meetingOptions && !allowed("meeting-transcription", [meetingOptions]))
+      this._stopMeetingForPolicy?.("policyRestricted");
+    if (!allowed("gcal-start-oauth")) {
+      this.googleCalendarManager?.stop();
+      this.microsoftCalendarManager?.stop();
+      this._remoteCalendarsStarted = false;
+    }
+  }
+
+  _startRemoteProductWork() {
+    if (!this._remoteCalendarsReady || this._remoteCalendarsStarted) return;
+    if (
+      !productOperationAllowed(
+        this.effectivePolicyManager.getCurrent(),
+        app.getVersion(),
+        "gcal-start-oauth"
+      )
+    )
+      return;
+    this._remoteCalendarsStarted = true;
+    for (const manager of [this.googleCalendarManager, this.microsoftCalendarManager]) {
+      try {
+        manager?.start();
+      } catch (error) {
+        // start records that sync is allowed before reading the login list.
+        // Retry through accountChanged so an intervening policy stop wins.
+        this._pendingCalendarReloads ??= [];
+        if (!this._pendingCalendarReloads.includes(manager))
+          this._pendingCalendarReloads.push(manager);
+        debugLogger.error("Starting calendar sync failed", { error: error.message }, "calendar");
+      }
+    }
+  }
+
+  startPolicyCalendars() {
+    this._remoteCalendarsReady = true;
+    const snapshot = this.effectivePolicyManager.getCurrent();
+    if (snapshot.success && !snapshot.localOnly) this._startRemoteProductWork();
+  }
+
   setupHandlers() {
-    // Each handler takes at most one renderer argument, so the job's signal
-    // always lands after it and can't be supplied by the renderer.
-    const handleAudioFeature = (channel, purpose, handler) =>
-      ipcMain.handle(channel, (event, options) =>
-        this._audioFeaturePolicy.run(event, purpose, (signal) => handler(event, options, signal))
+    ipcMain.handle("settings-document-id", (event) =>
+      this.windowManager.getSettingsDocumentId(event)
+    );
+    ipcMain.on("settings-host-ready", (event, hostId, ready, documentId) =>
+      this.windowManager.setSettingsHostReady(event, hostId, ready, documentId)
+    );
+    ipcMain.on("settings-open-consumed", (event, hostId, requestId) =>
+      this.windowManager.acknowledgeSettingsOpen(event, hostId, requestId)
+    );
+
+    this._remoteStreamPolicies = new Map();
+    // One pill recording owns both its socket and its optional whole-audio upload.
+    // Closing the socket is a normal step before fallback and doesn't release this owner.
+    let sarvamCapture = null;
+    let sarvamKeyGeneration = 0;
+    let dictationRecordingOwner = null;
+    const { runAbortableOperation } = require("./enterpriseProviderErrors");
+    const changedDictationAccount = () =>
+      Object.assign(new Error("Authentication context changed during dictation"), {
+        code: "AUTH_CONTEXT_CHANGED",
+      });
+    const changedSarvamCredential = () =>
+      Object.assign(
+        new Error("The Sarvam AI API key changed before transcription could complete."),
+        {
+          code: "PROVIDER_CREDENTIAL_CHANGED",
+          messageKey: "providerErrors.credentialChanged",
+          messageParams: { provider: "Sarvam AI" },
+        }
       );
+    const sarvamKeyForGeneration = (generation) => {
+      // A run pinned to no key began on another route (managed transcription), so
+      // its settings changed rather than the key.
+      if (generation === null)
+        throw Object.assign(
+          new Error("Transcription settings changed before transcription could complete."),
+          { code: "PROVIDER_CREDENTIAL_CHANGED", messageKey: "providerErrors.settingsChanged" }
+        );
+      if (generation !== undefined && generation !== sarvamKeyGeneration)
+        throw changedSarvamCredential();
+      return this.environmentManager.getSarvamKey();
+    };
+    const cancelledDictation = () =>
+      Object.assign(createAbortError("Cancelled"), { code: "TRANSCRIPTION_CANCELLED" });
+    // A recording begun signed out continues for whoever signs in during it, as a
+    // voice command does. One begun under an account never moves to another.
+    const sarvamCaptureAccountChanged = (capture) =>
+      capture.accountId != null &&
+      capture.accountId !== this.effectivePolicyManager.getCurrent().accountId;
+    const retireSarvamCapture = (reason) => {
+      const capture = sarvamCapture;
+      if (!capture) return;
+      sarvamCapture = null;
+      capture.unwatch();
+      capture.controller.abort(reason);
+      if (capture.streaming && this._dictationStreaming === capture.streaming) {
+        retireStreaming(capture.streaming);
+        this._dictationStreaming = null;
+        if (this._dictationPreviewEnabled) {
+          this.windowManager.hideTranscriptionPreview();
+          this._dictationPreviewEnabled = false;
+        }
+        const registration = this._remoteStreamPolicies.get("_dictationStreaming");
+        if (!registration?.pending && registration?.streaming === capture.streaming)
+          this._remoteStreamPolicies.delete("_dictationStreaming");
+      }
+      if (dictationRecordingOwner === capture) dictationRecordingOwner = null;
+      if (reason.code === "AUTH_CONTEXT_CHANGED" && !capture.sender.isDestroyed?.()) {
+        capture.sender.send("dictation-realtime-error", {
+          code: reason.code,
+          error: reason.message,
+          sarvamCaptureId: capture.id,
+        });
+      }
+    };
+    this._retireAccountProductStreams = (accountId) => {
+      if (sarvamCapture && sarvamCapture.accountId === accountId)
+        retireSarvamCapture(changedDictationAccount());
+      this.googleCalendarManager?.stop();
+      this.microsoftCalendarManager?.stop();
+      this._remoteCalendarsStarted = false;
+      for (const [property, operation] of this._remoteStreamPolicies) {
+        if (operation.accountId !== accountId) continue;
+        if (operation.pending) {
+          // Drop held audio before a late handshake can flush it. The pending
+          // marker stays until its owners finish and check their own clients.
+          retireStreaming(operation.streaming);
+          if (this[property] === operation.streaming) this[property] = null;
+        } else retireProductStream(this, property);
+      }
+      for (const [controller, operation] of this._productRequests) {
+        if (operation.accountId === accountId) controller.abort();
+      }
+    };
+    this._productRequests = new Map();
+    this._productRequestContext = new AsyncLocalStorage();
+    this._enterpriseStreamProviders = new Map();
+    // Work that leaves the device doesn't start on a verdict still on its way,
+    // and waits for one: a held verdict answers at once, the network only as
+    // long as a policy decision may take.
+    const awaitVerdict = async (event) => {
+      await this.refreshEffectivePolicy(event, { held: true });
+      if (this.effectivePolicyManager.getCurrent().status !== "loading") return;
+      let timer;
+      await Promise.race([
+        this.refreshEffectivePolicy(event),
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, POLICY_TIMEOUT_MS);
+        }),
+      ]);
+      clearTimeout(timer);
+    };
+    const mayStart = (operation) => {
+      const policy = this.effectivePolicyManager.getCurrent();
+      return (
+        (!operation.remote || (!policy.localOnly && policy.status !== "loading")) &&
+        productOperationAllowed(policy, app.getVersion(), operation.channel, operation.args)
+      );
+    };
+    const createProductHandler = (channel, handler, remote = false, ownerSignal) => {
+      return async (event, ...args) => {
+        const startedPolicy = this.effectivePolicyManager.getCurrent();
+        const operation = { channel, args, remote, accountId: startedPolicy.accountId };
+        // Only the pill's live request belongs to its Cancel button. History and file
+        // uploads can later use the same provider through their own IPC channels.
+        if (
+          channel === "proxy-assemblyai-transcription" ||
+          channel === "proxy-sarvam-transcription" ||
+          channel === "proxy-elevenlabs-transcription" ||
+          channel === "proxy-cohere-transcription" ||
+          channel === "proxy-zoom-scribe-transcription"
+        )
+          operation.liveDictationSenderId = event.sender.id;
+        // Retry and file routing can select a different provider. Capture the
+        // owner before dispatch waits, then enforce it only on the AssemblyAI route.
+        if (
+          channel === "proxy-assemblyai-transcription" ||
+          (channel === "retry-transcription" &&
+            args[1]?.cloudTranscriptionProvider === "assemblyai") ||
+          (channel === "transcribe-audio-file-byok" && args[0]?.provider === "assemblyai")
+        )
+          operation.dictationWorkspaceAtDispatch = captureDictationWorkspace();
+        if (channel === "cloud-api-request")
+          operation.args = [
+            args[0],
+            {
+              resolvingShareVisibility:
+                args[0]?.method?.toUpperCase() === "POST" &&
+                /^\/api\/notes\/[^/?#]+\/share\/rotate-token\/?(?:[?#]|$)/.test(args[0]?.path),
+            },
+          ];
+        operation.guestLocalDictation =
+          startedPolicy.workspaceRequired === false &&
+          operation.accountId === null &&
+          ["transcribe-local-whisper", "transcribe-local-parakeet"].includes(channel);
+        operation.preserveReceipt =
+          channel === "cloud-api-request" &&
+          !args[0]?.public &&
+          args[0]?.method?.toUpperCase() === "POST" &&
+          args[0]?.path === "/api/conversations/create";
+        // Sarvam warms only the renderer's microphone. An idle socket may still
+        // belong to the previous provider and retain its own policy registration.
+        const ownsDictationStream =
+          channel.startsWith("dictation-realtime-") &&
+          !(channel === "dictation-realtime-warmup" && args[0]?.provider === "sarvam");
+        const streamProperty = ownsDictationStream
+          ? "_dictationStreaming"
+          : /^(assemblyai|deepgram|gemini|corti)-streaming-(start|warmup)$/.test(channel)
+            ? {
+                assemblyai: "assemblyAiStreaming",
+                deepgram: "deepgramStreaming",
+                gemini: "geminiStreaming",
+                corti: "cortiStreaming",
+              }[channel.split("-")[0]]
+            : null;
+        let streamPolicy;
+        const controller = new AbortController();
+        const signal = ownerSignal
+          ? AbortSignal.any([controller.signal, ownerSignal])
+          : controller.signal;
+        operation.signal = signal;
+        const interrupted = () =>
+          ["TRANSCRIPTION_CANCELLED", "AUTH_CONTEXT_CHANGED"].includes(signal.reason?.code)
+            ? { success: false, ...ipcErrorFields(signal.reason) }
+            : policyBlockedFailure(this.effectivePolicyManager.getCurrent());
+        this._productRequests.set(controller, operation);
+        try {
+          void this.refreshEffectivePolicy(event);
+          if (operation.remote && this.effectivePolicyManager.getCurrent().status === "loading") {
+            if (ownerSignal) {
+              try {
+                await runAbortableOperation(() => awaitVerdict(event), signal);
+              } catch (error) {
+                if (signal.aborted) return interrupted();
+                throw error;
+              }
+            } else await awaitVerdict(event);
+          }
+          if (
+            signal.aborted ||
+            this.effectivePolicyManager.getCurrent().accountId !== operation.accountId ||
+            !mayStart(operation)
+          )
+            return interrupted();
+          if (streamProperty) {
+            if (channel === "dictation-realtime-warmup" && dictationRecordingOwner)
+              return { success: true, alreadyWarm: true };
+            const previousStreamPolicy = this._remoteStreamPolicies.get(streamProperty);
+            if (
+              previousStreamPolicy?.pending &&
+              previousStreamPolicy.accountId !== operation.accountId
+            )
+              return { success: false, error: "Operation in progress" };
+            streamPolicy = previousStreamPolicy?.pending
+              ? previousStreamPolicy
+              : { channel, args, accountId: operation.accountId, pending: 0 };
+            streamPolicy.pending += 1;
+            this._remoteStreamPolicies.set(streamProperty, streamPolicy);
+            operation.streamPolicy = streamPolicy;
+          }
+          const result = await this._productRequestContext.run(operation, () =>
+            handler(event, ...args)
+          );
+          // The sender still needs to reconcile a committed create or account deletion.
+          if (operation.preserveReceipt && result?.success) return result;
+          let snapshot = this.effectivePolicyManager.getCurrent();
+          if (
+            !signal.aborted &&
+            snapshot.status === "loading" &&
+            snapshot.deviceReady &&
+            snapshot.accountId === operation.accountId &&
+            snapshot.authGeneration !== startedPolicy.authGeneration
+          ) {
+            await this.refreshEffectivePolicy(event);
+            snapshot = this.effectivePolicyManager.getCurrent();
+          }
+          if (snapshot.accountId !== operation.accountId) {
+            return {
+              success: false,
+              code: "AUTH_CONTEXT_CHANGED",
+              error: "Authentication context changed during the request",
+            };
+          }
+          if (signal.aborted) return interrupted();
+          if (operation.dictationCleanupSignal?.aborted)
+            return { success: false, ...ipcErrorFields(operation.dictationCleanupSignal.reason) };
+          if (
+            (!operation.remote || !snapshot.localOnly) &&
+            runningOperationAllowed(
+              snapshot,
+              operation.accountId,
+              app.getVersion(),
+              operation.channel,
+              operation.args
+            )
+          )
+            return result;
+          if ((!snapshot.success && snapshot.status !== "loading") || snapshot.localOnly)
+            this._stopRemoteProductWork();
+          else if (snapshot.success) this._retireDisallowedProductWork(snapshot);
+          return policyBlockedFailure(this.effectivePolicyManager.getCurrent());
+        } finally {
+          this._productRequests.delete(controller);
+          if (streamPolicy) {
+            streamPolicy.pending -= 1;
+            const snapshot = this.effectivePolicyManager.getCurrent();
+            if (
+              operation.streaming &&
+              (signal.aborted ||
+                !runningOperationAllowed(
+                  snapshot,
+                  operation.accountId,
+                  app.getVersion(),
+                  channel,
+                  args
+                ))
+            ) {
+              retireStreaming(operation.streaming);
+              if (this[streamProperty] === operation.streaming) this[streamProperty] = null;
+            }
+            if (
+              this._remoteStreamPolicies.get(streamProperty) === streamPolicy &&
+              !streamPolicy.pending &&
+              (!this[streamProperty] || !streamPolicy.streaming)
+            )
+              this._remoteStreamPolicies.delete(streamProperty);
+          }
+        }
+      };
+    };
+    const handleProduct = (channel, handler, remote = false) =>
+      ipcMain.handle(channel, createProductHandler(channel, handler, remote));
+    const handleRemoteProduct = (channel, handler) => handleProduct(channel, handler, true);
+    // Register file work before the product gate can await an effective policy.
+    const handleRemoteFile = (channel, handler) =>
+      ipcMain.handle(channel, (event, ...args) => {
+        const options = channel === "transcribe-audio-file-cloud" ? args[1] : args[0];
+        const { signal, release } = this._uploadCancelRegistry.register(options?.requestId);
+        const guarded = createProductHandler(
+          channel,
+          () => handler({ signal }, event, ...args),
+          true
+        );
+        return guarded(event, ...args).finally(release);
+      });
+    const ownProductStream = (streaming) => {
+      const operation = this._productRequestContext.getStore();
+      if (!operation?.streamPolicy) return streaming;
+      if (this.effectivePolicyManager.getCurrent().accountId !== operation.accountId)
+        throw Object.assign(new Error("Authentication context changed during the request"), {
+          code: "AUTH_CONTEXT_CHANGED",
+        });
+      operation.signal.throwIfAborted();
+      if (!streaming) return streaming;
+      operation.streaming = streaming;
+      operation.streamPolicy.streaming = streaming;
+      if (
+        operation.channel.endsWith("-start") ||
+        !operation.streamPolicy.channel.endsWith("-start")
+      ) {
+        operation.streamPolicy.channel = operation.channel;
+        operation.streamPolicy.args = operation.args;
+      }
+      return streaming;
+    };
+    // Work that turns remote here starts remote work, under new remote work's rules.
+    const trackTranscriptionRoute = async (route, selectedMode) => {
+      const operation = this._productRequestContext.getStore();
+      if (route.transport === "error") return operation.signal;
+      const mode =
+        route.transport === "local"
+          ? "local"
+          : route.transport === "managed"
+            ? "enterprise"
+            : route.transport === "cloud"
+              ? "openwhispr"
+              : route.provider === "self-hosted" || selectedMode === "self-hosted"
+                ? "self-hosted"
+                : "providers";
+      const turnsRemote = !operation.remote && mode !== "local";
+      operation.channel =
+        route.transport === "proxied" && route.provider === "assemblyai"
+          ? "proxy-assemblyai-transcription"
+          : "batch-transcription";
+      operation.args = [{ mode, provider: route.provider ?? "" }];
+      operation.remote = mode !== "local";
+      if (turnsRemote) {
+        if (this.effectivePolicyManager.getCurrent().status === "loading") await awaitVerdict();
+        if (!mayStart(operation)) {
+          throw Object.assign(
+            new Error(policyBlockedMessage(this.effectivePolicyManager.getCurrent())),
+            { code: "DEVICE_POLICY_BLOCKED" }
+          );
+        }
+      }
+      return operation.signal;
+    };
+    const handleProviderTranscription = (channel, handler) =>
+      handleRemoteProduct(channel, (event, options) =>
+        handler(event, options, this._productRequestContext.getStore().signal)
+      );
+    // A push is acked only under the sign-in that sent it. After an account switch
+    // the ack would hand an unattributed row to the new account although the cloud
+    // copy is the old one's, so it is dropped and the row stays pending. A pulled
+    // row is written only under the sign-in that fetched it, for the same reason.
+    // The account counts as well as the token: a session revoked under the same
+    // token drops the scope to signed out, and a row still arriving from that
+    // sign-in's pull would be stored with no owner.
+    const isStaleSyncAck = (expectedAuthGeneration) =>
+      tokenStore.getState().generation !== expectedAuthGeneration ||
+      scopedAccountByGeneration.get(expectedAuthGeneration) !==
+        this.databaseManager.activeAccountId;
+    const isStaleNoteWrite = (guard) => {
+      if (guard === undefined) return false;
+      const tokenState = tokenStore.getState();
+      const sessionStart = this._activeAccountSessionStartGeneration ?? 0;
+      return (
+        !guard ||
+        typeof guard !== "object" ||
+        !(guard.accountId === null || typeof guard.accountId === "string") ||
+        !Number.isSafeInteger(guard.authGeneration) ||
+        guard.accountId !== this.databaseManager.activeAccountId ||
+        (guard.authGeneration !== tokenState.generation &&
+          !(
+            guard.allowTokenRotation === true &&
+            guard.accountId !== null &&
+            Boolean(tokenState.token) &&
+            guard.authGeneration >= sessionStart &&
+            guard.authGeneration <= tokenState.generation
+          ))
+      );
+    };
+    // Each handler takes at most one renderer argument, so the job's signal
+    // always lands after it and can't be supplied by the renderer. onRefused
+    // hears a refusal of work that did not go ahead, with that argument.
+    const handleAudioFeature = (channel, purpose, handler, onRefused) =>
+      ipcMain.handle(channel, (event, options) =>
+        this._audioFeaturePolicy.run(event, purpose, (signal) => handler(event, options, signal), {
+          onRefused: onRefused && ((failure) => onRefused(failure, options)),
+        })
+      );
+    const auditMeetingRefusal = ({ code }, trigger, noteId) =>
+      this.meetingAuditLog?.recordingRefused({ noteId, trigger, reason: code });
     // Runs a job under the audio policy and the caller's own cancellation
     // ({ signal, release }); the handler gets one signal for both.
     const runAudioJob = (event, purpose, { signal, release }, handler) =>
-      this._audioFeaturePolicy.run(event, purpose, handler, { signal }).finally(release);
+      this._audioFeaturePolicy
+        .run(event, purpose, handler, {
+          signal: this._productRequestContext.getStore()?.signal
+            ? AbortSignal.any(
+                [signal, this._productRequestContext.getStore().signal].filter(Boolean)
+              )
+            : signal,
+        })
+        .finally(release);
     ipcMain.handle("onboarding-set-window-mode", (_event, mode) =>
       this.windowManager.setOnboardingWindowMode(mode)
     );
@@ -1802,6 +2844,9 @@ class IPCHandlers {
     ipcMain.on("agent-window-drag", (event, dragging) =>
       this.windowManager.agentWindow?.setDragging(event, dragging)
     );
+    ipcMain.on("agent-window-request-started", (event) =>
+      this.windowManager.agentWindow?.requestStarted(event)
+    );
     ipcMain.handle(
       "agent-window-set-layout",
       (event, request) => this.windowManager.agentWindow?.setLayout(event, request) ?? false
@@ -1823,7 +2868,18 @@ class IPCHandlers {
     });
     ipcMain.handle("agent-window-submit-command", (event, command) => {
       if (!isFromWindow(event, this.windowManager.mainWindow)) return false;
-      return this.windowManager.agentWindow?.deliverCommand(command) ?? false;
+      // The renderer checked the account before sending, but it can change
+      // between that check and this delivery, or while the command waits for
+      // the agent window to load.
+      const workspaceSignal =
+        command?.workspaceId === undefined ? null : captureDictationWorkspace();
+      const isCurrent = () => {
+        if (this.databaseManager.accountChangedSince(command?.spokenAt)) return false;
+        if (!workspaceSignal) return true;
+        return !workspaceSignal.aborted && command.workspaceId === dictationWorkspace();
+      };
+      if (!isCurrent()) return false;
+      return this.windowManager.agentWindow?.deliverCommand(command, { isCurrent }) ?? false;
     });
 
     // WindowManager owns every teardown path for a demo (id-matched end,
@@ -1834,8 +2890,9 @@ class IPCHandlers {
       this._onboardingDemoSession = null;
     };
 
-    ipcMain.handle("onboarding-set-active", (_event, active) => {
+    ipcMain.handle("onboarding-set-active", (event, active) => {
       if (typeof active !== "boolean") return false;
+      this.windowManager.setSettingsBlocked(event, active);
       const result = this.windowManager.setOnboardingActive(active);
       // The dictation panel can show the GPU pack notice only once the normal
       // app is up: until then it stays hidden.
@@ -1926,9 +2983,9 @@ class IPCHandlers {
           return describeCortiTokenFailure(error);
         }
       }
-      return testProviderConnection(config, fetch, runPaidKeyCheck);
+      return testProviderConnection(config, proxyFetch, runPaidKeyCheck);
     };
-    ipcMain.handle("test-provider-connection", (_event, config) =>
+    handleRemoteProduct("test-provider-connection", (_event, config) =>
       cachedConnectionCheck(config, () => checkProviderConnection(config))
     );
 
@@ -1970,8 +3027,8 @@ class IPCHandlers {
       this.meetingDetectionEngine?.setMeetingModeActive(false);
     });
 
-    ipcMain.handle("hide-window", () => {
-      this.windowManager.hideDictationPanel();
+    ipcMain.handle("hide-window", (_event, options) => {
+      this.windowManager.hideDictationPanel({ onlyIfIdle: options?.onlyIfIdle === true });
     });
 
     ipcMain.handle("show-dictation-panel", () => {
@@ -1982,7 +3039,8 @@ class IPCHandlers {
       if (
         !isSettingsTarget(section) &&
         !isProviderSettingsTarget(section) &&
-        section !== "plansBilling"
+        !isPlansBillingTarget(section) &&
+        section !== UPGRADE_PROMPT_TARGET
       ) {
         return { success: false };
       }
@@ -2053,22 +3111,25 @@ class IPCHandlers {
     // Counts changes to any key in Settings. A streaming socket keeps the count it
     // was opened under, so a start never reuses one authenticated before a change.
     let credentialGeneration = 0;
-    const saveSecretKey = (getter, saver, storeKey) => (event, key) => {
+    const getMeetingConnectionKey = (options) =>
+      buildMeetingConnectionKey(
+        options,
+        options.provider === "sarvam-realtime" ? sarvamKeyGeneration : credentialGeneration
+      );
+    // Renderers learn of a change from the environment manager's secret-key-changed event.
+    const saveSecretKey = (getter, saver, storeKey) => (_event, key) => {
       if (typeof key !== "string") throw new TypeError("API key must be a string");
       // Committing an unedited key field saves the same value again.
       const changed = this.environmentManager[getter]() !== key;
       const result = this.environmentManager[saver](key);
-      if (!changed) return result;
-      credentialGeneration += 1;
-      // Notify peers by setting name only; leave the editor's pending input alone.
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed() && win.webContents.id !== event.sender.id) {
-          win.webContents.send("api-key-updated", storeKey);
-        }
+      if (changed) {
+        credentialGeneration += 1;
+        if (storeKey === "sarvamApiKey") sarvamKeyGeneration += 1;
       }
       return result;
     };
 
+    ipcMain.handle("get-sarvam-key-generation", () => sarvamKeyGeneration);
     for (const k of BYOK_API_KEYS) {
       ipcMain.handle(`get-${k.base}-key`, () => this.environmentManager[k.get]());
       ipcMain.handle(`save-${k.base}-key`, saveSecretKey(k.get, k.save, k.storeKey));
@@ -2078,11 +3139,16 @@ class IPCHandlers {
       const result = this.databaseManager.saveTranscription(text, rawText, options);
       if (result?.success && result?.transcription) {
         setImmediate(() => {
-          broadcastToWindows("transcription-added", result.transcription);
+          const transcription = this.databaseManager.getTranscriptionById(result.transcription.id);
+          if (transcription) broadcastToWindows("transcription-added", transcription);
         });
       }
       return result;
     });
+
+    ipcMain.handle("db-account-changed-since", (_event, occurredAt) =>
+      this.databaseManager.accountChangedSince(occurredAt)
+    );
 
     ipcMain.handle("db-get-transcriptions", async (event, limit = 50, options = {}) => {
       return this.databaseManager.getTranscriptions(limit, options);
@@ -2171,9 +3237,10 @@ class IPCHandlers {
     );
 
     ipcMain.handle("db-clear-transcriptions", async (event) => {
-      this.audioStorageManager.deleteAllAudio();
       const result = this.databaseManager.clearTranscriptions();
       if (result?.success) {
+        // Only the cleared history's recordings: another account's stay.
+        this.audioStorageManager.deleteAudioForTranscriptions(result.ids);
         setImmediate(() => {
           broadcastToWindows("transcriptions-cleared", {
             cleared: result.cleared,
@@ -2181,7 +3248,7 @@ class IPCHandlers {
           broadcastToWindows("analytics-changed");
         });
       }
-      return result;
+      return { success: result.success, cleared: result.cleared };
     });
 
     ipcMain.handle("db-delete-transcription", async (event, id) => {
@@ -2233,10 +3300,12 @@ class IPCHandlers {
     });
 
     ipcMain.handle("get-audio-path", async (event, id) => {
+      if (!this.databaseManager.getTranscriptionById(id)) return null;
       return this.audioStorageManager.getAudioPath(id);
     });
 
     ipcMain.handle("show-audio-in-folder", async (event, id) => {
+      if (!this.databaseManager.getTranscriptionById(id)) return { success: false };
       const filePath = this.audioStorageManager.getAudioPath(id);
       if (!filePath) return { success: false };
       shell.showItemInFolder(filePath);
@@ -2244,11 +3313,18 @@ class IPCHandlers {
     });
 
     ipcMain.handle("get-audio-buffer", async (event, id) => {
+      if (!this.databaseManager.getTranscriptionById(id)) return null;
       const buffer = this.audioStorageManager.getAudioBuffer(id);
-      return buffer ? buffer.buffer : null;
+      // Sliced like merge-audio-segments: a small file is read into Node's
+      // shared Buffer pool, whose .buffer also holds other Buffers' bytes.
+      return buffer
+        ? buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
+        : null;
     });
 
     ipcMain.handle("delete-transcription-audio", async (event, id) => {
+      // Only a recording of a dictation the active account can see.
+      if (!this.databaseManager.getTranscriptionById(id)) return { success: false };
       const result = this.audioStorageManager.deleteAudio(id);
       if (result.success) {
         this.databaseManager.updateTranscriptionAudio(id, {
@@ -2262,7 +3338,9 @@ class IPCHandlers {
     });
 
     ipcMain.handle("get-audio-storage-usage", async () => {
-      return this.audioStorageManager.getStorageUsage();
+      return this.audioStorageManager.getStorageUsage({
+        exceptTranscriptionIds: this.databaseManager.getOtherAccountTranscriptionIds(),
+      });
     });
 
     ipcMain.on(
@@ -2284,13 +3362,21 @@ class IPCHandlers {
     );
 
     ipcMain.handle("delete-all-audio", async () => {
-      const result = this.audioStorageManager.deleteAllAudio();
+      // Another account's recordings stay, as with Clear history.
+      const result = this.audioStorageManager.deleteAllAudio({
+        exceptTranscriptionIds: this.databaseManager.getOtherAccountTranscriptionIds(),
+      });
+      // Only a failed directory listing fails without an ID, and it deleted nothing.
+      if (result.failed && result.failedIds.length === 0) {
+        return { deleted: result.deleted, failed: true };
+      }
       try {
-        const rows = this.databaseManager.db
-          .prepare("SELECT id FROM transcriptions WHERE has_audio = 1")
-          .all();
-        if (rows.length > 0) {
-          this.databaseManager.clearAudioFlags(rows.map((r) => r.id));
+        // Files that were already missing still clear their flags; failed deletes keep theirs.
+        const ids = this.databaseManager
+          .getTranscriptionIdsWithAudio()
+          .filter((id) => !result.failedIds.includes(String(id)));
+        if (ids.length > 0) {
+          this.databaseManager.clearAudioFlags(ids);
         }
       } catch (error) {
         debugLogger.error(
@@ -2298,8 +3384,9 @@ class IPCHandlers {
           { error: error.message },
           "audio-storage"
         );
+        return { deleted: result.deleted, failed: true };
       }
-      return result;
+      return { deleted: result.deleted, failed: result.failed };
     });
 
     ipcMain.handle("get-transcription-by-id", async (event, id) => {
@@ -2327,13 +3414,20 @@ class IPCHandlers {
     // in the dictation renderer. Only confirmed renderer state may change the
     // main-process recording gate. Preparing reserves it before the renderer
     // opens the mic; an older attempt cannot release a newer reservation.
-    ipcMain.handle("dictation-lifecycle-state-changed", (event, state, attempt) => {
-      const dictationWindow = this.windowManager.mainWindow;
-      if (!isFromWindow(event, dictationWindow) || typeof attempt !== "string" || !attempt) {
-        return false;
+    ipcMain.handle(
+      "dictation-lifecycle-state-changed",
+      (event, state, attempt, voiceAgentRequested) => {
+        const dictationWindow = this.windowManager.mainWindow;
+        if (!isFromWindow(event, dictationWindow) || typeof attempt !== "string" || !attempt) {
+          return false;
+        }
+        return this.windowManager.setDictationLifecycleState(
+          state,
+          attempt,
+          voiceAgentRequested === true
+        );
       }
-      return this.windowManager.setDictationLifecycleState(state, attempt);
-    });
+    );
 
     // Dictionary handlers
     ipcMain.on("auto-learn-changed", (_event, enabled) => {
@@ -2355,14 +3449,31 @@ class IPCHandlers {
       return this.databaseManager.getDictionary();
     });
 
-    ipcMain.handle("db-set-dictionary", async (event, words) => {
+    // `listsAccountId`: whose list the sending window shows. Until the account
+    // change reaches it, saving would copy the last account's list into this one.
+    const isListFromOtherAccount = (listsAccountId) =>
+      listsAccountId !== undefined && listsAccountId !== this.databaseManager.activeAccountId;
+
+    ipcMain.handle("db-set-dictionary", async (event, words, listsAccountId) => {
       if (!Array.isArray(words)) {
         throw new Error("words must be an array");
       }
-      return this.databaseManager.setDictionary(words);
+      if (isListFromOtherAccount(listsAccountId)) return { success: false, stale: true };
+      const result = this.databaseManager.setDictionary(words);
+      this.parakeetManager.refreshHotwordsSoon();
+      return result;
     });
 
-    ipcMain.handle("db-apply-dictionary-changes", async (_event, changes) => {
+    ipcMain.handle("db-seed-dictionary", async (_event, words) => {
+      if (!Array.isArray(words)) {
+        throw new Error("words must be an array");
+      }
+      const result = this.databaseManager.seedDictionary(words);
+      if (result.seeded) this.parakeetManager.refreshHotwordsSoon();
+      return result;
+    });
+
+    ipcMain.handle("db-apply-dictionary-changes", async (_event, changes, listsAccountId) => {
       const { add, remove } = changes ?? {};
       if (add !== undefined && !Array.isArray(add)) {
         throw new Error("add must be an array");
@@ -2370,7 +3481,12 @@ class IPCHandlers {
       if (remove !== undefined && !Array.isArray(remove)) {
         throw new Error("remove must be an array");
       }
-      return this.databaseManager.applyDictionaryChanges({ add, remove });
+      if (isListFromOtherAccount(listsAccountId)) {
+        return { success: false, added: 0, removed: 0, stale: true };
+      }
+      const result = this.databaseManager.applyDictionaryChanges({ add, remove });
+      this.parakeetManager.refreshHotwordsSoon();
+      return result;
     });
 
     ipcMain.handle("db-get-pending-dictionary", async () => {
@@ -2385,9 +3501,13 @@ class IPCHandlers {
       return this.databaseManager.getDictionaryEntryByClientId(clientDictId);
     });
 
-    ipcMain.handle("db-upsert-dictionary-from-cloud", async (_event, cloudEntry) => {
-      return this.databaseManager.upsertDictionaryFromCloud(cloudEntry);
-    });
+    ipcMain.handle(
+      "db-upsert-dictionary-from-cloud",
+      async (_event, cloudEntry, expectedAuthGeneration) => {
+        if (isStaleSyncAck(expectedAuthGeneration)) return STALE_SYNC_ACK;
+        return this.databaseManager.upsertDictionaryFromCloud(cloudEntry);
+      }
+    );
 
     ipcMain.handle(
       "db-mark-dictionary-synced",
@@ -2399,8 +3519,10 @@ class IPCHandlers {
         expectedWord,
         expectedSource,
         serverSource,
-        pushed
+        pushed,
+        expectedAuthGeneration
       ) => {
+        if (isStaleSyncAck(expectedAuthGeneration)) return STALE_SYNC_ACK;
         return this.databaseManager.markDictionaryEntrySynced(
           id,
           cloudId,
@@ -2413,12 +3535,19 @@ class IPCHandlers {
       }
     );
 
-    ipcMain.handle("db-hard-delete-dictionary", async (_event, id) => {
+    ipcMain.handle("db-hard-delete-dictionary", async (_event, id, expectedAuthGeneration) => {
+      if (isStaleSyncAck(expectedAuthGeneration)) return STALE_SYNC_ACK;
       return this.databaseManager.hardDeleteDictionaryEntry(id);
     });
 
-    ipcMain.handle("db-clear-dictionary-cloud-id", async (_event, id) => {
+    ipcMain.handle("db-clear-dictionary-cloud-id", async (_event, id, expectedAuthGeneration) => {
+      if (isStaleSyncAck(expectedAuthGeneration)) return { success: false, stale: true };
       return this.databaseManager.clearDictionaryCloudId(id);
+    });
+
+    ipcMain.handle("db-keep-newer-dictionary-edit", async (_event, id, expectedAuthGeneration) => {
+      if (isStaleSyncAck(expectedAuthGeneration)) return STALE_SYNC_ACK;
+      return this.databaseManager.keepNewerDictionaryEdit(id);
     });
 
     ipcMain.handle("db-get-dictionary-entries-by-words", async (_event, words) => {
@@ -2430,18 +3559,21 @@ class IPCHandlers {
       if (!Array.isArray(words)) throw new Error("words must be an array");
       const pendingWords = options?.pendingWords ?? [];
       if (!Array.isArray(pendingWords)) throw new Error("pendingWords must be an array");
+      if (isStaleSyncAck(options?.expectedAuthGeneration)) return { marked: [], stale: true };
       return this.databaseManager.markDictionaryWordsShared(words, sharedAt, { pendingWords });
     });
 
     ipcMain.handle("db-retire-moved-dictionary-words", async (_event, words, options) => {
       if (!Array.isArray(words)) throw new Error("words must be an array");
+      if (isStaleSyncAck(options?.expectedAuthGeneration)) return { retired: [], stale: true };
       return this.databaseManager.retireMovedDictionaryWords(words, {
         includeSynced: options?.includeSynced !== false,
       });
     });
 
-    ipcMain.handle("db-revive-retired-dictionary-words", async (_event, words) => {
+    ipcMain.handle("db-revive-retired-dictionary-words", async (_event, words, options) => {
       if (!Array.isArray(words)) throw new Error("words must be an array");
+      if (isStaleSyncAck(options?.expectedAuthGeneration)) return { revived: [], stale: true };
       return this.databaseManager.reviveRetiredDictionaryWords(words);
     });
 
@@ -2497,10 +3629,14 @@ class IPCHandlers {
       return this.databaseManager.replaceSharedDictionaryHides(workspaceId, hidden);
     });
 
-    ipcMain.handle("db-shared-dictionary-clear", async (_event, workspaceId) => {
-      if (workspaceId != null) requireWorkspaceId(workspaceId);
-      return this.databaseManager.clearSharedDictionary(workspaceId);
-    });
+    ipcMain.handle(
+      "db-shared-dictionary-clear",
+      async (_event, workspaceId, expectedGeneration) => {
+        if (generationChanged(expectedGeneration)) return { ...AUTH_CONTEXT_CHANGED, changed: 0 };
+        if (workspaceId != null) requireWorkspaceId(workspaceId);
+        return this.databaseManager.clearSharedDictionary(workspaceId);
+      }
+    );
 
     ipcMain.handle("db-shared-dictionary-prune", async (_event, keepWorkspaceIds) => {
       if (!Array.isArray(keepWorkspaceIds)) throw new Error("keepWorkspaceIds must be an array");
@@ -2508,11 +3644,37 @@ class IPCHandlers {
       return this.databaseManager.pruneSharedDictionary(keepWorkspaceIds);
     });
 
-    ipcMain.handle("dictionary-set-shared-hints", async (_event, hints) => {
+    ipcMain.handle("dictionary-set-shared-hints", async (_event, promptHints, hotwordHints) => {
       const isWordList = (value) =>
         Array.isArray(value) && value.every((word) => typeof word === "string");
-      if (!isWordList(hints?.space) || !isWordList(hints?.workspace)) return;
-      this._sharedDictionaryHints = { space: [...hints.space], workspace: [...hints.workspace] };
+      const isHints = (value) => isWordList(value?.space) && isWordList(value?.workspace);
+      if (!isHints(promptHints)) return;
+      this._sharedDictionaryHints = {
+        space: [...promptHints.space],
+        workspace: [...promptHints.workspace],
+      };
+
+      const suppressed = hotwordHints?.suppressedPersonal;
+      const accountId = hotwordHints?.accountId ?? null;
+      if (
+        !isHints(hotwordHints) ||
+        (suppressed !== undefined && !isWordList(suppressed)) ||
+        (accountId !== null && (typeof accountId !== "string" || !accountId))
+      ) {
+        this._clearDictionaryHotwordHints();
+        return;
+      }
+      const activeAccountId = this.databaseManager.activeAccountId;
+      // A saved snapshot can arrive before startup validates its owner. Once
+      // bound, ignore late snapshots from another account.
+      if (!accountId || (activeAccountId !== null && accountId !== activeAccountId)) return;
+      this._dictionaryHotwordHints = {
+        accountId,
+        space: [...hotwordHints.space],
+        workspace: [...hotwordHints.workspace],
+        suppressedPersonal: new Set((suppressed ?? []).map(dictionaryWordKey)),
+      };
+      this.parakeetManager.refreshHotwordsSoon();
     });
 
     ipcMain.handle("db-broadcast-dictionary-updated", async () => {
@@ -2520,6 +3682,7 @@ class IPCHandlers {
       // post-dedupe truth, never a caller-supplied payload.
       const words = this.databaseManager.getDictionary();
       broadcastToWindows("dictionary-updated", words);
+      this.parakeetManager.refreshHotwordsSoon();
       return { success: true };
     });
 
@@ -2527,11 +3690,19 @@ class IPCHandlers {
       return this.databaseManager.getSnippets();
     });
 
-    ipcMain.handle("db-set-snippets", async (_event, snippets) => {
+    ipcMain.handle("db-set-snippets", async (_event, snippets, listsAccountId) => {
       if (!Array.isArray(snippets)) {
         throw new Error("snippets must be an array");
       }
+      if (isListFromOtherAccount(listsAccountId)) return { success: false, stale: true };
       return this.databaseManager.setSnippets(snippets);
+    });
+
+    ipcMain.handle("db-seed-snippets", async (_event, snippets) => {
+      if (!Array.isArray(snippets)) {
+        throw new Error("snippets must be an array");
+      }
+      return this.databaseManager.seedSnippets(snippets);
     });
 
     ipcMain.handle("db-get-pending-snippets", async () => {
@@ -2542,17 +3713,34 @@ class IPCHandlers {
       return this.databaseManager.getPendingSnippetDeletes();
     });
 
-    ipcMain.handle("db-get-snippet-for-cloud-merge", async (_event, cloudEntry) => {
-      return this.databaseManager.getSnippetForCloudMerge(cloudEntry);
-    });
+    ipcMain.handle(
+      "db-get-snippet-for-cloud-merge",
+      async (_event, cloudEntry, expectedAuthGeneration) => {
+        if (isStaleSyncAck(expectedAuthGeneration)) return STALE_SYNC_ACK;
+        return this.databaseManager.getSnippetForCloudMerge(cloudEntry);
+      }
+    );
 
-    ipcMain.handle("db-upsert-snippet-from-cloud", async (_event, cloudEntry) => {
-      return this.databaseManager.upsertSnippetFromCloud(cloudEntry);
-    });
+    ipcMain.handle(
+      "db-upsert-snippet-from-cloud",
+      async (_event, cloudEntry, expectedAuthGeneration) => {
+        if (isStaleSyncAck(expectedAuthGeneration)) return STALE_SYNC_ACK;
+        return this.databaseManager.upsertSnippetFromCloud(cloudEntry);
+      }
+    );
 
     ipcMain.handle(
       "db-mark-snippet-synced",
-      async (_event, id, cloudId, serverUpdatedAt, expectedTrigger, expectedReplacement) => {
+      async (
+        _event,
+        id,
+        cloudId,
+        serverUpdatedAt,
+        expectedTrigger,
+        expectedReplacement,
+        expectedAuthGeneration
+      ) => {
+        if (isStaleSyncAck(expectedAuthGeneration)) return STALE_SYNC_ACK;
         return this.databaseManager.markSnippetSynced(
           id,
           cloudId,
@@ -2563,12 +3751,19 @@ class IPCHandlers {
       }
     );
 
-    ipcMain.handle("db-hard-delete-snippet", async (_event, id) => {
+    ipcMain.handle("db-hard-delete-snippet", async (_event, id, expectedAuthGeneration) => {
+      if (isStaleSyncAck(expectedAuthGeneration)) return STALE_SYNC_ACK;
       return this.databaseManager.hardDeleteSnippet(id);
     });
 
-    ipcMain.handle("db-clear-snippet-cloud-id", async (_event, id) => {
+    ipcMain.handle("db-clear-snippet-cloud-id", async (_event, id, expectedAuthGeneration) => {
+      if (isStaleSyncAck(expectedAuthGeneration)) return { success: false, stale: true };
       return this.databaseManager.clearSnippetCloudId(id);
+    });
+
+    ipcMain.handle("db-keep-newer-snippet-edit", async (_event, id, expectedAuthGeneration) => {
+      if (isStaleSyncAck(expectedAuthGeneration)) return STALE_SYNC_ACK;
+      return this.databaseManager.keepNewerSnippetEdit(id);
     });
 
     ipcMain.handle("db-broadcast-snippets-updated", async () => {
@@ -2594,6 +3789,7 @@ class IPCHandlers {
           return { success: false };
         }
         broadcastToWindows("dictionary-updated", this.databaseManager.getDictionary());
+        this.parakeetManager.refreshHotwordsSoon();
         debugLogger.debug("[AutoLearn] Undo: removed words", { words: validWords });
         return { success: true };
       } catch (err) {
@@ -2613,8 +3809,10 @@ class IPCHandlers {
         audioDuration,
         folderId,
         spaceId,
-        transcript
+        transcript,
+        writeGuard
       ) => {
+        if (isStaleNoteWrite(writeGuard)) return { success: false, error: "Account changed" };
         const result = this.databaseManager.saveNote(
           title,
           content,
@@ -2623,7 +3821,8 @@ class IPCHandlers {
           audioDuration,
           folderId,
           spaceId,
-          transcript
+          transcript,
+          writeGuard
         );
         if (result?.success && result?.note) {
           setImmediate(() => broadcastToWindows("note-added", result.note));
@@ -2664,6 +3863,8 @@ class IPCHandlers {
     });
 
     ipcMain.handle("db-update-note", async (event, id, updates, options) => {
+      if (isStaleNoteWrite(options?.writeGuard))
+        return { success: false, error: "Account changed" };
       const result = this.databaseManager.updateNote(id, updates, options);
       if (result?.success && result?.note) {
         setImmediate(() => broadcastToWindows("note-updated", result.note));
@@ -2682,23 +3883,33 @@ class IPCHandlers {
     });
 
     ipcMain.handle("db-search-notes", async (event, query, limit, spaceId, folderId, spaceIds) => {
-      return this.databaseManager.searchNotes(query, limit, spaceId, folderId, spaceIds);
+      return this.databaseManager.searchNotes(
+        query,
+        limit,
+        spaceId,
+        folderId,
+        spaceIdsArgument(spaceIds)
+      );
     });
 
     ipcMain.handle(
       "db-semantic-search-notes",
-      async (event, query, limit = 5, spaceId, folderId) => {
+      async (event, query, limit = 5, spaceId, folderId, requestedSpaceIds) => {
+        // The assistant names the spaces in its workspace scope; an empty or
+        // malformed list reads nothing rather than everything.
+        const spaceIds = spaceIdsArgument(requestedSpaceIds);
+        if (spaceIds?.length === 0) return [];
         try {
           // Qdrant payload updates are best-effort. Use its space filter to
           // reduce the candidate set, then validate every scoped vector hit
           // against SQLite before it can enter the fused ranking.
           const overFetch = folderId != null ? limit * 4 : limit * 2;
-          const vectorFilter =
-            spaceId != null
-              ? { must: [{ key: "space_id", match: { value: spaceId } }] }
-              : undefined;
+          const must = [];
+          if (spaceId != null) must.push({ key: "space_id", match: { value: spaceId } });
+          if (spaceIds) must.push({ key: "space_id", match: { any: spaceIds } });
+          const vectorFilter = must.length > 0 ? { must } : undefined;
           const [ftsResults, vectorResults] = await Promise.all([
-            this.databaseManager.searchNotes(query, overFetch, spaceId, folderId),
+            this.databaseManager.searchNotes(query, overFetch, spaceId, folderId, spaceIds),
             this.getSemanticSearch?.()?.search(query, overFetch, vectorFilter),
           ]);
           if (vectorResults == null) return ftsResults.slice(0, limit);
@@ -2706,7 +3917,8 @@ class IPCHandlers {
             this.databaseManager.getNoteIdsInScope(
               spaceId,
               folderId,
-              vectorResults.map(({ noteId }) => noteId)
+              vectorResults.map(({ noteId }) => noteId),
+              spaceIds
             )
           );
 
@@ -2743,7 +3955,7 @@ class IPCHandlers {
           debugLogger.error("Semantic search failed, falling back to FTS5", {
             error: error.message,
           });
-          return this.databaseManager.searchNotes(query, limit, spaceId, folderId);
+          return this.databaseManager.searchNotes(query, limit, spaceId, folderId, spaceIds);
         }
       }
     );
@@ -2764,39 +3976,109 @@ class IPCHandlers {
       return this.databaseManager.getFolders(spaceId);
     });
 
-    ipcMain.handle("db-create-folder", (_event, name, spaceId) =>
-      this.createFolderWithEffects(name, spaceId)
+    // Notes that left the device-only list are filed, indexed and visible in
+    // every window, and the list itself changed.
+    const publishDeviceNoteChange = (movedNotes) => {
+      this.notifyVectorChanges();
+      this.noteFiles.notesMoved();
+      setImmediate(() => {
+        // A claimed tombstone syncs but must not appear in the renderer's list.
+        for (const note of movedNotes) {
+          if (!note.deleted_at) broadcastToWindows("note-updated", note);
+        }
+        broadcastToWindows("device-notes-changed");
+      });
+    };
+
+    ipcMain.handle("db-get-device-notes", async () => this.databaseManager.getDeviceNotes());
+
+    ipcMain.handle("db-get-device-note", async (_event, id) =>
+      isRowIdArgument(id) ? this.databaseManager.getDeviceNote(id) : null
+    );
+
+    ipcMain.handle("db-move-device-notes", async (_event, request) => {
+      const { noteIds, folderId, workspaceId = null, targetFolderId, accountId } = request ?? {};
+      const namesNotes = Array.isArray(noteIds) && noteIds.length > 0;
+      // The database reads a request naming neither as "move everything".
+      if (
+        !(namesNotes || isRowIdArgument(folderId)) ||
+        (noteIds !== undefined && !(namesNotes && noteIds.every(isRowIdArgument))) ||
+        (folderId !== undefined && !isRowIdArgument(folderId)) ||
+        (targetFolderId !== undefined && !isRowIdArgument(targetFolderId)) ||
+        !isWorkspaceIdArgument(workspaceId)
+      ) {
+        return INVALID_DEVICE_NOTES_REQUEST;
+      }
+      if (isForOtherAccount(accountId, this.databaseManager.activeAccountId)) {
+        return ACCOUNT_CHANGED_RESULT;
+      }
+      const { moved, skipped, code } = this.databaseManager.moveDeviceNotesToPrivate({
+        noteIds,
+        folderId,
+        workspaceId,
+        targetFolderId,
+      });
+      if (code) return { success: false, code, error: "The folder is no longer available" };
+      if (moved.length > 0) publishDeviceNoteChange(moved);
+      return { success: true, moved, skipped };
+    });
+
+    ipcMain.handle("db-get-stand-in-ownership-candidates", async () =>
+      this.databaseManager.getStandInOwnershipCandidates()
+    );
+
+    ipcMain.handle("db-resolve-stand-in-ownership", async (_event, request) => {
+      const { noteId, cloudId, owned, accountId } = request ?? {};
+      if (
+        !isRowIdArgument(noteId) ||
+        typeof cloudId !== "string" ||
+        !cloudId ||
+        typeof owned !== "boolean"
+      ) {
+        return INVALID_DEVICE_NOTES_REQUEST;
+      }
+      if (isForOtherAccount(accountId, this.databaseManager.activeAccountId)) {
+        return ACCOUNT_CHANGED_RESULT;
+      }
+      const { claimed, note } = this.databaseManager.resolveStandInOwnership(
+        noteId,
+        cloudId,
+        owned
+      );
+      if (claimed) publishDeviceNoteChange(note ? [note] : []);
+      return { claimed };
+    });
+
+    ipcMain.handle("db-create-folder", (_event, name, spaceId, writeGuard, parentFolderId) =>
+      isStaleNoteWrite(writeGuard)
+        ? { success: false, error: "Account changed" }
+        : this.createFolderWithEffects(name, spaceId, parentFolderId, writeGuard?.destination)
     );
 
     ipcMain.handle("db-delete-folder", async (event, id) => {
-      const folderName = this._noteFilesEnabled ? this._getFolderName(id) : null;
+      const snapshots = this._captureMirrorDeletionNotes({ folder_id: id });
+      this._captureSubfolderDeletionNotes(id, snapshots);
       const result = this.databaseManager.deleteFolder(id);
       if (result?.success) {
         this.notifyVectorChanges();
-        // Other accounts' notes were released to the space root; their mirror
-        // files leave with the folder directory, so rewrite the live ones.
-        for (const note of result.relocatedNotes ?? []) {
-          if (!note.deleted_at) this._asyncMirrorWrite(note);
-        }
+        this._mirrorRemovedFolder(result, snapshots);
+        // Subfolders first, as the database deleted them. Each event names every
+        // note the delete took, so a recording in one of them hears of it.
+        const noteIds = result.noteIds ?? [];
         setImmediate(() => {
-          broadcastToWindows("folder-deleted", { id });
-          if (folderName) this._mirrorDeleteFolderIfUnshared(folderName);
+          for (const folderId of result.folderIds ?? [id]) {
+            broadcastToWindows("folder-deleted", { id: folderId, noteIds });
+          }
         });
       }
-      return result;
+      return withoutOtherAccountsNotes(result);
     });
 
     ipcMain.handle("db-rename-folder", async (event, id, name) => {
-      const oldName = this._noteFilesEnabled ? this._getFolderName(id) : null;
       const result = this.databaseManager.renameFolder(id, name);
       if (result?.success && result?.folder) {
-        setImmediate(() => {
-          broadcastToWindows("folder-renamed", result.folder);
-          if (this._noteFilesEnabled && oldName) {
-            const markdownMirror = require("./markdownMirror");
-            markdownMirror.renameFolder(oldName, name);
-          }
-        });
+        this.noteFiles.containersChanged();
+        setImmediate(() => broadcastToWindows("folder-renamed", result.folder));
       }
       return result;
     });
@@ -2806,9 +4088,20 @@ class IPCHandlers {
       if (result?.success) {
         // Qdrant payloads carry space_id — the triggers journaled the moved notes.
         this.notifyVectorChanges();
+        this.noteFiles.containersChanged();
         if (result.folder) {
           setImmediate(() => broadcastToWindows("folder-synced", result.folder));
         }
+      }
+      return result;
+    });
+
+    ipcMain.handle("db-set-folder-parent", async (event, id, parentFolderId, writeGuard) => {
+      if (isStaleNoteWrite(writeGuard)) return { success: false, error: "Account changed" };
+      const result = this.databaseManager.setFolderParent(id, parentFolderId ?? null);
+      if (result?.success && result?.folder) {
+        this.noteFiles.containersChanged();
+        setImmediate(() => broadcastToWindows("folder-synced", result.folder));
       }
       return result;
     });
@@ -2821,8 +4114,143 @@ class IPCHandlers {
       return this.databaseManager.getSpaces();
     });
 
+    ipcMain.handle("db-has-other-account-rows", () => this.databaseManager.hasOtherAccountRows());
+    ipcMain.handle("db-has-unclaimed-legacy-rows", () =>
+      this.databaseManager.hasUnclaimedLegacyRows()
+    );
+
+    ipcMain.handle("set-active-workspace-scope", (_event, scope) => {
+      if (!scope || typeof scope !== "object" || Array.isArray(scope)) {
+        return { success: false, error: "Invalid workspace scope" };
+      }
+      const { activeWorkspaceId = null, defaultWorkspaceId = null, accountId } = scope;
+      if (!isWorkspaceIdArgument(activeWorkspaceId) || !isWorkspaceIdArgument(defaultWorkspaceId)) {
+        return { success: false, error: "Invalid workspace scope" };
+      }
+      if (isForOtherAccount(accountId, this.databaseManager.activeAccountId)) {
+        return ACCOUNT_CHANGED_RESULT;
+      }
+      this.databaseManager.setActiveWorkspaceScope({ activeWorkspaceId, defaultWorkspaceId });
+      observeDictationWorkspace({
+        accountId: getScope().accountId,
+        workspaceId: activeWorkspaceId,
+      });
+      return { success: true };
+    });
+
+    ipcMain.handle("get-private-space-id", (_event, workspaceId = null, expectedAuthGeneration) => {
+      if (!isWorkspaceIdArgument(workspaceId)) return null;
+      if (expectedAuthGeneration !== undefined && isStaleSyncAck(expectedAuthGeneration))
+        return null;
+      return this.databaseManager.getPrivateSpaceId(workspaceId);
+    });
+
+    // Personal cloud rows without recorded placement fall back to the account's
+    // default Private, never the active workspace's.
+    ipcMain.handle("get-default-private-space-id", (_event, expectedAuthGeneration) => {
+      if (expectedAuthGeneration !== undefined && isStaleSyncAck(expectedAuthGeneration))
+        return null;
+      return this.databaseManager.getDefaultPrivateSpaceId();
+    });
+
+    ipcMain.handle("bind-default-private-space", (_event, defaultWorkspaceId, accountId) => {
+      if (typeof defaultWorkspaceId !== "string" || !defaultWorkspaceId.trim()) {
+        return { success: false, error: "Invalid workspace" };
+      }
+      if (isForOtherAccount(accountId, this.databaseManager.activeAccountId)) {
+        return ACCOUNT_CHANGED_RESULT;
+      }
+      if (!this.databaseManager.activeAccountId) {
+        return { success: false, code: "SIGNED_OUT", error: "No account is signed in" };
+      }
+      this.databaseManager.bindDefaultPrivateSpace(defaultWorkspaceId);
+      this.noteFiles.containersChanged();
+      broadcastToWindows(
+        "space-synced",
+        this.databaseManager.getSpace(this.databaseManager.getDefaultPrivateSpaceId())
+      );
+      // Moved notes carry their space in Qdrant payloads; the triggers journaled them.
+      this.notifyVectorChanges();
+      return { success: true };
+    });
+
+    ipcMain.handle("copy-note-to-space", (_event, noteId, targetSpaceId, folderId = null) => {
+      if (
+        !isRowIdArgument(noteId) ||
+        !isRowIdArgument(targetSpaceId) ||
+        (folderId !== null && !isRowIdArgument(folderId))
+      ) {
+        return null;
+      }
+      const note = this.databaseManager.copyNoteToSpace(noteId, targetSpaceId, folderId);
+      if (note) {
+        setImmediate(() => broadcastToWindows("note-added", note));
+        this.notifyVectorChanges();
+        this._asyncMirrorWrite(note);
+      }
+      return note;
+    });
+
+    ipcMain.handle(
+      "relocate-private-space",
+      (_event, fromWorkspaceId, toWorkspaceId = null, accountId) => {
+        if (
+          typeof fromWorkspaceId !== "string" ||
+          !fromWorkspaceId.trim() ||
+          !isWorkspaceIdArgument(toWorkspaceId)
+        ) {
+          return { success: false, error: "Invalid workspace" };
+        }
+        if (isForOtherAccount(accountId, this.databaseManager.activeAccountId)) {
+          return ACCOUNT_CHANGED_RESULT;
+        }
+        if (!this.databaseManager.activeAccountId) {
+          return { success: false, code: "SIGNED_OUT", error: "No account is signed in" };
+        }
+        const moved = this.databaseManager.relocatePrivateSpace(fromWorkspaceId, toWorkspaceId);
+        this.noteFiles.containersChanged();
+        if (moved.notes > 0 || moved.folders > 0) {
+          const targetId =
+            toWorkspaceId == null
+              ? this.databaseManager.getDefaultPrivateSpaceId()
+              : this.databaseManager.getPrivateSpaceId(toWorkspaceId);
+          broadcastToWindows("space-synced", this.databaseManager.getSpace(targetId));
+        }
+        // Moved notes carry their space in Qdrant payloads; the triggers journaled them.
+        if (moved.notes > 0) this.notifyVectorChanges();
+        return { success: true, ...moved };
+      }
+    );
+
+    // The account the auth server says a bearer belongs to, asked the way the
+    // renderer resolves its own session: null when the bearer has no session,
+    // undefined when there was no usable answer. Every window scopes the
+    // account as its session resolves, so requests for one bearer share a lookup.
+    let pendingOwner = null;
+    let guestRevision = 0;
+    const lookupSessionOwner = async (token) => {
+      try {
+        const response = await proxyFetch(getSessionUrl(getRendererAuthUrl()), {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (response.status === 401) return null;
+        if (!response.ok) return undefined;
+        const answer = await response.json();
+        if (answer === null || answer?.user === null) return null;
+        const userId = answer?.user?.id;
+        return typeof userId === "string" && userId ? userId : undefined;
+      } catch (error) {
+        debugLogger.warn("Could not look up the signed-in account", {
+          error: error?.message,
+        });
+        return undefined;
+      }
+    };
+
     ipcMain.handle("set-active-account-scope", async (_event, accountId, expectedGeneration) => {
-      const state = tokenStore.getState();
+      let state = tokenStore.getState();
       const verdict = accountScopeBinding.evaluateScopeRequest({
         accountId,
         expectedGeneration,
@@ -2839,25 +4267,115 @@ class IPCHandlers {
               : "Authentication context changed before account scoping",
         };
       }
+      // A no-session answer can leave the bearer and generation unchanged.
+      // Even a repeated guest verdict supersedes outstanding owner checks.
+      if (accountId === null) {
+        guestRevision++;
+        pendingOwner = null;
+      }
+      // The renderer names the account; only the auth server knows whose bearer
+      // this is. A binding that already pairs this bearer with the account was
+      // checked when it was written, so this asks once per sign-in or rotation.
+      if (
+        accountId !== null &&
+        accountScopeBinding.resolveBootAccountScope({
+          token: state.token,
+          binding: accountScopeBinding.read(),
+        }) !== accountId
+      ) {
+        const revision = guestRevision;
+        if (pendingOwner?.token !== state.token || pendingOwner.generation !== state.generation) {
+          pendingOwner = { ...state, promise: lookupSessionOwner(state.token) };
+        }
+        const lookup = pendingOwner;
+        const owner = await lookup.promise;
+        if (pendingOwner === lookup) pendingOwner = null;
+        const current = tokenStore.getState();
+        if (
+          revision !== guestRevision ||
+          current.token !== state.token ||
+          current.generation !== state.generation
+        ) {
+          return {
+            success: false,
+            code: "AUTH_CONTEXT_CHANGED",
+            error: "Authentication context changed before account scoping",
+          };
+        }
+        if (owner !== accountId) {
+          return owner === undefined
+            ? {
+                success: false,
+                code: "ACCOUNT_UNVERIFIED",
+                error: "Could not verify the account of the signed-in credential",
+              }
+            : {
+                success: false,
+                code: "ACCOUNT_MISMATCH",
+                error: "The signed-in credential does not belong to this account",
+              };
+        }
+        state = current;
+      }
       const previousScope = accountScopeBinding.resolveActiveAccountScope({
         ...state,
         binding: accountScopeBinding.read(),
       });
+      if ((previousScope?.accountId ?? null) === accountId) accountScopeBinding.retryPendingWrite();
+      affiliateLinks.setAccountScope(accountId, state.generation);
       const accountChanged = this.databaseManager.activeAccountId !== accountId;
-      const guestPolicy =
-        accountId === null && !state.token ? guestAudioPolicy(state.generation) : null;
+      // Every window asks again whenever its auth state moves, so most calls repeat the scope
+      // this process last applied. A repeat changes nothing below: the claims only find rows
+      // written signed out, which can't appear while an account is active (see saveTranscription
+      // for the one that can), and the flushes ran for this scope already. Nor does it broadcast:
+      // every window reacts to the broadcast, and those reactions led back here.
+      if (
+        !accountChanged &&
+        this._appliedAccountScope?.accountId === accountId &&
+        this._appliedAccountScope.generation === state.generation &&
+        (accountId === null
+          ? previousScope === null
+          : accountScopeBinding.matchesActiveAccountScope(previousScope, {
+              accountId,
+              authGeneration: state.generation,
+            }))
+      ) {
+        // Retry only failed calendar work. Rebroadcasting the account scope
+        // here would make every window request it again on a persistent error.
+        const claimed = this._calendarClaimPending && this._claimSignedOutCalendarLogins();
+        this._calendarAccountsChanged({ retryOnly: !claimed });
+        return { success: true };
+      }
+      const guest = accountId === null && !state.token;
       const scopeChanged =
         accountChanged || (accountId !== null && previousScope?.accountId !== accountId);
       // Work a guest started needs no account's leave to go on: the new verdict
       // decides it when it lands. Leaving an account does end its work.
       const leftAccount =
         accountChanged && typeof this.databaseManager.activeAccountId === "string";
+      if (accountChanged) this._meetingAdmission?.cancelPending();
+      if (accountChanged && !leftAccount && accountId !== null) {
+        for (const operation of this._productRequests.values()) {
+          if (operation.guestLocalDictation && operation.accountId === null)
+            operation.accountId = accountId;
+        }
+      }
+      // Deletion itself ends the session. If a refresh sees that first, let the
+      // dispatched DELETE receive its answer under the guest's device policy.
+      // The cloud request and local cleanup still check the original credential.
+      if (leftAccount && accountId === null && state.token) {
+        for (const operation of this._productRequests.values()) {
+          if (operation.deletionGeneration === state.generation) operation.accountId = null;
+        }
+      }
       if (leftAccount) this._localModelPolicy?.cancelJobs();
+      if (leftAccount) this._retireAccountProductStreams?.(this.databaseManager.activeAccountId);
       // A rotated bearer no longer matches the stored binding, so this also
       // holds for the same account: that only re-scopes the policy, and only a
       // different account ends the work and meeting already running.
       if (scopeChanged) {
-        this._audioFeaturePolicy?.invalidate(guestPolicy);
+        this.updateManager?.invalidatePolicy();
+        this._audioFeaturePolicy?.invalidate();
         if (leftAccount) {
           this._audioFeaturePolicy?.cancelJobs();
           this._stopMeetingForPolicy?.("accountChanged");
@@ -2868,23 +4386,58 @@ class IPCHandlers {
         }
         this.windowManager.retireMeetingNotificationScope();
         this._cancelCalendarAuthorizations();
-      } else if (guestPolicy) {
-        this._audioFeaturePolicy?.update(guestPolicy);
+      }
+      if (accountChanged) {
+        this._activeAccountSessionStartGeneration = tokenStore.getState().generation;
+        this._noteFilesSync?.flushSync();
       }
       this.databaseManager.setActiveAccountId(accountId);
-      if (accountId !== null) accountScopeBinding.persist(accountId, state.token);
-      else accountScopeBinding.clear();
+      this.databaseManager.claimSignedOutLocalRows();
+      this.databaseManager.claimLegacyRowsOfOnlyAccount();
+      // After those two: they give the account the signed-out chats this moves
+      // out of the stand-in along with the notes.
+      const privateNotesClaimed = this._claimSignedOutPrivateNotes();
+      const calendarLoginsClaimed = this._claimSignedOutCalendarLogins();
+      this.databaseManager.ensureAccountDefaultFolders();
+      this._flushAccountRepairMirrors();
+      // After the claims, so the new account's notes include the ones it took over.
+      if (accountChanged) this.noteFiles.accountChanged();
+      if (accountChanged) {
+        if (this._dictionaryHotwordHints?.accountId === accountId) {
+          this.parakeetManager.refreshHotwordsSoon();
+        } else {
+          this._clearDictionaryHotwordHints();
+        }
+      }
+      if (accountId !== null) {
+        accountScopeBinding.persist(accountId, state.token);
+        scopedAccountByGeneration.set(state.generation, accountId);
+      } else accountScopeBinding.clear();
       // After the scope moved: the verdict this fetches is stamped with the
       // account and cached under the binding, so neither may still be the old one.
-      if (scopeChanged) this._localModelPolicy?.invalidate(guestPolicy);
-      else if (guestPolicy) this._localModelPolicy?.update(guestPolicy);
+      if (scopeChanged) {
+        this._localModelPolicy?.invalidate(
+          guest ? this.effectivePolicyManager.getCurrent() : undefined
+        );
+        this.effectivePolicyManager.invalidate();
+      } else if (guest) this._localModelPolicy?.update(this.effectivePolicyManager.getCurrent());
+      void this.updateManager?.refreshPolicy();
+      void this.refreshEffectivePolicy();
+      // A failed best-effort claim must remain eligible for the next scope request.
+      this._appliedAccountScope = privateNotesClaimed
+        ? { accountId, generation: state.generation }
+        : null;
       broadcastToWindows(
         "active-account-scope-changed",
         accountId !== null ? { accountId, authGeneration: state.generation } : null
       );
+      this._broadcastDatabaseAccountScope();
+      if (accountChanged) this._broadcastAccountScopedSettings();
       this.connectorManager?.accountChanged();
+      this._calendarAccountsChanged({ retryOnly: !accountChanged && !calendarLoginsClaimed });
       void this.connectorManager?.notifyStatusChanged();
       void this.metaActivation?.flush();
+      void this.productEvents?.flush();
       return { success: true };
     });
 
@@ -2895,6 +4448,20 @@ class IPCHandlers {
       })
     );
 
+    // A tool can wait on folder lookup or a lock before writing; keep its original account.
+    ipcMain.handle("get-note-write-guard", () => ({
+      accountId: this.databaseManager.activeAccountId,
+      authGeneration: tokenStore.getState().generation,
+    }));
+
+    // The binding above stops matching as soon as the token rotates, while the
+    // database keeps the account until the renderer re-scopes it, so a window
+    // taking its baseline from the binding reads that re-scope as a change.
+    ipcMain.handle("get-database-account-scope", () => this.databaseManager.getAccountScope());
+
+    // A successful remote deletion ends the server session. Another window
+    // may clear the binding before Settings asks for the matching local cleanup.
+    let completedDeletion = null;
     ipcMain.handle(
       "delete-account-data",
       async (_event, accountId, expectedGeneration, options) => {
@@ -2911,20 +4478,61 @@ class IPCHandlers {
             error: "Authentication context changed before local account cleanup",
           };
         }
+        const remoteDeletionConfirmed = completedDeletion?.generation === state.generation;
+        const binding = remoteDeletionConfirmed
+          ? completedDeletion.binding
+          : accountScopeBinding.read();
+        if (
+          accountScopeBinding.resolveBootAccountScope({ token: state.token, binding }) !== accountId
+        ) {
+          return {
+            success: false,
+            code: "ACCOUNT_MISMATCH",
+            error: "Local account cleanup must match the signed-in account",
+          };
+        }
         try {
+          const fence = captureAuthFence(tokenStore, expectedGeneration);
+          // cleanup-app revokes the remaining logins after this account's
+          // rows are gone. Ordinary account deletion only removes them locally.
+          if (options?.erasingDevice === true) {
+            await this.googleCalendarManager?.revokeTokens(accountId);
+            fence.assertCurrent();
+          }
           // Best effort; each revoke has a 5s deadline (connectorManager.js).
           // Erasing the device takes the calendar logins with it, so a grant
           // Gmail shares with a calendar is revoked too: cleanup-app runs
           // after this and finds no Gmail login left to revoke.
-          await this.connectorManager?.disconnectAll({
-            erasingDevice: options?.erasingDevice === true,
+          await this.connectorManager?.disconnectAll(
+            { erasingDevice: options?.erasingDevice === true },
+            accountId
+          );
+          fence.assertCurrent();
+          const snapshots = this._captureMirrorDeletionNotes({
+            account_id: accountId,
+            remoteDeletionConfirmed,
           });
-          const result = this.databaseManager.deleteAccountData(accountId);
+          const result = this.databaseManager.deleteAccountData(accountId, {
+            remoteDeletionConfirmed,
+          });
+          if (completedDeletion?.generation === state.generation) completedDeletion = null;
+          let productEventsFailure;
+          try {
+            this.productEvents?.purge(accountId);
+          } catch (error) {
+            productEventsFailure = error;
+          }
+          this._calendarAccountsChanged();
+          this.audioStorageManager.deleteAudioForTranscriptions(result.deletedTranscriptionIds);
           this.metaActivation?.purge(accountId);
           this.notifyVectorChanges();
           for (const noteId of result.deletedNoteIds) {
-            this._asyncMirrorDelete(noteId);
+            this._asyncMirrorDelete(noteId, snapshots);
           }
+          for (const note of result.relocatedNotes) {
+            if (!note.deleted_at) this._asyncMirrorWrite(note);
+          }
+          this.noteFiles.containersChanged();
           // The account's rows are already gone, so a vault that won't delete
           // must not report the deletion as failed; a later deletion retries it.
           try {
@@ -2934,9 +4542,17 @@ class IPCHandlers {
               error: error.message,
             });
           }
-          return { success: true, ...result };
+          if (productEventsFailure) throw productEventsFailure;
+          return { success: true, ...withoutOtherAccountsNotes(result) };
         } catch (error) {
-          return { success: false, code: "LOCAL_ACCOUNT_CLEANUP_FAILED", error: error.message };
+          return {
+            success: false,
+            code:
+              error?.code === "AUTH_CONTEXT_CHANGED"
+                ? "AUTH_CONTEXT_CHANGED"
+                : "LOCAL_ACCOUNT_CLEANUP_FAILED",
+            error: error.message,
+          };
         }
       }
     );
@@ -2944,6 +4560,7 @@ class IPCHandlers {
     ipcMain.handle("db-update-space", async (event, id, updates) => {
       const result = this.databaseManager.updateSpace(id, updates);
       if (result?.success && result.space) {
+        this.noteFiles.containersChanged();
         setImmediate(() => broadcastToWindows("space-synced", result.space));
       }
       return result;
@@ -2960,6 +4577,7 @@ class IPCHandlers {
           };
         }
       }
+      const snapshots = this._captureMirrorDeletionNotes({ space_id: id });
       const result = this.databaseManager.purgeSpace(id, options);
       if (result?.success) {
         if (!result.preservedForOtherAccounts) {
@@ -2970,15 +4588,11 @@ class IPCHandlers {
             this._asyncMirrorWrite(note);
           }
           for (const noteId of result.noteIds ?? []) {
-            this._asyncMirrorDelete(noteId);
+            this._asyncMirrorDelete(noteId, snapshots);
           }
         }
-        setImmediate(() => {
-          broadcastToWindows("space-purged", { spaceId: result.spaceId });
-          for (const folderName of result.folderNames ?? []) {
-            this._mirrorDeleteFolderIfUnshared(folderName);
-          }
-        });
+        this.noteFiles.containersChanged();
+        setImmediate(() => broadcastToWindows("space-purged", { spaceId: result.spaceId }));
       }
       return result;
     });
@@ -3086,6 +4700,10 @@ class IPCHandlers {
       }
     );
 
+    ipcMain.handle("db-protect-conversation", (_, id, notes, deviceOnly, expectedAccountId) =>
+      this.databaseManager.protectConversation(id, notes, deviceOnly, expectedAccountId)
+    );
+
     ipcMain.handle("db-get-agent-conversations", async (event, limit) => {
       return this.databaseManager.getAgentConversations(limit);
     });
@@ -3154,18 +4772,26 @@ class IPCHandlers {
 
     ipcMain.handle(
       "db-get-agent-conversations-with-preview",
-      async (event, limit, offset, includeArchived) => {
+      async (event, limit, offset, includeArchived, spaceIds = null) => {
         return this.databaseManager.getAgentConversationsWithPreview(
           limit,
           offset,
-          includeArchived
+          includeArchived,
+          spaceIdsArgument(spaceIds)
         );
       }
     );
 
-    ipcMain.handle("db-search-agent-conversations", async (event, query, limit) => {
-      return this.databaseManager.searchAgentConversations(query, limit);
-    });
+    ipcMain.handle(
+      "db-search-agent-conversations",
+      async (event, query, limit, spaceIds = null) => {
+        return this.databaseManager.searchAgentConversations(
+          query,
+          limit,
+          spaceIdsArgument(spaceIds)
+        );
+      }
+    );
 
     ipcMain.handle("db-archive-agent-conversation", async (event, id) => {
       return this.databaseManager.archiveAgentConversation(id);
@@ -3179,32 +4805,48 @@ class IPCHandlers {
       return this.databaseManager.updateAgentConversationCloudId(id, cloudId);
     });
 
-    ipcMain.handle("db-semantic-search-conversations", async (event, query, limit) => {
-      if (this.vectorIndex?.isReady?.()) {
-        try {
-          const vectorResults = await this.vectorIndex.searchConversations(query, limit);
-          if (vectorResults?.length > 0) {
-            const ids = vectorResults.map((r) => r.conversationId);
-            const previews = ids
-              .map((id) => this.databaseManager.getAgentConversation(id))
-              .filter(Boolean)
-              .map((c) => ({
-                ...c,
-                message_count: c.messages?.length ?? 0,
-                last_message: c.messages?.[c.messages.length - 1]?.content,
-              }));
-            if (previews.length > 0) return previews;
+    ipcMain.handle(
+      "db-semantic-search-conversations",
+      async (event, query, limit = 20, spaceIds = null) => {
+        const scopeSpaceIds = spaceIdsArgument(spaceIds);
+        const allowedIds = this.databaseManager.getConversationIdsInScope(scopeSpaceIds);
+        if (allowedIds.length === 0) return [];
+        if (this.vectorIndex?.isReady?.()) {
+          try {
+            const vectorResults = await this.vectorIndex.searchConversations(
+              query,
+              limit,
+              allowedIds
+            );
+            if (vectorResults?.length > 0) {
+              const currentIds = new Set(
+                this.databaseManager.getConversationIdsInScope(scopeSpaceIds)
+              );
+              const ids = vectorResults
+                .map((r) => r.conversationId)
+                .filter((id) => currentIds.has(id));
+              const previews = ids
+                .map((id) => this.databaseManager.getAgentConversation(id))
+                .filter(Boolean)
+                .map((c) => ({
+                  ...c,
+                  message_count: c.messages?.length ?? 0,
+                  last_message: c.messages?.[c.messages.length - 1]?.content,
+                }));
+              if (previews.length > 0) return previews;
+            }
+          } catch {
+            // fall through to keyword search
           }
-        } catch {
-          // fall through to keyword search
         }
+        return this.databaseManager.searchAgentConversations(query, limit, scopeSpaceIds);
       }
-      return this.databaseManager.searchAgentConversations(query, limit);
-    });
+    );
 
     // Notes sync
-    ipcMain.handle("db-get-pending-notes", (_, spaceKind) =>
-      this.databaseManager.getPendingNotes(spaceKind)
+    // Full Backup reads personal rows too; SyncService applies the current consent.
+    ipcMain.handle("db-get-pending-notes", (_, scope) =>
+      SYNC_NOTE_QUEUES.has(scope) ? this.databaseManager.getPendingNotes(scope) : []
     );
     ipcMain.handle("db-get-pending-note-deletes", () =>
       this.databaseManager.getPendingNoteDeletes()
@@ -3215,20 +4857,96 @@ class IPCHandlers {
     ipcMain.handle("db-get-note-for-cloud-row", (_, clientNoteId, cloudId) =>
       this.databaseManager.getNoteForCloudRow(clientNoteId, cloudId)
     );
-    ipcMain.handle("db-upsert-note-from-cloud", (_, cloudNote, localFolderId, localSpaceId) => {
-      const note = this.databaseManager.upsertNoteFromCloud(cloudNote, localFolderId, localSpaceId);
-      if (note) {
-        setImmediate(() => broadcastToWindows("note-synced", note));
-        this.notifyVectorChanges();
+    // A pull passes its sign-in generation so replacement accounts cannot accept its rows.
+    ipcMain.handle(
+      "db-upsert-note-from-cloud",
+      (_, cloudNote, localFolderId, localSpaceId, expectedAuthGeneration, options) => {
+        if (expectedAuthGeneration !== undefined && isStaleSyncAck(expectedAuthGeneration)) {
+          return STALE_SYNC_ACK;
+        }
+        const note = this.databaseManager.upsertNoteFromCloud(
+          cloudNote,
+          localFolderId,
+          localSpaceId,
+          { newKeyIfTaken: options?.newKeyIfTaken === true }
+        );
+        if (note) {
+          setImmediate(() => broadcastToWindows("note-synced", note));
+          this.notifyVectorChanges();
+          this.noteFiles.queueNote(note.id);
+        }
+        return note;
       }
-      return note;
-    });
-    ipcMain.handle("db-mark-note-creates-attempted", (_, clientNoteIds) =>
-      this.databaseManager.markNoteCreatesAttempted(clientNoteIds)
     );
+    ipcMain.handle("db-mark-note-creates-attempted", (_, clientNoteIds, expectedAuthGeneration) => {
+      if (expectedAuthGeneration !== undefined && isStaleSyncAck(expectedAuthGeneration)) return [];
+      return this.databaseManager.markNoteCreatesAttempted(clientNoteIds);
+    });
+    ipcMain.handle(
+      "db-renew-note-cloud-identity",
+      (_, id, clientNoteId, cloudId, spaceId, expectedAuthGeneration) => {
+        if (
+          !Number.isSafeInteger(expectedAuthGeneration) ||
+          isStaleSyncAck(expectedAuthGeneration)
+        ) {
+          return STALE_SYNC_ACK;
+        }
+        const result = this.databaseManager.renewNoteCloudIdentity(
+          id,
+          clientNoteId,
+          cloudId,
+          spaceId
+        );
+        if (result.note) setImmediate(() => broadcastToWindows("note-synced", result.note));
+        return result;
+      }
+    );
+    ipcMain.handle("db-get-private-placement-backup-candidates", (_, expectedAuthGeneration) => {
+      if (!Number.isSafeInteger(expectedAuthGeneration) || isStaleSyncAck(expectedAuthGeneration)) {
+        return STALE_SYNC_ACK;
+      }
+      return this.databaseManager.getPrivatePlacementBackupCandidates();
+    });
+    ipcMain.handle(
+      "db-get-private-placement-backup-rows",
+      (_, expectedAuthGeneration, candidates) => {
+        if (
+          !Number.isSafeInteger(expectedAuthGeneration) ||
+          isStaleSyncAck(expectedAuthGeneration)
+        ) {
+          return STALE_SYNC_ACK;
+        }
+        return this.databaseManager.getPrivatePlacementBackupRows(candidates);
+      }
+    );
+    ipcMain.handle("db-queue-unlinked-private-folders", (_, expectedAuthGeneration) => {
+      if (!Number.isSafeInteger(expectedAuthGeneration) || isStaleSyncAck(expectedAuthGeneration)) {
+        return STALE_SYNC_ACK;
+      }
+      return this.databaseManager.queueUnlinkedPrivateFolders();
+    });
+    // Scope changes run before useAuth waits for the sync lock. Cloud ownership
+    // evidence must still belong to the active account when its queued IPC lands.
+    const assertSyncAccountScope = (expectedScope) => {
+      const activeScope = accountScopeBinding.resolveActiveAccountScope({
+        ...tokenStore.getState(),
+        binding: accountScopeBinding.read(),
+      });
+      if (
+        !accountScopeBinding.matchesActiveAccountScope(expectedScope, activeScope) ||
+        this.databaseManager.activeAccountId !== expectedScope.accountId
+      ) {
+        throw new Error("Authentication context changed during sync acknowledgement");
+      }
+    };
     ipcMain.handle(
       "db-acknowledge-note-create",
       (_, id, snapshot, cloudId, cloudUpdatedAt, ownerUserId, options) => {
+        if (
+          options?.expectedAuthGeneration !== undefined &&
+          isStaleSyncAck(options.expectedAuthGeneration)
+        )
+          return STALE_SYNC_ACK;
         const result = this.databaseManager.acknowledgeNoteCreate(
           id,
           snapshot,
@@ -3240,13 +4958,26 @@ class IPCHandlers {
         if (result.note) {
           setImmediate(() => broadcastToWindows("note-synced", result.note));
           this.notifyVectorChanges();
+          this.noteFiles.queueNote(result.note.id);
         }
         return result;
       }
     );
     ipcMain.handle(
       "db-mark-note-synced-if-unchanged",
-      (_, id, snapshot, expectedCloudId, cloudUpdatedAt, ownerUserId, cloudRevision, cloudNote) => {
+      (
+        _,
+        id,
+        snapshot,
+        expectedCloudId,
+        cloudUpdatedAt,
+        ownerUserId,
+        cloudRevision,
+        cloudNote,
+        expectedAuthGeneration
+      ) => {
+        if (expectedAuthGeneration !== undefined && isStaleSyncAck(expectedAuthGeneration))
+          return STALE_SYNC_ACK;
         const result = this.databaseManager.markNoteSyncedIfUnchanged(
           id,
           snapshot,
@@ -3260,6 +4991,7 @@ class IPCHandlers {
         if (result.note) {
           setImmediate(() => broadcastToWindows("note-synced", result.note));
           this.notifyVectorChanges();
+          this.noteFiles.queueNote(result.note.id);
         }
         return result;
       }
@@ -3279,110 +5011,214 @@ class IPCHandlers {
     ipcMain.handle("db-mark-note-sync-error", (_, id) =>
       this.databaseManager.markNoteSyncError(id)
     );
-    ipcMain.handle("db-restore-note-after-denied-delete", (_, id) =>
-      this.databaseManager.restoreNoteAfterDeniedDelete(id)
-    );
-    ipcMain.handle("db-hard-delete-note", (_, id) => {
-      const result = this.databaseManager.hardDeleteNote(id);
+    // No broadcast or mirror write: the note stays deleted until its delete is answered.
+    ipcMain.handle("db-keep-deleted-note-transcript", (_, id, transcript, writeGuard) => {
+      if (writeGuard === undefined || isStaleNoteWrite(writeGuard)) {
+        return { success: false, error: "Account changed" };
+      }
+      return this.databaseManager.keepTranscriptOnDeletedNote(id, transcript);
+    });
+    ipcMain.handle("db-restore-note-after-denied-delete", (_, id) => {
+      const result = this.databaseManager.restoreNoteAfterDeniedDelete(id);
+      // Its files went when the delete was made locally.
+      if (result?.success) this.noteFiles.queueNote(id);
+      // A synced restore reaches its windows with the snapshot pull that replaces
+      // it. A pending one keeps its own text, which that pull leaves alone.
+      const restored = result?.pending ? this.databaseManager.getNote(id) : null;
+      if (restored) setImmediate(() => broadcastToWindows("note-synced", restored));
+      return result;
+    });
+    // A pulled delete names the copy it decided from (options.expected); main
+    // leaves a row written since, so its text is decided again, not deleted.
+    ipcMain.handle("db-hard-delete-note", (_, id, expectedAuthGeneration, options) => {
+      if (expectedAuthGeneration !== undefined && isStaleSyncAck(expectedAuthGeneration))
+        return STALE_SYNC_ACK;
+      const expected =
+        options?.expected && typeof options.expected === "object" ? options.expected : undefined;
+      const snapshots = this._captureMirrorDeletionNotes({ id });
+      const result = this.databaseManager.hardDeleteNote(id, { expected });
       if (result?.success) {
         this.notifyVectorChanges();
-        this._asyncMirrorDelete(id);
+        this._asyncMirrorDelete(id, snapshots);
         setImmediate(() => broadcastToWindows("note-deleted", { id }));
       }
       return result;
     });
 
     // Folders sync
-    ipcMain.handle("db-get-pending-folders", (_, spaceKind) =>
-      this.databaseManager.getPendingFolders(spaceKind)
+    ipcMain.handle("db-get-pending-folders", (_, scope) =>
+      scope == null || scope === "private" || scope === "team"
+        ? this.databaseManager.getPendingFolders(scope)
+        : []
     );
     ipcMain.handle("db-get-folder-by-client-id", (_, clientFolderId) =>
       this.databaseManager.getFolderByClientId(clientFolderId)
     );
-    ipcMain.handle("db-upsert-folder-from-cloud", (_, cloudFolder, localSpaceId) => {
-      const folder = this.databaseManager.upsertFolderFromCloud(cloudFolder, localSpaceId);
-      if (folder) setImmediate(() => broadcastToWindows("folder-synced", folder));
-      return folder;
-    });
+    ipcMain.handle("db-get-folder-by-cloud-id", (_, cloudId) =>
+      typeof cloudId === "string" && cloudId
+        ? this.databaseManager.getFolderByCloudId(cloudId)
+        : null
+    );
+    // Pinned, and keyed afresh on request, like db-upsert-note-from-cloud.
+    ipcMain.handle(
+      "db-upsert-folder-from-cloud",
+      (_, cloudFolder, localSpaceId, expectedAuthGeneration, options) => {
+        if (expectedAuthGeneration !== undefined && isStaleSyncAck(expectedAuthGeneration)) {
+          return STALE_SYNC_ACK;
+        }
+        const folder = this.databaseManager.upsertFolderFromCloud(cloudFolder, localSpaceId, {
+          newKeyIfTaken: options?.newKeyIfTaken === true,
+        });
+        if (folder) {
+          this.noteFiles.containersChanged();
+          setImmediate(() => broadcastToWindows("folder-synced", folder));
+        }
+        return folder;
+      }
+    );
     ipcMain.handle(
       "db-acknowledge-folder-create",
-      (_, id, snapshot, expectedCloudId, responseClientFolderId, cloudId, cloudUpdatedAt) =>
-        this.databaseManager.acknowledgeFolderCreate(
+      (
+        _,
+        id,
+        snapshot,
+        expectedCloudId,
+        responseClientFolderId,
+        cloudId,
+        cloudUpdatedAt,
+        expectedAuthGeneration
+      ) => {
+        if (expectedAuthGeneration !== undefined && isStaleSyncAck(expectedAuthGeneration)) {
+          return STALE_SYNC_ACK;
+        }
+        return this.databaseManager.acknowledgeFolderCreate(
           id,
           snapshot,
           expectedCloudId,
           responseClientFolderId,
           cloudId,
           cloudUpdatedAt
-        )
+        );
+      }
     );
-    ipcMain.handle("db-mark-folder-synced-if-unchanged", (_, id, snapshot, expectedCloudId) =>
-      this.databaseManager.markFolderSyncedIfUnchanged(id, snapshot, expectedCloudId)
+    ipcMain.handle(
+      "db-mark-folder-synced-if-unchanged",
+      (_, id, snapshot, expectedCloudId, expectedAuthGeneration) => {
+        if (expectedAuthGeneration !== undefined && isStaleSyncAck(expectedAuthGeneration))
+          return STALE_SYNC_ACK;
+        return this.databaseManager.markFolderSyncedIfUnchanged(id, snapshot, expectedCloudId);
+      }
     );
+    ipcMain.handle("db-ensure-account-default-folders", (_, foreignCloudIds, expectedScope) => {
+      assertSyncAccountScope(expectedScope);
+      const before = this.databaseManager.getFolders();
+      this.databaseManager.ensureAccountDefaultFolders(
+        Array.isArray(foreignCloudIds)
+          ? foreignCloudIds.filter((cloudId) => typeof cloudId === "string")
+          : []
+      );
+      this._flushAccountRepairMirrors();
+      // A folder proved to be another account's is gone from this scope.
+      const kept = new Set(this.databaseManager.getFolders().map((folder) => folder.id));
+      setImmediate(() => {
+        for (const { id } of before) {
+          if (!kept.has(id)) broadcastToWindows("folder-deleted", { id });
+        }
+      });
+    });
     ipcMain.handle("db-get-folder-id-map", () => this.databaseManager.getFolderIdMap());
+    ipcMain.handle("db-apply-cloud-folder-parents", (_, links, expectedAuthGeneration) => {
+      if (expectedAuthGeneration !== undefined && isStaleSyncAck(expectedAuthGeneration))
+        return STALE_SYNC_ACK;
+      const changed = this.databaseManager.applyCloudFolderParents(links);
+      if (changed.length > 0) this.noteFiles.containersChanged();
+      setImmediate(() => {
+        for (const folder of changed) {
+          broadcastToWindows("folder-synced", folder);
+        }
+      });
+    });
     ipcMain.handle("db-get-pending-folder-deletes", () =>
       this.databaseManager.getPendingFolderDeletes()
     );
     ipcMain.handle("db-restore-folder-after-denied-delete", (_, id) => {
       const result = this.databaseManager.restoreFolderAfterDeniedDelete(id);
+      if (!result?.success) return result;
+      this.notifyVectorChanges();
+      this.noteFiles.containersChanged();
+      for (const note of result.notes ?? []) {
+        this._asyncMirrorWrite(note);
+      }
+      // A stand-in folder also brings back the signed-out notes it holds; only
+      // the account's own reach its windows.
+      const notes = (result.notes ?? []).filter((note) => this.databaseManager.getNote(note.id));
+      setImmediate(() => {
+        if (result.folder) broadcastToWindows("folder-synced", result.folder);
+        for (const subfolder of result.subfolders ?? []) {
+          broadcastToWindows("folder-synced", subfolder);
+        }
+        for (const note of notes) {
+          broadcastToWindows("note-synced", note);
+        }
+      });
+      return { ...result, notes };
+    });
+    ipcMain.handle("db-hard-delete-folder", (_, id, expectedAuthGeneration, options) => {
+      if (expectedAuthGeneration !== undefined && isStaleSyncAck(expectedAuthGeneration))
+        return STALE_SYNC_ACK;
+      const snapshots = this._captureMirrorDeletionNotes({ folder_id: id });
+      const result = this.databaseManager.hardDeleteFolder(id, options);
       if (result?.success) {
         this.notifyVectorChanges();
-        for (const note of result.notes ?? []) {
-          this._asyncMirrorWrite(note);
-        }
+        // Notes a pulled delete unfiled to their space's top level are among the
+        // relocated notes, so _mirrorRemovedFolder writes them.
+        this._mirrorRemovedFolder(result, snapshots);
         setImmediate(() => {
-          if (result.folder) broadcastToWindows("folder-synced", result.folder);
-          for (const note of result.notes ?? []) {
-            broadcastToWindows("note-synced", note);
+          // Before the folder goes, so a window showing one of them keeps it open.
+          for (const note of [...(result.preservedNotes ?? []), ...(result.unfiledNotes ?? [])]) {
+            broadcastToWindows("note-updated", note);
           }
+          broadcastToWindows("folder-deleted", { id, noteIds: result.noteIds ?? [] });
         });
       }
-      return result;
+      return withoutOtherAccountsNotes(result);
     });
-    ipcMain.handle("db-hard-delete-folder", (_, id) => {
-      const result = this.databaseManager.hardDeleteFolder(id);
-      if (result?.success) {
-        this.notifyVectorChanges();
-        // Other accounts' notes were released to the space root; their mirror
-        // files leave with the folder directory, so rewrite the live ones.
-        for (const note of result.relocatedNotes ?? []) {
-          if (!note.deleted_at) this._asyncMirrorWrite(note);
-        }
-        setImmediate(() => {
-          broadcastToWindows("folder-deleted", { id });
-          if (result.name) this._mirrorDeleteFolderIfUnshared(result.name);
-        });
-      }
-      return result;
-    });
+    // A private folder that left a team keeps the team's cloud identity until
+    // sync detaches it, so the team's row stays the team's (D8).
+    ipcMain.handle("db-fork-folder-identity", (_, id) =>
+      this.databaseManager.forkFolderIdentity(id)
+    );
     ipcMain.handle("db-relocate-revoked-folder", (_, id, privateSpaceId, preserveFolder) => {
+      const snapshots = this._captureMirrorDeletionNotes({ folder_id: id });
       const result = this.databaseManager.relocateRevokedFolder(id, privateSpaceId, preserveFolder);
       if (result?.success) {
         // The triggers journaled the relocated and deleted notes. Mirror files live by
         // folder, so rewrite the relocated notes and drop the server-owned ones.
         this.notifyVectorChanges();
-        for (const note of result.relocatedNotes ?? []) {
+        this.noteFiles.containersChanged();
+        const movedNotes = [...(result.relocatedNotes ?? []), ...(result.unfiledNotes ?? [])];
+        for (const note of movedNotes) {
           this._asyncMirrorWrite(note);
         }
         for (const noteId of result.deletedNoteIds ?? []) {
-          this._asyncMirrorDelete(noteId);
+          this._asyncMirrorDelete(noteId, snapshots);
+        }
+        // Other accounts' notes released to their space's top level.
+        for (const note of result.releasedNotes ?? []) {
+          if (!note.deleted_at) this._asyncMirrorWrite(note);
         }
         setImmediate(() => {
           if (result.folder) broadcastToWindows("folder-synced", result.folder);
           else broadcastToWindows("folder-deleted", { id });
-          for (const note of result.relocatedNotes ?? []) {
+          for (const note of movedNotes) {
             broadcastToWindows("note-updated", note);
           }
           for (const noteId of result.deletedNoteIds ?? []) {
             broadcastToWindows("note-deleted", { id: noteId });
           }
-          const folderGone = !result.folder || result.folder.name !== result.folderName;
-          if (result.folderName && folderGone) {
-            this._mirrorDeleteFolderIfUnshared(result.folderName);
-          }
         });
       }
-      return result;
+      return withoutOtherAccountsNotes(result, "releasedNotes");
     });
 
     // Renderer-side sync events (conflicts, revocation toasts, …) happen in
@@ -3395,7 +5231,10 @@ class IPCHandlers {
     // Spaces sync
     ipcMain.handle("db-upsert-space-from-cloud", (_, cloudSpace) => {
       const space = this.databaseManager.upsertSpaceFromCloud(cloudSpace);
-      if (space) setImmediate(() => broadcastToWindows("space-synced", space));
+      if (space) {
+        this.noteFiles.containersChanged();
+        setImmediate(() => broadcastToWindows("space-synced", space));
+      }
       return space;
     });
     ipcMain.handle("db-set-space-sync-status", (_, id, status) => {
@@ -3417,23 +5256,74 @@ class IPCHandlers {
     ipcMain.handle("db-get-conversation-by-client-id", (_, clientId) =>
       this.databaseManager.getConversationByClientId(clientId)
     );
-    ipcMain.handle("db-upsert-conversation-from-cloud", (_, cloudConv, messages, snapshot) =>
-      this.databaseManager.upsertConversationFromCloud(cloudConv, messages, snapshot)
+    ipcMain.handle("db-claim-conversation-from-cloud", (_, cloudConv, expectedAuthGeneration) =>
+      isStaleSyncAck(expectedAuthGeneration)
+        ? STALE_SYNC_ACK
+        : this.databaseManager.claimConversationFromCloud(cloudConv)
     );
-    ipcMain.handle("db-mark-conversation-create-attempted", (_, id) =>
-      this.databaseManager.markConversationCreateAttempted(id)
+    ipcMain.handle(
+      "db-upsert-conversation-from-cloud",
+      (_, cloudConv, messages, snapshot, expectedAuthGeneration) =>
+        isStaleSyncAck(expectedAuthGeneration)
+          ? STALE_SYNC_ACK
+          : this.databaseManager.upsertConversationFromCloud(cloudConv, messages, snapshot)
     );
-    ipcMain.handle("db-acknowledge-conversation-create", (_, id, snapshot, cloudId) =>
-      this.databaseManager.acknowledgeConversationCreate(id, snapshot, cloudId)
+    ipcMain.handle("db-mark-conversation-create-attempted", (_, id, expectedAuthGeneration) =>
+      isStaleSyncAck(expectedAuthGeneration)
+        ? STALE_SYNC_ACK
+        : this.databaseManager.markConversationCreateAttempted(id)
     );
-    ipcMain.handle("db-mark-conversation-synced", (_, id, cloudId, snapshot, cloudUpdatedAt) =>
-      this.databaseManager.markConversationSynced(id, cloudId, snapshot, cloudUpdatedAt)
+    ipcMain.handle("db-mark-conversation-pending", (_, id, expectedAuthGeneration) =>
+      isStaleSyncAck(expectedAuthGeneration)
+        ? STALE_SYNC_ACK
+        : this.databaseManager.markConversationPending(id)
     );
-    ipcMain.handle("db-replace-conversation-client-id", (_, id, expectedClientId) =>
-      this.databaseManager.replaceConversationClientId(id, expectedClientId)
+    ipcMain.handle("db-get-synced-linked-conversations", (_, expectedAuthGeneration) =>
+      isStaleSyncAck(expectedAuthGeneration)
+        ? STALE_SYNC_ACK
+        : this.databaseManager.getSyncedLinkedConversations()
     );
-    ipcMain.handle("db-hard-delete-conversation", (_, id) => {
-      const result = this.databaseManager.hardDeleteConversation(id);
+    ipcMain.handle("db-clear-conversation-create-attempted", (_, id) =>
+      this.databaseManager.clearConversationCreateAttempted(id)
+    );
+    // Unlike the other tables' acks, a chat's is never dropped: its copy now
+    // exists in the sender's cloud, and an unattributed chat left unlinked would
+    // go up again under whichever account syncs next. It is recorded for the
+    // account that sent it, which may no longer be the active one.
+    ipcMain.handle(
+      "db-acknowledge-conversation-create",
+      (_, id, snapshot, cloudId, accountId, authGeneration) => {
+        const sender = syncSenderAccount(accountId, authGeneration);
+        if (!sender) return { success: false, outcome: "unresolved", cloud_id: null };
+        return this.databaseManager.acknowledgeConversationCreate(id, snapshot, cloudId, sender);
+      }
+    );
+    ipcMain.handle(
+      "db-mark-conversation-synced",
+      (_, id, cloudId, snapshot, cloudUpdatedAt, accountId, authGeneration) => {
+        const sender = syncSenderAccount(accountId, authGeneration);
+        if (!sender) return { success: false };
+        return this.databaseManager.markConversationSynced(
+          id,
+          cloudId,
+          snapshot,
+          cloudUpdatedAt,
+          sender
+        );
+      }
+    );
+    // As the create ack: the tombstone it answers is in the sender's cloud.
+    ipcMain.handle(
+      "db-replace-conversation-client-id",
+      (_, id, expectedClientId, accountId, authGeneration) => {
+        const sender = syncSenderAccount(accountId, authGeneration);
+        if (!sender) return { success: false };
+        return this.databaseManager.replaceConversationClientId(id, expectedClientId, sender);
+      }
+    );
+    ipcMain.handle("db-hard-delete-conversation", (_, id, expectedAuthGeneration) => {
+      if (isStaleSyncAck(expectedAuthGeneration)) return STALE_SYNC_ACK;
+      const result = this.databaseManager.hardDeleteConversation(id, true);
       if (result?.success) {
         setImmediate(() => broadcastToWindows("conversation-deleted", { id }));
       }
@@ -3447,18 +5337,29 @@ class IPCHandlers {
     ipcMain.handle("db-get-transcription-by-client-id", (_, clientId) =>
       this.databaseManager.getTranscriptionByClientId(clientId)
     );
-    ipcMain.handle("db-upsert-transcription-from-cloud", (_, cloudTranscription) => {
-      return this.databaseManager.upsertTranscriptionFromCloud(cloudTranscription);
-    });
-    ipcMain.handle("db-mark-transcription-synced", (_, id, cloudId) =>
-      this.databaseManager.markTranscriptionSynced(id, cloudId)
+    ipcMain.handle("db-get-transcription-by-cloud-id", (_, cloudId) =>
+      this.databaseManager.getTranscriptionByCloudId(cloudId)
+    );
+    ipcMain.handle(
+      "db-upsert-transcription-from-cloud",
+      (_, cloudTranscription, expectedAuthGeneration) =>
+        isStaleSyncAck(expectedAuthGeneration)
+          ? STALE_SYNC_ACK
+          : this.databaseManager.upsertTranscriptionFromCloud(cloudTranscription)
+    );
+    ipcMain.handle("db-mark-transcription-synced", (_, id, cloudId, expectedAuthGeneration) =>
+      isStaleSyncAck(expectedAuthGeneration)
+        ? STALE_SYNC_ACK
+        : this.databaseManager.markTranscriptionSynced(id, cloudId)
     );
     ipcMain.handle("db-get-pending-transcription-deletes", () =>
       this.databaseManager.getPendingTranscriptionDeletes()
     );
-    ipcMain.handle("db-hard-delete-transcription", (_, id) => {
+    ipcMain.handle("db-hard-delete-transcription", (_, id, expectedAuthGeneration) => {
+      if (isStaleSyncAck(expectedAuthGeneration)) return STALE_SYNC_ACK;
       const result = this.databaseManager.hardDeleteTranscription(id);
       if (result?.success) {
+        this.audioStorageManager.deleteAudio(id);
         setImmediate(() => broadcastToWindows("transcription-deleted", { id }));
       }
       return result;
@@ -3488,6 +5389,9 @@ class IPCHandlers {
         if (format === "txt") {
           const { markdownToPlainText } = await import("./markdownToPlainText.ts");
           exportContent = markdownToPlainText(note.content || "");
+          if (!exportContent.trim() && note.enhanced_content) {
+            exportContent = markdownToPlainText(note.enhanced_content);
+          }
         } else {
           exportContent = note.enhanced_content || note.content;
         }
@@ -3500,7 +5404,7 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("export-transcript", async (event, noteId, format) => {
+    ipcMain.handle("export-transcript", async (event, noteId, format, options) => {
       try {
         const note = this.databaseManager.getNote(noteId);
         if (!note) return { success: false, error: "Note not found" };
@@ -3528,16 +5432,41 @@ class IPCHandlers {
 
         if (result.canceled || !result.filePath) return { success: false };
 
+        // The renderer resolves the original recorder from the space roster;
+        // legacy segments need that fallback because they have no session recorder.
+        const recorderLabel =
+          typeof options?.recorderLabel === "string" ? options.recorderLabel.trim() : "";
+        const formatOptions = { recorderLabel };
         const transcriptFormatter = require("./transcriptFormatter");
         let exportContent;
         if (format === "txt") {
-          exportContent = transcriptFormatter.formatTxt(note, segments, speakerMappings);
+          exportContent = transcriptFormatter.formatTxt(
+            note,
+            segments,
+            speakerMappings,
+            formatOptions
+          );
         } else if (format === "srt") {
-          exportContent = transcriptFormatter.formatSrt(segments, speakerMappings, note);
+          exportContent = transcriptFormatter.formatSrt(
+            segments,
+            speakerMappings,
+            note,
+            formatOptions
+          );
         } else if (format === "md") {
-          exportContent = transcriptFormatter.formatMd(note, segments, speakerMappings);
+          exportContent = transcriptFormatter.formatMd(
+            note,
+            segments,
+            speakerMappings,
+            formatOptions
+          );
         } else {
-          exportContent = transcriptFormatter.formatJson(note, segments, speakerMappings);
+          exportContent = transcriptFormatter.formatJson(
+            note,
+            segments,
+            speakerMappings,
+            formatOptions
+          );
         }
 
         fs.writeFileSync(result.filePath, exportContent, "utf-8");
@@ -3606,12 +5535,13 @@ class IPCHandlers {
     });
 
     const activeUrlDownloads = new Map();
+    this.activeUrlDownloads = activeUrlDownloads;
     let urlDownloadSeq = 0;
 
-    // Sweep ow-url-*/ow-diarize-* orphans from crashes or windows closed mid-download.
+    // Clean up audio left by interrupted downloads, meetings and voice drafts.
     require("./urlAudioDownloader").sweepStaleTempArtifacts();
 
-    ipcMain.handle("download-url-audio", async (event, url, downloadId) => {
+    handleRemoteProduct("download-url-audio", async (event, url, downloadId) => {
       const id =
         typeof downloadId === "string" && downloadId ? downloadId : `dl-${++urlDownloadSeq}`;
       const abortController = new AbortController();
@@ -3679,7 +5609,6 @@ class IPCHandlers {
         if (typeof filePath !== "string") {
           return { success: false, error: "Invalid file path" };
         }
-        const { getSafeTempDir } = require("./safeTempDir");
         const resolved = path.resolve(filePath);
         const basename = path.basename(resolved);
         if (!basename.startsWith("ow-url-") && !basename.startsWith("ow-diarize-")) {
@@ -3703,8 +5632,6 @@ class IPCHandlers {
     });
 
     ipcMain.handle("transcribe-audio-file", async (event, filePath, options = {}) => {
-      // Uploads pass a requestId so cancel-upload-transcription can abort the
-      // local decode; flows without one (voice drafts) register nothing.
       const purpose = audioFilePurpose(filePath, options.purpose);
       const cancel = this._uploadCancelRegistry.register(options.requestId);
       return runAudioJob(event, purpose, cancel, async (signal) => {
@@ -3729,11 +5656,13 @@ class IPCHandlers {
       });
     });
 
-    ipcMain.handle("capture-selected-text", async () => {
+    ipcMain.handle("capture-selected-text", async (event, options = {}) => {
       if (!this.selectionManager) {
         return { status: "unavailable", code: "selection_manager_unavailable" };
       }
-      return this.selectionManager.captureSelectedText();
+      return this.selectionManager.captureSelectedText({
+        probeEditable: options.probeEditable === true,
+      });
     });
 
     ipcMain.handle("cancel-selection-edit", (_event, sessionId) => {
@@ -3747,6 +5676,15 @@ class IPCHandlers {
       return this.selectionManager.replaceSelectedText(sessionId, text, {
         restoreClipboard: options.restoreClipboard !== false,
         allowClipboardFallback: options.allowClipboardFallback === true,
+        webContents: event.sender,
+      });
+    });
+
+    ipcMain.handle("paste-at-captured-target", async (event, sessionId, text) => {
+      if (!this.selectionManager) {
+        return { success: false, code: "selection_manager_unavailable" };
+      }
+      return this.selectionManager.pasteAtCapturedTarget(sessionId, text, {
         webContents: event.sender,
       });
     });
@@ -3933,31 +5871,37 @@ class IPCHandlers {
     // transcription pipeline (all providers) can consume it, then delete it.
     ipcMain.handle("save-temp-audio", async (_event, buffer) => {
       const tempPath = path.join(
-        os.tmpdir(),
+        getUserTempDir(),
         `ow-voice-draft-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.webm`
       );
-      fs.writeFileSync(tempPath, Buffer.from(buffer));
-      voiceDraftAudioPaths.add(tempPath);
+      const fd = fs.openSync(tempPath, "wx", 0o600);
+      try {
+        try {
+          fs.writeFileSync(fd, Buffer.from(buffer));
+        } finally {
+          fs.closeSync(fd);
+        }
+      } catch (error) {
+        await removeTemporaryAudio(tempPath);
+        throw error;
+      }
+      voiceDraftAudioPaths.set(path.resolve(tempPath), "dictation");
       return { success: true, path: tempPath };
     });
 
     ipcMain.handle("delete-temp-audio", async (_event, tempPath) => {
       // Only files this handler family created are deletable.
       const resolved = path.resolve(tempPath);
-      const validPrefix = path.join(os.tmpdir(), "ow-voice-draft-");
-      if (!resolved.startsWith(validPrefix)) {
+      if (!voiceDraftAudioPaths.has(resolved)) {
         return { success: false, error: "Invalid temp path" };
       }
-      voiceDraftAudioPaths.delete(resolved);
-      try {
-        fs.unlinkSync(resolved);
-      } catch {
-        // Already gone — fine.
-      }
-      return { success: true };
+      voiceDraftAudioPaths.set(resolved, "cleanup");
+      const result = await removeTemporaryAudio(resolved);
+      if (result.success) voiceDraftAudioPaths.delete(resolved);
+      return result;
     });
 
-    ipcMain.handle("transcribe-local-whisper", async (_event, audioBlob, options = {}) => {
+    handleProduct("transcribe-local-whisper", async (_event, audioBlob, options = {}) => {
       debugLogger.log("transcribe-local-whisper called", {
         audioBlobType: typeof audioBlob,
         audioBlobSize: audioBlob?.byteLength || audioBlob?.length || 0,
@@ -3974,6 +5918,7 @@ class IPCHandlers {
         const result = await this.whisperManager.transcribeLocalWhisper(audioBlob, {
           ...requestOptions,
           ...vadOptions,
+          signal: this._productRequestContext.getStore().signal,
         });
 
         debugLogger.log("Whisper result", {
@@ -4040,8 +5985,8 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("check-whisper-installation", async (event) => {
-      return this.whisperManager.checkWhisperInstallation();
+    ipcMain.handle("check-whisper-installation", async (_event, verifyExecutable) => {
+      return this.whisperManager.checkWhisperInstallation(verifyExecutable);
     });
 
     ipcMain.handle("get-audio-diagnostics", async () => {
@@ -4100,12 +6045,43 @@ class IPCHandlers {
       return this.whisperManager.listWhisperModels();
     });
 
+    const isMeetingSpeechModelInUse = (family, model) => {
+      if (!meetingLocalMode) return false;
+      const activeFamily = isSherpaLocalProvider(meetingLocalProvider) ? "parakeet" : "whisper";
+      if (family && family !== activeFamily) return false;
+      if (model == null || model === meetingLocalModel) return true;
+      // Retired Whisper catalog entries can reference the same weights under another ID.
+      return (
+        activeFamily === "whisper" &&
+        this.whisperManager.getModelPath(model) ===
+          this.whisperManager.getModelPath(meetingLocalModel)
+      );
+    };
+
+    // Serialize deletion with startup and the final decode so neither can lose its weights.
+    const deleteSpeechModel = (family, model, remove) =>
+      meetingTranscriptionLifecycle.runModelFileOperation(() => {
+        if (!isMeetingSpeechModelInUse(family, model)) return remove();
+        return {
+          success: false,
+          deleted: false,
+          model,
+          code: "MEETING_MODEL_IN_USE",
+          error: i18nMain.t("transcription.deleteModel.recordingInProgress"),
+        };
+      });
+
+    ipcMain.handle("is-meeting-speech-model-in-use", (_event, family, model) =>
+      isMeetingSpeechModelInUse(family, model)
+    );
     ipcMain.handle("delete-whisper-model", async (event, modelName) => {
-      return this.whisperManager.deleteWhisperModel(modelName);
+      return deleteSpeechModel("whisper", modelName, () =>
+        this.whisperManager.deleteWhisperModel(modelName)
+      );
     });
 
     ipcMain.handle("delete-all-whisper-models", async () => {
-      return this.whisperManager.deleteAllWhisperModels();
+      return deleteSpeechModel("whisper", null, () => this.whisperManager.deleteAllWhisperModels());
     });
 
     ipcMain.handle("cancel-whisper-download", async (event) => {
@@ -4203,11 +6179,12 @@ class IPCHandlers {
       if (!this.whisperCudaManager) {
         return { downloaded: false, needsUpdate: false, downloading: false, path: null, gpuInfo };
       }
+      const enabled = this._whisperGpuPackEnabled("WHISPER_CUDA_ENABLED");
       return {
-        downloaded: this.whisperCudaManager.isDownloaded(),
-        needsUpdate: this.whisperCudaManager.needsUpdate(),
+        downloaded: enabled && this.whisperCudaManager.isDownloaded(),
+        needsUpdate: enabled && this.whisperCudaManager.needsUpdate(),
         downloading: this.whisperCudaManager.isDownloading(),
-        path: this.whisperCudaManager.getCudaBinaryPath(),
+        path: enabled ? this.whisperCudaManager.getCudaBinaryPath() : null,
         gpuInfo,
         ...this._whisperGpuFailureStatus("cuda"),
         inUse: this.whisperManager.resolveGpuPackInUse() === "cuda",
@@ -4252,12 +6229,21 @@ class IPCHandlers {
 
     ipcMain.handle("delete-cuda-whisper-binary", async () => {
       if (!this.whisperCudaManager) return { success: false };
+      if (this.whisperCudaManager.isSupported?.() === false) {
+        return { success: false, error: "Not supported on this platform" };
+      }
       const reloadModel = this._whisperReloadModel();
       // Stop the server first so the running binary can be deleted on Windows
       await this.whisperManager.stopServer().catch(() => {});
       const result = await this.whisperCudaManager.delete();
-      if (result.success) {
+      if (result.error) {
+        // Files Windows wouldn't let go of are switched off instead: a pack on
+        // disk is used unless its flag says "false" (#3511)
+        this._syncStartupEnv({ WHISPER_CUDA_ENABLED: "false" });
+      } else if (result.success) {
         this._syncStartupEnv({}, ["WHISPER_CUDA_ENABLED"]);
+      }
+      if (result.success || result.error) {
         this._clearWhisperGpuFailure("cuda");
         this._applyWhisperGpuPreference(reloadModel);
       }
@@ -4268,9 +6254,10 @@ class IPCHandlers {
       const { detectVulkanGpu } = require("../utils/vulkanDetection");
       const { detectNvidiaGpu } = require("../utils/gpuDetection");
       const [vulkan, gpuInfo] = await Promise.all([detectVulkanGpu(), detectNvidiaGpu()]);
+      const enabled = this._whisperGpuPackEnabled("WHISPER_VULKAN_ENABLED");
       return {
-        downloaded: this.whisperVulkanManager?.isDownloaded() ?? false,
-        needsUpdate: this.whisperVulkanManager?.needsUpdate() ?? false,
+        downloaded: enabled && (this.whisperVulkanManager?.isDownloaded() ?? false),
+        needsUpdate: enabled && (this.whisperVulkanManager?.needsUpdate() ?? false),
         downloading: this.whisperVulkanManager?.isDownloading() ?? false,
         vulkan,
         hasNvidiaGpu: gpuInfo.hasNvidiaGpu,
@@ -4316,13 +6303,24 @@ class IPCHandlers {
 
     ipcMain.handle("delete-vulkan-whisper-binary", async () => {
       if (!this.whisperVulkanManager) return { success: false };
+      if (this.whisperVulkanManager.isSupported?.() === false) {
+        return { success: false, error: "Not supported on this platform" };
+      }
       const reloadModel = this._whisperReloadModel();
       // Stop the server first so the running binary can be deleted on Windows
       await this.whisperManager.stopServer().catch(() => {});
-      const { deletedCount } = await this.whisperVulkanManager.delete();
-      this._syncStartupEnv({}, ["WHISPER_VULKAN_ENABLED", "WHISPER_VULKAN_DEVICE"]);
+      const { deletedCount, error } = await this.whisperVulkanManager.delete();
+      if (error) {
+        // Same as the CUDA pack: files that stay are switched off (#3511)
+        this._syncStartupEnv({ WHISPER_VULKAN_ENABLED: "false" }, ["WHISPER_VULKAN_DEVICE"]);
+      } else {
+        this._syncStartupEnv({}, ["WHISPER_VULKAN_ENABLED", "WHISPER_VULKAN_DEVICE"]);
+      }
       this._clearWhisperGpuFailure("vulkan");
       this._applyWhisperGpuPreference(reloadModel);
+      if (error) {
+        return { success: false, deletedCount, error, path: this.whisperVulkanManager.binDir };
+      }
       return { success: true, deletedCount };
     });
 
@@ -4336,6 +6334,7 @@ class IPCHandlers {
     // Clears the remembered GPU failure and reloads the server with the GPU
     // backend re-enabled (Retry on the "GPU could not be activated" state)
     ipcMain.handle("whisper-gpu-retry", async () => {
+      this.whisperManager.forgetSessionGpuFailures();
       this._syncStartupEnv({}, [
         "WHISPER_GPU_FAILED",
         ...Object.values(WHISPER_GPU_FAILURE_REASON_KEYS),
@@ -4350,7 +6349,7 @@ class IPCHandlers {
       return this.whisperManager.checkFFmpegAvailability();
     });
 
-    ipcMain.handle("transcribe-local-parakeet", async (_event, audioBlob, options = {}) => {
+    handleProduct("transcribe-local-parakeet", async (_event, audioBlob, options = {}) => {
       debugLogger.log("transcribe-local-parakeet called", {
         audioBlobType: typeof audioBlob,
         audioBlobSize: audioBlob?.byteLength || audioBlob?.length || 0,
@@ -4358,7 +6357,10 @@ class IPCHandlers {
       });
 
       try {
-        const result = await this.parakeetManager.transcribeLocalParakeet(audioBlob, options);
+        const result = await this.parakeetManager.transcribeLocalParakeet(audioBlob, {
+          ...options,
+          signal: this._productRequestContext.getStore().signal,
+        });
 
         debugLogger.log("Parakeet result", {
           success: result.success,
@@ -4400,8 +6402,8 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("check-parakeet-installation", async () => {
-      return this.parakeetManager.checkInstallation();
+    ipcMain.handle("check-parakeet-installation", async (_event, verifyRuntime) => {
+      return this.parakeetManager.checkInstallation(verifyRuntime);
     });
 
     ipcMain.handle("download-parakeet-model", async (event, modelName) => {
@@ -4464,11 +6466,15 @@ class IPCHandlers {
     });
 
     ipcMain.handle("delete-parakeet-model", async (_event, modelName) => {
-      return this.parakeetManager.deleteParakeetModel(modelName);
+      return deleteSpeechModel("parakeet", modelName, () =>
+        this.parakeetManager.deleteParakeetModel(modelName)
+      );
     });
 
     ipcMain.handle("delete-all-parakeet-models", async () => {
-      return this.parakeetManager.deleteAllParakeetModels();
+      return deleteSpeechModel("parakeet", null, () =>
+        this.parakeetManager.deleteAllParakeetModels()
+      );
     });
 
     ipcMain.handle("cancel-parakeet-download", async () => {
@@ -4484,8 +6490,9 @@ class IPCHandlers {
       // Persisting a provider that failed to start would wedge every launch
       // into a failing pre-warm.
       if (result.success) {
-        process.env.LOCAL_TRANSCRIPTION_PROVIDER =
-          getModelType(modelName) === "cohere-transcribe" ? "cohere" : "nvidia";
+        process.env.LOCAL_TRANSCRIPTION_PROVIDER = isCohereModelType(getModelType(modelName))
+          ? "cohere"
+          : "nvidia";
         process.env.PARAKEET_MODEL = modelName;
         await this.environmentManager.saveAllKeysToEnvFile();
       }
@@ -4572,7 +6579,6 @@ class IPCHandlers {
           const maxSpeakers = normalizeStoredSpeakerCount(options.numSpeakers) ?? MAX_SPEAKER_COUNT;
 
           const { convertToWav } = require("./ffmpegUtils");
-          const { getSafeTempDir } = require("./safeTempDir");
           const {
             resolveClusterThreshold,
             dropNegligibleClusters,
@@ -4611,9 +6617,8 @@ class IPCHandlers {
               });
               segments = [];
             }
-            // The meeting path caps clusters via its expectation resolver; this
-            // path fed raw sherpa output to the merge, which is how a 2-person
-            // voice memo surfaced 46 speakers.
+            // Raw sherpa output reaching the merge is how a 2-person voice memo
+            // surfaced 46 speakers.
             segments = dropNegligibleClusters(segments);
             if (new Set(segments.map((s) => s.speaker)).size > maxSpeakers) {
               const speakerEmbeddings = require("./speakerEmbeddings");
@@ -4688,14 +6693,20 @@ class IPCHandlers {
 
     // Under `npm run dev` the Vite server dies with Electron, so a relaunched dev
     // instance would have no renderer: just quit there.
-    ipcMain.handle("relaunch-app", async () => {
+    ipcMain.handle("relaunch-app", async (_event, expectedGeneration) => {
+      if (
+        expectedGeneration !== undefined &&
+        (generationChanged(expectedGeneration) || tokenStore.get())
+      )
+        return;
       if (process.env.NODE_ENV === "development") return app.quit();
       // Once Squirrel.Mac holds a downloaded update it installs it on this quit regardless
       // of any flag, so the updater owns that restart instead of racing app.relaunch().
       if (this.updateManager.hasStagedUpdate()) {
-        const { success } = await this.updateManager
-          .installUpdate()
-          .catch(() => ({ success: false }));
+        const { success } = await this.updateManager.restartIntoStagedUpdate().catch((error) => {
+          debugLogger.error("Restart into staged update failed", { error: error.message });
+          return { success: false };
+        });
         if (success) return;
       }
       this.updateManager.deferInstallOnQuit();
@@ -4719,7 +6730,9 @@ class IPCHandlers {
       app.quit();
     });
 
-    ipcMain.handle("cleanup-app", async (event) => {
+    ipcMain.handle("cleanup-app", async (event, expectedGeneration) => {
+      if (expectedGeneration !== undefined && !tokenStore.beginDeviceErase(expectedGeneration))
+        return AUTH_CONTEXT_CHANGED;
       const fs = require("fs");
       const os = require("os");
       const errors = [];
@@ -4797,6 +6810,13 @@ class IPCHandlers {
       } catch (e) {
         errors.push(`Activation data cleanup: ${e.message}`);
       }
+      try {
+        this.productEvents?.dispose();
+        this.productEvents = null;
+        createProductEventsStore(productEventsFile()).erase();
+      } catch (e) {
+        errors.push(`Product events cleanup: ${e.message}`);
+      }
 
       // Close DB connection before deleting the file
       try {
@@ -4807,7 +6827,9 @@ class IPCHandlers {
 
       // Delete audio files
       try {
-        this.audioStorageManager.deleteAllAudio();
+        if (this.audioStorageManager.deleteAllAudio()?.failed === true) {
+          errors.push("Audio delete: some files could not be removed");
+        }
       } catch (e) {
         errors.push(`Audio delete: ${e.message}`);
       }
@@ -4821,7 +6843,10 @@ class IPCHandlers {
         errors.push(`Whisper models: ${e.message}`);
       }
       try {
-        await this.parakeetManager?.deleteAllParakeetModels();
+        const result = await this.parakeetManager?.deleteAllParakeetModels();
+        if (result && result.success === false) {
+          errors.push("Parakeet models: some files could not be removed");
+        }
       } catch (e) {
         errors.push(`Parakeet models: ${e.message}`);
       }
@@ -4879,12 +6904,19 @@ class IPCHandlers {
         errors.push(`Enterprise settings: ${e.message}`);
       }
       try {
+        accountScopeBinding.clear();
+      } catch (e) {
+        errors.push(`Account scope binding: ${e.message}`);
+      }
+      try {
         for (const fileName of [
           "workspace-policy.json",
           "managed-enterprise-config.json",
           "globe-preference-state.json",
           ".system-audio-permission",
           "account-scope-binding.json",
+          "affiliate-candidate.json",
+          "affiliate-candidate.json.tmp",
           "installed-models.json",
           "model-registry.json",
           "model-registry.json.backup",
@@ -4952,7 +6984,12 @@ class IPCHandlers {
         debugLogger.warn("Cleanup completed with errors", { errors }, "cleanup");
       }
 
-      return { success: errors.length === 0, message: "Cleanup completed", errors };
+      return {
+        success: errors.length === 0,
+        message: "Cleanup completed",
+        errors,
+        authGeneration: tokenStore.getState().generation,
+      };
     });
 
     ipcMain.handle("update-hotkey", async (event, hotkey) => {
@@ -5155,28 +7192,28 @@ class IPCHandlers {
 
     ipcMain.handle("get-hotkey-mode-info", async (_event, requestedHotkey) => {
       const hotkeyManager = this.windowManager.hotkeyManager;
-      const hotkey =
-        typeof requestedHotkey === "string" && requestedHotkey.trim()
-          ? requestedHotkey.split(",")[0].trim()
-          : hotkeyManager.getCurrentHotkey();
+      const requestedList =
+        typeof requestedHotkey === "string" && requestedHotkey.trim() ? requestedHotkey : undefined;
+      const primaryHotkey =
+        (requestedList && parseHotkeyList(requestedList)[0]) || hotkeyManager.getCurrentHotkey();
+      const holdFailure = hotkeyManager.getHoldFailure(requestedList);
       const isUsingNativeShortcut = this.windowManager.isUsingNativeShortcutHotkeys();
-      const supportsPushToTalk = hotkeyManager.supportsPushToTalk(hotkey);
+      const gnomeHoldRelease = hotkeyManager.getGnomeHoldReleaseHelp(primaryHotkey);
 
       return {
         isUsingGnome: this.windowManager.isUsingGnomeHotkeys(),
+        gnomeHoldReleaseKey: gnomeHoldRelease.releaseKey,
+        gnomeHoldInputAccessDenied: gnomeHoldRelease.inputAccessDenied,
         isUsingHyprland: this.windowManager.isUsingHyprlandHotkeys(),
         isUsingKDE: this.windowManager.isUsingKDEHotkeys(),
         isUsingNativeShortcut,
-        supportsPushToTalk,
-        pushToTalkUnavailableReason: supportsPushToTalk
-          ? null
-          : hotkeyManager.getPushToTalkUnavailableReason(hotkey),
+        supportsPushToTalk: !holdFailure,
+        pushToTalkUnavailableReason: holdFailure?.error ?? null,
         // Lets the renderer show the setup box outside push mode, where the
         // disabled-Hold tooltip is the only other place this surfaces. Desktop
         // backends see their own hotkeys, so access matters only without one.
         linuxInputAccessDenied:
-          hotkeyManager.reliesOnLinuxKeyListener() &&
-          hotkeyManager.nativeListenerProbe().reason === "input_access_denied",
+          hotkeyManager.reliesOnLinuxKeyListener() && holdFailure?.reason === "input_access_denied",
       };
     });
 
@@ -5243,6 +7280,13 @@ class IPCHandlers {
         const { protocol } = new URL(url);
         if (!["http:", "https:", "mailto:"].includes(protocol)) {
           return { success: false, error: `Blocked URL scheme: ${protocol}` };
+        }
+        if (
+          protocol === "mailto:" &&
+          process.platform === "linux" &&
+          !(await hasLinuxMailtoHandler())
+        ) {
+          return { success: false, error: "No mail app is set up for mailto links" };
         }
         await openExternalUrl(url);
         return { success: true };
@@ -5379,16 +7423,42 @@ class IPCHandlers {
         llamaDir: require("./modelManagerBridge").default.getModelsDir(),
       };
     };
+    const retainedSpeechModels = (inUse) => {
+      const selected = Array.isArray(inUse) ? inUse : [];
+      return meetingLocalMode ? [...selected, meetingLocalModel] : selected;
+    };
     ipcMain.handle("list-retired-local-models", (_event, inUse) =>
-      require("./retiredLocalModels").listRetiredLocalModels(retiredModelDirs(), inUse)
+      require("./retiredLocalModels").listRetiredLocalModels(
+        retiredModelDirs(),
+        retainedSpeechModels(inUse)
+      )
     );
     ipcMain.handle("delete-retired-local-models", (_event, inUse) =>
-      require("./retiredLocalModels").deleteRetiredLocalModels(retiredModelDirs(), inUse)
+      meetingTranscriptionLifecycle.runModelFileOperation(() =>
+        require("./retiredLocalModels").deleteRetiredLocalModels(
+          retiredModelDirs(),
+          retainedSpeechModels(inUse)
+        )
+      )
     );
 
-    ipcMain.handle("model-delete-all", async () => {
+    ipcMain.handle("model-delete-all", async (_event, options) => {
       try {
         const modelManager = require("./modelManagerBridge").default;
+        if (options?.includeSpeech === true) {
+          return await deleteSpeechModel(null, null, async () => {
+            const removals = await Promise.allSettled([
+              this.whisperManager.deleteAllWhisperModels(),
+              this.parakeetManager.deleteAllParakeetModels(),
+              modelManager.deleteAllModels().then(() => ({ success: true })),
+            ]);
+            return {
+              success: removals.every(
+                (removal) => removal.status === "fulfilled" && removal.value.success
+              ),
+            };
+          });
+        }
         await modelManager.deleteAllModels();
         return { success: true };
       } catch (error) {
@@ -5429,9 +7499,9 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle(
+    handleProviderTranscription(
       "proxy-xai-transcription",
-      serializeIpcError(async (event, { audioBuffer, language, keyterms }) => {
+      serializeIpcError(async (event, { audioBuffer, language, keyterms }, signal) => {
         const apiKey = this.environmentManager.getXaiKey();
         if (!apiKey) {
           throw providerError(PROVIDER_ERROR_CODES.KEY_MISSING, {
@@ -5455,6 +7525,7 @@ class IPCHandlers {
         }
 
         const response = await proxyFetch(XAI_STT_URL, {
+          signal,
           method: "POST",
           headers: { Authorization: `Bearer ${apiKey}` },
           body: formData,
@@ -5479,9 +7550,57 @@ class IPCHandlers {
       })
     );
 
-    ipcMain.handle(
+    const transcribeSarvamDictation = serializeIpcError(
+      async ({ audioBuffer, model, language, keyterms, sarvamMode }, capture) =>
+        transcribeWithSarvam({
+          sarvamMode,
+          audioBuffer,
+          model,
+          language,
+          keyterms,
+          signal: this._productRequestContext.getStore().signal,
+          apiKey: sarvamKeyForGeneration(capture?.keyGeneration),
+          fetchImpl: proxyFetch,
+        })
+    );
+    ipcMain.handle("proxy-sarvam-transcription", (event, options) => {
+      const capture = options.sarvamCaptureId === undefined ? null : sarvamCapture;
+      if (
+        options.sarvamCaptureId !== undefined &&
+        (!capture ||
+          capture.id !== options.sarvamCaptureId ||
+          capture.sender !== event.sender ||
+          sarvamCaptureAccountChanged(capture))
+      )
+        return { success: false, ...ipcErrorFields(changedDictationAccount()) };
+      return createProductHandler(
+        "proxy-sarvam-transcription",
+        (_event, request) => transcribeSarvamDictation(request, capture),
+        true,
+        capture?.controller.signal
+      )(event, options);
+    });
+
+    handleProviderTranscription(
+      "proxy-assemblyai-transcription",
+      serializeIpcError(
+        async (event, { audioBuffer, mimeType, durationSeconds, language, keyterms }, signal) => {
+          return await transcribeAssemblyAiDictation(event, {
+            signal,
+            audioBuffer,
+            durationSeconds,
+            contentType: mimeType,
+            language,
+            keyterms,
+            apiKey: this.environmentManager.getAssemblyAIKey(),
+          });
+        }
+      )
+    );
+
+    handleProviderTranscription(
       "proxy-mistral-transcription",
-      serializeIpcError(async (event, { audioBuffer, model, language, contextBias }) => {
+      serializeIpcError(async (event, { audioBuffer, model, language, contextBias }, signal) => {
         const apiKey = this.environmentManager.getMistralKey();
         if (!apiKey) {
           throw providerError(PROVIDER_ERROR_CODES.KEY_MISSING, {
@@ -5505,6 +7624,7 @@ class IPCHandlers {
         }
 
         const response = await proxyFetch(MISTRAL_TRANSCRIPTION_URL, {
+          signal,
           method: "POST",
           headers: {
             "x-api-key": apiKey,
@@ -5532,6 +7652,25 @@ class IPCHandlers {
       })
     );
 
+    handleProviderTranscription(
+      "proxy-zoom-scribe-transcription",
+      serializeIpcError((event, options = {}, signal) =>
+        this._audioFeaturePolicy.run(
+          event,
+          "dictation",
+          async (audioSignal) => {
+            const { audioBuffer, mimeType, model, language, vocabulary } = options || {};
+            const { text, model: usedModel } = await transcribeZoomScribeProxyRequest(
+              { audioBuffer, mimeType: mimeType || "audio/webm", model, language, vocabulary },
+              zoomScribeDeps(this.environmentManager.getZoomScribeKey(), audioSignal)
+            );
+            return { text, model: usedModel };
+          },
+          { signal }
+        )
+      )
+    );
+
     ipcMain.handle("get-corti-client-id", async () => {
       return this.environmentManager.getCortiClientId();
     });
@@ -5550,9 +7689,9 @@ class IPCHandlers {
       saveSecretKey("getCortiClientSecret", "saveCortiClientSecret", "cortiClientSecret")
     );
 
-    ipcMain.handle(
+    handleProviderTranscription(
       "proxy-corti-transcription",
-      serializeIpcError(async (event, { audioBuffer, language, environment, tenant }) => {
+      serializeIpcError(async (event, { audioBuffer, language, environment, tenant }, signal) => {
         const clientId = this.environmentManager.getCortiClientId();
         const clientSecret = this.environmentManager.getCortiClientSecret();
         if (!clientId || !clientSecret) {
@@ -5564,6 +7703,7 @@ class IPCHandlers {
 
         const { transcribeAudio } = require("./cortiTranscription");
         return await transcribeAudio({
+          signal,
           environment,
           tenant,
           clientId,
@@ -5574,15 +7714,16 @@ class IPCHandlers {
       })
     );
 
-    ipcMain.handle("get-tinfoil-chat-models", async () => {
-      return getTinfoilChatModels();
+    handleRemoteProduct("get-tinfoil-chat-models", async () => {
+      return getTinfoilChatModels(this._productRequestContext.getStore().signal);
     });
 
     // Enclave attestation is Node-only, so batch transcription is proxied through main.
-    ipcMain.handle(
+    handleProviderTranscription(
       "proxy-tinfoil-transcription",
-      serializeIpcError(async (event, { audioBuffer, language, prompt }) => {
+      serializeIpcError(async (event, { audioBuffer, language, prompt }, signal) => {
         return await transcribeWithTinfoil({
+          signal,
           audioBuffer: Buffer.from(audioBuffer),
           fileName: "audio.webm",
           contentType: "audio/webm",
@@ -5595,10 +7736,11 @@ class IPCHandlers {
 
     // Gemini's Interactions API takes JSON with inline base64 audio, not
     // OpenAI-compatible multipart, so batch transcription is proxied through main.
-    ipcMain.handle(
+    handleProviderTranscription(
       "proxy-gemini-transcription",
-      serializeIpcError(async (event, { audioBuffer, model, language, keyterms }) => {
+      serializeIpcError(async (event, { audioBuffer, model, language, keyterms }, signal) => {
         return await transcribeWithGemini({
+          signal,
           audioBuffer: Buffer.from(audioBuffer),
           model,
           contentType: "audio/webm",
@@ -5609,6 +7751,57 @@ class IPCHandlers {
       })
     );
 
+    // ElevenLabs Scribe authenticates with xi-api-key and takes model_id /
+    // language_code, so it has no OpenAI-compatible path either.
+    handleProviderTranscription(
+      "proxy-elevenlabs-transcription",
+      serializeIpcError(async (event, { audioBuffer, model, language, keyterms }, signal) => {
+        return await transcribeElevenLabsSpeech({
+          signal,
+          audioBuffer: Buffer.from(audioBuffer),
+          model,
+          fileName: "audio.webm",
+          contentType: "audio/webm",
+          language,
+          keyterms,
+          apiKey: this.environmentManager.getElevenlabsKey(),
+        });
+      })
+    );
+
+    // Cohere Transcribe 2 posts multipart audio to api.cohere.com/v2/audio/transcriptions.
+    handleProviderTranscription(
+      "proxy-cohere-transcription",
+      serializeIpcError(async (_event, { audioBuffer, model, language }, signal) => {
+        return await transcribeCohereSpeech({
+          signal,
+          audioBuffer: Buffer.from(audioBuffer),
+          model,
+          fileName: "audio.webm",
+          contentType: "audio/webm",
+          language,
+          apiKey: this.environmentManager.getCohereKey(),
+        });
+      })
+    );
+
+    // Headers and redirect mode for a request to the self-hosted speech server of `surface`
+    // ("dictation" or "upload"), with the custom key for a route that takes one (Orukeet's).
+    const selfHostedRequest = (surface, route) => {
+      const key =
+        route?.auth.keyRef === "custom" ? this.environmentManager.getCustomTranscriptionKey() : "";
+      return selfHostedSttRequest(
+        parseSelfHostedSttHeaders(this.environmentManager.getSelfHostedSttHeaders())[surface],
+        key ? { Authorization: `Bearer ${key}` } : {}
+      );
+    };
+    ipcMain.handle("get-self-hosted-stt-headers", () =>
+      this.environmentManager.getSelfHostedSttHeaders()
+    );
+    ipcMain.handle(
+      "save-self-hosted-stt-headers",
+      saveSecretKey("getSelfHostedSttHeaders", "saveSelfHostedSttHeaders", "selfHostedSttHeaders")
+    );
     ipcMain.handle("get-custom-transcription-key", async () => {
       return this.environmentManager.getCustomTranscriptionKey();
     });
@@ -5715,24 +7908,25 @@ class IPCHandlers {
     );
 
     // Enterprise provider test connection
-    ipcMain.handle("test-enterprise-connection", async (event, provider, config) => {
+    handleRemoteProduct("test-enterprise-connection", async (event, provider, config) => {
       const {
         mapEnterpriseError,
         runAbortableOperation,
         runBedrockRequest,
         validateEnterpriseEndpoint,
       } = require("./enterpriseProviderErrors");
+      const signal = this._productRequestContext.getStore().signal;
       let runtime;
       try {
         const { generateText } = require("ai");
         const { getEnterpriseAIModel } = require("./enterpriseAiProviders");
 
-        const resolveModel = (abortSignal) =>
+        const resolveModel = (abortSignal = signal) =>
           runAbortableOperation(async () => {
             runtime = await resolveEnterpriseRuntime(
               event,
               provider,
-              config?.model || "test",
+              config?.managedContext ? config?.model : config?.model || "test",
               config
             );
             abortSignal?.throwIfAborted();
@@ -5746,23 +7940,35 @@ class IPCHandlers {
           }, abortSignal);
 
         if (provider === "bedrock") {
-          await runBedrockRequest(async () => {
-            const abortSignal = AbortSignal.timeout(config?.timeoutMs || 30_000);
-            const model = await resolveModel(abortSignal);
-            return generateText({
-              model,
-              prompt: "Say hello in one word.",
-              maxOutputTokens: CONNECTION_TEST_MAX_OUTPUT_TOKENS,
-              abortSignal,
-              maxRetries: 0,
-            });
-          });
+          await runBedrockRequest(
+            async () => {
+              const abortSignal = AbortSignal.any([
+                signal,
+                AbortSignal.timeout(config?.timeoutMs || 30_000),
+              ]);
+              const model = await resolveModel(abortSignal);
+              return generateText({
+                model,
+                prompt: "Say hello in one word.",
+                maxOutputTokens: CONNECTION_TEST_MAX_OUTPUT_TOKENS,
+                abortSignal,
+                maxRetries: 0,
+              });
+            },
+            { signal }
+          );
         } else {
-          const model = await resolveModel();
+          const abortSignal = AbortSignal.any([
+            signal,
+            AbortSignal.timeout(config?.timeoutMs || 30_000),
+          ]);
+          const model = await resolveModel(abortSignal);
           await generateText({
             model,
             prompt: "Say hello in one word.",
             maxOutputTokens: CONNECTION_TEST_MAX_OUTPUT_TOKENS,
+            abortSignal,
+            ...(provider === "anthropic" ? { maxRetries: 0 } : {}),
           });
         }
 
@@ -5787,9 +7993,9 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle(
+    const processEnterpriseReasoning = createProductHandler(
       "process-enterprise-reasoning",
-      async (event, text, modelId, _agentName, config) => {
+      async (event, text, modelId, _agentName, config, controller) => {
         const {
           isEnterpriseProvider,
           mapEnterpriseError,
@@ -5799,94 +8005,117 @@ class IPCHandlers {
         } = require("./enterpriseProviderErrors");
         const provider = config?.provider;
         let runtime;
+        let thinking;
         try {
           if (!isEnterpriseProvider(provider)) {
             throw new Error(`Unsupported enterprise provider: ${provider}`);
           }
           const isBedrockCleanup =
             provider === "bedrock" && config?.inferenceScope === "dictationCleanup";
-          const sender = isBedrockCleanup ? event.sender : null;
-          const senderId = sender?.id;
-          const requestId = isBedrockCleanup ? crypto.randomUUID() : null;
-          const controller = isBedrockCleanup
-            ? this._enterpriseReasoningRequests.begin(senderId, requestId)
-            : null;
-          const cancelSenderRequests = () =>
-            this._enterpriseReasoningRequests.cancelSender(senderId);
-          try {
-            if (controller) {
-              sender.once("destroyed", cancelSenderRequests);
-              if (sender.isDestroyed()) controller.abort();
-            }
-            controller?.signal.throwIfAborted();
+          controller?.signal.throwIfAborted();
 
-            const { generateText } = require("ai");
-            const { getEnterpriseAIModel } = require("./enterpriseAiProviders");
-            const timeoutMs = config?.timeoutMs || 60000;
-            // Opus 4.7 / GPT-5 / o-series dropped `temperature`; renderer
-            // derives support from the model registry and we honor that here.
-            const useTemperature = config?.supportsTemperature !== false;
-            const resolveModel = (abortSignal) =>
-              runAbortableOperation(async () => {
-                runtime = await resolveEnterpriseRuntime(event, provider, modelId, config || {});
-                abortSignal?.throwIfAborted();
-                if (!runtime.model) throw new Error("No model specified for enterprise reasoning");
-                validateEnterpriseEndpoint(runtime.enterprise.azureEndpoint);
-                return getEnterpriseAIModel(
-                  runtime.provider,
-                  runtime.model,
-                  runtime.apiKey,
-                  runtime.enterprise
-                );
-              }, abortSignal);
-            const generate = (model, abortSignal, disableNestedRetries = false) => {
-              return generateText({
-                model,
-                system: config?.systemPrompt || "",
-                prompt: text,
-                maxOutputTokens: config?.maxTokens || 4096,
-                ...(useTemperature ? { temperature: config?.temperature ?? 0.3 } : {}),
-                abortSignal,
-                ...(disableNestedRetries ? { maxRetries: 0 } : {}),
-              });
-            };
-            let result;
-            if (isBedrockCleanup) {
-              result = await runBedrockRequest(
-                async () => {
-                  const abortSignal = AbortSignal.any([
-                    controller.signal,
-                    AbortSignal.timeout(timeoutMs),
-                  ]);
-                  const model = await resolveModel(abortSignal);
-                  return generate(model, abortSignal, true);
-                },
-                { signal: controller.signal }
+          const { generateText } = require("ai");
+          const { getEnterpriseAIModel } = require("./enterpriseAiProviders");
+          const timeoutMs = config?.timeoutMs || 60000;
+          // Opus 4.7 / GPT-5 / o-series dropped `temperature`; renderer
+          // derives support from the model registry and we honor that here.
+          const useTemperature = config?.supportsTemperature !== false;
+          const resolveModel = (abortSignal) =>
+            runAbortableOperation(async () => {
+              runtime = await resolveEnterpriseRuntime(event, provider, modelId, config || {});
+              abortSignal?.throwIfAborted();
+              this._productRequestContext.getStore().signal.throwIfAborted();
+              if (!runtime.model) throw new Error("No model specified for enterprise reasoning");
+              validateEnterpriseEndpoint(runtime.enterprise.azureEndpoint);
+              // Single replies turn thinking off as the personal Anthropic bridge does.
+              thinking =
+                runtime.provider === "anthropic" && config?.disableThinking === true
+                  ? anthropicThinkingOff(runtime.model)
+                  : undefined;
+              return getEnterpriseAIModel(
+                runtime.provider,
+                runtime.model,
+                runtime.apiKey,
+                runtime.enterprise,
+                { thinking }
               );
-            } else {
-              const model = await resolveModel();
-              result = await generate(model, AbortSignal.timeout(timeoutMs));
-            }
-            const { text: generated, finishReason } = result;
-
-            if (
-              config?.requireCompleteOutput &&
-              ["length", "max-tokens", "max_tokens"].includes(finishReason)
-            ) {
-              throw Object.assign(new Error("Model output was truncated"), {
-                messageKey: CLEANUP_TRUNCATED_MESSAGE_KEY,
-              });
-            }
-
-            return { success: true, text: (generated || "").trim() };
-          } finally {
-            if (controller) {
-              sender.removeListener("destroyed", cancelSenderRequests);
-              this._enterpriseReasoningRequests.complete(senderId, requestId, controller);
-            }
+            }, abortSignal);
+          const generate = (model, abortSignal, disableNestedRetries = false) => {
+            return generateText({
+              model,
+              system: config?.systemPrompt || "",
+              ...(provider === "anthropic" && config.screenContext
+                ? {
+                    messages: [
+                      {
+                        role: "user",
+                        content: [
+                          { type: "text", text },
+                          {
+                            type: "image",
+                            image: Buffer.from(config.screenContext.data, "base64"),
+                            mediaType: config.screenContext.mediaType,
+                          },
+                        ],
+                      },
+                    ],
+                  }
+                : { prompt: text }),
+              maxOutputTokens: config?.maxTokens || 4096,
+              ...(useTemperature ? { temperature: config?.temperature ?? 0.3 } : {}),
+              abortSignal: AbortSignal.any(
+                [
+                  abortSignal,
+                  this._productRequestContext.getStore()?.signal,
+                  this._remoteProductRetirement.signal,
+                ].filter(Boolean)
+              ),
+              ...(disableNestedRetries ? { maxRetries: 0 } : {}),
+            });
+          };
+          let result;
+          if (isBedrockCleanup) {
+            result = await runBedrockRequest(
+              async () => {
+                const abortSignal = AbortSignal.any([
+                  controller.signal,
+                  AbortSignal.timeout(timeoutMs),
+                ]);
+                const model = await resolveModel(abortSignal);
+                return generate(model, abortSignal, true);
+              },
+              { signal: controller.signal }
+            );
+          } else {
+            // Credential setup has deadlines of its own; the reply gets the whole timeout.
+            const model = await resolveModel(controller?.signal);
+            const signal = AbortSignal.any(
+              [controller?.signal, AbortSignal.timeout(timeoutMs)].filter(Boolean)
+            );
+            result = await generate(model, signal, provider === "anthropic");
           }
+          runtime?.enterprise.workspaceSignal?.throwIfAborted();
+          const { text: generated, finishReason } = result;
+
+          if (
+            config?.requireCompleteOutput &&
+            ["length", "max-tokens", "max_tokens"].includes(finishReason)
+          ) {
+            throw Object.assign(new Error("Model output was truncated"), {
+              messageKey: CLEANUP_TRUNCATED_MESSAGE_KEY,
+            });
+          }
+
+          const reply = (generated || "").trim();
+          const cleaned = thinking ? stripLeakedThinking(reply) : reply;
+          if (provider === "anthropic" && !cleaned) {
+            throw Object.assign(new Error("Anthropic returned an empty response"), {
+              messageKey: CLEANUP_EMPTY_REPLY_MESSAGE_KEY,
+            });
+          }
+          return { success: true, text: cleaned };
         } catch (err) {
-          debugLogger.error("Enterprise reasoning error:", err);
+          if (provider !== "anthropic") debugLogger.error("Enterprise reasoning error:", err);
           const mappingConfig =
             runtime?.provider === "bedrock" && runtime.enterprise?.bedrockRegion
               ? { ...(config || {}), bedrockRegion: runtime.enterprise.bedrockRegion }
@@ -5895,6 +8124,7 @@ class IPCHandlers {
           return {
             success: false,
             error: mapped.message,
+            code: err.code || mapped.code,
             // mapEnterpriseError matches provider failures, so a truncation falls through
             // to its generic mapping — keep the key the throw site set.
             messageKey: err.messageKey || mapped.messageKey,
@@ -5906,15 +8136,52 @@ class IPCHandlers {
             technicalDetails: mapped.technicalDetails,
           };
         }
+      },
+      true
+    );
+    // Register before the product-policy check can await a verdict. A cancelled note
+    // must never start a billed request when that verdict finally arrives.
+    ipcMain.handle(
+      "process-enterprise-reasoning",
+      async (event, text, model, agentName, config) => {
+        const cancellable =
+          config?.provider === "anthropic" ||
+          (config?.provider === "bedrock" && config.inferenceScope === "dictationCleanup");
+        if (!cancellable) return processEnterpriseReasoning(event, text, model, agentName, config);
+        const { sender } = event;
+        const requestId =
+          typeof config?.requestId === "string" && config.requestId.trim()
+            ? config.requestId
+            : crypto.randomUUID();
+        const controller = this._enterpriseReasoningRequests.begin(sender.id, requestId);
+        const cancel = () => controller.abort();
+        sender.once("destroyed", cancel);
+        try {
+          if (sender.isDestroyed()) cancel();
+          return await processEnterpriseReasoning(
+            event,
+            text,
+            model,
+            agentName,
+            config,
+            controller
+          );
+        } finally {
+          sender.removeListener("destroyed", cancel);
+          this._enterpriseReasoningRequests.complete(sender.id, requestId, controller);
+        }
       }
     );
 
-    ipcMain.on("enterprise-reasoning-cancel", (event) => {
-      this._enterpriseReasoningRequests.cancelSender(event.sender.id);
+    ipcMain.on("enterprise-reasoning-cancel", (event, requestId) => {
+      if (requestId === undefined) this._enterpriseReasoningRequests.cancelSender(event.sender.id);
+      else this._enterpriseReasoningRequests.cancel(event.sender.id, requestId);
     });
 
     // Runs doStream for the renderer's enterprise chat model shim; parts are
     // relayed verbatim over enterprise-stream-part, ending with {done}/{error}.
+    // Register cancellation before the policy verdict wait so Stop during
+    // policy loading never dispatches a billed stream.
     this.enterpriseStreamAborts = new Map();
     ipcMain.handle("enterprise-stream-start", async (event, payload) => {
       const {
@@ -5923,70 +8190,140 @@ class IPCHandlers {
         validateEnterpriseEndpoint,
       } = require("./enterpriseProviderErrors");
       const { streamId, provider, modelId, config, options } = payload || {};
-      let runtime;
-      const send = (message) => {
-        if (!event.sender.isDestroyed()) {
-          event.sender.send("enterprise-stream-part", { streamId, ...message });
-        }
-      };
+      if (
+        typeof streamId !== "string" ||
+        !streamId ||
+        streamId.length > 128 ||
+        !isEnterpriseProvider(provider)
+      )
+        return { success: false, error: "Invalid enterprise stream request" };
+      const requestKey = `${event.sender.id}:${streamId}`;
+      if (this.enterpriseStreamAborts.has(requestKey))
+        return { success: false, error: "Enterprise stream already started" };
+      const cancelReason = () =>
+        Object.assign(new Error("Request cancelled"), {
+          name: "AbortError",
+          code: "TRANSCRIPTION_CANCELLED",
+        });
       const abortController = new AbortController();
-      this.enterpriseStreamAborts.set(streamId, abortController);
+      this.enterpriseStreamAborts.set(requestKey, abortController);
+      this._enterpriseStreamProviders.set(requestKey, provider);
       // isDestroyed() stays false across reload/navigation, which wipes the
       // renderer listeners — abort so the provider request isn't billed for
       // a generation nobody receives.
       const abortOnGone = (_event, _url, isInPlace, isMainFrame) => {
-        if (isMainFrame && !isInPlace) abortController.abort();
+        if (isMainFrame && !isInPlace) abortController.abort(cancelReason());
       };
-      const abortOnDestroyed = () => abortController.abort();
+      const abortOnDestroyed = () => abortController.abort(cancelReason());
       event.sender.on("did-start-navigation", abortOnGone);
       event.sender.once("destroyed", abortOnDestroyed);
-      try {
-        if (!streamId || !isEnterpriseProvider(provider)) {
-          throw new Error(`Unsupported enterprise provider: ${provider}`);
-        }
-        runtime = await resolveEnterpriseRuntime(event, provider, modelId, config || {});
-        if (!runtime.model) throw new Error("No model specified for enterprise streaming");
-        validateEnterpriseEndpoint(runtime.enterprise.azureEndpoint);
-
-        const { getEnterpriseAIModel } = require("./enterpriseAiProviders");
-        const model = await getEnterpriseAIModel(
-          runtime.provider,
-          runtime.model,
-          runtime.apiKey,
-          runtime.enterprise
-        );
-
-        const { stream } = await model.doStream({
-          ...options,
-          abortSignal: abortController.signal,
-        });
-        const reader = stream.getReader();
-        try {
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (event.sender.isDestroyed()) {
-              abortController.abort();
-              break;
+      const startStream = createProductHandler(
+        "enterprise-stream-start",
+        async (streamEvent) => {
+          let runtime;
+          const policySignal = this._productRequestContext.getStore().signal;
+          const streamController = new AbortController();
+          let signal = AbortSignal.any([policySignal, streamController.signal]);
+          const send = (message, { allowAfterStreamAbort = false } = {}) => {
+            const blocked = allowAfterStreamAbort ? policySignal.aborted : signal.aborted;
+            if (!blocked && !streamEvent.sender.isDestroyed()) {
+              streamEvent.sender.send("enterprise-stream-part", { streamId, ...message });
             }
-            send({ part: value });
+          };
+          let idleTimer;
+          let stopped = false;
+          const resetIdleTimer = () => {
+            if (stopped) return;
+            clearTimeout(idleTimer);
+            idleTimer = setTimeout(
+              () =>
+                streamController.abort(
+                  new DOMException("Anthropic stream timed out", "TimeoutError")
+                ),
+              getLlmRequestTimeoutSeconds({ streaming: true }) * 1000
+            );
+          };
+          if (provider === "anthropic") resetIdleTimer();
+          try {
+            runtime = await resolveEnterpriseRuntime(streamEvent, provider, modelId, config || {});
+            if (runtime.enterprise.workspaceSignal)
+              signal = AbortSignal.any([signal, runtime.enterprise.workspaceSignal]);
+            signal.throwIfAborted();
+            if (!runtime.model) throw new Error("No model specified for enterprise streaming");
+            validateEnterpriseEndpoint(runtime.enterprise.azureEndpoint);
+
+            const { getEnterpriseAIModel } = require("./enterpriseAiProviders");
+            const model = await getEnterpriseAIModel(
+              runtime.provider,
+              runtime.model,
+              runtime.apiKey,
+              provider === "anthropic"
+                ? { ...runtime.enterprise, onStreamActivity: resetIdleTimer }
+                : runtime.enterprise
+            );
+            signal.throwIfAborted();
+
+            const { stream } = await model.doStream({
+              ...options,
+              abortSignal: signal,
+            });
+            const reader = stream.getReader();
+            let finished = false;
+            try {
+              for (;;) {
+                const { done, value } = await reader.read();
+                signal.throwIfAborted();
+                if (done) break;
+                if (streamEvent.sender.isDestroyed()) {
+                  abortController.abort(cancelReason());
+                  break;
+                }
+                if (provider === "anthropic") {
+                  resetIdleTimer();
+                  if (value.type === "error") throw new Error("Managed Anthropic stream failed");
+                  if (value.type === "finish") finished = true;
+                }
+                send({ part: value });
+              }
+            } finally {
+              if (provider === "anthropic" && !finished) streamController.abort();
+              if (signal.aborted) await reader.cancel(signal.reason).catch(() => {});
+              reader.releaseLock();
+            }
+            if (provider === "anthropic" && !finished)
+              throw new Error("Managed Anthropic stream interrupted");
+            send({ done: true });
+            return { success: true };
+          } catch (err) {
+            if (provider !== "anthropic") debugLogger.error("Enterprise stream error:", err);
+            const mappingConfig =
+              runtime?.provider === "bedrock" && runtime.enterprise?.bedrockRegion
+                ? { ...(config || {}), bedrockRegion: runtime.enterprise.bedrockRegion }
+                : config || {};
+            const mapped = mapEnterpriseError(provider, err, mappingConfig);
+            const errorPayload = {
+              error: mapped.message,
+              ...(mapped.code ? { code: mapped.code } : {}),
+              ...(mapped.messageKey ? { messageKey: mapped.messageKey } : {}),
+              ...(mapped.messageParams ? { messageParams: mapped.messageParams } : {}),
+              ...(mapped.retryable !== undefined ? { retryable: mapped.retryable } : {}),
+            };
+            send(errorPayload, { allowAfterStreamAbort: true });
+            return { success: false, ...errorPayload };
+          } finally {
+            stopped = true;
+            clearTimeout(idleTimer);
           }
-        } finally {
-          reader.releaseLock();
-        }
-        send({ done: true });
-        return { success: true };
-      } catch (err) {
-        debugLogger.error("Enterprise stream error:", err);
-        const mappingConfig =
-          runtime?.provider === "bedrock" && runtime.enterprise?.bedrockRegion
-            ? { ...(config || {}), bedrockRegion: runtime.enterprise.bedrockRegion }
-            : config || {};
-        const mapped = mapEnterpriseError(provider, err, mappingConfig);
-        send({ error: mapped.message });
-        return { success: false, error: mapped.message };
+        },
+        true,
+        abortController.signal
+      );
+      try {
+        if (event.sender.isDestroyed()) abortController.abort(cancelReason());
+        return await startStream(event, payload);
       } finally {
-        this.enterpriseStreamAborts.delete(streamId);
+        this.enterpriseStreamAborts.delete(requestKey);
+        this._enterpriseStreamProviders.delete(requestKey);
         if (!event.sender.isDestroyed()) {
           event.sender.removeListener("did-start-navigation", abortOnGone);
           event.sender.removeListener("destroyed", abortOnDestroyed);
@@ -5995,14 +8332,18 @@ class IPCHandlers {
     });
 
     ipcMain.handle("enterprise-stream-cancel", async (event, streamId) => {
-      this.enterpriseStreamAborts.get(streamId)?.abort();
-      this.enterpriseStreamAborts.delete(streamId);
+      const reason = Object.assign(new Error("Request cancelled"), {
+        name: "AbortError",
+        code: "TRANSCRIPTION_CANCELLED",
+      });
+      this.enterpriseStreamAborts.get(`${event.sender.id}:${streamId}`)?.abort(reason);
     });
 
     // Lists the text models the account serves in the selected region,
     // resolved to invocable IDs (bare on-demand or geo-scoped profile IDs).
-    ipcMain.handle("bedrock-list-models", async (event, config) => {
+    handleRemoteProduct("bedrock-list-models", async (event, config) => {
       const { mapEnterpriseError } = require("./enterpriseProviderErrors");
+      const signal = this._productRequestContext.getStore().signal;
       try {
         const runtime = await resolveEnterpriseRuntime(
           event,
@@ -6010,6 +8351,7 @@ class IPCHandlers {
           config?.model || "test",
           config
         );
+        signal.throwIfAborted();
         const {
           BedrockClient,
           ListFoundationModelsCommand,
@@ -6017,7 +8359,7 @@ class IPCHandlers {
         } = require("@aws-sdk/client-bedrock");
         const { normalizeBedrockCatalog } = require("./bedrockCatalog");
 
-        const region = runtime.enterprise.bedrockRegion || "us-east-1";
+        const region = require("./cloudRegions").bedrockRegion(runtime.enterprise.bedrockRegion);
         let credentials;
         if (runtime.enterprise.managedCredentialProvider) {
           credentials = runtime.enterprise.managedCredentialProvider;
@@ -6037,12 +8379,15 @@ class IPCHandlers {
         const client = new BedrockClient({ region, ...(credentials ? { credentials } : {}) });
 
         const [foundationModels, profileSummaries] = await Promise.all([
-          client.send(new ListFoundationModelsCommand({ byOutputModality: "TEXT" })),
+          client.send(new ListFoundationModelsCommand({ byOutputModality: "TEXT" }), {
+            abortSignal: signal,
+          }),
           (async () => {
             const summaries = [];
             const paginator = paginateListInferenceProfiles(
               { client },
-              { typeEquals: "SYSTEM_DEFINED" }
+              { typeEquals: "SYSTEM_DEFINED" },
+              { abortSignal: signal }
             );
             for await (const page of paginator) {
               summaries.push(...(page.inferenceProfileSummaries || []));
@@ -6110,47 +8455,47 @@ class IPCHandlers {
       return this.environmentManager.saveAllKeysToEnvFile();
     });
 
+    let lastDictationSpeechEngine;
     ipcMain.handle("sync-startup-preferences", async (event, prefs) => {
       const setVars = {};
       const clearVars = [];
+      let speechEngine = null;
 
       if (prefs.useLocalWhisper && prefs.model) {
-        // Local mode with model selected - set provider and model for pre-warming
         setVars.LOCAL_TRANSCRIPTION_PROVIDER = prefs.localTranscriptionProvider;
         if (prefs.language) setVars.DICTATION_LANGUAGE = prefs.language;
         if (isSherpaLocalProvider(prefs.localTranscriptionProvider)) {
+          speechEngine = "parakeet";
           setVars.PARAKEET_MODEL = prefs.model;
           clearVars.push("LOCAL_WHISPER_MODEL");
-          this.whisperManager.stopServer().catch((err) => {
-            debugLogger.error("Failed to stop whisper-server on provider switch", {
-              error: err.message,
-            });
-          });
         } else {
+          speechEngine = "whisper";
           setVars.LOCAL_WHISPER_MODEL = prefs.model;
           clearVars.push("PARAKEET_MODEL");
-          this.parakeetManager.stopServer().catch((err) => {
-            debugLogger.error("Failed to stop parakeet-server on provider switch", {
+        }
+      } else {
+        clearVars.push("LOCAL_TRANSCRIPTION_PROVIDER", "PARAKEET_MODEL", "LOCAL_WHISPER_MODEL");
+        if (!prefs.useLocalWhisper) speechEngine = "cloud";
+      }
+
+      // All windows resend these preferences on LLM route changes. A meeting
+      // can be decoding on either speech server while the dictation route stays put.
+      if (speechEngine !== lastDictationSpeechEngine) {
+        lastDictationSpeechEngine = speechEngine;
+        if (speechEngine === "cloud" || speechEngine === "parakeet") {
+          this.whisperManager.stopServer().catch((err) => {
+            debugLogger.error("Failed to stop whisper-server on dictation switch", {
               error: err.message,
             });
           });
         }
-      } else if (prefs.useLocalWhisper) {
-        // Local mode enabled but no model selected - clear pre-warming vars
-        clearVars.push("LOCAL_TRANSCRIPTION_PROVIDER", "PARAKEET_MODEL", "LOCAL_WHISPER_MODEL");
-      } else {
-        // Cloud mode - stop local servers to free RAM
-        clearVars.push("LOCAL_TRANSCRIPTION_PROVIDER", "PARAKEET_MODEL", "LOCAL_WHISPER_MODEL");
-        this.whisperManager.stopServer().catch((err) => {
-          debugLogger.error("Failed to stop whisper-server on cloud switch", {
-            error: err.message,
+        if (speechEngine === "cloud" || speechEngine === "whisper") {
+          this.parakeetManager.stopServer().catch((err) => {
+            debugLogger.error("Failed to stop parakeet-server on dictation switch", {
+              error: err.message,
+            });
           });
-        });
-        this.parakeetManager.stopServer().catch((err) => {
-          debugLogger.error("Failed to stop parakeet-server on cloud switch", {
-            error: err.message,
-          });
-        });
+        }
       }
 
       // TODO: drop legacy REASONING_PROVIDER / LOCAL_REASONING_MODEL clears once
@@ -6166,6 +8511,10 @@ class IPCHandlers {
       // llama-server; signed out, the policy never loads.
       if (prefs.policySettled || !this._hasActiveAccountScope()) {
         const localServer = resolveLocalServerNeeds(prefs);
+        this.dictationCleanupPrewarm.setModel(
+          localServer.cleanup,
+          localServer.cleanup ? prefs.localCleanupPrompt : undefined
+        );
 
         if (localServer.cleanup) {
           setVars.CLEANUP_PROVIDER = "local";
@@ -6202,10 +8551,20 @@ class IPCHandlers {
       this._syncStartupEnv(setVars, clearVars);
     });
 
-    ipcMain.handle("process-local-reasoning", async (event, text, modelId, _agentName, config) => {
+    handleProduct("process-local-reasoning", async (event, text, modelId, _agentName, config) => {
+      const LocalReasoningService = require("../services/localReasoningBridge").default;
+      const signal = this._productRequestContext.getStore().signal;
+      const requestId = config?.requestId ?? crypto.randomUUID();
+      const cancel = () => LocalReasoningService.cancel(requestId);
+      signal.addEventListener("abort", cancel, { once: true });
       try {
-        const LocalReasoningService = require("../services/localReasoningBridge").default;
-        const result = await LocalReasoningService.processText(text, modelId, config);
+        signal.throwIfAborted();
+        const result = await LocalReasoningService.processText(text, modelId, {
+          ...config,
+          requestId,
+          signal,
+        });
+        signal.throwIfAborted();
         return { success: true, text: result };
       } catch (error) {
         // code/details carry the machine-readable failure across to the
@@ -6217,6 +8576,8 @@ class IPCHandlers {
           code: error.code,
           details: error.details,
         };
+      } finally {
+        signal.removeEventListener("abort", cancel);
       }
     });
 
@@ -6244,9 +8605,11 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle(
+    handleRemoteProduct(
       "process-anthropic-reasoning",
       async (event, text, modelId, _agentName, config) => {
+        const timeoutSeconds = getLlmRequestTimeoutSeconds({ scope: config?.inferenceScope });
+        const timeoutSignal = AbortSignal.timeout(timeoutSeconds * 1000);
         try {
           const apiKey = this.environmentManager.getAnthropicKey();
 
@@ -6282,12 +8645,15 @@ class IPCHandlers {
           // Claude models from Opus 4.7 onward reject `temperature` with a 400;
           // the renderer derives support from the model registry.
           const useTemperature = config?.supportsTemperature === true;
+          const thinking =
+            config?.disableThinking === true ? anthropicThinkingOff(modelId) : undefined;
           const requestBody = {
             model: modelId,
             messages: [{ role: "user", content: userContent }],
             system: systemPrompt,
-            max_tokens: config?.maxTokens || Math.max(100, Math.min(text.length * 2, 4096)),
+            max_tokens: config?.maxTokens || 4096,
             ...(useTemperature ? { temperature: config?.temperature ?? 0.3 } : {}),
+            ...(thinking ? { thinking } : {}),
           };
 
           const response = await proxyFetch("https://api.anthropic.com/v1/messages", {
@@ -6298,6 +8664,7 @@ class IPCHandlers {
               "anthropic-version": "2023-06-01",
             },
             body: JSON.stringify(requestBody),
+            signal: timeoutSignal,
           });
 
           if (!response.ok) {
@@ -6327,20 +8694,27 @@ class IPCHandlers {
               messageKey: CLEANUP_TRUNCATED_MESSAGE_KEY,
             });
           }
-          const outputText = extractAnthropicText(data);
+          let outputText = extractAnthropicText(data);
+          // A reply that is only a leaked thinking block has no answer, like one with
+          // no text at all.
+          if (thinking && outputText) outputText = stripLeakedThinking(outputText) || null;
           if (outputText === null) {
             throw Object.assign(new Error(describeMissingAnthropicText(data)), {
               messageKey: CLEANUP_EMPTY_REPLY_MESSAGE_KEY,
+              code: data?.stop_reason === "max_tokens" ? "OUTPUT_LIMIT_BEFORE_ANSWER" : undefined,
             });
           }
           return { success: true, text: outputText };
         } catch (error) {
-          debugLogger.error("Anthropic reasoning error:", error);
+          // proxyFetch also aborts on device-policy signals, so only our own
+          // deadline counts as a timeout.
+          const failure = timeoutSignal.aborted ? llmRequestTimeoutError(timeoutSeconds) : error;
+          debugLogger.error("Anthropic reasoning error:", failure);
           // A network failure rejects proxyFetch before any response.
           return {
             success: false,
             ...ipcErrorFields(
-              asProviderError(error, { provider: "Anthropic", model: modelId, surface: "llm" })
+              asProviderError(failure, { provider: "Anthropic", model: modelId, surface: "llm" })
             ),
           };
         }
@@ -6387,7 +8761,12 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("llama-server-start", async (event, modelId) => {
+    // A chat turn cancelled while start() waits out another model's answer must
+    // not swap its model in afterwards.
+    this.llamaServerStartAborts = new Map();
+    ipcMain.handle("llama-server-start", async (event, modelId, requestId) => {
+      const abortController = new AbortController();
+      if (requestId) this.llamaServerStartAborts.set(requestId, abortController);
       try {
         const modelManager = require("./modelManagerBridge").default;
         modelManager.ensureInitialized();
@@ -6400,15 +8779,20 @@ class IPCHandlers {
 
         await modelManager.serverManager.start(
           modelPath,
-          await modelManager.serverStartOptions(modelInfo)
+          await modelManager.serverStartOptions(modelInfo, { signal: abortController.signal })
         );
         modelManager.currentServerModelId = modelId;
 
-        this.environmentManager.saveAllKeysToEnvFile().catch(() => {});
         return { success: true, port: modelManager.serverManager.port };
       } catch (error) {
         return { success: false, error: error.message, code: error.code };
+      } finally {
+        if (requestId) this.llamaServerStartAborts.delete(requestId);
       }
+    });
+
+    ipcMain.handle("llama-server-cancel-start", (event, requestId) => {
+      this.llamaServerStartAborts.get(requestId)?.abort();
     });
 
     ipcMain.handle("llama-server-status", async () => {
@@ -6576,7 +8960,9 @@ class IPCHandlers {
     const openSystemSettings = async (settingType) => {
       const platform = process.platform;
       const urls = SYSTEM_SETTINGS_URLS[platform];
-      const url = urls?.[settingType];
+      const useAppPicker =
+        platform === "darwin" && settingType === "accessibility" && usesAppControlPicker();
+      const url = useAppPicker ? PRIVACY_SETTINGS_URL : urls?.[settingType];
 
       if (!url) {
         // Platform doesn't support this settings URL
@@ -6597,6 +8983,7 @@ class IPCHandlers {
 
       try {
         await shell.openExternal(url);
+        if (useAppPicker) void this.clipboardManager.requestPostEventAccess();
         return { success: true };
       } catch (error) {
         debugLogger.error(`Failed to open ${settingType} settings:`, error);
@@ -6616,8 +9003,44 @@ class IPCHandlers {
     ipcMain.handle("open-system-audio-settings", () => openSystemSettings("systemAudio"));
     ipcMain.handle("open-screen-recording-settings", () => openSystemSettings("screenRecording"));
     ipcMain.handle("open-login-items-settings", () => openSystemSettings("loginItems"));
+    ipcMain.handle("open-recording-devices-settings", async () => {
+      const result = await openRecordingDevicesSettings();
+      if (result.error) {
+        debugLogger.error("Failed to open recording devices settings:", result.error);
+      }
+      return result;
+    });
 
-    ipcMain.handle("capture-screen-context", async (event) => {
+    const ACTIVE_WINDOW_HOST_PATTERN =
+      /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+    const cleanWindowField = (value, maxLength) => {
+      if (typeof value !== "string") return undefined;
+      const cleaned = value
+        .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, maxLength);
+      return cleaned || undefined;
+    };
+    const sanitizeMainActiveWindow = (raw) => {
+      if (!raw || typeof raw !== "object") return null;
+      const appName = cleanWindowField(raw.appName, 120);
+      const windowTitle = cleanWindowField(raw.windowTitle, 240);
+      const rawHost = cleanWindowField(raw.urlHost, 253)?.toLowerCase();
+      const urlHost = rawHost && ACTIVE_WINDOW_HOST_PATTERN.test(rawHost) ? rawHost : undefined;
+      if (!appName && !windowTitle && !urlHost) return null;
+      return {
+        ...(appName ? { appName } : {}),
+        ...(windowTitle ? { windowTitle } : {}),
+        ...(urlHost ? { urlHost } : {}),
+      };
+    };
+    let beginScreenContextPreupload = null;
+
+    ipcMain.handle("capture-screen-context", async (event, options) => {
+      // A verdict still on its way is waited for below.
+      const held = this.effectivePolicyManager.getCurrent();
+      if (held.status === "error" || isScreenContextBlocked(held)) return null;
       const panel = this.windowManager.controlPanelWindow;
       const hidePanel = isFromWindow(event, panel) && panel.isVisible() && !panel.isMinimized();
       const focused = hidePanel && panel.isFocused();
@@ -6632,16 +9055,11 @@ class IPCHandlers {
       }
       try {
         if (hidePanel) await new Promise((resolve) => setTimeout(resolve, 80));
-        // Outside the Control Panel, capture immediately at the invocation moment;
-        // the policy verdict resolves concurrently and decides whether to
-        // return it. A signed-out user has no workspace and no policy; managed
-        // users are gated even if a stale renderer asks. null matches capture's
-        // contract — a screenshot must never break the dictation it accompanies.
-        // The target's window rect picks the display it is on rather than the one
-        // under the cursor, and the panel reposition has normally cached it already.
-        // A failed rect read falls back to the cursor rather than rejecting: the
-        // policy branch below can abandon this promise, and capture's contract is
-        // to yield null, never to throw.
+        // Wait for any in-flight frontmost-PID capture triggered by the hotkey
+        // press so lastTargetPid is populated rather than transiently null.
+        while (this.textEditMonitor?._captureTargetPromise) {
+          await this.textEditMonitor._captureTargetPromise.catch(() => {});
+        }
         const targetPid = this.textEditMonitor?.lastTargetPid;
         const capturePromise = Promise.resolve(
           panelBounds ??
@@ -6649,31 +9067,36 @@ class IPCHandlers {
         )
           .catch(() => null)
           .then((targetBounds) => screenContextCapture.captureActiveDisplay(targetBounds));
-        const authHeaders = await getAuthHeader(event);
-        if (authHeaders.Authorization || authHeaders.Cookie) {
-          // Bound the verdict wait: a lapsed policy TTL on a degraded network
-          // must not stall an allowed user's capture past the renderer's 3s
-          // consume race. The renderer gate already fails closed while policy
-          // is unresolved, so this defense-in-depth gate lets an unresolved
-          // verdict through while the refresh completes in flight — a resolved
-          // denial (cached or fresh) still blocks.
-          const snapshot = await Promise.race([
-            workspacePolicyManager.getPolicy({
-              expectedAuthGeneration: tokenStore.getState().generation,
-              authHeaders,
+        const appContextPromise = panelBounds
+          ? Promise.resolve(null)
+          : Promise.resolve(
+              targetPid
+                ? this.textEditMonitor?.getAppContext?.(targetPid)
+                : this.selectionManager?.getTargetAppContext?.()
+            ).catch(() => null);
+        let snapshot;
+        let timer;
+        try {
+          snapshot = await Promise.race([
+            this.refreshEffectivePolicy(event),
+            new Promise((resolve) => {
+              timer = setTimeout(
+                () => resolve(this.effectivePolicyManager.getCurrent()),
+                POLICY_TIMEOUT_MS
+              );
             }),
-            new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
           ]);
-          if (snapshot && isScreenContextBlocked(snapshot)) {
-            debugLogger.warn(
-              "Screen context capture blocked by org policy",
-              { code: snapshot.code ?? null },
-              "screenContext"
-            );
-            return null;
-          }
+          if (!snapshot.success || isScreenContextBlocked(snapshot)) return null;
+        } finally {
+          clearTimeout(timer);
         }
-        return await capturePromise;
+        const [captured, rawAppContext] = await Promise.all([capturePromise, appContextPromise]);
+        if (!captured) return null;
+        if (options?.preuploadCloud === true) {
+          beginScreenContextPreupload?.(event, captured, snapshot);
+        }
+        const activeWindow = sanitizeMainActiveWindow(rawAppContext);
+        return activeWindow ? { ...captured, activeWindow } : captured;
       } finally {
         if (hidePanel) panel.removeListener("close", closed);
         if (
@@ -6877,16 +9300,30 @@ class IPCHandlers {
       });
     });
 
-    ipcMain.handle("auth-clear-session", async (event) => {
+    ipcMain.handle("auth-clear-session", async (event, expectedGeneration) => {
+      if (generationChanged(expectedGeneration)) return AUTH_CONTEXT_CHANGED;
       try {
         await Promise.race([
           this.metaActivation?.close(),
           new Promise((resolve) => setTimeout(resolve, 1500)),
         ]).catch(() => {});
+        if (generationChanged(expectedGeneration)) return AUTH_CONTEXT_CHANGED;
+        let cookieError;
+        try {
+          const win = BrowserWindow.fromWebContents(event.sender);
+          if (win) {
+            await win.webContents.session.clearStorageData({ storages: ["cookies"] });
+          }
+        } catch (error) {
+          cookieError = error;
+        }
+        // Retire cookie-authorized work even if cookie removal failed, but
+        // never clear a replacement sign-in that arrived while waiting.
+        if (generationChanged(expectedGeneration)) return AUTH_CONTEXT_CHANGED;
         const tokenState = tokenStore.clear();
-        const win = BrowserWindow.fromWebContents(event.sender);
-        if (win) {
-          await win.webContents.session.clearStorageData({ storages: ["cookies"] });
+        if (cookieError) {
+          if (expectedGeneration === undefined) throw cookieError;
+          return { success: false, error: cookieError.message, tokenState };
         }
         return {
           success: tokenState.success,
@@ -6914,8 +9351,14 @@ class IPCHandlers {
           ...tokenStore.getState(),
         };
       }
-      return tokenStore.setIfGeneration(token, expectedGeneration);
+      const result = tokenStore.setIfGeneration(token, expectedGeneration);
+      if (result.success) {
+        oauthDeepLinkGuard.clearPendingSignIn();
+      }
+      return result;
     });
+
+    ipcMain.handle("auth-begin-oauth-signin", () => oauthDeepLinkGuard.beginSignIn());
 
     // In production, VITE_* env vars aren't available in the main process because
     // Vite only inlines them into the renderer bundle at build time. Load the
@@ -6935,14 +9378,13 @@ class IPCHandlers {
       runtimeEnv.VITE_OPENWHISPR_API_URL ||
       "";
 
-    const getAuthUrl = () =>
-      process.env.AUTH_URL ||
-      process.env.VITE_AUTH_URL ||
-      runtimeEnv.VITE_AUTH_URL ||
-      "https://auth.openwhispr.com";
+    // Every main-process auth request (owner check, cookies, the control plane a
+    // managed device still reaches) goes to the server the renderer signed in with.
+    const getRendererAuthUrl = () =>
+      getRendererAuthUrlFor({ appRoot: path.join(__dirname, "..", "..") });
 
     const getSessionCookiesFromWindow = async (win) => {
-      const scopedUrls = [getAuthUrl(), getApiUrl()].filter(Boolean);
+      const scopedUrls = [getRendererAuthUrl(), getApiUrl()].filter(Boolean);
       const cookiesByName = new Map();
 
       for (const url of scopedUrls) {
@@ -7009,15 +9451,201 @@ class IPCHandlers {
 
     // Honors system proxy via Electron's net stack. useSessionCookies:false so
     // Electron doesn't auto-attach jar cookies on top of our explicit headers.
-    const proxyFetch = (url, init = {}) => net.fetch(url, { ...init, useSessionCookies: false });
-    const withPolicyHeaders = (headers) => withPolicyRequestHeaders(headers, app.getVersion());
+    const controlOrigins = () =>
+      [getApiUrl(), getRendererAuthUrl()].filter(Boolean).map((url) => new URL(url).origin);
+    const networkAllowed = (url) => {
+      const authUrl = getRendererAuthUrl();
+      return devicePolicyNetworkAllowed(
+        this.effectivePolicyManager.getCurrent(),
+        url,
+        controlOrigins(),
+        authUrl ? getAuthBasePath(authUrl) : null
+      );
+    };
+    this.isProductNetworkAllowed = networkAllowed;
+    const proxyFetch = async (url, init = {}) => {
+      const operation = this._productRequestContext.getStore();
+      const assertAllowed = () => {
+        if (
+          !networkAllowed(url) ||
+          (operation &&
+            !runningOperationAllowed(
+              this.effectivePolicyManager.getCurrent(),
+              operation.accountId,
+              app.getVersion(),
+              operation.channel,
+              operation.args
+            ))
+        )
+          throw Object.assign(new Error("Blocked by device policy"), {
+            code: "DEVICE_POLICY_BLOCKED",
+          });
+      };
+      assertAllowed();
+      const signals = [
+        init.signal,
+        operation?.signal,
+        this._remoteProductRetirement?.signal,
+      ].filter(Boolean);
+      const response = await net.fetch(url, {
+        ...init,
+        useSessionCookies: false,
+        signal: signals.length ? AbortSignal.any(signals) : undefined,
+      });
+      if (!operation?.preserveReceipt || !response.ok) assertAllowed();
+      return response;
+    };
+    // The active workspace scopes every limit check to that workspace's plan.
+    const withPolicyHeaders = (headers) =>
+      withPolicyRequestHeaders(headers, app.getVersion(), this.databaseManager.activeWorkspaceId);
+
+    const preuploadedScreenContexts = new Map();
+    const MAX_PREUPLOADED_SCREEN_CONTEXTS = 4;
+    const PREUPLOAD_TTL_MS = 150_000;
+    const PREUPLOAD_AWAIT_BUDGET_MS = 80;
+    const screenContextDigestKey = (accountId, screenContext) => {
+      if (!accountId || !screenContext?.data || !screenContext?.mediaType) return null;
+      const hash = crypto.createHash("sha256").update(screenContext.data).digest("hex");
+      return `${accountId}:${screenContext.mediaType}:${hash}`;
+    };
+    beginScreenContextPreupload = (event, screenContext, snapshot) => {
+      const accountId = snapshot?.accountId;
+      if (!accountId || snapshot?.localOnly || isScreenContextBlocked(snapshot)) return;
+      const key = screenContextDigestKey(accountId, screenContext);
+      if (!key) return;
+      const existing = preuploadedScreenContexts.get(key);
+      if (existing && existing.expiresAtMs > Date.now()) return;
+
+      const controller = new AbortController();
+      const operation = {
+        channel: "cloud-agent-stream-start",
+        args: [],
+        remote: true,
+        accountId,
+        signal: controller.signal,
+      };
+      if (!mayStart(operation)) return;
+      this._productRequests.set(controller, operation);
+
+      const pending = this._productRequestContext
+        .run(operation, async () => {
+          const apiUrl = getApiUrl();
+          if (!apiUrl) return null;
+          const authHeader = await getAuthHeader(event);
+          if (!Object.keys(authHeader).length) return null;
+          const response = await proxyFetch(`${apiUrl}/api/agent/screen-context`, {
+            method: "POST",
+            headers: withPolicyHeaders({
+              "Content-Type": "application/json",
+              ...authHeader,
+            }),
+            body: JSON.stringify({
+              screenContext: {
+                mediaType: screenContext.mediaType,
+                data: screenContext.data,
+              },
+            }),
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]),
+          });
+          if (!response.ok) return null;
+          const payload = await response.json().catch(() => null);
+          return typeof payload?.screenContextId === "string" ? payload.screenContextId : null;
+        })
+        .catch(() => null)
+        .finally(() => {
+          this._productRequests.delete(controller);
+        });
+
+      const entry = {
+        screenContextId: null,
+        expiresAtMs: Date.now() + PREUPLOAD_TTL_MS,
+        pending,
+      };
+      if (
+        preuploadedScreenContexts.size >= MAX_PREUPLOADED_SCREEN_CONTEXTS &&
+        !preuploadedScreenContexts.has(key)
+      ) {
+        const oldest = preuploadedScreenContexts.keys().next().value;
+        if (oldest !== undefined) preuploadedScreenContexts.delete(oldest);
+      }
+      preuploadedScreenContexts.set(key, entry);
+      void pending.then((id) => {
+        if (!id) {
+          if (preuploadedScreenContexts.get(key) === entry) preuploadedScreenContexts.delete(key);
+          return;
+        }
+        entry.screenContextId = id;
+        entry.expiresAtMs = Date.now() + PREUPLOAD_TTL_MS;
+      });
+    };
+    const resolvePreuploadedScreenContextId = async (accountId, screenContext) => {
+      if (isScreenContextBlocked(this.effectivePolicyManager.getCurrent())) return null;
+      const key = screenContextDigestKey(accountId, screenContext);
+      if (!key) return null;
+      const entry = preuploadedScreenContexts.get(key);
+      if (!entry) return null;
+      if (entry.expiresAtMs <= Date.now()) {
+        preuploadedScreenContexts.delete(key);
+        return null;
+      }
+      if (entry.screenContextId) return entry.screenContextId;
+      let timer;
+      try {
+        return await Promise.race([
+          entry.pending,
+          new Promise((resolve) => {
+            timer = setTimeout(() => resolve(null), PREUPLOAD_AWAIT_BUDGET_MS);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    const evictPreuploadedScreenContext = (accountId, screenContext) => {
+      const key = screenContextDigestKey(accountId, screenContext);
+      if (key) preuploadedScreenContexts.delete(key);
+    };
+    const getActiveWorkspaceId = () => this.databaseManager.activeWorkspaceId;
     const handleCloudApiRequest = createCloudApiRequestHandler({
       getApiUrl,
       getAppVersion: () => app.getVersion(),
+      getWorkspaceId: getActiveWorkspaceId,
       proxyFetch,
       tokenStore,
       logger: debugLogger,
     });
+    const backgroundCloudApiRequest = createCloudApiRequestHandler({
+      getApiUrl,
+      getAppVersion: () => app.getVersion(),
+      getWorkspaceId: getActiveWorkspaceId,
+      tokenStore,
+      proxyFetch: (url, init) => proxyFetch(url, { ...init, signal: AbortSignal.timeout(10_000) }),
+    });
+    // Collectors have no renderer IPC operation to own their policy checks or
+    // cancellation, but their uploads follow the same backup rules as sync.
+    const requestBackgroundCloudApi = createProductHandler(
+      "cloud-api-request",
+      (_event, opts) => backgroundCloudApiRequest(opts),
+      true
+    );
+    const handleBackgroundCloudApiRequest = async (opts) => {
+      const origin = this.effectivePolicyManager.getCurrent();
+      const result = await requestBackgroundCloudApi(undefined, opts);
+      if (result?.code !== "DEVICE_POLICY_BLOCKED") return result;
+      const current = this.effectivePolicyManager.getCurrent();
+      // A settled backup denial has the API's discard semantics. Loading or a
+      // replacement identity only delays the original account's pending facts.
+      if (
+        current.success &&
+        current.policy?.dataRetention.cloudBackupAllowed === false &&
+        current.accountId === origin.accountId &&
+        current.authGeneration === opts.expectedAuthGeneration &&
+        origin.authGeneration === opts.expectedAuthGeneration
+      ) {
+        return { ...result, status: 403, code: "POLICY_CLOUD_BACKUP_BLOCKED" };
+      }
+      return result;
+    };
     try {
       const ActivationDatabase = require("better-sqlite3");
       const activationDb = new ActivationDatabase(
@@ -7031,13 +9659,7 @@ class IPCHandlers {
             ...tokenStore.getState(),
             binding: accountScopeBinding.read(),
           }),
-        request: createCloudApiRequestHandler({
-          getApiUrl,
-          getAppVersion: () => app.getVersion(),
-          tokenStore,
-          proxyFetch: (url, init) =>
-            proxyFetch(url, { ...init, signal: AbortSignal.timeout(10_000) }),
-        }),
+        request: handleBackgroundCloudApiRequest,
         logger: debugLogger,
       });
       this.metaActivation.start();
@@ -7048,6 +9670,52 @@ class IPCHandlers {
       // Marketing bookkeeping must never prevent ordinary dictation/startup.
       debugLogger.warn("Activation storage unavailable");
     }
+    // Dashboard funnel milestones (app sign-in, onboarding completion). Like
+    // activation, it must never stand in the way of dictation or startup.
+    try {
+      this.productEvents = new ProductEvents({
+        store: createProductEventsStore(productEventsFile()),
+        getScope: () =>
+          accountScopeBinding.resolveActiveAccountScope({
+            ...tokenStore.getState(),
+            binding: accountScopeBinding.read(),
+          }),
+        request: handleBackgroundCloudApiRequest,
+        getAppVersion: () => app.getVersion(),
+        logger: debugLogger,
+      });
+      void this.productEvents.flush();
+    } catch {
+      debugLogger.warn("Product events storage unavailable");
+    }
+    ipcMain.handle("product-events-record-app-session", (_event, context) =>
+      this.productEvents?.recordAppSession(context)
+    );
+    ipcMain.handle("product-events-record-onboarding-completed", (_event, completion) =>
+      this.productEvents?.recordOnboardingCompleted(completion)
+    );
+    ipcMain.handle("product-events-record-dictation", (_event, dictation) => {
+      const startedAt = Date.parse(dictation?.startedAt);
+      // History's recovery fallback uses the current account. A funnel fact
+      // needs a proven live origin instead, including an explicitly guest one.
+      if (
+        !Number.isFinite(startedAt) ||
+        startedAt < this.databaseManager._accountTrackedSince ||
+        startedAt > Date.now()
+      ) {
+        return;
+      }
+      const accountId = this.databaseManager._accountSpokenUnder(dictation.startedAt);
+      if (!accountId) return;
+      return this.productEvents?.recordDictationCompleted(
+        {
+          ...dictation,
+          // While onboarding holds the app only its try-it dictation can run.
+          practice: this.windowManager?.isOnboardingActive() !== false,
+        },
+        { accountId, authGeneration: null }
+      );
+    });
     ipcMain.handle("activation-close", async () => {
       await Promise.race([
         this.metaActivation?.close(),
@@ -7074,71 +9742,187 @@ class IPCHandlers {
           ...tokenStore.getState(),
           binding: accountScopeBinding.read(),
         })?.accountId ?? null,
-      broadcast: (snapshot) => {
-        if (snapshot.authGeneration === tokenStore.getState().generation) {
-          this._audioFeaturePolicy?.update(snapshot);
-          this._localModelPolicy?.update(snapshot);
-        }
-        broadcastToWindows("workspace-policy-changed", snapshot);
-      },
+      broadcast: (snapshot) => this.effectivePolicyManager?.updateWorkspace(snapshot),
       logger: debugLogger,
     });
-    const { createAudioFeaturePolicy } = require("./audioFeaturePolicy");
-    const getMainPolicy = async (event = {}, { refresh = false, held = false } = {}) => {
-      const generation = tokenStore.getState().generation;
-      const authHeaders = event.sender
-        ? await getAuthHeader(event)
-        : await getAuthHeaderFromWindow(
-            [this.windowManager.controlPanelWindow, this.windowManager.mainWindow].find(
-              (win) => win && !win.isDestroyed()
-            ) ??
-              // With no window yet, no bearer doesn't prove a guest: a cookie
-              // session may still be waiting for its bearer migration.
-              (session.defaultSession && { webContents: { session: session.defaultSession } })
-          );
-      if (generation !== tokenStore.getState().generation) return { success: false };
-      // Other cookies in the jar say nothing about who this is.
-      if (!authHeaders.Authorization && !SESSION_COOKIE_PATTERN.test(authHeaders.Cookie ?? "")) {
-        return typeof this.databaseManager.activeAccountId === "string"
-          ? { success: false }
-          : guestAudioPolicy(generation);
-      }
-      if (held) {
-        return (
-          workspacePolicyManager.heldPolicy({
-            accountId: this.databaseManager.activeAccountId,
-            expectedAuthGeneration: generation,
-            authHeaders,
-          }) ?? { success: false }
-        );
-      }
-      const policy = await workspacePolicyManager.getPolicy({
-        accountId: this.databaseManager.activeAccountId,
-        expectedAuthGeneration: generation,
-        authHeaders,
-        refresh,
+    let cookieGeneration = null;
+    // The credential generation whose session was last read. Until it is, no
+    // bearer doesn't prove a guest: a cookie session may await its migration.
+    let credentialsGeneration = null;
+    const getScope = () => {
+      const state = tokenStore.getState();
+      const active = accountScopeBinding.resolveActiveAccountScope({
+        ...state,
+        binding: accountScopeBinding.read(),
       });
-      // A session cookie the API rejects has expired: with no bearer and no
-      // account this is a guest, not an identity waiting on its policy.
-      const isExpiredSession =
-        !authHeaders.Authorization &&
-        typeof this.databaseManager.activeAccountId !== "string" &&
-        policy.httpStatus === 401;
-      return isExpiredSession ? guestAudioPolicy(generation) : policy;
+      return {
+        // A binding the credential doesn't match names no account (see
+        // accountScopeBinding), so a guest or cookie session has none.
+        accountId:
+          active?.accountId ??
+          (typeof this.databaseManager.activeAccountId === "string"
+            ? this.databaseManager.activeAccountId
+            : null),
+        authGeneration: state.generation,
+        authenticated:
+          Boolean(state.token) ||
+          typeof this.databaseManager.activeAccountId === "string" ||
+          cookieGeneration === state.generation,
+      };
     };
-    this._getMainModelPolicy = getMainPolicy;
+    this.effectivePolicyManager = createEffectivePolicyManager({
+      devicePolicy: this.managedDevicePolicy,
+      workspacePolicyManager: {
+        heldPolicy: (request) => workspacePolicyManager.heldPolicy(request),
+        // A session cookie the API rejects has expired: with no bearer and no
+        // account this is a guest, not an identity waiting on its policy.
+        getPolicy: async (request) => {
+          const policy = await workspacePolicyManager.getPolicy(request);
+          if (
+            !request.authHeaders?.Authorization &&
+            typeof this.databaseManager.activeAccountId !== "string" &&
+            policy.code !== "POLICY_UNRESOLVABLE" &&
+            policy.httpStatus === 401
+          )
+            cookieGeneration = null;
+          return policy;
+        },
+      },
+      getScope,
+      broadcast: (snapshot, updatePolicy) => {
+        // Known restrictions still apply while the workspace decision is pending.
+        if (snapshot.status !== "loading" || !snapshot.deviceReady || snapshot.policy)
+          this._audioFeaturePolicy?.update(snapshot);
+        if (snapshot.success || snapshot.policy) this._meetingAdmission?.recheck();
+        if (snapshot.workspaceRequired || snapshot.authGeneration === credentialsGeneration)
+          this._localModelPolicy?.update(snapshot);
+        // The updater would take a verdict still loading for a failed lookup.
+        if (updatePolicy.status !== "loading") this.updateManager?.updatePolicy?.(updatePolicy);
+        if (
+          !snapshot.deviceReady ||
+          snapshot.localOnly ||
+          (snapshot.status === "error" && snapshot.managed)
+        )
+          this._stopRemoteProductWork();
+        else if (snapshot.success || snapshot.policy) {
+          this._retireDisallowedProductWork(snapshot);
+          if (snapshot.success) this._startRemoteProductWork();
+        }
+        broadcastToWindows("effective-policy-changed", snapshot);
+      },
+    });
+    this.refreshEffectivePolicy = async (event, { refresh = false, held = false } = {}) => {
+      const scope = getScope();
+      if (this.managedDevicePolicy.getSnapshot().status === "loading")
+        return this.effectivePolicyManager.getCurrent();
+      let authHeaders;
+      try {
+        authHeaders = event?.sender
+          ? await getAuthHeader(event)
+          : await getAuthHeaderFromWindow(
+              [this.windowManager.controlPanelWindow, this.windowManager.mainWindow].find(
+                (win) => win && !win.isDestroyed()
+              ) ??
+                // With no window yet, a cookie session is in the default session.
+                (session.defaultSession && { webContents: { session: session.defaultSession } })
+            );
+      } catch (error) {
+        debugLogger.warn("Policy credentials could not be read", { error: error.message });
+        if (scope.authGeneration !== tokenStore.getState().generation)
+          return this.effectivePolicyManager.getCurrent();
+        cookieGeneration = scope.authGeneration;
+        credentialsGeneration = scope.authGeneration;
+        // Not the server's verdict: only an account last seen managed fails closed.
+        this.effectivePolicyManager.updateWorkspace({
+          success: false,
+          code: "POLICY_CREDENTIALS_UNREADABLE",
+          accountId: scope.accountId,
+          authGeneration: scope.authGeneration,
+          managed: workspacePolicyManager.accountWasManaged(scope.accountId),
+        });
+        return this.effectivePolicyManager.getCurrent();
+      }
+      if (scope.authGeneration !== tokenStore.getState().generation)
+        return this.effectivePolicyManager.getCurrent();
+      // Other cookies in the jar say nothing about who this is, so none is sent.
+      const sessionCookie = SESSION_COOKIE_PATTERN.test(authHeaders.Cookie ?? "");
+      cookieGeneration = sessionCookie ? scope.authGeneration : null;
+      credentialsGeneration = scope.authGeneration;
+      const currentScope = getScope();
+      return this.effectivePolicyManager.getPolicy({
+        accountId: currentScope.accountId,
+        expectedAuthGeneration: scope.authGeneration,
+        authHeaders: authHeaders.Authorization || sessionCookie ? authHeaders : {},
+        refresh,
+        held,
+      });
+    };
+    this.getUpdatePolicy = async (options) => {
+      await this.refreshEffectivePolicy(undefined, options);
+      return this.effectivePolicyManager.getUpdatePolicy();
+    };
+    const { createAudioFeaturePolicy } = require("./audioFeaturePolicy");
     // CLI and tray-only sessions also refresh while a native server stays loaded.
     this._localModelPolicyRefreshTimer = this._localModelPolicy?.startPeriodicRefresh(
       5 * 60 * 1000
     );
     this._audioFeaturePolicy = createAudioFeaturePolicy({
-      getPolicy: getMainPolicy,
+      getPolicy: (event, options) => this.refreshEffectivePolicy(event, options),
       onBlocked: (purpose, code) => {
         if (purpose === "meeting") this._stopMeetingForPolicy?.(code);
       },
       onChange: () => this._syncMeetingDetectorPolicy?.(),
       logger: debugLogger,
     });
+    this._meetingAdmission = createMeetingRecordingAdmission({
+      getPolicy: () => this._audioFeaturePolicy.activeMeetingPolicy(),
+      resolveFeature: () =>
+        this.managedMeetingPolicy.isMeetingRecordingDisabled()
+          ? { success: false, code: "POLICY_MEETING_RECORDING_DISABLED" }
+          : this._audioFeaturePolicy.resolve("meeting"),
+      getNote: (id) => this.databaseManager.getNote(id),
+      getEvent: (id) => this.databaseManager.getCalendarEventById(id),
+      generation: () => tokenStore.getState().generation,
+      confirmInternal: async (owner, signal) => {
+        const parent = BrowserWindow.fromWebContents(owner);
+        if (!parent || parent.isDestroyed() || signal.aborted) return false;
+        // A meeting hotkey leaves the panel behind the call; the question must be seen.
+        if (parent === this.windowManager.controlPanelWindow) this.windowManager.showControlPanel();
+        const { response } = await require("electron").dialog.showMessageBox(parent, {
+          type: "question",
+          message: i18nMain.t("notes.meeting.internalAttendeesQuestion"),
+          buttons: [
+            i18nMain.t("notes.meeting.internalAttendeesConfirm"),
+            i18nMain.t("common.cancel"),
+          ],
+          defaultId: 1,
+          cancelId: 1,
+          signal,
+        });
+        return response === 0;
+      },
+      onRevoked: ({ owner, sessionId }, code, active) => {
+        if (active) this._stopMeetingForPolicy(code, sessionId);
+        if (!owner?.isDestroyed?.()) {
+          try {
+            owner?.send?.("meeting-recording-admission-revoked", { sessionId, code });
+          } catch (error) {
+            debugLogger.warn("Meeting admission owner unavailable", { error: error.message });
+          }
+        }
+      },
+    });
+    this.databaseManager.onCalendarEventsUpdated = (noteId) =>
+      this._meetingAdmission.recheck(noteId);
+    ipcMain.handle("check-meeting-recording-start", (event, options) =>
+      this._meetingAdmission.prepare(event.sender, options)
+    );
+    ipcMain.on("release-meeting-recording-start", (event, sessionId) =>
+      this._meetingAdmission.release(event.sender, sessionId)
+    );
+
+    this.windowManager.getMeetingAttendeePolicy = () =>
+      this._audioFeaturePolicy.activeMeetingPolicy();
     this.windowManager.getMeetingRecordingRefusal = () =>
       this._audioFeaturePolicy.failure("meeting");
     this.windowManager.resolveMeetingRecordingRefusal = () =>
@@ -7147,8 +9931,7 @@ class IPCHandlers {
     // Signed in, load the policy now (from cache when offline): an app started
     // to the tray has no control panel to fetch it, and the tray item, the
     // meeting hotkey, and calendar reminders all read this snapshot.
-    if (!tokenStore.get()) this._audioFeaturePolicy.update(guestAudioPolicy());
-    else void this._audioFeaturePolicy.resolve("meeting");
+    this._audioFeaturePolicy.update(this.effectivePolicyManager.getCurrent());
 
     registerProductHelpIpc({
       ipcMain,
@@ -7159,13 +9942,15 @@ class IPCHandlers {
           windowFor: (event) => BrowserWindow.fromWebContents(event.sender),
           authHeaderFor: getAuthHeaderFromWindow,
         }),
-        getPolicy: (options) => workspacePolicyManager.getPolicy(options),
-        peekPolicy: (options) => workspacePolicyManager.peekPolicy(options),
+        getPolicy: (options) =>
+          this.effectivePolicyManager.getPolicy({ ...options, accountId: getScope().accountId }),
+        peekPolicy: (options) =>
+          this.effectivePolicyManager.peekPolicy({ ...options, accountId: getScope().accountId }),
         getAuthGeneration: () => tokenStore.getState().generation,
         classifySnapshot: (snapshot) => remoteHelpPolicyState(snapshot, app.getVersion()),
         fallbackOnUnavailable: true,
       }),
-      getBasics: () => ({
+      getBasics: async () => ({
         // checkAccess reads the cached permission verdict; it never requests access.
         systemAudioPermission:
           process.platform === "darwin"
@@ -7179,7 +9964,7 @@ class IPCHandlers {
             : systemPreferences.getMediaAccessStatus("microphone"),
         accessibilityPermission:
           process.platform === "darwin"
-            ? systemPreferences.isTrustedAccessibilityClient(false)
+            ? (await this.clipboardManager.checkAccessibilityPermissions(true))
               ? "granted"
               : "not-granted"
             : "not-applicable",
@@ -7195,8 +9980,10 @@ class IPCHandlers {
             windowFor: (event) => BrowserWindow.fromWebContents(event.sender),
             authHeaderFor: getAuthHeaderFromWindow,
           }),
-          getPolicy: (options) => workspacePolicyManager.getPolicy(options),
-          peekPolicy: (options) => workspacePolicyManager.peekPolicy(options),
+          getPolicy: (options) =>
+            this.effectivePolicyManager.getPolicy({ ...options, accountId: getScope().accountId }),
+          peekPolicy: (options) =>
+            this.effectivePolicyManager.peekPolicy({ ...options, accountId: getScope().accountId }),
           getAuthGeneration: () => tokenStore.getState().generation,
         }),
         // The account bound to the credential in use, the same binding
@@ -7207,6 +9994,8 @@ class IPCHandlers {
             ...tokenStore.getState(),
             binding: accountScopeBinding.read(),
           }),
+        getSlackWindowTitle: (event) =>
+          this.windowManager?.agentWindow?.slackWindowTitle(event) ?? null,
         findContacts: (query) =>
           searchContacts(this.databaseManager.getContactLookupSources(), query),
         noteAttendees: createNoteAttendeesLookup({
@@ -7235,6 +10024,7 @@ class IPCHandlers {
       createEnterpriseAudioRequestResolver,
       createEnterpriseAudioConfigChangedError,
       enforcesEnterpriseTranscription,
+      enterpriseAudioBindingChanged,
     } = require("./enterpriseAudioRuntime");
     let audioRetirement = new AbortController();
     this._retireEnterpriseAudio = (required = false, reason = undefined) => {
@@ -7248,6 +10038,19 @@ class IPCHandlers {
     // doesn't retire the running work.
     const sameEnterpriseAudioScope = (previous, next) =>
       previous?.accountId === next.accountId && previous?.workspaceId === next.workspaceId;
+    // Personal uploads also have a workspace owner, even without an enterprise
+    // audio binding. Reconfirming the same personal workspace keeps them alive.
+    let dictationWorkspaceBinding;
+    const observeDictationWorkspace = (scope) => {
+      if (
+        !dictationWorkspaceBinding ||
+        !sameEnterpriseAudioScope(dictationWorkspaceBinding, scope)
+      ) {
+        dictationWorkspaceBinding?.controller.abort(createEnterpriseAudioConfigChangedError());
+        dictationWorkspaceBinding = { ...scope, controller: new AbortController() };
+      }
+      return dictationWorkspaceBinding.controller.signal;
+    };
     const enterpriseAudioStopReason = (previous, next) =>
       !previous
         ? undefined
@@ -7263,6 +10066,25 @@ class IPCHandlers {
       (sameEnterpriseAudioScope(this._enterpriseAudioOwner, snapshot)
         ? this._enterpriseAudioOwner
         : null);
+    const syncMeetingAudioGeneration = (snapshot) => {
+      const currentMeeting = this.getMeetingTranscriptionOptions?.();
+      if (
+        currentMeeting?.provider !== "enterprise-realtime" ||
+        !snapshot?.config ||
+        !sameEnterpriseAudioScope(currentMeeting.managedContext, snapshot)
+      )
+        return;
+      currentMeeting.managedContext = {
+        ...currentMeeting.managedContext,
+        generation: snapshot.config.generation,
+      };
+      if (currentMeeting.enterpriseConnection) {
+        currentMeeting.enterpriseConnection = {
+          ...currentMeeting.enterpriseConnection,
+          generation: snapshot.config.generation,
+        };
+      }
+    };
     const bindEnterpriseAudio = (binding) => {
       this._enterpriseAudioBinding = binding;
       if (binding?.config) this._enterpriseAudioOwner = binding;
@@ -7307,6 +10129,7 @@ class IPCHandlers {
           workspaceId: request.workspaceId,
           authGeneration: request.expectedAuthGeneration,
         };
+        observeDictationWorkspace(this._enterpriseAudioScope);
         return this.enterpriseIdentityManager.getConfig(request);
       },
     });
@@ -7318,6 +10141,15 @@ class IPCHandlers {
         scope.workspaceId === snapshot.workspaceId &&
         scope.authGeneration === snapshot.authGeneration
       );
+    };
+    // Give a confirmed personal scope the same freshness window as an enterprise config.
+    let personalDictationScope;
+    const rememberPersonalDictationScope = (scope) => {
+      personalDictationScope = {
+        ...scope,
+        revision: this._enterpriseAudioScopeRevision,
+        expiresAt: Date.now() + CONFIG_REFRESH_MS,
+      };
     };
     this.enterpriseIdentityManager = createEnterpriseIdentityManager({
       cachePath: path.join(app.getPath("userData"), "managed-enterprise-config.json"),
@@ -7344,18 +10176,30 @@ class IPCHandlers {
       },
       broadcast: (snapshot) => {
         if (!matchesEnterpriseAudioScope(snapshot)) return;
+        if (snapshot.code === "ENTERPRISE_REQUIRED") rememberPersonalDictationScope(snapshot);
+        else {
+          if (
+            personalDictationScope &&
+            sameEnterpriseAudioScope(personalDictationScope, snapshot)
+          ) {
+            dictationWorkspaceBinding?.controller.abort(createEnterpriseAudioConfigChangedError());
+            dictationWorkspaceBinding = undefined;
+          }
+          personalDictationScope = null;
+        }
         const old = continuedEnterpriseAudioBinding(snapshot);
         const required = enforcesEnterpriseTranscription(snapshot);
-        if (
+        const audioChanged =
           old &&
           (!sameEnterpriseAudioScope(old, snapshot) ||
-            old.generation !== snapshot.config?.generation)
-        )
+            enterpriseAudioBindingChanged(old, snapshot));
+        if (audioChanged)
           this._retireEnterpriseAudio(required, enterpriseAudioStopReason(old, snapshot));
         else if (!old && required) this._retireEnterpriseAudio(true);
-        if (snapshot.config)
+        if (snapshot.config) {
           bindEnterpriseAudio({ ...snapshot, generation: snapshot.config.generation });
-        else {
+          if (old && !audioChanged) syncMeetingAudioGeneration(snapshot);
+        } else {
           // A known enforced workspace whose config was evicted keeps failing closed.
           this._enterpriseAudioBinding = required ? snapshot : null;
           this._retireEnterpriseAudio(required);
@@ -7364,13 +10208,112 @@ class IPCHandlers {
       },
       logger: debugLogger,
     });
+    // Even callers that only use verbatim text cause this endpoint to run cleanup.
+    const dictationWorkspace = () => {
+      const databaseWorkspace = this.databaseManager.activeWorkspaceId;
+      const enterpriseWorkspace = this._enterpriseAudioScope?.workspaceId;
+      if (databaseWorkspace && enterpriseWorkspace && databaseWorkspace !== enterpriseWorkspace)
+        throw createEnterpriseAudioConfigChangedError();
+      return databaseWorkspace ?? enterpriseWorkspace ?? null;
+    };
+    const captureDictationWorkspace = () => {
+      try {
+        return observeDictationWorkspace({
+          accountId: getScope().accountId,
+          workspaceId: dictationWorkspace(),
+        });
+      } catch (error) {
+        // A disagreement at dispatch stays a refusal even if the scopes later agree.
+        return AbortSignal.abort(error);
+      }
+    };
+    const getDictationCleanupSignal = async (event, workspaceSignal) => {
+      workspaceSignal.throwIfAborted();
+      const { accountId, authGeneration, authenticated } = getScope();
+      const workspaceId = dictationWorkspace();
+      if (workspaceSignal !== observeDictationWorkspace({ accountId, workspaceId }))
+        throw createEnterpriseAudioConfigChangedError();
+      const revision = this._enterpriseAudioScopeRevision;
+      if (!authenticated && !workspaceId) return workspaceSignal;
+      if (!accountId) throw createEnterpriseAudioConfigChangedError();
+      if (
+        personalDictationScope &&
+        personalDictationScope.accountId === accountId &&
+        personalDictationScope.authGeneration === authGeneration &&
+        personalDictationScope.workspaceId === workspaceId &&
+        personalDictationScope.revision === revision &&
+        personalDictationScope.expiresAt > Date.now()
+      )
+        return workspaceSignal;
+
+      let personal = true;
+      if (workspaceId) {
+        try {
+          const cleanup = await this.enterpriseIdentityManager.resolveProvider({
+            accountId,
+            workspaceId,
+            expectedAuthGeneration: authGeneration,
+            authHeaders: await getAuthHeader(event),
+            inferenceScope: "dictationCleanup",
+            setupMode: "manual",
+          });
+          if (cleanup.managed)
+            throw Object.assign(new Error(i18nMain.t("common.managedPolicyConflict")), {
+              code: "PROVIDER_POLICY_CONFLICT",
+              messageKey: "common.managedPolicyConflict",
+            });
+          personal = false;
+        } catch (error) {
+          if (error.code !== "ENTERPRISE_REQUIRED") throw error;
+        }
+      } else {
+        // At sign-in and during a switch, a missing workspace can still be resolving.
+        if (await getEnterpriseAudioRequest(event, undefined, "load"))
+          throw createEnterpriseAudioConfigChangedError();
+      }
+      workspaceSignal.throwIfAborted();
+      const current = getScope();
+      if (
+        revision !== this._enterpriseAudioScopeRevision ||
+        workspaceId !== dictationWorkspace() ||
+        current.accountId !== accountId ||
+        current.authGeneration !== authGeneration ||
+        current.authenticated !== authenticated
+      )
+        throw createEnterpriseAudioConfigChangedError();
+      if (personal) {
+        rememberPersonalDictationScope({ accountId, workspaceId, authGeneration });
+        return workspaceSignal;
+      }
+      return AbortSignal.any([workspaceSignal, audioRetirement.signal]);
+    };
+    const transcribeAssemblyAiDictation = async (event, options) => {
+      options.signal.throwIfAborted();
+      const operation = this._productRequestContext.getStore();
+      const cleanupSignal = await getDictationCleanupSignal(
+        event,
+        operation.dictationWorkspaceAtDispatch
+      );
+      operation.dictationCleanupSignal = cleanupSignal;
+      const signal = AbortSignal.any([options.signal, cleanupSignal]);
+      signal.throwIfAborted();
+      try {
+        return await transcribeAssemblyAiRecording(
+          { ...options, signal, split: require("./ffmpegUtils").splitAudioFile },
+          proxyFetch
+        );
+      } finally {
+        // A transport can finish reading an already-buffered response after retirement.
+        signal.throwIfAborted();
+      }
+    };
     this.getEnterpriseAudioRequest = getEnterpriseAudioRequest;
     this.enterpriseAudioTransport = enterpriseAudioTransport;
     this.enterpriseAudioRuntime = createEnterpriseAudioRuntime({
       resolveProvider: async (request) => {
         const resolved = await this.enterpriseIdentityManager.resolveProvider(request);
         if (!resolved.managed) return resolved;
-        const snapshot = await workspacePolicyManager.getPolicy(request);
+        const snapshot = await this.effectivePolicyManager.getPolicy(request);
         if (!snapshot.success || (snapshot.managed && !snapshot.policy))
           throw Object.assign(new Error(i18nMain.t("common.policyUnresolved")), {
             code: "POLICY_UNRESOLVABLE",
@@ -7432,23 +10375,52 @@ class IPCHandlers {
       },
     });
     const resolveEnterpriseRuntime = async (event, provider, model, config = {}) => {
-      const manual = {
-        provider,
-        model,
-        apiKey: config.apiKey || "",
-        enterprise: require("./enterpriseProviderErrors").pickEnterpriseConfig(config),
-      };
       const context = config.managedContext;
-      if (!context) return manual;
+      let workspaceSignal;
+      if (provider === "anthropic") {
+        const active = getScope();
+        if (
+          context?.provider !== provider ||
+          active.accountId !== context.accountId ||
+          active.authGeneration !== context.authGeneration ||
+          dictationWorkspace() !== context.workspaceId
+        ) {
+          throw Object.assign(
+            new Error("Managed Anthropic requires the current workspace connection."),
+            {
+              code:
+                active.authGeneration !== context?.authGeneration
+                  ? "AUTH_CONTEXT_CHANGED"
+                  : "MANAGED_CONFIG_CHANGED",
+            }
+          );
+        }
+        // The binding of the current account and workspace, made again if a
+        // personal-to-managed change retired it, so switching away still stops this request.
+        workspaceSignal = observeDictationWorkspace({
+          accountId: context.accountId,
+          workspaceId: context.workspaceId,
+        });
+      }
+      if (!context)
+        return {
+          provider,
+          model,
+          apiKey: config.apiKey || "",
+          enterprise: require("./enterpriseProviderErrors").pickEnterpriseConfig(config),
+        };
       const authHeaders = await getAuthHeader(event);
+      workspaceSignal?.throwIfAborted();
       const resolved = await this.enterpriseIdentityManager.resolveProvider({
         accountId: context.accountId,
         workspaceId: context.workspaceId,
         expectedAuthGeneration: context.authGeneration,
         inferenceScope: context.inferenceScope,
-        setupMode: context.setupMode,
+        setupMode:
+          provider === "anthropic" && context.setupMode === "manual" ? "auto" : context.setupMode,
         authHeaders,
       });
+      workspaceSignal?.throwIfAborted();
       if (!resolved.managed) {
         throw Object.assign(
           new Error("Managed enterprise configuration changed. Retry the request."),
@@ -7456,14 +10428,31 @@ class IPCHandlers {
         );
       }
       if (
+        resolved.provider !== provider ||
         resolved.provider !== context.provider ||
-        resolved.generation !== context.generation ||
+        (provider !== "anthropic" && resolved.generation !== context.generation) ||
         resolved.version !== context.providerVersion
       ) {
         throw Object.assign(
           new Error("Managed enterprise configuration changed. Retry the request."),
           { code: "MANAGED_CONFIG_CHANGED" }
         );
+      }
+      if (provider === "anthropic") {
+        const selectedModel = model || resolved.model;
+        if (!resolved.config.allowedModels.includes(selectedModel))
+          throw Object.assign(new Error("Model is not allowed by workspace policy."), {
+            code: "MODEL_NOT_ALLOWED",
+          });
+        return {
+          provider,
+          model: selectedModel,
+          apiKey: "",
+          enterprise: {
+            anthropicRelay: resolved.anthropicRelay,
+            workspaceSignal: AbortSignal.any([workspaceSignal, resolved.anthropicRelay.signal]),
+          },
+        };
       }
       if (context.inferenceScope === "transcription") {
         const audio = await this.enterpriseAudioRuntime.resolve(
@@ -7560,7 +10549,7 @@ class IPCHandlers {
       };
     };
 
-    ipcMain.handle(
+    handleRemoteProduct(
       "managed-transcribe",
       serializeIpcError(
         async (event, { audioBuffer, fileName, mimeType, language, prompt, managed }) => {
@@ -7572,12 +10561,16 @@ class IPCHandlers {
               fileName: fileName || "audio.webm",
               contentType: mimeType || "audio/webm",
               prompt,
+              signal: await trackTranscriptionRoute({
+                transport: "managed",
+                provider: managed.provider,
+              }),
             }
           );
         }
       )
     );
-    const handleSttConfigRequest = createCloudConfigRequestHandler({
+    const fetchSttConfig = createCloudConfigRequestHandler({
       getApiUrl,
       getAuthHeader,
       proxyFetch,
@@ -7585,6 +10578,72 @@ class IPCHandlers {
       logger: debugLogger,
       configPath: "stt-config",
     });
+    // The account a bearer token belongs to, or null (cookie auth, signed out).
+    const bearerAccountId = (authHeader) => {
+      const state = tokenStore.getState();
+      if (!state.token || authHeader?.Authorization !== `Bearer ${state.token}`) return null;
+      return (
+        accountScopeBinding.resolveActiveAccountScope({
+          ...state,
+          binding: accountScopeBinding.read(),
+        })?.accountId ?? null
+      );
+    };
+    // What the last stt-config said about the hosted Fourier pilot, for the
+    // account it was fetched under. The renderer keeps an opt-in after the
+    // server withdraws the pilot (so a restored pilot resumes it), and history
+    // retries and voice drafts don't read stt-config, so main only asks for the
+    // model while the pilot is still offered. Mirrors fourierPreferenceKey.
+    let fourierOffer = null;
+    let fourierOfferRefresh = null;
+    const offeredFourierAccount = (config) =>
+      config?.success &&
+      !config.managed &&
+      typeof config.optionalBatchModelAccount === "string" &&
+      config.optionalBatchModels?.some(
+        (model) => model?.id === FOURIER_MODEL && model.languages?.includes("en")
+      )
+        ? config.optionalBatchModelAccount
+        : null;
+    const handleSttConfigRequest = async (event) => {
+      const fetchedFor = bearerAccountId(await getAuthHeader(event));
+      const config = await fetchSttConfig(event);
+      if (
+        config?.success &&
+        fetchedFor &&
+        bearerAccountId(await getAuthHeader(event)) === fetchedFor
+      ) {
+        fourierOffer = {
+          accountId: fetchedFor,
+          offered: offeredFourierAccount(config) === fetchedFor,
+          at: Date.now(),
+        };
+      }
+      return config;
+    };
+    const fourierDictationFields = (accountId, language, authHeader, event) => {
+      if (!accountId) return {};
+      const drop = (reason) => {
+        debugLogger.debug("Fourier pilot not requested", { reason }, "transcription");
+        return {};
+      };
+      if (language?.toLowerCase().split(/[-_]/)[0] !== "en") return drop("language");
+      if (bearerAccountId(authHeader) !== accountId) return drop("account");
+      const offer = fourierOffer?.accountId === accountId ? fourierOffer : null;
+      const age = offer ? Date.now() - offer.at : Infinity;
+      // Recheck in the background, so the next request follows a withdrawal or
+      // a restored pilot without holding this upload up.
+      if (age > FOURIER_OFFER_RECHECK_MS && event && !fourierOfferRefresh) {
+        fourierOfferRefresh = handleSttConfigRequest(event)
+          .catch(() => {})
+          .finally(() => {
+            fourierOfferRefresh = null;
+          });
+      }
+      if (!offer || age > FOURIER_OFFER_MAX_AGE_MS) return drop("offer-unknown");
+      if (!offer.offered) return drop("not-offered");
+      return { model: FOURIER_MODEL, language: "en" };
+    };
     const handleNoteRecordingConfigRequest = createCloudConfigRequestHandler({
       getApiUrl,
       getAuthHeader,
@@ -7594,7 +10653,7 @@ class IPCHandlers {
       configPath: "note-recording-config",
     });
 
-    ipcMain.handle("cloud-transcribe", async (event, audioBuffer, opts = {}) => {
+    handleRemoteProduct("cloud-transcribe", async (event, audioBuffer, opts = {}) => {
       const sender = event.sender;
       const senderId = sender.id;
       const requestId = crypto.randomUUID();
@@ -7615,6 +10674,7 @@ class IPCHandlers {
         const multipartFields = {
           source: "dictation",
           language: opts.language,
+          ...fourierDictationFields(opts.fourierAccount, opts.language, authHeader, event),
           prompt: opts.prompt,
           sendLogs: opts.sendLogs,
           clientType: "desktop",
@@ -7715,9 +10775,18 @@ class IPCHandlers {
 
     ipcMain.on("cloud-transcribe-cancel", (event) => {
       this._cloudTranscriptionRequests.cancelSender(event.sender.id);
+      for (const [controller, operation] of this._productRequests) {
+        if (
+          Number.isInteger(operation.liveDictationSenderId) &&
+          operation.liveDictationSenderId === event.sender.id
+        )
+          controller.abort(
+            Object.assign(createAbortError("Cancelled"), { code: "TRANSCRIPTION_CANCELLED" })
+          );
+      }
     });
 
-    ipcMain.handle("cloud-health-check", async () => {
+    handleRemoteProduct("cloud-health-check", async () => {
       const apiUrl = getApiUrl();
       if (!apiUrl) {
         return {
@@ -7746,27 +10815,58 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("retry-transcription", async (event, id, settings) => {
+    handleProduct("retry-transcription", async (event, id, settings) => {
+      // The account, not its token: a rotated token is the same owner, and a
+      // local retry needs no sign-in at all.
+      const accountId = this.databaseManager.activeAccountId;
+      const assertRetryCurrent = () => {
+        if (this.databaseManager.activeAccountId !== accountId) {
+          throw Object.assign(
+            new Error("Authentication context changed during transcription retry"),
+            {
+              code: "AUTH_CONTEXT_CHANGED",
+            }
+          );
+        }
+      };
+      const recording = this.databaseManager.getTranscriptionById(id);
+      if (!recording) {
+        return { success: false, error: "Audio file not found" };
+      }
       const buffer = this.audioStorageManager.getAudioBuffer(id);
       if (!buffer) return { success: false, error: "Audio file not found" };
       let providerErrorContext = null;
       try {
         let result;
-        const preferredLanguage = settings?.preferredLanguage;
+        const preferredLanguage =
+          recording.route_kind === "translation"
+            ? settings?.translationSourceLanguage
+            : settings?.preferredLanguage;
         const language =
           preferredLanguage && preferredLanguage !== "auto"
             ? preferredLanguage.split("-")[0]
             : undefined;
-        const { resolveTranscriptionRoute } = await import("./transcriptionRoute.ts");
+        const { resolveTranscriptionRoute, batchTranscriptionHttpError } =
+          await import("./transcriptionRoute.ts");
+        assertRetryCurrent();
         const { convertBufferToWav, isWavFormat } = require("./ffmpegUtils");
         // Renderer pre-flight owns policy; retry re-routes stored audio through
         // whatever is selected NOW.
         const route = resolveTranscriptionRoute({
-          settings: settings || {},
+          settings: { ...settings, preferredLanguage },
+          policy: productPolicyState(this.effectivePolicyManager.getCurrent(), app.getVersion()),
           providers: transcriptionProviderBaseUrls(),
           managed: settings?.managed,
-          request: { effectiveLanguage: language },
         });
+        const usesCloud =
+          route.transport !== "managed" &&
+          route.transport !== "local" &&
+          route.provider !== "self-hosted" &&
+          settings?.cloudTranscriptionMode === "openwhispr";
+        const signal = await trackTranscriptionRoute(
+          usesCloud ? { transport: "cloud" } : route,
+          settings?.transcriptionMode
+        );
 
         // An error route is fatal unless OpenWhispr cloud is selected — a
         // leftover BYOK misconfiguration must not block the cloud pipeline.
@@ -7799,6 +10899,7 @@ class IPCHandlers {
 
         if (route.transport === "managed") {
           const transcription = await transcribeManagedAudio(event, route, {
+            signal,
             audioBuffer: buffer,
             fileName: "audio.webm",
             contentType: "audio/webm",
@@ -7818,8 +10919,10 @@ class IPCHandlers {
             formData.append("language", route.language);
           }
 
+          // Retries re-run dictation audio through dictation's server.
           const response = await proxyFetch(route.endpoint, {
             method: "POST",
+            ...selfHostedRequest("dictation", route),
             body: formData,
           });
           if (!response.ok) {
@@ -7852,24 +10955,28 @@ class IPCHandlers {
             result = await this.parakeetManager.transcribeLocalParakeet(buffer, {
               model,
               language,
+              signal,
             });
           } else if (this.whisperManager?.serverManager?.isAvailable?.()) {
             const vadOptions = this._resolveWhisperVadOptions("noteRecording");
-            result = await this.whisperManager.transcribeLocalWhisper(buffer, {
-              model: settings.whisperModel,
-              language,
-              ...vadOptions,
-            });
+            result = await transcribeWithDictionary(
+              this.whisperManager,
+              buffer,
+              { model: settings.whisperModel, language, ...vadOptions, signal },
+              this._getDictionaryTiers()
+            );
           }
-        } else if (settings?.cloudTranscriptionMode === "openwhispr") {
+        } else if (usesCloud) {
           const win = BrowserWindow.fromWebContents(event.sender);
           if (win) {
             const authHeader = await getAuthHeaderFromWindow(win);
+            assertRetryCurrent();
             if (Object.keys(authHeader).length) {
               const apiUrl = getApiUrl();
               if (apiUrl) {
                 const multipartFields = {
-                  language,
+                  language: getCloudTranscriptionLanguageHint(language),
+                  ...fourierDictationFields(settings.fourierAccount, language, authHeader, event),
                   clientType: "desktop",
                   source: "dictation",
                   appVersion: app.getVersion(),
@@ -7877,6 +10984,7 @@ class IPCHandlers {
                 };
                 if (buffer.length > CLOUD_INLINE_LIMIT) {
                   const { text, warning } = await chunkedCloudTranscribe({
+                    signal,
                     buffer,
                     apiUrl,
                     policyHeaders: withPolicyHeaders(authHeader),
@@ -7897,7 +11005,9 @@ class IPCHandlers {
                     boundary,
                     withPolicyHeaders(authHeader),
                     {
-                      signal: AbortSignal.timeout(CLOUD_UPLOAD_TIMEOUT_MS),
+                      signal: AbortSignal.any(
+                        [signal, AbortSignal.timeout(CLOUD_UPLOAD_TIMEOUT_MS)].filter(Boolean)
+                      ),
                       session: getInlineCloudUploadSession(),
                     }
                   );
@@ -7914,6 +11024,7 @@ class IPCHandlers {
         } else if (route.transport === "proxied" && route.provider === "tinfoil") {
           // Attested transport, so this can't reuse the generic fetch below.
           const { text, model } = await transcribeWithTinfoil({
+            signal,
             audioBuffer: buffer,
             fileName: "audio.webm",
             contentType: "audio/webm",
@@ -7921,6 +11032,15 @@ class IPCHandlers {
             apiKey: this.environmentManager.getTinfoilKey(),
           });
           result = { text, source: "tinfoil", model };
+        } else if (route.transport === "proxied" && route.provider === "zoom") {
+          const { text } = await transcribeZoomScribeRoute({
+            signal,
+            apiKey: this.environmentManager.getZoomScribeKey(),
+            audioBuffer: buffer,
+            model: route.model,
+            language: route.language,
+          });
+          result = { text, source: "zoom", model: route.model };
         } else if (route.transport === "proxied" && route.provider === "corti") {
           // Corti uses OAuth + an interaction-based REST flow, so it can't use
           // the generic fetch below.
@@ -7934,6 +11054,7 @@ class IPCHandlers {
           }
           const { transcribeAudio } = require("./cortiTranscription");
           const { text } = await transcribeAudio({
+            signal,
             environment: route.cortiEnvironment,
             tenant: route.cortiTenant,
             clientId,
@@ -7942,11 +11063,24 @@ class IPCHandlers {
             language: route.language,
           });
           result = { text, source: "corti", model: route.model };
+        } else if (route.transport === "proxied" && route.provider === "sarvam") {
+          const { text, warning } = await transcribeWithSarvam({
+            sarvamMode: settings.sarvamMode,
+            audioBuffer: buffer,
+            model: route.model,
+            language: route.language,
+            keyterms: settings.keyterms,
+            apiKey: this.environmentManager.getSarvamKey(),
+            signal,
+            fetchImpl: proxyFetch,
+          });
+          result = { text, warning, source: "sarvam", model: route.model };
         } else if (route.transport === "proxied" && route.provider === "gemini") {
           if (route.sizeCapBytes && buffer.byteLength > route.sizeCapBytes) {
             throw new Error(byokSizeCapError(route.sizeCapBytes));
           }
           const { text } = await transcribeWithGemini({
+            signal,
             audioBuffer: buffer,
             model: route.model,
             contentType: "audio/webm",
@@ -7954,6 +11088,41 @@ class IPCHandlers {
             apiKey: this.environmentManager.getGeminiKey(),
           });
           result = { text, source: "gemini", model: route.model };
+        } else if (route.transport === "proxied" && route.provider === "assemblyai") {
+          const { text, cleanedText } = await transcribeAssemblyAiDictation(event, {
+            signal,
+            audioBuffer: buffer,
+            durationSeconds: recording.audio_duration_ms / 1000,
+            contentType: isWavFormat(buffer) ? "audio/wav" : "audio/webm",
+            language: route.language,
+            keyterms: settings?.keyterms,
+            apiKey: this.environmentManager.getAssemblyAIKey(),
+          });
+          result = { text, cleanedText, source: "assemblyai", model: route.model };
+        } else if (route.transport === "proxied" && route.provider === "elevenlabs") {
+          // No size check: the cap is the upload screen's, not ElevenLabs', and dictation
+          // already sent this recording once at this size.
+          const { text } = await transcribeElevenLabsSpeech({
+            signal,
+            audioBuffer: buffer,
+            model: route.model,
+            fileName: "audio.webm",
+            contentType: "audio/webm",
+            language: route.language,
+            apiKey: this.environmentManager.getElevenlabsKey(),
+          });
+          result = { text, source: "elevenlabs", model: route.model };
+        } else if (route.transport === "proxied" && route.provider === "cohere") {
+          const { text } = await transcribeCohereSpeech({
+            signal,
+            audioBuffer: buffer,
+            model: route.model,
+            fileName: "audio.webm",
+            contentType: "audio/webm",
+            language: route.language,
+            apiKey: this.environmentManager.getCohereKey(),
+          });
+          result = { text, source: "cohere", model: route.model };
         } else {
           // mistral/xai have no OpenAI-compatible endpoint — main talks to them
           // directly; everything else consumes the route endpoint as-is.
@@ -7973,7 +11142,9 @@ class IPCHandlers {
                   ? this.environmentManager.getCustomTranscriptionKey()
                   : route.auth.keyRef === "groq"
                     ? this.environmentManager.getGroqKey()
-                    : this.environmentManager.getOpenAIKey();
+                    : route.auth.keyRef === "openrouter"
+                      ? this.environmentManager.getOpenrouterKey()
+                      : this.environmentManager.getOpenAIKey();
           if (!apiKey && provider !== "custom") {
             throw providerError(PROVIDER_ERROR_CODES.KEY_MISSING, {
               provider: transcriptionProviderName(provider),
@@ -7991,7 +11162,7 @@ class IPCHandlers {
           let uploadName = "audio.webm";
           if (provider === "custom" && buffer.length && !isWavFormat(buffer)) {
             try {
-              const wavBuffer = await convertBufferToWav(buffer);
+              const wavBuffer = await convertBufferToWav(buffer, { signal });
               // Match fresh dictation: PCM expansion must not break an upload
               // that the endpoint could accept in its original container.
               if (wavBuffer.length <= route.sizeCapBytes) {
@@ -8008,6 +11179,7 @@ class IPCHandlers {
             }
           }
 
+          assertRetryCurrent();
           const formData = new FormData();
           formData.append("file", new Blob([uploadBuffer], { type: uploadType }), uploadName);
           if (provider === "xai") {
@@ -8020,6 +11192,8 @@ class IPCHandlers {
             formData.append("model", route.model);
             if (route.language) formData.append("language", route.language);
           }
+          const requestsSegments = supportsWhisperSegments(provider, route.model);
+          if (requestsSegments) formData.append("response_format", "verbose_json");
           const headers = {};
           if (provider === "mistral") {
             headers["x-api-key"] = apiKey;
@@ -8039,29 +11213,52 @@ class IPCHandlers {
               status: response.status,
               body: redactProviderBody(errorText),
             });
-            throw providerHttpError({
-              ...providerErrorContext,
-              status: response.status,
-              body: errorText,
-              headers: response.headers,
-            });
+            throw Object.assign(
+              providerHttpError({
+                ...providerErrorContext,
+                status: response.status,
+                body: errorText,
+                headers: response.headers,
+              }),
+              batchTranscriptionHttpError(response.status, endpoint)
+            );
           }
           const data = await response.json();
-          result = { text: data?.text, source: provider, model: route.model };
+          result = {
+            text: requestsSegments ? dropNoSpeechSegments(data) : data?.text,
+            source: provider,
+            model: route.model,
+          };
         }
 
+        assertRetryCurrent();
         if (result?.success === false) {
           throw localTranscriptionFailure(result);
         }
         if (!result) {
           return { success: false, error: "No transcription engine available" };
         }
-        if (!result.text) {
+        // ElevenLabs Scribe answers silence with "[pause]" instead of nothing.
+        if (!result.text || result.text.trim() === SCRIBE_SILENCE_MARKER) {
           throw Object.assign(new Error("No speech detected in audio"), {
             code: "NO_SPEECH_DETECTED",
           });
         }
 
+        const operation = this._productRequestContext.getStore();
+        operation.signal.throwIfAborted();
+        // A token rotated mid-decode leaves the verdict loading until its own lands.
+        let snapshot = this.effectivePolicyManager.getCurrent();
+        if (snapshot.status === "loading") {
+          snapshot = await this.refreshEffectivePolicy(event);
+          operation.signal.throwIfAborted();
+          assertRetryCurrent();
+        }
+        if (!productOperationAllowed(snapshot, app.getVersion(), operation.channel, operation.args))
+          throw Object.assign(new Error("Blocked by device policy"), {
+            code: "DEVICE_POLICY_BLOCKED",
+          });
+        operation.dictationCleanupSignal?.throwIfAborted();
         this.databaseManager.updateTranscriptionText(id, result.text, result.text);
         this.databaseManager.updateTranscriptionStatus(id, "completed");
         const providerName = result.source || "local";
@@ -8076,7 +11273,14 @@ class IPCHandlers {
         const updated = this.databaseManager.getTranscriptionById(id);
         if (updated) {
           setImmediate(() => {
-            broadcastToWindows("transcription-updated", updated);
+            if (
+              this.databaseManager.activeAccountId !== accountId ||
+              operation.dictationCleanupSignal?.aborted
+            )
+              return;
+            const transcription = this.databaseManager.getTranscriptionById(id);
+            if (!transcription) return;
+            broadcastToWindows("transcription-updated", transcription);
             // A row that just reached "completed" is newly eligible.
             void this._ensureAnalyticsHistoryBackfilled();
           });
@@ -8087,6 +11291,7 @@ class IPCHandlers {
           success: true,
           transcription: updated,
           ...(result.warning ? { warning: result.warning } : {}),
+          ...(result.cleanedText ? { cleanedText: result.cleanedText } : {}),
         };
       } catch (rawError) {
         const error = providerErrorContext
@@ -8110,6 +11315,8 @@ class IPCHandlers {
     });
 
     let meetingTranscriptionStartInProgress = false;
+    // A start's remote connect (and its retries), before any stream is published.
+    let meetingRemoteConnectInProgress = false;
     let meetingTranscriptionPrepareInProgress = false;
     let meetingTranscriptionPreparePromise = null;
 
@@ -8203,22 +11410,138 @@ class IPCHandlers {
         .join(" ")
         .trim();
 
-    const storeMeetingDiarizationSegment = (text, source, timestamp, micSuppression = null) => {
-      meetingDiarizationSegments.push({
+    const storeMeetingDiarizationSegment = (
+      text,
+      source,
+      timestamp,
+      micSuppression = null,
+      timestampIsSpeechStart = true,
+      endTimestamp = null
+    ) => {
+      const segment = {
         text,
         source,
         timestamp,
+        ...(timestampIsSpeechStart === false ? { timestampIsSpeechStart: false } : {}),
+        ...(endTimestamp !== null ? { endTimestamp } : {}),
         committedAt: Date.now(),
         suppressionReason: source === "mic" ? micSuppression?.reason || null : null,
         hasBleedEvidence: source === "mic" ? !!micSuppression?.hasBleedEvidence : false,
         likelyRenderBleed: source === "mic" ? !!micSuppression?.likelyRenderBleed : false,
+      };
+      // Local decoding and cloud finals can both arrive after speaker identification.
+      if (source === "system" && timestamp != null) {
+        const heard =
+          endTimestamp == null
+            ? pickIdentificationForPoint(meetingLiveIdentifications, timestamp)
+            : pickSpeakerForRange(meetingLiveIdentifications, timestamp, endTimestamp);
+        if (heard) labelRowAsHeard(segment, heard);
+      }
+      meetingDiarizationSegments.push(segment);
+    };
+
+    const labelRowAsHeard = (segment, heard) => {
+      if (!canAutoRelabelSpeaker(segment)) return;
+      // Another speaker's name must never stay on a row that turned out to be someone else.
+      const keptName = segment.speaker === heard.speakerId ? segment.speakerName : undefined;
+      const speakerName = heard.displayName ?? keptName;
+      applyConfirmedSpeaker(segment, {
+        speaker: heard.speakerId,
+        speakerName,
+        speakerIsPlaceholder: false,
       });
+      if (speakerName == null) delete segment.speakerName;
+    };
+
+    const applyLiveIdentificationToRows = (identification) => {
+      meetingLiveIdentifications = pruneIdentifications(
+        [...meetingLiveIdentifications, identification],
+        identification.endTime,
+        identification.retainFromTime
+      );
+
+      for (const seg of meetingDiarizationSegments) {
+        if (seg.source !== "system" || seg.timestamp == null) continue;
+
+        if (seg.endTimestamp != null) {
+          // Ranged rows go to whoever was heard longest in their own audio. Only rows in
+          // this identification's audio can change; re-picking the rest would let a label
+          // flip as old identifications age out.
+          if (
+            rangeOverlapMs(
+              seg.timestamp,
+              seg.endTimestamp,
+              identification.startTime,
+              identification.endTime
+            ) <= 0
+          ) {
+            continue;
+          }
+          if (
+            !retroactiveMayMoveRangedRow(
+              seg,
+              seg.timestamp,
+              seg.endTimestamp,
+              identification,
+              meetingLiveIdentifications
+            )
+          ) {
+            continue;
+          }
+          const heard = pickSpeakerForRange(
+            meetingLiveIdentifications,
+            seg.timestamp,
+            seg.endTimestamp
+          );
+          if (heard && rangedLabelChanges(seg, heard)) labelRowAsHeard(seg, heard);
+          continue;
+        }
+
+        if (seg.timestamp < identification.startTime || seg.timestamp > identification.endTime) {
+          continue;
+        }
+        if (!seg.speaker || seg.speakerIsPlaceholder) {
+          applyConfirmedSpeaker(seg, {
+            speaker: identification.speakerId,
+            speakerName: identification.displayName || seg.speakerName,
+            speakerIsPlaceholder: false,
+          });
+        } else if (takesRowFromOtherSpeaker(seg, seg.timestamp, identification)) {
+          labelRowAsHeard(seg, {
+            speakerId: identification.speakerId,
+            displayName: identification.displayName ?? null,
+          });
+        }
+      }
+    };
+
+    const remapMergedSpeakers = (merges) => {
+      for (const { keep, remove, displayName } of merges) {
+        for (const seg of meetingDiarizationSegments) {
+          if (seg.speaker === remove) {
+            seg.speaker = keep;
+            if (displayName) seg.speakerName = displayName;
+          }
+        }
+        // Local rows stored after the merge are labelled from these, and the removed id no longer exists.
+        meetingLiveIdentifications = meetingLiveIdentifications.map((identification) =>
+          identification.speakerId === remove
+            ? {
+                ...identification,
+                speakerId: keep,
+                ...(displayName ? { displayName } : {}),
+              }
+            : identification
+        );
+      }
     };
 
     const sendMeetingFinalSegment = ({
       text,
       source,
       timestamp,
+      timestampIsSpeechStart = true,
+      endTimestamp = null,
       micSuppression = null,
       send = null,
       includeInLocalTranscript = false,
@@ -8227,7 +11550,14 @@ class IPCHandlers {
         appendMeetingLocalTranscript(text);
       }
 
-      storeMeetingDiarizationSegment(text, source, timestamp, micSuppression);
+      storeMeetingDiarizationSegment(
+        text,
+        source,
+        timestamp,
+        micSuppression,
+        timestampIsSpeechStart,
+        endTimestamp
+      );
 
       if (send) {
         send("meeting-transcription-segment", {
@@ -8235,6 +11565,7 @@ class IPCHandlers {
           source,
           type: "final",
           timestamp,
+          ...(endTimestamp !== null ? { endTimestamp } : {}),
         });
       }
     };
@@ -8337,29 +11668,49 @@ class IPCHandlers {
       schedulePendingMicFinalFlush();
     };
 
+    const meetingClockByPcm = new WeakMap();
+    const finishMeetingPcm = async (stream) => {
+      if (!stream.closed) {
+        await new Promise((resolve) => {
+          stream.once("close", resolve);
+          stream.end();
+        });
+      }
+      if (stream.errored) {
+        fs.unlink(stream.path, () => {});
+        return null;
+      }
+      return stream.path;
+    };
+
     const captureMeetingDiarizationState = async () => {
-      const systemPcmPath = meetingDiarizationPath;
+      let systemPcmPath = null;
       const systemStartedAt = meetingDiarizationStartedAt;
-      const micPcmPath = meetingMicDiarizationPath;
+      let micPcmPath = null;
       const micStartedAt = meetingMicDiarizationStartedAt;
+      const captureClocks = {
+        mic: meetingClockByPcm.get(meetingMicDiarizationStream),
+        system: meetingClockByPcm.get(meetingDiarizationStream),
+      };
       const systemAudioHeard = meetingSystemAudioHeard;
       const diarizationSegments = meetingDiarizationSegments;
       const retractedSegments = meetingRetractedMicSegments;
-      if (meetingDiarizationStream) {
-        await new Promise((resolve) => meetingDiarizationStream.end(resolve));
-        meetingDiarizationStream = null;
+      const systemStream = meetingDiarizationStream;
+      const micStream = meetingMicDiarizationStream;
+      meetingDiarizationStream = null;
+      meetingMicDiarizationStream = null;
+      if (systemStream) {
+        systemPcmPath = await finishMeetingPcm(systemStream);
       }
-      if (meetingMicDiarizationStream) {
-        await new Promise((resolve) => meetingMicDiarizationStream.end(resolve));
-        meetingMicDiarizationStream = null;
+      if (micStream) {
+        micPcmPath = await finishMeetingPcm(micStream);
       }
-      meetingDiarizationPath = null;
       meetingDiarizationStartedAt = null;
-      meetingMicDiarizationPath = null;
       meetingMicDiarizationStartedAt = null;
       meetingSystemAudioHeard = false;
       meetingSystemAudioHandover.reset();
       meetingDiarizationSegments = [];
+      meetingLiveIdentifications = [];
       meetingRetractedMicSegments = [];
       const { pcmPath, startedAt, diarizedSource, cleanupPcmPaths } = resolveDiarizationInput({
         systemPcmPath,
@@ -8375,12 +11726,15 @@ class IPCHandlers {
         diarizationPcmPath: pcmPath,
         diarizationSegments,
         retractedSegments,
-        diarizationStartedAt: startedAt,
+        diarizationStartedAt: captureClocks[diarizedSource]?.firstSampleAt ?? startedAt,
         diarizedSource,
+        captureClock: captureClocks[diarizedSource],
       };
     };
 
     const attachMeetingStreamingHandlers = (streaming, win, source) => {
+      // Deepgram's audio range can begin before its first spoken word.
+      const timestampIsSpeechStart = !(streaming instanceof DeepgramStreaming);
       const send = (channel, data) => {
         if (!win || win.isDestroyed()) {
           debugLogger.error("Meeting segment send failed: window unavailable", {
@@ -8404,6 +11758,13 @@ class IPCHandlers {
       streaming.onFinalTranscript = (text, timestamp) => {
         const segments = streaming.completedSegments;
         const latestSegment = segments.length > 0 ? segments[segments.length - 1] : text;
+        if (
+          isWrongScriptFragment(latestSegment, fragmentFilterLanguages(meetingConnectionOptions))
+        ) {
+          debugLogger.debug("Dropping wrong-script meeting fragment", { source });
+          send("meeting-transcription-segment", { text: "", source, type: "partial" });
+          return;
+        }
         let micSuppression = null;
         if (source === "mic") {
           micSuppression = shouldSuppressMicTranscriptSegment(timestamp, Date.now());
@@ -8477,6 +11838,7 @@ class IPCHandlers {
                 text: latestSegment,
                 source,
                 timestamp,
+                timestampIsSpeechStart,
                 micSuppression,
                 send,
               }),
@@ -8488,6 +11850,7 @@ class IPCHandlers {
           text: latestSegment,
           source,
           timestamp,
+          timestampIsSpeechStart,
           micSuppression,
           send,
         });
@@ -8496,15 +11859,27 @@ class IPCHandlers {
         send("meeting-transcription-error", error.message);
       };
       const recoverConnection = async (error, restoreOldOnFailure) => {
+        const options = meetingConnectionOptions;
+        const current = source === "mic" ? this._meetingMicStreaming : this._meetingSystemStreaming;
+        if (meetingConnectionWin !== win || current !== streaming) return;
         let recovered = false;
-        try {
-          recovered = await reconnectMeetingStreams({ restoreOldOnFailure });
-        } catch (reconnectError) {
-          debugLogger.error("Meeting stream recovery failed unexpectedly", {
-            error: reconnectError.message,
-          });
+        // A fatal provider error (refused key, used-up quota) fails every reconnect
+        // the same way, and each successful handshake would reset the retry count.
+        if (!error?.fatal) {
+          try {
+            recovered = await reconnectMeetingStreams({ restoreOldOnFailure });
+          } catch (reconnectError) {
+            debugLogger.error("Meeting stream recovery failed unexpectedly", {
+              error: reconnectError.message,
+            });
+          }
         }
-        if (!recovered && !meetingFatalErrorSent) {
+        if (
+          !recovered &&
+          meetingConnectionWin === win &&
+          meetingConnectionOptions === options &&
+          !meetingFatalErrorSent
+        ) {
           meetingFatalErrorSent = true;
           send(
             "meeting-transcription-fatal-error",
@@ -8529,33 +11904,29 @@ class IPCHandlers {
       meetingReconnectReplaySources = new Set();
     };
 
-    const sendMeetingStreamingAudio = (streaming, buffer, capturedAt = null) => {
-      const firstSampleAt = streaming.audioBytesSent === 0 ? capturedAt : null;
-      const sent = streaming.sendAudio(buffer);
-      if (
-        sent &&
-        streaming.isConnected &&
-        firstSampleAt !== null &&
-        streaming.sessionStartedAt != null
-      ) {
-        // Deepgram/Corti time segments from the first PCM sample, which can
-        // precede a replacement socket's creation when replaying recovery audio.
-        streaming.sessionStartedAt = firstSampleAt;
-      }
-      return sent;
-    };
-
     const queueMeetingReconnectAudio = (source, buffer, capturedAt = null) => {
       if (!meetingReconnectReplaySources.has(source)) return;
       const copy = Buffer.from(buffer);
       const queue = meetingReconnectAudioBuffers[source];
-      queue.push({ buffer: copy, capturedAt });
+      // A chunk with no capture time is queued within a third of a second of its
+      // capture, and the replay must time it from then rather than from the hand-over.
+      queue.push({ buffer: copy, capturedAt: capturedAt ?? Date.now() });
       meetingReconnectAudioBytes[source] += copy.length;
       while (
         meetingReconnectAudioBytes[source] > MEETING_RECONNECT_BUFFER_MAX_BYTES &&
         queue.length > 1
       ) {
         meetingReconnectAudioBytes[source] -= queue.shift().buffer.length;
+        meetingTranscriptIncomplete = true;
+      }
+    };
+
+    // A client that queues what it takes still holds some of it when its session ends
+    // unasked. That audio leads the replay, or it would reach no session.
+    const requeueUnsentMeetingAudio = (source, streaming) => {
+      if (!meetingReconnectReplaySources.has(source)) return;
+      for (const { buffer, capturedAt } of streaming?.takeUnsentAudio?.() ?? []) {
+        queueMeetingReconnectAudio(source, buffer, capturedAt);
       }
     };
 
@@ -8594,6 +11965,15 @@ class IPCHandlers {
           return false;
         }
 
+        // A reconnect clears the count only once its sockets have stayed up: a provider
+        // that accepts every handshake and then fails again would otherwise reconnect forever.
+        if (
+          meetingReconnectedAt &&
+          Date.now() - meetingReconnectedAt >= MEETING_RECONNECT_STABLE_MS
+        ) {
+          meetingReconnectCount = 0;
+          meetingReconnectedAt = 0;
+        }
         if (meetingReconnectCount >= MAX_MEETING_RECONNECTS) {
           debugLogger.error("Meeting reconnect limit reached", { count: meetingReconnectCount });
           return false;
@@ -8607,16 +11987,66 @@ class IPCHandlers {
           ...(!oldMic?.isConnected ? ["mic"] : []),
           ...(oldSystem && !oldSystem.isConnected ? ["system"] : []),
         ]);
+        requeueUnsentMeetingAudio("mic", oldMic);
+        requeueUnsentMeetingAudio("system", oldSystem);
         let newMic = null;
         let newSystem = null;
+        const discardReplacements = () => {
+          newMic?.disconnect({ commit: false }).catch(() => {});
+          newSystem?.disconnect({ commit: false }).catch(() => {});
+        };
+        const isCurrent = () => {
+          if (
+            cancelMeetingReconnect !== discardReplacements ||
+            meetingConnectionOptions !== options ||
+            meetingConnectionWin !== win
+          )
+            return false;
+          if (
+            options.provider === "sarvam-realtime" &&
+            meetingConnectionKey !== getMeetingConnectionKey(options)
+          ) {
+            this._stopMeetingForPolicy("sarvamCredentialChanged", undefined, "error");
+            return false;
+          }
+          return true;
+        };
+        cancelMeetingReconnect = discardReplacements;
 
         try {
           const tokenEvent = { sender: win.webContents };
-          const currentOptions = await resolveEnterpriseMeetingOptions(tokenEvent, options);
-          if (
-            getMeetingConnectionKey(currentOptions, credentialGeneration) !==
-            getMeetingConnectionKey(options, credentialGeneration)
-          ) {
+          const retryOnSyncedGeneration = async (fn) => {
+            const startedGeneration = options.managedContext?.generation;
+            try {
+              return await fn();
+            } catch (error) {
+              if (
+                options.provider === "enterprise-realtime" &&
+                (error?.code === "AUTH_CONTEXT_CHANGED" ||
+                  error?.code === "MANAGED_CONFIG_CHANGED") &&
+                options.managedContext?.generation !== startedGeneration &&
+                isCurrent()
+              ) {
+                return await fn();
+              }
+              throw error;
+            }
+          };
+          const currentOptions = await retryOnSyncedGeneration(async () => {
+            const resolved = await resolveEnterpriseMeetingOptions(tokenEvent, options);
+            if (
+              options.provider === "enterprise-realtime" &&
+              resolved.provider === "enterprise-realtime" &&
+              getMeetingConnectionKey(resolved) !== getMeetingConnectionKey(options) &&
+              resolved.managedContext?.generation !== options.managedContext?.generation &&
+              isCurrent()
+            ) {
+              return await resolveEnterpriseMeetingOptions(tokenEvent, options);
+            }
+            return resolved;
+          });
+          if (!isCurrent()) return true;
+          if (getMeetingConnectionKey(currentOptions) !== getMeetingConnectionKey(options)) {
             this._stopMeetingForPolicy();
             return true;
           }
@@ -8633,6 +12063,7 @@ class IPCHandlers {
             maxAttempts: MAX_MEETING_RECONNECTS,
           });
 
+          let connectOptsGeneration = options.managedContext?.generation;
           const connectOpts = {
             model: options.model,
             language: options.language,
@@ -8641,16 +12072,18 @@ class IPCHandlers {
             environment: options.environment,
             tenant: options.tenant,
             keyterms: options.keyterms,
+            sarvamMode: options.sarvamMode,
             sampleRate: MEETING_STREAM_SAMPLE_RATE,
-            ...(await enterpriseMeetingConnectOptions(tokenEvent, options)),
+            ...(await retryOnSyncedGeneration(() =>
+              enterpriseMeetingConnectOptions(tokenEvent, options)
+            )),
           };
 
+          if (!isCurrent()) return true;
           let pairs;
           if (newSystem) {
-            const secrets = await fetchRealtimeToken(
-              tokenEvent,
-              { ...options, purpose: "meeting" },
-              { streams: 2 }
+            const secrets = await retryOnSyncedGeneration(() =>
+              fetchRealtimeToken(tokenEvent, { ...options, purpose: "meeting" }, { streams: 2 })
             );
             pairs = [
               { streaming: newMic, secret: secrets[0], source: "mic" },
@@ -8660,12 +12093,28 @@ class IPCHandlers {
             pairs = [
               {
                 streaming: newMic,
-                secret: await fetchRealtimeToken(tokenEvent, { ...options, purpose: "meeting" }),
+                secret: await retryOnSyncedGeneration(() =>
+                  fetchRealtimeToken(tokenEvent, { ...options, purpose: "meeting" })
+                ),
                 source: "mic",
               },
             ];
           }
 
+          if (!isCurrent()) return true;
+          if (
+            options.provider === "enterprise-realtime" &&
+            options.managedContext?.generation !== connectOptsGeneration
+          ) {
+            connectOptsGeneration = options.managedContext?.generation;
+            Object.assign(
+              connectOpts,
+              await retryOnSyncedGeneration(() =>
+                enterpriseMeetingConnectOptions(tokenEvent, options)
+              )
+            );
+            if (!isCurrent()) return true;
+          }
           await Promise.all(
             pairs.map(({ streaming, secret, source }) =>
               streaming.connect({
@@ -8676,17 +12125,13 @@ class IPCHandlers {
             )
           );
 
+          if (!isCurrent()) {
+            discardReplacements();
+            return true;
+          }
           assertMeetingAllowed();
           if (pairs.some(({ streaming }) => !streaming.isConnected)) {
             throw new Error("Meeting transcription connection closed during reconnect.");
-          }
-
-          if (meetingConnectionOptions !== options) {
-            for (const { streaming } of pairs) streaming.disconnect().catch(() => {});
-            oldMic?.disconnect().catch(() => {});
-            oldSystem?.disconnect().catch(() => {});
-            resetMeetingReconnectAudio();
-            return true;
           }
 
           const replayedMic = replayMeetingReconnectAudio("mic", newMic);
@@ -8697,27 +12142,22 @@ class IPCHandlers {
           this._meetingMicStreaming = newMic;
           this._meetingSystemStreaming = newSystem;
           resetMeetingReconnectAudio();
-          oldMic?.disconnect().catch(() => {});
-          oldSystem?.disconnect().catch(() => {});
-          meetingConnectionKey = getMeetingConnectionKey(options, credentialGeneration);
+          drainMeetingStream(oldMic);
+          drainMeetingStream(oldSystem);
+          meetingConnectionKey = getMeetingConnectionKey(options);
 
           debugLogger.info("Meeting streams reconnected", { attempt: meetingReconnectCount });
-          meetingReconnectCount = 0;
+          meetingReconnectedAt = Date.now();
           return true;
         } catch (error) {
+          discardReplacements();
+          if (!isCurrent()) return true;
           debugLogger.error("Meeting stream reconnect failed", {
             error: error.message,
             attempt: meetingReconnectCount,
           });
-          newMic?.disconnect().catch(() => {});
-          newSystem?.disconnect().catch(() => {});
-          // An org refusal ends the recording instead of keeping the old
-          // sockets; the stop clears the connection options checked next.
-          if (isAudioPolicyRefusal(error)) this._stopMeetingForPolicy(error.code);
-          if (meetingConnectionOptions !== options) {
-            oldMic?.disconnect().catch(() => {});
-            oldSystem?.disconnect().catch(() => {});
-            resetMeetingReconnectAudio();
+          if (isAudioPolicyRefusal(error)) {
+            this._stopMeetingForPolicy(error.code);
             return true;
           }
 
@@ -8737,11 +12177,14 @@ class IPCHandlers {
             this._meetingMicStreaming = oldMic;
             this._meetingSystemStreaming = oldSystem;
           } else {
-            oldMic?.disconnect().catch(() => {});
-            oldSystem?.disconnect().catch(() => {});
+            drainMeetingStream(oldMic);
+            drainMeetingStream(oldSystem);
             this._meetingMicStreaming = null;
             this._meetingSystemStreaming = null;
             meetingConnectionKey = null;
+          }
+          if (meetingReconnectAudioBytes.mic || meetingReconnectAudioBytes.system) {
+            meetingTranscriptIncomplete = true;
           }
           resetMeetingReconnectAudio();
           if (!win.isDestroyed()) {
@@ -8753,6 +12196,8 @@ class IPCHandlers {
             );
           }
           return canRestoreOld;
+        } finally {
+          if (cancelMeetingReconnect === discardReplacements) cancelMeetingReconnect = null;
         }
       })();
 
@@ -8766,11 +12211,48 @@ class IPCHandlers {
     const assertMeetingAllowed = () => {
       const denied = this._audioFeaturePolicy.activeFailure("meeting");
       if (denied) throw Object.assign(new Error(denied.error), { code: denied.code });
+      const attendeeRefusal = this._meetingAdmission?.activeRefusal();
+      if (attendeeRefusal)
+        throw Object.assign(new Error(attendeeRefusal), { code: attendeeRefusal });
       if (this._activeLocalMeetingLease)
         this._localModelPolicy.assertCurrent(this._activeLocalMeetingLease);
     };
 
+    const assertMeetingCredential = (options, startingKey) => {
+      if (
+        options.provider === "sarvam-realtime" &&
+        getMeetingConnectionKey(options) !== startingKey
+      ) {
+        throw changedSarvamCredential();
+      }
+    };
+
     const resolveEnterpriseMeetingOptions = async (event, options) => {
+      if (options.provider === "local" && options.localModel == null) {
+        options = { ...options, localModel: resolveMeetingLocalModel(options) };
+      }
+      const policy = this.effectivePolicyManager.getCurrent();
+      const state = productPolicyState(policy, app.getVersion());
+      if (state.status === "error" || (policy.localOnly && options.provider !== "local")) {
+        throw Object.assign(new Error(policyBlockedMessage(policy)), {
+          code: "DEVICE_POLICY_BLOCKED",
+        });
+      }
+      const {
+        isTranscriptionSelectionAllowed,
+        isModeAllowedByPolicy,
+      } = require("../stores/policyRules.ts");
+      const selection = realtimeSelection(options);
+      // The local model gate checks a local meeting's model.
+      const allowed =
+        selection.mode === "enterprise" || selection.mode === "local"
+          ? isModeAllowedByPolicy(state, "transcription", selection.mode)
+          : isTranscriptionSelectionAllowed(state, selection);
+      if (!allowed)
+        throw Object.assign(new Error(i18nMain.t("common.managedPolicyConflict")), {
+          code: "DEVICE_POLICY_BLOCKED",
+        });
+      if (policy.localOnly) return options;
       const request = await getEnterpriseAudioRequest(
         event,
         options.managedContext ?? options.enterpriseIdentity,
@@ -8814,6 +12296,35 @@ class IPCHandlers {
         },
       };
     };
+    const assertLocalMeetingModelInstalled = ({ localModel, localProvider }) => {
+      const manager = isSherpaLocalProvider(localProvider)
+        ? this.parakeetManager
+        : this.whisperManager;
+      try {
+        if (manager.isModelDownloaded(localModel)) return;
+      } catch (cause) {
+        throw Object.assign(
+          new Error(`Could not check local meeting model "${localModel}"`, { cause }),
+          {
+            code: "MEETING_LOCAL_MODEL_CHECK_FAILED",
+          }
+        );
+      }
+      throw Object.assign(new Error(`Local meeting model "${localModel}" is not installed`), {
+        code: "MEETING_LOCAL_MODEL_MISSING",
+      });
+    };
+    const acquireLocalMeetingLease = async (options) => {
+      const lease = await this._localModelPolicy?.authorize("transcription", options.localModel);
+      try {
+        if (lease) this._localModelPolicy.assertCurrent(lease);
+        assertLocalMeetingModelInstalled(options);
+        return lease;
+      } catch (error) {
+        if (lease) this._localModelPolicy.release(lease);
+        throw error;
+      }
+    };
     const enterpriseMeetingConnectOptions = async (event, options) => {
       if (options.provider !== "enterprise-realtime") return {};
       const runtime = await this.enterpriseAudioRuntime.resolve(
@@ -8837,13 +12348,15 @@ class IPCHandlers {
         connectTimeoutMs: runtime.network.connectTimeoutMs,
         sessionMaxMs: runtime.network.sessionMaxMs,
         idleTimeoutMs: runtime.network.idleTimeoutMs,
-        createSocket: () => runtime.createSocket(),
+        createSocket: (socketSignal) => runtime.createSocket(socketSignal),
       };
     };
-    const fetchRealtimeToken = async (event, options, { streams } = {}) => {
+    const fetchRealtimeToken = async (event, options, { streams, signal } = {}) => {
       if (options.purpose === "meeting") assertMeetingAllowed();
       if (options.provider === "enterprise-realtime") {
+        assertMeetingProductAllowed(options);
         await enterpriseMeetingConnectOptions(event, options);
+        assertMeetingProductAllowed(options);
         assertMeetingAllowed();
         return streams
           ? Array.from({ length: streams }, () => "enterprise-device-credential")
@@ -8863,16 +12376,32 @@ class IPCHandlers {
           environmentManager: this.environmentManager,
           proxyFetch,
           postServerToken,
-          mintCortiToken: (tokenOptions) => this._mintStoredCortiToken(tokenOptions),
+          mintCortiToken: (tokenOptions, tokenSignal) =>
+            this._mintStoredCortiToken(tokenOptions, tokenSignal),
         },
         options,
-        { streams }
+        { streams, signal }
       ).catch((error) => {
         this._audioFeaturePolicy.refreshOnRefusal(event, error);
+        // Turning local-only aborts the request in flight; that is the refusal, not the network.
+        assertMeetingProductAllowed(options);
         throw error;
       });
+      assertMeetingProductAllowed(options);
       if (options.purpose === "meeting") assertMeetingAllowed();
       return token;
+    };
+    // The device policy can turn local-only (or drop the provider) at any moment,
+    // including while a meeting's sockets are still connecting.
+    const assertMeetingProductAllowed = (options) => {
+      const effective = this.effectivePolicyManager.getCurrent();
+      if (
+        (options?.provider !== "local" && effective.localOnly) ||
+        !productOperationAllowed(effective, app.getVersion(), "meeting-transcription", [options])
+      )
+        throw Object.assign(new Error(policyBlockedMessage(effective)), {
+          code: "DEVICE_POLICY_BLOCKED",
+        });
     };
 
     const getMeetingSystemAudioCapabilityMode = () => {
@@ -8920,18 +12449,22 @@ class IPCHandlers {
 
     // `signal` ends a prepare whose account went away: it must not leave warm
     // connections minted for that account behind for the next one to reuse.
-    const connectRealtimeStreaming = async (event, options, signal) => {
+    const connectRealtimeStreaming = async (event, options, signal, startingKey) => {
+      signal.throwIfAborted();
       // Read before the key is, so a save during the token fetch marks these connections stale.
-      const connectionKey = getMeetingConnectionKey(options, credentialGeneration);
+      const connectionKey = getMeetingConnectionKey(options);
       const StreamingClass = getMeetingStreamingClient(options.provider);
-      if (this._meetingMicStreaming?.isConnected) {
-        await this._meetingMicStreaming.disconnect();
-      }
-      if (this._meetingSystemStreaming?.isConnected) {
-        await this._meetingSystemStreaming.disconnect();
-      }
+      const previousStreams = [this._meetingMicStreaming, this._meetingSystemStreaming];
       this._meetingMicStreaming = null;
       this._meetingSystemStreaming = null;
+      meetingConnectionKey = null;
+      await Promise.all(
+        previousStreams
+          .filter((stream) => stream?.isConnected)
+          .map((stream) => stream.disconnect({ commit: false }).catch(() => {}))
+      );
+      signal.throwIfAborted();
+      meetingConnectionOptions = options;
       const win = BrowserWindow.fromWebContents(event.sender);
 
       const connectOpts = {
@@ -8942,16 +12475,19 @@ class IPCHandlers {
         environment: options.environment,
         tenant: options.tenant,
         keyterms: options.keyterms,
+        sarvamMode: options.sarvamMode,
         sampleRate: MEETING_STREAM_SAMPLE_RATE,
         ...(await enterpriseMeetingConnectOptions(event, options)),
       };
       const { mode: systemAudioMode } = await getMeetingSystemAudioPlan();
+      signal.throwIfAborted();
+      assertMeetingCredential(options, startingKey);
       let pairs;
       if (systemAudioMode !== "unsupported") {
         const secrets = await fetchRealtimeToken(
           event,
           { ...options, purpose: "meeting" },
-          { streams: 2 }
+          { streams: 2, signal }
         );
         pairs = [
           { ref: "_meetingMicStreaming", secret: secrets[0], source: "mic" },
@@ -8961,45 +12497,110 @@ class IPCHandlers {
         pairs = [
           {
             ref: "_meetingMicStreaming",
-            secret: await fetchRealtimeToken(event, { ...options, purpose: "meeting" }),
+            secret: await fetchRealtimeToken(event, { ...options, purpose: "meeting" }, { signal }),
             source: "mic",
           },
         ];
       }
-      signal?.throwIfAborted();
-
-      for (const { ref, source } of pairs) {
-        this[ref] = new StreamingClass();
-        attachMeetingStreamingHandlers(this[ref], win, source);
+      signal.throwIfAborted();
+      assertMeetingCredential(options, startingKey);
+      // Publish both tracks together. A late close from a failed warmup must
+      // never disconnect a replacement or launch live-session recovery.
+      const tracks = pairs.map((pair) => ({
+        ...pair,
+        stream: new StreamingClass(),
+        failure: null,
+        lastError: null,
+      }));
+      const cancelled = Promise.withResolvers();
+      const abort = () => cancelled.reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
+      // Until publication, a track that fails (a fatal provider error after it
+      // is ready, a dropped socket) reports here: its sibling may still be
+      // connecting, and the real handlers must not see a track that never went live.
+      const trackFailed = Promise.withResolvers();
+      trackFailed.promise.catch(() => {});
+      for (const track of tracks) {
+        const fail = (error) => {
+          if (track.failure) return;
+          track.failure =
+            error ?? new Error("Meeting transcription connection lost during startup.");
+          trackFailed.reject(startupTrackError(track));
+        };
+        track.stream.onConnectionLost = fail;
+        track.stream.onSessionExpired = () =>
+          fail(new Error("Meeting transcription session ended during startup."));
+        track.stream.onError = (error) => {
+          if (error?.fatal) fail(error);
+          else track.lastError ??= error;
+        };
       }
-
       try {
-        await Promise.all(
-          pairs.map(({ ref, secret, source }) =>
-            this[ref].connect({
+        const connected = Promise.all(
+          tracks.map(({ stream, secret, source }) =>
+            stream.connect({
               apiKey: secret,
               token: secret,
               ...withMeetingSourceConnectOpts(connectOpts, source),
             })
           )
         );
+        await Promise.race([connected, cancelled.promise, trackFailed.promise]);
         assertMeetingAllowed();
-        signal?.throwIfAborted();
-        if (pairs.some(({ ref }) => !this[ref]?.isConnected)) {
-          throw new Error("Meeting transcription connection closed during startup.");
+        assertMeetingProductAllowed(options);
+        signal.throwIfAborted();
+        assertMeetingCredential(options, startingKey);
+        const failedTrack = tracks.find(({ failure, stream }) => failure || !stream.isConnected);
+        if (failedTrack) throw startupTrackError(failedTrack);
+        for (const { ref, source, stream } of tracks) {
+          this[ref] = stream;
+          attachMeetingStreamingHandlers(stream, win, source);
         }
         meetingConnectionKey = connectionKey;
       } catch (error) {
         await Promise.all(
-          pairs.map(({ ref }) => this[ref]?.disconnect().catch(() => ({ text: "" })))
+          tracks.map(({ stream }) => stream.disconnect({ commit: false }).catch(() => {}))
         );
-        this._meetingMicStreaming = null;
-        this._meetingSystemStreaming = null;
-        meetingConnectionKey = null;
         throw error;
+      } finally {
+        signal.removeEventListener("abort", abort);
       }
 
       return win;
+    };
+    // What a track that failed before publication reports: its own error when
+    // that names the failure (fatal or not, so a refused key is never retried),
+    // else a dropped connection that a fresh attempt may get past.
+    const startupTrackError = ({ failure, lastError }) => {
+      if (
+        failure &&
+        (failure.fatal ||
+          isTransientMeetingConnectionError(failure) ||
+          (typeof failure.code === "string" && failure.code))
+      )
+        return failure;
+      if (lastError) return lastError;
+      const closeMatch = /\(code: (\d+)\)/.exec(failure?.message || "");
+      const closeCode = closeMatch ? Number(closeMatch[1]) : null;
+      if (
+        closeCode !== null &&
+        closeCode !== 1006 &&
+        closeCode !== 1011 &&
+        closeCode !== 1012 &&
+        closeCode !== 1013
+      ) {
+        return failure;
+      }
+      return Object.assign(
+        new Error(
+          "Meeting transcription connection closed during startup.",
+          failure ? { cause: failure } : undefined
+        ),
+        {
+          networkCode:
+            closeCode === 1012 || closeCode === 1013 ? "UPSTREAM_UNAVAILABLE" : "ECONNRESET",
+        }
+      );
     };
 
     // System audio captured in main (the macOS tap, the Windows and Linux
@@ -9056,29 +12657,37 @@ class IPCHandlers {
     let meetingSendCounts = { mic: 0, system: 0 };
     const meetingEchoLeakDetector = new MeetingEchoLeakDetector();
     let meetingReconnectPromise = null;
+    let cancelMeetingReconnect = null;
+    const drainingMeetingStreams = new Map();
     let meetingFatalErrorSent = false;
     let meetingReconnectCount = 0;
+    let meetingReconnectedAt = 0;
     const MAX_MEETING_RECONNECTS = 5;
+    const MEETING_RECONNECT_STABLE_MS = 10000;
+    const MEETING_STOP_REPLAY_TIMEOUT_MS = 5000;
     let meetingConnectionOptions = null;
+    this.getMeetingTranscriptionOptions = () => meetingConnectionOptions;
     let meetingConnectionWin = null;
     let meetingConnectionKey = null;
     let policyMeetingStop = null;
     let meetingReconnectAudioBuffers = { mic: [], system: [] };
     let meetingReconnectAudioBytes = { mic: 0, system: 0 };
     let meetingReconnectReplaySources = new Set();
+    let meetingTranscriptIncomplete = false;
 
     const fs = require("fs");
     let meetingDiarizationStream = null;
-    let meetingDiarizationPath = null;
     let meetingDiarizationStartedAt = null;
     // Parallel raw mic capture so an in-person session (no audible system
     // audio) can be diarized; dropped as soon as the session proves to be a call.
     let meetingMicDiarizationStream = null;
-    let meetingMicDiarizationPath = null;
     let meetingMicDiarizationStartedAt = null;
     let meetingSystemAudioHeard = false;
     const meetingSystemAudioHandover = createMeetingSystemAudioHandover();
     let meetingDiarizationSegments = [];
+    // Epoch-ms live identifications from the last couple of minutes, kept so rows
+    // stored after their window fired can still be labelled.
+    let meetingLiveIdentifications = [];
     let meetingRetractedMicSegments = [];
     let meetingLiveSpeakerActive = false;
     let meetingLiveSpeakerState = null;
@@ -9097,6 +12706,7 @@ class IPCHandlers {
     // await it: a pass that finished after the reset would push its finals into
     // the next session and send them to no window.
     let meetingLocalTranscribePromise = null;
+    let decodingSystemAudioStart = null;
     let meetingPendingMicChunks = [];
     let meetingPendingMicFinals = [];
     let meetingPendingMicFinalTimer = null;
@@ -9126,7 +12736,7 @@ class IPCHandlers {
       if (!noteId) return null;
       try {
         const note = this.databaseManager.getNote(noteId);
-        return this._resolveOneOnOneOtherParticipant(note?.participants);
+        return this._resolveOneOnOneOtherParticipant(note);
       } catch (_) {
         return null;
       }
@@ -9135,11 +12745,12 @@ class IPCHandlers {
     const resolveDiarizationEnabled = () =>
       (this.activeMeetingSpeakerConfig?.enabled ?? this.speakerDiarizationEnabled) !== false;
 
-    const resolveSessionMaxSpeakers = () => {
-      const count = this.activeMeetingSpeakerConfig?.expectedCount;
-      const total = count ? Math.min(count, MAX_SPEAKER_COUNT) : DEFAULT_EXPECTED_SPEAKER_COUNT;
-      return Math.max(1, total - 1);
-    };
+    // A new session has confirmed no speakers yet, so only the config decides.
+    const resolveSessionSpeakerLimit = () =>
+      resolveLiveSpeakerLimit(
+        this.activeMeetingSpeakerConfig ??
+          this._resolveInitialMeetingSpeakerConfig(this._activeMeetingNoteId)
+      );
 
     const bindOneOnOneAttendeeToSpeaker = (speakerId) => {
       if (!meetingOneOnOneAttendee || meetingOneOnOneProfileBound || !speakerId) return;
@@ -9169,12 +12780,18 @@ class IPCHandlers {
       }
     };
 
-    const dispatchMeetingAudioBuffer = (buffer, source, synthetic = false, capturedAt = null) => {
+    const dispatchMeetingAudioBuffer = (
+      buffer,
+      source,
+      synthetic = false,
+      capturedAt = null,
+      receivedAt = null
+    ) => {
       if (meetingLocalMode) {
         // Local STT timestamps each batch with wall time, not a sample cursor.
         // Large synthetic gaps would dilute speech and inflate the next batch.
         if (synthetic) return;
-        meetingLocalBuffers[source].push(buffer);
+        meetingLocalBuffers[source].push(localBufferEntry(buffer, { capturedAt, receivedAt }));
         return;
       }
 
@@ -9232,8 +12849,18 @@ class IPCHandlers {
         }
       }
 
-      queueMeetingReconnectAudio(source, outbound, capturedAt);
+      if (capturedAt === null && meetingConnectionOptions?.provider === "sarvam-realtime") {
+        // AEC output arrives directly here. Preserve its sample time on replay.
+        capturedAt = captureStartFromDelivery(outbound, Date.now());
+      }
       const sent = sendMeetingStreamingAudio(streaming, outbound, capturedAt);
+      // sendAudio can synchronously lose its socket and start recovery. Include
+      // this block and any track that drops while its peer is reconnecting.
+      if (meetingReconnectPromise && !streaming.isConnected) {
+        meetingReconnectReplaySources.add(source);
+        requeueUnsentMeetingAudio(source, streaming);
+      }
+      queueMeetingReconnectAudio(source, outbound, capturedAt);
       if (synthetic) return;
       meetingSendCounts[source]++;
       if (meetingSendCounts[source] <= 5 || meetingSendCounts[source] % 100 === 0) {
@@ -9264,10 +12891,21 @@ class IPCHandlers {
         return false;
       }
 
+      // The helper emits cleaned samples asynchronously and can reframe input
+      // blocks. Map its output sample cursor to the original mic capture.
+      const captureClock =
+        meetingConnectionOptions.provider === "sarvam-realtime"
+          ? createMeetingCaptureClock()
+          : null;
+      if (captureClock) meetingClockByPcm.set(this.meetingAecManager, captureClock);
+      let outputBytes = 0;
       const started = await this.meetingAecManager
         .start({
           onMicChunk: (chunk) => {
-            dispatchMeetingAudioBuffer(chunk, "mic");
+            const at = captureClock?.firstSampleAt;
+            const capturedAt = at == null ? null : at + captureClock.elapsedMs(outputBytes / 48);
+            outputBytes += chunk.length;
+            dispatchMeetingAudioBuffer(chunk, "mic", false, capturedAt);
           },
           onError: (error) => {
             debugLogger.warn("Meeting AEC helper disabled", { error: error.message }, "meeting");
@@ -9323,7 +12961,7 @@ class IPCHandlers {
           continue;
         }
 
-        dispatchMeetingAudioBuffer(next.buffer, "mic", false, capturedAt);
+        dispatchMeetingAudioBuffer(next.buffer, "mic", false, capturedAt, next.queuedAt);
       }
     };
 
@@ -9341,16 +12979,21 @@ class IPCHandlers {
       }
     };
 
-    const processMeetingMicWithAec = (buffer) => {
+    const processMeetingMicWithAec = (buffer, capturedAt) => {
       if (!meetingAecEnabled) {
         return false;
       }
 
       const sent = this.meetingAecManager?.processMicBuffer(buffer);
       if (sent) {
+        const sarvam = meetingConnectionOptions?.provider === "sarvam-realtime";
+        if (sarvam) {
+          meetingClockByPcm.get(this.meetingAecManager)?.append(buffer, capturedAt);
+        }
         meetingPendingMicChunks.push({
           buffer,
           queuedAt: Date.now(),
+          capturedAt: sarvam ? capturedAt : null,
           analysisOnly: true,
         });
         flushPendingMeetingMicChunks();
@@ -9372,6 +13015,8 @@ class IPCHandlers {
       }
 
       meetingLiveSpeakerActive = false;
+      // Kept: the stop path decodes the last local chunks after this, and only main can
+      // label them. Session capture and reset clear the list.
       meetingLiveSpeakerState = await liveSpeakerIdentifier.stop();
       return meetingLiveSpeakerState;
     };
@@ -9401,48 +13046,59 @@ class IPCHandlers {
               return;
             }
 
-            bindOneOnOneAttendeeToSpeaker(identification.speakerId);
+            const isInitialAttendee =
+              meetingOneOnOneAttendee &&
+              identification.speakerId === `speaker_${meetingSpeakerIndexBase}`;
+            // A voice that already carries a name (a stored profile) keeps it: binding
+            // would rename it to the attendee from its next window on.
+            if (isInitialAttendee && !identification.displayName) {
+              bindOneOnOneAttendeeToSpeaker(identification.speakerId);
+            }
+            const displayName =
+              identification.displayName ??
+              (isInitialAttendee ? meetingOneOnOneAttendee.displayName : null);
 
-            const displayName = meetingOneOnOneAttendee
-              ? meetingOneOnOneAttendee.displayName
-              : identification.displayName;
-
+            const clock = meetingClockByPcm.get(meetingDiarizationStream);
+            const captureStart = clock?.firstSampleAt ?? meetingLiveSpeakerStartedAt;
+            const startMs = identification.startTime * 1000;
+            const endMs = identification.endTime * 1000;
             const startTime = Math.max(
-              meetingLiveSpeakerStartedAt,
-              meetingLiveSpeakerStartedAt + identification.startTime * 1000
+              captureStart,
+              captureStart + (clock?.elapsedMs(startMs) ?? startMs)
             );
             const endTime = Math.max(
               startTime,
-              meetingLiveSpeakerStartedAt + identification.endTime * 1000
+              captureStart + (clock?.elapsedMs(endMs, true) ?? endMs)
             );
+            // Local ASR may fall minutes behind capture. Both processes need the
+            // windows for audio still decoding or queued for the next pass.
+            const retainFromTime = oldestPendingLocalSystemAudio();
             const enrichedIdentification = {
+              ...(retainFromTime != null && { retainFromTime }),
               ...identification,
               displayName,
               startTime,
               endTime,
+              ...(identification.speechStartTime != null && {
+                speechStartTime: Math.max(
+                  startTime,
+                  meetingLiveSpeakerStartedAt + identification.speechStartTime * 1000
+                ),
+                speechEndTime: Math.min(
+                  endTime,
+                  meetingLiveSpeakerStartedAt + identification.speechEndTime * 1000
+                ),
+              }),
             };
 
             win.webContents.send("meeting-speaker-identified", enrichedIdentification);
 
-            for (const seg of meetingDiarizationSegments) {
-              if (
-                seg.source === "system" &&
-                seg.timestamp != null &&
-                seg.timestamp >= startTime &&
-                seg.timestamp <= endTime &&
-                (!seg.speaker || seg.speakerIsPlaceholder)
-              ) {
-                applyConfirmedSpeaker(seg, {
-                  speaker: identification.speakerId,
-                  speakerName: displayName || seg.speakerName,
-                  speakerIsPlaceholder: false,
-                });
-              }
-            }
+            applyLiveIdentificationToRows(enrichedIdentification);
+            this._syncAutoSpeakerDisplayCount();
           },
           {
             getSpeakerProfiles: getLiveSpeakerProfiles,
-            maxSpeakers: resolveSessionMaxSpeakers(),
+            ...resolveSessionSpeakerLimit(),
             enabled: true,
             speakerIndexBase: meetingSpeakerIndexBase,
           }
@@ -9467,16 +13123,10 @@ class IPCHandlers {
           const merges = await liveSpeakerIdentifier.recluster();
           if (!merges.length) return;
 
-          for (const { keep, remove, displayName } of merges) {
-            for (const seg of meetingDiarizationSegments) {
-              if (seg.speaker === remove) {
-                seg.speaker = keep;
-                if (displayName) seg.speakerName = displayName;
-              }
-            }
-          }
+          remapMergedSpeakers(merges);
 
           win.webContents.send("meeting-speakers-merged", merges);
+          this._syncAutoSpeakerDisplayCount();
         }, 30_000);
       } else {
         meetingLiveSpeakerStartedAt = null;
@@ -9486,11 +13136,12 @@ class IPCHandlers {
     };
 
     const transcribeLocalMeetingChunk = async (source) => {
-      const chunks = meetingLocalBuffers[source];
-      if (!chunks.length) return;
+      if (this._meetingAdmission?.activeRefusal()) return;
+      const chunk = describeLocalChunk(meetingLocalBuffers[source]);
+      if (!chunk) return;
       const lease = this._activeLocalMeetingLease;
 
-      const pcm24k = Buffer.concat(chunks);
+      const pcm24k = chunk.pcm;
       meetingLocalBuffers[source] = [];
 
       const pcm16k = downsample24kTo16k(pcm24k);
@@ -9548,19 +13199,22 @@ class IPCHandlers {
           : transcribeChunk());
         // A decode that outlives a revocation must not deliver its text, as
         // the streaming path's uncommitted disconnect does not.
-        if (this._audioFeaturePolicy.activeFailure("meeting")) return;
+        if (
+          this._audioFeaturePolicy.activeFailure("meeting") ||
+          this._meetingAdmission?.activeRefusal()
+        )
+          return;
         assertMeetingAllowed();
 
         if (result?.success && result.text?.trim()) {
           const text = result.text.trim();
-          const segTimestamp = Date.now();
+          if (isWrongScriptFragment(text, fragmentFilterLanguages(meetingConnectionOptions))) {
+            debugLogger.debug("Dropping wrong-script local meeting fragment", { source });
+            return;
+          }
           let micSuppression = null;
           if (source === "mic") {
-            const chunkDurationMs = (pcm24k.length / 2 / 24000) * 1000;
-            micSuppression = shouldSuppressMicTranscriptSegment(
-              segTimestamp - chunkDurationMs,
-              segTimestamp
-            );
+            micSuppression = shouldSuppressMicTranscriptSegment(chunk.startAt, chunk.endAt);
             debugLogger.debug("Local meeting transcription candidate", {
               source,
               text: text.slice(0, 80),
@@ -9581,7 +13235,7 @@ class IPCHandlers {
               return;
             }
 
-            if (shouldSkipDuplicateMicSegment(text, segTimestamp, micSuppression)) {
+            if (shouldSkipDuplicateMicSegment(text, chunk.speechStartAt, micSuppression)) {
               debugLogger.debug("Skipping duplicate local mic segment that matches system audio", {
                 text: text.slice(0, 80),
                 averageCorrelation: micSuppression.averageCorrelation?.toFixed(3),
@@ -9597,7 +13251,7 @@ class IPCHandlers {
           }
 
           if (source === "system") {
-            const pending = removePendingMicFinalsFor(text, segTimestamp);
+            const pending = removePendingMicFinalsFor(text, chunk.speechStartAt);
             if (pending.length > 0) {
               debugLogger.debug(
                 "Dropping buffered local mic segments after system transcript arrived",
@@ -9608,7 +13262,7 @@ class IPCHandlers {
               );
             }
 
-            const retracted = removeRacingMicEntriesFor(text, segTimestamp);
+            const retracted = removeRacingMicEntriesFor(text, chunk.speechStartAt);
             for (const stale of retracted) {
               if (meetingLocalWin && !meetingLocalWin.isDestroyed()) {
                 meetingLocalWin.webContents.send("meeting-transcription-segment", {
@@ -9640,14 +13294,15 @@ class IPCHandlers {
             });
             queuePendingMicFinal({
               text,
-              timestamp: segTimestamp,
+              timestamp: chunk.speechStartAt,
               micSuppression,
               holdbackMs: LOCAL_RISKY_MIC_SEGMENT_HOLDBACK_MS,
               emit: () =>
                 sendMeetingFinalSegment({
                   text,
                   source,
-                  timestamp: segTimestamp,
+                  timestamp: chunk.speechStartAt,
+                  endTimestamp: chunk.speechEndAt,
                   micSuppression,
                   send: sendLocalSegment,
                   includeInLocalTranscript: true,
@@ -9659,7 +13314,8 @@ class IPCHandlers {
           sendMeetingFinalSegment({
             text,
             source,
-            timestamp: segTimestamp,
+            timestamp: chunk.speechStartAt,
+            endTimestamp: chunk.speechEndAt,
             micSuppression,
             send: sendLocalSegment,
             includeInLocalTranscript: true,
@@ -9671,7 +13327,7 @@ class IPCHandlers {
           error: error.message,
         });
         // The revocation that cut it off has already stopped the meeting, with its reason.
-        if (lease?.signal.aborted) return;
+        if (lease?.signal.aborted || this._meetingAdmission?.activeRefusal()) return;
         if (meetingLocalWin && !meetingLocalWin.isDestroyed()) {
           meetingLocalWin.webContents.send(
             "meeting-transcription-error",
@@ -9682,15 +13338,21 @@ class IPCHandlers {
       }
     };
 
+    const oldestPendingLocalSystemAudio = () =>
+      decodingSystemAudioStart ?? meetingLocalBuffers.system[0]?.startAt;
+
     const transcribeAllLocalBuffers = () => {
       if (this._audioFeaturePolicy.activeFailure("meeting")) return Promise.resolve();
       if (meetingLocalTranscribePromise) return meetingLocalTranscribePromise;
       meetingLocalTranscribePromise = (async () => {
         try {
+          decodingSystemAudioStart = meetingLocalBuffers.system[0]?.startAt ?? null;
           await transcribeLocalMeetingChunk("system");
+          decodingSystemAudioStart = null;
           if (!this._audioFeaturePolicy.activeFailure("meeting"))
             await transcribeLocalMeetingChunk("mic");
         } finally {
+          decodingSystemAudioStart = null;
           meetingLocalTranscribePromise = null;
         }
       })();
@@ -9707,12 +13369,8 @@ class IPCHandlers {
 
     const dropMeetingMicDiarizationCapture = () => {
       if (meetingMicDiarizationStream) {
-        meetingMicDiarizationStream.end();
+        void discardMeetingPcm(meetingMicDiarizationStream);
         meetingMicDiarizationStream = null;
-      }
-      if (meetingMicDiarizationPath) {
-        fs.unlink(meetingMicDiarizationPath, () => {});
-        meetingMicDiarizationPath = null;
       }
       meetingMicDiarizationStartedAt = null;
     };
@@ -9741,18 +13399,15 @@ class IPCHandlers {
       meetingLocalMode = false;
       meetingLocalBuffers = { mic: [], system: [] };
       if (meetingDiarizationStream) {
-        meetingDiarizationStream.end();
+        void discardMeetingPcm(meetingDiarizationStream);
         meetingDiarizationStream = null;
-      }
-      if (meetingDiarizationPath) {
-        fs.unlink(meetingDiarizationPath, () => {});
-        meetingDiarizationPath = null;
       }
       meetingDiarizationStartedAt = null;
       dropMeetingMicDiarizationCapture();
       meetingSystemAudioHeard = false;
       meetingSystemAudioHandover.reset();
       meetingDiarizationSegments = [];
+      meetingLiveIdentifications = [];
       meetingRetractedMicSegments = [];
       meetingLocalWin = null;
       meetingLocalTranscript = "";
@@ -9820,6 +13475,12 @@ class IPCHandlers {
       dictationPreviewDisplay = true;
     };
 
+    this._stopLocalDictationPreview = () => {
+      if (!dictationPreviewMode) return;
+      resetDictationPreviewState();
+      this.windowManager.hideTranscriptionPreview();
+    };
+
     const stopDictationPreviewForPolicy = (error) => {
       resetDictationPreviewState();
       dictationPreviewPolicyError = error;
@@ -9872,11 +13533,13 @@ class IPCHandlers {
           });
         } else {
           const vadOptions = this._resolveWhisperVadOptions("dictation");
-          result = await this.whisperManager.transcribeLocalWhisper(wav, {
-            model,
-            language,
-            ...vadOptions,
-          });
+          result = await transcribeWithDictionary(
+            this.whisperManager,
+            wav,
+            { model, language, ...vadOptions },
+            this._getDictionaryTiers(),
+            { onEcho: "discard" }
+          );
         }
 
         if (gen !== dictationPreviewGen) return;
@@ -9909,6 +13572,26 @@ class IPCHandlers {
       }
     };
 
+    const stopMeetingReconnect = () => {
+      meetingConnectionWin = null;
+      const cancel = cancelMeetingReconnect;
+      cancelMeetingReconnect = null;
+      cancel?.();
+    };
+
+    // A replaced socket can still owe a final when the recording stops.
+    const drainMeetingStream = (stream) => {
+      if (!stream || drainingMeetingStreams.has(stream)) return;
+      const drained = stream
+        .disconnect()
+        .then((result) => {
+          if (result?.partialTranscript) meetingTranscriptIncomplete = true;
+        })
+        .catch(() => {});
+      drainingMeetingStreams.set(stream, drained);
+      void drained.then(() => drainingMeetingStreams.delete(stream));
+    };
+
     const resetMeetingStreamingState = () => {
       this._meetingMicStreaming = null;
       this._meetingSystemStreaming = null;
@@ -9923,28 +13606,59 @@ class IPCHandlers {
       meetingReconnectPromise = null;
       meetingFatalErrorSent = false;
       meetingReconnectCount = 0;
+      meetingReconnectedAt = 0;
       meetingConnectionOptions = null;
       meetingConnectionWin = null;
       meetingConnectionKey = null;
+      meetingTranscriptIncomplete = false;
       resetMeetingReconnectAudio();
     };
 
-    const disconnectMeetingStreaming = async ({ flushPending = false } = {}) => {
-      const results = await Promise.all([
-        this._meetingMicStreaming
-          ? this._meetingMicStreaming.disconnect().catch(() => ({ text: "" }))
-          : Promise.resolve({ text: "" }),
-        this._meetingSystemStreaming
-          ? this._meetingSystemStreaming.disconnect().catch(() => ({ text: "" }))
-          : Promise.resolve({ text: "" }),
-      ]);
+    const disconnectMeetingStreaming = async ({
+      flushPending = false,
+      replayQueued = false,
+    } = {}) => {
+      // A dropped track's final audio lives only in the reconnect queue. Give
+      // that handshake a deadline once the capture and AEC tails have arrived.
+      if (
+        replayQueued &&
+        meetingReconnectPromise &&
+        cancelMeetingReconnect &&
+        (meetingReconnectAudioBytes.mic || meetingReconnectAudioBytes.system)
+      ) {
+        let timeout;
+        try {
+          const replayed = await Promise.race([
+            meetingReconnectPromise,
+            new Promise((resolve) => {
+              timeout = setTimeout(resolve, MEETING_STOP_REPLAY_TIMEOUT_MS);
+            }),
+          ]);
+          // A replay empties the queue. A reconnect that was cancelled or overtaken
+          // also answers true, but leaves its audio queued. A policy stop clears the
+          // options and explains itself.
+          const stillQueued =
+            meetingConnectionOptions &&
+            (meetingReconnectAudioBytes.mic || meetingReconnectAudioBytes.system);
+          if (!replayed || stillQueued) meetingTranscriptIncomplete = true;
+        } catch {
+          meetingTranscriptIncomplete = true;
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
+      stopMeetingReconnect();
+      drainMeetingStream(this._meetingMicStreaming);
+      drainMeetingStream(this._meetingSystemStreaming);
+      await Promise.all(drainingMeetingStreams.values());
 
       if (flushPending) {
         flushPendingMicFinals(true);
       }
 
+      const partialTranscript = replayQueued && meetingTranscriptIncomplete;
       resetMeetingStreamingState();
-      return results;
+      return partialTranscript;
     };
 
     const clearMeetingSystemAudioSilenceTimer = () => {
@@ -10009,6 +13723,7 @@ class IPCHandlers {
     };
 
     const rollbackMeetingTranscriptionStart = async () => {
+      stopMeetingReconnect();
       clearMeetingSystemAudioSilenceTimer();
       stopMeetingSystemAudioWatchdog();
       if (this.audioTapManager) {
@@ -10029,11 +13744,13 @@ class IPCHandlers {
       this.activeMeetingSpeakerConfig = null;
     };
 
-    const setupDictationCallbacks = (streaming, event) => {
-      const isOrukeet = streaming instanceof OrukeetStreaming;
+    const setupDictationCallbacks = (streaming, event, capture) => {
+      const ownsCallbacks =
+        streaming instanceof OrukeetStreaming || streaming instanceof SarvamRealtimeStreaming;
       const canNotify = () =>
-        !isOrukeet || (this._dictationStreaming === streaming && !event.sender.isDestroyed?.());
-      if (isOrukeet) {
+        !event.sender.isDestroyed?.() && (!ownsCallbacks || this._dictationStreaming === streaming);
+      if (streaming instanceof OrukeetStreaming) {
+        streaming.onClose?.();
         const ownerGone = () => {
           streaming.disconnect().catch(() => {});
           if (this._dictationStreaming === streaming) this._dictationStreaming = null;
@@ -10042,6 +13759,7 @@ class IPCHandlers {
         streaming.onClose = () => event.sender.removeListener?.("destroyed", ownerGone);
       }
       streaming.onPartialTranscript = (text) => {
+        if (!canNotify()) return;
         event.sender.send("dictation-realtime-partial", text);
         if (this._dictationPreviewEnabled && text) {
           this.windowManager.showTranscriptionPreview(text);
@@ -10055,33 +13773,27 @@ class IPCHandlers {
       };
       streaming.onError = (err) => {
         if (!canNotify()) return;
-        event.sender.send("dictation-realtime-error", err.message);
+        const error =
+          capture?.id && err.fatal
+            ? { ...ipcErrorFields(err), sarvamCaptureId: capture.id }
+            : err.message;
+        event.sender.send("dictation-realtime-error", error);
         if (this._dictationPreviewEnabled) this.windowManager.hideTranscriptionPreview();
       };
       streaming.onSessionEnd = (data) => {
+        if (!canNotify()) return;
         event.sender.send("dictation-realtime-session-end", data || {});
         if (this._dictationPreviewEnabled) this.windowManager.hideTranscriptionPreview();
       };
     };
 
-    // A session being replaced must go quiet: a late final or socket error from
-    // it would land in the renderer as if it came from the live session.
-    const retireDictationStreaming = (streaming) => {
-      streaming.onPartialTranscript = null;
-      streaming.onFinalTranscript = null;
-      streaming.onError = null;
-      streaming.onSessionEnd = null;
-      streaming.disconnect({ commit: false }).catch(() => {});
-    };
-
-    const DICTATION_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+    const DICTATION_IDLE_TIMEOUT_MS = WARM_IDLE_TIMEOUT_MS;
     const ORUKEET_IDLE_TIMEOUT_MS = 60 * 1000;
 
     // A managed Orukeet start owns the connection until its stop. Warmups are for
     // the next recording, so they neither replace this one's connection nor expire
     // it as idle. Other routes cue the user only once connected, so they keep
     // redialling over a warmup.
-    let dictationRecordingActive = false;
     // Only a cancel stops a start in progress: a tap to stop waits for it to settle.
     let dictationStopGeneration = 0;
     const watchedDictationRenderers = new WeakSet();
@@ -10090,7 +13802,7 @@ class IPCHandlers {
       if (watchedDictationRenderers.has(sender)) return;
       watchedDictationRenderers.add(sender);
       const release = () => {
-        dictationRecordingActive = false;
+        if (dictationRecordingOwner?.sender === sender) dictationRecordingOwner = null;
       };
       sender.on("did-start-loading", release);
       sender.once("destroyed", release);
@@ -10105,18 +13817,28 @@ class IPCHandlers {
 
     const startDictationIdleTimer = () => {
       clearDictationIdleTimer();
-      if (dictationRecordingActive) return;
+      if (dictationRecordingOwner) return;
       const idleTimeoutMs =
         this._dictationStreaming instanceof OrukeetStreaming
           ? ORUKEET_IDLE_TIMEOUT_MS
-          : DICTATION_IDLE_TIMEOUT_MS;
+          : this._dictationStreaming instanceof ZoomScribeStreaming
+            ? ZOOM_SCRIBE_WARM_IDLE_MS
+            : DICTATION_IDLE_TIMEOUT_MS;
       this._dictationIdleTimer = setTimeout(() => {
+        this._dictationIdleTimer = null;
         if (this._dictationStreaming) {
           debugLogger.debug("Closing idle dictation warmup connection");
-          this._dictationStreaming.disconnect().catch(() => {});
+          this._dictationStreaming.disconnect({ commit: false }).catch(() => {});
           this._dictationStreaming = null;
         }
       }, idleTimeoutMs);
+      this._dictationIdleTimer.unref?.();
+    };
+
+    // Cloud selects its OpenAI model when minting the token. The saved model belongs to BYOK.
+    const dictationSessionModel = (provider, options) => {
+      if (provider !== "openai-realtime") return options.model;
+      return (options.mode === "byok" && options.model) || DEFAULT_OPENAI_REALTIME_MODEL;
     };
 
     // What a dictation connection was opened for; a start or warmup reuses one
@@ -10127,20 +13849,24 @@ class IPCHandlers {
     const dictationConnectionKey = (options) => {
       const provider = options.provider || "openai-realtime";
       const readsSavedKey = options.mode === "byok" || provider === "tinfoil-realtime";
+      const model = dictationSessionModel(provider, options);
       return JSON.stringify([
         provider,
         options.mode,
-        options.model,
+        model,
         options.baseUrl,
+        provider === "orukeet" ? options.transcriptionMode : null,
         options.pipelineOptions,
         readsSavedKey ? credentialGeneration : null,
         provider === "openai-realtime"
-          ? OpenAIRealtimeStreaming.normalizeLanguage(options.language)
+          ? OpenAIRealtimeStreaming.normalizeLanguage(options.language, model)
           : null,
+        // Zoom Scribe's session.update pins the language at connect time.
+        provider === "zoom-realtime" ? options.language || null : null,
       ]);
     };
 
-    const connectDictationStreaming = async (event, options) => {
+    const connectDictationStreaming = async (event, options, capture) => {
       // Older renderers did not label the OpenAI dictation adapter. Dictation
       // realtime was OpenAI-only before Tinfoil support, so preserve that
       // established default while requiring new adapters to be explicit.
@@ -10150,8 +13876,17 @@ class IPCHandlers {
       };
 
       if (this._dictationConnectPromise) {
-        await this._dictationConnectPromise.catch(() => {});
+        const previous = this._dictationConnectPromise.catch(() => {});
+        if (capture)
+          await runAbortableOperation(
+            () => previous,
+            this._productRequestContext.getStore().signal
+          );
+        else await previous;
       }
+      // A retiring take cannot claim the warmup it was waiting on.
+      if (capture) capture.controller.signal.throwIfAborted();
+      ownProductStream(capture ? null : this._dictationStreaming);
 
       clearDictationIdleTimer();
       this._dictationPreviewEnabled = !!options.preview;
@@ -10162,7 +13897,7 @@ class IPCHandlers {
       // commit would only surface its head as a final from the wrong session.
       // Frames that reached the old session before the start are dropped with it.
       if (this._dictationStreaming) {
-        retireDictationStreaming(this._dictationStreaming);
+        retireStreaming(this._dictationStreaming);
         this._dictationStreaming = null;
       }
 
@@ -10175,18 +13910,35 @@ class IPCHandlers {
         const streaming =
           provider === "orukeet"
             ? new OrukeetStreaming(isCloud ? MANAGED_STREAM_OPTIONS : {})
-            : new OpenAIRealtimeStreaming();
+            : provider === "zoom-realtime"
+              ? new ZoomScribeStreaming()
+              : provider === "sarvam"
+                ? new SarvamRealtimeStreaming()
+                : new OpenAIRealtimeStreaming();
         if (provider === "orukeet")
           streaming.onUsageError = (metadata) =>
             debugLogger.error("Combined cleanup usage could not be recorded", metadata);
-        setupDictationCallbacks(streaming, event);
+        if (capture) capture.streaming = streaming;
+        setupDictationCallbacks(streaming, event, capture);
         // Assign before the token fetch (a real network round trip) so
         // dictation-realtime-send has a live instance to buffer into instead
         // of silently dropping the start of the recording.
-        streaming.beginConnecting();
+        streaming.beginConnecting?.();
         streaming.connectionKey = dictationConnectionKey(options);
         this._dictationStreaming = streaming;
+        ownProductStream(streaming);
         try {
+          if (provider === "sarvam") {
+            if (isCloud) throw new Error("Sarvam dictation requires a personal API key");
+            await streaming.connect({
+              sarvamMode: options.sarvamMode,
+              apiKey: sarvamKeyForGeneration(capture?.keyGeneration),
+              model: options.model,
+              language: options.language,
+              keyterms: options.keyterms,
+            });
+            return;
+          }
           if (provider === "orukeet") {
             if (isCloud) {
               await connectManagedOrukeet({
@@ -10200,19 +13952,37 @@ class IPCHandlers {
             } else {
               await streaming.connect({
                 apiKey: this.environmentManager.getCustomTranscriptionKey(),
+                headers:
+                  options.transcriptionMode === "self-hosted"
+                    ? selfHostedRequest("dictation").headers
+                    : {},
                 baseUrl: options.baseUrl,
               });
             }
             return;
           }
+          if (provider === "zoom-realtime") {
+            const apiKey = await fetchRealtimeToken(event, { mode: options.mode, provider });
+            await streaming.connect({
+              apiKey,
+              model: options.model,
+              language: options.language,
+              keyterms: options.keyterms,
+              context: "dictation",
+            });
+            return;
+          }
+          const model = dictationSessionModel(provider, options);
           const apiKey = await fetchRealtimeToken(event, {
             mode: options.mode,
             provider,
             purpose: "dictation",
             // Cloud sessions are configured server-side when the secret is minted;
             // the server also owns the managed model, so only the language is sent.
-            language: OpenAIRealtimeStreaming.normalizeLanguage(options.language) ?? undefined,
+            language:
+              OpenAIRealtimeStreaming.normalizeLanguage(options.language, model) ?? undefined,
           });
+          ownProductStream(streaming);
           if (provider === "tinfoil-realtime") {
             const model = options.model || TINFOIL_REALTIME_MODEL;
             await streaming.connect({
@@ -10220,12 +13990,12 @@ class IPCHandlers {
               model,
               // The capture worklet emits 16kHz PCM; declare the true rate.
               inputRate: 16000,
-              createSocket: () => createTinfoilRealtimeSocket({ model, apiKey }),
+              createSocket: (signal) => createTinfoilRealtimeSocket({ model, apiKey, signal }),
             });
           } else {
             await streaming.connect({
               apiKey,
-              model: options.model || "gpt-4o-mini-transcribe",
+              model,
               language: options.language,
               // OpenAI rejects rates below 24kHz; the 16kHz capture is upsampled instead.
               captureRate: 16000,
@@ -10233,22 +14003,25 @@ class IPCHandlers {
             });
           }
         } catch (err) {
-          if (provider === "orukeet") await streaming.disconnect().catch(() => {});
+          if (provider === "orukeet" || provider === "sarvam")
+            await streaming.disconnect().catch(() => {});
           if (this._dictationStreaming === streaming) this._dictationStreaming = null;
           throw err;
         }
       };
 
-      this._dictationConnectPromise = connectInner();
+      const connecting = connectInner();
+      this._dictationConnectPromise = connecting;
       try {
-        await this._dictationConnectPromise;
+        await connecting;
       } finally {
-        this._dictationConnectPromise = null;
+        if (this._dictationConnectPromise === connecting) this._dictationConnectPromise = null;
       }
     };
 
     // Pre-warm: fetch tokens + connect WebSockets before user hits record
     const prepareMeetingTranscription = async (event, options = {}, signal) => {
+      const startingKey = getMeetingConnectionKey(options);
       options = await resolveEnterpriseMeetingOptions(event, options);
       if (meetingTranscriptionPrepareInProgress || meetingTranscriptionStartInProgress) {
         debugLogger.debug("Meeting transcription prepare already in progress, ignoring");
@@ -10260,11 +14033,14 @@ class IPCHandlers {
       }
 
       if (options.provider === "local") {
+        const lease = await acquireLocalMeetingLease(options);
+        if (lease) this._localModelPolicy.release(lease);
         return { success: true };
       }
 
       const { mode: systemAudioMode } = await getMeetingSystemAudioPlan();
-      const requestedConnectionKey = getMeetingConnectionKey(options, credentialGeneration);
+      const requestedConnectionKey = getMeetingConnectionKey(options);
+      assertMeetingCredential(options, startingKey);
 
       if (
         isMeetingStreamingConnected(systemAudioMode) &&
@@ -10276,21 +14052,24 @@ class IPCHandlers {
 
       meetingTranscriptionPrepareInProgress = true;
       meetingTranscriptionPreparePromise = (async () => {
-        let timeoutHandle;
+        const timeoutController = new AbortController();
+        const timeoutHandle = setTimeout(() => {
+          timeoutController.abort(new Error("Prepare timed out"));
+        }, 15000);
         try {
-          await Promise.race([
-            connectRealtimeStreaming(event, options, signal),
-            new Promise((_, reject) => {
-              timeoutHandle = setTimeout(() => reject(new Error("Prepare timed out")), 15000);
-            }),
-          ]);
+          await connectRealtimeStreaming(
+            event,
+            options,
+            AbortSignal.any([signal, timeoutController.signal]),
+            startingKey
+          );
           debugLogger.debug("Meeting transcription prepared (meeting streams warm)");
           return { success: true };
         } catch (error) {
           debugLogger.error("Meeting transcription prepare error", { error: error.message });
           return toPolicyFailure(error);
         } finally {
-          if (timeoutHandle) clearTimeout(timeoutHandle);
+          clearTimeout(timeoutHandle);
           meetingTranscriptionPrepareInProgress = false;
           meetingTranscriptionPreparePromise = null;
         }
@@ -10310,12 +14089,44 @@ class IPCHandlers {
       return { success: true };
     });
 
-    const startMeetingTranscription = async (event, options = {}) => {
+    // Tells the renderer that owns a starting meeting how its start is going:
+    // "accepted" once main has registered the session, so a stop can cancel it,
+    // and "retrying" before each fresh connection attempt.
+    const sendMeetingStartProgress = (sender, sessionId, phase) => {
+      if (sender?.isDestroyed?.()) return;
+      sender?.send?.("meeting-transcription-start-progress", sessionId, phase);
+    };
+
+    const startMeetingTranscription = async (event, options, signal) => {
+      const checkStartSignal = () => {
+        if (!signal?.aborted) return;
+        assertMeetingAllowed();
+        assertMeetingProductAllowed(options);
+        signal.throwIfAborted();
+      };
+      const startingKey = getMeetingConnectionKey(options);
       options = await resolveEnterpriseMeetingOptions(event, options);
-      // Wait for any in-flight prepare to finish before starting
-      if (meetingTranscriptionPreparePromise) {
-        debugLogger.debug("Meeting transcription start: waiting for in-flight prepare");
-        await meetingTranscriptionPreparePromise;
+      try {
+        checkStartSignal();
+        // Wait for any in-flight prepare to finish before starting, unless cancelled.
+        if (meetingTranscriptionPreparePromise) {
+          debugLogger.debug("Meeting transcription start: waiting for in-flight prepare");
+          if (signal) {
+            const cancelled = Promise.withResolvers();
+            const onAbort = () => cancelled.reject(signal.reason);
+            signal.addEventListener("abort", onAbort, { once: true });
+            try {
+              await Promise.race([meetingTranscriptionPreparePromise, cancelled.promise]);
+            } finally {
+              signal.removeEventListener("abort", onAbort);
+            }
+          } else {
+            await meetingTranscriptionPreparePromise;
+          }
+          checkStartSignal();
+        }
+      } catch (error) {
+        return toPolicyFailure(error);
       }
 
       if (meetingTranscriptionStartInProgress) {
@@ -10328,18 +14139,10 @@ class IPCHandlers {
       }
 
       meetingTranscriptionStartInProgress = true;
-      if (options.provider === "local" && this._localModelPolicy) {
+      if (options.provider === "local") {
         try {
-          this._activeLocalMeetingLease = await this._localModelPolicy.authorize(
-            "transcription",
-            options.localModel
-          );
-          this._localModelPolicy.assertCurrent(this._activeLocalMeetingLease);
+          this._activeLocalMeetingLease = await acquireLocalMeetingLease(options);
         } catch (error) {
-          if (this._activeLocalMeetingLease) {
-            this._localModelPolicy.release(this._activeLocalMeetingLease);
-            this._activeLocalMeetingLease = null;
-          }
           meetingTranscriptionStartInProgress = false;
           return toPolicyFailure(error);
         }
@@ -10352,14 +14155,17 @@ class IPCHandlers {
       // Stop captures and clears the segments, but a stop that fails partway
       // (the audio tap won't stop) never gets there.
       meetingDiarizationSegments = [];
-      meetingConnectionOptions = options;
+      meetingLiveIdentifications = [];
       meetingConnectionWin = BrowserWindow.fromWebContents(event.sender);
       meetingReconnectCount = 0;
+      meetingReconnectedAt = 0;
       meetingFatalErrorSent = false;
       this.meetingDetectionEngine?.endRecordingSession();
       this.meetingDetectionEngine?.setUserRecording(true);
 
       const completeStart = async (result) => {
+        checkStartSignal();
+        assertMeetingCredential(options, startingKey);
         assertMeetingAllowed();
         await this.meetingDetectionEngine?.beginRecordingSession({
           sessionId: recordingSessionId,
@@ -10370,6 +14176,7 @@ class IPCHandlers {
           // Auto-end stays fail-safe until the renderer confirms a real source.
           systemAudioAvailable: false,
         });
+        checkStartSignal();
         assertMeetingAllowed();
         setMeetingSystemAudioStrategy(result.systemAudioStrategy);
         // Arms on any active system-audio strategy — capture follows platform
@@ -10387,10 +14194,13 @@ class IPCHandlers {
       };
 
       try {
+        checkStartSignal();
         const systemAudioPlan = await getMeetingSystemAudioPlan({ refreshWindowsCapability: true });
+        checkStartSignal();
         let { mode: systemAudioMode, strategy: systemAudioStrategy } = systemAudioPlan;
         setMeetingSystemAudioStrategy(systemAudioStrategy);
-        const requestedConnectionKey = getMeetingConnectionKey(options, credentialGeneration);
+        const requestedConnectionKey = getMeetingConnectionKey(options);
+        assertMeetingCredential(options, startingKey);
         meetingEchoLeakDetector.reset();
         meetingOneOnOneAttendee = resolveOneOnOneAttendeeForNote(options.noteId);
         meetingOneOnOneProfileBound = false;
@@ -10419,6 +14229,7 @@ class IPCHandlers {
           meetingConnectionKey === requestedConnectionKey
         ) {
           debugLogger.debug("Meeting transcription start: reusing warm connections");
+          meetingConnectionOptions = options;
           const win = BrowserWindow.fromWebContents(event.sender);
           attachMeetingStreamingHandlers(this._meetingMicStreaming, win, "mic");
           if (systemAudioMode !== "unsupported") {
@@ -10441,6 +14252,10 @@ class IPCHandlers {
         }
 
         if (options.provider === "local") {
+          await disconnectMeetingStreaming();
+          // The reset clears the options and window this start already chose.
+          meetingConnectionOptions = options;
+          meetingConnectionWin = BrowserWindow.fromWebContents(event.sender);
           meetingLocalMode = true;
           meetingLocalProvider = options.localProvider || "whisper";
           meetingLocalModel = options.localModel || null;
@@ -10477,10 +14292,39 @@ class IPCHandlers {
           });
         }
 
-        await connectRealtimeStreaming(event, options);
+        meetingRemoteConnectInProgress = true;
+        await connectMeetingWithRetry(
+          (attemptSignal) => {
+            assertMeetingAllowed();
+            assertMeetingProductAllowed(options);
+            return connectRealtimeStreaming(event, options, attemptSignal, startingKey);
+          },
+          {
+            signal,
+            // A policy change ends the start through the same signal as a stop;
+            // it reports its own refusal rather than a bare abort.
+            explainAbort: () => {
+              assertMeetingAllowed();
+              assertMeetingProductAllowed(options);
+            },
+            onRetry: (retry, code) => {
+              debugLogger.info(
+                "Retrying meeting transcription connection",
+                { retry, code },
+                "meeting"
+              );
+              sendMeetingStartProgress(event.sender, recordingSessionId, "retrying");
+            },
+          }
+        ).finally(() => {
+          meetingRemoteConnectInProgress = false;
+        });
+        checkStartSignal();
         const realtimeWin = BrowserWindow.fromWebContents(event.sender);
         await startLiveSpeakerIdentification(realtimeWin, systemAudioMode);
+        checkStartSignal();
         await startMeetingAec(systemAudioMode);
+        checkStartSignal();
         ({ systemAudioMode, systemAudioStrategy } = await startMeetingSystemAudio(
           event,
           systemAudioMode,
@@ -10505,8 +14349,19 @@ class IPCHandlers {
     };
 
     const sendMeetingAudio = (audioBuffer, source, synthetic = false, capturedAt = null) => {
-      if (this._audioFeaturePolicy.activeFailure("meeting")) return;
+      if (this._meetingAdmission?.activeRefusal()) return;
+      const effective = this.effectivePolicyManager.getCurrent();
+      if (
+        this._audioFeaturePolicy.activeFailure("meeting") ||
+        (effective.success &&
+          !productOperationAllowed(effective, app.getVersion(), "meeting-transcription", [
+            meetingConnectionOptions ?? {},
+          ]))
+      )
+        return;
       const outboundBuffer = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer);
+      const sarvam = meetingConnectionOptions?.provider === "sarvam-realtime";
+      if (sarvam) capturedAt ??= captureStartFromDelivery(outboundBuffer, Date.now());
       // Auto-end judges "is anyone audible" from the raw chunk of either
       // channel, before AEC/holdback/muting can swallow it.
       if (!synthetic) {
@@ -10540,13 +14395,11 @@ class IPCHandlers {
           void liveSpeakerIdentifier.feedAudio(outboundBuffer);
         }
 
-        if (!meetingDiarizationStream) {
-          const os = require("os");
-          meetingDiarizationPath = path.join(os.tmpdir(), `ow-diarize-raw-${Date.now()}.pcm`);
-          meetingDiarizationStream = fs.createWriteStream(meetingDiarizationPath);
+        if (!meetingDiarizationStream && meetingDiarizationStartedAt == null) {
           meetingDiarizationStartedAt = chunkCapturedAt;
+          meetingDiarizationStream = openMeetingPcm("system");
         }
-        meetingDiarizationStream.write(outboundBuffer);
+        writeMeetingPcm(meetingDiarizationStream, outboundBuffer, capturedAt, sarvam);
 
         if (!synthetic) {
           // Every real chunk feeds the watchdog, including actual silence.
@@ -10560,7 +14413,7 @@ class IPCHandlers {
           }
         }
 
-        dispatchMeetingAudioBuffer(outboundBuffer, "system", synthetic, capturedAt);
+        dispatchMeetingAudioBuffer(outboundBuffer, "system", synthetic, capturedAt, receivedAt);
         return;
       }
 
@@ -10570,21 +14423,16 @@ class IPCHandlers {
         // pre-AEC/pre-gate so the timeline stays continuous, like the system
         // capture above.
         if (!meetingSystemAudioHeard) {
-          if (!meetingMicDiarizationStream) {
-            const receivedAt = Date.now();
-            meetingMicDiarizationPath = path.join(
-              os.tmpdir(),
-              `ow-diarize-raw-mic-${receivedAt}.pcm`
-            );
-            meetingMicDiarizationStream = fs.createWriteStream(meetingMicDiarizationPath);
+          if (!meetingMicDiarizationStream && meetingMicDiarizationStartedAt == null) {
             // Startup audio the renderer held through the connect arrives in a
             // burst; its capture time, not its arrival, starts the timeline.
-            meetingMicDiarizationStartedAt = capturedAt ?? receivedAt;
+            meetingMicDiarizationStartedAt = capturedAt ?? Date.now();
+            meetingMicDiarizationStream = openMeetingPcm("mic");
           }
-          meetingMicDiarizationStream.write(outboundBuffer);
+          writeMeetingPcm(meetingMicDiarizationStream, outboundBuffer, capturedAt, sarvam);
         }
 
-        if (processMeetingMicWithAec(outboundBuffer)) {
+        if (processMeetingMicWithAec(outboundBuffer, capturedAt)) {
           return;
         }
 
@@ -10596,6 +14444,40 @@ class IPCHandlers {
         flushPendingMeetingMicChunks();
         return;
       }
+    };
+
+    // Only the first chunk tries to open this optional spool. A later retry
+    // would leave a gap and shift the post-meeting speaker labels.
+    const openMeetingPcm = (source) => {
+      const warn = (error) =>
+        debugLogger.warn("Meeting audio unavailable for diarization", {
+          source,
+          error: error.message,
+        });
+      try {
+        const name = `ow-diarize-raw-${source === "mic" ? "mic-" : ""}${Date.now()}.pcm`;
+        const stream = fs.createWriteStream(path.join(getUserTempDir(), name), { mode: 0o600 });
+        stream.on("error", warn);
+        return stream;
+      } catch (error) {
+        warn(error);
+        return null;
+      }
+    };
+
+    const writeMeetingPcm = (stream, buffer, capturedAt, sarvam) => {
+      if (!stream) return;
+      if (sarvam) {
+        if (!meetingClockByPcm.has(stream))
+          meetingClockByPcm.set(stream, createMeetingCaptureClock());
+        meetingClockByPcm.get(stream).append(buffer, capturedAt);
+      }
+      if (!stream.destroyed && !stream.writableEnded) stream.write(buffer);
+    };
+
+    const discardMeetingPcm = async (stream) => {
+      const pcmPath = await finishMeetingPcm(stream);
+      if (pcmPath) fs.unlink(pcmPath, () => {});
     };
 
     // The Windows helper reports capture_silent when its own stream is silent
@@ -10626,17 +14508,25 @@ class IPCHandlers {
     const startManagedMeetingSystemAudio = (event, manager, warningLabel, onWarningCode) => {
       const win = BrowserWindow.fromWebContents(event.sender);
       const timeline =
-        manager === this.audioTapManager ? require("./meetingAudioTimeline")() : null;
+        manager === this.audioTapManager
+          ? require("./meetingAudioTimeline")({
+              // Only Sarvam's meeting path converts microphone audio to first-sample times.
+              anchorsFirstSample: () => meetingConnectionOptions?.provider === "sarvam-realtime",
+            })
+          : null;
       let captureStarted = false;
       const startCapture = () => {
         if (captureStarted) timeline?.markRestart();
         captureStarted = true;
         return manager.start({
-          onChunk: (chunk) => {
+          onChunk: (chunk, nativeClock) => {
             if (!meetingSystemAudioHandover.acceptNativeChunk(chunk)) return;
             if (timeline) {
-              timeline.write(chunk, (buffer, synthetic, capturedAt) =>
-                sendMeetingAudio(buffer, "system", synthetic, capturedAt)
+              timeline.write(
+                chunk,
+                (buffer, synthetic, capturedAt) =>
+                  sendMeetingAudio(buffer, "system", synthetic, capturedAt),
+                nativeClock
               );
             } else {
               sendMeetingAudio(chunk, "system");
@@ -10774,25 +14664,36 @@ class IPCHandlers {
         if (route === "takeover") completeMeetingSystemAudioHandover();
       }
       const now = Date.now();
+      // Renderer worklet timestamps mark completed blocks. The native macOS
+      // timeline, in contrast, already supplies first-sample times directly.
+      const blockEnd = Number.isFinite(capturedAt)
+        ? Math.min(Math.max(capturedAt, now - MEETING_STARTUP_AUDIO_MAX_AGE_MS), now)
+        : null;
       sendMeetingAudio(
         buffer,
         source,
         false,
-        Number.isFinite(capturedAt)
-          ? Math.min(Math.max(capturedAt, now - MEETING_STARTUP_AUDIO_MAX_AGE_MS), now)
-          : null
+        blockEnd !== null && meetingConnectionOptions?.provider === "sarvam-realtime"
+          ? captureStartFromDelivery(buffer, blockEnd)
+          : blockEnd
       );
     });
 
-    this._stopMeetingForPolicy = (reason = "policyRestricted") => {
+    this._stopMeetingForPolicy = (reason = "policyRestricted", expectedSessionId, auditReason) => {
+      if (expectedSessionId && policyMeetingStop?.sessionId !== expectedSessionId) return;
       const wasActive =
         meetingConnectionOptions ||
         meetingLocalMode ||
         meetingTranscriptionStartInProgress ||
         isMeetingStreamingConnected();
       meetingConnectionOptions = null;
+      stopMeetingReconnect();
       this._activeEnterpriseAudioMeeting = false;
-      for (const stream of [this._meetingMicStreaming, this._meetingSystemStreaming]) {
+      for (const stream of new Set([
+        this._meetingMicStreaming,
+        this._meetingSystemStreaming,
+        ...drainingMeetingStreams.keys(),
+      ])) {
         if (stream) {
           stream.coldStartBuffer = [];
           stream.disconnect({ commit: false }).catch(() => {});
@@ -10802,8 +14703,16 @@ class IPCHandlers {
         clearInterval(meetingLocalTimer);
         meetingLocalTimer = null;
       }
-      if (wasActive) broadcastToWindows("meeting-transcription-error", reason);
-      const stopped = meetingTranscriptionLifecycle.stopSession();
+      // An attendee-policy stop has already been sent to the owning renderer by session ID.
+      if (wasActive && !expectedSessionId)
+        broadcastToWindows("meeting-transcription-error", reason);
+      const stopped = meetingTranscriptionLifecycle.stopSession(
+        expectedSessionId,
+        auditReason ??
+          (reason === "accountChanged" || reason === "workspaceChanged"
+            ? "account-change"
+            : "policy")
+      );
       // The renderer still needs this result after its capture cleanup to bind
       // diarization to the resumed note's seed rows.
       if (policyMeetingStop && !policyMeetingStop.promise) policyMeetingStop.promise = stopped;
@@ -10812,7 +14721,7 @@ class IPCHandlers {
       );
     };
 
-    const stopMeetingTranscription = async (expectedSessionId) => {
+    const stopMeetingTranscription = async (expectedSessionId, reason) => {
       // Only a *different* live session blocks teardown — it owns the shared
       // capture now. With no engine session (e.g. after quit-path engine stop)
       // the streams below must still be torn down.
@@ -10820,6 +14729,8 @@ class IPCHandlers {
         return { success: false, reason: "stale-session" };
       }
       this.meetingDetectionEngine?.setUserRecording(false);
+      const replayQueued = reason == null || reason === "user" || reason === "auto-end";
+      if (!replayQueued) stopMeetingReconnect();
       clearMeetingSystemAudioSilenceTimer();
       stopMeetingSystemAudioWatchdog();
       try {
@@ -10883,17 +14794,21 @@ class IPCHandlers {
           return { success: true, transcript, diarizationSessionId };
         }
 
-        const results = await disconnectMeetingStreaming({ flushPending: true });
+        const partialTranscript = await disconnectMeetingStreaming({
+          flushPending: true,
+          replayQueued,
+        });
         const {
           diarizationPcmPath,
           diarizationSegments,
           retractedSegments,
           diarizationStartedAt,
           diarizedSource,
+          captureClock,
         } = await captureMeetingDiarizationState();
-        const transcript =
-          buildOrderedTranscriptText(diarizationSegments) ||
-          [results[0]?.text, results[1]?.text].filter(Boolean).join(" ");
+        // An empty accepted transcript is intentional when every final was filtered.
+        // Provider accumulators still contain those rejected rows.
+        const transcript = buildOrderedTranscriptText(diarizationSegments);
 
         const sessionSpeakerConfigSnapshot = this.activeMeetingSpeakerConfig;
         const noteIdSnapshot = meetingNoteId;
@@ -10912,34 +14827,99 @@ class IPCHandlers {
           noteIdSnapshot,
           diarizedSource,
           speakerIndexBaseSnapshot,
-          retractedSegments
+          retractedSegments,
+          ...(captureClock ? [captureClock] : [])
         );
 
-        return { success: true, transcript, diarizationSessionId };
+        return {
+          success: true,
+          transcript,
+          diarizationSessionId,
+          ...(partialTranscript && { partialTranscript: true }),
+        };
       } catch (error) {
+        await disconnectMeetingStreaming().catch(() => {});
         debugLogger.error("Meeting transcription stop error", { error: error.message });
         return { success: false, error: error.message };
       }
     };
 
+    const meetingUsageMeter = createMeetingUsageMeter({
+      report: async ({ sessionId, seconds }) => {
+        try {
+          const apiUrl = getApiUrl();
+          const authHeader = await getAuthHeaderFromWindow(null);
+          if (!apiUrl || !Object.keys(authHeader).length) return null;
+          const response = await proxyFetch(`${apiUrl}/api/meeting-usage`, {
+            method: "POST",
+            headers: withPolicyHeaders({ "Content-Type": "application/json", ...authHeader }),
+            body: JSON.stringify({ sessionId, seconds }),
+          });
+          if (!response.ok) {
+            debugLogger.warn(
+              "Meeting usage report refused",
+              { status: response.status },
+              "meeting"
+            );
+            return null;
+          }
+          return (await response.json()).meeting;
+        } catch (error) {
+          debugLogger.warn("Meeting usage report failed", { error: error.message }, "meeting");
+          return null;
+        }
+      },
+      onLimitReached: () => this.windowManager.sendToControlPanel("meeting-limit-reached"),
+    });
+
     const meetingTranscriptionLifecycle = createMeetingTranscriptionLifecycle({
-      start: ({
+      onOwnerLost: (sessionId) => {
+        if (policyMeetingStop?.sessionId === sessionId) stopMeetingReconnect();
+      },
+      start: async ({
         sessionId,
         ownerWebContents,
-        options: { transcriptionOptions, authGeneration },
+        signal,
+        options: { transcriptionOptions, authGeneration, policySignal },
       }) => {
+        const admission = this._meetingAdmission.start(ownerWebContents, {
+          ...transcriptionOptions,
+          sessionId,
+        });
+        if (!admission.success) return admission;
         policyMeetingStop = {
           sessionId,
           ownerWebContents,
           authGeneration,
           promise: null,
         };
-        return startMeetingTranscription(
-          { sender: ownerWebContents },
-          { ...transcriptionOptions, sessionId }
+        let result;
+        try {
+          result = await startMeetingTranscription(
+            { sender: ownerWebContents },
+            { ...transcriptionOptions, sessionId },
+            AbortSignal.any([signal, policySignal])
+          );
+        } finally {
+          if (!result?.success) this._meetingAdmission.end(sessionId);
+        }
+        if (result?.success) {
+          this.meetingAuditLog?.recordingStarted({
+            sessionId,
+            noteId: transcriptionOptions.noteId,
+            trigger: transcriptionOptions.startSource,
+          });
+          if (isCloudMeteredMeeting(transcriptionOptions)) meetingUsageMeter.start(sessionId);
+        }
+        return result;
+      },
+      stop: (sessionId, reason) => {
+        this.meetingAuditLog?.recordingStopped({ sessionId, reason });
+        void meetingUsageMeter.stop(sessionId);
+        return stopMeetingTranscription(sessionId, reason).finally(() =>
+          this._meetingAdmission.end(sessionId)
         );
       },
-      stop: (sessionId) => stopMeetingTranscription(sessionId),
       onError: (error, sessionId) => {
         debugLogger.error(
           "Meeting transcription owner-loss teardown failed",
@@ -10949,22 +14929,55 @@ class IPCHandlers {
       },
     });
 
-    handleAudioFeature("meeting-transcription-start", "meeting", (event, options = {}) => {
-      const sessionId =
-        typeof options.sessionId === "string" && options.sessionId.length > 0
-          ? options.sessionId
-          : crypto.randomUUID();
-      return meetingTranscriptionLifecycle.startSession({
-        sessionId,
-        ownerWebContents: event.sender,
-        options: {
-          transcriptionOptions: options,
-          authGeneration: tokenStore.getState().generation,
-        },
-      });
+    this.stopMeetingStartsForQuit = () =>
+      meetingTranscriptionLifecycle.stopStartingSessions("app-quit");
+    // A start still connecting holds no published streams yet, but the remote
+    // retirement must end it as it would a live recording.
+    this._isRemoteMeetingStartInProgress = () => meetingRemoteConnectInProgress;
+
+    ipcMain.handle("is-meeting-recording-disabled", () =>
+      this.managedMeetingPolicy.isMeetingRecordingDisabled()
+    );
+
+    handleAudioFeature(
+      "meeting-transcription-start",
+      "meeting",
+      (event, options = {}, policySignal) => {
+        const sessionId =
+          typeof options.sessionId === "string" && options.sessionId.length > 0
+            ? options.sessionId
+            : crypto.randomUUID();
+        // A refused start must not replace the owner's current recording in the lifecycle queue.
+        if (
+          (this._audioFeaturePolicy.activeMeetingPolicy()?.externalAttendees ?? "allowed") !==
+          "allowed"
+        ) {
+          const admission = this._meetingAdmission.checkStart(event.sender, {
+            ...options,
+            sessionId,
+          });
+          if (!admission.success) return admission;
+        }
+        return meetingTranscriptionLifecycle.startSession({
+          sessionId,
+          ownerWebContents: event.sender,
+          options: {
+            transcriptionOptions: options,
+            policySignal,
+            authGeneration: tokenStore.getState().generation,
+          },
+          onQueued: () => sendMeetingStartProgress(event.sender, sessionId, "accepted"),
+        });
+      },
+      (failure, options = {}) => auditMeetingRefusal(failure, options.startSource, options.noteId)
+    );
+
+    // The renderer refuses some starts itself, before asking main.
+    ipcMain.handle("meeting-recording-refused", (_event, { noteId, startSource, reason } = {}) => {
+      this.meetingAuditLog?.recordingRefused({ noteId, trigger: startSource, reason });
     });
 
-    ipcMain.handle("meeting-transcription-stop", async (event, expectedSessionId) => {
+    ipcMain.handle("meeting-transcription-stop", async (event, expectedSessionId, reason) => {
       const stopped = policyMeetingStop;
       if (stopped?.promise && stopped.sessionId === expectedSessionId) {
         if (
@@ -10977,7 +14990,9 @@ class IPCHandlers {
           ? result
           : { success: false, reason: "stale-session" };
       }
-      return meetingTranscriptionLifecycle.stopSession(expectedSessionId);
+      // "window-lost" and "app-quit" are main's own findings, never the renderer's.
+      const rendererReason = ["window-lost", "app-quit"].includes(reason) ? null : reason;
+      return meetingTranscriptionLifecycle.stopSession(expectedSessionId, rendererReason);
     });
 
     ipcMain.handle(
@@ -10992,9 +15007,18 @@ class IPCHandlers {
       }
     );
 
+    ipcMain.handle("meeting-transcription-set-mic-muted", (event, sessionId, muted) => {
+      const updated = this.meetingDetectionEngine?.setRecordingMicMuted(
+        sessionId,
+        muted === true,
+        event.sender
+      );
+      return updated === true ? { success: true } : { success: false, reason: "stale-session" };
+    });
+
     const streamingStartFailure = (err) => {
       const result = toPolicyFailure(err);
-      if (err.messageKey) result.messageKey = err.messageKey;
+      if (err.surface) Object.assign(result, ipcErrorFields(err));
       if (err.networkCode) result.networkCode = err.networkCode;
       return result;
     };
@@ -11012,19 +15036,22 @@ class IPCHandlers {
       streaming.connectionKey === dictationConnectionKey(options);
 
     const warmupDictationStreaming = async (event, options) => {
+      // Sarvam sessions are per recording. The renderer still warms its microphone and worklet.
+      if (options.provider === "sarvam") return { success: true };
       await this._dictationConnectPromise?.catch(() => {});
-      if (dictationRecordingActive) return { success: true, alreadyWarm: true };
+      if (dictationRecordingOwner) return { success: true, alreadyWarm: true };
       if (!isUnusedOrukeetConnection(this._dictationStreaming, options)) {
         await connectDictationStreaming(event, options);
         startDictationIdleTimer();
         return { success: true };
       }
+      ownProductStream(this._dictationStreaming);
       startDictationIdleTimer();
       return { success: true, alreadyWarm: true };
     };
 
     let dictationWarmupQueue = Promise.resolve();
-    ipcMain.handle("dictation-realtime-warmup", (event, options = {}) => {
+    handleRemoteProduct("dictation-realtime-warmup", (event, options = {}) => {
       const warmup = dictationWarmupQueue
         .then(() => warmupDictationStreaming(event, options))
         .catch(streamingStartFailure);
@@ -11032,61 +15059,160 @@ class IPCHandlers {
       return warmup;
     });
 
-    ipcMain.handle("dictation-realtime-start", async (event, options = {}) => {
-      const managedOrukeet = options.provider === "orukeet" && options.mode !== "byok";
+    const startDictationStreaming = async (event, options, capture) => {
+      const ownsConnection =
+        options.provider === "sarvam" ||
+        (options.provider === "orukeet" && options.mode !== "byok");
       const stopGeneration = dictationStopGeneration;
-      if (managedOrukeet) {
-        dictationRecordingActive = true;
-        releaseRecordingWithRenderer(event.sender);
+      const owner = capture ?? { sender: event.sender };
+      if (ownsConnection) {
+        dictationRecordingOwner = owner;
+        if (options.provider !== "sarvam") releaseRecordingWithRenderer(event.sender);
       }
       try {
         clearDictationIdleTimer();
         this._dictationPreviewEnabled = !!options.preview;
         // A warmup still connecting may be the connection this start wants. Managed audio
         // waits in the renderer; other routes need the connection before this tick ends.
-        if (managedOrukeet && this._dictationConnectPromise) {
+        if (ownsConnection && !capture && this._dictationConnectPromise) {
           await this._dictationConnectPromise.catch(() => {});
           if (stopGeneration !== dictationStopGeneration) {
             throw new Error("Dictation start was cancelled");
           }
         }
         if (
+          options.provider === "sarvam" ||
           !this._dictationStreaming?.isConnected ||
           this._dictationStreaming.connectionKey !== dictationConnectionKey(options)
         ) {
-          await connectDictationStreaming(event, options);
+          await connectDictationStreaming(event, options, capture);
+        } else {
+          setupDictationCallbacks(this._dictationStreaming, event, capture);
         }
+        if (capture) capture.controller.signal.throwIfAborted();
+        ownProductStream(capture ? capture.streaming : this._dictationStreaming);
         return { success: true };
       } catch (err) {
-        dictationRecordingActive = false;
+        if (dictationRecordingOwner === owner) dictationRecordingOwner = null;
         return streamingStartFailure(err);
       }
+    };
+    const reserveSarvamCapture = (sender, captureId) => {
+      const owner = sarvamCapture ?? dictationRecordingOwner;
+      if (owner && owner.sender !== sender) return;
+      retireSarvamCapture(cancelledDictation());
+      const ownerEvents = ["did-start-loading", "render-process-gone", "destroyed"];
+      const capture = {
+        id: captureId,
+        sender,
+        accountId: this.effectivePolicyManager.getCurrent().accountId,
+        keyGeneration: sarvamKeyGeneration,
+        controller: new AbortController(),
+        pending: true,
+        streaming: null,
+        unwatch: () => {
+          for (const name of ownerEvents) sender.removeListener?.(name, ownerGone);
+        },
+      };
+      const ownerGone = () => {
+        if (sarvamCapture === capture) retireSarvamCapture(cancelledDictation());
+      };
+      sarvamCapture = capture;
+      for (const name of ownerEvents) sender.once?.(name, ownerGone);
+    };
+    // The microphone and fallback recorder open before the socket start. Its
+    // recording ID must already belong to the account during that interval.
+    ipcMain.on("dictation-realtime-reserve", (event, captureId) =>
+      reserveSarvamCapture(event.sender, captureId)
+    );
+    ipcMain.handle("dictation-realtime-start", async (event, options = {}) => {
+      if (options.provider !== "sarvam") {
+        if (sarvamCapture && sarvamCapture.sender !== event.sender)
+          return {
+            success: false,
+            code: "TRANSCRIPTION_CANCELLED",
+            error: "Another recording is active",
+          };
+        retireSarvamCapture(cancelledDictation());
+        return createProductHandler(
+          "dictation-realtime-start",
+          startDictationStreaming,
+          true
+        )(event, options);
+      }
+      // Older renderers start without a recording ID.
+      if (options.sarvamCaptureId === undefined) reserveSarvamCapture(event.sender, undefined);
+      const capture = sarvamCapture;
+      if (
+        !capture ||
+        capture.sender !== event.sender ||
+        capture.id !== options.sarvamCaptureId ||
+        sarvamCaptureAccountChanged(capture)
+      )
+        return { success: false, ...ipcErrorFields(changedDictationAccount()) };
+      try {
+        return await createProductHandler(
+          "dictation-realtime-start",
+          () => startDictationStreaming(event, options, capture),
+          true,
+          capture.controller.signal
+        )(event, options);
+      } finally {
+        capture.pending = false;
+      }
     });
 
-    ipcMain.on("dictation-realtime-send", (_event, buffer) => {
-      this._dictationStreaming?.sendAudio(Buffer.from(buffer));
+    ipcMain.on("dictation-realtime-release", (event, captureId) => {
+      if (sarvamCapture && sarvamCapture.sender === event.sender && sarvamCapture.id === captureId)
+        retireSarvamCapture(cancelledDictation());
     });
 
-    ipcMain.handle("dictation-realtime-finalize", async () => {
-      if (!(this._dictationStreaming instanceof OrukeetStreaming)) {
-        return { success: false, error: "No Orukeet recording is active" };
+    const ownsDictation = (event, captureId) =>
+      sarvamCapture
+        ? sarvamCapture.sender === event.sender && sarvamCapture.id === captureId
+        : captureId === undefined;
+
+    ipcMain.on("dictation-realtime-send", (event, buffer, captureId) => {
+      if (!ownsDictation(event, captureId)) return;
+      const streaming = sarvamCapture ? sarvamCapture.streaming : this._dictationStreaming;
+      if (streaming === this._dictationStreaming) streaming?.sendAudio(Buffer.from(buffer));
+    });
+
+    ipcMain.handle("dictation-realtime-finalize", async (event, captureId) => {
+      const streaming = sarvamCapture ? sarvamCapture.streaming : this._dictationStreaming;
+      if (
+        !ownsDictation(event, captureId) ||
+        streaming !== this._dictationStreaming ||
+        !streaming?.finalize
+      ) {
+        return { success: false, error: "No realtime recording to finalize" };
       }
       try {
-        return { success: true, ...(await this._dictationStreaming.finalize()) };
+        return { success: true, ...(await streaming.finalize()) };
       } catch (error) {
-        return { success: false, error: error.message };
+        return { success: false, ...ipcErrorFields(error) };
       }
     });
 
-    ipcMain.handle("dictation-realtime-stop", async () => {
-      dictationStopGeneration += 1;
-      dictationRecordingActive = false;
-      clearDictationIdleTimer();
-      if (!this._dictationStreaming) {
+    ipcMain.handle("dictation-realtime-stop", async (event, captureId) => {
+      if (!ownsDictation(event, captureId)) return { success: true, text: "" };
+      if (sarvamCapture?.pending) {
+        retireSarvamCapture(cancelledDictation());
         return { success: true, text: "" };
       }
-      const result = await this._dictationStreaming.disconnect().catch(() => ({ text: "" }));
+      if (sarvamCapture && sarvamCapture.streaming !== this._dictationStreaming)
+        return { success: true, text: "" };
+      dictationStopGeneration += 1;
+      dictationRecordingOwner = null;
+      clearDictationIdleTimer();
+      // A policy retirement may already have taken the stream; its preview is still up.
+      const streaming = this._dictationStreaming;
+      const result = streaming
+        ? await streaming.disconnect().catch(() => ({ text: "" }))
+        : { text: "" };
+      if (this._dictationStreaming !== streaming) return { success: true, ...result };
       this._dictationStreaming = null;
+      if (sarvamCapture && sarvamCapture.streaming === streaming) sarvamCapture.streaming = null;
       if (this._dictationPreviewEnabled) {
         this.windowManager.hideTranscriptionPreview();
         this._dictationPreviewEnabled = false;
@@ -11094,7 +15220,7 @@ class IPCHandlers {
       return { success: true, ...result, text: result.text || "" };
     });
 
-    ipcMain.handle(
+    handleProduct(
       "start-dictation-preview",
       async (_event, { provider, model, language, display = true }) => {
         resetDictationPreviewState();
@@ -11290,6 +15416,9 @@ class IPCHandlers {
 
     ipcMain.handle("update-transcription-text", async (_event, id, text, rawText) => {
       try {
+        if (!this.databaseManager.getTranscriptionById(id)) {
+          return { success: false, error: "Transcription not found" };
+        }
         this.databaseManager.updateTranscriptionText(id, text, rawText);
         const updated = this.databaseManager.getTranscriptionById(id);
         return { success: true, transcription: updated };
@@ -11303,7 +15432,7 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("cloud-reason", async (event, text, opts = {}) => {
+    handleRemoteProduct("cloud-reason", async (event, text, opts = {}) => {
       const sender = event.sender;
       const senderId = sender.id;
       const requestId = crypto.randomUUID();
@@ -11328,52 +15457,67 @@ class IPCHandlers {
           "cloud-api"
         );
 
-        const response = await proxyFetch(`${apiUrl}/api/reason`, {
-          method: "POST",
-          signal: controller.signal,
-          headers: withPolicyHeaders({
-            "Content-Type": "application/json",
-            ...authHeader,
-          }),
-          body: JSON.stringify({
-            text,
-            model: opts.model,
-            agentName: opts.agentName,
-            customDictionary: opts.customDictionary,
-            // Teammates' words, which the API quotes as data; absent when none.
-            sharedDictionary: opts.sharedDictionary,
-            customPrompt: opts.customPrompt,
-            systemPrompt: opts.systemPrompt,
-            requestPurpose: opts.requestPurpose,
-            promptMode: opts.promptMode,
-            purpose: opts.purpose,
-            screenContext: opts.screenContext,
-            tone: opts.tone,
-            appCategory: opts.appCategory,
-            language: opts.language,
-            locale: opts.locale,
-            sessionId: this.sessionId,
-            clientType: "desktop",
-            appVersion: app.getVersion(),
-            clientVersion: app.getVersion(),
-            streamingFallbackReason: opts.streamingFallbackReason,
-            sttProvider: opts.sttProvider,
-            sttModel: opts.sttModel,
-            sttProcessingMs: opts.sttProcessingMs,
-            sttWordCount: opts.sttWordCount,
-            sttLanguage: opts.sttLanguage,
-            sttDetectedLanguage: opts.sttDetectedLanguage,
-            sttDetectedLanguageConfidence: opts.sttDetectedLanguageConfidence,
-            sttDetectedLanguageAudioSeconds: opts.sttDetectedLanguageAudioSeconds,
-            sttDetectedLanguageStatus: opts.sttDetectedLanguageStatus,
-            orukeetLanguageRouting: opts.orukeetLanguageRouting,
-            orukeetCleanup: opts.orukeetCleanup,
-            audioDurationMs: opts.audioDurationMs,
-            audioSizeBytes: opts.audioSizeBytes,
-            audioFormat: opts.audioFormat,
-            clientTotalMs: opts.clientTotalMs,
-          }),
-        });
+        const accountId = this.effectivePolicyManager.getCurrent().accountId;
+        let cachedScreenContextId = opts.screenContext
+          ? await resolvePreuploadedScreenContextId(accountId, opts.screenContext)
+          : null;
+        const sendReasonFetch = (usePreuploadedId) =>
+          proxyFetch(`${apiUrl}/api/reason`, {
+            method: "POST",
+            signal: controller.signal,
+            headers: withPolicyHeaders({
+              "Content-Type": "application/json",
+              ...authHeader,
+            }),
+            body: JSON.stringify({
+              text,
+              model: opts.model,
+              agentName: opts.agentName,
+              customDictionary: opts.customDictionary,
+              // Teammates' words, which the API quotes as data; absent when none.
+              sharedDictionary: opts.sharedDictionary,
+              customPrompt: opts.customPrompt,
+              systemPrompt: opts.systemPrompt,
+              requestPurpose: opts.requestPurpose,
+              promptMode: opts.promptMode,
+              purpose: opts.purpose,
+              cleanupScript: opts.cleanupScript,
+              ...(usePreuploadedId
+                ? { screenContextId: usePreuploadedId }
+                : { screenContext: opts.screenContext }),
+              tone: opts.tone,
+              appCategory: opts.appCategory,
+              language: opts.language,
+              locale: opts.locale,
+              sessionId: this.sessionId,
+              clientType: "desktop",
+              appVersion: app.getVersion(),
+              clientVersion: app.getVersion(),
+              streamingFallbackReason: opts.streamingFallbackReason,
+              sttProvider: opts.sttProvider,
+              sttModel: opts.sttModel,
+              sttProcessingMs: opts.sttProcessingMs,
+              sttWordCount: opts.sttWordCount,
+              sttLanguage: opts.sttLanguage,
+              sttDetectedLanguage: opts.sttDetectedLanguage,
+              sttDetectedLanguageConfidence: opts.sttDetectedLanguageConfidence,
+              sttDetectedLanguageAudioSeconds: opts.sttDetectedLanguageAudioSeconds,
+              sttDetectedLanguageStatus: opts.sttDetectedLanguageStatus,
+              orukeetLanguageRouting: opts.orukeetLanguageRouting,
+              orukeetCleanup: opts.orukeetCleanup,
+              audioDurationMs: opts.audioDurationMs,
+              audioSizeBytes: opts.audioSizeBytes,
+              audioFormat: opts.audioFormat,
+              clientTotalMs: opts.clientTotalMs,
+            }),
+          });
+
+        let response = await sendReasonFetch(cachedScreenContextId);
+        if (cachedScreenContextId && response.status === 409) {
+          evictPreuploadedScreenContext(accountId, opts.screenContext);
+          cachedScreenContextId = null;
+          response = await sendReasonFetch(null);
+        }
 
         if (!response.ok) {
           if (response.status === 401) {
@@ -11406,6 +15550,7 @@ class IPCHandlers {
           promptMode: data.promptMode,
           matchType: data.matchType,
           screenContextApplied: data.screenContextApplied,
+          cleanupApplied: data.cleanupApplied,
         };
       } catch (error) {
         if (controller.signal.aborted) {
@@ -11429,6 +15574,13 @@ class IPCHandlers {
       const sender = event.sender;
       const senderId = sender.id;
       const controller = this._agentStreamRequests.begin(senderId, requestId);
+      const operation = {
+        channel: "cloud-agent-stream-start",
+        args: [],
+        remote: true,
+        accountId: this.effectivePolicyManager.getCurrent().accountId,
+      };
+      this._productRequests.set(controller, operation);
       const cancelSenderRequests = () => this._agentStreamRequests.cancelSender(senderId);
       const sendToRenderer = (channel, payload) => {
         if (!sender.isDestroyed()) sender.send(channel, payload);
@@ -11436,29 +15588,67 @@ class IPCHandlers {
       sender.once("destroyed", cancelSenderRequests);
 
       try {
+        const restricted = () =>
+          Object.assign(new Error(i18nMain.t("common.policyAiProcessingRestricted")), {
+            code: "DEVICE_POLICY_BLOCKED",
+          });
+        if (this.effectivePolicyManager.getCurrent().status === "loading")
+          await awaitVerdict(event);
+        if (!mayStart(operation)) throw restricted();
+        const assertAllowed = () => {
+          const policy = this.effectivePolicyManager.getCurrent();
+          if (
+            policy.localOnly ||
+            !runningOperationAllowed(
+              policy,
+              operation.accountId,
+              app.getVersion(),
+              operation.channel
+            )
+          )
+            throw restricted();
+          controller.signal.throwIfAborted();
+        };
+        assertAllowed();
         const apiUrl = getApiUrl();
         if (!apiUrl) throw new Error("OpenWhispr API URL not configured");
 
         const authHeader = await getAuthHeader(event);
         if (!Object.keys(authHeader).length) throw new Error("Not authenticated");
 
-        const response = await proxyFetch(`${apiUrl}/api/agent/stream`, {
-          method: "POST",
-          headers: withPolicyHeaders({
-            "Content-Type": "application/json",
-            ...authHeader,
-          }),
-          body: JSON.stringify({
-            messages,
-            systemPrompt: opts.systemPrompt,
-            tools: opts.tools,
-            ...(opts.screenContext ? { screenContext: opts.screenContext } : {}),
-            sessionId: this.sessionId,
-            clientType: "desktop",
-            appVersion: app.getVersion(),
-          }),
-          signal: controller.signal,
-        });
+        assertAllowed();
+        let cachedScreenContextId = opts.screenContext
+          ? await resolvePreuploadedScreenContextId(operation.accountId, opts.screenContext)
+          : null;
+        const sendStreamFetch = (usePreuploadedId) =>
+          proxyFetch(`${apiUrl}/api/agent/stream`, {
+            method: "POST",
+            headers: withPolicyHeaders({
+              "Content-Type": "application/json",
+              ...authHeader,
+            }),
+            body: JSON.stringify({
+              messages,
+              systemPrompt: opts.systemPrompt,
+              tools: opts.tools,
+              ...(usePreuploadedId
+                ? { screenContextId: usePreuploadedId }
+                : opts.screenContext
+                  ? { screenContext: opts.screenContext }
+                  : {}),
+              sessionId: this.sessionId,
+              clientType: "desktop",
+              appVersion: app.getVersion(),
+            }),
+            signal: controller.signal,
+          });
+        let response = await sendStreamFetch(cachedScreenContextId);
+        if (cachedScreenContextId && response.status === 409) {
+          evictPreuploadedScreenContext(operation.accountId, opts.screenContext);
+          cachedScreenContextId = null;
+          assertAllowed();
+          response = await sendStreamFetch(null);
+        }
 
         if (!response.ok) {
           const error = await readPolicyResponseError(response, `API error: ${response.status}`);
@@ -11478,6 +15668,7 @@ class IPCHandlers {
         try {
           while (true) {
             const { done, value } = await reader.read();
+            assertAllowed();
             if (done) break;
 
             buffer += decoder.decode(value, { stream: true });
@@ -11507,6 +15698,8 @@ class IPCHandlers {
             }
           }
         } finally {
+          if (controller.signal.aborted)
+            await reader.cancel(controller.signal.reason).catch(() => {});
           reader.releaseLock();
         }
 
@@ -11524,6 +15717,7 @@ class IPCHandlers {
       } finally {
         sender.removeListener("destroyed", cancelSenderRequests);
         this._agentStreamRequests.complete(senderId, requestId, controller);
+        this._productRequests.delete(controller);
       }
     });
 
@@ -11546,7 +15740,7 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("agent-web-search", async (event, query, numResults = 5) => {
+    handleRemoteProduct("agent-web-search", async (event, query, numResults = 5) => {
       try {
         const apiUrl = getApiUrl();
         if (!apiUrl) throw new Error("OpenWhispr API URL not configured");
@@ -11657,9 +15851,10 @@ class IPCHandlers {
         if (!Object.keys(authHeader).length) throw new Error("Not authenticated");
 
         // Never serve entitlement from Chromium's HTTP cache: a cached
-        // response can outlive the account that produced it.
+        // response can outlive the account that produced it. The active
+        // workspace scopes the answer to that workspace's plan.
         const response = await proxyFetch(`${apiUrl}/api/usage`, {
-          headers: authHeader,
+          headers: withWorkspaceHeader(authHeader, this.databaseManager.activeWorkspaceId),
           cache: "no-store",
         });
 
@@ -11684,12 +15879,18 @@ class IPCHandlers {
       }
     });
 
-    const fetchStripeUrl = async (event, endpoint, errorPrefix, body) => {
+    const fetchStripeUrl = async (event, endpoint, errorPrefix, body, expectedAuthGeneration) => {
       try {
         const apiUrl = getApiUrl();
         if (!apiUrl) throw new Error("OpenWhispr API URL not configured");
 
-        const authHeader = await getAuthHeader(event);
+        const fence =
+          expectedAuthGeneration === undefined
+            ? null
+            : captureAuthFence(tokenStore, expectedAuthGeneration);
+        const authHeader = fence
+          ? { Authorization: fence.authorization }
+          : await getAuthHeader(event);
         if (!Object.keys(authHeader).length) throw new Error("Not authenticated");
 
         const headers = { ...authHeader };
@@ -11699,7 +15900,9 @@ class IPCHandlers {
           fetchOpts.body = JSON.stringify(body);
         }
 
-        const response = await proxyFetch(`${apiUrl}${endpoint}`, fetchOpts);
+        const response = fence
+          ? await fence.awaitBound(() => proxyFetch(`${apiUrl}${endpoint}`, fetchOpts))
+          : await proxyFetch(`${apiUrl}${endpoint}`, fetchOpts);
 
         if (!response.ok) {
           if (response.status === 401) {
@@ -11714,20 +15917,36 @@ class IPCHandlers {
           return { success: false, error: message, code: errorData.code };
         }
 
-        const data = await response.json();
+        const data = fence ? await fence.awaitBound(() => response.json()) : await response.json();
         return { success: true, url: data.url };
       } catch (error) {
         debugLogger.error(`${errorPrefix}: ${error.message}`);
-        return { success: false, error: error.message };
+        return {
+          success: false,
+          error: error.message,
+          ...(error.code ? { code: error.code } : {}),
+        };
       }
     };
 
-    ipcMain.handle("cloud-checkout", (event, opts) =>
-      fetchStripeUrl(event, "/api/stripe/checkout", "Cloud checkout error", opts || undefined)
+    ipcMain.handle("cloud-checkout", (event, opts, expectedAuthGeneration) =>
+      fetchStripeUrl(
+        event,
+        "/api/stripe/checkout",
+        "Cloud checkout error",
+        opts || undefined,
+        expectedAuthGeneration
+      )
     );
 
-    ipcMain.handle("cloud-billing-portal", (event) =>
-      fetchStripeUrl(event, "/api/stripe/portal", "Cloud billing portal error")
+    ipcMain.handle("cloud-billing-portal", (event, expectedAuthGeneration) =>
+      fetchStripeUrl(
+        event,
+        "/api/stripe/portal",
+        "Cloud billing portal error",
+        undefined,
+        expectedAuthGeneration
+      )
     );
 
     ipcMain.handle("cloud-switch-plan", async (event, opts) => {
@@ -11794,24 +16013,77 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("cloud-api-request", (_event, opts) => handleCloudApiRequest(opts));
+    handleRemoteProduct("cloud-api-request", async (_event, opts) => {
+      const operation = this._productRequestContext.getStore();
+      if (
+        opts?.method?.toUpperCase() === "DELETE" &&
+        normalizeCloudApiPath(opts.path) === "/api/auth/delete-account"
+      ) {
+        const state = tokenStore.getState();
+        const binding = accountScopeBinding.read();
+        if (
+          opts.public ||
+          !accountScopeBinding.resolveBootAccountScope({ token: state.token, binding })
+        ) {
+          return {
+            success: false,
+            code: "AUTH_CONTEXT_UNVALIDATED",
+            error: "Account deletion requires a verified account",
+            requestSent: false,
+          };
+        }
+        // handleCloudApiRequest checks the credential generation before and after dispatch.
+        operation.preserveReceipt = true;
+        operation.deletionGeneration = state.generation;
+        const result = await handleCloudApiRequest(opts);
+        if (result.success) completedDeletion = { generation: state.generation, binding };
+        return result;
+      }
+      if (operation.args[1]?.resolvingShareVisibility) {
+        const path = new URL(opts.path, "https://api.example.test").pathname.replace(
+          /\/rotate-token\/?$/,
+          ""
+        );
+        const current = await handleCloudApiRequest({
+          ...opts,
+          path,
+          method: "GET",
+          body: undefined,
+        });
+        if (!current.success) return current;
+        const data = current.data?.data ?? current.data;
+        operation.args = [opts, { shareVisibility: data?.share?.visibility }];
+        if (
+          !productOperationAllowed(
+            this.effectivePolicyManager.getCurrent(),
+            app.getVersion(),
+            operation.channel,
+            operation.args
+          )
+        )
+          return policyBlockedFailure(this.effectivePolicyManager.getCurrent());
+      }
+      return handleCloudApiRequest(opts);
+    });
+    ipcMain.handle("affiliate-get-candidate", () => ({
+      config: affiliateLinks.configuration(),
+      candidate: affiliateLinks.candidateForCurrentAccount(),
+      generation: tokenStore.getState().generation,
+    }));
+    ipcMain.handle("affiliate-save-candidate", (_event, input) =>
+      affiliateLinks.saveCandidate(input)
+    );
+    ipcMain.handle("affiliate-resolve-link", (_event, link, generation) =>
+      affiliateLinks.resolveLink(link, generation)
+    );
 
     ipcMain.handle("get-stt-config", handleSttConfigRequest);
 
-    ipcMain.handle("get-workspace-policy", async (event, accountId, expectedAuthGeneration) => {
-      const authHeaders = await getAuthHeader(event);
-      const snapshot = await workspacePolicyManager.getPolicy({
-        accountId,
-        expectedAuthGeneration,
-        authHeaders,
-      });
-      // A verdict served from memory is never broadcast; main's audio gate
-      // takes it here too, as it takes every broadcast.
-      if (snapshot.success && snapshot.authGeneration === tokenStore.getState().generation) {
-        this._audioFeaturePolicy.update(snapshot);
-        this._localModelPolicy?.update(snapshot);
-      }
-      return snapshot;
+    // Answers at once: only the device read gates a window, and the
+    // workspace verdict arrives by broadcast.
+    ipcMain.handle("get-effective-policy", (event, options) => {
+      void this.refreshEffectivePolicy(event, { refresh: options?.refresh === true });
+      return this.effectivePolicyManager.getCurrent();
     });
 
     ipcMain.handle(
@@ -11826,6 +16098,7 @@ class IPCHandlers {
             code: "AUTH_CONTEXT_CHANGED",
           });
         const scope = { accountId, workspaceId, authGeneration: expectedAuthGeneration };
+        observeDictationWorkspace(scope);
         const scopeChanged = !matchesEnterpriseAudioScope(scope);
         if (scopeChanged) {
           this._enterpriseAudioScopeRevision = (this._enterpriseAudioScopeRevision ?? 0) + 1;
@@ -11851,14 +16124,15 @@ class IPCHandlers {
           const previous = continuedEnterpriseAudioBinding(snapshot);
           // A cached envelope skips the broadcast, which would otherwise enforce the new scope.
           const required = scopeChanged && enforcesEnterpriseTranscription(snapshot);
-          if (
+          const audioChanged =
             previous &&
             (!sameEnterpriseAudioScope(previous, snapshot) ||
-              previous.generation !== snapshot.config.generation)
-          )
+              enterpriseAudioBindingChanged(previous, snapshot));
+          if (audioChanged)
             this._retireEnterpriseAudio(required, enterpriseAudioStopReason(previous, snapshot));
           else if (!previous && required) this._retireEnterpriseAudio(true);
           bindEnterpriseAudio({ ...snapshot, generation: snapshot.config.generation });
+          if (previous && !audioChanged) syncMeetingAudioGeneration(snapshot);
         }
         return snapshot;
       }
@@ -11866,9 +16140,12 @@ class IPCHandlers {
     // Any window clears its identity (at boot, on a token rotation, on a purge),
     // so a clear alone retires nothing; sign-out and account changes retire
     // enterprise audio where main learns them. A clear that names the scope the
-    // renderer moves to ends work another scope owns, even before it resolves.
+    // renderer moves to ends work another scope owns, even before it resolves,
+    // and leaves that scope's own requests running.
     ipcMain.handle("clear-managed-enterprise-identity", async (_event, options) => {
       const next = options?.next;
+      if (typeof next?.accountId === "string" && isWorkspaceIdArgument(next.workspaceId))
+        observeDictationWorkspace(next);
       const owner = this._enterpriseAudioOwner;
       if (
         owner &&
@@ -11879,18 +16156,24 @@ class IPCHandlers {
         this._retireEnterpriseAudio(false, enterpriseAudioStopReason(owner, next));
         this._enterpriseAudioOwner = null;
       }
-      this._enterpriseAudioBinding = null;
-      this._enterpriseAudioScope = null;
-      this._enterpriseAudioScopeRevision = (this._enterpriseAudioScopeRevision ?? 0) + 1;
-      this.enterpriseIdentityManager.clear();
+      const keepsAudioScope =
+        this._enterpriseAudioScope &&
+        typeof next?.accountId === "string" &&
+        typeof next?.workspaceId === "string" &&
+        sameEnterpriseAudioScope(this._enterpriseAudioScope, next);
+      if (!keepsAudioScope) {
+        this._enterpriseAudioBinding = null;
+        this._enterpriseAudioScope = null;
+        this._enterpriseAudioScopeRevision = (this._enterpriseAudioScopeRevision ?? 0) + 1;
+      }
+      this.enterpriseIdentityManager.clear({ keep: next });
     });
 
     ipcMain.handle("get-note-recording-config", handleNoteRecordingConfigRequest);
 
-    ipcMain.handle("transcribe-audio-file-cloud", async (event, filePath, opts = {}) => {
+    handleRemoteFile("transcribe-audio-file-cloud", async (cancel, event, filePath, opts = {}) => {
       const requestId = typeof opts?.requestId === "string" ? opts.requestId : null;
       const purpose = audioFilePurpose(filePath, opts.purpose);
-      const cancel = this._uploadCancelRegistry.register(requestId);
       return runAudioJob(event, purpose, cancel, async (signal) => {
         let cleanupUpload = null;
         try {
@@ -11909,6 +16192,9 @@ class IPCHandlers {
 
           const multipartFields = {
             source: purpose === "dictation" ? "dictation" : "file_upload",
+            ...(purpose === "dictation"
+              ? fourierDictationFields(opts.fourierAccount, opts.language, authHeader, event)
+              : {}),
             clientType: "desktop",
             appVersion: app.getVersion(),
             clientVersion: app.getVersion(),
@@ -11974,12 +16260,14 @@ class IPCHandlers {
       return { success: this._uploadCancelRegistry.cancel(requestId) > 0 };
     });
 
-    ipcMain.handle(
+    handleRemoteFile(
       "transcribe-audio-file-byok",
       async (
+        cancel,
         event,
         {
           filePath,
+          durationSeconds,
           requestId,
           purpose,
           apiKey,
@@ -11987,6 +16275,9 @@ class IPCHandlers {
           model,
           diarize,
           timestamps,
+          keyterms,
+          sarvamMode,
+          sarvamKeyGeneration: expectedSarvamKeyGeneration,
           provider,
           language,
           environment,
@@ -11998,8 +16289,8 @@ class IPCHandlers {
         } = {}
       ) => {
         const fs = require("fs");
-        const cancel = this._uploadCancelRegistry.register(requestId);
-        return runAudioJob(event, audioFilePurpose(filePath, purpose), cancel, async (signal) => {
+        const resolvedPurpose = audioFilePurpose(filePath, purpose);
+        return runAudioJob(event, resolvedPurpose, cancel, async (signal) => {
           let cleanupUpload = null;
           let providerErrorContext = null;
           try {
@@ -12010,8 +16301,13 @@ class IPCHandlers {
             const sourcePath = resolveAllowedAudioPath(filePath);
             if (!sourcePath) return { success: false, error: "File path not allowed" };
 
-            const { resolveTranscriptionRoute } = await import("./transcriptionRoute.ts");
+            const { resolveTranscriptionRoute, batchTranscriptionHttpError, uploadsInChunks } =
+              await import("./transcriptionRoute.ts");
             const route = resolveTranscriptionRoute({
+              policy: productPolicyState(
+                this.effectivePolicyManager.getCurrent(),
+                app.getVersion()
+              ),
               settings: {
                 transcriptionMode,
                 remoteTranscriptionUrl,
@@ -12037,6 +16333,8 @@ class IPCHandlers {
               };
             }
 
+            await trackTranscriptionRoute(route, transcriptionMode);
+
             if (route.transport === "managed") {
               const result = await transcribeManagedAudio(event, route, {
                 filePath: sourcePath,
@@ -12047,17 +16345,103 @@ class IPCHandlers {
               return { success: true, ...result };
             }
 
-            const upload = await prepareProviderUpload(sourcePath, { signal });
-            cleanupUpload = upload.cleanup;
-            const realByok = upload.path;
-
-            // Every branch below calls a BYOK provider or the user's own server.
-            providerErrorContext = {
+            // Every branch but the managed one calls a BYOK provider or the user's own server.
+            const byokErrorContext = {
               provider: transcriptionProviderName(route.provider),
               selfHosted: route.provider === "self-hosted" || route.provider === "custom",
               model: route.model,
               surface: "transcription",
             };
+
+            // OpenRouter's upstream providers stop after ~60 s of work per request,
+            // so its uploads go out in 4-minute pieces, cut straight from the source
+            // with any video dropped. The whole-file cap below never applies.
+            if (uploadsInChunks(route)) {
+              providerErrorContext = byokErrorContext;
+              if (!apiKey && route.provider !== "custom") {
+                throw providerError(PROVIDER_ERROR_CODES.KEY_MISSING, {
+                  provider: byokErrorContext.provider,
+                  surface: "transcription",
+                });
+              }
+              const url = new URL(route.endpoint);
+              const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined;
+              const { text, warning, failedChunks, totalChunks } = await transcribeOpenRouterChunks(
+                {
+                  inputPath: sourcePath,
+                  split: require("./ffmpegUtils").splitAudioFile,
+                  transcribeChunk: async (chunkPath, attemptSignal) => {
+                    const { body, boundary } = buildMultipartBody(
+                      fs.readFileSync(chunkPath),
+                      path.basename(chunkPath),
+                      "audio/mpeg",
+                      { model: route.model }
+                    );
+                    const data = await postMultipart(url, body, boundary, headers, {
+                      signal: attemptSignal,
+                    });
+                    if (data.statusCode === 200) return { text: data.data?.text ?? "" };
+                    debugLogger.warn("OpenRouter upload piece failed", {
+                      piece: path.basename(chunkPath),
+                      status: data.statusCode,
+                      body: redactProviderBody(data.data),
+                    });
+                    // The handler's catch classifies it (asProviderError) by status and body.
+                    throw Object.assign(
+                      new Error(
+                        data.data?.error?.message ||
+                          data.data?.error ||
+                          `API error: ${data.statusCode}`
+                      ),
+                      { statusCode: data.statusCode, responseBody: data.data },
+                      batchTranscriptionHttpError(data.statusCode, route.endpoint)
+                    );
+                  },
+                  onProgress: (payload) =>
+                    event.sender.send("upload-transcription-progress", payload),
+                  signal,
+                }
+              );
+              return {
+                success: true,
+                text,
+                ...(warning ? { warning, failedChunks, totalChunks } : {}),
+              };
+            }
+
+            if (route.transport === "proxied" && route.provider === "sarvam") {
+              providerErrorContext = byokErrorContext;
+              const transcription = await transcribeWithSarvam({
+                sarvamMode,
+                filePath: sourcePath,
+                model: route.model,
+                language: resolvedPurpose === "dictation" ? route.language : undefined,
+                keyterms,
+                apiKey: sarvamKeyForGeneration(expectedSarvamKeyGeneration),
+                signal,
+                fetchImpl: proxyFetch,
+                // An assistant voice take is waiting on its answer like a dictation.
+                ...(resolvedPurpose !== "dictation" && SARVAM_UPLOAD_LIMITS),
+                timestamps,
+                // Only uploads show progress; a voice take would move a queued upload's bar.
+                ...(resolvedPurpose !== "dictation" && {
+                  onProgress: (payload) =>
+                    event.sender.send("upload-transcription-progress", payload),
+                }),
+              }).catch((error) => {
+                // The chat mic uses an empty success for silence. Uploads display the error code.
+                if (resolvedPurpose === "dictation" && error.code === "NO_SPEECH_DETECTED")
+                  return { text: "" };
+                throw error;
+              });
+              return { success: true, ...transcription, provider: route.provider };
+            }
+
+            const upload = await prepareProviderUpload(sourcePath, { signal });
+            cleanupUpload = upload.cleanup;
+            signal.throwIfAborted();
+            const realByok = upload.path;
+            providerErrorContext = byokErrorContext;
 
             if (route.transport === "http-batch" && route.provider === "self-hosted") {
               // User's own server, so the 25 MB third-party cap does not apply.
@@ -12067,12 +16451,14 @@ class IPCHandlers {
                 providerContentType(realByok),
                 { model: route.model, language: route.language }
               );
+              // A voice draft goes to dictation's server, a file to the Upload tab's.
+              const request = selfHostedRequest(audioFilePurpose(filePath, purpose), route);
               const data = await postMultipart(
                 new URL(route.endpoint),
                 body,
                 boundary,
-                {},
-                { signal }
+                request.headers,
+                { signal, redirect: request.redirect }
               );
               if (data.statusCode !== 200) {
                 debugLogger.warn("Self-hosted file transcription failed", {
@@ -12086,6 +16472,32 @@ class IPCHandlers {
                 });
               }
               return { success: true, text: data.data.text };
+            }
+
+            // Zoom Scribe applies its own cap: the encoded body is measured after
+            // base64, and an over-cap file is re-encoded to m4a rather than refused.
+            if (route.transport === "proxied" && route.provider === "zoom") {
+              const { text } = await transcribeZoomScribeRoute({
+                apiKey: apiKey || this.environmentManager.getZoomScribeKey(),
+                audioBuffer: await fs.promises.readFile(realByok),
+                mimeType: providerContentType(realByok),
+                signal,
+                model: route.model,
+                language: route.language,
+              });
+              return { success: true, text };
+            }
+
+            if (route.transport === "proxied" && route.provider === "assemblyai") {
+              const { text } = await transcribeAssemblyAiDictation(event, {
+                filePath: realByok,
+                contentType: providerContentType(realByok),
+                durationSeconds,
+                language: route.language,
+                apiKey: apiKey || this.environmentManager.getAssemblyAIKey(),
+                signal,
+              });
+              return { success: true, text };
             }
 
             const fileSize = fs.statSync(realByok).size;
@@ -12140,6 +16552,55 @@ class IPCHandlers {
               return { success: true, text };
             }
 
+            if (route.transport === "proxied" && route.provider === "elevenlabs") {
+              // No language hint, as for the other uploads: a file is often not
+              // in the dictation language.
+              const { text, segments: grouped } = await transcribeElevenLabsSpeech({
+                audioBuffer: fs.readFileSync(realByok),
+                signal,
+                model: route.model,
+                fileName: path.basename(realByok),
+                contentType: providerContentType(realByok),
+                diarize,
+                timestamps,
+                apiKey: apiKey || this.environmentManager.getElevenlabsKey(),
+              });
+              // The saved segments replace the transcript text, so validate coverage
+              // before accepting either timed or speaker-labelled segments.
+              const segments = mapVerboseSegments(
+                { text, segments: grouped },
+                { preserveSpeakers: diarize }
+              );
+              if (diarize && segments?.some((segment) => segment.speaker)) {
+                return {
+                  success: true,
+                  text: formatSpeakerTranscript(segments),
+                  diarized: true,
+                  segments,
+                };
+              }
+              if (diarize) {
+                debugLogger.warn("ElevenLabs diarization returned no usable speaker segments");
+              }
+              return { success: true, text, ...(segments ? { segments } : {}) };
+            }
+
+            if (route.transport === "proxied" && route.provider === "cohere") {
+              // No language hint, as for the other uploads: a file is often not
+              // in the dictation language, and Transcribe 2 supports language="auto".
+              const { text, segments: grouped } = await transcribeCohereSpeech({
+                audioBuffer: fs.readFileSync(realByok),
+                signal,
+                model: route.model,
+                fileName: path.basename(realByok),
+                contentType: providerContentType(realByok),
+                timestamps,
+                apiKey: apiKey || this.environmentManager.getCohereKey(),
+              });
+              const segments = grouped ? mapVerboseSegments({ text, segments: grouped }) : null;
+              return { success: true, text, ...(segments ? { segments } : {}) };
+            }
+
             if (!apiKey && route.provider !== "custom") {
               throw providerError(PROVIDER_ERROR_CODES.KEY_MISSING, {
                 provider: transcriptionProviderName(route.provider),
@@ -12171,6 +16632,11 @@ class IPCHandlers {
               // that require one (Corti) are handled on their own branch above.
             }
 
+            const filterDictation =
+              resolvedPurpose === "dictation" &&
+              !diarize &&
+              !timestamps &&
+              supportsWhisperSegments(route.provider, route.model);
             if (diarize) {
               // A Custom endpoint may front OpenAI or Mistral, so fall back to the
               // resolved host before giving up on speaker labels.
@@ -12191,7 +16657,7 @@ class IPCHandlers {
                   { provider: route.provider, endpoint: route.endpoint }
                 );
               }
-            } else if (timestamps) {
+            } else if (timestamps || filterDictation) {
               // Providers/models that don't support the request keep the
               // plain-text request untouched (helper returns null).
               const fields = timestampRequestFields(route.provider, route.model);
@@ -12271,7 +16737,8 @@ class IPCHandlers {
                 hasSegments: Array.isArray(data.data?.segments),
               });
             }
-            return { success: true, text: data.data.text, ...(segments ? { segments } : {}) };
+            const text = filterDictation ? dropNoSpeechSegments(data.data) : data.data.text;
+            return { success: true, text, ...(segments ? { segments } : {}) };
           } catch (rawError) {
             if (signal.aborted) {
               return { success: false, error: "Cancelled", code: "UPLOAD_CANCELLED" };
@@ -12417,10 +16884,7 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("get-ydotool-status", () => {
-      const { getYdotoolStatus } = require("./ensureYdotool");
-      return getYdotoolStatus();
-    });
+    ipcMain.handle("get-ydotool-status", () => require("./ensureYdotool").getYdotoolStatus());
 
     ipcMain.handle("get-debug-state", async () => {
       try {
@@ -12592,7 +17056,7 @@ class IPCHandlers {
       if (streaming.hasWarmConnection()) dropStaleWarmConnection(streaming);
     };
 
-    ipcMain.handle("assemblyai-streaming-warmup", async (event, options = {}) => {
+    handleRemoteProduct("assemblyai-streaming-warmup", async (event, options = {}) => {
       try {
         const byok = options.mode === "byok";
         if (!byok && !getApiUrl()) {
@@ -12602,23 +17066,26 @@ class IPCHandlers {
         if (!this.assemblyAiStreaming) {
           this.assemblyAiStreaming = new AssemblyAiStreaming();
         }
-        this.assemblyAiStreaming.adoptMode(options);
-        if (byok) dropStaleReadyWarmConnection(this.assemblyAiStreaming);
+        const streaming = ownProductStream(this.assemblyAiStreaming);
+        streaming.adoptMode(options);
+        if (byok) dropStaleReadyWarmConnection(streaming);
 
-        if (this.assemblyAiStreaming.hasWarmConnection()) {
+        if (streaming.hasWarmConnection()) {
+          streaming.resetWarmIdleTimer?.(options.idleTimeoutMs);
           debugLogger.debug("AssemblyAI connection already warm", {}, "streaming");
           return { success: true, alreadyWarm: true };
         }
 
         // Read before the key is, so a save during the mint marks this socket stale.
         const generation = credentialGeneration;
-        let token = byok ? null : this.assemblyAiStreaming.getCachedToken();
+        let token = byok ? null : streaming.getCachedToken();
         if (!token) {
           debugLogger.debug("Fetching new streaming token for warmup", { byok }, "streaming");
           token = await fetchAssemblyAiToken(event, byok);
         }
 
-        await this.assemblyAiStreaming.warmup({
+        ownProductStream(streaming);
+        await streaming.warmup({
           ...options,
           token,
           credentialGeneration: generation,
@@ -12634,13 +17101,14 @@ class IPCHandlers {
 
     let streamingStartInProgress = false;
 
-    ipcMain.handle("assemblyai-streaming-start", async (event, options = {}) => {
+    handleRemoteProduct("assemblyai-streaming-start", async (event, options = {}) => {
       if (streamingStartInProgress) {
         debugLogger.debug("Streaming start already in progress, ignoring", {}, "streaming");
         return { success: false, error: "Operation in progress" };
       }
 
       streamingStartInProgress = true;
+      let streaming;
       try {
         const byok = options.mode === "byok";
         if (!byok && !getApiUrl()) {
@@ -12652,19 +17120,21 @@ class IPCHandlers {
         if (!this.assemblyAiStreaming) {
           this.assemblyAiStreaming = new AssemblyAiStreaming();
         }
-        this.assemblyAiStreaming.adoptMode(options);
+        streaming = ownProductStream(this.assemblyAiStreaming);
+        streaming.adoptMode(options);
 
         // Clean up any stale active connection (shouldn't happen normally)
-        if (this.assemblyAiStreaming.isConnected) {
+        if (streaming.isConnected) {
           debugLogger.debug(
             "AssemblyAI cleaning up stale connection before start",
             {},
             "streaming"
           );
-          await this.assemblyAiStreaming.disconnect(false);
+          await streaming.disconnect({ commit: false });
+          ownProductStream(streaming);
         }
 
-        const hasWarm = this.assemblyAiStreaming.hasWarmConnection();
+        const hasWarm = streaming.hasWarmConnection();
         debugLogger.debug(
           "AssemblyAI streaming start",
           { hasWarmConnection: hasWarm },
@@ -12674,53 +17144,55 @@ class IPCHandlers {
         // Buffer before the token fetch (a network round trip for BYOK, even when
         // a warm socket will carry the session) so assemblyai-streaming-send has
         // somewhere to put the first frames.
-        this.assemblyAiStreaming.beginConnecting();
-        let token = byok ? null : this.assemblyAiStreaming.getCachedToken();
+        streaming.beginConnecting();
+        let token = byok ? null : streaming.getCachedToken();
         if (!token) {
           debugLogger.debug("Fetching streaming token", { byok }, "streaming");
           token = await fetchAssemblyAiToken(event, byok);
-          if (!byok) this.assemblyAiStreaming.cacheToken(token);
+          ownProductStream(streaming);
+          if (!byok) streaming.cacheToken(token);
         } else {
           debugLogger.debug("Using cached streaming token", {}, "streaming");
         }
 
         // Set up callbacks to forward events to renderer
-        this.assemblyAiStreaming.onPartialTranscript = (text) => {
+        streaming.onPartialTranscript = (text) => {
           if (win && !win.isDestroyed()) {
             win.webContents.send("assemblyai-partial-transcript", text);
           }
         };
 
-        this.assemblyAiStreaming.onFinalTranscript = (text) => {
+        streaming.onFinalTranscript = (text) => {
           if (win && !win.isDestroyed()) {
             win.webContents.send("assemblyai-final-transcript", text);
           }
         };
 
-        this.assemblyAiStreaming.onError = (error) => {
+        streaming.onError = (error) => {
           if (win && !win.isDestroyed()) {
             win.webContents.send("assemblyai-error", error.message);
           }
         };
 
-        this.assemblyAiStreaming.onSessionEnd = (data) => {
+        streaming.onSessionEnd = (data) => {
           if (win && !win.isDestroyed()) {
             win.webContents.send("assemblyai-session-end", data);
           }
         };
 
-        if (byok) dropStaleWarmConnection(this.assemblyAiStreaming);
-        await this.assemblyAiStreaming.connect({ ...options, token });
+        if (byok) dropStaleWarmConnection(streaming);
+        await streaming.connect({ ...options, token });
+        ownProductStream(streaming);
         debugLogger.debug("AssemblyAI streaming started", {}, "streaming");
 
         return {
           success: true,
-          usedWarmConnection: this.assemblyAiStreaming.hasWarmConnection() === false,
+          usedWarmConnection: streaming.hasWarmConnection() === false,
         };
       } catch (error) {
         debugLogger.error("AssemblyAI streaming start error", { error: error.message });
         // Nothing is in flight after a failed start, so its held audio goes too.
-        this.assemblyAiStreaming?.cleanup();
+        streaming?.cleanup();
         if (error.code === "AUTH_EXPIRED") {
           return { success: false, error: "Session expired", code: "AUTH_EXPIRED" };
         }
@@ -12748,7 +17220,7 @@ class IPCHandlers {
       try {
         let result = { text: "" };
         if (this.assemblyAiStreaming) {
-          result = await this.assemblyAiStreaming.disconnect(true);
+          result = await this.assemblyAiStreaming.disconnect();
           this.assemblyAiStreaming.cleanupAll();
           this.assemblyAiStreaming = null;
         }
@@ -12858,7 +17330,7 @@ class IPCHandlers {
       });
     };
 
-    ipcMain.handle("deepgram-streaming-warmup", async (event, options = {}) => {
+    handleRemoteProduct("deepgram-streaming-warmup", async (event, options = {}) => {
       try {
         const byok = options.mode === "byok";
         if (!byok && !getApiUrl()) {
@@ -12873,18 +17345,20 @@ class IPCHandlers {
         if (!this.deepgramStreaming) {
           this.deepgramStreaming = new DeepgramStreaming();
         }
-        this.deepgramStreaming.adoptMode(options);
+        const streaming = ownProductStream(this.deepgramStreaming);
+        streaming.adoptMode(options);
 
         setDeepgramTokenRefreshFn(event, byok);
-        if (byok) dropStaleReadyWarmConnection(this.deepgramStreaming);
+        if (byok) dropStaleReadyWarmConnection(streaming);
 
-        if (this.deepgramStreaming.hasWarmConnection()) {
+        if (streaming.hasWarmConnection()) {
+          streaming.resetWarmIdleTimer?.(options.idleTimeoutMs);
           debugLogger.debug("Deepgram connection already warm", {}, "streaming");
           return { success: true, alreadyWarm: true };
         }
 
         const generation = credentialGeneration;
-        let token = byok ? null : this.deepgramStreaming.getCachedToken();
+        let token = byok ? null : streaming.getCachedToken();
         if (!token) {
           debugLogger.debug(
             "Fetching new Deepgram streaming token for warmup",
@@ -12894,7 +17368,8 @@ class IPCHandlers {
           token = await fetchDeepgramToken(event, byok);
         }
 
-        await this.deepgramStreaming.warmup({
+        ownProductStream(streaming);
+        await streaming.warmup({
           ...options,
           token,
           credentialGeneration: generation,
@@ -12911,7 +17386,7 @@ class IPCHandlers {
     let deepgramStreamingStartInProgress = false;
     let sendDropCount = 0;
 
-    ipcMain.handle("deepgram-streaming-start", async (event, options = {}) => {
+    handleRemoteProduct("deepgram-streaming-start", async (event, options = {}) => {
       if (deepgramStreamingStartInProgress) {
         debugLogger.debug(
           "Deepgram streaming start already in progress, ignoring",
@@ -12936,60 +17411,64 @@ class IPCHandlers {
         if (!this.deepgramStreaming) {
           this.deepgramStreaming = new DeepgramStreaming();
         }
-        this.deepgramStreaming.adoptMode(options);
-        if (byok) dropStaleWarmConnection(this.deepgramStreaming);
+        const streaming = ownProductStream(this.deepgramStreaming);
+        streaming.adoptMode(options);
+        if (byok) dropStaleWarmConnection(streaming);
 
         setDeepgramTokenRefreshFn(event, byok);
 
-        if (this.deepgramStreaming.isConnected) {
+        if (streaming.isConnected) {
           debugLogger.debug("Deepgram cleaning up stale connection before start", {}, "streaming");
-          await this.deepgramStreaming.disconnect(false);
+          await streaming.disconnect({ commit: false });
+          ownProductStream(streaming);
         }
 
-        const hasWarm = this.deepgramStreaming.hasWarmConnection();
+        const hasWarm = streaming.hasWarmConnection();
         debugLogger.debug("Deepgram streaming start", { hasWarmConnection: hasWarm }, "streaming");
 
-        let token = byok ? null : this.deepgramStreaming.getCachedToken();
+        let token = byok ? null : streaming.getCachedToken();
         if (!token) {
           debugLogger.debug("Fetching Deepgram streaming token", { byok }, "streaming");
           token = await fetchDeepgramToken(event, byok);
-          if (!byok) this.deepgramStreaming.cacheToken(token);
+          ownProductStream(streaming);
+          if (!byok) streaming.cacheToken(token);
         } else {
           debugLogger.debug("Using cached Deepgram streaming token", {}, "streaming");
         }
 
-        this.deepgramStreaming.onPartialTranscript = (text) => {
+        streaming.onPartialTranscript = (text) => {
           if (win && !win.isDestroyed()) {
             win.webContents.send("deepgram-partial-transcript", text);
           }
         };
 
-        this.deepgramStreaming.onFinalTranscript = (text) => {
+        streaming.onFinalTranscript = (text) => {
           if (win && !win.isDestroyed()) {
             win.webContents.send("deepgram-final-transcript", text);
           }
         };
 
-        this.deepgramStreaming.onError = (error) => {
+        streaming.onError = (error) => {
           if (win && !win.isDestroyed()) {
             win.webContents.send("deepgram-error", error.message);
           }
         };
 
-        this.deepgramStreaming.onSessionEnd = (data) => {
+        streaming.onSessionEnd = (data) => {
           if (win && !win.isDestroyed()) {
             win.webContents.send("deepgram-session-end", data);
           }
         };
 
         sendDropCount = 0;
-        await this.deepgramStreaming.connect({ ...options, token });
+        await streaming.connect({ ...options, token });
+        ownProductStream(streaming);
         debugLogger.debug(
           "Deepgram streaming started",
           {
-            isConnected: this.deepgramStreaming.isConnected,
-            hasWs: !!this.deepgramStreaming.ws,
-            wsReadyState: this.deepgramStreaming.ws?.readyState,
+            isConnected: streaming.isConnected,
+            hasWs: !!streaming.ws,
+            wsReadyState: streaming.ws?.readyState,
             forceNew: !!options.forceNew,
           },
           "streaming"
@@ -13056,7 +17535,7 @@ class IPCHandlers {
         const audioBytesSent = this.deepgramStreaming?.audioBytesSent || 0;
         let result = { text: "" };
         if (this.deepgramStreaming) {
-          result = await this.deepgramStreaming.disconnect(true);
+          result = await this.deepgramStreaming.disconnect();
         }
 
         return { success: true, text: result?.text || "", model, audioBytesSent };
@@ -13089,14 +17568,15 @@ class IPCHandlers {
     // Re-bound on every warmup/start so a warm socket promoted by a different
     // window can never emit into the window that opened it.
     const ensureGeminiStreaming = (event) => {
+      let streaming = ownProductStream(this.geminiStreaming);
       if (!this.geminiStreaming) {
-        this.geminiStreaming = new GeminiLiveStreaming();
+        streaming = ownProductStream(new GeminiLiveStreaming());
+        this.geminiStreaming = streaming;
       }
       const win = BrowserWindow.fromWebContents(event.sender);
       const emit = (channel, payload) => {
         if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
       };
-      const streaming = this.geminiStreaming;
       streaming.onPartialTranscript = (text) => emit("gemini-partial-transcript", text);
       streaming.onFinalTranscript = (text) => emit("gemini-final-transcript", text);
       streaming.onError = (error) => emit("gemini-error", error.message);
@@ -13107,33 +17587,76 @@ class IPCHandlers {
     // Managed tokens are constrained to the server's existing model. BYOK can
     // select newly published compatible models, each requiring its own socket.
     const geminiConnectionModel = resolveGeminiLiveModel;
-    // A warm socket cannot cross credentials, modes, or selected models.
+    // A warm socket cannot cross credentials, modes, models, languages, dictionaries,
+    // or combined cleanup options.
     const geminiConnectionKey = (options) =>
       JSON.stringify([
         options.mode === "byok" ? `byok:${credentialGeneration}` : "managed",
         geminiConnectionModel(options),
+        options.language || "",
+        (options.keyterms || [])
+          .map((term) => String(term).trim())
+          .filter(Boolean)
+          .slice(-100),
+        options.mode === "byok" ? null : options.pipelineOptions || null,
       ]);
+
+    const isGeminiSocketWarm = (streaming) =>
+      Boolean(
+        streaming &&
+        (typeof streaming.isWarmReusable === "function"
+          ? streaming.isWarmReusable()
+          : streaming.isConnected)
+      );
 
     const connectGeminiStreaming = (event, options) => {
       if (geminiConnectInFlight) return geminiConnectInFlight;
       geminiConnectInFlight = (async () => {
         const streaming = ensureGeminiStreaming(event);
-        // byok resolves to the raw API key, managed to a single-use ephemeral
-        // token; the client picks its Live method from `mode` accordingly.
+        const isManaged = options.mode !== "byok";
+        const fence = isManaged
+          ? captureAuthFence(tokenStore, tokenStore.getState().generation)
+          : null;
+        // byok resolves to the raw API key, managed to either a regional gateway
+        // session or a single-use ephemeral token.
         const tokenOptions = {
           mode: options.mode,
           provider: "gemini-realtime",
           purpose: "dictation",
+          ...(isManaged
+            ? {
+                gatewayVersion: 1,
+                ...(options.language && options.language !== "auto"
+                  ? { language: options.language }
+                  : {}),
+                ...(options.pipelineOptions ? { cleanupOptions: options.pipelineOptions } : {}),
+              }
+            : {}),
         };
         // Buffer before the token fetch (a real network round trip) so
         // gemini-streaming-send has somewhere to put the first frames.
         streaming.beginConnecting();
         streaming.connectionKey = geminiConnectionKey(options);
-        const token = await fetchRealtimeToken(event, tokenOptions);
+        streaming.cleanupOptions = isManaged ? options.pipelineOptions : undefined;
+        streaming.authFence = fence;
+        const acquired = await fetchRealtimeToken(event, tokenOptions);
+        ownProductStream(streaming);
+        const connectCreds =
+          acquired && typeof acquired === "object"
+            ? {
+                token: acquired.token,
+                websocketUrl: acquired.websocketUrl,
+                resolvedModel: acquired.model,
+                expectCleanup: Boolean(acquired.cleanup && options.pipelineOptions),
+              }
+            : { token: acquired };
+        if (isManaged && options.pipelineOptions && !connectCreds.expectCleanup) {
+          streaming.cleanupOptions = undefined;
+        }
         await streaming.connect({
           ...options,
+          ...connectCreds,
           model: geminiConnectionModel(options),
-          token,
           refreshToken: () => fetchRealtimeToken(event, tokenOptions),
         });
       })().finally(() => {
@@ -13142,14 +17665,43 @@ class IPCHandlers {
       return geminiConnectInFlight;
     };
 
-    ipcMain.handle("gemini-streaming-warmup", async (event, options = {}) => {
+    let geminiRecordingActive = false;
+
+    const clearGeminiIdleTimer = () => {
+      if (this._geminiIdleTimer) {
+        clearTimeout(this._geminiIdleTimer);
+        this._geminiIdleTimer = null;
+      }
+    };
+
+    const startGeminiIdleTimer = (timeoutMs) => {
+      clearGeminiIdleTimer();
+      if (geminiRecordingActive) return;
+      const effectiveTimeout = timeoutMs === undefined ? DICTATION_IDLE_TIMEOUT_MS : timeoutMs;
+      if (effectiveTimeout === null || effectiveTimeout <= 0) return;
+      this._geminiIdleTimer = setTimeout(() => {
+        this._geminiIdleTimer = null;
+        if (geminiRecordingActive || !this.geminiStreaming?.isConnected) return;
+        debugLogger.debug("Closing idle Gemini Live warmup connection", {}, "streaming");
+        this.geminiStreaming.disconnect({ commit: false }).catch(() => {});
+      }, effectiveTimeout);
+      this._geminiIdleTimer.unref?.();
+    };
+
+    handleRemoteProduct("gemini-streaming-warmup", async (event, options = {}) => {
       try {
-        if (this.geminiStreaming?.isConnected) {
+        const current = ownProductStream(this.geminiStreaming);
+        if (isGeminiSocketWarm(current)) {
           ensureGeminiStreaming(event);
+          startGeminiIdleTimer(options.idleTimeoutMs);
           debugLogger.debug("Gemini Live connection already warm", {}, "streaming");
           return { success: true, alreadyWarm: true };
         }
+        if (!geminiRecordingActive && current?.isConnected) {
+          await current.disconnect({ commit: false }).catch(() => {});
+        }
         await connectGeminiStreaming(event, options);
+        startGeminiIdleTimer(options.idleTimeoutMs);
         return { success: true };
       } catch (error) {
         debugLogger.error("Gemini streaming warmup error", { error: error.message });
@@ -13157,24 +17709,27 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("gemini-streaming-start", async (event, options = {}) => {
+    handleRemoteProduct("gemini-streaming-start", async (event, options = {}) => {
       if (geminiStreamingStartInProgress) {
         debugLogger.debug("Gemini streaming start already in progress, ignoring", {}, "streaming");
         return { success: false, error: "Operation in progress" };
       }
 
       geminiStreamingStartInProgress = true;
+      geminiRecordingActive = true;
+      clearGeminiIdleTimer();
       geminiStartAudio = [];
       geminiStartAudioBytes = 0;
       try {
         const streaming = ensureGeminiStreaming(event);
         if (geminiConnectInFlight) await geminiConnectInFlight;
+        ownProductStream(streaming);
         const usedWarmConnection =
-          streaming.isConnected &&
+          isGeminiSocketWarm(streaming) &&
           !options.forceNew &&
           streaming.connectionKey === geminiConnectionKey(options);
         if (!usedWarmConnection) {
-          if (streaming.isConnected) await streaming.disconnect(false);
+          if (streaming.isConnected) await streaming.disconnect({ commit: false });
           await connectGeminiStreaming(event, options);
         }
         for (const buffer of geminiStartAudio) streaming.sendAudio(buffer);
@@ -13182,6 +17737,7 @@ class IPCHandlers {
         debugLogger.debug("Gemini streaming started", { usedWarmConnection }, "streaming");
         return { success: true, usedWarmConnection };
       } catch (error) {
+        geminiRecordingActive = false;
         debugLogger.error("Gemini streaming start error", { error: error.message });
         if (error.code === "AUTH_EXPIRED") {
           return { success: false, error: "Session expired", code: "AUTH_EXPIRED" };
@@ -13241,20 +17797,94 @@ class IPCHandlers {
       }
     });
 
+    const formatGeminiFinalizePayload = (streaming, result) => {
+      const model = streaming?.currentModel || GEMINI_LIVE_MODEL;
+      const audioBytesSent = streaming?.audioBytesSent || 0;
+      const gwCleanup = result?.cleanup;
+      const cleanupOptions = streaming?.cleanupOptions;
+      if (gwCleanup?.receipt && streaming?.authFence) {
+        const apiUrl = getApiUrl();
+        if (apiUrl) {
+          relayCleanupUsage({
+            receipt: gwCleanup.receipt,
+            fence: streaming.authFence,
+            apiUrl,
+            proxyFetch,
+            withPolicyHeaders,
+          }).catch((err) => {
+            debugLogger.warn("Gemini gateway cleanup usage relay failed", { error: err.message });
+          });
+        }
+      }
+      const cleanupMeta =
+        gwCleanup && typeof gwCleanup === "object"
+          ? {
+              status: gwCleanup.status,
+              ...(gwCleanup.model ? { model: gwCleanup.model } : {}),
+              ...(Number.isFinite(gwCleanup.processingMs)
+                ? { processingMs: gwCleanup.processingMs }
+                : {}),
+              ...(Number.isFinite(gwCleanup.inputTokens)
+                ? { inputTokens: gwCleanup.inputTokens }
+                : {}),
+              ...(Number.isFinite(gwCleanup.outputTokens)
+                ? { outputTokens: gwCleanup.outputTokens }
+                : {}),
+            }
+          : undefined;
+      return {
+        success: true,
+        text: result?.text || "",
+        model,
+        audioBytesSent,
+        ...(Number.isFinite(result?.asrFinalMs) ? { asrFinalMs: result.asrFinalMs } : {}),
+        ...(cleanupMeta ? { cleanup: cleanupMeta } : {}),
+        ...(gwCleanup?.status ? { cleanupStatus: gwCleanup.status } : {}),
+        ...(typeof gwCleanup?.text === "string" ? { cleanupText: gwCleanup.text } : {}),
+        ...(typeof gwCleanup?.error === "string" ? { cleanupError: gwCleanup.error } : {}),
+        ...(cleanupOptions ? { cleanupOptions } : {}),
+      };
+    };
+
     ipcMain.on("gemini-streaming-finalize", () => {
       this.geminiStreaming?.finalize();
     });
 
-    ipcMain.handle("gemini-streaming-stop", async () => {
+    ipcMain.handle("gemini-streaming-finalize", async () => {
       try {
-        const model = this.geminiStreaming?.currentModel || GEMINI_LIVE_MODEL;
-        const audioBytesSent = this.geminiStreaming?.audioBytesSent || 0;
+        const streaming = this.geminiStreaming;
+        if (!streaming)
+          return { success: true, text: "", model: GEMINI_LIVE_MODEL, audioBytesSent: 0 };
+        const result =
+          typeof streaming.finalizeAndWait === "function"
+            ? await streaming.finalizeAndWait()
+            : { text: streaming.getFullTranscript?.() || "" };
+        return formatGeminiFinalizePayload(streaming, result);
+      } catch (error) {
+        debugLogger.error("Gemini streaming finalize error", { error: error.message });
+        return { success: false, error: error.message };
+      }
+    });
+
+    ipcMain.handle("gemini-streaming-stop", async () => {
+      geminiRecordingActive = false;
+      clearGeminiIdleTimer();
+      try {
+        const streaming = this.geminiStreaming;
+        const model = streaming?.currentModel || GEMINI_LIVE_MODEL;
+        const audioBytesSent = streaming?.audioBytesSent || 0;
         let result = { text: "" };
-        if (this.geminiStreaming) {
-          result = await this.geminiStreaming.disconnect(true);
+        if (streaming) {
+          result = await streaming.disconnect();
         }
 
-        return { success: true, text: result?.text || "", model, audioBytesSent };
+        return {
+          success: true,
+          text: result?.text || "",
+          model,
+          audioBytesSent,
+          ...(Number.isFinite(result?.asrFinalMs) ? { asrFinalMs: result.asrFinalMs } : {}),
+        };
       } catch (error) {
         debugLogger.error("Gemini streaming stop error", { error: error.message });
         return { success: false, error: error.message };
@@ -13268,23 +17898,30 @@ class IPCHandlers {
       return this.geminiStreaming.getStatus();
     });
 
-    ipcMain.handle("corti-streaming-warmup", async (_event, options = {}) => {
+    handleRemoteProduct("corti-streaming-warmup", async (_event, options = {}) => {
       try {
         if (!this.cortiStreaming) {
           this.cortiStreaming = new CortiStreaming();
         }
-        dropStaleReadyWarmConnection(this.cortiStreaming);
-        if (this.cortiStreaming.hasWarmConnection() || this.cortiStreaming.isConnected) {
+        const streaming = ownProductStream(this.cortiStreaming);
+        dropStaleReadyWarmConnection(streaming);
+        if (streaming.hasWarmConnection()) {
+          streaming.resetWarmIdleTimer?.(options.idleTimeoutMs);
+          return { success: true, alreadyWarm: true };
+        }
+        if (streaming.isConnected) {
           return { success: true, alreadyWarm: true };
         }
         const generation = credentialGeneration;
         const { token, environment, tenant } = await this._mintStoredCortiToken(options);
-        await this.cortiStreaming.warmup({
+        ownProductStream(streaming);
+        await streaming.warmup({
           token,
           environment,
           tenant,
           language: options.language,
           keyterms: options.keyterms,
+          idleTimeoutMs: options.idleTimeoutMs,
           credentialGeneration: generation,
         });
         return { success: true };
@@ -13293,36 +17930,40 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("corti-streaming-start", async (event, options = {}) => {
+    handleRemoteProduct("corti-streaming-start", async (event, options = {}) => {
+      let streaming;
       try {
         if (!this.cortiStreaming) {
           this.cortiStreaming = new CortiStreaming();
         }
-        if (this.cortiStreaming.isConnected) {
-          await this.cortiStreaming.disconnect(false);
+        streaming = ownProductStream(this.cortiStreaming);
+        if (streaming.isConnected) {
+          await streaming.disconnect({ commit: false });
+          ownProductStream(streaming);
         }
 
         // Buffer before the token mint (a network round trip unless cached) so
         // corti-streaming-send has somewhere to put the first frames.
-        this.cortiStreaming.beginConnecting();
+        streaming.beginConnecting();
         const { token, environment, tenant } = await this._mintStoredCortiToken(options);
+        ownProductStream(streaming);
         const win = BrowserWindow.fromWebContents(event.sender);
 
-        this.cortiStreaming.onPartialTranscript = (text) => {
+        streaming.onPartialTranscript = (text) => {
           if (win && !win.isDestroyed()) win.webContents.send("corti-partial-transcript", text);
         };
-        this.cortiStreaming.onFinalTranscript = (text) => {
+        streaming.onFinalTranscript = (text) => {
           if (win && !win.isDestroyed()) win.webContents.send("corti-final-transcript", text);
         };
-        this.cortiStreaming.onError = (error) => {
+        streaming.onError = (error) => {
           if (win && !win.isDestroyed()) win.webContents.send("corti-error", error.message);
         };
-        this.cortiStreaming.onSessionEnd = (data) => {
+        streaming.onSessionEnd = (data) => {
           if (win && !win.isDestroyed()) win.webContents.send("corti-session-end", data);
         };
 
         dropStaleWarmConnection(this.cortiStreaming);
-        await this.cortiStreaming.connect({
+        await streaming.connect({
           token,
           environment,
           tenant,
@@ -13333,7 +17974,7 @@ class IPCHandlers {
       } catch (error) {
         debugLogger.error("Corti streaming start error", { error: error.message }, "streaming");
         // Nothing is in flight after a failed start, so its held audio goes too.
-        this.cortiStreaming?.cleanup();
+        streaming?.cleanup();
         return { success: false, error: error.message, code: error.code };
       }
     });
@@ -13352,7 +17993,7 @@ class IPCHandlers {
         const audioBytesSent = this.cortiStreaming?.audioBytesSent || 0;
         let result = { text: "" };
         if (this.cortiStreaming) {
-          result = await this.cortiStreaming.disconnect(true);
+          result = await this.cortiStreaming.disconnect();
         }
         return { success: true, text: result?.text || "", model, audioBytesSent };
       } catch (error) {
@@ -13435,21 +18076,6 @@ class IPCHandlers {
       return this.environmentManager.getTranslationKey?.() || "";
     });
 
-    ipcMain.handle("acquire-recording-lock", async (_event, pipeline) => {
-      if (this._activeRecordingPipeline && this._activeRecordingPipeline !== pipeline) {
-        return { success: false, holder: this._activeRecordingPipeline };
-      }
-      this._activeRecordingPipeline = pipeline;
-      return { success: true };
-    });
-
-    ipcMain.handle("release-recording-lock", async (_event, pipeline) => {
-      if (this._activeRecordingPipeline === pipeline) {
-        this._activeRecordingPipeline = null;
-      }
-      return { success: true };
-    });
-
     // Provider-neutral availability over the shared calendar cache.
     ipcMain.handle("calendar-get-availability", async (_event, request) => {
       try {
@@ -13483,6 +18109,9 @@ class IPCHandlers {
       const requests = this._calendarAuthorizationRequests;
       const controller = requests.begin(event.sender.id, requestId);
       const abort = () => controller.abort();
+      const policySignal = this._productRequestContext.getStore()?.signal;
+      policySignal?.addEventListener("abort", abort, { once: true });
+      if (policySignal?.aborted) abort();
       event.sender.once("destroyed", abort);
       try {
         // A cancel after the account was saved doesn't undo it, so report what happened.
@@ -13494,6 +18123,7 @@ class IPCHandlers {
         return { success: false, error: error.message };
       } finally {
         event.sender.removeListener("destroyed", abort);
+        policySignal?.removeEventListener("abort", abort);
         requests.complete(event.sender.id, requestId, controller);
       }
     };
@@ -13502,7 +18132,7 @@ class IPCHandlers {
     );
 
     // Google Calendar
-    ipcMain.handle("gcal-start-oauth", (event, requestId) =>
+    handleRemoteProduct("gcal-start-oauth", (event, requestId) =>
       authorizeCalendar(event, requestId, (signal) =>
         this.googleCalendarManager.startOAuth({ signal })
       )
@@ -13526,7 +18156,7 @@ class IPCHandlers {
       try {
         return this.googleCalendarManager.getConnectionStatus();
       } catch (error) {
-        return { connected: false, email: null };
+        return { connected: false, accounts: [], email: null, failed: true };
       }
     });
 
@@ -13538,7 +18168,7 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("gcal-set-calendar-selection", async (_event, calendarId, isSelected) => {
+    handleRemoteProduct("gcal-set-calendar-selection", async (_event, calendarId, isSelected) => {
       try {
         await this.googleCalendarManager.setCalendarSelection(calendarId, isSelected);
         return { success: true };
@@ -13547,7 +18177,7 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("gcal-set-primary-only", async (_event, value) => {
+    handleRemoteProduct("gcal-set-primary-only", async (_event, value) => {
       try {
         await this.googleCalendarManager.setPrimaryOnly(value);
         return { success: true };
@@ -13556,7 +18186,7 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("gcal-sync-events", async () => {
+    handleRemoteProduct("gcal-sync-events", async () => {
       try {
         await this.googleCalendarManager.syncEvents();
         return { success: true };
@@ -13605,7 +18235,7 @@ class IPCHandlers {
     });
 
     // Microsoft Calendar
-    ipcMain.handle("mcal-start-oauth", (event, requestId) =>
+    handleRemoteProduct("mcal-start-oauth", (event, requestId) =>
       authorizeCalendar(event, requestId, (signal) =>
         this.microsoftCalendarManager.startOAuth({ signal })
       )
@@ -13634,11 +18264,11 @@ class IPCHandlers {
           { error: error.message },
           "calendar"
         );
-        return { connected: false, accounts: [] };
+        return { connected: false, accounts: [], failed: true };
       }
     });
 
-    ipcMain.handle("mcal-set-primary-only", async (_event, value) => {
+    handleRemoteProduct("mcal-set-primary-only", async (_event, value) => {
       try {
         await this.microsoftCalendarManager.setPrimaryOnly(value);
         return { success: true };
@@ -13751,6 +18381,13 @@ class IPCHandlers {
         if (typeof prefs.meetingProcessDetection === "boolean") {
           this.meetingProcessDetection = prefs.meetingProcessDetection;
         }
+        if (Array.isArray(prefs.meetingDetectionIgnoredApps)) {
+          this.meetingDetectionEngine?.setIgnoredApps(
+            prefs.meetingDetectionIgnoredApps
+              .map((app) => app?.id)
+              .filter((id) => typeof id === "string")
+          );
+        }
         this._syncMeetingDetectorPolicy();
         return { success: true };
       } catch (error) {
@@ -13786,25 +18423,7 @@ class IPCHandlers {
 
     ipcMain.handle("meeting-set-session-speaker-config", async (_event, payload) => {
       try {
-        const enabled = payload?.enabled !== false;
-        const expectedCount = Math.max(
-          1,
-          Math.min(
-            MAX_SPEAKER_COUNT,
-            Number(payload?.expectedCount) || DEFAULT_EXPECTED_SPEAKER_COUNT
-          )
-        );
-        // Only a stepper-set count is explicit; the diarization toggle reuses this
-        // channel and must not freeze the count against roster-driven refreshes.
-        this.activeMeetingSpeakerConfig = {
-          enabled,
-          expectedCount,
-          explicit: payload?.countIsExplicit === true,
-        };
-        liveSpeakerIdentifier.setEnabled(enabled);
-        // Live identification only labels other speakers (the mic track is "you"),
-        // so cap at expectedCount - 1 to match resolveSessionMaxSpeakers().
-        liveSpeakerIdentifier.setMaxSpeakers(Math.max(1, expectedCount - 1));
+        this._setSessionSpeakerConfig(payload);
         return { success: true };
       } catch (error) {
         return { success: false, error: error.message };
@@ -13840,11 +18459,14 @@ class IPCHandlers {
         return { success: false, code: "STALE_NOTIFICATION" };
       const respond = () =>
         this.meetingDetectionEngine.handleNotificationResponse(detectionId, action, options, owner);
-      if (action === "dismiss" || action === "open") return respond();
+      // None of these record, so the recording policy has no say in them.
+      if (action === "dismiss" || action === "open" || action === "ignore") return respond();
       // Join opens the meeting even when the org refuses to let it be recorded;
       // only the recording is subject to the policy.
       if (action === "join") this.meetingDetectionEngine.openNotificationJoinUrl(owner);
-      return this._audioFeaturePolicy.run(event, "meeting", respond);
+      return this._audioFeaturePolicy.run(event, "meeting", respond, {
+        onRefused: (failure) => auditMeetingRefusal(failure, "prompt"),
+      });
     });
     ipcMain.handle("confirm-meeting-note-navigation", (event, navigationId, status) =>
       this.windowManager.confirmMeetingNoteNavigation(event.sender, navigationId, status)
@@ -13866,14 +18488,18 @@ class IPCHandlers {
       this.meetingDetectionEngine?.closeMeetingNote(id);
     });
 
-    ipcMain.handle("join-calendar-meeting", async (_event, eventId) => {
+    ipcMain.handle("join-calendar-meeting", async (_event, eventId, notesOnly) => {
       try {
         // Sent from the open panel, which may have just opened the meeting
         // link: leave the meeting in front rather than pulling the panel back.
         const refusal = await this.meetingDetectionEngine.joinCalendarMeeting(
           eventId,
           "calendar-join",
-          { activate: false }
+          {
+            activate: false,
+            startSource: "calendar-join",
+            ...(notesOnly === true && { notesOnly: true }),
+          }
         );
         return refusal ?? { success: true };
       } catch (error) {
@@ -13881,8 +18507,12 @@ class IPCHandlers {
       }
     });
 
-    handleAudioFeature("start-manual-meeting", "meeting", () =>
-      this.windowManager.startManualMeeting()
+    // The pill's menu is the only renderer that starts a meeting by hand.
+    handleAudioFeature(
+      "start-manual-meeting",
+      "meeting",
+      () => this.windowManager.startManualMeeting({ startSource: "pill" }),
+      (failure) => auditMeetingRefusal(failure, "pill")
     );
 
     ipcMain.handle("get-meeting-notification-data", async (event) => {
@@ -13898,29 +18528,44 @@ class IPCHandlers {
       return this.windowManager?.consumePendingNoteNavigation() ?? null;
     });
 
-    ipcMain.handle("get-pending-settings-section", async () => {
-      return this.windowManager?.consumePendingSettingsSection() ?? null;
-    });
-
     ipcMain.handle("meeting-notification-ready", async (event) => {
       this.windowManager?.showNotificationWindow(event.sender);
     });
 
     // Note files (markdown mirror) handlers
-    ipcMain.handle("note-files-set-enabled", async (_event, enabled, customPath, options) => {
+    let awaitingNoteFilesStartup = true;
+    let pendingNoteFilesPath;
+    const finishNoteFilesSetup = () => {
+      this._noteFilesSync?.deleteMergedNotes(this.databaseManager.mergedNotes);
+      this._flushAccountRepairMirrors();
+    };
+    ipcMain.handle("note-files-set-enabled", async (event, enabled, customPath, options) => {
+      const startup = options?.startup === true;
+      const fromDictation = startup && isFromWindow(event, this.windowManager?.mainWindow);
+      if (
+        startup &&
+        !fromDictation &&
+        !isFromWindow(event, this.windowManager?.controlPanelWindow)
+      ) {
+        return { success: true };
+      }
       try {
-        this._noteFilesEnabled = !!enabled;
-        if (!enabled) return { success: true };
-        const basePath = customPath || path.join(app.getPath("userData"), "notes");
-        if (options?.skipRebuild) {
-          require("./markdownMirror").init(basePath);
-        } else {
-          this._rebuildMirror(basePath);
+        if (startup && (!fromDictation || !awaitingNoteFilesStartup)) {
+          if (await this._noteFilesSync?.retryInitialization()) finishNoteFilesSetup();
+          return { success: true };
         }
-        // A rebuild never prunes, so copies merged at launch would keep their files.
-        for (const noteId of this.databaseManager.mergedNoteIds.splice(0)) {
-          require("./markdownMirror").deleteNote(noteId);
+        // Later window requests can retry the current destination using main's settings.
+        awaitingNoteFilesStartup = false;
+        if (!enabled) {
+          if (!startup) this.noteFiles.disable();
+          return { success: true };
         }
+        const requestedPath = startup ? (pendingNoteFilesPath ?? customPath) : customPath;
+        const basePath = requestedPath || path.join(app.getPath("userData"), "notes");
+        await this.noteFiles.enable(basePath, {
+          skipRebuild: startup ? pendingNoteFilesPath === undefined : Boolean(options?.skipRebuild),
+        });
+        finishNoteFilesSetup();
         return { success: true };
       } catch (error) {
         debugLogger.error(
@@ -13934,8 +18579,14 @@ class IPCHandlers {
 
     ipcMain.handle("note-files-set-path", async (_event, newPath) => {
       try {
-        if (!this._noteFilesEnabled) return { success: false, error: "Note files not enabled" };
-        this._rebuildMirror(newPath);
+        // A folder selection can arrive while the dictation renderer is still starting.
+        if (awaitingNoteFilesStartup) {
+          pendingNoteFilesPath = newPath;
+          return { success: true };
+        }
+        if (!this.noteFiles.enabled) return { success: false, error: "Note files not enabled" };
+        await this.noteFiles.setPath(newPath);
+        finishNoteFilesSetup();
         return { success: true };
       } catch (error) {
         debugLogger.error("Failed to set note-files path", { error: error.message }, "note-files");
@@ -13945,12 +18596,31 @@ class IPCHandlers {
 
     ipcMain.handle("note-files-rebuild", async () => {
       try {
-        if (!this._noteFilesEnabled) return { success: false, error: "Note files not enabled" };
-        this._rebuildMirror();
+        if (!this.noteFiles.enabled) return { success: false, error: "Note files not enabled" };
+        await this.noteFiles.rebuild();
+        finishNoteFilesSetup();
         return { success: true };
       } catch (error) {
         debugLogger.error("Failed to rebuild note files", { error: error.message }, "note-files");
         return { success: false, error: error.message };
+      }
+    });
+
+    // Workspace names live on the server; the mirror's directories need them offline too.
+    ipcMain.handle("note-files-set-workspace-names", async (_event, workspaces) => {
+      try {
+        const rows = (Array.isArray(workspaces) ? workspaces : []).filter(
+          (workspace) =>
+            typeof workspace?.id === "string" &&
+            workspace.id &&
+            typeof workspace.name === "string" &&
+            workspace.name.trim()
+        );
+        if (this.databaseManager.setWorkspaceNames(rows) > 0) this.noteFiles.containersChanged();
+        return { success: true };
+      } catch (error) {
+        debugLogger.error("Failed to save workspace names", { error: error.message }, "note-files");
+        return { success: false };
       }
     });
 
@@ -13960,8 +18630,7 @@ class IPCHandlers {
 
     ipcMain.handle("show-note-file", async (_event, noteId) => {
       try {
-        const markdownMirror = require("./markdownMirror");
-        const filePath = markdownMirror.getNotePath(noteId);
+        const filePath = this.noteFiles.notePath(noteId);
         if (!filePath) return { success: false };
         shell.showItemInFolder(filePath);
         return { success: true };
@@ -13975,17 +18644,16 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("show-folder-in-explorer", async (_event, folderName) => {
+    ipcMain.handle("show-folder-in-explorer", async (_event, folderId) => {
       try {
-        const markdownMirror = require("./markdownMirror");
-        const dirPath = markdownMirror.getFolderPath(folderName);
+        const dirPath = this.noteFiles.folderPath(folderId);
         if (!dirPath) return { success: false };
         await shell.openPath(dirPath);
         return { success: true };
       } catch (error) {
         debugLogger.error(
           "Failed to show folder",
-          { folderName, error: error.message },
+          { folderId, error: error.message },
           "note-files"
         );
         return { success: false };
@@ -14006,7 +18674,19 @@ class IPCHandlers {
       }
     });
 
+    const clearGranolaImportPending = () => {
+      const existing = this._granolaImportPending;
+      if (!existing) return;
+      this._granolaImportPending = null;
+      existing.dispose?.();
+    };
+
     ipcMain.handle("granola-import-pick-and-preview", async (event) => {
+      // A canceled or superseded picker must not leave an earlier preview runnable.
+      const request = (this._granolaImportRequest = (this._granolaImportRequest || 0) + 1);
+      clearGranolaImportPending();
+      const isStale = () =>
+        request !== this._granolaImportRequest || Boolean(event.sender?.isDestroyed?.());
       try {
         const { dialog } = require("electron");
         // Parent the dialog so it opens as a sheet on the settings window —
@@ -14021,6 +18701,7 @@ class IPCHandlers {
         const result = parentWindow
           ? await dialog.showOpenDialog(parentWindow, dialogOptions)
           : await dialog.showOpenDialog(dialogOptions);
+        if (isStale()) return { canceled: true };
         if (result.canceled || !result.filePaths.length) {
           return { canceled: true };
         }
@@ -14028,6 +18709,7 @@ class IPCHandlers {
         const MAX_IMPORT_BYTES = 200 * 1024 * 1024;
         const { createGranolaNoteKeyAllocator, parseGranolaCsv } =
           await import("./granolaImport.js");
+        if (isStale()) return { canceled: true };
         const allocateNoteKey = createGranolaNoteKeyAllocator();
         const notes = [];
         const seenIds = new Set();
@@ -14052,13 +18734,23 @@ class IPCHandlers {
             }
           }
         }
-        const existing = new Set(
-          this.databaseManager.getExistingClientNoteIds(notes.map((n) => n.clientNoteId))
-        );
+        const existing = new Set(this.databaseManager.getImportedClientNoteIds(notes));
         const freshNotes = notes.filter((n) => !existing.has(n.clientNoteId));
         // The run handler only ever imports what this preview parsed — the
         // renderer never sends a file path across the bridge.
-        this._granolaImportPending = { notes };
+        if (isStale()) return { canceled: true };
+        const sender = event.sender;
+        const onDestroyed = () => {
+          if (this._granolaImportPending?.sender === sender) {
+            this._granolaImportPending = null;
+          }
+        };
+        sender?.once?.("destroyed", onDestroyed);
+        this._granolaImportPending = {
+          notes,
+          sender,
+          dispose: () => sender?.removeListener?.("destroyed", onDestroyed),
+        };
         return {
           canceled: false,
           success: true,
@@ -14070,6 +18762,7 @@ class IPCHandlers {
           rowIssueCount,
         };
       } catch (error) {
+        if (isStale()) return { canceled: true };
         debugLogger.error(
           "Granola import preview failed",
           { error: error.message },
@@ -14079,10 +18772,12 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("granola-import-run", async () => {
+    ipcMain.handle("granola-import-run", async (event) => {
       const pending = this._granolaImportPending;
-      this._granolaImportPending = null;
-      if (!pending) return { success: false, error: "NO_PENDING_IMPORT" };
+      if (!pending || pending.sender !== event.sender) {
+        return { success: false, error: "NO_PENDING_IMPORT" };
+      }
+      clearGranolaImportPending();
       try {
         const result = this.databaseManager.importNotes(pending.notes);
         if (result.imported > 0) {
@@ -14092,7 +18787,15 @@ class IPCHandlers {
           setImmediate(() => {
             try {
               this.notifyVectorChanges();
-              if (this._noteFilesEnabled) this._rebuildMirror();
+              if (this.noteFiles.enabled) {
+                this.noteFiles.rebuild().catch((error) => {
+                  debugLogger.error(
+                    "Note file rebuild failed after Granola import",
+                    { error: error.message },
+                    "granola-import"
+                  );
+                });
+              }
             } catch (sideEffectError) {
               debugLogger.error(
                 "Granola import side effects failed",
@@ -14143,7 +18846,9 @@ class IPCHandlers {
           canceled: false,
           success: true,
           fileName: path.basename(filePath),
-          bytes: fs.readFileSync(filePath),
+          // Copied to an allocation of its own: a small file is read into
+          // Node's shared Buffer pool, and IPC would send the whole pool slab.
+          bytes: new Uint8Array(fs.readFileSync(filePath)),
         };
       } catch (error) {
         debugLogger.error("Dragon import failed", { error: error.message }, "dragon-import");
@@ -14160,7 +18865,12 @@ class IPCHandlers {
       async (_event, noteId, speakerId, displayName, email, profileId) => {
         const embeddings = this.databaseManager.getNoteSpeakerEmbeddings(noteId);
         const noteSpeakerEmbedding = embeddings.find((e) => e.speaker_id === speakerId);
-        const liveSpeakerEmbedding = liveSpeakerIdentifier.getSpeakerEmbedding(speakerId);
+        // Live speaker ids restart with every meeting, so only the note being
+        // recorded may borrow the live voice or name the live speaker.
+        const isRecordingNote = noteId === this._activeMeetingNoteId;
+        const liveSpeakerEmbedding = isRecordingNote
+          ? liveSpeakerIdentifier.getSpeakerEmbedding(speakerId)
+          : null;
         const speakerEmbeddingBuffer =
           noteSpeakerEmbedding?.embedding ||
           (liveSpeakerEmbedding ? Buffer.from(liveSpeakerEmbedding.buffer) : null);
@@ -14175,10 +18885,19 @@ class IPCHandlers {
           );
           resolvedProfileId = profile.id;
           this._retroactiveMapping(profile);
+        } else {
+          const profile = this.databaseManager.linkSpeakerProfile(
+            displayName,
+            email || null,
+            resolvedProfileId
+          );
+          if (profile) resolvedProfileId = profile.id;
         }
 
         this.databaseManager.setSpeakerMapping(noteId, speakerId, resolvedProfileId, displayName);
-        liveSpeakerIdentifier.mapSpeaker(speakerId, resolvedProfileId, displayName, noteId);
+        if (isRecordingNote) {
+          liveSpeakerIdentifier.mapSpeaker(speakerId, resolvedProfileId, displayName, noteId);
+        }
         return { success: true, profileId: resolvedProfileId };
       }
     );
@@ -14227,16 +18946,16 @@ class IPCHandlers {
   }
 
   _retroactiveMapping(profile) {
+    // A profile whose embedding predates the current model/feature version can't be
+    // compared with note embeddings; it re-enrolls the next time the speaker is labeled.
+    if (profile?.embedding_version !== EMBEDDING_VERSION) return;
     setImmediate(async () => {
       try {
         const speakerEmbeddings = require("./speakerEmbeddings");
+        const { matchVoiceToProfile } = require("./diarizationPolicy");
+        const similarity = (a, b) => speakerEmbeddings.cosineSimilarity(a, b);
+        const profileVoices = this._speakerProfileVoices();
         const noteIds = this.databaseManager.getNotesWithUnmappedSpeakers();
-
-        const profileEmb = new Float32Array(
-          profile.embedding.buffer,
-          profile.embedding.byteOffset,
-          profile.embedding.byteLength / 4
-        );
 
         for (const noteId of noteIds) {
           const embeddings = this.databaseManager.getNoteSpeakerEmbeddings(noteId);
@@ -14250,9 +18969,11 @@ class IPCHandlers {
               emb.embedding.byteOffset,
               emb.embedding.byteLength / 4
             );
-            const similarity = speakerEmbeddings.cosineSimilarity(profileEmb, speakerEmb);
+            // The speaker is this profile's person only if no other profile is
+            // as close a match.
+            const match = matchVoiceToProfile(speakerEmb, profileVoices, similarity);
 
-            if (similarity > 0.6) {
+            if (match?.confirmed && match.profile.id === profile.id) {
               this.databaseManager.setSpeakerMapping(
                 noteId,
                 emb.speaker_id,
@@ -14295,11 +19016,23 @@ class IPCHandlers {
     });
   }
 
+  // Stored profiles in the current embedding version, each with its voice.
+  _speakerProfileVoices() {
+    return this.databaseManager.getSpeakerProfiles(true).map((profile) => ({
+      profile,
+      voice: new Float32Array(
+        profile.embedding.buffer,
+        profile.embedding.byteOffset,
+        profile.embedding.byteLength / 4
+      ),
+    }));
+  }
+
   _tryAutoLabelOneOnOne(noteId) {
     setImmediate(async () => {
       try {
         const note = this.databaseManager.getNote(noteId);
-        const other = this._resolveOneOnOneOtherParticipant(note?.participants);
+        const other = this._resolveOneOnOneOtherParticipant(note);
         if (!other) return;
         const { displayName, email } = other;
 
@@ -14328,7 +19061,6 @@ class IPCHandlers {
             profile?.id ?? null
           );
           this.databaseManager.setSpeakerMapping(noteId, emb.speaker_id, profile.id, displayName);
-          liveSpeakerIdentifier.mapSpeaker(emb.speaker_id, profile.id, displayName, noteId);
         }
 
         const unmappedSystemSpeakers = new Set(unmapped.map((e) => e.speaker_id));
@@ -14383,15 +19115,19 @@ class IPCHandlers {
     }
   }
 
+  // Returns, per named live speaker, the voice its name went to.
   _reconcileLiveSpeakerState(liveSpeakerState, speakerEmbeddingsMap, enrichedSegments) {
+    const namedVoices = new Map();
     if (!liveSpeakerState || !speakerEmbeddingsMap) {
-      return new Set();
+      return namedVoices;
     }
 
     const speakerEmbeddings = require("./speakerEmbeddings");
+    const { VOICE_MATCH_SIMILARITY } = require("./diarizationPolicy");
     const reconciledSpeakers = new Set();
     const usedLiveSpeakers = new Set();
     const noteMappings = new Map();
+    const mappingChanges = new Map();
 
     const liveEntries = Object.entries(liveSpeakerState)
       .map(([speakerId, data]) => ({
@@ -14410,26 +19146,23 @@ class IPCHandlers {
       return noteMappings.get(noteId);
     };
 
+    // Closest pairs first: one live speaker can stand for several remote voices
+    // (alike ones, or one never confirmed), and its name belongs to the voice it sounds most like, not
+    // to the first one that clears the bar.
+    const pairs = [];
     for (const [mappedId, embeddingArray] of Object.entries(speakerEmbeddingsMap)) {
-      let bestEntry = null;
-      let bestSimilarity = 0;
-
+      const embedding = new Float32Array(embeddingArray);
       for (const entry of liveEntries) {
-        if (usedLiveSpeakers.has(entry.speakerId)) {
-          continue;
-        }
-
-        const similarity = speakerEmbeddings.cosineSimilarity(
-          new Float32Array(embeddingArray),
-          entry.embedding
-        );
-        if (similarity > bestSimilarity) {
-          bestSimilarity = similarity;
-          bestEntry = entry;
+        const similarity = speakerEmbeddings.cosineSimilarity(embedding, entry.embedding);
+        if (similarity > VOICE_MATCH_SIMILARITY) {
+          pairs.push({ mappedId, bestEntry: entry, similarity });
         }
       }
+    }
+    pairs.sort((a, b) => b.similarity - a.similarity);
 
-      if (!bestEntry || bestSimilarity <= 0.6) {
+    for (const { mappedId, bestEntry } of pairs) {
+      if (reconciledSpeakers.has(mappedId) || usedLiveSpeakers.has(bestEntry.speakerId)) {
         continue;
       }
 
@@ -14446,31 +19179,28 @@ class IPCHandlers {
         if (liveMapping) {
           displayName = liveMapping.display_name || displayName;
           profileId = liveMapping.profile_id ?? profileId;
-          this.databaseManager.setSpeakerMapping(
-            bestEntry.noteId,
-            mappedId,
+        }
+        if (liveMapping || displayName) {
+          const changes = mappingChanges.get(bestEntry.noteId) ?? [];
+          changes.push({
+            previousId: bestEntry.speakerId,
+            speakerId: mappedId,
             profileId,
-            displayName
-          );
-          // Live and offline ids share one namespace now, so they often match —
-          // removing the "old" row would delete the mapping just written.
-          if (bestEntry.speakerId !== mappedId) {
-            this.databaseManager.removeSpeakerMapping(bestEntry.noteId, bestEntry.speakerId);
-          }
-        } else if (displayName) {
-          this.databaseManager.setSpeakerMapping(
-            bestEntry.noteId,
-            mappedId,
-            profileId,
-            displayName
-          );
+            displayName,
+          });
+          mappingChanges.set(bestEntry.noteId, changes);
         }
       }
 
       this._applySpeakerName(enrichedSegments, mappedId, displayName);
+      if (displayName) {
+        namedVoices.set(bestEntry.speakerId, { speaker: mappedId, name: displayName });
+      }
     }
-
-    return reconciledSpeakers;
+    for (const [noteId, changes] of mappingChanges) {
+      this.databaseManager.remapSpeakers(noteId, changes);
+    }
+    return namedVoices;
   }
 
   // The renderer's base covers the transcript it resumes; mappings and embeddings
@@ -14501,14 +19231,19 @@ class IPCHandlers {
     }
   }
 
-  _resolveSpeakerExpectation({ sessionConfig, noteId, observedSpeakerIds, diarizedSource }) {
+  // The most speakers post-call diarization may keep, from the count the user or
+  // the note gives; clustering finds how many actually spoke.
+  _resolveSpeakerCap({ sessionConfig, noteId, diarizedSource, liveSpeakerState = null }) {
     // Only a count the user set explicitly outranks the note: participants added
     // mid-meeting postdate the config snapshot taken at recording start.
     let expectedTotal = sessionConfig?.explicit ? sessionConfig.expectedCount : null;
+    let fromAttendees = false;
 
     if (!expectedTotal && noteId != null) {
       try {
-        expectedTotal = this._noteExpectedSpeakerCountOrNull(this.databaseManager.getNote(noteId));
+        const note = this.databaseManager.getNote(noteId);
+        expectedTotal = this._noteExpectedSpeakerCountOrNull(note);
+        fromAttendees = normalizeStoredSpeakerCount(note?.expected_speaker_count) == null;
       } catch (_) {
         expectedTotal = null;
       }
@@ -14521,22 +19256,25 @@ class IPCHandlers {
 
     if (expectedTotal) {
       const total = Math.min(expectedTotal, MAX_SPEAKER_COUNT);
-      const numSpeakers = micMode ? total : Math.max(1, total - 1);
-      return { numSpeakers, cap: numSpeakers };
-    }
-
-    if (observedSpeakerIds.size >= 2) {
-      const numSpeakers = Math.min(observedSpeakerIds.size, MAX_SPEAKER_COUNT);
-      return { numSpeakers, cap: numSpeakers };
+      if (micMode) return total;
+      // Attendees only estimate who spoke. Ones added after automatic mode had
+      // confirmed more voices would fold those voices into each other (#2641),
+      // so the cap never drops below the speakers live identification confirmed.
+      // It stays a cap: clustering still merges a voice live split in two.
+      const liveConfirmed = fromAttendees ? Object.keys(liveSpeakerState || {}).length : 0;
+      return Math.min(Math.max(1, total - 1, liveConfirmed), MAX_SPEAKER_COUNT - 1);
     }
 
     if (micMode) {
-      return { numSpeakers: -1, cap: DEFAULT_EXPECTED_SPEAKER_COUNT };
+      return DEFAULT_EXPECTED_SPEAKER_COUNT;
     }
 
-    // Only system audio reaches the diarizer (the mic track is "you"), so the cap
-    // counts other speakers — same total - 1 basis as the branches above.
-    return { numSpeakers: -1, cap: Math.max(1, DEFAULT_EXPECTED_SPEAKER_COUNT - 1) };
+    // Only system audio reaches the diarizer (the mic track is "you"), so a cap
+    // would count other speakers. With no count there's none: live
+    // identification ran in automatic mode then, where a voice may stay a
+    // candidate and similar voices can share an id, so its speaker ids can't
+    // tell how many people spoke; clustering decides (#2641).
+    return null;
   }
 
   _startOrSkipDiarization(
@@ -14550,7 +19288,8 @@ class IPCHandlers {
     noteId = null,
     diarizedSource = "system",
     speakerIndexBase = 0,
-    retractedSegments = []
+    retractedSegments = [],
+    captureClock = null
   ) {
     const startMs =
       (Number.isFinite(audioStartedAt) && audioStartedAt) ||
@@ -14558,14 +19297,11 @@ class IPCHandlers {
       transcriptSegments[0]?.timestamp ||
       0;
     const isEpochMs = startMs > 1e9;
+    const toSeconds = (value) => (isEpochMs ? (value - startMs) / 1000 : value);
     const normalized = transcriptSegments.map((seg) => ({
       ...seg,
-      timestamp:
-        seg.timestamp != null
-          ? isEpochMs
-            ? (seg.timestamp - startMs) / 1000
-            : seg.timestamp
-          : undefined,
+      timestamp: seg.timestamp != null ? toSeconds(seg.timestamp) : undefined,
+      ...(seg.endTimestamp != null ? { endTimestamp: toSeconds(seg.endTimestamp) } : {}),
     }));
 
     // Split before any send so diarized, skipped and failed runs drop the same
@@ -14587,6 +19323,13 @@ class IPCHandlers {
           sessionId,
           noteId,
           ...payload,
+          segments: payload.segments.map(
+            ({
+              timestampIsSpeechStart: _timestampIsSpeechStart,
+              endTimestamp: _endTimestamp,
+              ...segment
+            }) => segment
+          ),
           removedSegments,
         });
       }
@@ -14602,39 +19345,24 @@ class IPCHandlers {
     const diarizationEnabled = (sessionConfig?.enabled ?? this.speakerDiarizationEnabled) !== false;
 
     if (!diarizationEnabled || !this.diarizationManager?.isAvailable() || !rawPcmPath) {
+      if (rawPcmPath) void removeTemporaryAudio(rawPcmPath);
       sendUndiarized();
       return;
     }
 
-    const fs = require("fs");
-
-    const observedSpeakerIds = new Set(
-      transcriptSegments
-        .filter((segment) => segment.source === "system" && segment.speaker)
-        .map((segment) => segment.speaker)
-    );
-    for (const speakerId of Object.keys(liveSpeakerState || {})) {
-      observedSpeakerIds.add(speakerId);
-    }
-
-    if (observedSpeakerIds.size > 10) {
-      debugLogger.warn("Excessive speaker count from live identification", {
-        observedSpeakers: observedSpeakerIds.size,
-      });
-    }
-
-    const { numSpeakers, cap } = this._resolveSpeakerExpectation({
+    const speakerCap = this._resolveSpeakerCap({
       sessionConfig,
       noteId,
-      observedSpeakerIds,
       diarizedSource,
+      liveSpeakerState,
     });
     // Reserved before the async work so a "record more" started while this runs
-    // numbers its speakers past every cluster the result can name.
+    // numbers its speakers past every cluster the result can name. With no count
+    // the cap is settled after clustering, and it never exceeds MAX_SPEAKER_COUNT - 1.
     if (noteId != null) {
       this._diarizationSpeakerReservations.set(sessionId, {
         noteId,
-        ceiling: speakerIndexBase + cap,
+        ceiling: speakerIndexBase + (speakerCap ?? MAX_SPEAKER_COUNT - 1),
       });
     }
 
@@ -14642,20 +19370,90 @@ class IPCHandlers {
       let tmpWav = null;
       try {
         tmpWav = await this.diarizationManager.convertRawPcmToWav(rawPcmPath, 24000);
-        let diarizationSegments = await this.diarizationManager.diarize(
-          tmpWav,
-          numSpeakers > 0 ? { numSpeakers } : {}
-        );
-        if (cap != null) {
-          diarizationSegments = this.diarizationManager.capSpeakerClusters(
+        const {
+          resolveClusterThreshold,
+          mergeClustersByVoice,
+          dropNegligibleClusters,
+          isCollapsedDiarization,
+          matchVoiceToProfile,
+          dropVoicelessClustersOverCap,
+          capSpeakerClustersByVoice,
+        } = require("./diarizationPolicy");
+        const { PCM16_MONO_16K_BYTES_PER_SECOND } = require("./transcriptionTimeout");
+        const speakerEmb = require("./speakerEmbeddings");
+        const similarity = (a, b) => speakerEmb.cosineSimilarity(a, b);
+
+        // Always auto-cluster, as uploads do: a forced cluster count splits short
+        // utterances from long ones instead of one voice from another (#2021).
+        const durationSeconds = fs.statSync(tmpWav).size / PCM16_MONO_16K_BYTES_PER_SECOND;
+        let diarizationSegments = await this.diarizationManager.diarize(tmpWav, {
+          threshold: resolveClusterThreshold(durationSeconds),
+        });
+        let centroids = new Map();
+        try {
+          centroids = await speakerEmb.extractClusterCentroids(tmpWav, diarizationSegments);
+        } catch (error) {
+          debugLogger.warn("Speaker voices unavailable; clusters are not merged by voice", {
+            error: error.message,
+          });
+        }
+        // Voices were only measured on the remote side (#2641). On the mic track a
+        // merge could fold the other person into the user, and one cluster there
+        // labels every line "you".
+        if (diarizedSource === "system") {
+          // A count the user set says how many people spoke. One read off the
+          // note's invitees only bounds them, since invitees don't all turn up.
+          const countedVoices =
+            sessionConfig?.explicit && sessionConfig.expectedCount ? speakerCap : 0;
+          diarizationSegments = mergeClustersByVoice(
             diarizationSegments,
-            cap
+            centroids,
+            similarity,
+            countedVoices
           );
         }
+        // The count is what tells a quiet participant from a phantom. With none,
+        // a one-on-one is the likeliest call, so only the largest cluster is
+        // safe from the phantom rule: a sliver split off the one remote voice
+        // doesn't become a second speaker.
+        diarizationSegments = dropNegligibleClusters(
+          diarizationSegments,
+          speakerCap == null ? { protectedCount: 1 } : { voiced: centroids }
+        );
+        // With no count, one remote voice holding nearly all the speech beside
+        // short slivers is a one-on-one call: the slivers are the same voice. (An
+        // upload that collapses like this loses its labels instead, since it
+        // expects several voices.) A cluster without a voice can't be told from
+        // sherpa's split of one voice, so it's dropped and its lines go to the
+        // speaker nearest in time. With no voice at all, the cap stays at one.
+        let cap = speakerCap;
+        if (cap == null) {
+          const voiced = diarizationSegments.filter((s) => centroids.has(s.speaker));
+          if (voiced.length === 0 || isCollapsedDiarization(diarizationSegments)) {
+            cap = 1;
+          } else {
+            diarizationSegments = voiced;
+            cap = MAX_SPEAKER_COUNT - 1;
+          }
+        } else if (diarizedSource === "system") {
+          diarizationSegments = dropVoicelessClustersOverCap(diarizationSegments, cap, centroids);
+        }
+        diarizationSegments = capSpeakerClustersByVoice(
+          diarizationSegments,
+          cap,
+          centroids,
+          similarity
+        );
 
         const enrichedSegments = this.diarizationManager.mergeWithTranscript(
           kept,
-          diarizationSegments,
+          captureClock
+            ? diarizationSegments.map((segment) => ({
+                ...segment,
+                start: captureClock.elapsedMs(segment.start * 1000) / 1000,
+                end: captureClock.elapsedMs(segment.end * 1000, true) / 1000,
+              }))
+            : diarizationSegments,
           { diarizedSource, speakerIndexBase }
         );
 
@@ -14676,91 +19474,86 @@ class IPCHandlers {
         const micSingleClusterSoftened = diarizedSource === "mic" && speakerSet.size === 1;
 
         let speakerEmbeddingsMap = null;
-        const speakerEmb = require("./speakerEmbeddings");
         try {
           if (!micSingleClusterSoftened && speakerEmb.isAvailable() && tmpWav) {
-            const speakerIds = [...new Set(diarizationSegments.map((s) => s.speaker))];
+            const voices = await speakerEmb.extractClusterCentroids(tmpWav, diarizationSegments);
             speakerEmbeddingsMap = {};
-
-            for (const spk of speakerIds) {
-              const segs = diarizationSegments.filter((s) => s.speaker === spk);
-              const sorted = segs.sort((a, b) => b.end - b.start - (a.end - a.start)).slice(0, 3);
-              const embeddings = [];
-              for (const seg of sorted) {
-                if (seg.end - seg.start < 1.5) continue;
-                const emb = await speakerEmb.extractEmbedding(tmpWav, seg.start, seg.end);
-                if (emb) embeddings.push(emb);
-              }
-              if (embeddings.length > 0) {
-                const centroid = speakerEmb.computeCentroid(embeddings);
-                const mappedId = speakerRenumber.get(spk) || spk;
-                speakerEmbeddingsMap[mappedId] = Array.from(centroid);
-              }
+            for (const [spk, centroid] of voices) {
+              speakerEmbeddingsMap[speakerRenumber.get(spk) || spk] = Array.from(centroid);
             }
           }
         } catch (err) {
           debugLogger.debug("Speaker embedding extraction skipped", { error: err.message });
         }
 
-        const reconciledSpeakers = this._reconcileLiveSpeakerState(
+        // Live identification names its speaker on every line it labels (here
+        // and in the renderer), and one live speaker can cover several remote
+        // voices. When the call holds more than one voice and more voices
+        // than live speakers, every line's name is cleared, and reconciliation
+        // and profile matching below name each voice. Without voices to match,
+        // the names stay. null, not undefined: the renderer keeps a line's old
+        // value for an undefined field.
+        const hasOfflineVoices = Object.keys(speakerEmbeddingsMap || {}).length > 0;
+        const liveSpeakersSplit =
+          hasOfflineVoices &&
+          speakerSet.size > Math.max(1, Object.keys(liveSpeakerState || {}).length);
+        if (liveSpeakersSplit) {
+          for (const segment of enrichedSegments) {
+            if (segment.source === diarizedSource) {
+              applyConfirmedSpeaker(segment, { speakerName: null });
+            }
+          }
+        }
+
+        const namedVoices = this._reconcileLiveSpeakerState(
           liveSpeakerState,
           speakerEmbeddingsMap,
           enrichedSegments
         );
+        // A name the user gave a live speaker is locked, in the renderer, onto
+        // the lines that speaker was heard in (not ones only carried onto them,
+        // or local-model lines). After a split the renderer keeps that lock only
+        // on the voice the name went to; a name that matched no voice isn't
+        // listed, and stays on the lines it named, locked or not.
+        const splitLiveSpeakers = liveSpeakersSplit ? Object.fromEntries(namedVoices) : undefined;
 
         if (speakerEmbeddingsMap) {
           try {
-            const profiles = this.databaseManager.getSpeakerProfiles(true);
+            const profileVoices = this._speakerProfileVoices();
 
-            if (profiles.length > 0) {
-              for (const [mappedId, embArr] of Object.entries(speakerEmbeddingsMap)) {
-                const alreadyMapped = enrichedSegments.some(
-                  (segment) => segment.speaker === mappedId && segment.speakerName
-                );
-                if (reconciledSpeakers.has(mappedId) || alreadyMapped) {
+            for (const [mappedId, embArr] of Object.entries(speakerEmbeddingsMap)) {
+              const alreadyMapped = enrichedSegments.some(
+                (segment) => segment.speaker === mappedId && segment.speakerName
+              );
+              if (alreadyMapped) {
+                continue;
+              }
+
+              const match = matchVoiceToProfile(
+                new Float32Array(embArr),
+                profileVoices,
+                similarity
+              );
+              if (!match) {
+                continue;
+              }
+
+              for (const seg of enrichedSegments) {
+                if (seg.speaker !== mappedId) {
                   continue;
                 }
-
-                const emb = new Float32Array(embArr);
-                let bestProfile = null;
-                let bestSim = 0;
-
-                for (const profile of profiles) {
-                  const profileEmb = new Float32Array(
-                    profile.embedding.buffer,
-                    profile.embedding.byteOffset,
-                    profile.embedding.byteLength / 4
-                  );
-                  const sim = speakerEmb.cosineSimilarity(emb, profileEmb);
-                  if (sim > bestSim) {
-                    bestSim = sim;
-                    bestProfile = profile;
-                  }
-                }
-
-                if (bestProfile && bestSim > 0.6) {
-                  for (const seg of enrichedSegments) {
-                    if (seg.speaker === mappedId) {
-                      applyConfirmedSpeaker(seg, {
-                        speakerName: bestProfile.display_name,
-                        speakerIsPlaceholder: false,
-                        suggestedName: undefined,
-                        suggestedProfileId: undefined,
-                      });
-                    }
-                  }
-                } else if (bestProfile && bestSim > 0.5) {
-                  for (const seg of enrichedSegments) {
-                    if (seg.speaker === mappedId) {
-                      if (isSpeakerLocked(seg)) {
-                        continue;
-                      }
-                      applySuggestedSpeaker(seg, {
-                        suggestedName: bestProfile.display_name,
-                        suggestedProfileId: bestProfile.id,
-                      });
-                    }
-                  }
+                if (match.confirmed) {
+                  applyConfirmedSpeaker(seg, {
+                    speakerName: match.profile.display_name,
+                    speakerIsPlaceholder: false,
+                    suggestedName: undefined,
+                    suggestedProfileId: undefined,
+                  });
+                } else {
+                  applySuggestedSpeaker(seg, {
+                    suggestedName: match.profile.display_name,
+                    suggestedProfileId: match.profile.id,
+                  });
                 }
               }
             }
@@ -14769,7 +19562,18 @@ class IPCHandlers {
           }
         }
 
-        send({ segments: enrichedSegments, speakerEmbeddings: speakerEmbeddingsMap });
+        send({
+          segments: enrichedSegments,
+          speakerEmbeddings: speakerEmbeddingsMap,
+          splitLiveSpeakers,
+          // Even when the count stays the same, offline cluster IDs can swap.
+          ...(!liveSpeakersSplit &&
+            hasOfflineVoices && {
+              reconciledLiveSpeakerIds: Object.fromEntries(
+                Array.from(namedVoices, ([liveId, match]) => [liveId, match.speaker])
+              ),
+            }),
+        });
       } catch (err) {
         debugLogger.warn("Background diarization failed", { error: err.message });
         this._diarizationSpeakerReservations.delete(sessionId);
@@ -14777,22 +19581,17 @@ class IPCHandlers {
         // failed run falls back to the skip result rather than an empty one.
         sendUndiarized();
       } finally {
-        try {
-          fs.unlinkSync(rawPcmPath);
-        } catch (_) {}
-        if (tmpWav) {
-          try {
-            fs.unlinkSync(tmpWav);
-          } catch (_) {}
-        }
+        void removeTemporaryAudio(rawPcmPath);
+        if (tmpWav) void removeTemporaryAudio(tmpWav);
       }
     })();
   }
 
   deleteTranscriptionInternal(id) {
-    this.audioStorageManager.deleteAudio(id);
     const result = this.databaseManager.deleteTranscription(id);
     if (result?.success) {
+      // After the scoped delete, so another account's recording is never touched.
+      this.audioStorageManager.deleteAudio(id);
       setImmediate(() => {
         broadcastToWindows("transcription-deleted", { id });
       });
@@ -14801,11 +19600,12 @@ class IPCHandlers {
   }
 
   deleteNoteInternal(id) {
+    const snapshots = this._captureMirrorDeletionNotes({ id });
     const result = this.databaseManager.deleteNote(id);
     if (result?.success) {
       setImmediate(() => broadcastToWindows("note-deleted", { id }));
       this.notifyVectorChanges();
-      this._asyncMirrorDelete(id);
+      this._asyncMirrorDelete(id, snapshots);
     }
     return result;
   }

@@ -2,7 +2,11 @@ const OpenAIRealtimeStreaming = require("./openaiRealtimeStreaming");
 const AssemblyAiStreaming = require("./assemblyAiStreaming");
 const DeepgramStreaming = require("./deepgramStreaming");
 const CortiStreaming = require("./cortiStreaming");
+const ElevenLabsStreaming = require("./elevenLabsStreaming");
 const { TinfoilRealtimeStreaming } = require("./tinfoilRealtimeStreaming");
+const { ZoomScribeStreaming } = require("./zoomScribeStreaming");
+const { SarvamMeetingStreaming } = require("./sarvamRealtimeStreaming");
+const { SAVED_KEY_PROVIDERS } = require("./productPolicy");
 
 const STREAMING_CLIENT_BY_PROVIDER = {
   "openai-realtime": OpenAIRealtimeStreaming,
@@ -10,7 +14,10 @@ const STREAMING_CLIENT_BY_PROVIDER = {
   "assemblyai-realtime": AssemblyAiStreaming,
   "deepgram-realtime": DeepgramStreaming,
   "corti-realtime": CortiStreaming,
+  "elevenlabs-realtime": ElevenLabsStreaming,
   "tinfoil-realtime": TinfoilRealtimeStreaming,
+  "zoom-realtime": ZoomScribeStreaming,
+  "sarvam-realtime": SarvamMeetingStreaming,
 };
 
 // Derived from the registry so an allowed provider can never lack a client
@@ -23,9 +30,6 @@ const getMeetingStreamingClient = (provider) => {
   return StreamingClient;
 };
 
-// These authenticate with saved credentials whatever the mode says.
-const SAVED_KEY_PROVIDERS = new Set(["corti-realtime", "tinfoil-realtime"]);
-
 // A connection that authenticates with a saved key also records the count of key
 // saves it opened under, so a start never reuses one opened before a save.
 const getMeetingConnectionKey = (options = {}, credentialGeneration = null) =>
@@ -34,6 +38,7 @@ const getMeetingConnectionKey = (options = {}, credentialGeneration = null) =>
     model: options.model,
     language: options.language,
     mode: options.mode,
+    sarvamMode: options.sarvamMode,
     environment: options.environment,
     tenant: options.tenant,
     keyterms: options.keyterms,
@@ -47,8 +52,28 @@ const getMeetingConnectionKey = (options = {}, credentialGeneration = null) =>
         : null,
   });
 
+// Every meeting stream's audio goes through here. A session's timestamps count from
+// its first sample (Deepgram's `start`, Zoom's `audio_start_ms`), so the first chunk
+// that reaches a fresh session sets its start to that chunk's capture time. That
+// holds for replayed reconnect audio too: the replay's oldest chunk becomes the
+// new session's origin. Returns the client's sendAudio result, which replay checks.
+const sendMeetingStreamingAudio = (streaming, buffer, capturedAt = null) => {
+  const firstSampleAt = streaming.audioBytesSent === 0 ? capturedAt : null;
+  const sent = streaming.sendAudio(buffer, capturedAt);
+  if (
+    sent &&
+    streaming.isConnected &&
+    firstSampleAt !== null &&
+    streaming.sessionStartedAt != null
+  ) {
+    streaming.sessionStartedAt = firstSampleAt;
+  }
+  return sent;
+};
+
 module.exports = {
   STREAMING_CLIENT_BY_PROVIDER,
+  sendMeetingStreamingAudio,
   ALLOWED_MEETING_PROVIDERS,
   getMeetingStreamingClient,
   getMeetingConnectionKey,

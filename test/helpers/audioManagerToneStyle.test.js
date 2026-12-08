@@ -2,6 +2,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 
+const { deferred } = require("./harness/deferred");
+
 const RAW = "hey are you around this evening thinking coffee around six";
 
 // Tone & Style classifies the dictation's app at recording start and the
@@ -122,15 +124,33 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
     assert.deepEqual(await manager.consumeToneStyle(), { appCategory: "email", tone: "excited" });
   });
 
-  await t.test("a cancelled upload that still resolves leaves the next dictation's tone alone", async () => {
-    capturedCategory = "work";
-    const manager = createManager();
-    // The next dictation started while the cancelled one's upload was in flight.
-    manager.beginToneStyleCapture();
-    await manager.processWithOpenWhisprCloud(new Blob(["synthetic audio"]), {}, () => true);
-    assert.equal("tone" in lastRequest(), false);
-    assert.deepEqual(await manager.consumeToneStyle(), { appCategory: "work", tone: "casual" });
-  });
+  await t.test(
+    "a cancelled upload that still resolves leaves the next dictation's tone alone",
+    async (st) => {
+      const started = deferred();
+      const uploaded = deferred();
+      let cancelled = false;
+      st.mock.method(window.electronAPI, "cloudTranscribe", () => {
+        started.resolve();
+        return uploaded.promise;
+      });
+      const manager = createManager();
+      const previousRequests = reasonRequests.length;
+      const pending = manager.processWithOpenWhisprCloud(
+        new Blob(["synthetic audio"]),
+        {},
+        () => cancelled
+      );
+      await started.promise;
+      cancelled = true;
+      capturedCategory = "work";
+      manager.beginToneStyleCapture();
+      uploaded.resolve({ success: true, text: RAW });
+      await assert.rejects(pending, { name: "AbortError" });
+      assert.equal(reasonRequests.length, previousRequests);
+      assert.deepEqual(await manager.consumeToneStyle(), { appCategory: "work", tone: "casual" });
+    }
+  );
 
   await t.test("a new recording drops the previous recording's capture", async () => {
     capturedCategory = "work";

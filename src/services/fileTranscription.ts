@@ -1,3 +1,6 @@
+import { getSettings } from "../stores/settingsStore";
+import { getEffectiveDictionaryWords } from "../utils/snippets";
+import { refreshEnterpriseIdentityForUse } from "../stores/enterpriseIdentityStore";
 import { withSessionRefresh } from "../lib/auth";
 import {
   resolveTranscriptionRoute,
@@ -10,9 +13,16 @@ import {
 } from "./managedTranscription";
 import { getTranscriptionProviders } from "../models/ModelRegistry";
 import type { LocalTranscriptionProvider } from "../types/electron";
+import type { SarvamMode } from "../utils/sarvam.js";
+import {
+  consolidateSpeakerTurns,
+  formatSpeakerTranscript,
+  mergeSpeakersWithText,
+} from "../helpers/speakerMerge.js";
 
 export interface FileTranscriptionResult {
   success: boolean;
+  provider?: string;
   text?: string;
   error?: string;
   code?: string;
@@ -52,6 +62,9 @@ export interface FileTranscriptionConfig {
   cloudTranscriptionBaseUrl: string;
   cloudTranscriptionModel: string;
   language: string;
+  sarvamMode?: SarvamMode;
+  // A queue started under managed STT has no personal credential to fall back to.
+  sarvamKeyGeneration?: number | null;
   cortiEnvironment?: string;
   cortiTenant?: string;
   transcriptionMode?: string;
@@ -64,10 +77,15 @@ export interface TranscriptionApiKeys {
   groqApiKey: string;
   xaiApiKey: string;
   mistralApiKey: string;
+  sarvamApiKey: string;
   geminiApiKey: string;
   tinfoilApiKey: string;
   deepgramApiKey: string;
   assemblyaiApiKey: string;
+  elevenlabsApiKey: string;
+  cohereApiKey: string;
+  openrouterApiKey: string;
+  zoomScribeApiKey?: string;
   customTranscriptionApiKey?: string;
 }
 
@@ -79,6 +97,8 @@ export function getTranscriptionApiKey(provider: string, keys: TranscriptionApiK
       return keys.groqApiKey;
     case "xai":
       return keys.xaiApiKey;
+    case "sarvam":
+      return keys.sarvamApiKey;
     case "mistral":
       return keys.mistralApiKey;
     case "gemini":
@@ -89,6 +109,14 @@ export function getTranscriptionApiKey(provider: string, keys: TranscriptionApiK
       return keys.deepgramApiKey;
     case "assemblyai":
       return keys.assemblyaiApiKey;
+    case "elevenlabs":
+      return keys.elevenlabsApiKey;
+    case "cohere":
+      return keys.cohereApiKey;
+    case "openrouter":
+      return keys.openrouterApiKey;
+    case "zoom":
+      return keys.zoomScribeApiKey || "";
     case "custom":
       return keys.customTranscriptionApiKey || "";
     default:
@@ -127,10 +155,25 @@ export async function transcribeFile(
   filePath: string,
   cfg: FileTranscriptionConfig,
   diarize: boolean,
-  opts: { requestId?: string; timestamps?: boolean; purpose?: "dictation" | "upload" } = {}
+  {
+    durationSeconds,
+    signal,
+    ...opts
+  }: {
+    requestId?: string;
+    signal?: AbortSignal;
+    timestamps?: boolean;
+    purpose?: "dictation" | "upload";
+    fourierAccount?: string;
+    language?: string;
+    durationSeconds?: number;
+  } = {}
 ): Promise<FileTranscriptionResult> {
   // Managed enterprise STT outranks every personal lane, OpenWhispr Cloud and
   // local included: under managed_required no audio may leave the tenant.
+  const refresh = refreshEnterpriseIdentityForUse();
+  if (refresh) await refresh;
+  signal?.throwIfAborted();
   const managed = getManagedTranscriptionResolution();
   if (managed?.kind === "error") {
     return {
@@ -143,6 +186,7 @@ export async function transcribeFile(
 
   if (!managed && cfg.isOpenWhisprCloud) {
     return withSessionRefresh(async () => {
+      signal?.throwIfAborted();
       const r = await window.electronAPI.transcribeAudioFileCloud!(filePath, opts);
       if (!r.success && r.code) {
         throw Object.assign(new Error(r.error || "Cloud transcription failed"), {
@@ -181,20 +225,32 @@ export async function transcribeFile(
     };
   }
 
-  // Self-hosted fields make the handler route to the configured server
-  // (fail-closed on misconfiguration) instead of stale BYOK settings.
+  const sarvamSettings =
+    route.transport === "proxied" && route.provider === "sarvam" ? getSettings() : null;
   return window.electronAPI.transcribeAudioFileByok!({
     filePath,
     requestId: opts.requestId,
     purpose: opts.purpose,
     managed: managed?.kind === "managed" ? managed : undefined,
-    apiKey: cfg.getApiKey(),
+    ...(route.transport === "proxied" && route.provider === "assemblyai"
+      ? { durationSeconds }
+      : {}),
+    apiKey: sarvamSettings ? "" : cfg.getApiKey(),
     baseUrl: cfg.cloudTranscriptionBaseUrl,
     model: cfg.cloudTranscriptionModel,
     diarize: diarize || undefined,
     timestamps: opts.timestamps || undefined,
     provider: cfg.cloudTranscriptionProvider,
     language: cfg.language,
+    ...(sarvamSettings && {
+      sarvamKeyGeneration: cfg.sarvamKeyGeneration,
+      sarvamMode:
+        cfg.sarvamMode ??
+        (opts.purpose === "dictation"
+          ? sarvamSettings.sarvamMode
+          : sarvamSettings.uploadSarvamMode),
+      keyterms: getEffectiveDictionaryWords(sarvamSettings),
+    }),
     environment: cfg.cortiEnvironment,
     tenant: cfg.cortiTenant,
     transcriptionMode: cfg.transcriptionMode,
@@ -203,7 +259,7 @@ export async function transcribeFile(
   });
 }
 
-// OpenAI/Mistral BYOK handle diarization inside the transcription call itself.
+// OpenAI/Mistral/ElevenLabs BYOK handle diarization inside the transcription call itself.
 // Self-hosted mode routes to the user's own server, which doesn't — those users
 // get local diarization like everyone else.
 export function shouldUseByokDiarize(
@@ -216,7 +272,9 @@ export function shouldUseByokDiarize(
     !cfg.useLocalWhisper &&
     !cfg.isOpenWhisprCloud &&
     cfg.transcriptionMode !== "self-hosted" &&
-    (cfg.cloudTranscriptionProvider === "openai" || cfg.cloudTranscriptionProvider === "mistral")
+    (cfg.cloudTranscriptionProvider === "openai" ||
+      cfg.cloudTranscriptionProvider === "mistral" ||
+      cfg.cloudTranscriptionProvider === "elevenlabs")
   );
 }
 
@@ -251,20 +309,39 @@ type SpeakerSpan = { start: number; end: number; speaker: string };
 
 function assignSpeakers(
   segments: NonNullable<FileTranscriptionResult["segments"]>,
-  speakerSpans: SpeakerSpan[]
+  speakerSpans: SpeakerSpan[],
+  splitPhrases = false
 ): NonNullable<FileTranscriptionResult["segments"]> {
-  return segments.map((segment) => {
+  return segments.flatMap((segment) => {
     let best = speakerSpans[0];
     let bestScore = Number.NEGATIVE_INFINITY;
+    const overlaps: SpeakerSpan[] = [];
     for (const span of speakerSpans) {
       // Positive: seconds of overlap. Negative: the gap to a span that doesn't overlap.
       const score = Math.min(segment.end, span.end) - Math.max(segment.start, span.start);
+      if (splitPhrases && score > 0) overlaps.push(span);
       if (score > bestScore) {
         best = span;
         bestScore = score;
       }
     }
-    return { ...segment, speaker: best.speaker };
+    if (overlaps.some((span) => span.speaker !== best.speaker)) {
+      const turns = mergeSpeakersWithText(
+        overlaps,
+        segment.text,
+        segment.end - segment.start,
+        segment.start
+      );
+      // A word can straddle a boundary. Keep its timing unless the phrase
+      // contains sentences that the diarizer can actually assign to different speakers.
+      if (turns.length > 1)
+        return turns.map((turn) => ({
+          ...turn,
+          start: Math.max(segment.start, turn.start),
+          end: Math.min(segment.end, turn.end),
+        }));
+    }
+    return [{ ...segment, speaker: best.speaker }];
   });
 }
 
@@ -276,8 +353,14 @@ export async function transcribeFileWithSpeakers(
   cfg: FileTranscriptionConfig,
   diarization: DiarizationSettings,
   durationSeconds?: number | null,
-  opts: { requestId?: string; timestamps?: boolean } = {}
+  {
+    isCancelled,
+    ...opts
+  }: { requestId?: string; timestamps?: boolean; isCancelled?: () => boolean } = {}
 ): Promise<FileTranscriptionResult> {
+  const refresh = refreshEnterpriseIdentityForUse();
+  if (refresh) await refresh;
+  if (isCancelled?.()) return { success: false, code: "AUDIO_OPERATION_CANCELLED" };
   const byokDiarize = shouldUseByokDiarize(cfg, diarization.enabled);
   const diarizePromise =
     diarization.enabled && diarization.localModelsReady && !byokDiarize
@@ -305,15 +388,20 @@ export async function transcribeFileWithSpeakers(
   }
 
   try {
+    if (result.provider === "sarvam" && result.segments?.length) {
+      const segments = assignSpeakers(result.segments, diar.segments, true);
+      return {
+        ...result,
+        text: formatSpeakerTranscript(consolidateSpeakerTurns(segments)),
+        segments,
+      };
+    }
     const merged = await window.electronAPI.mergeSpeakerText?.(
       diar.segments,
       result.text,
       measuredDuration || 0
     );
     if (merged?.success && merged.text) {
-      // The transcript keeps who spoke when: the provider's timed segments get
-      // the speaker they overlap most, and without them the merged turns
-      // (placed by their share of the text) stand in.
       return {
         ...result,
         text: merged.text,

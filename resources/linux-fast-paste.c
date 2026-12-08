@@ -27,6 +27,7 @@
 
 #ifdef HAVE_ATSPI
 #include <atspi/atspi.h>
+#include <dlfcn.h>
 
 /* libatspi gives every application it hasn't seen yet 15s to answer, and every
  * application is new to this short-lived process. One peer that stops
@@ -71,7 +72,34 @@ typedef struct {
     guint            signal_id;
     paste_mode_t     mode;
     int              copy_mode;
+    int              cancel_on_stdin_close;
+    int              await_paste_approval;
 } PortalData;
+
+/* The parent closes stdin to cancel a guarded request. Never interrupt a
+ * chord once it starts: all pressed modifiers must still be released. */
+static int portal_input_cancelled(const PortalData *app)
+{
+    if (!app->cancel_on_stdin_close) return 0;
+    struct pollfd input = { .fd = STDIN_FILENO, .events = POLLIN | POLLHUP };
+    if (poll(&input, 1, 0) <= 0) return 0;
+    if (input.revents & (POLLHUP | POLLERR | POLLNVAL)) return 1;
+    if (input.revents & POLLIN) {
+        char ignored;
+        return read(STDIN_FILENO, &ignored, 1) == 0;
+    }
+    return 0;
+}
+
+static gboolean on_portal_cancelled(gpointer user_data)
+{
+    PortalData *app = user_data;
+    if (portal_input_cancelled(app)) {
+        portal_exit_code = 7;
+        g_main_loop_quit(app->loop);
+    }
+    return G_SOURCE_CONTINUE;
+}
 
 static char *get_sender_path(GDBusConnection *conn)
 {
@@ -180,6 +208,27 @@ static void on_start_response(GDBusConnection *conn, const char *sender,
     }
 
     g_variant_unref(results);
+    if (portal_input_cancelled(app)) {
+        portal_exit_code = 7;
+        g_main_loop_quit(app->loop);
+        return;
+    }
+    if (app->await_paste_approval) {
+        /* Consent can outlast a focus change. The parent checks the target
+         * after READY and authorizes this one chord; EOF refuses it safely. */
+        printf("PASTE_READY\n");
+        fflush(stdout);
+        struct pollfd input = { .fd = STDIN_FILENO, .events = POLLIN | POLLHUP };
+        char approval = 0;
+        if (poll(&input, 1, 5000) <= 0 ||
+            !(input.revents & POLLIN) ||
+            (input.revents & (POLLHUP | POLLERR | POLLNVAL)) ||
+            read(STDIN_FILENO, &approval, 1) != 1 || approval != '1') {
+            portal_exit_code = 7;
+            g_main_loop_quit(app->loop);
+            return;
+        }
+    }
     portal_send_paste(app);
 }
 
@@ -303,11 +352,14 @@ static gboolean on_portal_timeout(gpointer user_data)
     return G_SOURCE_REMOVE;
 }
 
-static int paste_via_portal(paste_mode_t mode, const char *restore_token, int copy_mode)
+static int paste_via_portal(paste_mode_t mode, const char *restore_token, int copy_mode,
+                            int cancel_on_stdin_close, int await_paste_approval)
 {
     PortalData app = { 0 };
     app.mode = mode;
     app.copy_mode = copy_mode;
+    app.cancel_on_stdin_close = cancel_on_stdin_close;
+    app.await_paste_approval = await_paste_approval;
     if (restore_token) app.restore_token = g_strdup(restore_token);
 
     GError *err = NULL;
@@ -320,6 +372,7 @@ static int paste_via_portal(paste_mode_t mode, const char *restore_token, int co
     }
 
     app.loop = g_main_loop_new(NULL, FALSE);
+    guint cancel_source = cancel_on_stdin_close ? g_timeout_add(25, on_portal_cancelled, &app) : 0;
     g_timeout_add_seconds(10, on_portal_timeout, &app);
 
     char *sender_path = get_sender_path(app.conn);
@@ -347,6 +400,7 @@ static int paste_via_portal(paste_mode_t mode, const char *restore_token, int co
     if (err) {
         fprintf(stderr, "CreateSession failed: %s\n", err->message);
         g_error_free(err);
+        if (cancel_source) g_source_remove(cancel_source);
         g_main_loop_unref(app.loop);
         g_free(app.restore_token);
         g_object_unref(app.conn);
@@ -354,6 +408,7 @@ static int paste_via_portal(paste_mode_t mode, const char *restore_token, int co
     }
 
     g_main_loop_run(app.loop);
+    if (cancel_source) g_source_remove(cancel_source);
 
     g_main_loop_unref(app.loop);
     g_free(app.session_handle);
@@ -429,8 +484,31 @@ static int check_parent_terminal(Display *dpy, Window win) {
 }
 
 #ifdef HAVE_ATSPI
+/* Route every call through the bus, never libatspi's direct connection to each
+ * application: GTK3's bridge before at-spi2-core 2.62 keeps every one it
+ * accepts, with the pidfds libdbus holds for it, until the app exits, so each
+ * walk here would leave more in every GTK3 app until it runs out of file
+ * descriptors (#3242). libatspi 2.61+ skips them under ATSPI_DISABLE_P2P; older
+ * releases ignore it, so this definition, which libatspi calls instead of
+ * libdbus's, refuses every connection opened after atspi_init() (which opens
+ * the bus itself), and libatspi stays on the bus. */
+static int atspi_started;
+
+DBusConnection *dbus_connection_open_private(const char *address, DBusError *error) {
+    if (atspi_started) {
+        dbus_set_error_const(error, DBUS_ERROR_NOT_SUPPORTED, "direct connections disabled");
+        return NULL;
+    }
+    DBusConnection *(*forward)(const char *, DBusError *) =
+        (DBusConnection *(*)(const char *, DBusError *))dlsym(
+            RTLD_NEXT, "dbus_connection_open_private");
+    return forward(address, error);
+}
+
 static int init_atspi(void) {
+    setenv("ATSPI_DISABLE_P2P", "1", 1);
     int status = atspi_init();
+    atspi_started = 1;
     atspi_set_timeout(ATSPI_CALL_TIMEOUT_MS, -1);
     return status;
 }
@@ -957,6 +1035,7 @@ static int serve_input_region(Window window)
 /* Lets the compositor process the physical release before the chord arrives. */
 #define MODIFIER_SETTLE_MS 30
 #define MAX_KEYBOARDS 64
+#define MAX_OTHER_INPUT_NODES 256
 #define KEY_BITS_SIZE (KEY_MAX / 8 + 1)
 
 typedef enum {
@@ -979,8 +1058,10 @@ static int test_key_bit(const unsigned char *bits, int code) {
  * The name is the same in ydotool 0.1.x and 1.0.x. */
 #define YDOTOOLD_DEVICE_NAME "ydotoold virtual device"
 
-/* The KEY_A test from linux-key-listener.c: EV_KEY devices with a KEY_A bit. */
-static int open_keyboards(int *fds) {
+/* The KEY_A test from linux-key-listener.c: EV_KEY devices with a KEY_A bit.
+ * Every other node it opens is handed back in others, for the caller to close
+ * once it has reported: each evdev close waits out an RCU grace period. */
+static int open_keyboards(int *fds, int *others, int *other_count) {
     DIR *dir = opendir("/dev/input");
     if (!dir) return 0;
 
@@ -999,7 +1080,8 @@ static int open_keyboards(int *fds) {
         ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
         if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key_bits)), key_bits) < 0 ||
             !test_key_bit(key_bits, KEY_A) || strcmp(name, YDOTOOLD_DEVICE_NAME) == 0) {
-            close(fd);
+            if (*other_count < MAX_OTHER_INPUT_NODES) others[(*other_count)++] = fd;
+            else close(fd);
             continue;
         }
         fds[count++] = fd;
@@ -1044,10 +1126,8 @@ static long monotonic_ms(void) {
     return now.tv_sec * 1000L + now.tv_nsec / 1000000L;
 }
 
-static modifier_state_t await_modifier_release(int timeout_ms, int *waited_ms) {
-    Display *display = is_wayland_session() ? NULL : XOpenDisplay(NULL);
-    int fds[MAX_KEYBOARDS];
-    int count = display ? 0 : open_keyboards(fds);
+static modifier_state_t poll_modifier_release(Display *display, int *fds, int count,
+                                              int timeout_ms, int *waited_ms) {
     *waited_ms = 0;
     if (!display && count == 0) return MODIFIERS_UNKNOWN;
 
@@ -1062,11 +1142,27 @@ static modifier_state_t await_modifier_release(int timeout_ms, int *waited_ms) {
         *waited_ms = (int)(monotonic_ms() - started_at);
     }
 
-    if (display) XCloseDisplay(display);
-    for (int i = 0; i < count; i++) close(fds[i]);
-
     if (state == MODIFIERS_RELEASED && *waited_ms > 0) usleep(MODIFIER_SETTLE_MS * 1000);
     return state;
+}
+
+/* The line goes out before any input node closes: each evdev close waits out an
+ * RCU grace period, and the caller pastes as soon as it reads the line. */
+static void print_modifier_release(int timeout_ms) {
+    static const char *state_names[] = { "released", "held", "unknown" };
+    Display *display = is_wayland_session() ? NULL : XOpenDisplay(NULL);
+    int fds[MAX_KEYBOARDS];
+    int others[MAX_OTHER_INPUT_NODES];
+    int other_count = 0;
+    int count = display ? 0 : open_keyboards(fds, others, &other_count);
+    int waited_ms;
+    modifier_state_t state = poll_modifier_release(display, fds, count, timeout_ms, &waited_ms);
+    printf("MODIFIERS %s %d\n", state_names[state], waited_ms);
+    fflush(stdout);
+
+    if (display) XCloseDisplay(display);
+    for (int i = 0; i < count; i++) close(fds[i]);
+    for (int i = 0; i < other_count; i++) close(others[i]);
 }
 
 int main(int argc, char *argv[]) {
@@ -1074,6 +1170,8 @@ int main(int argc, char *argv[]) {
     int force_shift_insert = 0;
     int use_uinput = 0;
     int use_portal = 0;
+    int cancel_on_stdin_close = 0;
+    int await_paste_approval = 0;
     int media_play_pause = 0;
     int copy_mode = 0;
     int capabilities_only = 0;
@@ -1093,6 +1191,10 @@ int main(int argc, char *argv[]) {
             use_uinput = 1;
         } else if (strcmp(argv[i], "--portal") == 0) {
             use_portal = 1;
+        } else if (strcmp(argv[i], "--await-paste-approval") == 0) {
+            await_paste_approval = 1;
+        } else if (strcmp(argv[i], "--cancel-on-stdin-close") == 0) {
+            cancel_on_stdin_close = 1;
         } else if (strcmp(argv[i], "--media-play-pause") == 0) {
             media_play_pause = 1;
         } else if (strcmp(argv[i], "--copy") == 0) {
@@ -1119,17 +1221,14 @@ int main(int argc, char *argv[]) {
     if (input_region_server) return serve_input_region(target_window);
 
     if (modifier_wait_ms >= 0) {
-        static const char *state_names[] = { "released", "held", "unknown" };
-        int waited_ms;
-        modifier_state_t state = await_modifier_release(modifier_wait_ms, &waited_ms);
-        printf("MODIFIERS %s %d\n", state_names[state], waited_ms);
+        print_modifier_release(modifier_wait_ms);
         return 0;
     }
 
     if (capabilities_only) {
         printf("paste-v1 selection-copy-v1 target-window-v1 modifier-wait-v1");
 #ifdef HAVE_GIO
-        printf(" portal-keysym-v1");
+        printf(" portal-keysym-v1 portal-cancel-v1 portal-approval-v1");
 #endif
 #ifdef HAVE_ATSPI
         printf(" atspi-selection-v1");
@@ -1161,7 +1260,8 @@ int main(int argc, char *argv[]) {
     if (use_portal) {
 #ifdef HAVE_GIO
         paste_mode_t mode = resolve_paste_mode(force_terminal, force_shift_insert, target_window);
-        return paste_via_portal(mode, restore_token, copy_mode);
+        return paste_via_portal(mode, restore_token, copy_mode, cancel_on_stdin_close,
+                                await_paste_approval);
 #else
         fprintf(stderr, "portal support not compiled in\n");
         return 5;

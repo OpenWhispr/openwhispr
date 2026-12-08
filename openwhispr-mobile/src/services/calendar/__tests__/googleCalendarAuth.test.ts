@@ -110,7 +110,7 @@ describe('googleCalendarAuth', () => {
     });
   });
 
-  it('saves, reads, and deletes tokens keyed by Google subject', async () => {
+  it('saves, reads, and deletes tokens keyed by credential reference', async () => {
     const storage = new MemorySecureStore();
     const stored = token();
     await saveGoogleCalendarTokens('google-sub-1', stored, storage);
@@ -129,7 +129,7 @@ describe('googleCalendarAuth', () => {
 
     await expect(
       refreshStoredGoogleCalendarToken(
-        { clientId: 'client-id', googleSubject: 'google-sub-1' },
+        { clientId: 'client-id', credentialRef: 'google-sub-1' },
         { storage, httpClient },
       ),
     ).resolves.toEqual(stored);
@@ -153,7 +153,7 @@ describe('googleCalendarAuth', () => {
     );
 
     const refreshed = await refreshStoredGoogleCalendarToken(
-      { clientId: 'client-id', googleSubject: 'google-sub-1' },
+      { clientId: 'client-id', credentialRef: 'google-sub-1' },
       { storage, httpClient },
     );
 
@@ -183,7 +183,7 @@ describe('googleCalendarAuth', () => {
     );
 
     const refreshed = await refreshStoredGoogleCalendarToken(
-      { clientId: 'client-id', googleSubject: 'google-sub-1' },
+      { clientId: 'client-id', credentialRef: 'google-sub-1' },
       { storage, httpClient },
     );
 
@@ -213,7 +213,7 @@ describe('googleCalendarAuth', () => {
 
     await expect(
       refreshStoredGoogleCalendarToken(
-        { clientId: 'client-id', googleSubject: 'google-sub-1' },
+        { clientId: 'client-id', credentialRef: 'google-sub-1' },
         { storage, httpClient },
       ),
     ).rejects.toMatchObject({

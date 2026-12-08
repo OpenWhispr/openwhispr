@@ -1,11 +1,11 @@
 import { useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, Building2, Check, ChevronDown, Plus, User, Users } from "../icons";
+import { ArrowRight, Building2, Check, ChevronDown, Plus, User } from "../icons";
 import { cn } from "../lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../ui/dialog";
 import workspaceImage from "../../assets/workspace-intro-workspace.webp";
 import teamspacesImage from "../../assets/workspace-intro-teamspaces.webp";
-import teamsImage from "../../assets/workspace-intro-teams.webp";
+import teamsImage from "../../assets/workspace-intro-teams.png";
 
 type IntroStepId = "workspace" | "teamspaces" | "teams";
 
@@ -16,45 +16,39 @@ export const WORKSPACE_INTRO_STEPS: ReadonlyArray<{ id: IntroStepId; image: stri
 ];
 
 const MOCK_CARD =
-  "absolute overflow-hidden rounded-xl border border-border bg-surface-1 text-start shadow-[0_4px_10px_rgba(0,0,0,0.12)]";
+  "absolute overflow-hidden rounded-xl border border-default bg-surface-secondary text-start shadow-[0_4px_10px_rgba(0,0,0,0.12)]";
 const MOCK_ICON =
-  "flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-3 text-foreground";
+  "flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-tertiary text-primary";
 const PILL_BUTTON =
-  "flex h-10 items-center justify-center gap-2 rounded-full text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
+  "flex h-10 items-center justify-center gap-2 rounded-full text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface-primary";
 
 function WorkspaceMock({ workspaceName }: { workspaceName: string }): ReactElement {
   const { t } = useTranslation();
   return (
     <>
-      <div className={cn(MOCK_CARD, "bottom-[90px] left-1/2 w-[254px] -translate-x-1/2")}>
+      {/* One row now: raised so the "Add workspace" pill (bottom-[70px], about 42px tall) sits
+          just below it, clear of the check. */}
+      <div className={cn(MOCK_CARD, "bottom-[120px] left-1/2 w-[254px] -translate-x-1/2")}>
         <div className="flex items-center gap-3 p-3">
           <span className={MOCK_ICON}>
             <Building2 size={16} />
           </span>
-          <span dir="auto" className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+          <span dir="auto" className="min-w-0 flex-1 truncate text-sm font-medium text-primary">
             {workspaceName}
           </span>
-          <Check size={16} className="shrink-0 text-primary" />
-        </div>
-        <div className="flex items-center gap-2 border-t border-border p-3">
-          <span className={MOCK_ICON}>
-            <User size={16} />
-          </span>
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-            {t("notes.spaces.personal")}
-          </span>
+          <Check size={16} className="shrink-0 text-brand-solid" />
         </div>
       </div>
       <div
         className={cn(
           MOCK_CARD,
-          "bottom-[70px] left-[calc(50%+97px)] flex -translate-x-1/2 items-center gap-1 border-border-hover py-1.5 ps-1 pe-3.5"
+          "bottom-[70px] left-[calc(50%+97px)] flex -translate-x-1/2 items-center gap-1 border-hover py-1.5 ps-1 pe-3.5"
         )}
       >
-        <span className="flex p-1.5 text-muted-foreground">
+        <span className="flex p-1.5 text-secondary">
           <Plus size={16} />
         </span>
-        <span className="whitespace-nowrap text-base font-medium text-muted-foreground">
+        <span className="whitespace-nowrap text-base font-medium text-secondary">
           {t("workspaces.switcher.add")}
         </span>
       </div>
@@ -65,8 +59,8 @@ function WorkspaceMock({ workspaceName }: { workspaceName: string }): ReactEleme
 function SkeletonRow(): ReactElement {
   return (
     <div className="flex flex-col gap-1.5 py-1">
-      <span className="h-2.5 w-28 rounded-full bg-foreground/15" />
-      <span className="h-2 w-12 rounded-full bg-foreground/8" />
+      <span className="h-2.5 w-28 rounded-full bg-text-primary/15" />
+      <span className="h-2 w-12 rounded-full bg-text-primary/8" />
     </div>
   );
 }
@@ -84,37 +78,18 @@ function TeamspacesMock({ workspaceName }: { workspaceName: string }): ReactElem
         <span className={MOCK_ICON}>
           <Building2 size={16} />
         </span>
-        <span dir="auto" className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+        <span dir="auto" className="min-w-0 flex-1 truncate text-sm font-medium text-primary">
           {workspaceName}
         </span>
-        <ChevronDown size={16} className="shrink-0 text-muted-foreground" />
+        <ChevronDown size={16} className="shrink-0 text-secondary" />
       </div>
       <div className="flex flex-col gap-3 py-3 ps-[52px] pe-3">
-        <span className="truncate text-sm font-medium text-foreground">
+        <span className="truncate text-sm font-medium text-primary">
           {t("notes.spaces.personal")}
         </span>
         <SkeletonRow />
         <SkeletonRow />
       </div>
-    </div>
-  );
-}
-
-function TeamsMock(): ReactElement {
-  const avatar =
-    "-me-1.5 flex size-[22px] items-center justify-center rounded-full border border-surface-1";
-  return (
-    <div className="absolute left-1/2 top-[132px] flex h-[54px] -translate-x-1/2 items-center gap-3 rounded-[20px] border border-primary/60 bg-gradient-to-b from-surface-1 to-primary/10 px-5 shadow-[0_5px_12px_rgba(0,0,0,0.12)]">
-      <span className="flex items-center">
-        <span className={cn(avatar, "bg-primary/20 text-primary")}>
-          <User size={12} />
-        </span>
-        <span className={cn(avatar, "bg-primary/35 text-primary")}>
-          <User size={12} />
-        </span>
-        <span className={cn(avatar, "bg-surface-3 text-[10px] font-medium text-primary")}>+2</span>
-      </span>
-      <Users size={22} className="text-primary" />
     </div>
   );
 }
@@ -154,7 +129,6 @@ export function WorkspaceIntroCard({
         <div aria-hidden="true">
           {id === "workspace" && <WorkspaceMock workspaceName={workspaceName} />}
           {id === "teamspaces" && <TeamspacesMock workspaceName={workspaceName} />}
-          {id === "teams" && <TeamsMock />}
         </div>
       </div>
 
@@ -163,7 +137,7 @@ export function WorkspaceIntroCard({
           <DialogTitle className="text-lg font-medium leading-[1.4] tracking-normal">
             {t(`workspaces.intro.${id}.title`)}
           </DialogTitle>
-          <DialogDescription className="text-sm leading-normal text-muted-foreground">
+          <DialogDescription className="text-sm leading-normal text-secondary">
             {t(`workspaces.intro.${id}.body`)}
           </DialogDescription>
         </div>
@@ -180,7 +154,7 @@ export function WorkspaceIntroCard({
                 data-intro-progress={index === step ? "active" : "inactive"}
                 className={cn(
                   "h-1 w-[15px] rounded-full",
-                  index <= step ? "bg-primary" : "bg-surface-3"
+                  index <= step ? "bg-brand-solid" : "bg-surface-tertiary"
                 )}
               />
             ))}
@@ -191,7 +165,7 @@ export function WorkspaceIntroCard({
               <button
                 type="button"
                 onClick={onFinish}
-                className={cn(PILL_BUTTON, "px-4 text-muted-foreground hover:text-foreground")}
+                className={cn(PILL_BUTTON, "px-4 text-secondary hover:text-primary")}
               >
                 {t("common.skip")}
               </button>
@@ -203,7 +177,7 @@ export function WorkspaceIntroCard({
               onClick={isLast ? onFinish : onNext}
               className={cn(
                 PILL_BUTTON,
-                "bg-primary px-5 text-primary-foreground hover:bg-primary/90"
+                "bg-brand-solid px-5 text-on-solid hover:bg-brand-solid/90"
               )}
             >
               {isLast ? t("workspaces.intro.getStarted") : t("common.next")}

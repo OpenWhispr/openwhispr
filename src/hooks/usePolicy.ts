@@ -1,3 +1,5 @@
+import { ASSEMBLYAI_DICTATION_MODEL, resolveByokModel } from "../helpers/transcriptionRoute";
+import { useRegistryVersion } from "./useRegistryVersion";
 import { useCallback, useMemo, useRef } from "react";
 import { getAuthRequestContextSnapshot, hasUsableCredential } from "../lib/authRequestContext";
 import { useShallow } from "zustand/react/shallow";
@@ -9,8 +11,11 @@ import {
   useSettingsStore,
 } from "../stores/settingsStore";
 import {
+  apiAccessRestriction,
+  canChooseMeetingModel,
   filterModeOptionsByPolicy,
   getTranscriptionSelection,
+  isByokTranscriptionAllowed,
   isModeAllowedByPolicy,
   isTranscriptionSelectionAllowed,
   isAudioFeatureAllowed,
@@ -19,6 +24,7 @@ import {
   isTranscriptionContextAllowed,
   reconcilePolicyModeSelection,
   transcriptionChoiceRefusal,
+  type ApiAccessRestriction,
   type LocalModelRefusal,
   type PolicyDecisionSnapshot,
   type TranscriptionPolicyContext,
@@ -32,6 +38,47 @@ export function usePolicySnapshot(): PolicyDecisionSnapshot {
   const policy = usePolicyStore((state) => state.policy);
   const appVersion = usePolicyStore((state) => state.appVersion);
   return useMemo(() => ({ status, policy, appVersion }), [status, policy, appVersion]);
+}
+
+export function useApiAccessRestriction(): ApiAccessRestriction | null {
+  return usePolicyStore(apiAccessRestriction);
+}
+
+export function useByokTranscriptionModelAllowed(
+  policy: PolicyDecisionSnapshot
+): (provider: string, model: string) => boolean {
+  const manualCleanup = useManagedScopeResolution("dictationCleanup", "manual").kind === "manual";
+  return useCallback(
+    (provider, model) => isByokTranscriptionAllowed(policy, provider, model, () => manualCleanup),
+    [policy, manualCleanup]
+  );
+}
+
+/** Whether the selected dictation route can use AssemblyAI's own standard cleanup. */
+export function useAssemblyAiDictationCleanup(): boolean {
+  useRegistryVersion();
+  const policy = usePolicySnapshot();
+  const { batch, sttSetup, cleanupSetup } = useSettingsStore(
+    useShallow((state) => {
+      const s = selectPolicyEffectiveSettings(state, policy);
+      return {
+        batch:
+          s.transcriptionMode === "providers" &&
+          !s.useLocalWhisper &&
+          s.cloudTranscriptionMode === "byok" &&
+          s.cloudTranscriptionProvider === "assemblyai" &&
+          resolveByokModel("assemblyai", s.cloudTranscriptionModel) ===
+            ASSEMBLYAI_DICTATION_MODEL &&
+          isAudioFeatureAllowed(policy, "dictation") &&
+          isByokTranscriptionAllowed(policy, "assemblyai", ASSEMBLYAI_DICTATION_MODEL),
+        sttSetup: s.enterpriseTranscriptionSetupMode,
+        cleanupSetup: s.enterpriseSetupMode,
+      };
+    })
+  );
+  const stt = useManagedScopeResolution("transcription", sttSetup);
+  const cleanup = useManagedScopeResolution("dictationCleanup", cleanupSetup);
+  return batch && stt.kind === "manual" && cleanup.kind === "manual";
 }
 
 interface MeetingAutoTranscriptionAuth {
@@ -56,7 +103,12 @@ export function useMeetingAutoTranscriptionCheck({
     if (isMeetingTranscriptionStartManual(policy)) return false;
     // A recording these checks refuse never captures. Let it reach startRecording,
     // which tells the member why and restores the layout.
-    if (!isTranscriptionContextAllowed(policy, getSettings(), "meeting")) return true;
+    const settings = getSettings();
+    if (
+      !isTranscriptionContextAllowed(policy, settings, "meeting") &&
+      !canChooseMeetingModel(policy, settings)
+    )
+      return true;
     // A sign-in in progress or a stale offline profile also reads as a guest, but
     // holds a credential whose policy hasn't resolved yet.
     const hasCredential = hasUsableCredential();
@@ -77,11 +129,6 @@ export function useMeetingAutoTranscriptionCheck({
 /** Reactive to both stores — updates when the policy or the relevant settings change. */
 export function useTranscriptionContextAllowed(context: TranscriptionPolicyContext): boolean {
   const snapshot = usePolicySnapshot();
-  const selection = useSettingsStore(
-    useShallow((settings) =>
-      getTranscriptionSelection(selectPolicyEffectiveSettings(settings, snapshot), context)
-    )
-  );
   const setupMode = useSettingsStore((settings) => settings.enterpriseTranscriptionSetupMode);
   const managed = useManagedScopeResolution(
     "transcription",
@@ -92,10 +139,16 @@ export function useTranscriptionContextAllowed(context: TranscriptionPolicyConte
   // may refuse. A meeting's setup error still reaches the start, which reports it.
   const usesManagedRoute =
     managed.kind === "managed" || (context === "meeting" && managed.kind === "error");
-  return (
-    isAudioFeatureAllowed(snapshot, context) &&
-    (usesManagedRoute || isTranscriptionSelectionAllowed(snapshot, selection))
-  );
+  const featureAllowed = isAudioFeatureAllowed(snapshot, context);
+  return useSettingsStore((settings) => {
+    if (!featureAllowed) return false;
+    if (usesManagedRoute) return true;
+    const effective = selectPolicyEffectiveSettings(settings, snapshot);
+    return (
+      (context === "meeting" && canChooseMeetingModel(snapshot, effective)) ||
+      isTranscriptionSelectionAllowed(snapshot, getTranscriptionSelection(effective, context))
+    );
+  });
 }
 
 /** Why the personal selection is refused, when choosing another local model would fix it. */

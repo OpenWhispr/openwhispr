@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { Writable } = require("node:stream");
 
 // Mic audio the renderer held while main connected arrives in one burst. These
 // run the real ipcHandlers.js code paths (sliced, as meetingSystemAudioDegrade
@@ -20,22 +21,33 @@ const maxAgeMs = Number(
   /MEETING_STARTUP_AUDIO_MAX_AGE_MS = ([\d_]+);/.exec(source)[1].replace(/_/g, "")
 );
 const CHUNK = Buffer.alloc(480);
+const privateTemp = path.resolve("private-temp");
 
 function harness() {
   const events = [];
   const handlers = {};
+  const spools = [];
   const context = {
+    effectivePolicyManager: { getCurrent: () => ({ success: true, managed: false }) },
+    app: { getVersion: () => "1.11.1" },
+    productOperationAllowed: require("../../src/helpers/productPolicy").productOperationAllowed,
+    meetingConnectionOptions: null,
     Buffer,
     Date,
     path,
-    os: { tmpdir: () => "/tmp" },
-    fs: { createWriteStream: () => ({ write() {} }) },
+    debugLogger: { warn() {} },
+    getUserTempDir: () => privateTemp,
+    fs: {
+      createWriteStream: (spoolPath, options) => {
+        spools.push({ spoolPath, options });
+        return new Writable({ write: (_buffer, _encoding, done) => done() });
+      },
+    },
     MEETING_STARTUP_AUDIO_MAX_AGE_MS: maxAgeMs,
     MEETING_MIC_REFERENCE_ALIGNMENT_MS: { native: 400 },
     meetingSystemAudioStrategy: "native",
     meetingSystemAudioHeard: false,
     meetingMicDiarizationStream: null,
-    meetingMicDiarizationPath: null,
     meetingMicDiarizationStartedAt: null,
     meetingPendingMicChunks: [],
     meetingAecEnabled: false,
@@ -65,6 +77,7 @@ function harness() {
   return {
     context,
     events,
+    spools,
     send: (capturedAt) => handlers["meeting-transcription-send"]({}, CHUNK, "mic", capturedAt),
   };
 }
@@ -101,4 +114,35 @@ test("a renderer's capture time is clamped to the connect window", () => {
   const before = Date.now();
   send("not a time");
   assert.ok(context.meetingMicDiarizationStartedAt >= before);
+});
+
+// The spool holds the microphone for the whole meeting; on Linux the system temp
+// dir is shared with every other account.
+test("the raw mic spool is written to the private temp dir, readable by the user only", () => {
+  const { spools, send } = harness();
+  send(Date.now());
+  assert.equal(spools.length, 1);
+  assert.equal(path.dirname(spools[0].spoolPath), privateTemp);
+  assert.match(path.basename(spools[0].spoolPath), /^ow-diarize-raw-mic-\d+\.pcm$/);
+  assert.equal(spools[0].options?.mode, 0o600);
+});
+
+test("without private storage the mic keeps dispatching and does not retry a partial spool", () => {
+  const { context, events, send } = harness();
+  let attempts = 0;
+  context.getUserTempDir = () => {
+    attempts++;
+    throw new Error("No private temp directory");
+  };
+  const capturedAt = Date.now() - 5000;
+  send(capturedAt);
+  send(capturedAt + 10);
+  assert.equal(attempts, 1);
+  assert.deepEqual(
+    events.filter(([event]) => event === "dispatch"),
+    [
+      ["dispatch", "mic", capturedAt],
+      ["dispatch", "mic", capturedAt + 10],
+    ]
+  );
 });

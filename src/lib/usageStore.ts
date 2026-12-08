@@ -25,6 +25,25 @@ export interface StoreBilling {
   status: string;
 }
 
+/**
+ * The workspace `/api/usage` answered for: the request named it, so the plan and the limits
+ * describe that workspace. `source` says where its plan comes from: the workspace's own, or a
+ * personal plan (Stripe or a store) on the account's own workspace.
+ */
+export interface WorkspaceScope {
+  workspaceId: string;
+  plan: string;
+  source: "workspace" | "personal" | "store" | "none";
+}
+
+/** OpenWhispr Cloud meeting transcription this UTC month. */
+export interface MeetingUsage {
+  usedSeconds: number;
+  /** -1 when the plan has no meeting limit. */
+  limitSeconds: number;
+  resetAt: string;
+}
+
 export interface UsageData {
   wordsUsed: number;
   wordsRemaining: number;
@@ -43,6 +62,10 @@ export interface UsageData {
     providerStore: ProviderStore | null;
     workspaceIds: string[];
   };
+  /** `null` when the API predates meeting metering. */
+  meeting: MeetingUsage | null;
+  /** `null` when the request named no workspace or the API predates the workspace scope. */
+  workspaceScope: WorkspaceScope | null;
 }
 
 /** Raw `/api/usage` payload. Every field is optional: older API builds omit some. */
@@ -64,6 +87,8 @@ export interface UsageResponse {
     providerStore?: string | null;
     workspaceIds: string[];
   };
+  meeting?: MeetingUsage;
+  workspaceScope?: WorkspaceScope | null;
 }
 
 /** Resolves with the payload or throws; `error.code` carries the API refusal code. */
@@ -149,6 +174,20 @@ export function normalizeUsage(response: UsageResponse): UsageData {
           providerStore: null,
           workspaceIds: [],
         },
+    meeting: response.meeting ?? null,
+    workspaceScope: toWorkspaceScope(response.workspaceScope),
+  };
+}
+
+const SCOPE_SOURCES = new Set<WorkspaceScope["source"]>(["workspace", "personal", "store", "none"]);
+
+function toWorkspaceScope(value: WorkspaceScope | null | undefined): WorkspaceScope | null {
+  if (!value || typeof value.workspaceId !== "string" || typeof value.plan !== "string")
+    return null;
+  return {
+    workspaceId: value.workspaceId,
+    plan: value.plan,
+    source: SCOPE_SOURCES.has(value.source) ? value.source : "none",
   };
 }
 

@@ -16,7 +16,136 @@ const {
   splitSharedDictionaryWords,
   toCloudDictionaryFields,
   getCloudLlmDictionaryFields,
+  resolveSnippetVariables,
+  findTemplateVariables,
+  findReferencedSnippetVariables,
+  snippetLocale,
+  SNIPPET_VARIABLE_NAMES,
+  SNIPPET_PICKER_VARIABLES,
 } = require("../../src/utils/snippets.ts");
+
+test("snippet variables are written in the given locale", () => {
+  const now = new Date(2026, 10, 18, 9, 5);
+  const template = "{{date}} | {{time}} | {{datetime}} | {{locale}}";
+  assert.equal(
+    resolveSnippetVariables(template, { now, locale: "en-US" }),
+    "11/18/2026 | 9:05 AM | 11/18/2026, 9:05 AM | en-US"
+  );
+  assert.equal(
+    resolveSnippetVariables(template, { now, locale: "en-GB" }),
+    "18/11/2026 | 09:05 | 18/11/2026, 09:05 | en-GB"
+  );
+  assert.equal(
+    resolveSnippetVariables(template, { now, locale: "de" }),
+    "18.11.2026 | 09:05 | 18.11.2026, 09:05 | de"
+  );
+  assert.equal(
+    resolveSnippetVariables(template, { now, locale: "ja" }),
+    "2026/11/18 | 9:05 | 2026/11/18 9:05 | ja"
+  );
+});
+
+test("rich date, clipboard, and profile variables resolve from context", () => {
+  const now = new Date(2026, 10, 18, 9, 5);
+  const context = {
+    now,
+    locale: "en-US",
+    clipboard: "https://example.com/pr/42",
+    userName: "Chad Piha",
+    userEmail: "chad@openwhispr.com",
+  };
+  assert.equal(
+    resolveSnippetVariables(
+      "{{date_iso}} | {{date_long}} | {{weekday}} | {{clipboard}} | {{name}} | {{first_name}} | {{email}}",
+      context
+    ),
+    "2026-11-18 | November 18, 2026 | Wednesday | https://example.com/pr/42 | Chad Piha | Chad | chad@openwhispr.com"
+  );
+  assert.notEqual(resolveSnippetVariables("{{timezone}}", context), "{{timezone}}");
+  assert.equal(
+    resolveSnippetVariables("Link: {{clipboard}}", { ...context, clipboard: "" }),
+    "Link: "
+  );
+});
+
+test("every advertised snippet variable is filled when context is provided", () => {
+  const now = new Date(2026, 10, 18, 9, 5);
+  const context = {
+    now,
+    locale: "en-US",
+    clipboard: "copied text",
+    userName: "Alex Rivera",
+    userEmail: "alex@example.com",
+  };
+  for (const name of SNIPPET_VARIABLE_NAMES) {
+    assert.doesNotMatch(resolveSnippetVariables(`{{${name}}}`, context), /\{\{/);
+  }
+  assert.equal(
+    SNIPPET_PICKER_VARIABLES.some((entry) => entry.name === "locale"),
+    false,
+    "legacy locale stays out of the primary picker"
+  );
+});
+
+test("only exact, known snippet variables are filled, and unsupplied context stays literal", () => {
+  const context = { now: new Date(2026, 10, 18, 9, 5), locale: "en-US" };
+  const literal =
+    "{{clipboard}} {{name}} {{first_name}} {{email}} {{Date}} {{ date }} {{constructor}} {{__proto__}} {{toString}} {date}";
+  assert.equal(resolveSnippetVariables(literal, context), literal);
+  assert.equal(resolveSnippetVariables("Best regards,\nUmut", context), "Best regards,\nUmut");
+});
+
+test("findTemplateVariables and findReferencedSnippetVariables detect only matched snippet variables", () => {
+  assert.deepEqual(
+    [...findTemplateVariables("Hi {{first_name}}, check {{clipboard}} ({{unknown}})")],
+    ["first_name", "clipboard"]
+  );
+  const snippets = [
+    { trigger: "share link", replacement: "Check this out: {{clipboard}}" },
+    { trigger: "sign off", replacement: "Best,\n{{first_name}}" },
+  ];
+  assert.deepEqual(
+    [...findReferencedSnippetVariables("please share link", snippets)],
+    ["clipboard"]
+  );
+  assert.deepEqual([...findReferencedSnippetVariables("no triggers here", snippets)], []);
+});
+
+test("variables are filled in a snippet's saved text, never in the rest of the dictation", () => {
+  const context = { now: new Date(2026, 10, 18, 9, 5), locale: "en-US" };
+  const snippets = [{ trigger: "stamp", replacement: "Logged {{date}} at {{time}}" }];
+
+  assert.equal(
+    expandSnippets("stamp, then put {{date}} in the template", snippets, context),
+    "Logged 11/18/2026 at 9:05 AM, then put {{date}} in the template"
+  );
+  // The same dictation reads the same whether or not unrelated snippets exist.
+  assert.equal(
+    expandSnippets("put {{date}} in the template", snippets, context),
+    "put {{date}} in the template"
+  );
+  assert.equal(
+    expandSnippets("put {{date}} in the template", [], context),
+    "put {{date}} in the template"
+  );
+});
+
+test("a filled snippet value is never expanded again as a trigger", () => {
+  const context = { now: new Date(2026, 10, 18, 9, 5), locale: "en-US" };
+  const snippets = [
+    { trigger: "stamp", replacement: "{{time}}" },
+    { trigger: "AM", replacement: "ante meridiem" },
+  ];
+  assert.equal(expandSnippets("stamp", snippets, context), "9:05 AM");
+});
+
+test("snippet dates follow the UI language, taking the system region only for that language", () => {
+  assert.equal(snippetLocale("en", "en-GB"), "en-GB");
+  assert.equal(snippetLocale("de", "en-US"), "de");
+  assert.equal(snippetLocale("zh-CN", "zh-TW"), "zh-CN");
+  assert.equal(snippetLocale(null, "en-GB"), "en-GB");
+  assert.equal(snippetLocale(null, ""), "en");
+});
 
 test("expands a trigger containing Turkish capital İ", () => {
   const snippets = [{ trigger: "İmza", replacement: "Best regards,\nUmut" }];

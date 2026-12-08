@@ -12,6 +12,85 @@ const deferred = () => {
 };
 const idToken = (email) =>
   `header.${Buffer.from(JSON.stringify({ email })).toString("base64url")}.signature`;
+// The connect saved its login for the account still signed in.
+const savedLogin = {
+  getGoogleTokensByEmail: () => ({}),
+  getMicrosoftTokensByEmail: () => ({}),
+};
+
+test("a calendar connect that finishes under another OpenWhispr account saves nothing", async () => {
+  for (const provider of ["google", "microsoft"]) {
+    const file = require.resolve(`../../src/helpers/${provider}CalendarOAuth`);
+    let flow;
+    Module._load = function (request, parent, isMain) {
+      if (request === "electron") return { net: {} };
+      if (parent?.filename === file && request === "./oauthLoopbackFlow")
+        return {
+          runOAuthLoopbackFlow: (options) => {
+            flow = options;
+            return options;
+          },
+          OAuthFlowError: Error,
+        };
+      return originalLoad.call(this, request, parent, isMain);
+    };
+    let OAuth;
+    try {
+      delete require.cache[file];
+      OAuth = require(file);
+    } finally {
+      Module._load = originalLoad;
+    }
+    const saved = [];
+    const database = {
+      activeAccountId: "account-a",
+      saveGoogleTokens: (value) => saved.push(value),
+      saveMicrosoftTokens: (value) => saved.push(value),
+    };
+    const oauth = new OAuth(database);
+    oauth.getClientId = () => "fixture";
+    oauth.exchangeCodeForTokens = async () => ({
+      access_token: "access",
+      refresh_token: "refresh",
+      expires_in: 3600,
+      id_token: idToken("calendar@test"),
+    });
+
+    oauth.startOAuthFlow();
+    database.activeAccountId = "account-b";
+    await assert.rejects(flow.handleCallback("code", "http://localhost", "verifier"));
+    assert.deepEqual(saved, [], provider);
+
+    oauth.startOAuthFlow();
+    await flow.handleCallback("code", "http://localhost", "verifier");
+    assert.equal(saved[0].account_id, "account-b", provider);
+  }
+});
+
+test("calendar managers add no account whose login isn't the signed-in account's", async () => {
+  for (const provider of ["google", "microsoft"]) {
+    const file = require.resolve(`../../src/helpers/${provider}CalendarManager`);
+    Module._load = function (request, parent, isMain) {
+      if (request === "electron") return { net: {}, BrowserWindow: { getAllWindows: () => [] } };
+      return originalLoad.call(this, request, parent, isMain);
+    };
+    let Manager;
+    try {
+      delete require.cache[file];
+      Manager = require(file);
+    } finally {
+      Module._load = originalLoad;
+    }
+    const database = { getGoogleTokensByEmail: () => null, getMicrosoftTokensByEmail: () => null };
+    const manager =
+      provider === "google" ? new Manager(database, {}, {}) : new Manager(database, {});
+    let added = 0;
+    manager.oauth.startOAuthFlow = async () => ({ success: true, email: "other@test" });
+    manager.addAccount = () => added++;
+    await assert.rejects(manager.startOAuth());
+    assert.equal(added, 0, provider);
+  }
+});
 
 test("calendar OAuth cancellation fences token writes after a callback has started", async () => {
   for (const provider of ["google", "microsoft"]) {
@@ -77,7 +156,8 @@ test("calendar managers do not add an account after authorization was cancelled"
     } finally {
       Module._load = originalLoad;
     }
-    const manager = provider === "google" ? new Manager({}, {}, {}) : new Manager({}, {});
+    const manager =
+      provider === "google" ? new Manager(savedLogin, {}, {}) : new Manager(savedLogin, {});
     let added = 0;
     const controller = new AbortController();
     manager.oauth.startOAuthFlow = async () => {
@@ -93,6 +173,77 @@ test("calendar managers do not add an account after authorization was cancelled"
     assert.equal(added, 0, provider);
   }
 });
+
+for (const stage of ["calendar fetch", "event sync"]) {
+  for (const cancelled of [false, true]) {
+    test(`saved calendar authorization ${cancelled ? "retires" : "completes"} during ${stage}`, async (t) => {
+      for (const provider of ["google", "microsoft"]) {
+        await t.test(provider, async (t) => {
+          const file = require.resolve(`../../src/helpers/${provider}CalendarManager`);
+          Module._load = function (request, parent, isMain) {
+            if (request === "electron")
+              return { net: {}, BrowserWindow: { getAllWindows: () => [] } };
+            return originalLoad.call(this, request, parent, isMain);
+          };
+          let Manager;
+          try {
+            delete require.cache[file];
+            Manager = require(file);
+          } finally {
+            Module._load = originalLoad;
+          }
+          const manager =
+            provider === "google" ? new Manager(savedLogin, {}, {}) : new Manager(savedLogin, {});
+          t.after(() => manager.stop());
+          const entered = deferred(),
+            finish = deferred();
+          const controller = new AbortController();
+          const result = { success: true, email: "saved@test" };
+          let syncs = 0,
+            reminders = 0,
+            broadcasts = 0;
+          manager.oauth.startOAuthFlow = async () => result;
+          manager.fetchCalendars = async () => {
+            if (stage === "calendar fetch") {
+              entered.resolve();
+              await finish.promise;
+            }
+          };
+          manager.syncEvents = async () => {
+            syncs++;
+            if (stage === "event sync") {
+              entered.resolve();
+              await finish.promise;
+            }
+          };
+          manager.reminderScheduler.scheduleNextMeeting = () => reminders++;
+          manager._broadcastAccountsChanged = () => broadcasts++;
+          const pending = manager.startOAuth({ signal: controller.signal });
+          await entered.promise;
+          if (cancelled) {
+            controller.abort();
+            manager.stop();
+          }
+          finish.resolve();
+          assert.equal(await pending, result, "an account already saved still reports connected");
+          assert.equal(manager.isConnected(), true);
+          assert.equal(Boolean(manager.syncRunner.timer), !cancelled, provider);
+          assert.equal(syncs, cancelled && stage === "calendar fetch" ? 0 : 1);
+          assert.equal(reminders, cancelled ? 0 : 1);
+          assert.equal(broadcasts, cancelled ? 0 : 1);
+          manager.stop();
+          const before = syncs;
+          await manager.syncEvents();
+          assert.equal(
+            syncs,
+            before + 1,
+            "explicit sync remains available without a running timer"
+          );
+        });
+      }
+    });
+  }
+}
 
 test("Apple cancellation stops the authorization helper and ignores its late snapshot", async (t) => {
   const file = require.resolve("../../src/helpers/appleCalendarManager");

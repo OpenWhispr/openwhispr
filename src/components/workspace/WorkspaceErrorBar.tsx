@@ -11,8 +11,8 @@ export interface WorkspaceErrorBarProps {
   action?: { label: string; onClick: () => void };
 }
 
-// The tone colors the surface and the icon only; the message stays in the foreground color,
-// since the warning amber is too light for body text on a light background.
+// The tone colours the surface and the icon. An error's message is red as well; a warning's stays
+// in the foreground colour, since the warning amber is too light for body text on a light page.
 export function WorkspaceErrorBar({
   id,
   tone,
@@ -24,25 +24,27 @@ export function WorkspaceErrorBar({
       id={id}
       role="alert"
       className={cn(
-        "flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-sm text-foreground",
+        "flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-sm text-primary",
         tone === "error"
-          ? "border-destructive/25 bg-destructive/10"
-          : "border-warning/30 bg-warning/10"
+          ? "border-red-solid/25 bg-red-solid/10"
+          : "border-amber-solid/30 bg-amber-solid/10"
       )}
     >
       <AlertCircle
         aria-hidden="true"
         className={cn(
           "mt-0.5 size-4 shrink-0",
-          tone === "error" ? "text-destructive" : "text-warning"
+          tone === "error" ? "text-red-solid" : "text-amber-solid"
         )}
       />
-      <p className="min-w-0 flex-1 leading-snug break-words">{message}</p>
+      <p className={cn("min-w-0 flex-1 leading-snug break-words", tone === "error" && "text-red")}>
+        {message}
+      </p>
       {action ? (
         <button
           type="button"
           onClick={action.onClick}
-          className="-my-0.5 shrink-0 rounded-md px-1.5 py-0.5 text-sm font-medium text-foreground underline-offset-2 transition-colors hover:bg-foreground/5 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="-my-0.5 shrink-0 rounded-full bg-text-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary transition-colors hover:bg-text-primary/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           {action.label}
         </button>

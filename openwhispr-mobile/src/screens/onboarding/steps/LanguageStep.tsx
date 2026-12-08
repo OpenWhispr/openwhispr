@@ -2,7 +2,7 @@ import { useOnboardingStep } from '@/hooks/useOnboardingStep';
 import { useCallback, useMemo, useState } from 'react';
 import { FlatList, Modal, Pressable, TextInput, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { AppFont } from '@/lib/fonts';
@@ -271,7 +271,7 @@ function AddLanguageSheet({
       onRequestClose={onClose}
       onDismiss={() => setQuery('')}
     >
-      <View className="flex-1 bg-systemBackground">
+      <SafeAreaView edges={['left', 'right']} className="flex-1 bg-systemBackground">
         <View className="flex-row items-center justify-between px-6 pb-4 pt-8">
           <Text accessibilityRole="header" className="text-[22px] font-bold text-label">
             Add a language
@@ -330,7 +330,7 @@ function AddLanguageSheet({
             </Pressable>
           )}
         />
-      </View>
+      </SafeAreaView>
     </Modal>
   );
 }

@@ -1,5 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { deferred } = require("./harness/deferred");
 const { loadAudioManager } = require("./harness/audioManager");
 const { installMicCaptureGlobals } = require("../lib/rendererTestHarness");
 
@@ -100,7 +101,7 @@ test("a replacement microphone is bound into the same tap", async (t) => {
     _previewAudioContext: null,
     _batchPcmTap: { attach: (stream) => rebound.push(stream) },
     _cancelRequestedDuringMicRecovery: false,
-    _stopRequestedDuringMicRecovery: false,
+    _batchStopRequested: false,
     createBatchRecorder: (stream) => recorders.push(stream),
   });
 
@@ -251,21 +252,27 @@ test("without a prepared capture the tap is built before the mic opens and attac
   assert.deepEqual(events, ["tap", "acquire", "recorder", "attach:fresh"]);
 });
 
-for (const [label, resolution, previews] of [
-  ["a personal local setup starts its preview", "null", 1],
-  ["the enterprise route starts none", `{ kind: "managed" }`, 0],
+const whisperPreview = {
+  ...offlineLocal,
+  localTranscriptionProvider: "whisper",
+  showTranscriptionPreview: true,
+};
+// Online models run the same worklet with the preview off: its stream is the
+// transcript they commit at stop.
+const onlineCommit = { ...offlineLocal, parakeetModel: "nemotron-speech-streaming-en-0.6b" };
+
+for (const [label, settings, resolution, previews] of [
+  ["a personal local setup starts its preview", whisperPreview, "null", 1],
+  ["the enterprise route starts none", whisperPreview, `{ kind: "managed" }`, 0],
+  ["an online model streams its commit with the preview off", onlineCommit, "null", 1],
 ]) {
-  test(`recording with the preview on: ${label}`, async (t) => {
-    const { AudioManager, window } = await loadWithSettings(
-      t,
-      { ...offlineLocal, localTranscriptionProvider: "whisper", showTranscriptionPreview: true },
-      {
-        "/services/managedTranscription.ts": `
+  test(`recording with a local PCM stream: ${label}`, async (t) => {
+    const { AudioManager, window } = await loadWithSettings(t, settings, {
+      "/services/managedTranscription.ts": `
           export const getManagedTranscriptionResolution = () => (${resolution});
           export const isManagedTranscriptionActive = () => ${resolution !== "null"};
         `,
-      }
-    );
+    });
     const started = [];
     window.electronAPI.startDictationPreview = (options) => started.push(options.model);
     const originalAudioContext = globalThis.AudioContext;
@@ -276,6 +283,9 @@ for (const [label, resolution, previews] of [
       close = async () => {};
     };
     globalThis.AudioWorkletNode = class {
+      constructor(context, name, options) {
+        this.options = options;
+      }
       port = {};
     };
     t.after(() => {
@@ -288,5 +298,80 @@ for (const [label, resolution, previews] of [
 
     assert.equal(await manager.startRecording(), true);
     assert.equal(started.length, previews);
+    assert.equal(manager._streamingCommitActive, settings === onlineCommit);
+    if (previews) {
+      // The capture is stereo (#472) and the worklet reads one channel, so
+      // Web Audio mixes both down first, as the batch path's FFmpeg -ac 1 does.
+      assert.equal(manager._previewProcessor.options?.channelCount, 1);
+      assert.equal(manager._previewProcessor.options?.channelCountMode, "explicit");
+    }
   });
 }
+
+test("batch dictation keeps its managed route across a delayed transcript", async (t) => {
+  const { AudioManager, vite, window } = await loadWithSettings(
+    t,
+    {
+      useLocalWhisper: false,
+      isSignedIn: true,
+      cloudTranscriptionMode: "openwhispr",
+      useCleanupModel: true,
+      dataRetentionEnabled: true,
+    },
+    {
+      "/stores/settingsStore": `
+      export const getSettings = () => globalThis.__pcmTapStartSettings;
+      export const getEffectiveCleanupModel = () => "managed-model";
+      export const selectResolvedLLMConfig = () => ({model: "managed-model", mode: "enterprise", provider: "anthropic"});
+      export const isCloudCleanupMode = () => false;
+      export const isCloudDictationAgentMode = () => false;
+      export const isCloudTranslationMode = () => false;
+      export const useSettingsStore = {subscribe: () => () => {}};
+    `,
+    }
+  );
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+  t.after(() => delete navigator.onLine);
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  useEnterpriseIdentityStore.setState({
+    accountId: "member",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    managedScopes: ["dictationCleanup"],
+  });
+  const manager = startingManager(AudioManager, { prepared: null, tap: null, events: [] });
+  manager.micRecovery = { stop() {} };
+  manager.getWhisperPrompt = () => null;
+  const started = deferred();
+  const decoded = deferred();
+  window.electronAPI.cloudTranscribe = () => {
+    started.resolve();
+    return decoded.promise;
+  };
+  const reason = t.mock.fn(async () => "cleaned");
+  const publish = t.mock.fn();
+  const saved = [];
+  window.electronAPI.saveTranscription = async (...args) => {
+    saved.push(args);
+    return { id: 7 };
+  };
+  window.electronAPI.saveTranscriptionAudio = async () => ({ success: true });
+  manager.processWithReasoningModel = reason;
+  manager.onTranscriptionComplete = publish;
+  assert.equal(await manager.startRecording(), true);
+  manager._receivedAudioData = true;
+  const finalizing = manager.finalizeBatchRecording(webm());
+  await started.promise;
+  useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b" });
+  decoded.resolve({ success: true, text: "Workspace A words" });
+  await finalizing;
+  await new Promise(setImmediate);
+  assert.equal(reason.mock.callCount(), 0);
+  assert.equal(publish.mock.callCount(), 0);
+  assert.equal(manager.isProcessing, false);
+  assert.equal(saved.length, 1, "the recording is kept on this device instead of dropped");
+  assert.equal(saved[0][2].status, "failed");
+  assert.equal(saved[0][2].errorCode, "WORKSPACE_CHANGED");
+});

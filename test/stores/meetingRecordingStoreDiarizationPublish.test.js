@@ -20,6 +20,8 @@ function createElectronAPI({ stopDiarizationSessionId = null } = {}) {
   const state = {
     diarizationCallback: null,
     segmentCallback: null,
+    speakerCallback: null,
+    mergeCallback: null,
     errorCallback: null,
     updatedTranscripts: [],
     stopDiarizationSessionId,
@@ -71,8 +73,18 @@ function createElectronAPI({ stopDiarizationSessionId = null } = {}) {
         state.segmentCallback = null;
       };
     },
-    onMeetingSpeakerIdentified: noopListener,
-    onMeetingSpeakersMerged: noopListener,
+    onMeetingSpeakerIdentified: (callback) => {
+      state.speakerCallback = callback;
+      return () => {
+        state.speakerCallback = null;
+      };
+    },
+    onMeetingSpeakersMerged: (callback) => {
+      state.mergeCallback = callback;
+      return () => {
+        state.mergeCallback = null;
+      };
+    },
     onMeetingSessionSpeakerConfigUpdated: noopListener,
     onMeetingTranscriptionError: (callback) => {
       state.errorCallback = callback;
@@ -139,6 +151,21 @@ test("a finished session's diarization is not published over the recording that 
   assert.match(state.updatedTranscripts[0].transcript, /Ada/);
 
   await store.stopRecording();
+});
+
+test("stopping after a failed reconnect keeps the transcript and reports missing audio", async (t) => {
+  const { api, notes } = createElectronAPI();
+  const store = await loadStore(t, api);
+  api.meetingTranscriptionStop = async () => ({
+    success: true,
+    transcript: "Saved words.",
+    partialTranscript: true,
+  });
+  await store.startRecording(START_ARGS);
+  const result = await store.stopRecording();
+  assert.equal(result.stopped, true);
+  assert.equal(notes.get(NOTE_ID).transcript, "Saved words.");
+  assert.equal(store.useMeetingRecordingStore.getState().error, "partialTranscript");
 });
 
 test("the same result publishes normally once the recording has stopped", async (t) => {
@@ -290,17 +317,21 @@ test("a policy stop's early diarization waits for the resumed session's stop res
   ]);
 });
 
-test("main ending the recording for an account change stops it with its own reason", async (t) => {
-  const { api, state } = createElectronAPI();
-  const store = await loadStore(t, api);
-  assert.equal(await store.startRecording(START_ARGS), true);
+for (const reason of ["accountChanged", "sarvamCredentialChanged"]) {
+  test(`main stopping a recording for ${reason} preserves accepted speech and reports why`, async (t) => {
+    const { api, state, notes } = createElectronAPI();
+    const store = await loadStore(t, api);
+    assert.equal(await store.startRecording(START_ARGS), true);
+    state.segmentCallback({ type: "final", source: "mic", text: "Saved speech.", timestamp: 100 });
 
-  state.errorCallback("accountChanged");
-  await settle();
-  const { isRecording, error } = store.useMeetingRecordingStore.getState();
-  assert.equal(isRecording, false);
-  assert.equal(error, "accountChanged");
-});
+    state.errorCallback(reason);
+    await settle();
+    const { isRecording, error } = store.useMeetingRecordingStore.getState();
+    assert.equal(isRecording, false);
+    assert.equal(error, reason);
+    assert.equal(JSON.parse(notes.get(NOTE_ID).transcript)[0].text, "Saved speech.");
+  });
+}
 
 const diarized = (text, timestamp, speakerName) => ({
   text,
@@ -314,6 +345,326 @@ const diarized = (text, timestamp, speakerName) => ({
 
 const rowsOf = (note) =>
   JSON.parse(note.transcript).map((row) => [row.text, row.timestamp, row.speakerName]);
+
+test("a note-backed resume honors deletion and cancellation while explicit rows stay caller-owned", async (t) => {
+  const { api, state, notes } = createElectronAPI({ stopDiarizationSessionId: "first" });
+  const store = await loadStore(t, api);
+  await store.startRecording(START_ARGS);
+  state.segmentCallback({ type: "final", source: "mic", text: "First.", timestamp: 1760000000000 });
+  await store.stopRecording();
+  const note = notes.get(NOTE_ID);
+  const args = { ...START_ARGS, noteTranscript: note.transcript };
+  let mainStarts = 0;
+  const start = api.meetingTranscriptionStart;
+  api.meetingTranscriptionStart = async (...options) => {
+    mainStarts++;
+    return start(...options);
+  };
+  const writes = state.updatedTranscripts.length;
+  for (const missing of [null, { ...note, deleted_at: "2026-11-01" }]) {
+    api.getNote = async () => missing;
+    const { errorNonce } = store.useMeetingRecordingStore.getState();
+    assert.equal(await store.startRecording(args), false);
+    // A Record press that can't start says why.
+    const after = store.useMeetingRecordingStore.getState();
+    assert.equal(after.error, "noteUnavailable");
+    assert.equal(after.errorNonce, errorNonce + 1);
+  }
+  const read = deferred();
+  const reading = deferred();
+  api.getNote = () => {
+    reading.resolve();
+    return read.promise;
+  };
+  const pending = store.startRecording({ ...args, canAutoStart: () => true });
+  await reading.promise;
+  const stopped = store.stopRecording();
+  let cancelledBeforeRead = false;
+  void pending.then(() => {
+    cancelledBeforeRead = true;
+  });
+  await settle();
+  assert.ok(cancelledBeforeRead);
+  assert.equal(await pending, "cancelled");
+  assert.equal((await stopped).cancelledStart, true);
+  await settle();
+  assert.equal(mainStarts, 0);
+  assert.equal(state.updatedTranscripts.length, writes);
+
+  const completionRead = deferred();
+  let reads = 0;
+  api.getNote = () => {
+    reads++;
+    return completionRead.promise;
+  };
+  state.diarizationCallback({
+    noteId: NOTE_ID,
+    sessionId: "first",
+    segments: [diarized("First.", 0, "Carol")],
+  });
+  await settle();
+  assert.equal(reads, 1, "a cancelled database read must release the completion queue");
+  const queued = store.startRecording({ ...args, canAutoStart: () => true });
+  await settle();
+  const stopQueued = store.stopRecording();
+  let cancelledWhileQueued = false;
+  void queued.then(() => {
+    cancelledWhileQueued = true;
+  });
+  await settle();
+  assert.ok(cancelledWhileQueued);
+  assert.equal(await queued, "cancelled");
+  assert.equal((await stopQueued).cancelledStart, true);
+  completionRead.resolve(note);
+  read.resolve(note);
+  await settle();
+  assert.equal(reads, 1, "a queued resume must not read the note after cancellation");
+  assert.equal(mainStarts, 0);
+
+  api.getNote = async () => note;
+  await store.startRecording({
+    ...START_ARGS,
+    seedSegments: [{ id: "draft", source: "system", text: "Unsaved caller draft." }],
+  });
+  assert.deepEqual(
+    store.useMeetingRecordingStore.getState().segments.map(({ text }) => text),
+    ["Unsaved caller draft."]
+  );
+  await store.stopRecording();
+});
+
+test("a resume waits for a late final being saved during admission", async (t) => {
+  const { api, state, notes } = createElectronAPI({ stopDiarizationSessionId: "first" });
+  const store = await loadStore(t, api);
+  const note = notes.get(NOTE_ID);
+  const live = (text, timestamp) =>
+    state.segmentCallback({ type: "final", source: "system", text, timestamp });
+  await store.startRecording(START_ARGS);
+  live("Opening.", 1760000000000);
+  await store.stopRecording();
+
+  const admission = deferred();
+  const admissionRequested = deferred();
+  api.checkMeetingRecordingStart = () => {
+    admissionRequested.resolve();
+    return admission.promise;
+  };
+  const starting = store.startRecording({ ...START_ARGS, noteTranscript: note.transcript });
+  await admissionRequested.promise;
+  const saving = deferred();
+  const saved = deferred();
+  const update = api.updateNote;
+  api.updateNote = async (id, patch) => {
+    api.updateNote = update;
+    saving.resolve();
+    await saved.promise;
+    return update(id, patch);
+  };
+  state.diarizationCallback({
+    noteId: NOTE_ID,
+    sessionId: "first",
+    segments: [diarized("Opening.", 0, "Carol"), diarized("Late final.", 1, "Carol")],
+  });
+  await saving.promise;
+  admission.resolve({ success: true });
+  await settle();
+  saved.resolve();
+  await starting;
+  live("Resumed.", 1760000100000);
+  state.stopDiarizationSessionId = "second";
+  await store.stopRecording();
+  assert.deepEqual(rowsOf(note).slice(0, 2), [
+    ["Opening.", 0, "Carol"],
+    ["Late final.", 1, "Carol"],
+  ]);
+  assert.equal(rowsOf(note)[2][0], "Resumed.");
+});
+
+test("a late final arriving during a resume read survives the next save", async (t) => {
+  const { api, state, notes } = createElectronAPI({ stopDiarizationSessionId: "first" });
+  const store = await loadStore(t, api);
+  const note = notes.get(NOTE_ID);
+  await store.startRecording(START_ARGS);
+  state.segmentCallback({ type: "final", source: "system", text: "Opening.", timestamp: 1000 });
+  await store.stopRecording();
+
+  const reading = deferred();
+  const finishRead = deferred();
+  const getNote = api.getNote;
+  api.getNote = async (id) => {
+    api.getNote = getNote;
+    const snapshot = { ...(await getNote(id)) };
+    reading.resolve();
+    await finishRead.promise;
+    return snapshot;
+  };
+  const resuming = store.startRecording({ ...START_ARGS, noteTranscript: note.transcript });
+  await reading.promise;
+  state.diarizationCallback({
+    noteId: NOTE_ID,
+    sessionId: "first",
+    segments: [diarized("Opening.", 0, "Carol"), diarized("Late final.", 1, "Carol")],
+  });
+  finishRead.resolve();
+  await resuming;
+  await settle();
+  state.segmentCallback({ type: "final", source: "system", text: "Resumed.", timestamp: 10000 });
+  await store.stopRecording();
+  assert.deepEqual(
+    rowsOf(note).map(([text]) => text),
+    ["Opening.", "Late final.", "Resumed."]
+  );
+  assert.equal(rowsOf(note)[1][2], "Carol");
+});
+
+for (const timing of ["during the next start", "after a failed stop write"]) {
+  test(`a resumed note preserves both repeated utterances ${timing}`, async (t) => {
+    const { api, state, notes } = createElectronAPI({ stopDiarizationSessionId: "first" });
+    const store = await loadStore(t, api);
+    const note = notes.get(NOTE_ID);
+    const live = (text, timestamp) =>
+      state.segmentCallback({ type: "final", source: "system", text, timestamp });
+    const completeFirst = async () => {
+      state.diarizationCallback({
+        noteId: NOTE_ID,
+        sessionId: "first",
+        segments: [diarized("Opening.", 0, "Carol"), diarized("Okay.", 1, "Carol")],
+      });
+      await settle();
+    };
+    await store.startRecording(START_ARGS);
+    live("Opening.", 1760000000000);
+    await store.persistLiveTranscript();
+    if (timing === "after a failed stop write") {
+      live("Okay.", 1760000001000);
+      const update = api.updateNote;
+      api.updateNote = async () => {
+        api.updateNote = update;
+        return { success: false, error: "disk busy" };
+      };
+    }
+    await store.stopRecording();
+    const permission = deferred();
+    if (timing === "during the next start")
+      api.isMeetingRecordingDisabled = () => permission.promise;
+    state.stopDiarizationSessionId = "second";
+    const starting = store.startRecording({
+      ...START_ARGS,
+      noteTranscript: note.transcript,
+    });
+    if (timing === "during the next start") {
+      await completeFirst();
+      permission.resolve(false);
+    }
+    await starting;
+    live("Okay.", 1760000100000);
+    await store.stopRecording();
+    if (timing === "after a failed stop write") await completeFirst();
+    state.diarizationCallback({
+      noteId: NOTE_ID,
+      sessionId: "second",
+      segments: [diarized("Okay.", 0.25, "Dave")],
+    });
+    await settle();
+    assert.deepEqual(rowsOf(note), [
+      ["Opening.", 0, "Carol"],
+      ["Okay.", 1, "Carol"],
+      ["Okay.", 0.25, "Dave"],
+    ]);
+  });
+}
+
+for (const timing of [
+  "while recording",
+  "failed live save",
+  "across newer stop",
+  "after newer completion",
+]) {
+  test(`a late final survives a repeated phrase in a resumed note (${timing})`, async (t) => {
+    const { api, state, notes } = createElectronAPI({ stopDiarizationSessionId: "first" });
+    const { store, parseSeedSegments } = await loadModules(t, api);
+    const note = notes.get(NOTE_ID);
+    await store.startRecording(START_ARGS);
+    state.segmentCallback({
+      type: "final",
+      source: "system",
+      timestamp: 1760000000200,
+      text: "Opening.",
+    });
+    await store.stopRecording();
+
+    state.stopDiarizationSessionId = "second";
+    await store.startRecording({ ...START_ARGS, seedSegments: parseSeedSegments(note.transcript) });
+    state.segmentCallback({
+      type: "final",
+      source: "system",
+      timestamp: 1760010000500,
+      text: "Okay.",
+    });
+    const firstCompletion = async () => {
+      state.diarizationCallback({
+        noteId: NOTE_ID,
+        sessionId: "first",
+        segments: [diarized("Opening.", 0.2, "Carol"), diarized("Okay.", 9, "Carol")],
+      });
+      await settle();
+    };
+    if (timing === "failed live save") {
+      const update = api.updateNote;
+      api.updateNote = async () => {
+        api.updateNote = update;
+        return { success: false, error: "transient write failure" };
+      };
+      await firstCompletion();
+    } else if (timing === "while recording") {
+      await firstCompletion();
+      await store.persistLiveTranscript();
+    }
+    const pendingRead = deferred();
+    if (timing === "across newer stop") {
+      const getNote = api.getNote;
+      api.getNote = async (id) => {
+        api.getNote = getNote;
+        const snapshot = { ...(await getNote(id)) };
+        await pendingRead.promise;
+        return snapshot;
+      };
+      await firstCompletion();
+    }
+    await store.stopRecording();
+    pendingRead.resolve();
+    await settle();
+    if (timing === "across newer stop") {
+      assert.deepEqual(
+        rowsOf(note).map((row) => row[0]),
+        ["Opening.", "Okay.", "Okay."]
+      );
+    }
+    state.diarizationCallback({
+      noteId: NOTE_ID,
+      sessionId: "second",
+      segments: [diarized("Okay.", 0.5, "Dave")],
+    });
+    await settle();
+    if (timing === "after newer completion") await firstCompletion();
+    const expected = [
+      ["Opening.", 0.2, "Carol"],
+      ["Okay.", 9, "Carol"],
+      ["Okay.", 0.5, "Dave"],
+    ];
+    assert.deepEqual(rowsOf(note), expected);
+    assert.deepEqual(
+      store.useMeetingRecordingStore
+        .getState()
+        .completedDiarization.segments.map(({ text, timestamp, speakerName }) => [
+          text,
+          timestamp,
+          speakerName,
+        ]),
+      expected
+    );
+  });
+}
 
 // Each stop keeps its own seed length: with one shared value, the resumed
 // session's seed would also shield the earlier session's own diarization.
@@ -560,4 +911,281 @@ test("a self correction during resumed recording leaves earlier recorders alone"
   assert.equal(segments[0].speakerName, "Alice Owner");
   assert.equal(segments[1].speakerName, "Bob Corrected");
   await store.stopRecording();
+});
+
+test("two late completions keep distinct, stable row IDs in the next live recording", async (t) => {
+  const { api, state, notes } = createElectronAPI();
+  const store = await loadStore(t, api);
+  const note = notes.get(NOTE_ID);
+  const start = () => store.startRecording({ ...START_ARGS, noteTranscript: note.transcript });
+  for (const text of ["first", "second"]) {
+    await start();
+    state.segmentCallback({ type: "final", source: "system", text, timestamp: Date.now() });
+    state.stopDiarizationSessionId = text;
+    await store.stopRecording();
+  }
+  await start();
+  const rows = () => store.useMeetingRecordingStore.getState().segments;
+  const originalIds = rows().map((row) => row.id);
+  for (const sessionId of ["first", "second"]) {
+    state.diarizationCallback({
+      noteId: NOTE_ID,
+      sessionId,
+      segments: [
+        diarized(sessionId, 0.1, "Alice"),
+        { ...diarized(sessionId + " tail", 0.5, "Alice"), id: "segment-1" },
+      ],
+    });
+    await settle();
+  }
+  assert.deepEqual(
+    rows().map((row) => row.text),
+    ["first", "first tail", "second", "second tail"]
+  );
+  assert.deepEqual([rows()[0].id, rows()[2].id], originalIds);
+  assert.equal(new Set(rows().map((row) => row.id)).size, 4);
+  await store.stopRecording();
+});
+
+// Main decodes the audio still buffered at stop and sends those lines before its
+// stop reply. They belong in the note at once, not only once diarization is done.
+function sendDuringStop(api, state, events) {
+  const stop = api.meetingTranscriptionStop;
+  api.meetingTranscriptionStop = async () => {
+    for (const event of events) state.segmentCallback?.(event);
+    return stop();
+  };
+}
+
+const finalSegment = (text, timestamp) => ({ type: "final", source: "system", text, timestamp });
+const savedTexts = (notes) => JSON.parse(notes.get(NOTE_ID).transcript).map((row) => row.text);
+
+test("lines main sends while the recording stops are saved by the stop itself", async (t) => {
+  const { api, state, notes } = createElectronAPI();
+  const store = await loadStore(t, api);
+  state.stopTranscript = "first line last line";
+  sendDuringStop(api, state, [finalSegment("last line", 1760000009000)]);
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  state.segmentCallback(finalSegment("first line", 1760000001000));
+  await store.stopRecording();
+
+  assert.deepEqual(savedTexts(notes), ["first line", "last line"]);
+  assert.equal(state.segmentCallback, null, "the listener must not outlive the stop");
+});
+
+test("a recording whose only line arrives while it stops saves it once", async (t) => {
+  const { api, state, notes } = createElectronAPI();
+  const store = await loadStore(t, api);
+  state.stopTranscript = "only line";
+  sendDuringStop(api, state, [finalSegment("only line", 1760000001000)]);
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  await store.stopRecording();
+
+  assert.deepEqual(savedTexts(notes), ["only line"]);
+});
+
+test("a mic line main retracts while the recording stops is not saved", async (t) => {
+  const { api, state, notes } = createElectronAPI();
+  const store = await loadStore(t, api);
+  const echo = { source: "mic", text: "echoed line", timestamp: 1760000002000 };
+  sendDuringStop(api, state, [{ ...echo, type: "retract" }]);
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  state.segmentCallback(finalSegment("first line", 1760000001000));
+  state.segmentCallback({ ...echo, type: "final" });
+  await store.stopRecording();
+
+  assert.deepEqual(savedTexts(notes), ["first line"]);
+});
+
+test("retracting the only line of a fresh note during stop clears the transcript instead of writing []", async (t) => {
+  const { api, state, notes } = createElectronAPI();
+  const store = await loadStore(t, api);
+  const echo = { source: "mic", text: "echoed line", timestamp: 1760000002000 };
+  sendDuringStop(api, state, [{ ...echo, type: "retract" }]);
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  state.segmentCallback({ ...echo, type: "final" });
+  await store.stopRecording();
+
+  assert.equal(notes.get(NOTE_ID).transcript, "");
+  assert.deepEqual(store.useMeetingRecordingStore.getState().segments, []);
+});
+
+// The capture worklets hand over their last, partly filled buffers asynchronously
+// across the Web Audio thread when told to stop.
+test("the audio still in the mic and system capture worklets at stop reaches main", async (t) => {
+  const { api } = createElectronAPI();
+  api.checkSystemAudioAccess = async () => ({
+    granted: true,
+    status: "granted",
+    mode: "loopback",
+    strategy: "loopback",
+  });
+  api.meetingTranscriptionStart = async () => ({
+    success: true,
+    systemAudioMode: "loopback",
+    systemAudioStrategy: "loopback",
+  });
+  const sent = [];
+  api.meetingTranscriptionSend = (chunk, source) => sent.push([source, chunk.byteLength]);
+  const store = await loadStore(t, api);
+  globalThis.navigator.mediaDevices.getDisplayMedia = async () => ({
+    getTracks: () => [{ kind: "audio", readyState: "live", enabled: true, stop() {} }],
+    getAudioTracks: () => [{ kind: "audio", readyState: "live", enabled: true, stop() {} }],
+    getVideoTracks: () => [],
+  });
+  let created = 0;
+  globalThis.AudioWorkletNode = class {
+    constructor() {
+      const byteLength = ++created === 1 ? 320 : 640;
+      const port = {
+        onmessage: null,
+        postMessage: (message) => {
+          if (message === "stop") {
+            setTimeout(() => port.onmessage?.({ data: new ArrayBuffer(byteLength) }), 10);
+          }
+        },
+      };
+      this.port = port;
+    }
+    connect() {}
+    disconnect() {}
+  };
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  await store.stopRecording();
+
+  assert.deepEqual(sent, [
+    ["mic", 320],
+    ["system", 640],
+  ]);
+});
+
+test("diarization after the stop labels the lines the stop saved, without repeating them", async (t) => {
+  const { api, state, notes } = createElectronAPI({ stopDiarizationSessionId: "diar-tail" });
+  const store = await loadStore(t, api);
+  state.stopTranscript = "first line last line";
+  sendDuringStop(api, state, [finalSegment("last line", 1760000009000)]);
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  state.segmentCallback(finalSegment("first line", 1760000001000));
+  await store.stopRecording();
+  state.diarizationCallback({
+    noteId: NOTE_ID,
+    sessionId: "diar-tail",
+    segments: [diarized("first line", 1.0, "Ada"), diarized("last line", 9.0, "Bob")],
+  });
+  await settle();
+
+  assert.deepEqual(savedTexts(notes), ["first line", "last line"]);
+});
+
+test("final live speaker identifications flushed during stop label tail system lines without latching liveSpeakerDetectionActive", async (t) => {
+  const { api, state, notes } = createElectronAPI();
+  const store = await loadStore(t, api);
+  const stop = api.meetingTranscriptionStop;
+  api.meetingTranscriptionStop = async () => {
+    assert.equal(store.useMeetingRecordingStore.getState().isStopping, true);
+    state.speakerCallback?.({
+      speakerId: "speaker_0",
+      displayName: "Grace",
+      startTime: 1760000008000,
+      endTime: 1760000010500,
+      speechStartTime: 1760000008500,
+      speechEndTime: 1760000010000,
+    });
+    state.segmentCallback?.({
+      type: "final",
+      source: "system",
+      text: "closing thought",
+      timestamp: 1760000009000,
+      endTimestamp: 1760000009800,
+    });
+    return stop();
+  };
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  await store.stopRecording();
+
+  const saved = JSON.parse(notes.get(NOTE_ID).transcript);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].text, "closing thought");
+  assert.equal(saved[0].speakerName, "Grace");
+  assert.equal(store.useMeetingRecordingStore.getState().liveSpeakerDetectionActive, false);
+  assert.equal(store.useMeetingRecordingStore.getState().isStopping, false);
+  assert.equal(state.speakerCallback, null);
+  assert.equal(state.mergeCallback, null);
+});
+
+test("resuming a note keeps seeded lines in store.transcript and merges diarization over tail lines added at stop", async (t) => {
+  const { api, state, notes } = createElectronAPI({ stopDiarizationSessionId: "diar-resumed" });
+  const store = await loadStore(t, api);
+  const seedSegments = [
+    {
+      id: "seed-0",
+      text: "earlier line",
+      source: "system",
+      timestamp: 1760000000500,
+      speaker: "speaker_0",
+      speakerName: "Alice",
+    },
+  ];
+  state.stopTranscript = "resumed tail";
+  sendDuringStop(api, state, [finalSegment("resumed tail", 1760000009000)]);
+
+  assert.equal(await store.startRecording({ ...START_ARGS, seedSegments }), true);
+  await store.stopRecording();
+
+  assert.deepEqual(savedTexts(notes), ["earlier line", "resumed tail"]);
+  assert.equal(store.useMeetingRecordingStore.getState().transcript, "earlier line resumed tail");
+
+  state.diarizationCallback({
+    noteId: NOTE_ID,
+    sessionId: "diar-resumed",
+    segments: [diarized("resumed tail", 9.0, "Bob")],
+  });
+  await settle();
+
+  const saved = JSON.parse(notes.get(NOTE_ID).transcript);
+  assert.deepEqual(
+    saved.map((row) => [row.text, row.speakerName ?? null]),
+    [
+      ["earlier line", "Alice"],
+      ["resumed tail", "Bob"],
+    ]
+  );
+});
+
+test("a speaker lock applied while the post-stop write is still in flight is persisted before stop finishes", async (t) => {
+  const { api, state, notes } = createElectronAPI();
+  const store = await loadStore(t, api);
+  sendDuringStop(api, state, [finalSegment("tail line", 1760000009000)]);
+
+  let writeCount = 0;
+  const origUpdateNote = api.updateNote;
+  api.updateNote = async (id, patch) => {
+    writeCount += 1;
+    if (writeCount === 2) {
+      // Simulate user renaming speaker while Write 2 is already in flight (isStopping === true).
+      const speakerId = store.useMeetingRecordingStore.getState().segments[0].speaker;
+      store.lockSpeaker(speakerId, "Dana");
+    }
+    return origUpdateNote(id, patch);
+  };
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  state.segmentCallback(finalSegment("first line", 1760000001000));
+  await store.stopRecording();
+
+  const saved = JSON.parse(notes.get(NOTE_ID).transcript);
+  assert.deepEqual(
+    saved.map((row) => [row.text, row.speakerName ?? null, Boolean(row.speakerNameFromUser)]),
+    [
+      ["first line", "Dana", true],
+      ["tail line", "Dana", true],
+    ]
+  );
 });

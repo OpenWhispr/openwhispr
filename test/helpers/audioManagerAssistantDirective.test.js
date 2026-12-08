@@ -56,18 +56,18 @@ test("a standalone command banks a panel directive and returns the transcript", 
   assert.equal(modelCalls.length, 0, "the dictation-agent model must not run");
 });
 
-test("a wake-word command is banked without the address", async (t) => {
+test("a panel command preserves the full spoken transcript verbatim", async (t) => {
   const { createManager } = await loadAudioManager(t, {
-    cachePrefix: "openwhispr-assistant-wakeword-",
-    settingsKey: "__assistantWakewordSettings",
+    cachePrefix: "openwhispr-assistant-verbatim-",
+    settingsKey: "__assistantVerbatimSettings",
   });
   const { manager } = managerWithCapture(createManager, null);
-  manager.voiceAgentRequested = false;
-  const result = await manager.processAgentCommand("Hey Aria, draft a reply", "gpt", "Aria", {
+  manager.voiceAgentRequested = true;
+  const result = await manager.processAgentCommand("draft a reply to Sam", "gpt", "OpenWhispr", {
     selectionEditReachable: true,
   });
-  assert.equal(result, "Hey Aria, draft a reply");
-  assert.equal(manager.pendingAssistantConversation.transcript, "draft a reply");
+  assert.equal(result, "draft a reply to Sam");
+  assert.equal(manager.pendingAssistantConversation.transcript, "draft a reply to Sam");
 });
 
 test("a policy-restricted org never gets a panel command banked", async (t) => {
@@ -254,19 +254,19 @@ test("a question about a selection goes to the assistant instead of replacing it
       consumeSelectionCapture: async () => capture,
       processWithReasoningModel: async (...args) => {
         modelCalls.push(args);
-        const marker = args[3].systemPrompt?.match(/__OPENWHISPR_SELECTION_COMPLETE_[^\s]+__/);
+        const marker = args[3].systemPrompt?.match(/__OPENWHISPR_SELECTION_COMPLETE_[0-9a-f-]+/);
         return reply(marker?.[0] ?? "");
       },
     });
 
-    const result = await manager.processAgentCommand("Hey Aria, explain this", "gpt", "Aria", {
+    const result = await manager.processAgentCommand("explain this", "gpt", "Aria", {
       provider,
       selectionEditReachable: true,
       rawScreenContext: screenshot,
       systemPrompt: "base prompt",
     });
 
-    assert.equal(result, "Hey Aria, explain this", provider);
+    assert.equal(result, "explain this", provider);
     assert.equal(modelCalls.length, 1, provider);
     assert.ok(!manager.pendingSelectionEdit, `${provider}: no replacement may be armed`);
     assert.deepEqual(manager.pendingAssistantConversation, {

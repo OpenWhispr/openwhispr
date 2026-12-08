@@ -3,6 +3,11 @@ const assert = require("node:assert/strict");
 const http = require("node:http");
 
 const LlamaServerManager = require("../../src/helpers/llamaServer.js");
+const {
+  createLocalModelPolicyGate,
+  runLocalModelOperation,
+} = require("../../src/helpers/localModelPolicyGate");
+const { managedPolicy } = require("./harness/policyFixtures");
 
 // A manager whose spawn is stubbed at the _doStart boundary, recording the
 // options each start was asked for.
@@ -113,6 +118,8 @@ function makeGatedManager() {
   const { manager, starts } = makeManager();
   const stubStart = manager._doStart;
   const gates = [];
+  // These tests are about the queue, not about what a running server is doing.
+  manager._isBusy = async () => false;
   manager._doStart = async (modelPath, options) => {
     await new Promise((resolve, reject) => {
       gates.push({ resolve, reject });
@@ -143,7 +150,7 @@ for (const [label, modelPath, options] of [
   test(`a cold start rejects a concurrent request for ${label} without replacing its server`, async () => {
     const { manager, release, spawned, tick } = makeGatedManager();
     const first = manager.start("/models/cleanup.gguf", { contextSize: 16384 });
-    const second = manager.start(modelPath, options);
+    const second = manager.start(modelPath, { ...options, busyWaitMs: 0 });
     const rejected = assert.rejects(second, { code: "LOCAL_MODEL_BUSY" });
     await tick();
     assert.equal(spawned(), 1);
@@ -159,19 +166,17 @@ for (const [label, modelPath, options] of [
   });
 }
 
-test("a failed in-flight start propagates to waiters and allows a later retry", async () => {
+test("a start for another model still runs when the in-flight start fails", async () => {
   const { manager, starts, release } = makeGatedManager();
   const first = manager.start("/models/cleanup.gguf");
   const second = manager.start("/models/assistant.gguf");
   const firstRejected = assert.rejects(first, /spawn failed/);
-  const secondRejected = assert.rejects(second, /spawn failed/);
 
   await release(0, new Error("spawn failed"));
-  await Promise.all([firstRejected, secondRejected]);
+  await firstRejected;
 
-  const retry = manager.start("/models/assistant.gguf");
   await release(1);
-  await retry;
+  await second;
   assert.deepEqual(
     starts.map((start) => start.modelPath),
     ["/models/assistant.gguf"]
@@ -206,10 +211,10 @@ test("a start needing a smaller context joins a larger in-flight start", async (
 test("multiple incompatible waiters leave the first caller's server running", async () => {
   const { manager, starts, release, spawned } = makeGatedManager();
   const first = manager.start("/models/a.gguf");
-  const secondRejected = assert.rejects(manager.start("/models/b.gguf"), {
+  const secondRejected = assert.rejects(manager.start("/models/b.gguf", { busyWaitMs: 0 }), {
     code: "LOCAL_MODEL_BUSY",
   });
-  const thirdRejected = assert.rejects(manager.start("/models/c.gguf"), {
+  const thirdRejected = assert.rejects(manager.start("/models/c.gguf", { busyWaitMs: 0 }), {
     code: "LOCAL_MODEL_BUSY",
   });
 
@@ -426,6 +431,599 @@ for (const cancelOnReuse of [true, false]) {
   });
 }
 
+// --- a restart never cuts off an answer ------------------------------------
+//
+// Streaming chat talks to the port directly, so only the server knows an answer
+// is being generated. Every restart (another model, a bigger window) goes through
+// the same wait, with a deadline the caller picks.
+
+const BUSY = [{ is_processing: false }, { is_processing: true }];
+const IDLE = [{ is_processing: false }, { is_processing: false }];
+
+// A manager already serving /models/running.gguf, with /slots stubbed and
+// stops recorded. replyFor decides what each /slots read answers.
+function makeRunningManager(replyFor) {
+  const { manager, starts } = makeManager();
+  const doStart = manager._doStart;
+  manager._doStart = async (modelPath, options) => {
+    await doStart(modelPath, options);
+    manager.process = { pid: starts.length };
+  };
+  manager.process = { pid: 0 };
+  manager.ready = true;
+  manager.port = 1;
+  manager.modelPath = "/models/running.gguf";
+  manager.draftModelPath = null;
+  manager.contextSize = 4096;
+  const stops = [];
+  manager.stop = async () => {
+    stops.push(manager.modelPath);
+    manager.process = null;
+    manager.ready = false;
+    manager.modelPath = null;
+    manager.contextSize = null;
+  };
+  manager._requestJson = async () => replyFor();
+  return { manager, starts, stops };
+}
+
+const isModelBusy = (error) => error.code === "LOCAL_MODEL_BUSY";
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("a start for another model waits for the answer to finish before stopping the server", async () => {
+  let answering = true;
+  const { manager, starts, stops } = makeRunningManager(() => (answering ? BUSY : IDLE));
+
+  const swap = manager.start("/models/other.gguf", { busyWaitMs: 5000 });
+  await pause(300);
+  assert.deepEqual(stops, [], "the answer keeps its server");
+  assert.equal(starts.length, 0);
+
+  answering = false;
+  await swap;
+  assert.deepEqual(stops, ["/models/running.gguf"]);
+  assert.equal(starts[0].modelPath, "/models/other.gguf");
+  manager.clearIdleTimer();
+});
+
+test("a start that runs out of time is refused and leaves the answer running", async () => {
+  const { manager, starts, stops } = makeRunningManager(() => BUSY);
+
+  const started = Date.now();
+  await assert.rejects(manager.start("/models/other.gguf", { busyWaitMs: 300 }), isModelBusy);
+  assert.ok(Date.now() - started < 1000, "the deadline is what ended the wait");
+  assert.deepEqual(stops, []);
+  assert.equal(starts.length, 0);
+  assert.equal(manager.modelPath, "/models/running.gguf");
+  assert.equal(manager.ready, true);
+});
+
+test("a start with no time to wait is refused at once", async () => {
+  const { manager, stops } = makeRunningManager(() => BUSY);
+
+  const started = Date.now();
+  await assert.rejects(manager.start("/models/other.gguf", { busyWaitMs: 0 }), isModelBusy);
+  assert.ok(Date.now() - started < 100);
+  assert.deepEqual(stops, []);
+});
+
+test("a server too busy to answer /slots counts as busy, and the wait still ends on time", async (t) => {
+  // llama-server answers /slots between batches, so a long prompt holds the reply.
+  const hung = http.createServer(() => {});
+  await new Promise((resolve) => hung.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    hung.closeAllConnections();
+    hung.close();
+  });
+  const { manager, stops } = makeRunningManager(() => BUSY);
+  delete manager._requestJson;
+  manager.port = hung.address().port;
+
+  const started = Date.now();
+  await assert.rejects(manager.start("/models/other.gguf", { busyWaitMs: 300 }), isModelBusy);
+  assert.ok(Date.now() - started < 1500);
+  assert.deepEqual(stops, []);
+});
+
+test("a /slots read that fails outright does not hold the restart up", async () => {
+  const { manager, starts, stops } = makeRunningManager(() => null);
+
+  await manager.start("/models/other.gguf", { busyWaitMs: 5000 });
+  assert.equal(stops.length, 1);
+  assert.equal(starts.length, 1);
+  manager.clearIdleTimer();
+});
+
+test("a server that failed its health check is replaced without asking it", async () => {
+  let reads = 0;
+  const { manager, starts } = makeRunningManager(() => {
+    reads += 1;
+    return BUSY;
+  });
+  manager.ready = false;
+
+  await manager.start("/models/other.gguf", { busyWaitMs: 0 });
+  assert.equal(reads, 0);
+  assert.equal(starts.length, 1);
+  manager.clearIdleTimer();
+});
+
+test("the running model stays available while another start waits for its turn", async () => {
+  let answering = true;
+  const { manager, starts, stops } = makeRunningManager(() => (answering ? BUSY : IDLE));
+
+  const waiting = manager.start("/models/other.gguf", { busyWaitMs: 5000 });
+  await pause(50);
+
+  // A follow-up on the model that's answering is not queued behind the swap.
+  await manager.start("/models/running.gguf");
+  assert.deepEqual(stops, []);
+  assert.equal(starts.length, 0);
+
+  answering = false;
+  manager.handoffUntil = 0;
+  await waiting;
+  assert.equal(starts[0].modelPath, "/models/other.gguf");
+  manager.clearIdleTimer();
+});
+
+test("growing a busy server's context waits for its answer too", async () => {
+  let answering = true;
+  const { manager, starts, stops } = makeRunningManager(() => (answering ? BUSY : IDLE));
+
+  await assert.rejects(
+    manager.start("/models/running.gguf", { contextSize: 32768, busyWaitMs: 0 }),
+    isModelBusy
+  );
+  assert.deepEqual(stops, []);
+
+  answering = false;
+  await manager.start("/models/running.gguf", { contextSize: 32768, busyWaitMs: 0 });
+  assert.equal(starts[0].contextSize, 32768);
+  manager.clearIdleTimer();
+});
+
+test("a request main is waiting on counts as busy", async () => {
+  // Between sending it and the server taking it, /slots still reads idle.
+  const { manager, stops } = makeRunningManager(() => IDLE);
+  manager.activeRequest = {};
+
+  await assert.rejects(manager.start("/models/other.gguf", { busyWaitMs: 0 }), isModelBusy);
+  assert.deepEqual(stops, []);
+});
+
+test("a server just handed to a caller is kept until its request can arrive", async () => {
+  // The renderer gets the port, then connects: /slots reads idle in between.
+  const { manager, starts, stops } = makeRunningManager(() => IDLE);
+
+  await manager.start("/models/running.gguf");
+  await assert.rejects(manager.start("/models/other.gguf", { busyWaitMs: 100 }), isModelBusy);
+  assert.deepEqual(stops, []);
+
+  await manager.start("/models/other.gguf", { busyWaitMs: 5000 });
+  assert.deepEqual(stops, ["/models/running.gguf"]);
+  assert.equal(starts[0].modelPath, "/models/other.gguf");
+  manager.clearIdleTimer();
+});
+
+test("a queued start does not take the server a finished start just loaded", async () => {
+  const { manager, starts, stops } = makeRunningManager(() => IDLE);
+  const doStart = manager._doStart;
+  manager._doStart = async (modelPath, options) => {
+    await pause(50);
+    await doStart(modelPath, options);
+  };
+
+  const first = manager.start("/models/first.gguf", { busyWaitMs: 5000 });
+  const second = manager.start("/models/second.gguf", { busyWaitMs: 5000 });
+  let secondDone = false;
+  second.then(() => {
+    secondDone = true;
+  });
+
+  await first;
+  assert.equal(manager.modelPath, "/models/first.gguf");
+  await pause(200);
+  assert.equal(secondDone, false, "the first caller's request gets there first");
+  assert.equal(manager.modelPath, "/models/first.gguf");
+
+  await second;
+  assert.deepEqual(
+    starts.map((start) => start.modelPath),
+    ["/models/first.gguf", "/models/second.gguf"]
+  );
+  assert.deepEqual(stops, ["/models/running.gguf", "/models/first.gguf"]);
+  manager.clearIdleTimer();
+});
+
+test("the deadline also covers waiting for another model to finish loading", async () => {
+  const { manager } = makeManager();
+  let finishLoad;
+  manager._doStart = () => new Promise((resolve) => (finishLoad = resolve));
+
+  const loading = manager.start("/models/slow.gguf");
+  const started = Date.now();
+  await assert.rejects(manager.start("/models/other.gguf", { busyWaitMs: 100 }), isModelBusy);
+  assert.ok(Date.now() - started < 1000);
+
+  finishLoad();
+  await loading;
+  manager.clearIdleTimer();
+});
+
+// A caller that gives up (a cancelled note action, Esc in chat) must not still
+// swap its model in once the answer it waited for is done.
+const isCancelled = (error) => error.code === "LOCAL_MODEL_CANCELLED";
+
+test("a start cancelled while it waits ends at once and never swaps the model", async () => {
+  const { manager, starts, stops } = makeRunningManager(() => BUSY);
+  const caller = new AbortController();
+
+  const waiting = manager.start("/models/other.gguf", { busyWaitMs: 60000, signal: caller.signal });
+  await pause(300);
+  const cancelledAt = Date.now();
+  caller.abort();
+  await assert.rejects(waiting, isCancelled);
+  assert.ok(Date.now() - cancelledAt < 100, "the cancel, not the deadline, ended the wait");
+
+  await pause(300);
+  assert.deepEqual(stops, []);
+  assert.equal(starts.length, 0);
+  assert.equal(manager.modelPath, "/models/running.gguf");
+});
+
+test("a start cancelled before it asks is refused without touching the server", async () => {
+  const { manager, starts, stops } = makeRunningManager(() => IDLE);
+  const caller = new AbortController();
+  caller.abort();
+
+  await assert.rejects(manager.start("/models/other.gguf", { signal: caller.signal }), isCancelled);
+  assert.deepEqual(stops, []);
+  assert.equal(starts.length, 0);
+});
+
+test("a start cancelled while another model loads does not load its own afterwards", async () => {
+  const { manager, starts } = makeManager();
+  let finishLoad;
+  const doStart = manager._doStart;
+  manager._doStart = (modelPath, options) =>
+    starts.length === 0
+      ? new Promise((resolve) => (finishLoad = resolve)).then(() => doStart(modelPath, options))
+      : doStart(modelPath, options);
+  const caller = new AbortController();
+
+  const loading = manager.start("/models/slow.gguf");
+  const waiting = manager.start("/models/other.gguf", { signal: caller.signal });
+  await pause(50);
+  caller.abort();
+  await assert.rejects(waiting, isCancelled);
+
+  finishLoad();
+  await loading;
+  assert.deepEqual(
+    starts.map((start) => start.modelPath),
+    ["/models/slow.gguf"]
+  );
+  manager.clearIdleTimer();
+});
+
+test("a handoff made while /slots is being read outlives the idle answer", async () => {
+  // The read was sent before the port went to its new caller, so its idle
+  // answer says nothing about the request that caller is about to send.
+  const { manager, starts, stops } = makeRunningManager(() => IDLE);
+  let reads = 0;
+  manager._requestJson = async () => {
+    reads += 1;
+    if (reads === 1) await manager.start("/models/running.gguf");
+    return IDLE;
+  };
+
+  await assert.rejects(manager.start("/models/other.gguf", { busyWaitMs: 300 }), isModelBusy);
+  assert.deepEqual(stops, []);
+  assert.equal(starts.length, 0);
+});
+
+test("a request main sends while /slots is being read outlives the idle answer", async () => {
+  const { manager, stops } = makeRunningManager(() => IDLE);
+  manager._requestJson = async () => {
+    manager.activeRequest = {};
+    return IDLE;
+  };
+
+  await assert.rejects(manager.start("/models/other.gguf", { busyWaitMs: 0 }), isModelBusy);
+  assert.deepEqual(stops, []);
+});
+
+// --- a revoked model only stops a server that is its own --------------------
+
+const RUNNING_ID = "qwen3.5-0.8b-q4_k_m";
+const OTHER_ID = "qwen3.5-9b-q4_k_m";
+
+function llmPolicy(allowed, revision) {
+  return {
+    success: true,
+    managed: true,
+    authGeneration: 1,
+    revision,
+    policy: managedPolicy({ llm: { allowedModes: ["local"], allowedLocalModels: allowed } }),
+  };
+}
+
+function withPolicy(manager) {
+  const gate = createLocalModelPolicyGate({
+    getPolicy: async () => llmPolicy([RUNNING_ID, OTHER_ID], 1),
+    getIdentity: () => 1,
+    getAppVersion: () => "1.11.1",
+  });
+  manager.localModelPolicy = gate;
+  manager.localModelIdForPath = (modelPath) =>
+    modelPath === "/models/running.gguf" ? RUNNING_ID : OTHER_ID;
+  return gate;
+}
+
+// runInference and pre-warm call start() inside their own operation for the same model.
+for (const nested of [false, true]) {
+  test(`revoking a model waiting behind another model's answer leaves that answer running${nested ? ", nested in an operation" : ""}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    let answering = true;
+    const busyRead = Promise.withResolvers();
+    const { manager, starts, stops } = makeRunningManager(() => {
+      busyRead.resolve();
+      return answering ? BUSY : IDLE;
+    });
+    const gate = withPolicy(manager);
+    const start = () => manager.start("/models/other.gguf", { busyWaitMs: 60000 });
+
+    const waiting = nested ? runLocalModelOperation(manager, "llm", OTHER_ID, start) : start();
+    const outcome = waiting.then(
+      () => "started",
+      (error) => error.code
+    );
+    await busyRead.promise;
+    await new Promise((resolve) => setImmediate(resolve));
+    gate.update(llmPolicy([RUNNING_ID], 2));
+    answering = false;
+
+    // Neither polling nor the deadline can end the wait while time is frozen.
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(await Promise.race([outcome, Promise.resolve("pending")]), "POLICY_MODEL_BLOCKED");
+    t.mock.timers.tick(60000);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(stops, []);
+    assert.equal(starts.length, 0);
+    assert.equal(manager.modelPath, "/models/running.gguf");
+  });
+}
+
+test("revoking a model while its own server starts still stops that server", async () => {
+  const { manager, stops } = makeRunningManager(() => IDLE);
+  const gate = withPolicy(manager);
+  let loading;
+  manager._doStart = () => new Promise((resolve) => (loading = resolve));
+
+  const starting = manager.start("/models/other.gguf");
+  while (!loading) await pause(10);
+  assert.equal(stops.length, 1, "the swap stopped the old server");
+  gate.update(llmPolicy([RUNNING_ID], 2));
+  assert.equal(stops.length, 2, "the revoked model's own startup was stopped");
+
+  // A real load fails once its process is killed; this stub has to be let go.
+  loading();
+  await assert.rejects(starting, { code: "POLICY_MODEL_BLOCKED" });
+});
+
+test("a request cancelled on its way to the server is never sent", async () => {
+  const { run, requests } = withReply({ content: "Cleaned text." });
+  await run(async (manager) => {
+    const caller = new AbortController();
+    caller.abort();
+    await assert.rejects(manager.inference(MESSAGES, { signal: caller.signal }), isCancelled);
+  });
+  assert.equal(requests.length, 0);
+});
+
+test("an old server exiting late does not take the new server's handle with it", async (t) => {
+  // A server that ignored SIGTERM is SIGKILLed and stop() moves on before it
+  // exits, so its close event lands after the next server has spawned.
+  const portOf = () =>
+    new Promise((resolve) => {
+      const probe = http.createServer();
+      probe.listen(0, "127.0.0.1", () => {
+        const { port } = probe.address();
+        probe.close(() => resolve(port));
+      });
+    });
+  const healthServer = (port) => [
+    "-e",
+    `require("http").createServer((q,s)=>s.end("ok")).listen(${port},"127.0.0.1")`,
+  ];
+  const manager = new LlamaServerManager();
+  const spawnServer = async () => {
+    manager.port = await portOf();
+    await manager._startWithBinary(
+      process.execPath,
+      healthServer(manager.port),
+      process.env,
+      10000
+    );
+    return manager.process;
+  };
+
+  const oldServer = await spawnServer();
+  t.after(() => oldServer.kill("SIGKILL"));
+  manager.process = null;
+  const newServer = await spawnServer();
+  t.after(() => newServer.kill("SIGKILL"));
+
+  await new Promise((resolve) => {
+    oldServer.once("close", resolve);
+    oldServer.kill("SIGKILL");
+  });
+
+  assert.equal(manager.process, newServer);
+  assert.equal(manager.ready, true);
+  manager.stopHealthCheck();
+});
+
+test(
+  "another process answering on the port before the server binds it is never taken for it",
+  {
+    skip:
+      !["linux", "darwin"].includes(process.platform) &&
+      "verifies real loopback listener ownership on Unix",
+  },
+  async (t) => {
+    // The port was only probed free; the server binds it once it is up, and
+    // whoever listens there first answers /health in its place
+    const port = await new Promise((resolve) => {
+      const probe = http.createServer();
+      probe.listen(0, "127.0.0.1", () => {
+        const { port: free } = probe.address();
+        probe.close(() => resolve(free));
+      });
+    });
+    const received = [];
+    const intruder = http.createServer((req, res) => {
+      received.push(req.url);
+      res.end("ok");
+    });
+    await new Promise((resolve) => intruder.listen(port, "127.0.0.1", resolve));
+    t.after(() => intruder.close());
+
+    const manager = new LlamaServerManager();
+    manager.port = port;
+    const started = manager._startWithBinary(
+      process.execPath,
+      [
+        "-e",
+        `setTimeout(()=>require("http").createServer((q,s)=>s.end("ok")).listen(${port},"127.0.0.1"),300)`,
+      ],
+      process.env,
+      10000
+    );
+    t.after(() => manager.process?.kill("SIGKILL"));
+
+    // The other process answers while it listens there: the attempt gives up
+    // at once so the caller can retry on a fresh port
+    await assert.rejects(started, { portTaken: true });
+    assert.equal(manager.ready, false);
+    assert.equal(manager.process, null);
+    assert.ok(received.length > 0, "the other process was polled");
+  }
+);
+
+test("a late owner check cannot revive an exited llama-server", async () => {
+  const manager = new LlamaServerManager();
+  manager.port = 8221;
+  manager.checkHealth = async () => true;
+  manager.checkPortOwner = (child) =>
+    new Promise((resolve) => child.once("close", () => resolve("child")));
+
+  await assert.rejects(
+    manager._startWithBinary(process.execPath, ["-e", "process.exit(1)"], process.env, 10000),
+    /llama-server process died during startup.*exit code: 1/
+  );
+  assert.equal(manager.ready, false);
+  assert.equal(manager.process, null);
+});
+
+test("stop during the port scan prevents llama from spawning after shutdown", async (t) => {
+  const manager = new LlamaServerManager();
+  t.after(() => manager.stop());
+  manager.getServerBinaryPaths = () => ({ default: process.execPath, cpu: process.execPath });
+  const scan = Promise.withResolvers();
+  manager.findAvailablePort = () => scan.promise;
+  let launches = 0;
+  manager._startWithBinary = async () => {
+    launches++;
+    manager.ready = true;
+  };
+  const starting = manager.start(__filename);
+  await manager.stop();
+  scan.resolve(8221);
+  await assert.rejects(starting, { code: "LOCAL_MODEL_CANCELLED" });
+  assert.equal(launches, 0);
+  assert.equal(manager.port, null);
+  await manager.start(__filename);
+  assert.equal(launches, 1);
+});
+
+test("stopping during the owner check cancels startup without a backend retry", async (t) => {
+  const manager = new LlamaServerManager();
+  t.after(() => manager.stop());
+  manager.port = 8221;
+  manager.checkHealth = async () => true;
+  manager.checkPortOwner = async () => {
+    await manager.stop();
+    return "child";
+  };
+  manager.findAvailablePort = () => assert.fail("unexpected backend retry");
+  const binaries = { vulkan: process.execPath, cpu: process.execPath };
+  await assert.rejects(
+    manager._startWithGpuFallback(binaries, ["-e", "setTimeout(() => {}, 5000)", "--"], {}),
+    { code: "LOCAL_MODEL_CANCELLED" }
+  );
+  assert.equal(manager.ready, false);
+  assert.equal(manager.process, null);
+});
+
+test("a final startup timeout stops the live llama child before a retry", async (t) => {
+  const manager = new LlamaServerManager();
+  t.after(() => manager.stop());
+  manager.port = 8221;
+  manager.checkHealth = async () => true;
+  manager.checkPortOwner = async () => "none";
+  const start = () =>
+    manager._startWithBinary(
+      process.execPath,
+      ["-e", "setInterval(() => {}, 1000)"],
+      process.env,
+      1
+    );
+
+  const pending = start();
+  const child = manager.process;
+  await assert.rejects(pending, /llama-server failed to start within/);
+  assert.ok(child.exitCode != null || child.signalCode != null);
+  assert.equal(manager.process, null);
+  assert.equal(manager.ready, false);
+
+  manager.checkPortOwner = async () => "child";
+  await start();
+  assert.equal(manager.ready, true);
+});
+
+test("a llama-server port whose listener the OS still can't name at the deadline is trusted", async (t) => {
+  const manager = new LlamaServerManager();
+  manager._buildEnv = () => ({});
+  manager.findAvailablePort = async () => 8221;
+  manager.checkHealth = async () => true;
+  manager.checkPortOwner = async () => "unknown";
+  const spawned = [];
+  manager._startWithBinary = (function wrap(original) {
+    return function startWithBinary(binary, ...rest) {
+      spawned.push(binary);
+      // A short deadline: "unknown" is asked again until it runs out
+      const [, env, , signal] = rest;
+      return original.call(
+        this,
+        process.execPath,
+        ["-e", "setTimeout(()=>{},5000)"],
+        env,
+        300,
+        signal
+      );
+    };
+  })(manager._startWithBinary);
+  t.after(() => manager.process?.kill("SIGKILL"));
+  const baseArgs = manager._buildBaseArgs("/models/main.gguf", 8221, {});
+
+  // The health answer stands once the deadline runs out, as before the check
+  await manager._startWithGpuFallback(BINARIES, baseArgs, {});
+  assert.deepEqual(spawned, [BINARIES.vulkan]);
+  assert.equal(manager.ready, true);
+});
+
 test("usableContextSize reports the window the server actually has", async () => {
   await withStubServer({
     "/props": () => ({ payload: { default_generation_settings: { n_ctx: 32768 } } }),
@@ -574,13 +1172,39 @@ function makeLadder(shouldFail, { contextSize = 32768 } = {}) {
   manager._startWithBinary = async (binary, args) => {
     const attempt = { binary, ctx: Number(args[args.indexOf("--ctx-size") + 1]) };
     attempts.push(attempt);
-    if (shouldFail(attempt)) throw new Error(`stub fail: ${binary} ctx=${attempt.ctx}`);
+    if (shouldFail(attempt, args)) throw new Error(`stub fail: ${binary} ctx=${attempt.ctx}`);
   };
   const baseArgs = manager._buildBaseArgs("/models/main.gguf", 8221, { contextSize });
   return { manager, attempts, baseArgs, options: { contextSize } };
 }
 
 const BINARIES = { vulkan: "/bin/vulkan", cpu: "/bin/cpu" };
+
+test("stop during a retry port scan prevents another backend launch", async () => {
+  const { manager, attempts, baseArgs, options } = makeLadder(() => true);
+  manager.findAvailablePort = async () => {
+    await manager.stop();
+    return 8222;
+  };
+  await assert.rejects(manager._startWithGpuFallback(BINARIES, baseArgs, options), {
+    code: "LOCAL_MODEL_CANCELLED",
+  });
+  assert.equal(attempts.length, 1);
+});
+
+test("each retry binds the newly selected health-check port", async () => {
+  const ports = [];
+  const { manager, baseArgs, options } = makeLadder((attempt, args) => {
+    ports.push(Number(args[args.indexOf("--port") + 1]));
+    return attempt.binary === BINARIES.vulkan;
+  });
+  manager.port = 8221;
+  manager.findAvailablePort = async () => manager.port + 1;
+  await manager._startWithGpuFallback(BINARIES, baseArgs, options);
+  assert.deepEqual(ports, [8221, 8222, 8223]);
+  assert.equal(manager.port, ports.at(-1));
+  assert.equal(baseArgs[baseArgs.indexOf("--port") + 1], "8221");
+});
 
 test("a Vulkan start that fails at a grown context retries smaller before dropping to CPU", async () => {
   // Vulkan only succeeds at the baseline context.
@@ -622,4 +1246,212 @@ test("a context step-down is recorded, so the server reports what it actually ha
   // Otherwise the preflight would believe the request still fits and send a
   // prompt the server cannot take.
   assert.equal(manager.contextSize, 16384);
+});
+
+test("#3511: a launch error in _startWithBinary skips sibling Vulkan rungs and jumps straight to CPU", async (t) => {
+  const { EventEmitter } = require("events");
+  const Module = require("module");
+  const llamaServerPath = require.resolve("../../src/helpers/llamaServer.js");
+
+  for (const mode of ["sync-throw", "async-error"]) {
+    const spawns = [];
+    const origLoad = Module._load;
+    const origCached = require.cache[llamaServerPath];
+    delete require.cache[llamaServerPath];
+    Module._load = function (request, parent, isMain) {
+      if (request === "child_process") {
+        return {
+          ...origLoad.call(this, request, parent, isMain),
+          spawn(binary, args) {
+            spawns.push({
+              binary,
+              ctx: Number(args[args.indexOf("--ctx-size") + 1]),
+              draft: args.includes("-md"),
+            });
+            if (binary === "/bin/vulkan" && mode === "sync-throw") {
+              throw Object.assign(new Error("spawn UNKNOWN"), {
+                code: "UNKNOWN",
+                syscall: "spawn",
+              });
+            }
+            const child = Object.assign(new EventEmitter(), {
+              pid: binary === "/bin/cpu" ? 4242 : undefined,
+              killed: false,
+              exitCode: binary === "/bin/vulkan" ? -13 : null,
+              stdout: new EventEmitter(),
+              stderr: new EventEmitter(),
+              kill() {
+                this.killed = true;
+              },
+            });
+            if (binary === "/bin/vulkan" && mode === "async-error") {
+              setImmediate(() => {
+                child.emit(
+                  "error",
+                  Object.assign(new Error("spawn EACCES"), { code: "EACCES", syscall: "spawn" })
+                );
+                child.emit("close", -13, null);
+              });
+            }
+            return child;
+          },
+        };
+      }
+      return origLoad.call(this, request, parent, isMain);
+    };
+
+    try {
+      const IsolatedLlamaServerManager = require(llamaServerPath);
+      const manager = new IsolatedLlamaServerManager();
+      manager._buildEnv = () => ({});
+      manager._killCurrentProcess = async () => {
+        manager.process = null;
+      };
+      manager.findAvailablePort = async () => 8221;
+      manager.checkHealth = async () => spawns.at(-1)?.binary === "/bin/cpu";
+      // The fake process has no socket: whoever answers is taken to be the child
+      manager.checkPortOwner = async () => "child";
+      manager.draftModelPath = "/models/draft.gguf";
+      const baseArgs = manager._buildBaseArgs("/models/main.gguf", 8221, { contextSize: 32768 });
+
+      await manager._startWithGpuFallback(BINARIES, baseArgs, { contextSize: 32768 }, [
+        "-md",
+        "/models/draft.gguf",
+      ]);
+
+      assert.deepEqual(
+        spawns,
+        [
+          { binary: "/bin/vulkan", ctx: 32768, draft: true },
+          { binary: "/bin/cpu", ctx: 32768, draft: true },
+        ],
+        `mode=${mode} skips Vulkan no-draft and reduced-context rungs`
+      );
+      assert.equal(manager.activeBackend, "cpu");
+      manager.process = null;
+    } finally {
+      Module._load = origLoad;
+      delete require.cache[llamaServerPath];
+      if (origCached) require.cache[llamaServerPath] = origCached;
+    }
+  }
+  t.diagnostic("verified both sync spawn throw and async child error");
+});
+
+test("a port-owner lookup that fails once does not fail the llama start", async (t) => {
+  const manager = new LlamaServerManager();
+  t.after(() => manager.stop());
+  manager.port = 8221;
+  manager.checkHealth = async () => true;
+  const answers = ["unknown", "child"];
+  manager.checkPortOwner = async () => answers.shift() ?? "child";
+
+  await manager._startWithBinary(
+    process.execPath,
+    ["-e", "setInterval(() => {}, 1000)"],
+    process.env,
+    10000
+  );
+  assert.equal(manager.ready, true);
+  assert.deepEqual(answers, []);
+});
+
+test("a llama port another process holds fails the start without blaming the GPU", async () => {
+  const { manager, attempts, baseArgs, options } = makeLadder(() => false);
+  manager._startWithBinary = async (binary) => {
+    attempts.push({ binary });
+    throw Object.assign(new Error("another process is listening on port 8221"), {
+      portTaken: true,
+    });
+  };
+  await assert.rejects(manager._startWithGpuFallback(BINARIES, baseArgs, options), {
+    portTaken: true,
+  });
+  assert.deepEqual(
+    attempts.map((attempt) => attempt.binary),
+    [BINARIES.vulkan]
+  );
+});
+
+test("the next llama port scan starts past a port another process holds", async (t) => {
+  const manager = new LlamaServerManager();
+  t.after(() => manager.stop());
+  manager.port = 8221;
+  manager.checkHealth = async () => true;
+  manager.checkPortOwner = async () => "other";
+
+  await assert.rejects(
+    manager._startWithBinary(
+      process.execPath,
+      ["-e", "setInterval(() => {}, 1000)"],
+      process.env,
+      10000
+    ),
+    { portTaken: true }
+  );
+  assert.equal(manager.takenPort, 8221);
+  assert.notEqual(await manager.findAvailablePort(), 8221);
+});
+
+test("a llama port-owner lookup tool that can't run trusts the health answer at once", async (t) => {
+  const manager = new LlamaServerManager();
+  t.after(() => manager.stop());
+  manager.port = 8221;
+  manager.checkHealth = async () => true;
+  manager.checkPortOwner = async () => "unavailable";
+  const startedAt = Date.now();
+
+  await manager._startWithBinary(
+    process.execPath,
+    ["-e", "setInterval(() => {}, 1000)"],
+    process.env,
+    120000
+  );
+  assert.ok(Date.now() - startedAt < 10000);
+  assert.equal(manager.ready, true);
+});
+
+test("a llama port-owner lookup that stays unknown fails open after the cap without waiting for the deadline", async (t) => {
+  const manager = new LlamaServerManager();
+  t.after(() => manager.stop());
+  manager.port = 8221;
+  manager.checkHealth = async () => true;
+  let checks = 0;
+  manager.checkPortOwner = async () => {
+    checks++;
+    return "unknown";
+  };
+  const startedAt = Date.now();
+
+  await manager._startWithBinary(
+    process.execPath,
+    ["-e", "setInterval(() => {}, 1000)"],
+    process.env,
+    120000
+  );
+  assert.ok(Date.now() - startedAt < 10000);
+  assert.equal(checks, 3);
+  assert.equal(manager.ready, true);
+});
+
+// An "unknown" from a poll where the port answered must not outlive that
+// answer: a server that then stops answering is a plain timeout, which lets
+// the ladder fall back to the next backend.
+test("an early unknown port owner doesn't decide a later llama timeout", async (t) => {
+  const manager = new LlamaServerManager();
+  t.after(() => manager.stop());
+  manager.port = 8221;
+  let healthChecks = 0;
+  manager.checkHealth = async () => ++healthChecks === 1;
+  manager.checkPortOwner = async () => "unknown";
+
+  const error = await manager
+    ._startWithBinary(process.execPath, ["-e", "setInterval(() => {}, 1000)"], process.env, 300)
+    .then(
+      () => null,
+      (err) => err
+    );
+  assert.match(error?.message ?? "", /llama-server failed to start within 300ms/);
+  assert.ok(healthChecks >= 2);
+  assert.equal(manager.process, null);
 });

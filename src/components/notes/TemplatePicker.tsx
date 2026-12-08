@@ -103,7 +103,10 @@ export default function TemplatePicker({
                   <RefreshCw size={12} className="shrink-0 text-primary/50" />
                 </Tooltip>
               )}
-              <Check size={12} className={cn("shrink-0 text-accent-solid", !isCurrent && "invisible")} />
+              <Check
+                size={12}
+                className={cn("shrink-0 text-accent-solid", !isCurrent && "invisible")}
+              />
             </DropdownMenuItem>
           );
         })}
@@ -133,7 +136,10 @@ export default function TemplatePicker({
                   </span>
                   <Check
                     size={12}
-                    className={cn("shrink-0 text-accent-solid", code !== summaryLanguage && "invisible")}
+                    className={cn(
+                      "shrink-0 text-accent-solid",
+                      code !== summaryLanguage && "invisible"
+                    )}
                   />
                 </DropdownMenuItem>
               ))}

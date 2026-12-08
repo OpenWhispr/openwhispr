@@ -722,6 +722,8 @@ test("material with nothing to summarize leaves the note as it was and says so",
     "```markdown\nNOTHING_TO_SUMMARIZE\n```",
     "Only greetings were exchanged.\n\nNOTHING_TO_SUMMARIZE",
     "<think>Just hellos.</think>\nNOTHING_TO_SUMMARIZE",
+    // Gemma 4 E4B without thinking spells it this way for an empty recording.
+    "Nothing_TO_SUMMARIZE",
   ];
   for (const [index, reply] of replies.entries()) {
     const noteId = 18 + index;
@@ -888,4 +890,259 @@ test("a summary is written in the run's language, else the Summary language sett
   }
   assert.match(runs[0][2], /in French, including the section headings/);
   assert.match(runs[2][2], /If the material has no clear language, write in German\./);
+});
+
+test("managed note settings avoid personal keys and an unavailable connection explains the policy", async (t) => {
+  const { managedPolicy } = require("../helpers/harness/policyFixtures");
+  const { store, calls, updates, vite } = await loadStore(t);
+  const { useSettingsStore, selectResolvedLLMConfig, selectResolvedNoteFormatting } =
+    await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  usePolicyStore.setState({
+    status: "managed",
+    appVersion: "1.12.3",
+    policy: managedPolicy({
+      llm: { allowedModes: ["enterprise"], allowedEnterpriseProviders: ["anthropic"] },
+    }),
+  });
+  const scopes = [
+    "dictationCleanup",
+    "dictationAgent",
+    "noteFormatting",
+    "chatIntelligence",
+    "dictationTranslation",
+  ];
+  useEnterpriseIdentityStore.setState({
+    accountId: "owner-a",
+    workspaceId: "a",
+    authGeneration: 1,
+    status: "ready",
+    config: {
+      workspaceId: "a",
+      generation: 1,
+      providers: [
+        {
+          provider: "anthropic",
+          mode: "managed_required",
+          allowManualSetup: false,
+          version: 1,
+          config: {
+            allowedModels: ["managed"],
+            scopeDefaults: Object.fromEntries(scopes.map((scope) => [scope, "managed"])),
+          },
+        },
+      ],
+    },
+  });
+  const settings = new Proxy(useSettingsStore.getState(), {
+    get(target, key) {
+      if (typeof key === "string" && /CustomApiKey|CloudBaseUrl|RemoteUrl/.test(key))
+        assert.fail("Read personal setting: " + key);
+      return Reflect.get(target, key);
+    },
+  });
+  for (const scope of [...scopes, "dictationAgentVision"]) {
+    assert.equal(selectResolvedLLMConfig(settings, scope).model, "managed");
+  }
+  assert.equal(selectResolvedNoteFormatting(settings).customApiKey, "");
+  useEnterpriseIdentityStore.setState({ config: null });
+  assert.equal(selectResolvedLLMConfig(settings, "noteFormatting").model, "");
+  store.runBackgroundAction(
+    401,
+    "Retain the original transcript",
+    "hash",
+    ACTION,
+    { modelId: "", isCloudMode: false, isMeetingNote: true },
+    LABELS
+  );
+  const [error] = store.consumeErrorEvents();
+  assert.equal(error.messageKey, "common.managedConfigUnavailable");
+  assert.equal(error.settingsTarget, undefined);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(updates, []);
+});
+
+test("a managed route change cancels a pending summary before title generation and persistence", async (t) => {
+  const { store, calls, updates, vite } = await loadStore(t);
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  useEnterpriseIdentityStore.setState({
+    accountId: "owner",
+    workspaceId: "a",
+    authGeneration: 1,
+    managedScopes: ["noteFormatting"],
+  });
+  let finish;
+  globalThis.__processTextResult = new Promise((resolve) => {
+    finish = resolve;
+  });
+  store.runBackgroundAction(
+    402,
+    "Workspace A transcript",
+    "hash",
+    ACTION,
+    { modelId: "m", isCloudMode: false, allowTitleGeneration: true },
+    LABELS
+  );
+  await waitFor(() => calls.length === 1, "summary request");
+  useEnterpriseIdentityStore.setState({ workspaceId: "b" });
+  finish("Workspace A summary");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(globalThis.__titleRequests, 0);
+  assert.deepEqual(updates, []);
+  assert.deepEqual(store.consumeAppliedEvents(), []);
+  const notices = store.consumeErrorEvents();
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].notice, true);
+  assert.equal(store.useActionProcessingStore.getState().noteStates[402], undefined);
+});
+
+test("the note database write uses the account guard captured before summary inference", async (t) => {
+  const { store, calls } = await loadStore(t);
+  const guard = { accountId: "owner-a", authGeneration: 3 };
+  let checkCount = 0;
+  globalThis.window.electronAPI.getNoteWriteGuard = async () => {
+    assert.equal(calls.length, 0);
+    checkCount++;
+    return guard;
+  };
+  let received;
+  globalThis.window.electronAPI.updateNote = async (_id, _updates, options) => {
+    received = options;
+    return { success: true };
+  };
+  store.runBackgroundAction(
+    403,
+    "A note",
+    "hash",
+    ACTION,
+    { modelId: "m", isCloudMode: false },
+    LABELS
+  );
+  await waitFor(() => received, "guarded note update");
+  assert.equal(checkCount, 1);
+  assert.deepEqual(received, { writeGuard: { ...guard, allowTokenRotation: true } });
+});
+
+test("switching enterpriseSetupMode from auto to manual cancels a running optional managed summary", async (t) => {
+  const { store, calls, updates, vite } = await loadStore(t);
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({ enterpriseSetupMode: "auto" });
+  useEnterpriseIdentityStore.setState({
+    accountId: "owner",
+    workspaceId: "a",
+    authGeneration: 1,
+    status: "ready",
+    managedScopes: ["noteFormatting"],
+    config: {
+      workspaceId: "a",
+      generation: 1,
+      providers: [
+        {
+          provider: "anthropic",
+          mode: "managed_default",
+          allowManualSetup: true,
+          version: 1,
+          config: {
+            allowedModels: ["claude-haiku-4-5"],
+            scopeDefaults: { noteFormatting: "claude-haiku-4-5" },
+          },
+        },
+      ],
+    },
+  });
+  let finish;
+  globalThis.__processTextResult = new Promise((resolve) => {
+    finish = resolve;
+  });
+  store.runBackgroundAction(
+    404,
+    "Optional managed note",
+    "hash",
+    ACTION,
+    { modelId: "claude-haiku-4-5", isCloudMode: false, allowTitleGeneration: true },
+    LABELS
+  );
+  await waitFor(() => calls.length === 1, "summary request");
+  useSettingsStore.setState({ enterpriseSetupMode: "manual" });
+  finish("Workspace A summary");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(globalThis.__titleRequests, 0);
+  assert.deepEqual(updates, []);
+});
+
+test("a cancel landing concurrently with a committed updateNote still emits Undo", async (t) => {
+  const { store } = await loadStore(t);
+  let resolveUpdate;
+  globalThis.window.electronAPI.updateNote = () =>
+    new Promise((resolve) => {
+      resolveUpdate = () => resolve({ success: true });
+    });
+  store.runBackgroundAction(
+    405,
+    "Note content",
+    "hash",
+    ACTION,
+    { modelId: "m", isCloudMode: false },
+    LABELS
+  );
+  await waitFor(() => resolveUpdate, "updateNote started");
+  store.cancelAction(405);
+  resolveUpdate();
+  await waitFor(() => store.useActionProcessingStore.getState().appliedEvents.length > 0, "Undo");
+  assert.equal(store.consumeAppliedEvents()[0].noteId, 405);
+});
+
+test("routine same-account token rotation keeps personal note summaries running while sign-out cancels with notice", async (t) => {
+  const { store, calls, updates, vite } = await loadStore(t);
+  const auth = await vite.ssrLoadModule("/lib/authRequestContext.ts");
+  auth.observeAuthTokenStateEvent({ generation: 1, hasToken: true });
+  let finish;
+  globalThis.__processTextResult = new Promise((resolve) => {
+    finish = resolve;
+  });
+  store.runBackgroundAction(
+    406,
+    "Personal note",
+    "hash",
+    ACTION,
+    { modelId: "m", isCloudMode: false },
+    LABELS
+  );
+  await waitFor(() => calls.length === 1, "summary request started");
+  // Same-account JWT refresh bumps generation while keeping hasToken: true.
+  auth.observeAuthTokenStateEvent({ generation: 2, hasToken: true });
+  finish("# Notes\n- survived token rotation");
+  await waitFor(() => updates.length > 0, "summary persisted after token rotation");
+  assert.equal(updates[0].payload.enhanced_content, "# Notes\n- survived token rotation");
+
+  // Signing out cancels an in-flight summary and emits a user-visible notice.
+  let finishSecond;
+  globalThis.__processTextResult = new Promise((resolve) => {
+    finishSecond = resolve;
+  });
+  store.runBackgroundAction(
+    407,
+    "Personal note 2",
+    "hash",
+    ACTION,
+    { modelId: "m", isCloudMode: false },
+    LABELS
+  );
+  await waitFor(() => calls.length === 2, "second summary started");
+  auth.observeAuthTokenStateEvent({ generation: 3, hasToken: false });
+  finishSecond("# Notes\n- should not save");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(updates.length, 1);
+  const notices = store.consumeErrorEvents();
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].messageKey, "common.policyAccountChanged");
+  assert.equal(notices[0].notice, true);
 });

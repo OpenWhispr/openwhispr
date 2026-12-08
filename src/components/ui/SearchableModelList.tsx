@@ -7,8 +7,7 @@ import { ModelCard, type ModelCardOption } from "./ModelCardList";
 import { getRemoteProviderIcon } from "../../utils/providerIcons";
 import { LIST_SEARCH_THRESHOLD } from "../../config/constants";
 
-// Above this count, OpenAICompatiblePanel switches from the plain list to this
-// searchable/grouped/virtualized variant.
+// Unranked lists switch to this searchable/grouped/virtualized variant above this count.
 export const MODEL_SEARCH_THRESHOLD = LIST_SEARCH_THRESHOLD;
 
 const OTHER_GROUP = "__other";
@@ -53,12 +52,15 @@ interface SearchableModelListProps {
   models: ModelCardOption[];
   selectedModel: string;
   onModelSelect: (modelId: string) => void;
+  // Models follow this ranking; larger provider groups come first.
+  modelRanking?: readonly string[];
 }
 
 export default function SearchableModelList({
   models,
   selectedModel,
   onModelSelect,
+  modelRanking,
 }: SearchableModelListProps) {
   const { t } = useTranslation();
   const listboxId = useId();
@@ -73,12 +75,14 @@ export default function SearchableModelList({
   );
 
   const { rows, matchCount } = useMemo(() => {
+    const rankOf = (model: ModelCardOption) => modelRanking?.indexOf(model.value) ?? -1;
+    const pinSelection = selectedOption && (!modelRanking || rankOf(selectedOption) === -1);
     const groups = new Map<string, ModelCardOption[]>();
     const seen = new Set<string>();
     for (const model of models) {
-      if (model.value === selectedModel) continue; // pinned separately
+      if (pinSelection && model.value === selectedModel) continue;
+      if (modelRanking && rankOf(model) === -1) continue;
       if (seen.has(model.value)) continue;
-      if (normalizedQuery && !matchesQuery(model, normalizedQuery)) continue;
       seen.add(model.value);
       const prefix = model.group ?? providerPrefix(model.value);
       const key = prefix ? prefix.replace(/^~/, "").toLowerCase() : OTHER_GROUP;
@@ -87,15 +91,29 @@ export default function SearchableModelList({
       else groups.set(key, [model]);
     }
 
+    // Keep providers with fewer than three recommendations together, before search.
+    if (modelRanking) {
+      for (const [key, bucket] of groups) {
+        if (key === OTHER_GROUP || bucket.length >= 3) continue;
+        const others = groups.get(OTHER_GROUP);
+        if (others) others.push(...bucket);
+        else groups.set(OTHER_GROUP, bucket);
+        groups.delete(key);
+      }
+    }
     const sortedKeys = [...groups.keys()].sort((a, b) => {
       if (a === OTHER_GROUP) return 1;
       if (b === OTHER_GROUP) return -1;
+      if (modelRanking) {
+        const difference = groups.get(b)!.length - groups.get(a)!.length;
+        if (difference !== 0) return difference;
+      }
       return a.localeCompare(b);
     });
 
     const result: Row[] = [];
     let matched = 0;
-    if (selectedOption) {
+    if (pinSelection) {
       result.push({
         type: "header",
         key: SELECTED_GROUP,
@@ -109,7 +127,11 @@ export default function SearchableModelList({
       });
     }
     for (const key of sortedKeys) {
-      const bucket = groups.get(key)!.sort((a, b) => a.label.localeCompare(b.label));
+      const bucket = groups
+        .get(key)!
+        .filter((model) => !normalizedQuery || matchesQuery(model, normalizedQuery))
+        .sort((a, b) => (modelRanking ? rankOf(a) - rankOf(b) : a.label.localeCompare(b.label)));
+      if (bucket.length === 0) continue;
       result.push({
         type: "header",
         key: `g:${key}`,
@@ -117,12 +139,16 @@ export default function SearchableModelList({
         count: bucket.length,
       });
       for (const model of bucket) {
-        result.push({ type: "model", key: `m:${model.value}`, data: toDisplayOption(model, true) });
+        result.push({
+          type: "model",
+          key: `m:${model.value}`,
+          data: toDisplayOption(model, key !== OTHER_GROUP),
+        });
         matched += 1;
       }
     }
     return { rows: result, matchCount: matched };
-  }, [models, selectedModel, selectedOption, normalizedQuery, t]);
+  }, [models, modelRanking, selectedModel, selectedOption, normalizedQuery, t]);
 
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -184,7 +210,7 @@ export default function SearchableModelList({
       <div dir="ltr" className="relative">
         <Search
           size={14}
-          className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground/70 pointer-events-none"
+          className="absolute left-2.5 top-1/2 -translate-y-1/2 text-secondary/70 pointer-events-none"
         />
         <Input
           dir="ltr"
@@ -227,10 +253,10 @@ export default function SearchableModelList({
                 >
                   {row.type === "header" ? (
                     <div className="flex items-center gap-1.5 px-0.5 pt-2 pb-1">
-                      <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground/70">
+                      <span className="text-[11px] font-medium uppercase tracking-wide text-secondary/70">
                         {row.label}
                       </span>
-                      <span className="text-[11px] text-muted-foreground/70 tabular-nums">
+                      <span className="text-[11px] text-secondary/70 tabular-nums">
                         {row.count}
                       </span>
                     </div>
@@ -239,7 +265,7 @@ export default function SearchableModelList({
                       id={`${listboxId}-${row.data.value}`}
                       role="option"
                       aria-selected={row.data.value === selectedModel}
-                      className={`pb-0.5 rounded-md ${isActive ? "ring-1 ring-primary/50" : ""}`}
+                      className={`pb-0.5 rounded-md ${isActive ? "ring-1 ring-brand-solid/50" : ""}`}
                     >
                       <ModelCard
                         model={row.data}
@@ -257,7 +283,7 @@ export default function SearchableModelList({
       )}
 
       {showEmpty && (
-        <p className="text-xs text-muted-foreground py-3 text-center">
+        <p className="text-xs text-secondary py-3 text-center">
           {t("reasoning.custom.noSearchResults", { query: query.trim() })}
         </p>
       )}

@@ -38,8 +38,12 @@ jest.mock('@/lib/chat/runChatTurn', () => ({ runChatTurn: jest.fn() }));
 jest.mock('@/lib/calendar/meetingSuggestions', () => ({
   getMeetingCalendarEventSuggestions: () => mockEvents,
 }));
+const mockCalendarState = { accountRevision: 0, accounts: [], load: async () => undefined };
 jest.mock('@/store/useGoogleCalendarStore', () => ({
-  useGoogleCalendarStore: { getState: () => ({ accounts: [], load: async () => undefined }) },
+  useGoogleCalendarStore: Object.assign(
+    (selector: (state: unknown) => unknown) => selector(mockCalendarState),
+    { getState: () => mockCalendarState },
+  ),
 }));
 jest.mock('@/hooks/useChatSendGate', () => ({
   useChatSendGate: () => ({
@@ -199,6 +203,24 @@ describe('ChatHomeScreen', () => {
     };
     const signedIn = await renderHome();
     expect(signedIn.getByText('Hi Ada, ask anything')).toBeTruthy();
+  });
+
+  it('drops meeting suggestions on account switch while Chat stays mounted', async () => {
+    mockEvents = [
+      {
+        summary: 'Only mine',
+        startAt: new Date().toISOString(),
+        endAt: new Date(Date.now() + 60_000).toISOString(),
+        attendeesJson: JSON.stringify([{ email: 'sam@example.com' }]),
+      },
+    ];
+    const screen = await renderHome();
+    expect(screen.getByText('Prep me for Only mine')).toBeTruthy();
+    mockEvents = [];
+    mockCalendarState.accountRevision += 1;
+    screen.rerender(<ChatHomeScreen />);
+    expect(screen.queryByText('Prep me for Only mine')).toBeNull();
+    await act(async () => undefined);
   });
 
   it('sends a typed question and opens its chat', async () => {

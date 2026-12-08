@@ -70,6 +70,89 @@ const GROQ_CONFIG = { systemPrompt: "Answer the user." };
 // Tool steps a turn may take before it has to answer.
 const STEP_CAP = 20;
 
+for (const provider of ["local", "lan"]) {
+  test(`${provider} no-tools streaming reports the provider's actual completion`, async (t) => {
+    const { reasoningService } = await loadReasoningService(t, {
+      electronAPI: { llamaServerStart: async () => ({ success: true, port: 11434 }) },
+    });
+    const cases = [
+      { name: "complete", finishReason: "stop", expected: "stop", done: true },
+      { name: "truncated", finishReason: "length", expected: "length", done: true },
+      { name: "done without completion", expected: "unknown", done: true },
+      { name: "EOF without completion", expected: "unknown" },
+      { name: "text final frame at EOF", expected: "unknown", noNewline: true },
+      { name: "final frame at EOF", finishReason: "stop", expected: "stop", noNewline: true },
+      {
+        name: "truncated final frame at EOF",
+        finishReason: "length",
+        expected: "length",
+        noNewline: true,
+      },
+    ];
+    const response = (scenario) => {
+      const parts = [groqChunk({ content: "Reply" })];
+      if (scenario.finishReason) parts.push(groqChunk({}, scenario.finishReason));
+      const frames = parts.map((chunk) => `data: ${JSON.stringify(chunk)}`).join("\n\n");
+      return new Response(
+        frames + (scenario.noNewline ? "" : "\n\n") + (scenario.done ? "data: [DONE]\n\n" : ""),
+        { status: 200, headers: { "content-type": "text/event-stream" } }
+      );
+    };
+    const interrupted = response({});
+    stubFetch(t, [
+      ...[...cases, {}].map((scenario) => () => response(scenario)),
+      () => interrupted,
+    ]);
+    const config = {
+      systemPrompt: "Answer the user.",
+      ...(provider === "lan" ? { lanUrl: "http://127.0.0.1:11434/v1" } : {}),
+    };
+    for (const scenario of cases) {
+      const chunks = await collect(
+        reasoningService.processTextStreamingAI(
+          [{ role: "user", content: "Reply" }],
+          "qwen3.5-2b-q4_k_m",
+          provider,
+          config
+        )
+      );
+      assert.equal(
+        chunks
+          .filter((chunk) => chunk.type === "content")
+          .map((chunk) => chunk.text)
+          .join(""),
+        "Reply"
+      );
+      assert.deepEqual(
+        chunks.at(-1),
+        { type: "done", finishReason: scenario.expected },
+        scenario.name
+      );
+    }
+    assert.deepEqual(
+      await collect(
+        reasoningService.processTextStreaming(
+          [{ role: "user", content: "Reply" }],
+          "qwen3.5-2b-q4_k_m",
+          provider,
+          config
+        )
+      ),
+      ["Reply"],
+      "the existing text-only API still keeps streamed text without finish metadata"
+    );
+    const interruptedStream = reasoningService.processTextStreamingAI(
+      [{ role: "user", content: "Reply" }],
+      "qwen3.5-2b-q4_k_m",
+      provider,
+      config
+    );
+    assert.deepEqual((await interruptedStream.next()).value, { type: "content", text: "Reply" });
+    await interruptedStream.return();
+    assert.equal(interrupted.body.locked, false, "early consumer return still releases the reader");
+  });
+}
+
 test("Groq reasoning streams as reasoning, apart from the answer", async (t) => {
   const { reasoningService } = await loadReasoningService(t, {
     electronAPI: { getGroqKey: async () => "gsk_test" },
@@ -316,9 +399,19 @@ function cloudBridge() {
       onAgentStreamError: (cb) => ((listeners.error = cb), () => {}),
       onAgentStreamEnd: (cb) => ((listeners.end = cb), () => {}),
     },
-    step(chunks) {
+    chunk(chunk) {
+      const [requestId] = startCalls.at(-1);
+      listeners.chunk({ requestId, chunk });
+    },
+    step(
+      chunks,
+      finishReason = chunks.some((chunk) => chunk.type === "tool_call") ? "tool-calls" : "stop"
+    ) {
       const [requestId] = startCalls.at(-1);
       for (const chunk of chunks) listeners.chunk({ requestId, chunk });
+      if (finishReason !== null) {
+        listeners.chunk({ requestId, chunk: { type: "done", finishReason } });
+      }
       listeners.end({ requestId });
     },
     fail(error) {
@@ -329,6 +422,187 @@ function cloudBridge() {
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("cloud streaming preserves completion and never executes incomplete tool steps", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  for (const finishReason of ["stop", "length", "content-filter", "unknown", "error", null]) {
+    const output = collect(
+      reasoningService.processTextStreamingCloud([{ role: "user", content: "Reply" }], {
+        systemPrompt: "Answer.",
+      })
+    );
+    await settle();
+    bridge.step([{ type: "content", text: "Monday works" }], finishReason);
+    assert.deepEqual((await output).at(-1), {
+      type: "done",
+      finishReason: finishReason ?? "unknown",
+    });
+  }
+  for (const finishReason of ["length", "unknown", null]) {
+    let executed = false;
+    const output = collect(
+      reasoningService.processTextStreamingCloud([{ role: "user", content: "Update my note" }], {
+        systemPrompt: "Answer.",
+        tools: [{ name: "update_note", description: "Update", parameters: {} }],
+        executeToolCall: async () => {
+          executed = true;
+          return { data: "ok", displayText: "ok" };
+        },
+      })
+    );
+    const rejected = assert.rejects(output, /before tool calls completed/);
+    await settle();
+    bridge.step(
+      [{ type: "tool_call", id: "c1", name: "update_note", arguments: "{}" }],
+      finishReason
+    );
+    // End a wrongly-started next step too, so the regression fails instead of hanging.
+    await settle();
+    if (executed) bridge.step([{ type: "content", text: "Done" }]);
+    await rejected;
+    assert.equal(executed, false);
+  }
+});
+
+test("cloud streaming rejects in-band errors instead of completing partial text", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const output = collect(
+    reasoningService.processTextStreamingCloud([{ role: "user", content: "Reply" }], {
+      systemPrompt: "Answer.",
+    })
+  );
+  const rejected = assert.rejects(output, /Stream interrupted/);
+  await settle();
+  bridge.step(
+    [
+      { type: "content", text: "Monday works, but please bring the" },
+      { type: "error", message: "Stream interrupted" },
+    ],
+    null
+  );
+  await rejected;
+});
+
+test("an initial cloud screenshot failure retries once without the image and keeps tool context", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const tools = [{ name: "lookup", description: "Look up", parameters: {} }];
+  let executions = 0;
+  const output = collect(
+    reasoningService.processTextStreamingCloud(
+      [
+        { role: "system", content: "Answer with the screen." },
+        { role: "user", content: "Check" },
+      ],
+      {
+        systemPrompt: "Answer with the screen.",
+        textOnlySystemPrompt: "Answer without the screen.",
+        screenContext: { data: "image", mediaType: "image/jpeg" },
+        tools,
+        executeToolCall: async () => {
+          executions++;
+          return { data: "result", displayText: "Found it" };
+        },
+      }
+    )
+  );
+  // Attach immediately so a missing retry is reported as an assertion, not an unhandled rejection.
+  const settled = output.then(
+    (chunks) => ({ chunks }),
+    (error) => ({ error })
+  );
+  await settle();
+  bridge.fail("Vision request failed");
+  await settle();
+  assert.equal(bridge.startCalls.length, 2);
+  assert.deepEqual(bridge.startCalls[1][1], [{ role: "user", content: "Check" }]);
+  assert.equal(bridge.startCalls[1][2].screenContext, undefined);
+  assert.equal(bridge.startCalls[1][2].systemPrompt, "Answer without the screen.");
+  assert.deepEqual(bridge.startCalls[1][2].tools, tools);
+  bridge.step([{ type: "tool_call", id: "c1", name: "lookup", arguments: "{}" }]);
+  await settle();
+  assert.equal(bridge.startCalls.length, 3);
+  assert.equal(bridge.startCalls[2][2].screenContext, undefined);
+  assert.equal(bridge.startCalls[2][2].systemPrompt, "Answer without the screen.");
+  assert.equal(bridge.startCalls[2][1].at(-1).role, "tool");
+  bridge.step([{ type: "content", text: "Here is the result." }]);
+  assert.equal((await settled).chunks.at(-1).finishReason, "stop");
+  assert.equal(executions, 1);
+});
+
+test("cloud screenshot recovery never replays emitted content, tool calls, later steps or cancellation", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  for (const scenario of [
+    "retry fails",
+    "content",
+    "tool call",
+    "later step",
+    "cancel",
+    "no image",
+  ]) {
+    const controller = new AbortController();
+    const before = bridge.startCalls.length;
+    let executions = 0;
+    const output = collect(
+      reasoningService.processTextStreamingCloud(
+        [{ role: "user", content: "Check" }],
+        {
+          systemPrompt: "Answer.",
+          textOnlySystemPrompt: "Text answer.",
+          ...(scenario === "no image"
+            ? {}
+            : { screenContext: { data: "image", mediaType: "image/jpeg" } }),
+          tools: [{ name: "lookup", description: "Look up", parameters: {} }],
+          executeToolCall: async () => {
+            executions++;
+            return { data: "ok", displayText: "ok" };
+          },
+        },
+        controller.signal
+      )
+    );
+    const settled = output.then(
+      (chunks) => ({ chunks }),
+      (error) => ({ error })
+    );
+    await settle();
+    if (scenario === "later step") {
+      bridge.step([{ type: "tool_call", id: "c1", name: "lookup", arguments: "{}" }]);
+      await settle();
+      bridge.fail("Stream interrupted");
+    } else if (scenario === "cancel") {
+      controller.abort();
+    } else if (scenario === "content" || scenario === "tool call") {
+      bridge.step(
+        [
+          scenario === "content"
+            ? { type: "content", text: "Partial" }
+            : { type: "tool_call", id: "c1", name: "lookup", arguments: "{}" },
+          { type: "error", message: "Stream interrupted" },
+        ],
+        null
+      );
+    } else {
+      bridge.fail("Stream interrupted");
+      await settle();
+      if (scenario === "retry fails" && bridge.startCalls.length === before + 2) {
+        bridge.fail("Stream interrupted");
+      }
+    }
+    const result = await settled;
+    assert.equal(
+      bridge.startCalls.length - before,
+      scenario === "retry fails" || scenario === "later step" ? 2 : 1,
+      scenario
+    );
+    assert.equal(executions, scenario === "later step" ? 1 : 0, scenario);
+    if (scenario === "cancel") assert.equal(result.chunks.at(-1).finishReason, "abort");
+    else assert.match(result.error?.message ?? "", /Stream interrupted/, scenario);
+  }
+});
 
 test("the cloud loop keeps a step's text for the next step and flags a throwing tool", async (t) => {
   const bridge = cloudBridge();
@@ -364,30 +638,6 @@ test("the cloud loop keeps a step's text for the next step and flags a throwing 
   const result = chunks.find((chunk) => chunk.type === "tool_result");
   assert.equal(result.isError, true);
   assert.deepEqual(chunks.at(-1), { type: "done", finishReason: "stop" });
-});
-
-test("a question about the screen is one Cloud request with the screenshot and no tools", async (t) => {
-  const bridge = cloudBridge();
-  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
-  const answer = reasoningService.askAboutScreen(
-    "What does the error say?",
-    { data: "SCREEN", mediaType: "image/jpeg" },
-    "Describe the screen."
-  );
-  await settle();
-  bridge.step([
-    { type: "content", text: "It says " },
-    { type: "content", text: "ECONNREFUSED." },
-  ]);
-
-  assert.equal(await answer, "It says ECONNREFUSED.");
-  assert.equal(bridge.startCalls.length, 1);
-  const [, messages, options] = bridge.startCalls[0];
-  assert.deepEqual(messages, [{ role: "user", content: "What does the error say?" }]);
-  assert.deepEqual(options, {
-    systemPrompt: "Describe the screen.",
-    screenContext: { data: "SCREEN", mediaType: "image/jpeg" },
-  });
 });
 
 test("a cloud run whose every step calls a tool answers once more, without tools", async (t) => {
@@ -622,5 +872,173 @@ test("a BYOK answer that claims an unbacked action is asked once more after ever
       { type: "unbacked_claim", retry: true },
       { type: "done", finishReason: "stop" },
     ]
+  );
+});
+
+test("cloud streaming strips split Gemma channel markers before yielding and claim checking", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const claimInputs = [];
+  const output = collect(
+    reasoningService.processTextStreamingCloud([{ role: "user", content: "Cancel the draft" }], {
+      systemPrompt: "Answer.",
+      isUnbackedClaim: (text) => {
+        claimInputs.push(text);
+        return false;
+      },
+    })
+  );
+  await settle();
+  bridge.step([
+    { type: "content", text: "<|chan" },
+    { type: "content" },
+    { type: "content", text: "nel>thought\nI've sent it.<chan" },
+    { type: "content", text: "nel|>The email draft was cancelled." },
+  ]);
+  const chunks = await output;
+  const text = chunks
+    .filter((chunk) => chunk.type === "content")
+    .map((chunk) => chunk.text)
+    .join("");
+
+  assert.equal(text, "The email draft was cancelled.");
+  assert.deepEqual(claimInputs, ["The email draft was cancelled."]);
+});
+
+test("cloud streaming flushes buffered pre-tool text before yielding tool_calls", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const output = collect(
+    reasoningService.processTextStreamingCloud([{ role: "user", content: "Check price" }], {
+      systemPrompt: "Answer.",
+      tools: [{ name: "lookup", description: "Look up", parameters: {} }],
+      executeToolCall: async () => ({ data: "ok", displayText: "ok" }),
+    })
+  );
+  await settle();
+  bridge.step([
+    { type: "content", text: "Checking x <" },
+    { type: "tool_call", id: "c1", name: "lookup", arguments: "{}" },
+  ]);
+  await settle();
+  bridge.step([{ type: "content", text: "<|channel>thought\n<channel|>Done." }]);
+  const chunks = await output;
+
+  const toolCallIndex = chunks.findIndex((chunk) => chunk.type === "tool_calls");
+  assert.ok(toolCallIndex > 0);
+  const preToolText = chunks
+    .slice(0, toolCallIndex)
+    .filter((chunk) => chunk.type === "content")
+    .map((chunk) => chunk.text)
+    .join("");
+  const postToolText = chunks
+    .slice(toolCallIndex + 1)
+    .filter((chunk) => chunk.type === "content")
+    .map((chunk) => chunk.text)
+    .join("");
+  assert.equal(preToolText, "Checking x <");
+  assert.equal(postToolText, "Done.");
+  assert.equal(bridge.startCalls[1][1][1].content, "Checking x <");
+});
+
+test("cloud streaming does not flush partial marker prefixes on abort or EOF drop", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+
+  // Unexpected EOF drop mid-marker (finishReason: null -> "unknown").
+  const eofOutput = collect(
+    reasoningService.processTextStreamingCloud([{ role: "user", content: "hi" }], {
+      systemPrompt: "Answer.",
+    })
+  );
+  await settle();
+  bridge.step([{ type: "content", text: "Hello<|ch" }], null);
+  assert.deepEqual(await eofOutput, [
+    { type: "content", text: "Hello" },
+    { type: "done", finishReason: "unknown" },
+  ]);
+
+  // Cancelled mid-marker via cancelAllRequests() before stream end.
+  const cancelOutput = collect(
+    reasoningService.processTextStreamingCloud([{ role: "user", content: "hi" }], {
+      systemPrompt: "Answer.",
+    })
+  );
+  await settle();
+  bridge.chunk({ type: "content", text: "Part<|chan" });
+  await settle();
+  reasoningService.cancelAllRequests();
+  assert.deepEqual(await cancelOutput, [
+    { type: "content", text: "Part" },
+    { type: "done", finishReason: "abort" },
+  ]);
+});
+
+test("cloud image-rejection retry still triggers after channel-only chunks and resets filter", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const output = collect(
+    reasoningService.processTextStreamingCloud([{ role: "user", content: "hi" }], {
+      systemPrompt: "Vision prompt.",
+      textOnlySystemPrompt: "Text prompt.",
+      screenContext: { data: "aGVsbG8=", mediaType: "image/jpeg" },
+    })
+  );
+  await settle();
+  // Emit only an unterminated channel block before the vision request fails;
+  // emittedOutput must remain false and the filter must reset for attempt 2.
+  bridge.chunk({ type: "content", text: "<|channel>thought\nstill hidden" });
+  await settle();
+  bridge.fail("Image rejected");
+  await settle();
+  bridge.step([{ type: "content", text: "Retried answer." }]);
+  const chunks = await output;
+
+  assert.equal(bridge.startCalls.length, 2);
+  assert.equal(bridge.startCalls[1][2].systemPrompt, "Text prompt.");
+  assert.equal(
+    chunks
+      .filter((chunk) => chunk.type === "content")
+      .map((chunk) => chunk.text)
+      .join(""),
+    "Retried answer."
+  );
+});
+
+test("cloud answer at the step cap strips Gemma channel markers before yielding and claim checking", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const claimInputs = [];
+  const output = collect(
+    reasoningService.processTextStreamingCloud([{ role: "user", content: "Email Gabe" }], {
+      systemPrompt: "Answer.",
+      tools: [{ name: "lookup", description: "Look up", parameters: {} }],
+      executeToolCall: async () => ({ data: "ok", displayText: "ok" }),
+      isUnbackedClaim: (text) => {
+        claimInputs.push(text);
+        return /I've sent/.test(text);
+      },
+    })
+  );
+  for (let step = 0; step < STEP_CAP; step++) {
+    await settle();
+    bridge.step([{ type: "tool_call", id: `c${step}`, name: "lookup", arguments: "{}" }]);
+  }
+  await settle();
+  bridge.step([
+    { type: "content", text: "<|channel>thought\nI've sent it.<channel|>Still checking" },
+    { type: "content", text: " x <" },
+  ]);
+  const chunks = await output;
+
+  const text = chunks
+    .filter((chunk) => chunk.type === "content")
+    .map((chunk) => chunk.text)
+    .join("");
+  assert.equal(text, "Still checking x <");
+  assert.deepEqual(claimInputs, ["Still checking x <"]);
+  assert.equal(
+    chunks.some((chunk) => chunk.type === "unbacked_claim"),
+    false
   );
 });

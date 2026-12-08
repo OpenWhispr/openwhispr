@@ -44,6 +44,15 @@ struct HotkeyDictationLogicTests {
   }
 
   static func main() async {
+    let suite = UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set("abandoned selection", forKey: "keyboard_agent_request")
+    prepareHotkeyRecording(defaults, jobId: "shortcut", startedAt: 100)
+    precondition(defaults.object(forKey: "keyboard_agent_request") == nil)
+    precondition(defaults.string(forKey: HotkeyKeys.recordingJobId) == "shortcut")
+    precondition(defaults.string(forKey: HotkeyKeys.transcriptionStatus) == "recording")
+
     // decidePress — a live recording stops, even while its delivery is being watched.
     precondition(HotkeyDecision.decidePress(snapshot(recordingActive: true, heartbeatAgeMs: 5_000)) == .stop)
     precondition(HotkeyDecision.decidePress(snapshot(

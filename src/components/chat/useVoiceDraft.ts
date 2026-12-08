@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useSettings } from "../../hooks/useSettings";
+import { useShallow } from "zustand/react/shallow";
 import { getSettings, useSettingsStore } from "../../stores/settingsStore";
+import { usePolicyStore } from "../../stores/policyStore";
 import {
   resolvePreferredMicrophone,
   TRANSCRIPTION_AUDIO_CONSTRAINTS,
@@ -12,8 +13,21 @@ import {
   resolveFileTranscriptionRoute,
   type FileTranscriptionConfig,
 } from "../../services/fileTranscription";
+import {
+  isByokTranscriptionModelAllowed,
+  isManagedTranscriptionActive,
+} from "../../services/managedTranscription";
+import i18n from "../../i18n";
 import { analyserRms } from "../../utils/audioLevel";
 import { subscribeAuthBoundary } from "../../lib/authRequestContext";
+import { refreshFourierOffer, savedAudioFourierAccount } from "../../helpers/fourierPilotSelection";
+import {
+  canUseStreamingForByokOnlyProvider,
+  ensureVoiceDraftSttConfig,
+  resetVoiceDraftSttConfigCache,
+  startVoiceDraftStream,
+  type ActiveVoiceDraftStream,
+} from "../../helpers/voiceDraftStreaming";
 
 export type VoiceDraftStatus = "idle" | "recording" | "transcribing";
 
@@ -25,6 +39,12 @@ interface UseVoiceDraftOptions {
   /** The microphone didn't open; without it, that is reported through onError. */
   onMicError?: (message: string) => void;
   onCaptureEnd?: () => void;
+  /**
+   * Stream live 16 kHz PCM over main's realtime STT socket when the caller
+   * holds exclusive microphone ownership (AgentWindow), falling back to the
+   * parallel MediaRecorder take whenever streaming is unavailable or fails.
+   */
+  allowStreaming?: boolean;
 }
 
 // The microphone picked in Settings, with dictation's constraints; the default
@@ -55,11 +75,46 @@ export function useVoiceDraft({
   onEmpty,
   onMicError,
   onCaptureEnd,
+  allowStreaming = false,
 }: UseVoiceDraftOptions) {
   // The settings copy, not useAuth(): a sandboxed window (the agent window)
   // can't resolve a session, and would send Cloud users down the BYOK route.
   const isSignedIn = useSettingsStore((s) => s.isSignedIn);
-  const settings = useSettings();
+  const settings = useSettingsStore(
+    useShallow((state) => ({
+      useLocalWhisper: state.useLocalWhisper,
+      whisperModel: state.whisperModel,
+      localTranscriptionProvider: state.localTranscriptionProvider,
+      parakeetModel: state.parakeetModel,
+      cohereModel: state.cohereModel,
+      cloudTranscriptionMode: state.cloudTranscriptionMode,
+      cloudTranscriptionProvider: state.cloudTranscriptionProvider,
+      cloudTranscriptionBaseUrl: state.cloudTranscriptionBaseUrl,
+      cloudTranscriptionModel: state.cloudTranscriptionModel,
+      preferredLanguage: state.preferredLanguage,
+      transcriptionMode: state.transcriptionMode,
+      remoteTranscriptionUrl: state.remoteTranscriptionUrl,
+      remoteTranscriptionModel: state.remoteTranscriptionModel,
+      cortiEnvironment: state.cortiEnvironment,
+      cortiTenant: state.cortiTenant,
+      cortiClientId: state.cortiClientId,
+      cortiClientSecret: state.cortiClientSecret,
+      openaiApiKey: state.openaiApiKey,
+      groqApiKey: state.groqApiKey,
+      xaiApiKey: state.xaiApiKey,
+      mistralApiKey: state.mistralApiKey,
+      sarvamApiKey: state.sarvamApiKey,
+      geminiApiKey: state.geminiApiKey,
+      tinfoilApiKey: state.tinfoilApiKey,
+      deepgramApiKey: state.deepgramApiKey,
+      assemblyaiApiKey: state.assemblyaiApiKey,
+      elevenlabsApiKey: state.elevenlabsApiKey,
+      cohereApiKey: state.cohereApiKey,
+      zoomScribeApiKey: state.zoomScribeApiKey,
+      openrouterApiKey: state.openrouterApiKey,
+      customTranscriptionApiKey: state.customTranscriptionApiKey,
+    }))
+  );
   const {
     useLocalWhisper,
     whisperModel,
@@ -74,9 +129,9 @@ export function useVoiceDraft({
     transcriptionMode,
     remoteTranscriptionUrl,
     remoteTranscriptionModel,
+    cortiEnvironment,
+    cortiTenant,
   } = settings;
-  const cortiEnvironment = useSettingsStore((s) => s.cortiEnvironment);
-  const cortiTenant = useSettingsStore((s) => s.cortiTenant);
 
   const [status, setStatus] = useState<VoiceDraftStatus>("idle");
   const [elapsed, setElapsed] = useState(0);
@@ -87,12 +142,13 @@ export function useVoiceDraft({
   const analyserRef = useRef<AnalyserNode | null>(null);
   const levelBufRef = useRef<Float32Array<ArrayBuffer> | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const recordingStartedAt = useRef(0);
   const discardRef = useRef(false);
   // A start still opening the microphone: a stop or cancel meanwhile abandons it.
   const openingRef = useRef<{ abandoned: boolean } | null>(null);
-  // The transcription in flight; a cancel abandons it by moving this on.
-  const transcriptionRef = useRef(0);
-  const transcribingRef = useRef(false);
+  const transcriptionRef = useRef<AbortController | null>(null);
+  const activeStreamRef = useRef<ActiveVoiceDraftStream | null>(null);
+  const streamOnlyActiveRef = useRef(false);
 
   const buildConfig = (): FileTranscriptionConfig => ({
     useLocalWhisper,
@@ -122,8 +178,15 @@ export function useVoiceDraft({
     config.isOpenWhisprCloud || config.useLocalWhisper
       ? null
       : resolveFileTranscriptionRoute(config);
-  const streamingOnlyProvider =
+  const assemblyAiDictationModel =
+    route?.transport === "proxied" && route.provider === "assemblyai" ? route.model : null;
+  const batchStreamingOnlyProvider =
     route?.transport === "error" && route.code === "STREAMING_ONLY_PROVIDER";
+  const canStreamRealtimeOnly =
+    allowStreaming &&
+    batchStreamingOnlyProvider &&
+    canUseStreamingForByokOnlyProvider(getSettings());
+  const streamingOnlyProvider = batchStreamingOnlyProvider && !canStreamRealtimeOnly;
 
   // Latest-value refs so the recorder's onstop (bound at start time) uses
   // current settings and callbacks.
@@ -139,6 +202,18 @@ export function useVoiceDraft({
   onMicErrorRef.current = onMicError;
   const onCaptureEndRef = useRef(onCaptureEnd);
   onCaptureEndRef.current = onCaptureEnd;
+
+  useEffect(() => {
+    if (
+      !allowStreaming ||
+      !isSignedIn ||
+      useLocalWhisper ||
+      cloudTranscriptionMode !== "openwhispr"
+    ) {
+      return;
+    }
+    void ensureVoiceDraftSttConfig();
+  }, [allowStreaming, isSignedIn, useLocalWhisper, cloudTranscriptionMode]);
 
   useEffect(() => {
     if (status !== "recording") return;
@@ -159,6 +234,7 @@ export function useVoiceDraft({
 
   const teardownCapture = useCallback(() => {
     recorderRef.current = null;
+    streamOnlyActiveRef.current = false;
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     analyserRef.current = null;
@@ -168,31 +244,71 @@ export function useVoiceDraft({
   }, []);
 
   const finishRecording = useCallback(async () => {
-    const blob = new Blob(chunksRef.current, { type: "audio/webm" });
+    const durationSeconds = (performance.now() - recordingStartedAt.current) / 1000;
+    const liveStream = activeStreamRef.current;
+    activeStreamRef.current = null;
+    const blob =
+      chunksRef.current.length > 0 ? new Blob(chunksRef.current, { type: "audio/webm" }) : null;
     chunksRef.current = [];
     teardownCapture();
 
-    if (discardRef.current || blob.size === 0) {
+    if (discardRef.current || (!blob?.size && !liveStream)) {
+      liveStream?.abort();
       setStatus("idle");
       return;
     }
 
-    const transcription = ++transcriptionRef.current;
-    const current = () => transcription === transcriptionRef.current;
-    transcribingRef.current = true;
+    const transcription = new AbortController();
+    transcriptionRef.current = transcription;
+    const { signal } = transcription;
+    if (liveStream) {
+      signal.addEventListener("abort", () => liveStream.abort(), { once: true });
+    }
     setStatus("transcribing");
     let tempPath: string | null = null;
     try {
+      if (liveStream) {
+        const streamed = await liveStream.finish(durationSeconds, {
+          hasFallbackBlob: Boolean(blob?.size),
+        });
+        if (signal.aborted) return;
+        if (streamed !== null) {
+          const text = streamed.text.trim();
+          if (!text) {
+            (onEmptyRef.current ?? (() => onErrorRef.current("")))();
+          } else {
+            onTranscriptRef.current(text);
+          }
+          return;
+        }
+      }
+
+      if (!blob?.size) {
+        (onEmptyRef.current ?? (() => onErrorRef.current("")))();
+        return;
+      }
+
       const buffer = await blob.arrayBuffer();
-      if (!current()) return;
+      if (signal.aborted) return;
       const saved = await window.electronAPI.saveTempAudio(buffer);
       tempPath = saved.path;
-      if (!current()) return;
-      const result = await transcribeFile(tempPath, buildConfigRef.current(), false, {
+      if (signal.aborted) return;
+      const requestId = crypto.randomUUID();
+      signal.onabort = () => void window.electronAPI.cancelUploadTranscription?.(requestId);
+      const config = buildConfigRef.current();
+      const fourierAccount =
+        config.isOpenWhisprCloud && config.language === "en"
+          ? savedAudioFourierAccount(getSettings(), usePolicyStore.getState().accountId)
+          : undefined;
+      const result = await transcribeFile(tempPath, config, false, {
         purpose: "dictation",
+        ...(fourierAccount ? { fourierAccount, language: config.language } : {}),
+        durationSeconds,
+        requestId,
+        signal,
       });
       const text = result.text?.trim();
-      if (!current()) return;
+      if (signal.aborted) return;
       if (!result.success) {
         onErrorRef.current(result.error || "");
       } else if (!text) {
@@ -201,11 +317,12 @@ export function useVoiceDraft({
         onTranscriptRef.current(text);
       }
     } catch (error) {
-      if (current()) onErrorRef.current(error instanceof Error ? error.message : String(error));
+      if (!signal.aborted)
+        onErrorRef.current(error instanceof Error ? error.message : String(error));
     } finally {
       if (tempPath) void window.electronAPI.deleteTempAudio(tempPath);
-      if (current()) {
-        transcribingRef.current = false;
+      if (!signal.aborted) {
+        transcriptionRef.current = null;
         setStatus("idle");
       }
     }
@@ -214,7 +331,22 @@ export function useVoiceDraft({
   /** Resolves once the take is recording (true), or failed to start (false). */
   const start = useCallback(async (): Promise<boolean> => {
     // One take at a time: the last one may still be transcribing.
-    if (recorderRef.current || openingRef.current || transcribingRef.current) return false;
+    if (
+      recorderRef.current ||
+      streamOnlyActiveRef.current ||
+      openingRef.current ||
+      transcriptionRef.current
+    ) {
+      return false;
+    }
+    if (
+      assemblyAiDictationModel &&
+      !isManagedTranscriptionActive() &&
+      !isByokTranscriptionModelAllowed("assemblyai", assemblyAiDictationModel)
+    ) {
+      onErrorRef.current(i18n.t("common.policyTranscriptionRestricted"));
+      return false;
+    }
     const opening = { abandoned: false };
     openingRef.current = opening;
     try {
@@ -238,19 +370,32 @@ export function useVoiceDraft({
 
       chunksRef.current = [];
       discardRef.current = false;
-      const recorder = new MediaRecorder(stream, { mimeType: "audio/webm;codecs=opus" });
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) chunksRef.current.push(e.data);
-      };
-      recorder.onstop = () => void finishRecording();
-      recorder.start(1000);
+      recordingStartedAt.current = performance.now();
 
-      recorderRef.current = recorder;
+      const liveStream = allowStreaming ? startVoiceDraftStream(stream, getSettings()) : null;
+      activeStreamRef.current = liveStream;
+
+      if (canStreamRealtimeOnly && liveStream) {
+        streamOnlyActiveRef.current = true;
+      } else {
+        const recorder = new MediaRecorder(stream, { mimeType: "audio/webm;codecs=opus" });
+        recorder.ondataavailable = (e) => {
+          if (e.data.size > 0) chunksRef.current.push(e.data);
+        };
+        recorder.onstop = () => void finishRecording();
+        recorder.start(1000);
+        recorderRef.current = recorder;
+      }
+
       contextRef.current = context;
       analyserRef.current = analyser;
       setStatus("recording");
+      // Ready main's view of the hosted pilot before this take uploads.
+      void refreshFourierOffer(getSettings(), usePolicyStore.getState().accountId);
       return true;
     } catch (error) {
+      activeStreamRef.current?.abort();
+      activeStreamRef.current = null;
       teardownCapture();
       (onMicErrorRef.current ?? onErrorRef.current)(
         error instanceof Error ? error.message : String(error)
@@ -259,26 +404,45 @@ export function useVoiceDraft({
     } finally {
       openingRef.current = null;
     }
-  }, [finishRecording, teardownCapture]);
+  }, [
+    allowStreaming,
+    assemblyAiDictationModel,
+    canStreamRealtimeOnly,
+    finishRecording,
+    teardownCapture,
+  ]);
 
   const stop = useCallback(() => {
     if (openingRef.current) openingRef.current.abandoned = true;
-    recorderRef.current?.stop();
-  }, []);
+    if (recorderRef.current) {
+      recorderRef.current.stop();
+    } else if (streamOnlyActiveRef.current) {
+      void finishRecording();
+    }
+  }, [finishRecording]);
 
   // Discards a take that is recording, and abandons one that is transcribing.
   const cancel = useCallback(() => {
     discardRef.current = true;
+    activeStreamRef.current?.abort();
+    activeStreamRef.current = null;
     stop();
-    if (!transcribingRef.current) return;
-    transcriptionRef.current += 1;
-    transcribingRef.current = false;
+    if (!transcriptionRef.current) return;
+    transcriptionRef.current.abort();
+    transcriptionRef.current = null;
     setStatus("idle");
   }, [stop]);
 
   // Discard silently if the surface unmounts mid-take.
   useEffect(() => cancel, [cancel]);
-  useEffect(() => subscribeAuthBoundary(cancel), [cancel]);
+  useEffect(
+    () =>
+      subscribeAuthBoundary(() => {
+        resetVoiceDraftSttConfigCache();
+        cancel();
+      }),
+    [cancel]
+  );
 
   return { status, elapsed, readLevel, start, stop, cancel, streamingOnlyProvider };
 }
