@@ -84,7 +84,7 @@ export default function TemplatePicker({
         sideOffset={6}
         className="min-w-56"
       >
-        <DropdownMenuLabel className="px-2.5 py-1 text-[11px] font-medium text-muted-foreground/70">
+        <DropdownMenuLabel className="px-2.5 py-1 text-[11px] font-medium text-secondary/70">
           {t("notes.templates.tab")}
         </DropdownMenuLabel>
         {templates.map((template) => {
@@ -100,10 +100,10 @@ export default function TemplatePicker({
               </span>
               {isCurrent && hasSummary && (
                 <Tooltip content={t("notes.templates.regenerate")}>
-                  <RefreshCw size={12} className="shrink-0 text-foreground/50" />
+                  <RefreshCw size={12} className="shrink-0 text-primary/50" />
                 </Tooltip>
               )}
-              <Check size={12} className={cn("shrink-0 text-accent", !isCurrent && "invisible")} />
+              <Check size={12} className={cn("shrink-0 text-accent-solid", !isCurrent && "invisible")} />
             </DropdownMenuItem>
           );
         })}
@@ -111,9 +111,9 @@ export default function TemplatePicker({
         {summaryLanguage && onSummaryLanguageChange && (
           <DropdownMenuSub>
             <DropdownMenuSubTrigger className="gap-2.5 rounded-md px-2.5 py-1.5 text-xs">
-              <Languages size={12} className="shrink-0 text-muted-foreground/70" />
+              <Languages size={12} className="shrink-0 text-secondary/70" />
               <span className="min-w-0 flex-1 truncate">{t("notes.templates.language")}</span>
-              <span className="shrink-0 truncate text-muted-foreground/70">
+              <span className="shrink-0 truncate text-secondary/70">
                 {summaryLanguageLabel(summaryLanguage, locale, autoLanguageLabel)}
               </span>
             </DropdownMenuSubTrigger>
@@ -133,7 +133,7 @@ export default function TemplatePicker({
                   </span>
                   <Check
                     size={12}
-                    className={cn("shrink-0 text-accent", code !== summaryLanguage && "invisible")}
+                    className={cn("shrink-0 text-accent-solid", code !== summaryLanguage && "invisible")}
                   />
                 </DropdownMenuItem>
               ))}
@@ -142,7 +142,7 @@ export default function TemplatePicker({
         )}
         <DropdownMenuItem
           onClick={onManage}
-          className="gap-2.5 rounded-md px-2.5 py-1.5 text-xs text-muted-foreground/70"
+          className="gap-2.5 rounded-md px-2.5 py-1.5 text-xs text-secondary/70"
         >
           <Settings2 size={12} />
           {t("notes.templates.manage")}
