@@ -1,5 +1,6 @@
 import { isOpenRouterEndpoint } from "../helpers/transcriptionRoute.ts";
 import { usesTranscriptionKeywords } from "./dictionaryKeywords.js";
+import { matchesHost } from "./urlUtils.ts";
 
 // Per-provider budgets for the custom-dictionary STT prompt on the direct-API
 // path, plus the decoder window the dictionary UI warns against. One place, so
@@ -16,7 +17,7 @@ const charLength = (str) => str.length;
 export const utf8ByteLength = (str) => utf8Encoder.encode(str).length;
 
 const isGroqRoute = (provider, endpoint) =>
-  provider === "groq" || endpoint.includes("api.groq.com");
+  provider === "groq" || matchesHost(endpoint, "api.groq.com");
 
 // How the provider counts its prompt budget, for dictionaryPromptLimit's number
 // and every length checked against it.

@@ -164,12 +164,20 @@ test("Groq is recognised the same way for its limit and for how it counts", asyn
     assert.equal(dictionaryPromptLimit({ ...route, model: "whisper-large-v3" }), GROQ_PROMPT_BYTES);
     assert.equal(dictionaryPromptLength(route)("Київ"), 8, JSON.stringify(route));
   }
-  const proxy = { provider: "custom", endpoint: "https://stt.example/v1/audio/transcriptions" };
-  assert.equal(
-    dictionaryPromptLimit({ ...proxy, model: "whisper-large-v3" }),
-    WHISPER_PROMPT_CHARS
-  );
-  assert.equal(dictionaryPromptLength(proxy)("Київ"), 4);
+  // Only the host counts: api.groq.com elsewhere in the URL is another server.
+  for (const endpoint of [
+    "https://stt.example/v1/audio/transcriptions",
+    "https://api.groq.com.example.net/openai/v1",
+    "https://proxy.example/api.groq.com/openai/v1",
+  ]) {
+    const proxy = { provider: "custom", endpoint };
+    assert.equal(
+      dictionaryPromptLimit({ ...proxy, model: "whisper-large-v3" }),
+      WHISPER_PROMPT_CHARS,
+      endpoint
+    );
+    assert.equal(dictionaryPromptLength(proxy)("Київ"), 4, endpoint);
+  }
 });
 
 test("the shared window is counted the way the provider counts", async () => {
