@@ -4,6 +4,7 @@ const MIN_TOKENS_FOR_OVERLAP = 3;
 const MEANINGFUL_TOKEN_COVERAGE_THRESHOLD = 0.55;
 const MEANINGFUL_TOKEN_SEQUENCE_THRESHOLD = 0.55;
 const MIN_MEANINGFUL_TOKENS_FOR_OVERLAP = 4;
+const MIN_WORDS_FOR_UNFLAGGED_SYSTEM_ECHO = 4;
 
 const LOW_SIGNAL_TOKENS = new Set([
   "a",
@@ -202,4 +203,15 @@ const buildMergedCandidates = ({
   return [...texts];
 };
 
-module.exports = { transcriptsOverlap, transcriptsLooselyOverlap, buildMergedCandidates };
+const hasMultiWordEchoPhrase = (text) => {
+  const normalized = normalizeTranscriptText(text);
+  if (!normalized) return false;
+  return normalized.split(" ").filter(Boolean).length >= MIN_WORDS_FOR_UNFLAGGED_SYSTEM_ECHO;
+};
+
+module.exports = {
+  transcriptsOverlap,
+  transcriptsLooselyOverlap,
+  buildMergedCandidates,
+  hasMultiWordEchoPhrase,
+};

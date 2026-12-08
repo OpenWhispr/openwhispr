@@ -1,3 +1,7 @@
+const { hasMultiWordEchoPhrase } = require("./transcriptText");
+
+const MAX_SYSTEM_ECHO_MIC_RATIO = 1.35;
+
 /**
  * Partitions buffered ("risky") meeting mic finals into entries still inside
  * their holdback window, confirmed system-audio duplicates, and entries to
@@ -87,7 +91,17 @@ const isDuplicateMicSegment = ({
   suppression = null,
   hasNearbyTranscriptMatch,
 }) => {
-  if (suppression?.likelyRenderBleed || suppression?.hasBleedEvidence) {
+  const hasSystemSpeakingEchoRisk =
+    !!suppression?.systemSpeaking &&
+    (suppression.averageMicToSystemRatio == null ||
+      suppression.averageMicToSystemRatio <= MAX_SYSTEM_ECHO_MIC_RATIO) &&
+    hasMultiWordEchoPhrase(text);
+
+  if (
+    suppression?.likelyRenderBleed ||
+    suppression?.hasBleedEvidence ||
+    hasSystemSpeakingEchoRisk
+  ) {
     if (hasNearbyTranscriptMatch("system", text, timestamp)) {
       return true;
     }
@@ -119,19 +133,21 @@ const selectRacingMicEntryIndices = ({
   for (let i = segments.length - 1; i >= 0; i -= 1) {
     const candidate = segments[i];
     if (candidate.source !== "mic" || candidate.timestamp == null) continue;
+    const hasSystemSpeakingEchoRisk =
+      !!candidate.systemSpeaking && hasMultiWordEchoPhrase(candidate.text);
     if (systemTimestamp != null) {
       const windowMs =
-        candidate.hasBleedEvidence || candidate.likelyRenderBleed
+        candidate.hasBleedEvidence || candidate.likelyRenderBleed || hasSystemSpeakingEchoRisk
           ? duplicateWindowMs
           : retractWindowMs;
       if (!isWithinRetractWindow({ candidate, systemTimestamp, windowMs })) {
-        if (candidate.timestamp < systemTimestamp - duplicateWindowMs) break;
         continue;
       }
     }
     const hasMicDuplicateRisk =
       candidate.likelyRenderBleed ||
       candidate.hasBleedEvidence ||
+      hasSystemSpeakingEchoRisk ||
       candidate.suppressionReason === "double_talk";
     const overlapsSystem = hasNearbyTranscriptMatch("system", candidate.text, candidate.timestamp, {
       extraSegment: {

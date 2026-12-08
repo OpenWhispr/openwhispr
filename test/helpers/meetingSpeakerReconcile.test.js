@@ -829,3 +829,39 @@ test("retroactive labeling names only the speakers its profile matches best", as
 
   assert.deepEqual(mappings, [[11, "speaker_0", 1, "Alice"]]);
 });
+
+test("auto-labeling a 1-on-1 calendar invite skips profile enrollment when multiple remote speakers actually spoke", async () => {
+  const { IPCHandlers } = loadHandlers();
+  const upserts = [];
+  const mappings = [];
+  const note = {
+    participants: JSON.stringify([{ displayName: "Ann", email: "ann@example.com" }]),
+    transcript: JSON.stringify([
+      { source: "system", speaker: "speaker_0", text: "hi from Ann" },
+      { source: "system", speaker: "speaker_1", text: "hi from uninvited guest" },
+    ]),
+  };
+  const fake = Object.assign(Object.create(IPCHandlers.prototype), {
+    databaseManager: {
+      getNote: () => note,
+      getGoogleAccounts: () => [],
+      getNoteSpeakerEmbeddings: () => [
+        { speaker_id: "speaker_0", embedding: Buffer.alloc(16, 1) },
+        { speaker_id: "speaker_1", embedding: Buffer.alloc(16, 2) },
+      ],
+      getSpeakerMappings: () => [],
+      upsertSpeakerProfile: (...args) => {
+        upserts.push(args);
+        return { id: 7, display_name: "Ann" };
+      },
+      setSpeakerMapping: (...args) => mappings.push(args),
+      updateNote: () => {},
+    },
+  });
+
+  fake._tryAutoLabelOneOnOne(NOTE_ID);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(upserts, [], "must never fold multiple remote speakers into Ann's voiceprint");
+  assert.deepEqual(mappings, []);
+});

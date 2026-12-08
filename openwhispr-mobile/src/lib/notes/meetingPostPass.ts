@@ -16,13 +16,24 @@ export interface PostPassDeps {
   extract(uri: string, startMs: number, endMs: number): Promise<string>;
   /** Text of one stretch; empty for silence. */
   transcribe(uri: string): Promise<string>;
+  /** Optional rich transcription response carrying sub-segment centisecond bounds. */
+  transcribeDetailed?(
+    uri: string,
+  ): Promise<Pick<TranscriptionResponse, 'text' | 'segments'> | null>;
   cleanup(uri: string): Promise<void>;
 }
 
-const transcribeWithOneRetry = async (deps: PostPassDeps, uri: string): Promise<string | null> => {
+const transcribeWithOneRetry = async (
+  deps: PostPassDeps,
+  uri: string,
+): Promise<Pick<TranscriptionResponse, 'text' | 'segments'> | null> => {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      return await deps.transcribe(uri);
+      if (deps.transcribeDetailed) {
+        const response = await deps.transcribeDetailed(uri);
+        return response ?? { text: '' };
+      }
+      return { text: await deps.transcribe(uri) };
     } catch {
       // A dropped upload is often the same flaky network that caused the outage.
     }
@@ -72,22 +83,43 @@ export async function backfillDroppedAudio(
       const failedWindows = pieces.slice(index);
       return { segments, failed: failedWindows.length, failedWindows };
     }
-    let text: string | null;
+    let response: Pick<TranscriptionResponse, 'text' | 'segments'> | null;
     try {
-      text = await transcribeWithOneRetry(deps, pieceUri);
+      response = await transcribeWithOneRetry(deps, pieceUri);
     } finally {
       const extracted = pieceUri;
       await Promise.resolve()
         .then(() => deps.cleanup(extracted))
         .catch(() => undefined);
     }
-    if (text === null) {
+    if (response === null) {
       const failedWindows = pieces.slice(index);
       return { segments, failed: failedWindows.length, failedWindows };
     }
-    if (text.trim()) {
+    const timedSubSegments = (response.segments ?? [])
+      .map((sub) => {
+        const subText = sub.text.trim();
+        const startMs = Math.min(piece.endMs, piece.startMs + Math.max(0, sub.t0 * 10));
+        const endMs = Math.min(
+          piece.endMs,
+          Math.max(startMs, piece.startMs + Math.max(sub.t1, sub.t0) * 10),
+        );
+        return { text: subText, startMs, endMs };
+      })
+      .filter((sub) => sub.text);
+    if (timedSubSegments.length > 0) {
+      for (const sub of timedSubSegments) {
+        segments.push({
+          text: sub.text,
+          startMs: sub.startMs,
+          endMs: sub.endMs,
+          speakerLabel: null,
+          sortOrder: segments.length,
+        });
+      }
+    } else if (response.text.trim()) {
       segments.push({
-        text: text.trim(),
+        text: response.text.trim(),
         startMs: piece.startMs,
         endMs: piece.endMs,
         speakerLabel: null,
@@ -183,6 +215,7 @@ export function createCloudPostPassDeps(language: string | undefined): PostPassD
   return {
     extract: extractWavRange,
     transcribe: async (uri) => (await cloudTranscribe(uri, language))?.text ?? '',
+    transcribeDetailed: (uri) => cloudTranscribe(uri, language),
     cleanup: (uri) => FileSystem.deleteAsync(uri, { idempotent: true }),
   };
 }

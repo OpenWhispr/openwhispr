@@ -47,3 +47,25 @@ export function mapUtterancesToSegments(
     }),
   );
 }
+
+export function untimedSegmentKeysFromUtterances(
+  utterances: RealtimeUtterance[],
+  capturedSeconds: number,
+): Set<string> {
+  const totalMs = Math.max(0, capturedSeconds) * 1000;
+  const count = utterances.length;
+  let previousEndMs = 0;
+  const keys = new Set<string>();
+  utterances.forEach((utterance, index) => {
+    const spreadStart = count > 0 ? Math.round((index / count) * totalMs) : 0;
+    const spreadEnd = count > 0 ? Math.round(((index + 1) / count) * totalMs) : totalMs;
+    const fallbackStart = Math.max(spreadStart, previousEndMs);
+    const startMs = utterance.startMs ?? fallbackStart;
+    const endMs = Math.max(utterance.endMs ?? Math.max(spreadEnd, fallbackStart), startMs);
+    previousEndMs = endMs;
+    if (utterance.startMs == null || utterance.endMs == null) {
+      keys.add(`${startMs}:${endMs}:${utterance.text.trim()}`);
+    }
+  });
+  return keys;
+}

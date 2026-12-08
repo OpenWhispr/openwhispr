@@ -184,3 +184,42 @@ test("a final's event reaches decorateFinal with its end time", async () => {
   );
   assert.equal(seen.endTimestamp, 20);
 });
+
+test("final with replaceText updates matching turn in place while preserving id and speaker labels", async () => {
+  const { reduceMeetingSegmentEvent } = await load();
+  const initial = state({
+    segments: [
+      seg({
+        id: "seg-7",
+        source: "system",
+        text: "hello how are you",
+        timestamp: 1500,
+        speaker: "speaker_0",
+        speakerName: "Alice",
+        speakerLocked: true,
+      }),
+    ],
+    systemPartial: "Hello, how are you?",
+  });
+  let minted = 0;
+  const r = reduceMeetingSegmentEvent(
+    initial,
+    {
+      type: "final",
+      source: "system",
+      text: "Hello, how are you?",
+      replaceText: "hello how are you",
+      timestamp: 1500,
+    },
+    deps({ mintSegmentId: () => `seg-${++minted}` })
+  );
+
+  assert.equal(minted, 0, "in-place formatted replacement never mints a duplicate id");
+  assert.equal(r.state.segments.length, 1);
+  assert.equal(r.state.segments[0].id, "seg-7");
+  assert.equal(r.state.segments[0].text, "Hello, how are you?");
+  assert.equal(r.state.segments[0].speaker, "speaker_0");
+  assert.equal(r.state.segments[0].speakerName, "Alice");
+  assert.equal(r.state.segments[0].speakerLocked, true);
+  assert.equal(r.state.systemPartial, "");
+});

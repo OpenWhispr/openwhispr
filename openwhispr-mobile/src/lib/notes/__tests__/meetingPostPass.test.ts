@@ -420,4 +420,42 @@ describe('cloud transcription of a recording', () => {
     mockTranscribe.mockRejectedValue(new Error('Network request failed'));
     await expect(transcribeRecordingToSegments(RECORDING, undefined)).rejects.toThrow('Network');
   });
+
+  it('preserves utterance-level sub-segment timings when backfilling dropped audio', async () => {
+    mockTranscribe.mockResolvedValue({
+      text: 'First speaker. Second speaker.',
+      duration: 12,
+      provider: 'cloud',
+      segments: [
+        { text: ' First speaker. ', t0: 100, t1: 450 },
+        { text: ' Second speaker. ', t0: 520, t1: 980 },
+      ],
+    });
+    const deps = createCloudPostPassDeps('en');
+    deps.extract = jest.fn(async () => 'file:///app/cache/range-60000.wav');
+
+    const result = await backfillDroppedAudio(
+      RECORDING,
+      [{ startMs: 60_000, endMs: 75_000 }],
+      deps,
+    );
+
+    expect(result.failed).toBe(0);
+    expect(result.segments).toEqual([
+      {
+        text: 'First speaker.',
+        startMs: 61_000,
+        endMs: 64_500,
+        speakerLabel: null,
+        sortOrder: 0,
+      },
+      {
+        text: 'Second speaker.',
+        startMs: 65_200,
+        endMs: 69_800,
+        speakerLabel: null,
+        sortOrder: 1,
+      },
+    ]);
+  });
 });

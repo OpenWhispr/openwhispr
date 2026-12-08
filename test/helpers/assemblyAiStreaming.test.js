@@ -578,3 +578,65 @@ test("server-side warm close preserves the original idle deadline and default ti
     }
   });
 });
+
+test("formatted Turn updates signal in-place replacement with capture-clock word timings instead of duplicating turns", () => {
+  const streaming = new AssemblyAiStreaming();
+  streaming.sessionSampleRate = 24000;
+  streaming.beginConnecting();
+  streaming.ws = { readyState: 1, send() {} };
+  streaming.isConnected = true;
+
+  // 2 s of audio at t = 5_000, then a 30 s gap, then 3 s resumed at t = 37_000.
+  streaming.sendAudio(Buffer.alloc(96000, 1), 5000);
+  streaming.sendAudio(Buffer.alloc(144000, 1), 37000);
+
+  const finals = [];
+  streaming.onFinalTranscript = (text, startTs, endTs, opts) =>
+    finals.push({ text, startTs, endTs, opts: opts ?? null });
+
+  // Unformatted end_of_turn after the gap (audio offset 2200..3400 ms -> wall clock 37_200..38_400).
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      turn_order: 0,
+      end_of_turn: true,
+      turn_is_formatted: false,
+      transcript: "we shipped twenty three items",
+      words: [
+        { text: "we", start: 2200, end: 2400 },
+        { text: "items", start: 3100, end: 3400 },
+      ],
+    })
+  );
+
+  // Formatted variant changes words ("twenty three" -> "23") and adds punctuation on the same turn_order.
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      turn_order: 0,
+      end_of_turn: true,
+      turn_is_formatted: true,
+      transcript: "We shipped 23 items.",
+      words: [
+        { text: "We", start: 2200, end: 2400 },
+        { text: "items.", start: 3100, end: 3400 },
+      ],
+    })
+  );
+
+  assert.deepEqual(streaming.completedSegments, ["We shipped 23 items."]);
+  assert.deepEqual(finals, [
+    {
+      text: "we shipped twenty three items",
+      startTs: 37200,
+      endTs: 38400,
+      opts: null,
+    },
+    {
+      text: "We shipped 23 items.",
+      startTs: 37200,
+      endTs: 38400,
+      opts: { replaceText: "we shipped twenty three items" },
+    },
+  ]);
+});

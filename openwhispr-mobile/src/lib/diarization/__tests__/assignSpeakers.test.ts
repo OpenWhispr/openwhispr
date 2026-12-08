@@ -84,4 +84,25 @@ describe('assignSpeakersToSegments', () => {
       )[0].speakerLabel,
     ).toBeNull();
   });
+
+  it('labels VAD-padded short utterances when one speaker dominates the voiced speech, but leaves 50/50 ties unlabelled', () => {
+    // 1900 ms server VAD utterance (500 ms prefix + 800 ms speech + 600 ms silence) vs tight 800 ms FluidAudio turn.
+    expect(
+      assignSpeakersToSegments(
+        [{ startMs: 1000, endMs: 2900 }],
+        [{ speakerLabel: 'speaker_0', startMs: 1500, endMs: 2300 }],
+      )[0].speakerLabel,
+    ).toBe('speaker_0');
+
+    // Equal 600 ms overlap from two speakers stays unlabelled.
+    expect(
+      assignSpeakersToSegments(
+        [{ startMs: 1000, endMs: 3000 }],
+        [
+          { speakerLabel: 'speaker_0', startMs: 1200, endMs: 1800 },
+          { speakerLabel: 'speaker_1', startMs: 1800, endMs: 2400 },
+        ],
+      )[0].speakerLabel,
+    ).toBeNull();
+  });
 });

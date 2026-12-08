@@ -66,12 +66,12 @@ class TinfoilRealtimeStreaming extends OpenAIRealtimeStreaming {
     });
   }
 
-  sendAudio(pcmBuffer) {
+  sendAudio(pcmBuffer, capturedAt = null) {
     const buffer = Buffer.isBuffer(pcmBuffer) ? pcmBuffer : Buffer.from(pcmBuffer);
-    const accepted = super.sendAudio(buffer);
+    const accepted = super.sendAudio(buffer, capturedAt);
     if ((!accepted && !this.bufferingAudio) || !buffer.length) return accepted;
 
-    const now = Date.now();
+    const now = Number.isFinite(capturedAt) ? capturedAt : Date.now();
     this._turnHasAudio = true;
     if (!this._turnStartedAt) this._turnStartedAt = now;
     if (hasSpeechEnergy(buffer)) {
@@ -218,7 +218,7 @@ class TinfoilRealtimeStreaming extends OpenAIRealtimeStreaming {
     if (!(await this._waitForCommitDrain(deadline))) {
       return super.disconnect({ commit: false });
     }
-    if (!this._commitInFlight) this._sendCommit();
+    if (!this._commitInFlight && this._lastSpeechAt > 0) this._sendCommit();
     await this._waitForCommitDrain(deadline);
     return super.disconnect({ commit: false });
   }

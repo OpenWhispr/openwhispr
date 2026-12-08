@@ -10,7 +10,11 @@ const MAX_MIC_HISTORY_MS = 12000;
 const MIN_RMS = MEETING_MIC_ACTIVITY_RMS;
 const MIN_SYSTEM_RMS = MEETING_SYSTEM_ACTIVITY_RMS;
 const MAX_LAG_MS = 500;
-const LAG_STEP_SAMPLES = 120;
+const COARSE_DOWNSAMPLE = 4;
+const COARSE_LAG_STEP_LOW = 1; // 4 samples (0.17 ms) at 24 kHz, <= 2-sample offset to any lag
+const FINE_REFINE_RADIUS_SAMPLES = 8;
+const TOP_COARSE_CANDIDATES = 3;
+const VOICE_BAND_FALLBACK_CORRELATION = 0.62;
 const PARTIAL_WINDOW_MS = 600;
 const FINAL_PADDING_MS = 500;
 const CHUNK_MUTE_WINDOW_MS = 260;
@@ -47,6 +51,16 @@ function computeRms(samples) {
   }
 
   return Math.sqrt(sumSq / samples.length);
+}
+
+function downsample4x(samples) {
+  const outLength = Math.floor(samples.length / COARSE_DOWNSAMPLE);
+  const out = new Float32Array(outLength);
+  for (let i = 0; i < outLength; i += 1) {
+    const base = i * COARSE_DOWNSAMPLE;
+    out[i] = (samples[base] + samples[base + 1] + samples[base + 2] + samples[base + 3]) * 0.25;
+  }
+  return out;
 }
 
 class MeetingEchoLeakDetector {
@@ -124,40 +138,131 @@ class MeetingEchoLeakDetector {
     let bestExplainedRatio = 0;
     let bestSystemRms = 0;
 
-    for (let lag = 0; lag <= this._maxLagSamples(); lag += LAG_STEP_SAMPLES) {
-      const start = systemWindow.length - samples.length - lag;
-      if (start < 0) {
-        break;
+    // Stage 1: 6 kHz low-pass coarse lag search (0.33 ms grid) so delays between
+    // the legacy 5 ms points and dispersive room bleed never slip through.
+    const micLow = downsample4x(samples);
+    const sysLow = downsample4x(systemWindow);
+    const maxLagSamples = this._maxLagSamples();
+    const maxLagLow = Math.min(
+      Math.floor(maxLagSamples / COARSE_DOWNSAMPLE),
+      sysLow.length - micLow.length
+    );
+    const energyMicLow = this._computeEnergy(micLow);
+    const topCoarse = [];
+
+    if (micLow.length > 0 && energyMicLow > 0 && maxLagLow >= 0) {
+      const sysLowPrefixSq = new Float64Array(sysLow.length + 1);
+      for (let i = 0; i < sysLow.length; i += 1) {
+        sysLowPrefixSq[i + 1] = sysLowPrefixSq[i] + sysLow[i] * sysLow[i];
       }
 
-      const candidate = systemWindow.subarray(start, start + samples.length);
-      const energySystem = this._computeEnergy(candidate);
-      if (energySystem <= 0) {
-        continue;
+      for (let lagLow = 0; lagLow <= maxLagLow; lagLow += COARSE_LAG_STEP_LOW) {
+        const startLow = sysLow.length - micLow.length - lagLow;
+        if (startLow < 0) break;
+        const energySysLow = sysLowPrefixSq[startLow + micLow.length] - sysLowPrefixSq[startLow];
+        if (energySysLow <= 0) continue;
+
+        let dotLow = 0;
+        for (let i = 0; i < micLow.length; i += 1) {
+          dotLow += micLow[i] * sysLow[startLow + i];
+        }
+        const corrLow = dotLow / Math.sqrt(energyMicLow * energySysLow);
+        if (corrLow <= 0) continue;
+
+        if (
+          topCoarse.length < TOP_COARSE_CANDIDATES ||
+          corrLow > topCoarse[topCoarse.length - 1].corrLow
+        ) {
+          topCoarse.push({ lagLow, corrLow, dotLow, energySysLow, startLow });
+          topCoarse.sort((a, b) => b.corrLow - a.corrLow);
+          if (topCoarse.length > TOP_COARSE_CANDIDATES) topCoarse.pop();
+        }
+      }
+    }
+
+    // Stage 2: 1-sample fine refinement at 24 kHz around the top coarse peaks.
+    const visitedLags = new Set();
+    for (const candidatePeak of topCoarse) {
+      const centerLag = candidatePeak.lagLow * COARSE_DOWNSAMPLE;
+      const minLag = Math.max(0, centerLag - FINE_REFINE_RADIUS_SAMPLES);
+      const maxLag = Math.min(maxLagSamples, centerLag + FINE_REFINE_RADIUS_SAMPLES);
+      for (let lag = minLag; lag <= maxLag; lag += 1) {
+        if (visitedLags.has(lag)) continue;
+        visitedLags.add(lag);
+        const start = systemWindow.length - samples.length - lag;
+        if (start < 0) continue;
+
+        const candidate = systemWindow.subarray(start, start + samples.length);
+        const energySystem = this._computeEnergy(candidate);
+        if (energySystem <= 0) continue;
+
+        let dot = 0;
+        for (let i = 0; i < samples.length; i += 1) {
+          dot += samples[i] * candidate[i];
+        }
+
+        const corr = dot / Math.sqrt(energyMic * energySystem);
+        if (corr <= bestCorr) continue;
+
+        const alpha = dot / energySystem;
+        let residualEnergy = 0;
+        for (let i = 0; i < samples.length; i += 1) {
+          const residual = samples[i] - alpha * candidate[i];
+          residualEnergy += residual * residual;
+        }
+
+        bestCorr = corr;
+        bestResidualRatio = residualEnergy / energyMic;
+        bestExplainedRatio = Math.max(0, Math.min(1, 1 - residualEnergy / energyMic));
+        bestSystemRms = Math.sqrt(energySystem / candidate.length);
+      }
+    }
+
+    // Voice-band (0–3 kHz) fallback when room reflections scramble >3 kHz phase
+    // while fundamentals/formants strongly track the loudspeaker reference.
+    if (
+      bestCorr < PARTIAL_BLEED_CORRELATION &&
+      topCoarse.length > 0 &&
+      topCoarse[0].corrLow >= VOICE_BAND_FALLBACK_CORRELATION &&
+      topCoarse[0].corrLow > bestCorr
+    ) {
+      const peak = topCoarse[0];
+      // Check +/-1 sample at 6 kHz around the 2-sample coarse grid for the exact voice-band peak.
+      let bestPeak = peak;
+      for (const delta of [-1, 1]) {
+        const adjLagLow = peak.lagLow + delta;
+        if (adjLagLow < 0 || adjLagLow > maxLagLow) continue;
+        const startLow = sysLow.length - micLow.length - adjLagLow;
+        if (startLow < 0) continue;
+        let energySysLow = 0;
+        let dotLow = 0;
+        for (let i = 0; i < micLow.length; i += 1) {
+          const s = sysLow[startLow + i];
+          energySysLow += s * s;
+          dotLow += micLow[i] * s;
+        }
+        if (energySysLow <= 0) continue;
+        const corrLow = dotLow / Math.sqrt(energyMicLow * energySysLow);
+        if (corrLow > bestPeak.corrLow) {
+          bestPeak = { lagLow: adjLagLow, corrLow, dotLow, energySysLow, startLow };
+        }
       }
 
-      let dot = 0;
-      for (let i = 0; i < samples.length; i += 1) {
-        dot += samples[i] * candidate[i];
+      const alphaLow = bestPeak.dotLow / bestPeak.energySysLow;
+      let residualLow = 0;
+      for (let i = 0; i < micLow.length; i += 1) {
+        const diff = micLow[i] - alphaLow * sysLow[bestPeak.startLow + i];
+        residualLow += diff * diff;
       }
-
-      const corr = dot / Math.sqrt(energyMic * energySystem);
-      if (corr <= bestCorr) {
-        continue;
-      }
-
-      const alpha = dot / energySystem;
-      let residualEnergy = 0;
-      for (let i = 0; i < samples.length; i += 1) {
-        const residual = samples[i] - alpha * candidate[i];
-        residualEnergy += residual * residual;
-      }
-
-      const explainedRatio = Math.max(0, Math.min(1, 1 - residualEnergy / energyMic));
-      bestCorr = corr;
-      bestResidualRatio = residualEnergy / energyMic;
-      bestExplainedRatio = explainedRatio;
-      bestSystemRms = Math.sqrt(energySystem / candidate.length);
+      bestCorr = bestPeak.corrLow;
+      bestResidualRatio = residualLow / energyMicLow;
+      bestExplainedRatio = Math.max(0, Math.min(1, 1 - bestResidualRatio));
+      const fullStart = Math.max(
+        0,
+        systemWindow.length - samples.length - bestPeak.lagLow * COARSE_DOWNSAMPLE
+      );
+      const fullCandidate = systemWindow.subarray(fullStart, fullStart + samples.length);
+      bestSystemRms = computeRms(fullCandidate);
     }
 
     analysis.correlation = bestCorr;

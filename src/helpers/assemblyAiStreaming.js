@@ -6,6 +6,7 @@ const {
   tagWebSocketError,
 } = require("./streamingCloseError");
 const { WARM_IDLE_TIMEOUT_MS, WarmConnectionIdleTimer } = require("./warmConnectionIdleTimer");
+const { createMeetingCaptureClock } = require("./meetingCaptureClock");
 
 const SAMPLE_RATE = 16000;
 const WEBSOCKET_TIMEOUT_MS = 30000;
@@ -71,6 +72,8 @@ class AssemblyAiStreaming {
     this.bufferingAudio = false;
     this.completedSegments = [];
     this.speechStartedAt = null;
+    this._speechStartedQueue = [];
+    this.captureClock = createMeetingCaptureClock(() => (this.sessionSampleRate * 2) / 1000);
   }
 
   buildWebSocketUrl(options) {
@@ -415,6 +418,8 @@ class AssemblyAiStreaming {
     this.bufferingAudio = true;
     this.pendingAudio = [];
     this.pendingAudioBytes = 0;
+    this._speechStartedQueue = [];
+    this.captureClock = createMeetingCaptureClock(() => (this.sessionSampleRate * 2) / 1000);
   }
 
   async connect(options = {}) {
@@ -585,15 +590,32 @@ class AssemblyAiStreaming {
                 break;
               }
 
-              if (previousTurn && previousTurn.normalized === normalizedTranscript) {
+              const sameTurn =
+                previousTurn &&
+                ((Number.isInteger(message.turn_order) &&
+                  previousTurn.turnOrder === message.turn_order) ||
+                  previousTurn.normalized === normalizedTranscript);
+
+              if (sameTurn) {
                 // AssemblyAI can emit the same turn twice (raw then formatted). Replace previous
                 // turn only when this variant is formatted, otherwise ignore duplicate.
                 if (message.turn_is_formatted && previousTurn.text !== trimmedTranscript) {
+                  const previousText = previousTurn.text;
+                  const wordTiming = this._resolveTurnWordBounds(message);
                   previousTurn.text = trimmedTranscript;
+                  previousTurn.normalized = normalizedTranscript;
+                  if (wordTiming.endedAt !== null) {
+                    previousTurn.endedAt = wordTiming.endedAt;
+                  }
                   this.completedSegments[this.completedSegments.length - 1] = trimmedTranscript;
                   this.lastTurnText = trimmedTranscript;
                   this.accumulatedText = this.turns.map((turn) => turn.text).join(" ");
-                  this.onFinalTranscript?.(this.accumulatedText, previousTurn.startedAt);
+                  this.onFinalTranscript?.(
+                    this.accumulatedText,
+                    previousTurn.startedAt,
+                    previousTurn.endedAt ?? null,
+                    { replaceText: previousText }
+                  );
                   debugLogger.debug("AssemblyAI formatted turn update applied", {
                     text: trimmedTranscript.slice(0, 100),
                     totalAccumulated: this.accumulatedText.length,
@@ -606,17 +628,19 @@ class AssemblyAiStreaming {
                 break;
               }
 
-              const speechTimestamp = this.speechStartedAt || Date.now();
-              this.speechStartedAt = null;
+              const { startedAt: speechTimestamp, endedAt: speechEndTimestamp } =
+                this._resolveTurnTiming(message);
               this.turns.push({
                 text: trimmedTranscript,
                 normalized: normalizedTranscript,
+                turnOrder: Number.isInteger(message.turn_order) ? message.turn_order : null,
                 startedAt: speechTimestamp,
+                endedAt: speechEndTimestamp,
               });
               this.completedSegments.push(trimmedTranscript);
               this.lastTurnText = trimmedTranscript;
               this.accumulatedText = this.turns.map((turn) => turn.text).join(" ");
-              this.onFinalTranscript?.(this.accumulatedText, speechTimestamp);
+              this.onFinalTranscript?.(this.accumulatedText, speechTimestamp, speechEndTimestamp);
               debugLogger.debug("AssemblyAI final transcript (end_of_turn)", {
                 text: message.transcript.slice(0, 100),
                 totalAccumulated: this.accumulatedText.length,
@@ -655,9 +679,17 @@ class AssemblyAiStreaming {
           this.onError?.(new Error(message.error));
           break;
 
-        case "SpeechStarted":
-          this.speechStartedAt = Date.now();
+        case "SpeechStarted": {
+          const startedAt =
+            Number.isFinite(message.timestamp) && this.captureClock.firstSampleAt !== null
+              ? Math.round(
+                  this.captureClock.firstSampleAt + this.captureClock.elapsedMs(message.timestamp)
+                )
+              : Date.now();
+          this.speechStartedAt = startedAt;
+          this._speechStartedQueue.push(startedAt);
           break;
+        }
 
         default:
           debugLogger.debug("AssemblyAI unknown message type", { type: message.type });
@@ -675,7 +707,39 @@ class AssemblyAiStreaming {
       .trim();
   }
 
-  sendAudio(pcmBuffer) {
+  _resolveTurnWordBounds(message) {
+    const words = Array.isArray(message.words) ? message.words : null;
+    if (!words || words.length === 0 || this.captureClock.firstSampleAt === null) {
+      return { startedAt: null, endedAt: null };
+    }
+    const firstStart = words.find((w) => Number.isFinite(w?.start))?.start;
+    if (!Number.isFinite(firstStart)) {
+      return { startedAt: null, endedAt: null };
+    }
+    const lastEnd = words.findLast((w) => Number.isFinite(w?.end))?.end;
+    const startedAt = Math.round(
+      this.captureClock.firstSampleAt + this.captureClock.elapsedMs(firstStart)
+    );
+    const endedAt =
+      Number.isFinite(lastEnd) && lastEnd > firstStart
+        ? Math.round(this.captureClock.firstSampleAt + this.captureClock.elapsedMs(lastEnd, true))
+        : null;
+    return { startedAt, endedAt };
+  }
+
+  _resolveTurnTiming(message) {
+    const wordBounds = this._resolveTurnWordBounds(message);
+    if (wordBounds.startedAt !== null) {
+      this._speechStartedQueue.shift();
+      if (!this._speechStartedQueue.length) this.speechStartedAt = null;
+      return wordBounds;
+    }
+    const startedAt = this._speechStartedQueue.shift() ?? this.speechStartedAt ?? Date.now();
+    if (!this._speechStartedQueue.length) this.speechStartedAt = null;
+    return { startedAt, endedAt: null };
+  }
+
+  sendAudio(pcmBuffer, capturedAt = null) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       // Held only while a start is in flight (up to three seconds), then framed like live audio.
       if (
@@ -685,11 +749,14 @@ class AssemblyAiStreaming {
       ) {
         return false;
       }
-      this.pendingAudio.push(Buffer.from(pcmBuffer));
-      this.pendingAudioBytes += pcmBuffer.length;
+      const copy = Buffer.from(pcmBuffer);
+      this.captureClock.append(copy, Number.isFinite(capturedAt) ? capturedAt : Date.now());
+      this.pendingAudio.push(copy);
+      this.pendingAudioBytes += copy.length;
       return true;
     }
 
+    this.captureClock.append(pcmBuffer, Number.isFinite(capturedAt) ? capturedAt : Date.now());
     this.pendingAudio.push(pcmBuffer);
     this.pendingAudioBytes += pcmBuffer.length;
     this.sendPendingAudio();
@@ -789,6 +856,8 @@ class AssemblyAiStreaming {
     this.bufferingAudio = false;
     this.completedSegments = [];
     this.speechStartedAt = null;
+    this._speechStartedQueue = [];
+    this.captureClock = createMeetingCaptureClock(() => (this.sessionSampleRate * 2) / 1000);
 
     if (this.ws) {
       try {

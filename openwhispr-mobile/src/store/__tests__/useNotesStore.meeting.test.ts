@@ -1545,6 +1545,21 @@ describe('meeting post-pass', () => {
       expect(filesOnDisk.has(RECORDING)).toBe(false);
     });
 
+    it('still labels timed utterances when a single stray utterance in a multi-turn meeting lacks VAD timing', async () => {
+      await finalize({
+        utterances: [
+          utterance('Turn 1.', 0, 1500),
+          utterance('Turn 2.', 1600, 3200),
+          utterance('Turn 3.', 5200, 6800),
+          utterance('Turn 4.', 7000, 8600),
+          { itemId: 'u-untimed', text: 'Stray untimed.', startMs: null, endMs: null },
+        ],
+      });
+
+      expect(diarize).toHaveBeenCalledWith(RECORDING, 0);
+      expect(lastLabels()).toEqual(['speaker_0', 'speaker_0', 'speaker_1', 'speaker_1', null]);
+    });
+
     it('still resolves false when the database read in its failure path throws', async () => {
       saved = [{ text: 'Hi.', startMs: 0, endMs: 2000, speakerLabel: null }];
       status = 'transcribing';
@@ -3061,6 +3076,56 @@ describe('runMeetingPipeline', () => {
     expect(request.systemPrompt).toContain(
       'Do not list attendees just because they were provided.',
     );
+  });
+
+  it('omits calendar participant hints and adds unlabeled rule when auto-generating notes for a transcript without speaker labels', async () => {
+    mockAuthState.user = signedInUser;
+    const participants = [
+      {
+        email: 'alice@example.com',
+        displayName: 'Alice Adams',
+        responseStatus: 'accepted' as const,
+        optional: false,
+        organizer: false,
+        resource: false,
+        self: false,
+      },
+    ];
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 7,
+      title: 'Customer Planning',
+      content: '',
+      calendarEventId: 'calendar-event-context',
+      participants: JSON.stringify(participants),
+      noteType: 'meeting',
+      isPrivate: 0,
+      deletedAt: null,
+      enhancedAtContentHash: null,
+    });
+    (notesRepository.getActions as jest.Mock).mockReturnValue([
+      {
+        id: 1,
+        name: 'Generate Notes',
+        description: 'Turn rough dictation into clean, structured notes',
+        prompt: 'Transform this meeting into notes.',
+        isDefault: 1,
+        sortOrder: 0,
+        createdAt: null,
+        updatedAt: null,
+      },
+    ]);
+    (notesRepository.getSegments as jest.Mock).mockReturnValue([
+      { ...segment('We should ship the onboarding fix.'), speakerLabel: null },
+    ]);
+    (notesRepository.getSpeakers as jest.Mock).mockReturnValue([]);
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+
+    const request = (ReasoningService.processText as jest.Mock).mock.calls[0][0];
+    expect(request.text).toContain('Event title: Customer Planning');
+    expect(request.text).not.toContain('Possible participant hints:');
+    expect(request.text).not.toContain('Alice Adams');
+    expect(request.systemPrompt).toContain('This transcript has no speaker labels');
   });
 });
 

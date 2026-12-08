@@ -7,6 +7,7 @@ export interface BuildActionSystemPromptInput {
   actionPrompt: string;
   inputKind: GenerateNotesInputKind;
   isDefaultGenerateNotesAction: boolean;
+  hasSpeakerLabels?: boolean;
   customDictionary?: string[];
   // Teammates' words, quoted as data after the personal list.
   sharedDictionary?: string[];
@@ -82,11 +83,20 @@ const appendCustomDictionarySuffix = (prompt: string, words: string[] | undefine
   return `${prompt}${CUSTOM_DICTIONARY_SUFFIX}${normalized.join(', ')}`;
 };
 
+const UNLABELED_TRANSCRIPT_RULE =
+  '- This transcript has no speaker labels; do not attribute lines or action items to specific people unless a person is explicitly named in the spoken words or manual notes.\n';
+
 export const buildActionSystemPrompt = (input: BuildActionSystemPromptInput): string => {
-  const basePrompt =
-    input.inputKind === 'meeting-transcript' && input.isDefaultGenerateNotesAction
-      ? MEETING_SYSTEM_PROMPT
-      : BASE_SYSTEM_PROMPT;
+  const isMeetingDefault =
+    input.inputKind === 'meeting-transcript' && input.isDefaultGenerateNotesAction;
+  const basePrompt = isMeetingDefault
+    ? input.hasSpeakerLabels === false
+      ? MEETING_SYSTEM_PROMPT.replace(
+          'Instructions: ',
+          `${UNLABELED_TRANSCRIPT_RULE}\nInstructions: `,
+        )
+      : MEETING_SYSTEM_PROMPT
+    : BASE_SYSTEM_PROMPT;
 
   const prompt = appendCustomDictionarySuffix(
     `${basePrompt}${input.actionPrompt}`,

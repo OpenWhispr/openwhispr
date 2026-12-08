@@ -64,11 +64,10 @@ public class SpeakerDiarizationModule: Module {
           // load() below loads the offline models from disk, downloading them only if still missing.
           let path = wavUri.hasPrefix("file://") ? String(wavUri.dropFirst(7)) : wavUri
 
-          // Exact-or-auto count hint: >0 forces exactly N speakers; 0 leaves auto-detection.
-          var config = OfflineDiarizerConfig.default
-          if numberOfSpeakers > 0 {
-            config = config.withSpeakers(exactly: numberOfSpeakers)
-          }
+          // Always auto-cluster: forcing `withSpeakers(exactly:)` when fewer invitees actually
+          // speak shatters single voices into short/long fragments. JS enforces `numberOfSpeakers`
+          // as an upper-bound cap by merging extra clusters via embedding similarity.
+          let config = OfflineDiarizerConfig.default
 
           let manager = OfflineDiarizerManager(config: config)
           let models = try await Self.loadModels()

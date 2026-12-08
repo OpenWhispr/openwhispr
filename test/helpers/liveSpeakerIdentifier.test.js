@@ -370,7 +370,7 @@ test("the VAD session caps ORT to a single sequential thread", async (t) => {
 // force must bypass only the interval gate, never the minimum-samples check.
 const LIVE_ID_MIN_SAMPLES = Math.round(16000 * 1.6);
 const LIVE_ID_INTERVAL_SAMPLES = 16000;
-const MAX_EMBEDDING_SAMPLES = 16000 * 8; // MAX_EMBEDDING_SECONDS stubbed to 8
+const LIVE_ID_WINDOW_SAMPLES = 16000 * 3;
 
 function loadIdentifierCapturingEmbeddings() {
   const embeddingInputs = [];
@@ -424,8 +424,60 @@ test("identification embeds the exact tail of the concatenated speech chunks", a
   chunks.forEach((chunk, i) => flat.set(chunk, i * 40000));
   assert.deepEqual(
     embeddingInputs[0],
-    flat.subarray(flat.length - MAX_EMBEDDING_SAMPLES),
-    "the embedding window must stay byte-identical to the pre-fix concat + slice"
+    flat.subarray(flat.length - LIVE_ID_WINDOW_SAMPLES),
+    "live identification embeds the trailing 3 s window so mid-turn speaker changes are not diluted"
+  );
+});
+
+test("continuous multi-speaker speech splits and switches live speaker without requiring a VAD pause", async () => {
+  const { LiveSpeakerIdentifier } = loadIdentifier({
+    extractEmbeddingFromSamples: async (samples) => {
+      let sum = 0;
+      for (let i = 0; i < samples.length; i++) sum += samples[i];
+      return sum / samples.length < 0.15 ? voiceA : voiceB;
+    },
+  });
+  const identifier = new LiveSpeakerIdentifier();
+  identifier.setSpeakerLimit({ maxSpeakers: 4, gated: true });
+  // Pre-confirm two speakers so both are known in-meeting voices.
+  identifier._resolveSpeakerForEmbedding(voiceA, {
+    updateCentroid: true,
+    segment: { seconds: 4, startTime: 0, endTime: 4 },
+  });
+  identifier._resolveSpeakerForEmbedding(voiceB, {
+    updateCentroid: true,
+    segment: { seconds: 12, startTime: 5, endTime: 17 },
+  });
+
+  identifier._getVadProbability = async () => 1;
+  const emitted = [];
+  identifier.onSpeakerIdentified = (event) => emitted.push(event);
+
+  let cursor = 16000 * 20;
+  // Speaker A (sample amplitude 0.1) talks continuously for 4 s with zero VAD pause...
+  for (let i = 0; i < Math.ceil((16000 * 4) / 512); i++) {
+    identifier.sampleCursor = cursor + 512;
+    await identifier._processWindow(new Float32Array(512).fill(0.1), cursor, cursor + 512);
+    cursor += 512;
+  }
+  // ...and Speaker B (sample amplitude 0.2) immediately takes over for 5 s with VAD staying at 1.0.
+  for (let i = 0; i < Math.ceil((16000 * 5) / 512); i++) {
+    identifier.sampleCursor = cursor + 512;
+    await identifier._processWindow(new Float32Array(512).fill(0.2), cursor, cursor + 512);
+    cursor += 512;
+  }
+
+  const speakerAEvents = emitted.filter((e) => e.speakerId === "speaker_0");
+  const speakerBEvents = emitted.filter((e) => e.speakerId === "speaker_1");
+  assert.ok(speakerAEvents.length >= 1, "Speaker A is identified on the opening stretch");
+  assert.ok(speakerBEvents.length >= 1, "Speaker B is identified mid-turn without a silence gap");
+  assert.ok(
+    speakerAEvents.some((e) => !e.tentative),
+    "Speaker A's prefix is finalized cleanly at the mid-stream split"
+  );
+  assert.ok(
+    speakerBEvents[0].speechStartTime > speakerAEvents[0].speechStartTime,
+    "Speaker B's split segment starts after Speaker A's opening stretch so it never steals A's lines"
   );
 });
 

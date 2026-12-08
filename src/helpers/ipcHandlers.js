@@ -375,7 +375,10 @@ const {
   MEETING_MIC_SILENCE_PEAK,
 } = require("./meetingMicGate");
 const { deriveDetectorPreferences } = require("./meetingDetectionPreferencePolicy");
-const { resolveDiarizationInput } = require("./meetingDiarizationInput");
+const {
+  resolveDiarizationInput,
+  createSustainedSystemAudioDetector,
+} = require("./meetingDiarizationInput");
 const { applySmartSpacing } = require("./smartSpacing");
 const { applyAutoLearnSetting } = require("./autoLearnSetting");
 const {
@@ -11381,8 +11384,8 @@ class IPCHandlers {
         removed.push(meetingDiarizationSegments[index]);
         meetingDiarizationSegments.splice(index, 1);
       }
-      // The renderer stops applying retracts once a stop begins, so the
-      // diarization result must name them for its persisted copy (#2781).
+      // Named in the diarization result too so a failed stop write still drops
+      // them when diarization merges into the persisted copy (#2781).
       meetingRetractedMicSegments.push(...removed);
       return removed;
     };
@@ -11420,6 +11423,14 @@ class IPCHandlers {
         suppressionReason: source === "mic" ? micSuppression?.reason || null : null,
         hasBleedEvidence: source === "mic" ? !!micSuppression?.hasBleedEvidence : false,
         likelyRenderBleed: source === "mic" ? !!micSuppression?.likelyRenderBleed : false,
+        systemSpeaking:
+          source === "mic"
+            ? !!(
+                micSuppression?.systemSpeaking &&
+                (micSuppression.averageMicToSystemRatio == null ||
+                  micSuppression.averageMicToSystemRatio <= 1.35)
+              )
+            : false,
       };
       // Local decoding and cloud finals can both arrive after speaker identification.
       if (source === "system" && timestamp != null) {
@@ -11606,7 +11617,7 @@ class IPCHandlers {
             averageResidual: pending.micSuppression?.averageResidual?.toFixed(3),
           }
         );
-        pending.emit();
+        pending.emit(pending);
       }
     }
 
@@ -11647,10 +11658,18 @@ class IPCHandlers {
       return removed;
     };
 
-    const queuePendingMicFinal = ({ text, timestamp, micSuppression, holdbackMs, emit }) => {
+    const queuePendingMicFinal = ({
+      text,
+      timestamp,
+      endTimestamp = null,
+      micSuppression,
+      holdbackMs,
+      emit,
+    }) => {
       meetingPendingMicFinals.push({
         text,
         timestamp,
+        endTimestamp,
         micSuppression,
         holdbackMs,
         releaseAt: Date.now() + holdbackMs,
@@ -11701,6 +11720,7 @@ class IPCHandlers {
       meetingMicDiarizationStartedAt = null;
       meetingSystemAudioHeard = false;
       meetingSystemAudioHandover.reset();
+      if (typeof meetingSustainedSystemAudio !== "undefined") meetingSustainedSystemAudio.reset();
       meetingDiarizationSegments = [];
       meetingLiveIdentifications = [];
       meetingRetractedMicSegments = [];
@@ -11747,7 +11767,7 @@ class IPCHandlers {
 
         send("meeting-transcription-segment", { text, source, type: "partial" });
       };
-      streaming.onFinalTranscript = (text, timestamp) => {
+      streaming.onFinalTranscript = (text, timestamp, endTimestamp = null, finalOptions = null) => {
         const segments = streaming.completedSegments;
         const latestSegment = segments.length > 0 ? segments[segments.length - 1] : text;
         if (
@@ -11755,6 +11775,37 @@ class IPCHandlers {
         ) {
           debugLogger.debug("Dropping wrong-script meeting fragment", { source });
           send("meeting-transcription-segment", { text: "", source, type: "partial" });
+          return;
+        }
+        const replaceText = finalOptions?.replaceText ?? null;
+        if (replaceText) {
+          if (source === "mic") {
+            for (let i = meetingPendingMicFinals.length - 1; i >= 0; i--) {
+              const entry = meetingPendingMicFinals[i];
+              if (entry.timestamp === timestamp && entry.text === replaceText) {
+                entry.text = latestSegment;
+                if (endTimestamp !== null) entry.endTimestamp = endTimestamp;
+                return;
+              }
+            }
+          }
+          for (let i = meetingDiarizationSegments.length - 1; i >= 0; i--) {
+            const seg = meetingDiarizationSegments[i];
+            if (seg.source === source && seg.timestamp === timestamp && seg.text === replaceText) {
+              seg.text = latestSegment;
+              if (endTimestamp !== null) seg.endTimestamp = endTimestamp;
+              send("meeting-transcription-segment", {
+                text: latestSegment,
+                source,
+                type: "final",
+                timestamp,
+                ...(endTimestamp !== null ? { endTimestamp } : {}),
+                replaceText,
+              });
+              return;
+            }
+          }
+          // Unformatted turn was already suppressed or retracted as echo; do not re-emit.
           return;
         }
         let micSuppression = null;
@@ -11823,13 +11874,15 @@ class IPCHandlers {
           queuePendingMicFinal({
             text: latestSegment,
             timestamp,
+            endTimestamp,
             micSuppression,
             holdbackMs: STREAMING_RISKY_MIC_SEGMENT_HOLDBACK_MS,
-            emit: () =>
+            emit: (entry) =>
               sendMeetingFinalSegment({
-                text: latestSegment,
+                text: entry.text,
                 source,
-                timestamp,
+                timestamp: entry.timestamp,
+                endTimestamp: entry.endTimestamp ?? null,
                 timestampIsSpeechStart,
                 micSuppression,
                 send,
@@ -11842,6 +11895,7 @@ class IPCHandlers {
           text: latestSegment,
           source,
           timestamp,
+          endTimestamp,
           timestampIsSpeechStart,
           micSuppression,
           send,
@@ -12676,6 +12730,7 @@ class IPCHandlers {
     let meetingMicDiarizationStartedAt = null;
     let meetingSystemAudioHeard = false;
     const meetingSystemAudioHandover = createMeetingSystemAudioHandover();
+    const meetingSustainedSystemAudio = createSustainedSystemAudioDetector();
     let meetingDiarizationSegments = [];
     // Epoch-ms live identifications from the last couple of minutes, kept so rows
     // stored after their window fired can still be labelled.
@@ -12705,6 +12760,10 @@ class IPCHandlers {
     let meetingAecEnabled = false;
     let meetingOneOnOneAttendee = null;
     let meetingOneOnOneProfileBound = false;
+    let meetingOneOnOneConfirmedTurns = 0;
+    let meetingOneOnOneConfirmedSeconds = 0;
+    const ONE_ON_ONE_BIND_MIN_TURNS = 2;
+    const ONE_ON_ONE_BIND_MIN_SECONDS = 8;
     let meetingNoteId = null;
     // First speaker index this session may mint; past a resumed note's ids.
     let meetingSpeakerIndexBase = 0;
@@ -12744,9 +12803,30 @@ class IPCHandlers {
           this._resolveInitialMeetingSpeakerConfig(this._activeMeetingNoteId)
       );
 
-    const bindOneOnOneAttendeeToSpeaker = (speakerId) => {
+    const bindOneOnOneAttendeeToSpeaker = (speakerId, identification = null) => {
       if (!meetingOneOnOneAttendee || meetingOneOnOneProfileBound || !speakerId) return;
       if (!resolveDiarizationEnabled()) return;
+      if (!identification?.finalized) return;
+      if (Object.keys(liveSpeakerIdentifier.getTransientState()).length !== 1) return;
+      const attendeeEmail = (meetingOneOnOneAttendee.email || "").toLowerCase().trim();
+      if (
+        attendeeEmail &&
+        getLiveSpeakerProfiles().some(
+          (profile) => (profile.email || "").toLowerCase().trim() === attendeeEmail
+        )
+      ) {
+        return;
+      }
+      const turnStart = identification.speechStartTime ?? identification.startTime ?? 0;
+      const turnEnd = identification.speechEndTime ?? identification.endTime ?? turnStart;
+      meetingOneOnOneConfirmedTurns += 1;
+      meetingOneOnOneConfirmedSeconds += Math.max(0, turnEnd - turnStart);
+      if (
+        meetingOneOnOneConfirmedTurns < ONE_ON_ONE_BIND_MIN_TURNS ||
+        meetingOneOnOneConfirmedSeconds < ONE_ON_ONE_BIND_MIN_SECONDS
+      ) {
+        return;
+      }
       const embedding = liveSpeakerIdentifier.getSpeakerEmbedding(speakerId);
       if (!embedding) return;
       try {
@@ -13044,7 +13124,7 @@ class IPCHandlers {
             // A voice that already carries a name (a stored profile) keeps it: binding
             // would rename it to the attendee from its next window on.
             if (isInitialAttendee && !identification.displayName) {
-              bindOneOnOneAttendeeToSpeaker(identification.speakerId);
+              bindOneOnOneAttendeeToSpeaker(identification.speakerId, identification);
             }
             const displayName =
               identification.displayName ??
@@ -13065,20 +13145,25 @@ class IPCHandlers {
             // Local ASR may fall minutes behind capture. Both processes need the
             // windows for audio still decoding or queued for the next pass.
             const retainFromTime = oldestPendingLocalSystemAudio();
+            const { finalized: _finalized, ...publicIdentification } = identification;
             const enrichedIdentification = {
               ...(retainFromTime != null && { retainFromTime }),
-              ...identification,
+              ...publicIdentification,
               displayName,
               startTime,
               endTime,
               ...(identification.speechStartTime != null && {
                 speechStartTime: Math.max(
                   startTime,
-                  meetingLiveSpeakerStartedAt + identification.speechStartTime * 1000
+                  captureStart +
+                    (clock?.elapsedMs(identification.speechStartTime * 1000) ??
+                      identification.speechStartTime * 1000)
                 ),
                 speechEndTime: Math.min(
                   endTime,
-                  meetingLiveSpeakerStartedAt + identification.speechEndTime * 1000
+                  captureStart +
+                    (clock?.elapsedMs(identification.speechEndTime * 1000, true) ??
+                      identification.speechEndTime * 1000)
                 ),
               }),
             };
@@ -13385,6 +13470,8 @@ class IPCHandlers {
       meetingLiveSpeakerStartedAt = null;
       meetingOneOnOneAttendee = null;
       meetingOneOnOneProfileBound = false;
+      meetingOneOnOneConfirmedTurns = 0;
+      meetingOneOnOneConfirmedSeconds = 0;
       meetingNoteId = null;
       meetingSpeakerIndexBase = 0;
       this._activeMeetingNoteId = null;
@@ -13398,6 +13485,7 @@ class IPCHandlers {
       dropMeetingMicDiarizationCapture();
       meetingSystemAudioHeard = false;
       meetingSystemAudioHandover.reset();
+      if (typeof meetingSustainedSystemAudio !== "undefined") meetingSustainedSystemAudio.reset();
       meetingDiarizationSegments = [];
       meetingLiveIdentifications = [];
       meetingRetractedMicSegments = [];
@@ -14194,6 +14282,8 @@ class IPCHandlers {
         meetingEchoLeakDetector.reset();
         meetingOneOnOneAttendee = resolveOneOnOneAttendeeForNote(options.noteId);
         meetingOneOnOneProfileBound = false;
+        meetingOneOnOneConfirmedTurns = 0;
+        meetingOneOnOneConfirmedSeconds = 0;
         meetingNoteId = options.noteId ?? null;
         meetingSpeakerIndexBase = this._resolveMeetingSpeakerIndexBase(
           meetingNoteId,
@@ -14389,17 +14479,27 @@ class IPCHandlers {
           meetingDiarizationStartedAt = chunkCapturedAt;
           meetingDiarizationStream = openMeetingPcm("system");
         }
-        writeMeetingPcm(meetingDiarizationStream, outboundBuffer, capturedAt, sarvam);
+        writeMeetingPcm(meetingDiarizationStream, outboundBuffer, chunkCapturedAt);
 
         if (!synthetic) {
           // Every real chunk feeds the watchdog, including actual silence.
           const { rms, peak } = computeChunkStats(outboundBuffer);
           const audible = rms >= MEETING_MIC_SILENCE_RMS || peak >= MEETING_MIC_SILENCE_PEAK;
           meetingSystemAudioWatchdog.recordChunk(audible);
-          if (audible && !meetingSystemAudioHeard) {
-            // A call is audibly underway, so stop paying the mic capture's disk cost.
-            meetingSystemAudioHeard = true;
-            dropMeetingMicDiarizationCapture();
+          if (!meetingSystemAudioHeard) {
+            const confirmedCall =
+              typeof meetingSustainedSystemAudio !== "undefined"
+                ? meetingSustainedSystemAudio.recordChunk({
+                    audible,
+                    durationMs: outboundBuffer.length / 48,
+                    timestampMs: chunkCapturedAt,
+                  })
+                : audible;
+            if (confirmedCall) {
+              // A call is audibly underway, so stop paying the mic capture's disk cost.
+              meetingSystemAudioHeard = true;
+              dropMeetingMicDiarizationCapture();
+            }
           }
         }
 
@@ -14413,13 +14513,14 @@ class IPCHandlers {
         // pre-AEC/pre-gate so the timeline stays continuous, like the system
         // capture above.
         if (!meetingSystemAudioHeard) {
+          const micCapturedAt = capturedAt ?? Date.now();
           if (!meetingMicDiarizationStream && meetingMicDiarizationStartedAt == null) {
             // Startup audio the renderer held through the connect arrives in a
             // burst; its capture time, not its arrival, starts the timeline.
-            meetingMicDiarizationStartedAt = capturedAt ?? Date.now();
+            meetingMicDiarizationStartedAt = micCapturedAt;
             meetingMicDiarizationStream = openMeetingPcm("mic");
           }
-          writeMeetingPcm(meetingMicDiarizationStream, outboundBuffer, capturedAt, sarvam);
+          writeMeetingPcm(meetingMicDiarizationStream, outboundBuffer, micCapturedAt);
         }
 
         if (processMeetingMicWithAec(outboundBuffer, capturedAt)) {
@@ -14455,14 +14556,14 @@ class IPCHandlers {
       }
     };
 
-    const writeMeetingPcm = (stream, buffer, capturedAt, sarvam) => {
-      if (!stream) return;
-      if (sarvam) {
+    const writeMeetingPcm = (stream, buffer, capturedAt) => {
+      if (!stream || stream.destroyed || stream.writableEnded) return;
+      if (typeof meetingClockByPcm !== "undefined" && Number.isFinite(capturedAt)) {
         if (!meetingClockByPcm.has(stream))
           meetingClockByPcm.set(stream, createMeetingCaptureClock());
         meetingClockByPcm.get(stream).append(buffer, capturedAt);
       }
-      if (!stream.destroyed && !stream.writableEnded) stream.write(buffer);
+      stream.write(buffer);
     };
 
     const discardMeetingPcm = async (stream) => {
@@ -14757,6 +14858,7 @@ class IPCHandlers {
             retractedSegments,
             diarizationStartedAt,
             diarizedSource,
+            captureClock,
           } = await captureMeetingDiarizationState();
           const transcript =
             buildOrderedTranscriptText(diarizationSegments) || meetingLocalTranscript;
@@ -14778,7 +14880,8 @@ class IPCHandlers {
             noteIdSnapshot,
             diarizedSource,
             speakerIndexBaseSnapshot,
-            retractedSegments
+            retractedSegments,
+            ...(captureClock ? [captureClock] : [])
           );
 
           return { success: true, transcript, diarizationSessionId };
@@ -19036,11 +19139,14 @@ class IPCHandlers {
         const systemSpeakers = new Set(
           transcript.filter((s) => s.source !== "mic" && s.speaker).map((s) => s.speaker)
         );
+        // Multiple distinct remote speakers mean additional uninvited participants spoke;
+        // never enroll multiple voices onto the single calendar invitee's voiceprint.
+        if (systemSpeakers.size !== 1) return;
 
         const unmapped = embeddings.filter(
           (e) => !mappedSpeakers.has(e.speaker_id) && systemSpeakers.has(e.speaker_id)
         );
-        if (!unmapped.length) return;
+        if (unmapped.length !== 1) return;
 
         let profile = null;
         for (const emb of unmapped) {
@@ -19317,6 +19423,7 @@ class IPCHandlers {
             ({
               timestampIsSpeechStart: _timestampIsSpeechStart,
               endTimestamp: _endTimestamp,
+              systemSpeaking: _systemSpeaking,
               ...segment
             }) => segment
           ),
