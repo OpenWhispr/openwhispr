@@ -248,6 +248,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
                 </span>
                 <ActivationModeSelector
                   value={activationMode}
+                  // Main may be running a session-only mode; selecting it
+                  // again must not save it over the user's saved mode.
                   onChange={(mode) => {
                     if (mode !== activationMode) setActivationMode(mode);
                   }}
@@ -361,7 +363,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
               maxHotkeys={isUsingNativeShortcut ? 1 : undefined}
             />
           </SettingsPanelRow>
-          <SettingsPanelRow className="flex items-center justify-between gap-3 border-t border-default/70 dark:border-white/10">
+          <SettingsPanelRow className="flex items-center justify-between gap-3 border-t border-default/70">
             <span className="text-xs text-secondary/80">
               {t("settingsPage.general.meetingHotkey.layoutLabel")}
             </span>

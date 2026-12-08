@@ -5,7 +5,7 @@ import { FileAudio, Mic, Upload } from "../icons";
 import { ProviderTabs } from "../ui/ProviderTabs";
 import { SectionHeader } from "../ui/SettingsSection";
 import type { SettingsNavigationStore, SpeechTab } from "../../stores/settingsNavigationStore";
-import { TabPanel } from "./KeepAlive";
+import { TabPanel } from "../ui/TabPanel";
 import { LocalOffInstalledModels } from "./LocalOffInstalledModels";
 
 export default function SpeechToTextTabs({
@@ -25,7 +25,7 @@ export default function SpeechToTextTabs({
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<SpeechTab>>(() => new Set([tab]));
   if (!visitedTabs.has(tab)) setVisitedTabs(new Set(visitedTabs).add(tab));
 
-  // ProviderTabs observes the indicator; keep its list stable until labels change.
+  // A new list would make ProviderTabs re-measure its indicator on every render.
   const subTabs = useMemo(
     () => [
       { id: "dictation", name: t("settingsPage.speechToText.tabs.dictation") },

@@ -145,27 +145,35 @@ test("System update owner mounts on first visit and retains live state and insta
   await render(true);
   assert.deepEqual([calls.status, calls.info, calls.listen], [1, 1, 3]);
 
-  // The renderer builds its own links, skips script/style/noscript subtrees, and ignores metadata attributes.
+  // The renderer rebuilds an allowlist of tags, skips script/style/noscript subtrees, and copies no attributes.
   const collectRendered = (rootNode) => {
     const notes = [];
+    const tags = [];
     let hostile = false;
-    const walk = (node) => {
+    const walk = (node, inNotes) => {
       if (["SCRIPT", "STYLE", "NOSCRIPT", "IMG", "IFRAME"].includes(node.nodeName)) hostile = true;
-      if (String(node.attributes?.class ?? "").includes("whitespace-pre-wrap"))
-        notes.push(node.textContent);
-      for (const child of node.childNodes) walk(child);
+      if (inNotes && node.nodeName.toLowerCase() !== "#text")
+        tags.push(node.nodeName.toLowerCase());
+      const isNotes = String(node.attributes?.class ?? "").includes("[&_ul]:list-disc");
+      if (isNotes) notes.push(node.textContent);
+      for (const child of node.childNodes) walk(child, inNotes || isNotes);
     };
-    walk(rootNode);
-    return { notes: notes.join(""), hostile };
+    walk(rootNode, false);
+    return { notes: notes.join(""), tags: tags.join(" "), hostile };
   };
   const malicious =
     '<img src="bad" onerror="bad()"><a href="javascript:bad()">run</a><iframe srcdoc="bad"></iframe><script>window.bad=true</script><style>body{display:none}</style><noscript>hidden</noscript>';
-  for (const [notes, expected] of [
-    [malicious, "run"],
-    ["<ul><li>Ordinary <strong>notes</strong></li></ul>\nnext line", "Ordinary notes\nnext line"],
+  for (const [notes, expected, expectedTags] of [
+    [malicious, "run", ""],
+    [
+      "<ul><li>Ordinary <strong>notes</strong></li></ul>\nnext line",
+      "Ordinary notes\nnext line",
+      "ul li strong",
+    ],
     [
       "<h2>What's new</h2>\n<ul>\n<li>Fix A</li>\n<li>Fix B</li>\n</ul>\n<p>One<br>Two</p>",
-      "What's new\nFix A\nFix B\nOne\nTwo",
+      "What's new\n\nFix A\nFix B\n\nOneTwo",
+      "h2 ul li li p br",
     ],
     [
       [
@@ -175,16 +183,18 @@ test("System update owner mounts on first visit and retains live state and insta
         { note: { bad: true } },
         null,
       ],
-      "First\nSecond",
+      "FirstSecond",
+      "div p div",
     ],
-    [null, ""],
-    ["", ""],
-    ["  ", ""],
-    [{ bad: true }, ""],
+    [null, "", ""],
+    ["", "", ""],
+    ["  ", "", ""],
+    [{ bad: true }, "", ""],
   ]) {
     await React.act(async () => onAvailable(null, { version: "2", releaseNotes: notes }));
     const rendered = collectRendered(container);
     assert.equal(rendered.notes, expected);
+    assert.equal(rendered.tags, expectedTags);
     assert.equal(rendered.hostile, false);
     assert.equal(container.querySelectorAll("a").length, 0);
   }
@@ -198,7 +208,7 @@ test("System update owner mounts on first visit and retains live state and insta
     assert.equal(links.length, 1);
     assert.equal(links[0].textContent, "release details");
     assert.equal(links[0].getAttribute("href"), destination);
-    assert.equal(links[0].getAttribute("class"), "text-brand underline");
+    assert.equal(links[0].hasAttribute("class"), false);
     assert.equal(links[0].hasAttribute("onclick"), false);
   }
 

@@ -654,7 +654,11 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
       assert.equal(clearButton().disabled, false);
       await React.act(async () => clearButton().onClick());
       assert.equal(usageReads, 1);
-      assert.deepEqual(observed.toasts.at(-1), { title: "common.error", variant: "destructive" });
+      assert.deepEqual(observed.toasts.at(-1), {
+        title: "settingsPage.privacy.clearHistoryAudio",
+        description: "common.error",
+        variant: "destructive",
+      });
       const usageRow = () =>
         observed.rows.findLast((row) => row.label === "settingsPage.privacy.audioStorageUsage");
       assert.equal(usageRow().description, "settingsPage.privacy.audioStorageHistoryFiles:2");
@@ -678,6 +682,21 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
       });
       assert.equal(usageRow().description, "settingsPage.privacy.audioStorageHistoryEmpty");
       assert.equal(clearButton().disabled, true);
+
+      // Leaving and re-entering the section while a delete runs must not bring the old count back.
+      api.getAudioStorageUsage = async () => ({ fileCount: 4, totalBytes: 400 });
+      await render("workspace");
+      await render("privacyData");
+      let finishDelete;
+      api.deleteAllAudio = () => new Promise((resolve) => (finishDelete = resolve));
+      await React.act(async () => void clearButton().onClick());
+      let resolveReentryUsage;
+      api.getAudioStorageUsage = () => new Promise((resolve) => (resolveReentryUsage = resolve));
+      await render("workspace");
+      await render("privacyData");
+      await React.act(async () => finishDelete({ deleted: 4, failed: false }));
+      await React.act(async () => resolveReentryUsage({ fileCount: 4, totalBytes: 400 }));
+      assert.equal(usageRow().description, "settingsPage.privacy.audioStorageHistoryEmpty");
       await React.act(async () => root.unmount());
       root = null;
     }

@@ -34,7 +34,7 @@ let globalState: UpdateState = {
   installStalled: false,
 };
 let installTimeout: ReturnType<typeof setTimeout> | null = null;
-const statusVersions = { snapshot: 0, available: 0, downloaded: 0 };
+const statusVersions = { snapshot: 0, available: 0, downloaded: 0, blocked: 0 };
 
 const stateListeners = new Set<(state: UpdateState) => void>();
 let listenersRegistered = false;
@@ -57,10 +57,11 @@ function updateGlobalState(updates: Partial<UpdateState>) {
 const isBlocked = (status: UpdateStatusResult) =>
   status.updateMode == null || status.updateMode === "it_managed";
 
-const hasSameStatusVersions = (versionsAtRead: typeof statusVersions) =>
-  statusVersions.snapshot === versionsAtRead.snapshot &&
+// Other status events (a toggled setting, a policy refresh) leave the info as it was.
+const isInfoCurrent = (versionsAtRead: typeof statusVersions) =>
   statusVersions.available === versionsAtRead.available &&
-  statusVersions.downloaded === versionsAtRead.downloaded;
+  statusVersions.downloaded === versionsAtRead.downloaded &&
+  statusVersions.blocked === versionsAtRead.blocked;
 
 function registerEventListeners() {
   if (listenersRegistered || !window.electronAPI) {
@@ -74,6 +75,7 @@ function registerEventListeners() {
       statusVersions.snapshot++;
       const wasBlocked = isBlocked(globalState.status);
       const blocked = isBlocked(status);
+      if (blocked) statusVersions.blocked++;
       updateGlobalState({
         status,
         ...(blocked
@@ -92,7 +94,7 @@ function registerEventListeners() {
         window.electronAPI
           .getUpdateInfo?.()
           .then((info) => {
-            if (info && !isBlocked(globalState.status) && hasSameStatusVersions(versionsAtRead)) {
+            if (info && !isBlocked(globalState.status) && isInfoCurrent(versionsAtRead)) {
               updateGlobalState({ info });
             }
           })
@@ -220,7 +222,7 @@ export function useUpdater() {
             info &&
             globalState.info === initialInfo &&
             !isBlocked(globalState.status) &&
-            hasSameStatusVersions(versionsAtRead)
+            isInfoCurrent(versionsAtRead)
           ) {
             updateGlobalState({ info });
           }

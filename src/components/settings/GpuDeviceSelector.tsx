@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { GpuDevice } from "../../types/electron";
 import { SettingsPanel, SettingsPanelRow, SectionHeader } from "../ui/SettingsSection";
+import { useToast } from "../ui/useToast";
 
 export default function GpuDeviceSelector({
   purpose,
@@ -9,6 +10,7 @@ export default function GpuDeviceSelector({
   purpose: "transcription" | "intelligence";
 }) {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const [gpus, setGpus] = useState<GpuDevice[]>([]);
   const [selectedUuid, setSelectedUuid] = useState("");
   const [loadedPurpose, setLoadedPurpose] = useState<string | null>(null);
@@ -32,6 +34,22 @@ export default function GpuDeviceSelector({
     };
   }, [purpose]);
 
+  const selectGpu = async (uuid: string) => {
+    const previousUuid = selectedUuid;
+    setSelectedUuid(uuid);
+    const saved = await window.electronAPI
+      ?.setGpuDeviceIndex?.(purpose, uuid)
+      .then((result) => result?.success === true)
+      .catch(() => false);
+    if (saved) return;
+    setSelectedUuid((current) => (current === uuid ? previousUuid : current));
+    toast({
+      title: t(`settingsPage.${purpose}.gpuDevice.title`),
+      description: t("common.error"),
+      variant: "destructive",
+    });
+  };
+
   if (loadedPurpose !== purpose || gpus.length < 2) return null;
 
   return (
@@ -46,11 +64,7 @@ export default function GpuDeviceSelector({
             <select
               aria-label={t(`settingsPage.${purpose}.gpuDevice.title`)}
               value={selectedUuid}
-              onChange={(event) => {
-                const uuid = event.target.value;
-                setSelectedUuid(uuid);
-                void window.electronAPI?.setGpuDeviceIndex?.(purpose, uuid)?.catch(() => {});
-              }}
+              onChange={(event) => void selectGpu(event.target.value)}
               className="w-full appearance-none rounded-md border border-default bg-surface-primary px-3 pe-10 py-2 text-sm"
             >
               {gpus.map((gpu) => (

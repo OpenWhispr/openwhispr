@@ -174,7 +174,7 @@ export const MicrophoneSettings: React.FC<MicrophoneSettingsProps> = ({
             {selectableDevices.map((device) => (
               <option key={device.deviceId} value={device.deviceId}>
                 {device.label}
-                {device.isBuiltIn ? ` (${t("microphoneSettings.builtIn")})` : ""}
+                {device.isBuiltIn ? ` ${t("microphoneSettings.builtIn")}` : ""}
               </option>
             ))}
           </select>

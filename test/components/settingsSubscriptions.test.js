@@ -177,21 +177,11 @@ test("SettingsProvider owns initialization and external synchronization once", a
   assert.equal(calls.notifications.length, 1, "startup sync has no duplicate on Settings mount");
 
   await React.act(async () => globalThis.__settingsLifecycleStore.setState({ unrelated: 1 }));
-  assert.equal(calls.notifications.length, 1, "unrelated settings do not resend notifications");
+  // The store's setters tell main about a change; a value mirrored from another window is not resent.
   await React.act(async () =>
     globalThis.__settingsLifecycleStore.setState({ notifyMeetingDetection: false })
   );
-  assert.deepEqual(calls.notifications.at(-1), {
-    notificationsEnabled: true,
-    notifyMeetingDetection: false,
-    notifyCalendarReminders: true,
-    meetingProcessDetection: true,
-  });
-  assert.equal(calls.notifications.length, 2, "changes sync even without Settings open");
-  await React.act(async () =>
-    globalThis.__settingsLifecycleStore.setState({ notifyMeetingDetection: false })
-  );
-  assert.equal(calls.notifications.length, 2, "unchanged preferences are not resent");
+  assert.equal(calls.notifications.length, 1, "the provider sends no notification preferences");
   assert.equal(childRenders, 1, "an unrelated setting does not invalidate renderer children");
   assert.deepEqual(calls.autoLearn, [false], "unrelated settings do not resend auto-learn");
 
@@ -209,9 +199,6 @@ test("SettingsProvider owns initialization and external synchronization once", a
     [calls.dictionaryCleaned, calls.snippetsCleaned, calls.storageListeners.size],
     [1, 1, 0]
   );
-  globalThis.__settingsLifecycleStore.setState({ meetingProcessDetection: false });
-  assert.equal(calls.notifications.length, 2, "subscription stops on unmount");
-
   // Remount/replay does not reset the module latch or republish the startup snapshot.
   const notificationsBeforeRemount = calls.notifications.length;
   root = createRoot(container);
@@ -234,14 +221,4 @@ test("SettingsProvider owns initialization and external synchronization once", a
     [1, 1, 1],
     "remount/replay leaves one active listener per external source"
   );
-  await React.act(async () =>
-    globalThis.__settingsLifecycleStore.setState({ notifyCalendarReminders: false })
-  );
-  assert.deepEqual(calls.notifications.at(-1), {
-    notificationsEnabled: true,
-    notifyMeetingDetection: false,
-    notifyCalendarReminders: false,
-    meetingProcessDetection: false,
-  });
-  assert.equal(calls.notifications.length, 3, "StrictMode leaves one active preference listener");
 });

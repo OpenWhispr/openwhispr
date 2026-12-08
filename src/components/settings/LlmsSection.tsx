@@ -16,7 +16,8 @@ import DictationTranslationSettings from "./DictationTranslationSettings";
 import DictationCleanupSettings from "./DictationCleanupSettings";
 import GpuDeviceSelector from "./GpuDeviceSelector";
 import InferenceConfigEditor from "./InferenceConfigEditor";
-import { KeepAlive, TabPanel } from "./KeepAlive";
+import { TabPanel } from "../ui/TabPanel";
+import { KeepAlive } from "./KeepAlive";
 import { LocalOffInstalledModels } from "./LocalOffInstalledModels";
 import type { InferenceMode } from "../../types/electron";
 import {

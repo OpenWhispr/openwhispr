@@ -1079,35 +1079,24 @@ export default function SettingsPage({
 
   const handleClearAllAudio = async () => {
     if (!window.electronAPI?.deleteAllAudio) return;
-    const request = ++audioUsageRequest.current;
+    let failed = true;
     try {
-      const result = await window.electronAPI.deleteAllAudio();
-      let refreshedUsage: { fileCount: number; totalBytes: number } | null = null;
-      try {
-        refreshedUsage = (await window.electronAPI?.getAudioStorageUsage?.()) ?? null;
-      } catch {
-        // Usage refresh failure should not mask the delete outcome.
-      }
-      if (request === audioUsageRequest.current) {
-        if (refreshedUsage) {
-          setAudioStorageUsage(refreshedUsage);
-        } else if (!result?.failed) {
-          setAudioStorageUsage({ fileCount: 0, totalBytes: 0 });
-        }
-      }
-      toast({
-        title: t(result?.failed ? "common.error" : "settingsPage.privacy.clearHistoryAudio"),
-        variant: result?.failed ? "destructive" : "default",
-      });
-    } catch {
-      try {
-        const refreshedUsage = (await window.electronAPI?.getAudioStorageUsage?.()) ?? null;
-        if (request === audioUsageRequest.current && refreshedUsage) {
-          setAudioStorageUsage(refreshedUsage);
-        }
-      } catch {}
-      toast({ title: t("common.error"), variant: "destructive" });
+      failed = !!(await window.electronAPI.deleteAllAudio())?.failed;
+    } catch {}
+    // A read issued while the delete ran may hold the count from before it.
+    const request = ++audioUsageRequest.current;
+    if (failed) {
+      const usage = await window.electronAPI.getAudioStorageUsage?.().catch(() => null);
+      if (usage && request === audioUsageRequest.current) setAudioStorageUsage(usage);
+    } else {
+      setAudioStorageUsage({ fileCount: 0, totalBytes: 0 });
     }
+    const title = t("settingsPage.privacy.clearHistoryAudio");
+    toast(
+      failed
+        ? { title, description: t("common.error"), variant: "destructive" }
+        : { title, variant: "default" }
+    );
   };
 
   // Wayland paste tool status for diagnostics.
@@ -1225,15 +1214,19 @@ export default function SettingsPage({
   const platform = getCachedPlatform();
 
   const [modelListUpdates, setModelListUpdates] = useState(true);
+  // The toggle shows the default until the saved value is read, so it stays off limits until then.
+  const [modelListUpdatesLoaded, setModelListUpdatesLoaded] = useState(false);
   useEffect(() => {
     if (activeSection !== "privacyData") return;
     let active = true;
-    window.electronAPI
-      ?.getModelRegistryUpdates?.()
+    (window.electronAPI?.getModelRegistryUpdates?.() ?? Promise.resolve(true))
       .then((enabled) => {
         if (active) setModelListUpdates(enabled);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setModelListUpdatesLoaded(true);
+      });
     return () => {
       active = false;
     };
@@ -3327,6 +3320,7 @@ EOF`,
                     <Toggle
                       ariaLabel={t("settingsPage.privacy.modelListUpdates")}
                       checked={modelListUpdates}
+                      disabled={!modelListUpdatesLoaded}
                       onChange={(enabled) => void updateModelListUpdates(enabled)}
                     />
                   </SettingsRow>

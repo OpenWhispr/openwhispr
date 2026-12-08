@@ -259,3 +259,43 @@ test("stale getUpdateInfo replies cannot repopulate info after not-available or 
   await React.act(async () => root.unmount());
   root = null;
 });
+
+test("an unrelated status change while getUpdateInfo is in flight keeps the reply", async (t) => {
+  const status = {
+    updateAvailable: true,
+    updateDownloaded: false,
+    isDevelopment: false,
+    isSupported: true,
+    policyReady: true,
+    updateMode: "user_choice",
+  };
+  let resolveInfo;
+  let onStatusChanged;
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        getUpdateStatus: async () => status,
+        getUpdateInfo: () => new Promise((resolve) => (resolveInfo = resolve)),
+        onUpdateStatusChanged: (listener) => {
+          onStatusChanged = listener;
+          return () => {};
+        },
+      },
+    },
+  });
+  const container = installHookDom(t);
+  const vite = await createRendererServer(t, { cachePrefix: "openwhispr-updater-info-" });
+  const { useUpdater } = await vite.ssrLoadModule("/hooks/useUpdater.ts");
+  let current;
+  function Owner() {
+    current = useUpdater();
+    return null;
+  }
+  const root = createRoot(container);
+  await React.act(async () => root.render(React.createElement(Owner)));
+
+  await React.act(async () => onStatusChanged({ ...status, autoUpdatesEnabled: false }));
+  await React.act(async () => resolveInfo({ version: "2.0.0", releaseNotes: "<p>New</p>" }));
+  assert.equal(current.info?.version, "2.0.0");
+  await React.act(async () => root.unmount());
+});

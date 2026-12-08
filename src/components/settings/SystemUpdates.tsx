@@ -14,59 +14,66 @@ import { KeepAlive } from "./KeepAlive";
 import { updatePolicyMessageKey } from "../../utils/updatePolicyMessage";
 import type { ReleaseNotes } from "../../types/electron";
 
+const RELEASE_NOTE_TAGS = new Set([
+  "p",
+  "div",
+  "ul",
+  "ol",
+  "li",
+  "strong",
+  "b",
+  "em",
+  "i",
+  "code",
+  "pre",
+  "blockquote",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+]);
+const SKIPPED_RELEASE_NOTE_TAGS = new Set(["script", "style", "noscript"]);
+
+// Rebuilds the feed's HTML from an allowlist of tags, copying no attributes, so
+// markup the feed carries can't run or load anything.
+function renderReleaseNode(node: Node, key: number): React.ReactNode {
+  if (node.nodeName === "#text") return node.nodeValue;
+  if (node.nodeType !== 1) return null;
+  const tag = node.nodeName.toLowerCase();
+  if (SKIPPED_RELEASE_NOTE_TAGS.has(tag)) return null;
+  if (tag === "br") return <br key={key} />;
+  const children = Array.from(node.childNodes, renderReleaseNode);
+  if (tag === "a") {
+    const url = URL.parse((node as Element).getAttribute("href") ?? "");
+    if (url?.protocol === "https:" || url?.protocol === "http:") {
+      return (
+        <a key={key} href={url.href} target="_blank" rel="noopener noreferrer">
+          {children}
+        </a>
+      );
+    }
+  }
+  return RELEASE_NOTE_TAGS.has(tag) ? (
+    React.createElement(tag, { key }, ...children)
+  ) : (
+    <React.Fragment key={key}>{children}</React.Fragment>
+  );
+}
+
 function renderReleaseNotes(notes: ReleaseNotes | undefined): React.ReactNode[] | null {
   const html =
     typeof notes === "string"
       ? notes
       : Array.isArray(notes)
-        ? notes.map((entry) => (typeof entry?.note === "string" ? entry.note : "")).join("\n")
+        ? notes
+            .map((entry) => (typeof entry?.note === "string" ? `<div>${entry.note}</div>` : ""))
+            .join("")
         : "";
-  if (!html.trim()) return null;
-
   const body = new DOMParser().parseFromString(html, "text/html").body;
-  body.querySelectorAll("p, li, h1, h2, h3, h4, h5, h6, br").forEach((el) => el.after("\n"));
-  const content: React.ReactNode[] = [];
-  let text = "";
-  const appendText = (atEnd: boolean): void => {
-    // Preserve spaces beside inline links while collapsing blank lines between blocks.
-    let chunk = text.replace(/\s+/g, (space) => (space.includes("\n") ? "\n" : space));
-    if (content.length === 0) chunk = chunk.trimStart();
-    if (atEnd) chunk = chunk.trimEnd();
-    if (chunk) content.push(chunk);
-    text = "";
-  };
-  const visit = (node: Node): void => {
-    if (node.nodeName === "SCRIPT" || node.nodeName === "STYLE" || node.nodeName === "NOSCRIPT") {
-      return;
-    }
-    if (node.nodeName === "#text") {
-      text += node.nodeValue;
-      return;
-    }
-    if (node.nodeName === "A") {
-      const url = URL.parse((node as Element).getAttribute("href") ?? "");
-      const label = node.textContent;
-      if ((url?.protocol === "https:" || url?.protocol === "http:") && label?.trim()) {
-        appendText(false);
-        content.push(
-          <a
-            key={content.length}
-            href={url.href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-brand underline"
-          >
-            {label}
-          </a>
-        );
-        return;
-      }
-    }
-    node.childNodes.forEach(visit);
-  };
-  body.childNodes.forEach(visit);
-  appendText(true);
-  return content.length ? content : null;
+  if (!body.textContent?.trim()) return null;
+  return Array.from(body.childNodes, renderReleaseNode);
 }
 
 const SystemUpdates = React.memo(function SystemUpdates({
@@ -304,7 +311,7 @@ const SystemUpdates = React.memo(function SystemUpdates({
                     value={updateInfo?.version}
                   />
                 </p>
-                <div className="text-xs text-secondary whitespace-pre-wrap break-words">
+                <div className="text-xs text-secondary break-words [&_ul]:list-disc [&_ul]:ps-4 [&_ul]:space-y-1 [&_ol]:list-decimal [&_ol]:ps-4 [&_ol]:space-y-1 [&_li]:ps-1 [&_p]:mb-2 [&_p:last-child]:mb-0 [&_a]:text-brand [&_a]:underline">
                   {releaseNotes}
                 </div>
               </div>
@@ -313,7 +320,7 @@ const SystemUpdates = React.memo(function SystemUpdates({
         )}
       </SettingsPanel>
       {organizationManagesUpdates && updateStatus.stagedUpdate && (
-        <p role="status" className="mt-3 text-xs text-amber-solid">
+        <p role="status" className="mt-3 text-xs text-amber">
           {t("settingsPage.general.updates.stagedBeforePolicy")}
         </p>
       )}

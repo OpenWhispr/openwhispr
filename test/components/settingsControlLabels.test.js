@@ -117,9 +117,10 @@ test("shared controls keep explicit names, native labels, and non-duplicated pla
   assert.equal(languageTriggers[0].getAttribute("aria-label"), "Langue, Français");
 });
 
-test("GPU StrictMode reads keep the saved purpose, mark chevron decorative, and swallow IPC save rejections", async (t) => {
+test("GPU StrictMode reads keep the saved purpose, mark chevron decorative, and roll back a failed save", async (t) => {
   const { dom, root, container } = await mountAuditDom(t);
-  globalThis.__controlLabels = { t: translate };
+  const toasts = [];
+  globalThis.__controlLabels = { t: translate, toast: (value) => toasts.push(value) };
   t.after(() => delete globalThis.__controlLabels);
   const gpuReads = [];
   const saved = [];
@@ -132,7 +133,8 @@ test("GPU StrictMode reads keep the saved purpose, mark chevron decorative, and 
     getGpuDeviceIndex: () => pending(gpuReads),
     setGpuDeviceIndex: async (purpose, uuid) => {
       saved.push([purpose, uuid]);
-      throw new Error("IPC save failed");
+      if (uuid === "GPU-one") throw new Error("IPC save failed");
+      return { success: uuid === "GPU-two" };
     },
   };
   const vite = await createRendererServer(t, {
@@ -140,6 +142,7 @@ test("GPU StrictMode reads keep the saved purpose, mark chevron decorative, and 
     noExternal: ["react-i18next"],
     mockModules: {
       "react-i18next": `export const useTranslation = () => ({t: globalThis.__controlLabels.t});`,
+      "/ui/useToast": `export const useToast = () => ({toast: globalThis.__controlLabels.toast});`,
     },
   });
   const { default: Gpu } = await vite.ssrLoadModule("/components/settings/GpuDeviceSelector.tsx");
@@ -166,7 +169,9 @@ test("GPU StrictMode reads keep the saved purpose, mark chevron decorative, and 
     select.dispatchEvent(new dom.Event("change", { bubbles: true }));
   });
   assert.deepEqual(saved, [["intelligence", "GPU-one"]]);
-  assert.equal(select.value, "GPU-one");
+  assert.equal(select.value, "GPU-two", "a rejected save puts the saved GPU back");
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].variant, "destructive");
 });
 
 test("small Settings controls use current commands, platform and keyboard selection", async (t) => {
