@@ -17,7 +17,7 @@ import {
   TRUNCATED_OUTPUT_MESSAGE_KEY,
 } from "../services/ai/chatRequestBody";
 import logger from "../utils/logger";
-import { assertValidCleanupOutput } from "../utils/cleanupOutput";
+import { assertValidCleanupOutput, isPlausibleCombinedCleanup } from "../utils/cleanupOutput";
 import { isAzureOpenAIEndpoint } from "../utils/urlUtils";
 import { withSessionRefresh } from "../lib/auth";
 import {
@@ -7354,7 +7354,9 @@ class AudioManager {
             JSON.stringify(pipelineFinal.cleanupOptions) ===
               JSON.stringify(this._activePipelineOptions) &&
             typeof pipelineFinal.cleanupText === "string" &&
-            hasTextContent(pipelineFinal.cleanupText);
+            hasTextContent(pipelineFinal.cleanupText) &&
+            (Boolean(customPrompt) ||
+              isPlausibleCombinedCleanup(finalText, pipelineFinal.cleanupText));
           const reasonResult = combinedCleanup
             ? { success: true, text: pipelineFinal.cleanupText, model: orukeetCleanup?.model }
             : await withSessionRefresh(async () => {

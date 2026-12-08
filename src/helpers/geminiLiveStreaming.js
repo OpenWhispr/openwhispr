@@ -158,6 +158,7 @@ class GeminiLiveStreaming {
     this._gatewayCleanupResult = null;
     this._gatewayCleanupResolve = null;
     this._hasRotated = false;
+    this._rotationPromise = null;
     this._connectOptions = null;
     this._finalizedSnapshot = null;
   }
@@ -536,56 +537,70 @@ class GeminiLiveStreaming {
     }
   }
 
-  async _rotateBeforeSessionCap() {
-    if (this.isRotating || this.isDisconnecting || !this._connectOptions) return;
+  _rotateBeforeSessionCap() {
+    if (this.isRotating || this.isDisconnecting || !this._connectOptions) {
+      return this._rotationPromise;
+    }
     const opts = this._connectOptions;
-    if (opts.mode !== "byok" && !opts.refreshToken) return;
+    if (opts.mode !== "byok" && !opts.refreshToken) return null;
     this.isRotating = true;
     this._hasRotated = true;
     this._expectGatewayCleanup = false;
     this._gatewayCleanupResult = null;
     this.bufferingAudio = true;
-    try {
-      if (this.ws?.readyState === WebSocket.OPEN && (!this._turnEnded || this.openTurnPartial)) {
-        this.finalize({ skipCleanup: true });
-        if (!this._turnEnded) await this._awaitTurnEnd();
+    const run = (async () => {
+      try {
+        if (this.ws?.readyState === WebSocket.OPEN && (!this._turnEnded || this.openTurnPartial)) {
+          this.finalize({ skipCleanup: true });
+          if (!this._turnEnded) await this._awaitTurnEnd();
+        }
+        const openTail = this._openTurnText();
+        if (openTail) {
+          this.completedSegments.push(openTail);
+          this.openTurnPartial = "";
+        }
+        this.cleanup();
+        if (this.isDisconnecting) return;
+        this.bufferingAudio = true;
+        let nextCreds = {
+          token: opts.token,
+          websocketUrl: opts.websocketUrl,
+          expectCleanup: false,
+        };
+        if (opts.mode !== "byok" && opts.refreshToken) {
+          const refreshed = await opts.refreshToken({ rotated: true });
+          if (this.isDisconnecting) {
+            this.bufferingAudio = false;
+            return;
+          }
+          nextCreds =
+            refreshed && typeof refreshed === "object"
+              ? {
+                  token: refreshed.token,
+                  websocketUrl: refreshed.websocketUrl,
+                  resolvedModel: refreshed.model,
+                  expectCleanup: false,
+                }
+              : { token: refreshed, expectCleanup: false };
+        }
+        await this.connect({
+          ...opts,
+          ...nextCreds,
+          expectCleanup: false,
+          preserveTranscript: true,
+        });
+      } catch (err) {
+        if (!this.isDisconnecting) {
+          debugLogger.warn("Gemini Live proactive session rotation failed", { error: err.message });
+          this._notifyConnectionLost(err);
+        }
+      } finally {
+        this.isRotating = false;
+        if (this._rotationPromise === run) this._rotationPromise = null;
       }
-      const openTail = this._openTurnText();
-      if (openTail) {
-        this.completedSegments.push(openTail);
-        this.openTurnPartial = "";
-      }
-      this.cleanup();
-      this.bufferingAudio = true;
-      let nextCreds = {
-        token: opts.token,
-        websocketUrl: opts.websocketUrl,
-        expectCleanup: false,
-      };
-      if (opts.mode !== "byok" && opts.refreshToken) {
-        const refreshed = await opts.refreshToken({ rotated: true });
-        nextCreds =
-          refreshed && typeof refreshed === "object"
-            ? {
-                token: refreshed.token,
-                websocketUrl: refreshed.websocketUrl,
-                resolvedModel: refreshed.model,
-                expectCleanup: false,
-              }
-            : { token: refreshed, expectCleanup: false };
-      }
-      await this.connect({
-        ...opts,
-        ...nextCreds,
-        expectCleanup: false,
-        preserveTranscript: true,
-      });
-    } catch (err) {
-      debugLogger.warn("Gemini Live proactive session rotation failed", { error: err.message });
-      this._notifyConnectionLost(err);
-    } finally {
-      this.isRotating = false;
-    }
+    })();
+    this._rotationPromise = run;
+    return run;
   }
 
   _sendAudioFrame(pcmBuffer) {
@@ -673,20 +688,27 @@ class GeminiLiveStreaming {
     if (this._turnEnded && !this.openTurnPartial) {
       this._asrFinalMs = 0;
     }
+    const sendSkipCleanup = Boolean(skipCleanup && this._isGatewaySession);
     this.ws.send(
       JSON.stringify({
-        realtimeInput: { audioStreamEnd: true, ...(skipCleanup ? { skipCleanup: true } : {}) },
+        realtimeInput: {
+          audioStreamEnd: true,
+          ...(sendSkipCleanup ? { skipCleanup: true } : {}),
+        },
       })
     );
     debugLogger.debug("Gemini Live audioStreamEnd sent", {
       audioBytesSent: this.audioBytesSent,
-      skipCleanup,
+      skipCleanup: sendSkipCleanup,
     });
     return true;
   }
 
   async finalizeAndWait() {
     if (this._finalizedSnapshot) return this._finalizedSnapshot;
+    if (this._rotationPromise) {
+      await this._rotationPromise;
+    }
     if (!this.ws) {
       return { text: this.getFullTranscript(), asrFinalMs: 0, cleanup: null };
     }
@@ -719,25 +741,15 @@ class GeminiLiveStreaming {
       readyState: this.ws?.readyState,
     });
 
-    if (!this.ws) return this._takeTranscript();
-
-    this.isDisconnecting = true;
+    if (!this.ws && !this._rotationPromise) return this._takeTranscript();
 
     if (commit && !this._finalizedSnapshot) {
-      if (this.ws.readyState === WebSocket.OPEN && this.isConnected) {
-        this._flushColdStartBuffer();
-      }
+      await this.finalizeAndWait();
+    }
 
-      if (this.ws.readyState === WebSocket.OPEN && this.audioBytesSent > 0) {
-        this.finalize();
-        if (!this._turnEnded) await this._awaitTurnEnd();
-        if (this._asrFinalMs === null && this._audioStreamEndSentAt !== null) {
-          this._asrFinalMs = Math.max(0, this._now() - this._audioStreamEndSentAt);
-        }
-        if (this._expectGatewayCleanup && !this._gatewayCleanupResult && this.getFullTranscript()) {
-          await this._awaitGatewayCleanup();
-        }
-      }
+    this.isDisconnecting = true;
+    if (!commit && this._rotationPromise) {
+      await this._rotationPromise;
     }
 
     const result = this._takeTranscript();

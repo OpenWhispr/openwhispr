@@ -16,15 +16,6 @@ function comparisonTokens(text: string): string[] {
     .map((segment) => segment.segment);
 }
 
-const FILLER_WORDS = new Set(
-  "um uh er erm ah hmm mm mhm like so yeah okay ok well right".split(" ")
-);
-// Guard against cleanup dropping most of a long dictation (e.g. partial-session
-// cleanup or model truncation). Require at least 30 non-filler words so short
-// filler-heavy utterances are untouched.
-const TRUNCATION_MIN_SPOKEN_WORDS = 30;
-const TRUNCATION_MIN_OUTPUT_RATIO = 0.35;
-
 export function assertValidCleanupOutput(rawText: string, output: string): void {
   // Collapse stutters ("the the") so they don't read as saying a word twice.
   const originalTokens = comparisonTokens(rawText).filter(
@@ -34,25 +25,6 @@ export function assertValidCleanupOutput(rawText: string, output: string): void 
   for (const line of output.split(/\r?\n/u)) {
     if (cleanupLabel.test(line.trim())) continue;
     for (const token of comparisonTokens(line)) tokens.push(token);
-  }
-
-  const spokenOriginalCount = originalTokens.filter((token) => !FILLER_WORDS.has(token)).length;
-  if (
-    tokens.length > 0 &&
-    spokenOriginalCount >= TRUNCATION_MIN_SPOKEN_WORDS &&
-    tokens.length < spokenOriginalCount * TRUNCATION_MIN_OUTPUT_RATIO
-  ) {
-    logger.logReasoning("CLEANUP_OUTPUT_REJECTED", {
-      reason: "truncated_transcript",
-      inputLength: rawText.length,
-      outputLength: output.length,
-    });
-    throw Object.assign(
-      new Error("AI cleanup dropped most of the transcript. The original text was kept."),
-      {
-        code: "CLEANUP_OUTPUT_INVALID",
-      }
-    );
   }
 
   const halfLength = tokens.length / 2;
@@ -86,6 +58,9 @@ export function assertValidCleanupOutput(rawText: string, output: string): void 
   );
 }
 
+const FILLER_WORDS = new Set(
+  "um uh er erm ah hmm mm mhm like so yeah okay ok well right".split(" ")
+);
 // An empty answer is right when the speech was only filler, so it takes this
 // many other words before it reads as a failure.
 const MIN_SPOKEN_WORDS_FOR_EMPTY_CHECK = 4;
@@ -133,4 +108,20 @@ export function assertPlausibleCleanupOutput(rawText: string, output: string): v
     code: "CLEANUP_OUTPUT_INVALID",
     ...(messageKey ? { messageKey } : {}),
   });
+}
+
+const COMBINED_TRUNCATION_MIN_SPOKEN_WORDS = 60;
+const COMBINED_TRUNCATION_MIN_RATIO = 0.25;
+
+/**
+ * Safety net for inline streaming-gateway cleanup: if a multi-sentence dictation
+ * comes back far shorter than spoken (e.g. a partial-session slice), return false
+ * so audioManager seamlessly falls back to /api/reason on the full transcript
+ * without raising an error toast or blocking genuine self-corrections.
+ */
+export function isPlausibleCombinedCleanup(rawText: string, cleanupText: string): boolean {
+  const spokenCount = comparisonTokens(rawText).filter((token) => !FILLER_WORDS.has(token)).length;
+  if (spokenCount < COMBINED_TRUNCATION_MIN_SPOKEN_WORDS) return true;
+  const outputTokens = comparisonTokens(cleanupText);
+  return outputTokens.length >= spokenCount * COMBINED_TRUNCATION_MIN_RATIO;
 }
