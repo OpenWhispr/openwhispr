@@ -6725,6 +6725,7 @@ class IPCHandlers {
     ipcMain.handle("cleanup-app", async (event, expectedGeneration) => {
       if (expectedGeneration !== undefined && !tokenStore.beginDeviceErase(expectedGeneration))
         return AUTH_CONTEXT_CHANGED;
+      oauthDeepLinkGuard.clearPendingSignIn();
       const fs = require("fs");
       const os = require("os");
       const errors = [];
@@ -9313,6 +9314,7 @@ class IPCHandlers {
         // never clear a replacement sign-in that arrived while waiting.
         if (generationChanged(expectedGeneration)) return AUTH_CONTEXT_CHANGED;
         const tokenState = tokenStore.clear();
+        oauthDeepLinkGuard.clearPendingSignIn();
         if (cookieError) {
           if (expectedGeneration === undefined) throw cookieError;
           return { success: false, error: cookieError.message, tokenState };
@@ -9350,7 +9352,13 @@ class IPCHandlers {
       return result;
     });
 
-    ipcMain.handle("auth-begin-oauth-signin", () => oauthDeepLinkGuard.beginSignIn());
+    ipcMain.handle("auth-begin-oauth-signin", () => {
+      const policy = this.effectivePolicyManager?.getCurrent?.();
+      if (policy?.localOnly || policy?.code === "DEVICE_POLICY_INVALID") {
+        throw new Error("Sign-in is disabled by device policy");
+      }
+      return oauthDeepLinkGuard.beginSignIn();
+    });
 
     // In production, VITE_* env vars aren't available in the main process because
     // Vite only inlines them into the renderer bundle at build time. Load the

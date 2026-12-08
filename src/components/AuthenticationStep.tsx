@@ -168,6 +168,11 @@ export default function AuthenticationStep({
   const [oauthProtocolRegistered, setOauthProtocolRegistered] = useState(true);
 
   const needsVerificationRef = useRef(false);
+  const isExchangingRef = useRef(false);
+  const pendingBrowserSignInRef = useRef<
+    { kind: "social"; provider: SocialProvider } | { kind: "sso" } | null
+  >(null);
+  const focusTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     window.electronAPI
@@ -214,10 +219,12 @@ export default function AuthenticationStep({
   useEffect(() => {
     if (isSocialLoading === null && !isSSOLoading) return;
 
-    let timeout: ReturnType<typeof setTimeout>;
-
     const handleFocus = () => {
-      timeout = setTimeout(() => {
+      if (isExchangingRef.current) return;
+      if (focusTimeoutRef.current) clearTimeout(focusTimeoutRef.current);
+      focusTimeoutRef.current = setTimeout(() => {
+        focusTimeoutRef.current = null;
+        if (isExchangingRef.current) return;
         setIsSocialLoading(null);
         setIsSSOLoading(false);
       }, 1000);
@@ -226,18 +233,59 @@ export default function AuthenticationStep({
     window.addEventListener("focus", handleFocus);
     return () => {
       window.removeEventListener("focus", handleFocus);
-      clearTimeout(timeout);
+      if (focusTimeoutRef.current) {
+        clearTimeout(focusTimeoutRef.current);
+        focusTimeoutRef.current = null;
+      }
     };
   }, [isSocialLoading, isSSOLoading]);
 
+  useEffect(() => {
+    const unsubscribe = window.electronAPI?.onBrowserSignInStatus?.((event) => {
+      if (!pendingBrowserSignInRef.current && !isExchangingRef.current) return;
+      if (event.status === "exchanging") {
+        isExchangingRef.current = true;
+        if (focusTimeoutRef.current) {
+          clearTimeout(focusTimeoutRef.current);
+          focusTimeoutRef.current = null;
+        }
+        const pending = pendingBrowserSignInRef.current;
+        if (pending?.kind === "social") {
+          setIsSocialLoading(pending.provider);
+        } else if (pending?.kind === "sso") {
+          setIsSSOLoading(true);
+        }
+        return;
+      }
+      pendingBrowserSignInRef.current = null;
+      isExchangingRef.current = false;
+      if (focusTimeoutRef.current) {
+        clearTimeout(focusTimeoutRef.current);
+        focusTimeoutRef.current = null;
+      }
+      setIsSocialLoading(null);
+      setIsSSOLoading(false);
+      if (event.status === "failed") {
+        setError(t("auth.errors.generic"));
+      }
+    });
+    return () => {
+      pendingBrowserSignInRef.current = null;
+      isExchangingRef.current = false;
+      unsubscribe?.();
+    };
+  }, [t]);
+
   const handleSocialSignIn = useCallback(
     async (provider: SocialProvider) => {
+      pendingBrowserSignInRef.current = { kind: "social", provider };
       setIsSocialLoading(provider);
       setError(null);
 
       const result = await signInWithSocial(provider);
 
       if (result.error) {
+        pendingBrowserSignInRef.current = null;
         setError(
           result.error.message ||
             t("auth.errors.failedProviderSignIn", {
@@ -256,12 +304,14 @@ export default function AuthenticationStep({
         setError(t("auth.sso.emailRequired"));
         return;
       }
+      pendingBrowserSignInRef.current = { kind: "sso" };
       setIsSSOLoading(true);
       setError(null);
 
       const result = await signInWithSSO(value.trim());
 
       if (result.error) {
+        pendingBrowserSignInRef.current = null;
         setError(result.error.message || t("auth.sso.failed"));
         setIsSSOLoading(false);
       }
@@ -297,6 +347,7 @@ export default function AuthenticationStep({
       if (!data) {
         // No discovery endpoint on this auth server — default to sign-up; an
         // existing email is still caught by the duplicate check at sign-up.
+        pendingBrowserSignInRef.current = null;
         setAuthMode("sign-up");
         return;
       }
@@ -310,6 +361,7 @@ export default function AuthenticationStep({
         if (discovery.required) await startSSOSignIn(email);
         return;
       }
+      pendingBrowserSignInRef.current = null;
       setAuthMode(data.exists ? "sign-in" : "sign-up");
     } catch (err) {
       logger.error("Error checking user existence", err, "auth");
@@ -334,6 +386,7 @@ export default function AuthenticationStep({
         return;
       }
 
+      pendingBrowserSignInRef.current = null;
       setIsSubmitting(true);
       setError(null);
 
@@ -394,6 +447,7 @@ export default function AuthenticationStep({
   );
 
   const handleBack = useCallback(() => {
+    pendingBrowserSignInRef.current = null;
     setAuthMode(null);
     setSsoDiscovery(null);
     setPassword("");
@@ -402,6 +456,7 @@ export default function AuthenticationStep({
   }, []);
 
   const handleForgotPassword = useCallback(() => {
+    pendingBrowserSignInRef.current = null;
     setForgotPasswordOpen(true);
     setError(null);
   }, []);
@@ -606,6 +661,7 @@ export default function AuthenticationStep({
               className="w-full font-normal text-muted-foreground"
               disabled={isSSOLoading}
               onClick={() => {
+                pendingBrowserSignInRef.current = null;
                 setSsoDiscovery(null);
                 setAuthMode(ssoDiscovery.exists ? "sign-in" : "sign-up");
               }}
