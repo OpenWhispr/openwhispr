@@ -19,8 +19,10 @@ import {
 } from "../../lib/workspaceIcon";
 import { classifyWorkspaceIconError } from "../../lib/workspaceErrors";
 import { privateNotesDestinationName } from "../../lib/workspaceSwitcher";
+import { isEnterpriseWorkspaceEntitled } from "../onboarding/flow";
 import { isolate } from "../../utils/bidiIsolate";
-import { emailDomain, isPersonalEmailDomain } from "../../utils/personalEmailDomains";
+import { discoveryEmailDomain } from "../../utils/personalEmailDomains";
+import { CloudApiError } from "../../services/cloudApi";
 import { exitReducer } from "../../lib/workspaceExitFlow";
 import { transferReducer } from "../../lib/workspaceTransferFlow";
 import { WorkspaceExitDialog } from "../workspace/WorkspaceExitDialog";
@@ -94,7 +96,7 @@ export default function WorkspaceGeneralSection({
             // A save or icon change still running belongs to the workspace it started on.
             key={workspace.id}
             workspace={workspace}
-            userEmail={user?.email ?? null}
+            discoveryDomain={discoveryEmailDomain(user?.email, user?.emailVerified)}
             onTransfer={() => startTransfer(workspace)}
             onDelete={() => startExit(workspace, "startDelete")}
             onLeave={() => startExit(workspace, "startLeave")}
@@ -126,7 +128,8 @@ export default function WorkspaceGeneralSection({
 
 interface GeneralPageProps {
   workspace: Workspace;
-  userEmail: string | null;
+  /** The caller's verified work email domain, the only one they can make discoverable. */
+  discoveryDomain: string | null;
   onTransfer: () => void;
   onDelete: () => void;
   onLeave: () => void;
@@ -134,12 +137,22 @@ interface GeneralPageProps {
 
 const ROW_CLASS =
   "flex items-center justify-between gap-4 border-t border-default/70 dark:border-default/60 pt-8";
+// The API's discovery refusals, in the user's language rather than its English message.
+const DISCOVERY_ERROR_KEYS: Record<string, string> = {
+  invalid_discovery_domain: "settingsPage.workspace.general.discoveryNotAllowed",
+  domain_not_owned: "settingsPage.workspace.general.discoveryNotAllowed",
+  sso_enforced: "settingsPage.workspace.general.discoverySsoEnforced",
+  discoverable_domains_conflict: "settingsPage.workspace.general.discoveryConflict",
+  too_many_domains: "settingsPage.workspace.general.discoveryTooMany",
+  default_workspace: "settingsPage.workspace.general.discoveryDefaultWorkspace",
+};
+
 const DESTRUCTIVE_PILL =
   "bg-red-solid/10 text-red hover:bg-red-solid/15 hover:text-red dark:hover:bg-red-solid/20";
 
 function GeneralPage({
   workspace,
-  userEmail,
+  discoveryDomain: workDomain,
   onTransfer,
   onDelete,
   onLeave,
@@ -161,13 +174,19 @@ function GeneralPage({
   const canDelete = workspaceCan(workspace, "delete_workspace");
   const canLeave = workspaceCan(workspace, "leave");
   const overLimit = canEdit && name.trim().length > WORKSPACE_NAME_MAX;
-  const userDomain = emailDomain(userEmail ?? "");
-  const workDomain = userDomain && !isPersonalEmailDomain(userDomain) ? userDomain : null;
+  // An API that predates discovery leaves the field off and ignores changes to it.
+  const discoverySupported = workspace.discoverable_domains !== undefined;
   const discoverableDomains = workspace.discoverable_domains ?? [];
   const isUserDomainDiscoverable = Boolean(workDomain && discoverableDomains.includes(workDomain));
   const otherDiscoverableDomains = discoverableDomains.filter((d) => d !== workDomain);
+  // An Enterprise workspace that requires SSO provisions people through SSO: the API refuses new
+  // domains there (removing one still works) and clears them when Require SSO is turned on.
+  const enterpriseEntitled = isEnterpriseWorkspaceEntitled(workspace);
+  const ssoEnforced = enterpriseEntitled && workspace.require_sso === true;
   const showDiscoverySection =
-    !workspace.is_account_default && (workDomain !== null || discoverableDomains.length > 0);
+    discoverySupported &&
+    !workspace.is_account_default &&
+    (workDomain !== null || discoverableDomains.length > 0);
 
   useEffect(() => {
     setName(workspace.name);
@@ -281,31 +300,70 @@ function GeneralPage({
     setIconBusy(null);
   }
 
-  async function updateDiscoverableDomains(nextDomains: string[], enabled: boolean): Promise<void> {
+  // Require SSO is set in the admin console, outside this app: read the workspace again when
+  // the page opens and whenever the app comes back to the front, so the section isn't stale.
+  useEffect(() => {
+    if (!discoverySupported || !enterpriseEntitled) return;
+    const reread = (): void => void refresh({ fresh: true });
+    reread();
+    window.addEventListener("focus", reread);
+    return () => window.removeEventListener("focus", reread);
+  }, [discoverySupported, enterpriseEntitled, refresh]);
+
+  function discoveryErrorMessage(error: unknown): string {
+    const key = error instanceof CloudApiError && error.code && DISCOVERY_ERROR_KEYS[error.code];
+    return key ? t(key) : errorMessage(error);
+  }
+
+  /**
+   * The API replaces the whole list, so the change is applied to the list as it stands now, not
+   * as this page last saw it: another admin's domain added meanwhile must not be dropped.
+   */
+  async function updateDiscoverableDomains(
+    change: (current: string[]) => string[],
+    successTitle: string
+  ): Promise<void> {
     setDiscoverySaving(true);
     await applyUpdate(
-      () => WorkspacesService.update(workspace.id, { discoverable_domains: nextDomains }),
-      t(
-        enabled
-          ? "settingsPage.workspace.general.discoveryEnabled"
-          : "settingsPage.workspace.general.discoveryDisabled"
-      ),
-      errorMessage
+      async () => {
+        await refresh({ fresh: true });
+        const current =
+          useWorkspaceStore.getState().workspaces.find((w) => w.id === workspace.id)
+            ?.discoverable_domains ?? discoverableDomains;
+        await WorkspacesService.update(workspace.id, { discoverable_domains: change(current) });
+      },
+      successTitle,
+      (error) => {
+        // A refusal may come from a stale view (another admin's change, Require SSO turned on):
+        // show what the server holds now.
+        void refresh({ fresh: true });
+        return discoveryErrorMessage(error);
+      }
     );
     setDiscoverySaving(false);
   }
 
   function handleToggleWorkDomain(nextEnabled: boolean): void {
     if (!workDomain || discoverySaving) return;
-    const remaining = discoverableDomains.filter((d) => d !== workDomain);
-    const nextDomains = nextEnabled ? [...remaining, workDomain] : remaining;
-    void updateDiscoverableDomains(nextDomains, nextEnabled);
+    void updateDiscoverableDomains(
+      (current) => {
+        const remaining = current.filter((d) => d !== workDomain);
+        return nextEnabled ? [...remaining, workDomain] : remaining;
+      },
+      t(
+        nextEnabled
+          ? "settingsPage.workspace.general.discoveryEnabled"
+          : "settingsPage.workspace.general.discoveryDisabled"
+      )
+    );
   }
 
   function handleRemoveDiscoverableDomain(domain: string): void {
     if (discoverySaving) return;
-    const nextDomains = discoverableDomains.filter((d) => d !== domain);
-    void updateDiscoverableDomains(nextDomains, false);
+    void updateDiscoverableDomains(
+      (current) => current.filter((d) => d !== domain),
+      t("settingsPage.workspace.general.discoveryDomainRemoved", { domain: isolate(`@${domain}`) })
+    );
   }
 
   return (
@@ -439,18 +497,23 @@ function GeneralPage({
             <div className="flex items-center justify-between gap-4">
               <RowText
                 title={t("settingsPage.workspace.general.discoveryDomainLabel", {
-                  domain: isolate(workDomain),
+                  domain: isolate(`@${workDomain}`),
                 })}
-                description={t("settingsPage.workspace.general.discoveryDescription", {
-                  domain: isolate(workDomain),
-                })}
+                description={
+                  ssoEnforced
+                    ? t("settingsPage.workspace.general.discoverySsoEnforced")
+                    : t("settingsPage.workspace.general.discoveryDescription", {
+                        domain: isolate(`@${workDomain}`),
+                      })
+                }
               />
               <Toggle
                 checked={isUserDomainDiscoverable}
                 onChange={handleToggleWorkDomain}
-                disabled={!canEdit || discoverySaving}
+                // Under SSO the domain can still be turned off, never on.
+                disabled={!canEdit || discoverySaving || (ssoEnforced && !isUserDomainDiscoverable)}
                 ariaLabel={t("settingsPage.workspace.general.discoveryDomainLabel", {
-                  domain: isolate(workDomain),
+                  domain: isolate(`@${workDomain}`),
                 })}
               />
             </div>
@@ -460,10 +523,10 @@ function GeneralPage({
             <div key={domain} className="flex items-center justify-between gap-4">
               <RowText
                 title={t("settingsPage.workspace.general.discoveryOtherDomain", {
-                  domain: isolate(domain),
+                  domain: isolate(`@${domain}`),
                 })}
                 description={t("settingsPage.workspace.general.discoveryOtherDescription", {
-                  domain: isolate(domain),
+                  domain: isolate(`@${domain}`),
                 })}
               />
               {canEdit && (

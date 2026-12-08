@@ -1006,6 +1006,8 @@ export interface Workspace {
   icon_url?: string | null;
   // Email domains opted in to discover this workspace. Absent on older APIs (reads as []).
   discoverable_domains?: string[];
+  // Enterprise "Require SSO", set in the admin console. Absent on older APIs.
+  require_sso?: boolean;
 }
 
 export interface OwnedMemberContent {

@@ -27,34 +27,46 @@ export interface UseJoinableWorkspacesOptions {
   suppressDomainAutoPrompt?: boolean;
   /** Keep pending until workspace membership is known so auto-prompt decisions don't flash. */
   workspacesReady?: boolean;
+  /** Workspaces the user already belongs to: a request approved since the list loaded drops out. */
+  memberWorkspaceIds?: readonly string[];
 }
+
+const NO_IDS: readonly string[] = [];
 
 export function useJoinableWorkspaces(
   userId: string | null,
   enabled: boolean,
   options: UseJoinableWorkspacesOptions = {}
 ) {
-  const { suppressDomainAutoPrompt = false, workspacesReady = true } = options;
-  const [allJoinable, setAllJoinable] = useState<JoinableWorkspace[]>([]);
-  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set());
+  const {
+    suppressDomainAutoPrompt = false,
+    workspacesReady = true,
+    memberWorkspaceIds = NO_IDS,
+  } = options;
+  // Each list is tagged with the account it was read for, so another account's
+  // entries never show while that account's own check is still answering.
+  const [fetched, setFetched] = useState<{ userId: string; entries: JoinableWorkspace[] } | null>(
+    null
+  );
+  const [dismissed, setDismissed] = useState<{ userId: string; ids: Set<string> } | null>(null);
   // The account whose check has answered. Compared during render, so the check reads as pending
   // from the very render that enables it (no frame in which another prompt can open first).
   const [checkedUserId, setCheckedUserId] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     if (!enabled || !userId) {
-      setAllJoinable([]);
-      setDismissedIds(new Set());
+      setFetched(null);
+      setDismissed(null);
       return;
     }
     let cancelled = false;
-    setDismissedIds(readDismissed(userId));
+    setDismissed({ userId, ids: readDismissed(userId) });
     // A failure here must stay silent: this is a proactive nudge, not
     // something the user asked for.
     WorkspacesService.listJoinable()
       .then((entries) => {
-        if (cancelled) return;
-        setAllJoinable(entries);
+        if (!cancelled) setFetched({ userId, entries });
       })
       .catch(() => {})
       .finally(() => {
@@ -63,7 +75,19 @@ export function useJoinableWorkspaces(
     return () => {
       cancelled = true;
     };
-  }, [enabled, userId]);
+  }, [enabled, userId, reloadKey]);
+
+  const allJoinable = useMemo(() => {
+    if (!enabled || !fetched || fetched.userId !== userId) return [];
+    if (memberWorkspaceIds.length === 0) return fetched.entries;
+    const memberIds = new Set(memberWorkspaceIds);
+    return fetched.entries.filter((entry) => !memberIds.has(entry.workspace_id));
+  }, [enabled, fetched, memberWorkspaceIds, userId]);
+
+  const dismissedIds = useMemo(
+    () => (dismissed && dismissed.userId === userId ? dismissed.ids : new Set<string>()),
+    [dismissed, userId]
+  );
 
   const promptJoinable = useMemo(() => {
     if (!workspacesReady) return [];
@@ -79,27 +103,47 @@ export function useJoinableWorkspaces(
     const nextDismissed = readDismissed(userId);
     for (const entry of promptJoinable) nextDismissed.add(entry.workspace_id);
     writeDismissed(userId, nextDismissed);
-    setDismissedIds(nextDismissed);
+    setDismissed({ userId, ids: nextDismissed });
   }, [promptJoinable, userId]);
 
-  const markRequested = useCallback((workspaceId: string) => {
-    setAllJoinable((entries) =>
-      entries.map((entry) =>
-        entry.workspace_id === workspaceId ? { ...entry, request_state: "pending" } : entry
-      )
-    );
-  }, []);
+  const updateEntries = useCallback(
+    (update: (entries: JoinableWorkspace[]) => JoinableWorkspace[]) => {
+      setFetched((current) => current && { ...current, entries: update(current.entries) });
+    },
+    []
+  );
 
-  const removeEntry = useCallback((workspaceId: string) => {
-    setAllJoinable((entries) => entries.filter((entry) => entry.workspace_id !== workspaceId));
-  }, []);
+  const markRequested = useCallback(
+    (workspaceId: string) => {
+      updateEntries((entries) =>
+        entries.map((entry) =>
+          entry.workspace_id === workspaceId ? { ...entry, request_state: "pending" } : entry
+        )
+      );
+    },
+    [updateEntries]
+  );
+
+  const removeEntry = useCallback(
+    (workspaceId: string) => {
+      updateEntries((entries) => entries.filter((entry) => entry.workspace_id !== workspaceId));
+    },
+    [updateEntries]
+  );
+
+  /** Reads the list again, keeping the current one on screen until the answer arrives. */
+  const reload = useCallback(() => setReloadKey((key) => key + 1), []);
 
   // A workspace whose request is already pending is context, not a prompt —
   // re-opening the dialog just to show "Requested" would be nagging.
   const hasActionable = promptJoinable.some((entry) => entry.request_state === "none");
+  // Entries the user turned down with "Not now" stay browsable but stop counting.
   const actionableCount = useMemo(
-    () => allJoinable.filter((entry) => entry.request_state === "none").length,
-    [allJoinable]
+    () =>
+      allJoinable.filter(
+        (entry) => entry.request_state === "none" && !dismissedIds.has(entry.workspace_id)
+      ).length,
+    [allJoinable, dismissedIds]
   );
 
   return {
@@ -110,5 +154,6 @@ export function useJoinableWorkspaces(
     dismiss,
     markRequested,
     removeEntry,
+    reload,
   };
 }

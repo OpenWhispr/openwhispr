@@ -2172,13 +2172,19 @@
         "leaving": "Verlasse…",
         "discoveryTitle": "Domain-Sichtbarkeit",
         "discoverySubtitle": "Lege fest, ob Teammitglieder mit derselben E-Mail-Domain diesen Workspace finden und eine Beitrittsanfrage senden können.",
-        "discoveryDomainLabel": "Sichtbar für @{{domain}}",
-        "discoveryDescription": "Jede Person, die sich mit einer @{{domain}}-E-Mail anmeldet, kann diesen Workspace finden und um Beitritt bitten. Admins prüfen Anfragen unter Personen → Mitglieder.",
-        "discoveryOtherDomain": "Sichtbar für @{{domain}}",
-        "discoveryOtherDescription": "Von einem anderen Admin aktiviert. Teammitglieder mit einer @{{domain}}-E-Mail können diesen Workspace finden und um Beitritt bitten.",
+        "discoveryDomainLabel": "Sichtbar für {{domain}}",
+        "discoveryDescription": "Jede Person, die sich mit einer {{domain}}-E-Mail anmeldet, kann diesen Workspace finden und um Beitritt bitten. Admins prüfen Anfragen unter Personen → Mitglieder.",
+        "discoveryOtherDomain": "Sichtbar für {{domain}}",
+        "discoveryOtherDescription": "Teammitglieder mit einer {{domain}}-E-Mail können diesen Workspace finden und um Beitritt bitten.",
         "discoveryDisable": "Deaktivieren",
         "discoveryEnabled": "Domain-Sichtbarkeit aktiviert",
-        "discoveryDisabled": "Domain-Sichtbarkeit deaktiviert"
+        "discoveryDisabled": "Domain-Sichtbarkeit deaktiviert",
+        "discoveryDomainRemoved": "Sichtbarkeit für {{domain}} deaktiviert",
+        "discoveryNotAllowed": "Die Sichtbarkeit kann nur für die Domain deiner eigenen bestätigten geschäftlichen E-Mail aktiviert werden.",
+        "discoverySsoEnforced": "Dieser Workspace erfordert SSO, daher treten Personen über deinen Identitätsanbieter bei. Die Domain-Sichtbarkeit kann nicht aktiviert werden.",
+        "discoveryConflict": "Die Sichtbarkeitseinstellungen haben sich geändert. Versuche es erneut.",
+        "discoveryTooMany": "Ein Workspace kann für höchstens 5 E-Mail-Domains sichtbar sein.",
+        "discoveryDefaultWorkspace": "Dein persönlicher Workspace kann nicht sichtbar gemacht werden."
       },
       "members": {
         "description": "{{count}} von {{seats}} Plätzen belegt.",
@@ -4066,8 +4072,9 @@
       "submit": "Workspace erstellen",
       "submitting": "Erstelle…",
       "errorTitle": "Workspace konnte nicht erstellt werden",
-      "discoverableLabel": "Alle mit einer @{{domain}}-E-Mail können diesen Workspace finden",
-      "discoverableHint": "Teammitglieder können um Beitritt bitten. Ein Admin muss jede Anfrage genehmigen."
+      "discoverableLabel": "Alle mit einer {{domain}}-E-Mail können diesen Workspace finden",
+      "discoverableHint": "Teammitglieder können um Beitritt bitten. Ein Admin muss jede Anfrage genehmigen.",
+      "discoverableRefused": "Workspace erstellt, aber er konnte nicht für deine E-Mail-Domain sichtbar gemacht werden. Du kannst es unter Einstellungen → Workspace erneut versuchen."
     },
     "created": {
       "title": "Workspace erstellt",
@@ -4155,9 +4162,10 @@
     },
     "join": {
       "title": "Team beitreten",
-      "domainTitle": "Workspaces für @{{domain}}",
-      "description": "Admins haben diese Workspaces für @{{domain}} sichtbar gemacht. Sende eine Anfrage und ein Admin prüft sie.",
+      "domainTitle": "Workspaces für {{domain}}",
+      "description": "Admins haben diese Workspaces für {{domain}} sichtbar gemacht. Sende eine Anfrage und ein Admin prüft sie.",
       "invitedDescription": "Du wurdest zu einem Workspace eingeladen.",
+      "mixedDescription": "Du wurdest zu einem Workspace eingeladen. Admins haben außerdem weitere für {{domain}} sichtbar gemacht: Sende dort eine Anfrage und ein Admin prüft sie.",
       "invitedBy": "Eingeladen von {{inviter}} als {{role}}",
       "memberCount_one": "{{count}} Mitglied",
       "memberCount_other": "{{count}} Mitglieder",

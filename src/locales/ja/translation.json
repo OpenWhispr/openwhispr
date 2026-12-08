@@ -2821,13 +2821,19 @@
         "leaving": "退出中…",
         "discoveryTitle": "ドメインでの検索許可",
         "discoverySubtitle": "同じメールドメインのメンバーがこのワークスペースを見つけて参加リクエストを送れるようにするかどうかを設定します。",
-        "discoveryDomainLabel": "@{{domain}} に公開",
-        "discoveryDescription": "@{{domain}} のメールアドレスで登録したユーザーがこのワークスペースを見つけて参加をリクエストできます。管理者は「メンバー」から承認できます。",
-        "discoveryOtherDomain": "@{{domain}} に公開",
-        "discoveryOtherDescription": "別の管理者によって有効化されています。@{{domain}} のメールアドレスを持つメンバーがこのワークスペースを見つけて参加をリクエストできます。",
+        "discoveryDomainLabel": "{{domain}} に公開",
+        "discoveryDescription": "{{domain}} のメールアドレスで登録したユーザーがこのワークスペースを見つけて参加をリクエストできます。管理者は「メンバー」から承認できます。",
+        "discoveryOtherDomain": "{{domain}} に公開",
+        "discoveryOtherDescription": "{{domain}} のメールアドレスを持つメンバーがこのワークスペースを見つけて参加をリクエストできます。",
         "discoveryDisable": "無効にする",
         "discoveryEnabled": "ドメインでの検索許可をオンにしました",
-        "discoveryDisabled": "ドメインでの検索許可をオフにしました"
+        "discoveryDisabled": "ドメインでの検索許可をオフにしました",
+        "discoveryDomainRemoved": "{{domain}} への公開をオフにしました",
+        "discoveryNotAllowed": "公開できるのは、確認済みの自分の仕事用メールアドレスのドメインのみです。",
+        "discoverySsoEnforced": "このワークスペースは SSO が必須のため、メンバーは ID プロバイダー経由で参加します。ドメインでの公開はオンにできません。",
+        "discoveryConflict": "公開設定が変更されました。もう一度お試しください。",
+        "discoveryTooMany": "ワークスペースを公開できるメールドメインは最大 5 つです。",
+        "discoveryDefaultWorkspace": "個人用ワークスペースは公開できません。"
       },
       "members": {
         "description": "{{seats}} シート中 {{count}} シートを使用中。",
@@ -6859,8 +6865,9 @@
       "submit": "ワークスペースを作成",
       "submitting": "作成中…",
       "errorTitle": "ワークスペースを作成できませんでした",
-      "discoverableLabel": "@{{domain}} のメールアドレスを持つメンバーがこのワークスペースを見つけられるようにする",
-      "discoverableHint": "メンバーは参加をリクエストできます。すべてのリクエストに管理者の承認が必要です。"
+      "discoverableLabel": "{{domain}} のメールアドレスを持つメンバーがこのワークスペースを見つけられるようにする",
+      "discoverableHint": "メンバーは参加をリクエストできます。すべてのリクエストに管理者の承認が必要です。",
+      "discoverableRefused": "ワークスペースを作成しましたが、メールドメインに公開できませんでした。「設定」→「ワークスペース」でもう一度お試しください。"
     },
     "created": {
       "title": "ワークスペースを作成しました",
@@ -6948,9 +6955,10 @@
     },
     "join": {
       "title": "チームに参加",
-      "domainTitle": "@{{domain}} のワークスペース",
-      "description": "管理者がこれらのワークスペースを @{{domain}} に公開しています。参加をリクエストすると管理者が確認します。",
+      "domainTitle": "{{domain}} のワークスペース",
+      "description": "管理者がこれらのワークスペースを {{domain}} に公開しています。参加をリクエストすると管理者が確認します。",
       "invitedDescription": "ワークスペースに招待されています。",
+      "mixedDescription": "ワークスペースに招待されています。管理者は他のワークスペースも {{domain}} に公開しています。参加をリクエストすると管理者が確認します。",
       "invitedBy": "{{inviter}} が {{role}} として招待しました",
       "memberCount_one": "メンバー {{count}} 人",
       "memberCount_other": "メンバー {{count}} 人",

@@ -95,8 +95,21 @@ export default function JoinYourTeamModal({
   }
 
   const invited = joinable.some((entry) => entry.source === "invitation");
+  const domainMatched = joinable.some((entry) => entry.source === "domain");
   const displayDomain = joinable.find((entry) => entry.matched_domain)?.matched_domain ?? domain;
-  const isolatedDomain = displayDomain ? isolate(displayDomain) : null;
+  // The "@" goes inside the isolate, or right-to-left text pulls it to the far side of the domain.
+  const isolatedDomain = displayDomain ? isolate(`@${displayDomain}`) : null;
+
+  function description(): string {
+    if (invited) {
+      return domainMatched && isolatedDomain
+        ? t("workspaces.join.mixedDescription", { domain: isolatedDomain })
+        : t("workspaces.join.invitedDescription");
+    }
+    return isolatedDomain
+      ? t("workspaces.join.description", { domain: isolatedDomain })
+      : t("workspaces.join.descriptionFallback");
+  }
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onDismiss()}>
@@ -107,20 +120,16 @@ export default function JoinYourTeamModal({
               ? t("workspaces.join.title")
               : t("workspaces.join.domainTitle", { domain: isolatedDomain })}
           </DialogTitle>
-          <DialogDescription>
-            {invited
-              ? t("workspaces.join.invitedDescription")
-              : isolatedDomain
-                ? t("workspaces.join.description", { domain: isolatedDomain })
-                : t("workspaces.join.descriptionFallback")}
-          </DialogDescription>
+          <DialogDescription>{description()}</DialogDescription>
         </DialogHeader>
 
         <div className="max-h-80 overflow-y-auto space-y-1.5">
           {joinable.map((entry) => {
             const pending = entry.request_state === "pending";
             const busy = busyId === entry.workspace_id;
-            const canJoinDirectly = entry.source === "invitation" && entry.mode === "join";
+            // The API decides: a domain match is always "request", and it refuses a direct join
+            // without an invitation whatever the button sends.
+            const canJoinDirectly = entry.mode === "join";
             return (
               <div
                 key={entry.workspace_id}
@@ -132,14 +141,35 @@ export default function JoinYourTeamModal({
                   <p dir="auto" className="text-xs font-medium text-primary truncate">
                     {entry.workspace_name}
                   </p>
-                  <p className="text-[11px] text-secondary truncate mt-0.5">
-                    {entry.source === "invitation"
-                      ? t("workspaces.join.invitedBy", {
-                          inviter: entry.inviter_name || entry.inviter_email || "",
-                          role: t(`settingsPage.workspace.role.${entry.role}`),
-                        })
-                      : t("workspaces.join.memberCount", { count: entry.member_count })}
-                  </p>
+                  <div className="flex items-center gap-1.5 mt-1">
+                    {/* Only an invitation shows who is inside: a domain match must not reveal
+                        members before an admin approves the request. */}
+                    {entry.source === "invitation" && entry.members.length > 0 && (
+                      <div className="flex -space-x-1.5">
+                        {entry.members.map((member) => (
+                          <span
+                            key={member.email}
+                            className="ring-1 ring-surface-primary rounded-full"
+                          >
+                            <MemberAvatar
+                              name={member.name}
+                              email={member.email}
+                              image={member.image}
+                              size="sm"
+                            />
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <p className="text-[11px] text-secondary truncate">
+                      {entry.source === "invitation"
+                        ? t("workspaces.join.invitedBy", {
+                            inviter: entry.inviter_name || entry.inviter_email || "",
+                            role: t(`settingsPage.workspace.role.${entry.role}`),
+                          })
+                        : t("workspaces.join.memberCount", { count: entry.member_count })}
+                    </p>
+                  </div>
                 </div>
 
                 {pending ? (

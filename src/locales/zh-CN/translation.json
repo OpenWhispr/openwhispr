@@ -2821,13 +2821,19 @@
         "leaving": "退出中…",
         "discoveryTitle": "域名发现",
         "discoverySubtitle": "控制使用相同邮箱域名的同事是否可以发现此工作区并申请加入。",
-        "discoveryDomainLabel": "对 @{{domain}} 可见",
-        "discoveryDescription": "任何使用 @{{domain}} 邮箱注册的用户都可以发现此工作区并申请加入。管理员可在“成员”中审核申请。",
-        "discoveryOtherDomain": "对 @{{domain}} 可见",
-        "discoveryOtherDescription": "由其他管理员启用。使用 @{{domain}} 邮箱的同事可以发现此工作区并申请加入。",
+        "discoveryDomainLabel": "对 {{domain}} 可见",
+        "discoveryDescription": "任何使用 {{domain}} 邮箱注册的用户都可以发现此工作区并申请加入。管理员可在“成员”中审核申请。",
+        "discoveryOtherDomain": "对 {{domain}} 可见",
+        "discoveryOtherDescription": "使用 {{domain}} 邮箱的同事可以发现此工作区并申请加入。",
         "discoveryDisable": "关闭",
         "discoveryEnabled": "已开启域名发现",
-        "discoveryDisabled": "已关闭域名发现"
+        "discoveryDisabled": "已关闭域名发现",
+        "discoveryDomainRemoved": "已关闭对 {{domain}} 的发现",
+        "discoveryNotAllowed": "只能为你自己已验证的工作邮箱域名开启发现。",
+        "discoverySsoEnforced": "此工作区要求使用 SSO，成员需通过你的身份提供商加入。无法开启域名发现。",
+        "discoveryConflict": "发现设置已更改，请重试。",
+        "discoveryTooMany": "一个工作区最多可对 5 个邮箱域名可见。",
+        "discoveryDefaultWorkspace": "你的个人工作区无法设为可发现。"
       },
       "members": {
         "description": "已使用 {{count}}/{{seats}} 个席位。",
@@ -6859,8 +6865,9 @@
       "submit": "创建工作区",
       "submitting": "创建中…",
       "errorTitle": "无法创建工作区",
-      "discoverableLabel": "允许任何使用 @{{domain}} 邮箱的人发现此工作区",
-      "discoverableHint": "同事可以申请加入，每条申请都需要管理员批准。"
+      "discoverableLabel": "允许任何使用 {{domain}} 邮箱的人发现此工作区",
+      "discoverableHint": "同事可以申请加入，每条申请都需要管理员批准。",
+      "discoverableRefused": "工作区已创建，但无法设为对你的邮箱域名可见。你可以在“设置”→“工作区”中重试。"
     },
     "created": {
       "title": "工作区已创建",
@@ -6948,9 +6955,10 @@
     },
     "join": {
       "title": "加入你的团队",
-      "domainTitle": "@{{domain}} 的工作区",
-      "description": "管理员已将这些工作区设为对 @{{domain}} 可见。申请加入后，管理员会审核你的请求。",
+      "domainTitle": "{{domain}} 的工作区",
+      "description": "管理员已将这些工作区设为对 {{domain}} 可见。申请加入后，管理员会审核你的请求。",
       "invitedDescription": "有人邀请你加入一个工作区。",
+      "mixedDescription": "有人邀请你加入一个工作区。管理员还将其他工作区设为对 {{domain}} 可见：申请加入后，管理员会审核你的请求。",
       "invitedBy": "{{inviter}} 邀请你担任{{role}}",
       "memberCount_one": "{{count}} 位成员",
       "memberCount_other": "{{count}} 位成员",

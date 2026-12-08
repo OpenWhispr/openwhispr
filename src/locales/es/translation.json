@@ -2873,13 +2873,19 @@
         "leaving": "Saliendo…",
         "discoveryTitle": "Visibilidad por dominio",
         "discoverySubtitle": "Controla si los compañeros de tu dominio de correo pueden encontrar este espacio de trabajo y solicitar unirse.",
-        "discoveryDomainLabel": "Visible para @{{domain}}",
-        "discoveryDescription": "Cualquier persona que se registre con un correo @{{domain}} puede encontrar este espacio de trabajo y solicitar unirse. Los administradores revisan las solicitudes en Personas → Miembros.",
-        "discoveryOtherDomain": "Visible para @{{domain}}",
-        "discoveryOtherDescription": "Activado por otro administrador. Los compañeros con un correo @{{domain}} pueden encontrar este espacio de trabajo y solicitar unirse.",
+        "discoveryDomainLabel": "Visible para {{domain}}",
+        "discoveryDescription": "Cualquier persona que se registre con un correo {{domain}} puede encontrar este espacio de trabajo y solicitar unirse. Los administradores revisan las solicitudes en Personas → Miembros.",
+        "discoveryOtherDomain": "Visible para {{domain}}",
+        "discoveryOtherDescription": "Los compañeros con un correo {{domain}} pueden encontrar este espacio de trabajo y solicitar unirse.",
         "discoveryDisable": "Desactivar",
         "discoveryEnabled": "Visibilidad por dominio activada",
-        "discoveryDisabled": "Visibilidad por dominio desactivada"
+        "discoveryDisabled": "Visibilidad por dominio desactivada",
+        "discoveryDomainRemoved": "Visibilidad desactivada para {{domain}}",
+        "discoveryNotAllowed": "Solo puedes activar la visibilidad para el dominio de tu propio correo de trabajo verificado.",
+        "discoverySsoEnforced": "Este espacio de trabajo requiere SSO, así que las personas se unen a través de tu proveedor de identidad. No se puede activar la visibilidad por dominio.",
+        "discoveryConflict": "La configuración de visibilidad cambió. Inténtalo de nuevo.",
+        "discoveryTooMany": "Un espacio de trabajo puede ser visible para un máximo de 5 dominios de correo.",
+        "discoveryDefaultWorkspace": "Tu espacio de trabajo personal no puede hacerse visible."
       },
       "members": {
         "description": "{{count}} de {{seats}} asientos utilizados.",
@@ -6882,8 +6888,9 @@
       "submit": "Crear espacio de trabajo",
       "submitting": "Creando…",
       "errorTitle": "No se pudo crear el espacio de trabajo",
-      "discoverableLabel": "Permitir que cualquier persona con correo @{{domain}} encuentre este espacio de trabajo",
-      "discoverableHint": "Tus compañeros pueden solicitar unirse. Un administrador debe aprobar cada solicitud."
+      "discoverableLabel": "Permitir que cualquier persona con correo {{domain}} encuentre este espacio de trabajo",
+      "discoverableHint": "Tus compañeros pueden solicitar unirse. Un administrador debe aprobar cada solicitud.",
+      "discoverableRefused": "Se creó el espacio de trabajo, pero no se pudo hacer visible para tu dominio de correo. Puedes volver a intentarlo en Configuración → Espacio de trabajo."
     },
     "created": {
       "title": "Espacio de trabajo creado",
@@ -6971,9 +6978,10 @@
     },
     "join": {
       "title": "Únete a tu equipo",
-      "domainTitle": "Espacios de trabajo para @{{domain}}",
-      "description": "Los administradores hicieron visibles estos espacios de trabajo para @{{domain}}. Solicita unirte y un administrador revisará tu solicitud.",
+      "domainTitle": "Espacios de trabajo para {{domain}}",
+      "description": "Los administradores hicieron visibles estos espacios de trabajo para {{domain}}. Solicita unirte y un administrador revisará tu solicitud.",
       "invitedDescription": "Te han invitado a un espacio de trabajo.",
+      "mixedDescription": "Te han invitado a un espacio de trabajo. Los administradores también hicieron visibles otros para {{domain}}: solicita unirte y un administrador revisará tu solicitud.",
       "invitedBy": "Invitado por {{inviter}} como {{role}}",
       "memberCount_one": "{{count}} miembro",
       "memberCount_other": "{{count}} miembros",

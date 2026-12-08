@@ -2785,13 +2785,19 @@
         "leaving": "Saindo…",
         "discoveryTitle": "Descoberta por domínio",
         "discoverySubtitle": "Controle se colegas com o mesmo domínio de e-mail podem encontrar este espaço de trabalho e pedir para entrar.",
-        "discoveryDomainLabel": "Visível para @{{domain}}",
-        "discoveryDescription": "Qualquer pessoa que se cadastrar com um e-mail @{{domain}} pode encontrar este espaço de trabalho e pedir para entrar. Os administradores analisam os pedidos em Pessoas → Membros.",
-        "discoveryOtherDomain": "Visível para @{{domain}}",
-        "discoveryOtherDescription": "Ativado por outro administrador. Colegas com um e-mail @{{domain}} podem encontrar este espaço de trabalho e pedir para entrar.",
+        "discoveryDomainLabel": "Visível para {{domain}}",
+        "discoveryDescription": "Qualquer pessoa que se cadastrar com um e-mail {{domain}} pode encontrar este espaço de trabalho e pedir para entrar. Os administradores analisam os pedidos em Pessoas → Membros.",
+        "discoveryOtherDomain": "Visível para {{domain}}",
+        "discoveryOtherDescription": "Colegas com um e-mail {{domain}} podem encontrar este espaço de trabalho e pedir para entrar.",
         "discoveryDisable": "Desativar",
         "discoveryEnabled": "Descoberta por domínio ativada",
-        "discoveryDisabled": "Descoberta por domínio desativada"
+        "discoveryDisabled": "Descoberta por domínio desativada",
+        "discoveryDomainRemoved": "Descoberta desativada para {{domain}}",
+        "discoveryNotAllowed": "A descoberta só pode ser ativada para o domínio do seu próprio e-mail de trabalho verificado.",
+        "discoverySsoEnforced": "Este espaço de trabalho exige SSO, então as pessoas entram pelo seu provedor de identidade. A descoberta por domínio não pode ser ativada.",
+        "discoveryConflict": "As configurações de descoberta mudaram. Tente novamente.",
+        "discoveryTooMany": "Um espaço de trabalho pode ficar visível para no máximo 5 domínios de e-mail.",
+        "discoveryDefaultWorkspace": "Seu espaço de trabalho pessoal não pode ficar visível."
       },
       "members": {
         "description": "{{count}} de {{seats}} assentos usados.",
@@ -6888,8 +6894,9 @@
       "submit": "Criar espaço de trabalho",
       "submitting": "Criando…",
       "errorTitle": "Não foi possível criar o espaço de trabalho",
-      "discoverableLabel": "Permitir que qualquer pessoa com e-mail @{{domain}} encontre este espaço de trabalho",
-      "discoverableHint": "Colegas podem pedir para entrar. Um administrador precisa aprovar cada pedido."
+      "discoverableLabel": "Permitir que qualquer pessoa com e-mail {{domain}} encontre este espaço de trabalho",
+      "discoverableHint": "Colegas podem pedir para entrar. Um administrador precisa aprovar cada pedido.",
+      "discoverableRefused": "O espaço de trabalho foi criado, mas não pôde ficar visível para o seu domínio de e-mail. Você pode tentar novamente em Configurações → Espaço de trabalho."
     },
     "created": {
       "title": "Espaço de trabalho criado",
@@ -6977,9 +6984,10 @@
     },
     "join": {
       "title": "Entre na sua equipe",
-      "domainTitle": "Espaços de trabalho para @{{domain}}",
-      "description": "Os administradores tornaram estes espaços de trabalho visíveis para @{{domain}}. Peça para entrar e um administrador analisará seu pedido.",
+      "domainTitle": "Espaços de trabalho para {{domain}}",
+      "description": "Os administradores tornaram estes espaços de trabalho visíveis para {{domain}}. Peça para entrar e um administrador analisará seu pedido.",
       "invitedDescription": "Você foi convidado para um workspace.",
+      "mixedDescription": "Você foi convidado para um espaço de trabalho. Os administradores também tornaram outros visíveis para {{domain}}: peça para entrar e um administrador analisará seu pedido.",
       "invitedBy": "Convidado por {{inviter}} como {{role}}",
       "memberCount_one": "{{count}} membro",
       "memberCount_other": "{{count}} membros",

@@ -17,7 +17,7 @@ import { useAuth } from "../hooks/useAuth";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 import { useDelayedFlag } from "../hooks/useDelayedFlag";
 import { useToast } from "./ui/useToast";
-import { emailDomain, isPersonalEmailDomain } from "../utils/personalEmailDomains";
+import { discoveryEmailDomain } from "../utils/personalEmailDomains";
 import { isolate } from "../utils/bidiIsolate";
 
 interface Props {
@@ -38,13 +38,18 @@ export default function CreateWorkspaceDialog({
   const { user } = useAuth();
   const createWorkspace = useWorkspaceStore((s) => s.createWorkspace);
   const setActive = useWorkspaceStore((s) => s.setActiveWorkspaceId);
+  // An API that predates discovery leaves the field off every workspace and ignores the request.
+  const discoverySupported = useWorkspaceStore((s) =>
+    s.workspaces.some((workspace) => workspace.discoverable_domains !== undefined)
+  );
   const [name, setName] = useState("");
   const [discoverable, setDiscoverable] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const showSpinner = useDelayedFlag(submitting);
 
-  const domain = emailDomain(user?.email ?? "");
-  const workDomain = domain && !isPersonalEmailDomain(domain) ? domain : null;
+  const workDomain = discoverySupported
+    ? discoveryEmailDomain(user?.email, user?.emailVerified)
+    : null;
 
   useEffect(() => {
     setName(open ? (defaultName ?? "") : "");
@@ -56,9 +61,10 @@ export default function CreateWorkspaceDialog({
     if (!name.trim()) return;
     setSubmitting(true);
     try {
+      const wantsDiscovery = Boolean(workDomain && discoverable);
       const workspace = await createWorkspace(
         name.trim(),
-        workDomain && discoverable ? { discoverable: true } : undefined
+        wantsDiscovery ? { discoverable: true } : undefined
       );
       setActive(workspace.id);
       onOpenChange(false);
@@ -66,6 +72,11 @@ export default function CreateWorkspaceDialog({
         title: t("workspaces.created.title"),
         description: t("workspaces.created.description", { name: workspace.name }),
       });
+      // The API creates the workspace private when the email can't anchor discovery (a free-mail
+      // domain its broader list knows, say), and says so with an empty list.
+      if (wantsDiscovery && (workspace.discoverable_domains ?? []).length === 0) {
+        toast({ description: t("workspaces.create.discoverableRefused") });
+      }
       onCreated?.(workspace.id);
     } catch (error) {
       toast({
@@ -109,7 +120,7 @@ export default function CreateWorkspaceDialog({
                 className="items-start py-1 text-xs"
               >
                 <span className="block font-medium text-primary">
-                  {t("workspaces.create.discoverableLabel", { domain: isolate(workDomain) })}
+                  {t("workspaces.create.discoverableLabel", { domain: isolate(`@${workDomain}`) })}
                 </span>
                 <span className="block text-[11px] text-secondary mt-0.5 leading-snug">
                   {t("workspaces.create.discoverableHint")}

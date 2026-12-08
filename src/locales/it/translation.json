@@ -2821,13 +2821,19 @@
         "leaving": "Uscita…",
         "discoveryTitle": "Visibilità per dominio",
         "discoverySubtitle": "Controlla se i colleghi con il tuo dominio email possono trovare questo workspace e chiedere di unirsi.",
-        "discoveryDomainLabel": "Visibile per @{{domain}}",
-        "discoveryDescription": "Chiunque si registri con un indirizzo @{{domain}} può trovare questo workspace e chiedere di unirsi. Gli amministratori approvano le richieste in Persone → Membri.",
-        "discoveryOtherDomain": "Visibile per @{{domain}}",
-        "discoveryOtherDescription": "Abilitato da un altro amministratore. I colleghi con un indirizzo @{{domain}} possono trovare questo workspace e chiedere di unirsi.",
+        "discoveryDomainLabel": "Visibile per {{domain}}",
+        "discoveryDescription": "Chiunque si registri con un indirizzo {{domain}} può trovare questo workspace e chiedere di unirsi. Gli amministratori approvano le richieste in Persone → Membri.",
+        "discoveryOtherDomain": "Visibile per {{domain}}",
+        "discoveryOtherDescription": "I colleghi con un indirizzo {{domain}} possono trovare questo workspace e chiedere di unirsi.",
         "discoveryDisable": "Disattiva",
         "discoveryEnabled": "Visibilità per dominio attivata",
-        "discoveryDisabled": "Visibilità per dominio disattivata"
+        "discoveryDisabled": "Visibilità per dominio disattivata",
+        "discoveryDomainRemoved": "Visibilità disattivata per {{domain}}",
+        "discoveryNotAllowed": "La visibilità può essere attivata solo per il dominio del tuo indirizzo email di lavoro verificato.",
+        "discoverySsoEnforced": "Questo workspace richiede l'SSO, quindi le persone si uniscono tramite il tuo provider di identità. La visibilità per dominio non può essere attivata.",
+        "discoveryConflict": "Le impostazioni di visibilità sono cambiate. Riprova.",
+        "discoveryTooMany": "Un workspace può essere visibile al massimo per 5 domini email.",
+        "discoveryDefaultWorkspace": "Il tuo workspace personale non può essere reso visibile."
       },
       "members": {
         "description": "{{count}} di {{seats}} posti utilizzati.",
@@ -6882,8 +6888,9 @@
       "submit": "Crea area di lavoro",
       "submitting": "Creazione…",
       "errorTitle": "Impossibile creare l'area di lavoro",
-      "discoverableLabel": "Consenti a chiunque abbia un'email @{{domain}} di trovare questo workspace",
-      "discoverableHint": "I colleghi possono chiedere di unirsi. Un amministratore deve approvare ogni richiesta."
+      "discoverableLabel": "Consenti a chiunque abbia un'email {{domain}} di trovare questo workspace",
+      "discoverableHint": "I colleghi possono chiedere di unirsi. Un amministratore deve approvare ogni richiesta.",
+      "discoverableRefused": "Workspace creato, ma non è stato possibile renderlo visibile per il tuo dominio email. Puoi riprovare in Impostazioni → Workspace."
     },
     "created": {
       "title": "Area di lavoro creata",
@@ -6971,9 +6978,10 @@
     },
     "join": {
       "title": "Unisciti al tuo team",
-      "domainTitle": "Workspace per @{{domain}}",
-      "description": "Gli amministratori hanno reso questi workspace visibili per @{{domain}}. Chiedi di unirti e un amministratore esaminerà la richiesta.",
+      "domainTitle": "Workspace per {{domain}}",
+      "description": "Gli amministratori hanno reso questi workspace visibili per {{domain}}. Chiedi di unirti e un amministratore esaminerà la richiesta.",
       "invitedDescription": "Sei stato invitato a un workspace.",
+      "mixedDescription": "Sei stato invitato a un workspace. Gli amministratori ne hanno resi visibili anche altri per {{domain}}: chiedi di unirti e un amministratore esaminerà la richiesta.",
       "invitedBy": "Invitato da {{inviter}} come {{role}}",
       "memberCount_one": "{{count}} membro",
       "memberCount_other": "{{count}} membri",

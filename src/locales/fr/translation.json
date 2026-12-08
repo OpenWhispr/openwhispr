@@ -2172,13 +2172,19 @@
         "leaving": "Départ…",
         "discoveryTitle": "Visibilité par domaine",
         "discoverySubtitle": "Choisissez si les membres partageant votre domaine e-mail peuvent trouver cet espace de travail et demander à le rejoindre.",
-        "discoveryDomainLabel": "Visible pour @{{domain}}",
-        "discoveryDescription": "Toute personne s'inscrivant avec une adresse @{{domain}} peut trouver cet espace de travail et demander à le rejoindre. Les administrateurs examinent les demandes dans Personnes → Membres.",
-        "discoveryOtherDomain": "Visible pour @{{domain}}",
-        "discoveryOtherDescription": "Activé par un autre administrateur. Les collègues disposant d'une adresse @{{domain}} peuvent trouver cet espace de travail et demander à le rejoindre.",
+        "discoveryDomainLabel": "Visible pour {{domain}}",
+        "discoveryDescription": "Toute personne s'inscrivant avec une adresse {{domain}} peut trouver cet espace de travail et demander à le rejoindre. Les administrateurs examinent les demandes dans Personnes → Membres.",
+        "discoveryOtherDomain": "Visible pour {{domain}}",
+        "discoveryOtherDescription": "Les collègues disposant d'une adresse {{domain}} peuvent trouver cet espace de travail et demander à le rejoindre.",
         "discoveryDisable": "Désactiver",
         "discoveryEnabled": "Visibilité par domaine activée",
-        "discoveryDisabled": "Visibilité par domaine désactivée"
+        "discoveryDisabled": "Visibilité par domaine désactivée",
+        "discoveryDomainRemoved": "Visibilité désactivée pour {{domain}}",
+        "discoveryNotAllowed": "La visibilité ne peut être activée que pour le domaine de votre propre adresse professionnelle vérifiée.",
+        "discoverySsoEnforced": "Cet espace de travail exige le SSO : les personnes le rejoignent via votre fournisseur d'identité. La visibilité par domaine ne peut pas être activée.",
+        "discoveryConflict": "Les paramètres de visibilité ont changé. Réessayez.",
+        "discoveryTooMany": "Un espace de travail peut être visible pour 5 domaines de messagerie au maximum.",
+        "discoveryDefaultWorkspace": "Votre espace de travail personnel ne peut pas être rendu visible."
       },
       "members": {
         "description": "{{count}} sur {{seats}} sièges utilisés.",
@@ -4074,8 +4080,9 @@
       "submit": "Créer l'espace",
       "submitting": "Création…",
       "errorTitle": "Impossible de créer l'espace",
-      "discoverableLabel": "Permettre à toute personne avec une adresse @{{domain}} de trouver cet espace de travail",
-      "discoverableHint": "Vos collègues peuvent demander à le rejoindre. Un administrateur doit approuver chaque demande."
+      "discoverableLabel": "Permettre à toute personne avec une adresse {{domain}} de trouver cet espace de travail",
+      "discoverableHint": "Vos collègues peuvent demander à le rejoindre. Un administrateur doit approuver chaque demande.",
+      "discoverableRefused": "L'espace de travail a été créé, mais il n'a pas pu être rendu visible pour votre domaine de messagerie. Vous pouvez réessayer dans Paramètres → Espace de travail."
     },
     "created": {
       "title": "Espace de travail créé",
@@ -4163,9 +4170,10 @@
     },
     "join": {
       "title": "Rejoignez votre équipe",
-      "domainTitle": "Espaces de travail pour @{{domain}}",
-      "description": "Les administrateurs ont rendu ces espaces de travail visibles pour @{{domain}}. Demandez à les rejoindre pour qu'un administrateur examine votre demande.",
+      "domainTitle": "Espaces de travail pour {{domain}}",
+      "description": "Les administrateurs ont rendu ces espaces de travail visibles pour {{domain}}. Demandez à les rejoindre pour qu'un administrateur examine votre demande.",
       "invitedDescription": "Vous avez été invité à un espace de travail.",
+      "mixedDescription": "Vous avez été invité à un espace de travail. Les administrateurs en ont aussi rendu d'autres visibles pour {{domain}} : demandez à les rejoindre pour qu'un administrateur examine votre demande.",
       "invitedBy": "Invité par {{inviter}} en tant que {{role}}",
       "memberCount_one": "{{count}} membre",
       "memberCount_other": "{{count}} membres",

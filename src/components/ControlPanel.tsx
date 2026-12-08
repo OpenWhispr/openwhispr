@@ -239,25 +239,20 @@ export default function ControlPanel({
     isLoaded: authLoaded,
     isSignedIn,
   });
-  const {
-    workspaces,
-    loaded: workspacesLoaded,
-    error: workspacesError,
-    activeWorkspaceId,
-  } = useWorkspaceStore(
+  // Derived values only, so a workspace list refresh doesn't re-render the whole panel.
+  const { workspacesLoaded, activeWorkspaceId, suppressDomainAutoPrompt } = useWorkspaceStore(
     useShallow((state) => ({
-      workspaces: state.workspaces,
-      loaded: state.loaded,
-      error: state.error,
+      workspacesLoaded: state.loaded,
       activeWorkspaceId: state.activeWorkspaceId,
+      // Already in a team (or membership unknown): domain matches wait for the switcher entry.
+      suppressDomainAutoPrompt:
+        state.error || state.workspaces.some((workspace) => !workspace.is_account_default),
     }))
   );
+  const memberWorkspaceIds = useWorkspaceStore(
+    useShallow((state) => state.workspaces.map((workspace) => workspace.id))
+  );
   const [manualJoinOpen, setManualJoinOpen] = useState(false);
-  useEffect(() => {
-    setManualJoinOpen(false);
-  }, [isSignedIn, user?.id]);
-  const suppressDomainAutoPrompt =
-    workspacesError || workspaces.some((workspace) => !workspace.is_account_default);
   // Suppressed while a deep-linked invitation is open so the two never stack.
   const {
     joinable,
@@ -267,10 +262,22 @@ export default function ControlPanel({
     dismiss: dismissJoinable,
     markRequested,
     removeEntry: removeJoinableEntry,
+    reload: reloadJoinable,
   } = useJoinableWorkspaces(user?.id ?? null, isSignedIn && !invitationToken, {
     suppressDomainAutoPrompt,
     workspacesReady: workspacesLoaded,
+    memberWorkspaceIds,
   });
+  // The dialog closes without a dismissal when its list empties (an invitation link opened,
+  // the account changed, the last entry was joined), so the manual flag must follow, or the
+  // dialog would reopen on its own once the list comes back.
+  const hasJoinable = allJoinable.length > 0;
+  useEffect(() => {
+    if (!hasJoinable) setManualJoinOpen(false);
+  }, [hasJoinable]);
+  useEffect(() => {
+    setManualJoinOpen(false);
+  }, [isSignedIn, user?.id]);
   useModalGate("joinYourTeamPending", joinablePending);
   const usage = useUsage();
   const upsell = decideUpsell({
@@ -1364,7 +1371,10 @@ export default function ControlPanel({
             workspaceIntroAllowed={!isSidePanelLayout}
             joinableCount={allJoinable.length}
             actionableJoinableCount={actionableJoinableCount}
-            onOpenJoinWorkspaces={() => setManualJoinOpen(true)}
+            onOpenJoinWorkspaces={() => {
+              reloadJoinable();
+              setManualJoinOpen(true);
+            }}
             updateAction={
               updateStatus.updateMode !== "it_managed" &&
               !updateStatus.isDevelopment &&
