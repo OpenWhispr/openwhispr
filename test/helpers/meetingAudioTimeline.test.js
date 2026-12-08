@@ -4,14 +4,17 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { createRequire } = require("node:module");
+const { Writable } = require("node:stream");
 const createWatchdog = require("../../src/helpers/meetingSystemAudioWatchdog");
 const createMeetingSystemAudioHandover = require("../../src/helpers/meetingSystemAudioHandover");
 const micGate = require("../../src/helpers/meetingMicGate");
+const { sendMeetingStreamingAudio } = require("../../src/helpers/meetingStreamingProviders");
 const { localBufferEntry } = require("../../src/helpers/meetingLocalChunk");
 
 // Execute the real IPC closures with only their native/network boundaries replaced.
 const ipcPath = path.join(__dirname, "../../src/helpers/ipcHandlers.js");
 const source = fs.readFileSync(ipcPath, "utf8");
+const privateTemp = path.resolve("private-temp");
 function section(from, to) {
   return source.slice(source.indexOf(from), source.indexOf(to));
 }
@@ -28,6 +31,7 @@ function harness({ native = true, local = false } = {}) {
   const observed = [];
   const echo = [];
   const aec = [];
+  const spools = [];
   const capture = {
     start: async (callbacks) => {
       onChunk = callbacks.onChunk;
@@ -82,11 +86,24 @@ function harness({ native = true, local = false } = {}) {
     liveSpeakerIdentifier: { feedAudio: (buffer) => live.push(buffer) },
     meetingDiarizationStream: null,
     meetingDiarizationStartedAt: null,
-    meetingDiarizationPath: null,
-    fs: { createWriteStream: () => ({ write: (buffer) => pcm.push(buffer) }) },
+    getUserTempDir: () => privateTemp,
+    fs: {
+      createWriteStream: (spoolPath, options) => {
+        spools.push({ spoolPath, options });
+        const stream = new Writable({
+          write(buffer, _encoding, done) {
+            pcm.push(buffer);
+            done();
+          },
+        });
+        stream.path = spoolPath;
+        return stream;
+      },
+    },
     meetingSystemAudioHeard: false,
     dropMeetingMicDiarizationCapture() {},
     ...micGate,
+    sendMeetingStreamingAudio,
     meetingLocalMode: local,
     localBufferEntry,
     meetingLocalBuffers: { mic: [], system: [] },
@@ -130,6 +147,7 @@ function harness({ native = true, local = false } = {}) {
     observed,
     echo,
     aec,
+    spools,
     at: (value) => {
       now = value;
     },
@@ -145,6 +163,116 @@ function harness({ native = true, local = false } = {}) {
   };
 }
 const bytes = (buffers) => buffers.reduce((total, buffer) => total + buffer.length, 0);
+
+// The spool holds the remote side of every recorded meeting; on Linux the system
+// temp dir is shared with every other account.
+test("the raw system audio spool is written to the private temp dir, readable by the user only", async () => {
+  const run = harness();
+  await run.start();
+  run.at(1000);
+  run.chunk(100);
+  assert.equal(run.spools.length, 1);
+  assert.equal(path.dirname(run.spools[0].spoolPath), privateTemp);
+  assert.match(path.basename(run.spools[0].spoolPath), /^ow-diarize-raw-\d+\.pcm$/);
+  assert.equal(run.spools[0].options?.mode, 0o600);
+});
+
+test("a spool error preserves live audio, discards the partial file and resets at stop", async () => {
+  const run = harness();
+  const removed = [];
+  const ctx = run.context;
+  ctx.fs.unlink = (name) => removed.push(name);
+  Object.assign(ctx, {
+    ...require("../../src/helpers/meetingDiarizationInput"),
+    meetingMicDiarizationStartedAt: null,
+    meetingMicDiarizationStream: null,
+    meetingDiarizationSegments: [],
+    meetingRetractedMicSegments: [],
+  });
+  const stop = vm.runInContext(
+    `${section("const finishMeetingPcm =", "const attachMeetingStreamingHandlers =")}
+     captureMeetingDiarizationState`,
+    ctx
+  );
+  await run.start();
+  run.at(1000);
+  run.chunk(100);
+  ctx.meetingDiarizationStream.destroy(new Error("Out of disk space"));
+  await new Promise(setImmediate);
+  run.at(1100);
+  run.chunk(100);
+  assert.equal(run.spools.length, 1);
+  assert.equal(run.pcm.length, 1);
+  assert.equal(run.streamed.length, 2);
+  assert.equal(run.watchdogChunks.length, 2);
+  assert.equal((await stop()).diarizationPcmPath, null);
+  assert.deepEqual(removed, [run.spools[0].spoolPath]);
+
+  run.at(1200);
+  run.chunk(100);
+  assert.equal(run.spools.length, 2);
+  assert.equal((await stop()).diarizationPcmPath, run.spools[1].spoolPath);
+});
+
+test("a late chunk arriving while finishMeetingPcm is ending does not error or delete the meeting PCM", async () => {
+  const run = harness();
+  const removed = [];
+  const streamErrors = [];
+  const ctx = run.context;
+  let releaseFinal;
+  let endingStream;
+  ctx.fs.unlink = (name) => removed.push(name);
+  ctx.fs.createWriteStream = (spoolPath, options) => {
+    run.spools.push({ spoolPath, options });
+    const stream = new Writable({
+      write(buffer, _encoding, done) {
+        run.pcm.push(buffer);
+        done();
+      },
+      final(done) {
+        releaseFinal = done;
+      },
+    });
+    stream.path = spoolPath;
+    stream.on("error", (error) => streamErrors.push(error));
+    endingStream = stream;
+    return stream;
+  };
+  Object.assign(ctx, {
+    ...require("../../src/helpers/meetingDiarizationInput"),
+    meetingMicDiarizationStartedAt: null,
+    meetingMicDiarizationStream: null,
+    meetingDiarizationSegments: [],
+    meetingRetractedMicSegments: [],
+  });
+  const stop = vm.runInContext(
+    `${section("const finishMeetingPcm =", "const attachMeetingStreamingHandlers =")}
+     captureMeetingDiarizationState`,
+    ctx
+  );
+  await run.start();
+  run.at(1000);
+  run.chunk(100);
+
+  const pendingStop = stop();
+  assert.equal(ctx.meetingDiarizationStream, null);
+  assert.equal(endingStream.writableEnded, true);
+  assert.equal(typeof releaseFinal, "function");
+
+  // A late chunk arrives via the capture callback and even a direct writeMeetingPcm
+  // call against the ending stream must not emit ERR_STREAM_WRITE_AFTER_END.
+  run.at(1100);
+  run.chunk(100);
+  vm.runInContext("writeMeetingPcm", ctx)(endingStream, Buffer.alloc(4800, 1), 1100, false);
+
+  releaseFinal();
+  const state = await pendingStop;
+
+  assert.deepEqual(streamErrors, []);
+  assert.deepEqual(removed, []);
+  assert.equal(run.spools.length, 1);
+  assert.equal(state.diarizationPcmPath, run.spools[0].spoolPath);
+});
 
 test("a backlog of separate PCM reads preserves the sample timeline and an actual preceding gap", () => {
   const {

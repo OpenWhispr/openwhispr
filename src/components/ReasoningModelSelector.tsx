@@ -41,7 +41,8 @@ import {
   reconcileProviderSelection,
 } from "../stores/policyRules";
 import { usePolicySnapshot } from "../hooks/usePolicy";
-import type { ModelCapability } from "../config/inferenceScopes";
+import type { InferenceScope, ModelCapability } from "../config/inferenceScopes";
+import { OPENWHISPR_TUNED_LOCAL_PROVIDER_ID } from "../config/cleanupPromptProfiles";
 
 type CloudModelOption = {
   value: string;
@@ -79,6 +80,7 @@ interface ReasoningModelSelectorProps {
   setReasoningMode?: (mode: InferenceMode) => void;
   mode?: "cloud" | "local";
   modelNeeds?: readonly ModelCapability[];
+  scope?: InferenceScope;
 }
 
 function GpuStatusBadge() {
@@ -352,6 +354,7 @@ export default function ReasoningModelSelector({
   setReasoningMode: setReasoningModeProp,
   mode,
   modelNeeds,
+  scope,
 }: ReasoningModelSelectorProps) {
   const registryVersion = useRegistryVersion();
   const { t } = useTranslation();
@@ -369,9 +372,13 @@ export default function ReasoningModelSelector({
   const setTinfoilApiKey = useSettingsStore((s) => s.setTinfoilApiKey);
   const cortiApiKey = useSettingsStore((s) => s.cortiApiKey);
   const setCortiApiKey = useSettingsStore((s) => s.setCortiApiKey);
+  const defaultLocalProvider =
+    scope === "dictationCleanup" && modelRegistry.getProvider(OPENWHISPR_TUNED_LOCAL_PROVIDER_ID)
+      ? OPENWHISPR_TUNED_LOCAL_PROVIDER_ID
+      : "qwen";
   const [selectedMode, setSelectedMode] = useState<"cloud" | "local">(mode || "cloud");
   const [selectedCloudProvider, setSelectedCloudProvider] = useState("openai");
-  const [selectedLocalProvider, setSelectedLocalProvider] = useState("qwen");
+  const [selectedLocalProvider, setSelectedLocalProvider] = useState(defaultLocalProvider);
   const policyState = usePolicySnapshot();
   const providerAllowed = useCallback(
     (providerId: string) => isProviderAllowedByPolicy(policyState, "llm", providerId),
@@ -488,7 +495,7 @@ export default function ReasoningModelSelector({
   }, [check.phase, displayedCloudProvider, typedKey, refused, followKeyDraft]);
 
   const localProviders = useMemo<LocalProvider[]>(() => {
-    return modelRegistry.getAllProviders().map((provider) => ({
+    const mapped = modelRegistry.getAllProviders().map((provider) => ({
       id: provider.id,
       name: provider.name,
       models: provider.models.map((model) => ({
@@ -503,8 +510,18 @@ export default function ReasoningModelSelector({
         legacy: model.legacy,
       })),
     }));
+    if (scope === "dictationCleanup") {
+      const first = mapped.filter((p) => p.id === OPENWHISPR_TUNED_LOCAL_PROVIDER_ID);
+      const rest = mapped.filter((p) => p.id !== OPENWHISPR_TUNED_LOCAL_PROVIDER_ID);
+      return [...first, ...rest];
+    }
+    return mapped.filter(
+      (p) =>
+        p.id !== OPENWHISPR_TUNED_LOCAL_PROVIDER_ID ||
+        localReasoningProvider === OPENWHISPR_TUNED_LOCAL_PROVIDER_ID
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the catalog changes in place; its version is the signal
-  }, [registryVersion]);
+  }, [registryVersion, scope, localReasoningProvider]);
 
   const openaiModelOptions = useMemo<CloudModelOption[]>(() => {
     const { icon, invertInDark } = getRemoteProviderIcon("openai");
@@ -546,14 +563,26 @@ export default function ReasoningModelSelector({
   // Keyed by provider IDs, not the list, so a catalog update doesn't reset browsing.
   const localProviderIds = localProviders.map((p) => p.id).join("\n");
   useEffect(() => {
-    if (localProviderIds.split("\n").includes(localReasoningProvider)) {
+    const ids = localProviderIds.split("\n");
+    if (ids.includes(localReasoningProvider)) {
       setSelectedMode("local");
       setSelectedLocalProvider(localReasoningProvider);
     } else if (CLOUD_PROVIDER_IDS.includes(localReasoningProvider)) {
       setSelectedMode("cloud");
       setSelectedCloudProvider(localReasoningProvider);
+    } else {
+      setSelectedLocalProvider((current) =>
+        ids.includes(current) ? current : defaultLocalProvider
+      );
     }
-  }, [localProviderIds, localReasoningProvider]);
+  }, [localProviderIds, localReasoningProvider, defaultLocalProvider]);
+
+  useEffect(() => {
+    if (!localProviderIds.split("\n").includes(localReasoningProvider)) {
+      setSelectedLocalProvider(defaultLocalProvider);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset browsed local tab when switching scope without a committed local provider
+  }, [scope, defaultLocalProvider]);
 
   // A selection commits only on an explicit click: the model together with
   // the provider tab it was clicked under. Tab switching is pure browsing.
@@ -750,7 +779,11 @@ export default function ReasoningModelSelector({
           <LocalModelPicker
             providers={localProviders}
             selectedModel={reasoningModel}
-            selectedProvider={selectedLocalProvider}
+            selectedProvider={
+              localProviders.some((p) => p.id === selectedLocalProvider)
+                ? selectedLocalProvider
+                : defaultLocalProvider
+            }
             onModelSelect={handleModelSelect}
             onProviderSelect={handleLocalProviderChange}
             modelType="llm"

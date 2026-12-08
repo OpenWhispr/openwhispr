@@ -18,6 +18,8 @@ interface NoteEventPickerProps {
   calendarConnected: boolean;
   noteDay: Date;
   linkedEventId: string | null;
+  /** When set (e.g. a mobile Google link), only events from this provider match `linkedEventId`. */
+  linkedEventProvider?: string | null;
   onSelect: (event: LinkableCalendarEvent) => void;
   onRemove: () => void;
   onBack: () => void;
@@ -46,6 +48,7 @@ export default function NoteEventPicker({
   calendarConnected,
   noteDay,
   linkedEventId,
+  linkedEventProvider = null,
   onSelect,
   onRemove,
   onBack,
@@ -130,29 +133,32 @@ export default function NoteEventPicker({
           </button>
         )}
 
-        {rows.map((event) => (
-          <button
-            key={event.id}
-            type="button"
-            onClick={() => onSelect(event)}
-            aria-current={event.id === linkedEventId || undefined}
-            data-event-row
-            className={ROW_CLASS}
-          >
-            <EventDot color={event.calendar_color} />
-            <span className="flex-1 min-w-0">
-              <span dir="auto" className="block truncate text-primary/80">
-                {event.summary || t("upcoming.untitledEvent")}
+        {rows.map((event) => {
+          const isLinked =
+            event.id === linkedEventId &&
+            (!linkedEventProvider || event.provider === linkedEventProvider);
+          return (
+            <button
+              key={`${event.provider ?? ""}:${event.id}`}
+              type="button"
+              onClick={() => onSelect(event)}
+              aria-current={isLinked || undefined}
+              data-event-row
+              className={ROW_CLASS}
+            >
+              <EventDot color={event.calendar_color} />
+              <span className="flex-1 min-w-0">
+                <span dir="auto" className="block truncate text-primary/80">
+                  {event.summary || t("upcoming.untitledEvent")}
+                </span>
+                <span className="block truncate text-[11px] text-primary/45">
+                  {formatEventWhen(event, locale, t("notes.eventLink.allDay"))}
+                </span>
               </span>
-              <span className="block truncate text-[11px] text-primary/45">
-                {formatEventWhen(event, locale, t("notes.eventLink.allDay"))}
-              </span>
-            </span>
-            {event.id === linkedEventId && (
-              <Check size={14} className="shrink-0 text-brand-solid" aria-hidden="true" />
-            )}
-          </button>
-        ))}
+              {isLinked && <Check size={14} className="shrink-0 text-brand-solid" aria-hidden="true" />}
+            </button>
+          );
+        })}
 
         {loading && (
           <div

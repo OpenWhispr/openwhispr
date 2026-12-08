@@ -247,12 +247,11 @@ function BedrockConfig({ reasoningModel, setReasoningModel }: EnterpriseProvider
                 defaultValue: "Session Token (optional)",
               })}
             </FieldLabel>
-            <Input
-              dir="ltr"
-              value={store.bedrockSessionToken}
-              onChange={(e) => store.setBedrockSessionToken(e.target.value)}
+            <ApiKeyInput
+              apiKey={store.bedrockSessionToken}
+              setApiKey={store.setBedrockSessionToken}
+              label=""
               placeholder=""
-              className="text-sm"
             />
           </div>
         </div>

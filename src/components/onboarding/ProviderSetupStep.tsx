@@ -1,3 +1,5 @@
+import { ZoomScribeLanguageSelect } from "../ui/ZoomScribeLanguageSelect";
+import { isZoomScribeSingleLanguageModel } from "../../helpers/zoomScribeProtocol.js";
 import { useRegistryVersion } from "../../hooks/useRegistryVersion";
 import {
   useCallback,
@@ -192,8 +194,12 @@ function providerCredential(provider: string, store: ReturnType<typeof useSettin
       return { value: store.deepgramApiKey, set: store.setDeepgramApiKey };
     case "assemblyai":
       return { value: store.assemblyaiApiKey, set: store.setAssemblyaiApiKey };
+    case "zoom":
+      return { value: store.zoomScribeApiKey, set: store.setZoomScribeApiKey };
     case "elevenlabs":
       return { value: store.elevenlabsApiKey, set: store.setElevenlabsApiKey };
+    case "cohere":
+      return { value: store.cohereApiKey, set: store.setCohereApiKey };
     default:
       return { value: "", set: (_value: string) => undefined };
   }
@@ -629,6 +635,15 @@ export function ByokProviderStep({
                 <SelectContent className={`max-h-[14.625rem] ${SELECT_PANEL_CLASS}`}>
                   {models
                     .filter((model) => isListedModel(model, model.id === selectedModel))
+                    .filter(
+                      (model) =>
+                        selectedProvider !== "zoom" ||
+                        !isZoomScribeSingleLanguageModel(model.id) ||
+                        model.id ===
+                          (isZoomScribeSingleLanguageModel(selectedModel)
+                            ? selectedModel
+                            : "zoom-scribe-en")
+                    )
                     .map((model) => (
                       <SelectItem
                         key={model.id}
@@ -643,6 +658,25 @@ export function ByokProviderStep({
               </Select>
             </label>
 
+            {!assistant &&
+              selectedProvider === "zoom" &&
+              isZoomScribeSingleLanguageModel(selectedModel) && (
+                <div className="flex items-center justify-between gap-2">
+                  <FieldLabel>{t("settings.language.transcriptionLabel")}</FieldLabel>
+                  <ZoomScribeLanguageSelect
+                    value={selectedModel}
+                    onValueChange={chooseModel}
+                    isModelAllowed={(id) => modelAllowed("zoom", id)}
+                  />
+                </div>
+              )}
+            {!assistant &&
+              selectedProvider === "zoom" &&
+              selectedModel === "zoom-scribe-en-pro" && (
+                <p className="text-xs text-[var(--onboarding-text-secondary)]">
+                  {t("transcription.zoom.premiumNote")}
+                </p>
+              )}
             {!assistant && currentProvider?.id === "elevenlabs" && (
               <p className="text-xs text-[var(--onboarding-text-secondary)]">
                 {t("transcription.elevenlabs.keytermsNote")}

@@ -360,6 +360,7 @@ export async function connectTarget(
     const { connectCalendar } = await import("../utils/calendarConnect");
     const result = await connectCalendar(target, signal);
     if (result === "connected" || result === "cancelled") return { status: result };
+    if (result === "microsoft_identity_conflict") return { status: "failed", errorCode: result };
     return {
       status: "failed",
       errorCode: result === "denied" ? "permission_denied" : "connect_failed",

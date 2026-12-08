@@ -71,6 +71,12 @@ class WindowManager {
   constructor() {
     this.mainWindow = null;
     this.controlPanelWindow = null;
+    this._settingsHost = null;
+    this._pendingSettingsOpen = null;
+    this._pendingSettingsSection = null;
+    this._settingsBlocked = false;
+    this._settingsRequestId = 0;
+    this._settingsDocumentId = 0;
     this._resizeMaskTokenCounter = 0;
     this._controlPanelVisibilityTimer = null;
     this._onboardingRestoreBounds = null;
@@ -127,7 +133,6 @@ class WindowManager {
     this._dictationAttempt = null;
     this._pendingMeetingNoteNavigation = null;
     this._pendingNoteNavigation = null;
-    this._pendingSettingsSection = null;
 
     app.on("before-quit", () => {
       this.isQuitting = true;
@@ -330,10 +335,8 @@ class WindowManager {
     this.meetingRecentDestinations = [];
     this._pendingMeetingNoteNavigation = null;
     this._cancelMeetingNavigation("STALE_NOTIFICATION");
-    if (this.meetingDetectionEngine) {
-      this.meetingDetectionEngine._notificationQueue = [];
-      this.meetingDetectionEngine.activeDetections.clear();
-    }
+    const owner = this._meetingNotificationOwner;
+    this.meetingDetectionEngine?.retireNotificationScope(owner?.shown ? null : owner?.detection);
     this.dismissMeetingNotification({ notifyEngine: false });
   }
 
@@ -1124,6 +1127,13 @@ class WindowManager {
     this.mainWindow.webContents.send("meeting-start-refused", code);
   }
 
+  // A meeting start that stopped another note's recording says so on the pill,
+  // which stays visible over the call the user just joined.
+  sendMeetingRecordingSwitched(stoppedTitle) {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
+    this.mainWindow.webContents.send("meeting-recording-switched", stoppedTitle);
+  }
+
   // The tray's and the pill menu's Ask assistant: the agent window opens to the
   // composer, and its renderer explains a policy refusal itself.
   openAgentWindow() {
@@ -1440,6 +1450,11 @@ class WindowManager {
       this._clearControlPanelVisibilityTimer();
       this.endOnboardingDemo();
       this.controlPanelWindow = null;
+      this._settingsHost = null;
+      this._pendingSettingsOpen = null;
+      this._pendingSettingsSection = null;
+      this._settingsBlocked = false;
+      this._settingsDocumentId++;
       this._onboardingActive = true;
       this._hideNormalAppSurfaces();
       this._onboardingRestoreBounds = null;
@@ -1448,12 +1463,17 @@ class WindowManager {
       dockManager.setControlPanelVisible(false);
     });
 
-    MenuManager.setupControlPanelMenu(this.controlPanelWindow, () => this.openSettings());
+    MenuManager.setupControlPanelMenu(this.controlPanelWindow, (section) =>
+      this.openSettings(section)
+    );
 
+    // Committed main-frame documents only: will-navigate can still block a started navigation.
     // The initial load may already own a queued note; only release a replaced document's session.
-    // On commit, not on start: a navigation will-navigate blocks leaves the document in place.
     let controlPanelDocumentLoaded = false;
     this.controlPanelWindow.webContents.on("did-navigate", () => {
+      this._settingsHost = null;
+      this._settingsBlocked = false;
+      this._settingsDocumentId++;
       if (!controlPanelDocumentLoaded) return;
       controlPanelDocumentLoaded = false;
       this.meetingDetectionEngine?.closeCurrentMeetingNote?.();
@@ -1486,6 +1506,9 @@ class WindowManager {
     );
 
     this.controlPanelWindow.webContents.on("render-process-gone", (_event, details) => {
+      this._settingsHost = null;
+      this._settingsBlocked = false;
+      this._settingsDocumentId++;
       this.meetingDetectionEngine?.closeCurrentMeetingNote?.();
       if (details.reason === "crashed" || details.reason === "killed" || details.reason === "oom") {
         debugLogger.error(
@@ -1965,7 +1988,13 @@ class WindowManager {
     dockManager.setControlPanelVisible(false);
   }
 
-  hideDictationPanel() {
+  hideDictationPanel({ onlyIfIdle = false } = {}) {
+    if (
+      onlyIfIdle &&
+      (this.isDictationActive() || this.macCompoundPushState?.active || this.winPushState?.active)
+    ) {
+      return;
+    }
     this._mainWindowPlacementCoordinator.cancelPending();
     if (this.mainWindow && !this.mainWindow.isDestroyed()) this.mainWindow.hide();
   }
@@ -2212,7 +2241,7 @@ class WindowManager {
       if (this._onboardingActive || this.notificationWindow !== win || win.isDestroyed()) return;
       debugLogger.warn("Notification renderer did not signal ready, force-showing", {}, "meeting");
       win.webContents.send("meeting-notification-data", promptData);
-      win.showInactive();
+      this.showNotificationWindow(win.webContents);
     }, 3000);
     this._notificationReadyFallback = readyFallback;
 
@@ -2239,6 +2268,7 @@ class WindowManager {
       this._notificationReadyFallback = null;
     }
     win.showInactive();
+    if (this._meetingNotificationOwner) this._meetingNotificationOwner.shown = true;
   }
 
   dismissMeetingNotification({ notifyEngine = true, flushQueued = true } = {}) {
@@ -2446,7 +2476,7 @@ class WindowManager {
   snapControlPanelToMeetingMode() {
     const win = this.controlPanelWindow;
     if (!win || win.isDestroyed()) return;
-    this._preMeetingBounds = win.getBounds();
+    if (!this._preMeetingBounds) this._preMeetingBounds = win.getBounds();
     const display = screen.getPrimaryDisplay();
     const workArea = display.workArea;
     const width = Math.round(workArea.width / 3);
@@ -2476,7 +2506,9 @@ class WindowManager {
     MenuManager.setupMainMenu(() => this.openSettings());
 
     if (this.controlPanelWindow && !this.controlPanelWindow.isDestroyed()) {
-      MenuManager.setupControlPanelMenu(this.controlPanelWindow, () => this.openSettings());
+      MenuManager.setupControlPanelMenu(this.controlPanelWindow, (section) =>
+        this.openSettings(section)
+      );
       this.controlPanelWindow.setTitle(i18nMain.t("window.controlPanelTitle"));
     }
 
@@ -2485,20 +2517,90 @@ class WindowManager {
     }
   }
 
-  // A named section waits here like a note navigation: a control panel created
-  // by this call registers its show-settings listener only after the event.
-  async openSettings(section) {
-    if (section) this._pendingSettingsSection = section;
-    await this.createControlPanelWindow();
-    if (this.controlPanelWindow && !this.controlPanelWindow.isDestroyed()) {
-      this.controlPanelWindow.webContents.send("show-settings");
+  _isSettingsSender(event) {
+    const win = this.controlPanelWindow;
+    return (
+      !!win &&
+      !win.isDestroyed() &&
+      event.sender === win.webContents &&
+      event.senderFrame === win.webContents.mainFrame
+    );
+  }
+
+  getSettingsDocumentId(event) {
+    return this._isSettingsSender(event) ? this._settingsDocumentId : null;
+  }
+
+  setSettingsHostReady(event, hostId, ready, documentId) {
+    if (
+      !this._isSettingsSender(event) ||
+      documentId !== this._settingsDocumentId ||
+      typeof hostId !== "string" ||
+      !hostId ||
+      hostId.length > 128 ||
+      typeof ready !== "boolean"
+    )
+      return;
+    if (ready) {
+      this._settingsHost = { id: hostId, frame: event.senderFrame, deliveredRequestId: null };
+      this._deliverPendingSettingsOpen();
+    } else if (this._settingsHost?.id === hostId) {
+      this._settingsHost = null;
     }
   }
 
-  consumePendingSettingsSection() {
-    const section = this._pendingSettingsSection;
+  // Onboarding and sign-in have no Settings host, so an open request made there
+  // is dropped instead of replayed once the normal app mounts one.
+  setSettingsBlocked(event, blocked) {
+    if (!this._isSettingsSender(event)) return;
+    this._settingsBlocked = blocked;
+    if (!blocked) return;
+    this._pendingSettingsOpen = null;
     this._pendingSettingsSection = null;
-    return section;
+  }
+
+  acknowledgeSettingsOpen(event, hostId, requestId) {
+    if (
+      !this._isSettingsSender(event) ||
+      this._settingsHost?.id !== hostId ||
+      this._settingsHost.frame !== event.senderFrame ||
+      requestId !== this._pendingSettingsOpen
+    )
+      return;
+    this._pendingSettingsOpen = null;
+    this._pendingSettingsSection = null;
+  }
+
+  _deliverPendingSettingsOpen() {
+    const win = this.controlPanelWindow;
+    if (
+      !win ||
+      win.isDestroyed() ||
+      !this._settingsHost ||
+      this._settingsHost.frame !== win.webContents.mainFrame ||
+      this._pendingSettingsOpen === null ||
+      this._settingsHost.deliveredRequestId === this._pendingSettingsOpen
+    )
+      return;
+    this._settingsHost.deliveredRequestId = this._pendingSettingsOpen;
+    win.webContents.send("show-settings", {
+      hostId: this._settingsHost.id,
+      requestId: this._pendingSettingsOpen,
+      section: this._pendingSettingsSection ?? undefined,
+    });
+  }
+
+  async openSettings(section) {
+    // A document load is not React/auth/policy readiness. Keep the open intent
+    // and any named section until the eligible host acknowledges them.
+    if (this._settingsBlocked) {
+      await this.createControlPanelWindow();
+      return;
+    }
+    if (section) this._pendingSettingsSection = section;
+    this._pendingSettingsOpen = ++this._settingsRequestId;
+    await this.createControlPanelWindow();
+    this._deliverPendingSettingsOpen();
   }
 
   showLoadFailureDialog(windowName, errorCode, errorDescription, validatedURL) {

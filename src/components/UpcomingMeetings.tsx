@@ -5,6 +5,7 @@ import { Button } from "./ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import PersonAvatar from "./ui/PersonAvatar";
 import EmptyStateCard from "./ui/EmptyStateCard";
+import ConnectCalendarCard from "./ConnectCalendarCard";
 import ThemedEmptyIllustration from "./ui/ThemedEmptyIllustration";
 import calendarEmptyLight from "../assets/empty-states/home-calendar-light.svg";
 import calendarEmptyDark from "../assets/empty-states/home-calendar-dark.svg";
@@ -428,18 +429,7 @@ export default function UpcomingMeetings({
       )}
 
       {/* Calendar not connected */}
-      {!isLoading && !isConnected && (
-        <EmptyStateCard
-          className="px-4 py-8"
-          icon={Calendar}
-          title={t("upcoming.connectCalendar")}
-          description={t("upcoming.connectCalendarDescription")}
-        >
-          <Button size="sm" onClick={onConnectCalendar} className="h-[30px] px-3.5">
-            {t("upcoming.connectCalendarButton")}
-          </Button>
-        </EmptyStateCard>
-      )}
+      {!isLoading && !isConnected && <ConnectCalendarCard />}
 
       {/* Connected, nothing scheduled */}
       {!isLoading &&

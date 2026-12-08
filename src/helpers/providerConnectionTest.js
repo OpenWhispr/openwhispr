@@ -1,3 +1,6 @@
+const { PROVIDER_ERROR_CODES } = require("./providerHttpErrors");
+const { ZoomScribeStreaming } = require("./zoomScribeStreaming");
+
 const { selfHostedSttRequest } = require("./selfHostedSttHeaders.js");
 const { isRefusedRedirect } = require("./providerHttpErrors.js");
 const ENDPOINTS = {
@@ -24,6 +27,9 @@ const ENDPOINTS = {
   // The transcription route checks the key before the body, so a request without audio is
   // refused as unauthorised or as invalid, and transcribes nothing.
   elevenlabs: "https://api.elevenlabs.io/v1/speech-to-text",
+  // Cohere's transcription route authenticates the Bearer key before validating the body,
+  // so a request without audio confirms the key without transcribing anything.
+  cohere: "https://api.cohere.com/v2/audio/transcriptions",
 };
 // Listing the key's projects proves the key too: used only if Deepgram retires the route above.
 const DEEPGRAM_PROJECTS_ENDPOINT = "https://api.deepgram.com/v1/projects";
@@ -442,13 +448,66 @@ async function probe(endpoint, request, fetchImpl, judge, init = { method: "GET"
   }
 }
 
+// Zoom Scribe has no model list or cheap REST probe. A Live handshake with no
+// audio proves the key: session.updated means accepted, and the refusal is an HTTP
+// upgrade error (401 with a JSON body), which the Live client classifies.
+const ZOOM_SCRIBE_TEST_MODEL = "zoom-scribe-multilingual";
+
+function zoomFailure(error) {
+  const code = error?.code;
+  if (code === PROVIDER_ERROR_CODES.AUTH_FAILED) {
+    return { errorCode: "credentialsRejected", error: error.message, status: error.status };
+  }
+  if (code === PROVIDER_ERROR_CODES.TIMEOUT) {
+    return { errorCode: "timeout", error: error.message, unverified: true };
+  }
+  if (code === PROVIDER_ERROR_CODES.UNREACHABLE || code === PROVIDER_ERROR_CODES.NO_RESPONSE) {
+    return { errorCode: "network", error: error.message, unverified: true };
+  }
+  if (!code && /timeout/i.test(error?.message || "")) {
+    return { errorCode: "timeout", error: error.message, unverified: true };
+  }
+  return {
+    errorCode: "providerStatus",
+    error: error?.message || "The provider returned an error.",
+    ...(typeof error?.status === "number" ? { status: error.status } : {}),
+  };
+}
+
+async function testZoomScribeKey(config, createSocket) {
+  const apiKey = String(config?.apiKey || "").trim();
+  if (!apiKey) {
+    throw new ConnectionTestError("apiKeyRequired", "Add an API key before testing.");
+  }
+  const client = new ZoomScribeStreaming(createSocket ? { createSocket } : {});
+  try {
+    await client.connect({ apiKey, model: ZOOM_SCRIBE_TEST_MODEL });
+  } catch (error) {
+    return { success: false, ...zoomFailure(error) };
+  }
+  await client.disconnect({ commit: false });
+  return { success: true };
+}
+
 // `runPaidCheck(key, check)` runs a check that spends the user's credits. The main process
 // passes one that runs it once per key (paidKeyCheck.js).
 async function testProviderConnection(
   config,
   fetchImpl = fetch,
-  runPaidCheck = (_key, check) => check()
+  runPaidCheck = (_key, check) => check(),
+  createZoomSocket
 ) {
+  if (String(config?.provider || "").toLowerCase() === "zoom") {
+    try {
+      return await testZoomScribeKey(config, createZoomSocket);
+    } catch (error) {
+      return {
+        success: false,
+        errorCode: error.errorCode || "apiKeyRequired",
+        error: error.message,
+      };
+    }
+  }
   let request;
   try {
     request = resolveProviderRequest(config);
@@ -507,6 +566,7 @@ async function testProviderConnection(
   }
   if (provider === "deepgram") return testDeepgramKey(request, fetchImpl);
   if (provider === "elevenlabs") return testElevenLabsKey(request, fetchImpl);
+  if (provider === "cohere") return testCohereKey(request, config.model, fetchImpl);
 
   const model = String(config?.model || "").trim();
   let failure = null;
@@ -641,6 +701,26 @@ async function testElevenLabsKey(request, fetchImpl) {
   return failure ? { success: false, ...failure } : { success: true };
 }
 
+// Cohere authenticates the Bearer key before validating the multipart body, so a
+// transcription request with a model and no audio answers 400/422 once the key is
+// accepted, without transcribing anything.
+async function testCohereKey(request, model, fetchImpl) {
+  const body = new FormData();
+  body.set("model", String(model || "").trim() || "transcribe-2.0");
+  body.set("language", "auto");
+  const failure = await probe(
+    request.endpoint,
+    request,
+    fetchImpl,
+    async (response) => {
+      if (response.ok || response.status === 400 || response.status === 422) return null;
+      return describeStatusFailure(response.status, "cohere");
+    },
+    { method: "POST", body }
+  );
+  return failure ? { success: false, ...failure } : { success: true };
+}
+
 // Runs once Tinfoil's public model list has vouched for the model. A valid key pays for one
 // embedded token, hence runPaidCheck. A 404 means this check's own model was retired, which
 // says nothing about the key.
@@ -671,7 +751,13 @@ function testTinfoilKey(request, apiKey, fetchImpl, runPaidCheck) {
 // reporting it as "credentials rejected" sends the user to re-type a key that was never the
 // issue.
 function describeCortiTokenFailure(error) {
-  if (error?.name === "AbortError") return { success: false, ...TIMEOUT_FAILURE };
+  if (
+    error?.name === "AbortError" ||
+    error?.name === "TimeoutError" ||
+    error?.networkCode === "ETIMEDOUT"
+  ) {
+    return { success: false, ...TIMEOUT_FAILURE };
+  }
   if (!/^(Corti authentication failed|Invalid Corti)/.test(error?.message || "")) {
     return { success: false, ...NETWORK_FAILURE };
   }

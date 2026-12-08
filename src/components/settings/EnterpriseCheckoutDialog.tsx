@@ -15,7 +15,7 @@ import { Label } from "../ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { useToast } from "../ui/useToast";
 import { CloudApiError } from "../../services/cloudApi";
-import { WorkspacesService, type EnterpriseUpgradePreview } from "../../services/WorkspacesService";
+import { WorkspacesService, type PlanChangePreview } from "../../services/WorkspacesService";
 import { useBillingRefreshOnReturn } from "../../hooks/useBillingRefreshOnReturn";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
 import {
@@ -83,7 +83,7 @@ export default function EnterpriseCheckoutDialog({
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [billingInterval, setBillingInterval] = useState(initialBillingInterval);
   const [submitting, setSubmitting] = useState(false);
-  const [upgradePreview, setUpgradePreview] = useState<EnterpriseUpgradePreview | null>(null);
+  const [upgradePreview, setUpgradePreview] = useState<PlanChangePreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewAttempt, setPreviewAttempt] = useState(0);

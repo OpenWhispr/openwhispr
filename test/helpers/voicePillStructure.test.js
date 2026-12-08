@@ -12,11 +12,12 @@ const readDictationStyles = () =>
   fs.readFileSync(path.join(sourceRoot, "src/styles/theme-tokens.css"), "utf8") +
   fs.readFileSync(path.join(sourceRoot, "src/styles/dictation-panel.css"), "utf8");
 
-// The pill renders the resting silhouette and the live waveform as two
-// stacked bar sets, both sized from the shared bar count.
+// The pill renders the resting silhouette (visible bar count) and the live
+// tape-glide conveyor (visible bars + 1 offscreen entry buffer bar).
 const totalWaveBars = async () => {
-  const { WAVEFORM_BAR_COUNT } = await import("../../src/components/dictation/waveformMath.ts");
-  return WAVEFORM_BAR_COUNT * 2;
+  const { WAVEFORM_BAR_COUNT, WAVEFORM_TRACK_BAR_COUNT } =
+    await import("../../src/components/dictation/waveformMath.ts");
+  return WAVEFORM_BAR_COUNT + WAVEFORM_TRACK_BAR_COUNT;
 };
 
 // The pill's rendered footprints are a native-window contract (see
@@ -206,21 +207,54 @@ test("an interactive voice pill is keyboard focusable", async () => {
   assert.match(interactive, /tabindex="0"/);
 });
 
-test("the waveform uses foreground contrast, rounded caps, and a pronounced height range", async () => {
+test("the waveform uses foreground contrast, thin hairline caps, and adaptive dynamic range", async () => {
   const recording = await renderPill("recording", true);
-  const { WAVEFORM_BAR_MIN_PX, WAVEFORM_BAR_MAX_PX, resolveWaveformBarHeight } =
-    await import("../../src/components/dictation/waveformMath.ts");
+  const {
+    WAVEFORM_BAR_MIN_PX,
+    WAVEFORM_BAR_MAX_PX,
+    WAVEFORM_QUIET_OPACITY,
+    createWaveformLevelTracker,
+    resolveWaveformBarHeight,
+  } = await import("../../src/components/dictation/waveformMath.ts");
 
   assert.match(recording, /relative shrink-0 overflow-hidden text-primary/);
   assert.equal(
-    (recording.match(/w-0\.5 rounded-full bg-current/g) || []).length,
+    (recording.match(/w-\[2px\] shrink-0 rounded-full bg-current/g) || []).length,
     await totalWaveBars()
   );
-  assert.equal(WAVEFORM_BAR_MIN_PX, 4);
+  assert.equal(WAVEFORM_BAR_MIN_PX, 2);
   assert.equal(WAVEFORM_BAR_MAX_PX, 22);
   assert.equal(resolveWaveformBarHeight(0), WAVEFORM_BAR_MIN_PX);
   assert.equal(resolveWaveformBarHeight(1), WAVEFORM_BAR_MAX_PX);
   assert.ok(resolveWaveformBarHeight(0.15) > 20);
+
+  // Quiet Bluetooth headsets (e.g. AirPods HFP at 0.006-0.022 RMS) should reach
+  // full dynamic height while silence/hiss stays at the muted dotted baseline.
+  const headsetTracker = createWaveformLevelTracker();
+  const quiet = headsetTracker.next(0.0012);
+  assert.equal(quiet.heightPx, WAVEFORM_BAR_MIN_PX);
+  assert.equal(quiet.opacity, WAVEFORM_QUIET_OPACITY);
+  const airpodsPeak = headsetTracker.next(0.018);
+  assert.ok(airpodsPeak.heightPx > 18, `expected AirPods peak > 18px, got ${airpodsPeak.heightPx}`);
+  assert.ok(airpodsPeak.opacity >= 0.85);
+
+  // Hot built-in/USB mics adapt their ceiling upward so moderate syllables stay
+  // visually distinct from loud peaks instead of clipping into a flat wall.
+  const desktopTracker = createWaveformLevelTracker();
+  const loudPeak = desktopTracker.next(0.14);
+  const midSyllable = desktopTracker.next(0.045);
+  assert.ok(loudPeak.heightPx > 21);
+  assert.ok(midSyllable.heightPx < loudPeak.heightPx - 6);
+  assert.ok(midSyllable.heightPx > 8);
+});
+
+test("reconnecting mic keeps the live waveform lane clean instead of flashing the resting silhouette", async () => {
+  const unavailable = await renderPill("unavailable", true);
+
+  assert.match(unavailable, /border-2 border-text-primary\/30 animate-pulse/);
+  // No 1px divider or resting silhouette popping in during brief reconnects.
+  assert.doesNotMatch(unavailable, /width:1px;margin-left:4px/);
+  assert.match(unavailable, /style="opacity:0" aria-hidden="true"><span/);
 });
 
 test("Live Transcript hands visual border ownership to the shared panel", async () => {
@@ -260,7 +294,7 @@ test("Agent Mode uses the supplied mark, a purple perimeter glow, and a neutral 
   assert.ok(agentRecording.includes(`d="${AGENT_MODE_PATH}"`));
   assert.doesNotMatch(agentRecording, /agent-waveform-background|text-agent-brand/);
   assert.equal(
-    (agentRecording.match(/w-0\.5 rounded-full bg-current/g) || []).length,
+    (agentRecording.match(/w-\[2px\] shrink-0 rounded-full bg-current/g) || []).length,
     await totalWaveBars()
   );
   assert.doesNotMatch(normalRecording, /agent-waveform-background/);

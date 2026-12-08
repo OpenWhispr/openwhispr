@@ -1,3 +1,4 @@
+const { canLaunchSpeechDecoder } = require("../utils/serverUtils");
 const {
   runLocalModelOperation,
   isLocalModelPolicyRefusal,
@@ -10,6 +11,7 @@ const fs = require("fs");
 const fsPromises = require("fs").promises;
 const path = require("path");
 const debugLogger = require("./debugLogger");
+const { listSpeechModelInventory } = require("./localTranscriptionModels");
 const { warnGpuFallback } = require("./gpuFallbackLog");
 const {
   downloadFile,
@@ -25,6 +27,7 @@ const { createAbortError } = require("./abortError");
 const {
   getCacheRoot,
   getModelsDirForService,
+  isModelFileReadable,
   pathHasProblematicChars,
 } = require("./modelDirUtils");
 
@@ -265,15 +268,20 @@ class WhisperManager extends EventEmitter {
   // runs on it; while a pack change restarts the server, it names the target),
   // else the installed pack that fell back to CPU, CUDA first, so its reason
   // and Retry show. null when neither applies (no pack, or a pack opted out
-  // with WHISPER_*_ENABLED=false that never failed): the card then chooses
-  // which pack to offer.
+  // with WHISPER_*_ENABLED=false): the card then chooses which pack to offer.
   resolveGpuPackInUse() {
     const { useCuda, useVulkan } = this.resolveGpuStartOptions();
     if (useCuda) return "cuda";
     if (useVulkan) return "vulkan";
     const failed = this.getFailedGpuBackends();
-    if (failed.includes("cuda") && this._cudaBinaryManager?.isDownloaded()) return "cuda";
-    if (failed.includes("vulkan") && this._vulkanBinaryManager?.isDownloaded()) return "vulkan";
+    const cudaEnabled = (process.env.WHISPER_CUDA_ENABLED || "").toLowerCase() !== "false";
+    const vulkanEnabled = (process.env.WHISPER_VULKAN_ENABLED || "").toLowerCase() !== "false";
+    if (cudaEnabled && failed.includes("cuda") && this._cudaBinaryManager?.isDownloaded()) {
+      return "cuda";
+    }
+    if (vulkanEnabled && failed.includes("vulkan") && this._vulkanBinaryManager?.isDownloaded()) {
+      return "vulkan";
+    }
     return null;
   }
 
@@ -312,7 +320,7 @@ class WhisperManager extends EventEmitter {
   }
 
   isModelDownloaded(modelName) {
-    return fs.existsSync(this.getModelPath(modelName));
+    return isModelFileReadable(this.getModelPath(modelName));
   }
 
   getVadModelPath() {
@@ -634,7 +642,7 @@ class WhisperManager extends EventEmitter {
     return this.serverManager.getStatus();
   }
 
-  async checkWhisperInstallation() {
+  async checkWhisperInstallation(verifyExecutable = false) {
     const serverPath = this.serverManager.getServerBinaryPath();
     if (!serverPath) {
       return { installed: false, working: false };
@@ -642,7 +650,7 @@ class WhisperManager extends EventEmitter {
 
     return {
       installed: true,
-      working: this.serverManager.isAvailable(),
+      working: verifyExecutable === true ? await canLaunchSpeechDecoder(serverPath) : true,
       path: serverPath,
     };
   }
@@ -915,7 +923,7 @@ class WhisperManager extends EventEmitter {
     const modelPath = this.getModelPath(modelName);
     const modelsDir = this.getModelsDir();
 
-    if (fs.existsSync(modelPath)) {
+    if (isModelFileReadable(modelPath)) {
       const stats = await fsPromises.stat(modelPath);
       rememberInstalledModel("whisperModels", "", modelName);
       return {
@@ -1034,7 +1042,7 @@ class WhisperManager extends EventEmitter {
       totalBytes: activeDownload ? this.currentDownloadProcess.totalBytes : 0,
     };
 
-    if (fs.existsSync(modelPath)) {
+    if (isModelFileReadable(modelPath)) {
       const stats = await fsPromises.stat(modelPath);
       return {
         model: modelName,
@@ -1051,44 +1059,41 @@ class WhisperManager extends EventEmitter {
   }
 
   async listWhisperModels() {
-    const models = getValidModelNames();
-    const modelInfo = [];
-
-    for (const model of models) {
-      const status = await this.checkModelStatus(model);
-      modelInfo.push(status);
-    }
-
-    return {
-      models: modelInfo,
-      cache_dir: this.getModelsDir(),
-      success: true,
-    };
+    return listSpeechModelInventory(this, getValidModelNames());
   }
 
   async deleteWhisperModel(modelName) {
     const modelPath = this.getModelPath(modelName);
 
     if (fs.existsSync(modelPath)) {
-      const stats = await fsPromises.stat(modelPath);
-      await fsPromises.unlink(modelPath);
-      forgetInstalledModels("whisperModels", "", modelName);
-      return {
-        model: modelName,
-        deleted: true,
-        freed_bytes: stats.size,
-        freed_mb: Math.round(stats.size / (1024 * 1024)),
-        success: true,
-      };
+      try {
+        const stats = await fsPromises.stat(modelPath);
+        await fsPromises.unlink(modelPath);
+        forgetInstalledModels("whisperModels", "", modelName);
+        return {
+          model: modelName,
+          deleted: true,
+          freed_bytes: stats.size,
+          freed_mb: Math.round(stats.size / (1024 * 1024)),
+          success: true,
+        };
+      } catch (error) {
+        if (error?.code !== "ENOENT") {
+          return { model: modelName, deleted: false, error: error.message, success: false };
+        }
+      }
     }
 
-    return { model: modelName, deleted: false, error: "Model not found", success: false };
+    // Already absent counts as deleted, so the renderer refreshes its stale list.
+    forgetInstalledModels("whisperModels", "", modelName);
+    return { model: modelName, deleted: false, freed_bytes: 0, freed_mb: 0, success: true };
   }
 
   async deleteAllWhisperModels() {
     const modelsDir = this.getModelsDir();
     let totalFreed = 0;
     let deletedCount = 0;
+    let failed = false;
 
     try {
       if (!fs.existsSync(modelsDir)) {
@@ -1104,8 +1109,14 @@ class WhisperManager extends EventEmitter {
             await fsPromises.unlink(filePath);
             totalFreed += stats.size;
             deletedCount++;
-          } catch {
-            // Continue with other files if one fails
+          } catch (error) {
+            if (error?.code === "ENOENT") continue;
+            failed = true;
+            debugLogger.error(
+              "Failed to delete Whisper model",
+              { file, error: error?.message },
+              "whisper"
+            );
           }
         }
       }
@@ -1114,7 +1125,7 @@ class WhisperManager extends EventEmitter {
         fs.existsSync(path.join(modelsDir, model.fileName))
       );
       return {
-        success: true,
+        success: !failed,
         deleted_count: deletedCount,
         freed_bytes: totalFreed,
         freed_mb: Math.round(totalFreed / (1024 * 1024)),

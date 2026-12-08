@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Monitor } from "../icons";
 import { useSettingsStore } from "../../stores/settingsStore";
@@ -8,12 +8,9 @@ import {
   isScreenContextAllowed,
 } from "../../stores/policyRules";
 import { usePolicyStore } from "../../stores/policyStore";
-import { useAgentName } from "../../utils/agentName";
-import { useDialogs } from "../../hooks/useDialogs";
+import { useManagedScopeResolution } from "../../stores/enterpriseIdentityStore";
 import { useScreenRecordingPermission } from "../../hooks/useScreenRecordingPermission";
 import { Toggle } from "../ui/toggle";
-import { Input } from "../ui/input";
-import { Button } from "../ui/button";
 import { SettingsPanel, SettingsPanelRow, SettingsRow, SectionHeader } from "../ui/SettingsSection";
 import PermissionCard from "../ui/PermissionCard";
 import PromptStudio from "../ui/PromptStudio";
@@ -36,33 +33,16 @@ export default function DictationAgentSettings() {
     needsRelaunch: screenNeedsRelaunch,
     request: requestScreenAccess,
   } = useScreenRecordingPermission();
+  const enterpriseSetupMode = useSettingsStore((s) => s.enterpriseSetupMode);
+  const managedAgent = useManagedScopeResolution("dictationAgent", enterpriseSetupMode);
   const agentAllowed = usePolicyStore(isAgentAllowed);
   const screenContextAllowed = usePolicyStore(isScreenContextAllowed);
-  const visionOverrideAllowed = usePolicyStore((state) =>
-    isModeAllowedByPolicy(state, "llm", "providers")
-  );
+  const visionOverrideAllowed =
+    usePolicyStore((state) => isModeAllowedByPolicy(state, "llm", "providers")) &&
+    managedAgent.kind === "manual";
   // Display the effective value: an org that forces the feature off shows the
   // toggle off while the raw preference survives for when the policy lifts.
   const screenContextActive = voiceAgentScreenContext && screenContextAllowed;
-
-  const { agentName, setAgentName } = useAgentName();
-  const [agentNameInput, setAgentNameInput] = useState(agentName);
-  const { showAlertDialog } = useDialogs();
-
-  const handleSaveAgentName = useCallback(() => {
-    const trimmed = agentNameInput.trim();
-
-    // setAgentName also moves the name in the dictionary.
-    setAgentName(trimmed);
-    setAgentNameInput(trimmed);
-
-    showAlertDialog({
-      title: t("settingsPage.agentConfig.dialogs.updatedTitle"),
-      description: t("settingsPage.agentConfig.dialogs.updatedDescription", {
-        name: trimmed,
-      }),
-    });
-  }, [agentNameInput, setAgentName, showAlertDialog, t]);
 
   const handleScreenContextToggle = useCallback(
     (enabled: boolean) => {
@@ -76,76 +56,6 @@ export default function DictationAgentSettings() {
     [setVoiceAgentScreenContext, isMacOS, screenGranted, requestScreenAccess]
   );
 
-  const instructionMode = t("settingsPage.agentConfig.instructionMode");
-  const examples = [
-    t("settingsPage.agentConfig.examples.formalEmail", { agentName }),
-    t("settingsPage.agentConfig.examples.professional", { agentName }),
-    t("settingsPage.agentConfig.examples.bulletPoints", { agentName }),
-  ];
-
-  const voiceAgentSection = (
-    <div className="border-t border-default/70 pt-6 space-y-5">
-      <SectionHeader
-        title={t("settingsPage.agentConfig.title")}
-        description={t("settingsPage.agentConfig.description")}
-      />
-
-      <div>
-        <p className="text-xs font-medium text-primary mb-3">
-          {t("settingsPage.agentConfig.agentName")}
-        </p>
-        <SettingsPanel>
-          <SettingsPanelRow>
-            <div className="space-y-3">
-              <div className="flex gap-2">
-                <Input
-                  dir="auto"
-                  placeholder={t("settingsPage.agentConfig.placeholder")}
-                  value={agentNameInput}
-                  onChange={(e) => setAgentNameInput(e.target.value)}
-                  className="flex-1 text-center text-base font-mono"
-                />
-                <Button onClick={handleSaveAgentName} disabled={!agentNameInput.trim()} size="sm">
-                  {t("settingsPage.agentConfig.save")}
-                </Button>
-              </div>
-              <p className="text-xs text-secondary/70">{t("settingsPage.agentConfig.helper")}</p>
-            </div>
-          </SettingsPanelRow>
-        </SettingsPanel>
-      </div>
-
-      <div>
-        <SectionHeader title={t("settingsPage.agentConfig.howItWorksTitle")} />
-        <SettingsPanel>
-          <SettingsPanelRow>
-            <p className="text-xs text-secondary leading-relaxed">
-              {t("settingsPage.agentConfig.howItWorksDescription", { agentName })}
-            </p>
-          </SettingsPanelRow>
-        </SettingsPanel>
-      </div>
-
-      <div>
-        <SectionHeader title={t("settingsPage.agentConfig.examplesTitle")} />
-        <SettingsPanel>
-          <SettingsPanelRow>
-            <div className="space-y-2.5">
-              {examples.map((input, i) => (
-                <div key={i} className="flex items-start gap-3">
-                  <span className="shrink-0 mt-0.5 text-xs font-medium uppercase tracking-wider px-1.5 py-px rounded bg-brand-solid/10 text-brand-solid dark:bg-brand-solid/15">
-                    {instructionMode}
-                  </span>
-                  <p className="text-xs text-secondary leading-relaxed">"{input}"</p>
-                </div>
-              ))}
-            </div>
-          </SettingsPanelRow>
-        </SettingsPanel>
-      </div>
-    </div>
-  );
-
   return (
     <div className="space-y-4">
       <SettingsPanel>
@@ -153,9 +63,7 @@ export default function DictationAgentSettings() {
           <SettingsRow
             label={t("dictationAgent.enabled")}
             description={
-              agentAllowed
-                ? t("dictationAgent.enabledDescription", { agentName })
-                : t("common.managedByOrg")
+              agentAllowed ? t("dictationAgent.enabledDescription") : t("common.managedByOrg")
             }
           >
             <Toggle
@@ -231,8 +139,6 @@ export default function DictationAgentSettings() {
           )}
         </div>
       )}
-
-      {voiceAgentSection}
 
       {useDictationAgent && (
         <div className="border-t border-default/70 pt-6">

@@ -388,6 +388,7 @@ export default function ChatView({
                 partialTranscript=""
                 sendDisabled={
                   session.loading ||
+                  session.settlingNote ||
                   session.sourceNoteLoading ||
                   (!isNewChat && Boolean(session.error))
                 }

@@ -40,6 +40,7 @@ export function useAgentVoice({
     void window.electronAPI?.agentWindowSetVoiceState?.(state, attempt.id).catch(() => {});
   }, []);
   const voice = useVoiceDraft({
+    allowStreaming: true,
     onTranscript: (text) =>
       onTranscript(
         expandSnippets(text, getSettings().snippets, {

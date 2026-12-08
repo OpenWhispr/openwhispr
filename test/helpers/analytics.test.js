@@ -5,9 +5,11 @@ const {
   buildAnalyticsActivityDays,
   calculateStreaks,
   countSpokenWords,
+  estimateMinutesSaved,
   inferHistoricalAnalyticsMode,
   resolveAnalyticsMode,
   summarizeAnalyticsDays,
+  TYPING_WORDS_PER_MINUTE,
 } = require("../../src/helpers/analytics.js");
 
 test("analytics activity covers this month and the previous five calendar months", () => {
@@ -134,4 +136,13 @@ test("analytics expires a stale current streak", () => {
     currentStreakDays: 0,
     longestStreakDays: 2,
   });
+});
+
+test("time saved is typing time at the baseline pace less speaking time", () => {
+  assert.equal(TYPING_WORDS_PER_MINUTE, 40);
+  // 12,000 words: 300 minutes to type, 80 to say at 150 WPM.
+  assert.equal(estimateMinutesSaved(12_000, 150), 220);
+  assert.equal(estimateMinutesSaved(0, 150), 0);
+  assert.equal(estimateMinutesSaved(1_000, 30), 0, "a pace slower than typing saves nothing");
+  assert.equal(estimateMinutesSaved(1_000, null), null, "no measured pace, no estimate");
 });

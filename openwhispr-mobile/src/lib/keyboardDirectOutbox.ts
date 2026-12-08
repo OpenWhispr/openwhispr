@@ -4,6 +4,7 @@ import { requiresRealAccount } from '@/lib/accountAccess';
 import { captureDictationContext, recordDictationCompleted } from '@/lib/productEvents';
 import { translationFailureReason } from '@/lib/keyboardTranslation';
 import { countSpokenWords } from '@/lib/wordCount';
+import { normalizeSpokenDurationMs } from '@/lib/dictationStats';
 import { useAuthStore } from '@/store/useAuthStore';
 import {
   useTranscriptStore,
@@ -20,6 +21,16 @@ const RESUME_WINDOW_MS = 10 * 60 * 1000;
 // Direct capture writes mono Int16 PCM at 16 kHz.
 const PCM_BYTES_PER_SECOND = 16_000 * 2;
 const FAILED_MESSAGE = "Couldn't transcribe. Tap to retry.";
+const JOB_FILE_SUFFIXES = ['pcm', 'body', 'm4a', 'partial.m4a', 'wav'] as const;
+
+// Bumped when history is cleared so an in-flight drain stops before writing pre-clear dictations.
+let clearGeneration = 0;
+
+async function removeOutboxJob(files: OutboxFiles, jobId: string): Promise<void> {
+  await Promise.all(JOB_FILE_SUFFIXES.map((suffix) => files.remove(`${jobId}.${suffix}`)));
+  // Keep the manifest discoverable until all its files have been removed.
+  await files.remove(`${jobId}.json`);
+}
 
 /** One dictation the keyboard handled (plugins/keyboard-extension/ios/DirectDictationStore.swift). */
 interface DirectDictationRecord {
@@ -101,6 +112,12 @@ function isLocalTake(record: DirectDictationRecord): boolean {
   return record.engine != null && record.engine !== 'cloud';
 }
 
+// The spoken instruction of a voice assistant request the keyboard ran itself
+// (DirectDictationRecord.assistantEngine). It is never a dictation: no History row, no retry.
+function isAssistantTake(record: DirectDictationRecord): boolean {
+  return record.engine === 'assistant';
+}
+
 function durationSeconds(record: DirectDictationRecord): number | undefined {
   return record.durationMs ? record.durationMs / 1000 : undefined;
 }
@@ -122,12 +139,7 @@ export async function drainKeyboardDirectOutbox(
 
   const mayWrite = (): boolean => isActive() && deps.userId() === userId;
   const names = await files.list();
-  const removeJob = async (jobId: string): Promise<void> => {
-    const suffixes = ['pcm', 'body', 'm4a', 'partial.m4a', 'wav'];
-    await Promise.all(suffixes.map((suffix) => files.remove(`${jobId}.${suffix}`)));
-    // Keep the manifest discoverable until all its files have been removed.
-    await files.remove(`${jobId}.json`);
-  };
+  const removeJob = (jobId: string): Promise<void> => removeOutboxJob(files, jobId);
 
   for (const name of names.filter((entry) => entry.endsWith('.json'))) {
     const record = parseRecord(await files.read(name));
@@ -142,6 +154,13 @@ export async function drainKeyboardDirectOutbox(
     // The keyboard may still send it when it next appears.
     if (record.status === 'pending' && deps.now() - record.startedAtMs < RESUME_WINDOW_MS) continue;
 
+    // The keyboard removes these itself; one it was killed over is only leftover audio.
+    if (isAssistantTake(record)) {
+      await removeJob(record.jobId);
+      result.dropped += 1;
+      continue;
+    }
+
     const imported = await deps.hasTranscript(record.jobId);
     if (!mayWrite()) break;
     if (imported) {
@@ -152,6 +171,7 @@ export async function drainKeyboardDirectOutbox(
     const provider: TranscriptionProvider = isLocalTake(record) ? 'local' : 'cloud';
     if (record.status === 'completed' && record.text) {
       const occurredAt = record.completedAtMs ?? record.startedAtMs;
+      const spokenDurationMs = normalizeSpokenDurationMs(record.durationMs);
       await deps.addTranscript(
         {
           id: record.jobId,
@@ -168,6 +188,7 @@ export async function drainKeyboardDirectOutbox(
               ? translationFailureReason(record.translationTarget)
               : undefined,
           duration: durationSeconds(record),
+          ...(spokenDurationMs !== undefined ? { spokenDurationMs } : {}),
           createdAt: occurredAt,
         },
         mayWrite,
@@ -194,6 +215,9 @@ export async function drainKeyboardDirectOutbox(
       result.dropped += 1;
       continue;
     }
+    const failedSpokenDurationMs =
+      normalizeSpokenDurationMs(record.durationMs) ??
+      normalizeSpokenDurationMs(audio.duration ? audio.duration * 1000 : undefined);
     await deps.addFailedTranscript(
       {
         id: record.jobId,
@@ -202,6 +226,9 @@ export async function drainKeyboardDirectOutbox(
         audioFileName: audio.name,
         audioMimeType: audio.mimeType,
         duration: durationSeconds(record) ?? audio.duration,
+        ...(failedSpokenDurationMs !== undefined
+          ? { spokenDurationMs: failedSpokenDurationMs }
+          : {}),
         provider,
         ...(provider === 'local' ? { localOnly: true } : {}),
         requestContext: 'keyboard',
@@ -297,6 +324,23 @@ function defaultOutboxDeps(): OutboxDeps {
   };
 }
 
+/**
+ * Drops every dictation queued in the keyboard's direct outbox (and cancels any in-flight drain)
+ * so cleared history cannot be restored later. Non-dictation files such as model logs stay put.
+ */
+export async function clearKeyboardDirectOutbox(
+  files: OutboxFiles | null = appGroupFiles(),
+): Promise<void> {
+  clearGeneration += 1;
+  if (!files) return;
+  const names = await files.list();
+  for (const name of names.filter((entry) => entry.endsWith('.json'))) {
+    const record = parseRecord(await files.read(name));
+    if (!record || name !== `${record.jobId}.json`) continue;
+    await removeOutboxJob(files, record.jobId);
+  }
+}
+
 /** Drains at launch, whenever the app comes to the foreground, and when the account changes. */
 export function startKeyboardDirectOutbox(): () => void {
   let lastUserId: string | null | undefined;
@@ -314,7 +358,11 @@ export function startKeyboardDirectOutbox(): () => void {
     running = true;
     pending = false;
     const started = generation;
-    void drainKeyboardDirectOutbox(undefined, () => !stopped && generation === started)
+    const clearStarted = clearGeneration;
+    void drainKeyboardDirectOutbox(
+      undefined,
+      () => !stopped && generation === started && clearGeneration === clearStarted,
+    )
       .catch(() => undefined)
       .finally(() => {
         running = false;

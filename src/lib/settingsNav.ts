@@ -18,7 +18,8 @@ export type SettingsSectionType =
   | "speechToText"
   | "llms"
   | "privacyData"
-  | "system";
+  | "system"
+  | "help";
 
 export type SettingsNavGroup = "account" | "workspace" | "aiModels" | "system";
 
@@ -56,6 +57,8 @@ export const SECTION_ALIASES: Record<string, SettingsSectionType> = {
   permissions: "privacyData",
   developer: "system",
   workspace: "workspaceGeneral",
+  support: "help",
+  feedback: "help",
 };
 
 export const LEGACY_SUB_TAB: Record<string, string> = {
@@ -84,6 +87,8 @@ export function buildSettingsNav({
   hasWorkspace,
   canManageSettings,
 }: SettingsNavInput): SettingsNavEntry[] {
+  // A workspace has one plan, so Plan & Billing sits with the workspace once signed in; signed
+  // out there is no workspace, and it stays under Account.
   const workspace: SettingsNavEntry[] = !isSignedIn
     ? []
     : [
@@ -94,6 +99,7 @@ export function buildSettingsNav({
               { id: "workspaceTeamspaces", group: "workspace" },
             ] as const)
           : []),
+        { id: "plansBilling", group: "workspace" },
         ...(hasWorkspace && canManageSettings
           ? [{ id: "workspaceDeveloper", group: "workspace" } as const]
           : []),
@@ -104,12 +110,13 @@ export function buildSettingsNav({
     { id: "general", group: "account" },
     { id: "toneStyle", group: "account" },
     { id: "hotkeys", group: "account" },
-    { id: "plansBilling", group: "account" },
+    ...(isSignedIn ? [] : [{ id: "plansBilling", group: "account" } as const]),
     ...workspace,
     { id: "speechToText", group: "aiModels" },
     { id: "llms", group: "aiModels" },
     { id: "privacyData", group: "system" },
     { id: "system", group: "system" },
+    { id: "help", group: "system" },
   ];
 }
 

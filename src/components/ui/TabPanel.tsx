@@ -9,7 +9,7 @@ import { PanelVisibleProvider, usePanelVisible } from "./usePanelVisible";
 export function TabPanel({ active, children }: { active: boolean; children: ReactNode }) {
   const shown = usePanelVisible() && active;
   return (
-    <div className={active ? undefined : "hidden"}>
+    <div hidden={!active}>
       <PanelVisibleProvider value={shown}>{children}</PanelVisibleProvider>
     </div>
   );

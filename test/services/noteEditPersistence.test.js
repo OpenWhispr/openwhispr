@@ -41,6 +41,7 @@ test("note edits preserve separate stored fields, reopen correctly, and report f
     window: {
       electronAPI: {
         getNote: async (id) => database.getNote(id),
+        getSpaces: async () => database.getSpaces(),
         updateNote: async (id, updates, options) => database.updateNote(id, updates, options),
       },
     },

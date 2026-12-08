@@ -39,11 +39,44 @@ export function BillingBox({
   );
 }
 
+/** A workspace's plan while it loads: the block title and its box. */
+export function BillingSkeleton(): ReactElement {
+  return (
+    <div className="space-y-2" aria-hidden="true">
+      <div className="h-4 w-36 rounded bg-text-primary/5 animate-pulse" />
+      <div className="h-36 rounded-lg bg-text-primary/5 animate-pulse" />
+    </div>
+  );
+}
+
 export function BillingRow({ children }: { children: ReactNode }): ReactElement {
   return (
     <div className="flex items-center justify-between gap-3 border-t border-default px-4 py-3.5 first:border-t-0">
       {children}
     </div>
+  );
+}
+
+export function BillingBadge({
+  label,
+  tone,
+  className,
+}: {
+  label: string;
+  tone: BillingTone;
+  className?: string;
+}): ReactElement {
+  return (
+    <span
+      dir="auto"
+      className={cn(
+        "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium",
+        badgeToneClass(tone),
+        className
+      )}
+    >
+      {label}
+    </span>
   );
 }
 
@@ -62,17 +95,7 @@ export function PlanName({
       <span dir="auto" className="truncate text-base font-medium text-primary">
         {name}
       </span>
-      {badge && (
-        <span
-          dir="auto"
-          className={cn(
-            "ms-1.5 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium",
-            badgeToneClass(badge.tone)
-          )}
-        >
-          {badge.label}
-        </span>
-      )}
+      {badge && <BillingBadge label={badge.label} tone={badge.tone} className="ms-1.5" />}
     </div>
   );
 }
@@ -180,6 +203,38 @@ export function DetailRows({
   );
 }
 
+export interface BillingReceiptRow {
+  label: string;
+  value: string;
+  /** `saving` is money off, in the success tone; `total` is what is due. */
+  kind?: "saving" | "total";
+}
+
+/** A checkout's money summary: quiet lines above the total. */
+export function BillingReceipt({ rows }: { rows: BillingReceiptRow[] }): ReactElement {
+  return (
+    <BillingBox>
+      <dl className="divide-y divide-default text-sm">
+        {rows.map(({ label, value, kind }) => (
+          <div
+            key={label}
+            className={cn(
+              "flex min-h-10 items-center justify-between gap-2 px-3.5 py-2",
+              kind === "saving" && "text-green",
+              kind === "total" && "font-medium"
+            )}
+          >
+            <dt className={cn("text-xs", !kind && "text-secondary")}>{label}</dt>
+            <dd className="text-end tabular-nums">
+              <bdi>{value}</bdi>
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </BillingBox>
+  );
+}
+
 export function BillingBanner({
   tone,
   title,
@@ -236,10 +291,10 @@ export function PillButton({
       disabled={disabled || busy}
       aria-busy={busy || undefined}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-medium transition-opacity disabled:cursor-not-allowed disabled:opacity-60",
+        "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-medium outline-none transition-[opacity,background-color,color] focus-visible:ring-2 focus-visible:ring-focus/30 disabled:cursor-not-allowed disabled:opacity-60",
         variant === "primary"
-          ? "bg-brand-solid px-3.5 py-2 text-on-solid"
-          : "bg-surface-tertiary px-4 py-2 text-secondary",
+          ? "bg-brand-solid px-3.5 py-2 text-on-solid enabled:hover:bg-brand-solid/90"
+          : "bg-surface-tertiary px-4 py-2 text-secondary enabled:hover:text-primary",
         className
       )}
     >

@@ -1,12 +1,27 @@
 import * as React from "react";
+import { useTranslation } from "react-i18next";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "../icons";
 import { cn } from "../lib/utils";
 import { Button } from "./button";
 import { blurBehindOverlays } from "./overlayBlur";
-import { useDismissGuard } from "./useDismissGuard";
+import { DialogDismissalsContext, useDismissGuard, useReturnFocus } from "./useDismissGuard";
 
-const Dialog = DialogPrimitive.Root;
+function Dialog(props: React.ComponentProps<typeof DialogPrimitive.Root>): React.JSX.Element {
+  const dismissals = React.useContext(DialogDismissalsContext);
+  const { open, onOpenChange } = props;
+  const onOpenChangeRef = React.useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  React.useLayoutEffect(() => {
+    if (!dismissals || !open) return;
+    const dismiss = (): void => onOpenChangeRef.current?.(false);
+    dismissals.add(dismiss);
+    return () => {
+      dismissals.delete(dismiss);
+    };
+  }, [dismissals, open]);
+  return <DialogPrimitive.Root {...props} />;
+}
 
 const DialogTrigger = DialogPrimitive.Trigger;
 
@@ -39,17 +54,95 @@ const DialogContent = React.forwardRef<
   }
 >(
   (
-    { className, children, onInteractOutside, overlayClassName, hideCloseButton, ...props },
+    {
+      className,
+      children,
+      onInteractOutside,
+      onOpenAutoFocus,
+      onCloseAutoFocus,
+      overlayClassName,
+      hideCloseButton,
+      ...props
+    },
     ref
   ) => {
+    const { t } = useTranslation();
     const { registerContent, shouldBlockDismiss } =
-      useDismissGuard<React.ElementRef<typeof DialogPrimitive.Content>>(ref);
+      useDismissGuard<React.ElementRef<typeof DialogPrimitive.Content>>();
+    const { trackContent, handleOpenAutoFocus, handleCloseAutoFocus } = useReturnFocus();
+    const contentRef = React.useRef<HTMLDivElement | null>(null);
+    const forwardedRef = React.useRef(ref);
+    forwardedRef.current = ref;
+    const leaseRef = React.useRef<{
+      ref: React.ForwardedRef<HTMLDivElement>;
+      node: HTMLDivElement;
+      cleanup: (() => void) | void;
+    } | null>(null);
+
+    const releaseForwardedRef = React.useCallback(() => {
+      const lease = leaseRef.current;
+      if (!lease) return;
+      leaseRef.current = null;
+      if (typeof lease.cleanup === "function") lease.cleanup();
+      else if (typeof lease.ref === "function") lease.ref(null);
+      else if (lease.ref) lease.ref.current = null;
+    }, []);
+
+    const syncForwardedRef = React.useCallback(
+      (node: HTMLDivElement | null, targetRef: React.ForwardedRef<HTMLDivElement>) => {
+        const lease = leaseRef.current;
+        if (lease && lease.node === node && lease.ref === targetRef) return;
+        releaseForwardedRef();
+        if (!node || !targetRef) return;
+        const cleanup =
+          typeof targetRef === "function"
+            ? (targetRef as React.RefCallback<HTMLDivElement>)(node)
+            : undefined;
+        if (typeof targetRef !== "function") targetRef.current = node;
+        leaseRef.current = { ref: targetRef, node, cleanup };
+      },
+      [releaseForwardedRef]
+    );
+
+    // Radix Presence keeps its composed ref stable across caller-ref changes.
+    // Sync the active forwarded-ref lease before paint so replacing or clearing
+    // a ref while open immediately releases the previous lease.
+    React.useLayoutEffect(() => {
+      syncForwardedRef(contentRef.current, ref);
+    }, [ref, syncForwardedRef]);
+
+    React.useLayoutEffect(() => releaseForwardedRef, [releaseForwardedRef]);
+
+    const attachContent = React.useCallback(
+      (node: HTMLDivElement | null) => {
+        contentRef.current = node;
+        trackContent(node);
+        syncForwardedRef(node, forwardedRef.current);
+        const cleanup = registerContent(node);
+        if (!node) return;
+        return () => {
+          contentRef.current = null;
+          trackContent(null);
+          releaseForwardedRef();
+          cleanup?.();
+        };
+      },
+      [registerContent, releaseForwardedRef, syncForwardedRef, trackContent]
+    );
 
     return (
       <DialogPortal>
         <DialogOverlay className={overlayClassName} />
         <DialogPrimitive.Content
-          ref={registerContent}
+          ref={attachContent}
+          onOpenAutoFocus={(event) => {
+            handleOpenAutoFocus();
+            onOpenAutoFocus?.(event);
+          }}
+          onCloseAutoFocus={(event) => {
+            onCloseAutoFocus?.(event);
+            handleCloseAutoFocus(event);
+          }}
           onInteractOutside={(event) => {
             onInteractOutside?.(event);
             if (event.defaultPrevented) return;
@@ -68,7 +161,7 @@ const DialogContent = React.forwardRef<
           {hideCloseButton ? null : (
             <DialogPrimitive.Close className="absolute end-4 top-4 rounded-full opacity-50 ring-offset-surface-primary transition-[opacity,background-color] hover:opacity-100 hover:bg-surface-secondary/50 dark:hover:bg-surface-tertiary focus:outline-none focus:ring-2 focus:ring-focus focus:ring-offset-2 disabled:pointer-events-none p-1.5">
               <X className="h-4 w-4 text-secondary" />
-              <span className="sr-only">Close</span>
+              <span className="sr-only">{t("common.close")}</span>
             </DialogPrimitive.Close>
           )}
         </DialogPrimitive.Content>
@@ -142,14 +235,15 @@ const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   onOpenChange,
   title,
   description,
-  confirmText = "Confirm",
-  cancelText = "Cancel",
+  confirmText,
+  cancelText,
   onConfirm,
   onCancel,
   variant = "default",
   children,
   confirmDisabled = false,
 }) => {
+  const { t } = useTranslation();
   const confirmRef = React.useRef<HTMLButtonElement>(null);
 
   const handleConfirm = () => {
@@ -184,7 +278,7 @@ const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
         {children}
         <DialogFooter>
           <Button variant="outline" onClick={handleCancel}>
-            {cancelText}
+            {cancelText ?? t("common.cancel")}
           </Button>
           <Button
             ref={confirmRef}
@@ -192,7 +286,7 @@ const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             onClick={handleConfirm}
             disabled={confirmDisabled}
           >
-            {confirmText}
+            {confirmText ?? "Confirm"}
           </Button>
         </DialogFooter>
       </DialogContent>

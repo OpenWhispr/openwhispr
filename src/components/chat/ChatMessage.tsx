@@ -36,6 +36,9 @@ import { approvalKey, useConnectorApprovalStore } from "../../stores/connectorAp
 import { useAgentInteractionStore } from "../../stores/agentInteractionStore";
 import { SkillApprovalCard, SkillCardSummary } from "./SkillApprovalCard";
 import { readSkillCardRecord } from "./skillCardRecord";
+import { NoteApprovalCard, NoteCardSummary } from "./NoteApprovalCard";
+import { readNoteCardRecord, wroteNoteOrFolder } from "./noteCardRecord";
+import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
 import { CodeBlockActions } from "./CodeBlockActions";
 import { useSkillApprovalStore } from "../../stores/skillApprovalStore";
 
@@ -174,6 +177,7 @@ function useToolCallCard(
   const approval = useConnectorApprovalStore((state) => state.entries[key]);
   const interaction = useAgentInteractionStore((state) => state.entries[key]);
   const skillApproval = useSkillApprovalStore((state) => state.entries[key]);
+  const noteApproval = useNoteApprovalStore((state) => state.entries[key]);
   const receiptRef = useRef<HTMLDivElement>(null);
   const ownedFocusRef = useRef(false);
   useLayoutEffect(() => {
@@ -189,8 +193,12 @@ function useToolCallCard(
   if (!interaction) {
     if (approval) return <ApprovalCard entry={approval} />;
     if (skillApproval) return <SkillApprovalCard entry={skillApproval} />;
+    const noteRecord = readNoteCardRecord(toolCall);
+    if (noteApproval)
+      return <NoteApprovalCard entry={noteApproval} createdFolder={noteRecord?.createdFolder} />;
     const skillRecord = readSkillCardRecord(toolCall);
-    return skillRecord ? <SkillCardSummary record={skillRecord} /> : null;
+    if (skillRecord) return <SkillCardSummary record={skillRecord} />;
+    return noteRecord ? <NoteCardSummary record={noteRecord} /> : null;
   }
   let card: ReactElement;
   // An open question goes first: after Retry, the Slack picker waits under the
@@ -231,7 +239,10 @@ function useToolCallCard(
 /** The agent window's card for a call; its steps show in the progress row instead. */
 export function ToolCallCard(props: ToolCallProps): ReactElement | null {
   const cardHeightRef = useRef(0);
-  return useToolCallCard(props, cardHeightRef);
+  const card = useToolCallCard(props, cardHeightRef);
+  return (
+    card ?? (wroteNoteOrFolder(props.toolCall) ? <ToolCallStep toolCall={props.toolCall} /> : null)
+  );
 }
 
 function ToolCallItem(props: ToolCallProps) {

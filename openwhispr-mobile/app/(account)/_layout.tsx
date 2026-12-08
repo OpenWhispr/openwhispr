@@ -3,6 +3,7 @@ import { Pressable } from 'react-native';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { safeHaptics } from '@/lib/utils';
 import { customHeaderStackOptions, glassStackOptions } from '@/config/navigation';
+import { useHorizontalSafeAreaStyle } from '@/components/ui/horizontalSafeArea';
 import { WORKFLOW_LABELS, parseWorkflow } from '@/lib/aiWorkflows';
 
 // iOS 26 wraps custom header buttons in their own liquid-glass capsule, so this
@@ -38,10 +39,12 @@ function renderHeaderLeft() {
 }
 
 export default function AccountLayout() {
+  const contentStyle = useHorizontalSafeAreaStyle();
   return (
     <Stack
       screenOptions={{
         ...glassStackOptions,
+        contentStyle,
         headerBackVisible: false,
         headerLeft: renderHeaderLeft,
       }}
@@ -49,6 +52,10 @@ export default function AccountLayout() {
       <Stack.Screen name="index" options={customHeaderStackOptions} />
       <Stack.Screen name="profile" options={{ title: 'Profile', headerLargeTitle: false }} />
       <Stack.Screen name="referral" options={{ title: 'Referral', headerLargeTitle: false }} />
+      <Stack.Screen
+        name="desktop"
+        options={{ title: 'On your computer', headerLargeTitle: false }}
+      />
       <Stack.Screen name="ai-models" options={{ title: 'AI Models', headerLargeTitle: false }} />
       <Stack.Screen
         name="ai-workflow"

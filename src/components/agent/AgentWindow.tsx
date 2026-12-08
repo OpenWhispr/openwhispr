@@ -6,6 +6,10 @@ import AssistantNoteUndoListener from "../notes/AssistantNoteUndoListener";
 import { mirrorActiveAccountScope } from "../../lib/accountScopeMirror";
 import { subscribeAuthBoundary } from "../../lib/authRequestContext";
 import { usePolicyStore } from "../../stores/policyStore";
+import {
+  isInferenceRouteCurrent,
+  subscribeInferenceRouteChange,
+} from "../../stores/enterpriseIdentityStore";
 import { isAgentAllowed, isScreenContextAllowed } from "../../stores/policyRules";
 import { getSettings, isCloudDictationAgentMode } from "../../stores/settingsStore";
 import { resolveAgentAccessRefusal } from "../../helpers/agentAccessPolicy";
@@ -29,6 +33,7 @@ import { getSelectionCaptureDisposition } from "../../helpers/selectionEditing";
 import { markdownToPlainText } from "../../helpers/markdownToPlainText";
 import type { ToneAppCategory } from "../../config/toneStyle";
 import { useSkillApprovalStore } from "../../stores/skillApprovalStore";
+import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
 import { INTERACTION_TOOL_NAMES } from "../../services/tools/interactionTools";
 import type { ChatImageAttachment, Message } from "../chat/types";
 import { unsentForkContext, type AgentSelectionContext } from "../../utils/agentSelectionContext";
@@ -171,11 +176,20 @@ async function captureRequestScreen(): Promise<ChatImageAttachment | null> {
   if (!getSettings().voiceAgentScreenContext || !isScreenContextAllowed(usePolicyStore.getState()))
     return null;
   try {
+    const preuploadCloud = isCloudDictationAgentMode();
     const image = await Promise.race([
-      window.electronAPI?.captureScreenContext?.(),
+      preuploadCloud
+        ? window.electronAPI?.captureScreenContext?.({ preuploadCloud: true })
+        : window.electronAPI?.captureScreenContext?.(),
       delay(PRESS_CAPTURE_WAIT_MS).then(() => null),
     ]);
-    return image ? { image: image.data, mediaType: image.mediaType } : null;
+    return image
+      ? {
+          image: image.data,
+          mediaType: image.mediaType,
+          ...(image.activeWindow ? { activeWindow: image.activeWindow } : {}),
+        }
+      : null;
   } catch {
     return null;
   }
@@ -260,16 +274,21 @@ export default function AgentWindow() {
   const interactions = useAgentInteractionStore((store) => store.entries);
   const approvals = useConnectorApprovalStore((store) => store.entries);
   const skillApprovals = useSkillApprovalStore((store) => store.entries);
+  const noteApprovals = useNoteApprovalStore((store) => store.entries);
   const pendingCards = useMemo(
-    () => findPendingCards(shown, interactions, approvals, { skillApprovals }),
-    [approvals, interactions, shown, skillApprovals]
+    () => findPendingCards(shown, interactions, approvals, { skillApprovals, noteApprovals }),
+    [approvals, interactions, noteApprovals, shown, skillApprovals]
   );
   const pendingCard = pendingCards[0] ?? null;
   // What the composer answers: a restored question too, though nothing waits on it.
   const answerableCard = useMemo(
     () =>
-      findPendingCard(shown, interactions, approvals, { includeRestored: true, skillApprovals }),
-    [approvals, interactions, shown, skillApprovals]
+      findPendingCard(shown, interactions, approvals, {
+        includeRestored: true,
+        skillApprovals,
+        noteApprovals,
+      }),
+    [approvals, interactions, noteApprovals, shown, skillApprovals]
   );
   // A card waiting on the user or sending carries the turn: the pill reads as
   // at rest. Stop stays only beside a card with no dismiss control of its own
@@ -646,10 +665,9 @@ export default function AgentWindow() {
           }
           const edited =
             target.value.slice(0, target.start) + replacement + target.value.slice(target.end);
-          const fieldValue = target.field === "subject" ? edited.replace(/[\r\n]+/g, " ") : edited;
           updateApprovalDraft(
             target.key,
-            entry.draft.fields ? { fields: { [target.field]: fieldValue } } : { body: fieldValue }
+            entry.draft.fields ? { fields: { [target.field]: edited } } : { body: edited }
           );
         } else {
           const result = await window.electronAPI?.replaceSelectedText?.(
@@ -897,15 +915,20 @@ export default function AgentWindow() {
     if (selectionEditRef.current) dropTake();
     else cancelTurn();
   }, [cancelCaretDelivery, cancelTurn, dropTake, replyId]);
-  useEffect(
-    () =>
-      subscribeAuthBoundary(() => {
-        dropTake();
-        stopReading();
-        dispatch({ type: "setDraft", draft: "" });
-      }),
-    [dispatch, dropTake, stopReading]
-  );
+  useEffect(() => {
+    const reset = (): void => {
+      dropTake();
+      stopReading();
+      dispatch({ type: "setDraft", draft: "" });
+    };
+    // A take or draft begun on the agent's managed route never goes to another provider.
+    const offRoute = subscribeInferenceRouteChange(reset, "dictationAgent");
+    const offAuth = subscribeAuthBoundary(reset);
+    return () => {
+      offRoute();
+      offAuth();
+    };
+  }, [dispatch, dropTake, stopReading]);
   // Bumped when the user opens another chat, so the list starts again at the
   // newest message instead of wherever the previous chat was scrolled.
   const [openedChat, setOpenedChat] = useState(0);
@@ -1016,6 +1039,18 @@ export default function AgentWindow() {
       dispatch({ type: "show", layout, input: "keyboard" });
     },
     command: (command) => {
+      // Spoken on a managed route this window has since left: it says so rather than answer.
+      if (
+        command.inferenceRoute !== undefined &&
+        !isInferenceRouteCurrent(command.inferenceRoute, "dictationAgent", command.workspaceId)
+      ) {
+        if (!stateRef.current.visible) dispatch({ type: "show", layout: "pill", input: "voice" });
+        dispatch({
+          type: "notice",
+          notice: "hooks.audioRecording.commandWorkspaceChanged.description",
+        });
+        return;
+      }
       if (refuseIfRestricted()) return;
       setRefusal(null);
       if (!stateRef.current.visible) dispatch({ type: "show", layout: "pill", input: "voice" });

@@ -94,7 +94,7 @@ function useDefaultWorkspaceName(): string {
  * Has the server make the signed-in account's default workspace, named after the user, once a
  * list has loaded for the account (so the session is known to work). Mounted once, in the control
  * panel; ensureDefaultWorkspace asks once per account session, and again after a failure or once
- * an Enterprise workspace standing in as the default is gone, which the next list change retries.
+ * a workspace standing in as the default is gone, which the next list change retries.
  */
 export function useEnsureDefaultWorkspace(): void {
   const { isSignedIn, isOfflineAccount } = useAuth();

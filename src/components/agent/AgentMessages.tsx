@@ -33,6 +33,8 @@ import { approvalKey, useConnectorApprovalStore } from "../../stores/connectorAp
 import { useAgentInteractionStore } from "../../stores/agentInteractionStore";
 import { useSkillApprovalStore } from "../../stores/skillApprovalStore";
 import { readSkillCardRecord } from "../chat/skillCardRecord";
+import { isSavingNote, readNoteCardRecord, wroteNoteOrFolder } from "../chat/noteCardRecord";
+import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
 import { openProviderSettings } from "../../utils/describeProviderError";
 import { getSelectionInside } from "../../utils/assistantSelection";
 import { AgentProgressRow } from "./AgentProgressRow";
@@ -71,6 +73,9 @@ function ResponseActions({
   const helpEvidence = extractHelpEvidence(message.toolCalls);
   const { copied, copyText, confirmCopied } = useCopyFeedback(message.content);
   const speaking = readAloud.speakingId === message.id;
+  const savingNote = useNoteApprovalStore(
+    (state) => latest && isSavingNote(message, state.entries)
+  );
 
   const copy = async () => {
     const text = helpAnswerPlainText(message.content, helpEvidence, t, i18n?.resolvedLanguage);
@@ -85,7 +90,7 @@ function ResponseActions({
         <button
           type="button"
           onClick={() => onRegenerate(message)}
-          disabled={busy}
+          disabled={busy || savingNote}
           aria-label={t("agentWindow.actions.regenerate")}
           title={t("agentWindow.actions.regenerate")}
           className={ACTION_BUTTON}
@@ -154,7 +159,8 @@ function useStepsWithCards(messageId: string, steps: ToolCallInfo[]): Set<string
   const approvals = useConnectorApprovalStore((state) => withCards(state.entries));
   const interactions = useAgentInteractionStore((state) => withCards(state.entries));
   const skills = useSkillApprovalStore((state) => withCards(state.entries));
-  return new Set(`${approvals}\n${interactions}\n${skills}`.split("\n").filter(Boolean));
+  const notes = useNoteApprovalStore((state) => withCards(state.entries));
+  return new Set(`${approvals}\n${interactions}\n${skills}\n${notes}`.split("\n").filter(Boolean));
 }
 
 type AnswerPart = { step: ToolCallInfo } | { text: string; start: number };
@@ -191,7 +197,17 @@ const AssistantMessage = memo(function AssistantMessage(props: AssistantMessageP
   const withCards = useStepsWithCards(message.id, steps);
   const parts = answerParts(
     message,
-    steps.filter((step) => withCards.has(step.id) || readSkillCardRecord(step))
+    steps.filter(
+      (step) =>
+        withCards.has(step.id) ||
+        readSkillCardRecord(step) ||
+        readNoteCardRecord(step) ||
+        // The progress row excludes earlier turns. Keep their private write receipts visible.
+        (message.turn &&
+          step.startedAt != null &&
+          step.startedAt < message.turn.startedAt &&
+          wroteNoteOrFolder(step))
+    )
   );
   return (
     <div data-agent-message={message.id} className="flex flex-col gap-2">

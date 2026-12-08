@@ -8,9 +8,9 @@ export { LIVE_TRANSCRIPT_SURFACE_LIMITS };
 // and that window size may only change together.
 export const VOICE_PILL_FOOTPRINT = Object.freeze({
   idle: Object.freeze({ width: 40, height: 40 }),
-  // 98 = 6px edge inset + 22px icon + 6px gap + 52px waveform + 12px edge
+  // 120 = 6px edge inset + 22px icon + 6px gap + 74px waveform + 12px edge
   // inset (the waveform side keeps extra air; insets include the 1px border).
-  recording: Object.freeze({ width: 98, height: 36 }),
+  recording: Object.freeze({ width: 120, height: 36 }),
 });
 
 // The hover cancel control that emerges beside the pill (px). Same contract:
@@ -19,15 +19,14 @@ export const VOICE_PILL_FOOTPRINT = Object.freeze({
 export const VOICE_PILL_CANCEL = Object.freeze({ size: 28, gap: 8 });
 
 export const LISTENING_ENTRANCE_TIMING = Object.freeze({
-  // A short hold that reads as an acknowledged press before the control
-  // changes shape. It was 420ms when it also had to hide the native window
-  // grow; BASE and RECORDING now share one box (windowConfig.js), so the
-  // floating pill's hold is purely the design beat.
-  thinkingMs: 260,
-  expansionMs: 300,
-  // Hold the finished footprint briefly so the waveform reveal cannot be
-  // perceived as part of the width animation.
-  waveformDelayMs: 100,
+  // A brief beat that lets the start frame commit cleanly before the pill
+  // expands; BASE and RECORDING share one native box (windowConfig.js), so
+  // keeping this short prevents the pill from feeling stuck closed on start.
+  thinkingMs: 40,
+  expansionMs: 200,
+  // Brief settle after expansion so the waveform reveal reads cleanly without
+  // making the expanded pill sit blank.
+  waveformDelayMs: 20,
 });
 
 // The pill's morph between the two VOICE_PILL_FOOTPRINT boxes. The cancel

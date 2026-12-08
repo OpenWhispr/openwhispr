@@ -15,11 +15,18 @@ const {
   gracefulStopProcess,
   getAvailableParallelism,
 } = require("../utils/serverUtils");
+const {
+  MAX_UNKNOWN_OWNER_CHECKS,
+  getPortListenerOwnership,
+  isLiveChild,
+  warnPortOwnerUnchecked,
+} = require("../utils/portListenerOwner");
 const { getSafeTempDir } = require("./safeTempDir");
 const { createAbortError } = require("./abortError");
 const sidecarPidFile = require("./sidecarPidFile");
 const { parseOfflineMessage, createOnlineAccumulator } = require("./parakeetWsResult");
 const { getModelType, getSherpaModelType } = require("./parakeetModelInfo");
+const { decoderArgs } = require("./qwen3AsrBundle");
 const { pcm16ToFloat32 } = require("../utils/audioUtils");
 const {
   computeTranscriptionTimeoutMs,
@@ -29,6 +36,29 @@ const {
 const PORT_RANGE_START = 6006;
 const PORT_RANGE_END = 6029;
 const STARTUP_TIMEOUT_MS = 60000;
+// Qwen3-ASR loads three ONNX sessions, a 1.7B decoder among them, from about
+// 2.4 GB of files that antivirus may still be scanning right after download.
+const QWEN3_ASR_STARTUP_TIMEOUT_MS = 180000;
+// How often an unanswered port-owner lookup is asked again during startup
+const OWNER_RETRY_INTERVAL_MS = 500;
+// Short grace retries if the OS socket table lags slightly behind "Listening on:"
+const NONE_OWNER_MAX_RETRIES = 2;
+const NONE_OWNER_RETRY_INTERVAL_MS = 50;
+
+function waitOrAbort(ms, signal) {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
 const HEALTH_CHECK_INTERVAL_MS = 5000;
 const FLOAT32_BYTES_PER_SAMPLE = 4;
 const ONLINE_CHUNK_BYTES = 8000 * FLOAT32_BYTES_PER_SAMPLE;
@@ -113,6 +143,7 @@ class ParakeetWsServer {
   constructor() {
     this.process = null;
     this.port = null;
+    this.takenPort = null;
     this.ready = false;
     this.modelName = null;
     this.modelDir = null;
@@ -129,20 +160,15 @@ class ParakeetWsServer {
     this.stopController = new AbortController();
     this.activeTranscriptions = new Set();
     this.healthCheckInterval = null;
-    this.cachedBinaryPaths = {};
   }
 
   getWsBinaryPath(runtime = "offline") {
-    if (this.cachedBinaryPaths[runtime]) return this.cachedBinaryPaths[runtime];
-
     const platformArch = `${process.platform}-${process.arch}`;
     const prefix = runtime === "online" ? "sherpa-onnx-online-ws" : "sherpa-onnx-ws";
     const binaryName =
       process.platform === "win32" ? `${prefix}-${platformArch}.exe` : `${prefix}-${platformArch}`;
 
-    const resolved = resolveBinaryPath(binaryName);
-    if (resolved) this.cachedBinaryPaths[runtime] = resolved;
-    return resolved;
+    return resolveBinaryPath(binaryName);
   }
 
   isAvailable(runtime = "offline") {
@@ -236,6 +262,8 @@ class ParakeetWsServer {
         } catch (error) {
           stopSignal.throwIfAborted();
           if (!hotwords || isLocalModelPolicyRefusal(error)) throw error;
+          // The dictionary has nothing to do with who listens on the port
+          if (error.portShared || error.portUnowned) throw error;
           // A dictionary sherpa cannot read must not cost local transcription.
           debugLogger.warn("parakeet-ws failed to start with hotwords, starting without them", {
             error: error.message,
@@ -260,7 +288,9 @@ class ParakeetWsServer {
     if (!wsBinary) throw new Error(`sherpa-onnx ${runtime} WS server binary not found`);
     if (!fs.existsSync(modelDir)) throw new Error(`Model directory not found: ${modelDir}`);
 
-    const port = await findAvailablePort(PORT_RANGE_START, PORT_RANGE_END);
+    const port = await findAvailablePort(PORT_RANGE_START, PORT_RANGE_END, {
+      startAfter: this.takenPort,
+    });
     stopSignal.throwIfAborted();
     this.port = port;
     this.modelName = modelName;
@@ -268,8 +298,10 @@ class ParakeetWsServer {
     this.modelRuntime = runtime;
     this.language = language;
 
-    const modelArgs =
-      getModelType(modelName) === "cohere-transcribe"
+    const qwen = getModelType(modelName) === "qwen3-asr";
+    const modelArgs = qwen
+      ? decoderArgs(modelDir)
+      : getModelType(modelName) === "cohere-transcribe"
         ? [
             `--cohere-transcribe-encoder=${path.join(modelDir, "encoder.int8.onnx")}`,
             `--cohere-transcribe-decoder=${path.join(modelDir, "decoder.int8.onnx")}`,
@@ -290,7 +322,7 @@ class ParakeetWsServer {
       });
     }
     const args = [
-      `--tokens=${path.join(modelDir, "tokens.txt")}`,
+      ...(qwen ? [] : [`--tokens=${path.join(modelDir, "tokens.txt")}`]),
       ...modelArgs,
       ...(runtime === "offline" && sherpaModelType ? [`--model-type=${sherpaModelType}`] : []),
       `--port=${this.port}`,
@@ -307,7 +339,10 @@ class ParakeetWsServer {
             // covers it app-side.
             "--warm-up=0",
           ]
-        : [`--num-threads=${INTRA_OP_THREADS}`, `--num-work-threads=${OFFLINE_WORK_THREADS}`]),
+        : [
+            `--num-threads=${INTRA_OP_THREADS}`,
+            `--num-work-threads=${qwen ? 1 : OFFLINE_WORK_THREADS}`,
+          ]),
     ];
 
     let hotwordsDir = null;
@@ -388,11 +423,16 @@ class ParakeetWsServer {
         readyResolve(false);
       });
 
-      await this._waitForReady(
-        readyFromStderr,
-        () => ({ stderr: stderrBuffer, exitCode }),
-        stopSignal
-      );
+      try {
+        await this._waitForReady(
+          readyFromStderr,
+          () => ({ stderr: stderrBuffer, exitCode }),
+          stopSignal
+        );
+      } catch (error) {
+        if (this.process === child && !stopSignal.aborted) await this._stopProcess();
+        throw error;
+      }
       stopSignal.throwIfAborted();
     } finally {
       // sherpa loads the words once. Remove the directory even if writing or spawning failed.
@@ -429,12 +469,18 @@ class ParakeetWsServer {
 
   async _waitForReady(readySignal, getProcessInfo, stopSignal) {
     const startTime = Date.now();
+    const startupTimeoutMs =
+      getModelType(this.modelName) === "qwen3-asr"
+        ? QWEN3_ASR_STARTUP_TIMEOUT_MS
+        : STARTUP_TIMEOUT_MS;
+    const child = this.process;
+    const port = this.port;
     let timeout;
     let onStop;
     const startupDeadline = new Promise((_, reject) => {
       timeout = setTimeout(
-        () => reject(new Error(`parakeet-ws failed to start within ${STARTUP_TIMEOUT_MS}ms`)),
-        STARTUP_TIMEOUT_MS
+        () => reject(new Error(`parakeet-ws failed to start within ${startupTimeoutMs}ms`)),
+        startupTimeoutMs
       );
       onStop = () => reject(stopSignal.reason);
       stopSignal.addEventListener("abort", onStop, { once: true });
@@ -445,15 +491,68 @@ class ParakeetWsServer {
     });
     stopSignal.throwIfAborted();
 
-    if (!ready) {
+    let owner = ready ? await this._checkPortOwner() : "none";
+    stopSignal.throwIfAborted();
+    // Retry briefly on transient "unknown" lookups or socket-table lag ("none")
+    // without stalling startup until the full deadline.
+    let unknownChecks = owner === "unknown" ? 1 : 0;
+    let noneRetries = 0;
+    while (
+      ready &&
+      this.process === child &&
+      isLiveChild(child) &&
+      ((owner === "unknown" &&
+        unknownChecks < MAX_UNKNOWN_OWNER_CHECKS &&
+        Date.now() - startTime + OWNER_RETRY_INTERVAL_MS < startupTimeoutMs) ||
+        (owner === "none" &&
+          noneRetries < NONE_OWNER_MAX_RETRIES &&
+          Date.now() - startTime + NONE_OWNER_RETRY_INTERVAL_MS < startupTimeoutMs))
+    ) {
+      const retryDelay =
+        owner === "unknown" ? OWNER_RETRY_INTERVAL_MS : NONE_OWNER_RETRY_INTERVAL_MS;
+      if (owner === "none") noneRetries++;
+      await waitOrAbort(retryDelay, stopSignal);
+      owner = await this._checkPortOwner();
+      stopSignal.throwIfAborted();
+      if (owner === "unknown") unknownChecks++;
+    }
+    // A successful OS lookup can arrive after the child's close event.
+    if (!ready || this.process !== child || this.port !== port || !isLiveChild(child)) {
       const info = getProcessInfo ? getProcessInfo() : {};
       const stderr = info.stderr ? info.stderr.trim().slice(0, 200) : "";
       const details = stderr || (info.exitCode !== null ? `exit code: ${info.exitCode}` : "");
       throw new Error(`parakeet-ws process died during startup${details ? `: ${details}` : ""}`);
     }
 
+    // sherpa-onnx listens on every IPv4 address (0.0.0.0) with SO_REUSEADDR and
+    // has no option to change that. Where the OS lets another process listen on
+    // the same port beside it (Windows lets a more specific address share a
+    // wildcard listener), that process would get our loopback connections, so
+    // the port must have no listener but this child.
+    if (owner === "unknown" || owner === "unavailable") {
+      warnPortOwnerUnchecked(debugLogger, "parakeet-ws", port, owner);
+    } else if (owner === "none") {
+      throw Object.assign(
+        new Error(`parakeet-ws reported ready but nothing listens on port ${port}`),
+        { portUnowned: true }
+      );
+    } else if (owner === "other") {
+      this.takenPort = port;
+      debugLogger.warn("parakeet-ws port is shared with another process", { port: this.port });
+      throw Object.assign(new Error("parakeet-ws shares its port with another process"), {
+        portShared: true,
+      });
+    }
+
     this.ready = true;
     debugLogger.debug("parakeet-ws ready", { startupTimeMs: Date.now() - startTime });
+  }
+
+  // Who listens on the server's port (see getPortListenerOwnership)
+  _checkPortOwner() {
+    const child = this.process;
+    if (!child) return Promise.resolve("none");
+    return getPortListenerOwnership(this.port, child.pid);
   }
 
   _isProcessAlive() {
@@ -491,7 +590,8 @@ class ParakeetWsServer {
 
   // The online runtime is a single stream and takes segments in order.
   get maxConcurrentDecodes() {
-    return this.modelRuntime === "online" ? 1 : OFFLINE_DECODE_CONCURRENCY;
+    if (this.modelRuntime === "online" || getModelType(this.modelName) === "qwen3-asr") return 1;
+    return OFFLINE_DECODE_CONCURRENCY;
   }
 
   // The optional signal cancels pending transcription when its caller stops.
@@ -521,10 +621,10 @@ class ParakeetWsServer {
       return this._transcribeOnline(samplesBuffer, signal);
     }
 
-    return this._transcribeOffline(samplesBuffer, sampleRate, signal);
+    return this._transcribeOffline(samplesBuffer, sampleRate, signal, getModelType(this.modelName));
   }
 
-  _transcribeOffline(samplesBuffer, sampleRate, signal) {
+  _transcribeOffline(samplesBuffer, sampleRate, signal, modelType) {
     const timeoutMs = computeTranscriptionTimeoutMs(
       samplesBuffer.length / FLOAT32_BYTES_PER_SAMPLE / sampleRate
     );
@@ -602,7 +702,7 @@ class ParakeetWsServer {
           resultPreview: result.slice(0, 200),
         });
 
-        resolve({ text: parseOfflineMessage(result), elapsed });
+        resolve({ text: parseOfflineMessage(result, modelType), elapsed });
       });
 
       ws.on("error", (error) => {

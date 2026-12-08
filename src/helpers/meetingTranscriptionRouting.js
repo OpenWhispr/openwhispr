@@ -14,6 +14,7 @@ export const MEETING_STREAMING_PROVIDER_IDS = [
   "deepgram",
   "corti",
   "tinfoil",
+  "zoom",
   "sarvam",
   "elevenlabs",
 ];
@@ -31,6 +32,17 @@ const resolveModel = (provider, selectedModel) =>
   provider.models.find((model) => model.id === selectedModel)?.id ??
   provider.models.find((model) => model.default || model.id === provider.defaultModel)?.id ??
   provider.models[0]?.id;
+
+export function resolveMeetingLocalModel({
+  localProvider,
+  whisperModel,
+  parakeetModel,
+  cohereModel,
+}) {
+  if (localProvider === "nvidia") return parakeetModel || "parakeet-tdt-0.6b-v3";
+  if (localProvider === "cohere") return cohereModel || "cohere-transcribe-03-2026";
+  return whisperModel || "base";
+}
 
 export function resolveMeetingTranscriptionOptions({
   transcriptionMode,
@@ -52,12 +64,12 @@ export function resolveMeetingTranscriptionOptions({
     return {
       provider: "local",
       localProvider,
-      localModel:
-        localProvider === "nvidia"
-          ? parakeetModel || "parakeet-tdt-0.6b-v3"
-          : localProvider === "cohere"
-            ? cohereModel || "cohere-transcribe-03-2026"
-            : whisperModel || "base",
+      localModel: resolveMeetingLocalModel({
+        localProvider,
+        whisperModel,
+        parakeetModel,
+        cohereModel,
+      }),
       language,
     };
   }

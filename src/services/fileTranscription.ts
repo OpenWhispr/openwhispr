@@ -83,7 +83,9 @@ export interface TranscriptionApiKeys {
   deepgramApiKey: string;
   assemblyaiApiKey: string;
   elevenlabsApiKey: string;
+  cohereApiKey: string;
   openrouterApiKey: string;
+  zoomScribeApiKey?: string;
   customTranscriptionApiKey?: string;
 }
 
@@ -109,8 +111,12 @@ export function getTranscriptionApiKey(provider: string, keys: TranscriptionApiK
       return keys.assemblyaiApiKey;
     case "elevenlabs":
       return keys.elevenlabsApiKey;
+    case "cohere":
+      return keys.cohereApiKey;
     case "openrouter":
       return keys.openrouterApiKey;
+    case "zoom":
+      return keys.zoomScribeApiKey || "";
     case "custom":
       return keys.customTranscriptionApiKey || "";
     default:
@@ -158,6 +164,8 @@ export async function transcribeFile(
     signal?: AbortSignal;
     timestamps?: boolean;
     purpose?: "dictation" | "upload";
+    fourierAccount?: string;
+    language?: string;
     durationSeconds?: number;
   } = {}
 ): Promise<FileTranscriptionResult> {

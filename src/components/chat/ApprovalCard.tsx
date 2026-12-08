@@ -1,4 +1,4 @@
-import { useId, useRef, type KeyboardEvent, type ReactElement } from "react";
+import { useId, useRef, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, CopyRounded, ExternalLink, Send } from "../icons";
 import { cn } from "../lib/utils";
@@ -21,14 +21,18 @@ import {
   recipientsLabel,
 } from "../../helpers/connectors/emailCompose";
 import { approvalCardFields } from "../../utils/approvalCardFields";
+import { isMixedDirectionAddress } from "../../utils/emailApprovalFields";
 import { issueProblemCopy, issueSentCopy, issueUnknownCopy } from "../../utils/issueApprovalFields";
 import {
   salesforceFieldsCopyText,
   salesforceOutcomeKey,
 } from "../../utils/salesforceApprovalFields";
 import { SalesforceApprovalFields } from "./SalesforceApprovalFields";
+import { useApprovalText } from "./useApprovalText";
+import { singleLine, withoutHiddenCharacters } from "../../helpers/connectors/outgoingText";
 import { EmailApprovalFields } from "./EmailApprovalFields";
 import { IssueApprovalFields } from "./IssueApprovalFields";
+import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "../ui/BidiInterpolatedText";
 import { ConnectRow } from "./interactions/ConnectionCard";
 import { HeaderRow } from "./interactions/HeaderRow";
 import {
@@ -48,6 +52,7 @@ function BodyField({
   editing,
   label,
   invalidBecause,
+  preserveText,
   onChange,
 }: {
   value: string;
@@ -55,16 +60,21 @@ function BodyField({
   label: string;
   /** The id of the text saying why Send is blocked, when the body is the reason. */
   invalidBecause?: string;
+  preserveText: boolean;
   onChange: (value: string) => void;
 }): ReactElement {
+  const body = useApprovalText(
+    editing ? value : undefined,
+    onChange,
+    preserveText ? (text) => text : withoutHiddenCharacters
+  );
   return editing ? (
     <textarea
       data-approval-field="body"
       aria-label={label}
       {...(invalidBecause ? { "aria-invalid": true, "aria-describedby": invalidBecause } : {})}
       dir="auto"
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
+      {...body}
       className={INLINE_TEXT_FIELD}
     />
   ) : (
@@ -104,21 +114,29 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
     ((emailFields && recipientsLabel(emailFields.to, emailFields.cc)) || preview.destinationLabel);
   const isSalesforceFields = preview.verbKey === "salesforceFields";
   const problemsId = useId();
-  const emailProblemText = !problems
-    ? null
-    : problems.invalid.length > 0
-      ? t("connectors.approval.email.invalidAddress", { address: problems.invalid[0] })
-      : problems.missingTo
-        ? t("connectors.approval.email.missingTo")
-        : problems.tooManyRecipients
-          ? t("connectors.approval.email.tooManyRecipients", { max: MAX_EMAIL_RECIPIENTS })
-          : problems.subjectTooLong
-            ? t("connectors.approval.email.subjectTooLong", { max: MAX_EMAIL_SUBJECT_LENGTH })
-            : problems.bodyTooLong
-              ? t("connectors.approval.email.bodyTooLong")
-              : null;
+  const invalidAddress = problems?.invalid[0];
+  const mixedDirection = invalidAddress !== undefined && isMixedDirectionAddress(invalidAddress);
+  const emailProblemText: ReactNode = !problems ? null : invalidAddress !== undefined ? (
+    <BidiInterpolatedText
+      text={t(
+        mixedDirection
+          ? "connectors.approval.email.mixedDirectionAddress"
+          : "connectors.approval.email.invalidAddress",
+        { address: BIDI_VALUE_TOKEN }
+      )}
+      value={invalidAddress}
+    />
+  ) : problems.missingTo ? (
+    t("connectors.approval.email.missingTo")
+  ) : problems.tooManyRecipients ? (
+    t("connectors.approval.email.tooManyRecipients", { max: MAX_EMAIL_RECIPIENTS })
+  ) : problems.subjectTooLong ? (
+    t("connectors.approval.email.subjectTooLong", { max: MAX_EMAIL_SUBJECT_LENGTH })
+  ) : problems.bodyTooLong ? (
+    t("connectors.approval.email.bodyTooLong")
+  ) : null;
   const issueProblemRef = verb && issueProblem ? issueProblemCopy(issueProblem, verb) : null;
-  const problemText = salesforceProblem
+  const problemText: ReactNode = salesforceProblem
     ? t(`connectors.approval.salesforce.${salesforceProblem}`)
     : issueProblemRef
       ? t(issueProblemRef.key, issueProblemRef.values)
@@ -126,8 +144,12 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
   // Announced by kind, never naming the address being typed, so a screen
   // reader hears each new reason once instead of every partial address.
   const problemAnnouncement =
-    problems && problems.invalid.length > 0
-      ? t("connectors.approval.email.invalidAddressAnnouncement")
+    invalidAddress !== undefined
+      ? t(
+          mixedDirection
+            ? "connectors.approval.email.mixedDirectionAddressAnnouncement"
+            : "connectors.approval.email.invalidAddressAnnouncement"
+        )
       : problemText;
   const hasFieldLayout = Boolean(emailFields || issueFields || isSalesforceFields);
   // Copy takes the message itself, as the card shows it now; a field card's
@@ -184,6 +206,11 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
   const setBody = (value: string) =>
     updateApprovalDraft(entry.key, draft.fields ? { fields: { body: value } } : { body: value });
 
+  const title = useApprovalText(
+    editing ? draft.title : undefined,
+    (title) => updateApprovalDraft(entry.key, { title }),
+    singleLine
+  );
   const header = emailFields ? (
     <EmailApprovalFields
       fields={emailFields}
@@ -274,8 +301,7 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
             aria-label={t("connectors.approval.titleLabel")}
             className={INLINE_TITLE_FIELD}
             dir="auto"
-            value={draft.title}
-            onChange={(event) => updateApprovalDraft(entry.key, { title: event.target.value })}
+            {...title}
           />
         ) : (
           <p className="mb-1 font-medium" dir="auto">
@@ -283,6 +309,7 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
           </p>
         ))}
       <BodyField
+        preserveText={entry.connectorId === "salesforce"}
         value={body}
         editing={editing}
         label={t(

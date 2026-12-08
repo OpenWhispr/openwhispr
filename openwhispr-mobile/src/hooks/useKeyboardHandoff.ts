@@ -48,6 +48,7 @@ import {
   type ProductEventsCaptureContext,
 } from '@/lib/productEvents';
 import { countSpokenWords } from '@/lib/wordCount';
+import { normalizeSpokenDurationMs } from '@/lib/dictationStats';
 import { useSnippetsStore } from '@/store/useSnippetsStore';
 import { analyzeSpeechActivity, serializeSpeechActivityMetrics } from '@/lib/speechActivity';
 import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
@@ -704,13 +705,16 @@ export function useKeyboardHandoff(
       const recordingFormat = resolveKeyboardRecordingFormat(activeMode);
 
       const jobId = createKeyboardJobId();
+      const agentJob = intent === 'dictation' ? null : snapshotKeyboardAgentRequest(jobId);
+      if (intent === 'agent-recording' && !agentJob) {
+        setKeyboardStatus('agent_error', 'request_expired');
+        if (!selfHosted) void returnToHost();
+        return;
+      }
       setCurrentJobId(jobId);
       begin(jobId);
       snapshotKeyboardTone(jobId);
       snapshotKeyboardTranslation(jobId, accountForJob());
-      // Snapshot any pending keyboard_agent_request into a per-job record.
-      // Returns null (no-op) for normal dictation; idempotent per jobId.
-      snapshotKeyboardAgentRequest(jobId);
       try {
         snapshotKeyboardInferenceRoute(jobId);
       } catch {
@@ -803,8 +807,10 @@ export function useKeyboardHandoff(
       const raw = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_HANDOFF_INTENT_AT_MS);
       if (!raw) return;
       AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_HANDOFF_INTENT_AT_MS);
-      const intentAtMs = Number(raw);
-      if (!Number.isFinite(intentAtMs) || Date.now() - intentAtMs > HANDOFF_INTENT_FRESH_MS) {
+      const agent = raw.startsWith('agent:');
+      const intentAtMs = Number(agent ? raw.slice('agent:'.length) : raw);
+      const age = Date.now() - intentAtMs;
+      if (!Number.isFinite(intentAtMs) || age < 0 || age > HANDOFF_INTENT_FRESH_MS) {
         return;
       }
       markTiming('handoff_intent_fallback');
@@ -815,7 +821,9 @@ export function useKeyboardHandoff(
       const params = hostBundle
         ? `?source=keyboard-intent&hostBundle=${encodeURIComponent(hostBundle)}`
         : '?source=keyboard-intent';
-      handleUrl(`openwhispr://${KEYBOARD_DICTATION_ROUTE}${params}`);
+      handleUrl(
+        `openwhispr://${KEYBOARD_DICTATION_ROUTE}${params}${agent ? '&intent=agent-recording' : ''}`,
+      );
     };
 
     const stoppedSub = addRecordingStoppedListener(
@@ -990,6 +998,7 @@ export function useKeyboardHandoff(
             cleanup({ resetStatus: false });
           }
         };
+        let spokenDurationMs = normalizeSpokenDurationMs(recordingDurationMs);
         const addFailedKeyboardTranscript = async (error: unknown) => {
           if (!retainedAudioUrl) return;
           try {
@@ -999,6 +1008,7 @@ export function useKeyboardHandoff(
               audioFileName: fileName,
               audioMimeType: mimeType,
               duration: recordingDurationMs ? recordingDurationMs / 1000 : undefined,
+              ...(spokenDurationMs !== undefined ? { spokenDurationMs } : {}),
               provider,
               inferenceRoute: jobRoute.inferenceRoute,
               cleanupRoute: jobRoute.cleanupRoute,
@@ -1029,6 +1039,11 @@ export function useKeyboardHandoff(
           const speechAnalysis = await analyzeSpeechActivity(fileUri, 'keyboard');
           markTiming('vad_done');
           if (speechAnalysis) {
+            // Prefer exact audio-frame length from VAD over wall-clock recordingDurationMs.
+            const analyzedDurationMs = normalizeSpokenDurationMs(speechAnalysis.durationMs);
+            if (analyzedDurationMs !== undefined) {
+              spokenDurationMs = analyzedDurationMs;
+            }
             Object.entries(serializeSpeechActivityMetrics(speechAnalysis)).forEach(
               ([key, value]) => {
                 writeTimingMetric(key, value);
@@ -1199,6 +1214,7 @@ export function useKeyboardHandoff(
             audioFileName: fileName,
             audioMimeType: mimeType,
             duration: processed.transcription.duration,
+            ...(spokenDurationMs !== undefined ? { spokenDurationMs } : {}),
             provider: processed.transcription.provider,
             inferenceRoute: processed.transcription.inferenceRoute,
             cleanupRoute: processed.transcription.cleanupRoute,
@@ -1255,9 +1271,15 @@ export function useKeyboardHandoff(
     );
 
     const errorSub = addRecordingErrorListener(({ message }) => {
-      begin();
-      console.error('[keyboard-handoff] onRecordingError:', message);
-      setKeyboardStatus('error', message);
+      if (__DEV__) {
+        console.warn('[keyboard-handoff] onRecordingError:', message);
+      }
+      // Native already stamped the structured error status/detail and posted Darwin;
+      // only clean up JS session state and any pending agent job here.
+      const activeJobId = readActiveJobId();
+      if (activeJobId && readKeyboardAgentJob(activeJobId)) {
+        clearKeyboardAgentJob();
+      }
       cleanup({ resetStatus: false });
     });
 

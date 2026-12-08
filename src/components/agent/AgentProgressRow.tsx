@@ -7,6 +7,7 @@ import { toolCallStepText, visibleToolCalls } from "../chat/toolCallText";
 import type { Message, ToolCallInfo } from "../chat/types";
 import { useAgentInteractionStore } from "../../stores/agentInteractionStore";
 import { approvalKey, useConnectorApprovalStore } from "../../stores/connectorApprovalStore";
+import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
 import githubMark from "../../assets/icons/github.svg";
 import linearMark from "../../assets/icons/linear.svg";
 import salesforceMark from "../../assets/icons/salesforce.svg";
@@ -84,7 +85,15 @@ function useCardedSteps(messageId: string, stepIds: string[]): Set<string> {
       })
       .join("\n")
   );
-  return new Set(`${asking}\n${answering}`.split("\n").filter(Boolean));
+  const approving = useNoteApprovalStore((state) =>
+    stepIds
+      .filter((id) => {
+        const entry = state.entries[approvalKey(messageId, id)];
+        return entry?.state === "pending" || entry?.state === "saving";
+      })
+      .join("\n")
+  );
+  return new Set(`${asking}\n${answering}\n${approving}`.split("\n").filter(Boolean));
 }
 
 /**

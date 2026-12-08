@@ -773,6 +773,7 @@ test("deleting the active account preserves the returning account's remote delet
   });
 
   const result = await executeAccountDeletion({
+    authGeneration: device.api.authState.generation,
     eraseDeviceData: false,
     dependencies: {
       deleteRemoteAccount: async () => {},
@@ -781,7 +782,10 @@ test("deleting the active account preserves the returning account's remote delet
         service.forgetAccount("account-a");
       },
       clearWorkspaceSessionState: () => service.purgeTeamSpacesForSignOut(),
-      signOut: async () => device.signOut(),
+      signOut: async () => {
+        device.signOut();
+        return { success: true, authGeneration: device.api.authState.generation };
+      },
       eraseDeviceData: async () => assert.fail("Other accounts' data must be retained"),
     },
   });

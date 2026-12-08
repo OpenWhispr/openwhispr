@@ -636,7 +636,7 @@ const CLOUD_SETTINGS = {
   cloudTranscriptionProvider: "openai",
 };
 
-async function withCloudResponse(t, respond, id) {
+async function withCloudResponse(t, respond, id, settings = CLOUD_SETTINGS) {
   const originalFetchResponse = fetchResponse;
   const originalSplitBehavior = splitBehavior;
   const originalApiUrl = process.env.OPENWHISPR_API_URL;
@@ -653,8 +653,96 @@ async function withCloudResponse(t, respond, id) {
     return { ok: status === 200, status, text: async () => JSON.stringify(body) };
   };
   textUpdates.length = 0;
-  return retryHandler({ sender: { window: {} } }, id, CLOUD_SETTINGS);
+  return retryHandler({ sender: { window: {} } }, id, settings);
 }
+
+const FOURIER_OFFER = {
+  optionalBatchModelAccount: "account-a",
+  optionalBatchModels: [{ id: "oruk-fourier-2b", languages: ["en"] }],
+};
+
+// Main asks for hosted Fourier only while its latest stt-config offers it.
+async function answerSttConfig(config, sender = { window: {} }) {
+  const originalFetchResponse = fetchResponse;
+  const originalApiUrl = process.env.OPENWHISPR_API_URL;
+  process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";
+  fetchResponse = () => ({ ok: true, status: 200, json: async () => config });
+  try {
+    return await handlers.get("get-stt-config")({ sender });
+  } finally {
+    fetchResponse = originalFetchResponse;
+    if (originalApiUrl === undefined) delete process.env.OPENWHISPR_API_URL;
+    else process.env.OPENWHISPR_API_URL = originalApiUrl;
+    fetches.length = 0;
+  }
+}
+
+test("English history retries request the selected account's pilot for inline and chunked audio", async (t) => {
+  await answerSttConfig(FOURIER_OFFER);
+  for (const [id, account, language, expected] of [
+    [7, "account-a", "en-US", true],
+    [9, "account-a", "en", true],
+    [7, "account-b", "en", false],
+    [7, "account-a", "auto", false],
+    [7, "account-a", "fr", false],
+  ]) {
+    await t.test(`${account} / ${language} / recording ${id}`, async (sample) => {
+      const requests = [];
+      const result = await withCloudResponse(
+        sample,
+        (init) => {
+          requests.push(init.body.toString());
+          return { status: 200, body: { text: "part" } };
+        },
+        id,
+        { ...CLOUD_SETTINGS, fourierAccount: account, preferredLanguage: language }
+      );
+      assert.equal(result.success, true);
+      assert.equal(requests.length, id === 9 ? 4 : 1);
+      for (const request of requests) {
+        assert.equal(request.includes('name="model"\r\n\r\noruk-fourier-2b\r\n'), expected);
+      }
+    });
+  }
+});
+
+test("a retry asks for no hosted Fourier once stt-config stops offering it", async (t) => {
+  for (const [name, config] of [
+    ["withdrawn", {}],
+    ["managed", { ...FOURIER_OFFER, managed: true }],
+    ["another account", { ...FOURIER_OFFER, optionalBatchModelAccount: "account-b" }],
+  ]) {
+    await t.test(name, async (sample) => {
+      await answerSttConfig(config);
+      const requests = [];
+      const result = await withCloudResponse(
+        sample,
+        (init) => {
+          requests.push(init.body.toString());
+          return { status: 200, body: { text: "part" } };
+        },
+        7,
+        { ...CLOUD_SETTINGS, fourierAccount: "account-a", preferredLanguage: "en" }
+      );
+      assert.equal(result.success, true);
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0].includes('name="model"'), false);
+    });
+  }
+  // A restored pilot resumes the user's saved opt-in.
+  await answerSttConfig(FOURIER_OFFER);
+  const requests = [];
+  await withCloudResponse(
+    t,
+    (init) => {
+      requests.push(init.body.toString());
+      return { status: 200, body: { text: "part" } };
+    },
+    7,
+    { ...CLOUD_SETTINGS, fourierAccount: "account-a", preferredLanguage: "en" }
+  );
+  assert.equal(requests[0].includes('name="model"\r\n\r\noruk-fourier-2b\r\n'), true);
+});
 
 test("retry: switching accounts while routing never uploads the original account's recording", async (t) => {
   const originalAudioRead = fakeThis.audioStorageManager.getAudioBuffer;
@@ -2757,12 +2845,89 @@ test("file IPCs preserve dictation when uploads are disabled, including cloud so
   }
   assert.equal(localCalls, 1);
 
-  // A deleted draft's path is an upload again.
-  await handlers.get("delete-temp-audio")({}, draftFile);
+  // Revoke the exemption even if a lock prevents immediate cleanup.
+  const unlink = fs.unlinkSync;
+  let attempts = 0;
+  t.mock.method(fs, "unlinkSync", (file) => {
+    if (file === path.resolve(draftFile) && ++attempts <= 5) {
+      throw Object.assign(new Error("File busy"), { code: "EBUSY" });
+    }
+    unlink(file);
+  });
+  const remove = () => handlers.get("delete-temp-audio")({}, draftFile);
+  const pending = remove();
+  const refused = await handlers.get("transcribe-audio-file")({ sender: {} }, draftFile, {
+    purpose: "dictation",
+  });
+  assert.equal(refused.code, "POLICY_AUDIO_UPLOAD_DISABLED");
+  assert.deepEqual(await pending, { success: false, error: "File busy" });
+  assert.equal(attempts, 4);
+  assert.ok(fs.existsSync(draftFile));
+
+  // The next request survives a transient lock and finishes removal.
+  assert.deepEqual(await remove(), { success: true });
+  assert.equal(attempts, 6);
+  assert.equal(fs.existsSync(draftFile), false);
   const deleted = await handlers.get("transcribe-audio-file")({ sender: {} }, draftFile, {
     purpose: "dictation",
   });
   assert.equal(deleted.code, "POLICY_AUDIO_UPLOAD_DISABLED");
+});
+
+test("a failed draft write closes and removes the partial recording", async (t) => {
+  const open = fs.openSync;
+  const write = fs.writeSync;
+  let draft;
+  let draftFd;
+  t.mock.method(fs, "openSync", (file, ...args) => {
+    const fd = open(file, ...args);
+    if (path.basename(file).startsWith("ow-voice-draft-")) {
+      draft = file;
+      draftFd = fd;
+    }
+    return fd;
+  });
+  t.mock.method(fs, "writeSync", (fd, audio, ...args) => {
+    if (fd !== draftFd) return write(fd, audio, ...args);
+    write(fd, audio.subarray(0, 4));
+    throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+  });
+  await assert.rejects(handlers.get("save-temp-audio")({}, WAV_BUFFER), { code: "ENOSPC" });
+  assert.ok(draft);
+  assert.throws(() => fs.fstatSync(draftFd), { code: "EBADF" });
+  assert.equal(fs.existsSync(draft), false);
+  assert.equal((await handlers.get("delete-temp-audio")({}, draft)).success, false);
+});
+
+test("a missing voice draft counts as removed", async () => {
+  const { path: draft } = await handlers.get("save-temp-audio")({}, WAV_BUFFER);
+  fs.unlinkSync(draft);
+  assert.deepEqual(await handlers.get("delete-temp-audio")({}, draft), { success: true });
+});
+
+test("only a voice draft owned by an opted-in account can request hosted Fourier", async (t) => {
+  const { path: draft } = await handlers.get("save-temp-audio")({}, WAV_BUFFER);
+  t.after(() => handlers.get("delete-temp-audio")({}, draft));
+  fsNode.writeFileSync(uploadTempFile, WAV_BUFFER);
+  const transcribe = handlers.get("transcribe-audio-file-cloud");
+  await answerSttConfig(FOURIER_OFFER, {});
+  for (const [file, account, language, expected] of [
+    [draft, "account-a", "en", true],
+    [draft, "account-b", "en", false],
+    [draft, "account-a", "fr", false],
+    [uploadTempFile, "account-a", "en", false],
+  ]) {
+    fetches.length = 0;
+    const response = await transcribe({ sender: {} }, file, {
+      purpose: "dictation",
+      fourierAccount: account,
+      language,
+    });
+    assert.equal(response.success, true);
+    const body = fetches[0].init.body.toString();
+    assert.equal(body.includes('name="model"\r\n\r\noruk-fourier-2b\r\n'), expected);
+    assert.equal(body.includes('name="language"\r\n\r\nen\r\n'), expected);
+  }
 });
 
 test("transcribe-audio-file keeps a local model refusal's code", async (t) => {

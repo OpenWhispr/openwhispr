@@ -144,7 +144,7 @@ export interface ParakeetModelInfo {
   language: string;
   supportedLanguages: string[];
   runtime?: "offline" | "online";
-  modelType?: "transducer" | "cohere-transcribe";
+  modelType?: "transducer" | "cohere-transcribe" | "cohere-transcribe-v2" | "qwen3-asr";
   /** Verified sherpa decoder type; skips redundant encoder loading during detection. */
   sherpaModelType?: "nemo_transducer";
   organization?: { id: string; name: string };
@@ -267,12 +267,16 @@ export interface ReasoningProvider {
 export type ReasoningProviders = Record<string, ReasoningProvider>;
 
 export type EnterpriseProvider = "bedrock" | "azure" | "vertex";
+export type EnterpriseTextProvider = EnterpriseProvider | "anthropic";
 export const ENTERPRISE_PROVIDERS: readonly EnterpriseProvider[] = ["bedrock", "azure", "vertex"];
 export function isEnterpriseProvider(value: unknown): value is EnterpriseProvider {
   return typeof value === "string" && (ENTERPRISE_PROVIDERS as readonly string[]).includes(value);
 }
 
-export function enterpriseProviderName(provider: EnterpriseProvider | "openai-compatible"): string {
+export function enterpriseProviderName(
+  provider: EnterpriseTextProvider | "openai-compatible"
+): string {
+  if (provider === "anthropic") return "Anthropic";
   if (provider === "openai-compatible") return "OpenAI-compatible";
   return modelRegistry.getEnterpriseProviders().find((p) => p.id === provider)?.name ?? provider;
 }
@@ -432,7 +436,9 @@ export function getModelProvider(modelId: string): string {
       modelId.includes("mistral") ||
       modelId.includes("lfm2") ||
       modelId.includes("gemma") ||
-      modelId.includes("gpt-oss-20b-mxfp4")
+      modelId.includes("gpt-oss-20b-mxfp4") ||
+      modelId.startsWith("openwhispr-text-edit-") ||
+      modelId.startsWith("openwhispr-cleanup-")
     )
       return "local";
   }
@@ -531,6 +537,14 @@ export function getCloudModel(
     const model = provider.models.find((m) => m.id === modelId);
     if (model) return model;
   }
+  // Anthropic accepts pinned revisions even when the catalog lists only the family alias.
+  if (providerId === "anthropic" && /^claude-[a-z0-9.-]+-\d{8}$/.test(modelId)) {
+    const alias = modelId.slice(0, -9);
+    return modelRegistry
+      .getCloudProviders()
+      .find(({ id }) => id === "anthropic")
+      ?.models.find(({ id }) => id === alias);
+  }
   // OpenRouter ids carry a vendor prefix (google/gemini-3.5-flash-lite) that the
   // registry stores without, so retry on the upstream id. Its Claude versions
   // also use dots (claude-haiku-5.5) where Anthropic's own ids use dashes.
@@ -606,7 +620,8 @@ export function isOnlineParakeetModel(modelId: string): boolean {
 }
 
 export function isCohereTranscribeModel(modelId: string): boolean {
-  return getRunnableSpeechModel("parakeetModels", modelId)?.modelType === "cohere-transcribe";
+  const modelType = getRunnableSpeechModel("parakeetModels", modelId)?.modelType;
+  return modelType === "cohere-transcribe" || modelType === "cohere-transcribe-v2";
 }
 
 // Both providers run on the parakeet/sherpa-onnx stack; only whisper differs.

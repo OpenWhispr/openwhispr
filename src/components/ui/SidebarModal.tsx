@@ -7,7 +7,7 @@ import { blurBehindOverlays } from "./overlayBlur";
 import { InfoBox } from "./InfoBox";
 import { SettingsLayoutProvider } from "./useSettingsLayout";
 import { escapeClearsTarget } from "./escapeClears";
-import { useDismissGuard } from "./useDismissGuard";
+import { useDismissGuard, useReturnFocus } from "./useDismissGuard";
 
 export interface SidebarItem<T extends string> {
   id: T;
@@ -61,9 +61,24 @@ export default function SidebarModal<T extends string>({
 }: SidebarModalProps<T>) {
   const { t } = useTranslation();
   const { registerContent, shouldBlockDismiss } = useDismissGuard<HTMLDivElement>();
+  const { trackContent, handleOpenAutoFocus, handleCloseAutoFocus } = useReturnFocus();
 
   const [isCompact, setIsCompact] = React.useState(false);
+  const layoutValue = React.useMemo(() => ({ isCompact }), [isCompact]);
   const observerRef = React.useRef<ResizeObserver | null>(null);
+
+  const attachContent = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      trackContent(node);
+      const cleanup = registerContent(node);
+      if (!node) return;
+      return () => {
+        trackContent(null);
+        cleanup?.();
+      };
+    },
+    [registerContent, trackContent]
+  );
 
   const containerRef = React.useCallback((el: HTMLDivElement | null) => {
     if (observerRef.current) {
@@ -80,22 +95,17 @@ export default function SidebarModal<T extends string>({
   }, []);
 
   // Group items by their group property
-  const groupedItems = React.useMemo(() => {
-    const groups: { label: string | null; items: SidebarItem<T>[] }[] = [];
-    let currentGroup: string | null | undefined = undefined;
-
-    for (const item of sidebarItems) {
-      const group = item.group ?? null;
-      if (group !== currentGroup) {
-        groups.push({ label: group, items: [item] });
-        currentGroup = group;
-      } else {
-        groups[groups.length - 1].items.push(item);
-      }
+  const groupedItems: { label: string | null; items: SidebarItem<T>[] }[] = [];
+  let currentGroup: string | null | undefined = undefined;
+  for (const item of sidebarItems) {
+    const group = item.group ?? null;
+    if (group !== currentGroup) {
+      groupedItems.push({ label: group, items: [item] });
+      currentGroup = group;
+    } else {
+      groupedItems[groupedItems.length - 1].items.push(item);
     }
-
-    return groups;
-  }, [sidebarItems]);
+  }
 
   const renderBadge = (item: SidebarItem<T>) => {
     if (!item.badge && item.badgeVariant !== "dot") return null;
@@ -131,13 +141,15 @@ export default function SidebarModal<T extends string>({
           )}
         />
         <DialogPrimitive.Content
-          ref={registerContent}
+          ref={attachContent}
           // Radix focuses the first tabbable on open, which is the close button;
           // focus the dialog itself so the X doesn't open wearing a focus ring.
           onOpenAutoFocus={(e) => {
+            handleOpenAutoFocus();
             e.preventDefault();
             (e.currentTarget as HTMLElement).focus();
           }}
+          onCloseAutoFocus={handleCloseAutoFocus}
           onEscapeKeyDown={(e) => {
             if (document.querySelector("[data-capturing]") || escapeClearsTarget(e)) {
               e.preventDefault();
@@ -218,6 +230,8 @@ export default function SidebarModal<T extends string>({
                               data-section-id={item.id}
                               onClick={() => onSectionChange(item.id)}
                               title={isCompact ? item.label : undefined}
+                              aria-label={isCompact ? item.label : undefined}
+                              aria-current={isActive ? "page" : undefined}
                               className={`group relative w-full flex items-center text-start text-xs rounded-md transition-colors duration-100 outline-none ${
                                 isCompact ? "justify-center px-0 py-2" : "gap-2 px-2 py-1.5"
                               } ${
@@ -286,7 +300,7 @@ export default function SidebarModal<T extends string>({
 
               {/* Main Content */}
               <div className="flex-1 overflow-y-auto bg-surface-primary">
-                <SettingsLayoutProvider value={{ isCompact }}>
+                <SettingsLayoutProvider value={layoutValue}>
                   {/* The close button (and compact notice badge) float over this column's top corner
                       (top-4, 26px tall); pt-[22px] centres a text-xs heading (line-height 1.15) on that row. */}
                   {/* A page marked data-settings-fill (People) takes the column's height, so its own

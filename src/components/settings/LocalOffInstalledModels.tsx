@@ -32,7 +32,7 @@ async function readInstalledModels(modelType: ModelType): Promise<InstalledModel
   const catalog: Record<string, { name?: string }> =
     modelType === "whisper" ? getWhisperModels() : getParakeetModels();
   return (result?.models ?? [])
-    .filter((model) => model.downloaded)
+    .filter((model) => model.downloaded || model.filesPresent)
     .map((model) => ({ value: model.model, label: catalog[model.model]?.name ?? model.model }));
 }
 
@@ -45,7 +45,6 @@ function InstalledModelsOfType({
   scope: PolicyScope;
   onLoaded: (modelType: ModelType, count: number) => void;
 }): React.JSX.Element {
-  const { t } = useTranslation();
   const policy = usePolicySnapshot();
   const [models, setModels] = useState<InstalledModel[]>([]);
   const { confirmDialog, showConfirmDialog, hideConfirmDialog } = useDialogs();
@@ -56,7 +55,7 @@ function InstalledModelsOfType({
     onLoaded(modelType, installed.length);
   }, [modelType, onLoaded]);
 
-  const { deleteModel } = useModelDownload({ modelType, onModelsCleared: refresh });
+  const { confirmDeleteModel } = useModelDownload({ modelType, onModelsCleared: refresh });
 
   useEffect(() => {
     void refresh();
@@ -76,14 +75,7 @@ function InstalledModelsOfType({
           selectedModel=""
           onModelSelect={() => {}}
           onDownload={() => {}}
-          onDelete={(modelId) =>
-            showConfirmDialog({
-              title: t("transcription.deleteModel.title"),
-              description: t("transcription.deleteModel.description"),
-              onConfirm: () => deleteModel(modelId, refresh),
-              variant: "destructive",
-            })
-          }
+          onDelete={(modelId) => confirmDeleteModel(modelId, showConfirmDialog, refresh)}
         />
       )}
       <ConfirmDialog

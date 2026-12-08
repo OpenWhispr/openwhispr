@@ -88,10 +88,22 @@ test("permission toasts persist through actions and compose close with provider 
   await React.act(async () =>
     context.toast({ title: "Short", presentation: "dictation-error", actions: [] })
   );
-  assert.equal(globalThis.__recoveryCardProps.onDismiss, undefined);
+  assert.equal(typeof globalThis.__recoveryCardProps.onDismiss, "function");
   await React.act(async () => t.mock.timers.tick(3001));
   await React.act(async () => t.mock.timers.tick(201));
   assert.equal(context.toastCount, 0, "generic timer unchanged");
+  await React.act(async () =>
+    context.toast({
+      title: "Locked",
+      presentation: "dictation-error",
+      dismissible: false,
+      actions: [],
+    })
+  );
+  assert.equal(globalThis.__recoveryCardProps.onDismiss, undefined);
+  await React.act(async () => t.mock.timers.tick(3001));
+  await React.act(async () => t.mock.timers.tick(201));
+  assert.equal(context.toastCount, 0);
   await React.act(async () =>
     context.toast({
       title: "Transcript",
@@ -183,6 +195,8 @@ test("real card keeps copy local, guards pending clicks, resets feedback and ren
   );
   const closeButton = findElement(h.container, (e) => e.getAttribute("aria-label") === "Close");
   assert.ok(closeButton);
+  assert.match(closeButton.getAttribute("class") ?? "", /(?:^|\s)-start-2\b/);
+  assert.match(closeButton.getAttribute("class") ?? "", /(?:^|\s)-top-2\b/);
   await React.act(async () => click(closeButton));
   assert.equal(closed, 1);
   await React.act(async () => click(getCopy()));

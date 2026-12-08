@@ -3,7 +3,11 @@ import { ChevronUp } from "../icons";
 import { cn } from "../lib/utils";
 import { PillWaveform } from "./PillWaveform";
 import { VoiceIdentityIcon } from "./VoiceIdentityIcon";
-import { RESTING_WAVE_SILHOUETTE, WAVEFORM_BAR_COUNT } from "./waveformMath";
+import {
+  RESTING_WAVE_SILHOUETTE,
+  WAVEFORM_BAR_COUNT,
+  WAVEFORM_LANE_WIDTH_PX,
+} from "./waveformMath";
 import {
   VOICE_PILL_FOOTPRINT,
   VOICE_PILL_GROW_TRANSITION,
@@ -36,7 +40,7 @@ const RESTING_WAVE_HEIGHTS = Array.from(
   (_, index) => RESTING_WAVE_SILHOUETTE[index % RESTING_WAVE_SILHOUETTE.length]
 );
 
-// Icon↔waveform spacing inside the compact pill. Together with the 98px
+// Icon↔waveform spacing inside the compact pill. Together with the 120px
 // recording footprint and pr-1.5, centering lands the documented 6/12 edge
 // insets (VOICE_PILL_FOOTPRINT in voicePillPresentation.js).
 const COMPACT_CONTENT_GAP_PX = 6;
@@ -88,7 +92,7 @@ export const VoicePill = forwardRef<HTMLDivElement, VoicePillProps>(function Voi
   const collapseToIdentity = collapseToLogo || isThinking;
   const showCompactPill =
     !collapseToIdentity && (isRecording || expanded || (isPanel && !waveformOnlyWhileRecording));
-  const showDivider = showCompactPill && waveformVisible && !isRecording;
+  const showDivider = showCompactPill && waveformVisible && !isRecording && !isUnavailable;
   // The hidden divider's margins are what carry the compact pill's 6px
   // icon↔waveform gap; a visible divider keeps 4px flanking its 1px rule.
   const dividerMargin = showCompactPill ? (showDivider ? 4 : COMPACT_CONTENT_GAP_PX / 2) : 0;
@@ -166,7 +170,7 @@ export const VoicePill = forwardRef<HTMLDivElement, VoicePillProps>(function Voi
       <div
         className="shrink-0 overflow-hidden bg-border-default/60"
         style={{
-          height: showCompactPill ? 16 : 20,
+          height: 16,
           width: showDivider ? 1 : 0,
           marginLeft: dividerMargin,
           marginRight: dividerMargin,
@@ -178,20 +182,22 @@ export const VoicePill = forwardRef<HTMLDivElement, VoicePillProps>(function Voi
       <div
         className="voice-pill-waveform relative shrink-0 overflow-hidden text-primary"
         style={{
-          width: showCompactPill ? 52 : 0,
-          height: showCompactPill ? 24 : 32,
-          transition: `width ${VOICE_PILL_GROW_TRANSITION}, height ${VOICE_PILL_GROW_TRANSITION}`,
+          width: showCompactPill ? WAVEFORM_LANE_WIDTH_PX : 0,
+          height: 24,
+          transition: `width ${VOICE_PILL_GROW_TRANSITION}`,
         }}
       >
         <div
-          className="absolute inset-0 flex items-center justify-center gap-0.75 transition-opacity duration-200 ease-out"
-          style={{ opacity: showCompactPill && waveformVisible && !isRecording ? 1 : 0 }}
+          className="absolute inset-0 flex items-center justify-center gap-[2px] transition-opacity duration-150 ease-out"
+          style={{
+            opacity: showCompactPill && waveformVisible && !isRecording && !isUnavailable ? 1 : 0,
+          }}
           aria-hidden="true"
         >
           {RESTING_WAVE_HEIGHTS.map((height, index) => (
             <span
               key={`${height}-${index}`}
-              className="w-0.5 rounded-full bg-current"
+              className="w-[2px] shrink-0 rounded-full bg-current"
               style={{ height }}
             />
           ))}
@@ -200,8 +206,10 @@ export const VoicePill = forwardRef<HTMLDivElement, VoicePillProps>(function Voi
           getLevel={getAudioLevel}
           active={isRecording}
           className={cn(
-            "absolute inset-0 transition-opacity duration-200 ease-out",
-            showCompactPill && waveformVisible && isRecording ? "opacity-100" : "opacity-0"
+            "absolute inset-0 transition-opacity duration-150 ease-out",
+            showCompactPill && waveformVisible && (isRecording || isUnavailable)
+              ? "opacity-100"
+              : "opacity-0"
           )}
         />
       </div>
