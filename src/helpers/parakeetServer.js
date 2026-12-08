@@ -356,7 +356,7 @@ class ParakeetServerManager {
         return {
           success: false,
           reason:
-            "Cohere Transcribe 2 Nano requires ONNX Runtime, which is unavailable on this architecture.",
+            "Cohere Transcribe 2 requires ONNX Runtime, which is unavailable on this architecture.",
         };
       }
       if (!this.isModelDownloaded(modelName)) {

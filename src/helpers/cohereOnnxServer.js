@@ -5,7 +5,7 @@ const { computeTranscriptionTimeoutMs } = require("./transcriptionTimeout");
 const { runLocalModelOperation, localModelOperationSignal } = require("./localModelPolicyGate");
 
 const WORKER_SCRIPT = path.join(__dirname, "..", "workers", "cohereOnnxWorker.js");
-const LOAD_TIMEOUT_MS = 60_000;
+const LOAD_TIMEOUT_MS = 120_000;
 const IDLE_UNLOAD_MS = 15 * 60 * 1000;
 const FLOAT32_BYTES_PER_SECOND = 16000 * 4;
 
@@ -42,6 +42,7 @@ class CohereOnnxServer {
     this.pending = new Map();
     this.nextRequestId = 1;
     this.idleTimer = null;
+    this.keepResident = false;
     this.maxConcurrentDecodes = 1;
     this._availabilityCheck = options.availabilityCheck || isOnnxRuntimeBindingAvailable;
     this._forkWorker = options.forkWorker || null;
@@ -74,9 +75,18 @@ class CohereOnnxServer {
     }
   }
 
+  setKeepResident(keepResident) {
+    this.keepResident = Boolean(keepResident);
+    if (this.keepResident) {
+      this._clearIdleTimer();
+    } else if (this.ready && this.activeTranscriptions.size === 0) {
+      this._resetIdleTimer();
+    }
+  }
+
   _resetIdleTimer() {
     this._clearIdleTimer();
-    if (!this.ready || this.activeTranscriptions.size > 0) return;
+    if (this.keepResident || !this.ready || this.activeTranscriptions.size > 0) return;
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null;
       if (this.activeTranscriptions.size === 0 && !this.startupPromise) {
@@ -277,7 +287,7 @@ class CohereOnnxServer {
 
     if (!this.isAvailable()) {
       throw new Error(
-        "Cohere Transcribe 2 Nano requires ONNX Runtime, which is unavailable on this architecture."
+        "Cohere Transcribe 2 requires ONNX Runtime, which is unavailable on this architecture."
       );
     }
 

@@ -295,6 +295,7 @@ const diarizationHost = (endpoint) => {
   return null;
 };
 const { createLocalCleanupPrewarm } = require("./localCleanupPrewarm");
+const { createLocalSpeechPrewarm } = require("./localSpeechPrewarm");
 const { resolveLocalServerNeeds, shouldStopLocalServer } = require("./localServerPolicy");
 const autoStart = require("./autoStart");
 const { getRelaunchOptions, getRelaunchWaiter } = require("./autoStartPolicy");
@@ -988,6 +989,10 @@ class IPCHandlers {
     const localModelManager = require("./modelManagerBridge").default;
     this._initLocalModelPolicy(localModelManager);
     this.dictationCleanupPrewarm = createLocalCleanupPrewarm(localModelManager);
+    this.dictationSpeechPrewarm = createLocalSpeechPrewarm({
+      parakeetManager: this.parakeetManager,
+      whisperManager: this.whisperManager,
+    });
 
     this.diarizationManager = managers.diarizationManager;
     this.windowManager = managers.windowManager;
@@ -8504,12 +8509,19 @@ class IPCHandlers {
 
       // No workspace policy governs this, so it applies before the policy settles.
       const modelManager = require("./modelManagerBridge").default;
-      modelManager.serverManager.setKeepResident(prefs.keepLocalModelLoaded === true);
+      const keepResident = prefs.keepLocalModelLoaded === true;
+      modelManager.serverManager.setKeepResident(keepResident);
+      this.parakeetManager?.serverManager?.cohereOnnxServer?.setKeepResident?.(keepResident);
 
       // A signed-in window whose workspace policy is still loading reports
       // unclamped modes, so it neither pre-warms nor stops the shared
       // llama-server; signed out, the policy never loads.
       if (prefs.policySettled || !this._hasActiveAccountScope()) {
+        this.dictationSpeechPrewarm?.setRoute(
+          speechEngine === "parakeet" || speechEngine === "whisper"
+            ? { engine: speechEngine, model: prefs.model, language: prefs.language }
+            : null
+        );
         const localServer = resolveLocalServerNeeds(prefs);
         this.dictationCleanupPrewarm.setModel(
           localServer.cleanup,

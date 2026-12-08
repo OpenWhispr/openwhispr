@@ -395,7 +395,7 @@ class ParakeetManager {
     if (!serverAvailable) {
       throw new Error(
         getModelType(model) === "cohere-transcribe-v2"
-          ? "Cohere Transcribe 2 Nano requires ONNX Runtime, which is unavailable on this architecture."
+          ? "Cohere Transcribe 2 requires ONNX Runtime, which is unavailable on this architecture."
           : "sherpa-onnx binary not found. Please ensure the app is installed correctly."
       );
     }
@@ -515,7 +515,7 @@ class ParakeetManager {
       !this.serverManager.cohereOnnxServer.isAvailable()
     ) {
       throw new Error(
-        "Cohere Transcribe 2 Nano requires ONNX Runtime, which is unavailable on this architecture."
+        "Cohere Transcribe 2 requires ONNX Runtime, which is unavailable on this architecture."
       );
     }
 

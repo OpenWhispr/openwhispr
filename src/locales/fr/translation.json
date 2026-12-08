@@ -3689,6 +3689,7 @@
     "descriptions": {
       "cohere": {
         "cohere_transcribe_2_0_nano": "ASR multilingue rapide et compact avec détection automatique de la langue (14 langues, 450M)",
+        "cohere_transcribe_2_0": "ASR multilingue haute précision avec détection automatique de la langue et alternance codique (14 langues, 2B)",
         "cohere_transcribe_03_2026": "ASR local le plus précis (5,42 % WER moyen, 14 langues). Pas de détection automatique de la langue"
       },
       "parakeet": {

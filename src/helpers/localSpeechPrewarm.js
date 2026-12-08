@@ -1,0 +1,64 @@
+const debugLogger = require("./debugLogger");
+const { DICTATION_LIFECYCLE } = require("./dictationLifecycle");
+
+// Starts a cold local speech server when dictation recording begins so model loading
+// overlaps with speech capture (e.g. after Cohere ONNX idle unload or a model switch),
+// without interrupting a server already serving or starting another model.
+function createLocalSpeechPrewarm({ parakeetManager, whisperManager }) {
+  let active = false;
+  let route = null;
+
+  function maybeWarm() {
+    if (!active || !route) return;
+    const current = route;
+    const manager = current.engine === "parakeet" ? parakeetManager : whisperManager;
+    if (!manager?.isModelDownloaded?.(current.model)) return;
+    const status = manager.getServerStatus?.();
+    if (!status || status.running || status.starting || manager.serverManager?.startupPromise) {
+      return;
+    }
+
+    const promise =
+      current.engine === "parakeet"
+        ? manager.startServer(current.model, current.language)
+        : manager.startServer(current.model);
+    promise?.catch((error) => {
+      debugLogger.debug("Local speech dictation pre-warm failed", {
+        engine: current.engine,
+        model: current.model,
+        error: error.message,
+      });
+    });
+  }
+
+  return {
+    setRoute(nextRoute) {
+      const normalized =
+        nextRoute && typeof nextRoute.model === "string" && nextRoute.model
+          ? {
+              engine: nextRoute.engine,
+              model: nextRoute.model,
+              language: nextRoute.language || undefined,
+            }
+          : null;
+      if (
+        route?.engine === normalized?.engine &&
+        route?.model === normalized?.model &&
+        route?.language === normalized?.language
+      ) {
+        return;
+      }
+      route = normalized;
+      maybeWarm();
+    },
+    setLifecycleState(state) {
+      if (state !== DICTATION_LIFECYCLE.RECORDING && state !== DICTATION_LIFECYCLE.IDLE) return;
+      const isRecording = state === DICTATION_LIFECYCLE.RECORDING;
+      if (active === isRecording) return;
+      active = isRecording;
+      maybeWarm();
+    },
+  };
+}
+
+module.exports = { createLocalSpeechPrewarm };
