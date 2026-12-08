@@ -2069,10 +2069,15 @@
         "title": "Microfono"
       },
       "soundEffects": {
+        "delayUnitMs": "ms",
         "dictationSounds": "Suoni di dettatura",
         "dictationSoundsDescription": "Riproduci un tono quando la registrazione inizia e finisce",
         "pauseMedia": "Pausa multimedia",
         "pauseMediaDescription": "Metti automaticamente in pausa la musica quando inizia la dettatura",
+        "pauseMediaResumeDelay": "Ritardo di ripresa",
+        "pauseMediaResumeDelayDescription": "Attendi prima di riprendere i contenuti multimediali al termine della dettatura",
+        "pauseMediaStartDelay": "Ritardo di avvio",
+        "pauseMediaStartDelayDescription": "Attendi dopo aver messo in pausa i contenuti multimediali prima di avviare la dettatura per evitare audio residuo",
         "title": "Effetti sonori"
       },
       "notifications": {

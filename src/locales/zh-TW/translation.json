@@ -2069,10 +2069,15 @@
         "title": "麥克風"
       },
       "soundEffects": {
+        "delayUnitMs": "毫秒",
         "dictationSounds": "語音輸入音效",
         "dictationSoundsDescription": "錄音開始和結束時播放提示音",
         "pauseMedia": "暫停媒體",
         "pauseMediaDescription": "開始聽寫時自動暫停音樂",
+        "pauseMediaResumeDelay": "恢復延遲",
+        "pauseMediaResumeDelayDescription": "停止聽寫後等待一段時間再恢復媒體播放",
+        "pauseMediaStartDelay": "開始延遲",
+        "pauseMediaStartDelayDescription": "暫停媒體後等待一段時間再開始聽寫，以避免殘留音訊串入",
         "title": "音效"
       },
       "notifications": {

@@ -146,7 +146,10 @@ import { syncService } from "../services/SyncService.js";
 import { formatBytes } from "../utils/formatBytes";
 import { discardPendingLocalSetup } from "./onboarding/pendingLocalModels";
 import {
+  clampPauseMediaDelayMs,
   clearMissingLocalModelSelections,
+  PAUSE_MEDIA_RESUME_DELAY_LIMITS,
+  PAUSE_MEDIA_START_DELAY_LIMITS,
   selectedLocalSpeechModelIds,
   TRANSCRIPTION_ENTERPRISE_POLICY_PROVIDER_IDS,
   TRANSCRIPTION_POLICY_PROVIDER_IDS,
@@ -883,6 +886,62 @@ const CLEANUP_MODE_TOAST_KEY: Record<InferenceMode, string> = {
   enterprise: "switchedEnterprise",
 };
 
+function PauseMediaDelayInput({
+  ariaLabel,
+  value,
+  limits,
+  unitLabel,
+  onChange,
+}: {
+  ariaLabel: string;
+  value: number;
+  limits: { readonly min: number; readonly max: number; readonly step: number };
+  unitLabel: string;
+  onChange: (ms: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(String(value));
+    }
+  }, [value, focused]);
+
+  return (
+    <div className="flex items-center gap-1.5">
+      <Input
+        dir="ltr"
+        type="number"
+        inputMode="numeric"
+        aria-label={ariaLabel}
+        min={limits.min}
+        max={limits.max}
+        step={limits.step}
+        value={draft}
+        onFocus={() => setFocused(true)}
+        onChange={(e) => {
+          const next = e.target.value;
+          setDraft(next);
+          if (next.trim() === "") return;
+          const parsed = Number(next);
+          if (Number.isFinite(parsed)) {
+            onChange(clampPauseMediaDelayMs(parsed, limits));
+          }
+        }}
+        onBlur={() => {
+          setFocused(false);
+          const clamped = clampPauseMediaDelayMs(draft, limits);
+          onChange(clamped);
+          setDraft(String(clamped));
+        }}
+        className="h-7 w-24 px-2 py-1 text-xs text-end tabular-nums"
+      />
+      <span className="text-xs text-muted-foreground shrink-0">{unitLabel}</span>
+    </div>
+  );
+}
+
 function NoteFormattingSettings() {
   const { t } = useTranslation();
   const autoGenerateNoteTitle = useSettingsStore((s) => s.autoGenerateNoteTitle);
@@ -1306,6 +1365,10 @@ export default function SettingsPage({
     setAudioCuesEnabled,
     pauseMediaOnDictation,
     setPauseMediaOnDictation,
+    pauseMediaStartDelayMs,
+    setPauseMediaStartDelayMs,
+    pauseMediaResumeDelayMs,
+    setPauseMediaResumeDelayMs,
     showTranscriptionPreview,
     setShowTranscriptionPreview,
     autoPasteEnabled,
@@ -2861,6 +2924,42 @@ export default function SettingsPage({
                     <Toggle checked={pauseMediaOnDictation} onChange={setPauseMediaOnDictation} />
                   </SettingsRow>
                 </SettingsPanelRow>
+                {pauseMediaOnDictation && (
+                  <>
+                    <SettingsPanelRow>
+                      <SettingsRow
+                        label={t("settingsPage.general.soundEffects.pauseMediaStartDelay")}
+                        description={t(
+                          "settingsPage.general.soundEffects.pauseMediaStartDelayDescription"
+                        )}
+                      >
+                        <PauseMediaDelayInput
+                          ariaLabel={t("settingsPage.general.soundEffects.pauseMediaStartDelay")}
+                          value={pauseMediaStartDelayMs}
+                          limits={PAUSE_MEDIA_START_DELAY_LIMITS}
+                          unitLabel={t("settingsPage.general.soundEffects.delayUnitMs")}
+                          onChange={setPauseMediaStartDelayMs}
+                        />
+                      </SettingsRow>
+                    </SettingsPanelRow>
+                    <SettingsPanelRow>
+                      <SettingsRow
+                        label={t("settingsPage.general.soundEffects.pauseMediaResumeDelay")}
+                        description={t(
+                          "settingsPage.general.soundEffects.pauseMediaResumeDelayDescription"
+                        )}
+                      >
+                        <PauseMediaDelayInput
+                          ariaLabel={t("settingsPage.general.soundEffects.pauseMediaResumeDelay")}
+                          value={pauseMediaResumeDelayMs}
+                          limits={PAUSE_MEDIA_RESUME_DELAY_LIMITS}
+                          unitLabel={t("settingsPage.general.soundEffects.delayUnitMs")}
+                          onChange={setPauseMediaResumeDelayMs}
+                        />
+                      </SettingsRow>
+                    </SettingsPanelRow>
+                  </>
+                )}
               </SettingsPanel>
             </div>
 

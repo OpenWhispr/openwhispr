@@ -162,6 +162,11 @@ export const useAudioRecording = (toast, options = {}) => {
   const preparationGenerationRef = useRef(0);
   const dictationErrorGenerationRef = useRef(0);
   const wasRecordingRef = useRef(false);
+  const mediaResumeTimerRef = useRef(null);
+  const mediaHeldPausedRef = useRef(false);
+  const mediaPauseGenerationRef = useRef(0);
+  const mediaStartDelayAbortRef = useRef(null);
+  const preStartPauseAttemptedRef = useRef(false);
   const pastesInFlightRef = useRef(0);
   const clipboardNoticeShownRef = useRef(false);
   const wasMicUnavailableRef = useRef(false);
@@ -299,6 +304,103 @@ export const useAudioRecording = (toast, options = {}) => {
     [t, toast]
   );
 
+  const clearPendingMediaResume = useCallback(() => {
+    if (mediaResumeTimerRef.current !== null) {
+      clearTimeout(mediaResumeTimerRef.current);
+      mediaResumeTimerRef.current = null;
+      return true;
+    }
+    return false;
+  }, []);
+
+  const resumeMediaImmediately = useCallback(() => {
+    clearPendingMediaResume();
+    mediaPauseGenerationRef.current += 1;
+    mediaHeldPausedRef.current = false;
+    window.electronAPI?.resumeMediaPlayback?.();
+  }, [clearPendingMediaResume]);
+
+  const scheduleMediaResume = useCallback(() => {
+    const delayMs = Math.max(0, Number(getSettings().pauseMediaResumeDelayMs) || 0);
+    clearPendingMediaResume();
+    if (delayMs > 0) {
+      mediaResumeTimerRef.current = setTimeout(() => {
+        mediaResumeTimerRef.current = null;
+        mediaPauseGenerationRef.current += 1;
+        mediaHeldPausedRef.current = false;
+        window.electronAPI?.resumeMediaPlayback?.();
+      }, delayMs);
+      return;
+    }
+    mediaPauseGenerationRef.current += 1;
+    mediaHeldPausedRef.current = false;
+    window.electronAPI?.resumeMediaPlayback?.();
+  }, [clearPendingMediaResume]);
+
+  const pauseMediaFireAndForget = useCallback(() => {
+    const pauseGen = ++mediaPauseGenerationRef.current;
+    mediaHeldPausedRef.current = true;
+    try {
+      const result = window.electronAPI?.pauseMediaPlayback?.();
+      if (result === false) {
+        if (pauseGen === mediaPauseGenerationRef.current) {
+          mediaHeldPausedRef.current = false;
+        }
+        return;
+      }
+      if (result && typeof result.then === "function") {
+        result
+          .then((paused) => {
+            if (pauseGen === mediaPauseGenerationRef.current && paused === false) {
+              mediaHeldPausedRef.current = false;
+            }
+          })
+          .catch(() => {
+            if (pauseGen === mediaPauseGenerationRef.current) {
+              mediaHeldPausedRef.current = false;
+            }
+          });
+      }
+    } catch {
+      if (pauseGen === mediaPauseGenerationRef.current) {
+        mediaHeldPausedRef.current = false;
+      }
+    }
+  }, []);
+
+  const pauseMediaBeforeStart = useCallback(async () => {
+    const pauseGen = ++mediaPauseGenerationRef.current;
+    try {
+      const paused = Boolean(await window.electronAPI?.pauseMediaPlayback?.());
+      if (paused && pauseGen === mediaPauseGenerationRef.current) {
+        mediaHeldPausedRef.current = true;
+        return true;
+      }
+      return false;
+    } catch (error) {
+      logger.warn("Media pause before start failed", { error: error?.message });
+      return false;
+    }
+  }, []);
+
+  const waitAbortableMediaStartDelay = useCallback((delayMs) => {
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (completed) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (mediaStartDelayAbortRef.current === abort) {
+          mediaStartDelayAbortRef.current = null;
+        }
+        resolve(completed);
+      };
+      const abort = () => finish(false);
+      mediaStartDelayAbortRef.current = abort;
+      const timer = setTimeout(() => finish(true), delayMs);
+    });
+  }, []);
+
   const performStartRecording = useCallback(
     async ({ voiceAgentRequested = false, translationRequested = false } = {}) => {
       if (startLockRef.current) return false;
@@ -306,7 +408,9 @@ export const useAudioRecording = (toast, options = {}) => {
       startLockRef.current = true;
       stopRequestedDuringStartRef.current = false;
       pushForceStoppedRef.current = false;
+      preStartPauseAttemptedRef.current = false;
       let recordingStarted = false;
+      let mediaOwnedByThisStart = false;
       const manager = audioManagerRef.current;
       let attempt = null;
       try {
@@ -359,11 +463,30 @@ export const useAudioRecording = (toast, options = {}) => {
             return false;
         }
 
-        // Both routes reuse the prepared mic. Batch dictation buffers pre-roll
-        // once audio arrives, and streaming starts collecting PCM in its worklet.
-        void Promise.resolve(manager.prepareMicCapture?.())
-          .catch((error) => logger.warn("Mic preparation failed", { error: error?.message }))
-          .finally(() => reportManagerLifecycle(manager, attempt));
+        // Cancel any pending delayed resume from a prior dictation before mic
+        // open so media does not briefly unpause mid-start, and carry ownership
+        // forward so MediaPlayer._didPause is never wiped by a redundant pause.
+        if (clearPendingMediaResume() && mediaHeldPausedRef.current) {
+          mediaOwnedByThisStart = true;
+        }
+
+        const { pauseMediaOnDictation, pauseMediaStartDelayMs } = getSettings();
+        const startDelayMs = pauseMediaOnDictation
+          ? Math.max(0, Number(pauseMediaStartDelayMs) || 0)
+          : 0;
+        const needsPreStartPause = startDelayMs > 0 && !mediaHeldPausedRef.current;
+
+        const beginMicPreparation = () => {
+          // Both routes reuse the prepared mic. Batch dictation buffers pre-roll
+          // once audio arrives, and streaming starts collecting PCM in its worklet.
+          void Promise.resolve(manager.prepareMicCapture?.())
+            .catch((error) => logger.warn("Mic preparation failed", { error: error?.message }))
+            .finally(() => reportManagerLifecycle(manager, attempt));
+        };
+
+        if (!needsPreStartPause) {
+          beginMicPreparation();
+        }
 
         // The floating dictation panel never takes focus, so the foreground app
         // is still the user's actual editing target here. Refresh it for
@@ -376,6 +499,24 @@ export const useAudioRecording = (toast, options = {}) => {
           logger.warn("Failed to refresh dictation target", { error: error?.message });
         }
         if (!current()) return false;
+
+        if (needsPreStartPause) {
+          if (stopRequestedDuringStartRef.current) return false;
+          preStartPauseAttemptedRef.current = true;
+          const paused = await pauseMediaBeforeStart();
+          if (paused) {
+            mediaOwnedByThisStart = true;
+            // Discard any pre-roll opened before media paused so residual
+            // playback never bleeds into the opening of the recording.
+            manager.cancelPreparedMicCapture?.();
+            if (!current() || stopRequestedDuringStartRef.current) return false;
+            const delayCompleted = await waitAbortableMediaStartDelay(startDelayMs);
+            if (!delayCompleted || !current() || stopRequestedDuringStartRef.current) return false;
+          } else if (!current() || stopRequestedDuringStartRef.current) {
+            return false;
+          }
+          beginMicPreparation();
+        }
 
         demoKindRef.current = getOnboardingDemoKind(voiceAgentRequested);
         audioManagerRef.current.setVoiceAgentRequested(voiceAgentRequested);
@@ -492,8 +633,12 @@ export const useAudioRecording = (toast, options = {}) => {
           didStart &&
           audioManagerRef.current.getState().isRecording
         ) {
-          if (getSettings().pauseMediaOnDictation) {
-            window.electronAPI?.pauseMediaPlayback?.();
+          if (
+            getSettings().pauseMediaOnDictation &&
+            !mediaHeldPausedRef.current &&
+            !preStartPauseAttemptedRef.current
+          ) {
+            pauseMediaFireAndForget();
           }
           window.electronAPI?.registerCancelHotkey?.("Escape");
           void playStartCue();
@@ -504,11 +649,21 @@ export const useAudioRecording = (toast, options = {}) => {
         startLockRef.current = false;
         startEffectsOnReportRef.current = false;
         startCuePendingRef.current = false;
+        preStartPauseAttemptedRef.current = false;
+        mediaStartDelayAbortRef.current = null;
         // A stop that landed mid-start set isStopping expecting the started
         // recording's state change to clear it; if the recording never began,
         // no state change will ever arrive.
         if (stopRequestedDuringStartRef.current && !recordingStarted) setIsStopping(false);
         stopRequestedDuringStartRef.current = false;
+        if (
+          mediaOwnedByThisStart &&
+          mediaHeldPausedRef.current &&
+          mediaResumeTimerRef.current === null &&
+          !manager?.getState?.().isRecording
+        ) {
+          resumeMediaImmediately();
+        }
         if (!recordingStarted) {
           setIsPreparing(false);
           setIsAssistantVoice(false);
@@ -517,13 +672,26 @@ export const useAudioRecording = (toast, options = {}) => {
         if (manager) reportManagerLifecycle(manager, attempt ?? recordingAttemptRef.current);
       }
     },
-    [t, toast, dismissDictationError, reserveRecording, reportManagerLifecycle, showCloudLimitPill]
+    [
+      t,
+      toast,
+      dismissDictationError,
+      reserveRecording,
+      reportManagerLifecycle,
+      showCloudLimitPill,
+      clearPendingMediaResume,
+      resumeMediaImmediately,
+      pauseMediaFireAndForget,
+      pauseMediaBeforeStart,
+      waitAbortableMediaStartDelay,
+    ]
   );
 
   const performStopRecording = useCallback(async () => {
     if (startLockRef.current) {
       if (stopRequestedDuringStartRef.current) return true;
       stopRequestedDuringStartRef.current = true;
+      mediaStartDelayAbortRef.current?.();
       setIsPreparing(false);
       setIsStopping(true);
       const manager = audioManagerRef.current;
@@ -827,7 +995,11 @@ export const useAudioRecording = (toast, options = {}) => {
           !stopRequestedDuringStartRef.current
         ) {
           if (getSettings().pauseMediaOnDictation) {
-            window.electronAPI?.pauseMediaPlayback?.();
+            clearPendingMediaResume();
+            if (!mediaHeldPausedRef.current && !preStartPauseAttemptedRef.current) {
+              pauseMediaFireAndForget();
+            }
+            preStartPauseAttemptedRef.current = false;
           }
           window.electronAPI?.registerCancelHotkey?.("Escape");
           if (startCuePendingRef.current) {
@@ -842,9 +1014,14 @@ export const useAudioRecording = (toast, options = {}) => {
         }
         if (!isRecording) {
           window.electronAPI?.unregisterCancelHotkey?.();
-          // Resume media the instant recording ends, not after transcription.
-          if (wasRecordingRef.current && getSettings().pauseMediaOnDictation) {
-            window.electronAPI?.resumeMediaPlayback?.();
+          // Resume media when recording ends (optionally delayed), not after transcription.
+          const resumeDelayMs = Math.max(0, Number(getSettings().pauseMediaResumeDelayMs) || 0);
+          if (
+            wasRecordingRef.current &&
+            (mediaHeldPausedRef.current ||
+              (resumeDelayMs === 0 && getSettings().pauseMediaOnDictation))
+          ) {
+            scheduleMediaResume();
           }
         }
         wasRecordingRef.current = isRecording;
@@ -917,8 +1094,14 @@ export const useAudioRecording = (toast, options = {}) => {
             technicalDetails: error?.technicalDetails,
           });
         }
-        if (getSettings().pauseMediaOnDictation) {
-          window.electronAPI?.resumeMediaPlayback?.();
+        if (mediaResumeTimerRef.current === null) {
+          const resumeDelayMs = Math.max(0, Number(getSettings().pauseMediaResumeDelayMs) || 0);
+          if (
+            mediaHeldPausedRef.current ||
+            (resumeDelayMs === 0 && getSettings().pauseMediaOnDictation)
+          ) {
+            scheduleMediaResume();
+          }
         }
       },
       onNoAudio: () => {
@@ -930,8 +1113,14 @@ export const useAudioRecording = (toast, options = {}) => {
           message: t("hooks.audioRecording.noAudio.title"),
         });
         window.electronAPI?.hideDictationPreview?.();
-        if (getSettings().pauseMediaOnDictation) {
-          window.electronAPI?.resumeMediaPlayback?.();
+        if (mediaResumeTimerRef.current === null) {
+          const resumeDelayMs = Math.max(0, Number(getSettings().pauseMediaResumeDelayMs) || 0);
+          if (
+            mediaHeldPausedRef.current ||
+            (resumeDelayMs === 0 && getSettings().pauseMediaOnDictation)
+          ) {
+            scheduleMediaResume();
+          }
         }
         showDictationError({
           title: t("hooks.audioRecording.noAudio.title"),
@@ -1432,6 +1621,7 @@ export const useAudioRecording = (toast, options = {}) => {
       const attempt = recordingAttemptRef.current;
       if (!attempt || attempt.abandoned || attempt.sameOwner()) return;
       attempt.abandoned = true;
+      mediaStartDelayAbortRef.current?.();
       const manager = audioManagerRef.current;
       const state = manager.getState();
       if (state.isProcessing) {
@@ -1579,6 +1769,7 @@ export const useAudioRecording = (toast, options = {}) => {
     const disposeCancelPreparation = window.electronAPI.onCancelDictationPreparation?.(() => {
       preparationGenerationRef.current += 1;
       if (recordingAttemptRef.current) recordingAttemptRef.current.abandoned = true;
+      mediaStartDelayAbortRef.current?.();
       setIsPreparing(false);
       audioManagerRef.current?.cancelPreparedMicCapture?.();
       if (audioManagerRef.current) reportManagerLifecycle(audioManagerRef.current);
@@ -1601,6 +1792,7 @@ export const useAudioRecording = (toast, options = {}) => {
     return () => {
       preparationGenerationRef.current += 1;
       if (recordingAttemptRef.current) recordingAttemptRef.current.abandoned = true;
+      mediaStartDelayAbortRef.current?.();
       unsubscribePolicy();
       unsubscribeAuthBoundary();
       window.removeEventListener("storage", onFourierPreferenceChange);
@@ -1623,12 +1815,20 @@ export const useAudioRecording = (toast, options = {}) => {
       }
       // cleanup() ends a recording without reporting it, so nothing else releases
       // these, and the next start would read as a repeat of this recording.
-      if (wasRecordingRef.current) {
+      const hadPendingResume = mediaResumeTimerRef.current !== null;
+      const wasRecording = wasRecordingRef.current;
+      if (wasRecording) {
         wasRecordingRef.current = false;
         window.electronAPI?.unregisterCancelHotkey?.();
-        if (getSettings().pauseMediaOnDictation) {
-          window.electronAPI?.resumeMediaPlayback?.();
-        }
+      }
+      if (
+        hadPendingResume ||
+        mediaHeldPausedRef.current ||
+        (wasRecording && getSettings().pauseMediaOnDictation)
+      ) {
+        resumeMediaImmediately();
+      } else {
+        clearPendingMediaResume();
       }
     };
   }, [
@@ -1642,6 +1842,10 @@ export const useAudioRecording = (toast, options = {}) => {
     reportManagerLifecycle,
     reserveRecording,
     showCloudLimitPill,
+    clearPendingMediaResume,
+    resumeMediaImmediately,
+    scheduleMediaResume,
+    pauseMediaFireAndForget,
     t,
   ]);
 
@@ -1649,13 +1853,18 @@ export const useAudioRecording = (toast, options = {}) => {
     if (audioManagerRef.current) {
       preparationGenerationRef.current += 1;
       if (recordingAttemptRef.current) recordingAttemptRef.current.abandoned = true;
+      mediaStartDelayAbortRef.current?.();
       setIsPreparing(false);
       setIsStopping(false);
       audioManagerRef.current.cancelPreparedMicCapture?.();
       window.electronAPI?.unregisterCancelHotkey?.();
       const state = audioManagerRef.current.getState();
-      if (getSettings().pauseMediaOnDictation) {
-        window.electronAPI?.resumeMediaPlayback?.();
+      if (
+        getSettings().pauseMediaOnDictation ||
+        mediaHeldPausedRef.current ||
+        mediaResumeTimerRef.current !== null
+      ) {
+        resumeMediaImmediately();
       }
       // A streaming start in its mic-open phase is not yet `isStreaming`;
       // only the streaming cancel knows how to abandon it.
@@ -1667,7 +1876,7 @@ export const useAudioRecording = (toast, options = {}) => {
       return cancelled;
     }
     return false;
-  }, [reportManagerLifecycle]);
+  }, [reportManagerLifecycle, resumeMediaImmediately]);
 
   const cancelProcessing = useCallback(() => {
     if (audioManagerRef.current) {

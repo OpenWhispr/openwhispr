@@ -342,6 +342,19 @@ function snapMeetingMicChannel(value: number): MeetingMicChannel {
   return value === 1 ? 1 : 0;
 }
 
+export const PAUSE_MEDIA_START_DELAY_LIMITS = { min: 0, max: 3000, step: 100 } as const;
+export const PAUSE_MEDIA_RESUME_DELAY_LIMITS = { min: 0, max: 5000, step: 100 } as const;
+
+export function clampPauseMediaDelayMs(
+  value: unknown,
+  limits: { readonly min: number; readonly max: number }
+): number {
+  if (value === null || value === undefined || value === "") return 0;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(Math.min(limits.max, Math.max(limits.min, n)));
+}
+
 const SHARED_HINTS_KEY = "sharedDictionaryHints";
 // workspaceStore's ACTIVE_WORKSPACE_KEY. Not imported, so this store stays off
 // the workspace service's import graph.
@@ -634,6 +647,8 @@ const ARRAY_SETTINGS = new Set([
 const NUMERIC_SETTINGS = new Set([
   "micWarmHoldSeconds",
   "meetingMicChannel",
+  "pauseMediaStartDelayMs",
+  "pauseMediaResumeDelayMs",
   "audioRetentionDays",
   "transcriptRetentionDays",
   "whisperVadThreshold",
@@ -1218,6 +1233,8 @@ export interface SettingsState
   isSignedIn: boolean;
   audioCuesEnabled: boolean;
   pauseMediaOnDictation: boolean;
+  pauseMediaStartDelayMs: number;
+  pauseMediaResumeDelayMs: number;
   floatingIconAutoHide: boolean;
   startMinimized: boolean;
   gcalAccounts: CalendarAccount[];
@@ -1572,6 +1589,8 @@ export interface SettingsState
   setSaveDiscardedTranscriptions: (value: boolean) => void;
   setAudioCuesEnabled: (value: boolean) => void;
   setPauseMediaOnDictation: (value: boolean) => void;
+  setPauseMediaStartDelayMs: (ms: number) => void;
+  setPauseMediaResumeDelayMs: (ms: number) => void;
   setFloatingIconAutoHide: (enabled: boolean) => void;
   setStartMinimized: (enabled: boolean) => void;
   setGcalAccounts: (accounts: CalendarAccount[]) => void;
@@ -2045,6 +2064,14 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   saveDiscardedTranscriptions: readBoolean("saveDiscardedTranscriptions", false),
   audioCuesEnabled: readBoolean("audioCuesEnabled", true),
   pauseMediaOnDictation: readBoolean("pauseMediaOnDictation", false),
+  pauseMediaStartDelayMs: clampPauseMediaDelayMs(
+    readNumber("pauseMediaStartDelayMs", 0),
+    PAUSE_MEDIA_START_DELAY_LIMITS
+  ),
+  pauseMediaResumeDelayMs: clampPauseMediaDelayMs(
+    readNumber("pauseMediaResumeDelayMs", 0),
+    PAUSE_MEDIA_RESUME_DELAY_LIMITS
+  ),
   floatingIconAutoHide: readBoolean("floatingIconAutoHide", false),
   startMinimized: readBoolean("startMinimized", false),
   notificationsEnabled: readBoolean("notificationsEnabled", true),
@@ -2864,6 +2891,16 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setSaveDiscardedTranscriptions: createBooleanSetter("saveDiscardedTranscriptions"),
   setAudioCuesEnabled: createBooleanSetter("audioCuesEnabled"),
   setPauseMediaOnDictation: createBooleanSetter("pauseMediaOnDictation"),
+  setPauseMediaStartDelayMs: (value: number) => {
+    const clamped = clampPauseMediaDelayMs(value, PAUSE_MEDIA_START_DELAY_LIMITS);
+    if (isBrowser) localStorage.setItem("pauseMediaStartDelayMs", String(clamped));
+    set({ pauseMediaStartDelayMs: clamped });
+  },
+  setPauseMediaResumeDelayMs: (value: number) => {
+    const clamped = clampPauseMediaDelayMs(value, PAUSE_MEDIA_RESUME_DELAY_LIMITS);
+    if (isBrowser) localStorage.setItem("pauseMediaResumeDelayMs", String(clamped));
+    set({ pauseMediaResumeDelayMs: clamped });
+  },
 
   setFloatingIconAutoHide: (enabled: boolean) => {
     if (get().floatingIconAutoHide === enabled) return;
@@ -4941,6 +4978,10 @@ export async function initializeSettings(): Promise<void> {
         value = snapMicWarmHold(parsed);
       } else if (key === "meetingMicChannel") {
         value = snapMeetingMicChannel(parsed);
+      } else if (key === "pauseMediaStartDelayMs") {
+        value = clampPauseMediaDelayMs(parsed, PAUSE_MEDIA_START_DELAY_LIMITS);
+      } else if (key === "pauseMediaResumeDelayMs") {
+        value = clampPauseMediaDelayMs(parsed, PAUSE_MEDIA_RESUME_DELAY_LIMITS);
       } else {
         value = parsed;
       }

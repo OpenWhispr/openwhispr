@@ -2824,10 +2824,15 @@
         "title": "Mikrofon"
       },
       "soundEffects": {
+        "delayUnitMs": "ms",
         "dictationSounds": "Diktat-Signaltöne",
         "dictationSoundsDescription": "Ton abspielen, wenn die Aufnahme startet und stoppt",
         "pauseMedia": "Medien pausieren",
         "pauseMediaDescription": "Musik beim Starten der Diktat automatisch pausieren",
+        "pauseMediaResumeDelay": "Fortsetzungsverzögerung",
+        "pauseMediaResumeDelayDescription": "Nach dem Stoppen des Diktats warten, bevor Medien fortgesetzt werden",
+        "pauseMediaStartDelay": "Startverzögerung",
+        "pauseMediaStartDelayDescription": "Nach dem Pausieren der Medien kurz warten, bevor das Diktat startet, um Audioüberlagerung zu vermeiden",
         "title": "Soundeffekte"
       },
       "notifications": {
