@@ -9,6 +9,7 @@ import {
 } from '@/lib/mobileProviders';
 import type { TranscriptionProvider, TranscriptionRequest, TextInferenceSnapshot } from '@/types';
 import { isLocalModelKey, type LocalModelKey } from '@/lib/localModelCatalog';
+import { isLocalCleanupOptionKey, type LocalCleanupOptionKey } from '@/lib/localCleanupCatalog';
 import { cloudAccessFor, unsetSelection, workflowSelection } from '@/lib/aiWorkflows';
 import type { CloudAccess } from '@/lib/inferenceModes';
 
@@ -22,6 +23,13 @@ export function getInferenceSelection(scope: InferenceScope): InferenceSelection
 export function getPickedLocalModel(scope: 'dictation' | 'upload'): LocalModelKey | undefined {
   const selection = getInferenceSelection(scope);
   return selection?.mode === 'local' && isLocalModelKey(selection.modelId)
+    ? selection.modelId
+    : undefined;
+}
+
+export function getPickedLocalCleanupModel(): LocalCleanupOptionKey | undefined {
+  const selection = getInferenceSelection('cleanup');
+  return selection?.mode === 'local' && isLocalCleanupOptionKey(selection.modelId)
     ? selection.modelId
     : undefined;
 }
@@ -136,7 +144,13 @@ export function snapshotTextInference(
       scope === 'cleanup' &&
       (cleanupMode === 'local' || (cleanupMode === 'openwhispr' && cloudAccess !== 'account'))
     ) {
-      result[routeKey] = { mode: 'local', scope };
+      result[routeKey] = {
+        mode: 'local',
+        scope,
+        ...(selection?.mode === 'local' && isLocalCleanupOptionKey(selection.modelId)
+          ? { modelId: selection.modelId }
+          : {}),
+      };
     } else if (!selection && provider === 'byok') {
       result[errorKey] =
         `Choose ${scope === 'agent' ? 'a voice assistant' : 'a cleanup'} provider in AI Models. Your raw transcript is saved.`;

@@ -666,18 +666,15 @@ describe('withKeyboardExtension mods', () => {
       .map((productRef: string) => unquote(products[productRef]?.productName));
   }
 
-  const FLUIDAUDIO_URL = 'https://github.com/FluidInference/FluidAudio.git';
-
-  it('links FluidAudio into the keyboard', async () => {
+  it('links local patched FluidAudio into the keyboard', async () => {
     const project = await runXcodeprojModRoundTrip(
       tempDir('kb-plugin-fluid-'),
       parseProject(FIXTURE),
     );
 
-    const packages = entries(project, 'XCRemoteSwiftPackageReference');
+    const packages = entries(project, 'XCLocalSwiftPackageReference');
     expect(packages).toHaveLength(1);
-    expect(unquote(packages[0].repositoryURL)).toBe(FLUIDAUDIO_URL);
-    expect(packages[0].requirement).toEqual({ kind: 'exactVersion', version: '0.15.4' });
+    expect(unquote(packages[0].relativePath)).toBe('.vendor/FluidAudio');
     expect(keyboardLinkedProducts(project, KEYBOARD_TARGET)).toEqual(['FluidAudio']);
     expect(keyboardLinkedProducts(project, APP_TARGET)).toEqual([]);
   });
@@ -687,16 +684,10 @@ describe('withKeyboardExtension mods', () => {
       tempDir('kb-plugin-ios17-'),
       parseProject(FIXTURE),
     );
-    const checkouts = '${PROJECT_DERIVED_DATA_DIR}/SourcePackages/checkouts/FluidAudio/Sources';
+    const checkouts = '${PROJECT_DIR}/.vendor/FluidAudio/Sources';
 
     for (const settings of buildSettingsOf(project, KEYBOARD_TARGET)) {
       expect(unquote(settings.IPHONEOS_DEPLOYMENT_TARGET)).toBe('17.0');
-      // Defined by cocoapods-spm's Pods xcconfigs only, which the keyboard doesn't use.
-      expect(unquote(settings.PROJECT_DERIVED_DATA_DIR)).toBe(
-        '${BUILD_ROOT}/../..${BUILD_ROOT_TO_DERIVED_DATA_SUFFIX_${ACTION}}',
-      );
-      expect(unquote(settings.BUILD_ROOT_TO_DERIVED_DATA_SUFFIX_archive)).toBe('/../../..');
-      expect(unquote(settings.BUILD_ROOT_TO_DERIVED_DATA_SUFFIX_install)).toBe('/../../..');
       expect(String(settings.OTHER_LDFLAGS)).toContain('-lc++');
       expect(unquote(settings.SWIFT_ACTIVE_COMPILATION_CONDITIONS)).toBe(
         '$(inherited) OPENWHISPR_KEYBOARD_EXTENSION',
@@ -715,7 +706,7 @@ describe('withKeyboardExtension mods', () => {
     const once = await runXcodeprojModRoundTrip(root, appOnlyProject());
     const twice = await runXcodeprojModRoundTrip(root, once);
 
-    expect(entries(twice, 'XCRemoteSwiftPackageReference')).toHaveLength(1);
+    expect(entries(twice, 'XCLocalSwiftPackageReference')).toHaveLength(1);
     expect(entries(twice, 'XCSwiftPackageProductDependency')).toHaveLength(1);
     expect(keyboardLinkedProducts(twice, keyboardTargetUuid(twice)!)).toEqual(['FluidAudio']);
   });

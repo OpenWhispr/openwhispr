@@ -110,9 +110,8 @@ export class LocalParakeetService {
     if (!(await ParakeetASR.isModelDownloaded(options.version))) {
       // Message must satisfy isLocalModelMissingError so the Home screen's
       // download-or-cloud-once fallback prompt keeps working.
-      throw new Error(
-        `Model "Parakeet ${options.version}" is not available. Please download it first from Settings.`,
-      );
+      const label = options.version === 'ribbon-1' ? 'Ribbon 1' : `Parakeet ${options.version}`;
+      throw new Error(`Model "${label}" is not available. Please download it first from Settings.`);
     }
 
     return this.runExclusive(async () => {

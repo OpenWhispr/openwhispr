@@ -11,6 +11,7 @@ const {
   deriveAppGroupId,
   resolveOpenWhisprEnvironment,
 } = require('../../config/openwhispr-environments');
+const { VENDOR_RELATIVE_PATH } = require('../../scripts/ensure-patched-fluidaudio');
 
 const EXTENSION_NAME = 'OpenWhisprKeyboard';
 const EXTENSION_BUNDLE_ID_SUFFIX = 'keyboard';
@@ -70,26 +71,14 @@ const BUILD_PHASE_ISA = {
   Frameworks: 'PBXFrameworksBuildPhase',
 };
 
-// Local dictation runs Parakeet through FluidAudio inside the keyboard. The app already gets
-// the same package through cocoapods-spm (plugins/speaker-diarization), which declares it in
-// Pods.xcodeproj only, so this reference in the app project must name the identical URL and
-// exact version: Xcode resolves both to one checkout in the workspace.
+// Local dictation runs Parakeet and Ribbon 1 through patched FluidAudio 0.18.5 inside the keyboard.
+// The app already gets the exact same local checkout through cocoapods-spm (plugins/speaker-diarization),
+// so this local package reference points to the same `.vendor/FluidAudio` path in ios/.
 const FLUIDAUDIO = {
-  repositoryURL: 'https://github.com/FluidInference/FluidAudio.git',
-  version: '0.15.4',
+  relativePath: VENDOR_RELATIVE_PATH,
   product: 'FluidAudio',
 };
-// cocoapods-spm checks packages out here (SOURCE_PACKAGES_CHECKOUTS_DIR in the Pods xcconfigs).
-// PROJECT_DERIVED_DATA_DIR isn't an Xcode setting: cocoapods-spm defines it in those xcconfigs,
-// which the keyboard doesn't include, so the keyboard defines it the same way. The archive and
-// install suffixes step out of the deeper build root those actions use.
-const DERIVED_DATA_SETTINGS = {
-  PROJECT_DERIVED_DATA_DIR: '"${BUILD_ROOT}/../..${BUILD_ROOT_TO_DERIVED_DATA_SUFFIX_${ACTION}}"',
-  BUILD_ROOT_TO_DERIVED_DATA_SUFFIX_archive: '"/../../.."',
-  BUILD_ROOT_TO_DERIVED_DATA_SUFFIX_install: '"/../../.."',
-};
-const FLUIDAUDIO_SOURCES =
-  '${PROJECT_DERIVED_DATA_DIR}/SourcePackages/checkouts/FluidAudio/Sources';
+const FLUIDAUDIO_SOURCES = `\${PROJECT_DIR}/${VENDOR_RELATIVE_PATH}/Sources`;
 // FluidAudio's module built for the app sits in the same products folder, but its two C
 // helper modules aren't on the keyboard's search path without these maps.
 const FLUIDAUDIO_SWIFT_FLAGS = ['FastClusterWrapper', 'MachTaskSelfWrapper']
@@ -464,30 +453,29 @@ function addReference(list, value, comment) {
   }
 }
 
-// One package reference on the project, one product dependency on the keyboard target and
+// One local package reference on the project, one product dependency on the keyboard target and
 // one Frameworks build file for it, reused on every later prebuild.
 function linkFluidAudio(xcodeProject, targetUuid) {
   const project = xcodeProject.getFirstProject().firstProject;
   const packageUuid =
     findObjectUuid(
       xcodeProject,
-      'XCRemoteSwiftPackageReference',
-      (entry) => unquote(entry?.repositoryURL) === FLUIDAUDIO.repositoryURL,
+      'XCLocalSwiftPackageReference',
+      (entry) => unquote(entry?.relativePath) === FLUIDAUDIO.relativePath,
     ) ||
     addObject(
       xcodeProject,
-      'XCRemoteSwiftPackageReference',
+      'XCLocalSwiftPackageReference',
       {
-        repositoryURL: `"${FLUIDAUDIO.repositoryURL}"`,
-        requirement: { kind: 'exactVersion', version: FLUIDAUDIO.version },
+        relativePath: `"${FLUIDAUDIO.relativePath}"`,
       },
-      `XCRemoteSwiftPackageReference "${FLUIDAUDIO.product}"`,
+      `XCLocalSwiftPackageReference "${FLUIDAUDIO.relativePath}"`,
     );
   project.packageReferences = project.packageReferences || [];
   addReference(
     project.packageReferences,
     packageUuid,
-    `XCRemoteSwiftPackageReference "${FLUIDAUDIO.product}"`,
+    `XCLocalSwiftPackageReference "${FLUIDAUDIO.relativePath}"`,
   );
 
   const productUuid =
@@ -502,7 +490,7 @@ function linkFluidAudio(xcodeProject, targetUuid) {
       'XCSwiftPackageProductDependency',
       {
         package: packageUuid,
-        package_comment: `XCRemoteSwiftPackageReference "${FLUIDAUDIO.product}"`,
+        package_comment: `XCLocalSwiftPackageReference "${FLUIDAUDIO.relativePath}"`,
         productName: FLUIDAUDIO.product,
       },
       FLUIDAUDIO.product,
@@ -599,7 +587,6 @@ function withKeyboardExtension(config) {
       // Marks the real keyboard target, so KeyboardParakeetTranscriber.swift fails the build when
       // FluidAudio isn't linked; the swiftc test harnesses compile the same sources without it.
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: '"$(inherited) OPENWHISPR_KEYBOARD_EXTENSION"',
-      ...DERIVED_DATA_SETTINGS,
       SKIP_INSTALL: 'YES',
       CODE_SIGN_STYLE: 'Manual',
       GENERATE_INFOPLIST_FILE: 'NO',

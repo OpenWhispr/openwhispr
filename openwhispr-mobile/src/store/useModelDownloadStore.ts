@@ -2,13 +2,23 @@ import { create } from 'zustand';
 import * as FileSystem from 'expo-file-system/legacy';
 import { LocalWhisperService } from '../services/transcription/LocalWhisperService';
 import { LocalParakeetService } from '../services/transcription/LocalParakeetService';
+import { LocalCohereService } from '../services/transcription/LocalCohereService';
+import { LocalCleanupModelService } from '../services/reasoning/LocalCleanupModelService';
 import { LOCAL_MODEL_SIZE_BYTES, type LocalModelKey } from '../lib/localModelCatalog';
+import {
+  isLocalCleanupModelKey,
+  LOCAL_CLEANUP_MODEL_SPECS,
+  type LocalCleanupModelKey,
+} from '../lib/localCleanupCatalog';
+import { parakeetVersionForLocalModelKey } from '../services/transcription/localEngine';
 import { useConfigStore } from './useConfigStore';
 
 export type { LocalModelKey } from '../lib/localModelCatalog';
+export type { LocalCleanupModelKey } from '../lib/localCleanupCatalog';
+export type DownloadableModelKey = LocalModelKey | LocalCleanupModelKey;
 
-// 'preparing' = Parakeet's post-download load, where CoreML's one-time ANE compile happens.
-// It's part of the download flow on purpose so a dictation tap never pays that wait.
+// 'preparing' = post-download native load (CoreML ANE compile for Ribbon 1 / Parakeet, or ONNX
+// session warm-up for Cohere). Part of the download flow so a dictation tap never pays that wait.
 export type ModelDownloadStatus = 'idle' | 'downloading' | 'preparing' | 'completed' | 'error';
 
 export interface ModelDownloadEntry {
@@ -18,13 +28,13 @@ export interface ModelDownloadEntry {
 }
 
 interface ModelDownloadState {
-  downloads: Record<LocalModelKey, ModelDownloadEntry>;
+  downloads: Record<DownloadableModelKey, ModelDownloadEntry>;
   /** Monotonic counter of finished downloads — a change-signal for readiness refreshes. */
   completedCount: number;
-  startDownload: (key?: LocalModelKey) => Promise<void>;
-  cancelDownload: (key: LocalModelKey) => Promise<void>;
-  cancelActiveDownloads: (except?: LocalModelKey) => Promise<void>;
-  reset: (key?: LocalModelKey) => void;
+  startDownload: (key?: DownloadableModelKey) => Promise<void>;
+  cancelDownload: (key: DownloadableModelKey) => Promise<void>;
+  cancelActiveDownloads: (except?: DownloadableModelKey) => Promise<void>;
+  reset: (key?: DownloadableModelKey) => void;
 }
 
 const idleEntry = (): ModelDownloadEntry => ({ status: 'idle', progress: 0, error: undefined });
@@ -32,10 +42,15 @@ const idleEntry = (): ModelDownloadEntry => ({ status: 'idle', progress: 0, erro
 const isActive = (entry: ModelDownloadEntry): boolean =>
   entry.status === 'downloading' || entry.status === 'preparing';
 
-const idleDownloads = (): Record<LocalModelKey, ModelDownloadEntry> => ({
-  'whisper-base': idleEntry(),
+const idleDownloads = (): Record<DownloadableModelKey, ModelDownloadEntry> => ({
+  'openwhispr-ribbon-1': idleEntry(),
   'parakeet-v2': idleEntry(),
   'parakeet-v3': idleEntry(),
+  'cohere-transcribe-2.0-nano': idleEntry(),
+  'whisper-base': idleEntry(),
+  'openwhispr-text-edit-0.8b-v1-q8_0': idleEntry(),
+  'openwhispr-text-edit-2b-v1-q4_k_m': idleEntry(),
+  'openwhispr-text-edit-4b-v1-q4_k_m': idleEntry(),
 });
 
 // Downloads leave ~20% of the model size as headroom so finishing one doesn't wedge the device
@@ -43,22 +58,27 @@ const idleDownloads = (): Record<LocalModelKey, ModelDownloadEntry> => ({
 const FREE_SPACE_HEADROOM = 0.2;
 
 export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
-  const requestIds: Record<LocalModelKey, number> = {
-    'whisper-base': 0,
+  const requestIds: Record<DownloadableModelKey, number> = {
+    'openwhispr-ribbon-1': 0,
     'parakeet-v2': 0,
     'parakeet-v3': 0,
+    'cohere-transcribe-2.0-nano': 0,
+    'whisper-base': 0,
+    'openwhispr-text-edit-0.8b-v1-q8_0': 0,
+    'openwhispr-text-edit-2b-v1-q4_k_m': 0,
+    'openwhispr-text-edit-4b-v1-q4_k_m': 0,
   };
 
-  const beginRequest = (key: LocalModelKey): number => {
+  const beginRequest = (key: DownloadableModelKey): number => {
     requestIds[key] += 1;
     return requestIds[key];
   };
 
-  const isCurrentRequest = (key: LocalModelKey, requestId: number): boolean =>
+  const isCurrentRequest = (key: DownloadableModelKey, requestId: number): boolean =>
     requestIds[key] === requestId;
 
   const patchEntry = (
-    key: LocalModelKey,
+    key: DownloadableModelKey,
     entry: Partial<ModelDownloadEntry>,
     requestId?: number,
   ): void => {
@@ -68,7 +88,7 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
     }));
   };
 
-  const markCompleted = (key: LocalModelKey, requestId: number): void => {
+  const markCompleted = (key: DownloadableModelKey, requestId: number): void => {
     if (!isCurrentRequest(key, requestId)) return;
     set((state) => ({
       completedCount: state.completedCount + 1,
@@ -77,14 +97,44 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
         [key]: { status: 'completed', progress: 1, error: undefined },
       },
     }));
-    if (key !== 'whisper-base') {
-      // A completed Parakeet download permanently satisfies the "faster model available"
+    if (
+      key === 'openwhispr-ribbon-1' ||
+      key === 'parakeet-v2' ||
+      key === 'parakeet-v3' ||
+      key === 'cohere-transcribe-2.0-nano'
+    ) {
+      // A completed fast local speech download permanently satisfies the "faster model available"
       // nudge — even if the model is later deleted to free space.
       useConfigStore
         .getState()
         .updateConfig({ parakeetUpgradeNudgeDismissedAt: new Date().toISOString() })
         .catch(() => undefined);
     }
+  };
+
+  const checkFreeSpace = async (
+    key: DownloadableModelKey,
+    nominalBytes: number,
+    stagedBytes: number,
+    requestId: number,
+  ): Promise<boolean> => {
+    const requiredBytes =
+      Math.max(nominalBytes - stagedBytes, 0) + nominalBytes * FREE_SPACE_HEADROOM;
+    const freeBytes = await FileSystem.getFreeDiskStorageAsync().catch(() => null);
+    if (!isCurrentRequest(key, requestId)) return false;
+    if (freeBytes !== null && freeBytes < requiredBytes) {
+      const requiredMb = Math.round(requiredBytes / (1024 * 1024));
+      patchEntry(
+        key,
+        {
+          status: 'error',
+          error: `Not enough free space — this model needs about ${requiredMb} MB. Free up storage and try again.`,
+        },
+        requestId,
+      );
+      return false;
+    }
+    return true;
   };
 
   const downloadWhisper = async (key: LocalModelKey, requestId: number): Promise<void> => {
@@ -113,7 +163,7 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
 
   const downloadParakeet = async (
     key: LocalModelKey,
-    version: 'v2' | 'v3',
+    version: 'v2' | 'v3' | 'ribbon-1',
     requestId: number,
   ): Promise<void> => {
     if (!LocalParakeetService.isAvailable()) {
@@ -121,7 +171,7 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
         key,
         {
           status: 'error',
-          error: 'Parakeet needs a native iOS build. Run the app with `npx expo run:ios`.',
+          error: 'This model needs a native iOS build. Run the app with `npx expo run:ios`.',
         },
         requestId,
       );
@@ -130,34 +180,73 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
     patchEntry(key, { status: 'downloading', progress: 0, error: undefined }, requestId);
     try {
       const nominalBytes = LOCAL_MODEL_SIZE_BYTES[key];
-      // Files a previous attempt already staged are reused, so only the rest still needs room.
-      // Demanding the full model size again after one interrupted attempt (up to ~445 MB staged)
-      // would lock a phone with, say, 600 MB free out of ever finishing.
       const stagedBytes = await LocalParakeetService.stagedDownloadBytes(version).catch(() => 0);
-      const requiredBytes =
-        Math.max(nominalBytes - stagedBytes, 0) + nominalBytes * FREE_SPACE_HEADROOM;
-      const freeBytes = await FileSystem.getFreeDiskStorageAsync().catch(() => null);
-      // A cancel that landed during those reads must not be followed by a 445 MB transfer plus
-      // prepare() running behind an idle row.
-      if (!isCurrentRequest(key, requestId)) return;
-      if (freeBytes !== null && freeBytes < requiredBytes) {
-        const requiredMb = Math.round(requiredBytes / (1024 * 1024));
-        patchEntry(
-          key,
-          {
-            status: 'error',
-            error: `Not enough free space — this model needs about ${requiredMb} MB. Free up storage and try again.`,
-          },
-          requestId,
-        );
-        return;
-      }
+      if (!(await checkFreeSpace(key, nominalBytes, stagedBytes, requestId))) return;
 
       await LocalParakeetService.downloadModel(version, (progress) =>
         patchEntry(key, { progress }, requestId),
       );
       patchEntry(key, { status: 'preparing', progress: 1 }, requestId);
       await LocalParakeetService.prepare(version);
+      markCompleted(key, requestId);
+    } catch (error) {
+      patchEntry(key, { status: 'error', error: (error as Error).message }, requestId);
+    }
+  };
+
+  const downloadCohere = async (requestId: number): Promise<void> => {
+    const key: LocalModelKey = 'cohere-transcribe-2.0-nano';
+    if (!LocalCohereService.isAvailable()) {
+      patchEntry(
+        key,
+        {
+          status: 'error',
+          error:
+            'Cohere Transcribe 2 Nano needs a native iOS build. Run the app with `npx expo run:ios`.',
+        },
+        requestId,
+      );
+      return;
+    }
+    patchEntry(key, { status: 'downloading', progress: 0, error: undefined }, requestId);
+    try {
+      const nominalBytes = LOCAL_MODEL_SIZE_BYTES[key];
+      const stagedBytes = await LocalCohereService.stagedDownloadBytes().catch(() => 0);
+      if (!(await checkFreeSpace(key, nominalBytes, stagedBytes, requestId))) return;
+
+      await LocalCohereService.downloadModel((progress) =>
+        patchEntry(key, { progress }, requestId),
+      );
+      patchEntry(key, { status: 'preparing', progress: 1 }, requestId);
+      await LocalCohereService.prepare();
+      markCompleted(key, requestId);
+    } catch (error) {
+      patchEntry(key, { status: 'error', error: (error as Error).message }, requestId);
+    }
+  };
+
+  const downloadCleanup = async (key: LocalCleanupModelKey, requestId: number): Promise<void> => {
+    if (!LocalCleanupModelService.isAvailable()) {
+      patchEntry(
+        key,
+        {
+          status: 'error',
+          error:
+            'On-device cleanup models need a native build. Run the app with `npx expo run:ios`.',
+        },
+        requestId,
+      );
+      return;
+    }
+    patchEntry(key, { status: 'downloading', progress: 0, error: undefined }, requestId);
+    try {
+      const nominalBytes = LOCAL_CLEANUP_MODEL_SPECS[key].sizeBytes;
+      const stagedBytes = await LocalCleanupModelService.stagedDownloadBytes(key).catch(() => 0);
+      if (!(await checkFreeSpace(key, nominalBytes, stagedBytes, requestId))) return;
+
+      await LocalCleanupModelService.downloadModel(key, (progress) =>
+        patchEntry(key, { progress }, requestId),
+      );
       markCompleted(key, requestId);
     } catch (error) {
       patchEntry(key, { status: 'error', error: (error as Error).message }, requestId);
@@ -173,32 +262,48 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
         return;
       }
       const requestId = beginRequest(key);
+      if (isLocalCleanupModelKey(key)) {
+        await downloadCleanup(key, requestId);
+        return;
+      }
       if (key === 'whisper-base') {
         await downloadWhisper(key, requestId);
-      } else {
-        await downloadParakeet(key, key === 'parakeet-v2' ? 'v2' : 'v3', requestId);
+        return;
+      }
+      if (key === 'cohere-transcribe-2.0-nano') {
+        await downloadCohere(requestId);
+        return;
+      }
+      const version = parakeetVersionForLocalModelKey(key);
+      if (version) {
+        await downloadParakeet(key, version, requestId);
       }
     },
 
     cancelDownload: async (key) => {
       const status = get().downloads[key].status;
-      // Invalidate first so progress/completion/error callbacks racing cancellation are ignored.
       beginRequest(key);
       try {
-        if (key === 'whisper-base') {
+        if (isLocalCleanupModelKey(key)) {
+          await LocalCleanupModelService.cancelModelDownload(key);
+        } else if (key === 'whisper-base') {
           await LocalWhisperService.cancelModelDownload('base');
-        } else {
-          await LocalParakeetService.cancelModelDownload(key === 'parakeet-v2' ? 'v2' : 'v3');
-          // If the transfer already completed and CoreML preparation started, remove the newly
-          // downloaded model as well; choosing “Don't use Private” should reclaim that storage.
+        } else if (key === 'cohere-transcribe-2.0-nano') {
+          await LocalCohereService.cancelModelDownload();
           if (status === 'preparing') {
-            await LocalParakeetService.deleteModel(key === 'parakeet-v2' ? 'v2' : 'v3');
+            await LocalCohereService.deleteModel();
+          }
+        } else {
+          const version = parakeetVersionForLocalModelKey(key);
+          if (version) {
+            await LocalParakeetService.cancelModelDownload(version);
+            if (status === 'preparing') {
+              await LocalParakeetService.deleteModel(version);
+            }
           }
         }
       } catch {
-        // Cancellation is best-effort at the native transport boundary. The user's mode switch
-        // must still proceed, and the invalidated request id prevents stale callbacks from
-        // restoring a completed/error state in the UI.
+        // Cancellation is best-effort at the native transport boundary.
       } finally {
         patchEntry(key, idleEntry());
       }
@@ -206,7 +311,7 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
 
     cancelActiveDownloads: async (except) => {
       const { downloads, cancelDownload } = get();
-      const active = (Object.keys(downloads) as LocalModelKey[]).filter(
+      const active = (Object.keys(downloads) as DownloadableModelKey[]).filter(
         (key) => key !== except && isActive(downloads[key]),
       );
       await Promise.all(active.map(cancelDownload));
@@ -216,7 +321,7 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
       if (key) {
         beginRequest(key);
       } else {
-        (Object.keys(requestIds) as LocalModelKey[]).forEach(beginRequest);
+        (Object.keys(requestIds) as DownloadableModelKey[]).forEach(beginRequest);
       }
       set((state) => ({
         downloads: key ? { ...state.downloads, [key]: idleEntry() } : idleDownloads(),

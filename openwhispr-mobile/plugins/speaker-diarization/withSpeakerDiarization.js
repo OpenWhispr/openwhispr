@@ -24,11 +24,14 @@
 const { withDangerousMod } = require('expo/config-plugins');
 const fs = require('fs');
 const path = require('path');
+const {
+  FLUIDAUDIO_TAG,
+  VENDOR_RELATIVE_PATH,
+  ensurePatchedFluidAudio,
+} = require('../../scripts/ensure-patched-fluidaudio');
 
-const FLUIDAUDIO_GIT = 'https://github.com/FluidInference/FluidAudio.git';
-const FLUIDAUDIO_VERSION = '0.15.4';
 const SPM_PLUGIN_LINE = `plugin 'cocoapods-spm'`;
-const SPM_PKG_LINE = `spm_pkg "FluidAudio", :git => "${FLUIDAUDIO_GIT}", :version => "${FLUIDAUDIO_VERSION}"`;
+const SPM_PKG_LINE = `spm_pkg "FluidAudio", :path => "${VENDOR_RELATIVE_PATH}"`;
 const MARKER = 'spm_pkg "FluidAudio"';
 const MACRO_MARKER = '#ExpoModulesMacros';
 
@@ -105,7 +108,8 @@ function insertBeforeFirstTarget(contents, block) {
 function addSpmPkg(contents) {
   const hasSpmPkg = contents.includes(MARKER);
   const hasMacroFix = contents.includes(MACRO_MARKER);
-  if (hasSpmPkg && hasMacroFix) return contents; // idempotent across prebuilds
+  const hasCurrentSpmPkg = contents.includes(SPM_PKG_LINE);
+  if (hasCurrentSpmPkg && hasMacroFix) return contents; // idempotent across prebuilds
 
   if (!hasMacroFix && /^\s*post_integrate\b\s*(?:do\b|\{)/m.test(contents)) {
     throw new Error(
@@ -114,15 +118,23 @@ function addSpmPkg(contents) {
     );
   }
 
+  let updated = contents;
+  if (hasSpmPkg && !hasCurrentSpmPkg) {
+    // Upgrade older remote FluidAudio declarations to the local patched checkout.
+    updated = updated.replace(/^\s*spm_pkg "FluidAudio".*$/m, SPM_PKG_LINE);
+  }
+
   if (hasSpmPkg) {
+    if (hasMacroFix) return updated;
     // Incremental prebuild over an older Podfile that already declared FluidAudio.
-    return insertBeforeFirstTarget(contents, `\n${MACRO_BLOCK_WITH_COMMENT}`);
+    return insertBeforeFirstTarget(updated, `\n${MACRO_BLOCK_WITH_COMMENT}`);
   }
 
   const block =
-    '\n# FluidAudio (speaker diarization) — Swift Package compiled from source via cocoapods-spm.\n' +
+    '\n# FluidAudio (speaker diarization + Parakeet/Ribbon 1 CoreML ANE) — Swift Package compiled\n' +
+    `# from local patched ${FLUIDAUDIO_TAG} checkout via cocoapods-spm.\n` +
     '# `plugin` loads the gem explicitly so spm_pkg resolves under EAS Build (not just global auto-load).\n' +
-    '# Linked by modules/speaker-diarization (s.spm_dependency "FluidAudio/FluidAudio").\n' +
+    '# Linked by modules/speaker-diarization and modules/parakeet-asr (s.spm_dependency "FluidAudio/FluidAudio").\n' +
     '#\n' +
     '# Fix cocoapods-spm + Xcode 26 corrupting Pods.xcodeproj (see UUID_FIX_BLOCK in the plugin).\n' +
     UUID_FIX_BLOCK +
@@ -131,13 +143,14 @@ function addSpmPkg(contents) {
     MACRO_BLOCK_WITH_COMMENT;
 
   // Declare the package at the Podfile top level, just before the first target block.
-  return insertBeforeFirstTarget(contents, block);
+  return insertBeforeFirstTarget(updated, block);
 }
 
 function withSpeakerDiarization(config) {
   return withDangerousMod(config, [
     'ios',
     async (cfg) => {
+      ensurePatchedFluidAudio(cfg.modRequest.platformProjectRoot);
       const podfile = path.join(cfg.modRequest.platformProjectRoot, 'Podfile');
       if (!fs.existsSync(podfile)) {
         console.warn('[speaker-diarization] ios/Podfile not found; spm_pkg not injected');
@@ -147,7 +160,7 @@ function withSpeakerDiarization(config) {
       const next = addSpmPkg(contents);
       if (next !== contents) {
         fs.writeFileSync(podfile, next);
-        console.log('[speaker-diarization] Added FluidAudio spm_pkg to Podfile');
+        console.log('[speaker-diarization] Added patched FluidAudio spm_pkg to Podfile');
       }
       return cfg;
     },

@@ -22,6 +22,7 @@ import { useToast } from '@/hooks/useToast';
 import { confirmDestructive } from '@/lib/alerts';
 import { SettingsSwitch } from '@/components/ui/SettingsSwitch';
 import { OnDeviceModelSection } from '@/components/settings/OnDeviceModelSection';
+import { OnDeviceCleanupModelSection } from '@/components/settings/OnDeviceCleanupModelSection';
 import { useConfigToggle } from '@/hooks/useConfigToggle';
 import { useCustomPromptsStore } from '@/store/useCustomPromptsStore';
 import { resolveCustomPrompt } from '@/config/prompts/registry';
@@ -54,6 +55,8 @@ import {
   workflowSwitchedOff,
 } from '@/lib/aiWorkflows';
 import { isLocalModelKey } from '@/lib/localModelCatalog';
+import { isLocalCleanupOptionKey } from '@/lib/localCleanupCatalog';
+import { LocalCleanupModelService } from '@/services/reasoning/LocalCleanupModelService';
 import { getDictationAgentName } from '@/lib/dictationAgent';
 import { safeHaptics } from '@/lib/utils';
 import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
@@ -350,9 +353,11 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
       appStateSubscription.remove();
     };
   }, [speechScope]);
-  const onDeviceUnsupported = isLocalReasoningUnsupported(appleIntelligence)
-    ? getLocalReasoningUnavailableMessage(appleIntelligence ?? undefined)
-    : null;
+  const cleanupHasLocalGguf = scope === 'cleanup' && LocalCleanupModelService.isAvailable();
+  const onDeviceUnsupported =
+    !cleanupHasLocalGguf && isLocalReasoningUnsupported(appleIntelligence)
+      ? getLocalReasoningUnavailableMessage(appleIntelligence ?? undefined)
+      : null;
   const onDeviceStatus =
     appleIntelligence?.status === 'unsupportedLanguage'
       ? getLocalReasoningLanguageNote(appleIntelligence)
@@ -475,6 +480,13 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
         let ready: boolean;
         if (speechScope) {
           ready = (await getPrivateModeReadiness()).status === 'ready';
+        } else if (cleanupHasLocalGguf) {
+          const [downloaded, readiness] = await Promise.all([
+            LocalCleanupModelService.getDownloadedMap(),
+            getLocalReasoningReadiness({ refresh: true }),
+          ]);
+          if (!cancelled) setAppleIntelligence(readiness);
+          ready = Object.values(downloaded).some(Boolean) || readiness.status === 'ready';
         } else {
           const readiness = await getLocalReasoningReadiness({ refresh: true });
           if (!cancelled) setAppleIntelligence(readiness);
@@ -820,7 +832,19 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
                 lockedChoice={lockedByPrivateMode}
               />
             ) : null}
-            {selection.mode === 'local' && !speechScope && !onDeviceUnsupported ? (
+            {selection.mode === 'local' && cleanupHasLocalGguf ? (
+              <OnDeviceCleanupModelSection
+                picked={
+                  isLocalCleanupOptionKey(savedSelection.modelId)
+                    ? savedSelection.modelId
+                    : undefined
+                }
+              />
+            ) : null}
+            {selection.mode === 'local' &&
+            !speechScope &&
+            !cleanupHasLocalGguf &&
+            !onDeviceUnsupported ? (
               <SectionFooter>Runs on Apple Intelligence on this iPhone.</SectionFooter>
             ) : null}
             {selection.mode === 'providers' && provider ? (

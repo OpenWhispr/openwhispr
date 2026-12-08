@@ -95,14 +95,27 @@ jest.mock('@/services/transcription/LocalParakeetService', () => ({
     stagedDownloadBytes: jest.fn(async () => 0),
   },
 }));
-// English routes to Parakeet v2, which is not installed yet.
+jest.mock('@/services/transcription/LocalCohereService', () => ({
+  LocalCohereService: {
+    isAvailable: jest.fn(() => true),
+    downloadModel: jest.fn(async () => undefined),
+    cancelModelDownload: jest.fn(async () => undefined),
+    deleteModel: jest.fn(async () => undefined),
+    prepare: jest.fn(async () => undefined),
+    stagedDownloadBytes: jest.fn(async () => 0),
+  },
+}));
+// English routes to Ribbon 1, which is not installed yet.
 jest.mock('@/services/transcription/LocalTranscriptionService', () => ({
   LocalTranscriptionService: {
     isAvailable: jest.fn(() => true),
     getAvailability: jest.fn(async () => ({
       parakeetSupported: true,
+      ribbon1Downloaded: false,
       parakeetV2Downloaded: false,
       parakeetV3Downloaded: false,
+      cohereSupported: true,
+      cohereNanoDownloaded: false,
       whisperDownloaded: false,
     })),
   },
@@ -145,9 +158,9 @@ afterEach(() => jest.useRealTimers());
 
 it('uses the same Cloud choice from the slow-download sheet and keeps the download', async () => {
   jest.useFakeTimers();
-  setDownload('parakeet-v2', { status: 'downloading', progress: 0.2 });
+  setDownload('openwhispr-ribbon-1', { status: 'downloading', progress: 0.2 });
   render(<PrivateDownloadStep />);
-  await screen.findByText('Parakeet v2');
+  await screen.findByText('Ribbon 1');
   await act(async () => {
     jest.advanceTimersByTime(8000);
   });
@@ -175,7 +188,7 @@ it('uses the same Cloud choice when model discovery fails', async () => {
 });
 
 it('reasserts Local before continuing with a completed model', async () => {
-  setDownload('parakeet-v2', { status: 'completed', progress: 1 });
+  setDownload('openwhispr-ribbon-1', { status: 'completed', progress: 1 });
   render(<PrivateDownloadStep />);
   fireEvent.press(await screen.findByText('Continue with Local Mode'));
   await waitFor(() => expect(mockChooseMode).toHaveBeenCalledWith('private', 'private-download'));
@@ -185,20 +198,20 @@ describe('PrivateDownloadStep — switching to Cloud', () => {
   // A failed attempt leaves its partial download staged. Leaving Private behind is the last
   // chance to reclaim that storage, since only installed models get a delete button.
   it('reclaims the staged partial download when switching to Cloud after an error', async () => {
-    setDownload('parakeet-v2', { status: 'error', progress: 0.4, error: 'Network lost' });
+    setDownload('openwhispr-ribbon-1', { status: 'error', progress: 0.4, error: 'Network lost' });
     render(<PrivateDownloadStep />);
-    await screen.findByText('Parakeet v2');
+    await screen.findByText('Ribbon 1');
 
     fireEvent.press(screen.getByText("Don't use Local Mode — switch to Cloud"));
 
-    await waitFor(() => expect(mockCancelDownload).toHaveBeenCalledWith('parakeet-v2'));
+    await waitFor(() => expect(mockCancelDownload).toHaveBeenCalledWith('openwhispr-ribbon-1'));
     expect(mockChooseMode).toHaveBeenCalledWith('cloud', 'private-download');
   });
 
   it('keeps a completed model when switching to Cloud', async () => {
-    setDownload('parakeet-v2', { status: 'completed', progress: 1 });
+    setDownload('openwhispr-ribbon-1', { status: 'completed', progress: 1 });
     render(<PrivateDownloadStep />);
-    await screen.findByText('Parakeet v2');
+    await screen.findByText('Ribbon 1');
 
     fireEvent.press(screen.getByText('Use Cloud instead'));
 
@@ -211,18 +224,18 @@ describe('PrivateDownloadStep — retrying after an error', () => {
   // The auto-start effect only fires once, from idle, so a failed download would otherwise
   // strand the user with a disabled Continue and no way forward but Cloud.
   it('restarts the download from the Try again link', async () => {
-    setDownload('parakeet-v2', { status: 'error', progress: 0.4, error: 'Network lost' });
+    setDownload('openwhispr-ribbon-1', { status: 'error', progress: 0.4, error: 'Network lost' });
     render(<PrivateDownloadStep />);
 
     fireEvent.press(await screen.findByText('Try again'));
 
-    expect(mockStartDownload).toHaveBeenCalledWith('parakeet-v2');
+    expect(mockStartDownload).toHaveBeenCalledWith('openwhispr-ribbon-1');
   });
 
   it('does not offer a retry while the download is running', async () => {
-    setDownload('parakeet-v2', { status: 'downloading', progress: 0.4 });
+    setDownload('openwhispr-ribbon-1', { status: 'downloading', progress: 0.4 });
     render(<PrivateDownloadStep />);
-    await screen.findByText('Parakeet v2');
+    await screen.findByText('Ribbon 1');
 
     expect(screen.queryByText('Try again')).toBeNull();
   });
@@ -234,7 +247,7 @@ it('offers retry when model discovery fails instead of spinning forever', async 
     .mockRejectedValueOnce(new Error('Model lookup failed'));
   render(<PrivateDownloadStep />);
   fireEvent.press(await screen.findByText('Retry model selection'));
-  expect(await screen.findByText('Parakeet v2')).toBeTruthy();
+  expect(await screen.findByText('Ribbon 1')).toBeTruthy();
 });
 
 // Back → a language change → Continue re-enters with a different recommendation while the old
@@ -247,9 +260,12 @@ it('replaces a stale download when going back changed the recommended model', as
 
   render(<PrivateDownloadStep />);
 
-  await screen.findByText('Parakeet v3');
+  await screen.findByText('Ribbon 1');
   await waitFor(() =>
-    expect(LocalParakeetService.downloadModel).toHaveBeenCalledWith('v3', expect.any(Function)),
+    expect(LocalParakeetService.downloadModel).toHaveBeenCalledWith(
+      'ribbon-1',
+      expect.any(Function),
+    ),
   );
   expect(LocalParakeetService.cancelModelDownload).toHaveBeenCalledWith('v2');
   expect(useModelDownloadStore.getState().downloads['parakeet-v2'].status).toBe('idle');
@@ -261,8 +277,11 @@ it('stops a stale download even when the new recommendation is already installed
   mockLanguages = ['en', 'es'];
   jest.mocked(LocalTranscriptionService.getAvailability).mockResolvedValueOnce({
     parakeetSupported: true,
+    ribbon1Downloaded: true,
     parakeetV2Downloaded: false,
-    parakeetV3Downloaded: true,
+    parakeetV3Downloaded: false,
+    cohereSupported: true,
+    cohereNanoDownloaded: false,
     whisperDownloaded: false,
   });
 

@@ -28,6 +28,7 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { useHandoffStore } from '@/store/useHandoffStore';
 import { useAppInit } from '@/hooks/useAppInit';
 import { TranscriptionService } from '@/services/transcription/TranscriptionService';
+import { prewarmLocalCleanup } from '@/lib/prewarmLocalCleanup';
 import { getPrivateModeReadiness, promptLocalModelFallback } from '@/lib/privateMode';
 import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
 import { accountRequiredForCloud, showAccountRequiredAlert } from '@/lib/accountAccess';
@@ -215,6 +216,7 @@ export default function HomeScreen() {
         console.warn('[home] local model warm-up failed', error);
       }
     });
+    prewarmLocalCleanup({ context: 'recording' }).catch(() => undefined);
   }, [activeMode, localModelStatus]);
 
   const handleCancelHandoffRecording = () => {

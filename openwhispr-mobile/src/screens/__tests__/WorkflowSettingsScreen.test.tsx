@@ -65,6 +65,11 @@ jest.mock('@/components/settings/OnDeviceModelSection', () => ({
     </MockText>
   ),
 }));
+jest.mock('@/components/settings/OnDeviceCleanupModelSection', () => ({
+  OnDeviceCleanupModelSection: ({ picked }: { picked?: string }) => (
+    <MockText>{`On-device cleanup models, picked ${picked ?? 'Automatic'}`}</MockText>
+  ),
+}));
 const mockToggle = jest.fn();
 jest.mock('@/hooks/useConfigToggle', () => ({
   useConfigToggle: (key: string) => (value: unknown) => mockToggle(key, value),

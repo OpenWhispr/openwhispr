@@ -35,33 +35,51 @@ export interface ParakeetNudgeInput {
  */
 export function getParakeetNudge(input: ParakeetNudgeInput): ParakeetNudge | null {
   const { activeMode, languages, deviceLanguages, availability, config } = input;
-  if (activeMode !== 'private' || !availability.parakeetSupported) {
+  if (
+    activeMode !== 'private' ||
+    (!availability.parakeetSupported && !availability.cohereSupported)
+  ) {
     return null;
   }
 
   const preferred = preferredEngineForLanguages(languages);
 
-  if (preferred.engine === 'parakeet') {
+  if (preferred.engine === 'parakeet' && availability.parakeetSupported) {
+    // Any installed CoreML TDT model covering the languages satisfies the faster-model nudge.
     const downloaded =
-      preferred.version === 'v2'
-        ? availability.parakeetV2Downloaded
-        : availability.parakeetV3Downloaded;
+      preferred.version === 'ribbon-1'
+        ? !!availability.ribbon1Downloaded ||
+          availability.parakeetV3Downloaded ||
+          (languages.length === 1 &&
+            languages[0].toLowerCase().split('-')[0] === 'en' &&
+            availability.parakeetV2Downloaded)
+        : preferred.version === 'v2'
+          ? availability.parakeetV2Downloaded
+          : availability.parakeetV3Downloaded;
     if (downloaded || config.parakeetUpgradeNudgeDismissedAt) {
       return null;
     }
     return { kind: 'faster-model', suggestedLanguageCode: languages[0] };
   }
 
-  // Selection routes to Whisper ('auto' or a set Parakeet can't cover). Suggest picking a
-  // language when the device's own languages would qualify.
+  if (preferred.engine === 'cohere' && availability.cohereSupported) {
+    if (availability.cohereNanoDownloaded || config.parakeetUpgradeNudgeDismissedAt) {
+      return null;
+    }
+    return { kind: 'faster-model', suggestedLanguageCode: languages[0] };
+  }
+
+  // Selection routes to Whisper ('auto' or a set neither Ribbon/Parakeet nor Cohere covers).
+  // Suggest picking a language when the device's own languages would qualify.
   if (config.parakeetAutoLanguageNudgeDismissedAt) {
     return null;
   }
   const devicePreferred = preferredEngineForLanguages(deviceLanguages);
+  const qualifies =
+    (devicePreferred.engine === 'parakeet' && availability.parakeetSupported) ||
+    (devicePreferred.engine === 'cohere' && availability.cohereSupported);
   return {
     kind: 'pick-language',
-    ...(devicePreferred.engine === 'parakeet'
-      ? { suggestedLanguageCode: deviceLanguages[0]?.split('-')[0] }
-      : {}),
+    ...(qualifies ? { suggestedLanguageCode: deviceLanguages[0]?.split('-')[0] } : {}),
   };
 }

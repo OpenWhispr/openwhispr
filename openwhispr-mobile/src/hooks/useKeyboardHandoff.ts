@@ -20,6 +20,7 @@ import {
   isLocalModelMissingError,
 } from '@/services/transcription/TranscriptionService';
 import { cleanupTranscript } from '@/lib/cleanupTranscript';
+import { prewarmLocalCleanup } from '@/lib/prewarmLocalCleanup';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
 import { snapshotKeyboardTone, readKeyboardToneSnapshot } from '@/lib/keyboardToneSync';
 import {
@@ -292,12 +293,14 @@ export function useKeyboardHandoff(
 
     const prepareLocalModelIfNeeded = () => {
       const { activeMode } = useProcessingModeStore.getState();
-      if (activeMode !== 'private') return;
-      TranscriptionService.prepareLocal(getPreferredTranscriptionLanguage()).catch((error) => {
-        if (__DEV__) {
-          console.warn('[keyboard-handoff] local model warm-up failed', error);
-        }
-      });
+      if (activeMode === 'private') {
+        TranscriptionService.prepareLocal(getPreferredTranscriptionLanguage()).catch((error) => {
+          if (__DEV__) {
+            console.warn('[keyboard-handoff] local model warm-up failed', error);
+          }
+        });
+      }
+      prewarmLocalCleanup({ context: 'keyboard' }).catch(() => undefined);
     };
 
     const markTiming = (name: string) => {

@@ -16,6 +16,8 @@ import {
   getLocalReasoningUnavailableMessage,
 } from '@/lib/localReasoning';
 import type { LocalModelKey } from '@/lib/localModelCatalog';
+import type { LocalCleanupOptionKey } from '@/lib/localCleanupCatalog';
+import { LocalCleanupModelService } from '@/services/reasoning/LocalCleanupModelService';
 import { type InferenceSelection, type MobileInferenceScope } from '@/lib/mobileProviders';
 import { getPrivateModeReadiness, getPrivateModeUnavailableMessage } from '@/lib/privateMode';
 
@@ -68,6 +70,22 @@ async function appleIntelligenceReady(): Promise<ModeSwitchResult | null> {
   return 'not-ready';
 }
 
+async function localCleanupReady(): Promise<ModeSwitchResult | null> {
+  if (LocalCleanupModelService.isAvailable()) {
+    const downloaded = await LocalCleanupModelService.getDownloadedMap();
+    if (Object.values(downloaded).some(Boolean)) return null;
+  }
+  const readiness = await getLocalReasoningReadiness({ refresh: true });
+  if (readiness.status === 'ready') return null;
+  // On devices with llama.rn available, let the user download an OpenWhispr Text Edit model
+  // even if Apple Intelligence isn't supported or enabled.
+  if (LocalCleanupModelService.isAvailable()) {
+    router.push('/(account)/model-download');
+    return 'needs-model';
+  }
+  return appleIntelligenceReady();
+}
+
 // On-Device dictation keeps only dictation on this iPhone, so turning it on offers to move note
 // formatting here too, while Apple Intelligence can run it.
 async function offerOnDeviceNoteFormatting(): Promise<void> {
@@ -115,7 +133,9 @@ export async function switchWorkflowMode(
   if (mode === 'local') {
     const blocked = isSpeechScope(scope)
       ? await transcriptionModelReady()
-      : await appleIntelligenceReady();
+      : scope === 'cleanup'
+        ? await localCleanupReady()
+        : await appleIntelligenceReady();
     if (blocked) return blocked;
   }
 
@@ -135,8 +155,8 @@ export async function switchWorkflowMode(
 // Saves the on-device model for a workflow; undefined means Automatic. The pick is also
 // remembered so switching back to On-Device restores it.
 export async function pickLocalModel(
-  scope: SpeechScope,
-  model: LocalModelKey | undefined,
+  scope: SpeechScope | 'cleanup',
+  model: LocalModelKey | LocalCleanupOptionKey | undefined,
 ): Promise<void> {
   const { config, updateConfig } = useConfigStore.getState();
   const selection: InferenceSelection = model

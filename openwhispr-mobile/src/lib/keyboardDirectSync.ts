@@ -1,5 +1,8 @@
 import { AppGroupStorage, APP_GROUP_KEYS } from '../../modules/app-group-storage/src';
-import type { LocalEngineChoice } from '@/services/transcription/localEngine';
+import {
+  localModelKeyForParakeetVersion,
+  type LocalEngineChoice,
+} from '@/services/transcription/localEngine';
 import { DEFAULT_TRANSLATE_PROMPT } from '@/config/prompts/registry';
 import { composerPromptParts, type ComposerPromptParts } from '@/services/agent/composerPrompt';
 import {
@@ -19,7 +22,7 @@ export type KeyboardDirectDisabledReason =
   // Local Mode with no model installed.
   | 'local_model_missing';
 
-export type KeyboardLocalModel = 'parakeet-v2' | 'parakeet-v3';
+export type KeyboardLocalModel = 'openwhispr-ribbon-1' | 'parakeet-v2' | 'parakeet-v3';
 
 /**
  * What the keyboard reads from the App Group (`keyboard_direct_config`) to dictate without the
@@ -109,6 +112,7 @@ function localDisabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabl
   switch (inputs.localEngine?.engine) {
     case 'parakeet':
       return inputs.cleanupEnabled && inputs.customCleanupPrompt ? 'custom_prompt' : null;
+    case 'cohere':
     case 'whisper':
       return 'local_engine_unsupported';
     default:
@@ -151,7 +155,10 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
     engine: local ? 'local' : 'cloud',
     local:
       enabled && local && engine?.engine === 'parakeet'
-        ? { model: `parakeet-${engine.version}`, languageHint: inputs.localLanguageHint }
+        ? {
+            model: localModelKeyForParakeetVersion(engine.version) as KeyboardLocalModel,
+            languageHint: inputs.localLanguageHint,
+          }
         : null,
     // Nothing personal sits in the App Group for a path that is off.
     userId: enabled ? inputs.userId : null,

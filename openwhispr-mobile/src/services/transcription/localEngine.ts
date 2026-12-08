@@ -7,22 +7,34 @@ import type { LocalModelKey } from '@/lib/localModelCatalog';
  */
 
 export interface LocalEngineAvailability {
-  /** Native module linked (iOS dev/prod build; false on Android and Expo Go). */
+  /** Native CoreML/FluidAudio module linked (iOS dev/prod build; false on Android and Expo Go). */
   parakeetSupported: boolean;
+  ribbon1Downloaded?: boolean;
   parakeetV2Downloaded: boolean;
   parakeetV3Downloaded: boolean;
+  /** Native ONNX Runtime module linked for Cohere Transcribe 2 Nano (iOS dev/prod build). */
+  cohereSupported?: boolean;
+  cohereNanoDownloaded?: boolean;
   whisperDownloaded: boolean;
 }
 
 export type LocalEngineChoice =
   | { engine: 'parakeet'; version: ParakeetVersion }
+  | { engine: 'cohere' }
   | { engine: 'whisper' }
-  | { engine: 'none'; preferred: 'parakeet-v2' | 'parakeet-v3' | 'whisper' };
+  | {
+      engine: 'none';
+      preferred:
+        | 'openwhispr-ribbon-1'
+        | 'parakeet-v2'
+        | 'parakeet-v3'
+        | 'cohere-transcribe-2.0-nano'
+        | 'whisper';
+    };
 
 /**
- * The 25 languages of NVIDIA parakeet-tdt-0.6b-v3 (per the official model card). FluidAudio
- * 0.15.4's `Language` enum (Sources/FluidAudio/Shared/TokenLanguageFilter.swift) is a superset —
- * every code here has an enum case, so the per-language decoder hint works for all of them.
+ * The 25 European languages covered by OpenWhispr Ribbon 1 and NVIDIA parakeet-tdt-0.6b-v3.
+ * FluidAudio's `Language` enum covers every code here for per-language decoder filtering.
  */
 export const PARAKEET_V3_LANGUAGES: ReadonlySet<string> = new Set([
   'bg',
@@ -52,6 +64,29 @@ export const PARAKEET_V3_LANGUAGES: ReadonlySet<string> = new Set([
   'uk',
 ]);
 
+export const RIBBON_1_LANGUAGES: ReadonlySet<string> = PARAKEET_V3_LANGUAGES;
+
+/**
+ * The 14 languages natively supported by Cohere Transcribe 2 Nano (450M, auto language detection).
+ * Mirrors desktop `src/models/localSetupTable.json` (`cohereLanguages`).
+ */
+export const COHERE_NANO_LANGUAGES: ReadonlySet<string> = new Set([
+  'ar',
+  'de',
+  'el',
+  'en',
+  'es',
+  'fr',
+  'it',
+  'ja',
+  'ko',
+  'nl',
+  'pl',
+  'pt',
+  'vi',
+  'zh',
+]);
+
 /** Region-stripped, deduped base ISO codes with 'auto'/empties removed. */
 function normalizeLanguages(languages: readonly string[]): string[] {
   const normalized = languages
@@ -60,27 +95,45 @@ function normalizeLanguages(languages: readonly string[]): string[] {
   return [...new Set(normalized)];
 }
 
+export function localModelKeyForParakeetVersion(
+  version: ParakeetVersion,
+): 'openwhispr-ribbon-1' | 'parakeet-v2' | 'parakeet-v3' {
+  if (version === 'ribbon-1') return 'openwhispr-ribbon-1';
+  return version === 'v2' ? 'parakeet-v2' : 'parakeet-v3';
+}
+
+export function parakeetVersionForLocalModelKey(key: LocalModelKey): ParakeetVersion | null {
+  switch (key) {
+    case 'openwhispr-ribbon-1':
+      return 'ribbon-1';
+    case 'parakeet-v2':
+      return 'v2';
+    case 'parakeet-v3':
+      return 'v3';
+    default:
+      return null;
+  }
+}
+
 /**
  * The engine the user's language selection *should* use, ignoring what's downloaded:
- * - exactly English → Parakeet v2 (fastest and most accurate for English)
- * - one or more languages, all inside v3's set → Parakeet v3 (auto language ID across them)
- * - empty ('auto') or anything outside v3's coverage → Whisper (attempts all ~99 languages)
- *
- * Per-recording engine routing is impossible — the spoken language isn't known before
- * transcription — so a mixed selection like en+he must go to Whisper for everything.
+ * - one or more languages, all inside Ribbon 1's 25 languages (incl. English) → OpenWhispr Ribbon 1
+ * - one or more languages, all inside Cohere's 14 languages (CJK, Arabic, Vietnamese, or mixes
+ *   with English/European languages in that set) → Cohere Transcribe 2 Nano
+ * - empty ('auto') or anything outside both sets → Whisper (attempts all ~99 languages)
  */
 export function preferredEngineForLanguages(
   languages: readonly string[],
-): { engine: 'parakeet'; version: ParakeetVersion } | { engine: 'whisper' } {
+): { engine: 'parakeet'; version: ParakeetVersion } | { engine: 'cohere' } | { engine: 'whisper' } {
   const normalized = normalizeLanguages(languages);
   if (normalized.length === 0) {
     return { engine: 'whisper' };
   }
-  if (normalized.length === 1 && normalized[0] === 'en') {
-    return { engine: 'parakeet', version: 'v2' };
+  if (normalized.every((code) => RIBBON_1_LANGUAGES.has(code))) {
+    return { engine: 'parakeet', version: 'ribbon-1' };
   }
-  if (normalized.every((code) => PARAKEET_V3_LANGUAGES.has(code))) {
-    return { engine: 'parakeet', version: 'v3' };
+  if (normalized.every((code) => COHERE_NANO_LANGUAGES.has(code))) {
+    return { engine: 'cohere' };
   }
   return { engine: 'whisper' };
 }
@@ -97,53 +150,75 @@ export function localModelCoversLanguages(
   const normalized = normalizeLanguages(languages);
   if (normalized.length === 0) return false;
   if (model === 'parakeet-v2') return normalized.every((code) => code === 'en');
+  if (model === 'cohere-transcribe-2.0-nano') {
+    return normalized.every((code) => COHERE_NANO_LANGUAGES.has(code));
+  }
   return normalized.every((code) => PARAKEET_V3_LANGUAGES.has(code));
 }
 
 /**
- * Whether a model the user picked runs for their languages. As localModelCoversLanguages, except
- * that Parakeet v3 also takes auto-detect: it identifies the language itself across its 25. A
- * pick must win there even with Whisper base downloaded, or the keyboard, which runs Parakeet
- * only, hands every take to the app. v2 is English-only, so it never takes auto-detect.
+ * Whether a model the user picked runs for their languages. Multilingual auto-ID models
+ * (Ribbon 1, Parakeet v3, Cohere Transcribe 2 Nano) also take auto-detect when explicitly picked
+ * so the keyboard and app respect the user's choice even if Whisper base is installed.
  */
 export function localModelTakesPick(model: LocalModelKey, languages: readonly string[]): boolean {
   if (localModelCoversLanguages(model, languages)) return true;
-  return model === 'parakeet-v3' && normalizeLanguages(languages).length === 0;
+  if (normalizeLanguages(languages).length !== 0) return false;
+  return (
+    model === 'openwhispr-ribbon-1' ||
+    model === 'parakeet-v3' ||
+    model === 'cohere-transcribe-2.0-nano'
+  );
 }
 
 function isInstalled(model: LocalModelKey, availability: LocalEngineAvailability): boolean {
   if (model === 'whisper-base') return availability.whisperDownloaded;
+  if (model === 'cohere-transcribe-2.0-nano') {
+    return !!availability.cohereSupported && !!availability.cohereNanoDownloaded;
+  }
   if (!availability.parakeetSupported) return false;
+  if (model === 'openwhispr-ribbon-1') return !!availability.ribbon1Downloaded;
   return model === 'parakeet-v2'
     ? availability.parakeetV2Downloaded
     : availability.parakeetV3Downloaded;
 }
 
-// Automatic takes the first downloaded model here that covers every selected language. Each
-// Parakeet is the most accurate for what it covers (v2 for English, v3 for its 25 languages), and
-// Whisper base covers the rest.
-const AUTOMATIC_ORDER: readonly LocalModelKey[] = ['parakeet-v2', 'parakeet-v3', 'whisper-base'];
+// Automatic takes the first downloaded model here that covers every selected language.
+// Ribbon 1 leads for English and 25 European languages; existing Parakeet v2/v3 downloads still
+// run seamlessly when Ribbon 1 isn't installed; Cohere Transcribe 2 Nano covers CJK, Arabic,
+// Vietnamese (and its 14-language set); Whisper base covers the rest.
+const AUTOMATIC_ORDER: readonly LocalModelKey[] = [
+  'openwhispr-ribbon-1',
+  'parakeet-v2',
+  'parakeet-v3',
+  'cohere-transcribe-2.0-nano',
+  'whisper-base',
+];
+
 // With nothing downloaded that covers the languages, a model that misses some still beats no
-// transcription; v3 covers more of them than v2. Whisper base never gets here, it covers all.
-const UNCOVERED_FALLBACK_ORDER: readonly LocalModelKey[] = ['parakeet-v3', 'parakeet-v2'];
+// transcription. Whisper base never gets here since it covers all.
+const UNCOVERED_FALLBACK_ORDER: readonly LocalModelKey[] = [
+  'openwhispr-ribbon-1',
+  'cohere-transcribe-2.0-nano',
+  'parakeet-v3',
+  'parakeet-v2',
+];
 
 function choiceFor(model: LocalModelKey): Exclude<LocalEngineChoice, { engine: 'none' }> {
-  return model === 'whisper-base'
-    ? { engine: 'whisper' }
-    : { engine: 'parakeet', version: model === 'parakeet-v2' ? 'v2' : 'v3' };
+  if (model === 'whisper-base') return { engine: 'whisper' };
+  if (model === 'cohere-transcribe-2.0-nano') return { engine: 'cohere' };
+  const version = parakeetVersionForLocalModelKey(model);
+  return { engine: 'parakeet', version: version ?? 'ribbon-1' };
 }
 
 /**
  * Resolve the engine against what's actually installed: the picked model (when it takes the
- * languages, see localModelTakesPick), else the first entry
- * of AUTOMATIC_ORDER that is downloaded and covers the languages, else any downloaded model.
- * 'none' (caller surfaces a download prompt) only when nothing is downloaded.
+ * languages), else the first entry of AUTOMATIC_ORDER that is downloaded and covers the languages,
+ * else any downloaded model. 'none' only when nothing is downloaded.
  */
 export function selectLocalEngine(
   languages: readonly string[],
   availability: LocalEngineAvailability,
-  // The model the user picked for this workflow. A missing or unsuitable pick falls back to the
-  // automatic choice, so a deleted model or a language change never breaks transcription.
   picked?: LocalModelKey,
 ): LocalEngineChoice {
   const installed = (model: LocalModelKey): boolean => isInstalled(model, availability);
@@ -157,11 +232,11 @@ export function selectLocalEngine(
   if (model) return choiceFor(model);
 
   const preferred = preferredEngineForLanguages(languages);
-  return {
-    engine: 'none',
-    preferred:
-      preferred.engine === 'parakeet' && availability.parakeetSupported
-        ? `parakeet-${preferred.version}`
-        : 'whisper',
-  };
+  if (preferred.engine === 'parakeet' && availability.parakeetSupported) {
+    return { engine: 'none', preferred: localModelKeyForParakeetVersion(preferred.version) };
+  }
+  if (preferred.engine === 'cohere' && availability.cohereSupported) {
+    return { engine: 'none', preferred: 'cohere-transcribe-2.0-nano' };
+  }
+  return { engine: 'none', preferred: 'whisper' };
 }

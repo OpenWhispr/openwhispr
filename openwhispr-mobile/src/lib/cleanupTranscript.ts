@@ -1,5 +1,14 @@
 import { resolveMobileInferenceRoute } from '@/lib/mobileProviders';
 import { ReasoningService } from '@/services/reasoning/ReasoningService';
+import {
+  isLocalCleanupOptionKey,
+  LOCAL_CLEANUP_MODEL_SPECS,
+  type LocalCleanupOptionKey,
+} from '@/lib/localCleanupCatalog';
+import {
+  LocalCleanupModelService,
+  resolveLocalCleanupChoice,
+} from '@/services/reasoning/LocalCleanupModelService';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { getActiveCustomCleanupPrompt } from '@/store/useCustomPromptsStore';
@@ -88,20 +97,46 @@ export function localCleanupTimeoutMs(transcriptTokens: number): number {
 
 const TOO_LONG_FOR_ON_DEVICE = 'This transcript is too long for On-Device cleanup.';
 
-// Why an on-device pass can't run, or the transcript's length in tokens.
+// Why an on-device pass can't run, or the resolved engine and timeout budget.
 async function prepareLocalRun(
   text: string,
-): Promise<{ skipReason: string } | { tokens: number; readiness: LocalReasoningReadiness }> {
-  let readiness = await getLocalReasoningReadiness();
-  // The cached answer outlives a fix in iOS Settings, so check again before refusing.
-  if (readiness.status !== 'ready') readiness = await getLocalReasoningReadiness({ refresh: true });
-  if (readiness.status !== 'ready') {
-    return { skipReason: getLocalReasoningUnavailableMessage(readiness) };
+  pickedModel?: LocalCleanupOptionKey,
+): Promise<
+  | { skipReason: string }
+  | { engine: 'openwhispr-gguf'; timeoutMs: number }
+  | { engine: 'apple-fm'; tokens: number; readiness: LocalReasoningReadiness }
+> {
+  let { choice, appleReadiness } = await resolveLocalCleanupChoice(pickedModel);
+  // Refresh Apple Intelligence readiness once if nothing is currently ready, since a change in
+  // iOS Settings outlives the cached promise.
+  if (choice.engine === 'none' && appleReadiness.status !== 'ready') {
+    ({ choice, appleReadiness } = await resolveLocalCleanupChoice(pickedModel, {
+      refreshAppleReadiness: true,
+    }));
   }
-  const tokens = (await countLocalReasoningTokens({ prompt: text })) ?? estimateLocalTokens(text);
-  return tokens > LOCAL_CLEANUP_MAX_TRANSCRIPT_TOKENS
-    ? { skipReason: TOO_LONG_FOR_ON_DEVICE }
-    : { tokens, readiness };
+
+  if (choice.engine === 'openwhispr-gguf') {
+    // OpenWhispr Text Edit chunks long transcripts in 600-word parts; scale timeout generously
+    // so both Metal GPU and background CPU fallback complete without false timeouts.
+    const words = text.trim().split(/\s+/u).filter(Boolean).length;
+    const timeoutMs = Math.max(CLEANUP_TIMEOUT_MS, 10_000 + (words / 10) * 1000);
+    return { engine: 'openwhispr-gguf', timeoutMs };
+  }
+
+  if (choice.engine === 'apple-fm') {
+    const tokens = (await countLocalReasoningTokens({ prompt: text })) ?? estimateLocalTokens(text);
+    return tokens > LOCAL_CLEANUP_MAX_TRANSCRIPT_TOKENS
+      ? { skipReason: TOO_LONG_FOR_ON_DEVICE }
+      : { engine: 'apple-fm', tokens, readiness: appleReadiness };
+  }
+
+  if (LocalCleanupModelService.isAvailable()) {
+    const preferredTitle = LOCAL_CLEANUP_MODEL_SPECS[choice.preferred].title;
+    return {
+      skipReason: `Download "${preferredTitle}" in Settings → On-Device Models or enable Apple Intelligence to run On-Device cleanup.`,
+    };
+  }
+  return { skipReason: getLocalReasoningUnavailableMessage(appleReadiness) };
 }
 
 // Apple Intelligence's common failures say what happened. The only signal a cleanup run gets is
@@ -212,21 +247,28 @@ export async function cleanupTranscript(
   });
   // Say why an on-device pass can't run, rather than retrying into a generic failure.
   if (inferenceRoute.mode === 'local') {
-    const localRun = await prepareLocalRun(rawText);
+    const pickedCleanupModel = isLocalCleanupOptionKey(configuredRoute?.modelId)
+      ? configuredRoute.modelId
+      : undefined;
+    const localRun = await prepareLocalRun(rawText, pickedCleanupModel);
     if ('skipReason' in localRun) {
       options.onSkipped?.(`${localRun.skipReason} Your raw transcript is saved.`);
       return rawText;
     }
-    timeoutMs = localCleanupTimeoutMs(localRun.tokens);
-    // Built as ReasoningService builds the on-device cleanup prompt.
-    dictionary = await fitDictionaryOnDevice(
-      hintTiers,
-      (candidate) => {
-        const prompt = buildProviderPrompt(withDictionary(candidate));
-        return { instructions: prompt.systemPrompt, prompt: prompt.text };
-      },
-      localRun.readiness,
-    );
+    if (localRun.engine === 'openwhispr-gguf') {
+      timeoutMs = localRun.timeoutMs;
+    } else {
+      timeoutMs = localCleanupTimeoutMs(localRun.tokens);
+      // Built as ReasoningService builds the on-device cleanup prompt.
+      dictionary = await fitDictionaryOnDevice(
+        hintTiers,
+        (candidate) => {
+          const prompt = buildProviderPrompt(withDictionary(candidate));
+          return { instructions: prompt.systemPrompt, prompt: prompt.text };
+        },
+        localRun.readiness,
+      );
+    }
   }
   const finalRequest = withDictionary(dictionary);
 

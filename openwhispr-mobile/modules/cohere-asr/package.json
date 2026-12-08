@@ -1,0 +1,7 @@
+{
+  "name": "cohere-asr",
+  "version": "1.0.0",
+  "description": "Local Expo module wrapping ONNX Runtime + CoreML EP + Accelerate for Cohere Transcribe 2 Nano on iOS",
+  "main": "src/index.ts",
+  "private": true
+}
