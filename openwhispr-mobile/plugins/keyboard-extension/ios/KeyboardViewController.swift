@@ -1539,6 +1539,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     syncTypingSessionWithField()
     syncShiftWithContextIfNeeded()
     refreshFieldAwareKeys()
+    if hasFullAccess {
+      // Spin up WebKit and any on-device model during the keyboard's slide-in animation rather
+      // than waiting for viewDidAppear, so an immediate first tap finds capture ready.
+      directDictation?.warmUp()
+      if !isDirectTakeActive { directDictation?.attach(to: view) }
+    }
   }
 
   override func viewDidAppear(_ animated: Bool) {
@@ -5392,8 +5398,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       if isRecordButtonAtRest, KeyboardHandoffProvider.shared.isMeetingRecording() != micDrawnForMeeting {
         refreshRecordButton()
       }
+      // Begin warming WebKit's microphone on touch-down so hardware startup overlaps the tap.
+      if !isDirectTakeActive, !isAgentGenerating,
+         recordButton.actions(forTarget: self, forControlEvent: .touchUpInside)?.contains("handleDirectRecordTapped") == true,
+         !KeyboardHandoffProvider.shared.isMeetingRecording(),
+         let direct = directDictation, direct.canRecordHere {
+        direct.attach(to: view)
+        direct.prepareCapture()
+      }
     case .ended:
       setRecordButtonPressed(false)
+      if !recordButton.bounds.contains(gesture.location(in: recordButton)) {
+        directDictation?.cancelPreparedCapture()
+      }
       // When the pill opens the app, the tap itself is handled by the SwiftUI link
       // overlay, which gives no callback. Stamp the tap in the App Group so
       // the app can recover the handoff when the deep link never reaches JS
@@ -5404,6 +5421,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       }
     case .cancelled, .failed:
       setRecordButtonPressed(false)
+      directDictation?.cancelPreparedCapture()
     default:
       break
     }
@@ -6038,13 +6056,22 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     refreshAgentButton()
     switch state {
     case .starting:
-      clearRecordButtonTargets()
-      showTransientRecordState(
-        title: "Starting", systemImage: "ellipsis",
-        background: isDirectAssistantTurn ? Palette.cleanupAccent : Palette.accent, duration: 3.0
-      )
+      // Built-in/wired mics spin up within ~150-250 ms, so enter the recording canvas immediately
+      // with no "Starting…" flash; Bluetooth routes take ~1.5-2 s to bring up HFP and keep the
+      // indicator so users don't speak before the headset link is live.
+      if directDictation?.isStartingOverBluetooth == true {
+        clearRecordButtonTargets()
+        showTransientRecordState(
+          title: "Starting", systemImage: "ellipsis",
+          background: isDirectAssistantTurn ? Palette.cleanupAccent : Palette.accent, duration: 3.0
+        )
+      } else if !recordingCanvas.isUserInteractionEnabled {
+        enterRecordingMode()
+      }
     case .recording:
-      enterRecordingMode()
+      if !recordingCanvas.isUserInteractionEnabled {
+        enterRecordingMode()
+      }
     case .transcribing:
       hideRecordingCanvas()
       resetVoiceMeterBars()
@@ -6208,10 +6235,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     recordButton.removeTarget(self, action: #selector(handleDirectRecordTapped), for: .touchUpInside)
     logRecordMarker("handleDirectRecordTapped")
     // A meeting may have started since the pill was drawn.
-    if micBlockedByMeeting() { return }
+    if micBlockedByMeeting() {
+      directDictation?.cancelPreparedCapture()
+      return
+    }
     // Music may have started since the pill was drawn; recording here would stop it for good,
     // so the audio is checked at the tap.
     guard let direct = directDictation, direct.canRecordHere else {
+      directDictation?.cancelPreparedCapture()
       refreshRecordButton()
       return
     }
@@ -6224,7 +6255,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     direct.start()
     // A start that changed nothing (the snapshot changed since the pill was drawn, or it failed
     // the same way again) sends no state change: put the pill back rather than leave it dead.
-    if direct.state == before && !isDirectTakeActive { refreshRecordButton() }
+    if direct.state == before && !isDirectTakeActive {
+      direct.cancelPreparedCapture()
+      refreshRecordButton()
+    }
   }
 
   @objc private func handleDarwinRecordTapped() {

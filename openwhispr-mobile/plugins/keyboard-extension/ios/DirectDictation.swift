@@ -13,6 +13,10 @@ protocol DirectCapture: AnyObject {
   var onAudio: ((Data, Float) -> Void)? { get set }
   /// Capture ended; "stopped" when `stop()` asked for it.
   var onEnded: ((String) -> Void)? { get set }
+  /// Starts spinning up the microphone ahead of `start()` (e.g. on touch-down).
+  func prewarm()
+  /// Drops an unclaimed `prewarm()` when the touch cancels or lifts outside.
+  func cancelPrewarm()
   func start()
   func stop()
   /// Stops capture and resets the underlying audio session/web view after a capture failure.
@@ -20,6 +24,8 @@ protocol DirectCapture: AnyObject {
 }
 
 extension DirectCapture {
+  func prewarm() {}
+  func cancelPrewarm() {}
   func reset() { stop() }
 }
 
@@ -95,8 +101,15 @@ struct DirectDependencies {
 final class DirectDictation {
   static let takeCap: TimeInterval = 300
 
+  /// True while `.starting` is waiting on a Bluetooth audio route (AirPods / HFP), which can take
+  /// ~1.5-2 s to connect before the headset mic transmits audio.
+  private(set) var isStartingOverBluetooth = false
+
   private(set) var state: DirectDictationState = .idle {
-    didSet { if state != oldValue { onStateChange?(state) } }
+    didSet {
+      if state != .starting { isStartingOverBluetooth = false }
+      if state != oldValue { onStateChange?(state) }
+    }
   }
 
   var readDocumentID: (() -> UUID?)?
@@ -298,6 +311,23 @@ final class DirectDictation {
   /// the same keyboard session must find the microphone ready.
   var isEligibleIgnoringTranslation: Bool { eligibleContext() != nil }
 
+  /// Starts warming the microphone on touch-down so hardware spin-up overlaps the user's tap.
+  func prepareCapture() {
+    switch state {
+    case .idle, .failed: break
+    default: return
+    }
+    guard job == nil, generation == nil, !deps.isMeetingRecording(), readDocumentID?() != nil,
+      newTakeContext() != nil
+    else { return }
+    deps.capture.prewarm()
+  }
+
+  func cancelPreparedCapture() {
+    guard job == nil else { return }
+    deps.capture.cancelPrewarm()
+  }
+
   func start() {
     switch state {
     case .idle, .failed: break
@@ -306,7 +336,10 @@ final class DirectDictation {
     // The target is the one the gate checked: one picked mid-take applies to the next dictation.
     // Re-checked here, not only by the pill: a meeting may have started since it was drawn.
     guard job == nil, !deps.isMeetingRecording(), let documentID = readDocumentID?(), let (config, eligible, translation) = newTakeContext()
-    else { return }
+    else {
+      deps.capture.cancelPrewarm()
+      return
+    }
     let jobId = deps.makeJobId()
     let tone = deps.readTone()
     let engine: JobEngine
@@ -353,13 +386,16 @@ final class DirectDictation {
         suspendedTake = nil
       }
     } catch {
+      deps.capture.cancelPrewarm()
       deps.store.cancel(jobId: jobId)
       state = .failed(.tryAgain)
       return
     }
+    let portTypes = deps.readRoutePortTypes()
+    isStartingOverBluetooth = DirectAudioRoute.hasBluetoothPort(portTypes)
     state = .starting
     let token = nextToken
-    let startTimeout = DirectAudioRoute.startTimeout(portTypes: deps.readRoutePortTypes())
+    let startTimeout = DirectAudioRoute.startTimeout(portTypes: portTypes)
     startTimer = deps.scheduler.after(startTimeout) { [weak self] in
       guard self?.job?.token == token else { return }
       self?.onCaptureLog?("start timeout after \(Int(startTimeout))s")
@@ -369,6 +405,18 @@ final class DirectDictation {
   }
 
   func confirm() {
+    if state == .starting, let current = job {
+      cancelTimers()
+      job = nil
+      deps.capture.stop()
+      current.writer?.close()
+      deps.store.cancel(jobId: current.jobId)
+      if current.assistant != nil, case let .cloud(context) = current.engine {
+        rememberHiddenAssistantFailure(.noSpeech, context: context)
+      }
+      state = .failed(.noSpeech)
+      return
+    }
     finishRecording(upload: true)
   }
 
@@ -395,6 +443,7 @@ final class DirectDictation {
   /// as a dictation to type.
   func keyboardWillDisappear() {
     keyboardVisible = false
+    if job == nil { deps.capture.cancelPrewarm() }
     switch state {
     case .starting: cancel()
     case .recording:
@@ -1072,6 +1121,7 @@ final class DirectDictation {
     guard job == nil, generation == nil, let (config, cookie, assistant) = assistContext(forCapture: false) else { return .tryAgain }
     guard let session = liveSession(sessionId, owner: AssistantOwner(config, cookie)) else { return .sessionExpired }
     pendingAssistantFailure = nil
+    deps.capture.cancelPrewarm()
     let context = DirectRequestContext(
       config: config, jobId: deps.makeJobId(), tone: "default", cookie: cookie, translationTarget: nil,
       translationLabel: nil, isAssistantInstruction: true

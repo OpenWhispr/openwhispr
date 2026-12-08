@@ -99,6 +99,7 @@ private final class FakeDirectDictation: DirectDictationControlling {
   func discardHeld() { heldDiscards += 1 }
   func fieldChanged() {}
   var state: DirectDictationState = .idle
+  var isStartingOverBluetooth = false
   var onStateChange: ((DirectDictationState) -> Void)?
   var onLevel: ((Float) -> Void)?
   var onText: ((String) -> Void)?
@@ -114,10 +115,14 @@ private final class FakeDirectDictation: DirectDictationControlling {
   var appears = 0
   var disappears = 0
   var warmUps = 0
+  var prepareCaptures = 0
+  var cancelPreparedCaptures = 0
   var releases = 0
 
   func attach(to view: UIView) { attaches += 1 }
   func warmUp() { warmUps += 1 }
+  func prepareCapture() { prepareCaptures += 1 }
+  func cancelPreparedCapture() { cancelPreparedCaptures += 1 }
   func releaseLocalModelWhenIdle() { releases += 1 }
   func start() {
     starts += 1
@@ -382,6 +387,7 @@ private extension KeyboardViewController {
   var touchTestPillActions: [String] { recordButton.actions(forTarget: self, forControlEvent: .touchUpInside) ?? [] }
   var touchTestCanvasShown: Bool { recordingCanvas.isUserInteractionEnabled }
   func touchTestTapDirectPill() { handleDirectRecordTapped() }
+  func touchTestPressRecordButton(_ gesture: UILongPressGestureRecognizer) { handleRecordButtonPress(gesture) }
   func touchTestTapDarwinPill() { handleDarwinRecordTapped() }
   func touchTestTapMeetingPill() { handleMeetingRecordingTapped() }
   func touchTestTapAgentButton() { handleAgentButtonTapped() }
@@ -1526,6 +1532,54 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
   keyboard.touchTestSetHostIsOwnApp(false)
   keyboard.touchTestRefreshPill()
 
+  // viewWillAppear warms WebKit and any on-device model during the slide-in animation.
+  let attachesBeforeWillAppear = direct.attaches
+  let warmUpsBeforeWillAppear = direct.warmUps
+  keyboard.viewWillAppear(false)
+  checks.check("direct: viewWillAppear warms and attaches ahead of viewDidAppear",
+    direct.warmUps == warmUpsBeforeWillAppear + 1 && direct.attaches == attachesBeforeWillAppear + 1)
+
+  // Touch-down prewarms capture; cancelling or lifting outside drops the prewarm, while lifting
+  // inside keeps it warm for touchUpInside.
+  let preparesBeforePress = direct.prepareCaptures
+  let cancelsBeforePress = direct.cancelPreparedCaptures
+  let pillPress = TestLongPress(target: nil, action: nil)
+  pillPress.state = .began
+  keyboard.touchTestPressRecordButton(pillPress)
+  checks.check("direct: touch-down prewarms capture", direct.prepareCaptures == preparesBeforePress + 1)
+  pillPress.state = .cancelled
+  keyboard.touchTestPressRecordButton(pillPress)
+  checks.check("direct: cancelled touch drops prewarmed capture", direct.cancelPreparedCaptures == cancelsBeforePress + 1)
+  pillPress.state = .began
+  keyboard.touchTestPressRecordButton(pillPress)
+  pillPress.forcedLocation = CGPoint(x: -20, y: -20)
+  pillPress.state = .ended
+  keyboard.touchTestPressRecordButton(pillPress)
+  checks.check("direct: touch ending outside pill drops prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforePress + 2)
+  pillPress.forcedLocation = CGPoint(x: 10, y: 10)
+  pillPress.state = .began
+  keyboard.touchTestPressRecordButton(pillPress)
+  pillPress.state = .ended
+  keyboard.touchTestPressRecordButton(pillPress)
+  checks.check("direct: touch ending inside pill keeps prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforePress + 2)
+
+  // Built-in/wired mic skips the "Starting" pill flash and opens the canvas immediately.
+  direct.isStartingOverBluetooth = false
+  direct.push(.starting)
+  checks.check("direct: non-Bluetooth starting opens the canvas immediately", keyboard.touchTestCanvasShown)
+  direct.push(.recording)
+  checks.check("direct: starting -> recording keeps the canvas open", keyboard.touchTestCanvasShown)
+  direct.push(.idle)
+
+  // Bluetooth routes keep "Starting" until the headset HFP link is live.
+  direct.isStartingOverBluetooth = true
+  direct.push(.starting)
+  checks.check("direct: Bluetooth starting shows Starting pill until link is live",
+    !keyboard.touchTestCanvasShown && keyboard.touchTestPillTitle == "Starting")
+  direct.isStartingOverBluetooth = false
+
   direct.push(.recording)
   checks.check("direct: recording shows the canvas", keyboard.touchTestCanvasShown)
   keyboard.touchTestTapConfirm()
@@ -1870,9 +1924,13 @@ private extension KeyboardViewController {
 
 /// A long press whose state a test can set.
 final class TestLongPress: UILongPressGestureRecognizer {
+  var forcedLocation: CGPoint?
   private var forcedState: UIGestureRecognizer.State = .possible
   override var state: UIGestureRecognizer.State {
     get { forcedState }
     set { forcedState = newValue }
+  }
+  override func location(in view: UIView?) -> CGPoint {
+    forcedLocation ?? super.location(in: view)
   }
 }

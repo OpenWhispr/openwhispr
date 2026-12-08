@@ -39,9 +39,16 @@ final class WebAudioCapture: NSObject {
   private var webView: WKWebView?
   private var isReady = false
   private var isCapturing = false
+  private var isPrewarming = false
+  private var prewarmStarted = false
+  private var prewarmAudio: [(Data, Float)] = []
+  private var prewarmTimer: Timer?
   private var startWhenReady = false
   private var activeCaptureId = 0
   private var heartbeat: Timer?
+
+  private static let prewarmTimeoutSeconds: TimeInterval = 2.0
+  private static let maxPrewarmAudioChunks = 25
 
   /// The web view must live in the keyboard's view hierarchy for WebKit to capture. It is made
   /// on the first attach, so a keyboard that never dictates this way never loads WebKit.
@@ -55,8 +62,51 @@ final class WebAudioCapture: NSObject {
     }
   }
 
+  func prewarm() {
+    guard !isCapturing, !isPrewarming else { return }
+    if webView == nil, let containerView {
+      attach(to: containerView)
+    }
+    guard webView != nil else { return }
+    isPrewarming = true
+    prewarmStarted = false
+    prewarmAudio.removeAll()
+    let timer = Timer(timeInterval: Self.prewarmTimeoutSeconds, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated { self?.cancelPrewarm() }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    prewarmTimer = timer
+    guard isReady else {
+      startWhenReady = true
+      return
+    }
+    beginCapture()
+  }
+
+  func cancelPrewarm() {
+    guard isPrewarming else { return }
+    webView?.evaluateJavaScript("stopCapture(); 0", completionHandler: nil)
+    finish(reason: "stopped", resetWebView: false)
+  }
+
   func start() {
     guard !isCapturing else { return }
+    if isPrewarming {
+      prewarmTimer?.invalidate()
+      prewarmTimer = nil
+      isPrewarming = false
+      isCapturing = true
+      if prewarmStarted {
+        prewarmStarted = false
+        let buffered = prewarmAudio
+        prewarmAudio.removeAll()
+        onStarted?()
+        for (data, rms) in buffered where isCapturing {
+          onAudio?(data, rms)
+        }
+      }
+      return
+    }
     if webView == nil, let containerView {
       attach(to: containerView)
     }
@@ -87,6 +137,7 @@ final class WebAudioCapture: NSObject {
 
   deinit {
     heartbeat?.invalidate()
+    prewarmTimer?.invalidate()
   }
 
   private func makeWebView() -> WKWebView {
@@ -116,6 +167,7 @@ final class WebAudioCapture: NSObject {
   }
 
   private func beginCapture() {
+    heartbeat?.invalidate()
     startWhenReady = false
     activeCaptureId += 1
     let captureId = activeCaptureId
@@ -132,7 +184,7 @@ final class WebAudioCapture: NSObject {
       [weak self] _, error in
       guard let error else { return }
       MainActor.assumeIsolated {
-        guard let self, self.isCapturing, self.activeCaptureId == captureId else { return }
+        guard let self, (self.isCapturing || self.isPrewarming), self.activeCaptureId == captureId else { return }
         self.finish(reason: "failed: \(error.localizedDescription)", resetWebView: true)
       }
     }
@@ -141,9 +193,14 @@ final class WebAudioCapture: NSObject {
   private func finish(reason: String, resetWebView: Bool) {
     heartbeat?.invalidate()
     heartbeat = nil
+    prewarmTimer?.invalidate()
+    prewarmTimer = nil
     startWhenReady = false
     let wasCapturing = isCapturing
     isCapturing = false
+    isPrewarming = false
+    prewarmStarted = false
+    prewarmAudio.removeAll()
     // Invalidate any in-flight callbacks from the finished capture attempt.
     activeCaptureId += 1
     if resetWebView {
@@ -173,20 +230,32 @@ final class WebAudioCapture: NSObject {
     guard let message = body as? [String: Any], let type = message["type"] as? String else { return }
     if type == "ready" {
       isReady = true
-      if startWhenReady && isCapturing { beginCapture() }
+      if startWhenReady && (isCapturing || isPrewarming) { beginCapture() }
       return
     }
     // Drop stale callbacks from an earlier capture attempt or a torn-down page.
-    guard isCapturing, let id = (message["id"] as? NSNumber)?.intValue, id == activeCaptureId else { return }
+    guard (isCapturing || isPrewarming), let id = (message["id"] as? NSNumber)?.intValue, id == activeCaptureId else {
+      return
+    }
     switch type {
     case "started":
-      onStarted?()
+      if isPrewarming {
+        prewarmStarted = true
+      } else {
+        onStarted?()
+      }
     case "audio":
       guard let base64 = message["data"] as? String, let data = Data(base64Encoded: base64) else {
         return
       }
       let rms = (message["rms"] as? NSNumber)?.floatValue ?? 0
-      onAudio?(data, rms)
+      if isPrewarming {
+        if prewarmAudio.count < Self.maxPrewarmAudioChunks {
+          prewarmAudio.append((data, rms))
+        }
+      } else {
+        onAudio?(data, rms)
+      }
     case "interrupted", "failed":
       finish(reason: "\(type): \(message["reason"] as? String ?? "unknown")", resetWebView: true)
     default:
@@ -259,7 +328,9 @@ final class WebAudioCapture: NSObject {
           interrupted('context-' + context.state);
           return;
         }
-        processor = context.createScriptProcessor(1024, 1, 1);
+        // 256-frame blocks (~5.3 ms at 48 kHz) detect live audio 4x sooner than 1024-frame blocks,
+        // while batching output into 20 ms (320-sample) chunks keeps native IPC at ~50 Hz.
+        processor = context.createScriptProcessor(256, 1, 1);
         sink = context.createGain();
         sink.gain.value = 0;
         processor.connect(sink);
@@ -279,7 +350,9 @@ final class WebAudioCapture: NSObject {
           }
         }, 250);
         const step = context.sampleRate / targetRate;
-        let position = 0, sum = 0, count = 0;
+        const chunkSamples = Math.round(targetRate * 0.02);
+        const chunk = new Int16Array(chunkSamples);
+        let position = 0, sum = 0, count = 0, chunkOffset = 0, chunkEnergy = 0, chunkInputs = 0;
         processor.onaudioprocess = event => {
           if (stopping) return;
           const input = event.inputBuffer.getChannelData(0);
@@ -297,17 +370,27 @@ final class WebAudioCapture: NSObject {
           } else if (isLive) {
             lastLiveAudio = performance.now();
           }
-          const output = new Int16Array(Math.ceil(input.length / step) + 1);
-          let written = 0;
+          chunkEnergy += isLive ? rawEnergy : 0;
+          chunkInputs += input.length;
           for (const sample of input) {
             sum += sample; count += 1; position += 1;
             if (position >= step) {
               position -= step;
-              output[written++] = Math.max(-1, Math.min(1, sum / count)) * 32767;
+              chunk[chunkOffset++] = Math.max(-1, Math.min(1, sum / count)) * 32767;
               sum = 0; count = 0;
+              if (chunkOffset >= chunkSamples) {
+                post({
+                  type: 'audio',
+                  id,
+                  data: encode(chunk),
+                  rms: chunkInputs > 0 ? Math.sqrt(chunkEnergy / chunkInputs) : 0,
+                });
+                chunkOffset = 0;
+                chunkEnergy = 0;
+                chunkInputs = 0;
+              }
             }
           }
-          if (written > 0) post({ type: 'audio', id, data: encode(output.subarray(0, written)), rms: isLive ? Math.sqrt(rawEnergy / input.length) : 0 });
         };
       } catch (error) {
         if (stopping) return;

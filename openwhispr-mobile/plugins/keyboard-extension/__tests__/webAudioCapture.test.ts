@@ -39,10 +39,11 @@ interface FakeAudioContext {
   destination: Record<string, never>;
   onstatechange: (() => void) | null;
   processor: FakeProcessor | null;
+  requestedBufferSize: number | null;
   closed: boolean;
   resume: () => Promise<void>;
   close: () => Promise<void>;
-  createScriptProcessor: () => FakeProcessor;
+  createScriptProcessor: (bufferSize: number) => FakeProcessor;
   createGain: () => { gain: { value: number }; connect: () => void; disconnect: () => void };
   createMediaStreamSource: () => { connect: () => void; disconnect: () => void };
 }
@@ -85,6 +86,7 @@ function createCaptureHarness(options?: { initialMuted?: boolean; sampleRate?: n
       destination: {},
       onstatechange: null,
       processor: null,
+      requestedBufferSize: null,
       closed: false,
       async resume(): Promise<void> {
         if (context.state === 'suspended') {
@@ -95,12 +97,13 @@ function createCaptureHarness(options?: { initialMuted?: boolean; sampleRate?: n
         context.closed = true;
         context.state = 'closed';
       },
-      createScriptProcessor(): FakeProcessor {
+      createScriptProcessor(bufferSize: number): FakeProcessor {
         const proc: FakeProcessor = {
           onaudioprocess: null,
           connect: () => {},
           disconnect: () => {},
         };
+        context.requestedBufferSize = bufferSize;
         context.processor = proc;
         return proc;
       },
@@ -292,5 +295,25 @@ describe('WebAudioCapture embedded script', () => {
     expect(terminal).toEqual({ type: 'interrupted', id: 5, reason: 'zero-audio' });
     expect(h.track.stopped).toBe(true);
     expect(h.getContext()?.closed).toBe(true);
+  });
+
+  it('uses a 256-sample processor block so started fires on the first ~5ms buffer and batches audio to 20ms', async () => {
+    const h = createCaptureHarness({ sampleRate: 48_000 });
+    await h.startCapture(9);
+    expect(h.getContext()?.requestedBufferSize).toBe(256);
+
+    // First 256-sample (~5.3ms) live block immediately posts started without waiting for 20ms.
+    h.pushSamples(0.04, 256);
+    expect(h.messages.filter((m) => m.type !== 'ready')).toEqual([
+      { type: 'started', id: 9, sampleRate: 48_000 },
+    ]);
+
+    // Three more 256-sample blocks reach >= 320 downsampled samples (20ms) and flush one audio chunk.
+    h.pushSamples(0.04, 256);
+    h.pushSamples(0.04, 256);
+    h.pushSamples(0.04, 256);
+    const audioMsgs = h.messages.filter((m) => m.type === 'audio');
+    expect(audioMsgs).toHaveLength(1);
+    expect(audioMsgs[0].rms).toBeCloseTo(0.04, 4);
   });
 });

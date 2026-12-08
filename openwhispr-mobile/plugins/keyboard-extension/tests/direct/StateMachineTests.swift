@@ -7,10 +7,15 @@ final class FakeCapture: DirectCapture {
   var onAudio: ((Data, Float) -> Void)?
   var onEnded: ((String) -> Void)?
   var startCount = 0
+  var prewarmCount = 0
+  var cancelPrewarmCount = 0
   var stopCount = 0
   var resetCount = 0
   var startHook: (() -> Void)?
   private var capturing = false
+
+  func prewarm() { prewarmCount += 1 }
+  func cancelPrewarm() { cancelPrewarmCount += 1 }
 
   func start() {
     startCount += 1
@@ -298,6 +303,7 @@ extension DirectDictationTests {
 
   static func testStateMachine() {
     machineHappyPath()
+    machinePrepareCaptureAndInstantStart()
     machineStartTimeout()
     machineBluetoothStartWaitsLonger()
     machineStartFailure()
@@ -1155,6 +1161,45 @@ extension DirectDictationTests {
     expect(record?.status, .completed, "happy: record completed")
     expect(record?.text, "send it to a@b.co", "happy: record has the inserted text")
     expect(h.files(), ["job-1.json"], "happy: only the record is left")
+  }
+
+  static func machinePrepareCaptureAndInstantStart() {
+    let h = Harness()
+    defer { h.cleanup() }
+    expect(h.dictation.isStartingOverBluetooth, false, "idle: not starting over Bluetooth")
+    h.dictation.prepareCapture()
+    expect(h.capture.prewarmCount, 1, "prepareCapture: prewarms capture on touch-down")
+    h.dictation.cancelPreparedCapture()
+    expect(h.capture.cancelPrewarmCount, 1, "cancelPreparedCapture: cancels prewarm on touch cancel")
+
+    h.dictation.prepareCapture()
+    h.dictation.keyboardWillDisappear()
+    expect(h.capture.cancelPrewarmCount, 2, "keyboardWillDisappear: cancels unclaimed prewarm")
+    h.dictation.keyboardDidAppear()
+
+    h.dictation.prepareCapture()
+    h.cookie = nil
+    h.dictation.start()
+    expect(h.capture.cancelPrewarmCount, 3, "declined start: cancels unclaimed prewarm")
+    h.cookie = "session=secret"
+
+    // Built-in mic vs Bluetooth flag, and confirming during .starting (<250 ms tap) closes cleanly as .noSpeech.
+    h.dictation.start()
+    expect(h.state, .starting, "built-in: enters starting")
+    expect(h.dictation.isStartingOverBluetooth, false, "built-in: not Bluetooth")
+    h.dictation.confirm()
+    expect(h.state, .failed(.noSpeech), "confirm during starting: treated as too-short noSpeech, not stuck")
+    expect(h.capture.stopCount >= 1, true, "confirm during starting: stops capture")
+    expect(h.capture.resetCount, 0, "confirm during starting: keeps healthy web view")
+    expect(h.dictation.isEligible, true, "confirm during starting: path stays eligible")
+    expect(h.files(), [], "confirm during starting: cleans up record")
+
+    h.routePortTypes = ["BluetoothA2DPOutput"]
+    h.dictation.start()
+    expect(h.dictation.isStartingOverBluetooth, true, "Bluetooth: flagged while starting")
+    h.capture.started()
+    expect(h.dictation.isStartingOverBluetooth, false, "Bluetooth: flag clears once recording")
+    h.dictation.cancel()
   }
 
   static func machineStartTimeout() {

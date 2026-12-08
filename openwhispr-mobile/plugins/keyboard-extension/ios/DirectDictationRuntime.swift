@@ -7,6 +7,7 @@ import UIKit
 protocol DirectDictationControlling: AnyObject {
   var canRecordHere: Bool { get }
   var state: DirectDictationState { get }
+  var isStartingOverBluetooth: Bool { get }
   var readDocumentID: (() -> UUID?)? { get set }
   /// The text before the cursor: what tells a field iOS has renamed is still the same place.
   var readContextBefore: (() -> String?)? { get set }
@@ -31,6 +32,10 @@ protocol DirectDictationControlling: AnyObject {
   func attach(to view: UIView)
   /// Starts loading the on-device model a Local snapshot names, so the next tap can use it.
   func warmUp()
+  /// Starts warming the microphone on touch-down so hardware spin-up overlaps the tap.
+  func prepareCapture()
+  /// Cancels an unclaimed touch-down microphone prewarm.
+  func cancelPreparedCapture()
   /// A memory warning: lets go of the on-device model once no transcription needs it.
   func releaseLocalModelWhenIdle()
   func start()
@@ -163,6 +168,7 @@ final class DirectDictationRuntime {
 @available(iOS 26.0, *)
 extension DirectDictationRuntime: DirectDictationControlling {
   var state: DirectDictationState { dictation.state }
+  var isStartingOverBluetooth: Bool { dictation.isStartingOverBluetooth }
 
   var readDocumentID: (() -> UUID?)? {
     get { dictation.readDocumentID }
@@ -237,6 +243,8 @@ extension DirectDictationRuntime: DirectDictationControlling {
 
   // Reading eligibility asks the transcriber to prepare a Local snapshot's model.
   func warmUp() { _ = dictation.isEligible }
+  func prepareCapture() { dictation.prepareCapture() }
+  func cancelPreparedCapture() { dictation.cancelPreparedCapture() }
 
   func releaseLocalModelWhenIdle() {
     #if canImport(FluidAudio)
