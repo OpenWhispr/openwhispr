@@ -174,7 +174,11 @@ import WorkspaceTeamspacesSection from "./settings/WorkspaceTeamspacesSection";
 import WorkspaceDeveloperSection from "./settings/WorkspaceDeveloperSection";
 import HelpSection from "./settings/HelpSection";
 import type { PlansBillingRequest, SettingsSectionType } from "../lib/settingsNav";
-import { resolveBillingView, settleBillingRequest } from "../lib/plansBillingView";
+import {
+  resolveBillingView,
+  settleBillingRequest,
+  workspacePlanView,
+} from "../lib/plansBillingView";
 import {
   businessDowngradeAction,
   businessTileAction,
@@ -183,6 +187,7 @@ import {
   coveringWorkspaces,
   entitledWorkspacePlans,
 } from "../lib/workspaceBilling";
+import { settingsWorkspace } from "../lib/workspaceSwitcher";
 import { showsCreatorLink, type PersonalAction } from "../lib/personalPlanState";
 import { PersonalPlanView } from "./settings/billing/PersonalPlanView";
 import { formatBillingDate } from "./settings/billing/billingFormat";
@@ -1462,11 +1467,27 @@ export default function SettingsPage({
   const handleClearAllAudio = async () => {
     if (!window.electronAPI?.deleteAllAudio) return;
     try {
-      await window.electronAPI.deleteAllAudio();
+      const result = await window.electronAPI.deleteAllAudio();
+      if (result?.failed) {
+        const usage = await window.electronAPI.getAudioStorageUsage?.().catch(() => null);
+        if (usage) setAudioStorageUsage(usage);
+        toast({
+          title: t("settingsPage.privacy.clearHistoryAudio"),
+          description: t("common.error"),
+          variant: "destructive",
+        });
+        return;
+      }
       setAudioStorageUsage({ fileCount: 0, totalBytes: 0 });
       toast({ title: t("settingsPage.privacy.clearHistoryAudio"), variant: "default" });
     } catch {
-      // silent fail
+      const usage = await window.electronAPI.getAudioStorageUsage?.().catch(() => null);
+      if (usage) setAudioStorageUsage(usage);
+      toast({
+        title: t("settingsPage.privacy.clearHistoryAudio"),
+        description: t("common.error"),
+        variant: "destructive",
+      });
     }
   };
 
@@ -1925,6 +1946,9 @@ export default function SettingsPage({
         try {
           const result = await window.electronAPI.modelDeleteAll({ includeSpeech: true });
           if (!result.success) {
+            if (result.code !== "MEETING_MODEL_IN_USE") {
+              window.dispatchEvent(new Event("openwhispr-models-cleared"));
+            }
             showAlertDialog({
               title: t("settingsPage.developer.removeModels.failedTitle"),
               description: t(
@@ -2105,7 +2129,15 @@ export default function SettingsPage({
     }
   }, [usage, yearlyBilling, toast, t]);
 
-  const billingEnabled = Boolean(AUTH_URL) && activeSection === "plansBilling" && isLoaded;
+  // One plan per workspace: the active workspace's plan, in place of the Personal view and picker.
+  const planView = isSignedIn
+    ? workspacePlanView(
+        billingWorkspacesLoaded,
+        settingsWorkspace(billingWorkspaces, activeWorkspaceId)
+      )
+    : null;
+  const billingEnabled =
+    Boolean(AUTH_URL) && activeSection === "plansBilling" && isLoaded && !planView;
   const { state: personalState, refreshSummary: refreshPersonalSummary } = usePersonalPlanBilling({
     enabled: billingEnabled,
     view: billingView.kind,
@@ -2541,6 +2573,13 @@ export default function SettingsPage({
                   </SettingsPanelRow>
                 </SettingsPanel>
               </>
+            ) : isLoaded && planView ? (
+              <WorkspaceBillingView
+                view={planView}
+                yearly={yearlyBilling}
+                onYearlyChange={setYearlyBilling}
+                onRefreshEntitlement={usage?.refetch}
+              />
             ) : isLoaded ? (
               <>
                 {isSignedIn && (
@@ -4653,13 +4692,23 @@ EOF`,
                                 try {
                                   await signOut();
                                 } catch {}
-                                await window.electronAPI?.cleanupApp();
-                                showAlertDialog({
-                                  title: t("settingsPage.developer.resetAll.successTitle"),
-                                  description: t(
-                                    "settingsPage.developer.resetAll.successDescription"
-                                  ),
-                                });
+                                const cleanup = await window.electronAPI?.cleanupApp();
+                                if (cleanup && !cleanup.success) {
+                                  showAlertDialog({
+                                    title: t("settingsPage.developer.resetAll.failedTitle"),
+                                    description: t(
+                                      "settingsPage.developer.resetAll.failedDescription"
+                                    ),
+                                  });
+                                } else {
+                                  showAlertDialog({
+                                    title: t("settingsPage.developer.resetAll.successTitle"),
+                                    description: t(
+                                      "settingsPage.developer.resetAll.successDescription"
+                                    ),
+                                  });
+                                }
+                                // cleanup-app closes the database before removing files; relaunch reopens it.
                                 setTimeout(() => window.electronAPI?.relaunchApp(), 1000);
                               } catch {
                                 showAlertDialog({

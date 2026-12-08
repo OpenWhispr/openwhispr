@@ -69,10 +69,14 @@ const MEETING_ERROR_KEYS: Record<string, string> = {
   signInRequired: "notes.meeting.signInRequired",
   // Mid-recording, so no Sign in action: signing in reloads this window and the recording with it.
   signInExpired: "notes.meeting.signInExpired",
+  // The API refuses a new OpenWhispr Cloud meeting past the plan's monthly hours.
+  meetingLimitReached: "notes.meeting.meetingLimitReached",
 };
 
 // Whether the Input 2 prompt is on screen (see the effect that shows it).
 let micInput2PromptOpen = false;
+
+const openPlansBilling = () => void window.electronAPI?.openSettingsSection?.("plansBilling");
 
 export default function MeetingRecordingMount(): ReactElement | null {
   const request = useMeetingModelRecovery((state) => state.request);
@@ -146,20 +150,37 @@ export default function MeetingRecordingMount(): ReactElement | null {
     const errorKey = sentinel === "managedConfig" ? argument : MEETING_ERROR_KEYS[sentinel];
     const needsSignIn = sentinel === "signInRequired";
     const isBusyNotice = sentinel === "recordingInAnotherNote";
+    const overMeetingLimit = sentinel === "meetingLimitReached";
     const message = errorKey ? t(errorKey, { provider: argument }) : error;
     toast({
       title: isBusyNotice ? message : t("notes.meeting.title"),
       description: isBusyNotice ? undefined : message,
       variant: isBusyNotice ? "default" : "destructive",
-      duration: needsSignIn || sentinel === "signInExpired" ? 8000 : undefined,
+      duration: needsSignIn || overMeetingLimit || sentinel === "signInExpired" ? 8000 : undefined,
       actions: needsSignIn
         ? [{ label: t("common.signIn"), onClick: requestSignIn }]
-        : isLocalChoiceRefusal(sentinel)
-          ? providerErrorActions({ settingsTarget: "noteRecording" }, t)
-          : undefined,
+        : overMeetingLimit
+          ? [{ label: t("sidebar.viewPlans"), onClick: openPlansBilling }]
+          : isLocalChoiceRefusal(sentinel)
+            ? providerErrorActions({ settingsTarget: "noteRecording" }, t)
+            : undefined,
     });
     // errorNonce re-fires this toast when the same error repeats back-to-back.
   }, [error, errorNonce, toast, t]);
+
+  // The limit never cuts a meeting off; main says so once the meeting that used
+  // up the month's cloud hours has stopped.
+  useEffect(() => {
+    const unsubscribe = window.electronAPI?.onMeetingLimitReached?.(() => {
+      toast({
+        title: t("notes.meeting.meetingHoursUsedUp.title"),
+        description: t("notes.meeting.meetingHoursUsedUp.description"),
+        duration: 8000,
+        actions: [{ label: t("sidebar.viewPlans"), onClick: openPlansBilling }],
+      });
+    });
+    return () => unsubscribe?.();
+  }, [toast, t]);
 
   // The store latches this once per recording; the ref keeps dependency
   // changes (e.g. a language switch recreating `t`) from re-firing the toast.

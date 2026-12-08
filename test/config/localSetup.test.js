@@ -113,18 +113,27 @@ test("classifies the §8 machine types", async () => {
 test("language pick follows design §6.2 and call 4", async () => {
   const { pickDictationModel } = await load();
   const m = (langs, p = mac({})) => pickDictationModel(langs, p).modelId;
-  assert.equal(m(["en-US"]), "parakeet-unified-en-0.6b");
-  assert.equal(m(["en-GB", "de"]), "orukeet-v0.1.0");
-  assert.equal(m(["pt-BR"]), "orukeet-v0.1.0");
+  assert.equal(m(["en-US"]), "openwhispr-ribbon-1");
+  assert.equal(m(["en-GB", "de"]), "openwhispr-ribbon-1");
+  assert.equal(m(["pt-BR"]), "openwhispr-ribbon-1");
   assert.equal(m(["hi"]), "nemotron-3.5-asr-streaming-0.6b");
   assert.equal(m(["hi", "en-US"]), "nemotron-3.5-asr-streaming-0.6b");
   assert.equal(m(["hi", "fr"]), "small");
-  assert.equal(m(["es", "ja"]), "small");
-  assert.equal(m(["zh-TW"]), "small");
-  assert.equal(m(["nb"]), "small"); // Norwegian: whisper yes, Orukeet no
-  assert.equal(m([]), "parakeet-unified-en-0.6b");
-  assert.equal(m(["auto"]), "parakeet-unified-en-0.6b");
-  // a language no local model knows goes to Whisper, never the English-only model
+  assert.equal(m(["es", "ja"]), "cohere-transcribe-2.0-nano");
+  assert.equal(m(["zh-TW"]), "cohere-transcribe-2.0-nano");
+  assert.equal(m(["en-US", "zh-CN"]), "cohere-transcribe-2.0-nano");
+  assert.equal(m(["ar"]), "cohere-transcribe-2.0-nano");
+  assert.equal(m(["ko", "vi"]), "cohere-transcribe-2.0-nano");
+  // European languages shared with Cohere still stay on Ribbon 1
+  assert.equal(m(["el", "pl"]), "openwhispr-ribbon-1");
+  // Mixed Russian + Japanese: neither Ribbon 1 nor Cohere covers both, so Whisper detects
+  assert.equal(m(["ru", "ja"]), "small");
+  // Intel Mac has no onnxruntime-node darwin/x64 binding, so Cohere 2 Nano falls back to Whisper
+  assert.equal(m(["ja"], mac({ arch: "x64", appleChip: null })), "small");
+  assert.equal(m(["nb"]), "small"); // Norwegian: whisper yes, Parakeet v3 / Ribbon / Cohere no
+  assert.equal(m([]), "openwhispr-ribbon-1");
+  assert.equal(m(["auto"]), "openwhispr-ribbon-1");
+  // a language no local model knows goes to Whisper, never the English/European model
   assert.equal(m(["xx-unsupported"]), "small");
   assert.equal(m(["yue"]), "small");
   assert.equal(m(["fil-PH"]), "small"); // Filipino is Whisper's Tagalog
@@ -132,6 +141,7 @@ test("language pick follows design §6.2 and call 4", async () => {
   assert.equal(m(["en-US"], mac({ parakeetSupported: false })), "small");
   assert.equal(pickDictationModel(["en-US"], mac({ parakeetSupported: false })).group, "olderMac");
   assert.equal(pickDictationModel(["en-GB", "de"], mac({})).group, "european");
+  assert.equal(pickDictationModel(["zh-TW"], mac({})).group, "cohere");
 });
 
 test("selects a supported local model, falling back to Whisper auto-detection for cloud-only languages", async () => {
@@ -207,7 +217,7 @@ test("rows follow memory needs on top of the table, per platform", async () => {
   assert.equal(row(mac8, "assistant").reason, "memory");
   assert.deepEqual(row(mac8, "cleanup").line, {
     key: "notEnoughMemory",
-    model: "Qwen3.5 2B",
+    model: "OpenWhispr Text Edit 2B",
     neededGb: 16,
     haveGb: 8,
   });
@@ -239,13 +249,16 @@ test("rows follow memory needs on top of the table, per platform", async () => {
 });
 
 test("Whisper Small on a PC reads slower, other languages on a Mac don't", async () => {
-  const ja = { spokenLanguages: ["ja"] };
-  const pcJa = row(await plan(pc({}), ja), "dictation");
-  assert.equal(pcJa.modelId, "small");
-  assert.equal(pcJa.label, "slower");
+  const nb = { spokenLanguages: ["nb"] };
+  const pcNb = row(await plan(pc({}), nb), "dictation");
+  assert.equal(pcNb.modelId, "small");
+  assert.equal(pcNb.label, "slower");
+  const pcJa = row(await plan(pc({}), { spokenLanguages: ["ja"] }), "dictation");
+  assert.equal(pcJa.modelId, "cohere-transcribe-2.0-nano");
+  assert.equal(pcJa.label, "fast");
   assert.equal(row(await plan(pc({})), "dictation").label, "fast");
-  const macJa = row(await plan(mac({ appleChip: null }), ja), "dictation");
-  assert.equal(macJa.label, "fast");
+  const macNb = row(await plan(mac({ appleChip: null }), nb), "dictation");
+  assert.equal(macNb.label, "fast");
 });
 
 test("rows quote no seconds: only an organisation or memory reason gets a line", async () => {
@@ -295,27 +308,27 @@ test("cleanup starts off on processor-only PCs and on everywhere else", async ()
 test("rows carry the registry name, icon and download", async () => {
   const p = await plan(mac({}), { spokenLanguages: ["de"] });
   const dictation = row(p, "dictation");
-  assert.equal(dictation.modelId, "orukeet-v0.1.0");
-  assert.equal(dictation.modelName, "Orukeet");
-  assert.equal(dictation.providerIcon, "oruk");
+  assert.equal(dictation.modelId, "openwhispr-ribbon-1");
+  assert.equal(dictation.modelName, "Ribbon 1");
+  assert.equal(dictation.providerIcon, "openwhispr");
   assert.deepEqual(dictation.download, {
     kind: "parakeet",
-    id: "orukeet-v0.1.0",
-    bytes: registry.parakeetModels["orukeet-v0.1.0"].expectedSizeBytes,
+    id: "openwhispr-ribbon-1",
+    bytes: registry.parakeetModels["openwhispr-ribbon-1"].expectedSizeBytes,
   });
   const en = row(await plan(mac({})), "dictation");
-  assert.equal(en.providerIcon, "nvidia");
-  assert.equal(en.download.bytes, registry.parakeetModels["parakeet-unified-en-0.6b"].sizeMb * 1e6);
+  assert.equal(en.providerIcon, "openwhispr");
+  assert.equal(en.download.bytes, registry.parakeetModels["openwhispr-ribbon-1"].expectedSizeBytes);
   const whisper = row(await plan(mac({ parakeetSupported: false })), "dictation");
   assert.equal(whisper.providerIcon, "openai");
   assert.equal(whisper.download.kind, "whisper");
   assert.equal(whisper.download.bytes, registry.whisperModels.small.expectedSizeBytes);
   const cleanup = row(p, "cleanup");
-  assert.equal(cleanup.providerIcon, "qwen");
+  assert.equal(cleanup.providerIcon, "openwhispr-local");
   assert.deepEqual(cleanup.download, {
     kind: "llm",
-    id: "qwen3.5-2b-q4_k_m",
-    bytes: 1329766560,
+    id: "openwhispr-text-edit-2b-v1-q4_k_m",
+    bytes: 1274396960,
   });
   assert.deepEqual(
     p.rows.map((r) => r.id),
@@ -329,10 +342,10 @@ test("a guest's second system language counts: an English-only model can't dicta
   });
   assert.deepEqual(bilingual.languages, ["en", "de"]);
   assert.deepEqual(bilingual.languageTags, ["en", "de"]);
-  assert.equal(row(bilingual, "dictation").modelId, "orukeet-v0.1.0");
+  assert.equal(row(bilingual, "dictation").modelId, "openwhispr-ribbon-1");
 
   const regions = await plan(mac({ systemLanguages: ["en-US", "en-GB"] }), { spokenLanguages: [] });
-  assert.equal(row(regions, "dictation").modelId, "parakeet-unified-en-0.6b");
+  assert.equal(row(regions, "dictation").modelId, "openwhispr-ribbon-1");
 
   // A language no local model lists still counts: Whisper detects it, a narrower model can't.
   for (const systemLanguages of [
@@ -357,7 +370,7 @@ test("languages fall back to the system language", async () => {
     spokenLanguages: ["pt-BR", "auto"],
   });
   assert.deepEqual(spoken.languages, ["pt"]);
-  assert.equal(row(spoken, "dictation").modelId, "orukeet-v0.1.0");
+  assert.equal(row(spoken, "dictation").modelId, "openwhispr-ribbon-1");
 });
 
 test("the plan names Chinese by its script and every other language by its base", async () => {
@@ -431,6 +444,11 @@ test("an allow-list with nothing this computer can run leaves dictation unavaila
       mac({ parakeetSupported: false }),
       ["parakeet-tdt-0.6b-v3"],
     ],
+    [
+      "Cohere 2 Nano only, on an Intel Mac without onnxruntime-node",
+      mac({ arch: "x64", appleChip: null }),
+      ["cohere-transcribe-2.0-nano"],
+    ],
     ["an empty list", mac({}), []],
     ["ids this build doesn't know", mac({}), ["not-a-model"]],
   ]) {
@@ -497,7 +515,7 @@ test("an organisation-required speech model replaces the pick", async () => {
   assert.deepEqual(dictation.line, { key: "requiredByOrganization" });
   assert.equal(dictation.download.kind, "parakeet");
   const unknown = row(await plan(mac({}), { requiredSpeechModelId: "not-a-model" }), "dictation");
-  assert.equal(unknown.modelId, "parakeet-unified-en-0.6b");
+  assert.equal(unknown.modelId, "openwhispr-ribbon-1");
   const whisper = row(await plan(pc({}), { requiredSpeechModelId: "base" }), "dictation");
   assert.equal(whisper.download.kind, "whisper");
   assert.equal(whisper.providerIcon, "openai");
@@ -528,18 +546,19 @@ test("sizes match what Settings shows", async () => {
   const { rowSizeLabel } = await load();
   const size = async (profile, langs) =>
     rowSizeLabel(row(await plan(profile, { spokenLanguages: langs }), "dictation"), null);
-  assert.equal(await size(mac({}), ["en-US"]), "631 MB");
+  assert.equal(await size(mac({}), ["en-US"]), "509 MB");
   // Display metadata is pinned to the signed publication; reservations use archive bytes below.
   assert.equal(
     await size(mac({}), ["de"]),
     registry.parakeetModels[table.models.dictation.european].size.replace("MB", " MB")
   );
-  assert.equal(await size(mac({}), ["ja"]), "466 MB");
+  assert.equal(await size(mac({}), ["ja"]), "482 MB");
+  assert.equal(await size(mac({}), ["nb"]), "466 MB");
   assert.equal(await size(mac({}), ["hi"]), "650 MB");
   const p = await plan(pc({ nvidia: rtx }));
   assert.equal(rowSizeLabel(row(p, "cleanup"), null), "1.3 GB");
   assert.equal(rowSizeLabel(row(p, "assistant"), null), "2.7 GB");
-  assert.equal(rowSizeLabel(row(p, "cleanup"), p.graphicsPack), "1.3 GB");
+  assert.equal(rowSizeLabel(row(p, "cleanup"), p.graphicsPack), "1.2 GB");
   // The real pack hides in the rounding; a larger one shows it is folded in.
   const bigPack = { ...p.graphicsPack, bytes: 0.5 * 2 ** 30 };
   assert.equal(rowSizeLabel(row(p, "cleanup"), bigPack), "1.7 GB");
@@ -560,10 +579,10 @@ test("enabledDownloads folds the graphics pack into the first switched-on text r
   const { enabledDownloads } = await load();
   const p = await plan(pc({ nvidia: rtx }));
   const ids = (d) => d.map(({ rowId, items }) => [rowId, items.map((i) => i.id)]);
-  const parakeet = ["dictation", ["parakeet-unified-en-0.6b"]];
+  const parakeet = ["dictation", ["openwhispr-ribbon-1"]];
   assert.deepEqual(ids(enabledDownloads(p, { cleanup: true, assistant: true })), [
     parakeet,
-    ["cleanup", ["qwen3.5-2b-q4_k_m", "llama-vulkan"]],
+    ["cleanup", ["openwhispr-text-edit-2b-v1-q4_k_m", "llama-vulkan"]],
     ["assistant", ["qwen3.5-4b-q4_k_m"]],
   ]);
   assert.deepEqual(ids(enabledDownloads(p, { cleanup: false, assistant: true })), [
@@ -576,7 +595,7 @@ test("enabledDownloads folds the graphics pack into the first switched-on text r
   const slow = await plan(pc({}));
   assert.deepEqual(ids(enabledDownloads(slow, { cleanup: true, assistant: true })), [
     parakeet,
-    ["cleanup", ["qwen3.5-2b-q4_k_m"]],
+    ["cleanup", ["openwhispr-text-edit-2b-v1-q4_k_m"]],
   ]);
 });
 
@@ -589,7 +608,7 @@ test("the table is complete and reachable", async () => {
   assert.ok(llmIds.has(table.models.assistant));
 
   const LABELS = ["fast", "slower", "unavailable"];
-  const GROUPS = ["english", "european", "hindi", "other"];
+  const GROUPS = ["english", "european", "hindi", "cohere", "other"];
   const isRange = (r) =>
     Array.isArray(r) && r.length === 2 && typeof r[0] === "number" && r[0] >= 0;
   const checkEntry = (where, entry, rangeKey) => {
@@ -662,9 +681,9 @@ const factors = { whisper: 1.2, parakeet: 2.5, llm: 1.2, llamaVulkan: 1.5 };
 const space = (gb) => ({ availableBytes: gb * GB, factors });
 const llmBytes = (id) =>
   registry.localProviders.flatMap((p) => p.models).find((m) => m.id === id).sizeBytes;
-// mac-m5-pro English: Parakeet EN 631 MB ×2.5, Qwen 2B ×1.2, Qwen 4B ×1.2 ≈ 6.62 GB in all.
-const DICTATION_NEED = 631e6 * 2.5;
-const CLEANUP_NEED = llmBytes("qwen3.5-2b-q4_k_m") * 1.2;
+// mac-m5-pro English: Ribbon 1 508.5 MB ×2.5, Text Edit 2B ×1.2, Qwen 4B ×1.2 ≈ 6.25 GB in all.
+const DICTATION_NEED = registry.parakeetModels["openwhispr-ribbon-1"].expectedSizeBytes * 2.5;
+const CLEANUP_NEED = llmBytes("openwhispr-text-edit-2b-v1-q4_k_m") * 1.2;
 const ASSISTANT_NEED = llmBytes("qwen3.5-4b-q4_k_m") * 1.2;
 
 test("managed Fourier setup can install the bundle with three GB free", async () => {
@@ -685,7 +704,7 @@ test("required bytes apply each download's reserve factor", async () => {
   const items = enabledDownloads(p, { cleanup: true, assistant: true }).flatMap((r) => r.items);
   const total = DICTATION_NEED + CLEANUP_NEED + ASSISTANT_NEED;
   assert.ok(Math.abs(localSetupRequiredBytes(items, factors) - total) < 1);
-  assert.ok(Math.abs(total / GB - 6.62) < 0.01);
+  assert.ok(Math.abs(total / GB - 6.25) < 0.01);
 
   const nv = await plan(pc({ nvidia: rtx }));
   const nvItems = enabledDownloads(nv, { cleanup: true, assistant: false }).flatMap((r) => r.items);
@@ -746,7 +765,7 @@ test("short space turns the assistant off first, then cleanup", async () => {
 test("dictation alone not fitting is noSpace", async () => {
   const { fitLocalSetupToSpace } = await load();
   const p = await plan(mac({}));
-  const fit = fitLocalSetupToSpace(p, {}, space(1.5));
+  const fit = fitLocalSetupToSpace(p, {}, space(1.2));
   assert.equal(fit.state, "noSpace");
   assert.ok(Math.abs(fit.requiredBytes - DICTATION_NEED) < 1, "the foot line quotes dictation");
   assert.deepEqual(fit.switches, { cleanup: false, assistant: false });

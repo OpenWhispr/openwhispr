@@ -1,6 +1,6 @@
 {
   "name": "open-whispr",
-  "version": "1.12.3",
+  "version": "1.12.5",
   "description": "A desktop dictation application using whisper.cpp for speech-to-text transcription",
   "main": "main.js",
   "private": true,
@@ -33,7 +33,7 @@
     "prebuild": "npm run compile:native && npm run download:whisper-cpp && npm run download:llama-server && npm run download:sherpa-onnx && npm run download:yt-dlp && npm run download:qdrant && npm run download:meeting-aec-helper && npm run download:whisper-vad-model && npm run download:embedding-model -- --for-build && npm run download:diarization-models -- --output-dir resources/bin/diarization-models && npm run download:brand-fonts",
     "build": "cd src && vite build && cd .. && electron-builder",
     "apply:patches": "patch-package --error-on-fail",
-    "postinstall": "npm run apply:patches && electron-builder install-app-deps",
+    "postinstall": "npm run apply:patches && node -e \"if (process.env.SKIP_INSTALL_APP_DEPS !== '1') require('child_process').execSync('electron-builder install-app-deps', { stdio: 'inherit' })\"",
     "build:renderer": "cd src && vite build",
     "compile:mac-icon": "node scripts/compile-macos-icon.js",
     "prebuild:mac": "npm run compile:native && npm run compile:mac-icon && npm run download:whisper-cpp && npm run download:llama-server && npm run download:sherpa-onnx && npm run download:yt-dlp && npm run download:qdrant && npm run download:meeting-aec-helper && npm run download:whisper-vad-model && npm run download:diarization-models -- --output-dir resources/bin/diarization-models && npm run download:brand-fonts",

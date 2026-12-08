@@ -295,7 +295,7 @@ test("Oruk's model-picker tab follows the same unsupported-macOS fallback as Par
     }
     const tabs = find(tree);
     assert.ok(tabs);
-    for (const organization of ["oruk", "nvidia", "cohere"]) {
+    for (const organization of ["openwhispr", "oruk", "nvidia", "cohere"]) {
       assert.equal(
         tabs.props.providers.find((provider) => provider.id === organization).disabled,
         true

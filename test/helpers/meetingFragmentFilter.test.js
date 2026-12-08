@@ -17,6 +17,7 @@ const {
 } = require("../../src/helpers/meetingFragmentFilter");
 const { pickIdentificationForPoint } = require("../../src/helpers/speakerRangeMatch");
 const { localBufferEntry, describeLocalChunk } = require("../../src/helpers/meetingLocalChunk");
+const { createMeetingUsageMeter } = require("../../src/helpers/meetingUsageMeter");
 
 test("a short fragment in a script the meeting language doesn't use is dropped", () => {
   for (const fragment of ["어.", "Да.", "うん。", "是啊。", "음."]) {
@@ -111,6 +112,7 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
   const noSuppression = { suppress: false, reason: null };
   const context = {
     DeepgramStreaming,
+    createMeetingUsageMeter,
     _meetingMicStreaming: streams.mic,
     _meetingSystemStreaming: streams.system,
     windowManager: { controlPanelWindow: win },
@@ -304,7 +306,7 @@ function localHarness({ language, text }) {
     self: {
       _audioFeaturePolicy: { activeFailure: () => null },
       _resolveWhisperVadOptions: () => ({}),
-      _getDictionarySafe: () => [],
+      _getDictionaryTiers: () => [],
       whisperManager: { transcribeLocalWhisper: async () => ({ success: true, text }) },
     },
     meetingConnectionOptions: { language },

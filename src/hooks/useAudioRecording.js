@@ -22,6 +22,7 @@ import {
   dismissPastePermissionNotice,
 } from "../utils/permissions";
 import { getCachedPlatform } from "../utils/platform";
+import { UPGRADE_PROMPT_TARGET } from "../helpers/settingsTargets.js";
 import { needsSttConfigBeforeStart } from "../helpers/sttConfigPolicy";
 import { FOURIER_PREFERENCE_PREFIX } from "../helpers/fourierPilotSelection";
 import { holdsAudioUntilConnected, isByokAssemblyAiStream } from "../helpers/transcriptionFallback";
@@ -35,6 +36,7 @@ import {
 } from "../stores/policyRules";
 import {
   allowsPersonalDictationCleanup,
+  getManagedTranscriptionResolution,
   isManagedTranscriptionActive,
 } from "../services/managedTranscription";
 import { usePolicyStore } from "../stores/policyStore";
@@ -94,6 +96,42 @@ async function loadSttConfig(manager) {
   }
 }
 
+// Short enough that a dictation which goes ahead still keeps the opening words
+// buffered while it waited (PRE_ROLL_MAX_AGE_MS, 2 s from the mic opening).
+const CLOUD_LIMIT_CHECK_TIMEOUT_MS = 1200;
+
+// Transcription on OpenWhispr Cloud, routed as processAudio routes a recording.
+function usesOpenWhisprCloudTranscription() {
+  const settings = getSettings();
+  return (
+    !getManagedTranscriptionResolution() &&
+    !settings.useLocalWhisper &&
+    settings.cloudTranscriptionMode === "openwhispr" &&
+    settings.isSignedIn
+  );
+}
+
+// "reached" or "clear", or "unknown" when the API gave no answer in time. Only
+// "reached" holds a dictation back.
+async function readCloudLimit() {
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(resolve, CLOUD_LIMIT_CHECK_TIMEOUT_MS, null);
+  });
+  try {
+    const usage = await Promise.race([window.electronAPI?.cloudUsage?.(), timeout]);
+    if (!usage?.success) return "unknown";
+    return !usage.isSubscribed && usage.limit > 0 && usage.wordsUsed >= usage.limit
+      ? "reached"
+      : "clear";
+  } catch (error) {
+    logger.warn("Cloud usage check failed", { error: error?.message });
+    return "unknown";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export const useAudioRecording = (toast, options = {}) => {
   const { t } = useTranslation();
   const [isRecording, setIsRecording] = useState(false);
@@ -131,6 +169,9 @@ export const useAudioRecording = (toast, options = {}) => {
   const onDemoEventRef = useRef(options.onDemoEvent);
   const reportedLifecycleRef = useRef(null);
   const recordingAttemptRef = useRef(null);
+  // This window has seen the weekly Cloud limit used up, so a batch dictation
+  // checks before recording one the API would refuse.
+  const cloudLimitSeenRef = useRef(false);
   const lastStartOptionsRef = useRef({
     voiceAgentRequested: false,
     translationRequested: false,
@@ -235,6 +276,27 @@ export const useAudioRecording = (toast, options = {}) => {
       );
     },
     [reportLifecycle]
+  );
+
+  // Every weekly Cloud limit pill: a notice rather than a failure, offering the
+  // limit dialog where the user is in place of a Retry the limit would refuse.
+  const showCloudLimitPill = useCallback(
+    (description) => {
+      dictationErrorGenerationRef.current += 1;
+      toast({
+        title: t("upgradePrompt.weeklyLimit"),
+        description,
+        variant: "default",
+        presentation: "dictation-error",
+        actions: [
+          {
+            label: t("hooks.audioRecording.errorActions.upgrade"),
+            onClick: () => void window.electronAPI?.openSettingsSection?.(UPGRADE_PROMPT_TARGET),
+          },
+        ],
+      });
+    },
+    [t, toast]
   );
 
   const performStartRecording = useCallback(
@@ -366,6 +428,17 @@ export const useAudioRecording = (toast, options = {}) => {
         if (!current()) return false;
 
         const usesStreaming = manager.shouldUseStreaming();
+        // At the weekly limit a streaming start is refused before the user speaks,
+        // a batch upload only after the whole dictation, so batch asks first.
+        if (cloudLimitSeenRef.current && !usesStreaming && usesOpenWhisprCloudTranscription()) {
+          const limit = await readCloudLimit();
+          if (!current()) return false;
+          if (limit === "reached") {
+            showCloudLimitPill(t("controlPanel.limit.weeklyDescription"));
+            return false;
+          }
+          if (limit === "clear") cloudLimitSeenRef.current = false;
+        }
         const providerName = usesStreaming ? manager.getStreamingProviderName?.() : null;
         if (providerName === "sarvam" && stopRequestedDuringStartRef.current) return false;
         const streamRoute = {
@@ -444,7 +517,7 @@ export const useAudioRecording = (toast, options = {}) => {
         if (manager) reportManagerLifecycle(manager, attempt ?? recordingAttemptRef.current);
       }
     },
-    [t, toast, dismissDictationError, reserveRecording, reportManagerLifecycle]
+    [t, toast, dismissDictationError, reserveRecording, reportManagerLifecycle, showCloudLimitPill]
   );
 
   const performStopRecording = useCallback(async () => {
@@ -536,6 +609,9 @@ export const useAudioRecording = (toast, options = {}) => {
     }) => {
       const errorGeneration = ++dictationErrorGenerationRef.current;
       const isCurrent = () => errorGeneration === dictationErrorGenerationRef.current;
+      const onClose = () => {
+        if (isCurrent()) dictationErrorGenerationRef.current += 1;
+      };
       onDictationError?.();
       if (code === "ACCESSIBILITY_PERMISSION_REQUIRED") {
         let settingsOpening = false;
@@ -616,9 +692,7 @@ export const useAudioRecording = (toast, options = {}) => {
           presentation: "dictation-error",
           duration: 0,
           dismissible: true,
-          onClose: () => {
-            if (isCurrent()) dictationErrorGenerationRef.current += 1;
-          },
+          onClose,
           actions,
         });
         return;
@@ -682,6 +756,7 @@ export const useAudioRecording = (toast, options = {}) => {
         presentation: "dictation-error",
         // Long enough to follow the steps into the Sound dialog, still timed.
         duration: showsExclusiveModeSteps ? EXCLUSIVE_MODE_STEPS_DURATION_MS : duration,
+        onClose,
         actions,
       });
     };
@@ -821,7 +896,10 @@ export const useAudioRecording = (toast, options = {}) => {
         }
         const title = getRecordingErrorTitle(error, t);
         const description = getRecordingErrorDescription(error, t);
-        if (error?.variant === "default") {
+        if (error?.code === "LIMIT_REACHED") {
+          cloudLimitSeenRef.current = true;
+          showCloudLimitPill(description);
+        } else if (error?.variant === "default") {
           // Informational outcomes (SCREEN_CONTEXT_SKIPPED after a successful
           // text-only retry) are notices, not failures: no card, no Retry.
           toast({ title, description, variant: "default" });
@@ -1293,7 +1371,8 @@ export const useAudioRecording = (toast, options = {}) => {
             });
           }
 
-          // Cloud usage: limit reached after this transcription
+          // Each Cloud upload's answer says whether the weekly limit is now used up.
+          if (result.source === "openwhispr") cloudLimitSeenRef.current = !!result.limitReached;
           if (result.source === "openwhispr" && result.limitReached) {
             // Notify control panel to show UpgradePrompt dialog
             window.electronAPI?.notifyLimitReached?.({
@@ -1303,6 +1382,8 @@ export const useAudioRecording = (toast, options = {}) => {
                   ? result.wordsUsed + result.wordsRemaining
                   : 2000,
             });
+            // The control panel may be hidden or not yet open, so the pill says it here.
+            showCloudLimitPill(t("upgradePrompt.limitDescription"));
           }
 
           if (audioManagerRef.current.shouldUseStreaming()) {
@@ -1405,6 +1486,7 @@ export const useAudioRecording = (toast, options = {}) => {
     // instead of keeping the previous account's copy for the rest of its TTL.
     // An account change is no reason to open the mic.
     const unsubscribeAuthBoundary = subscribeAuthBoundary(() => {
+      cloudLimitSeenRef.current = false;
       audioManagerRef.current.invalidateSttConfig();
       loadAndWarmSttConfig({ warmMic: false });
     });
@@ -1559,6 +1641,7 @@ export const useAudioRecording = (toast, options = {}) => {
     reportLifecycle,
     reportManagerLifecycle,
     reserveRecording,
+    showCloudLimitPill,
     t,
   ]);
 

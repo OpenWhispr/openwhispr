@@ -26,21 +26,27 @@ const enterprise = (overrides = {}) => ({
 
 const ICONS = [
   "Loader2",
-  "Zap",
-  "Building2",
-  "Shield",
+  "Archive",
   "AudioLines",
-  "MonitorSmartphone",
-  "Link2",
+  "BarChart3",
+  "Blocks",
+  "BookOpen",
+  "Building2",
+  "Cloud",
   "Code2",
-  "Users",
-  "Brain",
-  "MessageSquare",
+  "Cpu",
+  "KeyRound",
+  "Mail",
   "MessageCircle",
-  "Key",
+  "ScrollText",
+  "Server",
+  "Shield",
   "ShieldCheck",
   "Sliders",
-  "Mail",
+  "UserSettings",
+  "Users",
+  "Video",
+  "Zap",
 ];
 
 async function setup(t) {
@@ -607,19 +613,57 @@ test("the yearly switch sits in the Plans header and picks the yearly or monthly
   );
 });
 
-test("no card advertises meeting hours, in English or German", async (t) => {
+test("a workspace's plans are priced per member, with the total for everyone and no buttons", async (t) => {
+  const { container, render } = await setup(t);
+  const props = (yearly) => ({
+    isSignedIn: true,
+    cards: ["pro", "business"],
+    yearly,
+    onYearlyChange: () => {},
+    pro: { kind: "none" },
+    business: { kind: "none" },
+    businessDowngrade: null,
+    onBusinessAction: () => {},
+    enterprise: { action: { kind: "none" }, manage: null, entitled: false },
+    onEnterprise: () => {},
+    members: { workspace: "Acme", count: 6 },
+  });
+  await render(props(true));
+  for (const plan of ["pro", "business"]) {
+    const text = card(container, plan).textContent;
+    assert.equal(text.includes("settingsPage.billing.plans.pricePerMemberYearly"), true, plan);
+    assert.equal(text.includes("settingsPage.billing.plans.forWorkspace"), true, plan);
+    assert.equal(card(container, plan).querySelectorAll("button").length, 0, plan);
+  }
+  assert.equal(card(container, "enterprise"), null);
+
+  await render(props(false));
+  const pro = card(container, "pro").textContent;
+  assert.equal(pro.includes("settingsPage.billing.plans.pricePerMember"), true);
+  assert.equal(pro.includes("settingsPage.billing.plans.forWorkspace"), true);
+});
+
+test("Pro states its 20 cloud meeting hours and Business unlimited meetings, the only hour figure", async (t) => {
   const { container, propsFor, signedOut, render } = await setup(t);
+  const proHours = "settingsPage.billing.plans.pro.features.meetingHours";
+  const businessMeetings = "settingsPage.billing.plans.business.features.unlimitedMeetings";
   for (const props of [propsFor([]), propsFor([], signedOut), propsFor([enterprise()])]) {
     await render(props);
     const texts = renderedTexts(container);
     assert.ok(texts.length > 10, "the grid rendered its text");
     for (const key of texts) {
-      const english = resolve(en, key);
-      assert.equal(typeof english, "string", `${key} is an English string key`);
-      assert.doesNotMatch(english, /hour/i, `${key} mentions hours`);
-      assert.doesNotMatch(String(resolve(de, key)), /stunde/i, `${key} mentions Stunden`);
+      assert.equal(typeof resolve(en, key), "string", `${key} is an English string key`);
     }
+    assert.deepEqual(
+      texts.filter((key) => /hour/i.test(resolve(en, key))),
+      [proHours],
+      "only Pro states an hour figure"
+    );
+    assert.equal(card(container, "pro").textContent.includes(proHours), true);
+    assert.equal(card(container, "business").textContent.includes(businessMeetings), true);
   }
+  assert.equal(resolve(en, proHours), "20 hours of cloud meeting transcription a month");
+  assert.match(resolve(de, proHours), /20 Stunden/);
 });
 
 const workspaceGridProps = (overrides = {}) => ({

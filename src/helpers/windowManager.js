@@ -1988,7 +1988,13 @@ class WindowManager {
     dockManager.setControlPanelVisible(false);
   }
 
-  hideDictationPanel() {
+  hideDictationPanel({ onlyIfIdle = false } = {}) {
+    if (
+      onlyIfIdle &&
+      (this.isDictationActive() || this.macCompoundPushState?.active || this.winPushState?.active)
+    ) {
+      return;
+    }
     this._mainWindowPlacementCoordinator.cancelPending();
     if (this.mainWindow && !this.mainWindow.isDestroyed()) this.mainWindow.hide();
   }

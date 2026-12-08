@@ -90,6 +90,7 @@ interface NavigationState {
   // Views the control panel owns, registered by it while mounted.
   openTeamspace: ((localSpaceId: number) => void) | null;
   openIntegrations: ((section: string) => void) | null;
+  openUpgradePrompt: (() => void) | null;
 }
 
 // A private instance belongs to one host. Construction reads but never writes
@@ -146,6 +147,7 @@ export function createSettingsNavigationStore(
     setBillingRequest: (billingRequest) => set({ billingRequest }),
     openTeamspace: null,
     openIntegrations: null,
+    openUpgradePrompt: null,
     gpuBannerDismissed: (() => {
       try {
         return localStorage.getItem("gpuBannerDismissedUnified") === "true";

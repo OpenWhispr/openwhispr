@@ -7,7 +7,9 @@ const path = require("path");
 const {
   BINARIES,
   copyRuntimeLibraries,
+  isRequiredLlamaLibrary,
   removeLegacyBinFiles,
+  removeUnusedLlamaLibraries,
 } = require("../../scripts/download-llama-server");
 const { WINDOWS_MSVC_RUNTIME_LIBRARIES } = require("../../src/helpers/whisperCppRelease");
 
@@ -103,4 +105,47 @@ test("macOS and Linux need no runtime libraries beyond llama.cpp's own", (t) => 
   for (const key of ["darwin-arm64", "darwin-x64", "linux-x64-cpu"]) {
     assert.deepEqual(copyRuntimeLibraries(BINARIES[key], binDir, binDir), []);
   }
+});
+
+test("excludes unused llama.cpp CLI impl libraries while keeping server and ggml libraries", (t) => {
+  const required = [
+    "libllama-server-impl.dylib",
+    "llama-server-impl.dll",
+    "libllama-common.0.9.0.dylib",
+    "llama-common.dll",
+    "libllama.0.9.0.dylib",
+    "llama.dll",
+    "libmtmd.0.9.0.dylib",
+    "mtmd.dll",
+    "libggml-metal.0.29.0.dylib",
+    "ggml-cpu-haswell.dll",
+    "libomp.dll",
+  ];
+  const unused = [
+    "libllama-batched-bench-impl.dylib",
+    "libllama-bench-impl.dylib",
+    "libllama-cli-impl.dylib",
+    "libllama-completion-impl.dylib",
+    "libllama-fit-params-impl.dylib",
+    "libllama-perplexity-impl.dylib",
+    "libllama-quantize-impl.dylib",
+    "llama-bench-impl.dll",
+    "llama-quantize-impl.dll",
+    "libllama-cli-impl.so",
+  ];
+
+  for (const name of required) {
+    assert.equal(isRequiredLlamaLibrary(name), true, `expected ${name} to be kept`);
+  }
+  for (const name of unused) {
+    assert.equal(isRequiredLlamaLibrary(name), false, `expected ${name} to be excluded`);
+  }
+
+  const llamaDir = makeDir(t, "llama-unused-");
+  for (const name of [...required, ...unused]) {
+    fs.writeFileSync(path.join(llamaDir, name), "");
+  }
+  const removed = removeUnusedLlamaLibraries(llamaDir);
+  assert.deepEqual(removed.sort(), unused.sort());
+  assert.deepEqual(fs.readdirSync(llamaDir).sort(), required.sort());
 });

@@ -8,7 +8,6 @@ import type {
   PersonalDetail,
   PersonalPlanState,
   PersonalTier,
-  PersonalUsageRow,
 } from "../../../lib/personalPlanState";
 import {
   BillingBanner,
@@ -18,10 +17,9 @@ import {
   DetailRows,
   PillButton,
   PlanName,
-  UsageMeterRow,
-  UsageValueRow,
 } from "./BillingUi";
 import { formatBillingInvoice, translationParams } from "./billingFormat";
+import { CloudUsageBlock } from "./CloudUsageBlock";
 import { isPortalAction } from "./personalGridHandlers";
 
 interface PersonalPlanViewProps {
@@ -115,7 +113,6 @@ export function PersonalPlanView({
 }: PersonalPlanViewProps): ReactElement {
   const { t, i18n } = useTranslation();
   const language = i18n?.language;
-  const formatNumber = (value: number): string => value.toLocaleString(language);
   const currentPlanTitle = t(`${P}.blocks.currentPlan`);
   // The card and a banner can both show a portal button; they share one request.
   const portalOpening = isPortalAction(busyAction);
@@ -192,34 +189,6 @@ export function PersonalPlanView({
     );
   }
 
-  const usageRow = (row: PersonalUsageRow, index: number): ReactElement | null => {
-    const label = t(`${P}.usage.cloudTranscription`);
-    if (row.kind === "unlimited") {
-      return <UsageValueRow key={index} label={label} value={t(`${P}.usage.unlimited`)} />;
-    }
-    // Older APIs report no limit; a meter against 0 would mean nothing.
-    if (row.limit <= 0) return null;
-    const caption =
-      row.tone === "destructive"
-        ? t(`${P}.usage.limitReached`)
-        : row.tone === "warning"
-          ? t(`${P}.usage.wordsLeft`, { remaining: formatNumber(row.remaining) })
-          : t(`${P}.usage.rolling`);
-    return (
-      <UsageMeterRow
-        key={index}
-        label={label}
-        value={t(`${P}.usage.wordsValue`, {
-          used: formatNumber(row.used),
-          limit: formatNumber(row.limit),
-        })}
-        percent={(row.used / row.limit) * 100}
-        caption={caption}
-        tone={row.tone}
-      />
-    );
-  };
-
   const detailValue = (detail: PersonalDetail): string => {
     if (detail.value.kind === "date") return formatDate(detail.value.iso);
     if (detail.value.kind === "invoice") return formatBillingInvoice(detail.value, language);
@@ -229,7 +198,6 @@ export function PersonalPlanView({
     return t(`${P}.stores.unknown`);
   };
 
-  const usageRows = state.usage.map(usageRow).filter((row) => row !== null);
   const [firstAction, ...otherActions] = state.actions;
 
   return (
@@ -286,11 +254,7 @@ export function PersonalPlanView({
         </BillingBox>
       </BillingBlock>
 
-      {usageRows.length > 0 && (
-        <BillingBlock title={t(`${P}.blocks.usage`)}>
-          <BillingBox>{usageRows}</BillingBox>
-        </BillingBlock>
-      )}
+      <CloudUsageBlock rows={state.usage} formatDate={formatDate} />
 
       {state.details.length > 0 && (
         <BillingBlock title={t(`${P}.blocks.billingDetails`)}>

@@ -732,8 +732,8 @@ test("opening a note of the provisional workspace adopts it, whatever the tree p
   assert.equal(localStorage.getItem("activeWorkspaceSource"), "user");
 });
 
-// D46 M2: an explicit switch outranks a pending-Private note the default claims when it arrives.
-test("an explicit switch stays when the default arrives and claims the open note", async (t) => {
+// D46 M2: an explicit switch outranks the default arriving later.
+test("an explicit switch away from the stand-in stays when an own default arrives", async (t) => {
   t.after(() => {
     delete globalThis.__workspaceList;
   });
@@ -769,9 +769,11 @@ test("an explicit switch stays when the default arrives and claims the open note
   assert.equal(f.activeWorkspaceId(), "b");
   f.store.setActiveNoteId(901);
   await f.settle();
+  // With no default of their own, the first workspace they're in stands in and holds their Private.
+  assert.equal(f.context().noteId, 901, "the pending Private shows in the stand-in");
   f.switchTo("c");
   await f.settle();
-  assert.equal(f.context().noteId, 901, "the pending Private shows while no default is known");
+  assert.equal(f.context().noteId, null, "another workspace has its own Private");
 
   globalThis.__workspaceList = [...B_AND_DEFAULT, C];
   await f.workspaceStore.useWorkspaceStore.getState().refresh({ fresh: true });

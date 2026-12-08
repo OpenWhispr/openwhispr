@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 protocol DirectCancellable {
@@ -14,12 +15,19 @@ protocol DirectCapture: AnyObject {
   var onEnded: ((String) -> Void)? { get set }
   func start()
   func stop()
+  /// Stops capture and resets the underlying audio session/web view after a capture failure.
+  func reset()
+}
+
+extension DirectCapture {
+  func reset() { stop() }
 }
 
 protocol DirectTransport {
   /// Status 0 means a transport error.
   func upload(_ request: URLRequest, fromFile: URL, completion: @escaping (Int, Data) -> Void) -> DirectCancellable
   func send(_ request: URLRequest, completion: @escaping (Int, Data) -> Void) -> DirectCancellable
+  func stream(_ request: URLRequest, completion: @escaping (DirectAssistantOutcome) -> Void) -> DirectCancellable
 }
 
 protocol DirectScheduler {
@@ -39,6 +47,8 @@ enum DirectFailure: Equatable {
   case limitReached
   /// "Try again"
   case tryAgain
+  /// "Start over": the assistant session a change or another version was asked of has ended.
+  case sessionExpired
 }
 
 enum DirectDictationState: Equatable {
@@ -46,6 +56,8 @@ enum DirectDictationState: Equatable {
   case starting
   case recording
   case transcribing
+  /// The voice assistant is writing: its request is in flight, with no take behind it.
+  case writing
   case failed(DirectFailure)
 }
 
@@ -75,6 +87,9 @@ struct DirectDependencies {
 
 /// A dictation the keyboard records and transcribes itself when the app isn't running: uploaded
 /// for OpenWhispr Cloud users, or transcribed on the device with Parakeet for Local Mode users.
+/// The voice assistant runs the same way for a Cloud snapshot that carries it: the take is the
+/// spoken instruction, transcribed as spoken and sent to `/api/agent/stream`, and the versions it
+/// writes are kept here for the review card (`startAssistant`, `regenerateAssistant`).
 /// One per keyboard process: the view controller can be recreated mid-take, so it attaches to
 /// this object rather than owning it. Every call happens on the main thread.
 final class DirectDictation {
@@ -96,6 +111,13 @@ final class DirectDictation {
   var onLevel: ((Float) -> Void)?
   /// The final text, already snippet-expanded.
   var onText: ((String) -> Void)?
+  /// The assistant wrote a version: every version of its session, for the review card. Called
+  /// before the state goes back to idle, so the card is up when the pill is redrawn.
+  var onAssistantResult: ((DirectAssistantResult) -> Void)?
+  /// An assistant failure that happened while the keyboard was hidden, surfaced on return.
+  var onAssistantFailure: ((DirectFailure) -> Void)?
+  /// One line per unexpected capture end or start timeout, for keyboard diagnostics.
+  var onCaptureLog: ((String) -> Void)?
 
   /// How a take is transcribed. A Local job has no request context at all, so no code path can
   /// build a request for it.
@@ -107,6 +129,50 @@ final class DirectDictation {
   private enum EligibleEngine {
     case cloud(cookie: String)
     case local(model: DirectLocalModel, languageHint: String?)
+  }
+
+  /// A take that is an instruction for the assistant: what the field held when it was asked,
+  /// and the session it revises (nil starts a new one).
+  private struct AssistantTake {
+    let field: DirectAssistantField
+    let followUpOf: String?
+  }
+
+  /// One conversation with the assistant, as the app keeps one per review card.
+  private struct AssistantSession {
+    let sessionId: String
+    let owner: AssistantOwner
+    var messages: [DirectAssistantMessage]
+    var versions: [String]
+    var lastActivityAtMs: Int64
+    var activeIndex = 0
+
+    var result: DirectAssistantResult {
+      DirectAssistantResult(sessionId: sessionId, versions: versions, activeIndex: activeIndex)
+    }
+  }
+
+  private struct AssistantOwner: Equatable {
+    let userId: String
+    let engine: DirectDictationConfig.Engine
+    let credential: SHA256.Digest
+
+    init(_ config: DirectDictationConfig, _ cookie: String) {
+      userId = config.userId
+      engine = config.engine
+      credential = DirectDictation.credentialDigest(cookie)
+    }
+  }
+
+  /// A request to the assistant in flight. The session is only replaced when it answers.
+  private struct Generation {
+    let token: Int
+    let deadlineMs: Int64
+    let context: DirectRequestContext
+    let session: AssistantSession
+    let userMessage: DirectAssistantMessage
+    let systemPrompt: String
+    var attempt = 0
   }
 
   private struct Job {
@@ -121,16 +187,37 @@ final class DirectDictation {
     var meter = SpeechActivityMeter()
     var attempt = 0
     var durationMs = 0
+    /// Set for a spoken instruction: its text goes to the assistant and is never typed.
+    var assistant: AssistantTake?
   }
+
+  private struct PendingAssistantFailure {
+    let failure: DirectFailure
+    let owner: AssistantOwner
+    let atMs: Int64
+  }
+
+  /// How long a failure that occurred while the keyboard was hidden stays fresh on return.
+  static let pendingFailureWindowMs: Int64 = 15_000
+  /// Bounds a 403/426 assistant refusal so server-side plan upgrades or policy unblocks recover
+  /// without waiting for a keyboard process restart.
+  static let assistantRefusalWindowMs: Int64 = 10 * 60 * 1000
+  /// Bounds a capture-unavailable refusal so a transient WebKit audio failure falls back to the
+  /// app right away, then retries later on a fresh WKWebView without needing a process restart.
+  static let captureRefusalWindowMs: Int64 = 5 * 60 * 1000
 
   private let deps: DirectDependencies
   private var job: Job?
+  private var generation: Generation?
+  private var assistantSession: AssistantSession?
+  private var assistantRefusal: RouteBlock?
+  private var pendingAssistantFailure: PendingAssistantFailure?
+  private var generationTimer: DirectCancellable?
   private var nextToken = 0
   private var startTimer: DirectCancellable?
   private var capTimer: DirectCancellable?
   private var inFlight: DirectCancellable?
-  private var turnedOff = false
-  private var configWhenTurnedOff: String?
+  private var pathRefusal: RouteBlock?
   private var keyboardVisible = true
   /// How long after a take ends it is typed by itself where the text before the cursor is
   /// unchanged, and offered on the pill anywhere else.
@@ -234,22 +321,36 @@ final class DirectDictation {
       engine = .local(model: model, languageHint: languageHint)
       recordEngine = model.rawValue
     }
+    beginCapture(
+      jobId: jobId, config: config, engine: engine, recordEngine: recordEngine, documentID: documentID, tone: tone,
+      // nil for a Local take: newTakeContext never gives one a target.
+      translation: translation, assistant: nil
+    )
+  }
+
+  /// Writes the take's record, opens its audio file and starts the microphone.
+  private func beginCapture(
+    jobId: String, config: DirectDictationConfig, engine: JobEngine, recordEngine: String, documentID: UUID,
+    tone: String, translation: (code: String, label: String)?, assistant: AssistantTake?
+  ) {
     do {
       // The record first, so audio on disk always has an owner, and says which engine it is
       // for, so a Local take left behind is never resumed as an upload.
       try deps.store.begin(
         jobId: jobId, userId: config.userId, documentID: documentID, tone: tone, engine: recordEngine,
-        // nil for a Local take: newTakeContext never gives one a target.
         translationTarget: translation?.code, translationLabel: translation?.label
       )
       let writer = try PcmFileWriter(url: deps.store.pcmURL(jobId: jobId))
       nextToken += 1
       job = Job(
         token: nextToken, jobId: jobId, config: config, engine: engine, documentID: documentID,
-        contextBefore: readContextBefore?(), writer: writer
+        contextBefore: readContextBefore?(), writer: writer, assistant: assistant
       )
-      undeliveredText = nil
-      suspendedTake = nil
+      // A dictation waiting for its place gives way to a newer dictation, not to an instruction.
+      if assistant == nil {
+        undeliveredText = nil
+        suspendedTake = nil
+      }
     } catch {
       deps.store.cancel(jobId: jobId)
       state = .failed(.tryAgain)
@@ -260,6 +361,7 @@ final class DirectDictation {
     let startTimeout = DirectAudioRoute.startTimeout(portTypes: deps.readRoutePortTypes())
     startTimer = deps.scheduler.after(startTimeout) { [weak self] in
       guard self?.job?.token == token else { return }
+      self?.onCaptureLog?("start timeout after \(Int(startTimeout))s")
       self?.captureUnavailable()
     }
     deps.capture.start()
@@ -276,6 +378,8 @@ final class DirectDictation {
     inFlight = nil
     let current = job
     job = nil
+    generation = nil
+    pendingAssistantFailure = nil
     if wasCapturing { deps.capture.stop() }
     if let current {
       current.writer?.close()
@@ -286,20 +390,48 @@ final class DirectDictation {
 
   /// Capture never outlives the keyboard. Audio already captured is kept, to send when the
   /// keyboard comes back (a Local take is transcribed at once); a request or a transcription in
-  /// flight is left to finish.
+  /// flight is left to finish. An instruction for the assistant is not kept: it would come back
+  /// as a dictation to type.
   func keyboardWillDisappear() {
     keyboardVisible = false
     switch state {
     case .starting: cancel()
-    case .recording: finishRecording(upload: false)
+    case .recording:
+      if job?.assistant != nil { cancel() } else { finishRecording(upload: false) }
     default: break
     }
   }
 
   func keyboardDidAppear() {
     keyboardVisible = true
+    if let context = generation?.context { _ = validateInstruction(context) }
+    var failedOverdueGeneration = false
+    if let current = generation, deps.store.now() >= current.deadlineMs {
+      if let session = assistantSession,
+        !isWithinWindow(since: session.lastActivityAtMs, maxAgeMs: DirectAssistantResult.restoreWindowMs, inclusive: false)
+      {
+        assistantSession = nil
+      }
+      inFlight?.cancel()
+      inFlight = nil
+      failGeneration(.tryAgain)
+      failedOverdueGeneration = true
+    }
+    if case let .cloud(context) = job?.engine { _ = validateInstruction(context) }
+    if !isAssistantTurn, let session = assistantSession,
+      !isWithinWindow(since: session.lastActivityAtMs, maxAgeMs: DirectAssistantResult.restoreWindowMs, inclusive: false)
+    {
+      assistantSession = nil
+    }
+    let restoredResult = (!isAssistantTurn && !failedOverdueGeneration) ? assistantResult : nil
+    if let result = restoredResult { onAssistantResult?(result) }
+    if !isAssistantTurn, !failedOverdueGeneration, let failure = consumePendingAssistantFailure() {
+      onAssistantFailure?(failure)
+    }
     renamedFieldCheckEndsAtMs = deps.store.now() + Self.renamedFieldCheckMs
-    deliverWaitingTakes(onAppear: true)
+    if restoredResult == nil && !failedOverdueGeneration {
+      deliverWaitingTakes(onAppear: true)
+    }
   }
 
   /// The text before the cursor changed, or the cursor moved.
@@ -339,16 +471,16 @@ final class DirectDictation {
   func insertHeld() {
     // A pill drawn just before the offer ended: the keyboard redraws it.
     guard hasHeldDictation else { return }
+    switch state {
+    case .idle, .failed: break
+    default: return
+    }
     if let result = undeliveredText {
       undeliveredText = nil
       onText?(result.text)
       return
     }
     guard let take = suspendedTake else { return }
-    switch state {
-    case .idle, .failed: break
-    default: return
-    }
     suspendedTake = nil
     _ = resumeCloudTake(recordedIn: take.place.documentID)
   }
@@ -368,6 +500,7 @@ final class DirectDictation {
   /// Held text is kept until it reaches its place, the user inserts or discards it, a newer take
   /// starts, or it is older than a take may be resumed.
   private func deliverWaitingTakes(onAppear: Bool) {
+    guard !isAssistantTurn, assistantResult == nil else { return }
     guard let documentID = readDocumentID?() else { return }
     defer { endRenamedFieldCheckOnceTextIsRead() }
     if let result = undeliveredText {
@@ -428,7 +561,7 @@ final class DirectDictation {
   /// keyboard is in now. Resuming uploads, so only a Cloud snapshot resumes, and only a Cloud
   /// record (the store never returns a Local one; the app's outbox makes those retryable rows).
   private func resumeCloudTake(recordedIn: UUID) -> Bool {
-    guard job == nil, let documentID = readDocumentID?(), let (config, eligible) = eligibleContext(),
+    guard job == nil, let documentID = readDocumentID?(), let (config, eligible) = eligibleContext(forCapture: false),
       case let .cloud(cookie) = eligible,
       let record = deps.store.resumable(userId: config.userId, documentID: recordedIn), record.isCloud
     else { return false }
@@ -500,20 +633,34 @@ final class DirectDictation {
     // "stopped" is the echo of our own stop().
     guard reason != "stopped" else { return }
     switch state {
-    case .starting: captureUnavailable()
-    case .recording: finishRecording(upload: true)
+    case .starting:
+      onCaptureLog?("ended state=\(state) ms=0 reason=\(reason)")
+      captureUnavailable()
+    case .recording:
+      let capturedMs = job?.writer?.durationMs ?? 0
+      onCaptureLog?("ended state=\(state) ms=\(capturedMs) reason=\(reason)")
+      let gain = DirectGain.factor(peakSample: job?.writer?.peakSample ?? 0)
+      let hasSpeech = capturedMs > 0 && !(job?.meter.result(gain: gain).noSpeechLikely ?? true)
+      // Unexpected capture death without usable speech (0 ms, < 250 ms, or dead/silent buffers)
+      // is a broken capture session, not user silence: trip the fallback rather than loop on "No speech".
+      if hasSpeech {
+        finishRecording(upload: true)
+      } else {
+        captureUnavailable()
+      }
     default: break
     }
   }
 
   private func captureUnavailable() {
-    guard state == .starting, let current = job else { return }
+    guard (state == .starting || state == .recording), let current = job else { return }
+    if case let .cloud(context) = current.engine, !validateInstruction(context) { return }
     cancelTimers()
     job = nil
-    deps.capture.stop()
+    deps.capture.reset()
     current.writer?.close()
     deps.store.cancel(jobId: current.jobId)
-    turnPathOff()
+    pathRefusal = routeBlock(config: current.config, failure: .captureUnavailable)
     state = .failed(.captureUnavailable)
   }
 
@@ -550,7 +697,7 @@ final class DirectDictation {
     do {
       try encode(jobId: jobId, durationMs: current.durationMs, gain: gain)
     } catch {
-      try? store.fail(jobId: jobId, durationMs: current.durationMs)
+      abandon(current)
       job = nil
       state = shouldUpload ? .failed(.tryAgain) : .idle
       return
@@ -629,6 +776,7 @@ final class DirectDictation {
       failJob(.tryAgain, turnOff: false)
       return
     }
+    guard validateInstruction(context) else { return }
     state = .transcribing
     let store = deps.store
     do {
@@ -649,9 +797,12 @@ final class DirectDictation {
 
   private func transcribed(token: Int, status: Int, body: Data) {
     guard let current = job, current.token == token else { return }
+    if case let .cloud(context) = current.engine, !validateInstruction(context) { return }
     inFlight = nil
     let outcome = DirectDictationRequests.parseTranscribe(status: status, body: body)
     switch outcome {
+    case let .success(text, _, _) where current.assistant != nil:
+      instructed(text, by: current)
     case let .success(text, original, applied):
       // As the app: a fused request that came back without cleanup gets one cleanup pass.
       if current.config.cleanup.enabled && applied != true {
@@ -662,6 +813,9 @@ final class DirectDictation {
     case .noSpeech:
       deps.store.cancel(jobId: current.jobId)
       job = nil
+      if current.assistant != nil, case let .cloud(context) = current.engine {
+        rememberHiddenAssistantFailure(.noSpeech, context: context)
+      }
       state = .failed(.noSpeech)
     case .unauthorized:
       failJob(.signInAgain, turnOff: true)
@@ -757,27 +911,344 @@ final class DirectDictation {
   /// can offer a retry from History.
   private func failJob(_ failure: DirectFailure, turnOff: Bool) {
     guard let current = job else { return }
-    try? deps.store.fail(jobId: current.jobId, durationMs: current.durationMs)
+    abandon(current)
     job = nil
-    if turnOff { turnPathOff() }
+    if case let .cloud(context) = current.engine {
+      if turnOff { pathRefusal = routeBlock(config: context.config, cookie: context.cookie, failure: failure) }
+      if current.assistant != nil { rememberHiddenAssistantFailure(failure, context: context) }
+    }
     state = .failed(failure)
+  }
+
+  /// A failed dictation is kept for a retry in History; a failed instruction is not a dictation,
+  /// so nothing of it stays.
+  private func abandon(_ current: Job) {
+    if current.assistant != nil {
+      deps.store.cancel(jobId: current.jobId)
+    } else {
+      try? deps.store.fail(jobId: current.jobId, durationMs: current.durationMs)
+    }
+  }
+
+  // MARK: - Assistant
+
+  /// The assistant can be asked here: a Cloud snapshot that carries it, a session cookie, and no
+  /// meeting holding the microphone. Translation doesn't matter: nothing spoken is typed.
+  var canAssist: Bool { assistContext() != nil && !deps.isMeetingRecording() }
+
+  /// The take being recorded or transcribed is an instruction, or the assistant is writing.
+  var isAssistantTurn: Bool { job?.assistant != nil || generation != nil }
+
+  /// A refusal of Cloud AI does not imply a refusal of Cloud transcription.
+  var assistantNeedsSetup: Bool {
+    guard let assistantRefusal else { return false }
+    if isBlocked(assistantRefusal, json: deps.readConfigJSON(), maxAgeMs: Self.assistantRefusalWindowMs) {
+      return true
+    }
+    self.assistantRefusal = nil
+    return false
+  }
+
+  /// True after a 401 refused the direct path until the snapshot or credential changes.
+  var assistantNeedsSignIn: Bool { isPathRefused(forCapture: false) && pathRefusal?.failure == .signInAgain }
+
+  /// Keep the card in the keyboard process until dismissed or inserted, including while a
+  /// revision is in flight. A controller's copy is never authoritative.
+  var assistantResult: DirectAssistantResult? {
+    guard let session = assistantSession else { return nil }
+    guard isCurrent(session.owner) else {
+      assistantSession = nil
+      return nil
+    }
+    return session.result
+  }
+
+  func selectAssistantVersion(_ index: Int, sessionId: String) {
+    guard let result = assistantResult, result.sessionId == sessionId, result.versions.indices.contains(index)
+    else { return }
+    assistantSession?.activeIndex = index
+  }
+
+  func dismissAssistant(sessionId: String) {
+    if assistantSession?.sessionId == sessionId { assistantSession = nil }
+    pendingAssistantFailure = nil
+  }
+
+  private func isPathRefused(forCapture: Bool) -> Bool {
+    guard let pathRefusal else { return false }
+    if pathRefusal.failure == .captureUnavailable {
+      guard forCapture else { return false }
+      if isBlocked(pathRefusal, json: deps.readConfigJSON(), maxAgeMs: Self.captureRefusalWindowMs) {
+        return true
+      }
+      self.pathRefusal = nil
+      return false
+    }
+    if isBlocked(pathRefusal, json: deps.readConfigJSON()) { return true }
+    self.pathRefusal = nil
+    return false
+  }
+
+  private func isCurrent(_ owner: AssistantOwner) -> Bool {
+    guard let config = DirectDictationConfig.decode(deps.readConfigJSON()), config.assistant != nil,
+      let cookie = deps.readCookie(config.userId)
+    else { return false }
+    return owner == AssistantOwner(config, cookie)
+  }
+
+  /// The app can revoke the route or replace the shared credential between any two callbacks.
+  private func validateInstruction(_ context: DirectRequestContext) -> Bool {
+    guard context.isAssistantInstruction else { return true }
+    guard isCurrent(AssistantOwner(context.config, context.cookie)) else {
+      assistantSession = nil
+      cancel()
+      return false
+    }
+    return true
+  }
+
+  /// Records an instruction for the assistant: a new request about `field`, or with `followUpOf`
+  /// a change to that session's latest version. Returns why nothing started, or nil once the
+  /// take is under way (a failure after that arrives as a state).
+  @discardableResult
+  func startAssistant(field: DirectAssistantField, followUpOf sessionId: String?) -> DirectFailure? {
+    switch state {
+    case .idle, .failed: break
+    default: return .tryAgain
+    }
+    if assistantNeedsSignIn { return .signInAgain }
+    guard job == nil, generation == nil, !deps.isMeetingRecording(), let documentID = readDocumentID?(),
+      let (config, cookie, _) = assistContext()
+    else { return .tryAgain }
+    if let sessionId {
+      guard liveSession(sessionId, owner: AssistantOwner(config, cookie)) != nil else { return .sessionExpired }
+    } else {
+      assistantSession = nil
+    }
+    pendingAssistantFailure = nil
+    let jobId = deps.makeJobId()
+    let tone = deps.readTone()
+    let context = DirectRequestContext(
+      config: config, jobId: jobId, tone: tone, cookie: cookie, translationTarget: nil, translationLabel: nil,
+      isAssistantInstruction: true
+    )
+    beginCapture(
+      jobId: jobId, config: config, engine: .cloud(context), recordEngine: DirectDictationRecord.assistantEngine,
+      documentID: documentID, tone: tone, translation: nil,
+      assistant: AssistantTake(field: field, followUpOf: sessionId)
+    )
+    if case let .failed(failure) = state { return failure }
+    return nil
+  }
+
+  /// Asks for another version of the session's request, with no recording. Returns why nothing
+  /// was asked, or nil once the request is in flight.
+  @discardableResult
+  func regenerateAssistant(sessionId: String) -> DirectFailure? {
+    switch state {
+    case .idle, .failed: break
+    default: return .tryAgain
+    }
+    if assistantNeedsSignIn { return .signInAgain }
+    guard job == nil, generation == nil, let (config, cookie, assistant) = assistContext(forCapture: false) else { return .tryAgain }
+    guard let session = liveSession(sessionId, owner: AssistantOwner(config, cookie)) else { return .sessionExpired }
+    pendingAssistantFailure = nil
+    let context = DirectRequestContext(
+      config: config, jobId: deps.makeJobId(), tone: "default", cookie: cookie, translationTarget: nil,
+      translationLabel: nil, isAssistantInstruction: true
+    )
+    // As the app: another version is asked for without the tone or the field.
+    generate(
+      session: session, userMessage: .user(DirectAssistantRequests.regenerateInstruction),
+      systemPrompt: DirectAssistantRequests.systemPrompt(assistant, tone: nil, field: .empty), context: context
+    )
+    if case let .failed(failure) = state { return failure }
+    return nil
+  }
+
+  private func assistContext(forCapture: Bool = true) -> (DirectDictationConfig, String, DirectDictationConfig.Assistant)? {
+    guard !assistantNeedsSetup, let (config, eligible) = eligibleContext(forCapture: forCapture),
+      case let .cloud(cookie) = eligible, let assistant = config.assistant
+    else { return nil }
+    return (config, cookie, assistant)
+  }
+
+  /// The session, while it belongs to this account and was last used within the app's 15 minutes.
+  private func liveSession(_ sessionId: String, owner: AssistantOwner) -> AssistantSession? {
+    guard let session = assistantSession, session.sessionId == sessionId, session.owner == owner,
+      isWithinWindow(since: session.lastActivityAtMs, maxAgeMs: DirectAssistantRequests.sessionTTLMs, inclusive: true)
+    else { return nil }
+    return session
+  }
+
+  /// The instruction was transcribed. Its audio and record go now: it is not a dictation, so it
+  /// never reaches History, whatever the assistant answers.
+  private func instructed(_ text: String, by current: Job) {
+    deps.store.cancel(jobId: current.jobId)
+    job = nil
+    guard let take = current.assistant, case let .cloud(context) = current.engine,
+      let assistant = current.config.assistant
+    else {
+      state = .failed(.tryAgain)
+      return
+    }
+    let instruction = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !instruction.isEmpty else {
+      rememberHiddenAssistantFailure(.noSpeech, context: context)
+      state = .failed(.noSpeech)
+      return
+    }
+    let owner = AssistantOwner(context.config, context.cookie)
+    if let sessionId = take.followUpOf {
+      guard let session = liveSession(sessionId, owner: owner) else {
+        rememberHiddenAssistantFailure(.sessionExpired, context: context)
+        state = .failed(.sessionExpired)
+        return
+      }
+      // As the app: a change keeps the tone and drops the field, which the first request carried.
+      generate(
+        session: session, userMessage: .user(DirectAssistantRequests.followUpInstruction(instruction)),
+        systemPrompt: DirectAssistantRequests.systemPrompt(assistant, tone: context.tone, field: .empty),
+        context: context
+      )
+      return
+    }
+    let session = AssistantSession(
+      sessionId: deps.makeJobId(), owner: owner, messages: [], versions: [],
+      lastActivityAtMs: deps.store.now()
+    )
+    generate(
+      session: session, userMessage: .user(instruction),
+      systemPrompt: DirectAssistantRequests.systemPrompt(assistant, tone: context.tone, field: take.field),
+      context: context
+    )
+  }
+
+  private func generate(
+    session: AssistantSession, userMessage: DirectAssistantMessage, systemPrompt: String,
+    context: DirectRequestContext
+  ) {
+    nextToken += 1
+    generation = Generation(
+      token: nextToken, deadlineMs: deps.store.now() + Int64(DirectAssistantRequests.streamTimeout * 1000),
+      context: context, session: session, userMessage: userMessage, systemPrompt: systemPrompt
+    )
+    // URLRequest's idle timeout restarts on each byte. Bound the whole turn, including its retry.
+    let token = nextToken
+    generationTimer = deps.scheduler.after(DirectAssistantRequests.streamTimeout) { [weak self] in
+      guard let self, let current = self.generation, current.token == token,
+        self.validateInstruction(current.context)
+      else { return }
+      self.inFlight?.cancel()
+      self.inFlight = nil
+      self.failGeneration(.tryAgain)
+    }
+    state = .writing
+    sendGeneration()
+  }
+
+  private func sendGeneration() {
+    guard let current = generation, validateInstruction(current.context) else { return }
+    let messages = DirectAssistantRequests.window(current.session.messages + [current.userMessage])
+    guard let request = try? DirectAssistantRequests.makeStreamRequest(
+      current.context, messages: messages, systemPrompt: current.systemPrompt, sessionId: current.session.sessionId
+    ) else {
+      failGeneration(.tryAgain)
+      return
+    }
+    let token = current.token
+    let attempt = current.attempt
+    inFlight = deps.transport.stream(request) { [weak self] outcome in
+      self?.generated(token: token, attempt: attempt, outcome: outcome)
+    }
+  }
+
+  private func generated(token: Int, attempt: Int, outcome: DirectAssistantOutcome) {
+    guard let current = generation, current.token == token, current.attempt == attempt,
+      validateInstruction(current.context)
+    else { return }
+    inFlight = nil
+    // On resume the network callback can beat the overdue timer to the main queue.
+    guard deps.store.now() < current.deadlineMs else {
+      failGeneration(.tryAgain)
+      return
+    }
+    switch outcome {
+    case let .text(text):
+      cancelTimers()
+      var session = current.session
+      session.messages += [current.userMessage, .assistant(text)]
+      session.versions = Array((session.versions + [text]).suffix(DirectAssistantRequests.maxVersions))
+      session.activeIndex = session.versions.count - 1
+      session.lastActivityAtMs = deps.store.now()
+      assistantSession = session
+      generation = nil
+      pendingAssistantFailure = nil
+      if keyboardVisible { onAssistantResult?(session.result) }
+      state = .idle
+    // As the app: one more try after a dropped connection or a stream cut short.
+    case .retryable where current.attempt == 0:
+      generation?.attempt = 1
+      sendGeneration()
+    case .unauthorized:
+      pathRefusal = routeBlock(config: current.context.config, cookie: current.context.cookie, failure: .signInAgain)
+      failGeneration(.signInAgain)
+    case .policyBlocked:
+      assistantRefusal = routeBlock(config: current.context.config, cookie: current.context.cookie)
+      failGeneration(.setUpInApp)
+    case .limitReached:
+      failGeneration(.limitReached)
+    case .retryable, .rejected:
+      failGeneration(.tryAgain)
+    }
+  }
+
+  /// The session keeps its versions: the card they are on stays usable.
+  private func failGeneration(_ failure: DirectFailure) {
+    if let context = generation?.context {
+      rememberHiddenAssistantFailure(failure, context: context)
+    }
+    cancelTimers()
+    generation = nil
+    state = .failed(failure)
+  }
+
+  private func rememberHiddenAssistantFailure(_ failure: DirectFailure, context: DirectRequestContext) {
+    guard !keyboardVisible else { return }
+    pendingAssistantFailure = PendingAssistantFailure(
+      failure: failure, owner: AssistantOwner(context.config, context.cookie), atMs: deps.store.now()
+    )
+  }
+
+  private func consumePendingAssistantFailure() -> DirectFailure? {
+    guard let pending = pendingAssistantFailure else { return nil }
+    pendingAssistantFailure = nil
+    guard isCurrent(pending.owner),
+      isWithinWindow(since: pending.atMs, maxAgeMs: Self.pendingFailureWindowMs, inclusive: false)
+    else { return nil }
+    return pending.failure
+  }
+
+  private func isWithinWindow(since timestampMs: Int64, maxAgeMs: Int64, inclusive: Bool) -> Bool {
+    let (ageMs, overflowed) = deps.store.now().subtractingReportingOverflow(timestampMs)
+    guard !overflowed, ageMs >= 0 else { return false }
+    return inclusive ? ageMs <= maxAgeMs : ageMs < maxAgeMs
   }
 
   // MARK: - Eligibility
 
-  private func currentConfig() -> DirectDictationConfig? {
-    let json = deps.readConfigJSON()
-    if turnedOff {
-      // Off until the app writes a different snapshot (a new sign-in, a setting change).
-      guard json != configWhenTurnedOff else { return nil }
-      turnedOff = false
-    }
-    return DirectDictationConfig.decode(json)
+  private func currentConfig(forCapture: Bool = true) -> DirectDictationConfig? {
+    guard !isPathRefused(forCapture: forCapture) else { return nil }
+    return DirectDictationConfig.decode(deps.readConfigJSON())
   }
 
-  private func eligibleContext() -> (DirectDictationConfig, EligibleEngine)? {
-    guard let config = currentConfig() else {
-      releaseUnneededLocalModel()
+  private func eligibleContext(forCapture: Bool = true) -> (DirectDictationConfig, EligibleEngine)? {
+    guard let config = currentConfig(forCapture: forCapture) else {
+      // Keep a loaded Local model across a transient capture cooldown; only drop it when
+      // the snapshot itself no longer names a Local model or a non-capture refusal applies.
+      if currentConfig(forCapture: false) == nil {
+        releaseUnneededLocalModel()
+      }
       return nil
     }
     switch config.engine {
@@ -809,7 +1280,7 @@ final class DirectDictation {
   /// for. Unlike eligibility, a Local result doesn't need the model loaded any more: only the
   /// account has to be the same.
   private func deliverableUserId(sending: Bool = false) -> String? {
-    guard let config = currentConfig() else { return nil }
+    guard let config = currentConfig(forCapture: false) else { return nil }
     switch config.engine {
     case .cloud:
       guard let cookie = deps.readCookie(config.userId), !cookie.isEmpty else { return nil }
@@ -841,12 +1312,43 @@ final class DirectDictation {
     return (config, eligible, translation)
   }
 
-  private func turnPathOff() {
-    turnedOff = true
-    configWhenTurnedOff = deps.readConfigJSON()
+  /// Reauthentication can replace the cookie without changing the snapshot. Keep only its
+  /// digest so a refused request cannot disable a fresh sign-in or retain its old credential.
+  private struct RouteBlock {
+    let snapshot: String
+    let userId: String
+    let credential: SHA256.Digest?
+    let failure: DirectFailure?
+    let recordedAtMs: Int64
+  }
+
+  private static func credentialDigest(_ cookie: String) -> SHA256.Digest {
+    SHA256.hash(data: Data(cookie.utf8))
+  }
+
+  private func routeBlock(
+    config: DirectDictationConfig, cookie: String? = nil, failure: DirectFailure? = nil
+  ) -> RouteBlock? {
+    guard let json = deps.readConfigJSON(), DirectDictationConfig.decode(json) == config else { return nil }
+    return RouteBlock(
+      snapshot: json, userId: config.userId, credential: cookie.map(Self.credentialDigest),
+      failure: failure, recordedAtMs: deps.store.now()
+    )
+  }
+
+  private func isBlocked(_ block: RouteBlock, json: String?, maxAgeMs: Int64? = nil) -> Bool {
+    guard json == block.snapshot else { return false }
+    if let maxAgeMs, !isWithinWindow(since: block.recordedAtMs, maxAgeMs: maxAgeMs, inclusive: false) {
+      return false
+    }
+    guard let credential = block.credential else { return true }
+    guard let cookie = deps.readCookie(block.userId) else { return false }
+    return Self.credentialDigest(cookie) == credential
   }
 
   private func cancelTimers() {
+    generationTimer?.cancel()
+    generationTimer = nil
     startTimer?.cancel()
     startTimer = nil
     capTimer?.cancel()

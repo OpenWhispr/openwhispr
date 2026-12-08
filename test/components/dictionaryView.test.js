@@ -43,6 +43,7 @@ const MOCKS = {
   `,
   "/utils/agentName": `
     export const getAgentName = () => "Whispr";
+    export const useAgentName = () => ({ agentName: "Whispr" });
   `,
   "/stores/sharedDictionaryStore": `
     export function useSharedDictionaryStore(selector) { return selector(globalThis.__shared); }

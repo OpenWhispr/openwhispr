@@ -164,7 +164,7 @@ jest.mock('@/lib/keyboardAgentSync', () => ({
 jest.mock('@/lib/snippets', () => ({ expandSnippets: (text: string) => text }));
 jest.mock('@/lib/speechActivity', () => ({
   analyzeSpeechActivity: (...args: unknown[]) => mockAnalyzeSpeechActivity(...args),
-  serializeSpeechActivityMetrics: jest.fn(),
+  serializeSpeechActivityMetrics: jest.fn(() => ({})),
 }));
 jest.mock('@/lib/transcriptionLanguage', () => ({
   getPreferredTranscriptionLanguage: () => 'en',
@@ -1247,5 +1247,34 @@ describe('keyboard translation', () => {
       ),
     );
     expect(mockCleanupTranscript).toHaveBeenCalled();
+  });
+
+  it('prefers VAD durationMs over recordingDurationMs for spokenDurationMs and falls back when VAD is null', async () => {
+    storage.getItem.mockImplementation((key: string) =>
+      key === 'keyboard_recording_job_id' ? '100-job' : null,
+    );
+    mockAnalyzeSpeechActivity.mockResolvedValueOnce({
+      noSpeechLikely: false,
+      durationMs: 2840.6,
+    });
+
+    mountWithInitialUrl('openwhispr://ignored');
+    await act(async () => {
+      await mockRecordingStoppedListener?.({ ...stopEvent('100-job'), recordingDurationMs: 3500 });
+    });
+
+    expect(mockAddTranscript).toHaveBeenLastCalledWith(
+      expect.objectContaining({ spokenDurationMs: 2841 }),
+    );
+
+    mockAnalyzeSpeechActivity.mockResolvedValueOnce(null);
+    mockTranscribeAndCleanup.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => {
+      await mockRecordingStoppedListener?.({ ...stopEvent('100-job'), recordingDurationMs: 3500 });
+    });
+
+    expect(mockAddFailedTranscript).toHaveBeenLastCalledWith(
+      expect.objectContaining({ spokenDurationMs: 3500 }),
+    );
   });
 });

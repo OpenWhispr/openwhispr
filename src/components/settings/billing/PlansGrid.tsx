@@ -2,20 +2,26 @@ import type { ComponentType, ReactElement, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import {
+  Archive,
   AudioLines,
-  Brain,
+  BarChart3,
+  Blocks,
+  BookOpen,
   Building2,
+  Cloud,
   Code2,
-  Key,
-  Link2,
+  Cpu,
+  KeyRound,
   Mail,
   MessageCircle,
-  MessageSquare,
-  MonitorSmartphone,
+  ScrollText,
+  Server,
   Shield,
   ShieldCheck,
   Sliders,
+  UserSettings,
   Users,
+  Video,
   Zap,
 } from "../../icons";
 import { Toggle } from "../../ui/toggle";
@@ -25,7 +31,9 @@ import type {
   EnterpriseTileAction,
   WorkspacePlanAction,
 } from "../../../lib/workspaceBilling";
+import { formatAmount } from "../../../utils/formatAmount";
 import { PillButton, PlanName } from "./BillingUi";
+import { PLAN_PRICE_CENTS, planPriceLine } from "./billingFormat";
 
 type IconComponent = ComponentType<{ className?: string }>;
 
@@ -75,6 +83,8 @@ type PlansGridProps = PlansGridAuth &
     onEnterprise: (action: EnterpriseCardAction) => void;
     onRefreshEntitlement?: () => Promise<void>;
     columns?: 2 | 3;
+    /** Prices per member, with what the plan costs for everyone in this workspace. */
+    members?: { workspace: string; count: number };
   };
 
 interface Feature {
@@ -85,27 +95,36 @@ interface Feature {
 const PLANS = "settingsPage.billing.plans";
 const PRICING = "settingsPage.account.pricing";
 
-// Only limits the product enforces: no meeting-hour figures, since nothing meters them.
+// The pricing page's plan ladder: sync, AI chat, the iPhone app and the assistant are free, so
+// the paid plans list what they add. The allowances are the limits the API meters.
 const PRO_FEATURES: Feature[] = [
   { icon: AudioLines, key: `${PLANS}.pro.features.unlimitedCloud` },
-  { icon: MonitorSmartphone, key: `${PLANS}.pro.features.syncDevices` },
-  { icon: Link2, key: `${PLANS}.pro.features.publicLinks` },
+  { icon: Video, key: `${PLANS}.pro.features.meetingHours` },
+  { icon: Blocks, key: `${PLANS}.pro.features.connectors` },
   { icon: Code2, key: `${PLANS}.pro.features.apiMcp` },
-  { icon: MonitorSmartphone, key: `${PLANS}.pro.features.mobileApp` },
+  { icon: Mail, key: `${PLANS}.pro.features.emailSupport` },
 ];
 
 const BUSINESS_FEATURES: Feature[] = [
-  { icon: Users, key: `${PLANS}.business.features.workspaceRoles` },
-  { icon: Brain, key: `${PLANS}.business.features.assistantMode` },
-  { icon: MessageSquare, key: `${PLANS}.business.features.chatOverData` },
+  { icon: Video, key: `${PLANS}.business.features.unlimitedMeetings` },
+  { icon: Cloud, key: `${PLANS}.business.features.salesforce` },
+  { icon: Code2, key: `${PLANS}.business.features.workspaceApi` },
+  { icon: BookOpen, key: `${PLANS}.business.features.sharedDictionary` },
+  { icon: Users, key: `${PLANS}.business.features.groupsPolicies` },
+  { icon: ShieldCheck, key: `${PLANS}.business.features.hipaaBaa` },
   { icon: MessageCircle, key: `${PLANS}.business.features.prioritySupport` },
 ];
 
 const ENTERPRISE_FEATURES: Feature[] = [
-  { icon: Key, key: `${PLANS}.enterprise.features.managedCredits` },
-  { icon: ShieldCheck, key: `${PLANS}.enterprise.features.ssoCompliance` },
+  { icon: KeyRound, key: `${PLANS}.enterprise.features.ssoScim` },
+  { icon: ScrollText, key: `${PLANS}.enterprise.features.auditMdm` },
+  { icon: ShieldCheck, key: `${PLANS}.enterprise.features.orgHipaa` },
   { icon: Sliders, key: `${PLANS}.enterprise.features.adminControls` },
-  { icon: MessageCircle, key: `${PLANS}.enterprise.features.dedicatedSupport` },
+  { icon: Cpu, key: `${PLANS}.enterprise.features.modelControls` },
+  { icon: Server, key: `${PLANS}.enterprise.features.hostedModels` },
+  { icon: Archive, key: `${PLANS}.enterprise.features.retention` },
+  { icon: BarChart3, key: `${PLANS}.enterprise.features.analyticsSupport` },
+  { icon: UserSettings, key: `${PLANS}.enterprise.features.freeAdminSeats` },
 ];
 
 const ALL_CARDS: PlanCardId[] = ["pro", "business", "enterprise"];
@@ -120,6 +139,7 @@ function PlanCard({
   icon,
   name,
   price,
+  total,
   actions,
   includes,
   features,
@@ -128,6 +148,7 @@ function PlanCard({
   icon: IconComponent;
   name: string;
   price: string;
+  total?: string;
   actions: ReactNode;
   includes: string;
   features: Feature[];
@@ -140,6 +161,11 @@ function PlanCard({
         <p dir="auto" className="text-xs text-foreground">
           {price}
         </p>
+        {total && (
+          <p dir="auto" className="text-xs text-muted-foreground">
+            {total}
+          </p>
+        )}
       </div>
       <div className="flex flex-col gap-1.5 border-b border-border pb-3">{actions}</div>
       <div className="flex flex-col gap-2">
@@ -181,17 +207,25 @@ export function PlansGrid({
   onEnterprise,
   onRefreshEntitlement,
   columns = 3,
+  members,
 }: PlansGridProps): ReactElement {
   const { t } = useTranslation();
   const shown = new Set<PlanCardId>(cards);
   const showsPro = shown.has("pro") && pro !== undefined;
 
-  const proPrice = yearly
-    ? t(`${PLANS}.pricePerMonthYearly`, { price: t(`${PRICING}.pro.annualEquivalent`) })
-    : t(`${PLANS}.pricePerMonth`, { price: t(`${PRICING}.pro.monthlyPrice`) });
-  const businessPrice = yearly
-    ? t(`${PLANS}.pricePerSeatYearly`, { price: t(`${PRICING}.business.annualEquivalent`) })
-    : t(`${PLANS}.pricePerSeat`, { price: t(`${PRICING}.business.monthlyPrice`) });
+  const proPrice = planPriceLine(t, "pro", yearly, Boolean(members));
+  const businessPrice = planPriceLine(t, "business", yearly, Boolean(members));
+  // A month for everyone, at the price the line above it shows (yearly as its monthly equivalent).
+  const workspaceTotal = (plan: "pro" | "business"): string | undefined =>
+    members &&
+    t(`${PLANS}.forWorkspace`, {
+      workspace: members.workspace,
+      amount: formatAmount(
+        (yearly ? PLAN_PRICE_CENTS[plan].annual / 12 : PLAN_PRICE_CENTS[plan].monthly) *
+          members.count,
+        "usd"
+      ),
+    });
 
   const proActions = !pro ? null : pro.kind === "subscribe" ? (
     <PillButton variant="primary" busy={pro.busy} onClick={pro.onClick} className={CARD_BUTTON}>
@@ -364,6 +398,7 @@ export function PlansGrid({
             icon={Zap}
             name={t(`${PRICING}.pro.name`)}
             price={proPrice}
+            total={workspaceTotal("pro")}
             actions={proActions}
             includes={t(`${PLANS}.pro.includes`)}
             features={PRO_FEATURES}
@@ -375,6 +410,7 @@ export function PlansGrid({
             icon={Building2}
             name={t(`${PRICING}.business.name`)}
             price={businessPrice}
+            total={workspaceTotal("business")}
             actions={businessActions}
             includes={t(`${PLANS}.business.includes`)}
             features={BUSINESS_FEATURES}
@@ -385,7 +421,7 @@ export function PlansGrid({
             plan="enterprise"
             icon={Shield}
             name={t(`${PRICING}.enterprise.name`)}
-            price={t(`${PRICING}.enterprise.price`)}
+            price={planPriceLine(t, "enterprise", yearly, Boolean(members))}
             actions={enterpriseActions}
             includes={t(`${PLANS}.enterprise.includes`)}
             features={ENTERPRISE_FEATURES}
