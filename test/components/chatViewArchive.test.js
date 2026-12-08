@@ -92,8 +92,9 @@ async function renderChatView(t, rows) {
       await settle();
     },
     pickFromMenu: async (title, item) => {
+      // The row's menu sits beside its button, in the same row.
       const [menuItem] = findAll(
-        row(title),
+        row(title).parentNode,
         (node) => node.getAttribute("role") === "menuitem" && label(node) === item
       );
       assert.ok(menuItem, `${title} offers ${item}`);

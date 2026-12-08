@@ -78,117 +78,125 @@ export default function ConversationItem({
   const noteTitle = sourceNote ? sourceNote.title || "Untitled" : "";
   const title = sourceNote ? withoutNoteSuffix(conversation.title, noteTitle) : conversation.title;
 
+  // The menu button sits beside the row's button: a button can't contain another one.
   return (
-    <button
-      type="button"
-      onClick={onClick}
+    <div
       className={cn(
-        "group relative w-full text-start px-3 py-2 cursor-pointer transition-all duration-150",
-        "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/30",
+        "group relative transition-all duration-150",
         isActive ? "bg-primary/8 dark:bg-primary/10" : "hover:bg-foreground/4 dark:hover:bg-white/4"
       )}
     >
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1">
-            {conversation.is_fork && (
-              <GitFork
-                size={11}
-                className="shrink-0 text-muted-foreground/70"
-                role="img"
-                aria-label={t("chat.forked")}
-              />
-            )}
-            <p
-              dir="auto"
-              className={cn("text-xs truncate text-foreground", isActive && "font-medium")}
-            >
-              {title}
-            </p>
-          </div>
-          <div className="flex items-center gap-0.5 shrink-0">
-            <span className="text-[10px] text-muted-foreground/70 tabular-nums group-hover:opacity-0 transition-opacity">
-              {answering ? (
-                <span role="status" aria-label={t("chat.answering")}>
-                  <Loader2
-                    size={12}
-                    className="animate-spin text-muted-foreground/70"
-                    aria-hidden="true"
-                  />
-                </span>
-              ) : (
-                formatTimestamp(conversation.updated_at, locale)
-              )}
-            </span>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  onClick={(e) => e.stopPropagation()}
-                  className="h-5 w-5 rounded-sm opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100 transition-opacity absolute end-2 text-muted-foreground/70 dark:text-muted-foreground/70 hover:text-foreground/60 hover:bg-foreground/5 active:bg-foreground/8"
-                >
-                  <MoreHorizontal size={12} />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" sideOffset={4} className="min-w-36">
-                <DropdownMenuItem
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    (isArchived ? onUnarchive : onArchive)(conversation.id);
-                  }}
-                  className="text-xs gap-2 rounded-lg px-2.5 py-1.5 cursor-pointer focus:bg-foreground/5"
-                >
-                  {isArchived ? (
-                    <>
-                      <ArchiveRestore size={12} className="text-muted-foreground/80" />
-                      {t("chat.unarchive")}
-                    </>
-                  ) : (
-                    <>
-                      <Archive size={12} className="text-muted-foreground/80" />
-                      {t("chat.archive")}
-                    </>
-                  )}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDelete(conversation.id);
-                  }}
-                  className="text-xs gap-2 rounded-lg px-2.5 py-1.5 text-destructive focus:text-destructive focus:bg-destructive/10 cursor-pointer"
-                >
-                  <Trash2 size={12} />
-                  {t("chat.delete")}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </div>
-        {sourceNote ? (
-          <p
-            className={cn(
-              "flex items-center gap-1 min-w-0 text-[11px] mt-0.5",
-              isActive && !sourceNote.deleted ? "text-primary" : "text-muted-foreground/70"
-            )}
-          >
-            <FileText size={11} className="shrink-0" />
-            <span dir="auto" className={cn("truncate", sourceNote.deleted && "line-through")}>
-              {sourceNote.title || t("notes.list.untitledNote")}
-            </span>
-            {sourceNote.deleted && (
-              <span className="shrink-0">· {t("chat.sourceNote.deletedShort")}</span>
-            )}
-          </p>
-        ) : (
-          conversation.preview && (
-            <p dir="auto" className="text-[11px] text-muted-foreground/70 line-clamp-1 mt-0.5">
-              {conversation.preview}
-            </p>
-          )
+      <button
+        type="button"
+        onClick={onClick}
+        className={cn(
+          "w-full text-start px-3 py-2 cursor-pointer",
+          "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/30"
         )}
-      </div>
-    </button>
+      >
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1">
+              {conversation.is_fork && (
+                <GitFork
+                  size={11}
+                  className="shrink-0 text-muted-foreground/70"
+                  role="img"
+                  aria-label={t("chat.forked")}
+                />
+              )}
+              <p
+                dir="auto"
+                className={cn("text-xs truncate text-foreground", isActive && "font-medium")}
+              >
+                {title}
+              </p>
+            </div>
+            <div className="flex items-center gap-0.5 shrink-0">
+              <span className="text-[10px] text-muted-foreground/70 tabular-nums group-hover:opacity-0 group-has-[[aria-haspopup]:focus-visible]:opacity-0 transition-opacity">
+                {answering ? (
+                  <span role="status" aria-label={t("chat.answering")}>
+                    <Loader2
+                      size={12}
+                      className="animate-spin text-muted-foreground/70"
+                      aria-hidden="true"
+                    />
+                  </span>
+                ) : (
+                  formatTimestamp(conversation.updated_at, locale)
+                )}
+              </span>
+            </div>
+          </div>
+          {sourceNote ? (
+            <p
+              className={cn(
+                "flex items-center gap-1 min-w-0 text-[11px] mt-0.5",
+                isActive && !sourceNote.deleted ? "text-primary" : "text-muted-foreground/70"
+              )}
+            >
+              <FileText size={11} className="shrink-0" />
+              <span dir="auto" className={cn("truncate", sourceNote.deleted && "line-through")}>
+                {sourceNote.title || t("notes.list.untitledNote")}
+              </span>
+              {sourceNote.deleted && (
+                <span className="shrink-0">· {t("chat.sourceNote.deletedShort")}</span>
+              )}
+            </p>
+          ) : (
+            conversation.preview && (
+              <p dir="auto" className="text-[11px] text-muted-foreground/70 line-clamp-1 mt-0.5">
+                {conversation.preview}
+              </p>
+            )
+          )}
+        </div>
+      </button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label={t("common.actions")}
+            onClick={(e) => e.stopPropagation()}
+            className="h-5 w-5 rounded-sm opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 transition-opacity absolute top-1.5 end-2 text-muted-foreground/70 dark:text-muted-foreground/70 hover:text-foreground/60 hover:bg-foreground/5 active:bg-foreground/8"
+          >
+            <MoreHorizontal size={12} />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" sideOffset={4} className="min-w-36">
+          <DropdownMenuItem
+            onClick={(e) => {
+              e.stopPropagation();
+              (isArchived ? onUnarchive : onArchive)(conversation.id);
+            }}
+            className="text-xs gap-2 rounded-lg px-2.5 py-1.5 cursor-pointer focus:bg-foreground/5"
+          >
+            {isArchived ? (
+              <>
+                <ArchiveRestore size={12} className="text-muted-foreground/80" />
+                {t("chat.unarchive")}
+              </>
+            ) : (
+              <>
+                <Archive size={12} className="text-muted-foreground/80" />
+                {t("chat.archive")}
+              </>
+            )}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete(conversation.id);
+            }}
+            className="text-xs gap-2 rounded-lg px-2.5 py-1.5 text-destructive focus:text-destructive focus:bg-destructive/10 cursor-pointer"
+          >
+            <Trash2 size={12} />
+            {t("chat.delete")}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
   );
 }
