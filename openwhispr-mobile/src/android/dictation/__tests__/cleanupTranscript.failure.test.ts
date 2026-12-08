@@ -74,7 +74,10 @@ describe('cleanupTranscript keeps the raw transcript', () => {
     await expect(
       cleanupTranscript('um hello there', { inferenceRoute: providerCleanupRoute, onSkipped }),
     ).resolves.toBe('um hello there');
-    expect(onSkipped).toHaveBeenCalledWith('Cleanup failed. Your raw transcript is saved.');
+    expect(onSkipped).toHaveBeenCalledWith(
+      'Cleanup failed. Your raw transcript is saved.',
+      'failed',
+    );
   });
 
   it.each(['', '   \n'])('when the model returns no text (%j)', async (cleaned) => {
@@ -85,6 +88,7 @@ describe('cleanupTranscript keeps the raw transcript', () => {
     ).resolves.toBe('um hello there');
     expect(onSkipped).toHaveBeenCalledWith(
       'Cleanup returned no text. Your raw transcript is saved.',
+      'failed',
     );
   });
 
@@ -101,6 +105,7 @@ describe('cleanupTranscript keeps the raw transcript', () => {
     expect(mockProcessText).not.toHaveBeenCalled();
     expect(onSkipped).toHaveBeenCalledWith(
       'The cleanup route is unavailable. Your raw transcript is saved.',
+      'setup',
     );
   });
 
@@ -114,6 +119,7 @@ describe('cleanupTranscript keeps the raw transcript', () => {
     expect(mockProcessText).not.toHaveBeenCalled();
     expect(onSkipped).toHaveBeenCalledWith(
       'Choose a cleanup provider in AI Models. Your raw transcript is saved.',
+      'setup',
     );
   });
 });
@@ -180,7 +186,10 @@ describe('Android local cleanup timing', () => {
     await jest.advanceTimersByTimeAsync(1);
 
     await expect(result).resolves.toBe('um hello there');
-    expect(onSkipped).toHaveBeenCalledWith('Cleanup failed. Your raw transcript is saved.');
+    expect(onSkipped).toHaveBeenCalledWith(
+      'Cleanup failed. Your raw transcript is saved.',
+      'failed',
+    );
     expect(mockProcessText).toHaveBeenCalledTimes(1);
   });
 });

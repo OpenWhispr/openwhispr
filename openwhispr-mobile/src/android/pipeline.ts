@@ -298,7 +298,10 @@ export async function processAndroidAudio(
       },
     ).finally(() => signal.removeEventListener('abort', cancelSpeech));
     assertCurrent();
-    if (output.transcription.cleanupWarning)
+    // A cleanup that failed offers the raw words in Home. One that never ran (not set up for this
+    // transcript, or signed out) leaves them as the result, typed like any dictation; the warning
+    // stays on the Home entry.
+    if (output.transcription.cleanupWarning && !output.transcription.cleanupNotRun)
       throw new AndroidCleanupError(output.transcription.cleanupWarning, output.originalText);
     let text = output.text;
     if (job.mode !== 'dictate') {

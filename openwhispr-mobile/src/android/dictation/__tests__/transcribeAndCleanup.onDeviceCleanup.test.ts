@@ -306,6 +306,8 @@ it.each([
   expect(mockReason).not.toHaveBeenCalled();
   expect(result.text).toBe('um hello there');
   expect(result.transcription.cleanupWarning).toBe(`${reason} Your raw transcript is saved.`);
+  // It tried and couldn't: the bubble offers the words in Home rather than typing them.
+  expect(result.transcription.cleanupNotRun).toBeUndefined();
 });
 
 // Nobody chose On-Device cleanup here, and AI Models already says it is skipped.
@@ -532,6 +534,8 @@ describe('on Android, a phone-made transcript is cleaned where Text cleanup is s
     expect(mockReason).not.toHaveBeenCalled();
     expect(result.text).toBe('um hello there');
     expect(result.transcription.cleanupWarning).toMatch(/Sign in to use OpenWhispr cleanup/);
+    // Never ran: the raw words are the result.
+    expect(result.transcription.cleanupNotRun).toBe(true);
   });
   it('cleans a phone-made dictation on the phone when Text cleanup is set to On device', async () => {
     mockActiveMode = 'cloud';
