@@ -382,18 +382,20 @@ function SnippetEditorDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>
+      <DialogContent className="max-w-lg gap-0 overflow-hidden p-0">
+        <DialogHeader className="border-b border-default/60 px-6 pb-4 pt-5 pe-12">
+          <DialogTitle className="text-base">
             {isEditing ? t("dictionary.snippets.editTitle") : t("dictionary.snippets.new")}
           </DialogTitle>
-          <DialogDescription>{t("dictionary.snippets.dialogDescription")}</DialogDescription>
+          <DialogDescription className="text-xs">
+            {t("dictionary.snippets.dialogDescription")}
+          </DialogDescription>
         </DialogHeader>
 
         {!isEditing && presets.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-default/60 bg-surface-secondary/35 px-3 py-2">
-            <span className="inline-flex items-center gap-1 text-[11px] text-secondary/80">
-              <Sparkles size={11} />
+          <div className="flex flex-wrap items-center gap-2 border-b border-default/60 bg-surface-secondary/50 px-6 py-3">
+            <span className="inline-flex items-center gap-1.5 text-xs text-secondary">
+              <Sparkles size={12} className="text-secondary/80" />
               {t("dictionary.snippets.presets.label")}
             </span>
             {presets.map((preset) => {
@@ -405,9 +407,9 @@ function SnippetEditorDialog({
                   type="button"
                   disabled={alreadySaved}
                   onClick={() => applyPreset(preset)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-default/70 bg-surface-primary px-2.5 py-1 text-xs text-primary/80 transition-colors enabled:hover:border-brand-solid/45 enabled:hover:text-primary disabled:cursor-default disabled:opacity-45"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-default bg-surface-primary px-3 py-1 text-xs font-medium text-primary/90 shadow-2xs transition-colors enabled:hover:border-brand-solid/60 enabled:hover:text-primary disabled:cursor-default disabled:opacity-45"
                 >
-                  <Icon size={11} className="shrink-0 text-brand-solid/80" />
+                  <Icon size={12} className="shrink-0 text-brand-solid" />
                   <span>{preset.label}</span>
                 </button>
               );
@@ -415,62 +417,67 @@ function SnippetEditorDialog({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-3.5">
-          <div className="space-y-1.5">
-            <Label
-              htmlFor="snippet-trigger"
-              className="inline-flex items-center gap-1.5 text-xs font-medium"
-            >
-              <Mic size={12} className="text-secondary" />
-              {t("dictionary.snippets.whenISay")}
-            </Label>
-            <Input
-              dir="auto"
-              id="snippet-trigger"
-              ref={triggerRef}
-              autoFocus={!isEditing}
-              value={trigger}
-              onChange={(e) => setTrigger(e.target.value)}
-              placeholder={t("dictionary.snippets.triggerPlaceholder")}
-              maxLength={80}
-            />
-            {duplicate && <p className="text-xs text-red">{t("dictionary.snippets.duplicate")}</p>}
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <Label htmlFor="snippet-replacement" className="text-xs font-medium">
-                {t("dictionary.snippets.insertTextLabel")}
+        <form onSubmit={handleSubmit}>
+          <div className="space-y-4 px-6 py-5">
+            <div className="space-y-1.5">
+              <Label
+                htmlFor="snippet-trigger"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-secondary"
+              >
+                <Mic size={12} className="text-secondary" />
+                {t("dictionary.snippets.whenISay")}
               </Label>
-              <span className="hidden text-[11px] text-secondary/75 sm:inline">
-                {t("dictionary.snippets.slashHint")}
-              </span>
+              <Input
+                dir="auto"
+                id="snippet-trigger"
+                ref={triggerRef}
+                autoFocus={!isEditing}
+                value={trigger}
+                onChange={(e) => setTrigger(e.target.value)}
+                placeholder={t("dictionary.snippets.triggerPlaceholder")}
+                maxLength={80}
+                className="rounded-xl"
+              />
+              {duplicate && (
+                <p className="text-xs text-red">{t("dictionary.snippets.duplicate")}</p>
+              )}
             </div>
-            <Textarea
-              dir="auto"
-              id="snippet-replacement"
-              ref={replacementRef}
-              autoFocus={isEditing}
-              value={replacement}
-              onChange={(e) => {
-                setReplacement(e.target.value);
-                if (typedSlashTrigger(e.target.value, e.target.selectionStart)) {
-                  setVarPickerOpen(true);
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSave) {
-                  e.preventDefault();
-                  onSave({ trigger: trimmedTrigger, replacement: replacement.trim() });
-                }
-              }}
-              placeholder={t("dictionary.snippets.replacementPlaceholder")}
-              className="min-h-[104px] text-xs"
-            />
-            <SnippetLivePreview value={replacement} context={previewContext} />
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="snippet-replacement" className="text-xs font-medium text-secondary">
+                  {t("dictionary.snippets.insertTextLabel")}
+                </Label>
+                <span className="hidden text-xs text-secondary/75 sm:inline">
+                  {t("dictionary.snippets.slashHint")}
+                </span>
+              </div>
+              <Textarea
+                dir="auto"
+                id="snippet-replacement"
+                ref={replacementRef}
+                autoFocus={isEditing}
+                value={replacement}
+                onChange={(e) => {
+                  setReplacement(e.target.value);
+                  if (typedSlashTrigger(e.target.value, e.target.selectionStart)) {
+                    setVarPickerOpen(true);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSave) {
+                    e.preventDefault();
+                    onSave({ trigger: trimmedTrigger, replacement: replacement.trim() });
+                  }
+                }}
+                placeholder={t("dictionary.snippets.replacementPlaceholder")}
+                className="min-h-[104px] text-sm"
+              />
+              <SnippetLivePreview value={replacement} context={previewContext} />
+            </div>
           </div>
 
-          <DialogFooter className="flex-row flex-wrap items-center justify-between gap-2 pt-1 sm:justify-between">
+          <DialogFooter className="flex-row flex-wrap items-center justify-between gap-2 border-t border-default/60 bg-surface-secondary/40 px-6 py-3.5 sm:justify-between">
             <SnippetVariablePicker
               textareaRef={replacementRef}
               value={replacement}
