@@ -308,6 +308,7 @@ const {
 } = require("./geminiLiveStreaming");
 const CortiStreaming = require("./cortiStreaming");
 const OpenAIRealtimeStreaming = require("./openaiRealtimeStreaming");
+const { isOpenAiLiveTranscribeModel } = require("../models/appTranscriptionProviders.js");
 const {
   DEFAULT_OPENAI_REALTIME_MODEL,
   getCloudTranscriptionLanguageHint,
@@ -13939,9 +13940,7 @@ class IPCHandlers {
         // fail-closed for genuinely unknown providers (#1624).
         const provider = options.provider ?? "openai-realtime";
         const liveDictation =
-          !isCloud &&
-          provider === "openai-realtime" &&
-          OpenAIRealtimeStreaming.isLiveTranscribe(options.model);
+          !isCloud && provider === "openai-realtime" && isOpenAiLiveTranscribeModel(options.model);
         const streaming =
           provider === "orukeet"
             ? new OrukeetStreaming(isCloud ? MANAGED_STREAM_OPTIONS : {})
@@ -15180,7 +15179,7 @@ class IPCHandlers {
       const liveModel =
         (options.provider || "openai-realtime") === "openai-realtime" &&
         options.mode === "byok" &&
-        OpenAIRealtimeStreaming.isLiveTranscribe(options.model);
+        isOpenAiLiveTranscribeModel(options.model);
       if (liveModel) {
         if (
           typeof options.liveCaptureId !== "string" ||
