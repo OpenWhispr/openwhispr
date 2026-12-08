@@ -2310,7 +2310,59 @@
         "signoffTrigger": "ختام الرسالة",
         "signoffText": "أطيب التحيات، Alex · alex@example.com"
       },
-      "addPlaceholder": "أضف عبارة مفتاحية — \"طلب مستثمر\"، \"رابط التقويم\""
+      "addPlaceholder": "أضف عبارة مفتاحية — \"طلب مستثمر\"، \"رابط التقويم\"",
+      "whenISay": "عندما أقول",
+      "insertTextLabel": "أدرج النص",
+      "slashHint": "اكتب / لإدراج متغير",
+      "previewLabel": "معاينة مباشرة",
+      "variablesCount_zero": "{{count}} متغير",
+      "variablesCount_one": "متغير واحد",
+      "variablesCount_two": "متغيران",
+      "variablesCount_few": "{{count}} متغيرات",
+      "variablesCount_many": "{{count}} متغيرًا",
+      "variablesCount_other": "{{count}} متغير",
+      "variables": {
+        "buttonLabel": "متغير",
+        "insertButton": "إدراج متغير",
+        "searchPlaceholder": "ابحث في المتغيرات…",
+        "noResults": "لا توجد متغيرات مطابقة",
+        "emptyClipboard": "الحافظة فارغة",
+        "signInToFill": "سجّل الدخول للتعبئة",
+        "categories": {
+          "context": "السياق",
+          "datetime": "التاريخ والوقت",
+          "profile": "ملفك الشخصي"
+        },
+        "quick": {
+          "clipboard": "الحافظة",
+          "date": "التاريخ"
+        },
+        "items": {
+          "clipboard": "الحافظة",
+          "date": "تاريخ اليوم",
+          "date_iso": "تاريخ ISO",
+          "date_long": "تاريخ طويل",
+          "time": "الوقت الحالي",
+          "datetime": "التاريخ والوقت",
+          "weekday": "يوم الأسبوع",
+          "timezone": "المنطقة الزمنية",
+          "name": "اسمك",
+          "first_name": "الاسم الأول",
+          "email": "بريدك الإلكتروني"
+        }
+      },
+      "presets": {
+        "label": "جرّب قالبًا",
+        "signoffLabel": "خاتمة البريد",
+        "signoffTrigger": "توقيعي",
+        "signoffGreeting": "تحياتي،",
+        "referralLabel": "رابط الدعوة",
+        "referralTrigger": "مشاركة OpenWhispr",
+        "referralReplacement": "جرّب OpenWhispr — ستحصل على شهر مجاني عبر رابطي: {{link}}",
+        "quickLinkLabel": "رابط سريع",
+        "quickLinkTrigger": "مشاركة الرابط",
+        "quickLinkPrefix": "اطّلع على هذا:"
+      }
     },
     "emptyTitle": "أضف كلمات إلى قاموسك",
     "emptyDescription": "أضف الكلمات التي يجب أن يكتبها {{agentName}} بشكل صحيح دائمًا: الأسماء، الأدوات، الاختصارات.",

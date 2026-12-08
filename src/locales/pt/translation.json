@@ -4736,7 +4736,56 @@
         "signoffTrigger": "Assinatura",
         "signoffText": "Abraços, Alex · alex@example.com"
       },
-      "addPlaceholder": "Adicione uma frase-gatilho — \"minha agenda\", \"meu LinkedIn\""
+      "addPlaceholder": "Adicione uma frase-gatilho — \"minha agenda\", \"meu LinkedIn\"",
+      "whenISay": "Quando eu disser",
+      "insertTextLabel": "Inserir texto",
+      "slashHint": "Digite / para inserir uma variável",
+      "previewLabel": "Prévia ao vivo",
+      "variablesCount_one": "{{count}} variável",
+      "variablesCount_other": "{{count}} variáveis",
+      "variables": {
+        "buttonLabel": "Variável",
+        "insertButton": "Inserir variável",
+        "searchPlaceholder": "Buscar variáveis…",
+        "noResults": "Nenhuma variável encontrada",
+        "emptyClipboard": "A área de transferência está vazia",
+        "signInToFill": "Entre para preencher",
+        "categories": {
+          "context": "Contexto",
+          "datetime": "Data e hora",
+          "profile": "Seu perfil"
+        },
+        "quick": {
+          "clipboard": "Área de transferência",
+          "date": "Data"
+        },
+        "items": {
+          "clipboard": "Área de transferência",
+          "date": "Data de hoje",
+          "date_iso": "Data ISO",
+          "date_long": "Data por extenso",
+          "time": "Hora atual",
+          "datetime": "Data e hora",
+          "weekday": "Dia da semana",
+          "timezone": "Fuso horário",
+          "name": "Seu nome",
+          "first_name": "Primeiro nome",
+          "email": "Seu e-mail"
+        }
+      },
+      "presets": {
+        "label": "Experimente um modelo",
+        "signoffLabel": "Assinatura de e-mail",
+        "signoffTrigger": "Assinatura",
+        "signoffGreeting": "Abraços,",
+        "referralLabel": "Link de indicação",
+        "referralTrigger": "Compartilhar OpenWhispr",
+        "referralReplacement": "Experimente o OpenWhispr — você ganha um mês grátis com meu link: {{link}}",
+        "quickLinkLabel": "Link rápido",
+        "quickLinkTrigger": "Compartilhar link",
+        "quickLinkPrefix": "Dá uma olhada nisso:"
+      },
+      "variablesCount_many": "{{count}} variáveis"
     },
     "emptyTitle": "Adicione palavras ao seu dicionário",
     "emptyDescription": "Adicione palavras que {{agentName}} deve sempre acertar: nomes, ferramentas, siglas.",

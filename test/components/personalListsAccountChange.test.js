@@ -15,6 +15,11 @@ const MOCKS = {
     export const useTranslation = () => ({ t, i18n: { language: "en", dir: () => "ltr" } });
     export const initReactI18next = { type: "3rdParty", init() {} };
   `,
+  "/hooks/useAuth": `
+    export function useAuth() {
+      return { isSignedIn: false, user: null };
+    }
+  `,
   "/ui/dialog": `
     import { createElement } from "react";
     const Pass = ({ children }) => createElement("div", null, children);
@@ -227,7 +232,11 @@ test("a variable chip inserts its placeholder at the caret and is saved as typed
   textarea.setSelectionRange("A's".length, "A's".length);
 
   await click(
-    findElement(form, (node) => node.tagName === "BUTTON" && node.textContent === "{{date}}")
+    findElement(
+      form,
+      (node) =>
+        node.tagName === "BUTTON" && node.getAttribute("data-snippet-quick-variable") === "date"
+    )
   );
   await flush();
   assert.equal(textarea.selectionStart, "A's{{date}}".length, "the caret follows the placeholder");

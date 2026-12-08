@@ -4843,7 +4843,57 @@
         "signoffTrigger": "Подпись",
         "signoffText": "С уважением, Алекс · alex@example.com"
       },
-      "addPlaceholder": "Добавьте фразу-триггер — «мой календарь», «мой LinkedIn»"
+      "addPlaceholder": "Добавьте фразу-триггер — «мой календарь», «мой LinkedIn»",
+      "whenISay": "Когда я говорю",
+      "insertTextLabel": "Вставить текст",
+      "slashHint": "Введите / для вставки переменной",
+      "previewLabel": "Предпросмотр",
+      "variablesCount_one": "{{count}} переменная",
+      "variablesCount_few": "{{count}} переменные",
+      "variablesCount_many": "{{count}} переменных",
+      "variablesCount_other": "{{count}} переменных",
+      "variables": {
+        "buttonLabel": "Переменная",
+        "insertButton": "Вставить переменную",
+        "searchPlaceholder": "Поиск переменных…",
+        "noResults": "Переменные не найдены",
+        "emptyClipboard": "Буфер обмена пуст",
+        "signInToFill": "Войдите, чтобы заполнить",
+        "categories": {
+          "context": "Контекст",
+          "datetime": "Дата и время",
+          "profile": "Ваш профиль"
+        },
+        "quick": {
+          "clipboard": "Буфер обмена",
+          "date": "Дата"
+        },
+        "items": {
+          "clipboard": "Буфер обмена",
+          "date": "Сегодняшняя дата",
+          "date_iso": "Дата ISO",
+          "date_long": "Полная дата",
+          "time": "Текущее время",
+          "datetime": "Дата и время",
+          "weekday": "День недели",
+          "timezone": "Часовой пояс",
+          "name": "Ваше имя",
+          "first_name": "Имя",
+          "email": "Ваша почта"
+        }
+      },
+      "presets": {
+        "label": "Попробуйте шаблон",
+        "signoffLabel": "Подпись для письма",
+        "signoffTrigger": "Подпись",
+        "signoffGreeting": "С уважением,",
+        "referralLabel": "Реферальная ссылка",
+        "referralTrigger": "Поделиться OpenWhispr",
+        "referralReplacement": "Попробуй OpenWhispr — по моей ссылке получишь месяц бесплатно: {{link}}",
+        "quickLinkLabel": "Быстрая ссылка",
+        "quickLinkTrigger": "Поделиться ссылкой",
+        "quickLinkPrefix": "Посмотри:"
+      }
     },
     "emptyTitle": "Добавьте слова в словарь",
     "emptyDescription": "Добавьте слова, которые {{agentName}} всегда должен распознавать: имена, инструменты, аббревиатуры.",

@@ -5305,7 +5305,55 @@
         "signoffTrigger": "Sign off",
         "signoffText": "Best, Alex · alex@example.com"
       },
-      "addPlaceholder": "Add a trigger phrase — \"investor ask\", \"cal link\""
+      "addPlaceholder": "Add a trigger phrase — \"investor ask\", \"cal link\"",
+      "whenISay": "When I say",
+      "insertTextLabel": "Insert text",
+      "slashHint": "Type / to insert a variable",
+      "previewLabel": "Live preview",
+      "variablesCount_one": "{{count}} variable",
+      "variablesCount_other": "{{count}} variables",
+      "variables": {
+        "buttonLabel": "Variable",
+        "insertButton": "Insert variable",
+        "searchPlaceholder": "Search variables…",
+        "noResults": "No matching variables",
+        "emptyClipboard": "Clipboard is empty",
+        "signInToFill": "Sign in to fill",
+        "categories": {
+          "context": "Context",
+          "datetime": "Date & time",
+          "profile": "Your profile"
+        },
+        "quick": {
+          "clipboard": "Clipboard",
+          "date": "Date"
+        },
+        "items": {
+          "clipboard": "Clipboard",
+          "date": "Today's date",
+          "date_iso": "ISO date",
+          "date_long": "Long date",
+          "time": "Current time",
+          "datetime": "Date & time",
+          "weekday": "Day of week",
+          "timezone": "Timezone",
+          "name": "Your name",
+          "first_name": "First name",
+          "email": "Your email"
+        }
+      },
+      "presets": {
+        "label": "Try a preset",
+        "signoffLabel": "Email sign-off",
+        "signoffTrigger": "Sign off",
+        "signoffGreeting": "Best,",
+        "referralLabel": "Referral link",
+        "referralTrigger": "Share OpenWhispr",
+        "referralReplacement": "Try OpenWhispr — you'll get a free month with my link: {{link}}",
+        "quickLinkLabel": "Quick link",
+        "quickLinkTrigger": "Share link",
+        "quickLinkPrefix": "Check this out:"
+      }
     },
     "emptyTitle": "Add words to your dictionary",
     "emptyDescription": "Add words for {{agentName}} to always get right: names, tools, acronyms.",
