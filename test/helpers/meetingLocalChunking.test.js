@@ -50,6 +50,10 @@ test("a short closure inside speech is not a pause", () => {
   assert.equal(cutMs(pcm([3000, SPEECH], [200, 0], [3000, SPEECH])), null);
 });
 
+test("softly spoken syllables in loud speech are not a pause", () => {
+  assert.equal(cutMs(pcm([5100, 0.6], [600, 0.12], [500, 0.6])), null);
+});
+
 test("pauses are found under steady background noise", () => {
   const audio = pcm([3000, SPEECH], [3000, SPEECH], [600, 0.02], [500, SPEECH]);
   assert.equal(cutMs(audio), 6300);

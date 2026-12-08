@@ -16,10 +16,11 @@ const FALLBACK_SEARCH_MS = 3000;
 // Quiet is relative to the chunk's own audio, so a noisy room or music under
 // the speech still has pauses. The floor keeps digital silence from setting a
 // threshold of zero; the cap keeps a chunk of continuous speech, whose quietest
-// frames are still speech, from passing for silence.
+// frames are still speech, from passing for silence. At 0.3 the cap took softly
+// spoken syllables in a loud recording for a pause and cut inside a word.
 const MIN_QUIET_RMS = 0.003;
 const NOISE_FLOOR_FACTOR = 3;
-const SPEECH_LEVEL_FACTOR = 0.3;
+const SPEECH_LEVEL_FACTOR = 0.15;
 
 const LOCAL_CHUNK_LIMITS = {
   // The mic echo check sees the mic history of the last 12 s only.
