@@ -98,7 +98,7 @@ describe('formatDictionaryPrompt', () => {
     expect(formatDictionaryPrompt([[], [], []], 900)).toBe('');
   });
 
-  // BYOK sends formatDictionaryPrompt(tiers, dictionaryPromptLimit(route)) as is. Unlike the
+  // BYOK caps its prompt at dictionaryPromptLimit(route). Unlike the
   // trimDictionaryPrompt it replaced, a word ending exactly on the budget is kept.
   it('keeps a word that ends exactly on the budget', (): void => {
     expect(formatDictionaryPrompt([['P1', 'S1', 'W1'], [], []], 6)).toBe('P1, S1');
@@ -115,6 +115,8 @@ describe('formatDictionaryPrompt', () => {
     // A comma at index 0 is not a cut point.
     expect(formatDictionaryPrompt([[',abcdef'], [], []], 4)).toBe(',abc');
     expect(formatDictionaryPrompt([['Kubernetes'], [], []], 0)).toBe('');
+    // Five UTF-16 units hold two emoji and half of a third; the half is left out.
+    expect(formatDictionaryPrompt([['😀😀😀'], [], []], 5)).toBe('😀😀');
   });
 
   it('never cuts a shared word', (): void => {
@@ -192,7 +194,7 @@ describe('utf8ByteLength', () => {
     expect(utf8ByteLength('Ж')).toBe(2);
     expect(utf8ByteLength('中')).toBe(3);
     expect(utf8ByteLength('😀')).toBe(4);
-    // A lone surrogate goes out as U+FFFD.
+    // A lone surrogate counts as the U+FFFD an encoder sends for it.
     expect(utf8ByteLength('\uD83D')).toBe(3);
     for (const text of ['Київ, Харків', 'Kubernetes, 中文, 😀👍🏽', 'a\uDC00b']) {
       expect(utf8ByteLength(text)).toBe(Buffer.byteLength(text, 'utf8'));
@@ -236,11 +238,13 @@ describe('formatDictionaryPrompt on Groq', () => {
     ['emoji', emoji],
   ])('keeps a %s prompt within the byte budget, ending on whole terms', (_, words): void => {
     const prompt = formatDictionaryPrompt([words, [], []], GROQ_PROMPT_BYTES, { measure: groq });
-    expect(utf8ByteLength(prompt)).toBeLessThanOrEqual(GROQ_PROMPT_BYTES);
+    expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(GROQ_PROMPT_BYTES);
     // Greedy: the next word would not have fit.
     const kept = prompt.split(', ');
     expect(kept).toEqual(words.slice(0, kept.length));
-    expect(utf8ByteLength(`${prompt}, ${words[kept.length]}`)).toBeGreaterThan(GROQ_PROMPT_BYTES);
+    expect(Buffer.byteLength(`${prompt}, ${words[kept.length]}`)).toBeGreaterThan(
+      GROQ_PROMPT_BYTES,
+    );
   });
 
   it('counts the shared-word window in bytes too', (): void => {
@@ -249,8 +253,8 @@ describe('formatDictionaryPrompt on Groq', () => {
       measure: groq,
     });
     expect(prompt.endsWith(', Piha')).toBe(true);
-    expect(utf8ByteLength(prompt)).toBeLessThanOrEqual(WHISPER_DECODER_PROMPT_CHARS);
-    expect(utf8ByteLength(prompt)).toBeGreaterThan(WHISPER_DECODER_PROMPT_CHARS - 16);
+    expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(WHISPER_DECODER_PROMPT_CHARS);
+    expect(Buffer.byteLength(prompt)).toBeGreaterThan(WHISPER_DECODER_PROMPT_CHARS - 16);
   });
 
   it('cuts an oversized first entry to the byte budget, between code points', (): void => {
@@ -269,12 +273,5 @@ describe('formatDictionaryPrompt on Groq', () => {
     expect(prompt.length).toBeLessThanOrEqual(GROQ_PROMPT_BYTES);
     expect(prompt.length).toBeGreaterThan(GROQ_PROMPT_BYTES - 12);
     expect(prompt).toBe(cyrillic.slice(0, prompt.split(', ').length).join(', '));
-  });
-});
-
-describe('oversized first entry', () => {
-  it('never cuts a surrogate pair in half when counting characters', (): void => {
-    // Five UTF-16 units hold two emoji and half of a third; the half is left out.
-    expect(formatDictionaryPrompt([['😀😀😀'], [], []], 5)).toBe('😀😀');
   });
 });

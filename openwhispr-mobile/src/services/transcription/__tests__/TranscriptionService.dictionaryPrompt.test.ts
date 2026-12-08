@@ -204,6 +204,8 @@ test('a personal-only fused request is what it always was', async (): Promise<vo
 // characters, under the old 890-character cap, and 1,428 bytes: Groq refused it with 400
 // invalid_prompt.
 const UKRAINIAN = Array.from({ length: 60 }, (_, i) => `Українське${i}`);
+// The first 37 words are 876 bytes; the 38th would take the prompt past 890.
+const UKRAINIAN_WITHIN_GROQ_LIMIT = UKRAINIAN.slice(0, 37).join(', ');
 const utf8Bytes = (text: string | undefined): number => Buffer.byteLength(text ?? '', 'utf8');
 
 async function byokPrompt(route: Record<string, string>): Promise<string | undefined> {
@@ -218,22 +220,22 @@ async function byokPrompt(route: Record<string, string>): Promise<string | undef
 test("a BYOK Groq prompt of Cyrillic words stays within Groq's byte limit", async (): Promise<void> => {
   mockPersonal = UKRAINIAN;
   mockSharedWorkspace = [];
-  const prompt = await byokPrompt({});
-  expect(utf8Bytes(prompt)).toBeLessThanOrEqual(890);
-  expect(UKRAINIAN).toEqual(expect.arrayContaining(prompt?.split(', ') ?? []));
+  expect(await byokPrompt({})).toBe(UKRAINIAN_WITHIN_GROQ_LIMIT);
 });
 
 test('a custom endpoint on api.groq.com gets the byte limit too', async (): Promise<void> => {
   mockPersonal = UKRAINIAN;
   mockSharedWorkspace = [];
-  const prompt = await byokPrompt({ providerId: 'custom', modelId: 'whisper-large-v3' });
-  expect(utf8Bytes(prompt)).toBeLessThanOrEqual(890);
+  expect(await byokPrompt({ providerId: 'custom', modelId: 'whisper-large-v3' })).toBe(
+    UKRAINIAN_WITHIN_GROQ_LIMIT,
+  );
 });
 
 test("shared Cyrillic words fill Groq's decoder window in bytes", async (): Promise<void> => {
   mockSharedWorkspace = UKRAINIAN;
   const prompt = await byokPrompt({});
-  expect(prompt?.endsWith(PERSONAL.join(', '))).toBe(true);
+  // 22 shared words and the personal ones are 531 bytes; a 23rd would pass the window.
+  expect(prompt).toBe([...UKRAINIAN.slice(0, 22), ...PERSONAL].join(', '));
   expect(utf8Bytes(prompt)).toBeLessThanOrEqual(DECODER_WINDOW);
 });
 
