@@ -1158,3 +1158,34 @@ test("resuming a note keeps seeded lines in store.transcript and merges diarizat
     ]
   );
 });
+
+test("a speaker lock applied while the post-stop write is still in flight is persisted before stop finishes", async (t) => {
+  const { api, state, notes } = createElectronAPI();
+  const store = await loadStore(t, api);
+  sendDuringStop(api, state, [finalSegment("tail line", 1760000009000)]);
+
+  let writeCount = 0;
+  const origUpdateNote = api.updateNote;
+  api.updateNote = async (id, patch) => {
+    writeCount += 1;
+    if (writeCount === 2) {
+      // Simulate user renaming speaker while Write 2 is already in flight (isStopping === true).
+      const speakerId = store.useMeetingRecordingStore.getState().segments[0].speaker;
+      store.lockSpeaker(speakerId, "Dana");
+    }
+    return origUpdateNote(id, patch);
+  };
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  state.segmentCallback(finalSegment("first line", 1760000001000));
+  await store.stopRecording();
+
+  const saved = JSON.parse(notes.get(NOTE_ID).transcript);
+  assert.deepEqual(
+    saved.map((row) => [row.text, row.speakerName ?? null, Boolean(row.speakerNameFromUser)]),
+    [
+      ["first line", "Dana", true],
+      ["tail line", "Dana", true],
+    ]
+  );
+});

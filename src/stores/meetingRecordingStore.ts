@@ -2808,7 +2808,8 @@ async function copyRecordingNote(lostNoteId: number): Promise<number | null> {
   const state = useMeetingRecordingStore.getState();
   if (state.recordingNoteId === lostNoteId) {
     // The copy holds none of the note's earlier transcript, so neither does the recording.
-    const ownSegments = state.segments.slice(sessionSeedLength);
+    const ownSegments =
+      sessionSeedLength > 0 ? state.segments.slice(sessionSeedLength) : state.segments;
     sessionSeedLength = 0;
     segmentsRefValue = ownSegments;
     recordingNoteDeleted = false;
@@ -2852,6 +2853,8 @@ async function persistToRecordingCopy(
     await window.electronAPI?.updateNote?.(target, {
       transcript: serializeTranscriptSegments(segments),
     });
+  } else if (transcript === "") {
+    await window.electronAPI?.updateNote?.(target, { transcript: "" });
   }
 }
 
@@ -2959,19 +2962,24 @@ export async function stopRecording(
       connectionStartStatus: null,
     });
     await canceledStart;
-    useMeetingRecordingStore.setState((state) => ({
-      micPartial: "",
-      systemPartial: "",
-      systemPartialSpeakerId: null,
-      systemPartialSpeakerName: null,
-      systemAudioSilentWarning: false,
-      systemAudioInterrupted: null,
-      currentMicLevel: 0,
-      micMuted: false,
-      micInput2Suggested: false,
-      recordingStartedAt: null,
-      ...(state.error === "recordingInAnotherNote" ? { error: null } : {}),
-    }));
+    if (expectedSessionId == null) {
+      await meetingRecordingStopBarrier.waitForPendingStop();
+    }
+    if (!isStoppingFlag) {
+      useMeetingRecordingStore.setState((state) => ({
+        micPartial: "",
+        systemPartial: "",
+        systemPartialSpeakerId: null,
+        systemPartialSpeakerName: null,
+        systemAudioSilentWarning: false,
+        systemAudioInterrupted: null,
+        currentMicLevel: 0,
+        micMuted: false,
+        micInput2Suggested: false,
+        recordingStartedAt: null,
+        ...(state.error === "recordingInAnotherNote" ? { error: null } : {}),
+      }));
+    }
     return { diarizationSessionId: null, stopped: false, cancelledStart: true };
   }
 
@@ -3015,7 +3023,10 @@ export async function stopRecording(
       const persistTranscript = async (transcript: string) => {
         if (recordingNoteId == null) return;
         try {
-          if (recordingNoteDeleted && !recordingNoteDeletedByUser) {
+          if (
+            (recordingNoteDeleted || recordingNoteCopies.has(recordingNoteId)) &&
+            !recordingNoteDeletedByUser
+          ) {
             await persistToRecordingCopy(recordingNoteId, transcript);
             stopWriteFailed = false;
             return;
@@ -3121,12 +3132,26 @@ export async function stopRecording(
         },
       });
 
+      const latestSegments = useMeetingRecordingStore.getState().segments;
+      if (!stopTranscript && latestSegments !== settledSegments && latestSegments.length > 0) {
+        await persistTranscript(serializeTranscriptSegments(latestSegments));
+      }
+
       if (
         recordingNoteId != null &&
         ((recordingNoteDeleted && !recordingNoteDeletedByUser) ||
           recordingRescue?.lostNoteId === recordingNoteId)
       ) {
-        await persistToRecordingCopy(recordingNoteId, null);
+        try {
+          await persistToRecordingCopy(recordingNoteId, null);
+        } catch (err) {
+          stopWriteFailed = true;
+          logger.error(
+            "Failed to settle rescued meeting transcript",
+            { error: (err as Error).message, noteId: recordingNoteId },
+            "meeting"
+          );
+        }
       }
 
       const seed = diarizationSessionId

@@ -781,6 +781,11 @@ export default function NoteEditor({
         recordedByUser && !hasOtherRecorders,
         t
       );
+      if (isLiveTranscript) {
+        // Apply the lock before awaiting setSpeakerMapping so an in-flight stop
+        // persists it instead of racing past the speaker-mapping IPC.
+        onLiveSpeakerLock?.(speakerId, displayName, recorderName);
+      }
       // The reserved self ID is shared by recording sessions. Its corrections
       // live on those sessions' rows, never in a mapping that renames all of them.
       if (!scopeSelfSpeaker) {
@@ -795,7 +800,6 @@ export default function NoteEditor({
       }
 
       if (isLiveTranscript) {
-        onLiveSpeakerLock?.(speakerId, displayName, recorderName);
         refreshSpeakerProfiles();
         return;
       }
@@ -811,12 +815,11 @@ export default function NoteEditor({
             })
           : s
       );
-      await persistDisplaySegments(currentSegments, !!diarizedSegments || !isLiveTranscript);
+      await persistDisplaySegments(currentSegments);
 
       refreshSpeakerProfiles();
     },
     [
-      diarizedSegments,
       displaySegments,
       user,
       recordedByUser,
@@ -861,9 +864,9 @@ export default function NoteEditor({
             })
           : s
       );
-      await persistDisplaySegments(currentSegments, !!diarizedSegments || !isLiveTranscript);
+      await persistDisplaySegments(currentSegments);
     },
-    [note.id, displaySegments, diarizedSegments, isLiveTranscript, persistDisplaySegments]
+    [note.id, displaySegments, isLiveTranscript, persistDisplaySegments]
   );
 
   const [selectedSegmentIds, setSelectedSegmentIds] = useState<Set<string>>(new Set());
