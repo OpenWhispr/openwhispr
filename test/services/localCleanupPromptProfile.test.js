@@ -46,13 +46,24 @@ test("local dictation cleanup uses a model's prompt profile and leaves other mod
   );
 
   await t.test("a long S1-mini dictation is cleaned in parts and re-joined in order", async () => {
-    const sentence = (i) => `Sentence number ${i} has exactly seven words.`;
-    const long = Array.from({ length: 200 }, (_, i) => sentence(i)).join(" ");
-    assert.equal(await cleanup(long, "s1-mini-q4_k_m"), "cleaned 1 cleaned 2 cleaned 3");
-    assert.equal(calls.length, 3);
-    const sent = calls.map((call) => call.userContent.replace(`${S1_CONTROL}\n`, ""));
-    assert.equal(sent.join(" "), long);
-    for (const part of sent) assert.ok(part.split(" ").length <= 600);
+    const original = window.electronAPI.processLocalReasoning;
+    window.electronAPI.processLocalReasoning = async (userContent, model, _agent, config) => {
+      calls.push({ userContent, model, config });
+      const body = userContent.replace(`${S1_CONTROL}\n`, "");
+      return { success: true, text: `[part ${calls.length}] ${body}` };
+    };
+    try {
+      const sentence = (i) => `Sentence number ${i} has exactly seven words.`;
+      const long = Array.from({ length: 200 }, (_, i) => sentence(i)).join(" ");
+      const output = await cleanup(long, "s1-mini-q4_k_m");
+      assert.equal(calls.length, 3);
+      const sent = calls.map((call) => call.userContent.replace(`${S1_CONTROL}\n`, ""));
+      assert.equal(sent.join(" "), long);
+      assert.equal(output, sent.map((part, i) => `[part ${i + 1}] ${part}`).join(" "));
+      for (const part of sent) assert.ok(part.split(" ").length <= 600);
+    } finally {
+      window.electronAPI.processLocalReasoning = original;
+    }
   });
 
   await t.test("a failed part fails the whole cleanup", async () => {
