@@ -276,6 +276,7 @@ function stopHarness(identifications) {
     meetingRetractedMicSegments: [],
     meetingSystemAudioHandover: { reset: () => {} },
     meetingSustainedSystemAudio: { reset: () => {} },
+    meetingAnySystemAudioHeard: false,
     resolveDiarizationInput: () => ({ cleanupPcmPaths: [] }),
     fs: { unlink: () => {} },
   });

@@ -102,6 +102,7 @@ function harness({ native = true, local = false } = {}) {
       },
     },
     meetingSystemAudioHeard: false,
+    meetingAnySystemAudioHeard: false,
     meetingMicDiarizationStream: null,
     meetingMicDiarizationStartedAt: null,
     meetingSustainedSystemAudio: createSustainedSystemAudioDetector(),

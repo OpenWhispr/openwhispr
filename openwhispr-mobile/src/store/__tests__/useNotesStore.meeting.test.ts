@@ -1504,6 +1504,61 @@ describe('meeting post-pass', () => {
 
         expect(diarize).not.toHaveBeenCalled();
       });
+
+      it('skips rewriting segments when a resume speaker pass assigns no new labels', async () => {
+        saved = [{ text: 'Hi.', startMs: 0, endMs: 2000, speakerLabel: 'speaker_0' }];
+        // Diarizer returns only the old speaker at 0..2s; backfilled 10..20s gets no label.
+        diarize.mockResolvedValue({
+          ...diarization,
+          segments: [{ start: 0, end: 2, speakerId: 0 }],
+        });
+
+        await useNotesStore.getState().resumeMeetingBackfill(7);
+
+        expect(diarize).toHaveBeenCalledTimes(1);
+        // Only the backfill merge wrote segments — the no-op speaker pass did not rewrite them.
+        expect(notesRepository.replaceSegments).toHaveBeenCalledTimes(1);
+      });
+
+      it('labels a chunk saved before shouldStop paused an earlier resume', async () => {
+        saved = [{ text: 'Hi.', startMs: 0, endMs: 2000, speakerLabel: 'speaker_0' }];
+        filesOnDisk.add(SIDECAR);
+        fileContents.set(
+          SIDECAR,
+          JSON.stringify({
+            version: 1,
+            windows: [
+              { startMs: 10_000, endMs: 20_000 },
+              { startMs: 30_000, endMs: 40_000 },
+            ],
+          }),
+        );
+        let uploads = 0;
+        mockCloudTranscribe.mockImplementation(async () => {
+          uploads += 1;
+          return { text: `Backfilled ${uploads}`, duration: 10, provider: 'cloud' };
+        });
+        diarize.mockResolvedValue({
+          ...diarization,
+          segments: [
+            { start: 0, end: 2, speakerId: 0 },
+            { start: 10, end: 20, speakerId: 1 },
+            { start: 30, end: 40, speakerId: 1 },
+          ],
+        });
+
+        // First resume transcribes W1, then pauses before W2 via shouldStop.
+        await useNotesStore.getState().resumeMeetingBackfill(7, {
+          shouldStop: () => uploads >= 1,
+        });
+        expect(diarize).not.toHaveBeenCalled();
+        expect(lastLabels()).toEqual(['speaker_0', null]);
+
+        // Second resume finishes W2 and labels BOTH the deferred W1 and W2.
+        await useNotesStore.getState().resumeMeetingBackfill(7);
+        expect(diarize).toHaveBeenCalledTimes(1);
+        expect(lastLabels()).toEqual(['speaker_0', 'speaker_1', 'speaker_1']);
+      });
     });
 
     it('does nothing where the diarizer is unavailable', async () => {

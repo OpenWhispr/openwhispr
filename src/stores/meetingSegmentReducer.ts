@@ -36,7 +36,13 @@ export interface MeetingSegmentReducerDeps {
 export type MeetingSegmentReduction =
   | { kind: "retract"; state: MeetingSegmentState; removed: TranscriptSegment[] }
   | { kind: "partial"; state: MeetingSegmentState; source: "mic" | "system" }
-  | { kind: "final"; state: MeetingSegmentState; inserted: TranscriptSegment; index: number };
+  | {
+      kind: "final";
+      state: MeetingSegmentState;
+      inserted: TranscriptSegment;
+      index: number;
+      replaced?: boolean;
+    };
 
 // Live finals are inserted by capture timestamp. An incoming final without a
 // timestamp goes to the end (`?? Infinity`); an existing row without one sorts
@@ -93,7 +99,8 @@ export function reduceMeetingSegmentEvent(
           kind: "final",
           inserted: updated,
           index: i,
-          state: { ...state, segments, ...partialPatch },
+          replaced: true,
+          state: { ...state, segments },
         };
       }
     }

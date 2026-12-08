@@ -180,12 +180,25 @@ const partitionOverlappingPendingMicFinals = ({
   const kept = [];
   const removed = [];
   for (const candidate of pending) {
+    const suppression = candidate.micSuppression || null;
+    const hasBleedFlags = !!(suppression?.likelyRenderBleed || suppression?.hasBleedEvidence);
+    const isDoubleTalk = suppression?.reason === "double_talk";
+    const isUnflaggedSystemHoldback =
+      !hasBleedFlags && !isDoubleTalk && !!suppression?.systemSpeaking;
+    if (
+      isUnflaggedSystemHoldback &&
+      (!isSystemEchoCandidate(suppression) || !hasMultiWordEchoPhrase(candidate.text))
+    ) {
+      kept.push(candidate);
+      continue;
+    }
     const overlapsSystem = hasNearbyTranscriptMatch("system", candidate.text, candidate.timestamp, {
       extraSegment: {
         text: systemText,
         timestamp: systemTimestamp,
       },
-      relaxed: candidate.micSuppression?.reason === "double_talk",
+      relaxed: isDoubleTalk,
+      ...(isUnflaggedSystemHoldback ? { unflaggedEcho: true } : {}),
     });
     (overlapsSystem ? removed : kept).push(candidate);
   }

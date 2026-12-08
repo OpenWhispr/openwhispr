@@ -52,7 +52,7 @@ const toUnitVector = (vector) => {
   let sumSquares = 0;
   for (const value of vector) sumSquares += value * value;
   const norm = Math.sqrt(sumSquares);
-  return norm > 0 ? vector.map((value) => value / norm) : vector;
+  return norm > 0 && Number.isFinite(norm) ? vector.map((value) => value / norm) : vector;
 };
 
 // Server-enforced trigger cap (openwhispr-api); enforced here so one oversized

@@ -321,6 +321,59 @@ test("a one-on-one speaker beside one mapped to somebody else is not given to th
   assert.deepEqual(mappings, []);
 });
 
+test("post-stop one-on-one auto-labeling never overwrites an already-enrolled email profile or a different confirmed speaker", async () => {
+  const { IPCHandlers } = loadHandlers();
+  const mappings = [];
+  const upserts = [];
+
+  // Case 1: Invitee already has an enrolled voiceprint and this note has no prior mapping to them.
+  const enrolledFake = Object.assign(Object.create(IPCHandlers.prototype), {
+    databaseManager: {
+      getNote: () => ({
+        participants: JSON.stringify([{ displayName: "Ann", email: "ann@example.com" }]),
+        transcript: JSON.stringify([{ source: "system", speaker: "speaker_0", text: "hi" }]),
+      }),
+      getGoogleAccounts: () => [],
+      getNoteSpeakerEmbeddings: () => [{ speaker_id: "speaker_0", embedding: Buffer.alloc(16, 3) }],
+      getSpeakerMappings: () => [],
+      getSpeakerProfiles: () => [{ id: 7, display_name: "Ann", email: "ann@example.com" }],
+      upsertSpeakerProfile: (...args) => (upserts.push(args), { id: 7, display_name: "Ann" }),
+      setSpeakerMapping: (...args) => mappings.push(args),
+    },
+  });
+  enrolledFake._tryAutoLabelOneOnOne(NOTE_ID);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // Case 2: Post-call voice matching already confirmed another person ("Bo") on speaker_0.
+  const confirmedOtherFake = Object.assign(Object.create(IPCHandlers.prototype), {
+    databaseManager: {
+      getNote: () => ({
+        participants: JSON.stringify([{ displayName: "Ann", email: "ann@example.com" }]),
+        transcript: JSON.stringify([
+          {
+            source: "system",
+            speaker: "speaker_0",
+            speakerName: "Bo",
+            speakerIsPlaceholder: false,
+            text: "hi",
+          },
+        ]),
+      }),
+      getGoogleAccounts: () => [],
+      getNoteSpeakerEmbeddings: () => [{ speaker_id: "speaker_0", embedding: Buffer.alloc(16, 4) }],
+      getSpeakerMappings: () => [],
+      getSpeakerProfiles: () => [],
+      upsertSpeakerProfile: (...args) => (upserts.push(args), { id: 7, display_name: "Ann" }),
+      setSpeakerMapping: (...args) => mappings.push(args),
+    },
+  });
+  confirmedOtherFake._tryAutoLabelOneOnOne(NOTE_ID);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(upserts, []);
+  assert.deepEqual(mappings, []);
+});
+
 // A note recorded before the current embeddings has no voice to enroll, but the
 // label still belongs to the profile the person already has.
 test("labeling a speaker without a usable voice links the person's profile", async () => {

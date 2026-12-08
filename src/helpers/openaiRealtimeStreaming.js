@@ -495,11 +495,12 @@ class OpenAIRealtimeStreaming {
           // A server-VAD commit covers audio up to its turn's end, not up to what had been
           // sent when this event arrived: a word sent in between is still uncommitted. A
           // commit with no known end moves nothing, so stop still sends its own.
-          if (this._speechStoppedAtBytes !== null) {
+          const isServerVadCommit = this._speechStoppedAtBytes !== null;
+          if (isServerVadCommit) {
             this._committedThroughBytes = this._speechStoppedAtBytes;
             this._speechStoppedAtBytes = null;
           }
-          this._onTurnSettled?.("committed");
+          this._onTurnSettled?.(isServerVadCommit ? "vad_committed" : "committed");
           this._logVadEvent(event.type);
           break;
         case "input_audio_buffer.speech_stopped": {

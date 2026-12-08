@@ -1728,3 +1728,44 @@ test("disconnect commits a word sent after the server's cut but before its commi
     await stopping;
   }
 });
+
+test("disconnect does not settle early on an in-flight server-VAD committed event before its own stop commit is acked", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  const streaming = new OpenAIRealtimeStreaming();
+  const socket = makeFakeSocket(WS.CONNECTING);
+  await connectByok(streaming, socket, { model: "gpt-4o-mini-transcribe" });
+  const emit = (event) => socket.emit("message", JSON.stringify(event));
+
+  // Turn 1 stopped by VAD, plus a trailing word still uncommitted; server-VAD committed is still in flight.
+  streaming.sendAudio(Buffer.alloc(4800, 1));
+  streaming.sendAudio(Buffer.alloc(9600, 0));
+  streaming.sendAudio(Buffer.alloc(4800, 1));
+  emit({ type: "input_audio_buffer.speech_started", item_id: "turn_1", audio_start_ms: 0 });
+  emit({ type: "input_audio_buffer.speech_stopped", item_id: "turn_1", audio_end_ms: 100 });
+
+  let settled = false;
+  const stopping = streaming.disconnect().then((res) => {
+    settled = true;
+    return res;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 1);
+
+  // In-flight VAD turn_1 commits and completes before our manual stop commit is acknowledged.
+  emit({ type: "input_audio_buffer.committed", item_id: "turn_1" });
+  emit({
+    type: "conversation.item.input_audio_transcription.completed",
+    item_id: "turn_1",
+    transcript: "First.",
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, false, "disconnect must still wait for the manual stop commit");
+
+  emit({ type: "input_audio_buffer.committed", item_id: "turn_2" });
+  emit({
+    type: "conversation.item.input_audio_transcription.completed",
+    item_id: "turn_2",
+    transcript: "Trailing.",
+  });
+  assert.equal((await stopping).text, "First. Trailing.");
+});

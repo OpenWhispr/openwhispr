@@ -640,3 +640,53 @@ test("formatted Turn updates signal in-place replacement with capture-clock word
     },
   ]);
 });
+
+test("distinct turn_order keeps consecutive identical phrases and empty turns drain SpeechStarted", () => {
+  const streaming = new AssemblyAiStreaming();
+  streaming.sessionSampleRate = MEETING_SAMPLE_RATE;
+  streaming.captureClock.append(Buffer.alloc(48000), 10_000);
+
+  const finals = [];
+  streaming.onFinalTranscript = (_full, startTs, endTs, opts = null) => {
+    finals.push({
+      text: streaming.completedSegments[streaming.completedSegments.length - 1],
+      startTs,
+      endTs,
+      opts,
+    });
+  };
+
+  // Empty end_of_turn consumes its SpeechStarted so the next real turn gets its own timestamp.
+  streaming.handleMessage(JSON.stringify({ type: "SpeechStarted", timestamp: 100 }));
+  streaming.handleMessage(
+    JSON.stringify({ type: "Turn", turn_order: 0, end_of_turn: true, transcript: "   " })
+  );
+
+  streaming.handleMessage(JSON.stringify({ type: "SpeechStarted", timestamp: 500 }));
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      turn_order: 1,
+      end_of_turn: true,
+      turn_is_formatted: true,
+      transcript: "Okay.",
+    })
+  );
+
+  streaming.handleMessage(JSON.stringify({ type: "SpeechStarted", timestamp: 900 }));
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      turn_order: 2,
+      end_of_turn: true,
+      turn_is_formatted: true,
+      transcript: "Okay.",
+    })
+  );
+
+  assert.deepEqual(streaming.completedSegments, ["Okay.", "Okay."]);
+  assert.deepEqual(finals, [
+    { text: "Okay.", startTs: 10_500, endTs: null, opts: null },
+    { text: "Okay.", startTs: 10_900, endTs: null, opts: null },
+  ]);
+});

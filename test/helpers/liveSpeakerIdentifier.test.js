@@ -493,6 +493,62 @@ for (const aSeconds of [4, 40]) {
   });
 }
 
+test("gated mode does not split a turn on two consecutive unrelated unrecognized live windows", async () => {
+  const voiceA = new Float32Array([1, 0, 0, 0]);
+  const noise1 = new Float32Array([0, 1, 0, 0]);
+  const noise2 = new Float32Array([0, 0, 1, 0]);
+  let probe = 0;
+  const { LiveSpeakerIdentifier } = loadIdentifier({
+    extractEmbeddingFromSamples: async () => {
+      probe += 1;
+      if (probe <= 2) return voiceA;
+      if (probe === 3) return noise1;
+      if (probe === 4) return noise2;
+      return voiceA;
+    },
+  });
+  const identifier = new LiveSpeakerIdentifier();
+  identifier.enabled = true;
+  identifier.gated = true;
+  identifier.maxSpeakers = 4;
+  identifier._getVadProbability = async () => 1.0;
+
+  const emitted = [];
+  identifier.onSpeakerIdentified = (event) => emitted.push(event);
+
+  let cursor = 16000 * 10;
+  for (let i = 0; i < Math.ceil((16000 * 6) / 512); i++) {
+    identifier.sampleCursor = cursor + 512;
+    await identifier._processWindow(new Float32Array(512).fill(0.1), cursor, cursor + 512);
+    cursor += 512;
+  }
+
+  assert.equal(
+    emitted.filter((e) => e.finalized).length,
+    0,
+    "orthogonal unrecognized probes must not split Speaker A's turn"
+  );
+});
+
+test("a short-prefix split advances segmentStartSample past Speaker A instead of stealing their range", async () => {
+  const { LiveSpeakerIdentifier } = loadIdentifier();
+  const identifier = new LiveSpeakerIdentifier();
+  identifier.enabled = true;
+  identifier.speechActive = true;
+  identifier.currentSegmentSpeakerId = "speaker_0";
+  identifier.segmentStartSample = 0;
+  identifier.segmentEndSample = 16000 * 4;
+  identifier.firstDivergentSample = 16000 * 1; // 1.0 s < MIN_SEGMENT_SAMPLES (1.5 s)
+  const allSamples = new Float32Array(16000 * 4).fill(0.2);
+
+  await identifier._splitActiveSpeechSegment(allSamples);
+
+  assert.equal(identifier.segmentStartSample, 16000 * 1);
+  assert.equal(identifier.segmentEndSample, 16000 * 4);
+  assert.equal(identifier.speechChunks[0].length, 16000 * 3);
+  assert.equal(identifier.currentSegmentSpeakerId, null);
+});
+
 test("distinct voices are folded into one cluster when the session cap is 1", () => {
   const { LiveSpeakerIdentifier } = loadIdentifier();
   const identifier = new LiveSpeakerIdentifier();

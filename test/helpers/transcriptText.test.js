@@ -75,4 +75,10 @@ test("transcriptEchoesSystem keeps the user's own replies", () => {
     false
   );
   assert.equal(transcriptEchoesSystem("yes totally", "yes totally agreed with that"), false);
+  // Scattered stopwords across merged system turns must never drop headphone replies.
+  const mergedRemote =
+    "I think we should probably wait until next week because the team needs to do that migration first and make sure everything is working";
+  assert.equal(transcriptEchoesSystem("I think that is right", mergedRemote), false);
+  assert.equal(transcriptEchoesSystem("We should do that", mergedRemote), false);
+  assert.equal(transcriptEchoesSystem("Yeah I think we should", mergedRemote), false);
 });

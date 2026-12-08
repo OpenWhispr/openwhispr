@@ -571,6 +571,7 @@ const backfillCloudMeeting = async (
   shouldStop?: () => boolean,
 ): Promise<{
   transcript: CloudMeetingSegment[];
+  addedWindows: AudioWindow[];
   failedWindows: AudioWindow[];
   /** At least one piece was transcribed or found empty. */
   progressed: boolean;
@@ -585,10 +586,15 @@ const backfillCloudMeeting = async (
       { shouldStop },
     );
     const pieces = splitWindows(droppedWindows, BACKFILL_CHUNK_MS, BACKFILL_MIN_MS).length;
-    const outcome = { failedWindows, progressed: failed < pieces, stopped: stopped === true };
+    const outcome = {
+      addedWindows: segments.map(({ startMs, endMs }) => ({ startMs, endMs })),
+      failedWindows,
+      progressed: failed < pieces,
+      stopped: stopped === true,
+    };
     // A note deleted meanwhile has lost its segments; writing would bring them back.
     if (segments.length === 0 || !isLiveNote(noteId)) {
-      return { transcript: readLive(), ...outcome };
+      return { transcript: readLive(), ...outcome, addedWindows: [] };
     }
     const merged = mergeTranscript(readLive(), segments);
     notesRepository.replaceSegments(noteId, withNoteId(noteId, merged));
@@ -602,6 +608,7 @@ const backfillCloudMeeting = async (
     // Nothing is known to be transcribed, so every gap is still owed.
     return {
       transcript: readLive(),
+      addedWindows: [],
       failedWindows: droppedWindows,
       progressed: false,
       stopped: false,
@@ -610,6 +617,9 @@ const backfillCloudMeeting = async (
 };
 
 const windowKey = (window: AudioWindow): string => `${window.startMs}:${window.endMs}`;
+// Windows saved by a resume run that was paused (`shouldStop`) before the speaker pass could run,
+// so the next resume labels them instead of treating them as already-settled pass-1 rows.
+const deferredBackfillLabelWindows = new Map<number, Set<string>>();
 
 /** A meeting gets speakers despite utterances the session sent no timing for when at least this many, */
 const MIN_TIMED_UTTERANCES = 2;
@@ -1544,7 +1554,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       const readSaved = (): CloudMeetingSegment[] =>
         savedAsNew(noteId, notesRepository.getSegments(noteId));
       const savedBefore = readSaved();
-      const { failedWindows, progressed, stopped } = await backfillCloudMeeting(
+      const { addedWindows, failedWindows, progressed, stopped } = await backfillCloudMeeting(
         noteId,
         recordingUri,
         readSaved,
@@ -1561,14 +1571,28 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       else if (stopped)
         retry = { attempts: pending.attempts, lastAttemptAt: pending.lastAttemptAt };
       else retry = { attempts: pending.attempts + 1, lastAttemptAt: Date.now() };
-      // A saved speaker shows the first pass ran on timed utterances. Only the stretches this
-      // run added are labelled: a row that pass left without a speaker has no timing to trust.
-      if (progressed && !stopped && transcriptHasSpeakerLabels(savedBefore)) {
-        await get().labelMeetingSpeakers(noteId, {
-          utteranceTimed: true,
-          keepUnchanged: savedBefore,
-          fence,
-        });
+      if (stopped) {
+        if (addedWindows.length > 0) {
+          const deferred = deferredBackfillLabelWindows.get(noteId) ?? new Set<string>();
+          for (const window of addedWindows) deferred.add(windowKey(window));
+          deferredBackfillLabelWindows.set(noteId, deferred);
+        }
+      } else {
+        const deferred = deferredBackfillLabelWindows.get(noteId);
+        const hasDeferred = (deferred?.size ?? 0) > 0;
+        const keepUnchanged = hasDeferred
+          ? savedBefore.filter((row) => !deferred!.has(windowKey(row)))
+          : savedBefore;
+        // A saved speaker shows the first pass ran on timed utterances. Only stretches added
+        // by this run (or deferred from a paused resume) are labelled.
+        if ((progressed || hasDeferred) && transcriptHasSpeakerLabels(savedBefore)) {
+          await get().labelMeetingSpeakers(noteId, {
+            utteranceTimed: true,
+            keepUnchanged,
+            fence,
+          });
+        }
+        deferredBackfillLabelWindows.delete(noteId);
       }
       await settleMeetingRecording(noteId, failedWindows, get().discardMeetingRecording, retry);
     } catch (error) {
@@ -1698,13 +1722,16 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       const current = savedAsNew(noteId, notesRepository.getSegments(noteId));
       const assigned = assignSpeakersToSegments(current, diarizationToTurns(diarization));
       const segments = current.map((saved, index) => (isKept(saved) ? saved : assigned[index]));
+      const newlyAssignedLabels = segments.flatMap((segment, index) =>
+        !isKept(current[index]) && segment.speakerLabel ? [segment.speakerLabel] : [],
+      );
+      if (newlyAssignedLabels.length === 0) return false;
       const labels = segments.flatMap((segment) =>
         segment.speakerLabel ? [segment.speakerLabel] : [],
       );
-      if (labels.length === 0) return false;
       restore = current;
       notesRepository.replaceSegments(noteId, segments);
-      loadInsertNewSpeakers()(noteId, labels, notesRepository);
+      loadInsertNewSpeakers()(noteId, newlyAssignedLabels, notesRepository);
       notesRepository.updateNoteMeta(noteId, { diarizationEnabled: 1 });
       restore = null;
       labelled = true;

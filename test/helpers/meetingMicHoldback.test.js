@@ -535,6 +535,41 @@ test("partitionOverlappingPendingMicFinals splits pending finals by system overl
   ]);
 });
 
+test("partitionOverlappingPendingMicFinals keeps short or loud unflagged systemSpeaking entries and requires unflaggedEcho for multi-word ones", () => {
+  const pending = [
+    entry({ text: "Yeah right", micSuppression: { systemSpeaking: true } }),
+    entry({
+      text: "we should ship the pricing page on friday",
+      micSuppression: { systemSpeaking: true, averageMicToSystemRatio: 1.5 },
+    }),
+    entry({
+      text: "we should ship the pricing page on friday",
+      micSuppression: { systemSpeaking: true },
+    }),
+  ];
+  const seen = [];
+  const { kept, removed } = partitionOverlappingPendingMicFinals({
+    pending,
+    systemText: "we should ship the pricing page on friday",
+    systemTimestamp: NOW,
+    hasNearbyTranscriptMatch: (_source, text, _ts, options) => {
+      seen.push({ text, unflaggedEcho: !!options?.unflaggedEcho });
+      return true;
+    },
+  });
+  assert.deepEqual(
+    kept.map((p) => p.text),
+    ["Yeah right", "we should ship the pricing page on friday"]
+  );
+  assert.deepEqual(
+    removed.map((p) => p.text),
+    ["we should ship the pricing page on friday"]
+  );
+  assert.deepEqual(seen, [
+    { text: "we should ship the pricing page on friday", unflaggedEcho: true },
+  ]);
+});
+
 // Local rows are stamped from capture times, so a mic row and the system row of
 // the same chunk now sit a few hundred ms apart instead of a decode apart.
 const LOCAL_CHUNK_START = NOW;

@@ -2196,6 +2196,16 @@ async function startRecordingAttempt(
 
           const seg = reduction.inserted;
           segmentsRefValue = reduction.state.segments;
+          if (reduction.replaced) {
+            if (data.endTimestamp != null && seg.source === "system") {
+              segmentRangeEnds.set(seg.id, data.endTimestamp);
+            }
+            useMeetingRecordingStore.setState({
+              segments: reduction.state.segments,
+              transcript: buildTranscriptText(reduction.state.segments),
+            });
+            return;
+          }
           // Only the cleared partial goes in the payload (spreading both partial fields would add a
           // key the pre-reducer code never wrote), so derive it from the inserted segment's source.
           const partialPatch = seg.source === "mic" ? { micPartial: "" } : { systemPartial: "" };

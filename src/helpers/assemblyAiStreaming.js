@@ -579,73 +579,76 @@ class AssemblyAiStreaming {
           break;
 
         case "Turn":
-          if (message.transcript) {
-            if (message.end_of_turn) {
-              // Turn has ended - append once, then replace with formatted variant if needed
-              const trimmedTranscript = message.transcript.trim();
-              const normalizedTranscript = this.normalizeTurnText(trimmedTranscript);
-              const previousTurn = this.turns[this.turns.length - 1];
+          if (message.end_of_turn) {
+            // Turn has ended - append once, then replace with formatted variant if needed
+            const trimmedTranscript = (message.transcript || "").trim();
+            const normalizedTranscript = this.normalizeTurnText(trimmedTranscript);
+            const previousTurn = this.turns[this.turns.length - 1];
 
-              if (!trimmedTranscript || !normalizedTranscript) {
-                break;
-              }
+            if (!trimmedTranscript || !normalizedTranscript) {
+              this._consumeSpeechStart();
+              break;
+            }
 
-              const sameTurn =
-                previousTurn &&
-                ((Number.isInteger(message.turn_order) &&
-                  previousTurn.turnOrder === message.turn_order) ||
-                  previousTurn.normalized === normalizedTranscript);
+            const hasTurnOrder =
+              Number.isInteger(message.turn_order) && previousTurn?.turnOrder != null;
+            const sameTurn =
+              previousTurn &&
+              (hasTurnOrder
+                ? previousTurn.turnOrder === message.turn_order
+                : previousTurn.normalized === normalizedTranscript);
 
-              if (sameTurn) {
-                // AssemblyAI can emit the same turn twice (raw then formatted). Replace previous
-                // turn only when this variant is formatted, otherwise ignore duplicate.
-                if (message.turn_is_formatted && previousTurn.text !== trimmedTranscript) {
-                  const previousText = previousTurn.text;
-                  const wordTiming = this._resolveTurnWordBounds(message);
-                  previousTurn.text = trimmedTranscript;
-                  previousTurn.normalized = normalizedTranscript;
-                  if (wordTiming.endedAt !== null) {
-                    previousTurn.endedAt = wordTiming.endedAt;
-                  }
-                  this.completedSegments[this.completedSegments.length - 1] = trimmedTranscript;
-                  this.lastTurnText = trimmedTranscript;
-                  this.accumulatedText = this.turns.map((turn) => turn.text).join(" ");
-                  this.onFinalTranscript?.(
-                    this.accumulatedText,
-                    previousTurn.startedAt,
-                    previousTurn.endedAt ?? null,
-                    { replaceText: previousText }
-                  );
-                  debugLogger.debug("AssemblyAI formatted turn update applied", {
-                    text: trimmedTranscript.slice(0, 100),
-                    totalAccumulated: this.accumulatedText.length,
-                  });
-                } else {
-                  debugLogger.debug("AssemblyAI duplicate turn ignored", {
-                    text: trimmedTranscript.slice(0, 100),
-                  });
+            if (sameTurn) {
+              // AssemblyAI can emit the same turn twice (raw then formatted). Replace previous
+              // turn only when this variant is formatted, otherwise ignore duplicate.
+              if (message.turn_is_formatted && previousTurn.text !== trimmedTranscript) {
+                const previousText = previousTurn.text;
+                const wordTiming = this._resolveTurnWordBounds(message);
+                previousTurn.text = trimmedTranscript;
+                previousTurn.normalized = normalizedTranscript;
+                if (wordTiming.endedAt !== null) {
+                  previousTurn.endedAt = wordTiming.endedAt;
                 }
-                break;
+                this.completedSegments[this.completedSegments.length - 1] = trimmedTranscript;
+                this.lastTurnText = trimmedTranscript;
+                this.accumulatedText = this.turns.map((turn) => turn.text).join(" ");
+                this.onFinalTranscript?.(
+                  this.accumulatedText,
+                  previousTurn.startedAt,
+                  previousTurn.endedAt ?? null,
+                  { replaceText: previousText }
+                );
+                debugLogger.debug("AssemblyAI formatted turn update applied", {
+                  text: trimmedTranscript.slice(0, 100),
+                  totalAccumulated: this.accumulatedText.length,
+                });
+              } else {
+                debugLogger.debug("AssemblyAI duplicate turn ignored", {
+                  text: trimmedTranscript.slice(0, 100),
+                });
               }
+              break;
+            }
 
-              const { startedAt: speechTimestamp, endedAt: speechEndTimestamp } =
-                this._resolveTurnTiming(message);
-              this.turns.push({
-                text: trimmedTranscript,
-                normalized: normalizedTranscript,
-                turnOrder: Number.isInteger(message.turn_order) ? message.turn_order : null,
-                startedAt: speechTimestamp,
-                endedAt: speechEndTimestamp,
-              });
-              this.completedSegments.push(trimmedTranscript);
-              this.lastTurnText = trimmedTranscript;
-              this.accumulatedText = this.turns.map((turn) => turn.text).join(" ");
-              this.onFinalTranscript?.(this.accumulatedText, speechTimestamp, speechEndTimestamp);
-              debugLogger.debug("AssemblyAI final transcript (end_of_turn)", {
-                text: message.transcript.slice(0, 100),
-                totalAccumulated: this.accumulatedText.length,
-              });
-            } else if (message.turn_is_formatted) {
+            const { startedAt: speechTimestamp, endedAt: speechEndTimestamp } =
+              this._resolveTurnTiming(message);
+            this.turns.push({
+              text: trimmedTranscript,
+              normalized: normalizedTranscript,
+              turnOrder: Number.isInteger(message.turn_order) ? message.turn_order : null,
+              startedAt: speechTimestamp,
+              endedAt: speechEndTimestamp,
+            });
+            this.completedSegments.push(trimmedTranscript);
+            this.lastTurnText = trimmedTranscript;
+            this.accumulatedText = this.turns.map((turn) => turn.text).join(" ");
+            this.onFinalTranscript?.(this.accumulatedText, speechTimestamp, speechEndTimestamp);
+            debugLogger.debug("AssemblyAI final transcript (end_of_turn)", {
+              text: trimmedTranscript.slice(0, 100),
+              totalAccumulated: this.accumulatedText.length,
+            });
+          } else if (message.transcript) {
+            if (message.turn_is_formatted) {
               // Formatted but turn not ended yet - show as preview without accumulating
               this.onPartialTranscript?.(message.transcript);
             } else {
@@ -687,6 +690,7 @@ class AssemblyAiStreaming {
                 )
               : Date.now();
           this.speechStartedAt = startedAt;
+          if (this._speechStartedQueue.length >= 16) this._speechStartedQueue.shift();
           this._speechStartedQueue.push(startedAt);
           break;
         }
@@ -727,16 +731,19 @@ class AssemblyAiStreaming {
     return { startedAt, endedAt };
   }
 
+  _consumeSpeechStart() {
+    const startedAt = this._speechStartedQueue.shift() ?? this.speechStartedAt ?? null;
+    if (!this._speechStartedQueue.length) this.speechStartedAt = null;
+    return startedAt;
+  }
+
   _resolveTurnTiming(message) {
     const wordBounds = this._resolveTurnWordBounds(message);
+    const queuedStart = this._consumeSpeechStart();
     if (wordBounds.startedAt !== null) {
-      this._speechStartedQueue.shift();
-      if (!this._speechStartedQueue.length) this.speechStartedAt = null;
       return wordBounds;
     }
-    const startedAt = this._speechStartedQueue.shift() ?? this.speechStartedAt ?? Date.now();
-    if (!this._speechStartedQueue.length) this.speechStartedAt = null;
-    return { startedAt, endedAt: null };
+    return { startedAt: queuedStart ?? Date.now(), endedAt: null };
   }
 
   sendAudio(pcmBuffer, capturedAt = null) {

@@ -219,7 +219,7 @@ test("final with replaceText updates matching turn in place while preserving id 
         speakerLocked: true,
       }),
     ],
-    systemPartial: "Hello, how are you?",
+    systemPartial: "Next turn streaming...",
   });
   let minted = 0;
   const r = reduceMeetingSegmentEvent(
@@ -235,11 +235,16 @@ test("final with replaceText updates matching turn in place while preserving id 
   );
 
   assert.equal(minted, 0, "in-place formatted replacement never mints a duplicate id");
+  assert.equal(r.replaced, true);
   assert.equal(r.state.segments.length, 1);
   assert.equal(r.state.segments[0].id, "seg-7");
   assert.equal(r.state.segments[0].text, "Hello, how are you?");
   assert.equal(r.state.segments[0].speaker, "speaker_0");
   assert.equal(r.state.segments[0].speakerName, "Alice");
   assert.equal(r.state.segments[0].speakerLocked, true);
-  assert.equal(r.state.systemPartial, "");
+  assert.equal(
+    r.state.systemPartial,
+    "Next turn streaming...",
+    "in-place refinement of an earlier turn must not wipe the next turn's partial"
+  );
 });

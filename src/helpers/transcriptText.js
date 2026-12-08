@@ -5,7 +5,9 @@ const MEANINGFUL_TOKEN_COVERAGE_THRESHOLD = 0.55;
 const MEANINGFUL_TOKEN_SEQUENCE_THRESHOLD = 0.55;
 const MIN_MEANINGFUL_TOKENS_FOR_OVERLAP = 4;
 const MIN_WORDS_FOR_UNFLAGGED_SYSTEM_ECHO = 4;
+const MIN_MEANINGFUL_WORDS_FOR_UNFLAGGED_SYSTEM_ECHO = 2;
 const UNFLAGGED_SYSTEM_ECHO_SEQUENCE_THRESHOLD = 0.8;
+const UNFLAGGED_SYSTEM_ECHO_MAX_SPAN_RATIO = 1.5;
 
 const LOW_SIGNAL_TOKENS = new Set([
   "a",
@@ -209,21 +211,54 @@ const hasMultiWordEchoPhrase = (text) =>
   MIN_WORDS_FOR_UNFLAGGED_SYSTEM_ECHO;
 
 // The match for a mic line the audio layer did not flag: with no waveform evidence, it is
-// speaker bleed only when nearly all of it appears, as whole words and in order, in what the
-// system said. Substring and shared-word matches would drop the user's own replies.
+// speaker bleed only when nearly all of its words (and meaningful words) appear in order
+// within one bounded local span of what the system said. Global LCS across merged turns
+// would match scattered stopwords in ordinary headphone replies.
 const transcriptEchoesSystem = (micText, systemText) => {
-  const micTokens = normalizeTranscriptText(micText).split(" ").filter(Boolean);
-  const systemTokens = normalizeTranscriptText(systemText).split(" ").filter(Boolean);
+  const normalizedMic = normalizeTranscriptText(micText);
+  const normalizedSystem = normalizeTranscriptText(systemText);
+  const micTokens = normalizedMic.split(" ").filter(Boolean);
+  const systemTokens = normalizedSystem.split(" ").filter(Boolean);
   if (
     micTokens.length < MIN_WORDS_FOR_UNFLAGGED_SYSTEM_ECHO ||
     systemTokens.length < MIN_WORDS_FOR_UNFLAGGED_SYSTEM_ECHO
   ) {
     return false;
   }
-  return (
-    longestCommonTokenSubsequence(micTokens, systemTokens) / micTokens.length >=
-    UNFLAGGED_SYSTEM_ECHO_SEQUENCE_THRESHOLD
+  const micMeaningful = toMeaningfulTokens(normalizedMic);
+  if (micMeaningful.length < MIN_MEANINGFUL_WORDS_FOR_UNFLAGGED_SYSTEM_ECHO) {
+    return false;
+  }
+  const micTokenSet = new Set(micTokens);
+  const maxSpan = Math.max(
+    micTokens.length,
+    Math.ceil(micTokens.length * UNFLAGGED_SYSTEM_ECHO_MAX_SPAN_RATIO)
   );
+  const lastStart = Math.max(
+    0,
+    systemTokens.length - Math.ceil(micTokens.length * UNFLAGGED_SYSTEM_ECHO_SEQUENCE_THRESHOLD)
+  );
+  for (let start = 0; start <= lastStart; start += 1) {
+    if (!micTokenSet.has(systemTokens[start])) continue;
+    const windowTokens = systemTokens.slice(start, start + maxSpan);
+    if (
+      longestCommonTokenSubsequence(micTokens, windowTokens) / micTokens.length <
+      UNFLAGGED_SYSTEM_ECHO_SEQUENCE_THRESHOLD
+    ) {
+      continue;
+    }
+    const windowMeaningful = windowTokens.filter(
+      (token) => token.length > 1 && !LOW_SIGNAL_TOKENS.has(token)
+    );
+    if (
+      windowMeaningful.length >= MIN_MEANINGFUL_WORDS_FOR_UNFLAGGED_SYSTEM_ECHO &&
+      longestCommonTokenSubsequence(micMeaningful, windowMeaningful) / micMeaningful.length >=
+        UNFLAGGED_SYSTEM_ECHO_SEQUENCE_THRESHOLD
+    ) {
+      return true;
+    }
+  }
+  return false;
 };
 
 module.exports = {

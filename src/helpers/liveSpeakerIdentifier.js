@@ -234,6 +234,7 @@ class LiveSpeakerIdentifier {
     this.divergentLiveWindows = 0;
     this.firstDivergentSample = 0;
     this.divergentSpeakerId = null;
+    this.divergentEmbedding = null;
     this.lastLiveIdentificationSample = 0;
     this._diarizationManager = null;
     this.maxSpeakers = MAX_SPEAKER_COUNT;
@@ -662,6 +663,8 @@ class LiveSpeakerIdentifier {
     this.currentSegmentForced = false;
     this.divergentLiveWindows = 0;
     this.firstDivergentSample = 0;
+    this.divergentSpeakerId = null;
+    this.divergentEmbedding = null;
     this.lastLiveIdentificationSample = 0;
   }
 
@@ -769,11 +772,19 @@ class LiveSpeakerIdentifier {
 
     if (speakerChanged && allSamples.length > LIVE_IDENTIFICATION_WINDOW_SAMPLES) {
       const divergentSpeakerId = resolved?.speakerId ?? null;
+      const sameDivergentSpeaker =
+        this.divergentLiveWindows > 0 &&
+        divergentSpeakerId === this.divergentSpeakerId &&
+        (divergentSpeakerId !== null ||
+          (this.divergentEmbedding !== null &&
+            speakerEmbeddings.cosineSimilarity(embedding, this.divergentEmbedding) >=
+              AUTO_MATCH_THRESHOLD));
       // The confirming windows must agree on who took over, or one noisy window after
       // another would split a single speaker's turn.
-      if (this.divergentLiveWindows === 0 || divergentSpeakerId !== this.divergentSpeakerId) {
+      if (!sameDivergentSpeaker) {
         this.divergentLiveWindows = 1;
         this.divergentSpeakerId = divergentSpeakerId;
+        this.divergentEmbedding = divergentSpeakerId === null ? embedding : null;
         this.firstDivergentSample =
           this.segmentEndSample -
           Math.round(LIVE_IDENTIFICATION_WINDOW_SAMPLES * SPEAKER_CHANGE_WINDOW_SHARE);
@@ -787,6 +798,8 @@ class LiveSpeakerIdentifier {
     } else {
       this.divergentLiveWindows = 0;
       this.firstDivergentSample = 0;
+      this.divergentSpeakerId = null;
+      this.divergentEmbedding = null;
     }
     if (!resolved?.speakerId) {
       return;
@@ -812,26 +825,34 @@ class LiveSpeakerIdentifier {
     // The buffer keeps only the latest audio of a long segment, so its first sample is not
     // the segment's start.
     const bufferStartSample = this.segmentEndSample - allSamples.length;
-    const prefixLength = this.firstDivergentSample - bufferStartSample;
-    const splitSample = this.firstDivergentSample;
+    const prefixLength = Math.max(
+      0,
+      Math.min(allSamples.length, this.firstDivergentSample - bufferStartSample)
+    );
+    const splitSample = bufferStartSample + prefixLength;
+    const savedEndSample = this.segmentEndSample;
+    const tailSamples = cloneFloat32Array(allSamples.subarray(prefixLength));
 
     if (prefixLength >= MIN_SEGMENT_SAMPLES) {
-      const savedEndSample = this.segmentEndSample;
-      const tailSamples = cloneFloat32Array(allSamples.subarray(prefixLength));
       this.speechChunks = [allSamples.subarray(0, prefixLength)];
       this.segmentEndSample = splitSample;
       await this._finalizeSpeechSegment();
-      this.speechActive = true;
-      this.segmentStartSample = splitSample;
-      this.segmentEndSample = savedEndSample;
-      this.speechChunks = [tailSamples];
-      this.lastLiveIdentificationSample = savedEndSample;
-    } else {
-      this.currentSegmentSpeakerId = null;
-      this.currentSegmentForced = false;
-      this.divergentLiveWindows = 0;
-      this.firstDivergentSample = 0;
     }
+
+    // Even when the prefix is too short to finalize on its own (or embedding returns null),
+    // advance the segment start past the previous speaker's audio so the new speaker never
+    // steals earlier rows or absorbs the old speaker's voice into its centroid.
+    this.currentSegmentSpeakerId = null;
+    this.currentSegmentForced = false;
+    this.divergentLiveWindows = 0;
+    this.firstDivergentSample = 0;
+    this.divergentSpeakerId = null;
+    this.divergentEmbedding = null;
+    this.speechActive = true;
+    this.segmentStartSample = splitSample;
+    this.segmentEndSample = savedEndSample;
+    this.speechChunks = [tailSamples];
+    this.lastLiveIdentificationSample = savedEndSample;
   }
 
   // The window an identification covers is padded on both sides, so it reaches
@@ -898,6 +919,8 @@ class LiveSpeakerIdentifier {
     this.currentSegmentForced = false;
     this.divergentLiveWindows = 0;
     this.firstDivergentSample = 0;
+    this.divergentSpeakerId = null;
+    this.divergentEmbedding = null;
     this.lastLiveIdentificationSample = 0;
   }
 
