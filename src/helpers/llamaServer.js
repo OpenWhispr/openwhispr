@@ -5,6 +5,7 @@ const {
 } = require("./localModelPolicyGate");
 const { spawn } = require("child_process");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const http = require("http");
 const debugLogger = require("./debugLogger");
@@ -786,6 +787,13 @@ class LlamaServerManager {
       } catch (error) {
         error.isLaunchError = true;
         throw error;
+      }
+      if (process.platform === "win32" && child.pid) {
+        try {
+          os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+        } catch {
+          // Process may have exited early or OS denied priority adjustment
+        }
       }
       this.process = child;
       sidecarPidFile.write("llama", child.pid);

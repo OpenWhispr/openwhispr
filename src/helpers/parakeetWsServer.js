@@ -6,6 +6,7 @@ const {
 } = require("./localModelPolicyGate");
 const { execFile, spawn } = require("child_process");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
@@ -382,6 +383,13 @@ class ParakeetWsServer {
         cwd: getSafeTempDir(),
         detached: process.platform !== "win32",
       });
+      if (process.platform === "win32" && child.pid) {
+        try {
+          os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+        } catch {
+          // Process may have exited early or OS denied priority adjustment
+        }
+      }
       this.process = child;
       sidecarPidFile.write("parakeet", child.pid);
 
