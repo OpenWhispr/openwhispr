@@ -1,5 +1,6 @@
 import { EnterpriseAudioSettings } from "./EnterpriseAudioSettings";
 import { useCallback } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useTranslation } from "react-i18next";
 import { Cloud, Key, Cpu, Network, ShieldCheck } from "../icons";
 import {
@@ -51,7 +52,37 @@ export function UploadTranscriptionPanel() {
     setUploadRemoteTranscriptionModel,
     selfHostedSttHeaders,
     setSelfHostedSttHeaders,
-  } = useSettingsStore();
+  } = useSettingsStore(
+    useShallow((s) => ({
+      isSignedIn: s.isSignedIn,
+      uploadTranscriptionMode: s.uploadTranscriptionMode,
+      setUploadTranscriptionMode: s.setUploadTranscriptionMode,
+      setUploadUseLocalWhisper: s.setUploadUseLocalWhisper,
+      uploadWhisperModel: s.uploadWhisperModel,
+      setUploadWhisperModel: s.setUploadWhisperModel,
+      uploadLocalTranscriptionProvider: s.uploadLocalTranscriptionProvider,
+      setUploadLocalTranscriptionProvider: s.setUploadLocalTranscriptionProvider,
+      uploadParakeetModel: s.uploadParakeetModel,
+      setUploadParakeetModel: s.setUploadParakeetModel,
+      uploadCohereModel: s.uploadCohereModel,
+      setUploadCohereModel: s.setUploadCohereModel,
+      uploadCloudTranscriptionProvider: s.uploadCloudTranscriptionProvider,
+      setUploadCloudTranscriptionProvider: s.setUploadCloudTranscriptionProvider,
+      uploadCloudTranscriptionModel: s.uploadCloudTranscriptionModel,
+      setUploadCloudTranscriptionModel: s.setUploadCloudTranscriptionModel,
+      uploadCloudTranscriptionBaseUrl: s.uploadCloudTranscriptionBaseUrl,
+      setUploadCloudTranscriptionBaseUrl: s.setUploadCloudTranscriptionBaseUrl,
+      setUploadCloudTranscriptionMode: s.setUploadCloudTranscriptionMode,
+      setEnterpriseTranscriptionSetupMode: s.setEnterpriseTranscriptionSetupMode,
+      enterpriseTranscriptionSetupMode: s.enterpriseTranscriptionSetupMode,
+      uploadRemoteTranscriptionUrl: s.uploadRemoteTranscriptionUrl,
+      setUploadRemoteTranscriptionUrl: s.setUploadRemoteTranscriptionUrl,
+      uploadRemoteTranscriptionModel: s.uploadRemoteTranscriptionModel,
+      setUploadRemoteTranscriptionModel: s.setUploadRemoteTranscriptionModel,
+      selfHostedSttHeaders: s.selfHostedSttHeaders,
+      setSelfHostedSttHeaders: s.setSelfHostedSttHeaders,
+    }))
+  );
   const managed = useManagedScopeResolution("transcription", enterpriseTranscriptionSetupMode);
   const managedActive = managed.kind === "managed";
   const managedAvailable = useManagedScopeResolution("transcription", "managed").kind === "managed";

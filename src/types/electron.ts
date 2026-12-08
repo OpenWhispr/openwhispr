@@ -1444,13 +1444,15 @@ export interface ScreenContextImage {
   activeWindow?: ScreenContextActiveWindow;
 }
 
+export type ReleaseNotes = string | Array<{ version: string; note: string | null }> | null;
+
 export interface UpdateCheckResult {
   code?: string;
   updateAvailable: boolean;
   version?: string;
   releaseDate?: string;
   files?: any[];
-  releaseNotes?: string;
+  releaseNotes?: ReleaseNotes;
   message?: string;
 }
 
@@ -1471,7 +1473,7 @@ export interface UpdateStatusResult {
 export interface UpdateInfoResult {
   version?: string;
   releaseDate?: string;
-  releaseNotes?: string | null;
+  releaseNotes?: ReleaseNotes;
   files?: any[];
 }
 

@@ -170,6 +170,27 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
 
   useEffect(subscribeAgentNameChanges, []);
 
+  // Startup sends the initial snapshot before hydration; subscribe only to changes.
+  useEffect(
+    () =>
+      useSettingsStore.subscribe((state, previous) => {
+        if (
+          state.notificationsEnabled === previous.notificationsEnabled &&
+          state.notifyMeetingDetection === previous.notifyMeetingDetection &&
+          state.notifyCalendarReminders === previous.notifyCalendarReminders &&
+          state.meetingProcessDetection === previous.meetingProcessDetection
+        )
+          return;
+        window.electronAPI?.syncNotificationPreferences?.({
+          notificationsEnabled: state.notificationsEnabled,
+          notifyMeetingDetection: state.notifyMeetingDetection,
+          notifyCalendarReminders: state.notifyCalendarReminders,
+          meetingProcessDetection: state.meetingProcessDetection,
+        });
+      }),
+    []
+  );
+
   // Refresh the in-memory store from main-process broadcasts (auto-learn, sync
   // pulls) without re-triggering a sync — that would loop, since pulls emit the
   // broadcast. Writes that must sync go through setCustomDictionary instead.
@@ -364,13 +385,3 @@ export function useAutoLearnCorrections(): AutoLearnCorrectionsValue {
   if (!value) throw new Error("useAutoLearnCorrections must be used within SettingsProvider");
   return value;
 }
-
-// Temporary compatibility hook for SettingsPage while section extraction lands in a follow-up PR.
-// Subscribes in the caller rather than SettingsProvider so unrelated views do not re-render.
-export function useSettings() {
-  const autoLearn = useAutoLearnCorrections();
-  const store = useSettingsStore();
-  return { ...store, ...autoLearn };
-}
-
-export type SettingsValue = ReturnType<typeof useSettings>;

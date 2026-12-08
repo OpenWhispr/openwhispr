@@ -58,6 +58,7 @@
 }
 
 :root {
+  color-scheme: light;
   /* Easing. The built-in CSS curves are too weak to read as intentional, so
      onboarding motion uses --onboarding-ease-out for anything entering or
      exiting (starts fast, so the user sees movement at the moment they are
@@ -138,6 +139,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   /* Dark mode — charcoal surfaces with clear elevation hierarchy
      Base L=0.22 (charcoal) with 0.05 steps between layers.
      Hue 260 (neutral blue) with minimal chroma for sophistication. */
