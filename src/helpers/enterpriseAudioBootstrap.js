@@ -3,6 +3,8 @@ const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { promisify } = require("node:util");
 const execFileAsync = promisify(require("node:child_process").execFile);
+const debugLogger = require("./debugLogger");
+const { windowsPowerShellEnv } = require("./windowsPowerShellEnv");
 
 const BOOTSTRAP_NAME = "enterprise-audio-bootstrap.json";
 
@@ -47,9 +49,13 @@ async function assertProtectedBootstrap(file) {
           "-EncodedCommand",
           Buffer.from(WINDOWS_ACL_SCRIPT, "utf16le").toString("base64"),
         ],
-        { windowsHide: true, env: { ...process.env, OW_BOOTSTRAP_PATH: file } }
+        { windowsHide: true, env: windowsPowerShellEnv({ OW_BOOTSTRAP_PATH: file }) }
       );
-    } catch {
+    } catch (error) {
+      debugLogger.warn("Enterprise bootstrap ACL check failed", {
+        code: error.code,
+        stderr: String(error.stderr || "").trim(),
+      });
       throw notProtected(
         "Enterprise bootstrap must be owned by the signed-in user and readable only by that user"
       );
