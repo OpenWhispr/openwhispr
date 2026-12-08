@@ -2,7 +2,8 @@ import { initWhisper, type WhisperContext } from 'whisper.rn';
 import * as FileSystem from 'expo-file-system/legacy';
 import { TranscriptionResponse } from '../../types';
 
-// whisper.rn's value for "detect the language"; any other string pins the decoder to it.
+// whisper.rn skips an empty language and whisper.cpp then decodes as English; 'auto' is the
+// only value that turns language detection on.
 const WHISPER_AUTO_LANGUAGE = 'auto';
 
 export interface LocalModelInfo {
@@ -77,10 +78,9 @@ export class LocalWhisperService {
     await this.initializeModel(modelPath);
   }
 
-  // No hint (undefined) means auto-detect, which needs a multilingual model.
   private static preferredModelsForLanguage(language?: string): string[] {
     const normalized = (language ?? '').trim().toLowerCase();
-    if (!normalized || normalized === 'auto') {
+    if (!normalized || normalized === WHISPER_AUTO_LANGUAGE) {
       return ['base', 'tiny'];
     }
     if (normalized.startsWith('en')) {
@@ -112,28 +112,20 @@ export class LocalWhisperService {
 
   static async transcribe(
     audioUri: string,
-    options:
-      | { modelName?: string; language?: string; wordTimestamps?: boolean; prompt?: string }
-      | string = {},
-    language: string = 'en',
+    options: {
+      modelName?: string;
+      language?: string;
+      wordTimestamps?: boolean;
+      prompt?: string;
+    } = {},
   ): Promise<TranscriptionResponse> {
-    // Back-compat: existing callers pass (uri, modelName, language) positionally.
-    const opts =
-      typeof options === 'string'
-        ? {
-            modelName: options,
-            language,
-            wordTimestamps: false,
-            prompt: undefined as string | undefined,
-          }
-        : {
-            modelName: options.modelName ?? 'base',
-            // No hint is auto-detect, not English: only the legacy positional form defaults to 'en'.
-            language: options.language ?? WHISPER_AUTO_LANGUAGE,
-            wordTimestamps: options.wordTimestamps ?? false,
-            prompt: options.prompt,
-          };
-    const modelName = opts.modelName;
+    const modelName = options.modelName ?? 'base';
+    const opts = {
+      // An English-only model has no language tokens, so detection would only add an encoder pass.
+      language: options.language ?? (modelName.endsWith('.en') ? 'en' : WHISPER_AUTO_LANGUAGE),
+      wordTimestamps: options.wordTimestamps ?? false,
+      prompt: options.prompt,
+    };
 
     if (!this.isAvailable()) {
       throw new Error(

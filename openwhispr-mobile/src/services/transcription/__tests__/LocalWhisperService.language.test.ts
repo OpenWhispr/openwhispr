@@ -12,7 +12,7 @@ import { LocalWhisperService } from '../LocalWhisperService';
 
 describe('LocalWhisperService language handling', () => {
   const installFakeContext = (
-    capture: { opts?: Record<string, unknown> },
+    capture: { opts?: Record<string, unknown>; warmedPath?: string },
     downloaded: string[],
   ) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -30,8 +30,9 @@ describe('LocalWhisperService language handling', () => {
         downloaded: downloaded.includes(name),
         path: `/m/${name}.bin`,
       }));
-    svc.getModelsDir = () => '/m/';
-    svc.ensureModelInitialized = async () => undefined;
+    svc.ensureModelInitialized = async (modelPath: string) => {
+      capture.warmedPath = modelPath;
+    };
     svc.runExclusive = (fn: () => Promise<unknown>) => fn();
   };
 
@@ -42,14 +43,25 @@ describe('LocalWhisperService language handling', () => {
     expect(capture.opts).toMatchObject({ language: 'auto', translate: false });
   });
 
-  it('keeps an explicit language and the legacy positional default', async () => {
+  it('keeps an explicit language', async () => {
     const capture: { opts?: Record<string, unknown> } = {};
     installFakeContext(capture, ['base']);
     await LocalWhisperService.transcribe('file://x.wav', { modelName: 'base', language: 'es' });
     expect(capture.opts).toMatchObject({ language: 'es' });
+  });
 
-    await LocalWhisperService.transcribe('file://x.wav', 'base');
+  it('pins an English-only model to English when no hint is given', async () => {
+    const capture: { opts?: Record<string, unknown> } = {};
+    installFakeContext(capture, ['base.en']);
+    await LocalWhisperService.transcribe('file://x.wav', { modelName: 'base.en' });
     expect(capture.opts).toMatchObject({ language: 'en' });
+  });
+
+  it('warms the multilingual model when there is no language hint', async () => {
+    const capture: { warmedPath?: string } = {};
+    installFakeContext(capture, ['base.en', 'base']);
+    await LocalWhisperService.prepareForLanguage(undefined);
+    expect(capture.warmedPath).toBe('/m/base.bin');
   });
 
   it('picks a multilingual model when there is no language hint, even if an English-only one is installed', async () => {
