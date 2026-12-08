@@ -18,6 +18,13 @@ let devServerWaitPromise = Promise.resolve();
 let tokenState = { token: null, generation: 0 };
 let bindingScope = null;
 let workArea = { x: 0, y: 0, width: 1200, height: 900 };
+// A second display beside the primary one, and where the cursor rests.
+let secondaryDisplay = null;
+let cursorPoint = { x: -10000, y: -10000 };
+let notificationPositionDisplay = null;
+
+const containsPoint = (area, { x, y }) =>
+  x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height;
 
 class FakeBrowserWindow extends EventEmitter {
   constructor(options) {
@@ -115,7 +122,11 @@ Module._load = function loadWindowManagerWithStubs(request, parent, isMain) {
       screen: {
         getPrimaryDisplay: () => ({ workArea }),
         getDisplayMatching: () => ({ workArea }),
-        getCursorScreenPoint: () => ({ x: -10000, y: -10000 }),
+        getDisplayNearestPoint: (point) =>
+          secondaryDisplay && containsPoint(secondaryDisplay.workArea, point)
+            ? secondaryDisplay
+            : { workArea },
+        getCursorScreenPoint: () => cursorPoint,
         on: () => undefined,
         removeListener: () => undefined,
       },
@@ -154,11 +165,10 @@ Module._load = function loadWindowManagerWithStubs(request, parent, isMain) {
       NOTIFICATION_WINDOW_CONFIG: { ...notificationSize, acceptFirstMouse: true },
       WINDOW_SIZES: {},
       WindowPositionUtil: {
-        getNotificationPosition: () => ({
-          ...notificationSize,
-          x: 1000 - notificationSize.width,
-          y: 16,
-        }),
+        getNotificationPosition: (display) => {
+          notificationPositionDisplay = display;
+          return { ...notificationSize, x: 1000 - notificationSize.width, y: 16 };
+        },
         setupAlwaysOnTop: () => undefined,
       },
     };
@@ -219,6 +229,9 @@ test.beforeEach(() => {
   tokenState = { token: null, generation: 0 };
   bindingScope = null;
   workArea = { x: 0, y: 0, width: 1200, height: 900 };
+  secondaryDisplay = null;
+  cursorPoint = { x: -10000, y: -10000 };
+  notificationPositionDisplay = null;
 });
 
 test("native push-to-talk force-stops after the safety timeout", () => {
@@ -350,6 +363,25 @@ test("window creation uses the notification dimensions and position", async () =
     assert.deepEqual(manager._pendingNotificationData, notification);
 
     notificationWindow.loadDeferred.resolve();
+    await showPromise;
+  } finally {
+    manager.dismissMeetingNotification();
+  }
+});
+
+test("the card opens on the display under the cursor, not the primary one", async () => {
+  secondaryDisplay = { id: 2, workArea: { x: 1200, y: 0, width: 1920, height: 1080 } };
+  cursorPoint = { x: 2000, y: 500 };
+  const manager = createNormalWindowManager();
+
+  try {
+    const showPromise = manager.showMeetingNotification(
+      { detectionId: "audio:sustained-audio", source: "audio" },
+      { autoDismiss: false }
+    );
+    assert.equal(notificationPositionDisplay, secondaryDisplay);
+
+    createdWindows[0].loadDeferred.resolve();
     await showPromise;
   } finally {
     manager.dismissMeetingNotification();

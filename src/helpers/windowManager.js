@@ -2115,7 +2115,10 @@ class WindowManager {
       this._notificationReadyFallback = null;
     }
 
-    const display = screen.getPrimaryDisplay();
+    // The card opens on the display under the cursor: on a multi-monitor desk
+    // the primary display is often not the one in use, and a prompt there goes
+    // unseen. Later resizes keep it on whichever display it opened on.
+    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     const position = WindowPositionUtil.getNotificationPosition(display);
 
     const win = new BrowserWindow({
