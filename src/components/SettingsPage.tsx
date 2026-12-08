@@ -2462,7 +2462,7 @@ export default function SettingsPage({
                     variant="outline"
                     disabled={isSigningOut}
                     size="sm"
-                    className="text-red border-red-solid/30 hover:bg-red-solid/10 hover:border-red-solid/50"
+                    className="text-red border-red-solid/30 hover:bg-red-solid/10 dark:hover:bg-red-solid/10 hover:border-red-solid/50"
                   >
                     <LogOut className="me-1.5 h-3.5 w-3.5" />
                     {isSigningOut
@@ -2482,7 +2482,7 @@ export default function SettingsPage({
                         variant="outline"
                         disabled={isDeletingAccount || isOfflineAccount}
                         size="sm"
-                        className="text-red border-red-solid/30 hover:bg-red-solid/10 hover:border-red-solid"
+                        className="text-red border-red-solid/30 hover:bg-red-solid/10 dark:hover:bg-red-solid/10 hover:border-red-solid"
                       >
                         <Trash2 className="me-1.5 h-3.5 w-3.5" />
                         {isDeletingAccount
@@ -4710,7 +4710,7 @@ EOF`,
                         }}
                         variant="outline"
                         size="sm"
-                        className="text-red border-red-solid/30 hover:bg-red-solid/10 hover:border-red-solid"
+                        className="text-red border-red-solid/30 hover:bg-red-solid/10 dark:hover:bg-red-solid/10 hover:border-red-solid"
                       >
                         {t("common.reset")}
                       </Button>

@@ -100,9 +100,7 @@ export default function HelpSection(): ReactElement {
         <h2 className="text-lg font-medium text-primary">
           {t("settingsModal.sections.help.label")}
         </h2>
-        <p className="text-sm text-secondary">
-          {t("settingsModal.sections.help.description")}
-        </p>
+        <p className="text-sm text-secondary">{t("settingsModal.sections.help.description")}</p>
       </header>
 
       <BillingBox>

@@ -155,7 +155,9 @@ export default function NoteEventPicker({
                   {formatEventWhen(event, locale, t("notes.eventLink.allDay"))}
                 </span>
               </span>
-              {isLinked && <Check size={14} className="shrink-0 text-brand-solid" aria-hidden="true" />}
+              {isLinked && (
+                <Check size={14} className="shrink-0 text-brand-solid" aria-hidden="true" />
+              )}
             </button>
           );
         })}

@@ -242,7 +242,7 @@ function LocalModelCard({
               disabled={isCancelling || isInstalling}
               size="sm"
               variant="outline"
-              className="h-6 px-2.5 text-xs text-red border-red-solid/25 hover:bg-red-solid/8"
+              className="h-6 px-2.5 text-xs text-red border-red-solid/25 hover:bg-red-solid/8 dark:hover:bg-red-solid/10"
             >
               <X size={11} className="me-0.5" />
               {isCancelling ? "..." : t("common.cancel")}

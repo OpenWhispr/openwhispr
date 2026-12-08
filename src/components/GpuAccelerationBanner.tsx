@@ -63,9 +63,7 @@ export function GpuAccelerationBanner({
             <p className="text-xs font-medium text-primary mb-0.5">
               {t("controlPanel.gpu.bannerTitle")}
             </p>
-            <p className="text-xs text-secondary mb-2">
-              {t("controlPanel.gpu.bannerDescription")}
-            </p>
+            <p className="text-xs text-secondary mb-2">{t("controlPanel.gpu.bannerDescription")}</p>
             <div className="flex items-center gap-3">
               <Button
                 variant="default"

@@ -195,7 +195,7 @@ export default function SidebarModal<T extends string>({
                     <span
                       aria-hidden="true"
                       title={notice.description}
-                      className="inline-flex items-center gap-1.5 text-center text-[11px] text-brand-solid"
+                      className="inline-flex items-center gap-1.5 text-center text-[11px] text-brand"
                     >
                       {notice.icon}
                       {notice.label}

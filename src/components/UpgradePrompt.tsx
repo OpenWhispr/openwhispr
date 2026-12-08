@@ -144,9 +144,7 @@ export default function UpgradePrompt({
         <span className="text-sm font-medium">{t(`${PRICING}.${id}.name`)}</span>
         <span className="text-xs text-secondary">{description}</span>
         <span className="text-xs">
-          {yearly && (
-            <s className="me-1.5 text-secondary">{t(`${PRICING}.${id}.monthlyPrice`)}</s>
-          )}
+          {yearly && <s className="me-1.5 text-secondary">{t(`${PRICING}.${id}.monthlyPrice`)}</s>}
           {planPriceLine(t, id, yearly, Boolean(forWorkspace))}
         </span>
       </span>

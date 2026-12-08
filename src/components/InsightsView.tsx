@@ -244,9 +244,7 @@ function MetricCard({
   className?: string;
 }) {
   return (
-    <div
-      className={cn("rounded-xl border border-default/70 bg-surface-primary/70 p-4", className)}
-    >
+    <div className={cn("rounded-xl border border-default/70 bg-surface-primary/70 p-4", className)}>
       <div className="flex items-center gap-2 text-secondary">
         <Icon size={14} />
         <span className="text-xs">{label}</span>

@@ -102,7 +102,7 @@ export function ConnectRow({
           )}
         </div>
         {onConnect && !working && (
-          <button type="button" onClick={onConnect} className={cn(PILL_BUTTON, "text-brand-solid")}>
+          <button type="button" onClick={onConnect} className={cn(PILL_BUTTON, "text-brand")}>
             <Check size={14} />
             {t("agentMode.interactions.connection.yes")}
           </button>

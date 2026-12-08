@@ -115,8 +115,7 @@ function ChangedField({ change }: { change: NoteFieldChange }): ReactElement {
             className={cn(
               "flex gap-2 px-2.5",
               line.kind === "+" && "bg-green-solid/10 text-green",
-              line.kind === "-" &&
-                "bg-red-solid/10 text-red line-through decoration-red-solid/40",
+              line.kind === "-" && "bg-red-solid/10 text-red line-through decoration-red-solid/40",
               line.kind === " " && "text-secondary"
             )}
           >
@@ -166,9 +165,7 @@ function CreateBody({ entry }: { entry: Extract<NoteApprovalEntry, { kind: "crea
 function UpdateBody({ entry }: { entry: Extract<NoteApprovalEntry, { kind: "update" }> }) {
   const { t } = useTranslation();
   if (entry.changes.length === 0) {
-    return (
-      <p className="mt-2 text-xs text-secondary">{t("agentMode.noteApproval.noChanges")}</p>
-    );
+    return <p className="mt-2 text-xs text-secondary">{t("agentMode.noteApproval.noChanges")}</p>;
   }
   return (
     <div className="mt-1">
@@ -176,9 +173,7 @@ function UpdateBody({ entry }: { entry: Extract<NoteApprovalEntry, { kind: "upda
         <ChangedField key={change.field} change={change} />
       ))}
       {entry.newFolder && (
-        <p className="mt-1.5 text-xs text-secondary">
-          {t("agentMode.noteApproval.createsFolder")}
-        </p>
+        <p className="mt-1.5 text-xs text-secondary">{t("agentMode.noteApproval.createsFolder")}</p>
       )}
     </div>
   );
