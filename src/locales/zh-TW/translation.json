@@ -2818,7 +2818,16 @@
         "leaveTitle": "離開工作區",
         "leaveDescription": "將自己從此工作區移除。你將失去其 Teamspace 的存取權。",
         "leave": "離開工作區",
-        "leaving": "離開中…"
+        "leaving": "離開中…",
+        "discoveryTitle": "網域探索",
+        "discoverySubtitle": "控制使用相同電子郵件網域的同事是否能探索此工作區並申請加入。",
+        "discoveryDomainLabel": "對 @{{domain}} 可見",
+        "discoveryDescription": "任何使用 @{{domain}} 電子郵件註冊的使用者都能探索此工作區並申請加入。管理員可在「成員」中審核申請。",
+        "discoveryOtherDomain": "對 @{{domain}} 可見",
+        "discoveryOtherDescription": "由其他管理員啟用。使用 @{{domain}} 電子郵件的同事可以探索此工作區並申請加入。",
+        "discoveryDisable": "停用",
+        "discoveryEnabled": "已開啟網域探索",
+        "discoveryDisabled": "已關閉網域探索"
       },
       "members": {
         "description": "已使用 {{count}} / {{seats}} 個席次。",
@@ -6839,7 +6848,8 @@
       "workspaces": "工作區",
       "add": "新增工作區",
       "invitePeople": "邀請成員",
-      "unavailable": "工作區暫時無法使用。"
+      "unavailable": "工作區暫時無法使用。",
+      "join": "加入工作區"
     },
     "create": {
       "title": "建立工作區",
@@ -6848,7 +6858,9 @@
       "namePlaceholder": "Acme Corp",
       "submit": "建立工作區",
       "submitting": "建立中…",
-      "errorTitle": "無法建立工作區"
+      "errorTitle": "無法建立工作區",
+      "discoverableLabel": "允許任何使用 @{{domain}} 電子郵件的人探索此工作區",
+      "discoverableHint": "同事可以申請加入，每筆申請都須由管理員核准。"
     },
     "created": {
       "title": "工作區已建立",
@@ -6936,8 +6948,8 @@
     },
     "join": {
       "title": "加入你的團隊",
-      "domainTitle": "你的團隊已在 OpenWhispr",
-      "description": "這些工作區中有與你相同電子郵件網域的成員。",
+      "domainTitle": "@{{domain}} 的工作區",
+      "description": "管理員已將這些工作區設為對 @{{domain}} 可見。申請加入後，管理員會審核你的請求。",
       "invitedDescription": "有人邀請你加入一個工作區。",
       "invitedBy": "{{inviter}} 邀請你擔任{{role}}",
       "memberCount_one": "{{count}} 位成員",
@@ -6951,7 +6963,8 @@
       "notNow": "暫不",
       "successTitle": "已加入",
       "successDescription": "你現在是 {{workspace}} 的成員。",
-      "errorTitle": "無法加入"
+      "errorTitle": "無法加入",
+      "descriptionFallback": "管理員已將這些工作區設為對你的電子郵件網域可見。申請加入後，管理員會審核你的請求。"
     },
     "accept": {
       "title": "加入工作區",

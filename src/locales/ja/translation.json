@@ -2818,7 +2818,16 @@
         "leaveTitle": "ワークスペースから退出",
         "leaveDescription": "このワークスペースから退出します。Teamspace にアクセスできなくなります。",
         "leave": "ワークスペースから退出",
-        "leaving": "退出中…"
+        "leaving": "退出中…",
+        "discoveryTitle": "ドメインでの検索許可",
+        "discoverySubtitle": "同じメールドメインのメンバーがこのワークスペースを見つけて参加リクエストを送れるようにするかどうかを設定します。",
+        "discoveryDomainLabel": "@{{domain}} に公開",
+        "discoveryDescription": "@{{domain}} のメールアドレスで登録したユーザーがこのワークスペースを見つけて参加をリクエストできます。管理者は「メンバー」から承認できます。",
+        "discoveryOtherDomain": "@{{domain}} に公開",
+        "discoveryOtherDescription": "別の管理者によって有効化されています。@{{domain}} のメールアドレスを持つメンバーがこのワークスペースを見つけて参加をリクエストできます。",
+        "discoveryDisable": "無効にする",
+        "discoveryEnabled": "ドメインでの検索許可をオンにしました",
+        "discoveryDisabled": "ドメインでの検索許可をオフにしました"
       },
       "members": {
         "description": "{{seats}} シート中 {{count}} シートを使用中。",
@@ -6839,7 +6848,8 @@
       "workspaces": "ワークスペース",
       "add": "ワークスペースを追加",
       "invitePeople": "メンバーを招待",
-      "unavailable": "ワークスペースは現在利用できません。"
+      "unavailable": "ワークスペースは現在利用できません。",
+      "join": "ワークスペースに参加"
     },
     "create": {
       "title": "ワークスペースを作成",
@@ -6848,7 +6858,9 @@
       "namePlaceholder": "Acme Corp",
       "submit": "ワークスペースを作成",
       "submitting": "作成中…",
-      "errorTitle": "ワークスペースを作成できませんでした"
+      "errorTitle": "ワークスペースを作成できませんでした",
+      "discoverableLabel": "@{{domain}} のメールアドレスを持つメンバーがこのワークスペースを見つけられるようにする",
+      "discoverableHint": "メンバーは参加をリクエストできます。すべてのリクエストに管理者の承認が必要です。"
     },
     "created": {
       "title": "ワークスペースを作成しました",
@@ -6936,8 +6948,8 @@
     },
     "join": {
       "title": "チームに参加",
-      "domainTitle": "あなたのチームはすでに OpenWhispr にいます",
-      "description": "これらのワークスペースに、あなたと同じメールドメインのメンバーがいます。",
+      "domainTitle": "@{{domain}} のワークスペース",
+      "description": "管理者がこれらのワークスペースを @{{domain}} に公開しています。参加をリクエストすると管理者が確認します。",
       "invitedDescription": "ワークスペースに招待されています。",
       "invitedBy": "{{inviter}} が {{role}} として招待しました",
       "memberCount_one": "メンバー {{count}} 人",
@@ -6951,7 +6963,8 @@
       "notNow": "後で",
       "successTitle": "参加しました",
       "successDescription": "{{workspace}} のメンバーになりました。",
-      "errorTitle": "参加できませんでした"
+      "errorTitle": "参加できませんでした",
+      "descriptionFallback": "管理者がこれらのワークスペースをあなたのメールドメインに公開しています。参加をリクエストすると管理者が確認します。"
     },
     "accept": {
       "title": "ワークスペースに参加",

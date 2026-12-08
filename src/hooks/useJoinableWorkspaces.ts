@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { WorkspacesService } from "../services/WorkspacesService";
 import type { JoinableWorkspace } from "../types/electron";
 
@@ -22,25 +22,39 @@ function writeDismissed(userId: string, ids: Set<string>): void {
   localStorage.setItem(`${DISMISSED_KEY}.${userId}`, JSON.stringify([...ids]));
 }
 
-export function useJoinableWorkspaces(userId: string | null, enabled: boolean) {
-  const [joinable, setJoinable] = useState<JoinableWorkspace[]>([]);
+export interface UseJoinableWorkspacesOptions {
+  /** Suppress automatic pop-up for domain matches when the user is already in a team workspace. */
+  suppressDomainAutoPrompt?: boolean;
+  /** Keep pending until workspace membership is known so auto-prompt decisions don't flash. */
+  workspacesReady?: boolean;
+}
+
+export function useJoinableWorkspaces(
+  userId: string | null,
+  enabled: boolean,
+  options: UseJoinableWorkspacesOptions = {}
+) {
+  const { suppressDomainAutoPrompt = false, workspacesReady = true } = options;
+  const [allJoinable, setAllJoinable] = useState<JoinableWorkspace[]>([]);
+  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set());
   // The account whose check has answered. Compared during render, so the check reads as pending
   // from the very render that enables it (no frame in which another prompt can open first).
   const [checkedUserId, setCheckedUserId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!enabled || !userId) {
-      setJoinable([]);
+      setAllJoinable([]);
+      setDismissedIds(new Set());
       return;
     }
     let cancelled = false;
+    setDismissedIds(readDismissed(userId));
     // A failure here must stay silent: this is a proactive nudge, not
     // something the user asked for.
     WorkspacesService.listJoinable()
       .then((entries) => {
         if (cancelled) return;
-        const dismissed = readDismissed(userId);
-        setJoinable(entries.filter((entry) => !dismissed.has(entry.workspace_id)));
+        setAllJoinable(entries);
       })
       .catch(() => {})
       .finally(() => {
@@ -51,30 +65,50 @@ export function useJoinableWorkspaces(userId: string | null, enabled: boolean) {
     };
   }, [enabled, userId]);
 
+  const promptJoinable = useMemo(() => {
+    if (!workspacesReady) return [];
+    return allJoinable.filter((entry) => {
+      if (dismissedIds.has(entry.workspace_id)) return false;
+      if (suppressDomainAutoPrompt && entry.source === "domain") return false;
+      return true;
+    });
+  }, [allJoinable, dismissedIds, suppressDomainAutoPrompt, workspacesReady]);
+
   const dismiss = useCallback(() => {
     if (!userId) return;
-    const dismissed = readDismissed(userId);
-    for (const entry of joinable) dismissed.add(entry.workspace_id);
-    writeDismissed(userId, dismissed);
-    setJoinable([]);
-  }, [joinable, userId]);
+    const nextDismissed = readDismissed(userId);
+    for (const entry of promptJoinable) nextDismissed.add(entry.workspace_id);
+    writeDismissed(userId, nextDismissed);
+    setDismissedIds(nextDismissed);
+  }, [promptJoinable, userId]);
 
   const markRequested = useCallback((workspaceId: string) => {
-    setJoinable((entries) =>
+    setAllJoinable((entries) =>
       entries.map((entry) =>
         entry.workspace_id === workspaceId ? { ...entry, request_state: "pending" } : entry
       )
     );
   }, []);
 
+  const removeEntry = useCallback((workspaceId: string) => {
+    setAllJoinable((entries) => entries.filter((entry) => entry.workspace_id !== workspaceId));
+  }, []);
+
   // A workspace whose request is already pending is context, not a prompt —
   // re-opening the dialog just to show "Requested" would be nagging.
-  const hasActionable = joinable.some((entry) => entry.request_state === "none");
+  const hasActionable = promptJoinable.some((entry) => entry.request_state === "none");
+  const actionableCount = useMemo(
+    () => allJoinable.filter((entry) => entry.request_state === "none").length,
+    [allJoinable]
+  );
 
   return {
-    joinable: hasActionable ? joinable : [],
-    pending: enabled && userId !== null && checkedUserId !== userId,
+    joinable: hasActionable ? promptJoinable : [],
+    allJoinable,
+    actionableCount,
+    pending: enabled && userId !== null && (checkedUserId !== userId || !workspacesReady),
     dismiss,
     markRequested,
+    removeEntry,
   };
 }

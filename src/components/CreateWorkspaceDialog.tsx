@@ -10,11 +10,15 @@ import {
   DialogFooter,
 } from "./ui/dialog";
 import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
+import { useAuth } from "../hooks/useAuth";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 import { useDelayedFlag } from "../hooks/useDelayedFlag";
 import { useToast } from "./ui/useToast";
+import { emailDomain, isPersonalEmailDomain } from "../utils/personalEmailDomains";
+import { isolate } from "../utils/bidiIsolate";
 
 interface Props {
   defaultName?: string;
@@ -31,14 +35,20 @@ export default function CreateWorkspaceDialog({
 }: Props) {
   const { t } = useTranslation();
   const { toast } = useToast();
+  const { user } = useAuth();
   const createWorkspace = useWorkspaceStore((s) => s.createWorkspace);
   const setActive = useWorkspaceStore((s) => s.setActiveWorkspaceId);
   const [name, setName] = useState("");
+  const [discoverable, setDiscoverable] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const showSpinner = useDelayedFlag(submitting);
 
+  const domain = emailDomain(user?.email ?? "");
+  const workDomain = domain && !isPersonalEmailDomain(domain) ? domain : null;
+
   useEffect(() => {
     setName(open ? (defaultName ?? "") : "");
+    setDiscoverable(false);
   }, [defaultName, open]);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -46,7 +56,10 @@ export default function CreateWorkspaceDialog({
     if (!name.trim()) return;
     setSubmitting(true);
     try {
-      const workspace = await createWorkspace(name.trim());
+      const workspace = await createWorkspace(
+        name.trim(),
+        workDomain && discoverable ? { discoverable: true } : undefined
+      );
       setActive(workspace.id);
       onOpenChange(false);
       toast({
@@ -87,6 +100,23 @@ export default function CreateWorkspaceDialog({
               maxLength={80}
             />
           </div>
+          {workDomain && (
+            <div className="pt-1">
+              <Checkbox
+                checked={discoverable}
+                onChange={setDiscoverable}
+                disabled={submitting}
+                className="items-start py-1 text-xs"
+              >
+                <span className="block font-medium text-primary">
+                  {t("workspaces.create.discoverableLabel", { domain: isolate(workDomain) })}
+                </span>
+                <span className="block text-[11px] text-secondary mt-0.5 leading-snug">
+                  {t("workspaces.create.discoverableHint")}
+                </span>
+              </Checkbox>
+            </div>
+          )}
           <DialogFooter className="pt-2">
             <Button
               type="button"

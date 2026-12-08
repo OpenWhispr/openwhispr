@@ -1,5 +1,6 @@
 import React, { Suspense, useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { useShallow } from "zustand/react/shallow";
 import { useStore } from "zustand";
 import type { SettingsNavigationStore } from "../stores/settingsNavigationStore";
 import { Button } from "./ui/button";
@@ -20,6 +21,7 @@ import { updatePolicyMessageKey } from "../utils/updatePolicyMessage";
 import { recordingRecorderName } from "../utils/noteRecorder";
 import { useAuth } from "../hooks/useAuth";
 import { useJoinableWorkspaces } from "../hooks/useJoinableWorkspaces";
+import { emailDomain } from "../utils/personalEmailDomains";
 import { useUsage } from "../hooks/useUsage";
 import { decideUpsell } from "../lib/upsell";
 import { useCollapsibleSidebar } from "../hooks/useCollapsibleSidebar";
@@ -237,13 +239,38 @@ export default function ControlPanel({
     isLoaded: authLoaded,
     isSignedIn,
   });
+  const {
+    workspaces,
+    loaded: workspacesLoaded,
+    error: workspacesError,
+    activeWorkspaceId,
+  } = useWorkspaceStore(
+    useShallow((state) => ({
+      workspaces: state.workspaces,
+      loaded: state.loaded,
+      error: state.error,
+      activeWorkspaceId: state.activeWorkspaceId,
+    }))
+  );
+  const [manualJoinOpen, setManualJoinOpen] = useState(false);
+  useEffect(() => {
+    setManualJoinOpen(false);
+  }, [isSignedIn, user?.id]);
+  const suppressDomainAutoPrompt =
+    workspacesError || workspaces.some((workspace) => !workspace.is_account_default);
   // Suppressed while a deep-linked invitation is open so the two never stack.
   const {
     joinable,
+    allJoinable,
+    actionableCount: actionableJoinableCount,
     pending: joinablePending,
     dismiss: dismissJoinable,
     markRequested,
-  } = useJoinableWorkspaces(user?.id ?? null, isSignedIn && !invitationToken);
+    removeEntry: removeJoinableEntry,
+  } = useJoinableWorkspaces(user?.id ?? null, isSignedIn && !invitationToken, {
+    suppressDomainAutoPrompt,
+    workspacesReady: workspacesLoaded,
+  });
   useModalGate("joinYourTeamPending", joinablePending);
   const usage = useUsage();
   const upsell = decideUpsell({
@@ -267,8 +294,6 @@ export default function ControlPanel({
     [openSettings]
   );
   useSignInCloudNudge(isSignedIn, openTranscriptionSettings);
-  const workspacesLoaded = useWorkspaceStore((state) => state.loaded);
-  const activeWorkspaceId = useWorkspaceStore((state) => state.activeWorkspaceId);
   const [audioTestLink, setAudioTestLink] = useState<EnterpriseAudioTestLink | null>(null);
   useEffect(() => {
     const claim = (): void => {
@@ -1272,11 +1297,17 @@ export default function ControlPanel({
       />
 
       <JoinYourTeamModal
-        joinable={joinable}
-        domain={user?.email?.split("@")[1] ?? null}
-        onDismiss={dismissJoinable}
+        joinable={manualJoinOpen ? allJoinable : joinable}
+        domain={emailDomain(user?.email ?? "") || null}
+        manual={manualJoinOpen}
+        onDismiss={() => {
+          if (manualJoinOpen) setManualJoinOpen(false);
+          else dismissJoinable();
+        }}
         onRequested={markRequested}
-        onJoined={() => {
+        onJoined={({ workspaceId }) => {
+          removeJoinableEntry(workspaceId);
+          setManualJoinOpen(false);
           setNotesHandOff(true);
           setActiveView("personal-notes");
         }}
@@ -1331,6 +1362,9 @@ export default function ControlPanel({
             settingsNavigation={settingsNavigation}
             // The side-panel layout (a meeting, or a narrow window with a note open) has no room for it.
             workspaceIntroAllowed={!isSidePanelLayout}
+            joinableCount={allJoinable.length}
+            actionableJoinableCount={actionableJoinableCount}
+            onOpenJoinWorkspaces={() => setManualJoinOpen(true)}
             updateAction={
               updateStatus.updateMode !== "it_managed" &&
               !updateStatus.isDevelopment &&

@@ -7,6 +7,7 @@ import { deleteWorkspace, leaveWorkspace } from "../../services/workspaceActions
 import { useAuth } from "../../hooks/useAuth";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Toggle } from "../ui/toggle";
 import { useToast } from "../ui/useToast";
 import { workspaceCan } from "../../lib/capabilities";
 import { getValidatedAuthGeneration } from "../../lib/authRequestContext";
@@ -19,6 +20,7 @@ import {
 import { classifyWorkspaceIconError } from "../../lib/workspaceErrors";
 import { privateNotesDestinationName } from "../../lib/workspaceSwitcher";
 import { isolate } from "../../utils/bidiIsolate";
+import { emailDomain, isPersonalEmailDomain } from "../../utils/personalEmailDomains";
 import { exitReducer } from "../../lib/workspaceExitFlow";
 import { transferReducer } from "../../lib/workspaceTransferFlow";
 import { WorkspaceExitDialog } from "../workspace/WorkspaceExitDialog";
@@ -92,6 +94,7 @@ export default function WorkspaceGeneralSection({
             // A save or icon change still running belongs to the workspace it started on.
             key={workspace.id}
             workspace={workspace}
+            userEmail={user?.email ?? null}
             onTransfer={() => startTransfer(workspace)}
             onDelete={() => startExit(workspace, "startDelete")}
             onLeave={() => startExit(workspace, "startLeave")}
@@ -123,6 +126,7 @@ export default function WorkspaceGeneralSection({
 
 interface GeneralPageProps {
   workspace: Workspace;
+  userEmail: string | null;
   onTransfer: () => void;
   onDelete: () => void;
   onLeave: () => void;
@@ -135,6 +139,7 @@ const DESTRUCTIVE_PILL =
 
 function GeneralPage({
   workspace,
+  userEmail,
   onTransfer,
   onDelete,
   onLeave,
@@ -144,6 +149,7 @@ function GeneralPage({
   const refresh = useWorkspaceStore((s) => s.refresh);
   const [name, setName] = useState(workspace.name);
   const [saving, setSaving] = useState(false);
+  const [discoverySaving, setDiscoverySaving] = useState(false);
   const [iconBusy, setIconBusy] = useState<"upload" | "remove" | null>(null);
   const iconInputRef = useRef<HTMLInputElement>(null);
   const iconButtonRef = useRef<HTMLButtonElement>(null);
@@ -155,6 +161,13 @@ function GeneralPage({
   const canDelete = workspaceCan(workspace, "delete_workspace");
   const canLeave = workspaceCan(workspace, "leave");
   const overLimit = canEdit && name.trim().length > WORKSPACE_NAME_MAX;
+  const userDomain = emailDomain(userEmail ?? "");
+  const workDomain = userDomain && !isPersonalEmailDomain(userDomain) ? userDomain : null;
+  const discoverableDomains = workspace.discoverable_domains ?? [];
+  const isUserDomainDiscoverable = Boolean(workDomain && discoverableDomains.includes(workDomain));
+  const otherDiscoverableDomains = discoverableDomains.filter((d) => d !== workDomain);
+  const showDiscoverySection =
+    !workspace.is_account_default && (workDomain !== null || discoverableDomains.length > 0);
 
   useEffect(() => {
     setName(workspace.name);
@@ -266,6 +279,33 @@ function GeneralPage({
       iconErrorMessage
     );
     setIconBusy(null);
+  }
+
+  async function updateDiscoverableDomains(nextDomains: string[], enabled: boolean): Promise<void> {
+    setDiscoverySaving(true);
+    await applyUpdate(
+      () => WorkspacesService.update(workspace.id, { discoverable_domains: nextDomains }),
+      t(
+        enabled
+          ? "settingsPage.workspace.general.discoveryEnabled"
+          : "settingsPage.workspace.general.discoveryDisabled"
+      ),
+      errorMessage
+    );
+    setDiscoverySaving(false);
+  }
+
+  function handleToggleWorkDomain(nextEnabled: boolean): void {
+    if (!workDomain || discoverySaving) return;
+    const remaining = discoverableDomains.filter((d) => d !== workDomain);
+    const nextDomains = nextEnabled ? [...remaining, workDomain] : remaining;
+    void updateDiscoverableDomains(nextDomains, nextEnabled);
+  }
+
+  function handleRemoveDiscoverableDomain(domain: string): void {
+    if (discoverySaving) return;
+    const nextDomains = discoverableDomains.filter((d) => d !== domain);
+    void updateDiscoverableDomains(nextDomains, false);
   }
 
   return (
@@ -383,6 +423,63 @@ function GeneralPage({
           {t(`settingsPage.workspace.role.${workspace.role}`)}
         </p>
       </div>
+
+      {showDiscoverySection && (
+        <div className="space-y-4 border-t border-default/70 dark:border-default/60 pt-8">
+          <div>
+            <p className="text-xs font-medium text-primary">
+              {t("settingsPage.workspace.general.discoveryTitle")}
+            </p>
+            <p className="text-xs text-secondary/80 mt-0.5 leading-relaxed">
+              {t("settingsPage.workspace.general.discoverySubtitle")}
+            </p>
+          </div>
+
+          {workDomain && (
+            <div className="flex items-center justify-between gap-4">
+              <RowText
+                title={t("settingsPage.workspace.general.discoveryDomainLabel", {
+                  domain: isolate(workDomain),
+                })}
+                description={t("settingsPage.workspace.general.discoveryDescription", {
+                  domain: isolate(workDomain),
+                })}
+              />
+              <Toggle
+                checked={isUserDomainDiscoverable}
+                onChange={handleToggleWorkDomain}
+                disabled={!canEdit || discoverySaving}
+                ariaLabel={t("settingsPage.workspace.general.discoveryDomainLabel", {
+                  domain: isolate(workDomain),
+                })}
+              />
+            </div>
+          )}
+
+          {otherDiscoverableDomains.map((domain) => (
+            <div key={domain} className="flex items-center justify-between gap-4">
+              <RowText
+                title={t("settingsPage.workspace.general.discoveryOtherDomain", {
+                  domain: isolate(domain),
+                })}
+                description={t("settingsPage.workspace.general.discoveryOtherDescription", {
+                  domain: isolate(domain),
+                })}
+              />
+              {canEdit && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleRemoveDiscoverableDomain(domain)}
+                  disabled={discoverySaving}
+                >
+                  {t("settingsPage.workspace.general.discoveryDisable")}
+                </Button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
 
       <EnterpriseConsoleRow workspace={workspace} />
 

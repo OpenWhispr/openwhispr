@@ -1,7 +1,7 @@
 import React, { Suspense, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronsUpDown, Loader2, Lock, Plus, UserCircle, UserPlus } from "./icons";
+import { Check, ChevronsUpDown, Loader2, Lock, Plus, UserCircle, UserPlus, Users } from "./icons";
 import MemberAvatar from "./MemberAvatar";
 import CreateWorkspaceDialog from "./CreateWorkspaceDialog";
 import {
@@ -83,6 +83,12 @@ interface WorkspaceSwitcherProps {
   onOpenChange?: (open: boolean) => void;
   /** Whether the first-use intro may show; honored for the sidebar placement only. */
   introAllowed?: boolean;
+  /** Total discoverable or invited workspaces available to browse. */
+  joinableCount?: number;
+  /** Unrequested/unaccepted count shown as a subtle badge beside "Join a workspace". */
+  actionableJoinableCount?: number;
+  /** Opens the workspace discovery / invitations modal on demand. */
+  onOpenJoinWorkspaces?: () => void;
 }
 
 export default function WorkspaceSwitcher({
@@ -91,6 +97,9 @@ export default function WorkspaceSwitcher({
   open,
   onOpenChange,
   introAllowed = false,
+  joinableCount = 0,
+  actionableJoinableCount = 0,
+  onOpenJoinWorkspaces,
 }: WorkspaceSwitcherProps = {}): React.ReactElement | null {
   const { t } = useTranslation();
   const { isSignedIn } = useAuth();
@@ -318,6 +327,22 @@ export default function WorkspaceSwitcher({
               )}
             </DropdownMenuItem>
           ))}
+          {onOpenJoinWorkspaces && joinableCount > 0 && (
+            <DropdownMenuItem
+              onSelect={onOpenJoinWorkspaces}
+              className={cn(itemClass, "text-secondary focus:text-primary")}
+            >
+              <span className="flex w-7 shrink-0 justify-center">
+                <Users size={16} />
+              </span>
+              <span className="flex-1 min-w-0 truncate">{t("workspaces.switcher.join")}</span>
+              {actionableJoinableCount > 0 && (
+                <span className="shrink-0 rounded-full bg-brand-solid/10 px-1.5 py-0.5 text-[10px] font-semibold text-brand-solid">
+                  {actionableJoinableCount}
+                </span>
+              )}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem
             onSelect={() => setCreateOpen(true)}
             className={cn(itemClass, "text-secondary focus:text-primary")}

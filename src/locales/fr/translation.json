@@ -2169,7 +2169,16 @@
         "leaveTitle": "Quitter l'espace",
         "leaveDescription": "Retirez-vous de cet espace. Vous perdrez l'accès à ses teamspaces.",
         "leave": "Quitter l'espace",
-        "leaving": "Départ…"
+        "leaving": "Départ…",
+        "discoveryTitle": "Visibilité par domaine",
+        "discoverySubtitle": "Choisissez si les membres partageant votre domaine e-mail peuvent trouver cet espace de travail et demander à le rejoindre.",
+        "discoveryDomainLabel": "Visible pour @{{domain}}",
+        "discoveryDescription": "Toute personne s'inscrivant avec une adresse @{{domain}} peut trouver cet espace de travail et demander à le rejoindre. Les administrateurs examinent les demandes dans Personnes → Membres.",
+        "discoveryOtherDomain": "Visible pour @{{domain}}",
+        "discoveryOtherDescription": "Activé par un autre administrateur. Les collègues disposant d'une adresse @{{domain}} peuvent trouver cet espace de travail et demander à le rejoindre.",
+        "discoveryDisable": "Désactiver",
+        "discoveryEnabled": "Visibilité par domaine activée",
+        "discoveryDisabled": "Visibilité par domaine désactivée"
       },
       "members": {
         "description": "{{count}} sur {{seats}} sièges utilisés.",
@@ -4054,7 +4063,8 @@
       "workspaces": "Espaces de travail",
       "add": "Ajouter un espace de travail",
       "invitePeople": "Inviter des personnes",
-      "unavailable": "Les espaces de travail ne sont pas disponibles pour le moment."
+      "unavailable": "Les espaces de travail ne sont pas disponibles pour le moment.",
+      "join": "Rejoindre un espace de travail"
     },
     "create": {
       "title": "Créer un espace de travail",
@@ -4063,7 +4073,9 @@
       "namePlaceholder": "Acme Corp",
       "submit": "Créer l'espace",
       "submitting": "Création…",
-      "errorTitle": "Impossible de créer l'espace"
+      "errorTitle": "Impossible de créer l'espace",
+      "discoverableLabel": "Permettre à toute personne avec une adresse @{{domain}} de trouver cet espace de travail",
+      "discoverableHint": "Vos collègues peuvent demander à le rejoindre. Un administrateur doit approuver chaque demande."
     },
     "created": {
       "title": "Espace de travail créé",
@@ -4151,8 +4163,8 @@
     },
     "join": {
       "title": "Rejoignez votre équipe",
-      "domainTitle": "Votre équipe est déjà sur OpenWhispr",
-      "description": "Ces espaces de travail comptent quelqu'un de votre domaine e-mail.",
+      "domainTitle": "Espaces de travail pour @{{domain}}",
+      "description": "Les administrateurs ont rendu ces espaces de travail visibles pour @{{domain}}. Demandez à les rejoindre pour qu'un administrateur examine votre demande.",
       "invitedDescription": "Vous avez été invité à un espace de travail.",
       "invitedBy": "Invité par {{inviter}} en tant que {{role}}",
       "memberCount_one": "{{count}} membre",
@@ -4166,7 +4178,8 @@
       "notNow": "Pas maintenant",
       "successTitle": "Vous avez rejoint",
       "successDescription": "Vous êtes désormais membre de {{workspace}}.",
-      "errorTitle": "Impossible de rejoindre"
+      "errorTitle": "Impossible de rejoindre",
+      "descriptionFallback": "Les administrateurs ont rendu ces espaces de travail visibles pour votre domaine e-mail. Demandez à les rejoindre pour qu'un administrateur examine votre demande."
     },
     "accept": {
       "title": "Rejoindre l'espace",

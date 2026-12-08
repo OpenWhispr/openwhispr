@@ -2169,7 +2169,16 @@
         "leaveTitle": "Workspace verlassen",
         "leaveDescription": "Entfernen Sie sich aus diesem Workspace. Sie verlieren den Zugriff auf seine Teamspaces.",
         "leave": "Workspace verlassen",
-        "leaving": "Verlasse…"
+        "leaving": "Verlasse…",
+        "discoveryTitle": "Domain-Sichtbarkeit",
+        "discoverySubtitle": "Lege fest, ob Teammitglieder mit derselben E-Mail-Domain diesen Workspace finden und eine Beitrittsanfrage senden können.",
+        "discoveryDomainLabel": "Sichtbar für @{{domain}}",
+        "discoveryDescription": "Jede Person, die sich mit einer @{{domain}}-E-Mail anmeldet, kann diesen Workspace finden und um Beitritt bitten. Admins prüfen Anfragen unter Personen → Mitglieder.",
+        "discoveryOtherDomain": "Sichtbar für @{{domain}}",
+        "discoveryOtherDescription": "Von einem anderen Admin aktiviert. Teammitglieder mit einer @{{domain}}-E-Mail können diesen Workspace finden und um Beitritt bitten.",
+        "discoveryDisable": "Deaktivieren",
+        "discoveryEnabled": "Domain-Sichtbarkeit aktiviert",
+        "discoveryDisabled": "Domain-Sichtbarkeit deaktiviert"
       },
       "members": {
         "description": "{{count}} von {{seats}} Plätzen belegt.",
@@ -4046,7 +4055,8 @@
       "workspaces": "Workspaces",
       "add": "Workspace hinzufügen",
       "invitePeople": "Personen einladen",
-      "unavailable": "Workspaces sind gerade nicht verfügbar."
+      "unavailable": "Workspaces sind gerade nicht verfügbar.",
+      "join": "Workspace beitreten"
     },
     "create": {
       "title": "Workspace erstellen",
@@ -4055,7 +4065,9 @@
       "namePlaceholder": "Acme Corp",
       "submit": "Workspace erstellen",
       "submitting": "Erstelle…",
-      "errorTitle": "Workspace konnte nicht erstellt werden"
+      "errorTitle": "Workspace konnte nicht erstellt werden",
+      "discoverableLabel": "Alle mit einer @{{domain}}-E-Mail können diesen Workspace finden",
+      "discoverableHint": "Teammitglieder können um Beitritt bitten. Ein Admin muss jede Anfrage genehmigen."
     },
     "created": {
       "title": "Workspace erstellt",
@@ -4143,8 +4155,8 @@
     },
     "join": {
       "title": "Team beitreten",
-      "domainTitle": "Dein Team ist schon auf OpenWhispr",
-      "description": "In diesen Workspaces ist jemand aus deiner E-Mail-Domain.",
+      "domainTitle": "Workspaces für @{{domain}}",
+      "description": "Admins haben diese Workspaces für @{{domain}} sichtbar gemacht. Sende eine Anfrage und ein Admin prüft sie.",
       "invitedDescription": "Du wurdest zu einem Workspace eingeladen.",
       "invitedBy": "Eingeladen von {{inviter}} als {{role}}",
       "memberCount_one": "{{count}} Mitglied",
@@ -4158,7 +4170,8 @@
       "notNow": "Jetzt nicht",
       "successTitle": "Beigetreten",
       "successDescription": "Du bist jetzt Mitglied von {{workspace}}.",
-      "errorTitle": "Beitritt fehlgeschlagen"
+      "errorTitle": "Beitritt fehlgeschlagen",
+      "descriptionFallback": "Admins haben diese Workspaces für deine E-Mail-Domain sichtbar gemacht. Sende eine Anfrage und ein Admin prüft sie."
     },
     "accept": {
       "title": "Workspace beitreten",

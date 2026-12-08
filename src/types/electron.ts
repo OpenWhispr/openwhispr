@@ -1004,6 +1004,8 @@ export interface Workspace {
   is_account_default: boolean;
   // Absent on API responses that predate workspace icons.
   icon_url?: string | null;
+  // Email domains opted in to discover this workspace. Absent on older APIs (reads as []).
+  discoverable_domains?: string[];
 }
 
 export interface OwnedMemberContent {
@@ -1151,6 +1153,8 @@ export interface JoinableWorkspace {
   workspace_id: string;
   workspace_name: string;
   workspace_slug: string;
+  icon_url?: string | null;
+  matched_domain?: string | null;
   role: WorkspaceRole;
   member_count: number;
   members: JoinableMember[];
