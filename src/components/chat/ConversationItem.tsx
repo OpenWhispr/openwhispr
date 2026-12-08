@@ -126,7 +126,7 @@ export default function ConversationItem({
                   size="icon"
                   variant="ghost"
                   onClick={(e) => e.stopPropagation()}
-                  className="h-5 w-5 rounded-sm opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100 transition-opacity absolute end-2 text-secondary/70 dark:text-secondary/70 hover:text-primary/60 hover:bg-text-primary/5 active:bg-text-primary/8"
+                  className="h-5 w-5 rounded-sm opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100 transition-opacity absolute end-2 text-secondary/70 hover:text-primary/60 hover:bg-text-primary/5 active:bg-text-primary/8"
                 >
                   <MoreHorizontal size={12} />
                 </Button>

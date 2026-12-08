@@ -68,7 +68,16 @@ export const SlashMenuList = forwardRef<ListHandle, ListProps>(function SlashMen
               )}
             >
               <span className="truncate">{item.title()}</span>
-              {item.hint && <span className="shrink-0 text-xs text-secondary">{item.hint()}</span>}
+              {item.hint && (
+                <span
+                  className={cn(
+                    "shrink-0 text-xs",
+                    index === selected ? "text-on-solid/75" : "text-secondary"
+                  )}
+                >
+                  {item.hint()}
+                </span>
+              )}
             </button>
           </div>
         );

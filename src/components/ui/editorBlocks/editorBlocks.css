@@ -339,7 +339,7 @@
 
 /* ---- Note links & backlinks ------------------------------------------- */
 .ProseMirror .note-link {
-  color: var(--color-brand-solid, #2563eb);
+  color: var(--color-brand-text, #2e58b1);
   background: color-mix(in srgb, var(--color-brand-solid, #2563eb) 10%, transparent);
   border-radius: 4px;
   padding: 0 3px;

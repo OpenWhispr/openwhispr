@@ -30,7 +30,7 @@ export default function PermissionCard({
         "border",
         granted
           ? "bg-green-solid/5 border-green-solid/20 dark:border-green-solid/15"
-          : "bg-surface-secondary border-default hover:bg-surface-primary hover:border-hover"
+          : "bg-surface-secondary border-default hover:bg-surface-tertiary/60 hover:border-hover"
       )}
     >
       <div className="flex items-center gap-3">

@@ -425,7 +425,7 @@ export default function AuthenticationStep({
         <div className={`${frameInset("pt-48")} text-center`}>
           <h1 className={titleClass}>{t("auth.welcomeTitle")}</h1>
           <p className="mt-3 text-base text-secondary">{t("auth.welcomeSubtitle")}</p>
-          <div className="mt-8 rounded-xl border border-amber-solid/20 bg-amber-solid/5 p-3 text-sm text-amber-solid">
+          <div className="mt-8 rounded-xl border border-amber-solid/20 bg-amber-solid/5 p-3 text-sm text-amber">
             {t("auth.cloudNotConfigured")}
           </div>
           {onContinueWithoutAccount && (
@@ -541,7 +541,7 @@ export default function AuthenticationStep({
           {error && (
             <div className="mt-3 flex items-center gap-2 rounded-md border border-red-solid/20 bg-red-solid/5 px-3 py-2 text-start">
               <AlertCircle className="size-3.5 shrink-0 text-red-solid" />
-              <p className="text-xs text-red-solid">{error}</p>
+              <p className="text-xs text-red">{error}</p>
             </div>
           )}
         </div>
@@ -617,7 +617,7 @@ export default function AuthenticationStep({
           {error && (
             <div className="flex items-center gap-1.5 rounded border border-red-solid/20 bg-red-solid/5 px-2.5 py-1.5">
               <AlertCircle className="h-3 w-3 shrink-0 text-red-solid" />
-              <p className="text-xs leading-snug text-red-solid">{error}</p>
+              <p className="text-xs leading-snug text-red">{error}</p>
             </div>
           )}
         </div>
@@ -714,7 +714,7 @@ export default function AuthenticationStep({
             {error && (
               <div className="px-2.5 py-1.5 rounded bg-red-solid/5 border border-red-solid/20 flex items-center gap-1.5">
                 <AlertCircle className="w-3 h-3 text-red-solid shrink-0" />
-                <p className="text-xs text-red-solid leading-snug">{error}</p>
+                <p className="text-xs text-red leading-snug">{error}</p>
               </div>
             )}
 
@@ -864,7 +864,7 @@ export default function AuthenticationStep({
         {error && (
           <div className="mt-2 flex items-center gap-2 rounded-md border border-red-solid/20 bg-red-solid/5 px-3 py-2 text-start">
             <AlertCircle className="size-3.5 shrink-0 text-red-solid" />
-            <p className="text-xs text-red-solid">{error}</p>
+            <p className="text-xs text-red">{error}</p>
           </div>
         )}
 

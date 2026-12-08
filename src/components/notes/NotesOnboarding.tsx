@@ -30,8 +30,7 @@ import { PAGE_CONTENT_WIDTH_CLASS } from "../ui/pageWidth";
 import { PAGE_HERO_ICON_TILE_CLASS } from "../ui/surfaces";
 
 const CARD_CLASS = "rounded-2xl border transition-colors duration-200";
-const CARD_IDLE_CLASS =
-  "border-default/70 bg-surface-primary/50 dark:border-white/10 dark:bg-surface-primary/60";
+const CARD_IDLE_CLASS = "border-default/70 bg-surface-primary/50";
 const CARD_DONE_CLASS = "border-green-solid/20 bg-green-solid/[0.03]";
 
 interface NotesOnboardingProps {
@@ -158,7 +157,7 @@ export default function NotesOnboarding({ onComplete }: NotesOnboardingProps) {
                   {t("notes.onboarding.llm.title")}
                 </span>
                 {isLLMConfigured && (
-                  <span className="text-xs font-medium text-green-solid/70">
+                  <span className="text-xs font-medium text-green">
                     {t("notes.onboarding.llm.configured")}
                   </span>
                 )}
@@ -216,7 +215,7 @@ export default function NotesOnboarding({ onComplete }: NotesOnboardingProps) {
                 </div>
               </div>
               {systemAudioGranted ? (
-                <span className="shrink-0 text-xs font-medium text-green-solid/70">
+                <span className="shrink-0 text-xs font-medium text-green">
                   {t("notes.onboarding.systemAudio.enabled")}
                 </span>
               ) : (
@@ -248,7 +247,7 @@ export default function NotesOnboarding({ onComplete }: NotesOnboardingProps) {
               className={cn(
                 CARD_CLASS,
                 CARD_IDLE_CLASS,
-                "divide-y divide-default/60 overflow-clip dark:divide-white/10"
+                "divide-y divide-default/60 overflow-clip"
               )}
             >
               {builtInAction && (
@@ -300,7 +299,7 @@ export default function NotesOnboarding({ onComplete }: NotesOnboardingProps) {
                 {t("notes.onboarding.templates.createTitle")}
               </span>
               {justCreated && (
-                <span className="text-xs font-medium text-green-solid/70">
+                <span className="text-xs font-medium text-green">
                   {t("notes.onboarding.templates.created")}
                 </span>
               )}

@@ -118,11 +118,9 @@ export default function ActionProcessingOverlay({
           </div>
         ) : (
           <>
-            <span className="text-xs font-medium text-accent-solid/70 tracking-tight">
-              {actionName}
-            </span>
+            <span className="text-xs font-medium text-accent/80 tracking-tight">{actionName}</span>
             {progress ? (
-              <span className="text-[11px] text-accent-solid/50 tracking-tight">
+              <span className="text-[11px] text-accent/70 tracking-tight">
                 {t("notes.actions.chunkProgress", { step: progress.step, total: progress.total })}
               </span>
             ) : null}
@@ -139,7 +137,7 @@ export default function ActionProcessingOverlay({
                 variant="ghost"
                 size="sm"
                 onClick={onCancel}
-                className="h-6 px-2 text-[11px] text-accent-solid/60 hover:text-accent-solid hover:bg-accent-solid/8 dark:text-accent-solid/60 dark:hover:text-accent-solid dark:hover:bg-accent-solid/8"
+                className="h-6 px-2 text-[11px] text-accent/80 hover:text-accent hover:bg-accent-solid/8"
               >
                 {t("common.cancel")}
               </Button>

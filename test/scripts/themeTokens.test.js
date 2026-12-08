@@ -18,14 +18,14 @@ function sourceFiles(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const file = path.join(dir, entry.name);
     if (entry.isDirectory())
-      return ["locales", "assets"].includes(entry.name) ? [] : sourceFiles(file);
+      return ["locales", "assets", "dist"].includes(entry.name) ? [] : sourceFiles(file);
     return /\.(tsx?|jsx?|css)$/.test(entry.name) ? [file] : [];
   });
 }
 
 test("theme-tokens.css is what the generator writes from colors.json", () => {
   assert.equal(
-    fs.readFileSync(OUTPUT, "utf8"),
+    fs.readFileSync(OUTPUT, "utf8").replace(/\r\n/g, "\n"),
     buildThemeCss({ tokens, source }),
     "Run `node scripts/generate-theme-tokens.js` instead of editing theme-tokens.css"
   );
@@ -62,15 +62,13 @@ test("no source file uses a color name from before the Figma names", () => {
 });
 
 test("raw Tailwind palette colors stay out of components", () => {
-  // Colors with no Figma variable yet: medal and speaker hues, the share card's
-  // artwork, and a warning shared with onboarding, which keeps its own palette.
+  // Colors with no Figma variable yet: medal and speaker hues, and the share card's artwork.
   const literalColorFiles = new Set(
     [
       "LeaderboardPodium.tsx",
       "LeaderboardSection.tsx",
       "LeaderboardShareDialog.tsx",
       "notes/MeetingTranscriptChat.tsx",
-      "ui/ProviderCheckField.tsx",
     ].map((file) => path.join("src", "components", file))
   );
   const hues =

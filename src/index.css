@@ -335,12 +335,12 @@ body.dark:has(.onboarding-canvas) {
   --onboarding-accent-foreground: var(--color-text-on-solid);
   --onboarding-text-primary: var(--color-text-primary);
   --onboarding-text-secondary: var(--color-text-secondary);
-  --onboarding-text-tertiary: color-mix(in srgb, var(--color-text-secondary) 75%, transparent);
+  --onboarding-text-tertiary: var(--color-text-tertiary);
   --onboarding-control-border: var(--color-border-default);
   --onboarding-surface: var(--color-surface-primary);
   --onboarding-surface-secondary: var(--color-surface-secondary);
-  --onboarding-surface-tertiary: var(--color-surface-secondary);
-  --onboarding-surface-hover: var(--color-surface-secondary);
+  --onboarding-surface-tertiary: var(--color-surface-tertiary);
+  --onboarding-surface-hover: var(--color-surface-tertiary);
   --onboarding-inverse-surface: var(--color-text-primary);
   --onboarding-inverse-text: var(--color-surface-primary);
 }
@@ -350,13 +350,25 @@ body.dark:has(.onboarding-canvas) {
    onboarding theme instead of the control panel's. Bound to the --onboarding-*
    tokens rather than literals, so the .dark block above is the only place the
    theme is described twice. */
-.onboarding-canvas {
+.onboarding-canvas,
+body:has(.onboarding-canvas) {
   --color-surface-primary: var(--onboarding-surface);
   --color-text-primary: var(--onboarding-text-primary);
   --color-surface-secondary: var(--onboarding-surface-secondary);
+  --color-surface-tertiary: var(--onboarding-surface-tertiary);
   --color-text-secondary: var(--onboarding-text-secondary);
+  --color-text-tertiary: var(--onboarding-text-tertiary);
   --color-border-default: var(--onboarding-control-border);
   --color-border-focus: var(--onboarding-accent);
+}
+
+.dark .onboarding-canvas,
+.dark:has(.onboarding-canvas),
+body.dark:has(.onboarding-canvas) {
+  --color-brand-solid: var(--onboarding-accent);
+}
+
+.onboarding-canvas {
   background-color: var(--onboarding-surface);
   /* Supplied full-width artwork replaces the generated corner washes. Keeping
      its natural aspect ratio preserves the authored violet-to-blue composition
@@ -829,7 +841,7 @@ h1 {
 
 /* Focus is the brand ring, not a stroke: the field stays borderless at rest. */
 .onboarding-canvas .onboarding-light-input:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-brand-solid) 35%, transparent) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--onboarding-accent) 35%, transparent) !important;
 }
 
 .onboarding-canvas .onboarding-light-input::placeholder {

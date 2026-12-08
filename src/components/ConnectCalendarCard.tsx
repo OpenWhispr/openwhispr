@@ -39,7 +39,7 @@ export default function ConnectCalendarCard() {
               onClick={() => void connect(id)}
               disabled={connecting !== null}
               aria-busy={isConnecting || undefined}
-              className="group flex min-w-0 flex-1 flex-col items-center gap-2 rounded-xl bg-surface-tertiary px-2 py-3 outline-none transition-[background-color,transform] duration-200 ease-out enabled:cursor-pointer enabled:hover:bg-surface-tertiary enabled:active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-focus/30"
+              className="group flex min-w-0 flex-1 flex-col items-center gap-2 rounded-xl bg-surface-secondary px-2 py-3 outline-none transition-[background-color,transform] duration-200 ease-out enabled:cursor-pointer enabled:hover:bg-surface-tertiary enabled:active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-focus/30"
             >
               <span className="flex size-6 items-center justify-center">
                 {isConnecting ? (

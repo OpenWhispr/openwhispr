@@ -131,7 +131,7 @@ interface GeneralPageProps {
 const ROW_CLASS =
   "flex items-center justify-between gap-4 border-t border-default/70 dark:border-default/60 pt-8";
 const DESTRUCTIVE_PILL =
-  "bg-red-solid/10 text-red hover:bg-red-solid/15 hover:text-red dark:text-red dark:hover:bg-red-solid/20";
+  "bg-red-solid/10 text-red hover:bg-red-solid/15 hover:text-red dark:hover:bg-red-solid/20";
 
 function GeneralPage({
   workspace,

@@ -508,7 +508,7 @@ export function InvitePeopleView({
                   // Radix owns the trigger's id, which its menu is labelled by.
                   aria-labelledby={`${roleLabelId} ${roleValueId}`}
                   disabled={sending || confirmed}
-                  className="flex min-h-[52px] w-full items-center gap-2.5 rounded-xl bg-surface-secondary px-3 py-2 text-start text-primary outline-none ring-1 ring-inset ring-border-default transition-colors hover:bg-surface-primary focus-visible:ring-2 focus-visible:ring-focus/40 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-surface-secondary dark:ring-0 dark:hover:bg-surface-secondary"
+                  className="flex min-h-[52px] w-full items-center gap-2.5 rounded-xl bg-surface-secondary px-3 py-2 text-start text-primary outline-none ring-1 ring-inset ring-border-default transition-colors hover:bg-surface-primary focus-visible:ring-2 focus-visible:ring-focus/40 disabled:cursor-not-allowed disabled:opacity-50 dark:ring-0 dark:hover:bg-surface-tertiary"
                 >
                   <RoleIcon className="size-4 shrink-0 text-secondary" aria-hidden="true" />
                   <span className="flex min-w-0 flex-1 flex-col">

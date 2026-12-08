@@ -61,7 +61,10 @@ export const NoteLinkPicker = forwardRef<PickerHandle, PickerProps>(function Not
             index === selected ? "bg-accent-solid text-on-solid" : "hover:bg-accent-solid/60"
           )}
         >
-          <span aria-hidden="true" className="text-secondary">
+          <span
+            aria-hidden="true"
+            className={index === selected ? "text-on-solid/75" : "text-secondary"}
+          >
             {item.id ? "📄" : "＋"}
           </span>
           <span className="truncate">

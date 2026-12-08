@@ -20,7 +20,7 @@ export type { ControlPanelView };
 const rowIconClass =
   "shrink-0 text-primary/70 group-hover:text-primary/90 dark:text-primary/65 dark:group-hover:text-primary/85 transition-colors duration-150";
 const rowLabelClass =
-  "text-[13px] text-primary/90 group-hover:text-primary dark:text-primary/85 dark:group-hover:text-primary transition-colors duration-150";
+  "text-[13px] text-primary/90 group-hover:text-primary dark:text-primary/85 transition-colors duration-150";
 const rowButtonClass =
   "group flex items-center gap-2.5 w-full h-8 px-2.5 rounded-md text-start outline-none hover:bg-text-primary/4 focus-visible:ring-1 focus-visible:ring-brand-solid/30 transition-colors duration-150";
 
@@ -114,7 +114,7 @@ export default function ControlPanelSidebar({
                   "text-[13px] transition-colors duration-150",
                   isActive
                     ? "text-primary font-medium"
-                    : "text-primary/90 group-hover:text-primary dark:text-primary/85 dark:group-hover:text-primary"
+                    : "text-primary/90 group-hover:text-primary dark:text-primary/85"
                 )}
               >
                 {item.label}

@@ -93,7 +93,7 @@ export function PermissionGuideCard({ state, onAction, onDrag }: CardProps): Rea
           </div>
         )}
         {state.error && (
-          <p role="alert" className="mt-1 text-xs text-amber-solid">
+          <p role="alert" className="mt-1 text-xs text-amber">
             {t("onboarding.permissionGuide.failed")}
           </p>
         )}

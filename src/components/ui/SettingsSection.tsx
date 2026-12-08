@@ -100,7 +100,7 @@ export function SettingsPanel({
   return (
     <div
       {...props}
-      className={`rounded-lg border border-default/70 dark:border-default/70 bg-surface-primary/50 dark:bg-surface-primary/50 divide-y divide-default/60 dark:divide-default/50 ${className}`}
+      className={`rounded-lg border border-default/70 bg-surface-primary/50 divide-y divide-default/60 dark:divide-default/50 ${className}`}
     >
       {children}
     </div>
@@ -185,7 +185,7 @@ export function InferenceModeSelector({
                 className={`w-8 h-8 rounded-md flex items-center justify-center shrink-0 transition-colors ${
                   isActive
                     ? "bg-brand-solid/10 dark:bg-brand-solid/15"
-                    : "bg-surface-secondary/60 dark:bg-surface-tertiary group-hover:bg-surface-secondary dark:group-hover:bg-surface-tertiary"
+                    : "bg-surface-secondary/60 dark:bg-surface-tertiary group-hover:bg-surface-secondary"
                 }`}
               >
                 <div

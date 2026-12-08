@@ -30,7 +30,7 @@ export function DownloadProgressBar({
   const indeterminate = !isInstalling && totalBytes === 0 && downloadedBytes > 0;
 
   return (
-    <div className="px-2.5 py-2 border-b border-white/5 dark:border-default">
+    <div className="px-2.5 py-2 border-b border-default">
       <div className="flex items-center gap-2 mb-2">
         <div className="relative flex items-center justify-center h-6 min-w-6 px-1.5 shrink-0">
           <div
@@ -74,7 +74,7 @@ export function DownloadProgressBar({
       </div>
 
       <div
-        className="w-full rounded-full overflow-hidden bg-white/5 dark:bg-text-primary/3"
+        className="w-full rounded-full overflow-hidden bg-surface-tertiary"
         style={{ height: 4 }}
       >
         {indeterminate ? (

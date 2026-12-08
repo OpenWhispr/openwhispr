@@ -962,7 +962,7 @@ export default function LeaderboardSection({
             {showScopeSelect ? (
               <Select value={selectedScope.key} onValueChange={setScopeKey}>
                 <SelectTrigger
-                  className="h-auto w-auto max-w-full gap-1 rounded-md border-0 bg-transparent p-0 text-sm font-semibold shadow-none hover:bg-transparent focus-visible:ring-2 focus-visible:ring-focus dark:border-0"
+                  className="h-auto w-auto max-w-full gap-1 rounded-md border-0 bg-transparent p-0 text-sm font-semibold shadow-none hover:bg-transparent focus-visible:ring-2 focus-visible:ring-focus"
                   aria-label={t("insights.leaderboard.chooseBoard")}
                 >
                   <SelectValue />

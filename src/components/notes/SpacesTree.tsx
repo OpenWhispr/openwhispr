@@ -164,7 +164,7 @@ const KEBAB_TRIGGER_CLASS = cn(KEBAB_BUTTON_CLASS, "absolute end-1.5");
 
 const HOVER_REVEAL_BUTTON_CLASS =
   "h-5 w-5 rounded-sm [&_svg]:size-3! opacity-0 focus-visible:opacity-100 transition-opacity " +
-  "text-secondary/70 dark:text-secondary/70 hover:text-primary/60 " +
+  "text-secondary/70 hover:text-primary/60 " +
   "hover:bg-text-primary/5 active:bg-text-primary/8";
 
 const MENU_ITEM_CLASS = "text-xs gap-2 rounded-md px-2 py-1";
@@ -1350,9 +1350,7 @@ function DeviceNoteRow({
         ROW_BASE_CLASS,
         "h-7 pe-2",
         indentClassName,
-        isActive
-          ? "bg-brand-solid/8 dark:bg-brand-solid/10"
-          : "hover:bg-text-primary/4 dark:hover:bg-white/4"
+        isActive ? "bg-brand-solid/8 dark:bg-brand-solid/10" : "hover:bg-text-primary/4"
       )}
     >
       {icon}

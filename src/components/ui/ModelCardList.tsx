@@ -38,12 +38,12 @@ const COLOR_CONFIG: Record<
   purple: {
     selected:
       "border-brand-solid/30 bg-brand-solid/8 dark:bg-brand-solid/6 dark:border-brand-solid/20 shadow-[0_0_0_1px_oklch(0.62_0.22_260/0.12),0_0_10px_-3px_oklch(0.62_0.22_260/0.18)]",
-    default: "border-default bg-surface-secondary hover:border-hover hover:bg-surface-secondary",
+    default: "border-default bg-surface-secondary hover:border-hover hover:bg-surface-tertiary/60",
   },
   blue: {
     selected:
       "border-brand-solid/30 bg-brand-solid/10 dark:bg-brand-solid/6 shadow-[0_0_0_1px_oklch(0.62_0.22_260/0.15),0_0_12px_-3px_oklch(0.62_0.22_260/0.2)]",
-    default: "border-default bg-surface-secondary hover:border-hover hover:bg-surface-secondary",
+    default: "border-default bg-surface-secondary hover:border-hover hover:bg-surface-tertiary/60",
   },
 };
 
@@ -171,7 +171,7 @@ export function ModelCard({
           <a
             href={specHref}
             onClick={createExternalLinkHandler(specHref)}
-            className="inline-flex items-center gap-0.5 text-xs text-brand-solid/60 hover:text-brand-solid transition-colors shrink-0"
+            className="inline-flex items-center gap-0.5 text-xs text-brand/80 hover:text-brand transition-colors shrink-0"
           >
             {t("models.learnMore")}
             <ExternalLink size={9} />
@@ -179,7 +179,7 @@ export function ModelCard({
         )}
 
         {model.recommended && !isBlocked && (
-          <span className="text-xs font-medium text-brand-solid px-1.5 py-0.5 bg-brand-solid/10 rounded-sm shrink-0">
+          <span className="text-xs font-medium text-brand px-1.5 py-0.5 bg-brand-solid/10 rounded-sm shrink-0">
             {t("common.recommended")}
           </span>
         )}
@@ -189,7 +189,7 @@ export function ModelCard({
           </span>
         )}
         {isLegacy && (
-          <span className="text-xs font-medium text-secondary px-1.5 py-0.5 bg-surface-secondary rounded-sm shrink-0">
+          <span className="text-xs font-medium text-secondary px-1.5 py-0.5 bg-surface-tertiary rounded-sm shrink-0">
             {t("models.legacy")}
           </span>
         )}
@@ -197,7 +197,7 @@ export function ModelCard({
         <div className="ms-auto flex items-center gap-1.5 shrink-0">
           {accessory}
           {isSelected && !isBlocked && (
-            <span className="text-xs font-medium text-brand-solid px-2 py-0.5 bg-brand-solid/10 rounded-sm">
+            <span className="text-xs font-medium text-brand px-2 py-0.5 bg-brand-solid/10 rounded-sm">
               {t("common.active")}
             </span>
           )}

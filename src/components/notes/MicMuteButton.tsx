@@ -26,7 +26,7 @@ export default function MicMuteButton() {
         "transition-colors duration-150",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/30",
         micMuted
-          ? "border-amber bg-amber-surface text-amber hover:bg-amber-solid/20"
+          ? "border-amber bg-amber-surface text-amber-solid hover:bg-amber-solid/20"
           : "border-brand-solid/15 bg-surface-primary/95 text-primary/70 hover:border-brand-solid/30 hover:text-primary dark:border-brand-solid/25"
       )}
     >

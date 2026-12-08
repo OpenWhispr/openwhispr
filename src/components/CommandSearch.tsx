@@ -427,7 +427,7 @@ export default function CommandSearch({
           className={cn(
             "fixed left-[50%] top-[18%] z-50 w-full max-w-xl translate-x-[-50%]",
             "rounded-xl border border-default/70 bg-surface-primary shadow-2xl overflow-hidden",
-            "dark:bg-surface-primary dark:border-default dark:shadow-modal",
+            "dark:border-default dark:shadow-modal",
             "data-[state=open]:animate-in data-[state=closed]:animate-out",
             "data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
             "data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",

@@ -24,7 +24,7 @@ interface PlansBillingPickerProps {
 }
 
 const triggerClass =
-  "group inline-flex max-w-full items-center gap-2 h-8 px-2 rounded-md text-start outline-none hover:bg-text-primary/4 dark:hover:bg-white/4 active:bg-text-primary/6 data-[state=open]:bg-text-primary/5 dark:data-[state=open]:bg-white/6 focus-visible:ring-1 focus-visible:ring-brand-solid/30 transition-colors duration-150";
+  "group inline-flex max-w-full items-center gap-2 h-8 px-2 rounded-md text-start outline-none hover:bg-text-primary/4 active:bg-text-primary/6 data-[state=open]:bg-text-primary/5 focus-visible:ring-1 focus-visible:ring-brand-solid/30 transition-colors duration-150";
 const itemClass = "gap-3 px-2 py-2 text-[13px] rounded-lg";
 const badgeClass = "shrink-0 text-[11px] text-secondary";
 
@@ -84,7 +84,7 @@ export function PlansBillingPicker({
             </span>
           ) : (
             <span
-              className="h-2.5 w-20 rounded bg-text-primary/6 dark:bg-white/8 animate-pulse"
+              className="h-2.5 w-20 rounded bg-text-primary/6 animate-pulse"
               aria-hidden="true"
             />
           )}
@@ -128,8 +128,8 @@ export function PlansBillingPicker({
               className="flex items-center gap-3 px-2 py-2"
               aria-hidden="true"
             >
-              <span className="w-7 h-7 rounded-full bg-text-primary/6 dark:bg-white/8 animate-pulse" />
-              <span className="h-2.5 w-24 rounded bg-text-primary/6 dark:bg-white/8 animate-pulse" />
+              <span className="w-7 h-7 rounded-full bg-text-primary/6 animate-pulse" />
+              <span className="h-2.5 w-24 rounded bg-text-primary/6 animate-pulse" />
             </div>
           ) : (
             listed.map((workspace) => (

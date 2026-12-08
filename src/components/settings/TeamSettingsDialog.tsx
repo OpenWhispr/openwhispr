@@ -252,7 +252,7 @@ export default function TeamSettingsDialog({
               aria-busy={checkingLeave}
               className={cn(
                 ROW_BUTTON_CLASS,
-                "gap-1.5 bg-surface-tertiary text-primary hover:bg-surface-tertiary"
+                "gap-1.5 bg-surface-tertiary text-primary hover:bg-text-primary/15"
               )}
             >
               {checkingLeave && <Loader2 className="size-3 animate-spin" aria-hidden="true" />}

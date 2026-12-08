@@ -25,7 +25,7 @@ import { formatBillingDate } from "./billingFormat";
 const PREFIX = "settingsPage.billing.addSeats.";
 const SURFACE = "overflow-hidden rounded-xl bg-surface-tertiary";
 const STEP_BUTTON =
-  "h-7 w-8 rounded-full bg-surface-tertiary text-sm text-secondary disabled:opacity-40";
+  "h-7 w-8 rounded-full bg-surface-primary text-sm text-secondary transition-colors hover:bg-surface-secondary dark:bg-text-primary/10 dark:hover:bg-text-primary/15 disabled:opacity-40";
 const SEAT_PREVIEW_DEBOUNCE_MS = 300;
 
 interface Props {
@@ -315,7 +315,7 @@ export function AddSeatsDialog({
     >
       <DialogContent
         hideCloseButton={adding}
-        className="w-[calc(100%-2rem)] max-w-[440px] max-h-[90vh] overflow-y-auto gap-4 bg-surface-secondary p-5 dark:bg-surface-secondary"
+        className="w-[calc(100%-2rem)] max-w-[440px] max-h-[90vh] overflow-y-auto gap-4 bg-surface-secondary p-5"
         onOpenAutoFocus={(event) => {
           if (slider.current && !slider.current.disabled) {
             event.preventDefault();

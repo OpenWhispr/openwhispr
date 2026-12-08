@@ -988,9 +988,9 @@ export function MeetingTranscriptChat({
   const micMutedStatus = isRecording && micMuted && (
     <span
       role="status"
-      className="flex items-center gap-1 rounded-md bg-amber-500/12 px-1.5 py-0.5 text-xs text-amber-700 dark:text-amber-400"
+      className="flex items-center gap-1 rounded-md bg-amber-surface px-1.5 py-0.5 text-xs text-amber"
     >
-      <MicOff size={12} className="shrink-0" />
+      <MicOff size={12} className="shrink-0 text-amber-solid" />
       {t("notes.editor.micMuted")}
     </span>
   );

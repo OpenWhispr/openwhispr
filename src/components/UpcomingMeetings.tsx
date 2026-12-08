@@ -81,8 +81,7 @@ function groupEventsByDay(events: CalendarEvent[], now: Date): DayGroup[] {
 }
 
 // The quiet grey buttons inside a day card: join a meeting, touch grass.
-const DAY_CARD_BUTTON_CLASS =
-  "h-7 bg-surface-tertiary hover:bg-surface-tertiary dark:bg-surface-primary dark:hover:bg-surface-tertiary";
+const DAY_CARD_BUTTON_CLASS = "h-7 bg-surface-secondary hover:bg-surface-tertiary";
 
 const ATTENDEE_COUNT_PILL_CLASS =
   "flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-surface-tertiary px-0.5 text-[9px] font-medium tabular-nums text-secondary ring-1 ring-surface-primary";
@@ -321,7 +320,7 @@ function DayCard({ group, isNowFn }: { group: DayGroup; isNowFn: (e: CalendarEve
         // Out on the grass the header goes quiet grey, so the lawn carries the colour.
         group.isToday && !rustle
           ? "bg-[image:var(--gradient-calendar-today)]"
-          : "bg-surface-tertiary dark:bg-surface-primary"
+          : "bg-surface-tertiary dark:bg-surface-secondary"
       )}
     >
       <div
@@ -351,7 +350,7 @@ function DayCard({ group, isNowFn }: { group: DayGroup; isNowFn: (e: CalendarEve
       {/* The list sits on the header colour with its own rounded top, so that colour shows
           around its corners. The opaque layer keeps the dark tint from mixing with it. */}
       <div className="rounded-t-xl bg-surface-primary">
-        <div className="rounded-t-xl px-2 dark:bg-surface-primary/60">
+        <div className="rounded-t-xl px-2">
           {group.items.length === 0 && rustle ? (
             <TouchGrass
               rustle={rustle}
@@ -381,7 +380,7 @@ function DayCard({ group, isNowFn }: { group: DayGroup; isNowFn: (e: CalendarEve
                 className={cn(
                   "mt-3",
                   DAY_CARD_BUTTON_CLASS,
-                  "h-9 rounded-full px-5 text-brand-solid hover:text-brand-solid dark:text-brand-solid"
+                  "h-9 rounded-full px-5 text-brand hover:text-brand"
                 )}
               >
                 {t("upcoming.touchGrass")}

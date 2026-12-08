@@ -44,7 +44,7 @@ import {
 import slackMark from "../../assets/icons/slack.svg";
 
 export const APPROVAL_CARD_CLASS =
-  "my-1.5 rounded-lg border border-default/70 bg-surface-primary/60 p-3 text-[13px] outline-none focus-visible:ring-1 focus-visible:ring-focus";
+  "my-1.5 rounded-lg border border-default/70 bg-surface-secondary p-3 text-[13px] outline-none focus-visible:ring-1 focus-visible:ring-focus";
 
 /** The message body: edited in place while the card can still send it. */
 function BodyField({

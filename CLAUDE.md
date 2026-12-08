@@ -382,7 +382,7 @@ Offline semantic search that finds notes by meaning, not just keywords. Used by 
 - **download-brand-fonts.js**: Fetches the licensed Yowza font files from the private `OpenWhispr/brand-assets` release into the git-ignored `src/assets/fonts/yowza/`. Runs in `predev:main` and every `prebuild*` chain; skips (Noto Sans fallback) without repo access, fails only when `BRAND_FONTS_REQUIRED=1` (release CI)
 - **sync-nucleo-icons.js**: Regenerates `src/components/icons/` from `nucleo-map.json` using the local Nucleo install (`~/.nucleo/skills`); only the icons the app uses are vendored
 - **generate-theme-tokens.js**: Writes `src/styles/theme-tokens.css` from `design/tokens/colors.json`, the copy of the Figma `Colors` collection (see Colors under Image and Icon Assets). `test/scripts/themeTokens.test.js` fails when the CSS and the JSON disagree
-- **rename-color-tokens.js**: One-time codemod from the color names used before the Figma names. Not idempotent (`text-primary` and `text-accent` exist under both schemes), so a branch cut before the rename runs it on its own files before merging main
+- **rename-color-tokens.js**: One-time codemod from the color names used before the Figma names. Not idempotent (`text-primary`, `text-secondary` and `text-accent` exist under both schemes), so a branch cut before the rename runs it on its own files before merging main
 - **build-globe-listener.js**: Compiles macOS Globe key listener from Swift source
 - **build-macos-mic-listener.js**: Compiles macOS mic listener from Swift source
 - **build-macos-window-bounds.js**: Compiles the System Settings window reporter from Swift source

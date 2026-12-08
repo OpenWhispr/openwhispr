@@ -19,7 +19,7 @@ export const FIELD_LABEL = "text-sm font-medium text-secondary";
 export const FIELD_GROUP = "flex flex-col gap-3";
 export const FIELD_CONTROL =
   "input-inline h-[38px] w-full min-w-0 rounded-xl bg-surface-secondary px-3 text-base text-primary outline-none ring-1 ring-inset ring-border-default transition-shadow " +
-  "placeholder:text-secondary/70 focus-visible:ring-2 focus-visible:ring-focus/40 dark:bg-surface-secondary dark:ring-0 dark:focus-visible:ring-2 " +
+  "placeholder:text-secondary/70 focus-visible:ring-2 focus-visible:ring-focus/40 dark:ring-0 dark:focus-visible:ring-2 " +
   "aria-invalid:ring-2 aria-invalid:ring-red-solid/40 disabled:cursor-not-allowed disabled:opacity-50";
 export const FIELD_AREA = cn(FIELD_CONTROL, "h-auto min-h-[94px] resize-none py-2.5");
 
@@ -27,7 +27,7 @@ export const FIELD_AREA = cn(FIELD_CONTROL, "h-auto min-h-[94px] resize-none py-
 // dialog around it.
 export const PICKER_TRIGGER =
   "flex min-h-[38px] w-full items-center gap-2.5 rounded-xl bg-surface-secondary px-3 py-1.5 text-start text-sm text-primary outline-none ring-1 ring-inset ring-border-default transition-colors " +
-  "hover:bg-surface-primary focus-visible:ring-2 focus-visible:ring-focus/40 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-surface-secondary dark:ring-0 dark:hover:bg-surface-secondary";
+  "hover:bg-surface-primary focus-visible:ring-2 focus-visible:ring-focus/40 disabled:cursor-not-allowed disabled:opacity-50 dark:ring-0 dark:hover:bg-surface-tertiary";
 
 // The raised pill the design fills with surface-3: the active tab, the selection count and the bar's
 // buttons. The light theme's surface-3 is paler than the design's, so light mode darkens instead.

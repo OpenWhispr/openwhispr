@@ -216,7 +216,7 @@ function LocalModelCard({
           {filesPresent && !isDownloading ? (
             <>
               {isSelected && !policyBlocked && !unavailable && (
-                <span className="text-xs font-medium text-brand-solid px-2 py-0.5 bg-brand-solid/10 rounded-sm">
+                <span className="text-xs font-medium text-brand px-2 py-0.5 bg-brand-solid/10 rounded-sm">
                   {t("common.active")}
                 </span>
               )}
@@ -461,7 +461,7 @@ function ModeToggle({ useLocalWhisper, onModeChange }: ModeToggleProps) {
   return (
     <div className="relative flex p-0.5 rounded-lg bg-surface-secondary/80 backdrop-blur-xl dark:bg-surface-secondary border border-default/70 shadow-(--shadow-metallic-light) dark:shadow-(--shadow-metallic-dark)">
       <div
-        className={`absolute top-0.5 bottom-0.5 w-[calc(50%-2px)] rounded-md bg-surface-primary border border-default/70 dark:border-default shadow-(--shadow-metallic-light) dark:shadow-(--shadow-metallic-dark) transition-transform duration-200 ease-out ${
+        className={`absolute top-0.5 bottom-0.5 w-[calc(50%-2px)] rounded-md bg-surface-primary dark:bg-surface-tertiary border border-default/70 dark:border-default shadow-(--shadow-metallic-light) dark:shadow-(--shadow-metallic-dark) transition-transform duration-200 ease-out ${
           useLocalWhisper
             ? "translate-x-[calc(100%)] rtl:-translate-x-[calc(100%)]"
             : "translate-x-0"
@@ -653,10 +653,7 @@ export default function TranscriptionModelPicker({
   const gpuRemoveFailureBody = gpuRemoveFailure && (
     <>
       <p>{t("gpu.removeFailed", { backend: gpuRemoveFailure.backend })}</p>
-      <p
-        dir="ltr"
-        className="mt-1 break-all font-mono text-[11px] text-secondary select-text"
-      >
+      <p dir="ltr" className="mt-1 break-all font-mono text-[11px] text-secondary select-text">
         {gpuRemoveFailure.path}
       </p>
     </>
@@ -1865,7 +1862,7 @@ export default function TranscriptionModelPicker({
                             <GetApiKeyLink
                               url={providerCredentials.consoleUrl}
                               labelKey="transcription.getKey"
-                              className="text-xs text-brand-solid/70 hover:text-brand-solid transition-colors cursor-pointer"
+                              className="text-xs text-brand/80 hover:text-brand transition-colors cursor-pointer"
                             />
                           )}
                         </div>
@@ -1972,7 +1969,7 @@ export default function TranscriptionModelPicker({
                         <a
                           href={TINFOIL_AUDIO_DOCS_URL}
                           onClick={createExternalLinkHandler(TINFOIL_AUDIO_DOCS_URL)}
-                          className="text-brand-solid/70 hover:text-brand-solid transition-colors"
+                          className="text-brand/80 hover:text-brand transition-colors"
                         >
                           {t("transcription.tinfoil.docsLink")}
                         </a>
@@ -2152,9 +2149,7 @@ export default function TranscriptionModelPicker({
                   </p>
                 )}
                 {gpuRemoveFailureBody && (
-                  <div className="mt-2 text-xs leading-snug text-red">
-                    {gpuRemoveFailureBody}
-                  </div>
+                  <div className="mt-2 text-xs leading-snug text-red">{gpuRemoveFailureBody}</div>
                 )}
               </div>
             )}

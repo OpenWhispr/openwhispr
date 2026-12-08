@@ -288,7 +288,7 @@ export default function WorkspaceBillingCard({
           <div className="pt-1">
             <div
               aria-hidden="true"
-              className="h-8 w-56 max-w-full rounded-full bg-text-primary/5 dark:bg-white/5 animate-pulse"
+              className="h-8 w-56 max-w-full rounded-full bg-text-primary/5 animate-pulse"
             />
           </div>
         );
@@ -309,7 +309,7 @@ export default function WorkspaceBillingCard({
                   <button
                     type="button"
                     onClick={onViewPersonal}
-                    className="font-medium text-brand-solid underline-offset-4 hover:underline"
+                    className="font-medium text-brand underline-offset-4 hover:underline"
                   >
                     {t("settingsPage.billing.free.viewPersonal")}
                   </button>
@@ -332,7 +332,7 @@ export default function WorkspaceBillingCard({
               <button
                 type="button"
                 onClick={retryPeople}
-                className="font-medium text-brand-solid underline-offset-4 hover:underline"
+                className="font-medium text-brand underline-offset-4 hover:underline"
               >
                 {t("common.retry")}
               </button>
@@ -623,7 +623,7 @@ export default function WorkspaceBillingCard({
             {!plan.freeCta && (planActions.length > 0 || plan.managedBadge) && (
               <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                 {plan.managedBadge && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-brand-solid/10 px-2 py-0.5 text-[10px] font-medium text-brand-solid">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-brand-solid/10 px-2 py-0.5 text-[10px] font-medium text-brand">
                     <Shield aria-hidden="true" className="size-3" />
                     {translate("managedAccount")}
                   </span>

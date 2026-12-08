@@ -261,7 +261,7 @@ export default function ActionManagerDialog({
                   </p>
                   <button
                     onClick={handleNewAction}
-                    className="text-xs text-accent-solid/60 hover:text-accent-solid/80 mt-2 transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/30 rounded"
+                    className="text-xs text-accent/80 hover:text-accent mt-2 transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/30 rounded"
                   >
                     {t(isTemplate ? "notes.templates.addTemplate" : "notes.actions.addAction")}
                   </button>
@@ -309,7 +309,7 @@ export default function ActionManagerDialog({
                               </span>
                             )}
                             {action.client_id === defaultTemplate?.client_id && (
-                              <span className="text-[10px] font-medium px-1 py-px rounded bg-accent-solid/10 text-accent-solid shrink-0">
+                              <span className="text-[10px] font-medium px-1 py-px rounded bg-accent-solid/10 text-accent shrink-0">
                                 {t("notes.templates.defaultBadge")}
                               </span>
                             )}

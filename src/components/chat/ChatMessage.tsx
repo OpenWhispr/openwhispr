@@ -82,7 +82,7 @@ function ToolCallStep({ toolCall }: { toolCall: ToolCallInfo }) {
         "border-s-2 transition-colors duration-300",
         isExecuting && "border-s-brand-solid/60",
         isCompleted && !isError && "border-s-text-secondary/20",
-        isClipboard && "border-s-green",
+        isClipboard && "border-s-green-solid/50",
         isError && "border-s-red-solid/50"
       )}
     >

@@ -304,7 +304,7 @@ export default function SpaceSettingsDialog({
             onClick={() => void directory.reload()}
             className={cn(
               ROW_BUTTON_CLASS,
-              "bg-surface-tertiary text-primary hover:bg-surface-tertiary"
+              "bg-surface-tertiary text-primary hover:bg-text-primary/15"
             )}
           >
             {t("settingsPage.workspace.teamspaces.retry")}
@@ -360,7 +360,7 @@ export default function SpaceSettingsDialog({
               aria-busy={checkingLeave}
               className={cn(
                 ROW_BUTTON_CLASS,
-                "gap-1.5 bg-surface-tertiary text-primary hover:bg-surface-tertiary"
+                "gap-1.5 bg-surface-tertiary text-primary hover:bg-text-primary/15"
               )}
             >
               {checkingLeave && <Loader2 className="size-3 animate-spin" aria-hidden="true" />}
@@ -562,7 +562,7 @@ function HeaderTile({ emoji, name, editable, onEmojiChange }: HeaderTileProps): 
   const { t } = useTranslation();
   const [pickerOpen, setPickerOpen] = useState(false);
   const tileClass =
-    "flex size-[42px] shrink-0 items-center justify-center rounded-full bg-surface-tertiary";
+    "flex size-[42px] shrink-0 items-center justify-center rounded-full bg-surface-secondary";
 
   if (!editable) {
     return (

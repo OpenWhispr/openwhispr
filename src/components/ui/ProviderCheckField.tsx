@@ -136,7 +136,7 @@ export function ProviderCheckField({
         field
       )}
       {error && (
-        <p className="mt-1 px-1 text-xs leading-[1.4] text-red-solid">
+        <p className="mt-1 px-1 text-xs leading-[1.4] text-red">
           <span id={reasonId} role="alert">
             {error}
           </span>
@@ -148,8 +148,7 @@ export function ProviderCheckField({
             failure
               ? cn(
                   "mt-1 px-1 text-xs leading-[1.4]",
-                  // Amber text needs the darker shade to stay readable on white.
-                  phase === "unverified" ? "text-amber-700 dark:text-amber-300" : "text-red-solid"
+                  phase === "unverified" ? "text-amber" : "text-red"
                 )
               : undefined
           }

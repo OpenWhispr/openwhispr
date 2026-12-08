@@ -22,7 +22,7 @@ const CHIP_CLASS = cn(
 const DOCKED_CHIP_CLASS = cn(
   CHIP_CLASS,
   "bg-surface-primary text-primary/70 dark:bg-surface-secondary",
-  "enabled:hover:bg-surface-tertiary focus-visible:bg-surface-tertiary dark:enabled:hover:bg-surface-primary dark:focus-visible:bg-surface-primary"
+  "enabled:hover:bg-surface-tertiary focus-visible:bg-surface-tertiary"
 );
 
 const CHIP_ICON_CLASS = "shrink-0 text-brand-solid";

@@ -134,7 +134,7 @@ export default function ApiKeyInput({
             onClick={enterEdit}
             className={`w-full h-8 flex items-center px-3 rounded border text-sm transition-all cursor-pointer group ${
               hasKey
-                ? "border-default/70 bg-surface-primary hover:border-hover dark:bg-surface-secondary dark:border-default/60 dark:hover:border-hover"
+                ? "border-default/70 bg-surface-primary hover:border-hover dark:bg-surface-secondary dark:border-default/60"
                 : "border-dashed border-default/70 bg-transparent hover:border-default/70 hover:bg-surface-secondary/30"
             }`}
             aria-label={hasKey ? t("apiKeyInput.edit") : t("apiKeyInput.add")}

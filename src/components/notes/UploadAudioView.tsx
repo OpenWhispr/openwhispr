@@ -1179,7 +1179,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
             role="status"
             className="mb-5 flex items-center justify-center gap-2 rounded-lg border border-amber bg-amber-surface px-4 py-3 text-sm text-amber"
           >
-            <AlertTriangle aria-hidden="true" className="w-3.5 h-3.5 shrink-0 text-amber" />
+            <AlertTriangle aria-hidden="true" className="w-3.5 h-3.5 shrink-0 text-amber-solid" />
             {t(uploadChoiceRefusal?.messageKey ?? uploadRestrictionKey(policyState))}
           </p>
         )}

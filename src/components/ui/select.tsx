@@ -22,7 +22,6 @@ const SelectTrigger = React.forwardRef<
       "[&>span]:line-clamp-1",
       "focus:outline-none focus:ring-[3px] focus:ring-brand-solid/15 focus:border-brand-solid",
       "disabled:cursor-not-allowed disabled:opacity-50",
-      "dark:border-default",
       "dark:focus:ring-focus/10 dark:focus:border-focus",
       className
     )}
@@ -119,7 +118,7 @@ const SelectSeparator = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <SelectPrimitive.Separator
     ref={ref}
-    className={cn("-mx-1 my-1 h-px bg-surface-secondary", className)}
+    className={cn("-mx-1 my-1 h-px bg-border-default", className)}
     {...props}
   />
 ));

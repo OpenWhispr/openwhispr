@@ -1164,7 +1164,7 @@ export default function ShareNoteDialog({
                     option.onSelect();
                     onOpenChange(false);
                   }}
-                  className="flex items-center gap-2.5 rounded-xl border border-default/70 px-3 py-2.5 text-start text-xs font-medium text-primary/80 transition-colors hover:bg-surface-tertiary hover:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus/30 dark:hover:bg-surface-primary"
+                  className="flex items-center gap-2.5 rounded-xl border border-default/70 px-3 py-2.5 text-start text-xs font-medium text-primary/80 transition-colors hover:bg-surface-tertiary hover:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus/30"
                 >
                   <FileText size={14} className="shrink-0 text-primary/55" />
                   {option.label}

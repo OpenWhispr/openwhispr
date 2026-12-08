@@ -130,7 +130,7 @@ test("the completed upload shows the diarization warning only when it is flagged
   );
   assert.match(warned, /notes\.upload\.diarizationWarning/);
   assert.match(warned, /text-amber/);
-  assert.doesNotMatch(warned, /amber-\d/, "use the amber-solid token, not a hand-rolled amber");
+  assert.doesNotMatch(warned, /amber-\d/, "use the amber token, not a hand-rolled amber");
 
   const quiet = renderToStaticMarkup(
     createElement(UploadCompleteWarnings, {

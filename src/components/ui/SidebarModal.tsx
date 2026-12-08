@@ -118,10 +118,10 @@ export default function SidebarModal<T extends string>({
       <span
         className={`ms-auto text-xs font-semibold uppercase tracking-wider px-1.5 py-px rounded-sm shrink-0 ${
           item.badgeVariant === "new"
-            ? "bg-brand-solid/10 text-brand-solid dark:bg-brand-solid/15"
+            ? "bg-brand-solid/10 text-brand dark:bg-brand-solid/15"
             : item.badgeVariant === "update"
               ? "bg-amber-solid/10 text-amber dark:bg-amber-solid/15"
-              : "bg-surface-secondary text-secondary"
+              : "bg-surface-tertiary text-secondary"
         }`}
       >
         {item.badge}
@@ -236,8 +236,8 @@ export default function SidebarModal<T extends string>({
                                 isCompact ? "justify-center px-0 py-2" : "gap-2 px-2 py-1.5"
                               } ${
                                 isActive
-                                  ? "text-primary bg-surface-secondary dark:bg-surface-tertiary"
-                                  : "text-secondary dark:text-primary/75 hover:text-primary hover:bg-surface-secondary/50 dark:hover:bg-surface-primary"
+                                  ? "text-primary bg-surface-tertiary"
+                                  : "text-secondary dark:text-primary/75 hover:text-primary hover:bg-state-hover"
                               }`}
                             >
                               <Icon

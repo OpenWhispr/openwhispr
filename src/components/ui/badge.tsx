@@ -9,7 +9,7 @@ const badgeVariants = cva(
     variants: {
       variant: {
         default:
-          "border-transparent bg-brand-solid/15 text-brand-solid dark:bg-brand-solid/10 dark:ring-1 dark:ring-brand-solid/20",
+          "border-transparent bg-brand-solid/15 text-brand dark:bg-brand-solid/10 dark:ring-1 dark:ring-brand-solid/20",
         secondary:
           "border-transparent bg-surface-secondary text-primary hover:bg-surface-secondary/80",
         destructive:
@@ -19,7 +19,7 @@ const badgeVariants = cva(
           "border-transparent bg-green-solid/15 text-green dark:ring-1 dark:ring-green-solid/20",
         warning:
           "border-transparent bg-amber-solid/15 text-amber dark:ring-1 dark:ring-amber-solid/20",
-        info: "border-transparent bg-brand-solid/15 text-brand-solid dark:ring-1 dark:ring-brand-solid/20",
+        info: "border-transparent bg-brand-solid/15 text-brand dark:ring-1 dark:ring-brand-solid/20",
       },
     },
     defaultVariants: {

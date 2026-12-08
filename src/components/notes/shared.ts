@@ -245,7 +245,7 @@ export const notesTextareaClass = cn(
 
 /** Neutral capsule for note header facts (date + attendees, folder, space). */
 export const NOTE_META_CHIP_CLASS = cn(
-  "inline-flex h-[26px] items-center gap-2 rounded-full bg-surface-tertiary px-2.5 text-xs font-medium text-primary/70",
-  "hover:bg-surface-tertiary hover:text-primary dark:bg-surface-primary dark:hover:bg-surface-tertiary",
+  "inline-flex h-[26px] items-center gap-2 rounded-full bg-surface-secondary px-2.5 text-xs font-medium text-primary/70",
+  "hover:bg-surface-tertiary hover:text-primary",
   "cursor-pointer outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-focus/30"
 );

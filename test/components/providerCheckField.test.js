@@ -312,17 +312,13 @@ test("no verdict shows its reason in amber with Retry, and the value stays valid
     });
     assert.match(html, /data-state="unverified"/, errorCode);
     assert.doesNotMatch(html, /aria-invalid="/, errorCode);
-    assert.match(
-      html,
-      /<p class="mt-1 px-1 text-xs leading-\[1\.4\] text-amber-700 dark:text-amber-300">/,
-      errorCode
-    );
+    assert.match(html, /<p class="mt-1 px-1 text-xs leading-\[1\.4\] text-amber">/, errorCode);
     const reason = `role="alert">onboarding\\.rehaul\\.provider\\.unverified\\(onboarding\\.rehaul\\.provider\\.errors\\.${errorCode}\\)<`;
     assert.match(html, new RegExp(reason), errorCode);
     assert.match(html, /<button type="button"[^>]*>common\.retry<\/button>/, errorCode);
   }
   assert.match(
     markup(Field, failed("credentialsRejected")),
-    /<p class="mt-1 px-1 text-xs leading-\[1\.4\] text-red-solid">/
+    /<p class="mt-1 px-1 text-xs leading-\[1\.4\] text-red">/
   );
 });

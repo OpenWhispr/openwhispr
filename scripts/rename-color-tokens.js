@@ -122,11 +122,13 @@ function renameColorTokens(source, counts = new Map()) {
     .replace(UTILITY, (match, prefix, token) => {
       if (NOT_COLORS.has(match)) return match;
       const renamed = renameUtility(prefix, token);
+      if (renamed === match) return match;
       count(match, renamed);
       return renamed;
     })
     .replace(VARIABLE, (match, token) => {
       const renamed = cssName(LEGACY_TOKENS[token]);
+      if (renamed === match) return match;
       count(match, renamed);
       return renamed;
     });

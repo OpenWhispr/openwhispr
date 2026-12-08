@@ -29,7 +29,7 @@ export default function OptionCard({
         "border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-1 focus-visible:ring-offset-surface-primary",
         selected
           ? "bg-brand-solid/5 border-brand-solid/40 dark:bg-brand-solid/10 dark:border-brand-solid/30"
-          : "bg-surface-secondary border-default hover:bg-surface-primary hover:border-hover",
+          : "bg-surface-secondary border-default hover:bg-surface-tertiary/60 hover:border-hover",
         disabled && "cursor-not-allowed border-default bg-surface-secondary text-secondary"
       )}
     >

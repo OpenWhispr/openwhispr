@@ -54,7 +54,7 @@ const buttonVariants = cva(
           "shadow-sm",
           "hover:bg-surface-secondary hover:border-hover",
           "active:scale-[0.985]",
-          "dark:bg-surface-tertiary/90 dark:border-hover dark:hover:bg-surface-tertiary",
+          "dark:bg-surface-tertiary/90 dark:hover:bg-surface-tertiary",
           "transition-[background-color,border-color,color,transform] duration-200 ease-out",
         ].join(" "),
 
@@ -73,25 +73,21 @@ const buttonVariants = cva(
           "relative font-medium",
           "text-primary bg-surface-secondary",
           "border border-default/70",
-          "hover:bg-surface-secondary",
+          "hover:bg-surface-tertiary",
           "active:scale-[0.98]",
-          "dark:text-primary/90 dark:bg-text-primary/8 dark:border-text-primary/10 dark:hover:bg-text-primary/12",
+          "dark:bg-text-primary/8 dark:border-text-primary/10 dark:hover:bg-text-primary/12",
         ].join(" "),
 
         // Ghost — uses design tokens
-        ghost: [
-          "font-medium",
-          "text-primary",
-          "hover:bg-surface-secondary",
-          "active:scale-[0.98]",
-          "dark:text-primary/90 dark:hover:bg-text-primary/8",
-        ].join(" "),
+        ghost: ["font-medium", "text-primary", "hover:bg-state-hover", "active:scale-[0.98]"].join(
+          " "
+        ),
 
         // Link — uses design tokens
         link: [
           "font-medium",
-          "text-brand-solid",
-          "hover:text-brand-solid/80 hover:underline",
+          "text-brand",
+          "hover:text-brand/80 hover:underline",
           "underline-offset-4",
         ].join(" "),
 

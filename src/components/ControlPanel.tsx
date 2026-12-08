@@ -1388,8 +1388,8 @@ export default function ControlPanel({
                 <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 mb-3")}>
                   <div className="rounded-lg border border-amber bg-amber-surface p-3">
                     <div className="flex items-start gap-3">
-                      <div className="shrink-0 w-8 h-8 rounded-md bg-amber-surface flex items-center justify-center">
-                        <AlertTriangle size={16} className="text-amber" />
+                      <div className="shrink-0 w-8 h-8 rounded-md bg-amber-solid/15 flex items-center justify-center">
+                        <AlertTriangle size={16} className="text-amber-solid" />
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="text-xs font-medium text-amber mb-0.5">
@@ -1418,8 +1418,8 @@ export default function ControlPanel({
                 <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 mb-3")}>
                   <div className="rounded-lg border border-amber bg-amber-surface p-3">
                     <div className="flex items-start gap-3">
-                      <div className="shrink-0 w-8 h-8 rounded-md bg-amber-surface flex items-center justify-center">
-                        <AlertTriangle size={16} className="text-amber" />
+                      <div className="shrink-0 w-8 h-8 rounded-md bg-amber-solid/15 flex items-center justify-center">
+                        <AlertTriangle size={16} className="text-amber-solid" />
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="text-xs font-medium text-amber mb-0.5">

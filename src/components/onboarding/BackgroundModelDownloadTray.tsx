@@ -599,7 +599,7 @@ export default function BackgroundModelDownloadTray({
             </div>
             {download.error ? (
               <div>
-                <p className="truncate text-[0.625rem] text-red-solid" title={download.error}>
+                <p className="truncate text-[0.625rem] text-red" title={download.error}>
                   {download.error}
                 </p>
                 {isPendingLocalModel(download.id) && (
@@ -626,7 +626,7 @@ export default function BackgroundModelDownloadTray({
               aria-label={t("onboarding.rehaul.localSetup.retryRow", {
                 row: downloadDisplay(download).name,
               })}
-              className="shrink-0 rounded-full px-1 text-xs font-medium text-brand-solid transition-opacity hover:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/30"
+              className="shrink-0 rounded-full px-1 text-xs font-medium text-brand transition-opacity hover:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/30"
             >
               {t("onboarding.rehaul.localSetup.retry")}
             </button>

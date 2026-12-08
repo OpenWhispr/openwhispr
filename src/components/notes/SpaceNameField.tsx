@@ -15,7 +15,7 @@ const BOX_EDITABLE_CLASS =
 const TILE_CLASS = "flex size-[38px] shrink-0 items-center justify-center rounded-xl";
 const TILE_EDITABLE_CLASS =
   "outline-none transition-colors hover:bg-text-primary/10 focus-visible:ring-2 focus-visible:ring-brand-solid/20 " +
-  "data-[state=open]:bg-text-primary/10 dark:hover:bg-text-primary/10";
+  "data-[state=open]:bg-text-primary/10";
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 

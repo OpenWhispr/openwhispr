@@ -686,7 +686,7 @@ export function HotkeyInput({
               ? "bg-surface-secondary/30 border-default cursor-not-allowed opacity-50"
               : isCapturing
                 ? "bg-brand-solid/5 border-brand-solid/30 shadow-[0_0_0_2px_rgba(37,99,212,0.1)]"
-                : "bg-surface-secondary border-default hover:border-hover hover:bg-surface-primary"
+                : "bg-surface-secondary border-default hover:border-hover hover:bg-surface-tertiary/60"
           }
         `}
       >
@@ -793,7 +793,7 @@ export function HotkeyInput({
             ? "bg-surface-secondary/30 border-default cursor-not-allowed opacity-50"
             : isCapturing
               ? "bg-brand-solid/5 border-brand-solid/30 shadow-[0_0_0_2px_rgba(37,99,212,0.1)]"
-              : "bg-surface-secondary border-default hover:border-hover hover:bg-surface-primary"
+              : "bg-surface-secondary border-default hover:border-hover hover:bg-surface-tertiary/60"
         }
       `}
     >

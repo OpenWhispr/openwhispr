@@ -1339,7 +1339,7 @@ export default function NoteEditor({
             >
               <div
                 ref={segmentContainerRef}
-                className="relative flex shrink-0 items-center rounded-full bg-surface-tertiary p-0.5 dark:bg-surface-primary"
+                className="relative flex shrink-0 items-center rounded-full bg-surface-tertiary p-0.5 dark:bg-surface-secondary"
               >
                 <div
                   className="pointer-events-none absolute top-0.5 left-0 rounded-full bg-surface-primary shadow-sm transition-[width,height,transform,opacity] duration-200 ease-out dark:bg-surface-tertiary"
@@ -1517,10 +1517,7 @@ export default function NoteEditor({
         {connectionStartStatus === "failed" && showsConnectionFailure && (
           <div className="h-8 mt-2 shrink-0 border-y border-amber-solid/20 bg-amber-solid/8 dark:bg-amber-solid/10">
             <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex h-full items-center gap-2 px-5")}>
-              <AlertTriangle
-                aria-hidden="true"
-                className="w-3 h-3 shrink-0 text-amber-solid"
-              />
+              <AlertTriangle aria-hidden="true" className="w-3 h-3 shrink-0 text-amber-solid" />
               <p
                 role="alert"
                 title={t("notes.editor.connectionStartFailed")}
@@ -1554,7 +1551,7 @@ export default function NoteEditor({
           (recordingRefusal === "disabled" || recordingChoiceRefusal) && (
             <div className="h-8 mt-2 shrink-0 border-y border-amber-solid/20 bg-amber-solid/8 dark:bg-amber-solid/10">
               <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex h-full items-center gap-2 px-5")}>
-                <AlertTriangle aria-hidden="true" className="w-3 h-3 shrink-0 text-amber" />
+                <AlertTriangle aria-hidden="true" className="w-3 h-3 shrink-0 text-amber-solid" />
                 <p role="status" className="text-[11px] text-amber flex-1 truncate">
                   {t(recordingChoiceRefusal?.messageKey ?? MEETING_RECORDING_REFUSAL_KEYS.disabled)}
                 </p>

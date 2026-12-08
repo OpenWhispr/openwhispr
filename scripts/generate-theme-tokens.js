@@ -12,7 +12,7 @@ const path = require("path");
 const SOURCE = path.join(__dirname, "..", "design", "tokens", "colors.json");
 const OUTPUT = path.join(__dirname, "..", "src", "styles", "theme-tokens.css");
 
-const cssName = (figmaName) => `--color-${figmaName.replace("/", "-")}`;
+const cssName = (figmaName) => `--color-${figmaName.replaceAll("/", "-")}`;
 
 // The property-scoped Tailwind namespaces a Figma variable is also reachable from.
 function shortNames(figmaName) {

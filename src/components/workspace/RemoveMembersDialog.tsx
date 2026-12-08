@@ -316,7 +316,7 @@ export function RemoveMembersDialog({
                 disabled={busy || managedRefusal}
                 className={cn(
                   PICKER_TRIGGER,
-                  "bg-text-primary/4 dark:bg-surface-secondary dark:hover:bg-surface-primary"
+                  "bg-text-primary/4 dark:bg-surface-tertiary dark:hover:bg-text-primary/15"
                 )}
               >
                 {newOwner ? (

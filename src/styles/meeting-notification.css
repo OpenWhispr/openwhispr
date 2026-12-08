@@ -257,7 +257,7 @@
   padding: 5px 8px;
   font-size: 10px;
   line-height: 1.5;
-  color: var(--color-red-solid);
+  color: var(--color-red-text);
 }
 @media (prefers-reduced-motion: reduce) {
   .meeting-folder-trigger svg {

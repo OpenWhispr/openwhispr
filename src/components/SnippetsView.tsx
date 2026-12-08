@@ -67,7 +67,7 @@ function SnippetVariableChips({
             <button
               type="button"
               onClick={() => insert(token)}
-              className="rounded border border-default/70 bg-surface-secondary/40 px-1 py-px font-mono text-[10px] leading-tight text-secondary/80 transition-colors hover:border-brand-solid/40 hover:text-primary active:bg-surface-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand-solid/50 dark:border-white/10"
+              className="rounded border border-default/70 bg-surface-secondary/40 px-1 py-px font-mono text-[10px] leading-tight text-secondary/80 transition-colors hover:border-brand-solid/40 hover:text-primary active:bg-surface-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand-solid/50"
             >
               {token}
             </button>

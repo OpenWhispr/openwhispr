@@ -78,7 +78,7 @@ export default function SettingsWorkspaceFrame({
       {stale && (
         <div
           role="status"
-          className={`flex items-center gap-3 rounded-lg border border-default/70 dark:border-default/70 bg-surface-primary/50 dark:bg-surface-primary/50 px-3 py-2${fill ? " mb-4 shrink-0" : ""}`}
+          className={`flex items-center gap-3 rounded-lg border border-default/70 bg-surface-primary/50 px-3 py-2${fill ? " mb-4 shrink-0" : ""}`}
         >
           <p className="flex-1 text-xs text-secondary">{t("settingsPage.workspace.staleList")}</p>
           {retryButton}

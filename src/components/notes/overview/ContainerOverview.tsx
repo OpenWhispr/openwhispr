@@ -266,13 +266,13 @@ export function ContainerOverview({
               <button
                 key={subfolder.id}
                 onClick={() => navigateToContainer(subfolder.space_id, subfolder.id)}
-                className="w-full flex items-center gap-3 px-2 py-2 -mx-2 rounded-md text-start hover:bg-text-primary/4 dark:hover:bg-white/4 transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/30"
+                className="w-full flex items-center gap-3 px-2 py-2 -mx-2 rounded-md text-start hover:bg-text-primary/4 transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/30"
               >
                 <ContainerIcon space={space} folder={subfolder} />
                 <span dir="auto" className="text-[13px] text-primary/85 truncate flex-1">
                   {defaultFolderDisplayName(subfolder, t)}
                 </span>
-                <span className="text-[11px] text-primary/45 dark:text-primary/45 shrink-0 tabular-nums">
+                <span className="text-[11px] text-primary/45 shrink-0 tabular-nums">
                   {t("notes.spaces.noteCount", { count: folderCounts[subfolder.id] ?? 0 })}
                 </span>
               </button>

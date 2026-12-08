@@ -63,7 +63,7 @@ export default function CreatorLinkField(): ReactElement | null {
             </button>
           )}
           {state.error && (
-            <p id={`${id}-error`} role="alert" className="text-xs text-red-solid">
+            <p id={`${id}-error`} role="alert" className="text-xs text-red">
               {t(`affiliate.${state.error}`)}
             </p>
           )}

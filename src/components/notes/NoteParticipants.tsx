@@ -280,11 +280,11 @@ export default function NoteParticipants({
                   email={p.email}
                   displayName={p.displayName}
                   size={18}
-                  className="ring-1 ring-surface-tertiary dark:ring-surface-primary"
+                  className="ring-1 ring-surface-secondary"
                 />
               ))}
               {localParticipants.length > MAX_STACKED_AVATARS && (
-                <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-surface-primary px-0.5 text-[9px] font-medium tabular-nums text-primary/70 ring-1 ring-surface-tertiary dark:bg-surface-tertiary dark:ring-surface-primary">
+                <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-surface-primary px-0.5 text-[9px] font-medium tabular-nums text-primary/70 ring-1 ring-surface-secondary dark:bg-surface-tertiary">
                   +{localParticipants.length - MAX_STACKED_AVATARS}
                 </span>
               )}

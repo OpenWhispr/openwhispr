@@ -12,7 +12,8 @@ export function SubmitArrowButton({ label, disabled }: { label: string; disabled
       title={label}
       className={cn(
         ROUND_BUTTON,
-        !disabled && "bg-brand-solid text-on-solid hover:bg-brand-solid hover:brightness-110"
+        !disabled &&
+          "bg-brand-solid text-on-solid hover:bg-brand-solid hover:brightness-110 dark:bg-brand-solid dark:hover:bg-brand-solid"
       )}
     >
       <ArrowUp size={16} />

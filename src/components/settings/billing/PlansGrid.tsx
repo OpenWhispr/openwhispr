@@ -132,7 +132,7 @@ const CONTACT_SALES: EnterpriseCardAction = { kind: "contactSales", ownerName: n
 const CARD_BUTTON = "h-8 w-full py-0";
 // WorkspacePlanActionButton is a ui Button; these turn it into the secondary pill.
 const WORKSPACE_ACTION_PILL =
-  "h-8 w-full bg-surface-tertiary px-4 text-xs font-medium text-secondary hover:bg-surface-tertiary hover:text-primary dark:text-secondary dark:hover:bg-surface-tertiary";
+  "h-8 w-full bg-surface-tertiary px-4 text-xs font-medium text-secondary hover:bg-text-primary/15 hover:text-primary";
 
 function PlanCard({
   plan,
@@ -190,10 +190,7 @@ function PlanCard({
 
 function PlanLabel({ children }: { children: string }): ReactElement {
   return (
-    <p
-      dir="auto"
-      className="flex h-8 items-center justify-center text-xs font-medium text-brand-solid"
-    >
+    <p dir="auto" className="flex h-8 items-center justify-center text-xs font-medium text-brand">
       {children}
     </p>
   );

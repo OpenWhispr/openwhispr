@@ -80,9 +80,7 @@ export function IntegrationsNav({
                     size={15}
                     className={cn(
                       "shrink-0 transition-colors duration-150",
-                      isActive
-                        ? "text-brand-solid"
-                        : "text-primary/60 group-hover:text-primary/85 dark:text-primary/60"
+                      isActive ? "text-brand-solid" : "text-primary/60 group-hover:text-primary/85"
                     )}
                   />
                   <span

@@ -197,7 +197,7 @@ function PeopleBody({
           </p>
         </div>
         {showAdd && (
-          <div className={cn(SPLIT_PILL, "bg-surface-secondary dark:bg-surface-primary")}>
+          <div className={cn(SPLIT_PILL, "bg-surface-secondary")}>
             <button
               type="button"
               // A tooltip rather than an aria-label, so the accessible name stays the visible "Add"
@@ -239,7 +239,7 @@ function PeopleBody({
       <div className="mt-8 flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div
           role="tablist"
-          className="flex items-center gap-2 rounded-full bg-surface-secondary p-1 dark:bg-surface-primary"
+          className="flex items-center gap-2 rounded-full bg-surface-secondary p-1"
         >
           {visibleTabs.map((id) => {
             const Icon = TAB_ICONS[id];
@@ -280,7 +280,7 @@ function PeopleBody({
               onKeyDown={handleSearchKeyDown}
               // Lets the Settings dialog hold its own Escape while there is a query to clear.
               {...{ [ESCAPE_CLEARS_ATTRIBUTE]: searchQuery ? "" : undefined }}
-              className="h-[34px] rounded-full border-default bg-surface-secondary ps-9 pe-8 py-1.5 focus-visible:border-brand-solid dark:border-default dark:bg-surface-primary dark:focus-visible:border-brand-solid [&::-webkit-search-cancel-button]:appearance-none"
+              className="h-[34px] rounded-full border-default bg-surface-secondary ps-9 pe-8 py-1.5 focus-visible:border-brand-solid [&::-webkit-search-cancel-button]:appearance-none"
             />
             {searchQuery && (
               <button

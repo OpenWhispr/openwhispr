@@ -2656,7 +2656,7 @@ export default function SettingsPage({
                         </DialogHeader>
                         {switchPreview && (
                           <div className="rounded-lg border border-default/70 dark:border-default/60 overflow-hidden">
-                            <div className="flex justify-between items-center px-3 py-2.5 bg-surface-secondary/40 dark:bg-surface-primary/50">
+                            <div className="flex justify-between items-center px-3 py-2.5 bg-surface-secondary/40">
                               <span className="text-xs text-secondary">
                                 {switchPreview.immediateAmount < 0
                                   ? t("settingsPage.account.pricing.confirmSwitch.accountCredit")
@@ -2792,7 +2792,7 @@ export default function SettingsPage({
                     label={t("settingsPage.general.appearance.theme")}
                     description={t("settingsPage.general.appearance.themeDescription")}
                   >
-                    <div className="inline-flex items-center gap-px p-0.5 bg-surface-secondary/60 dark:bg-surface-primary rounded-md">
+                    <div className="inline-flex items-center gap-px p-0.5 bg-surface-secondary/60 rounded-md">
                       {(
                         [
                           {
