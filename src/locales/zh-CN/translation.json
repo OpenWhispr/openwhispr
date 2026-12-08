@@ -753,7 +753,8 @@
       "failedCtaAiSettings": "请在设置中检查语音助手模型",
       "editFailedTranscriptKept": "未应用编辑 · 已保留转录文本",
       "failedLimitReached": "已达每日限额",
-      "failedOffline": "离线",
+      "failedConnection": "无法连接到互联网。请检查网络连接后重试。",
+      "failedConnectionRetry": "无法连接到互联网。录音已保存，恢复联网后可以重试。",
       "clearAll": "全部清除",
       "clearAllTitle": "清除所有转录",
       "clearAllDescription": "你的历史记录中的所有转录、其音频文件和 Insights 统计数据都将从此设备和你的账户中永久删除。",
@@ -1086,6 +1087,7 @@
       "errorDescriptions": {
         "sessionExpired": "OpenWhispr Cloud 会话不可用。请到「设置」中重新登录。",
         "offline": "你目前离线。云端转录需要互联网连接。",
+        "connectionLost": "无法连接到互联网。请检查网络连接后重试。",
         "dailyLimitReached": "已达今日转录上限。请明天再试或升级你的套餐。",
         "cloudLimitReachedSaved": "你的录音已保存在历史记录中。升级即可转录。",
         "providerRateLimited": "你的转录服务商限制了请求频率。请稍候再试。",

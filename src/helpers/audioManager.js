@@ -210,6 +210,7 @@ import {
   MAX_SHARED_KEYTERMS,
 } from "../utils/snippets";
 import { sanitizeElevenLabsKeyterms } from "../utils/elevenLabsKeyterms.js";
+import { CONNECTION_LOST_CODE, isConnectionLostMessage } from "../utils/connectionLost.js";
 import { SCRIBE_SILENCE_MARKER } from "../utils/scribeSilence.js";
 import { normalizeAgentSelectionContext } from "../utils/agentSelectionContext";
 import { getAgentName } from "../utils/agentName";
@@ -5483,7 +5484,9 @@ class AudioManager {
         {
           status: "failed",
           errorMessage,
-          errorCode,
+          // A dropped connection saves only a bare network name; tag it so history explains it.
+          errorCode:
+            errorCode || (isConnectionLostMessage(errorMessage) ? CONNECTION_LOST_CODE : null),
           routeKind: this.translationRequested ? "translation" : null,
           ...(clientTranscriptionId ? { clientTranscriptionId } : {}),
           ...(metadata?.analyticsOccurredAt

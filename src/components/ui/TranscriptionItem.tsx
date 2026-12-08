@@ -26,6 +26,7 @@ import type {
 import { cn } from "../lib/utils";
 import { getCachedPlatform, showInFolderLabelKey } from "../../utils/platform";
 import { formatMmSs } from "../../utils/formatDuration";
+import { CONNECTION_LOST_CODE, isConnectionLostMessage } from "../../utils/connectionLost.js";
 
 const platform = getCachedPlatform();
 
@@ -107,12 +108,21 @@ export default function TranscriptionItem({
     errorCode === "MODEL_NOT_AVAILABLE" ||
     errorCode === "CUSTOM_ENDPOINT_INVALID";
   const isLimitError = errorCode === "LIMIT_REACHED";
-  const isOfflineError = errorCode === "OFFLINE";
+  // Rows saved before the code was recorded keep only the bare network name.
+  const isConnectionError =
+    errorCode === CONNECTION_LOST_CODE ||
+    (!errorCode && isConnectionLostMessage(item.error_message));
   // The saved message is English; show the translated one.
   const errorText =
     errorCode === "OPENROUTER_OUT_OF_CREDITS"
       ? t("hooks.audioRecording.errorDescriptions.openRouterOutOfCredits")
-      : item.error_message;
+      : isConnectionError
+        ? t(
+            hasAudio
+              ? "controlPanel.history.failedConnectionRetry"
+              : "controlPanel.history.failedConnection"
+          )
+        : item.error_message;
 
   const retryLabel = t(
     item.route_kind === "translation"
@@ -278,11 +288,6 @@ export default function TranscriptionItem({
               {isLimitError && (
                 <p className="mt-1 text-xs text-secondary">
                   {t("controlPanel.history.failedLimitReached")}
-                </p>
-              )}
-              {isOfflineError && (
-                <p className="mt-1 text-xs text-secondary">
-                  {t("controlPanel.history.failedOffline")}
                 </p>
               )}
             </div>

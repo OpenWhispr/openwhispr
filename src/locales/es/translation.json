@@ -762,7 +762,8 @@
       "failedCtaAiSettings": "Revisa el modelo del Asistente de voz en Configuración",
       "editFailedTranscriptKept": "Edición no aplicada · transcripción guardada",
       "failedLimitReached": "Límite diario alcanzado",
-      "failedOffline": "Sin conexión",
+      "failedConnection": "No se pudo conectar a internet. Revisa tu conexión e inténtalo de nuevo.",
+      "failedConnectionRetry": "No se pudo conectar a internet. Tu grabación está guardada, así que puedes reintentarlo cuando vuelvas a tener conexión.",
       "clearAll": "Borrar todo",
       "clearAllTitle": "Borrar todas las transcripciones",
       "clearAllDescription": "Todas las transcripciones de tu historial, sus archivos de audio y los recuentos de Insights se eliminarán permanentemente de este dispositivo y de tu cuenta.",
@@ -1086,6 +1087,7 @@
       "errorDescriptions": {
         "sessionExpired": "Tu sesión de OpenWhispr Cloud no está disponible. Vuelve a iniciar sesión desde Ajustes.",
         "offline": "Estás sin conexión. La transcripción en la nube requiere conexión a Internet.",
+        "connectionLost": "No se pudo conectar a internet. Revisa tu conexión e inténtalo de nuevo.",
         "dailyLimitReached": "Has alcanzado el límite de transcripción de hoy. Inténtalo mañana o mejora tu plan.",
         "cloudLimitReachedSaved": "Tu grabación se guardó en el historial. Mejora tu plan para transcribirla.",
         "providerRateLimited": "Tu proveedor de transcripción limitó la solicitud. Espera un momento e inténtalo de nuevo.",
