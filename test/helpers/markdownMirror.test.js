@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const Module = require("node:module");
+const { dirLinkType, needsSymlinks } = require("./harness/symlinks");
 
 const originalLoad = Module._load;
 
@@ -105,7 +106,7 @@ test("writes reject a symlinked folder that resolves outside the mirror", (t) =>
   const outsidePath = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-markdown-outside-"));
   t.after(() => fs.rmSync(basePath, { recursive: true, force: true }));
   t.after(() => fs.rmSync(outsidePath, { recursive: true, force: true }));
-  fs.symlinkSync(outsidePath, path.join(basePath, "linked"), "dir");
+  fs.symlinkSync(outsidePath, path.join(basePath, "linked"), dirLinkType);
 
   markdownMirror.init(basePath);
   markdownMirror.writeNote({ id: 16, title: "Escaped", content: "Body" }, "linked");
@@ -114,7 +115,7 @@ test("writes reject a symlinked folder that resolves outside the mirror", (t) =>
   assert.equal(markdownMirror.getFolderPath("linked"), null);
 });
 
-test("writes reject a symlinked note file without changing its target", (t) => {
+test("writes reject a symlinked note file without changing its target", needsSymlinks, (t) => {
   const basePath = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-markdown-mirror-"));
   const outsidePath = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-markdown-outside-"));
   t.after(() => fs.rmSync(basePath, { recursive: true, force: true }));
@@ -562,7 +563,7 @@ test("a nested level that is a link out of the mirror isn't written through", (t
   const outsidePath = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-markdown-outside-"));
   t.after(() => fs.rmSync(outsidePath, { recursive: true, force: true }));
   fs.mkdirSync(path.join(basePath, "Workspaces"));
-  fs.symlinkSync(outsidePath, path.join(basePath, "Workspaces", "Acme"), "dir");
+  fs.symlinkSync(outsidePath, path.join(basePath, "Workspaces", "Acme"), dirLinkType);
 
   markdownMirror.writeNote(
     { id: 56, title: "Escaped", content: "Body" },
@@ -1041,7 +1042,7 @@ test("recorded cleanup never follows a replaced ancestor directory", (t) => {
     const externalFile = path.join(moved, "Team", `${note.id}-plan.md`);
     if (edited) fs.appendFileSync(externalFile, "\nmy external edit");
     const before = fs.readFileSync(externalFile, "utf8");
-    fs.symlinkSync(moved, original, "dir");
+    fs.symlinkSync(moved, original, dirLinkType);
 
     markdownMirror.deleteNote(note.id);
     markdownMirror.removeVacatedDirs();
@@ -1062,7 +1063,7 @@ test("a cached old-layout path is not cleaned through a replaced ancestor", (t) 
   t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
   const moved = path.join(outside, "General");
   fs.renameSync(oldDir, moved);
-  fs.symlinkSync(moved, oldDir, "dir");
+  fs.symlinkSync(moved, oldDir, dirLinkType);
 
   markdownMirror.deleteNote(903, { id: 903, title: "Plan", content: "Body" });
 
@@ -1070,27 +1071,31 @@ test("a cached old-layout path is not cleaned through a replaced ancestor", (t) 
 });
 
 for (const collisionKind of ["file", "symlink"]) {
-  test(`an existing temporary ${collisionKind} is never overwritten or removed`, (t) => {
-    const basePath = tempMirror(t);
-    const dir = path.join(basePath, "Private notes");
-    fs.mkdirSync(dir);
-    const target = path.join(dir, "904-plan.md");
-    const outside = path.join(basePath, "external.txt");
-    fs.writeFileSync(outside, "my external file");
-    const temporary = `${target}.${process.pid}.tmp`;
-    if (collisionKind === "symlink") fs.symlinkSync(outside, temporary);
-    else fs.writeFileSync(temporary, "my temporary file");
+  test(
+    `an existing temporary ${collisionKind} is never overwritten or removed`,
+    collisionKind === "symlink" ? needsSymlinks : {},
+    (t) => {
+      const basePath = tempMirror(t);
+      const dir = path.join(basePath, "Private notes");
+      fs.mkdirSync(dir);
+      const target = path.join(dir, "904-plan.md");
+      const outside = path.join(basePath, "external.txt");
+      fs.writeFileSync(outside, "my external file");
+      const temporary = `${target}.${process.pid}.tmp`;
+      if (collisionKind === "symlink") fs.symlinkSync(outside, temporary);
+      else fs.writeFileSync(temporary, "my temporary file");
 
-    write({ id: 904, title: "Plan", content: "Body" }, "Private notes");
+      write({ id: 904, title: "Plan", content: "Body" }, "Private notes");
 
-    assert.equal(fs.readFileSync(outside, "utf8"), "my external file");
-    assert.match(fs.readFileSync(target, "utf8"), /Body$/);
-    assert.equal(fs.lstatSync(temporary).isSymbolicLink(), collisionKind === "symlink");
-    assert.equal(
-      fs.readFileSync(temporary, "utf8"),
-      collisionKind === "symlink" ? "my external file" : "my temporary file"
-    );
-  });
+      assert.equal(fs.readFileSync(outside, "utf8"), "my external file");
+      assert.match(fs.readFileSync(target, "utf8"), /Body$/);
+      assert.equal(fs.lstatSync(temporary).isSymbolicLink(), collisionKind === "symlink");
+      assert.equal(
+        fs.readFileSync(temporary, "utf8"),
+        collisionKind === "symlink" ? "my external file" : "my temporary file"
+      );
+    }
+  );
 }
 
 for (const folder of ["Workspaces", ".archive"]) {
@@ -1451,29 +1456,33 @@ test("a save whose close fails gets the file's previous content back", (t) => {
   assert.equal(fs.readFileSync(filePath, "utf8"), before);
 });
 
-test("a dangling link at a note's path is refused even where links can be followed", (t) => {
-  const basePath = tempMirror(t);
-  const outsidePath = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-markdown-outside-"));
-  t.after(() => fs.rmSync(outsidePath, { recursive: true, force: true }));
-  const dir = path.join(basePath, "Private notes");
-  fs.mkdirSync(dir);
-  const outsideTarget = path.join(outsidePath, "created-through-link.md");
-  fs.symlinkSync(outsideTarget, path.join(dir, "99-linked.md"));
-  // Windows has no O_NOFOLLOW, so the open would follow the link.
-  const realOpen = fs.openSync;
-  t.mock.method(fs, "openSync", (target, flags, mode) =>
-    realOpen(
-      target,
-      typeof flags === "number" ? flags & ~(fs.constants.O_NOFOLLOW ?? 0) : flags,
-      mode
-    )
-  );
+test(
+  "a dangling link at a note's path is refused even where links can be followed",
+  needsSymlinks,
+  (t) => {
+    const basePath = tempMirror(t);
+    const outsidePath = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-markdown-outside-"));
+    t.after(() => fs.rmSync(outsidePath, { recursive: true, force: true }));
+    const dir = path.join(basePath, "Private notes");
+    fs.mkdirSync(dir);
+    const outsideTarget = path.join(outsidePath, "created-through-link.md");
+    fs.symlinkSync(outsideTarget, path.join(dir, "99-linked.md"));
+    // Windows has no O_NOFOLLOW, so the open would follow the link.
+    const realOpen = fs.openSync;
+    t.mock.method(fs, "openSync", (target, flags, mode) =>
+      realOpen(
+        target,
+        typeof flags === "number" ? flags & ~(fs.constants.O_NOFOLLOW ?? 0) : flags,
+        mode
+      )
+    );
 
-  write({ id: 99, title: "Linked", content: "Body" }, "Private notes");
-  t.mock.restoreAll();
+    write({ id: 99, title: "Linked", content: "Body" }, "Private notes");
+    t.mock.restoreAll();
 
-  assert.equal(fs.existsSync(outsideTarget), false);
-});
+    assert.equal(fs.existsSync(outsideTarget), false);
+  }
+);
 
 for (const name of ["- Design", "true", "null", "2026-11-12", "123", "line\u0001one"]) {
   test(`workspace and space metadata round-trip as YAML strings: ${JSON.stringify(name)}`, (t) => {
@@ -1515,23 +1524,27 @@ for (const title of ["A".repeat(1000), "界".repeat(400)]) {
 }
 
 for (const operation of ["save", "delete"]) {
-  test(`preserving an external edit on ${operation} keeps dangling symlinks`, (t) => {
-    const basePath = tempMirror(t);
-    const note = { id: 922, title: "Plan", content: "Body" };
-    write(note, "Private notes");
-    const notePath = markdownMirror.getNotePath(note.id);
-    fs.appendFileSync(notePath, "\nmy external edit");
-    const keptPath = path.join(basePath, "Private notes", "edited-922-plan.md");
-    fs.symlinkSync("unavailable.md", keptPath, "file");
-    if (operation === "save") write({ ...note, content: "Updated" }, "Private notes");
-    else markdownMirror.deleteNote(note.id, note);
-    assert.equal(fs.lstatSync(keptPath).isSymbolicLink(), true);
-    assert.equal(fs.readlinkSync(keptPath), "unavailable.md");
-    assert.match(
-      fs.readFileSync(path.join(basePath, "Private notes", "edited-2-922-plan.md"), "utf8"),
-      /my external edit$/
-    );
-  });
+  test(
+    `preserving an external edit on ${operation} keeps dangling symlinks`,
+    needsSymlinks,
+    (t) => {
+      const basePath = tempMirror(t);
+      const note = { id: 922, title: "Plan", content: "Body" };
+      write(note, "Private notes");
+      const notePath = markdownMirror.getNotePath(note.id);
+      fs.appendFileSync(notePath, "\nmy external edit");
+      const keptPath = path.join(basePath, "Private notes", "edited-922-plan.md");
+      fs.symlinkSync("unavailable.md", keptPath, "file");
+      if (operation === "save") write({ ...note, content: "Updated" }, "Private notes");
+      else markdownMirror.deleteNote(note.id, note);
+      assert.equal(fs.lstatSync(keptPath).isSymbolicLink(), true);
+      assert.equal(fs.readlinkSync(keptPath), "unavailable.md");
+      assert.match(
+        fs.readFileSync(path.join(basePath, "Private notes", "edited-2-922-plan.md"), "utf8"),
+        /my external edit$/
+      );
+    }
+  );
 }
 
 test("retitling a note onto its own unchanged transcript keeps only the new pair", (t) => {
@@ -1875,20 +1888,24 @@ test("a relocated folder retains ownership and refreshes metadata after interrup
 });
 
 for (const destination of ["file", "symlink"]) {
-  test(`a whole-folder move refuses a ${destination} destination`, (t) => {
-    const basePath = tempMirror(t);
-    const note = { id: 992, title: "Plan", content: "Body" };
-    const before = placement("Private notes", "General");
-    const after = placement("Private notes", "Archive");
-    markdownMirror.writeNote(note, before);
-    const target = path.join(basePath, ...after.segments);
-    if (destination === "file") fs.writeFileSync(target, "user file");
-    else fs.symlinkSync("unavailable", target, "dir");
-    assert.equal(markdownMirror.relocateFolderDir("Private notes/General", after, 993), false);
-    assert.ok(fs.readFileSync(markdownMirror.getNotePath(note.id), "utf8").endsWith("Body"));
-    if (destination === "file") assert.equal(fs.readFileSync(target, "utf8"), "user file");
-    else assert.equal(fs.readlinkSync(target), "unavailable");
-  });
+  test(
+    `a whole-folder move refuses a ${destination} destination`,
+    destination === "symlink" ? needsSymlinks : {},
+    (t) => {
+      const basePath = tempMirror(t);
+      const note = { id: 992, title: "Plan", content: "Body" };
+      const before = placement("Private notes", "General");
+      const after = placement("Private notes", "Archive");
+      markdownMirror.writeNote(note, before);
+      const target = path.join(basePath, ...after.segments);
+      if (destination === "file") fs.writeFileSync(target, "user file");
+      else fs.symlinkSync("unavailable", target, "dir");
+      assert.equal(markdownMirror.relocateFolderDir("Private notes/General", after, 993), false);
+      assert.ok(fs.readFileSync(markdownMirror.getNotePath(note.id), "utf8").endsWith("Body"));
+      if (destination === "file") assert.equal(fs.readFileSync(target, "utf8"), "user file");
+      else assert.equal(fs.readlinkSync(target), "unavailable");
+    }
+  );
 }
 
 test("a file recreated at a relocated note's old path is preserved during metadata refresh", (t) => {

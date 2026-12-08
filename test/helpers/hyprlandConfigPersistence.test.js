@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const Module = require("node:module");
+const { needsSymlinks } = require("./harness/symlinks");
 
 const load = Module._load;
 let Manager;
@@ -60,34 +61,38 @@ for (const [name, loader] of [
     }));
 }
 
-test("replaces the main config atomically through a symlink, preserving its target mode", () =>
-  fixture((manager, config, dir) => {
-    const target = path.join(dir, "chezmoi-source.lua");
-    const original = "-- keep user settings\nreturn {}\n";
-    fs.writeFileSync(target, original, { mode: 0o640 });
-    const realTarget = fs.realpathSync(target);
-    fs.symlinkSync(target, config.path);
-    let replacements = 0;
-    const rename = fs.renameSync;
-    fs.renameSync = (from, to) => {
-      if (to === realTarget) {
-        replacements++;
-        assert.equal(fs.readFileSync(target, "utf8"), original);
-        assert.match(fs.readFileSync(from, "utf8"), /pcall\(require,/);
+test(
+  "replaces the main config atomically through a symlink, preserving its target mode",
+  needsSymlinks,
+  () =>
+    fixture((manager, config, dir) => {
+      const target = path.join(dir, "chezmoi-source.lua");
+      const original = "-- keep user settings\nreturn {}\n";
+      fs.writeFileSync(target, original, { mode: 0o640 });
+      const realTarget = fs.realpathSync(target);
+      fs.symlinkSync(target, config.path);
+      let replacements = 0;
+      const rename = fs.renameSync;
+      fs.renameSync = (from, to) => {
+        if (to === realTarget) {
+          replacements++;
+          assert.equal(fs.readFileSync(target, "utf8"), original);
+          assert.match(fs.readFileSync(from, "utf8"), /pcall\(require,/);
+        }
+        return rename(from, to);
+      };
+      try {
+        assert.equal(manager._ensureSourceInMainConfig(config), true);
+      } finally {
+        fs.renameSync = rename;
       }
-      return rename(from, to);
-    };
-    try {
-      assert.equal(manager._ensureSourceInMainConfig(config), true);
-    } finally {
-      fs.renameSync = rename;
-    }
-    assert.equal(replacements, 1);
-    assert.equal(fs.lstatSync(config.path).isSymbolicLink(), true);
-    assert.equal(fs.statSync(target).mode & 0o777, 0o640);
-    assert.equal(fs.readFileSync(target, "utf8").includes(original.split("\n")[0]), true);
-    assert.deepEqual(fs.readdirSync(dir).sort(), ["chezmoi-source.lua", "hyprland.lua"]);
-  }));
+      assert.equal(replacements, 1);
+      assert.equal(fs.lstatSync(config.path).isSymbolicLink(), true);
+      assert.equal(fs.statSync(target).mode & 0o777, 0o640);
+      assert.equal(fs.readFileSync(target, "utf8").includes(original.split("\n")[0]), true);
+      assert.deepEqual(fs.readdirSync(dir).sort(), ["chezmoi-source.lua", "hyprland.lua"]);
+    })
+);
 
 for (const [name, content] of [
   ["line comment", (p) => `-- require("${p}")\n`],
@@ -123,7 +128,7 @@ for (const [name, expression] of [
     }));
 }
 
-test("failed atomic replacement leaves the original target and symlink intact", () =>
+test("failed atomic replacement leaves the original target and symlink intact", needsSymlinks, () =>
   fixture((manager, config, dir) => {
     const target = path.join(dir, "source.lua");
     fs.writeFileSync(target, "-- unchanged\n", { mode: 0o600 });
@@ -140,14 +145,16 @@ test("failed atomic replacement leaves the original target and symlink intact", 
     assert.equal(fs.readFileSync(target, "utf8"), "-- unchanged\n");
     assert.equal(fs.lstatSync(config.path).isSymbolicLink(), true);
     assert.deepEqual(fs.readdirSync(dir).sort(), ["hyprland.lua", "source.lua"]);
-  }));
+  })
+);
 
-test("does not replace a dangling config symlink", () =>
+test("does not replace a dangling config symlink", needsSymlinks, () =>
   fixture((manager, config, dir) => {
     fs.symlinkSync(path.join(dir, "missing.lua"), config.path);
     assert.equal(manager._ensureSourceInMainConfig(config), false);
     assert.equal(fs.lstatSync(config.path).isSymbolicLink(), true);
-  }));
+  })
+);
 
 test("does not break a hard-linked config when a load directive is missing", () =>
   fixture((manager, config, dir) => {
@@ -159,20 +166,24 @@ test("does not break a hard-linked config when a load directive is missing", () 
     assert.equal(fs.readFileSync(config.path, "utf8"), "-- shared inode\n");
   }));
 
-test("repeating persistence leaves both an existing loader and unchanged managed binds untouched", () =>
-  fixture((manager, config, dir) => {
-    fs.writeFileSync(config.path, `pcall(require,${JSON.stringify(config.bindsPath)})\n`);
-    const target = path.join(dir, "managed.lua");
-    fs.writeFileSync(target, "-- user bind comment\n", { mode: 0o640 });
-    fs.symlinkSync(target, config.bindsPath);
-    manager._persistBinds(config, {});
-    const main = fs.statSync(config.path);
-    const binds = fs.statSync(target);
-    manager._persistBinds(config, {});
-    assert.equal(fs.statSync(config.path).ino, main.ino);
-    assert.equal(fs.statSync(config.path).mtimeMs, main.mtimeMs);
-    assert.equal(fs.statSync(target).ino, binds.ino);
-    assert.equal(fs.statSync(target).mtimeMs, binds.mtimeMs);
-    assert.equal(fs.statSync(target).mode & 0o777, 0o640);
-    assert.equal(fs.lstatSync(config.bindsPath).isSymbolicLink(), true);
-  }));
+test(
+  "repeating persistence leaves both an existing loader and unchanged managed binds untouched",
+  needsSymlinks,
+  () =>
+    fixture((manager, config, dir) => {
+      fs.writeFileSync(config.path, `pcall(require,${JSON.stringify(config.bindsPath)})\n`);
+      const target = path.join(dir, "managed.lua");
+      fs.writeFileSync(target, "-- user bind comment\n", { mode: 0o640 });
+      fs.symlinkSync(target, config.bindsPath);
+      manager._persistBinds(config, {});
+      const main = fs.statSync(config.path);
+      const binds = fs.statSync(target);
+      manager._persistBinds(config, {});
+      assert.equal(fs.statSync(config.path).ino, main.ino);
+      assert.equal(fs.statSync(config.path).mtimeMs, main.mtimeMs);
+      assert.equal(fs.statSync(target).ino, binds.ino);
+      assert.equal(fs.statSync(target).mtimeMs, binds.mtimeMs);
+      assert.equal(fs.statSync(target).mode & 0o777, 0o640);
+      assert.equal(fs.lstatSync(config.bindsPath).isSymbolicLink(), true);
+    })
+);
