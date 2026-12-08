@@ -212,14 +212,15 @@ final class WebAudioCapture: NSObject {
       stopCapture();
       const id = options.id ?? 0;
       const processing = options.processing === true;
-      let stopping = false, started = false, stream, track, context, source, processor, sink, watchdog;
+      let stopping = false, started = false, lastLiveAudio = 0, stream, track, context, source, processor, sink, watchdog;
+      const deadAudioLimitMs = 1500;
       const audioSession = navigator.audioSession;
       const previousType = audioSession?.type ?? 'auto';
       const cleanup = () => {
         if (stopping) return;
         stopping = true;
         clearInterval(watchdog);
-        if (track) track.onended = null;
+        if (track) { track.onended = null; track.onmute = null; track.onunmute = null; }
         if (context) context.onstatechange = null;
         if (processor) { processor.onaudioprocess = null; try { processor.disconnect(); } catch (_) {} }
         try { source?.disconnect(); } catch (_) {}
@@ -267,31 +268,46 @@ final class WebAudioCapture: NSObject {
         source.connect(processor);
         context.onstatechange = () => { if (context.state !== 'running') interrupted('context-' + context.state); };
         lastHeartbeat = performance.now();
-        // A dead-man's switch: if the keyboard stops calling in (dismissed, suspended,
-        // crashed), the page stops the microphone itself.
-        watchdog = setInterval(() => { if (performance.now() - lastHeartbeat > 3000) interrupted('native-heartbeat-expired'); }, 500);
+        // A dead-man's switch: stops the mic if the keyboard stops calling in, and catches a
+        // muted or wedged WebKit capture session that stops delivering live samples mid-take.
+        watchdog = setInterval(() => {
+          const now = performance.now();
+          if (now - lastHeartbeat > 3000) {
+            interrupted('native-heartbeat-expired');
+          } else if (started && now - lastLiveAudio > deadAudioLimitMs) {
+            interrupted(track.muted ? 'track-muted' : 'zero-audio');
+          }
+        }, 250);
         const step = context.sampleRate / targetRate;
         let position = 0, sum = 0, count = 0;
         processor.onaudioprocess = event => {
           if (stopping) return;
-          // Report started only once audio actually flows so a wedged AudioContext fails in
-          // .starting instead of flashing .recording -> "No speech".
-          if (!started) {
-            started = true;
-            post({ type: 'started', id, sampleRate: context.sampleRate });
-          }
           const input = event.inputBuffer.getChannelData(0);
+          let rawEnergy = 0;
+          for (let i = 0; i < input.length; i++) rawEnergy += input[i] * input[i];
+          const isLive = !track.muted && rawEnergy > 0;
+          // Report started only once unmuted, non-zero mic audio flows: a wedged WebKit session
+          // or muted track outputs all-zero buffers while context.state === 'running', which
+          // would otherwise cancel startTimer and loop on "No speech" without resetting WebKit.
+          if (!started) {
+            if (!isLive) return;
+            started = true;
+            lastLiveAudio = performance.now();
+            post({ type: 'started', id, sampleRate: context.sampleRate });
+          } else if (isLive) {
+            lastLiveAudio = performance.now();
+          }
           const output = new Int16Array(Math.ceil(input.length / step) + 1);
-          let written = 0, energy = 0;
+          let written = 0;
           for (const sample of input) {
-            energy += sample * sample; sum += sample; count += 1; position += 1;
+            sum += sample; count += 1; position += 1;
             if (position >= step) {
               position -= step;
               output[written++] = Math.max(-1, Math.min(1, sum / count)) * 32767;
               sum = 0; count = 0;
             }
           }
-          if (written > 0) post({ type: 'audio', id, data: encode(output.subarray(0, written)), rms: Math.sqrt(energy / input.length) });
+          if (written > 0) post({ type: 'audio', id, data: encode(output.subarray(0, written)), rms: isLive ? Math.sqrt(rawEnergy / input.length) : 0 });
         };
       } catch (error) {
         if (stopping) return;

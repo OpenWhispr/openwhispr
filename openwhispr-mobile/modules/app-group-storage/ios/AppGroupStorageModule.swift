@@ -1068,13 +1068,21 @@ public class AppGroupStorageModule: Module {
     clearPendingStartRequest()
     addDarwinStartObserver()
 
-    let engineRunning = isAudioEngineRunning() && isInputFlowing()
+    let durationMs = max(0, Int64((ProcessInfo.processInfo.systemUptime - startedUptime) * 1000))
+    let capturedAudioMs = targetSampleRate > 0 ? Double(writtenFrames) / targetSampleRate * 1000 : 0
+    // A recording that ran past the minimum speech window without writing a single frame means
+    // the input tap stalled (e.g. a zombie audio session inside isInputFlowing's startup grace
+    // window), not user silence: tear down the broken pipeline instead of uploading 0 frames.
+    let stalledZeroCapture = !isAudioInterruption && writtenFrames == 0 && durationMs >= Int64(Self.minSpeechDurationMs)
+    if stalledZeroCapture {
+      releaseWarmMic(reason: "stopRecording.zeroFrames")
+    }
+
+    let engineRunning = !stalledZeroCapture && isAudioEngineRunning() && isInputFlowing()
     setSharedRecordingState(active: false, ready: engineRunning, clearStopRequested: true, clearAudioLevel: true)
 
     if let fileUrl {
-      let durationMs = max(0, Int64((ProcessInfo.processInfo.systemUptime - startedUptime) * 1000))
-      let capturedAudioMs = targetSampleRate > 0 ? Double(writtenFrames) / targetSampleRate * 1000 : 0
-      if isAudioInterruption && (writtenFrames == 0 || capturedAudioMs < Self.minSpeechDurationMs) {
+      if (isAudioInterruption && (writtenFrames == 0 || capturedAudioMs < Self.minSpeechDurationMs)) || stalledZeroCapture {
         try? FileManager.default.removeItem(at: fileUrl)
         endBackgroundTask()
         setKeyboardStatus("error", detail: "recording_interrupted")
@@ -1082,7 +1090,7 @@ public class AppGroupStorageModule: Module {
           "message": "Recording was interrupted before speech could be captured"
         ])
         logMarker(
-          "stopRecording.interruptedBeforeSpeech",
+          stalledZeroCapture ? "stopRecording.stalledZeroFrames" : "stopRecording.interruptedBeforeSpeech",
           extra: "reason=\(reason) frames=\(writtenFrames) audioMs=\(Int(capturedAudioMs)) durationMs=\(durationMs)"
         )
       } else {

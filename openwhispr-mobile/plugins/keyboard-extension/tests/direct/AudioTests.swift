@@ -85,6 +85,36 @@ extension DirectDictationTests {
     expect(quietSpeech.result().noSpeechLikely, false, "quiet speech is speech")
     expect(quietSpeech.result().durationMs, 1500, "duration")
 
+    // Start/stop finger-tap impulses next to the mic must not collapse DirectGain to 1x and drown quiet speech.
+    var tappedTake = SpeechActivityMeter()
+    tappedTake.add(pcm(seconds: 0.04, amplitude: 1.0, hz: 400))    // 40 ms full-scale start tap
+    tappedTake.add(pcm(seconds: 0.4, amplitude: 0))                // pause before speaking
+    tappedTake.add(pcm(seconds: 1.0, amplitude: 0.015, hz: 220))   // raw unboosted speech (~491 peak)
+    tappedTake.add(pcm(seconds: 0.04, amplitude: 0.95, hz: 400))   // 40 ms stop tap on Confirm
+    let sustainedPeak = tappedTake.representativePeakSample()
+    expect(sustainedPeak > 400 && sustainedPeak < 600, true, "sustained peak ignores start/stop tap clicks")
+    let tappedGain = DirectGain.factor(peakSample: sustainedPeak)
+    expect(tappedGain > 30, true, "quiet speech with tap clicks still gets ~30 dB boost")
+    expect(tappedTake.result(gain: tappedGain).noSpeechLikely, false, "tapped quiet speech is detected as speech")
+
+    // A single short spoken word ("Yes", 300 ms) inside a long 4 s pause still measures the word's peak, not silence.
+    var shortWordInPause = SpeechActivityMeter()
+    shortWordInPause.add(pcm(seconds: 2.0, amplitude: 0))
+    shortWordInPause.add(pcm(seconds: 0.3, amplitude: 0.07, hz: 220))
+    shortWordInPause.add(pcm(seconds: 2.0, amplitude: 0))
+    let wordPeak = shortWordInPause.representativePeakSample()
+    expect(abs(DirectGain.factor(peakSample: wordPeak) - 10) < 0.2, true, "short word in long pause keeps word peak")
+
+    // PcmFileScan recovers the sustained speech peak from disk even when bounded by full-scale tap clicks.
+    let tappedFile = try! PcmFileWriter(url: pcmURL)
+    try! tappedFile.append(pcm(seconds: 0.04, amplitude: 1.0, hz: 400))
+    try! tappedFile.append(pcm(seconds: 1.0, amplitude: 0.02, hz: 220))
+    try! tappedFile.append(pcm(seconds: 0.04, amplitude: 1.0, hz: 400))
+    tappedFile.close()
+    let scanned = try! PcmFileScan.scan(pcmURL)
+    expect(DirectGain.factor(peakSample: scanned.peakSample) > 25, true, "disk scan ignores tap transients")
+    expect(scanned.activity.noSpeechLikely, false, "disk scan keeps speech activity")
+
     expect(SpeechActivityMeter().result().reason, "analysis_empty", "no audio")
     expect(directMeterLevel(rms: 1), 1, "0 dB clamps to 1")
     expect(directMeterLevel(rms: 0), 0, "silence clamps to 0")

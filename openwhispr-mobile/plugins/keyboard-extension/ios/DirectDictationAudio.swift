@@ -70,9 +70,14 @@ struct SpeechActivity: Equatable {
 /// instead of read back from a file: the same 20 ms frames, thresholds and reasons, so the
 /// keyboard and the app agree on what counts as no speech.
 struct SpeechActivityMeter {
+  /// Maximum number of loudest 20 ms frames (~120 ms) skipped when choosing the take's gain peak,
+  /// so start/stop finger-tap impulses on the glass don't collapse speech gain by 25+ dB.
+  private static let maxSkippedTransientFrames = 6
+
   private let sampleRate: Int
   private let frameLength: Int
   private var frameDbValues: [Double] = []
+  private var framePeakSamples: [Int] = []
   private var analyzedSamples = 0
   private var pending: [Int16] = []
   private var totalSamples = 0
@@ -95,6 +100,24 @@ struct SpeechActivityMeter {
       start += frameLength
     }
     if start > 0 { pending.removeFirst(start) }
+  }
+
+  /// Sustained peak sample (0...32768) across 20 ms frames, ignoring isolated transient spikes
+  /// (such as tapping the record/confirm button next to the bottom mic) while still tracking
+  /// even a single short spoken word inside a long pause.
+  func representativePeakSample() -> Int {
+    var peaks = framePeakSamples
+    if !pending.isEmpty {
+      var trailingPeak = 0
+      for sample in pending {
+        trailingPeak = max(trailingPeak, abs(Int(sample)))
+      }
+      peaks.append(trailingPeak)
+    }
+    guard !peaks.isEmpty else { return 0 }
+    let sorted = peaks.sorted()
+    let skip = min(Self.maxSkippedTransientFrames, sorted.count / 3)
+    return sorted[max(0, sorted.count - 1 - skip)]
   }
 
   /// `gain`: the factor the take will be amplified by before it is sent. The check judges the
@@ -150,12 +173,16 @@ struct SpeechActivityMeter {
   private mutating func addFrame(_ frame: ArraySlice<Int16>) {
     guard !frame.isEmpty else { return }
     var sumSquares = 0.0
+    var framePeak = 0
     for sample in frame {
+      let magnitude = abs(Int(sample))
+      if magnitude > framePeak { framePeak = magnitude }
       let value = Double(sample) / Double(Int16.max)
       sumSquares += value * value
     }
     let rms = (sumSquares / Double(frame.count)).squareRoot()
     frameDbValues.append(20 * log10(max(rms, 0.000_001)))
+    framePeakSamples.append(framePeak)
     analyzedSamples += frame.count
   }
 
@@ -167,21 +194,16 @@ struct SpeechActivityMeter {
   }
 }
 
-/// Speech and peak of a take already on disk, for one whose keyboard died before encoding it.
+/// Speech and sustained peak of a take already on disk, for one whose keyboard died before encoding it.
 enum PcmFileScan {
   static func scan(_ url: URL) throws -> (activity: SpeechActivity, peakSample: Int) {
     let handle = try FileHandle(forReadingFrom: url)
     defer { try? handle.close() }
     var meter = SpeechActivityMeter()
-    var peak = 0
     while let chunk = try handle.read(upToCount: 64 * 1024), !chunk.isEmpty {
       meter.add(chunk)
-      chunk.withUnsafeBytes { raw in
-        for sample in raw.bindMemory(to: Int16.self) {
-          peak = max(peak, abs(Int(Int16(littleEndian: sample))))
-        }
-      }
     }
+    let peak = meter.representativePeakSample()
     return (meter.result(gain: DirectGain.factor(peakSample: peak)), peak)
   }
 }

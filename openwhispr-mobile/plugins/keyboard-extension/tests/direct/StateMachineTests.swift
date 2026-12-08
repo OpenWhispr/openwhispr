@@ -306,6 +306,8 @@ extension DirectDictationTests {
     machineEncodeFails()
     machineCaptureEndsByItself()
     machineCaptureDiesImmediatelyAfterStart()
+    machineDeadCaptureOnConfirmResetsAndFallsBack()
+    machineTapImpulseDoesNotCollapseSpeechGain()
     machineCaptureUnavailableExpiresAfterCooldown()
     machineLocalNoSpeech()
     machineCancelWhileRecording()
@@ -1369,6 +1371,70 @@ extension DirectDictationTests {
       h.dictation.insertHeld()
       expect(h.texts, ["send it to a@b.co"], "held text: inserts cleanly during capture cooldown")
     }
+  }
+
+  static func machineDeadCaptureOnConfirmResetsAndFallsBack() {
+    do {
+      // Confirming a take whose buffers all had 0 RMS (dead/muted WebKit stream) resets WebKit and trips fallback
+      // instead of leaving the wedged WKWebView alive and looping on "No speech".
+      let h = Harness()
+      defer { h.cleanup() }
+      var logs: [String] = []
+      h.dictation.onCaptureLog = { logs.append($0) }
+      h.dictation.start()
+      h.capture.started()
+      let zeroChunk = h.silence(seconds: 0.1)
+      for _ in 0..<10 { h.capture.audio(zeroChunk, rms: 0) }
+      h.dictation.confirm()
+      expect(h.state, .failed(.captureUnavailable), "dead 0-RMS confirm: capture unavailable")
+      expect(h.capture.resetCount, 1, "dead 0-RMS confirm: capture reset")
+      expect(h.dictation.isEligible, false, "dead 0-RMS confirm: path off for fallback")
+      expect(h.files(), [], "dead 0-RMS confirm: no files left")
+      expect(h.networkCalls, 0, "dead 0-RMS confirm: no network")
+      expect(logs.count, 1, "dead 0-RMS confirm: logged")
+    }
+    do {
+      // Confirming with 0 ms written also resets and falls back rather than reporting "No speech".
+      let h = Harness()
+      defer { h.cleanup() }
+      h.dictation.start()
+      h.capture.started()
+      h.dictation.confirm()
+      expect(h.state, .failed(.captureUnavailable), "0 ms confirm: capture unavailable")
+      expect(h.capture.resetCount, 1, "0 ms confirm: capture reset")
+      expect(h.dictation.isEligible, false, "0 ms confirm: path off for fallback")
+      expect(h.files(), [], "0 ms confirm: no files left")
+    }
+    do {
+      // Keyboard disappearing during a dead 0-RMS capture resets the broken web view cleanly to .idle.
+      let h = Harness()
+      defer { h.cleanup() }
+      h.dictation.start()
+      h.capture.started()
+      let zeroChunk = h.silence(seconds: 0.5)
+      h.capture.audio(zeroChunk, rms: 0)
+      h.dictation.keyboardWillDisappear()
+      expect(h.state, .idle, "dead 0-RMS disappear: idle")
+      expect(h.capture.resetCount, 1, "dead 0-RMS disappear: capture reset")
+      expect(h.dictation.hasHeldDictation, false, "dead 0-RMS disappear: nothing held")
+      expect(h.files(), [], "dead 0-RMS disappear: no files left")
+    }
+  }
+
+  static func machineTapImpulseDoesNotCollapseSpeechGain() {
+    let h = Harness()
+    defer { h.cleanup() }
+    h.dictation.start()
+    h.capture.started()
+    // Full-scale tap click at start + quiet raw WebKit speech + full-scale tap click on Confirm.
+    h.feed(pcm(seconds: 0.04, amplitude: 1.0, hz: 400))
+    h.feed(pcm(seconds: 0.4, amplitude: 0))
+    h.feed(pcm(seconds: 1.0, amplitude: 0.012, hz: 220))
+    h.feed(pcm(seconds: 0.04, amplitude: 1.0, hz: 400))
+    h.dictation.confirm()
+    expect(h.state, .transcribing, "tap impulse + quiet speech: transcribes instead of No speech")
+    expect(h.transport.uploads.count, 1, "tap impulse + quiet speech: uploaded")
+    expect((h.encodeGains.first ?? 0) > 25, true, "tap impulse + quiet speech: speech still gets full boost")
   }
 
   static func machineLocalNoSpeech() {

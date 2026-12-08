@@ -185,6 +185,7 @@ final class DirectDictation {
     var contextBefore: String?
     var writer: PcmFileWriter?
     var meter = SpeechActivityMeter()
+    var hasLiveSignal = false
     var attempt = 0
     var durationMs = 0
     /// Set for a spoken instruction: its text goes to the assistant and is never typed.
@@ -626,6 +627,7 @@ final class DirectDictation {
     guard state == .recording, job != nil else { return }
     try? job?.writer?.append(data)
     job?.meter.add(data)
+    if rms > 0 { job?.hasLiveSignal = true }
     onLevel?(directMeterLevel(rms: rms * DirectGain.displayBoost))
   }
 
@@ -639,8 +641,8 @@ final class DirectDictation {
     case .recording:
       let capturedMs = job?.writer?.durationMs ?? 0
       onCaptureLog?("ended state=\(state) ms=\(capturedMs) reason=\(reason)")
-      let gain = DirectGain.factor(peakSample: job?.writer?.peakSample ?? 0)
-      let hasSpeech = capturedMs > 0 && !(job?.meter.result(gain: gain).noSpeechLikely ?? true)
+      let gain = DirectGain.factor(peakSample: job?.meter.representativePeakSample() ?? 0)
+      let hasSpeech = capturedMs > 0 && (job?.hasLiveSignal ?? false) && !(job?.meter.result(gain: gain).noSpeechLikely ?? true)
       // Unexpected capture death without usable speech (0 ms, < 250 ms, or dead/silent buffers)
       // is a broken capture session, not user silence: trip the fallback rather than loop on "No speech".
       if hasSpeech {
@@ -668,16 +670,33 @@ final class DirectDictation {
   /// transcriber instead.
   private func finishRecording(upload shouldUpload: Bool) {
     guard state == .recording, var current = job else { return }
+    let capturedMs = current.writer?.durationMs ?? 0
+    // Zero frames or exclusively zero-RMS buffers means the capture pipeline produced digital
+    // silence (never real mic ADC noise): reset capture and fall back instead of looping on "No speech".
+    if capturedMs == 0 || !current.hasLiveSignal {
+      onCaptureLog?("dead capture on finish ms=\(capturedMs) upload=\(shouldUpload)")
+      if shouldUpload {
+        captureUnavailable()
+      } else {
+        cancelTimers()
+        job = nil
+        deps.capture.reset()
+        current.writer?.close()
+        deps.store.cancel(jobId: current.jobId)
+        state = .idle
+      }
+      return
+    }
     cancelTimers()
     deps.capture.stop()
     current.writer?.close()
-    current.durationMs = current.writer?.durationMs ?? 0
+    current.durationMs = capturedMs
     let store = deps.store
     let jobId = current.jobId
 
-    let gain = DirectGain.factor(peakSample: current.writer?.peakSample ?? 0)
+    let gain = DirectGain.factor(peakSample: current.meter.representativePeakSample())
     let activity = current.meter.result(gain: gain)
-    if current.durationMs == 0 || activity.noSpeechLikely {
+    if activity.noSpeechLikely {
       store.cancel(jobId: jobId)
       job = nil
       state = shouldUpload ? .failed(.noSpeech) : .idle
