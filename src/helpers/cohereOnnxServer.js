@@ -4,6 +4,7 @@ const debugLogger = require("./debugLogger");
 const { createAbortError } = require("./abortError");
 const { computeTranscriptionTimeoutMs } = require("./transcriptionTimeout");
 const { runLocalModelOperation, localModelOperationSignal } = require("./localModelPolicyGate");
+const { lowerWindowsInferencePriority } = require("./windowsInferencePriority");
 
 const WORKER_SCRIPT = path.join(__dirname, "..", "workers", "cohereOnnxWorker.js");
 const LOAD_TIMEOUT_MS = 120_000;
@@ -158,6 +159,7 @@ class CohereOnnxServer {
 
     this.child = child;
     this.port = port1;
+    lowerWindowsInferencePriority(child.pid);
     debugLogger.info("Cohere ONNX worker spawned", { pid: child.pid });
   }
 
