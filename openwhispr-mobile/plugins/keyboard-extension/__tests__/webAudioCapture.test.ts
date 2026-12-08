@@ -51,11 +51,14 @@ interface FakeAudioContext {
 function extractCaptureScript(): string {
   const swiftPath = path.join(__dirname, '../ios/WebAudioCapture.swift');
   const swiftSource = fs.readFileSync(swiftPath, 'utf8');
-  const scriptMatch = swiftSource.match(/<script>([\s\S]*?)<\/script>/);
-  if (!scriptMatch) {
-    throw new Error('Could not find embedded <script> in WebAudioCapture.swift');
+  const openMarker = '<!doctype html><html><body><script>';
+  const closeMarker = '</script></body></html>';
+  const start = swiftSource.indexOf(openMarker);
+  const end = start === -1 ? -1 : swiftSource.indexOf(closeMarker, start + openMarker.length);
+  if (start === -1 || end === -1) {
+    throw new Error('Could not find embedded script in WebAudioCapture.swift');
   }
-  return scriptMatch[1].replace('\\(Int(sampleRate))', '16000');
+  return swiftSource.slice(start + openMarker.length, end).replace('\\(Int(sampleRate))', '16000');
 }
 
 function createCaptureHarness(options?: { initialMuted?: boolean; sampleRate?: number }) {
