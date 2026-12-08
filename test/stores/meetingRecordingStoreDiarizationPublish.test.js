@@ -20,6 +20,8 @@ function createElectronAPI({ stopDiarizationSessionId = null } = {}) {
   const state = {
     diarizationCallback: null,
     segmentCallback: null,
+    speakerCallback: null,
+    mergeCallback: null,
     errorCallback: null,
     updatedTranscripts: [],
     stopDiarizationSessionId,
@@ -71,8 +73,18 @@ function createElectronAPI({ stopDiarizationSessionId = null } = {}) {
         state.segmentCallback = null;
       };
     },
-    onMeetingSpeakerIdentified: noopListener,
-    onMeetingSpeakersMerged: noopListener,
+    onMeetingSpeakerIdentified: (callback) => {
+      state.speakerCallback = callback;
+      return () => {
+        state.speakerCallback = null;
+      };
+    },
+    onMeetingSpeakersMerged: (callback) => {
+      state.mergeCallback = callback;
+      return () => {
+        state.mergeCallback = null;
+      };
+    },
     onMeetingSessionSpeakerConfigUpdated: noopListener,
     onMeetingTranscriptionError: (callback) => {
       state.errorCallback = callback;
@@ -933,4 +945,247 @@ test("two late completions keep distinct, stable row IDs in the next live record
   assert.deepEqual([rows()[0].id, rows()[2].id], originalIds);
   assert.equal(new Set(rows().map((row) => row.id)).size, 4);
   await store.stopRecording();
+});
+
+// Main decodes the audio still buffered at stop and sends those lines before its
+// stop reply. They belong in the note at once, not only once diarization is done.
+function sendDuringStop(api, state, events) {
+  const stop = api.meetingTranscriptionStop;
+  api.meetingTranscriptionStop = async () => {
+    for (const event of events) state.segmentCallback?.(event);
+    return stop();
+  };
+}
+
+const finalSegment = (text, timestamp) => ({ type: "final", source: "system", text, timestamp });
+const savedTexts = (notes) => JSON.parse(notes.get(NOTE_ID).transcript).map((row) => row.text);
+
+test("lines main sends while the recording stops are saved by the stop itself", async (t) => {
+  const { api, state, notes } = createElectronAPI();
+  const store = await loadStore(t, api);
+  state.stopTranscript = "first line last line";
+  sendDuringStop(api, state, [finalSegment("last line", 1760000009000)]);
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  state.segmentCallback(finalSegment("first line", 1760000001000));
+  await store.stopRecording();
+
+  assert.deepEqual(savedTexts(notes), ["first line", "last line"]);
+  assert.equal(state.segmentCallback, null, "the listener must not outlive the stop");
+});
+
+test("a recording whose only line arrives while it stops saves it once", async (t) => {
+  const { api, state, notes } = createElectronAPI();
+  const store = await loadStore(t, api);
+  state.stopTranscript = "only line";
+  sendDuringStop(api, state, [finalSegment("only line", 1760000001000)]);
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  await store.stopRecording();
+
+  assert.deepEqual(savedTexts(notes), ["only line"]);
+});
+
+test("a mic line main retracts while the recording stops is not saved", async (t) => {
+  const { api, state, notes } = createElectronAPI();
+  const store = await loadStore(t, api);
+  const echo = { source: "mic", text: "echoed line", timestamp: 1760000002000 };
+  sendDuringStop(api, state, [{ ...echo, type: "retract" }]);
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  state.segmentCallback(finalSegment("first line", 1760000001000));
+  state.segmentCallback({ ...echo, type: "final" });
+  await store.stopRecording();
+
+  assert.deepEqual(savedTexts(notes), ["first line"]);
+});
+
+test("retracting the only line of a fresh note during stop clears the transcript instead of writing []", async (t) => {
+  const { api, state, notes } = createElectronAPI();
+  const store = await loadStore(t, api);
+  const echo = { source: "mic", text: "echoed line", timestamp: 1760000002000 };
+  sendDuringStop(api, state, [{ ...echo, type: "retract" }]);
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  state.segmentCallback({ ...echo, type: "final" });
+  await store.stopRecording();
+
+  assert.equal(notes.get(NOTE_ID).transcript, "");
+  assert.deepEqual(store.useMeetingRecordingStore.getState().segments, []);
+});
+
+// The capture worklets hand over their last, partly filled buffers asynchronously
+// across the Web Audio thread when told to stop.
+test("the audio still in the mic and system capture worklets at stop reaches main", async (t) => {
+  const { api } = createElectronAPI();
+  api.checkSystemAudioAccess = async () => ({
+    granted: true,
+    status: "granted",
+    mode: "loopback",
+    strategy: "loopback",
+  });
+  api.meetingTranscriptionStart = async () => ({
+    success: true,
+    systemAudioMode: "loopback",
+    systemAudioStrategy: "loopback",
+  });
+  const sent = [];
+  api.meetingTranscriptionSend = (chunk, source) => sent.push([source, chunk.byteLength]);
+  const store = await loadStore(t, api);
+  globalThis.navigator.mediaDevices.getDisplayMedia = async () => ({
+    getTracks: () => [{ kind: "audio", readyState: "live", enabled: true, stop() {} }],
+    getAudioTracks: () => [{ kind: "audio", readyState: "live", enabled: true, stop() {} }],
+    getVideoTracks: () => [],
+  });
+  let created = 0;
+  globalThis.AudioWorkletNode = class {
+    constructor() {
+      const byteLength = ++created === 1 ? 320 : 640;
+      const port = {
+        onmessage: null,
+        postMessage: (message) => {
+          if (message === "stop") {
+            setTimeout(() => port.onmessage?.({ data: new ArrayBuffer(byteLength) }), 10);
+          }
+        },
+      };
+      this.port = port;
+    }
+    connect() {}
+    disconnect() {}
+  };
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  await store.stopRecording();
+
+  assert.deepEqual(sent, [
+    ["mic", 320],
+    ["system", 640],
+  ]);
+});
+
+test("diarization after the stop labels the lines the stop saved, without repeating them", async (t) => {
+  const { api, state, notes } = createElectronAPI({ stopDiarizationSessionId: "diar-tail" });
+  const store = await loadStore(t, api);
+  state.stopTranscript = "first line last line";
+  sendDuringStop(api, state, [finalSegment("last line", 1760000009000)]);
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  state.segmentCallback(finalSegment("first line", 1760000001000));
+  await store.stopRecording();
+  state.diarizationCallback({
+    noteId: NOTE_ID,
+    sessionId: "diar-tail",
+    segments: [diarized("first line", 1.0, "Ada"), diarized("last line", 9.0, "Bob")],
+  });
+  await settle();
+
+  assert.deepEqual(savedTexts(notes), ["first line", "last line"]);
+});
+
+test("final live speaker identifications flushed during stop label tail system lines without latching liveSpeakerDetectionActive", async (t) => {
+  const { api, state, notes } = createElectronAPI();
+  const store = await loadStore(t, api);
+  const stop = api.meetingTranscriptionStop;
+  api.meetingTranscriptionStop = async () => {
+    assert.equal(store.useMeetingRecordingStore.getState().isStopping, true);
+    state.speakerCallback?.({
+      speakerId: "speaker_0",
+      displayName: "Grace",
+      startTime: 1760000008000,
+      endTime: 1760000010500,
+      speechStartTime: 1760000008500,
+      speechEndTime: 1760000010000,
+    });
+    state.segmentCallback?.({
+      type: "final",
+      source: "system",
+      text: "closing thought",
+      timestamp: 1760000009000,
+      endTimestamp: 1760000009800,
+    });
+    return stop();
+  };
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  await store.stopRecording();
+
+  const saved = JSON.parse(notes.get(NOTE_ID).transcript);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].text, "closing thought");
+  assert.equal(saved[0].speakerName, "Grace");
+  assert.equal(store.useMeetingRecordingStore.getState().liveSpeakerDetectionActive, false);
+  assert.equal(store.useMeetingRecordingStore.getState().isStopping, false);
+  assert.equal(state.speakerCallback, null);
+  assert.equal(state.mergeCallback, null);
+});
+
+test("resuming a note keeps seeded lines in store.transcript and merges diarization over tail lines added at stop", async (t) => {
+  const { api, state, notes } = createElectronAPI({ stopDiarizationSessionId: "diar-resumed" });
+  const store = await loadStore(t, api);
+  const seedSegments = [
+    {
+      id: "seed-0",
+      text: "earlier line",
+      source: "system",
+      timestamp: 1760000000500,
+      speaker: "speaker_0",
+      speakerName: "Alice",
+    },
+  ];
+  state.stopTranscript = "resumed tail";
+  sendDuringStop(api, state, [finalSegment("resumed tail", 1760000009000)]);
+
+  assert.equal(await store.startRecording({ ...START_ARGS, seedSegments }), true);
+  await store.stopRecording();
+
+  assert.deepEqual(savedTexts(notes), ["earlier line", "resumed tail"]);
+  assert.equal(store.useMeetingRecordingStore.getState().transcript, "earlier line resumed tail");
+
+  state.diarizationCallback({
+    noteId: NOTE_ID,
+    sessionId: "diar-resumed",
+    segments: [diarized("resumed tail", 9.0, "Bob")],
+  });
+  await settle();
+
+  const saved = JSON.parse(notes.get(NOTE_ID).transcript);
+  assert.deepEqual(
+    saved.map((row) => [row.text, row.speakerName ?? null]),
+    [
+      ["earlier line", "Alice"],
+      ["resumed tail", "Bob"],
+    ]
+  );
+});
+
+test("a speaker lock applied while the post-stop write is still in flight is persisted before stop finishes", async (t) => {
+  const { api, state, notes } = createElectronAPI();
+  const store = await loadStore(t, api);
+  sendDuringStop(api, state, [finalSegment("tail line", 1760000009000)]);
+
+  let writeCount = 0;
+  const origUpdateNote = api.updateNote;
+  api.updateNote = async (id, patch) => {
+    writeCount += 1;
+    if (writeCount === 2) {
+      // Simulate user renaming speaker while Write 2 is already in flight (isStopping === true).
+      const speakerId = store.useMeetingRecordingStore.getState().segments[0].speaker;
+      store.lockSpeaker(speakerId, "Dana");
+    }
+    return origUpdateNote(id, patch);
+  };
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  state.segmentCallback(finalSegment("first line", 1760000001000));
+  await store.stopRecording();
+
+  const saved = JSON.parse(notes.get(NOTE_ID).transcript);
+  assert.deepEqual(
+    saved.map((row) => [row.text, row.speakerName ?? null, Boolean(row.speakerNameFromUser)]),
+    [
+      ["first line", "Dana", true],
+      ["tail line", "Dana", true],
+    ]
+  );
 });

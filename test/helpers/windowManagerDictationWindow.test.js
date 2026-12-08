@@ -549,3 +549,21 @@ test("while the agent window records, every dictation press is held off", () => 
   manager.sendToggleDictation();
   assert.ok(sent.includes("toggle-dictation"));
 });
+
+test("idle-only hide refuses to hide the dictation pill while a dictation is active", () => {
+  const manager = normalWindowManager();
+  const fake = fakeWindow({ visible: true });
+  manager.mainWindow = fake.window;
+
+  manager.setDictationLifecycleState("preparing", "attempt-1");
+  manager.hideDictationPanel({ onlyIfIdle: true });
+  assert.equal(fake.window.isVisible(), true);
+
+  manager.setDictationLifecycleState("recording", "attempt-1");
+  manager.hideDictationPanel({ onlyIfIdle: true });
+  assert.equal(fake.window.isVisible(), true);
+
+  manager.setDictationLifecycleState("idle", "attempt-1");
+  manager.hideDictationPanel({ onlyIfIdle: true });
+  assert.equal(fake.window.isVisible(), false);
+});

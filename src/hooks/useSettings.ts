@@ -6,6 +6,11 @@ import {
   selectLocalServerPrefs,
 } from "../stores/settingsStore";
 import logger from "../utils/logger";
+import { subscribeAgentNameChanges } from "../utils/agentName";
+import { appendCleanupSuffixes, getCleanupSystemPrompt } from "../config/prompts";
+import { getCleanupPromptProfile } from "../config/cleanupPromptProfiles";
+import { getCleanupLanguageContext } from "../utils/chineseScript";
+import { getLlmDictionaryWords, type Snippet } from "../utils/snippets";
 import { useLocalStorage } from "./useLocalStorage";
 import type {
   ChineseScriptPreference,
@@ -13,7 +18,6 @@ import type {
   InferenceMode,
   SelfHostedType,
 } from "../types/electron";
-import type { Snippet } from "../utils/snippets";
 import type { SharedHintWords } from "../utils/sharedDictionaryHints";
 import {
   effectiveAudioRetentionDays,
@@ -106,7 +110,9 @@ export interface ApiKeySettings {
   tinfoilApiKey: string;
   deepgramApiKey: string;
   assemblyaiApiKey: string;
+  zoomScribeApiKey: string;
   elevenlabsApiKey: string;
+  cohereApiKey: string;
   customTranscriptionApiKey: string;
   cleanupCustomApiKey: string;
 }
@@ -161,6 +167,8 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
       );
     });
   }, []);
+
+  useEffect(subscribeAgentNameChanges, []);
 
   // Refresh the in-memory store from main-process broadcasts (auto-learn, sync
   // pulls) without re-triggering a sync — that would loop, since pulls emit the
@@ -241,6 +249,48 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
   useEnterpriseIdentityStore(
     useShallow(() => selectLocalServerPrefs(useSettingsStore.getState(), policySnapshot))
   );
+  const localCleanupPrompt = useSettingsStore((state) => {
+    if (
+      !localServerPrefs.useCleanupModel ||
+      localServerPrefs.cleanupMode !== "local" ||
+      !localServerPrefs.cleanupModel
+    ) {
+      return undefined;
+    }
+    const sourceLanguage =
+      state.useDictationTranslation && state.translationTargetLanguage?.trim()
+        ? state.translationSourceLanguage
+        : state.preferredLanguage;
+    const { language, cleanupScript } = getCleanupLanguageContext(
+      sourceLanguage,
+      state.chineseScriptPreference
+    );
+    const dictionaryWords = getLlmDictionaryWords(state, { includeTriggers: true });
+    const uiLanguage = state.uiLanguage || "en";
+    const profile = getCleanupPromptProfile(localServerPrefs.cleanupModel, {
+      inferenceScope: "dictationCleanup",
+      hasCustomCleanupPrompt: !!state.customPrompts.cleanup,
+    });
+    if (profile) {
+      return profile.appendsCleanupSuffixes
+        ? appendCleanupSuffixes(profile.systemPrompt, {
+            customDictionary: dictionaryWords,
+            language,
+            uiLanguage,
+            toneStyle: null,
+            cleanupScript,
+          })
+        : profile.systemPrompt;
+    }
+    return getCleanupSystemPrompt(
+      state.agentName,
+      dictionaryWords,
+      language,
+      uiLanguage,
+      null,
+      cleanupScript
+    );
+  });
   const policySettled = isPolicySettled(policySnapshot);
   // A sign-out before the policy fetch starts leaves the policy idle, so only
   // the cleared account scope says this window's deferred sync can now apply.
@@ -269,6 +319,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
         model: model || undefined,
         language: preferredLanguage || undefined,
         ...localServerPrefs,
+        localCleanupPrompt,
         keepLocalModelLoaded,
         policySettled,
       })
@@ -287,6 +338,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
     cohereModel,
     preferredLanguage,
     localServerPrefs,
+    localCleanupPrompt,
     keepLocalModelLoaded,
     policySettled,
     signOuts,

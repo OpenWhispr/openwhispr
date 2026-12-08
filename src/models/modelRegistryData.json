@@ -191,6 +191,40 @@
       "extractDir": "sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11",
       "runtime": "online"
     },
+    "cohere-transcribe-2.0-nano": {
+      "name": "Cohere Transcribe 2 Nano",
+      "description": "Fast, compact multilingual ASR with auto language detection (14 languages, 450M)",
+      "descriptionKey": "models.descriptions.cohere.cohere_transcribe_2_0_nano",
+      "minAppVersion": "1.12.4",
+      "size": "482MB",
+      "sizeMb": 482,
+      "expectedSizeBytes": 284767339,
+      "language": "multilingual",
+      "supportedLanguages": [
+        "ar",
+        "de",
+        "el",
+        "en",
+        "es",
+        "fr",
+        "it",
+        "ja",
+        "ko",
+        "nl",
+        "pl",
+        "pt",
+        "vi",
+        "zh"
+      ],
+      "downloadUrl": "https://huggingface.co/whisperian/cohere-transcribe-2.0-nano-onnx/resolve/d3beeb71aba1920e59e2e3b83ecae8a5501c42bf/manifest.json",
+      "extractDir": "cohere-transcribe-2.0-nano",
+      "runtime": "offline",
+      "modelType": "cohere-transcribe-v2",
+      "recommended": true,
+      "sha256": "ab3f434734deb2dcaa79f08d1100abe6800c309ec5635a6781126f15728ba0a6",
+      "license": "Apache-2.0",
+      "modelCardUrl": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano"
+    },
     "cohere-transcribe-03-2026": {
       "name": "Cohere Transcribe 2B",
       "description": "Most accurate local ASR (5.42% avg WER, 14 languages). No auto language detection",
@@ -259,7 +293,6 @@
       "manifestUrl": "https://huggingface.co/oruk/orukeet/resolve/55a984d46f68323301837194ce647c702f55facc/onnx/manifest.json",
       "runtime": "offline",
       "sherpaModelType": "nemo_transducer",
-      "recommended": true,
       "license": "CC-BY-SA-4.0",
       "modelCardUrl": "https://huggingface.co/oruk/orukeet",
       "organization": {
@@ -288,6 +321,55 @@
       "organization": {
         "id": "oruk",
         "name": "Oruk"
+      }
+    },
+    "openwhispr-ribbon-1": {
+      "name": "Ribbon 1",
+      "description": "OpenWhispr's fast 25-language speech model, trained for dictation and spoken code",
+      "descriptionKey": "models.descriptions.parakeet.ribbon_1",
+      "minAppVersion": "1.12.5",
+      "size": "509MB",
+      "sizeMb": 508.5324,
+      "expectedSizeBytes": 508532411,
+      "language": "multilingual",
+      "supportedLanguages": [
+        "bg",
+        "hr",
+        "cs",
+        "da",
+        "nl",
+        "en",
+        "et",
+        "fi",
+        "fr",
+        "de",
+        "el",
+        "hu",
+        "it",
+        "lv",
+        "lt",
+        "mt",
+        "pl",
+        "pt",
+        "ro",
+        "sk",
+        "sl",
+        "es",
+        "sv",
+        "ru",
+        "uk"
+      ],
+      "downloadUrl": "https://huggingface.co/OpenWhispr/ribbon-1/resolve/ba14e13d579ab6c5966abcd178a82bf4487cad90/onnx/sherpa-onnx-ribbon-1-int8.tar.bz2",
+      "extractDir": "sherpa-onnx-ribbon-1-int8",
+      "runtime": "offline",
+      "sherpaModelType": "nemo_transducer",
+      "recommended": true,
+      "sha256": "903f8f3e2c96fb60d6916c4d4c85bbc1ec3d9eef9d887f6fb766761bd3b58695",
+      "license": "AGPL-3.0",
+      "modelCardUrl": "https://huggingface.co/OpenWhispr/ribbon-1",
+      "organization": {
+        "id": "openwhispr",
+        "name": "OpenWhispr"
       }
     }
   },
@@ -1404,6 +1486,7 @@
           "name": "Qwen3.5 0.8B",
           "description": "Tiny Qwen3.5 for the fastest cleanup",
           "descriptionKey": "models.descriptions.local.qwen_qwen3_5_0_8b_q4_k_m",
+          "legacy": true,
           "id": "qwen3.5-0.8b-q4_k_m",
           "size": "0.58GB",
           "sizeBytes": 579615840,
@@ -1999,6 +2082,60 @@
           "quantization": "q8_0",
           "contextLength": 32768,
           "hfRepo": "LiquidAI/LFM2.5-230M-GGUF"
+        }
+      ]
+    },
+    {
+      "id": "openwhispr-local",
+      "name": "OpenWhispr",
+      "defaultModel": "openwhispr-text-edit-2b-v1-q4_k_m",
+      "baseUrl": "https://huggingface.co",
+      "models": [
+        {
+          "name": "OpenWhispr Text Edit 0.8B",
+          "description": "OpenWhispr's fastest cleanup model, trained for dictation",
+          "descriptionKey": "models.descriptions.local.openwhispr_text_edit_0_8b_v1_q8_0",
+          "minAppVersion": "1.12.4",
+          "id": "openwhispr-text-edit-0.8b-v1-q8_0",
+          "size": "0.81GB",
+          "sizeBytes": 811843616,
+          "fileName": "openwhispr-text-edit-0.8b-v1-Q8_0.gguf",
+          "quantization": "q8_0",
+          "contextLength": 262144,
+          "hfRepo": "OpenWhispr/openwhispr-text-edit-0.8b-GGUF",
+          "revision": "10d3c105d746f24f3ea7e18b151fef77ef62a39b",
+          "sha256": "679ae96080489d6f97fd50222d59f9b25a7401973325ae383e700e127ecf989b"
+        },
+        {
+          "name": "OpenWhispr Text Edit 2B",
+          "description": "OpenWhispr's balanced cleanup model, trained for dictation",
+          "descriptionKey": "models.descriptions.local.openwhispr_text_edit_2b_v1_q4_k_m",
+          "minAppVersion": "1.12.4",
+          "id": "openwhispr-text-edit-2b-v1-q4_k_m",
+          "size": "1.3GB",
+          "sizeBytes": 1274396960,
+          "fileName": "openwhispr-text-edit-2b-v1-Q4_K_M.gguf",
+          "quantization": "q4_k_m",
+          "contextLength": 262144,
+          "hfRepo": "OpenWhispr/openwhispr-text-edit-2b-GGUF",
+          "revision": "c4bd05d030210d4da0389a15e17e991e0d932c1b",
+          "recommended": true,
+          "sha256": "2e5df29a27a68d005b2fc32cc65c879f36b0f3cedf1d38f2e82bc838b6723f98"
+        },
+        {
+          "name": "OpenWhispr Text Edit 4B",
+          "description": "OpenWhispr's most accurate cleanup model, trained for dictation",
+          "descriptionKey": "models.descriptions.local.openwhispr_text_edit_4b_v1_q4_k_m",
+          "minAppVersion": "1.12.4",
+          "id": "openwhispr-text-edit-4b-v1-q4_k_m",
+          "size": "2.7GB",
+          "sizeBytes": 2708804800,
+          "fileName": "openwhispr-text-edit-4b-v1-Q4_K_M.gguf",
+          "quantization": "q4_k_m",
+          "contextLength": 262144,
+          "hfRepo": "OpenWhispr/openwhispr-text-edit-4b-GGUF",
+          "revision": "eb4ff9bb5187ff4f2b29f2fd26b8d2096a773d80",
+          "sha256": "a277a013b8861eca54726d38bb5bfa81e1f6aebeb8318e0e73cec3e9a66bdc86"
         }
       ]
     }

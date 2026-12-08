@@ -41,11 +41,11 @@ function collectEditorValues(tree) {
 
 function activeSegment(segments) {
   // The active tab is the one rendered with the full-strength label colour;
-  // the inactive ones get text-foreground/60.
+  // the inactive ones get text-primary/60.
   const active = [];
   for (const [value, node] of segments) {
     const className = String(node.props.className ?? "");
-    if (/(^|\s)text-foreground($|\s)/.test(className)) active.push(value);
+    if (/(^|\s)text-primary($|\s)/.test(className)) active.push(value);
   }
   return active;
 }
@@ -1669,6 +1669,125 @@ test("speaker corrections and recording protect the open note before asynchronou
       await saving;
     });
     await React.act(async () => recording.props.onStart());
+  } finally {
+    await unmount();
+  }
+});
+
+test("while a stop is draining (isProcessing), NoteEditor streams live rows, forwards speaker locks, and waits to offer summary generation", async (t) => {
+  const { render, click, latest, unmount, vite } = await loadNoteEditor(t);
+  const { useMeetingRecordingStore } = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
+  const locked = [];
+  const noteUpdates = [];
+  globalThis.window.electronAPI.setSpeakerMapping = async () => ({ success: true });
+  globalThis.window.electronAPI.updateNote = async (id, patch) => {
+    noteUpdates.push([id, patch]);
+    return { success: true };
+  };
+  useMeetingRecordingStore.setState({
+    segments: [{ id: "live-1", source: "system", speaker: "speaker_0", text: "Tail sentence" }],
+  });
+
+  try {
+    await render(undefined, {
+      note: { ...NOTE, content: "", transcript: "" },
+      isRecording: false,
+      isProcessing: true,
+      onRunNoteAction() {},
+      onLiveSpeakerLock: (...args) => locked.push(args),
+    });
+    await click("transcript");
+
+    assert.equal(
+      Boolean(summaryCallout(latest())),
+      false,
+      "summary callout waits for stop to settle"
+    );
+
+    let liveChat;
+    walk(latest(), (node) => {
+      if (node.props.onMapSpeaker) liveChat = node;
+    });
+    assert.ok(liveChat, "LiveMeetingTranscriptChat remains mounted while stop drains");
+    assert.equal(liveChat.props.isRecording, false, "live controls hide once Stop is clicked");
+
+    await React.act(async () => {
+      await liveChat.props.onMapSpeaker("speaker_0", "Dana");
+    });
+    assert.deepEqual(locked, [["speaker_0", "Dana", undefined]]);
+    assert.deepEqual(noteUpdates, [], "does not write a pre-tail snapshot over SQLite mid-stop");
+
+    // Once Write 2 lands and isProcessing clears, NoteEditor renders settled segments and offers summary.
+    const settledTranscript = JSON.stringify([
+      {
+        id: "live-1",
+        source: "system",
+        speaker: "speaker_0",
+        speakerName: "Dana",
+        text: "Tail sentence",
+      },
+    ]);
+    await render(undefined, {
+      note: { ...NOTE, content: "", transcript: settledTranscript },
+      isRecording: false,
+      isProcessing: false,
+      onRunNoteAction() {},
+    });
+    assert.equal(Boolean(summaryCallout(latest())), true);
+  } finally {
+    useMeetingRecordingStore.setState({ segments: [] });
+    await unmount();
+  }
+});
+
+test("resuming or draining a recording clears an earlier diarizedSegments overlay so new settled lines show", async (t) => {
+  const { render, click, latest, unmount } = await loadNoteEditor(t);
+  globalThis.window.electronAPI.setSpeakerMapping = async () => ({ success: true });
+  globalThis.window.electronAPI.updateNote = async () => ({ success: true });
+
+  const session1 = JSON.stringify([
+    { id: "s1", source: "system", speaker: "speaker_0", text: "Session one" },
+  ]);
+  const session1And2 = JSON.stringify([
+    { id: "s1", source: "system", speaker: "speaker_0", speakerName: "Dana", text: "Session one" },
+    { id: "s2", source: "system", speaker: "speaker_1", text: "Session two tail" },
+  ]);
+
+  try {
+    await render(undefined, {
+      note: { ...NOTE, content: "", transcript: session1 },
+    });
+    await click("transcript");
+
+    let chat;
+    walk(latest(), (node) => {
+      if (node.props.onMapSpeaker) chat = node;
+    });
+    // Renaming post-stop populates NoteEditor's local diarizedSegments overlay.
+    await React.act(async () => {
+      await chat.props.onMapSpeaker("speaker_0", "Dana");
+    });
+
+    // Session 2 records/drains on the same open note, then settles with new tail lines.
+    await render(undefined, {
+      note: { ...NOTE, content: "", transcript: session1 },
+      isRecording: false,
+      isProcessing: true,
+    });
+    await render(undefined, {
+      note: { ...NOTE, content: "", transcript: session1And2 },
+      isRecording: false,
+      isProcessing: false,
+    });
+
+    let settledChat;
+    walk(latest(), (node) => {
+      if (Array.isArray(node.props.segments)) settledChat = node;
+    });
+    assert.deepEqual(
+      settledChat.props.segments.map((s) => s.text),
+      ["Session one", "Session two tail"]
+    );
   } finally {
     await unmount();
   }

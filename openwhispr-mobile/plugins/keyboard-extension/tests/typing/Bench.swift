@@ -70,6 +70,15 @@ extension AutocorrectParameters {
     case "droppedAccent": droppedAccent = value
     case "sameKeyMargin": sameKeyMargin = value
     case "completionPenalty": completionPenalty = value
+    case "lowerCaseNameMargin": lowerCaseNameMargin = value
+    case "nameDoubleLetter": nameDoubleLetter = value
+    case "inflectedFormMargin": inflectedFormMargin = value
+    case "unsupportedRealWordMargin": unsupportedRealWordMargin = value
+    case "nameRealWordMargin": nameRealWordMargin = value
+    case "repeatedChunk": repeatedChunk = value
+    case "vowelTransposition": vowelTransposition = value
+    case "distantTransposition": distantTransposition = value
+    case "unknownSentenceStart": unknownSentenceStart = value
     default: fatalError("Unknown parameter \(name)")
     }
   }

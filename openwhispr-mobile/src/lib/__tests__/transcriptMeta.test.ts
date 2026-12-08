@@ -11,13 +11,14 @@ const transcript = (fields: Partial<Transcript>): Transcript => ({
   ...fields,
 });
 
-it('says how long ago within the hour, and where it came from', () => {
-  expect(transcriptMeta(transcript({ requestContext: 'keyboard' }), now)).toBe(
-    'Just now · Keyboard',
-  );
+it('shows only the time for keyboard dictations and includes source for recordings', () => {
+  expect(transcriptMeta(transcript({ requestContext: 'keyboard' }), now)).toBe('Just now');
   expect(
     transcriptMeta(transcript({ createdAt: now - 2 * 60_000, requestContext: 'keyboard' }), now),
-  ).toBe('2 min ago · Keyboard');
+  ).toBe('2 min ago');
+  expect(
+    transcriptMeta(transcript({ createdAt: now - 2 * 60_000, requestContext: 'recording' }), now),
+  ).toBe('2 min ago · Recording');
 });
 
 it('adds the length of an uploaded file', () => {

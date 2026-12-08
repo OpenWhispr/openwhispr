@@ -17,6 +17,7 @@ const {
 } = require("../../src/helpers/meetingFragmentFilter");
 const { pickIdentificationForPoint } = require("../../src/helpers/speakerRangeMatch");
 const { localBufferEntry, describeLocalChunk } = require("../../src/helpers/meetingLocalChunk");
+const { createMeetingUsageMeter } = require("../../src/helpers/meetingUsageMeter");
 
 test("a short fragment in a script the meeting language doesn't use is dropped", () => {
   for (const fragment of ["어.", "Да.", "うん。", "是啊。", "음."]) {
@@ -111,6 +112,7 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
   const noSuppression = { suppress: false, reason: null };
   const context = {
     DeepgramStreaming,
+    createMeetingUsageMeter,
     _meetingMicStreaming: streams.mic,
     _meetingSystemStreaming: streams.system,
     windowManager: { controlPanelWindow: win },
@@ -283,7 +285,10 @@ test("valid speech finalized during disconnect still reaches the saved note", as
   streaming.finishOnStop("mic", "One last thing.");
   await store.stopRecording();
   assert.equal(store.useMeetingRecordingStore.getState().transcript, "One last thing.");
-  assert.equal(writes.at(-1).patch.transcript, "One last thing.");
+  assert.deepEqual(
+    JSON.parse(writes.at(-1).patch.transcript).map(({ text, source }) => ({ text, source })),
+    [{ text: "One last thing.", source: "mic" }]
+  );
 });
 
 test("a wrong-script final arriving during disconnect is not saved", async (t) => {

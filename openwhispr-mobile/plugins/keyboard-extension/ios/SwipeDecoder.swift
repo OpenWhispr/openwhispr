@@ -64,6 +64,14 @@ final class SwipeDecoder {
   /// Every entry's keys, repeated letters collapsed ("hello" → h e l o).
   private var entryKeys: [UInt8] = []
 
+  /// Drops the lazily built swipe index so the extension can reclaim its heap on memory
+  /// pressure; the next swipe rebuilds only the buckets it needs.
+  func releaseIndex() {
+    buckets.removeAll(keepingCapacity: false)
+    builtFirstKeys.removeAll(keepingCapacity: false)
+    entryKeys.removeAll(keepingCapacity: false)
+  }
+
   private static let sampleCount = 32
   private let pathSamples: UnsafeMutablePointer<Float>
   private let templateSamples: UnsafeMutablePointer<Float>

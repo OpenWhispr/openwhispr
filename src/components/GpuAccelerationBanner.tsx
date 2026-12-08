@@ -54,18 +54,16 @@ export function GpuAccelerationBanner({
 
   return (
     <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 mb-3")}>
-      <div className="rounded-lg border border-primary/20 dark:border-primary/15 bg-primary/5 p-3">
+      <div className="rounded-lg border border-brand-solid/20 dark:border-brand-solid/15 bg-brand-solid/5 p-3">
         <div className="flex items-start gap-3">
-          <div className="shrink-0 w-8 h-8 rounded-md bg-primary/10 dark:bg-primary/15 flex items-center justify-center">
-            <Zap size={16} className="text-primary" />
+          <div className="shrink-0 w-8 h-8 rounded-md bg-brand-solid/10 dark:bg-brand-solid/15 flex items-center justify-center">
+            <Zap size={16} className="text-brand-solid" />
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-xs font-medium text-foreground mb-0.5">
+            <p className="text-xs font-medium text-primary mb-0.5">
               {t("controlPanel.gpu.bannerTitle")}
             </p>
-            <p className="text-xs text-muted-foreground mb-2">
-              {t("controlPanel.gpu.bannerDescription")}
-            </p>
+            <p className="text-xs text-secondary mb-2">{t("controlPanel.gpu.bannerDescription")}</p>
             <div className="flex items-center gap-3">
               <Button
                 variant="default"
@@ -86,7 +84,7 @@ export function GpuAccelerationBanner({
               <button
                 type="button"
                 onClick={dismiss}
-                className="text-xs text-muted-foreground hover:text-foreground transition-colors"
+                className="text-xs text-secondary hover:text-primary transition-colors"
               >
                 {t("controlPanel.gpu.dismissButton")}
               </button>

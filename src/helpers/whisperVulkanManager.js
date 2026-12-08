@@ -4,6 +4,13 @@ const { WHISPER_CPP_TAG, WINDOWS_MSVC_RUNTIME_LIBRARIES } = require("./whisperCp
 // Pinned so untested future binaries never auto-ship; bump together with the digests below
 // sha256 per release tag; tags without an entry fall back to the API-reported digest
 const EXPECTED_DIGESTS = {
+  // Windows binary Authenticode-signed via Azure Artifact Signing
+  "0.0.12": {
+    "whisper-server-win32-x64-vulkan.zip":
+      "ebec57131d71fa15049231acd9b8b71c8781429c441f4bff119e22698f2a16d1",
+    "whisper-server-linux-x64-vulkan.zip":
+      "998b5a5e84b97cfeeb1f393d7238e516cd55478223ff7f23519354592074c612",
+  },
   // Same source as 0.0.10, rebuilt alongside the bundled Linux CUDA runtime
   "0.0.11": {
     "whisper-server-win32-x64-vulkan.zip":

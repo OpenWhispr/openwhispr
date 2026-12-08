@@ -5,8 +5,9 @@ const {
   listRunnableLocalModels,
 } = require("../models/registryData.js");
 const { isLocalModelPolicyRefusal } = require("./localModelPolicyGate");
+const { transcribeWithDictionary } = require("./localWhisperDictionary");
 const { OrukeetStreaming, MANAGED_STREAM_OPTIONS } = require("./orukeetStreaming");
-const { connectManagedOrukeet } = require("./orukeetCloudSession");
+const { connectManagedOrukeet, relayCleanupUsage } = require("./orukeetCloudSession");
 const { WARM_IDLE_TIMEOUT_MS } = require("./warmConnectionIdleTimer");
 const {
   ipcMain,
@@ -28,7 +29,7 @@ const { AsyncLocalStorage } = require("node:async_hooks");
 const debugLogger = require("./debugLogger");
 const { ANALYTICS_HISTORY_BACKFILL_VERSION } = require("./analytics");
 const { PARAKEET_UNSUPPORTED_OS_CODE } = require("./parakeetCapability");
-const { getModelType, isSherpaLocalProvider } = require("./parakeetModelInfo");
+const { getModelType, isCohereModelType, isSherpaLocalProvider } = require("./parakeetModelInfo");
 const { resolveMeetingLocalModel } = require("./meetingTranscriptionRouting");
 const { broadcastToWindows } = require("./windowBroadcast");
 const { isFromWindow } = require("./ipcSender");
@@ -54,7 +55,7 @@ const { captureAuthFence, createCloudApiRequestHandler } = require("./cloudApiRe
 const { MetaActivation } = require("./metaActivation");
 const { ProductEvents, createFileStore: createProductEventsStore } = require("./productEvents");
 const { decodeLeaderboardPngDataUrl, leaderboardImageFilename } = require("./leaderboardImage");
-const { withPolicyRequestHeaders } = require("./policyRequestHeaders");
+const { withPolicyRequestHeaders, withWorkspaceHeader } = require("./policyRequestHeaders");
 const {
   createWorkspacePolicyManager,
   isScreenContextBlocked,
@@ -93,7 +94,11 @@ const {
   redactProviderBody,
 } = require("./providerHttpErrors");
 const { getLlmRequestTimeoutSeconds, llmRequestTimeoutError } = require("./llmRequestTimeout");
-const { isSettingsTarget, isPlansBillingTarget } = require("./settingsTargets");
+const {
+  isSettingsTarget,
+  isPlansBillingTarget,
+  UPGRADE_PROMPT_TARGET,
+} = require("./settingsTargets");
 const {
   registerConnectorIpc,
   createConnectorPolicyResolver,
@@ -104,7 +109,26 @@ const { createNoteAttendeesLookup, searchContacts } = require("./connectors/cont
 // The renderer's ModelRegistry is not main-loadable; the route resolver only
 // needs {id, baseUrl} per provider.
 const transcriptionProviderBaseUrls = () => modelRegistryData.transcriptionProviders;
-// Classified errors show the provider's display name; routes only carry its id.
+// Zoom Scribe Fast for the batch routes (retry, upload). The dictation batch
+// fallback reaches the same client through proxy-zoom-scribe-transcription.
+const zoomScribeDeps = (apiKey, signal) => ({
+  apiKey,
+  signal,
+  proxyFetch: (url, init = {}) => net.fetch(url, { ...init, useSessionCookies: false }),
+  transcodeToM4a: (buffer, options) => require("./ffmpegUtils").convertBufferToM4a(buffer, options),
+});
+// Batch routes (retry, upload) have no custom-dictionary input, matching the
+// other providers on those paths; the content is sniffed rather than trusted.
+const transcribeZoomScribeRoute = ({ apiKey, audioBuffer, mimeType, model, language, signal }) =>
+  transcribeWithZoomScribe({
+    ...zoomScribeDeps(apiKey, signal),
+    audioBuffer,
+    mimeType,
+    model,
+    language,
+  });
+
+// Classified errors show the provider display name; routes only carry its id.
 const transcriptionProviderName = (id) =>
   modelRegistryData.transcriptionProviders.find((p) => p.id === id)?.name || id;
 // Thinking counts toward max_tokens; the catalog names the value that turns it off.
@@ -301,8 +325,15 @@ const { SarvamRealtimeStreaming } = require("./sarvamRealtimeStreaming");
 const { captureStartFromDelivery, createMeetingCaptureClock } = require("./meetingCaptureClock");
 const { transcribeWithSarvam, SARVAM_UPLOAD_LIMITS } = require("./sarvamTranscription");
 const { transcribeWithGemini } = require("./geminiTranscription");
+const { ZoomScribeStreaming } = require("./zoomScribeStreaming");
+const { ZOOM_SCRIBE_WARM_IDLE_MS } = require("./zoomScribeProtocol");
+const {
+  transcribeWithZoomScribe,
+  transcribeZoomScribeProxyRequest,
+} = require("./zoomScribeTranscription");
 const { transcribeAssemblyAiRecording } = require("./assemblyAiDictation");
 const { transcribeWithElevenLabs } = require("./elevenLabsTranscription");
+const { transcribeWithCohere } = require("./cohereTranscription");
 const AudioStorageManager = require("./audioStorage");
 const { SkillLibrary } = require("./skills/skillLibrary");
 const { registerSkillsIpc } = require("./skills/skillsIpc");
@@ -395,12 +426,14 @@ const {
   ALLOWED_MEETING_PROVIDERS,
   getMeetingStreamingClient,
   getMeetingConnectionKey: buildMeetingConnectionKey,
+  sendMeetingStreamingAudio,
 } = require("./meetingStreamingProviders");
 const {
   createServerTokenPoster,
   fetchRealtimeTokenForProvider,
   isSignInRefusal,
 } = require("./realtimeTokenProviders");
+const { createMeetingUsageMeter, isCloudMeteredMeeting } = require("./meetingUsageMeter");
 const { getCalendarAvailability } = require("./calendarAvailabilityService");
 const { CALENDAR_LOOKBACK_MS } = require("./calendarCacheWindow");
 
@@ -662,6 +695,14 @@ async function postMultipart(
 
 async function transcribeElevenLabsSpeech(options) {
   const result = await transcribeWithElevenLabs(options);
+  if (!result.text) {
+    throw Object.assign(new Error("No speech detected in audio"), { code: "NO_SPEECH_DETECTED" });
+  }
+  return result;
+}
+
+async function transcribeCohereSpeech(options) {
+  const result = await transcribeWithCohere(options);
   if (!result.text) {
     throw Object.assign(new Error("No speech detected in audio"), { code: "NO_SPEECH_DETECTED" });
   }
@@ -1023,6 +1064,7 @@ class IPCHandlers {
     this._retentionSettings = { ...DEFAULT_RETENTION_SETTINGS }; // Synced from renderer
     this._retentionSettingsSynced = false;
     this._granolaImportPending = null;
+    this._granolaImportRequest = 0;
     this._analyticsHistoryBackfillPromise = null;
     this.speakerDiarizationEnabled = true;
     // Default for the saved process-detection toggle. The engine keeps both detectors
@@ -1604,11 +1646,12 @@ class IPCHandlers {
       const audioBuffer = fs.readFileSync(filePath);
       const result = isSherpaLocalProvider(options.provider)
         ? await this.parakeetManager.transcribeLocalParakeet(audioBuffer, { ...options, signal })
-        : await this.whisperManager.transcribeLocalWhisper(audioBuffer, {
-            ...options,
-            ...this._resolveWhisperVadOptions("noteRecording"),
-            signal,
-          });
+        : await transcribeWithDictionary(
+            this.whisperManager,
+            audioBuffer,
+            { ...options, ...this._resolveWhisperVadOptions("noteRecording"), signal },
+            this._getDictionaryTiers()
+          );
       return controller.signal.aborted
         ? policyBlockedFailure(this.effectivePolicyManager.getCurrent())
         : result;
@@ -1935,16 +1978,22 @@ class IPCHandlers {
     return [...this._getPersonalDictionarySafe(), ...space, ...workspace];
   }
 
-  _getDictionaryHotwords() {
+  _getDictionaryTiers() {
     const personal = this._getPersonalDictionarySafe();
     const hints = this._dictionaryHotwordHints;
-    if (!hints || hints.accountId !== this.databaseManager.activeAccountId) return personal;
+    if (!hints || hints.accountId !== this.databaseManager.activeAccountId) {
+      return [personal, [], []];
+    }
     const { space, workspace, suppressedPersonal } = hints;
     return [
-      ...personal.filter((word) => !suppressedPersonal.has(dictionaryWordKey(word))),
-      ...space,
-      ...workspace,
+      personal.filter((word) => !suppressedPersonal.has(dictionaryWordKey(word))),
+      space,
+      workspace,
     ];
+  }
+
+  _getDictionaryHotwords() {
+    return this._getDictionaryTiers().flat();
   }
 
   _clearDictionaryHotwordHints() {
@@ -2489,7 +2538,9 @@ class IPCHandlers {
         if (
           channel === "proxy-assemblyai-transcription" ||
           channel === "proxy-sarvam-transcription" ||
-          channel === "proxy-elevenlabs-transcription"
+          channel === "proxy-elevenlabs-transcription" ||
+          channel === "proxy-cohere-transcription" ||
+          channel === "proxy-zoom-scribe-transcription"
         )
           operation.liveDictationSenderId = event.sender.id;
         // Retry and file routing can select a different provider. Capture the
@@ -2982,8 +3033,8 @@ class IPCHandlers {
       this.meetingDetectionEngine?.setMeetingModeActive(false);
     });
 
-    ipcMain.handle("hide-window", () => {
-      this.windowManager.hideDictationPanel();
+    ipcMain.handle("hide-window", (_event, options) => {
+      this.windowManager.hideDictationPanel({ onlyIfIdle: options?.onlyIfIdle === true });
     });
 
     ipcMain.handle("show-dictation-panel", () => {
@@ -2994,7 +3045,8 @@ class IPCHandlers {
       if (
         !isSettingsTarget(section) &&
         !isProviderSettingsTarget(section) &&
-        !isPlansBillingTarget(section)
+        !isPlansBillingTarget(section) &&
+        section !== UPGRADE_PROMPT_TARGET
       ) {
         return { success: false };
       }
@@ -3070,19 +3122,15 @@ class IPCHandlers {
         options,
         options.provider === "sarvam-realtime" ? sarvamKeyGeneration : credentialGeneration
       );
-    const saveSecretKey = (getter, saver, storeKey) => (event, key) => {
+    // Renderers learn of a change from the environment manager's secret-key-changed event.
+    const saveSecretKey = (getter, saver, storeKey) => (_event, key) => {
       if (typeof key !== "string") throw new TypeError("API key must be a string");
       // Committing an unedited key field saves the same value again.
       const changed = this.environmentManager[getter]() !== key;
       const result = this.environmentManager[saver](key);
-      if (!changed) return result;
-      credentialGeneration += 1;
-      if (storeKey === "sarvamApiKey") sarvamKeyGeneration += 1;
-      // Notify peers by setting name only; leave the editor's pending input alone.
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed() && win.webContents.id !== event.sender.id) {
-          win.webContents.send("api-key-updated", storeKey);
-        }
+      if (changed) {
+        credentialGeneration += 1;
+        if (storeKey === "sarvamApiKey") sarvamKeyGeneration += 1;
       }
       return result;
     };
@@ -3324,16 +3372,27 @@ class IPCHandlers {
       const result = this.audioStorageManager.deleteAllAudio({
         exceptTranscriptionIds: this.databaseManager.getOtherAccountTranscriptionIds(),
       });
+      // Only a failed directory listing fails without an ID, and it deleted nothing.
+      if (result.failed && result.failedIds.length === 0) {
+        return { deleted: result.deleted, failed: true };
+      }
       try {
-        this.databaseManager.clearAudioFlags(this.databaseManager.getTranscriptionIdsWithAudio());
+        // Files that were already missing still clear their flags; failed deletes keep theirs.
+        const ids = this.databaseManager
+          .getTranscriptionIdsWithAudio()
+          .filter((id) => !result.failedIds.includes(String(id)));
+        if (ids.length > 0) {
+          this.databaseManager.clearAudioFlags(ids);
+        }
       } catch (error) {
         debugLogger.error(
           "Failed to clear audio flags after delete-all",
           { error: error.message },
           "audio-storage"
         );
+        return { deleted: result.deleted, failed: true };
       }
-      return result;
+      return { deleted: result.deleted, failed: result.failed };
     });
 
     ipcMain.handle("get-transcription-by-id", async (event, id) => {
@@ -6437,8 +6496,9 @@ class IPCHandlers {
       // Persisting a provider that failed to start would wedge every launch
       // into a failing pre-warm.
       if (result.success) {
-        process.env.LOCAL_TRANSCRIPTION_PROVIDER =
-          getModelType(modelName) === "cohere-transcribe" ? "cohere" : "nvidia";
+        process.env.LOCAL_TRANSCRIPTION_PROVIDER = isCohereModelType(getModelType(modelName))
+          ? "cohere"
+          : "nvidia";
         process.env.PARAKEET_MODEL = modelName;
         await this.environmentManager.saveAllKeysToEnvFile();
       }
@@ -6773,7 +6833,9 @@ class IPCHandlers {
 
       // Delete audio files
       try {
-        this.audioStorageManager.deleteAllAudio();
+        if (this.audioStorageManager.deleteAllAudio()?.failed === true) {
+          errors.push("Audio delete: some files could not be removed");
+        }
       } catch (e) {
         errors.push(`Audio delete: ${e.message}`);
       }
@@ -6787,7 +6849,10 @@ class IPCHandlers {
         errors.push(`Whisper models: ${e.message}`);
       }
       try {
-        await this.parakeetManager?.deleteAllParakeetModels();
+        const result = await this.parakeetManager?.deleteAllParakeetModels();
+        if (result && result.success === false) {
+          errors.push("Parakeet models: some files could not be removed");
+        }
       } catch (e) {
         errors.push(`Parakeet models: ${e.message}`);
       }
@@ -7593,6 +7658,25 @@ class IPCHandlers {
       })
     );
 
+    handleProviderTranscription(
+      "proxy-zoom-scribe-transcription",
+      serializeIpcError((event, options = {}, signal) =>
+        this._audioFeaturePolicy.run(
+          event,
+          "dictation",
+          async (audioSignal) => {
+            const { audioBuffer, mimeType, model, language, vocabulary } = options || {};
+            const { text, model: usedModel } = await transcribeZoomScribeProxyRequest(
+              { audioBuffer, mimeType: mimeType || "audio/webm", model, language, vocabulary },
+              zoomScribeDeps(this.environmentManager.getZoomScribeKey(), audioSignal)
+            );
+            return { text, model: usedModel };
+          },
+          { signal }
+        )
+      )
+    );
+
     ipcMain.handle("get-corti-client-id", async () => {
       return this.environmentManager.getCortiClientId();
     });
@@ -7687,6 +7771,22 @@ class IPCHandlers {
           language,
           keyterms,
           apiKey: this.environmentManager.getElevenlabsKey(),
+        });
+      })
+    );
+
+    // Cohere Transcribe 2 posts multipart audio to api.cohere.com/v2/audio/transcriptions.
+    handleProviderTranscription(
+      "proxy-cohere-transcription",
+      serializeIpcError(async (_event, { audioBuffer, model, language }, signal) => {
+        return await transcribeCohereSpeech({
+          signal,
+          audioBuffer: Buffer.from(audioBuffer),
+          model,
+          fileName: "audio.webm",
+          contentType: "audio/webm",
+          language,
+          apiKey: this.environmentManager.getCohereKey(),
         });
       })
     );
@@ -8417,7 +8517,10 @@ class IPCHandlers {
       // llama-server; signed out, the policy never loads.
       if (prefs.policySettled || !this._hasActiveAccountScope()) {
         const localServer = resolveLocalServerNeeds(prefs);
-        this.dictationCleanupPrewarm.setModel(localServer.cleanup);
+        this.dictationCleanupPrewarm.setModel(
+          localServer.cleanup,
+          localServer.cleanup ? prefs.localCleanupPrompt : undefined
+        );
 
         if (localServer.cleanup) {
           setVars.CLEANUP_PROVIDER = "local";
@@ -8914,7 +9017,33 @@ class IPCHandlers {
       return result;
     });
 
-    ipcMain.handle("capture-screen-context", async (event) => {
+    const ACTIVE_WINDOW_HOST_PATTERN =
+      /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+    const cleanWindowField = (value, maxLength) => {
+      if (typeof value !== "string") return undefined;
+      const cleaned = value
+        .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, maxLength);
+      return cleaned || undefined;
+    };
+    const sanitizeMainActiveWindow = (raw) => {
+      if (!raw || typeof raw !== "object") return null;
+      const appName = cleanWindowField(raw.appName, 120);
+      const windowTitle = cleanWindowField(raw.windowTitle, 240);
+      const rawHost = cleanWindowField(raw.urlHost, 253)?.toLowerCase();
+      const urlHost = rawHost && ACTIVE_WINDOW_HOST_PATTERN.test(rawHost) ? rawHost : undefined;
+      if (!appName && !windowTitle && !urlHost) return null;
+      return {
+        ...(appName ? { appName } : {}),
+        ...(windowTitle ? { windowTitle } : {}),
+        ...(urlHost ? { urlHost } : {}),
+      };
+    };
+    let beginScreenContextPreupload = null;
+
+    ipcMain.handle("capture-screen-context", async (event, options) => {
       // A verdict still on its way is waited for below.
       const held = this.effectivePolicyManager.getCurrent();
       if (held.status === "error" || isScreenContextBlocked(held)) return null;
@@ -8932,15 +9061,11 @@ class IPCHandlers {
       }
       try {
         if (hidePanel) await new Promise((resolve) => setTimeout(resolve, 80));
-        // Outside the Control Panel, capture immediately at the invocation moment;
-        // the policy verdict resolves concurrently and decides whether to
-        // return it. null matches capture's contract — a screenshot must never
-        // break the dictation it accompanies.
-        // The target's window rect picks the display it is on rather than the one
-        // under the cursor, and the panel reposition has normally cached it already.
-        // A failed rect read falls back to the cursor rather than rejecting: the
-        // policy branch below can abandon this promise, and capture's contract is
-        // to yield null, never to throw.
+        // Wait for any in-flight frontmost-PID capture triggered by the hotkey
+        // press so lastTargetPid is populated rather than transiently null.
+        while (this.textEditMonitor?._captureTargetPromise) {
+          await this.textEditMonitor._captureTargetPromise.catch(() => {});
+        }
         const targetPid = this.textEditMonitor?.lastTargetPid;
         const capturePromise = Promise.resolve(
           panelBounds ??
@@ -8948,9 +9073,17 @@ class IPCHandlers {
         )
           .catch(() => null)
           .then((targetBounds) => screenContextCapture.captureActiveDisplay(targetBounds));
+        const appContextPromise = panelBounds
+          ? Promise.resolve(null)
+          : Promise.resolve(
+              targetPid
+                ? this.textEditMonitor?.getAppContext?.(targetPid)
+                : this.selectionManager?.getTargetAppContext?.()
+            ).catch(() => null);
+        let snapshot;
         let timer;
         try {
-          const snapshot = await Promise.race([
+          snapshot = await Promise.race([
             this.refreshEffectivePolicy(event),
             new Promise((resolve) => {
               timer = setTimeout(
@@ -8963,7 +9096,13 @@ class IPCHandlers {
         } finally {
           clearTimeout(timer);
         }
-        return await capturePromise;
+        const [captured, rawAppContext] = await Promise.all([capturePromise, appContextPromise]);
+        if (!captured) return null;
+        if (options?.preuploadCloud === true) {
+          beginScreenContextPreupload?.(event, captured, snapshot);
+        }
+        const activeWindow = sanitizeMainActiveWindow(rawAppContext);
+        return activeWindow ? { ...captured, activeWindow } : captured;
       } finally {
         if (hidePanel) panel.removeListener("close", closed);
         if (
@@ -9362,10 +9501,121 @@ class IPCHandlers {
       if (!operation?.preserveReceipt || !response.ok) assertAllowed();
       return response;
     };
-    const withPolicyHeaders = (headers) => withPolicyRequestHeaders(headers, app.getVersion());
+    // The active workspace scopes every limit check to that workspace's plan.
+    const withPolicyHeaders = (headers) =>
+      withPolicyRequestHeaders(headers, app.getVersion(), this.databaseManager.activeWorkspaceId);
+
+    const preuploadedScreenContexts = new Map();
+    const MAX_PREUPLOADED_SCREEN_CONTEXTS = 4;
+    const PREUPLOAD_TTL_MS = 150_000;
+    const PREUPLOAD_AWAIT_BUDGET_MS = 80;
+    const screenContextDigestKey = (accountId, screenContext) => {
+      if (!accountId || !screenContext?.data || !screenContext?.mediaType) return null;
+      const hash = crypto.createHash("sha256").update(screenContext.data).digest("hex");
+      return `${accountId}:${screenContext.mediaType}:${hash}`;
+    };
+    beginScreenContextPreupload = (event, screenContext, snapshot) => {
+      const accountId = snapshot?.accountId;
+      if (!accountId || snapshot?.localOnly || isScreenContextBlocked(snapshot)) return;
+      const key = screenContextDigestKey(accountId, screenContext);
+      if (!key) return;
+      const existing = preuploadedScreenContexts.get(key);
+      if (existing && existing.expiresAtMs > Date.now()) return;
+
+      const controller = new AbortController();
+      const operation = {
+        channel: "cloud-agent-stream-start",
+        args: [],
+        remote: true,
+        accountId,
+        signal: controller.signal,
+      };
+      if (!mayStart(operation)) return;
+      this._productRequests.set(controller, operation);
+
+      const pending = this._productRequestContext
+        .run(operation, async () => {
+          const apiUrl = getApiUrl();
+          if (!apiUrl) return null;
+          const authHeader = await getAuthHeader(event);
+          if (!Object.keys(authHeader).length) return null;
+          const response = await proxyFetch(`${apiUrl}/api/agent/screen-context`, {
+            method: "POST",
+            headers: withPolicyHeaders({
+              "Content-Type": "application/json",
+              ...authHeader,
+            }),
+            body: JSON.stringify({
+              screenContext: {
+                mediaType: screenContext.mediaType,
+                data: screenContext.data,
+              },
+            }),
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]),
+          });
+          if (!response.ok) return null;
+          const payload = await response.json().catch(() => null);
+          return typeof payload?.screenContextId === "string" ? payload.screenContextId : null;
+        })
+        .catch(() => null)
+        .finally(() => {
+          this._productRequests.delete(controller);
+        });
+
+      const entry = {
+        screenContextId: null,
+        expiresAtMs: Date.now() + PREUPLOAD_TTL_MS,
+        pending,
+      };
+      if (
+        preuploadedScreenContexts.size >= MAX_PREUPLOADED_SCREEN_CONTEXTS &&
+        !preuploadedScreenContexts.has(key)
+      ) {
+        const oldest = preuploadedScreenContexts.keys().next().value;
+        if (oldest !== undefined) preuploadedScreenContexts.delete(oldest);
+      }
+      preuploadedScreenContexts.set(key, entry);
+      void pending.then((id) => {
+        if (!id) {
+          if (preuploadedScreenContexts.get(key) === entry) preuploadedScreenContexts.delete(key);
+          return;
+        }
+        entry.screenContextId = id;
+        entry.expiresAtMs = Date.now() + PREUPLOAD_TTL_MS;
+      });
+    };
+    const resolvePreuploadedScreenContextId = async (accountId, screenContext) => {
+      if (isScreenContextBlocked(this.effectivePolicyManager.getCurrent())) return null;
+      const key = screenContextDigestKey(accountId, screenContext);
+      if (!key) return null;
+      const entry = preuploadedScreenContexts.get(key);
+      if (!entry) return null;
+      if (entry.expiresAtMs <= Date.now()) {
+        preuploadedScreenContexts.delete(key);
+        return null;
+      }
+      if (entry.screenContextId) return entry.screenContextId;
+      let timer;
+      try {
+        return await Promise.race([
+          entry.pending,
+          new Promise((resolve) => {
+            timer = setTimeout(() => resolve(null), PREUPLOAD_AWAIT_BUDGET_MS);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    const evictPreuploadedScreenContext = (accountId, screenContext) => {
+      const key = screenContextDigestKey(accountId, screenContext);
+      if (key) preuploadedScreenContexts.delete(key);
+    };
+    const getActiveWorkspaceId = () => this.databaseManager.activeWorkspaceId;
     const handleCloudApiRequest = createCloudApiRequestHandler({
       getApiUrl,
       getAppVersion: () => app.getVersion(),
+      getWorkspaceId: getActiveWorkspaceId,
       proxyFetch,
       tokenStore,
       logger: debugLogger,
@@ -9373,6 +9623,7 @@ class IPCHandlers {
     const backgroundCloudApiRequest = createCloudApiRequestHandler({
       getApiUrl,
       getAppVersion: () => app.getVersion(),
+      getWorkspaceId: getActiveWorkspaceId,
       tokenStore,
       proxyFetch: (url, init) => proxyFetch(url, { ...init, signal: AbortSignal.timeout(10_000) }),
     });
@@ -10714,12 +10965,12 @@ class IPCHandlers {
             });
           } else if (this.whisperManager?.serverManager?.isAvailable?.()) {
             const vadOptions = this._resolveWhisperVadOptions("noteRecording");
-            result = await this.whisperManager.transcribeLocalWhisper(buffer, {
-              model: settings.whisperModel,
-              language,
-              ...vadOptions,
-              signal,
-            });
+            result = await transcribeWithDictionary(
+              this.whisperManager,
+              buffer,
+              { model: settings.whisperModel, language, ...vadOptions, signal },
+              this._getDictionaryTiers()
+            );
           }
         } else if (usesCloud) {
           const win = BrowserWindow.fromWebContents(event.sender);
@@ -10787,6 +11038,15 @@ class IPCHandlers {
             apiKey: this.environmentManager.getTinfoilKey(),
           });
           result = { text, source: "tinfoil", model };
+        } else if (route.transport === "proxied" && route.provider === "zoom") {
+          const { text } = await transcribeZoomScribeRoute({
+            signal,
+            apiKey: this.environmentManager.getZoomScribeKey(),
+            audioBuffer: buffer,
+            model: route.model,
+            language: route.language,
+          });
+          result = { text, source: "zoom", model: route.model };
         } else if (route.transport === "proxied" && route.provider === "corti") {
           // Corti uses OAuth + an interaction-based REST flow, so it can't use
           // the generic fetch below.
@@ -10858,6 +11118,17 @@ class IPCHandlers {
             apiKey: this.environmentManager.getElevenlabsKey(),
           });
           result = { text, source: "elevenlabs", model: route.model };
+        } else if (route.transport === "proxied" && route.provider === "cohere") {
+          const { text } = await transcribeCohereSpeech({
+            signal,
+            audioBuffer: buffer,
+            model: route.model,
+            fileName: "audio.webm",
+            contentType: "audio/webm",
+            language: route.language,
+            apiKey: this.environmentManager.getCohereKey(),
+          });
+          result = { text, source: "cohere", model: route.model };
         } else {
           // mistral/xai have no OpenAI-compatible endpoint — main talks to them
           // directly; everything else consumes the route endpoint as-is.
@@ -11638,22 +11909,6 @@ class IPCHandlers {
       meetingReconnectAudioBuffers = { mic: [], system: [] };
       meetingReconnectAudioBytes = { mic: 0, system: 0 };
       meetingReconnectReplaySources = new Set();
-    };
-
-    const sendMeetingStreamingAudio = (streaming, buffer, capturedAt = null) => {
-      const firstSampleAt = streaming.audioBytesSent === 0 ? capturedAt : null;
-      const sent = streaming.sendAudio(buffer, capturedAt);
-      if (
-        sent &&
-        streaming.isConnected &&
-        firstSampleAt !== null &&
-        streaming.sessionStartedAt != null
-      ) {
-        // Deepgram/Corti time segments from the first PCM sample, which can
-        // precede a replacement socket's creation when replaying recovery audio.
-        streaming.sessionStartedAt = firstSampleAt;
-      }
-      return sent;
     };
 
     const queueMeetingReconnectAudio = (source, buffer, capturedAt = null) => {
@@ -13320,11 +13575,13 @@ class IPCHandlers {
           });
         } else {
           const vadOptions = this._resolveWhisperVadOptions("dictation");
-          result = await this.whisperManager.transcribeLocalWhisper(wav, {
-            model,
-            language,
-            ...vadOptions,
-          });
+          result = await transcribeWithDictionary(
+            this.whisperManager,
+            wav,
+            { model, language, ...vadOptions },
+            this._getDictionaryTiers(),
+            { onEcho: "discard" }
+          );
         }
 
         if (gen !== dictationPreviewGen) return;
@@ -13535,6 +13792,7 @@ class IPCHandlers {
       const canNotify = () =>
         !event.sender.isDestroyed?.() && (!ownsCallbacks || this._dictationStreaming === streaming);
       if (streaming instanceof OrukeetStreaming) {
+        streaming.onClose?.();
         const ownerGone = () => {
           streaming.disconnect().catch(() => {});
           if (this._dictationStreaming === streaming) this._dictationStreaming = null;
@@ -13605,14 +13863,18 @@ class IPCHandlers {
       const idleTimeoutMs =
         this._dictationStreaming instanceof OrukeetStreaming
           ? ORUKEET_IDLE_TIMEOUT_MS
-          : DICTATION_IDLE_TIMEOUT_MS;
+          : this._dictationStreaming instanceof ZoomScribeStreaming
+            ? ZOOM_SCRIBE_WARM_IDLE_MS
+            : DICTATION_IDLE_TIMEOUT_MS;
       this._dictationIdleTimer = setTimeout(() => {
+        this._dictationIdleTimer = null;
         if (this._dictationStreaming) {
           debugLogger.debug("Closing idle dictation warmup connection");
-          this._dictationStreaming.disconnect().catch(() => {});
+          this._dictationStreaming.disconnect({ commit: false }).catch(() => {});
           this._dictationStreaming = null;
         }
       }, idleTimeoutMs);
+      this._dictationIdleTimer.unref?.();
     };
 
     // Cloud selects its OpenAI model when minting the token. The saved model belongs to BYOK.
@@ -13641,6 +13903,8 @@ class IPCHandlers {
         provider === "openai-realtime"
           ? OpenAIRealtimeStreaming.normalizeLanguage(options.language, model)
           : null,
+        // Zoom Scribe's session.update pins the language at connect time.
+        provider === "zoom-realtime" ? options.language || null : null,
       ]);
     };
 
@@ -13688,9 +13952,11 @@ class IPCHandlers {
         const streaming =
           provider === "orukeet"
             ? new OrukeetStreaming(isCloud ? MANAGED_STREAM_OPTIONS : {})
-            : provider === "sarvam"
-              ? new SarvamRealtimeStreaming()
-              : new OpenAIRealtimeStreaming();
+            : provider === "zoom-realtime"
+              ? new ZoomScribeStreaming()
+              : provider === "sarvam"
+                ? new SarvamRealtimeStreaming()
+                : new OpenAIRealtimeStreaming();
         if (provider === "orukeet")
           streaming.onUsageError = (metadata) =>
             debugLogger.error("Combined cleanup usage could not be recorded", metadata);
@@ -13735,6 +14001,17 @@ class IPCHandlers {
                 baseUrl: options.baseUrl,
               });
             }
+            return;
+          }
+          if (provider === "zoom-realtime") {
+            const apiKey = await fetchRealtimeToken(event, { mode: options.mode, provider });
+            await streaming.connect({
+              apiKey,
+              model: options.model,
+              language: options.language,
+              keyterms: options.keyterms,
+              context: "dictation",
+            });
             return;
           }
           const model = dictationSessionModel(provider, options);
@@ -14609,6 +14886,34 @@ class IPCHandlers {
       }
     };
 
+    const meetingUsageMeter = createMeetingUsageMeter({
+      report: async ({ sessionId, seconds }) => {
+        try {
+          const apiUrl = getApiUrl();
+          const authHeader = await getAuthHeaderFromWindow(null);
+          if (!apiUrl || !Object.keys(authHeader).length) return null;
+          const response = await proxyFetch(`${apiUrl}/api/meeting-usage`, {
+            method: "POST",
+            headers: withPolicyHeaders({ "Content-Type": "application/json", ...authHeader }),
+            body: JSON.stringify({ sessionId, seconds }),
+          });
+          if (!response.ok) {
+            debugLogger.warn(
+              "Meeting usage report refused",
+              { status: response.status },
+              "meeting"
+            );
+            return null;
+          }
+          return (await response.json()).meeting;
+        } catch (error) {
+          debugLogger.warn("Meeting usage report failed", { error: error.message }, "meeting");
+          return null;
+        }
+      },
+      onLimitReached: () => this.windowManager.sendToControlPanel("meeting-limit-reached"),
+    });
+
     const meetingTranscriptionLifecycle = createMeetingTranscriptionLifecycle({
       onOwnerLost: (sessionId) => {
         if (policyMeetingStop?.sessionId === sessionId) stopMeetingReconnect();
@@ -14640,16 +14945,19 @@ class IPCHandlers {
         } finally {
           if (!result?.success) this._meetingAdmission.end(sessionId);
         }
-        if (result?.success)
+        if (result?.success) {
           this.meetingAuditLog?.recordingStarted({
             sessionId,
             noteId: transcriptionOptions.noteId,
             trigger: transcriptionOptions.startSource,
           });
+          if (isCloudMeteredMeeting(transcriptionOptions)) meetingUsageMeter.start(sessionId);
+        }
         return result;
       },
       stop: (sessionId, reason) => {
         this.meetingAuditLog?.recordingStopped({ sessionId, reason });
+        void meetingUsageMeter.stop(sessionId);
         return stopMeetingTranscription(sessionId, reason).finally(() =>
           this._meetingAdmission.end(sessionId)
         );
@@ -14820,6 +15128,8 @@ class IPCHandlers {
           this._dictationStreaming.connectionKey !== dictationConnectionKey(options)
         ) {
           await connectDictationStreaming(event, options, capture);
+        } else {
+          setupDictationCallbacks(this._dictationStreaming, event, capture);
         }
         if (capture) capture.controller.signal.throwIfAborted();
         ownProductStream(capture ? capture.streaming : this._dictationStreaming);
@@ -15189,53 +15499,67 @@ class IPCHandlers {
           "cloud-api"
         );
 
-        const response = await proxyFetch(`${apiUrl}/api/reason`, {
-          method: "POST",
-          signal: controller.signal,
-          headers: withPolicyHeaders({
-            "Content-Type": "application/json",
-            ...authHeader,
-          }),
-          body: JSON.stringify({
-            text,
-            model: opts.model,
-            agentName: opts.agentName,
-            customDictionary: opts.customDictionary,
-            // Teammates' words, which the API quotes as data; absent when none.
-            sharedDictionary: opts.sharedDictionary,
-            customPrompt: opts.customPrompt,
-            systemPrompt: opts.systemPrompt,
-            requestPurpose: opts.requestPurpose,
-            promptMode: opts.promptMode,
-            purpose: opts.purpose,
-            cleanupScript: opts.cleanupScript,
-            screenContext: opts.screenContext,
-            tone: opts.tone,
-            appCategory: opts.appCategory,
-            language: opts.language,
-            locale: opts.locale,
-            sessionId: this.sessionId,
-            clientType: "desktop",
-            appVersion: app.getVersion(),
-            clientVersion: app.getVersion(),
-            streamingFallbackReason: opts.streamingFallbackReason,
-            sttProvider: opts.sttProvider,
-            sttModel: opts.sttModel,
-            sttProcessingMs: opts.sttProcessingMs,
-            sttWordCount: opts.sttWordCount,
-            sttLanguage: opts.sttLanguage,
-            sttDetectedLanguage: opts.sttDetectedLanguage,
-            sttDetectedLanguageConfidence: opts.sttDetectedLanguageConfidence,
-            sttDetectedLanguageAudioSeconds: opts.sttDetectedLanguageAudioSeconds,
-            sttDetectedLanguageStatus: opts.sttDetectedLanguageStatus,
-            orukeetLanguageRouting: opts.orukeetLanguageRouting,
-            orukeetCleanup: opts.orukeetCleanup,
-            audioDurationMs: opts.audioDurationMs,
-            audioSizeBytes: opts.audioSizeBytes,
-            audioFormat: opts.audioFormat,
-            clientTotalMs: opts.clientTotalMs,
-          }),
-        });
+        const accountId = this.effectivePolicyManager.getCurrent().accountId;
+        let cachedScreenContextId = opts.screenContext
+          ? await resolvePreuploadedScreenContextId(accountId, opts.screenContext)
+          : null;
+        const sendReasonFetch = (usePreuploadedId) =>
+          proxyFetch(`${apiUrl}/api/reason`, {
+            method: "POST",
+            signal: controller.signal,
+            headers: withPolicyHeaders({
+              "Content-Type": "application/json",
+              ...authHeader,
+            }),
+            body: JSON.stringify({
+              text,
+              model: opts.model,
+              agentName: opts.agentName,
+              customDictionary: opts.customDictionary,
+              // Teammates' words, which the API quotes as data; absent when none.
+              sharedDictionary: opts.sharedDictionary,
+              customPrompt: opts.customPrompt,
+              systemPrompt: opts.systemPrompt,
+              requestPurpose: opts.requestPurpose,
+              promptMode: opts.promptMode,
+              purpose: opts.purpose,
+              cleanupScript: opts.cleanupScript,
+              ...(usePreuploadedId
+                ? { screenContextId: usePreuploadedId }
+                : { screenContext: opts.screenContext }),
+              tone: opts.tone,
+              appCategory: opts.appCategory,
+              language: opts.language,
+              locale: opts.locale,
+              sessionId: this.sessionId,
+              clientType: "desktop",
+              appVersion: app.getVersion(),
+              clientVersion: app.getVersion(),
+              streamingFallbackReason: opts.streamingFallbackReason,
+              sttProvider: opts.sttProvider,
+              sttModel: opts.sttModel,
+              sttProcessingMs: opts.sttProcessingMs,
+              sttWordCount: opts.sttWordCount,
+              sttLanguage: opts.sttLanguage,
+              sttDetectedLanguage: opts.sttDetectedLanguage,
+              sttDetectedLanguageConfidence: opts.sttDetectedLanguageConfidence,
+              sttDetectedLanguageAudioSeconds: opts.sttDetectedLanguageAudioSeconds,
+              sttDetectedLanguageStatus: opts.sttDetectedLanguageStatus,
+              orukeetLanguageRouting: opts.orukeetLanguageRouting,
+              orukeetCleanup: opts.orukeetCleanup,
+              audioDurationMs: opts.audioDurationMs,
+              audioSizeBytes: opts.audioSizeBytes,
+              audioFormat: opts.audioFormat,
+              clientTotalMs: opts.clientTotalMs,
+            }),
+          });
+
+        let response = await sendReasonFetch(cachedScreenContextId);
+        if (cachedScreenContextId && response.status === 409) {
+          evictPreuploadedScreenContext(accountId, opts.screenContext);
+          cachedScreenContextId = null;
+          response = await sendReasonFetch(null);
+        }
 
         if (!response.ok) {
           if (response.status === 401) {
@@ -15335,23 +15659,38 @@ class IPCHandlers {
         if (!Object.keys(authHeader).length) throw new Error("Not authenticated");
 
         assertAllowed();
-        const response = await proxyFetch(`${apiUrl}/api/agent/stream`, {
-          method: "POST",
-          headers: withPolicyHeaders({
-            "Content-Type": "application/json",
-            ...authHeader,
-          }),
-          body: JSON.stringify({
-            messages,
-            systemPrompt: opts.systemPrompt,
-            tools: opts.tools,
-            ...(opts.screenContext ? { screenContext: opts.screenContext } : {}),
-            sessionId: this.sessionId,
-            clientType: "desktop",
-            appVersion: app.getVersion(),
-          }),
-          signal: controller.signal,
-        });
+        let cachedScreenContextId = opts.screenContext
+          ? await resolvePreuploadedScreenContextId(operation.accountId, opts.screenContext)
+          : null;
+        const sendStreamFetch = (usePreuploadedId) =>
+          proxyFetch(`${apiUrl}/api/agent/stream`, {
+            method: "POST",
+            headers: withPolicyHeaders({
+              "Content-Type": "application/json",
+              ...authHeader,
+            }),
+            body: JSON.stringify({
+              messages,
+              systemPrompt: opts.systemPrompt,
+              tools: opts.tools,
+              ...(usePreuploadedId
+                ? { screenContextId: usePreuploadedId }
+                : opts.screenContext
+                  ? { screenContext: opts.screenContext }
+                  : {}),
+              sessionId: this.sessionId,
+              clientType: "desktop",
+              appVersion: app.getVersion(),
+            }),
+            signal: controller.signal,
+          });
+        let response = await sendStreamFetch(cachedScreenContextId);
+        if (cachedScreenContextId && response.status === 409) {
+          evictPreuploadedScreenContext(operation.accountId, opts.screenContext);
+          cachedScreenContextId = null;
+          assertAllowed();
+          response = await sendStreamFetch(null);
+        }
 
         if (!response.ok) {
           const error = await readPolicyResponseError(response, `API error: ${response.status}`);
@@ -15554,9 +15893,10 @@ class IPCHandlers {
         if (!Object.keys(authHeader).length) throw new Error("Not authenticated");
 
         // Never serve entitlement from Chromium's HTTP cache: a cached
-        // response can outlive the account that produced it.
+        // response can outlive the account that produced it. The active
+        // workspace scopes the answer to that workspace's plan.
         const response = await proxyFetch(`${apiUrl}/api/usage`, {
-          headers: authHeader,
+          headers: withWorkspaceHeader(authHeader, this.databaseManager.activeWorkspaceId),
           cache: "no-store",
         });
 
@@ -16176,6 +16516,20 @@ class IPCHandlers {
               return { success: true, text: data.data.text };
             }
 
+            // Zoom Scribe applies its own cap: the encoded body is measured after
+            // base64, and an over-cap file is re-encoded to m4a rather than refused.
+            if (route.transport === "proxied" && route.provider === "zoom") {
+              const { text } = await transcribeZoomScribeRoute({
+                apiKey: apiKey || this.environmentManager.getZoomScribeKey(),
+                audioBuffer: await fs.promises.readFile(realByok),
+                mimeType: providerContentType(realByok),
+                signal,
+                model: route.model,
+                language: route.language,
+              });
+              return { success: true, text };
+            }
+
             if (route.transport === "proxied" && route.provider === "assemblyai") {
               const { text } = await transcribeAssemblyAiDictation(event, {
                 filePath: realByok,
@@ -16270,6 +16624,22 @@ class IPCHandlers {
               if (diarize) {
                 debugLogger.warn("ElevenLabs diarization returned no usable speaker segments");
               }
+              return { success: true, text, ...(segments ? { segments } : {}) };
+            }
+
+            if (route.transport === "proxied" && route.provider === "cohere") {
+              // No language hint, as for the other uploads: a file is often not
+              // in the dictation language, and Transcribe 2 supports language="auto".
+              const { text, segments: grouped } = await transcribeCohereSpeech({
+                audioBuffer: fs.readFileSync(realByok),
+                signal,
+                model: route.model,
+                fileName: path.basename(realByok),
+                contentType: providerContentType(realByok),
+                timestamps,
+                apiKey: apiKey || this.environmentManager.getCohereKey(),
+              });
+              const segments = grouped ? mapVerboseSegments({ text, segments: grouped }) : null;
               return { success: true, text, ...(segments ? { segments } : {}) };
             }
 
@@ -16556,10 +16926,7 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("get-ydotool-status", () => {
-      const { getYdotoolStatus } = require("./ensureYdotool");
-      return getYdotoolStatus();
-    });
+    ipcMain.handle("get-ydotool-status", () => require("./ensureYdotool").getYdotoolStatus());
 
     ipcMain.handle("get-debug-state", async () => {
       try {
@@ -17262,34 +17629,76 @@ class IPCHandlers {
     // Managed tokens are constrained to the server's existing model. BYOK can
     // select newly published compatible models, each requiring its own socket.
     const geminiConnectionModel = resolveGeminiLiveModel;
-    // A warm socket cannot cross credentials, modes, or selected models.
+    // A warm socket cannot cross credentials, modes, models, languages, dictionaries,
+    // or combined cleanup options.
     const geminiConnectionKey = (options) =>
       JSON.stringify([
         options.mode === "byok" ? `byok:${credentialGeneration}` : "managed",
         geminiConnectionModel(options),
+        options.language || "",
+        (options.keyterms || [])
+          .map((term) => String(term).trim())
+          .filter(Boolean)
+          .slice(-100),
+        options.mode === "byok" ? null : options.pipelineOptions || null,
       ]);
+
+    const isGeminiSocketWarm = (streaming) =>
+      Boolean(
+        streaming &&
+        (typeof streaming.isWarmReusable === "function"
+          ? streaming.isWarmReusable()
+          : streaming.isConnected)
+      );
 
     const connectGeminiStreaming = (event, options) => {
       if (geminiConnectInFlight) return geminiConnectInFlight;
       geminiConnectInFlight = (async () => {
         const streaming = ensureGeminiStreaming(event);
-        // byok resolves to the raw API key, managed to a single-use ephemeral
-        // token; the client picks its Live method from `mode` accordingly.
+        const isManaged = options.mode !== "byok";
+        const fence = isManaged
+          ? captureAuthFence(tokenStore, tokenStore.getState().generation)
+          : null;
+        // byok resolves to the raw API key, managed to either a regional gateway
+        // session or a single-use ephemeral token.
         const tokenOptions = {
           mode: options.mode,
           provider: "gemini-realtime",
           purpose: "dictation",
+          ...(isManaged
+            ? {
+                gatewayVersion: 1,
+                ...(options.language && options.language !== "auto"
+                  ? { language: options.language }
+                  : {}),
+                ...(options.pipelineOptions ? { cleanupOptions: options.pipelineOptions } : {}),
+              }
+            : {}),
         };
         // Buffer before the token fetch (a real network round trip) so
         // gemini-streaming-send has somewhere to put the first frames.
         streaming.beginConnecting();
         streaming.connectionKey = geminiConnectionKey(options);
-        const token = await fetchRealtimeToken(event, tokenOptions);
+        streaming.cleanupOptions = isManaged ? options.pipelineOptions : undefined;
+        streaming.authFence = fence;
+        const acquired = await fetchRealtimeToken(event, tokenOptions);
         ownProductStream(streaming);
+        const connectCreds =
+          acquired && typeof acquired === "object"
+            ? {
+                token: acquired.token,
+                websocketUrl: acquired.websocketUrl,
+                resolvedModel: acquired.model,
+                expectCleanup: Boolean(acquired.cleanup && options.pipelineOptions),
+              }
+            : { token: acquired };
+        if (isManaged && options.pipelineOptions && !connectCreds.expectCleanup) {
+          streaming.cleanupOptions = undefined;
+        }
         await streaming.connect({
           ...options,
+          ...connectCreds,
           model: geminiConnectionModel(options),
-          token,
           refreshToken: () => fetchRealtimeToken(event, tokenOptions),
         });
       })().finally(() => {
@@ -17323,11 +17732,15 @@ class IPCHandlers {
 
     handleRemoteProduct("gemini-streaming-warmup", async (event, options = {}) => {
       try {
-        if (ownProductStream(this.geminiStreaming)?.isConnected) {
+        const current = ownProductStream(this.geminiStreaming);
+        if (isGeminiSocketWarm(current)) {
           ensureGeminiStreaming(event);
           startGeminiIdleTimer(options.idleTimeoutMs);
           debugLogger.debug("Gemini Live connection already warm", {}, "streaming");
           return { success: true, alreadyWarm: true };
+        }
+        if (!geminiRecordingActive && current?.isConnected) {
+          await current.disconnect({ commit: false }).catch(() => {});
         }
         await connectGeminiStreaming(event, options);
         startGeminiIdleTimer(options.idleTimeoutMs);
@@ -17354,7 +17767,7 @@ class IPCHandlers {
         if (geminiConnectInFlight) await geminiConnectInFlight;
         ownProductStream(streaming);
         const usedWarmConnection =
-          streaming.isConnected &&
+          isGeminiSocketWarm(streaming) &&
           !options.forceNew &&
           streaming.connectionKey === geminiConnectionKey(options);
         if (!usedWarmConnection) {
@@ -17426,22 +17839,94 @@ class IPCHandlers {
       }
     });
 
+    const formatGeminiFinalizePayload = (streaming, result) => {
+      const model = streaming?.currentModel || GEMINI_LIVE_MODEL;
+      const audioBytesSent = streaming?.audioBytesSent || 0;
+      const gwCleanup = result?.cleanup;
+      const cleanupOptions = streaming?.cleanupOptions;
+      if (gwCleanup?.receipt && streaming?.authFence) {
+        const apiUrl = getApiUrl();
+        if (apiUrl) {
+          relayCleanupUsage({
+            receipt: gwCleanup.receipt,
+            fence: streaming.authFence,
+            apiUrl,
+            proxyFetch,
+            withPolicyHeaders,
+          }).catch((err) => {
+            debugLogger.warn("Gemini gateway cleanup usage relay failed", { error: err.message });
+          });
+        }
+      }
+      const cleanupMeta =
+        gwCleanup && typeof gwCleanup === "object"
+          ? {
+              status: gwCleanup.status,
+              ...(gwCleanup.model ? { model: gwCleanup.model } : {}),
+              ...(Number.isFinite(gwCleanup.processingMs)
+                ? { processingMs: gwCleanup.processingMs }
+                : {}),
+              ...(Number.isFinite(gwCleanup.inputTokens)
+                ? { inputTokens: gwCleanup.inputTokens }
+                : {}),
+              ...(Number.isFinite(gwCleanup.outputTokens)
+                ? { outputTokens: gwCleanup.outputTokens }
+                : {}),
+            }
+          : undefined;
+      return {
+        success: true,
+        text: result?.text || "",
+        model,
+        audioBytesSent,
+        ...(Number.isFinite(result?.asrFinalMs) ? { asrFinalMs: result.asrFinalMs } : {}),
+        ...(cleanupMeta ? { cleanup: cleanupMeta } : {}),
+        ...(gwCleanup?.status ? { cleanupStatus: gwCleanup.status } : {}),
+        ...(typeof gwCleanup?.text === "string" ? { cleanupText: gwCleanup.text } : {}),
+        ...(typeof gwCleanup?.error === "string" ? { cleanupError: gwCleanup.error } : {}),
+        ...(cleanupOptions ? { cleanupOptions } : {}),
+      };
+    };
+
     ipcMain.on("gemini-streaming-finalize", () => {
       this.geminiStreaming?.finalize();
+    });
+
+    ipcMain.handle("gemini-streaming-finalize", async () => {
+      try {
+        const streaming = this.geminiStreaming;
+        if (!streaming)
+          return { success: true, text: "", model: GEMINI_LIVE_MODEL, audioBytesSent: 0 };
+        const result =
+          typeof streaming.finalizeAndWait === "function"
+            ? await streaming.finalizeAndWait()
+            : { text: streaming.getFullTranscript?.() || "" };
+        return formatGeminiFinalizePayload(streaming, result);
+      } catch (error) {
+        debugLogger.error("Gemini streaming finalize error", { error: error.message });
+        return { success: false, error: error.message };
+      }
     });
 
     ipcMain.handle("gemini-streaming-stop", async () => {
       geminiRecordingActive = false;
       clearGeminiIdleTimer();
       try {
-        const model = this.geminiStreaming?.currentModel || GEMINI_LIVE_MODEL;
-        const audioBytesSent = this.geminiStreaming?.audioBytesSent || 0;
+        const streaming = this.geminiStreaming;
+        const model = streaming?.currentModel || GEMINI_LIVE_MODEL;
+        const audioBytesSent = streaming?.audioBytesSent || 0;
         let result = { text: "" };
-        if (this.geminiStreaming) {
-          result = await this.geminiStreaming.disconnect();
+        if (streaming) {
+          result = await streaming.disconnect();
         }
 
-        return { success: true, text: result?.text || "", model, audioBytesSent };
+        return {
+          success: true,
+          text: result?.text || "",
+          model,
+          audioBytesSent,
+          ...(Number.isFinite(result?.asrFinalMs) ? { asrFinalMs: result.asrFinalMs } : {}),
+        };
       } catch (error) {
         debugLogger.error("Gemini streaming stop error", { error: error.message });
         return { success: false, error: error.message };
@@ -18231,7 +18716,19 @@ class IPCHandlers {
       }
     });
 
+    const clearGranolaImportPending = () => {
+      const existing = this._granolaImportPending;
+      if (!existing) return;
+      this._granolaImportPending = null;
+      existing.dispose?.();
+    };
+
     ipcMain.handle("granola-import-pick-and-preview", async (event) => {
+      // A canceled or superseded picker must not leave an earlier preview runnable.
+      const request = (this._granolaImportRequest = (this._granolaImportRequest || 0) + 1);
+      clearGranolaImportPending();
+      const isStale = () =>
+        request !== this._granolaImportRequest || Boolean(event.sender?.isDestroyed?.());
       try {
         const { dialog } = require("electron");
         // Parent the dialog so it opens as a sheet on the settings window —
@@ -18246,6 +18743,7 @@ class IPCHandlers {
         const result = parentWindow
           ? await dialog.showOpenDialog(parentWindow, dialogOptions)
           : await dialog.showOpenDialog(dialogOptions);
+        if (isStale()) return { canceled: true };
         if (result.canceled || !result.filePaths.length) {
           return { canceled: true };
         }
@@ -18253,6 +18751,7 @@ class IPCHandlers {
         const MAX_IMPORT_BYTES = 200 * 1024 * 1024;
         const { createGranolaNoteKeyAllocator, parseGranolaCsv } =
           await import("./granolaImport.js");
+        if (isStale()) return { canceled: true };
         const allocateNoteKey = createGranolaNoteKeyAllocator();
         const notes = [];
         const seenIds = new Set();
@@ -18281,7 +18780,19 @@ class IPCHandlers {
         const freshNotes = notes.filter((n) => !existing.has(n.clientNoteId));
         // The run handler only ever imports what this preview parsed — the
         // renderer never sends a file path across the bridge.
-        this._granolaImportPending = { notes };
+        if (isStale()) return { canceled: true };
+        const sender = event.sender;
+        const onDestroyed = () => {
+          if (this._granolaImportPending?.sender === sender) {
+            this._granolaImportPending = null;
+          }
+        };
+        sender?.once?.("destroyed", onDestroyed);
+        this._granolaImportPending = {
+          notes,
+          sender,
+          dispose: () => sender?.removeListener?.("destroyed", onDestroyed),
+        };
         return {
           canceled: false,
           success: true,
@@ -18293,6 +18804,7 @@ class IPCHandlers {
           rowIssueCount,
         };
       } catch (error) {
+        if (isStale()) return { canceled: true };
         debugLogger.error(
           "Granola import preview failed",
           { error: error.message },
@@ -18302,10 +18814,12 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("granola-import-run", async () => {
+    ipcMain.handle("granola-import-run", async (event) => {
       const pending = this._granolaImportPending;
-      this._granolaImportPending = null;
-      if (!pending) return { success: false, error: "NO_PENDING_IMPORT" };
+      if (!pending || pending.sender !== event.sender) {
+        return { success: false, error: "NO_PENDING_IMPORT" };
+      }
+      clearGranolaImportPending();
       try {
         const result = this.databaseManager.importNotes(pending.notes);
         if (result.imported > 0) {

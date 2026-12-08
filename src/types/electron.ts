@@ -914,6 +914,9 @@ export interface WorkspaceCapabilities {
   // The one plan gate a capability reflects: it tells a paywall from a missing permission.
   // Absent from an older API or a cache written before it, which reads as allowed.
   create_teams?: boolean;
+  // Owners and admins upgrade or change the workspace's plan; `manage_billing` (the owner) still
+  // gates the portal. Absent from APIs that predate one plan per workspace.
+  upgrade_workspace?: boolean;
 }
 
 export interface SpaceCapabilities {
@@ -971,6 +974,10 @@ export interface Workspace {
   stripe_subscription_id: string | null;
   plan: string;
   status: string;
+  // "members": one plan for everyone, billed per member. "seats": seats bought and handed out
+  // (Business and Enterprise before one plan per workspace). Absent from older APIs, which read as
+  // "seats" with today's views.
+  billing_model?: "seats" | "members";
   trial_ends_at: string | null;
   current_period_end: string | null;
   cancel_at_period_end: boolean;
@@ -1306,11 +1313,19 @@ export interface WhisperModelResult {
   totalBytes?: number;
 }
 
+export interface SecretSaveResult {
+  success: boolean;
+  code?: string;
+  version?: number;
+}
+
 export interface WhisperModelDeleteResult {
   success: boolean;
   model: string;
   deleted: boolean;
+  freed_bytes?: number;
   freed_mb?: number;
+  code?: string;
   error?: string;
 }
 
@@ -1416,10 +1431,17 @@ export interface SttDetectedLanguageFields {
   sttDetectedLanguageStatus?: "detected" | "unknown";
 }
 
+export interface ScreenContextActiveWindow {
+  appName?: string;
+  windowTitle?: string;
+  urlHost?: string;
+}
+
 export interface ScreenContextImage {
   mediaType: string;
   /** Base64 image bytes, no data-URL prefix. */
   data: string;
+  activeWindow?: ScreenContextActiveWindow;
 }
 
 export interface UpdateCheckResult {
@@ -1519,6 +1541,7 @@ export interface ParakeetModelDeleteResult {
   deleted: boolean;
   freed_bytes?: number;
   freed_mb?: number;
+  code?: string;
   error?: string;
 }
 
@@ -1552,6 +1575,8 @@ export interface ParakeetDiagnosticsResult {
   resourcesPath: string | null;
   isPackaged: boolean;
   sherpaOnnx: { available: boolean; path: string | null };
+  coreMl?: { available: boolean; path: string | null };
+  cohereOnnx?: { available: boolean };
   modelsDir: string;
   models: string[];
 }
@@ -1963,7 +1988,7 @@ declare global {
         sessionId: string,
         text: string
       ) => Promise<{ success: boolean; code?: string }>;
-      hideWindow: () => Promise<void>;
+      hideWindow: (options?: { onlyIfIdle?: boolean }) => Promise<void>;
       showDictationPanel: () => Promise<void>;
       openSettingsSection?: (
         section:
@@ -2003,6 +2028,7 @@ declare global {
             notes?: { mode: string };
             streamingProvider?: string;
             orukeetPipeline?: "gemma12";
+            geminiPipeline?: "gemma12" | "gemma31";
             orukeetLanguageRouting?: "off" | "shadow" | "supported-0.30" | "supported-0.10";
           } & PolicyFailureMetadata)
         | null
@@ -2086,7 +2112,7 @@ declare global {
       getAudioBuffer: (id: number) => Promise<ArrayBuffer | null>;
       deleteTranscriptionAudio: (id: number) => Promise<{ success: boolean }>;
       getAudioStorageUsage: () => Promise<{ fileCount: number; totalBytes: number }>;
-      deleteAllAudio: () => Promise<{ deleted: number }>;
+      deleteAllAudio: () => Promise<{ deleted: number; failed: boolean }>;
       syncRetentionSettings?: (settings: {
         audioRetentionDays: number;
         transcriptRetentionDays: number;
@@ -2618,19 +2644,23 @@ declare global {
 
       // API key management
       getOpenAIKey: () => Promise<string>;
-      saveOpenAIKey: (key: string) => Promise<{ success: boolean }>;
+      saveOpenAIKey: (key: string) => Promise<SecretSaveResult>;
       getAnthropicKey: () => Promise<string | null>;
-      saveAnthropicKey: (key: string) => Promise<void>;
+      saveAnthropicKey: (key: string) => Promise<SecretSaveResult>;
       getUiLanguage: () => Promise<string>;
       saveUiLanguage: (language: string) => Promise<{ success: boolean; language: string }>;
       setUiLanguage: (language: string) => Promise<{ success: boolean; language: string }>;
       saveAllKeysToEnv: () => Promise<{ success: boolean; path: string }>;
+      onSecretKeyChanged?: (
+        callback: (metadata: { key: string; version: number }) => void
+      ) => () => void;
       syncStartupPreferences: (
         prefs: LocalServerPrefs & {
           useLocalWhisper: boolean;
           localTranscriptionProvider: LocalTranscriptionProvider;
           model?: string;
           language?: string;
+          localCleanupPrompt?: string;
           keepLocalModelLoaded: boolean;
           policySettled: boolean;
         }
@@ -2655,7 +2685,7 @@ declare global {
       checkWhisperInstallation: (verifyExecutable?: boolean) => Promise<WhisperCheckResult>;
       downloadWhisperModel: (modelName: string) => Promise<WhisperModelResult>;
       onWhisperDownloadProgress: (
-        callback: (event: any, data: WhisperDownloadProgressData) => void
+        callback: (event: undefined, data: WhisperDownloadProgressData) => void
       ) => () => void;
       checkModelStatus: (modelName: string) => Promise<WhisperModelResult>;
       listWhisperModels: () => Promise<WhisperModelsListResult>;
@@ -2748,7 +2778,7 @@ declare global {
       ) => Promise<ParakeetCheckResult>;
       downloadParakeetModel: (modelName: string) => Promise<ParakeetModelResult>;
       onParakeetDownloadProgress: (
-        callback: (event: any, data: ParakeetDownloadProgressData) => void
+        callback: (event: undefined, data: ParakeetDownloadProgressData) => void
       ) => () => void;
       checkParakeetModelStatus: (modelName: string) => Promise<ParakeetModelResult>;
       listParakeetModels: () => Promise<ParakeetModelsListResult>;
@@ -2802,7 +2832,7 @@ declare global {
       }>;
       modelCancelDownload: (modelId: string) => Promise<{ success: boolean; error?: string }>;
       onModelDownloadProgress: (
-        callback: (event: any, data: LocalLLMDownloadProgressEvent) => void
+        callback: (event: undefined, data: LocalLLMDownloadProgressEvent) => void
       ) => () => void;
 
       // Local reasoning
@@ -3002,11 +3032,13 @@ declare global {
 
       // Update event listeners
       onUpdateStatusChanged?: (callback: (status: UpdateStatusResult) => void) => () => void;
-      onUpdateAvailable: (callback: (event: any, info: any) => void) => () => void;
-      onUpdateNotAvailable: (callback: (event: any, info: any) => void) => () => void;
-      onUpdateDownloaded: (callback: (event: any, info: any) => void) => () => void;
-      onUpdateDownloadProgress: (callback: (event: any, progressObj: any) => void) => () => void;
-      onUpdateError: (callback: (event: any, error: any) => void) => () => void;
+      onUpdateAvailable: (callback: (event: undefined, info: any) => void) => () => void;
+      onUpdateNotAvailable: (callback: (event: undefined, info: any) => void) => () => void;
+      onUpdateDownloaded: (callback: (event: undefined, info: any) => void) => () => void;
+      onUpdateDownloadProgress: (
+        callback: (event: undefined, progressObj: any) => void
+      ) => () => void;
+      onUpdateError: (callback: (event: undefined, error: any) => void) => () => void;
 
       openExternal: (url: string) => Promise<{ success: boolean; error?: string }>;
 
@@ -3057,7 +3089,6 @@ declare global {
       onHotkeyRegistrationFailed?: (
         callback: (data: { hotkey: string; error: string; suggestions: string[] }) => void
       ) => () => void;
-      onApiKeyUpdated?: (callback: (storeKey: string) => void) => () => void;
       onSettingUpdated?: (
         callback: (data: { key: string; value: unknown; persist?: boolean }) => void
       ) => () => void;
@@ -3089,7 +3120,7 @@ declare global {
 
       // Gemini API key management
       getGeminiKey: () => Promise<string | null>;
-      saveGeminiKey: (key: string) => Promise<void>;
+      saveGeminiKey: (key: string) => Promise<SecretSaveResult>;
       proxyGeminiTranscription?: (data: {
         audioBuffer: ArrayBuffer;
         model?: string;
@@ -3099,13 +3130,13 @@ declare global {
 
       // Groq API key management
       getGroqKey: () => Promise<string | null>;
-      saveGroqKey: (key: string) => Promise<void>;
+      saveGroqKey: (key: string) => Promise<SecretSaveResult>;
       getOpenrouterKey: () => Promise<string | null>;
-      saveOpenrouterKey: (key: string) => Promise<void>;
+      saveOpenrouterKey: (key: string) => Promise<SecretSaveResult>;
 
       // xAI API key management
       getXaiKey?: () => Promise<string | null>;
-      saveXaiKey?: (key: string) => Promise<void>;
+      saveXaiKey?: (key: string) => Promise<SecretSaveResult>;
       proxyXaiTranscription?: (data: {
         audioBuffer: ArrayBuffer;
         language?: string;
@@ -3113,7 +3144,7 @@ declare global {
       }) => Promise<ProxyTranscriptionResult>;
 
       getSarvamKey: () => Promise<string | null>;
-      saveSarvamKey: (key: string) => Promise<void>;
+      saveSarvamKey: (key: string) => Promise<SecretSaveResult>;
       proxySarvamTranscription: (data: {
         audioBuffer: ArrayBuffer;
         model: string;
@@ -3124,7 +3155,7 @@ declare global {
       }) => Promise<ProxyTranscriptionResult>;
       // Mistral API key management
       getMistralKey: () => Promise<string | null>;
-      saveMistralKey: (key: string) => Promise<void>;
+      saveMistralKey: (key: string) => Promise<SecretSaveResult>;
       proxyMistralTranscription: (data: {
         audioBuffer: ArrayBuffer;
         model?: string;
@@ -3132,13 +3163,22 @@ declare global {
         contextBias?: string[];
       }) => Promise<ProxyTranscriptionResult>;
 
+      // Zoom Scribe transcription (Fast HTTP; Live streams over dictation-realtime)
+      proxyZoomScribeTranscription?: (data: {
+        audioBuffer: ArrayBuffer;
+        mimeType?: string;
+        model?: string;
+        language?: string;
+        vocabulary?: string[];
+      }) => Promise<ProxyTranscriptionResult>;
+
       // Corti credential management
       getCortiClientId?: () => Promise<string | null>;
-      saveCortiClientId?: (key: string) => Promise<void>;
+      saveCortiClientId?: (key: string) => Promise<SecretSaveResult>;
       getCortiClientSecret?: () => Promise<string | null>;
-      saveCortiClientSecret?: (key: string) => Promise<void>;
+      saveCortiClientSecret?: (key: string) => Promise<SecretSaveResult>;
       getCortiKey?: () => Promise<string | null>;
-      saveCortiKey?: (key: string) => Promise<void>;
+      saveCortiKey?: (key: string) => Promise<SecretSaveResult>;
       proxyCortiTranscription?: (data: {
         audioBuffer: ArrayBuffer;
         language: string;
@@ -3146,7 +3186,7 @@ declare global {
         tenant: string;
       }) => Promise<ProxyTranscriptionResult>;
       getTinfoilKey?: () => Promise<string | null>;
-      saveTinfoilKey?: (key: string) => Promise<void>;
+      saveTinfoilKey?: (key: string) => Promise<SecretSaveResult>;
       getTinfoilChatModels?: () => Promise<TinfoilCatalogModel[]>;
       proxyTinfoilTranscription?: (data: {
         audioBuffer: ArrayBuffer;
@@ -3154,9 +3194,11 @@ declare global {
         prompt?: string;
       }) => Promise<ProxyTranscriptionResult>;
       getDeepgramKey?: () => Promise<string | null>;
-      saveDeepgramKey?: (key: string) => Promise<void>;
+      saveDeepgramKey?: (key: string) => Promise<SecretSaveResult>;
       getAssemblyAIKey?: () => Promise<string | null>;
-      saveAssemblyAIKey?: (key: string) => Promise<void>;
+      saveAssemblyAIKey?: (key: string) => Promise<SecretSaveResult>;
+      getZoomScribeKey?: () => Promise<string | null>;
+      saveZoomScribeKey?: (key: string) => Promise<SecretSaveResult>;
       proxyAssemblyAiTranscription?: (data: {
         audioBuffer: ArrayBuffer;
         mimeType?: string;
@@ -3165,31 +3207,38 @@ declare global {
         keyterms?: string[];
       }) => Promise<ProxyTranscriptionResult & { cleanedText?: string }>;
       getElevenlabsKey?: () => Promise<string | null>;
-      saveElevenlabsKey?: (key: string) => Promise<void>;
+      saveElevenlabsKey?: (key: string) => Promise<SecretSaveResult>;
       proxyElevenlabsTranscription?: (data: {
         audioBuffer: ArrayBuffer;
         model?: string;
         language?: string;
         keyterms?: string[];
       }) => Promise<ProxyTranscriptionResult<{ acceptedKeyterms: string[] }>>;
+      getCohereKey?: () => Promise<string | null>;
+      saveCohereKey?: (key: string) => Promise<SecretSaveResult>;
+      proxyCohereTranscription?: (data: {
+        audioBuffer: ArrayBuffer;
+        model?: string;
+        language?: string;
+      }) => Promise<ProxyTranscriptionResult>;
 
       // Custom endpoint API keys
       getSelfHostedSttHeaders?: () => Promise<string | null>;
-      saveSelfHostedSttHeaders?: (value: string) => Promise<void>;
+      saveSelfHostedSttHeaders?: (value: string) => Promise<SecretSaveResult>;
       getCustomTranscriptionKey?: () => Promise<string | null>;
-      saveCustomTranscriptionKey?: (key: string) => Promise<void>;
+      saveCustomTranscriptionKey?: (key: string) => Promise<SecretSaveResult>;
       getCleanupCustomKey?: () => Promise<string | null>;
-      saveCleanupCustomKey?: (key: string) => Promise<void>;
+      saveCleanupCustomKey?: (key: string) => Promise<SecretSaveResult>;
       getNoteFormattingCustomKey?: () => Promise<string | null>;
-      saveNoteFormattingCustomKey?: (key: string) => Promise<void>;
+      saveNoteFormattingCustomKey?: (key: string) => Promise<SecretSaveResult>;
       getTranslationCustomKey?: () => Promise<string | null>;
-      saveTranslationCustomKey?: (key: string) => Promise<void>;
+      saveTranslationCustomKey?: (key: string) => Promise<SecretSaveResult>;
       getDictationAgentCustomKey?: () => Promise<string | null>;
-      saveDictationAgentCustomKey?: (key: string) => Promise<void>;
+      saveDictationAgentCustomKey?: (key: string) => Promise<SecretSaveResult>;
       getDictationAgentVisionCustomKey?: () => Promise<string | null>;
-      saveDictationAgentVisionCustomKey?: (key: string) => Promise<void>;
+      saveDictationAgentVisionCustomKey?: (key: string) => Promise<SecretSaveResult>;
       getChatAgentCustomKey?: () => Promise<string | null>;
-      saveChatAgentCustomKey?: (key: string) => Promise<void>;
+      saveChatAgentCustomKey?: (key: string) => Promise<SecretSaveResult>;
 
       // Enterprise provider key persistence
       getBedrockRegion?: () => Promise<string | null>;
@@ -3197,15 +3246,15 @@ declare global {
       getBedrockProfile?: () => Promise<string | null>;
       saveBedrockProfile?: (value: string) => Promise<void>;
       getBedrockAccessKeyId?: () => Promise<string | null>;
-      saveBedrockAccessKeyId?: (key: string) => Promise<void>;
+      saveBedrockAccessKeyId?: (key: string) => Promise<SecretSaveResult>;
       getBedrockSecretAccessKey?: () => Promise<string | null>;
-      saveBedrockSecretAccessKey?: (key: string) => Promise<void>;
+      saveBedrockSecretAccessKey?: (key: string) => Promise<SecretSaveResult>;
       getBedrockSessionToken?: () => Promise<string | null>;
-      saveBedrockSessionToken?: (key: string) => Promise<void>;
+      saveBedrockSessionToken?: (key: string) => Promise<SecretSaveResult>;
       getAzureEndpoint?: () => Promise<string | null>;
       saveAzureEndpoint?: (value: string) => Promise<void>;
       getAzureApiKey?: () => Promise<string | null>;
-      saveAzureApiKey?: (key: string) => Promise<void>;
+      saveAzureApiKey?: (key: string) => Promise<SecretSaveResult>;
       getAzureDeployment?: () => Promise<string | null>;
       saveAzureDeployment?: (value: string) => Promise<void>;
       getAzureApiVersion?: () => Promise<string | null>;
@@ -3215,7 +3264,7 @@ declare global {
       getVertexLocation?: () => Promise<string | null>;
       saveVertexLocation?: (value: string) => Promise<void>;
       getVertexApiKey?: () => Promise<string | null>;
-      saveVertexApiKey?: (key: string) => Promise<void>;
+      saveVertexApiKey?: (key: string) => Promise<SecretSaveResult>;
       testEnterpriseConnection?: (
         provider: string,
         config: Record<string, unknown>
@@ -3376,7 +3425,9 @@ declare global {
       openLoginItemsSettings?: () => Promise<{ success: boolean; error?: string }>;
       checkScreenRecordingAccess?: () => Promise<ScreenRecordingAccessResult>;
       requestScreenRecordingAccess?: () => Promise<ScreenRecordingAccessResult>;
-      captureScreenContext?: () => Promise<ScreenContextImage | null>;
+      captureScreenContext?: (options?: {
+        preuploadCloud?: boolean;
+      }) => Promise<ScreenContextImage | null>;
       setScreenContextEnabled?: (enabled: boolean) => Promise<{ success: boolean }>;
       toggleMediaPlayback?: () => Promise<boolean>;
       pauseMediaPlayback?: () => Promise<boolean>;
@@ -3914,7 +3965,19 @@ declare global {
         { success: boolean; usedWarmConnection?: boolean; error?: string } & PolicyFailureMetadata
       >;
       geminiStreamingSend?: (audioBuffer: ArrayBuffer) => void;
-      geminiStreamingFinalize?: () => void;
+      geminiStreamingFinalize?: () => Promise<{
+        success: boolean;
+        text?: string;
+        model?: string;
+        audioBytesSent?: number;
+        asrFinalMs?: number;
+        cleanupStatus?: "complete" | "fallback" | "skipped";
+        cleanupText?: string;
+        cleanupError?: string;
+        cleanup?: Record<string, unknown>;
+        cleanupOptions?: Record<string, unknown>;
+        error?: string;
+      }>;
       geminiStreamingStop?: () => Promise<{
         success: boolean;
         text?: string;
@@ -4178,6 +4241,8 @@ declare global {
             | "AUDIO_OPERATION_CANCELLED";
         }) => void
       ) => () => void;
+      /** An OpenWhispr Cloud meeting that just stopped used up the month's meeting hours. */
+      onMeetingLimitReached?: (callback: () => void) => () => void;
       isMeetingRecordingDisabled?: () => Promise<boolean>;
       meetingRecordingRefused?: (details: {
         noteId: number | null;

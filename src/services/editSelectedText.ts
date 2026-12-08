@@ -17,6 +17,7 @@ import {
   SELECTION_EDIT_RESPONSE_FORMAT,
 } from "../helpers/selectionEditing";
 import { appendScreenContextSuffix, resolvePrompt } from "../config/prompts";
+import { formatActiveWindowSuffix } from "../utils/activeWindowContext";
 import { getDictionaryHintWords } from "../utils/snippets";
 import { getAgentName } from "../utils/agentName";
 import { usePolicyStore } from "../stores/policyStore";
@@ -105,9 +106,11 @@ export async function editSelectedText(
   };
   if (screenContext) {
     config.screenContext = screenContext;
-    const screenPrompt = appendScreenContextSuffix(cloudBasePrompt, settings.uiLanguage);
+    const windowSuffix = formatActiveWindowSuffix(attachment?.activeWindow);
+    const screenPrompt =
+      appendScreenContextSuffix(cloudBasePrompt, settings.uiLanguage) + windowSuffix;
     config.systemPrompt = local
-      ? appendScreenContextSuffix(systemPrompt, settings.uiLanguage)
+      ? appendScreenContextSuffix(systemPrompt, settings.uiLanguage) + windowSuffix
       : usesJsonResponse
         ? buildLocalSelectionEditSystemPrompt({ customPrompt: screenPrompt })
         : buildSelectionEditSystemPrompt(screenPrompt, marker);

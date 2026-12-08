@@ -1,6 +1,10 @@
 const { z } = require("zod");
 const { createHash } = require("node:crypto");
-const { selectCatalogForVersion, isRegistryVersion, isModelSupported } = require("./registrySelection.js");
+const {
+  selectCatalogForVersion,
+  isRegistryVersion,
+  isModelSupported,
+} = require("./registrySelection.js");
 
 const SCHEMA_VERSION = 2;
 const text = z.string().min(1).max(4096);
@@ -71,8 +75,23 @@ const isPinnedUrl = (value) =>
 const modelUrl = z.string().max(2048).refine(isModelUrl, "Unsupported model download URL");
 function matchesNativeArtifact(model) {
   if (model.modelType === "qwen3-asr")
-    return model.runtime === "offline" && !!model.sha256 && !!model.expectedSizeBytes &&
-      !model.sherpaModelType && isPinnedUrl(model.downloadUrl) && model.downloadUrl.endsWith("/SHA256SUMS");
+    return (
+      model.runtime === "offline" &&
+      !!model.sha256 &&
+      !!model.expectedSizeBytes &&
+      !model.sherpaModelType &&
+      isPinnedUrl(model.downloadUrl) &&
+      model.downloadUrl.endsWith("/SHA256SUMS")
+    );
+  if (model.modelType === "cohere-transcribe-v2")
+    return (
+      model.runtime === "offline" &&
+      !!model.sha256 &&
+      !!model.expectedSizeBytes &&
+      !model.sherpaModelType &&
+      isPinnedUrl(model.downloadUrl) &&
+      model.downloadUrl.endsWith("/manifest.json")
+    );
   return model.downloadUrl.endsWith(".tar.bz2");
 }
 
@@ -98,7 +117,7 @@ const thinkingLevelShape = { level: z.enum(["minimal", "low"]) };
 const thinkingBudgetShape = { budget: z.number().int().min(0).max(1000000) };
 // Anthropic's `thinking` value that turns thinking off, for a model that thinks unasked.
 const thinkingOffShape = { type: z.enum(["disabled", "between_tools"]) };
-const organizationShape = { id: z.enum(["oruk", "nvidia", "cohere"]), name: text };
+const organizationShape = { id: z.enum(["openwhispr", "oruk", "nvidia", "cohere"]), name: text };
 const cloudModel = {
   ...lifecycle,
   id,
@@ -156,7 +175,9 @@ const parakeetModel = {
   extractDir: safeName,
   manifestUrl: modelUrl.optional(),
   runtime: z.enum(["offline", "online"]).optional(),
-  modelType: z.enum(["transducer", "cohere-transcribe", "qwen3-asr"]).optional(),
+  modelType: z
+    .enum(["transducer", "cohere-transcribe", "cohere-transcribe-v2", "qwen3-asr"])
+    .optional(),
   sherpaModelType: z.literal("nemo_transducer").optional(),
   recommended: z.boolean().optional(),
   sha256: sha256.optional(),
@@ -190,13 +211,17 @@ function buildSchemas(strict) {
     transcription: object(transcriptionModel),
     local: object(localModel).refine(completeDraft, "Incomplete draft artifact"),
     whisper: object(whisperModel),
-    parakeet: object({ ...parakeetModel, organization: object(organizationShape).optional() }).refine(matchesNativeArtifact, "Expected a .tar.bz2 archive or a pinned Qwen3 ASR SHA256SUMS manifest with hash and bundle size"),
+    parakeet: object({
+      ...parakeetModel,
+      organization: object(organizationShape).optional(),
+    }).refine(
+      matchesNativeArtifact,
+      "Expected a .tar.bz2 archive, a pinned Qwen3 ASR SHA256SUMS manifest, or a pinned Cohere ONNX manifest.json with hash and bundle size"
+    ),
   };
   const providers = {
     cloudProviders: object(providerShape({}, models.cloud)),
-    enterpriseProviders: object(
-      providerShape({ allowCustomModelId: z.boolean() }, models.cloud)
-    ),
+    enterpriseProviders: object(providerShape({ allowCustomModelId: z.boolean() }, models.cloud)),
     transcriptionProviders: object(
       providerShape({ baseUrl: z.string().url(), batchModel: id.optional() }, models.transcription)
     ),
@@ -367,7 +392,9 @@ const ARTIFACTS = {
       pinned: (m) => !!m.draftRevision,
     },
   ],
-  whisperModels: [{ location: ["downloadUrl"], digest: "sha256", pinned: (m) => isPinnedUrl(m.downloadUrl) }],
+  whisperModels: [
+    { location: ["downloadUrl"], digest: "sha256", pinned: (m) => isPinnedUrl(m.downloadUrl) },
+  ],
   parakeetModels: [
     { location: ["downloadUrl"], digest: "sha256", pinned: (m) => isPinnedUrl(m.downloadUrl) },
   ],
@@ -440,7 +467,10 @@ function assertModelTransition(next, previous, section, label) {
     `${label} changed its published minimum app version`
   );
   if (section === "transcriptionProviders")
-    requireCondition(next.streaming === previous.streaming, `${label} changed transcription transport`);
+    requireCondition(
+      next.streaming === previous.streaming,
+      `${label} changed transcription transport`
+    );
   if (ARTIFACTS[section]) assertArtifactTransition(next, previous, section, label);
 }
 
@@ -482,7 +512,10 @@ function assertCompatibleCatalog(input, previousInput, { floor } = {}) {
         );
       for (const oldModel of oldProvider.models) {
         const model = provider.models.find((item) => item.id === oldModel.id);
-        requireCondition(!!model, `Removed model ${provider.id}/${oldModel.id} (retire it instead)`);
+        requireCondition(
+          !!model,
+          `Removed model ${provider.id}/${oldModel.id} (retire it instead)`
+        );
         assertModelTransition(model, oldModel, section, `${provider.id}/${model.id}`);
       }
       const shipped = new Set(
@@ -528,7 +561,8 @@ function assertCompatibleCatalog(input, previousInput, { floor } = {}) {
       if (section === "parakeetModels")
         requireCondition(
           Object.values(previous.parakeetModels).some((old) => same(engine(old), engine(model))) ||
-            same(engine(model), ["offline", "qwen3-asr", "auto"]),
+            same(engine(model), ["offline", "qwen3-asr", "auto"]) ||
+            same(engine(model), ["offline", "cohere-transcribe-v2", "auto"]),
           "Unsupported native engine combination"
         );
       if (!Object.hasOwn(bundled[section], modelId)) assertNewDownload(model);
@@ -550,7 +584,9 @@ function capabilityChanges(input, previousInput) {
       const provider = next[section].find((item) => item.id === oldProvider.id);
       for (const oldModel of oldProvider.models) {
         const model = provider?.models.find((item) => item.id === oldModel.id);
-        const fields = CAPABILITY_FIELDS.filter((field) => model && !same(model[field], oldModel[field]));
+        const fields = CAPABILITY_FIELDS.filter(
+          (field) => model && !same(model[field], oldModel[field])
+        );
         if (fields.length) changes.push({ section, provider: provider.id, id: model.id, fields });
       }
     }
@@ -639,7 +675,10 @@ function acceptCatalog(input, bundled, appVersion) {
           ])
         ),
         ...Object.fromEntries(
-          MAP_SECTIONS.map((section) => [section, acceptMap(section, remote[section], bundled[section])])
+          MAP_SECTIONS.map((section) => [
+            section,
+            acceptMap(section, remote[section], bundled[section]),
+          ])
         ),
       };
     } catch {

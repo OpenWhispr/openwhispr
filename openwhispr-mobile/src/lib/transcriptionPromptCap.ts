@@ -1,6 +1,7 @@
 // Per-provider budgets for the custom-dictionary transcription prompt.
-// Groq rejects prompts > 896 chars (also via a custom endpoint); 890 leaves margin.
-export const GROQ_PROMPT_CHARS = 890;
+// Groq rejects prompts > 896 UTF-8 bytes (also via a custom endpoint; its error
+// calls them characters); 890 leaves margin, as on desktop.
+export const GROQ_PROMPT_BYTES = 890;
 // Whisper-family decoders read at most 223 prompt tokens and keep the tail of
 // anything longer; 900 chars bounds the request without deciding which words survive.
 export const WHISPER_PROMPT_CHARS = 900;
@@ -12,14 +13,51 @@ export const WHISPER_DECODER_PROMPT_CHARS = 550;
 // absurd list crowding out a long dictation, not a limit anyone should hit.
 export const TRANSCRIBE_PROMPT_CHARS = 8000;
 
-export function dictionaryPromptLimit(input: {
+interface PromptRoute {
   providerId: string;
   endpoint: string;
-  modelId: string;
-}): number {
-  if (input.providerId === 'groq' || new URL(input.endpoint).hostname === 'api.groq.com') {
-    return GROQ_PROMPT_CHARS;
+}
+
+const isGroqRoute = (route: PromptRoute): boolean =>
+  route.providerId === 'groq' || new URL(route.endpoint).hostname === 'api.groq.com';
+
+const charLength = (str: string): number => str.length;
+
+// UTF-8 length, counted by code point so it needs no TextEncoder. A lone
+// surrogate counts 3, the most any encoder sends for it (U+FFFD). Never less
+// than a string's .length, so a budget counted in bytes holds on every path
+// that counts .length too.
+export function utf8ByteLength(str: string): number {
+  let bytes = 0;
+  for (const ch of str) {
+    const code = ch.codePointAt(0) ?? 0;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
   }
+  return bytes;
+}
+
+// How the provider counts its prompt budget, for dictionaryPromptLimit's number
+// and every length checked against it. Same as desktop's dictionaryPromptLength.
+export function dictionaryPromptLength(route: PromptRoute): (str: string) => number {
+  return isGroqRoute(route) ? utf8ByteLength : charLength;
+}
+
+// Cuts between code points, so a character the budget can't hold is left out
+// whole rather than sent as half a surrogate pair.
+function sliceToLength(str: string, maxLength: number, measure: (str: string) => number): string {
+  let used = 0;
+  let end = 0;
+  for (const ch of str) {
+    const size = measure(ch);
+    if (used + size > maxLength) break;
+    used += size;
+    end += ch.length;
+  }
+  return str.slice(0, end);
+}
+
+export function dictionaryPromptLimit(input: PromptRoute & { modelId: string }): number {
+  if (isGroqRoute(input)) return GROQ_PROMPT_BYTES;
   if (input.modelId.toLowerCase().startsWith('gpt-4o')) return TRANSCRIBE_PROMPT_CHARS;
   return WHISPER_PROMPT_CHARS;
 }
@@ -49,24 +87,29 @@ export interface SharedPromptLimits {
   sharedChars?: number;
   sharedWords?: number;
   totalTerms?: number;
+  // How `maxLength` and `sharedChars` are counted: .length unless the provider
+  // counts otherwise (dictionaryPromptLength).
+  measure?: (str: string) => number;
 }
 
 // Builds the dictionary prompt from priority tiers (personal, space, workspace).
 // Whole words are kept greedily, highest tier first, so a long shared list can
 // only ever crowd out lower-priority words. They are emitted lowest tier first:
 // Whisper-family decoders keep the TAIL of an over-long prompt, so the user's
-// own words belong there. `maxChars` bounds the whole prompt; the shared limits
+// own words belong there. `maxLength` bounds the whole prompt; the shared limits
 // (`sharedChars` for the prompt's length once shared words join it,
 // `sharedWords`, `totalTerms`) bound only the shared fill, so personal words
-// keep the full limit. A personal-only list that fits is the plain ", "-joined
-// string it always was. Ported from desktop dictionaryPromptCap.js.
+// keep the full limit. Both lengths are counted by `measure`. A personal-only
+// list that fits is the plain ", "-joined string it always was. Ported from
+// desktop dictionaryPromptCap.js.
 export function formatDictionaryPrompt(
   tiers: string[][],
-  maxChars: number,
+  maxLength: number,
   {
     sharedChars = Infinity,
     sharedWords = Infinity,
     totalTerms = Infinity,
+    measure = charLength,
   }: SharedPromptLimits = {},
 ): string {
   const kept: string[][] = tiers.map(() => []);
@@ -77,11 +120,11 @@ export function formatDictionaryPrompt(
   let full = false;
   for (let tier = 0; tier < tiers.length && !full; tier++) {
     for (const word of tiers[tier]) {
-      const next = length + word.length + (count > 0 ? 2 : 0);
+      const next = length + measure(word) + (count > 0 ? 2 : 0);
       const nextTerms = terms + termCount(word);
       // Strict priority: the first word that doesn't fit ends the fill.
       full =
-        next > maxChars ||
+        next > maxLength ||
         (tier > 0 && (next > sharedChars || shared >= sharedWords || nextTerms > totalTerms));
       if (full) break;
       length = next;
@@ -92,12 +135,12 @@ export function formatDictionaryPrompt(
     }
   }
   const first = tiers[0]?.[0];
-  if (count === 0 && first !== undefined && first.length > maxChars) {
+  if (count === 0 && first !== undefined && measure(first) > maxLength) {
     // A first personal entry longer than the whole budget is sent cut off (at
-    // its last comma, in UTF-16 units), as the trim this replaced did, rather
-    // than dropping the prompt; nothing joins it. Shared words are never cut.
-    // Same rule as desktop's selectDictionaryPromptTiers.
-    const head = first.slice(0, Math.max(0, maxChars));
+    // its last comma, between code points), as the trim this replaced did,
+    // rather than dropping the prompt; nothing joins it. Shared words are never
+    // cut. Same rule as desktop's selectDictionaryPromptTiers.
+    const head = sliceToLength(first, maxLength, measure);
     const lastComma = head.lastIndexOf(',');
     const cut = lastComma > 0 ? head.slice(0, lastComma) : head;
     if (cut) kept[0].push(cut);
@@ -115,9 +158,10 @@ export function promptLimitKeepingPersonal(tiers: string[][], maxChars: number):
 // snapshot the keyboard sends itself). Its Groq provider keeps only the head 896 characters, its
 // Whisper decoder reads only the decoder window, and its Gemini route keeps the first
 // PROMPT_HEAD_TERMS terms, so shared words fill at most that; personal words are never cut.
+// Counted in characters, as the server trims it.
 export function cloudDictationPrompt(tiers: string[][]): string {
-  return formatDictionaryPrompt(tiers, promptLimitKeepingPersonal(tiers, GROQ_PROMPT_CHARS), {
-    sharedChars: sharedDictionaryPromptChars(GROQ_PROMPT_CHARS),
+  return formatDictionaryPrompt(tiers, promptLimitKeepingPersonal(tiers, GROQ_PROMPT_BYTES), {
+    sharedChars: sharedDictionaryPromptChars(GROQ_PROMPT_BYTES),
     sharedWords: MAX_SHARED_KEYTERMS,
     totalTerms: PROMPT_HEAD_TERMS,
   });

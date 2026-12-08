@@ -1,4 +1,33 @@
+import type { TFunction } from "i18next";
 import { formatAmount } from "../../../utils/formatAmount";
+
+const PLANS = "settingsPage.billing.plans";
+const PRICING = "settingsPage.account.pricing";
+
+/**
+ * The list prices in cents, as checkout charges them for one person or one member; the pricing
+ * strings show the same.
+ */
+export const PLAN_PRICE_CENTS = {
+  pro: { monthly: 800, annual: 8000 },
+  business: { monthly: 1600, annual: 16000 },
+} as const;
+
+/**
+ * A plan's price line, yearly as the monthly equivalent. Pro is per month, Business and
+ * Enterprise per seat, or all per member where a workspace buys one plan for everyone
+ * (`perMember`). Enterprise's is the list price; sales sets the contract.
+ */
+export function planPriceLine(
+  t: TFunction,
+  plan: "pro" | "business" | "enterprise",
+  yearly: boolean,
+  perMember = false
+): string {
+  const price = t(`${PRICING}.${plan}.${yearly ? "annualEquivalent" : "monthlyPrice"}`);
+  const unit = perMember ? "Member" : plan === "pro" ? "Month" : "Seat";
+  return t(`${PLANS}.pricePer${unit}${yearly ? "Yearly" : ""}`, { price });
+}
 
 /** A billing date in the reader's locale; a string that isn't a date is shown as it came. */
 export function formatBillingDate(iso: string, language: string | undefined): string {

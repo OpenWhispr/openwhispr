@@ -88,11 +88,25 @@ const BYOK_API_KEYS = [
     storeKey: "assemblyaiApiKey",
   },
   {
+    base: "zoom-scribe",
+    env: "ZOOM_SCRIBE_API_KEY",
+    get: "getZoomScribeKey",
+    save: "saveZoomScribeKey",
+    storeKey: "zoomScribeApiKey",
+  },
+  {
     base: "elevenlabs",
     env: "ELEVENLABS_API_KEY",
     get: "getElevenlabsKey",
     save: "saveElevenlabsKey",
     storeKey: "elevenlabsApiKey",
+  },
+  {
+    base: "cohere",
+    env: "COHERE_API_KEY",
+    get: "getCohereKey",
+    save: "saveCohereKey",
+    storeKey: "cohereApiKey",
   },
   // Per-scope Custom-endpoint keys. Dictation cleanup's counterpart predates
   // this manifest and keeps its bespoke accessors (CUSTOM_CLEANUP_API_KEY).
@@ -133,4 +147,19 @@ const BYOK_API_KEYS = [
   },
 ];
 
-module.exports = { BYOK_API_KEYS };
+// Metadata only: events identify the changed renderer field, never its value.
+const SECRET_STORE_KEYS_BY_ENV = {
+  ...Object.fromEntries(BYOK_API_KEYS.map((key) => [key.env, key.storeKey])),
+  CORTI_CLIENT_ID: "cortiClientId",
+  CORTI_CLIENT_SECRET: "cortiClientSecret",
+  CUSTOM_TRANSCRIPTION_API_KEY: "customTranscriptionApiKey",
+  SELF_HOSTED_STT_HEADERS: "selfHostedSttHeaders",
+  CUSTOM_CLEANUP_API_KEY: "cleanupCustomApiKey",
+  BEDROCK_ACCESS_KEY_ID: "bedrockAccessKeyId",
+  BEDROCK_SECRET_ACCESS_KEY: "bedrockSecretAccessKey",
+  BEDROCK_SESSION_TOKEN: "bedrockSessionToken",
+  AZURE_OPENAI_API_KEY: "azureApiKey",
+  VERTEX_API_KEY: "vertexApiKey",
+};
+
+module.exports = { BYOK_API_KEYS, SECRET_STORE_KEYS_BY_ENV };

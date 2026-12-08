@@ -73,7 +73,7 @@ function describeCandidate(
   )
     return null;
   const provider = sherpa
-    ? sherpa.modelType === "cohere-transcribe"
+    ? sherpa.modelType === "cohere-transcribe" || sherpa.modelType === "cohere-transcribe-v2"
       ? "cohere"
       : "nvidia"
     : "whisper";
