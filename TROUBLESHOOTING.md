@@ -188,7 +188,9 @@ Until then, release the main key first: for Ctrl+Shift+D, lift D while Ctrl and 
 
 1. `windows-system-audio-helper.exe` captures media and call audio directly from each active Windows output device using WASAPI loopback. It follows devices as they connect or disconnect and needs no permission prompt
 2. If the helper is unavailable, OpenWhispr falls back to Chromium loopback. Set your meeting app to play through the default Windows output device so Chromium can hear it
-3. If transcription shows "Continuing with microphone only", check the debug logs for `windows-system-audio-helper` errors
+3. If no output device can be captured for a few seconds mid-meeting, OpenWhispr starts Chromium loopback beside the helper and switches to it once it hears audio the helper is missing; the debug log shows `Windows system audio helper captured only silence, starting renderer loopback beside it`
+4. Everything played on your output devices is recorded, including OpenWhispr's own sounds: answers you have the assistant read aloud during a meeting appear in its transcript
+5. If transcription shows "Continuing with microphone only", check the debug logs for `windows-system-audio-helper` errors
 
 **All Platforms:**
 

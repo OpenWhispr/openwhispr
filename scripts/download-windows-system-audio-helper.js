@@ -1,15 +1,22 @@
 #!/usr/bin/env node
 /**
  * Downloads prebuilt Windows system audio helper binary from GitHub releases.
- * Used for WASAPI process-loopback system audio capture in meeting notes.
+ * Used for WASAPI endpoint-loopback system audio capture in meeting notes.
  *
  * Usage:
  *   node scripts/download-windows-system-audio-helper.js [--force]
  *
  * Options:
- *   --force    Re-download even if binary already exists
+ *   --force    Re-download even if the installed binary is the pinned version
+ *
+ * The release tag is pinned to HELPER_VERSION in the C source (override with
+ * the WINDOWS_SYSTEM_AUDIO_HELPER_VERSION env var, a full tag). A binary whose
+ * `version` output differs, including one older than the `version` command, is
+ * replaced, so a cached copy can't outlive a protocol change. In CI a failed
+ * download fails the job; locally the existing binary (if any) is kept.
  */
 
+const { execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const {
@@ -23,11 +30,48 @@ const REPO = "OpenWhispr/openwhispr";
 const TAG_PREFIX = "windows-system-audio-helper-v";
 const ZIP_NAME = "windows-system-audio-helper-win32-x64.zip";
 const BINARY_NAME = "windows-system-audio-helper.exe";
+const SOURCE_FILE = path.join(__dirname, "..", "resources", "windows-system-audio-helper.c");
 
-// Version can be pinned via environment variable for reproducible builds
 const VERSION_OVERRIDE = process.env.WINDOWS_SYSTEM_AUDIO_HELPER_VERSION || null;
 
 const BIN_DIR = path.join(__dirname, "..", "resources", "bin");
+
+function readPinnedVersion() {
+  const source = fs.readFileSync(SOURCE_FILE, "utf8");
+  const match = source.match(/HELPER_VERSION "([0-9.]+)"/);
+  if (!match) {
+    throw new Error(`HELPER_VERSION not found in ${SOURCE_FILE}`);
+  }
+  return match[1];
+}
+
+// Helpers before 1.3.0 have no `version` command and exit non-zero.
+function readInstalledVersion(binaryPath) {
+  try {
+    return execFileSync(binaryPath, ["version"], {
+      encoding: "utf8",
+      timeout: 5000,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
+function failDownload(message) {
+  console.error(`[windows-system-audio-helper] ${message}`);
+  if (process.env.CI) {
+    process.exitCode = 1;
+    return;
+  }
+  console.log(
+    "[windows-system-audio-helper] Meeting system audio will use the existing helper or Chromium loopback"
+  );
+  console.log(
+    "[windows-system-audio-helper] To compile locally, install Visual Studio Build Tools or MinGW-w64"
+  );
+}
 
 async function main() {
   // Only needed on Windows
@@ -38,45 +82,34 @@ async function main() {
 
   const forceDownload = process.argv.includes("--force");
   const outputPath = path.join(BIN_DIR, BINARY_NAME);
+  const pinnedVersion = readPinnedVersion();
+  const tag = VERSION_OVERRIDE || `${TAG_PREFIX}${pinnedVersion}`;
 
-  // Check if already exists
   if (fs.existsSync(outputPath) && !forceDownload) {
-    console.log("[windows-system-audio-helper] Already exists (use --force to re-download)");
-    console.log(`  ${outputPath}`);
-    return;
+    const installedVersion = VERSION_OVERRIDE ? null : readInstalledVersion(outputPath);
+    if (VERSION_OVERRIDE || installedVersion === pinnedVersion) {
+      console.log("[windows-system-audio-helper] Already installed (use --force to re-download)");
+      return;
+    }
+    console.log(
+      `[windows-system-audio-helper] Installed version ${installedVersion || "unknown"} differs from ${tag}`
+    );
   }
 
-  // Fetch release (pinned version or latest)
-  if (VERSION_OVERRIDE) {
-    console.log(`\n[windows-system-audio-helper] Using pinned version: ${VERSION_OVERRIDE}`);
-  } else {
-    console.log("\n[windows-system-audio-helper] Fetching latest release...");
-  }
-  const release = await fetchLatestRelease(
-    REPO,
-    VERSION_OVERRIDE ? { tag: VERSION_OVERRIDE } : { tagPrefix: TAG_PREFIX }
-  );
+  console.log(`\n[windows-system-audio-helper] Using pinned version: ${tag}`);
+  const release = await fetchLatestRelease(REPO, { tag });
 
   if (!release) {
-    console.error(
-      "[windows-system-audio-helper] Could not find a release matching:",
-      VERSION_OVERRIDE || TAG_PREFIX
-    );
-    console.log(
-      "[windows-system-audio-helper] Meeting system audio will use Chromium loopback fallback"
-    );
+    failDownload(`Could not find release ${tag}`);
     return;
   }
 
   // Find the zip asset
   const zipAsset = release.assets.find((a) => a.name === ZIP_NAME);
   if (!zipAsset) {
-    console.error(
-      `[windows-system-audio-helper] Release ${release.tag} does not contain ${ZIP_NAME}`
-    );
-    console.log(
-      "[windows-system-audio-helper] Available assets:",
-      release.assets.map((a) => a.name).join(", ")
+    failDownload(
+      `Release ${release.tag} does not contain ${ZIP_NAME} ` +
+        `(available: ${release.assets.map((a) => a.name).join(", ")})`
     );
     return;
   }
@@ -119,24 +152,15 @@ async function main() {
       `\n[windows-system-audio-helper] Successfully downloaded ${release.tag} (${Math.round(stats.size / 1024)}KB)`
     );
   } catch (error) {
-    console.error(`\n[windows-system-audio-helper] Download failed: ${error.message}`);
-
     // Cleanup on failure
     if (fs.existsSync(zipPath)) {
       fs.unlinkSync(zipPath);
     }
 
-    // Don't fail the build — meeting capture falls back to Chromium loopback
-    console.log(
-      "[windows-system-audio-helper] Meeting system audio will use Chromium loopback fallback"
-    );
-    console.log(
-      "[windows-system-audio-helper] To compile locally, install Visual Studio Build Tools or MinGW-w64"
-    );
+    failDownload(`Download failed: ${error.message}`);
   }
 }
 
 main().catch((error) => {
-  console.error("[windows-system-audio-helper] Unexpected error:", error);
-  // Don't fail the build
+  failDownload(`Unexpected error: ${error.message}`);
 });

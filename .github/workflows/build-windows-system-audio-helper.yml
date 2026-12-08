@@ -3,16 +3,16 @@ name: Build Windows System Audio Helper
 on:
   push:
     paths:
-      - "resources/windows-system-audio-helper.c"
-      - ".github/workflows/build-windows-system-audio-helper.yml"
+      - 'resources/windows-system-audio-helper.c'
+      - '.github/workflows/build-windows-system-audio-helper.yml'
     branches:
       - main
   workflow_dispatch:
     inputs:
       version:
-        description: "Version tag (e.g., 1.0.0)"
+        description: 'Override version tag (defaults to HELPER_VERSION in the C source)'
         required: false
-        default: "1.3.0"
+        default: ''
         type: string
 
 permissions:
@@ -24,6 +24,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The release tag comes from the source so behavior changes ship under a
+      # new tag and download-windows-system-audio-helper.js (pinned to the same
+      # constant) can never silently pick up a binary built from older source.
+      - name: Read binary version from source
+        id: version
+        run: |
+          $match = Select-String -Path resources/windows-system-audio-helper.c -Pattern 'HELPER_VERSION "([0-9.]+)"'
+          if (-not $match) {
+            Write-Error "HELPER_VERSION not found in resources/windows-system-audio-helper.c"
+            exit 1
+          }
+          "version=$($match.Matches[0].Groups[1].Value)" >> $env:GITHUB_OUTPUT
+        shell: pwsh
+
       - name: Setup MSVC
         uses: microsoft/setup-msbuild@v3
 
@@ -32,7 +46,7 @@ jobs:
 
       - name: Compile Windows System Audio Helper
         run: |
-          cl /O2 /nologo resources/windows-system-audio-helper.c /Fe:windows-system-audio-helper.exe ole32.lib mmdevapi.lib
+          cl /O2 /nologo resources/windows-system-audio-helper.c /Fe:windows-system-audio-helper.exe ole32.lib
         shell: cmd
 
       - name: Verify binary
@@ -54,9 +68,13 @@ jobs:
           $probe = $output | ConvertFrom-Json -ErrorAction Stop
           $hasBools = $probe.ok -is [bool] -and $probe.supportsSystemAudio -is [bool] -and $probe.supportsNativeCapture -is [bool]
           $native = $probe.ok -and $probe.supportsSystemAudio -and $probe.supportsNativeCapture
-          $headless = !$probe.ok -and !$probe.supportsSystemAudio -and !$probe.supportsNativeCapture -and $probe.error -ceq 'no_loopback_endpoint (hr=0x80070490)'
+          $headless = !$probe.ok -and !$probe.supportsSystemAudio -and !$probe.supportsNativeCapture -and $probe.error -clike 'no_loopback_endpoint (hr=0x*)'
           if (!$hasBools -or !($native -or $headless)) {
             throw "Unexpected loopback capability: $output"
+          }
+          $version = (& .\windows-system-audio-helper.exe version | Out-String).Trim()
+          if ($version -ne '${{ steps.version.outputs.version }}') {
+            throw "version printed '$version', expected '${{ steps.version.outputs.version }}'"
           }
         shell: pwsh
 
@@ -71,11 +89,29 @@ jobs:
           name: windows-system-audio-helper
           path: windows-system-audio-helper-win32-x64.zip
 
+      # A push never replaces a published binary: downloads pin to the tag, so
+      # rebuilding it in place would ship different code under the same version.
+      - name: Check release tag
+        id: release
+        run: |
+          $tag = "windows-system-audio-helper-v${{ inputs.version || steps.version.outputs.version }}"
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          $skip = $LASTEXITCODE -eq 0 -and '${{ github.event_name }}' -eq 'push'
+          if ($skip) {
+            Write-Host "::warning::$tag is already published. Bump HELPER_VERSION in resources/windows-system-audio-helper.c to publish this build."
+          }
+          "skip=$($skip.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          $global:LASTEXITCODE = 0
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Create or update release
+        if: steps.release.outputs.skip != 'true'
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: windows-system-audio-helper-v${{ inputs.version || '1.3.0' }}
-          name: Windows System Audio Helper v${{ inputs.version || '1.3.0' }}
+          tag_name: windows-system-audio-helper-v${{ inputs.version || steps.version.outputs.version }}
+          name: Windows System Audio Helper v${{ inputs.version || steps.version.outputs.version }}
           body: |
             Prebuilt Windows system audio helper binary for meeting transcription.
 

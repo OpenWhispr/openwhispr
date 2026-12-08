@@ -16,7 +16,7 @@ const sliceBetween = (startMarker, endMarker) => {
   return source.slice(start, end);
 };
 
-function harness() {
+function harness({ aec } = {}) {
   let now = 1_000_000;
   const dispatched = [];
   const context = {
@@ -31,7 +31,8 @@ function harness() {
     meetingPendingMicChunks: [],
     meetingSystemAudioStrategy: null,
     meetingSystemChunkReceivedAt: null,
-    meetingAecEnabled: false,
+    meetingAecEnabled: !!aec,
+    meetingAecManager: aec,
     meetingLocalMode: false,
     meetingLiveSpeakerActive: false,
     meetingDiarizationStream: { write() {} },
@@ -61,6 +62,7 @@ function harness() {
   );
   return {
     api: context.api,
+    context,
     dispatched,
     advance: (ms) => {
       now += ms;
@@ -126,4 +128,41 @@ test("a fallback releases held mic even after the wall clock steps back", () => 
   api.setStrategy("loopback");
 
   assert.deepEqual(dispatched, ["a"]);
+});
+
+test("echo cancellation gets the mic only once its reference could have arrived", () => {
+  const fed = [];
+  const { api, dispatched, advance } = harness({
+    aec: {
+      processSystemBuffer: () => true,
+      processMicBuffer: (buffer) => fed.push(String(buffer)) > 0,
+    },
+  });
+  api.setStrategy("wasapi-loopback");
+  api.system();
+  api.mic("a");
+
+  advance(159);
+  api.system();
+  assert.deepEqual(fed, []);
+
+  advance(1);
+  api.system();
+  assert.deepEqual(fed, ["a"]);
+  // The cleaned audio comes back from the helper; the raw chunk never goes out.
+  assert.deepEqual(dispatched, []);
+});
+
+test("a mic chunk the AEC helper can't take goes out unprocessed", () => {
+  const { api, context, dispatched, advance } = harness({
+    aec: { processSystemBuffer: () => true, processMicBuffer: () => false },
+  });
+  api.setStrategy("wasapi-loopback");
+  api.system();
+  api.mic("a");
+  advance(160);
+  api.system();
+
+  assert.deepEqual(dispatched, ["a"]);
+  assert.equal(context.meetingAecEnabled, false);
 });

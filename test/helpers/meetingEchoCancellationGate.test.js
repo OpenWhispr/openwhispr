@@ -20,7 +20,6 @@ async function startMeetingAec(meetingConnectionOptions, exercise) {
     meetingClockByPcm: new WeakMap(),
     ...require("../../src/helpers/meetingCaptureClock"),
     meetingPendingMicChunks: [],
-    flushPendingMeetingMicChunks() {},
     meetingAecManager: {
       isAvailable: () => true,
       processMicBuffer: () => true,
@@ -34,11 +33,18 @@ async function startMeetingAec(meetingConnectionOptions, exercise) {
   };
   vm.createContext(context);
   const mic = source.slice(
-    source.indexOf("const processMeetingMicWithAec ="),
+    source.indexOf("const feedMeetingAecMic ="),
     source.indexOf("const stopLiveSpeakerIdentification =")
   );
+  // Release held chunks at once; meetingMicReferenceAlignment covers the hold.
+  const flush = `globalThis.flushPendingMeetingMicChunks = () => {
+    while (meetingPendingMicChunks.length) {
+      const next = meetingPendingMicChunks.shift();
+      if (next.viaAec) feedMeetingAecMic(next.buffer, next.aecCapturedAt);
+    }
+  };`;
   vm.runInContext(
-    `${startMeetingAecSource}; ${mic}; globalThis.run = startMeetingAec; globalThis.mic = processMeetingMicWithAec;`,
+    `${startMeetingAecSource}; ${mic}; ${flush} globalThis.run = startMeetingAec; globalThis.mic = processMeetingMicWithAec;`,
     context
   );
   const started = await context.run("loopback");
