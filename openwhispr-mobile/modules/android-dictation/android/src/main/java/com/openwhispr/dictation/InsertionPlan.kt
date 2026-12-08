@@ -56,6 +56,22 @@ object InsertionPlan {
     return after != before && squash(after).contains(words)
   }
 
+  /**
+   * Whether a paste into a paged note (Samsung Notes' note body) filled the page and carried on onto the next one.
+   * Samsung Notes shows accessibility one text box, holding the first page only, so the words that ran onto the
+   * next page can't be read back: the box ends with the start of the words, put in at [caret], and nothing else.
+   * Words that fit on the page are [landed]'s to find.
+   */
+  fun ranOnPastPage(before: String, caret: Int, after: String, dictated: String): Boolean {
+    if (caret !in 0..before.length) return false
+    val head = squash(before.substring(0, caret))
+    val now = squash(after)
+    if (!now.startsWith(head)) return false
+    val shown = now.substring(head.length)
+    val words = squash(dictated)
+    return shown.isNotEmpty() && shown.length < words.length && words.startsWith(shown)
+  }
+
   private fun squash(text: String) = text.filterNot { it.isWhitespace() }
 
   /**

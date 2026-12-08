@@ -162,6 +162,12 @@ class InsertionService : AccessibilityService() {
     found.forEachIndexed { i, node -> if (i != pick) node.recycle() }
     return pick?.let { found[it] }
   }
+  /** Whether the input-focused node is a container around the text box (Samsung Notes' note body), not the box. */
+  private fun focusIsContainer(): Boolean {
+    val root = rootInActiveWindow ?: return false
+    val focus = try { root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) } finally { root.recycle() } ?: return false
+    return try { !focus.isEditable } finally { focus.recycle() }
+  }
   fun captureTarget(): String {
     // A new dictation ends the watch on the last one's field.
     stopWatch()
@@ -246,6 +252,8 @@ class InsertionService : AccessibilityService() {
     val actions = current.actionList.map { it.id }
     method = InsertionPlan.method(AccessibilityNodeInfo.ACTION_SET_TEXT in actions, AccessibilityNodeInfo.ACTION_PASTE in actions)
     val wordsStart = plan.cursor - (result.length - (currentText.length - (end - start)))
+    // A paste into a paged note can fill the page and carry on onto a page accessibility doesn't show.
+    val paged = method == InsertMethod.PASTE && runCatching { focusIsContainer() }.getOrDefault(false)
     val inserted = when (method) {
       InsertMethod.SET_TEXT -> current.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
         putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, result)
@@ -264,12 +272,17 @@ class InsertionService : AccessibilityService() {
     // repeat: never retry a write, because that can duplicate text in another application.
     fun verify(attempt: Int) {
       val after = runCatching { if (current.refresh()) readField(current).text else null }.getOrNull()
-      val verified = after != null && InsertionPlan.landed(currentText, after, text)
-      if (!verified && after != null && attempt + 1 < InsertionPlan.VERIFY_DELAYS_MS.size) {
+      val landed = after != null && InsertionPlan.landed(currentText, after, text)
+      val last = attempt + 1 >= InsertionPlan.VERIFY_DELAYS_MS.size
+      // Only once the field has had its time to report the paste, so text still arriving isn't taken for a page end.
+      val ranOn = !landed && last && after != null && paged && InsertionPlan.ranOnPastPage(currentText, start, after, text)
+      val verified = landed || ranOn
+      if (!verified && after != null && !last) {
         handler.postDelayed({ verify(attempt + 1) }, InsertionPlan.VERIFY_DELAYS_MS[attempt + 1]); return
       }
       if (after == null) DebugLog.event('W', "ins", "field_gone", "run" to run, "pkg" to pkg)
       if (verified && attempt > 0) DebugLog.event('I', "ins", "verified_late", "run" to run, "attempt" to attempt)
+      if (ranOn) DebugLog.event('I', "ins", "verified_page_end", "run" to run)
       if (verified && highlight && wordsStart >= 0)
         handler.postDelayed({ settleHighlight(wordsStart, plan.cursor) }, BubbleMenuPolicy.EDIT_HIGHLIGHT_MS)
       // Dictionary's C11: watch the field for a word the user fixes after the paste.
