@@ -6,20 +6,27 @@ import { usesTranscriptionKeywords } from "./dictionaryKeywords.js";
 // the request bound and the warning cannot drift apart.
 
 // Groq rejects prompts > 896 UTF-8 bytes (incl. when reached via a custom
-// endpoint); 890 leaves a small safety margin.
-export const GROQ_PROMPT_CHARS = 890;
+// endpoint; its error calls them characters); 890 leaves a small safety margin.
+export const GROQ_PROMPT_BYTES = 890;
 
 const utf8Encoder = new TextEncoder();
 const charLength = (str) => str.length;
-const utf8ByteLength = (str) => utf8Encoder.encode(str).length;
+// Never less than a string's .length, so a budget counted in bytes holds on
+// every path that counts .length too.
+export const utf8ByteLength = (str) => utf8Encoder.encode(str).length;
 
+const isGroqRoute = (provider, endpoint) =>
+  provider === "groq" || endpoint.includes("api.groq.com");
+
+// How the provider counts its prompt budget, for dictionaryPromptLimit's number
+// and every length checked against it.
 export function dictionaryPromptLength({ provider = "", endpoint = "" } = {}) {
-  return provider === "groq" || endpoint.includes("api.groq.com") ? utf8ByteLength : charLength;
+  return isGroqRoute(provider, endpoint) ? utf8ByteLength : charLength;
 }
 
+// Cuts between code points, so a character the budget can't hold is left out
+// whole rather than sent as half a surrogate pair.
 function sliceToLength(str, maxLength, measure) {
-  if (maxLength <= 0) return "";
-  if (measure === charLength) return str.slice(0, maxLength);
   let used = 0;
   let end = 0;
   for (const ch of str) {
@@ -63,7 +70,7 @@ export const TRANSCRIBE_PROMPT_CHARS = 8000;
 // typed, and most of those servers are Whisper-family under a name that never
 // says "whisper".
 export function dictionaryPromptLimit({ provider = "", endpoint = "", model = "" } = {}) {
-  if (provider === "groq" || endpoint.includes("api.groq.com")) return GROQ_PROMPT_CHARS;
+  if (isGroqRoute(provider, endpoint)) return GROQ_PROMPT_BYTES;
   if (model.toLowerCase().startsWith("gpt-4o")) return TRANSCRIBE_PROMPT_CHARS;
   if (usesTranscriptionKeywords(model)) return TRANSCRIPTION_OVERFLOW_PROMPT_CHARS;
   return WHISPER_PROMPT_CHARS;
@@ -99,13 +106,14 @@ const termCount = (word) => word.split(/[,\r\n]+/).filter((term) => term.trim())
 // Picks the dictionary words a prompt keeps from priority tiers (personal,
 // space, workspace), highest priority first. Whole words are kept greedily,
 // highest tier first, so a long shared list can only ever crowd out
-// lower-priority words. `maxChars` bounds the whole prompt; the shared limits
+// lower-priority words. `maxLength` bounds the whole prompt; the shared limits
 // (`sharedChars` for the prompt's length once shared words join it,
 // `sharedWords`, `totalTerms`) bound only the shared fill, so the personal tier
-// is kept as it always was.
+// is kept as it always was. Both lengths are counted by `measure`: .length
+// unless the provider counts otherwise (dictionaryPromptLength).
 export function selectDictionaryPromptTiers(
   tiers,
-  maxChars,
+  maxLength,
   {
     sharedChars = Infinity,
     sharedWords = Infinity,
@@ -123,7 +131,7 @@ export function selectDictionaryPromptTiers(
       const next = length + measure(word) + (count > 0 ? 2 : 0);
       const nextTerms = terms + termCount(word);
       // Strict priority: the first word that doesn't fit ends the fill.
-      if (next > maxChars) break outer;
+      if (next > maxLength) break outer;
       if (tier > 0 && (next > sharedChars || shared >= sharedWords || nextTerms > totalTerms)) {
         break outer;
       }
@@ -138,8 +146,8 @@ export function selectDictionaryPromptTiers(
   // no dictionary at all, so it is sent cut down instead, as trimDictionaryPrompt
   // did: to the budget, then back to its last comma when it holds one.
   const first = tiers[0]?.[0];
-  if (count === 0 && first && measure(first) > maxChars) {
-    const head = sliceToLength(first, maxChars, measure);
+  if (count === 0 && first && measure(first) > maxLength) {
+    const head = sliceToLength(first, maxLength, measure);
     const lastComma = head.lastIndexOf(",");
     const cut = lastComma > 0 ? head.slice(0, lastComma) : head;
     if (cut) kept[0].push(cut);
@@ -157,6 +165,6 @@ export function joinDictionaryPromptTiers(kept) {
 // Callers must classify dictionary echoes against the returned prompt, not the
 // full list: the echo filter needs 70% of the prompt's words back, which a full
 // echo of a capped prompt only clears when measured against the same string.
-export function formatDictionaryPrompt(tiers, maxChars, sharedLimits) {
-  return joinDictionaryPromptTiers(selectDictionaryPromptTiers(tiers, maxChars, sharedLimits));
+export function formatDictionaryPrompt(tiers, maxLength, sharedLimits) {
+  return joinDictionaryPromptTiers(selectDictionaryPromptTiers(tiers, maxLength, sharedLimits));
 }
