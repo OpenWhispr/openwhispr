@@ -88,22 +88,87 @@ function isApprovedSignature({ file, publisher, error }, packager) {
   );
 }
 
+const AZURE_SIGN_BATCH_SIZE = 20;
+
+function formatPowerShellString(value) {
+  return `'${String(value).replace(/'/g, "''")}'`;
+}
+
+async function batchSignWithAzure(context, files) {
+  const vm = await context.packager.vm.value;
+  const powershell = await vm.powershellCommand.value;
+  const {
+    publisherName: _publisher,
+    endpoint,
+    certificateProfileName,
+    codeSigningAccountName,
+    fileDigest,
+    timestampRfc3161,
+    timestampDigest,
+    ...extraSigningArgs
+  } = context.packager.platformSpecificBuildOptions.azureSignOptions;
+
+  const baseParams = {
+    ...extraSigningArgs,
+    Endpoint: endpoint,
+    CertificateProfileName: certificateProfileName,
+    CodeSigningAccountName: codeSigningAccountName,
+    TimestampRfc3161: timestampRfc3161 || "http://timestamp.acs.microsoft.com",
+    TimestampDigest: timestampDigest || "SHA256",
+    FileDigest: fileDigest || "SHA256",
+  };
+
+  const baseArgs = Object.entries(baseParams)
+    .filter(([, value]) => value != null)
+    .flatMap(([field, value]) => [`-${field}`, formatPowerShellString(value)])
+    .join(" ");
+
+  for (let i = 0; i < files.length; i += AZURE_SIGN_BATCH_SIZE) {
+    const batch = files.slice(i, i + AZURE_SIGN_BATCH_SIZE);
+    const fileList = batch.map((file) => formatPowerShellString(vm.toVmFile(file))).join(", ");
+    const command = `$ErrorActionPreference = 'Stop'; $files = @(${fileList}); Invoke-TrustedSigning ${baseArgs} -Files $files`;
+    await vm.exec(powershell, ["-NoProfile", "-NonInteractive", "-Command", command], {
+      timeout: 300_000,
+    });
+  }
+}
+
 async function signWindowsNativeModules(context) {
   if (!isSignedWindowsBuild(context)) return;
 
   const report = await inspectWindowsSignatures(context, true);
+  const filesToSign = [];
   for (const signature of report) {
     if (isApprovedSignature(signature, context.packager)) continue;
-    const file = path.join(context.appOutDir, ...signature.file.split("\\"));
-    // Without win.signExts the builder keeps its normal .exe signing pass,
-    // and signIf can explicitly sign any native module that needs it.
+    filesToSign.push(path.join(context.appOutDir, ...signature.file.split("\\")));
+  }
+
+  if (filesToSign.length === 0) return;
+
+  // Prime electron-builder's own signer on the first file so TrustedSigning is
+  // installed and authenticated via electron-builder's standard initialization.
+  const [firstFile, ...restFiles] = filesToSign;
+  if (!(await context.packager.signIf(firstFile))) {
+    throw new Error(`afterPack: could not sign ${path.relative(context.appOutDir, firstFile)}`);
+  }
+
+  if (restFiles.length === 0) return;
+
+  const azureSignOptions = context.packager.platformSpecificBuildOptions?.azureSignOptions;
+  if (azureSignOptions) {
+    await batchSignWithAzure(context, restFiles);
+    return;
+  }
+
+  for (const file of restFiles) {
     if (!(await context.packager.signIf(file))) {
-      throw new Error(`afterPack: could not sign ${signature.file}`);
+      throw new Error(`afterPack: could not sign ${path.relative(context.appOutDir, file)}`);
     }
   }
 }
 
 module.exports = {
+  batchSignWithAzure,
   inspectWindowsSignatures,
   isApprovedSignature,
   isSignedWindowsBuild,

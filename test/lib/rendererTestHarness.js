@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { after } = require("node:test");
 
 // t.after for teardowns that close over a test's modules. node:test keeps every
 // finished test and hook reachable for the life of the file (its testResources
@@ -241,6 +242,58 @@ function installHostDom(t) {
   return container;
 }
 
+// Per-process pool of Vite SSR servers keyed by structural config (resolveAlias,
+// noExternal, and the sorted mock suffix keys). Reusing a server keeps compiled
+// SSR transformResult caches warm across tests while resetting evaluated module
+// state so every test still executes fresh module instances.
+const pooledServers = new Map();
+
+async function closeAllPooledServers() {
+  const entries = [];
+  for (const list of pooledServers.values()) entries.push(...list);
+  pooledServers.clear();
+  await Promise.all(
+    entries.map(async (entry) => {
+      try {
+        await entry.vite.close();
+      } catch {
+        // ignore shutdown errors on process exit
+      } finally {
+        for (const environment of Object.values(entry.vite.environments ?? {})) {
+          for (const value of Object.values(environment.moduleGraph ?? {})) {
+            if (value instanceof Map || value instanceof Set) value.clear();
+          }
+        }
+        fs.rmSync(entry.cacheDir, { recursive: true, force: true });
+      }
+    })
+  );
+}
+
+after(closeAllPooledServers);
+
+function resetEvaluatedModules(vite) {
+  const ssrEnv = vite.environments?.ssr;
+  if (ssrEnv?.moduleGraph?.idToModuleMap) {
+    for (const mod of ssrEnv.moduleGraph.idToModuleMap.values()) {
+      mod.ssrModule = null;
+      mod.ssrError = null;
+    }
+  }
+  vite._ssrCompatModuleRunner?.evaluatedModules?.clear();
+}
+
+function invalidateChangedMocks(entry, nextMocks) {
+  const ssrGraph = entry.vite.environments?.ssr?.moduleGraph;
+  if (!ssrGraph) return;
+  for (const [suffix, source] of Object.entries(nextMocks)) {
+    if (entry.activeMocks[suffix] === source) continue;
+    const mockId = `\0mock:${suffix}`;
+    const mod = ssrGraph.getModuleById(mockId);
+    if (mod) ssrGraph.invalidateModule(mod);
+  }
+}
+
 // mockModules maps an import-path suffix (e.g. "/utils/logger") to the ESM
 // source served in its place.
 async function createRendererServer(
@@ -252,53 +305,81 @@ async function createRendererServer(
     resolveAlias = { "@": path.resolve(__dirname, "../../src") },
   } = {}
 ) {
-  const { createServer } = await import("vite");
-  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), cachePrefix));
-  const suffixes = Object.keys(mockModules);
-  const vite = await createServer({
-    root: path.resolve(__dirname, "../../src"),
-    cacheDir,
-    configFile: false,
-    resolve: { alias: resolveAlias },
-    appType: "custom",
-    logLevel: "silent",
-    optimizeDeps: { noDiscovery: true },
-    ssr: noExternal ? { noExternal } : undefined,
-    plugins: [
-      {
-        name: "renderer-test-module-mocks",
-        enforce: "pre",
-        resolveId(source) {
-          const suffix = suffixes.find((candidate) => source.endsWith(candidate));
-          if (suffix) return `\0mock:${suffix}`;
-          return null;
-        },
-        load(id) {
-          if (!id.startsWith("\0mock:")) return null;
-          return mockModules[id.slice("\0mock:".length)];
-        },
-      },
-    ],
-    server: { middlewareMode: true },
+  const suffixes = Object.keys(mockModules).sort();
+  const poolKey = JSON.stringify({
+    suffixes,
+    noExternal,
+    resolveAlias,
   });
-  addTeardown(t, async () => {
-    try {
-      await vite.close();
-    } finally {
-      // A closed server is never freed: Vite 8's native resolve plugin
-      // (rolldown) holds its JS callbacks through V8 global handles, and they
-      // reach the server. Emptying its module graphs drops the module nodes,
-      // which on Vite 8.1.4 frees ~50 MB per server, so a file can still
-      // create one per test.
-      for (const environment of Object.values(vite.environments)) {
-        for (const value of Object.values(environment.moduleGraph ?? {})) {
-          if (value instanceof Map || value instanceof Set) value.clear();
-        }
-      }
-      fs.rmSync(cacheDir, { recursive: true, force: true });
-    }
+
+  let pool = pooledServers.get(poolKey);
+  if (!pool) {
+    pool = [];
+    pooledServers.set(poolKey, pool);
+  }
+
+  let entry = pool.find((candidate) => !candidate.inUse);
+
+  if (entry) {
+    entry.inUse = true;
+    invalidateChangedMocks(entry, mockModules);
+    entry.activeMocks = { ...mockModules };
+    resetEvaluatedModules(entry.vite);
+  } else {
+    const { createServer } = await import("vite");
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), cachePrefix));
+    const state = {
+      inUse: true,
+      cacheDir,
+      activeMocks: { ...mockModules },
+      vite: null,
+    };
+    const vite = await createServer({
+      root: path.resolve(__dirname, "../../src"),
+      cacheDir,
+      configFile: false,
+      resolve: { alias: resolveAlias },
+      appType: "custom",
+      logLevel: "silent",
+      optimizeDeps: { noDiscovery: true },
+      ssr: noExternal ? { noExternal } : undefined,
+      plugins: [
+        {
+          name: "renderer-test-module-mocks",
+          enforce: "pre",
+          resolveId(source) {
+            const suffix = suffixes.find((candidate) => source.endsWith(candidate));
+            if (suffix) return `\0mock:${suffix}`;
+            return null;
+          },
+          load(id) {
+            if (!id.startsWith("\0mock:")) return null;
+            return state.activeMocks[id.slice("\0mock:".length)];
+          },
+        },
+      ],
+      server: { middlewareMode: true, watch: null, hmr: false },
+    });
+    state.vite = vite;
+    entry = state;
+    pool.push(entry);
+  }
+
+  const leased = entry;
+  addTeardown(t, () => {
+    resetEvaluatedModules(leased.vite);
+    leased.inUse = false;
   });
-  return vite;
+
+  // Expose a lightweight facade whose invalidateAll() clears evaluated module
+  // state while preserving compiled SSR transforms (source files never change
+  // mid-test), avoiding redundant TS/JSX re-transpilation on reload loops.
+  return {
+    ssrLoadModule: (...args) => leased.vite.ssrLoadModule(...args),
+    moduleGraph: {
+      invalidateAll: () => resetEvaluatedModules(leased.vite),
+    },
+  };
 }
 
 // Minimal Web Audio + capture stubs so the mic pipeline can run under Node.
