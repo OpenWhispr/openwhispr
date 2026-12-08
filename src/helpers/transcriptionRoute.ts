@@ -39,7 +39,10 @@ import {
 } from "../services/transcriptionBaseUrl.ts";
 import type { ManagedEnterpriseRequestContext } from "../types/enterpriseIdentity.ts";
 import { getRegistryData } from "../models/registryData.js";
-import { isNoteRecordingOnlyTranscriptionModel } from "../models/appTranscriptionProviders.js";
+import {
+  isDictationOnlyTranscriptionModel,
+  isNoteRecordingOnlyTranscriptionModel,
+} from "../models/appTranscriptionProviders.js";
 import { retiredReplacement } from "../models/modelLifecycle.js";
 import { ZOOM_SCRIBE_BODY_LIMIT_BYTES, ZOOM_SCRIBE_DEFAULT_MODEL } from "./zoomScribeProtocol.js";
 
@@ -324,13 +327,17 @@ export function resolveByokModel(provider: string, configuredModel?: string): st
     const replacement = retiredReplacement("transcriptionProviders", provider, trimmed);
     const selectedId = replacement ?? trimmed;
     const listed = catalogProvider?.models.find((model) => model.id === selectedId);
-    if (listed?.streaming && catalogProvider?.batchModel) {
-      const { batchModel, models } = catalogProvider;
+    const batchModel = isDictationOnlyTranscriptionModel(provider, selectedId)
+      ? "gpt-transcribe"
+      : listed?.streaming && catalogProvider?.batchModel;
+    if (batchModel) {
       // A catalog update can retire the bundled batch ID while leaving the alias intact.
+      const batchProviders = catalogProvider && [
+        { ...catalogProvider, models: catalogProvider.models.filter((model) => !model.streaming) },
+      ];
       return (
-        retiredReplacement("transcriptionProviders", provider, batchModel, [
-          { ...catalogProvider, models: models.filter((model) => !model.streaming) },
-        ]) ?? batchModel
+        retiredReplacement("transcriptionProviders", provider, batchModel, batchProviders) ??
+        batchModel
       );
     }
     if (replacement || listed) return selectedId;

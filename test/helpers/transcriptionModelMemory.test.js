@@ -173,6 +173,23 @@ test("per-provider transcription model memory", async (t) => {
     assert.equal(state().uploadCloudTranscriptionModel, "gpt-4o-transcribe");
     assert.equal(state().transcriptionModelByProvider["dictation:openai"], "gpt-4o-transcribe");
   });
+
+  await t.test("onboarding assigns GPT-Live-Transcribe only to dictation", () => {
+    state().setCloudTranscriptionForAllScopes({
+      useLocalWhisper: false,
+      cloudTranscriptionMode: "byok",
+      cloudTranscriptionProvider: "openai",
+      cloudTranscriptionModel: "gpt-live-transcribe",
+    });
+
+    assert.equal(state().cloudTranscriptionModel, "gpt-live-transcribe");
+    assert.equal(state().meetingCloudTranscriptionModel, "gpt-4o-mini-transcribe");
+    assert.equal(state().uploadCloudTranscriptionModel, "gpt-transcribe");
+    const memory = state().transcriptionModelByProvider;
+    assert.equal(memory["dictation:openai"], "gpt-live-transcribe");
+    assert.equal(memory["meeting:openai"], "gpt-4o-mini-transcribe");
+    assert.equal(memory["upload:openai"], "gpt-transcribe");
+  });
 });
 
 test("unset upload/meeting local providers inherit dictation, and onboarding mirrors them", async (t) => {

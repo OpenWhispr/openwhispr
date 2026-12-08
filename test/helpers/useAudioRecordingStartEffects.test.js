@@ -68,7 +68,15 @@ export default class FakeAudioManager {
     });
   }
   stopStreamingCaptureDuringStart() {
-    if (globalThis.__startRoute.provider !== "assemblyai" || !this.state.isRecording) return false;
+    const isGptLive =
+      globalThis.__startRoute.provider === "openai-realtime" &&
+      globalThis.__startRoute.mode === "byok" &&
+      globalThis.__startRoute.model === "gpt-live-transcribe";
+    if (
+      (globalThis.__startRoute.provider !== "assemblyai" && !isGptLive) ||
+      !this.state.isRecording
+    )
+      return false;
     globalThis.__startEvents.push("mic-stopped");
     this.report({ isRecording: false, isProcessing: true, isStreaming: false });
     return true;
@@ -103,6 +111,12 @@ const IDLE = { isRecording: false, isProcessing: false, isStreaming: false };
 
 const MANAGED_ORUKEET = { streaming: true, provider: "orukeet", mode: "openwhispr" };
 const SARVAM = { streaming: true, provider: "sarvam", mode: "byok" };
+const BYOK_GPT_LIVE = {
+  streaming: true,
+  provider: "openai-realtime",
+  mode: "byok",
+  model: "gpt-live-transcribe",
+};
 
 async function mountHook(t, route = MANAGED_ORUKEET, options) {
   let root = null;
@@ -151,7 +165,11 @@ async function mountHook(t, route = MANAGED_ORUKEET, options) {
     },
   });
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  useSettingsStore.setState({ pauseMediaOnDictation: true, cloudTranscriptionMode: route.mode });
+  useSettingsStore.setState({
+    pauseMediaOnDictation: true,
+    cloudTranscriptionMode: route.mode,
+    ...(route.model ? { cloudTranscriptionModel: route.model } : {}),
+  });
   const { useAudioRecording } = await vite.ssrLoadModule("/hooks/useAudioRecording.js");
 
   const hook = {};
@@ -180,6 +198,7 @@ const STARTED = ["pause", "register", "start"];
 for (const [name, route] of [
   ["managed Orukeet", MANAGED_ORUKEET],
   ["Sarvam", SARVAM],
+  ["BYOK GPT-Live-Transcribe", BYOK_GPT_LIVE],
 ]) {
   test(`${name}: cue, media pause and Escape act when recording begins, not when the connect finishes`, async (t) => {
     const hook = await mountHook(t, route);

@@ -292,6 +292,312 @@ test("only a provider that prefers its stop transcript pastes it over the stream
   }
 });
 
+function createLiveDictation(t, AudioManager, overrides = {}) {
+  Object.assign(globalThis.__streamingFinalizationSettings, {
+    cloudTranscriptionModel: "gpt-live-transcribe",
+    useCleanupModel: false,
+  });
+  installCapture(t);
+  const listen = () => () => {};
+  let onPartial;
+  Object.assign(globalThis.window.electronAPI, {
+    dictationRealtimeStart: async () => ({ success: true }),
+    dictationRealtimeSend: () => {},
+    dictationRealtimeStop: async () => ({ success: true, finalStatus: "completed", text: "" }),
+    dictationRealtimeAbort: async () => ({ success: true, finalStatus: "aborted", text: "" }),
+    onDictationRealtimePartial: (listener) => {
+      onPartial = listener;
+      return () => {};
+    },
+    onDictationRealtimeFinal: listen,
+    onDictationRealtimeError: listen,
+    onDictationRealtimeSessionEnd: listen,
+    ...overrides,
+  });
+  const fixture = createStartingManager(AudioManager, {});
+  delete fixture.manager.getStreamingProviderName;
+  fixture.manager.finalizeChineseScript = async (text) => text;
+  fixture.manager.cleanupPreview = async () => null;
+  return { ...fixture, partial: (text) => onPartial(text) };
+}
+
+test("BYOK GPT Live skips settling before commit and delivers the committed text", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  const stopped = Promise.withResolvers();
+  const final = Promise.withResolvers();
+  let startOptions;
+  const { manager, completions, partial } = createLiveDictation(t, AudioManager, {
+    dictationRealtimeStart: async (options) => {
+      startOptions = options;
+      return { success: true };
+    },
+    dictationRealtimeStop: (captureId) => {
+      stopped.resolve(captureId);
+      return final.promise;
+    },
+  });
+  let settleCalls = 0;
+  manager.awaitStreamingTextSettled = async () => {
+    settleCalls += 1;
+  };
+
+  assert.equal(await manager.startStreamingRecording(), true);
+  partial("Leave the last words");
+  globalThis.__streamingFinalizationSettings.cloudTranscriptionModel = "gpt-4o-mini-transcribe";
+
+  const stopping = manager.stopStreamingRecording();
+  const stopCaptureId = await stopped.promise;
+  const beforeFinal = completions.slice();
+  final.resolve({ success: true, finalStatus: "completed", text: "Leave the last words intact." });
+  assert.equal(await stopping, true);
+
+  assert.deepEqual(beforeFinal, []);
+  assert.equal(startOptions.provider, "openai-realtime");
+  assert.equal(startOptions.mode, "byok");
+  assert.equal(startOptions.model, "gpt-live-transcribe");
+  assert.ok(startOptions.liveCaptureId);
+  assert.equal(stopCaptureId, startOptions.liveCaptureId);
+  assert.equal(settleCalls, 0);
+  assert.equal(completions[0].text, "Leave the last words intact.");
+  assert.equal(manager.lastAudioMetadata.model, "gpt-live-transcribe");
+});
+
+test("GPT Live retries a failed commit with the full recording, but trusts completed silence", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  for (const finalStatus of ["failed", "completed"]) {
+    await t.test(finalStatus, async (t) => {
+      const { manager, completions, partial } = createLiveDictation(t, AudioManager, {
+        dictationRealtimeStop: async () => ({ success: true, finalStatus, text: "" }),
+      });
+      const batchAudio = [];
+      manager.processWithOpenAIAPI = async (audio) => {
+        batchAudio.push(await audio.text());
+        return { text: "Send the release after legal approves.", source: "openai" };
+      };
+      assert.equal(await manager.startStreamingRecording(), true);
+      manager.recordingStartTime -= 5000;
+      partial("Send the release");
+      assert.equal(await manager.stopStreamingRecording(), true);
+
+      if (finalStatus === "failed") {
+        assert.deepEqual(batchAudio, ["opening words"]);
+        assert.equal(completions.length, 1);
+        assert.equal(completions[0].text, "Send the release after legal approves.");
+      } else {
+        assert.deepEqual(batchAudio, []);
+        assert.deepEqual(completions, [{ success: true, text: "" }]);
+      }
+    });
+  }
+});
+
+test("GPT Live keeps opening PCM until start and commits after the worklet's last PCM", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  const events = [];
+  const startInvoked = Promise.withResolvers();
+  const connected = Promise.withResolvers();
+  const flushRequested = Promise.withResolvers();
+  const openingPcm = speechPcm();
+  const lastPcm = new Int16Array(200).fill(4000).buffer;
+  const { manager, completions } = createLiveDictation(t, AudioManager, {
+    dictationRealtimeStart: (options) => {
+      startInvoked.resolve(options.liveCaptureId);
+      return connected.promise;
+    },
+    dictationRealtimeSend: (data, captureId) => events.push([data, captureId]),
+    dictationRealtimeStop: async (captureId) => {
+      events.push(["commit", captureId]);
+      return { success: true, finalStatus: "completed", text: "Complete dictation." };
+    },
+  });
+  const starting = manager.startStreamingRecording();
+  const captureId = await startInvoked.promise;
+  const port = manager.streamingProcessor.port;
+  port.onmessage({ data: openingPcm });
+  const beforeStart = events.slice();
+  connected.resolve({ success: true });
+  assert.equal(await starting, true);
+
+  port.postMessage = (message) => {
+    assert.equal(message, "stop");
+    flushRequested.resolve();
+  };
+  const stopping = manager.stopStreamingRecording();
+  await flushRequested.promise;
+  // Deliver the sentinel after the old fixed 120 ms wait would have committed.
+  await new Promise((resolve) => setTimeout(resolve, 160));
+  const beforeFlush = events.slice();
+  port.onmessage?.({ data: lastPcm });
+  port.onmessage?.({ data: "flushed" });
+  assert.equal(await stopping, true);
+
+  assert.deepEqual(beforeStart, []);
+  assert.deepEqual(beforeFlush, [[openingPcm, captureId]]);
+  assert.ok(captureId);
+  assert.deepEqual(events, [
+    [openingPcm, captureId],
+    [lastPcm, captureId],
+    ["commit", captureId],
+  ]);
+  assert.equal(completions[0].text, "Complete dictation.");
+});
+
+test("GPT Live release during startup stops the mic and commits its held PCM once connected", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  const startInvoked = Promise.withResolvers();
+  const connected = Promise.withResolvers();
+  const events = [];
+  const openingPcm = speechPcm();
+  const lastPcm = new Int16Array(200).fill(4000).buffer;
+  const { manager, completions } = createLiveDictation(t, AudioManager, {
+    dictationRealtimeStart: ({ liveCaptureId }) => {
+      startInvoked.resolve(liveCaptureId);
+      return connected.promise;
+    },
+    dictationRealtimeSend: (data, captureId) => events.push([data, captureId]),
+    dictationRealtimeStop: async (captureId) => {
+      events.push(["commit", captureId]);
+      return { success: true, finalStatus: "completed", text: "Short dictation." };
+    },
+  });
+  manager._acquireCaptureStream = async () => ({
+    getAudioTracks: () => [],
+    getTracks: () => [{ stop: () => events.push("mic-stopped") }],
+  });
+
+  const starting = manager.startStreamingRecording();
+  const captureId = await startInvoked.promise;
+  const port = manager.streamingProcessor.port;
+  port.onmessage({ data: openingPcm });
+  port.postMessage = (message) => {
+    assert.equal(message, "stop");
+    queueMicrotask(() => {
+      port.onmessage({ data: lastPcm });
+      port.onmessage({ data: "flushed" });
+    });
+  };
+  const released = manager.stopStreamingCaptureDuringStart();
+  const recordingAfterRelease = manager.isRecording;
+  await new Promise(setImmediate);
+  const beforeConnection = events.slice();
+  connected.resolve({ success: true });
+  assert.equal(await starting, true);
+  await manager._streamingStopPromise;
+
+  assert.ok(captureId);
+  assert.equal(released, true);
+  assert.equal(recordingAfterRelease, false);
+  assert.deepEqual(beforeConnection, ["mic-stopped"]);
+  assert.deepEqual(events.filter(Array.isArray), [
+    [openingPcm, captureId],
+    [lastPcm, captureId],
+    ["commit", captureId],
+  ]);
+  assert.equal(completions[0].text, "Short dictation.");
+});
+
+test("GPT Live retries from the recording when its last worklet frames are missing", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  const events = [];
+  const { manager, completions } = createLiveDictation(t, AudioManager, {
+    dictationRealtimeStop: async () => {
+      events.push("commit");
+      return { success: true, finalStatus: "completed", text: "Only the available prefix." };
+    },
+    dictationRealtimeAbort: async () => {
+      events.push("abort");
+      return { success: true };
+    },
+  });
+  manager.processWithOpenAIAPI = async (audio) => {
+    events.push(["batch", await audio.text()]);
+    return { text: "The whole recording.", source: "openai" };
+  };
+  assert.equal(await manager.startStreamingRecording(), true);
+  manager.recordingStartTime -= 5000;
+  manager.streamingProcessor.port.postMessage = () => {
+    throw new Error("Worklet port closed before flush");
+  };
+
+  assert.equal(await manager.stopStreamingRecording(), true);
+  assert.deepEqual(events, ["abort", ["batch", "opening words"]]);
+  assert.equal(completions.length, 1);
+  assert.equal(completions[0].text, "The whole recording.");
+});
+
+test("GPT Live cancellation aborts its capture without committing and a restart gets a new capture ID", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  const events = [];
+  const { manager, completions, partial } = createLiveDictation(t, AudioManager, {
+    dictationRealtimeStart: async ({ liveCaptureId }) => {
+      events.push(["start", liveCaptureId]);
+      return { success: true };
+    },
+    dictationRealtimeAbort: async (captureId) => {
+      events.push(["abort", captureId]);
+      return { success: true, finalStatus: "aborted", text: "" };
+    },
+    dictationRealtimeStop: async (captureId) => {
+      events.push(["commit", captureId]);
+      return { success: true, finalStatus: "completed", text: "Second dictation." };
+    },
+  });
+  assert.equal(await manager.startStreamingRecording(), true);
+  partial("Discard this.");
+  assert.equal(await manager.cancelStreamingRecording(), true);
+  assert.deepEqual(completions, []);
+  assert.equal(manager.isProcessing, false);
+  assert.equal(await manager.startStreamingRecording(), true);
+  assert.equal(await manager.stopStreamingRecording(), true);
+
+  const firstId = events[0]?.[1];
+  const secondId = events[2]?.[1];
+  assert.deepEqual(events, [
+    ["start", firstId],
+    ["abort", firstId],
+    ["start", secondId],
+    ["commit", secondId],
+  ]);
+  assert.ok(firstId);
+  assert.ok(secondId);
+  assert.notEqual(firstId, secondId);
+  assert.equal(completions[0].text, "Second dictation.");
+});
+
+test("GPT Live cancellation during a stalled commit releases the capture without publishing", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  const committing = Promise.withResolvers();
+  const waitingForServer = Promise.withResolvers();
+  const aborts = [];
+  const { manager, completions } = createLiveDictation(t, AudioManager, {
+    dictationRealtimeStop: (captureId) => {
+      committing.resolve(captureId);
+      return waitingForServer.promise;
+    },
+    dictationRealtimeAbort: async (captureId) => {
+      aborts.push(captureId);
+      const result = { success: true, finalStatus: "aborted", text: "" };
+      waitingForServer.resolve(result);
+      return result;
+    },
+  });
+  assert.equal(await manager.startStreamingRecording(), true);
+  const stopping = manager.stopStreamingRecording();
+  const captureId = await committing.promise;
+  assert.equal(manager.cancelProcessing(), true);
+  await new Promise(setImmediate);
+  const abortsWithoutServerFinal = aborts.slice();
+  // Unblock the legacy path too, so a failed assertion never leaves a pending socket mock.
+  waitingForServer.resolve({ success: true, finalStatus: "completed", text: "Do not publish." });
+  assert.equal(await stopping, true);
+
+  assert.deepEqual(abortsWithoutServerFinal, [captureId]);
+  assert.ok(captureId);
+  assert.deepEqual(completions, []);
+  assert.equal(manager.isProcessing, false);
+  assert.equal(manager.getState().isFinalizingStreaming, false);
+});
+
 test("cancelling an active streaming recording discards it without publishing text", async (t) => {
   const AudioManager = await loadManagerClass(t);
   const { manager, states, getProviderStopCalls } = createFinalizingManager(AudioManager);

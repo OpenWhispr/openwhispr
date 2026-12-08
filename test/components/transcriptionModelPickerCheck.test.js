@@ -1154,6 +1154,31 @@ test("ElevenLabs shows the dictionary surcharge on dictation and Note Recording"
   assert.equal(notices().length, 0);
 });
 
+test("GPT-Live-Transcribe appears only in the OpenAI dictation picker", async (t) => {
+  const selected = [];
+  const panel = await mount(t, {
+    overrides: {
+      selectedCloudProvider: "openai",
+      selectedCloudModel: "gpt-transcribe",
+      onCloudModelSelect: (id) => selected.push(id),
+    },
+  });
+  const model = "gpt-live-transcribe";
+  const modelIds = () =>
+    panel
+      .find((node) => typeof node.props?.onModelSelect === "function")[0]
+      .props.models.map((option) => option.value);
+
+  assert.ok(modelIds().includes(model));
+  await panel.selectModel(model);
+  assert.deepEqual(selected, [model]);
+
+  await panel.setProps({ transcriptionContext: "meeting", streamingOnly: true });
+  assert.ok(!modelIds().includes(model));
+  await panel.setProps({ transcriptionContext: "upload", streamingOnly: false });
+  assert.ok(!modelIds().includes(model));
+});
+
 test("AssemblyAI Dictation needs LLM approval to appear or save, while realtime stays selectable", async (t) => {
   const selected = [];
   const panel = await mount(t, {

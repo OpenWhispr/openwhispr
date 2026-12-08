@@ -11,6 +11,14 @@
         "descriptionKey": "models.descriptions.transcription.openai_gpt_transcribe"
       },
       {
+        "id": "gpt-live-transcribe",
+        "name": "GPT-Live-Transcribe",
+        "description": "Live transcription for dictation",
+        "descriptionKey": "models.descriptions.transcription.openai_gpt_live_transcribe",
+        "streaming": true,
+        "minAppVersion": "1.12.6"
+      },
+      {
         "id": "gpt-4o-mini-transcribe",
         "name": "GPT-4o Mini Transcribe",
         "description": "Fast and accurate transcription",

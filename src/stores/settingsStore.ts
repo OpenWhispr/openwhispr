@@ -76,6 +76,7 @@ import {
 } from "../helpers/meetingTranscriptionRouting";
 import { STREAMING_ONLY_PROVIDERS } from "../helpers/transcriptionRoute";
 import {
+  isDictationOnlyTranscriptionModel,
   isUploadOnlyTranscriptionModel,
   transcriptionModelsForContext,
 } from "../models/appTranscriptionProviders.js";
@@ -3107,6 +3108,14 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       cloudTranscriptionProvider
     );
     s.setTranscriptionMode(mode);
+    const dictationOnlyModel = isDictationOnlyTranscriptionModel(
+      cloudTranscriptionProvider,
+      cloudTranscriptionModel
+    );
+    const mirroredModel = (context: "meeting" | "upload") =>
+      dictationOnlyModel
+        ? defaultTranscriptionModel(cloudTranscriptionProvider, context)
+        : cloudTranscriptionModel;
     const applyToMeeting =
       mode !== "providers" || canInheritDictationProviderForMeeting(cloudTranscriptionProvider);
     if (applyToMeeting) {
@@ -3115,7 +3124,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       s.setMeetingLocalTranscriptionProvider(localTranscriptionProvider);
       s.setMeetingCloudTranscriptionMode(cloudTranscriptionMode);
       s.setMeetingCloudTranscriptionProvider(cloudTranscriptionProvider);
-      s.setMeetingCloudTranscriptionModel(cloudTranscriptionModel);
+      s.setMeetingCloudTranscriptionModel(mirroredModel("meeting"));
     } else {
       // Onboarding can change the mode and model even when the provider stays the same.
       preserveInheritedMeetingSelection(s);
@@ -3127,14 +3136,15 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     s.setUploadLocalTranscriptionProvider(localTranscriptionProvider);
     s.setUploadCloudTranscriptionMode(cloudTranscriptionMode);
     s.setUploadCloudTranscriptionProvider(cloudTranscriptionProvider);
-    s.setUploadCloudTranscriptionModel(cloudTranscriptionModel);
+    s.setUploadCloudTranscriptionModel(mirroredModel("upload"));
     // Seed the per-provider model memory so a later provider switch-and-return
     // in any scope restores the model onboarding chose.
     if (cloudTranscriptionProvider && cloudTranscriptionModel) {
       const memory = { ...useSettingsStore.getState().transcriptionModelByProvider };
       for (const { context } of TRANSCRIPTION_CONTEXT_KEYS) {
         if (context !== "meeting" || applyToMeeting) {
-          memory[`${context}:${cloudTranscriptionProvider}`] = cloudTranscriptionModel;
+          memory[`${context}:${cloudTranscriptionProvider}`] =
+            context === "dictation" ? cloudTranscriptionModel : mirroredModel(context);
         }
       }
       persistTranscriptionModelMemory(memory);

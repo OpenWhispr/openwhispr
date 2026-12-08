@@ -324,7 +324,7 @@ class ParakeetManager {
   }
 
   async stopServer() {
-    await this.serverManager.stopServer();
+    await this.serverManager?.stopServer?.();
   }
 
   getServerStatus() {

@@ -397,12 +397,9 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   // OpenRouter uploads (its tab, or a Custom endpoint on its host) go out in
   // 4-minute pieces and Sarvam's in 30-second ones, so no whole-file cap applies
   // and progress is per piece.
-  const uploadInPieces =
-    isByok &&
-    !managedActive &&
-    ((!isSelfHosted && cloudTranscriptionProvider === "sarvam") ||
-      uploadsInChunks(
-        resolveTranscriptionRoute({
+  const byokRoute =
+    isByok && !managedActive
+      ? resolveTranscriptionRoute({
           settings: {
             transcriptionMode,
             remoteTranscriptionUrl,
@@ -411,7 +408,10 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
             cloudTranscriptionBaseUrl,
           },
         })
-      ));
+      : null;
+  const uploadInPieces =
+    !!byokRoute &&
+    ((!isSelfHosted && cloudTranscriptionProvider === "sarvam") || uploadsInChunks(byokRoute));
   // Managed audio never reaches the saved personal provider, so its diarize notes don't apply.
   const byokDiarizeProvider =
     isByok && !managedActive && !isSelfHosted ? cloudTranscriptionProvider : null;
@@ -633,13 +633,18 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       cloudTranscriptionProvider === "custom"
         ? t("notes.upload.custom")
         : cloudTranscriptionProvider.charAt(0).toUpperCase() + cloudTranscriptionProvider.slice(1);
-    // Same rule as the upload itself: the batch model replaces only a streaming selection.
+    const routedModel =
+      byokRoute?.transport === "http-batch" || byokRoute?.transport === "proxied"
+        ? byokRoute.model
+        : null;
+    // Some providers, such as Tinfoil, select their model inside the adapter.
     const batchModel = getBatchTranscriptionModel(cloudTranscriptionProvider);
     const selectedId = cloudTranscriptionModel?.trim();
     const selected = getTranscriptionProvider(cloudTranscriptionProvider)?.models.find(
       (option) => option.id === selectedId
     );
-    const model = batchModel && (!selected || selected.streaming) ? batchModel : selectedId;
+    const model =
+      routedModel ?? (batchModel && (!selected || selected.streaming) ? batchModel : selectedId);
     return `${name} · ${model}`;
   };
 

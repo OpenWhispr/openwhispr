@@ -310,6 +310,7 @@ const {
 } = require("./geminiLiveStreaming");
 const CortiStreaming = require("./cortiStreaming");
 const OpenAIRealtimeStreaming = require("./openaiRealtimeStreaming");
+const { isOpenAiLiveTranscribeModel } = require("../models/appTranscriptionProviders.js");
 const {
   DEFAULT_OPENAI_REALTIME_MODEL,
   getCloudTranscriptionLanguageHint,
@@ -1284,7 +1285,7 @@ class IPCHandlers {
             localLlmManager.serverManager.modelPath
           ),
       ],
-    ];
+    ].filter(([, server]) => Boolean(server));
     this._localModelPolicy = createLocalModelPolicyGate({
       getPolicy: (options) =>
         this.refreshEffectivePolicy?.(undefined, options) ?? { success: false },
@@ -1326,7 +1327,7 @@ class IPCHandlers {
       localLlmManager,
       ...localServers.map(([, server]) => server),
     ]) {
-      manager.localModelPolicy = this._localModelPolicy;
+      if (manager) manager.localModelPolicy = this._localModelPolicy;
     }
     const samePath = (actual, expected) =>
       typeof actual === "string" && path.resolve(actual) === path.resolve(expected);
@@ -2449,6 +2450,19 @@ class IPCHandlers {
     // One pill recording owns both its socket and its optional whole-audio upload.
     // Closing the socket is a normal step before fallback and doesn't release this owner.
     let sarvamCapture = null;
+    let liveDictationCapture = null;
+    const retiredLiveCaptureIds = new WeakMap();
+    const rememberRetiredLiveCapture = (sender, id) => {
+      let ids = retiredLiveCaptureIds.get(sender);
+      if (!ids) {
+        ids = new Set();
+        retiredLiveCaptureIds.set(sender, ids);
+      }
+      ids.add(id);
+      if (ids.size > 32) ids.delete(ids.values().next().value);
+    };
+    const isRetiredLiveCapture = (sender, id) =>
+      typeof id === "string" && Boolean(retiredLiveCaptureIds.get(sender)?.has(id));
     let sarvamKeyGeneration = 0;
     let dictationRecordingOwner = null;
     const { runAbortableOperation } = require("./enterpriseProviderErrors");
@@ -2510,9 +2524,37 @@ class IPCHandlers {
         });
       }
     };
+    const releaseLiveDictationCapture = (capture) => {
+      if (liveDictationCapture !== capture) return false;
+      liveDictationCapture = null;
+      if (dictationRecordingOwner === capture) dictationRecordingOwner = null;
+      capture.unwatch();
+      if (this._dictationStreaming === capture.streaming) this._dictationStreaming = null;
+      if (!this._dictationStreaming && this._dictationPreviewEnabled) {
+        this.windowManager.hideTranscriptionPreview();
+        this._dictationPreviewEnabled = false;
+      }
+      const registration = this._remoteStreamPolicies.get("_dictationStreaming");
+      if (!registration?.pending && registration?.streaming === capture.streaming)
+        this._remoteStreamPolicies.delete("_dictationStreaming");
+      return true;
+    };
+    const retireLiveDictationCapture = (
+      capture,
+      { reason = cancelledDictation(), allowRetry = false } = {}
+    ) => {
+      if (!releaseLiveDictationCapture(capture)) return;
+      if (!allowRetry) rememberRetiredLiveCapture(capture.sender, capture.id);
+      if (capture.startOperation?.streaming === capture.streaming)
+        capture.startOperation.streaming = null;
+      capture.controller.abort(reason);
+      retireStreaming(capture.streaming);
+    };
     this._retireAccountProductStreams = (accountId) => {
       if (sarvamCapture && sarvamCapture.accountId === accountId)
         retireSarvamCapture(changedDictationAccount());
+      if (liveDictationCapture && liveDictationCapture.accountId === accountId)
+        retireLiveDictationCapture(liveDictationCapture, { reason: changedDictationAccount() });
       this.googleCalendarManager?.stop();
       this.microsoftCalendarManager?.stop();
       this._remoteCalendarsStarted = false;
@@ -13783,10 +13825,15 @@ class IPCHandlers {
     };
 
     const setupDictationCallbacks = (streaming, event, capture) => {
+      if (streaming.requiresLiveCapture && capture?.kind !== "live") return;
       const ownsCallbacks =
-        streaming instanceof OrukeetStreaming || streaming instanceof SarvamRealtimeStreaming;
+        capture?.kind === "live" ||
+        streaming instanceof OrukeetStreaming ||
+        streaming instanceof SarvamRealtimeStreaming;
       const canNotify = () =>
-        !event.sender.isDestroyed?.() && (!ownsCallbacks || this._dictationStreaming === streaming);
+        !event.sender.isDestroyed?.() &&
+        (!ownsCallbacks || this._dictationStreaming === streaming) &&
+        (capture?.kind !== "live" || liveDictationCapture === capture);
       if (streaming instanceof OrukeetStreaming) {
         streaming.onClose?.();
         const ownerGone = () => {
@@ -13945,6 +13992,8 @@ class IPCHandlers {
         // default lives here, at the boundary, so the token allowlist stays
         // fail-closed for genuinely unknown providers (#1624).
         const provider = options.provider ?? "openai-realtime";
+        const liveDictation =
+          !isCloud && provider === "openai-realtime" && isOpenAiLiveTranscribeModel(options.model);
         const streaming =
           provider === "orukeet"
             ? new OrukeetStreaming(isCloud ? MANAGED_STREAM_OPTIONS : {})
@@ -13953,6 +14002,7 @@ class IPCHandlers {
               : provider === "sarvam"
                 ? new SarvamRealtimeStreaming()
                 : new OpenAIRealtimeStreaming();
+        if (liveDictation) streaming.requiresLiveCapture = true;
         if (provider === "orukeet")
           streaming.onUsageError = (metadata) =>
             debugLogger.error("Combined cleanup usage could not be recorded", metadata);
@@ -14011,7 +14061,7 @@ class IPCHandlers {
             return;
           }
           const model = dictationSessionModel(provider, options);
-          const apiKey = await fetchRealtimeToken(event, {
+          const tokenOptions = {
             mode: options.mode,
             provider,
             purpose: "dictation",
@@ -14019,7 +14069,13 @@ class IPCHandlers {
             // the server also owns the managed model, so only the language is sent.
             language:
               OpenAIRealtimeStreaming.normalizeLanguage(options.language, model) ?? undefined,
-          });
+          };
+          const liveSignal =
+            capture?.kind === "live" ? this._productRequestContext.getStore().signal : undefined;
+          const apiKey = liveSignal
+            ? await runAbortableOperation(() => fetchRealtimeToken(event, tokenOptions), liveSignal)
+            : await fetchRealtimeToken(event, tokenOptions);
+          liveSignal?.throwIfAborted();
           ownProductStream(streaming);
           if (provider === "tinfoil-realtime") {
             const model = options.model || TINFOIL_REALTIME_MODEL;
@@ -15098,14 +15154,16 @@ class IPCHandlers {
     });
 
     const startDictationStreaming = async (event, options, capture) => {
+      if (capture?.kind === "live") capture.startOperation = this._productRequestContext.getStore();
       const ownsConnection =
+        capture?.kind === "live" ||
         options.provider === "sarvam" ||
         (options.provider === "orukeet" && options.mode !== "byok");
       const stopGeneration = dictationStopGeneration;
       const owner = capture ?? { sender: event.sender };
       if (ownsConnection) {
         dictationRecordingOwner = owner;
-        if (options.provider !== "sarvam") releaseRecordingWithRenderer(event.sender);
+        if (!capture && options.provider !== "sarvam") releaseRecordingWithRenderer(event.sender);
       }
       try {
         clearDictationIdleTimer();
@@ -15118,6 +15176,11 @@ class IPCHandlers {
             throw new Error("Dictation start was cancelled");
           }
         }
+        if (capture?.kind === "live" && this._dictationConnectPromise) {
+          const warmup = this._dictationConnectPromise.catch(() => {});
+          await runAbortableOperation(() => warmup, this._productRequestContext.getStore().signal);
+          capture.controller.signal.throwIfAborted();
+        }
         if (
           options.provider === "sarvam" ||
           !this._dictationStreaming?.isConnected ||
@@ -15125,6 +15188,7 @@ class IPCHandlers {
         ) {
           await connectDictationStreaming(event, options, capture);
         } else {
+          if (capture?.kind === "live") capture.streaming = this._dictationStreaming;
           setupDictationCallbacks(this._dictationStreaming, event, capture);
         }
         if (capture) capture.controller.signal.throwIfAborted();
@@ -15164,6 +15228,52 @@ class IPCHandlers {
       reserveSarvamCapture(event.sender, captureId)
     );
     ipcMain.handle("dictation-realtime-start", async (event, options = {}) => {
+      if (liveDictationCapture) return { success: false, ...ipcErrorFields(cancelledDictation()) };
+      const liveModel =
+        (options.provider || "openai-realtime") === "openai-realtime" &&
+        options.mode === "byok" &&
+        isOpenAiLiveTranscribeModel(options.model);
+      if (liveModel) {
+        if (
+          typeof options.liveCaptureId !== "string" ||
+          !options.liveCaptureId ||
+          isRetiredLiveCapture(event.sender, options.liveCaptureId) ||
+          (dictationRecordingOwner && dictationRecordingOwner.sender !== event.sender) ||
+          (sarvamCapture && sarvamCapture.sender !== event.sender)
+        ) {
+          return { success: false, ...ipcErrorFields(cancelledDictation()) };
+        }
+        retireSarvamCapture(cancelledDictation());
+        const ownerEvents = ["did-start-loading", "render-process-gone", "destroyed"];
+        const capture = {
+          kind: "live",
+          id: options.liveCaptureId,
+          sender: event.sender,
+          accountId: this.effectivePolicyManager.getCurrent().accountId,
+          controller: new AbortController(),
+          streaming: null,
+          stopPromise: null,
+          unwatch: () => {
+            for (const name of ownerEvents) event.sender.removeListener?.(name, ownerGone);
+          },
+        };
+        const ownerGone = () => retireLiveDictationCapture(capture);
+        liveDictationCapture = capture;
+        dictationRecordingOwner = capture;
+        for (const name of ownerEvents) event.sender.once?.(name, ownerGone);
+        let result;
+        try {
+          result = await createProductHandler(
+            "dictation-realtime-start",
+            () => startDictationStreaming(event, options, capture),
+            true,
+            capture.controller.signal
+          )(event, options);
+          return result;
+        } finally {
+          if (!result?.success) retireLiveDictationCapture(capture, { allowRetry: true });
+        }
+      }
       if (options.provider !== "sarvam") {
         if (sarvamCapture && sarvamCapture.sender !== event.sender)
           return {
@@ -15205,14 +15315,19 @@ class IPCHandlers {
         retireSarvamCapture(cancelledDictation());
     });
 
-    const ownsDictation = (event, captureId) =>
-      sarvamCapture
-        ? sarvamCapture.sender === event.sender && sarvamCapture.id === captureId
-        : captureId === undefined;
+    const ownsCapture = (capture, event, captureId) =>
+      capture?.sender === event.sender && capture.id === captureId;
+    const ownsDictation = (event, captureId) => {
+      const capture = liveDictationCapture ?? sarvamCapture;
+      return capture ? ownsCapture(capture, event, captureId) : captureId === undefined;
+    };
 
     ipcMain.on("dictation-realtime-send", (event, buffer, captureId) => {
       if (!ownsDictation(event, captureId)) return;
-      const streaming = sarvamCapture ? sarvamCapture.streaming : this._dictationStreaming;
+      if (liveDictationCapture?.stopPromise) return;
+      const capture = liveDictationCapture ?? sarvamCapture;
+      const streaming = capture ? capture.streaming : this._dictationStreaming;
+      if (streaming?.requiresLiveCapture && !liveDictationCapture) return;
       if (streaming === this._dictationStreaming) streaming?.sendAudio(Buffer.from(buffer));
     });
 
@@ -15232,8 +15347,38 @@ class IPCHandlers {
       }
     });
 
+    ipcMain.handle("dictation-realtime-abort", (event, captureId) => {
+      const capture = liveDictationCapture;
+      if (!ownsCapture(capture, event, captureId)) return { success: false };
+      retireLiveDictationCapture(capture);
+      return { success: true };
+    });
+
+    const emptyLiveStop = (finalStatus) => ({ success: false, text: "", finalStatus });
     ipcMain.handle("dictation-realtime-stop", async (event, captureId) => {
-      if (!ownsDictation(event, captureId)) return { success: true, text: "" };
+      if (liveDictationCapture) {
+        const capture = liveDictationCapture;
+        if (!ownsCapture(capture, event, captureId)) return emptyLiveStop("aborted");
+        capture.stopPromise ??= (async () => {
+          const streaming = capture.streaming;
+          if (!streaming || streaming !== this._dictationStreaming) {
+            retireLiveDictationCapture(capture);
+            return emptyLiveStop("failed");
+          }
+          const result = await streaming.disconnect().catch(() => emptyLiveStop("failed"));
+          if (!releaseLiveDictationCapture(capture)) return emptyLiveStop("aborted");
+          rememberRetiredLiveCapture(capture.sender, capture.id);
+          const finalStatus = result.finalStatus || "failed";
+          return { ...result, success: finalStatus === "completed", finalStatus };
+        })();
+        return capture.stopPromise;
+      }
+      if (!ownsDictation(event, captureId)) {
+        return isRetiredLiveCapture(event.sender, captureId)
+          ? emptyLiveStop("aborted")
+          : { success: true, text: "" };
+      }
+      if (this._dictationStreaming?.requiresLiveCapture) return { success: true, text: "" };
       if (sarvamCapture?.pending) {
         retireSarvamCapture(cancelledDictation());
         return { success: true, text: "" };

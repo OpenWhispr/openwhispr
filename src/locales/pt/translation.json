@@ -3583,6 +3583,7 @@
       },
       "transcription": {
         "openai_gpt_transcribe": "Transcrição mais recente e precisa",
+        "openai_gpt_live_transcribe": "Transcrição ao vivo para ditado",
         "openai_gpt_4o_mini_transcribe": "Transcrição rápida e precisa",
         "openai_gpt_4o_transcribe": "Transcrição mais precisa",
         "openai_whisper_1": "Modelo Whisper original",
