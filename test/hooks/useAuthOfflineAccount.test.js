@@ -126,8 +126,10 @@ async function mountUseAuth(t, { initialStorage, extraConsumers = 0, loadWorkspa
           calls.policyRefreshes += 1;
         };
       `,
-      "/enterpriseIdentityStore":
-        "export const useEnterpriseIdentityStore = { getState: () => ({ clear() {}, refresh: async () => {} }) };",
+      "/enterpriseIdentityStore": `
+        export const useEnterpriseIdentityStore = { getState: () => ({ clear() {}, refresh: async () => {} }) };
+        export const bindInferenceRouteSetupMode = () => {};
+      `,
       "/stores/leaderboardParticipationStore":
         "export const useLeaderboardParticipationStore = { getState: () => ({ reset() {} }) };",
       "/services/SyncService.js": `
@@ -259,6 +261,11 @@ async function mountUseAuth(t, { initialStorage, extraConsumers = 0, loadWorkspa
       })
     );
     await setSession({ data: null, isPending: false, error: { status: 401 } });
+    const deadline = performance.now() + 5000;
+    while (calls.setActiveAccountScope.at(-1)?.[0] !== null) {
+      assert.ok(performance.now() < deadline, "rejected credential did not release ownership");
+      await settle();
+    }
   };
 
   // A refetch of the validated session throws: the network went away.
@@ -431,7 +438,7 @@ test("back online, a revoked session (no user) purges as a sign-out", async (t) 
   assert.equal(auth.storage.getItem(PROFILE_KEY), null);
 });
 
-test("back online, a 401 drops to guest and the credential stays unpresented", async (t) => {
+test("back online, a 401 releases ownership without purging the returning account", async (t) => {
   const auth = await mountUseAuth(t, { initialStorage: reconciledFor("user-a") });
   await auth.goOffline();
   await auth.reject();
@@ -439,8 +446,59 @@ test("back online, a 401 drops to guest and the credential stays unpresented", a
   assert.equal(auth.result().isSignedIn, false);
   assert.equal(auth.result().isOfflineAccount, false);
   assert.equal(auth.authContext.getOfflineAccount(), null);
-  assert.deepEqual(auth.calls.setActiveAccountScope, []);
+  assert.ok(auth.calls.setActiveAccountScope.length > 0);
+  for (const call of auth.calls.setActiveAccountScope) assert.deepEqual(call, [null, 5]);
   assert.equal(auth.storage.getItem(PROFILE_KEY), null);
+  assert.equal(auth.storage.getItem("openwhispr:accountScopeUserId"), "user-a");
+  await auth.goOffline();
+  assert.equal(auth.result().isSignedIn, false);
+  await auth.answer(USER_A);
+  assert.equal(auth.calls.purge, 0);
+});
+
+test("a scope reply delayed past a 401 cannot reconcile or purge team caches", async (t) => {
+  const auth = await mountUseAuth(t, { initialStorage: reconciledFor("user-a") });
+  const bridge = globalThis.window.electronAPI;
+  const original = bridge.setActiveAccountScope;
+  const pending = Promise.withResolvers();
+  const requested = Promise.withResolvers();
+  bridge.setActiveAccountScope = async (accountId, generation) => {
+    const result = await original(accountId, generation);
+    if (accountId !== null) {
+      requested.resolve();
+      await pending.promise;
+    }
+    return result;
+  };
+  await auth.answer(USER_B, { validates: false });
+  await requested.promise;
+  await auth.reject();
+  await React.act(async () => pending.resolve());
+  assert.deepEqual(auth.calls.setActiveAccountScope.at(-1), [null, 5]);
+  assert.equal(auth.result().isSignedIn, false);
+  assert.equal(auth.calls.purge, 0);
+  assert.equal(auth.storage.getItem("openwhispr:accountScopeUserId"), "user-a");
+});
+
+test("an obsolete owner check cannot invalidate a recovered session", async (t) => {
+  const auth = await mountUseAuth(t, { initialStorage: reconciledFor("user-a") });
+  const bridge = globalThis.window.electronAPI;
+  const original = bridge.setActiveAccountScope;
+  const pending = Promise.withResolvers();
+  const requested = Promise.withResolvers();
+  bridge.setActiveAccountScope = () => {
+    requested.resolve();
+    return pending.promise;
+  };
+  await auth.answer(USER_A, { validates: false });
+  await requested.promise;
+  bridge.setActiveAccountScope = original;
+  await auth.reject();
+  await auth.answer(USER_A);
+  await React.act(async () => pending.resolve({ success: false, code: "AUTH_CONTEXT_CHANGED" }));
+  assert.equal(auth.authContext.getValidatedAuthGeneration(), 5);
+  assert.equal(auth.result().isOfflineAccount, false);
+  assert.equal(auth.calls.purge, 0);
 });
 
 test("back online, the account never passes through a signed-out state", async (t) => {

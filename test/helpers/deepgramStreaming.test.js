@@ -479,3 +479,42 @@ test("a warm socket is compared by the model it actually opened on", async () =>
     }
   });
 });
+
+test("deepgram warm proactive refresh keeps the original idle deadline and stops once expired", async () => {
+  await withMetadataServer(async (url, connections) => {
+    const streaming = new DeepgramStreaming({ warmIdleTimeoutMs: 5000 });
+    dialLoopback(streaming, url);
+    let refreshes = 0;
+    streaming.setTokenRefreshFn(async () => {
+      refreshes += 1;
+      return `refreshed-${refreshes}`;
+    });
+
+    try {
+      await streaming.warmup({ token: "byok-key", mode: "byok", idleTimeoutMs: 120 });
+      const originalDeadline = streaming._warmIdle.expiresAt;
+      assert.ok(originalDeadline > Date.now());
+
+      const proactiveCallback = captureScheduledCallback(() =>
+        streaming.scheduleProactiveRefresh()
+      );
+      await proactiveCallback();
+      // Give the rotated warmup socket a tick to open.
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      assert.equal(refreshes, 1);
+      assert.equal(connections.length, 2);
+      assert.equal(streaming._warmIdle.expiresAt, originalDeadline);
+      assert.equal(streaming.warmIdleTimeoutMs, 5000);
+
+      // After the original deadline passes, the rotated socket idles out without re-warming.
+      await new Promise((resolve) => setTimeout(resolve, 130));
+      assert.equal(streaming.hasWarmConnection(), false);
+      assert.equal(streaming.proactiveRefreshTimer, null);
+      assert.equal(streaming.rewarmTimer, null);
+      assert.equal(connections.length, 2);
+    } finally {
+      streaming.cleanupAll();
+    }
+  });
+});

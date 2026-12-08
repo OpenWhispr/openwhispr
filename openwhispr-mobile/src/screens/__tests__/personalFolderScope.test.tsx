@@ -77,8 +77,19 @@ jest.mock('expo-router', () => ({
 jest.mock('@react-native-menu/menu', () =>
   require('../../components/notes/__tests__/menuViewMock'),
 );
-jest.mock('@/components/notes/NotesTopBar', () => ({ NotesTopBar: () => null }));
 jest.mock('@/components/notes/SyncStatusLabel', () => ({ SyncStatusLabel: () => null }));
+jest.mock('@/hooks/useCalendarConnectCard', () => ({
+  useCalendarConnectCard: () => ({ visible: false }),
+}));
+jest.mock('@/hooks/useTodaysMeetings', () => ({
+  useTodaysMeetings: () => ({ connected: false, meetings: [], now: new Date() }),
+}));
+jest.mock('@/hooks/useOpenMeetingNote', () => ({
+  useOpenMeetingNote: () => jest.fn(),
+}));
+jest.mock('@/components/notes/GoogleCalendarConnectSheet', () => ({
+  GoogleCalendarConnectSheet: () => null,
+}));
 jest.mock('@/components/ui/Fab', () => ({
   Fab: () => null,
   FAB_BOTTOM_PADDING: 0,
@@ -94,6 +105,7 @@ jest.mock('@/components/notes/SectionHeader', () => ({
     require('react').createElement(require('react-native').Text, null, label),
 }));
 jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: require('react-native').View,
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));

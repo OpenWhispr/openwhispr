@@ -42,6 +42,21 @@ test("a send cannot back a claim that a note was created, this turn or earlier",
   }
 });
 
+test("a teamspace note's card backs a created claim only once the user approved it", async () => {
+  const card = (status) =>
+    call("create_note", { metadata: { card: "note", kind: "create", status, title: "Plan" } });
+  assert.equal(await unbacked("I've created the note.", { turnCalls: [card("saved")] }), false);
+  const partial = call("create_note", { failed: true, metadata: { createdFolder: "Plans" } });
+  assert.equal(await unbacked("I've created the note.", { turnCalls: [partial] }), true);
+  for (const status of ["declined", "failed", "outdated", "not_saved"]) {
+    assert.equal(
+      await unbacked("I've created the note.", { turnCalls: [card(status)] }),
+      true,
+      status
+    );
+  }
+});
+
 const context = (overrides = {}) => ({
   turnCalls: [],
   earlierCalls: [],

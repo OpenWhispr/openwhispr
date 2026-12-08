@@ -27,7 +27,7 @@
 
 ---
 
-OpenWhispr turns your voice into text, notes, and actions from your desktop. Press a hotkey, speak, and your words appear at your cursor. Choose between fully private offline transcription with local speech-to-text models like Orukeet, Whisper, NVIDIA Parakeet, and Cohere Transcribe — where your audio never leaves your device — or cloud processing for speed. No data collection, no telemetry, fully open source.
+OpenWhispr turns your voice into text, notes, and actions from your desktop. Press a hotkey, speak, and your words appear at your cursor. Choose between fully private offline transcription with local speech-to-text models like OpenWhispr Ribbon 1, Whisper, NVIDIA Parakeet, Cohere Transcribe, and Orukeet — where your audio never leaves your device — or cloud processing for speed. No data collection, no telemetry, fully open source.
 
 ## Download
 
@@ -38,7 +38,7 @@ OpenWhispr turns your voice into text, notes, and actions from your desktop. Pre
 | Windows               | [`.exe`](https://github.com/OpenWhispr/openwhispr/releases/latest)                                                                                                                                                                                                                        |
 | Linux                 | [`.AppImage`](https://github.com/OpenWhispr/openwhispr/releases/latest) / [`.deb`](https://github.com/OpenWhispr/openwhispr/releases/latest) / [`.rpm`](https://github.com/OpenWhispr/openwhispr/releases/latest) / [`.tar.gz`](https://github.com/OpenWhispr/openwhispr/releases/latest) |
 
-\* On Intel Macs, live speaker identification and voice fingerprinting are unavailable: they depend on ONNX Runtime, which [stopped shipping macOS x86_64 binaries in 1.24](https://github.com/microsoft/onnxruntime/releases/tag/v1.24.1). Meetings still record and transcribe normally, and notes search falls back to keyword matching instead of semantic search.
+\* On Intel Macs, Cohere Transcribe 2 Nano, live speaker identification, and voice fingerprinting are unavailable: they depend on ONNX Runtime, which [stopped shipping macOS x86_64 binaries in 1.24](https://github.com/microsoft/onnxruntime/releases/tag/v1.24.1). Meetings still record and transcribe normally, other local speech models still run on macOS 15.5+ (or Whisper on earlier macOS), and notes search falls back to keyword matching instead of semantic search.
 
 On macOS or x86_64 Linux, you can also install the community-maintained [Homebrew cask](https://formulae.brew.sh/cask/openwhispr):
 
@@ -50,29 +50,29 @@ brew install --cask openwhispr
 
 - **Voice dictation** — global hotkey to dictate into any app with automatic pasting
 - **Dictation translation** — dedicated hotkey to dictate in one language and paste the text in another
-- **AI agent** — talk to GPT-5, Claude, Gemini, Groq, Tinfoil, OpenRouter, or local models with a named voice assistant
-- **Voice Assistant hotkey** — dedicated hotkey that sends what you say straight to your AI assistant as a command, no wake word needed and no cleanup pass; highlighted text is edited in place. With auto-paste enabled, answers paste at a focused text cursor or stream into a floating panel and copy to the clipboard when no writable cursor is available. You can also opt in to sending a screenshot of your current screen as context
+- **AI assistant** — talk to GPT-5, Claude, Gemini, Groq, Tinfoil, OpenRouter, or local models with the built-in voice assistant
+- **Voice Assistant hotkey** — dedicated hotkey that sends what you say straight to your AI assistant as a command with no cleanup pass; highlighted text is edited in place. With auto-paste enabled, answers paste at a focused text cursor or stream into a floating panel and copy to the clipboard when no writable cursor is available. You can also opt in to sending a screenshot of your current screen as context
 - **Meeting transcription** — auto-detect Zoom, Teams, and FaceTime calls with live speaker diarization, voice fingerprinting, and Google, Microsoft, or Apple Calendar integration
 - **Local speaker diarization** — on-device speaker labelling with voice fingerprint recognition across meetings, no cloud required
 - **Notes** — create, organize, and search notes with folders, semantic search, cloud sync, and AI actions
 - **Team spaces & sharing** — free for signed-in users; share notes on the web with link, domain, or invite-only visibility, and collaborate in team spaces with roles, invitations, and server-enforced membership
 - **Audio import** — transcribe existing audio and video: drag in files, batch-upload, or paste a YouTube/audio URL, with optional speaker detection
-- **Local or cloud — your choice** — all core features (transcription, AI reasoning, speaker diarization, semantic search) work with local models or cloud providers — including GPU-accelerated local Whisper on Metal, CUDA, and Vulkan (AMD/Intel)
-- **Enterprise controls** — enforce organization policy, company SSO and SCIM, and centrally managed Amazon Bedrock or Azure OpenAI access without distributing cloud keys
+- **Local or cloud — your choice** — all core features (transcription, AI reasoning, speaker diarization, semantic search) work with local models or cloud providers — including Apple Neural Engine (Core ML) acceleration for Ribbon 1 and Parakeet on Apple Silicon, and GPU-accelerated local Whisper and cleanup on Metal, CUDA, and Vulkan (AMD/Intel)
+- **Enterprise controls** — enforce organization policy, company SSO and SCIM, and centrally managed Anthropic, Amazon Bedrock, or Azure OpenAI access without distributing cloud keys
 - **Public API & MCP** — manage notes and transcriptions programmatically or connect your AI assistant via the [MCP server](https://docs.openwhispr.com/integrations/mcp)
 
 ## Free vs. paid
 
 OpenWhispr is MIT-licensed. Everything that runs on your device is free, with no account and no word limit:
 
-| Free from OpenWhispr (on-device or your own keys) | Free OpenWhispr Cloud | Paid Cloud plans |
-| --- | --- | --- |
-| Local transcription (Whisper, Parakeet, Cohere, Orukeet) | 2,000 hosted words/week | Unlimited cloud transcription |
-| Local AI models and the local AI agent | 5 hours of meeting recordings/month | 20 hours/month (Pro) or unlimited (Business) meeting recordings |
-| Local speaker diarization | Teamspaces for signed-in users | Sync across devices |
-| Local notes, folders, and semantic search\* | | Public note links |
-| Custom dictionary and 100+ languages | | Personal API access and MCP integration |
-| Cloud transcription with your own API keys (provider charges and limits apply) | | Mobile app, workspace roles, and SSO |
+| Free from OpenWhispr (on-device or your own keys)                              | Free OpenWhispr Cloud               | Paid Cloud plans                                                |
+| ------------------------------------------------------------------------------ | ----------------------------------- | --------------------------------------------------------------- |
+| Local transcription (Ribbon 1, Whisper, Parakeet, Cohere, Orukeet)             | 2,000 hosted words/week             | Unlimited cloud transcription                                   |
+| Local AI models (OpenWhispr Text Edit, Qwen, Gemma, LFM) and local AI agent    | 5 hours of meeting recordings/month | 20 hours/month (Pro) or unlimited (Business) meeting recordings |
+| Local speaker diarization                                                      | Teamspaces for signed-in users      | Sync across devices                                             |
+| Local notes, folders, and semantic search\*                                    |                                     | Public note links                                               |
+| Custom dictionary and 100+ languages                                           |                                     | Personal API access and MCP integration                         |
+| Cloud transcription with your own API keys (provider charges and limits apply) |                                     | Mobile app, workspace roles, and SSO                            |
 
 The free Cloud allowance is 2,000 words/week and 5 hours of meeting recordings/month; the remaining Cloud features in the third column require a paid plan. Teamspaces are free for signed-in users; creating a team inside a workspace requires the Business plan. See **Settings → Plans** in the app for current pricing.
 
@@ -109,7 +109,7 @@ Repo examples:
 
 ## Tech stack
 
-React 19, TypeScript, Tailwind CSS v4, Electron 41, better-sqlite3, whisper.cpp, sherpa-onnx, shadcn/ui
+React 19, TypeScript, Tailwind CSS v4, Electron 43, better-sqlite3, Core ML, whisper.cpp, sherpa-onnx, onnxruntime-node, llama.cpp, shadcn/ui
 
 ## Star History
 
@@ -142,8 +142,9 @@ We welcome contributions. Fork the repo, create a feature branch, and open a pul
 - **[OpenAI Whisper](https://github.com/openai/whisper)** — speech recognition model powering local and cloud transcription
 - **[whisper.cpp](https://github.com/ggerganov/whisper.cpp)** — high-performance C++ implementation for local processing
 - **[NVIDIA Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)** — fast multilingual ASR model
-- **[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)** — cross-platform ONNX runtime for Parakeet inference
-- **[Hugging Face](https://huggingface.co/)** — model hub hosting Whisper, Parakeet, and embedding model weights
+- **[FluidAudio](https://github.com/FluidInference/FluidAudio)** — Core ML / Apple Neural Engine runtime for Parakeet and Ribbon 1 on macOS
+- **[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)** — cross-platform ONNX runtime for transducer inference
+- **[Hugging Face](https://huggingface.co/)** — model hub hosting Ribbon 1, OpenWhispr Text Edit, Whisper, Parakeet, Cohere, and embedding model weights
 - **[llama.cpp](https://github.com/ggerganov/llama.cpp)** — local LLM inference for AI text processing
 - **[Electron](https://www.electronjs.org/)** — cross-platform desktop framework
 - **[React](https://react.dev/)** — UI component library

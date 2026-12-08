@@ -19,12 +19,6 @@ function decodeIdToken(idToken) {
   }
 }
 
-// The Entra tenant tells a personal Microsoft account from a work or school
-// one, whatever the address's domain.
-function tenantIdOf(tokenData) {
-  return decodeIdToken(tokenData.id_token)?.tid ?? null;
-}
-
 class MicrosoftCalendarOAuth {
   constructor(databaseManager) {
     this.databaseManager = databaseManager;
@@ -35,7 +29,10 @@ class MicrosoftCalendarOAuth {
     return process.env.MICROSOFT_CALENDAR_CLIENT_ID;
   }
 
+  // The login belongs to the account signed in when the connect started; one
+  // that finishes after a sign-out or account switch is dropped unsaved.
   startOAuthFlow({ signal } = {}) {
+    const accountId = this.databaseManager.activeAccountId ?? null;
     if (!this.getClientId()) {
       // Fail fast instead of opening the browser on a client_id=undefined URL
       // and hanging until the loopback flow times out.
@@ -79,8 +76,22 @@ class MicrosoftCalendarOAuth {
           );
         }
 
-        this._saveTokens(email, tokenData);
-        return { success: true, email, tenantId: tenantIdOf(tokenData) };
+        if ((this.databaseManager.activeAccountId ?? null) !== accountId) {
+          throw new OAuthFlowError(
+            "account_changed",
+            "The OpenWhispr account changed before the calendar connected"
+          );
+        }
+        const fields = this._tokenFields(tokenData);
+        const result = this.databaseManager.saveMicrosoftTokens({
+          ...fields,
+          microsoft_email: email,
+          account_id: accountId,
+        });
+        if (result?.success === false) {
+          throw new OAuthFlowError(result.error, result.error);
+        }
+        return { success: true, email, tenantId: fields.tenant_id };
       },
     });
   }
@@ -119,13 +130,14 @@ class MicrosoftCalendarOAuth {
 
     // Microsoft rotates refresh tokens on every refresh, so concurrent
     // refreshes (focus sync racing the interval sync) would persist competing
-    // rotations; share one in-flight refresh per account instead.
-    let refreshPromise = this._refreshInFlight.get(accountEmail);
+    // rotations; share one in-flight refresh per login. A reconnect gets
+    // its own id even if the address stayed the same.
+    let refreshPromise = this._refreshInFlight.get(tokens.id);
     if (!refreshPromise) {
       refreshPromise = this._refreshAndSaveTokens(tokens).finally(() => {
-        this._refreshInFlight.delete(accountEmail);
+        this._refreshInFlight.delete(tokens.id);
       });
-      this._refreshInFlight.set(accountEmail, refreshPromise);
+      this._refreshInFlight.set(tokens.id, refreshPromise);
     }
     return refreshPromise;
   }
@@ -137,24 +149,29 @@ class MicrosoftCalendarOAuth {
     }
 
     // Persist the rotated refresh token or the old one stops working within 24h.
-    this._saveTokens(tokens.microsoft_email, {
-      ...refreshed,
-      refresh_token: refreshed.refresh_token || tokens.refresh_token,
-      scope: refreshed.scope || tokens.scope,
-    });
+    const result = this.databaseManager.updateMicrosoftTokens(
+      tokens.id,
+      this._tokenFields({
+        ...refreshed,
+        refresh_token: refreshed.refresh_token || tokens.refresh_token,
+        scope: refreshed.scope || tokens.scope,
+      })
+    );
+    if (!result.success) throw new Error("Microsoft Calendar login changed during refresh");
 
     return refreshed.access_token;
   }
 
-  _saveTokens(email, tokenData) {
-    this.databaseManager.saveMicrosoftTokens({
-      microsoft_email: email,
+  _tokenFields(tokenData) {
+    const claims = decodeIdToken(tokenData.id_token);
+    return {
       access_token: tokenData.access_token,
       refresh_token: tokenData.refresh_token,
       expires_at: Date.now() + tokenData.expires_in * 1000,
       scope: tokenData.scope || CALENDAR_SCOPE,
-      tenant_id: tenantIdOf(tokenData),
-    });
+      tenant_id: claims?.tid ?? null,
+      object_id: claims?.oid ?? null,
+    };
   }
 
   // Work accounts often omit the id_token "email" claim; fall back to

@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from "react";
+import { useState, useEffect, useId, useCallback, useMemo, useRef, type ReactNode } from "react";
+import { SARVAM_MODES } from "../utils/sarvam.js";
 import { useRegistryVersion } from "../hooks/useRegistryVersion";
 import { isAwaitingCatalog } from "../models/modelLifecycle.js";
 import { getRegistryData } from "../models/registryData.js";
@@ -12,10 +13,16 @@ import { ProviderIcon } from "./ui/ProviderIcon";
 import { LocalModelPolicyNotice } from "./ui/LocalModelPolicyNotice";
 import { ProviderTabs } from "./ui/ProviderTabs";
 import ModelCardList from "./ui/ModelCardList";
+import { ZoomScribeLanguageSelect } from "./ui/ZoomScribeLanguageSelect";
 import { DownloadProgressBar } from "./ui/DownloadProgressBar";
 import { ConfirmDialog } from "./ui/dialog";
 import { useDialogs } from "../hooks/useDialogs";
-import { useModelDownload, type DownloadProgress } from "../hooks/useModelDownload";
+import {
+  LOCAL_MODELS_CHANGED_EVENT,
+  useModelDownload,
+  type DownloadProgress,
+  type LocalModelsChange,
+} from "../hooks/useModelDownload";
 import {
   getDictationTranscriptionProviders,
   getTranscriptionProviders,
@@ -32,6 +39,7 @@ import {
   type ModelPickerStyles,
 } from "../utils/modelPickerStyles";
 import {
+  SARVAM_MODE_KEYS,
   selectPolicyEffectiveSettings,
   selectResolvedMeetingTranscription,
   selectResolvedUploadTranscription,
@@ -59,7 +67,6 @@ import {
   getSelectedASROrganization,
   usesParakeetManager,
 } from "../helpers/localASROrganization";
-import { STREAMING_ONLY_PROVIDERS } from "../helpers/transcriptionRoute";
 import { getRemoteProviderIcon } from "../utils/providerIcons";
 import { createExternalLinkHandler } from "../utils/externalLinks";
 import { API_ENDPOINTS, normalizeBaseUrl } from "../config/constants";
@@ -76,14 +83,22 @@ import {
   type ProviderConnectionConfig,
 } from "../hooks/useConnectionAutoCheck";
 import { getCachedPlatform } from "../utils/platform";
+import { isGpuLaunchBlockedByWindows } from "../utils/whisperGpuFailureHint";
 import { pickWhisperGpuBackend } from "../utils/whisperGpuPack";
 import logger from "../utils/logger";
-import type { ParakeetCheckResult } from "../types/electron";
+import { isZoomScribeSingleLanguageModel } from "../helpers/zoomScribeProtocol.js";
+import type { LocalTranscriptionProvider, ParakeetCheckResult } from "../types/electron";
 
 interface LocalModel {
   model: string;
+  success?: boolean;
   size_mb?: number;
   downloaded?: boolean;
+  filesPresent?: boolean;
+}
+
+function hasModelFiles(model: LocalModel): boolean {
+  return Boolean(model.downloaded || model.filesPresent);
 }
 
 interface LocalModelCardProps {
@@ -94,6 +109,7 @@ interface LocalModelCardProps {
   actualSizeMb?: number;
   isSelected: boolean;
   isDownloaded: boolean;
+  filesPresent: boolean;
   isDownloading: boolean;
   isCancelling: boolean;
   isInstalling: boolean;
@@ -119,6 +135,7 @@ function LocalModelCard({
   actualSizeMb,
   isSelected,
   isDownloaded,
+  filesPresent,
   isDownloading,
   isCancelling,
   isInstalling,
@@ -145,7 +162,7 @@ function LocalModelCard({
   return (
     <div
       onClick={handleClick}
-      aria-disabled={policyBlocked || unavailable || undefined}
+      aria-disabled={(!filesPresent && (policyBlocked || unavailable)) || undefined}
       title={
         policyBlocked
           ? t(policyRefusal?.hintKey ?? "models.policy.modelBlocked")
@@ -161,47 +178,45 @@ function LocalModelCard({
         <div className="shrink-0">
           {isDownloaded ? (
             <div
+              // Static glow like the cloud dot — an infinite pulse here burned
+              // idle GPU (#2521).
               className={`w-1.5 h-1.5 rounded-full ${
                 isSelected
-                  ? "bg-primary shadow-[0_0_6px_oklch(0.62_0.22_260/0.6)] animate-[pulse-glow_2s_ease-in-out_infinite]"
-                  : "bg-success shadow-[0_0_4px_rgba(34,197,94,0.5)]"
+                  ? "bg-brand-solid shadow-[0_0_6px_oklch(0.62_0.22_260/0.6)]"
+                  : "bg-green-solid shadow-[0_0_4px_rgba(34,197,94,0.5)]"
               }`}
             />
           ) : isDownloading ? (
-            <div className="w-1.5 h-1.5 rounded-full bg-amber-500 shadow-[0_0_4px_rgba(245,158,11,0.5)] animate-[spinner-rotate_1s_linear_infinite]" />
+            <div className="w-1.5 h-1.5 rounded-full bg-amber-solid shadow-[0_0_4px_rgba(245,158,11,0.5)] animate-[spinner-rotate_1s_linear_infinite]" />
           ) : (
-            <div className="w-1.5 h-1.5 rounded-full bg-muted-foreground/20" />
+            <div className="w-1.5 h-1.5 rounded-full bg-text-secondary/20" />
           )}
         </div>
 
         <div className="flex-1 min-w-0 flex items-center gap-1.5">
           <ProviderIcon provider={provider} className="w-3.5 h-3.5 shrink-0" />
-          <span className="font-semibold text-sm text-foreground truncate tracking-tight">
-            {name}
-          </span>
-          <span className="text-xs text-muted-foreground/70 tabular-nums shrink-0">
+          <span className="font-semibold text-sm text-primary truncate tracking-tight">{name}</span>
+          <span className="text-xs text-secondary/70 tabular-nums shrink-0">
             {actualSizeMb ? `${actualSizeMb}MB` : size}
           </span>
           {recommended && !policyBlocked && (
             <span className={cardStyles.badges.recommended}>{t("common.recommended")}</span>
           )}
           {policyBlocked && (
-            <span className="text-xs text-muted-foreground">
+            <span className="text-xs text-secondary">
               {t(policyRefusal?.labelKey ?? "models.policy.notApproved")}
             </span>
           )}
           {languageLabel && (
-            <span className="text-xs text-muted-foreground/70 font-medium shrink-0">
-              {languageLabel}
-            </span>
+            <span className="text-xs text-secondary/70 font-medium shrink-0">{languageLabel}</span>
           )}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {isDownloaded ? (
+          {filesPresent && !isDownloading ? (
             <>
               {isSelected && !policyBlocked && !unavailable && (
-                <span className="text-xs font-medium text-primary px-2 py-0.5 bg-primary/10 rounded-sm">
+                <span className="text-xs font-medium text-brand px-2 py-0.5 bg-brand-solid/10 rounded-sm">
                   {t("common.active")}
                 </span>
               )}
@@ -213,7 +228,7 @@ function LocalModelCard({
                 aria-label={t("common.delete")}
                 size="icon"
                 variant="ghost"
-                className={`size-6 text-muted-foreground/70 hover:text-destructive ${policyBlocked ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"} transition-[color,opacity,transform] active:scale-95`}
+                className={`size-6 text-secondary/70 hover:text-red-solid ${policyBlocked || unavailable ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"} transition-[color,opacity,transform] active:scale-95`}
               >
                 <Trash2 size={12} />
               </Button>
@@ -227,7 +242,7 @@ function LocalModelCard({
               disabled={isCancelling || isInstalling}
               size="sm"
               variant="outline"
-              className="h-6 px-2.5 text-xs text-destructive border-destructive/25 hover:bg-destructive/8"
+              className="h-6 px-2.5 text-xs text-red border-red-solid/25 hover:bg-red-solid/8 dark:hover:bg-red-solid/10"
             >
               <X size={11} className="me-0.5" />
               {isCancelling ? "..." : t("common.cancel")}
@@ -257,7 +272,7 @@ function LocalModelCard({
             event.stopPropagation();
             createExternalLinkHandler(modelCardUrl)(event);
           }}
-          className="inline-block ms-7 mb-2 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+          className="inline-block ms-7 mb-2 text-xs text-secondary underline underline-offset-2 hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
         >
           {t("transcription.modelCard")}
         </a>
@@ -278,7 +293,7 @@ interface TranscriptionModelPickerProps {
   selectedCloudModel: string;
   onCloudModelSelect: (modelId: string) => void;
   selectedLocalModel: string;
-  onLocalModelSelect: (modelId: string, providerId?: string) => void;
+  onLocalModelSelect: (modelId: string, providerId: LocalTranscriptionProvider) => void;
   selectedLocalProvider?: string;
   onLocalProviderSelect?: (providerId: string) => void;
   useLocalWhisper: boolean;
@@ -296,13 +311,16 @@ const CLOUD_PROVIDER_TABS = [
   { id: "groq", name: "Groq" },
   { id: "xai", name: "xAI" },
   { id: "mistral", name: "Mistral" },
+  { id: "sarvam", name: "Sarvam AI" },
   { id: "gemini", name: "Gemini" },
   { id: "corti", name: "Corti" },
   { id: "tinfoil", name: "Tinfoil" },
   { id: "deepgram", name: "Deepgram" },
   { id: "assemblyai", name: "AssemblyAI" },
   { id: "elevenlabs", name: "ElevenLabs" },
+  { id: "cohere", name: "Cohere" },
   { id: "openrouter", name: "OpenRouter" },
+  { id: "zoom", name: "Zoom Scribe" },
   { id: "custom", name: "Custom" },
 ];
 
@@ -329,6 +347,7 @@ interface ProviderCredentialField {
     | "groqApiKey"
     | "xaiApiKey"
     | "mistralApiKey"
+    | "sarvamApiKey"
     | "geminiApiKey"
     | "cortiClientId"
     | "cortiClientSecret"
@@ -338,7 +357,9 @@ interface ProviderCredentialField {
     | "deepgramApiKey"
     | "assemblyaiApiKey"
     | "elevenlabsApiKey"
-    | "openrouterApiKey";
+    | "cohereApiKey"
+    | "openrouterApiKey"
+    | "zoomScribeApiKey";
   input: "secret" | "text" | "select";
   labelKey?: string;
   placeholder?: string;
@@ -360,6 +381,10 @@ const PROVIDER_CREDENTIALS: Record<
   xai: {
     consoleUrl: "https://console.x.ai",
     fields: [{ key: "xaiApiKey", input: "secret" }],
+  },
+  sarvam: {
+    consoleUrl: "https://indus.sarvam.ai/key-management",
+    fields: [{ key: "sarvamApiKey", input: "secret" }],
   },
   mistral: {
     consoleUrl: "https://console.mistral.ai/api-keys",
@@ -407,9 +432,17 @@ const PROVIDER_CREDENTIALS: Record<
     consoleUrl: "https://elevenlabs.io/app/settings/api-keys",
     fields: [{ key: "elevenlabsApiKey", input: "secret" }],
   },
+  cohere: {
+    consoleUrl: "https://dashboard.cohere.com/api-keys",
+    fields: [{ key: "cohereApiKey", input: "secret" }],
+  },
   openrouter: {
     consoleUrl: "https://openrouter.ai/keys",
     fields: [{ key: "openrouterApiKey", input: "secret" }],
+  },
+  zoom: {
+    consoleUrl: "https://zoom.ai/",
+    fields: [{ key: "zoomScribeApiKey", input: "secret" }],
   },
 };
 
@@ -426,9 +459,9 @@ interface ModeToggleProps {
 function ModeToggle({ useLocalWhisper, onModeChange }: ModeToggleProps) {
   const { t } = useTranslation();
   return (
-    <div className="relative flex p-0.5 rounded-lg bg-surface-1/80 backdrop-blur-xl dark:bg-surface-1 border border-border/70 dark:border-white/10 shadow-(--shadow-metallic-light) dark:shadow-(--shadow-metallic-dark)">
+    <div className="relative flex p-0.5 rounded-lg bg-surface-secondary/80 backdrop-blur-xl dark:bg-surface-secondary border border-default/70 shadow-(--shadow-metallic-light) dark:shadow-(--shadow-metallic-dark)">
       <div
-        className={`absolute top-0.5 bottom-0.5 w-[calc(50%-2px)] rounded-md bg-card border border-border/70 dark:border-border-subtle shadow-(--shadow-metallic-light) dark:shadow-(--shadow-metallic-dark) transition-transform duration-200 ease-out ${
+        className={`absolute top-0.5 bottom-0.5 w-[calc(50%-2px)] rounded-md bg-surface-primary dark:bg-surface-tertiary border border-default/70 dark:border-default shadow-(--shadow-metallic-light) dark:shadow-(--shadow-metallic-dark) transition-transform duration-200 ease-out ${
           useLocalWhisper
             ? "translate-x-[calc(100%)] rtl:-translate-x-[calc(100%)]"
             : "translate-x-0"
@@ -437,7 +470,7 @@ function ModeToggle({ useLocalWhisper, onModeChange }: ModeToggleProps) {
       <button
         onClick={() => onModeChange(false)}
         className={`relative z-10 flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md transition-colors duration-150 ${
-          !useLocalWhisper ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+          !useLocalWhisper ? "text-primary" : "text-secondary hover:text-primary"
         }`}
       >
         <Cloud className="w-3.5 h-3.5" />
@@ -446,7 +479,7 @@ function ModeToggle({ useLocalWhisper, onModeChange }: ModeToggleProps) {
       <button
         onClick={() => onModeChange(true)}
         className={`relative z-10 flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md transition-colors duration-150 ${
-          useLocalWhisper ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+          useLocalWhisper ? "text-primary" : "text-secondary hover:text-primary"
         }`}
       >
         <Lock className="w-3.5 h-3.5" />
@@ -462,6 +495,7 @@ interface GpuWarningRowProps {
   actionLabel: string;
   onAction: () => void;
   onRemove: () => void;
+  disabled?: boolean;
   children?: ReactNode;
 }
 
@@ -471,27 +505,34 @@ function GpuWarningRow({
   actionLabel,
   onAction,
   onRemove,
+  disabled = false,
   children,
 }: GpuWarningRowProps) {
   const { t } = useTranslation();
   return (
     <div className="flex items-start justify-between gap-3">
       <div className="flex min-w-0 items-start gap-2">
-        <CircleAlert size={15} className="mt-0.5 shrink-0 text-warning" />
+        <CircleAlert size={15} className="mt-0.5 shrink-0 text-amber-solid" />
         <div className="min-w-0">
-          <p className="text-xs font-medium text-foreground">{title}</p>
-          <p className="mt-0.5 text-xs leading-snug text-muted-foreground">{description}</p>
+          <p className="text-xs font-medium text-primary">{title}</p>
+          <p className="mt-0.5 text-xs leading-snug text-secondary">{description}</p>
           {children}
-          <Button onClick={onAction} size="sm" className="mt-2 h-7 px-3 text-xs">
+          <Button
+            onClick={onAction}
+            disabled={disabled}
+            size="sm"
+            className="mt-2 h-7 px-3 text-xs"
+          >
             {actionLabel}
           </Button>
         </div>
       </div>
       <Button
         onClick={onRemove}
+        disabled={disabled}
         size="sm"
         variant="ghost"
-        className="h-6 shrink-0 px-2 text-xs text-muted-foreground hover:text-destructive"
+        className="h-6 shrink-0 px-2 text-xs text-secondary hover:text-red"
       >
         {t("gpu.remove")}
       </Button>
@@ -530,7 +571,12 @@ export default function TranscriptionModelPicker({
   const xaiApiKey = useSettingsStore((s) => s.xaiApiKey);
   const setXaiApiKey = useSettingsStore((s) => s.setXaiApiKey);
   const mistralApiKey = useSettingsStore((s) => s.mistralApiKey);
+  const sarvamApiKey = useSettingsStore((s) => s.sarvamApiKey);
   const setMistralApiKey = useSettingsStore((s) => s.setMistralApiKey);
+  const sarvamModeId = useId();
+  const sarvamMode = useSettingsStore((s) => s[SARVAM_MODE_KEYS[transcriptionContext]]);
+  const setSarvamMode = useSettingsStore((s) => s.setSarvamMode);
+  const setSarvamApiKey = useSettingsStore((s) => s.setSarvamApiKey);
   const geminiApiKey = useSettingsStore((s) => s.geminiApiKey);
   const setGeminiApiKey = useSettingsStore((s) => s.setGeminiApiKey);
   const cortiClientId = useSettingsStore((s) => s.cortiClientId);
@@ -546,11 +592,15 @@ export default function TranscriptionModelPicker({
   const deepgramApiKey = useSettingsStore((s) => s.deepgramApiKey);
   const setDeepgramApiKey = useSettingsStore((s) => s.setDeepgramApiKey);
   const assemblyaiApiKey = useSettingsStore((s) => s.assemblyaiApiKey);
+  const zoomScribeApiKey = useSettingsStore((s) => s.zoomScribeApiKey);
   const setAssemblyaiApiKey = useSettingsStore((s) => s.setAssemblyaiApiKey);
   const elevenlabsApiKey = useSettingsStore((s) => s.elevenlabsApiKey);
   const setElevenlabsApiKey = useSettingsStore((s) => s.setElevenlabsApiKey);
+  const cohereApiKey = useSettingsStore((s) => s.cohereApiKey);
+  const setCohereApiKey = useSettingsStore((s) => s.setCohereApiKey);
   const openrouterApiKey = useSettingsStore((s) => s.openrouterApiKey);
   const setOpenrouterApiKey = useSettingsStore((s) => s.setOpenrouterApiKey);
+  const setZoomScribeApiKey = useSettingsStore((s) => s.setZoomScribeApiKey);
   const customTranscriptionApiKey = useSettingsStore((s) => s.customTranscriptionApiKey);
   const setCustomTranscriptionApiKey = useSettingsStore((s) => s.setCustomTranscriptionApiKey);
   const isSignedIn = useSettingsStore((s) => s.isSignedIn);
@@ -581,15 +631,33 @@ export default function TranscriptionModelPicker({
   const [gpuNeedsUpdate, setGpuNeedsUpdate] = useState(false);
   // Why the last pack download failed (cleared by the next attempt)
   const [gpuDownloadError, setGpuDownloadError] = useState<string | null>(null);
+  // A Remove that left the pack's files on disk: main switched the pack off,
+  // and the user can delete the folder by hand (#3511). Kept across re-reads
+  // until the next pack action or the same backend is re-enabled elsewhere.
+  const [gpuRemoveFailure, setGpuRemoveFailure] = useState<{
+    backend: string;
+    path: string;
+  } | null>(null);
   // The running download was started before Settings was last opened, so no
   // pending call here will report its end: its status is polled instead
   const [gpuResumedDownload, setGpuResumedDownload] = useState(false);
   const gpuDownloadCancelledRef = useRef(false);
+  // Remove awaits server stop and ~1.5 s of delete retries on locked Windows files
+  const [gpuDeleting, setGpuDeleting] = useState(false);
+  const gpuDeletingRef = useRef(false);
   // A server reload with the new backend is in flight (Vulkan cold starts are slow)
   const [gpuActivating, setGpuActivating] = useState(false);
   // Live truth from the running server; "active" is never inferred from a download
   const [gpuActive, setGpuActive] = useState(false);
   const gpuBackendName = gpuBackend === "cuda" ? "CUDA" : "Vulkan";
+  const gpuRemoveFailureBody = gpuRemoveFailure && (
+    <>
+      <p>{t("gpu.removeFailed", { backend: gpuRemoveFailure.backend })}</p>
+      <p dir="ltr" className="mt-1 break-all font-mono text-[11px] text-secondary select-text">
+        {gpuRemoveFailure.path}
+      </p>
+    </>
+  );
 
   useEffect(() => {
     const organization = getSelectedASROrganization(selectedLocalProvider, selectedLocalModel);
@@ -627,7 +695,7 @@ export default function TranscriptionModelPicker({
       usesParakeetManager(internalLocalProvider) &&
       !parakeetModels.some(
         (model) =>
-          model.downloaded && getASRModelOrganization(model.model) === internalLocalProvider
+          hasModelFiles(model) && getASRModelOrganization(model.model) === internalLocalProvider
       )
     )
       setInternalLocalProvider("whisper");
@@ -668,15 +736,11 @@ export default function TranscriptionModelPicker({
   );
   // streamingOnly is Note Recording's picker, so it offers the streaming
   // providers note recording can actually run — not every streaming provider.
-  // Upload is always http-batch, and the realtime-only providers have no batch
-  // route at all (transcriptionRoute fails them closed), so they are hidden there.
-  // Upload is also the only screen that offers upload-only models.
+  // Upload is the only screen that offers upload-only models.
   const availableCloudProviders = useMemo(() => {
     if (streamingOnly) return getMeetingStreamingTranscriptionProviders();
     if (transcriptionContext !== "upload") return getDictationTranscriptionProviders();
-    return getUploadTranscriptionProviders().filter(
-      (provider) => !STREAMING_ONLY_PROVIDERS.has(provider.id)
-    );
+    return getUploadTranscriptionProviders();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the catalog changes in place; its version is the signal
   }, [streamingOnly, transcriptionContext, registryVersion]);
   const cloudProviders = useMemo(
@@ -699,9 +763,9 @@ export default function TranscriptionModelPicker({
     const installedInFamily = (providerId: string): boolean =>
       usesParakeetManager(providerId)
         ? parakeetModels.some(
-            (model) => model.downloaded && getASRModelOrganization(model.model) === providerId
+            (model) => hasModelFiles(model) && getASRModelOrganization(model.model) === providerId
           )
-        : localModels.some((model) => model.downloaded);
+        : localModels.some(hasModelFiles);
     const approvedInFamily = (providerId: string): boolean =>
       (usesParakeetManager(providerId)
         ? Object.keys(PARAKEET_MODEL_INFO).filter(
@@ -748,7 +812,7 @@ export default function TranscriptionModelPicker({
     // committed selection can be a foreign id (a Parakeet model while nvidia
     // is committed) — only replace ids this list owns.
     const currentEntry = loadedModels.find((m) => m.model === current);
-    if (!currentEntry || currentEntry.downloaded) return;
+    if (!currentEntry || currentEntry.success === false || currentEntry.downloaded) return;
 
     const downloaded = loadedModels.filter(
       (m) =>
@@ -764,8 +828,8 @@ export default function TranscriptionModelPicker({
         const result = await window.electronAPI?.listWhisperModels();
         if (result?.success) {
           setLocalModels(result.models);
-          validateAndSelectModel(result.models);
-        }
+          if (transcriptionContext !== "meeting") validateAndSelectModel(result.models);
+        } else setLocalModels([]);
       } catch (error) {
         logger.error("Failed to load models", { error }, "models");
         setLocalModels([]);
@@ -775,15 +839,13 @@ export default function TranscriptionModelPicker({
     const queuedLoad = localModelsLoadQueueRef.current.then(load);
     localModelsLoadQueueRef.current = queuedLoad;
     return queuedLoad;
-  }, [validateAndSelectModel]);
+  }, [transcriptionContext, validateAndSelectModel]);
 
   const loadParakeetModels = useCallback(() => {
     const load = async () => {
       try {
         const result = await window.electronAPI?.listParakeetModels();
-        if (result?.success) {
-          setParakeetModels(result.models);
-        }
+        setParakeetModels(result?.success ? result.models : []);
       } catch (error) {
         logger.error("Failed to load Parakeet models", { error }, "models");
         setParakeetModels([]);
@@ -979,12 +1041,19 @@ export default function TranscriptionModelPicker({
   }, [effectiveLocal]);
 
   useEffect(() => {
-    const handleModelsCleared = () => {
-      loadLocalModels();
-      loadParakeetModels();
+    const refresh = (event: Event) => {
+      const change = (event as CustomEvent<LocalModelsChange>).detail;
+      // Each download hook already refreshes its family when the transfer settles.
+      if (change?.action === "download") return;
+      if (!change || change.modelType === "whisper") void loadLocalModels();
+      if (!change || change.modelType === "parakeet") void loadParakeetModels();
     };
-    window.addEventListener("openwhispr-models-cleared", handleModelsCleared);
-    return () => window.removeEventListener("openwhispr-models-cleared", handleModelsCleared);
+    window.addEventListener("openwhispr-models-cleared", refresh);
+    window.addEventListener(LOCAL_MODELS_CHANGED_EVENT, refresh);
+    return () => {
+      window.removeEventListener("openwhispr-models-cleared", refresh);
+      window.removeEventListener(LOCAL_MODELS_CHANGED_EVENT, refresh);
+    };
   }, [loadLocalModels, loadParakeetModels]);
 
   const readGpuStatus = useCallback(async () => {
@@ -1004,6 +1073,15 @@ export default function TranscriptionModelPicker({
       setGpuNeedsUpdate(!!status?.needsUpdate);
       // A failed attempt's error must not outlive the state it was about
       setGpuDownloadError(null);
+      // Clear a stale remove-failure notice if another tab re-enabled this pack
+      setGpuRemoveFailure((prev) =>
+        prev &&
+        backend &&
+        (backend === "cuda" ? "CUDA" : "Vulkan") === prev.backend &&
+        (status?.downloaded || status?.downloading)
+          ? null
+          : prev
+      );
       // A download is still running that no pending call here may report the
       // end of: one started before Settings was opened, or on another card
       if (status?.downloading) {
@@ -1045,6 +1123,11 @@ export default function TranscriptionModelPicker({
         setGpuDownloaded(status.downloaded);
         setGpuFailed(!!status.gpuFailed);
         setGpuNeedsUpdate(!!status.needsUpdate);
+        if (status.downloaded) {
+          setGpuRemoveFailure((prev) =>
+            prev && prev.backend === (gpuBackend === "cuda" ? "CUDA" : "Vulkan") ? null : prev
+          );
+        }
       } catch {}
     }, 1000);
     return () => clearInterval(id);
@@ -1099,8 +1182,10 @@ export default function TranscriptionModelPicker({
   }, [readGpuStatus]);
 
   const handleGpuDownload = async () => {
+    if (gpuDeletingRef.current) return;
     setGpuDownloading(true);
     setGpuDownloadError(null);
+    setGpuRemoveFailure(null);
     gpuDownloadCancelledRef.current = false;
     try {
       const result =
@@ -1123,23 +1208,42 @@ export default function TranscriptionModelPicker({
   };
 
   const handleGpuRetry = async () => {
+    if (gpuDeletingRef.current) return;
     setGpuFailed(false);
+    setGpuRemoveFailure(null);
     const result = await window.electronAPI?.whisperGpuRetry?.();
     setGpuActivating(!!result?.willRestart);
   };
 
   const handleGpuDelete = async () => {
-    const result =
-      gpuBackend === "cuda"
-        ? await window.electronAPI?.deleteCudaWhisperBinary?.()
-        : await window.electronAPI?.deleteVulkanWhisperBinary?.();
-    if (result?.success) {
-      setGpuDownloaded(false);
-      setGpuFailed(false);
-      setGpuNeedsUpdate(false);
-      setGpuDownloadError(null);
-      setGpuActivating(false);
-      setGpuActive(false);
+    if (gpuDeletingRef.current) return;
+    gpuDeletingRef.current = true;
+    setGpuDeleting(true);
+    setGpuRemoveFailure(null);
+    const removedBackendName = gpuBackendName;
+    try {
+      const result =
+        gpuBackend === "cuda"
+          ? await window.electronAPI?.deleteCudaWhisperBinary?.()
+          : await window.electronAPI?.deleteVulkanWhisperBinary?.();
+      const lockedPath = result?.error && result?.path ? result.path : null;
+      if (lockedPath) {
+        setGpuRemoveFailure({ backend: removedBackendName, path: lockedPath });
+      }
+      if (result?.success || lockedPath) {
+        setGpuDownloaded(false);
+        setGpuFailed(false);
+        setGpuFailReason(null);
+        setGpuNeedsUpdate(false);
+        setGpuDownloadError(null);
+        setGpuActivating(false);
+        setGpuActive(false);
+      }
+    } catch (error) {
+      logger.error("Failed to remove GPU pack", error);
+    } finally {
+      gpuDeletingRef.current = false;
+      setGpuDeleting(false);
     }
   };
 
@@ -1153,7 +1257,7 @@ export default function TranscriptionModelPicker({
   const {
     downloads: whisperDownloads,
     downloadModel,
-    deleteModel,
+    confirmDeleteModel,
     isDownloadingModel,
     cancelDownload,
     isCancellingModel,
@@ -1165,7 +1269,7 @@ export default function TranscriptionModelPicker({
   const {
     downloads: parakeetDownloads,
     downloadModel: downloadParakeetModel,
-    deleteModel: deleteParakeetModel,
+    confirmDeleteModel: confirmDeleteParakeetModel,
     isDownloadingModel: isDownloadingParakeetModel,
     cancelDownload: cancelParakeetDownload,
     isCancellingModel: isCancellingParakeetModel,
@@ -1240,8 +1344,9 @@ export default function TranscriptionModelPicker({
       const organization = getASRModelOrganization(modelId);
       // The engine, not the publisher, decides the route: a streaming model published by
       // Cohere still runs on the NVIDIA/sherpa streaming path.
+      const modelType = getRegistryData().parakeetModels[modelId]?.modelType;
       const provider =
-        getRegistryData().parakeetModels[modelId]?.modelType === "cohere-transcribe"
+        modelType === "cohere-transcribe" || modelType === "cohere-transcribe-v2"
           ? "cohere"
           : "nvidia";
       setInternalLocalProvider(organization);
@@ -1284,23 +1389,11 @@ export default function TranscriptionModelPicker({
   ]);
 
   const handleDelete = useCallback(
-    (modelId: string) => {
-      showConfirmDialog({
-        title: t("transcription.deleteModel.title"),
-        description: t("transcription.deleteModel.description"),
-        onConfirm: async () => {
-          await deleteModel(modelId, async () => {
-            const result = await window.electronAPI?.listWhisperModels();
-            if (result?.success) {
-              setLocalModels(result.models);
-              validateAndSelectModel(result.models);
-            }
-          });
-        },
-        variant: "destructive",
-      });
-    },
-    [showConfirmDialog, deleteModel, validateAndSelectModel, t]
+    (modelType: "whisper" | "parakeet", modelId: string) =>
+      modelType === "whisper"
+        ? confirmDeleteModel(modelId, showConfirmDialog)
+        : confirmDeleteParakeetModel(modelId, showConfirmDialog),
+    [showConfirmDialog, confirmDeleteModel, confirmDeleteParakeetModel]
   );
 
   const currentCloudProvider = useMemo<TranscriptionProviderData | undefined>(
@@ -1316,6 +1409,7 @@ export default function TranscriptionModelPicker({
     groqApiKey: keyDraft.value("groqApiKey", groqApiKey),
     xaiApiKey: keyDraft.value("xaiApiKey", xaiApiKey),
     mistralApiKey: keyDraft.value("mistralApiKey", mistralApiKey),
+    sarvamApiKey: keyDraft.value("sarvamApiKey", sarvamApiKey),
     geminiApiKey: keyDraft.value("geminiApiKey", geminiApiKey),
     cortiClientId: keyDraft.value("cortiClientId", cortiClientId),
     cortiClientSecret: keyDraft.value("cortiClientSecret", cortiClientSecret),
@@ -1325,7 +1419,9 @@ export default function TranscriptionModelPicker({
     deepgramApiKey: keyDraft.value("deepgramApiKey", deepgramApiKey),
     assemblyaiApiKey: keyDraft.value("assemblyaiApiKey", assemblyaiApiKey),
     elevenlabsApiKey: keyDraft.value("elevenlabsApiKey", elevenlabsApiKey),
+    cohereApiKey: keyDraft.value("cohereApiKey", cohereApiKey),
     openrouterApiKey: keyDraft.value("openrouterApiKey", openrouterApiKey),
+    zoomScribeApiKey: keyDraft.value("zoomScribeApiKey", zoomScribeApiKey),
   };
   const customKey = keyDraft.value("customTranscriptionApiKey", customTranscriptionApiKey);
   const credentialSetters: Record<ProviderCredentialField["key"], (value: string) => void> = {
@@ -1333,6 +1429,7 @@ export default function TranscriptionModelPicker({
     groqApiKey: setGroqApiKey,
     xaiApiKey: setXaiApiKey,
     mistralApiKey: setMistralApiKey,
+    sarvamApiKey: setSarvamApiKey,
     geminiApiKey: setGeminiApiKey,
     cortiClientId: setCortiClientId,
     cortiClientSecret: setCortiClientSecret,
@@ -1342,7 +1439,9 @@ export default function TranscriptionModelPicker({
     deepgramApiKey: setDeepgramApiKey,
     assemblyaiApiKey: setAssemblyaiApiKey,
     elevenlabsApiKey: setElevenlabsApiKey,
+    cohereApiKey: setCohereApiKey,
     openrouterApiKey: setOpenrouterApiKey,
+    zoomScribeApiKey: setZoomScribeApiKey,
   };
 
   const endpointHold = useFocusHold();
@@ -1451,8 +1550,22 @@ export default function TranscriptionModelPicker({
   const cloudModelOptions = useMemo(() => {
     if (!currentCloudProvider) return [];
     const providerIcon = getRemoteProviderIcon(displayedCloudProvider);
-    return currentCloudProvider.models
-      .filter((model) => modelAllowed(displayedCloudProvider, model.id))
+    const allowedModels = currentCloudProvider.models.filter((model) =>
+      modelAllowed(displayedCloudProvider, model.id)
+    );
+    const standardZoomModel =
+      allowedModels.find(
+        (model) => model.id === displayedCloudModel && isZoomScribeSingleLanguageModel(model.id)
+      )?.id ??
+      allowedModels.find((model) => model.id === "zoom-scribe-en")?.id ??
+      allowedModels.find((model) => isZoomScribeSingleLanguageModel(model.id))?.id;
+    return allowedModels
+      .filter(
+        (model) =>
+          displayedCloudProvider !== "zoom" ||
+          !isZoomScribeSingleLanguageModel(model.id) ||
+          model.id === standardZoomModel
+      )
       .map((m) => {
         // OpenRouter brokers other vendors' models, so the id's prefix
         // ("openai/…", "google/…") names the model better than OpenRouter's own
@@ -1471,7 +1584,7 @@ export default function TranscriptionModelPicker({
           legacy: m.legacy,
         };
       });
-  }, [currentCloudProvider, displayedCloudProvider, modelAllowed, t]);
+  }, [currentCloudProvider, displayedCloudProvider, displayedCloudModel, modelAllowed, t]);
 
   const progressDisplay = useMemo(() => {
     if (!effectiveLocal) return null;
@@ -1508,11 +1621,12 @@ export default function TranscriptionModelPicker({
   }, [effectiveLocal, whisperDownloads, parakeetDownloads]);
 
   const renderLocalModels = () => {
-    const modelsToRender =
+    const modelsToRender: LocalModel[] =
       localModels.length === 0
         ? Object.entries(WHISPER_MODEL_INFO).map(([modelId, info]) => ({
             model: modelId,
             downloaded: false,
+            success: false,
             size_mb: info.sizeMb,
           }))
         : localModels;
@@ -1522,7 +1636,7 @@ export default function TranscriptionModelPicker({
         {modelsToRender
           .filter(
             (model) =>
-              model.downloaded ||
+              hasModelFiles(model) ||
               isLocalModelAllowedByPolicy(policyState, "transcription", model.model)
           )
           .map((model) => {
@@ -1549,13 +1663,15 @@ export default function TranscriptionModelPicker({
                 policyBlocked={!isLocalModelAllowedByPolicy(policyState, "transcription", modelId)}
                 policyRefusal={localModelRowRefusal(policyState, "transcription")}
                 isDownloaded={model.downloaded ?? false}
+                filesPresent={hasModelFiles(model)}
+                unavailable={model.success === false}
                 isDownloading={isDownloadingModel(modelId)}
                 isCancelling={isCancellingModel(modelId)}
                 isInstalling={whisperDownloads[modelId]?.phase === "installing"}
                 recommended={info.recommended}
                 provider="whisper"
                 onSelect={() => handleWhisperModelSelect(modelId)}
-                onDelete={() => handleDelete(modelId)}
+                onDelete={() => handleDelete("whisper", modelId)}
                 onDownload={() =>
                   downloadModel(modelId, (downloadedId) => {
                     setLocalModels((prev) =>
@@ -1573,32 +1689,14 @@ export default function TranscriptionModelPicker({
     );
   };
 
-  const handleParakeetDelete = useCallback(
-    (modelId: string) => {
-      showConfirmDialog({
-        title: t("transcription.deleteModel.title"),
-        description: t("transcription.deleteModel.description"),
-        onConfirm: async () => {
-          await deleteParakeetModel(modelId, async () => {
-            const result = await window.electronAPI?.listParakeetModels();
-            if (result?.success) {
-              setParakeetModels(result.models);
-            }
-          });
-        },
-        variant: "destructive",
-      });
-    },
-    [showConfirmDialog, deleteParakeetModel, t]
-  );
-
   // Organization tabs share the sherpa-onnx inventory and installation backend.
   const renderParakeetModels = () => {
-    const modelsToRender = (
+    const modelsToRender: LocalModel[] = (
       parakeetModels.length === 0
         ? Object.entries(PARAKEET_MODEL_INFO).map(([modelId, info]) => ({
             model: modelId,
             downloaded: false,
+            success: false,
             size_mb: info.sizeMb,
           }))
         : parakeetModels
@@ -1609,7 +1707,7 @@ export default function TranscriptionModelPicker({
         {modelsToRender
           .filter(
             (model) =>
-              model.downloaded ||
+              hasModelFiles(model) ||
               isLocalModelAllowedByPolicy(policyState, "transcription", model.model)
           )
           .map((model) => {
@@ -1637,8 +1735,9 @@ export default function TranscriptionModelPicker({
                 }
                 policyBlocked={!isLocalModelAllowedByPolicy(policyState, "transcription", modelId)}
                 policyRefusal={localModelRowRefusal(policyState, "transcription")}
-                unavailable={parakeetCapability?.supported === false}
+                unavailable={model.success === false || parakeetCapability?.supported === false}
                 isDownloaded={model.downloaded ?? false}
+                filesPresent={hasModelFiles(model)}
                 isDownloading={isDownloadingParakeetModel(modelId)}
                 isCancelling={isCancellingParakeetModel(modelId)}
                 isInstalling={parakeetDownloads[modelId]?.phase === "installing"}
@@ -1646,7 +1745,7 @@ export default function TranscriptionModelPicker({
                 provider={getASRModelOrganization(modelId)}
                 modelCardUrl={info.modelCardUrl}
                 onSelect={() => handleParakeetModelSelect(modelId)}
-                onDelete={() => handleParakeetDelete(modelId)}
+                onDelete={() => handleDelete("parakeet", modelId)}
                 onDownload={() =>
                   downloadParakeetModel(modelId, (downloadedId) => {
                     setParakeetModels((prev) =>
@@ -1682,7 +1781,7 @@ export default function TranscriptionModelPicker({
           )}
 
           {unavailableProvider && (
-            <p role="status" className="text-xs text-muted-foreground">
+            <p role="status" className="text-xs text-secondary">
               {t("transcription.providerUnavailable", { provider: unavailableProvider })}
             </p>
           )}
@@ -1692,7 +1791,7 @@ export default function TranscriptionModelPicker({
               {displayedCloudProvider === "custom" ? (
                 <div className="space-y-2" onFocus={editing.onFocus} onBlur={editing.onBlur}>
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-medium text-foreground">
+                    <label className="block text-xs font-medium text-primary">
                       {t("transcription.endpointUrl")}
                     </label>
                     <ProviderCheckField
@@ -1710,7 +1809,7 @@ export default function TranscriptionModelPicker({
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-medium text-foreground">
+                    <label className="block text-xs font-medium text-primary">
                       {t("transcription.apiKeyOptional")}
                     </label>
                     <ProviderCheckField
@@ -1731,7 +1830,7 @@ export default function TranscriptionModelPicker({
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-medium text-foreground">
+                    <label className="block text-xs font-medium text-primary">
                       {t("common.model")}
                     </label>
                     <ProviderCheckField
@@ -1748,7 +1847,7 @@ export default function TranscriptionModelPicker({
                   </div>
 
                   {/azure\.com/i.test(cloudTranscriptionBaseUrl || "") && (
-                    <p className="text-xs text-muted-foreground">{t("transcription.azureHint")}</p>
+                    <p className="text-xs text-secondary">{t("transcription.azureHint")}</p>
                   )}
                 </div>
               ) : (
@@ -1758,12 +1857,12 @@ export default function TranscriptionModelPicker({
                     return (
                       <div key={field.key} className="space-y-1.5">
                         <div className="flex items-center justify-between">
-                          <label className="text-xs font-medium text-foreground">{label}</label>
+                          <label className="text-xs font-medium text-primary">{label}</label>
                           {index === 0 && (
                             <GetApiKeyLink
                               url={providerCredentials.consoleUrl}
                               labelKey="transcription.getKey"
-                              className="text-xs text-primary/70 hover:text-primary transition-colors cursor-pointer"
+                              className="text-xs text-brand/80 hover:text-brand transition-colors cursor-pointer"
                             />
                           )}
                         </div>
@@ -1815,23 +1914,62 @@ export default function TranscriptionModelPicker({
                     );
                   })}
 
+                  {displayedCloudProvider === "sarvam" && (
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-primary" htmlFor={sarvamModeId}>
+                        {t("transcription.sarvam.outputMode")}
+                      </label>
+                      <Select
+                        value={sarvamMode}
+                        onValueChange={(mode) => setSarvamMode(mode, transcriptionContext)}
+                      >
+                        <SelectTrigger className="h-8 text-sm" id={sarvamModeId}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {SARVAM_MODES.map((mode) => (
+                            <SelectItem key={mode} value={mode}>
+                              {t(`transcription.sarvam.${mode}`)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+
                   <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-foreground">
-                      {t("common.model")}
-                    </label>
+                    <label className="text-xs font-medium text-primary">{t("common.model")}</label>
                     <ModelCardList
                       models={cloudModelOptions}
                       selectedModel={panelModel}
                       onModelSelect={handleCloudModelSelect}
                       colorScheme="purple"
+                      truncateDescription={displayedCloudProvider === "zoom"}
+                      renderModelAccessory={(model) =>
+                        displayedCloudProvider === "zoom" &&
+                        isZoomScribeSingleLanguageModel(model.value) ? (
+                          <ZoomScribeLanguageSelect
+                            value={model.value}
+                            onValueChange={handleCloudModelSelect}
+                            isModelAllowed={(id) => modelAllowed("zoom", id)}
+                            disabled={model.policyBlocked || model.legacy}
+                          />
+                        ) : null
+                      }
                     />
+                    {displayedCloudProvider === "zoom" &&
+                      displayedCloudModel === "zoom-scribe-en-pro" && (
+                        <p className="text-xs text-secondary/70">
+                          {t("transcription.zoom.premiumNote")}
+                        </p>
+                      )}
                     {displayedCloudProvider === "tinfoil" && (
-                      <p className="text-xs text-muted-foreground/70">
+                      <p className="text-xs text-secondary/70">
                         {t("transcription.tinfoil.transportNote")}{" "}
                         <a
                           href={TINFOIL_AUDIO_DOCS_URL}
                           onClick={createExternalLinkHandler(TINFOIL_AUDIO_DOCS_URL)}
-                          className="text-primary/70 hover:text-primary transition-colors"
+                          className="text-brand/80 hover:text-brand transition-colors"
                         >
                           {t("transcription.tinfoil.docsLink")}
                         </a>
@@ -1839,7 +1977,7 @@ export default function TranscriptionModelPicker({
                     )}
                     {displayedCloudProvider === "elevenlabs" &&
                       transcriptionContext !== "upload" && (
-                        <p className="text-xs text-muted-foreground/70">
+                        <p className="text-xs text-secondary/70">
                           {t("transcription.elevenlabs.keytermsNote")}
                         </p>
                       )}
@@ -1849,7 +1987,7 @@ export default function TranscriptionModelPicker({
               {transcriptionContext === "dictation" &&
                 assemblyAiCleanup &&
                 displayedCloudProvider === "assemblyai" && (
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-xs text-secondary">
                     {t(
                       cleanupEnabled
                         ? "settingsPage.aiModels.assemblyAiCleanup.pickerOn"
@@ -1857,7 +1995,7 @@ export default function TranscriptionModelPicker({
                     )}
                   </p>
                 )}
-              {browsedHint && <p className="text-xs text-muted-foreground">{browsedHint}</p>}
+              {browsedHint && <p className="text-xs text-secondary">{browsedHint}</p>}
             </div>
           )}
         </>
@@ -1885,7 +2023,7 @@ export default function TranscriptionModelPicker({
               <div className="px-2.5 pb-1 flex justify-end">
                 <button
                   onClick={handleGpuCancel}
-                  className="text-xs text-muted-foreground hover:text-foreground transition-colors"
+                  className="text-xs text-secondary hover:text-primary transition-colors"
                 >
                   {t("gpu.cancel")}
                 </button>
@@ -1900,8 +2038,8 @@ export default function TranscriptionModelPicker({
               <div
                 className={`rounded-md border p-2.5 ${
                   (gpuDownloaded ? gpuFailed : gpuNeedsUpdate)
-                    ? "border-warning/40 bg-warning/5"
-                    : "border-border bg-surface-1"
+                    ? "border-amber-solid/40 bg-amber-solid/5"
+                    : "border-default bg-surface-secondary"
                 }`}
               >
                 {gpuDownloaded ? (
@@ -1912,13 +2050,19 @@ export default function TranscriptionModelPicker({
                       actionLabel={t("gpu.retryActivation")}
                       onAction={handleGpuRetry}
                       onRemove={handleGpuDelete}
+                      disabled={gpuDeleting}
                     >
                       {gpuFailReason && (
                         <p
                           dir="ltr"
-                          className="mt-1 wrap-break-word font-mono text-[11px] leading-snug text-muted-foreground"
+                          className="mt-1 wrap-break-word font-mono text-[11px] leading-snug text-secondary"
                         >
                           {gpuFailReason}
+                        </p>
+                      )}
+                      {isGpuLaunchBlockedByWindows(gpuFailReason, getCachedPlatform()) && (
+                        <p className="mt-1 text-xs leading-snug text-secondary">
+                          {t("gpu.blockedByWindows")}
                         </p>
                       )}
                     </GpuWarningRow>
@@ -1927,22 +2071,22 @@ export default function TranscriptionModelPicker({
                       <div className="flex items-center gap-1.5">
                         {gpuActivating ? (
                           <>
-                            <span className="inline-block w-1.5 h-1.5 rounded-full shrink-0 bg-primary animate-pulse" />
-                            <span className="text-xs font-medium text-foreground">
+                            <span className="inline-block w-1.5 h-1.5 rounded-full shrink-0 bg-brand-solid animate-pulse" />
+                            <span className="text-xs font-medium text-primary">
                               {t("gpu.activatingBackend", { backend: gpuBackendName })}
                             </span>
                           </>
                         ) : gpuActive ? (
                           <>
-                            <Check size={13} className="text-success" />
-                            <span className="text-xs font-medium text-foreground">
+                            <Check size={13} className="text-green-solid" />
+                            <span className="text-xs font-medium text-primary">
                               {t("gpu.activeBackend", { backend: gpuBackendName })}
                             </span>
                           </>
                         ) : (
                           <>
-                            <span className="inline-block w-1.5 h-1.5 rounded-full shrink-0 bg-primary" />
-                            <span className="text-xs font-medium text-foreground">
+                            <span className="inline-block w-1.5 h-1.5 rounded-full shrink-0 bg-brand-solid" />
+                            <span className="text-xs font-medium text-primary">
                               {t("gpu.readyBackend", { backend: gpuBackendName })}
                             </span>
                           </>
@@ -1950,9 +2094,10 @@ export default function TranscriptionModelPicker({
                       </div>
                       <Button
                         onClick={handleGpuDelete}
+                        disabled={gpuDeleting}
                         size="sm"
                         variant="ghost"
-                        className="h-6 px-2 text-xs text-muted-foreground hover:text-destructive"
+                        className="h-6 px-2 text-xs text-secondary hover:text-red"
                       >
                         {t("gpu.remove")}
                       </Button>
@@ -1965,20 +2110,22 @@ export default function TranscriptionModelPicker({
                     actionLabel={t("gpu.redownloadButton")}
                     onAction={handleGpuDownload}
                     onRemove={handleGpuDelete}
+                    disabled={gpuDeleting}
                   />
                 ) : (
                   <div className="flex items-start gap-2.5">
-                    <Zap size={13} className="text-primary shrink-0 mt-0.5" />
+                    <Zap size={13} className="text-brand-solid shrink-0 mt-0.5" />
                     <div className="flex-1 min-w-0">
-                      <p className="text-xs font-medium text-foreground">
+                      <p className="text-xs font-medium text-primary">
                         {t("gpu.transcriptionBanner")}
                       </p>
-                      <p className="mt-0.5 text-xs leading-snug text-muted-foreground">
+                      <p className="mt-0.5 text-xs leading-snug text-secondary">
                         {t(gpuBackend === "cuda" ? "gpu.cudaDescription" : "gpu.vulkanDescription")}
                       </p>
                       <div className="flex items-center gap-2 mt-1.5">
                         <Button
                           onClick={handleGpuDownload}
+                          disabled={gpuDeleting}
                           size="sm"
                           variant="default"
                           className="h-6 px-2.5 text-xs"
@@ -1987,7 +2134,7 @@ export default function TranscriptionModelPicker({
                         </Button>
                         <button
                           onClick={() => setGpuDismissed(true)}
-                          className="text-xs text-muted-foreground hover:text-foreground transition-colors"
+                          className="text-xs text-secondary hover:text-primary transition-colors"
                         >
                           {t("gpu.dismiss")}
                         </button>
@@ -1996,11 +2143,23 @@ export default function TranscriptionModelPicker({
                   </div>
                 )}
                 {!gpuDownloaded && gpuDownloadError !== null && (
-                  <p className="mt-2 text-xs leading-snug text-destructive">
+                  <p className="mt-2 text-xs leading-snug text-red">
                     {t("gpu.downloadFailed")}
                     {gpuDownloadError && ` ${gpuDownloadError}`}
                   </p>
                 )}
+                {gpuRemoveFailureBody && (
+                  <div className="mt-2 text-xs leading-snug text-red">{gpuRemoveFailureBody}</div>
+                )}
+              </div>
+            )}
+
+          {internalLocalProvider === "whisper" &&
+            !gpuDownloading &&
+            (gpuDismissed || !gpuBackend) &&
+            gpuRemoveFailureBody && (
+              <div className="rounded-md border border-default bg-surface-secondary p-2.5 text-xs leading-snug text-red">
+                {gpuRemoveFailureBody}
               </div>
             )}
 

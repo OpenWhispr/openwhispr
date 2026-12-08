@@ -167,6 +167,53 @@ export function subscribeAuthBoundary(onChange: () => void): () => void {
   };
 }
 
+/**
+ * Ends work only on sign-out or an actual account change — never on a routine
+ * same-account bearer token rotation.
+ */
+export function subscribeAccountBoundary(onChange: () => void): () => void {
+  let hadToken = snapshot.hasToken;
+  let accountId: string | null | undefined = snapshot.sessionResolved
+    ? snapshot.sessionUserId
+    : snapshot.offlineAccount?.userId;
+  let active = true;
+  let broadcastReceived = false;
+  const updateAccount = (nextAccountId: string | null) => {
+    if (accountId !== undefined && accountId !== nextAccountId) {
+      accountId = nextAccountId;
+      onChange();
+      return;
+    }
+    accountId = nextAccountId;
+  };
+  const unsubscribeAuth = subscribeAuthRequestContext(() => {
+    const signedOut = hadToken && !snapshot.hasToken;
+    hadToken = snapshot.hasToken;
+    if (signedOut) {
+      accountId = null;
+      onChange();
+      return;
+    }
+    if (snapshot.sessionResolved) updateAccount(snapshot.sessionUserId);
+  });
+  const unsubscribeScope = window.electronAPI?.onActiveAccountScopeChanged?.((scope) => {
+    broadcastReceived = true;
+    updateAccount(scope?.accountId ?? null);
+  });
+  void window.electronAPI
+    ?.getActiveAccountScope?.()
+    .then((scope) => {
+      if (active && !broadcastReceived && accountId === undefined)
+        accountId = scope?.accountId ?? null;
+    })
+    .catch(() => {});
+  return () => {
+    active = false;
+    unsubscribeAuth();
+    unsubscribeScope?.();
+  };
+}
+
 export function getAuthRequestContextSnapshot(): RendererAuthContextSnapshot {
   return snapshot;
 }
@@ -552,6 +599,16 @@ export function getBoundSessionGeneration(userId: string | null): number | null 
   return snapshot.sessionGeneration;
 }
 
+// A rejected credential has no bound session to reconcile. Main still needs
+// the generation to release ownership and supersede outstanding owner checks.
+export function getRejectedSessionGeneration(): number | null {
+  return snapshot.hasToken &&
+    !snapshot.sessionResolved &&
+    snapshot.sessionRejectedGeneration === snapshot.observedGeneration
+    ? snapshot.sessionRejectedGeneration
+    : null;
+}
+
 export function commitValidatedAuthContext(generation: number, userId: string): boolean {
   if (
     !validGeneration(generation) ||
@@ -578,6 +635,11 @@ export function getValidatedAuthGeneration(): number | null {
 
 export function hasValidatedAuthContext(): boolean {
   return getValidatedAuthGeneration() != null;
+}
+
+export async function isSignedOutGeneration(generation: number): Promise<boolean> {
+  const state = await readAuthTokenState();
+  return state.generation === generation && state.token === null;
 }
 
 export async function assertAuthGenerationCurrent(generation: number): Promise<void> {

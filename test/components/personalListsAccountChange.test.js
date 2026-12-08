@@ -15,14 +15,6 @@ const MOCKS = {
     export const useTranslation = () => ({ t, i18n: { language: "en", dir: () => "ltr" } });
     export const initReactI18next = { type: "3rdParty", init() {} };
   `,
-  "/hooks/useSettings": `
-    import { useSettingsStore } from "/stores/settingsStore.ts";
-    export function useSettings() {
-      const snippets = useSettingsStore((state) => state.snippets);
-      const setSnippets = useSettingsStore((state) => state.setSnippets);
-      return { snippets, setSnippets };
-    }
-  `,
   "/ui/dialog": `
     import { createElement } from "react";
     const Pass = ({ children }) => createElement("div", null, children);
@@ -220,6 +212,30 @@ test("a token rotation for the same account keeps the editor and its save", asyn
 
   assert.deepEqual(main.snippetSaves, [
     ["account-a", [{ trigger: "addr", replacement: "A's new address" }]],
+  ]);
+});
+
+test("a variable chip inserts its placeholder at the caret and is saved as typed", async (t) => {
+  const { container, main } = await renderSnippets(t);
+  const form = await openEditor(container);
+  const textarea = byTag(form, "TEXTAREA");
+  // The minimal DOM has no selection API; a real textarea keeps these itself.
+  textarea.setSelectionRange = (start, end) => {
+    textarea.selectionStart = start;
+    textarea.selectionEnd = end;
+  };
+  textarea.setSelectionRange("A's".length, "A's".length);
+
+  await click(
+    findElement(form, (node) => node.tagName === "BUTTON" && node.textContent === "{{date}}")
+  );
+  await flush();
+  assert.equal(textarea.selectionStart, "A's{{date}}".length, "the caret follows the placeholder");
+  await React.act(async () => form.dispatchEvent(domEvent("submit")));
+  await flush();
+
+  assert.deepEqual(main.snippetSaves, [
+    ["account-a", [{ trigger: "addr", replacement: "A's{{date}} new address" }]],
   ]);
 });
 

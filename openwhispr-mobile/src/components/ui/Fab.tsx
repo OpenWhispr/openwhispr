@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
-import { useIsFocused } from '@react-navigation/native';
+import { useIsFocused } from 'expo-router/react-navigation';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -14,6 +14,7 @@ import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
 import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
 import { Glass } from '@/components/ui/Glass';
 import { TAB_BAR_CLEARANCE } from '@/components/ui/tabBarClearance';
+import { useReadableInset } from '@/components/ui/horizontalSafeArea';
 import { safeHaptics } from '@/lib/utils';
 
 const BRAND = '#007AFF';
@@ -24,7 +25,7 @@ const MINI_ICON_SIZE = 22;
 const MINI_GAP = 12;
 const BOTTOM = TAB_BAR_CLEARANCE + 32;
 const FAB_RIGHT = 20;
-const MINI_RIGHT = FAB_RIGHT + (SIZE - MINI_SIZE) / 2;
+const MINI_INSET = (SIZE - MINI_SIZE) / 2;
 const STAGGER = 0.18;
 
 export const FAB_BOTTOM_PADDING = BOTTOM + SIZE + 16;
@@ -54,6 +55,10 @@ export function Fab({
   onActionPress,
 }: FabProps) {
   const isFocused = useIsFocused();
+  // The readable column's edge plus the usual margin: 20 pt on a phone; on a wide
+  // window (the iPhone Duo's inner display held sideways) it keeps the button by the
+  // content and clear of the side tab bar.
+  const right = FAB_RIGHT + useReadableInset();
   const hasMenu = (actions?.length ?? 0) > 0;
   const [open, setOpen] = useState(false);
   const progress = useSharedValue(0);
@@ -118,6 +123,7 @@ export function Fab({
               action={action}
               index={index}
               progress={progress}
+              right={right + MINI_INSET}
               onPress={() => handleActionPress(action.id)}
             />
           ))}
@@ -127,7 +133,7 @@ export function Fab({
       <View
         style={{
           position: 'absolute',
-          right: FAB_RIGHT,
+          right,
           bottom: BOTTOM,
           width: SIZE,
           height: SIZE,
@@ -184,10 +190,11 @@ type MiniActionProps = {
   action: FabAction;
   index: number;
   progress: SharedValue<number>;
+  right: number;
   onPress: () => void;
 };
 
-function MiniAction({ action, index, progress, onPress }: MiniActionProps) {
+function MiniAction({ action, index, progress, right, onPress }: MiniActionProps) {
   const start = index * STAGGER;
   const span = Math.max(1 - start, 0.0001);
   const bottom = BOTTOM + SIZE + 16 + index * (MINI_SIZE + MINI_GAP);
@@ -206,7 +213,7 @@ function MiniAction({ action, index, progress, onPress }: MiniActionProps) {
       style={[
         {
           position: 'absolute',
-          right: MINI_RIGHT,
+          right,
           bottom,
           flexDirection: 'row',
           alignItems: 'center',
@@ -265,7 +272,7 @@ const styles = StyleSheet.create({
     elevation: 7,
   },
   miniActionBase: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     borderRadius: MINI_SIZE / 2,
     backgroundColor: 'rgba(248,248,250,0.94)',
   },
@@ -276,7 +283,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   miniActionHighlight: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     borderRadius: MINI_SIZE / 2,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(60,60,67,0.14)',

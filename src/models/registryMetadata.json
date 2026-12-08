@@ -4,10 +4,10 @@
   "publicationCommit": null,
   "sourceCommit": null,
   "contractHashes": {
-    "schema": "279ad1cbee9443b8af734f826c00f8f177f33b52affbf462b46e68ee202b7bb0",
+    "schema": "bf0e38f9cf092482118063d8adaedd9217b13c6281ffc805b1e2e7a1e26ceb26",
     "envelope": "ad6476c1f69d0a0a141c4856f456b6ecc1b0abed38dcca57ce10b8aab21b7ca9",
     "selection": "390b8a538a301f259d1dec8674ed7500c4270259f2a254892467917970b94f41"
   },
-  "clientContract": "f9a2ff658b1239a25cd8e4eedf2c29f83aa74214aa71d897535fe0b7b2e41403",
-  "catalogSha256": "2ee34912518d1ec191fa5498fbb63f8564648531155dca591e73dfcadd9749f0"
+  "clientContract": "b2cfa4ccd82366cac43f9ff466f465d674ac62120ef12c7c396ef64fb78d383b",
+  "catalogSha256": "8362d96d59d6eaccbcd09a0a851116692c734c0a0c0cb7ef2d6dc5594614006e"
 }

@@ -499,8 +499,8 @@ test("list_folders lists the folders in scope only", async () => {
   const { createListFoldersTool } = await import("../../src/services/tools/listFoldersTool.ts");
   const result = await createListFoldersTool({ spaceIds: SCOPE }).execute({});
   assert.deepEqual(result.data, [
-    { id: 101, name: "Plans", space: "Personal" },
-    { id: 102, name: "Roadmaps", space: "Alpha" },
+    { id: 101, name: "Plans", parent: null, space: "Personal" },
+    { id: 102, name: "Roadmaps", parent: null, space: "Alpha" },
   ]);
   assert.doesNotMatch(result.displayText, /Other plans|Beta/);
 });
@@ -511,6 +511,7 @@ test("update_note refuses another workspace's private note", async (t) => {
     window: {
       electronAPI: {
         getNote: async (id) => NOTES.find((candidate) => candidate.id === id) ?? null,
+        getSpaces: async () => SPACES,
         updateNote: async (id, changes) => {
           updates.push({ id, changes });
           return { success: true, note: { ...NOTES.find((n) => n.id === id), ...changes } };

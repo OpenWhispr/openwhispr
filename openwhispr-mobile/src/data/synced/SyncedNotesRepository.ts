@@ -12,6 +12,7 @@ import type {
   ActionUpdate,
   MeetingNoteUpdate,
   MeetingCalendarContextUpdate,
+  CalendarLinkedNote,
   ApplyRemoteOptions,
   ApplyRemoteNoteOptions,
   RemoteFolder,
@@ -300,6 +301,10 @@ export class SyncedNotesRepository implements NotesRepository {
     requestSync('after-write');
   }
 
+  appendSegments(noteId: number, segments: NewSegment[]): void {
+    this.local.appendSegments(noteId, segments);
+  }
+
   // Cross-device transcript sync — pass through
   applyRemoteTranscript(noteId: number, raw: string): void {
     this.local.applyRemoteTranscript(noteId, raw);
@@ -388,5 +393,9 @@ export class SyncedNotesRepository implements NotesRepository {
     const note = this.local.getNoteById(noteId);
     this.local.updateNoteCalendarContext(noteId, updates);
     if (note && note.isPrivate !== 1) requestSync('after-write');
+  }
+
+  getCalendarLinkedNotes(userId: string): CalendarLinkedNote[] {
+    return this.local.getCalendarLinkedNotes(userId);
   }
 }

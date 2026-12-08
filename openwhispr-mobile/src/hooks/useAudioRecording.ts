@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { createTranscriptId, useTranscriptStore } from '../store/useTranscriptStore';
@@ -17,6 +17,11 @@ import {
   NO_SPEECH_ERROR_MESSAGE,
 } from '../lib/permissions';
 import { getPreferredTranscriptionLanguage } from '../lib/transcriptionLanguage';
+import {
+  isMeetingRecordingRefusal,
+  MEETING_RECORDING_REFUSAL,
+} from '../lib/meetingRecordingRefusal';
+import { acquireCaptureLease, isCaptureLeaseHeld, releaseCaptureLease } from '../lib/captureLease';
 import { toFriendlyTranscriptionErrorMessage } from '../lib/transcriptionErrors';
 import { deleteManagedTranscriptAudio, retainTranscriptAudio } from '../lib/transcriptAudio';
 import { isUsageLimitError, type UsageLimitError } from '../lib/usageLimitError';
@@ -27,6 +32,7 @@ import {
   type ProductEventsCaptureContext,
 } from '../lib/productEvents';
 import { countSpokenWords } from '../lib/wordCount';
+import { normalizeSpokenDurationMs } from '../lib/dictationStats';
 import type { TranscriptionProvider } from '../types';
 import {
   getExpoAudioModule,
@@ -72,6 +78,7 @@ type RetainedRecordingAudio = {
   audioUrl: string;
   audioFileName?: string;
   audioMimeType?: string;
+  spokenDurationMs?: number;
 };
 
 // Marks cleanup unavailable for a recording without cleanup: the job then skips the fused cloud
@@ -99,12 +106,17 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
   const addFailedTranscript = useTranscriptStore((state) => state.addFailedTranscript);
   const jobRouteRef = useRef<TranscriptionJobRoute>({ provider: 'cloud' });
   const captureContextRef = useRef<ProductEventsCaptureContext | null>(null);
+  const recordingStartedAtRef = useRef<number | null>(null);
   // Held only across a native stop: whichever stop or cancel claims it owns the recording, so a
   // second one never stops it again or deletes the file the first is transcribing.
   const stoppingRef = useRef(false);
   // Whether the recording this hook started is still open. A call or Siri pauses the recorder,
   // which then reports not recording, so cancel can't read that from the recorder.
   const openRef = useRef(false);
+  // Meetings (background recording) park the keyboard's warm mic for as long as they capture.
+  const leaseHeldRef = useRef(false);
+  // An acquire can still be pending when the hook unmounts; it must not leave the lease held.
+  const mountedRef = useRef(true);
 
   const recorderOptions = getDefaultRecorderOptions();
   const audioRecorder = useAudioRecorder(recorderOptions);
@@ -113,6 +125,23 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
   const saveToHistory = options.saveToHistory !== false;
   const cleanup = options.cleanup !== false;
   const isCancelled = (): boolean => options.shouldCancel?.() === true;
+
+  // Call only once the native recorder has stopped: releasing sooner lets the warm mic re-arm
+  // while this recorder's teardown is still deactivating the shared audio session.
+  const releaseLease = (): void => {
+    if (!leaseHeldRef.current) return;
+    leaseHeldRef.current = false;
+    releaseCaptureLease('meeting-local');
+  };
+
+  // The recorder belongs to this hook and goes down with it, so the lease must too.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      releaseLease();
+    };
+  }, []);
 
   const ensureAudioSupport = () => {
     if (!isSupported || !expoAudio || !audioRecorder) {
@@ -128,7 +157,15 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
   };
 
   const startRecording = async () => {
+    // A second start while a capture is open reuses its lease, so only the call that acquired
+    // may release it when it fails.
+    let acquiredHere = false;
     try {
+      // Before any audio-session call. The meeting recorder holds this lease itself, so only
+      // hooks that are not the meeting recorder are refused.
+      if (!allowsBackgroundRecording && isCaptureLeaseHeld()) {
+        throw new Error(MEETING_RECORDING_REFUSAL);
+      }
       const { expoAudio: audioModule, audioRecorder: recorder } = ensureAudioSupport();
 
       // Check status before requesting: iOS shows its system dialog only on
@@ -157,6 +194,17 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         }
       }
 
+      if (allowsBackgroundRecording && !leaseHeldRef.current) {
+        await acquireCaptureLease('meeting-local');
+        leaseHeldRef.current = true;
+        acquiredHere = true;
+        if (!mountedRef.current) {
+          releaseLease();
+          // Reject so the caller doesn't create a meeting note for a recording that never began.
+          throw new Error('Recording was abandoned before it started');
+        }
+      }
+
       try {
         await audioModule.AudioModule.setAudioModeAsync({
           allowsRecording: true,
@@ -172,6 +220,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
 
       // Release any stale state from a previous recording attempt.
       if (recorder.isRecording) {
+        recordingStartedAtRef.current = null;
         try {
           await recorder.stop();
         } catch {}
@@ -183,14 +232,16 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       await recorder.prepareToRecordAsync(recorderOptions);
       captureContextRef.current = options.recordsDictation ? captureDictationContext() : null;
       await recorder.record();
+      recordingStartedAtRef.current = Date.now();
       openRef.current = true;
 
       setIsRecording(true);
       setCurrentText('');
     } catch (error) {
+      if (acquiredHere) releaseLease();
       // Permission denial is a normal user state — surfaced by onError as a
       // friendly alert. Skip console.error so dev LogBox doesn't show a red toast.
-      if (!isMicPermissionError(error)) {
+      if (!isMicPermissionError(error) && !isMeetingRecordingRefusal(error)) {
         console.error('[audio] Start recording error:', error);
       }
       if (error instanceof Error) {
@@ -211,12 +262,19 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
 
       // Keep this capture's owner even if another session or recording starts while it processes.
       const captureContext = captureContextRef.current;
+      const elapsedMs =
+        recordingStartedAtRef.current !== null
+          ? Date.now() - recordingStartedAtRef.current
+          : undefined;
       stoppingRef.current = true;
       try {
         await recorder.stop();
+        recordingStartedAtRef.current = null;
         openRef.current = false;
       } finally {
         stoppingRef.current = false;
+        // Also on a rejected stop: a failed stop must not leave the keyboard's mic parked.
+        releaseLease();
       }
 
       const uri = recorder.uri;
@@ -251,9 +309,12 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       if (speechAnalysis?.noSpeechLikely) {
         throw createNoSpeechError();
       }
+      const spokenDurationMs =
+        normalizeSpokenDurationMs(speechAnalysis?.durationMs) ??
+        normalizeSpokenDurationMs(elapsedMs);
       const clientTranscriptionId = `recording-${randomUUID()}`;
 
-      const retained = await retainRecording(uri);
+      const retained = await retainRecording(uri, spokenDurationMs);
       sourceUriToDiscard = null;
       const transcriptionProvider = jobRouteRef.current.provider;
       try {
@@ -328,7 +389,10 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
     }
   };
 
-  const retainRecording = async (uri: string): Promise<RetainedRecordingAudio> => {
+  const retainRecording = async (
+    uri: string,
+    spokenDurationMs?: number,
+  ): Promise<RetainedRecordingAudio> => {
     const id = createTranscriptId();
     const audioFileName = fileNameFromUri(uri);
     const audioMimeType = mimeTypeFromFileName(audioFileName);
@@ -337,7 +401,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       audioFileName,
       audioMimeType,
     });
-    return { id, audioUrl, audioFileName, audioMimeType };
+    return { id, audioUrl, audioFileName, audioMimeType, spokenDurationMs };
   };
 
   // Never lets a cleanup failure replace the result or error being reported.
@@ -356,6 +420,9 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         audioUrl: retained.audioUrl,
         audioFileName: retained.audioFileName,
         audioMimeType: retained.audioMimeType,
+        ...(retained.spokenDurationMs !== undefined
+          ? { spokenDurationMs: retained.spokenDurationMs }
+          : {}),
         provider,
         inferenceRoute: provider === 'byok' ? jobRouteRef.current.inferenceRoute : undefined,
         cleanupRoute: jobRouteRef.current.cleanupRoute,
@@ -441,6 +508,9 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       audioFileName: retained.audioFileName,
       audioMimeType: retained.audioMimeType,
       duration: processedResult.transcription.duration,
+      ...(retained.spokenDurationMs !== undefined
+        ? { spokenDurationMs: retained.spokenDurationMs }
+        : {}),
       provider: processedResult.transcription.provider,
       inferenceRoute: processedResult.transcription.inferenceRoute,
       cleanupRoute: processedResult.transcription.cleanupRoute,
@@ -507,6 +577,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       return;
     }
     stoppingRef.current = true;
+    recordingStartedAtRef.current = null;
     // Read before stopping: the recorder may move on to a new file once it stops.
     const uri = audioRecorder.uri;
     try {
@@ -516,6 +587,9 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         await audioRecorder.stop();
       } catch (stopError) {
         if (!paused) throw stopError;
+      } finally {
+        // Also on a rejected stop: a failed stop must not leave the keyboard's mic parked.
+        releaseLease();
       }
       openRef.current = false;
       if (uri) {
@@ -530,19 +604,36 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
   };
 
   // Meeting-specific: stops recording and returns the raw URI without running the dictation finalize path.
+  // A call or Siri may have paused the recorder, so "open" comes from openRef, not from the recorder:
+  // the audio captured up to the pause must still reach the caller.
   const stopRecordingRaw = async (): Promise<string | null> => {
-    if (!audioRecorder.isRecording) return null;
+    if (!openRef.current) {
+      // Nothing to stop, but never leave the keyboard's mic parked.
+      releaseLease();
+      return null;
+    }
     stoppingRef.current = true;
+    recordingStartedAtRef.current = null;
+    const paused = !audioRecorder.isRecording;
     try {
+      // A paused recorder may refuse to stop even though its file is complete; keep the file.
       await audioRecorder.stop();
+      openRef.current = false;
+    } catch (stopError) {
+      if (!paused) throw stopError;
       openRef.current = false;
     } finally {
       stoppingRef.current = false;
+      releaseLease();
     }
     setIsRecording(false);
     setIsProcessing(false);
     return audioRecorder.uri ?? null;
   };
+
+  // Reads the refs at call time so a caller can hold one identity: asking a recorder to resume
+  // while a stop is awaiting it would restart the recording the user is ending.
+  const canResumeRecording = (): boolean => openRef.current && !stoppingRef.current;
 
   return {
     isRecording,
@@ -553,6 +644,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
     stopRecording,
     stopRecordingRaw,
     cancelRecording,
+    canResumeRecording,
     audioRecorder,
   };
 }

@@ -7,6 +7,160 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.5] - 2026-12-07
+
+OpenWhispr's own local models — **Ribbon 1** for 25-language speech-to-text and **OpenWhispr Text Edit** for dictation cleanup — join on-device **Cohere Transcribe 2 Nano** and native **Apple Neural Engine** acceleration on Apple Silicon Macs. Cloud and BYOK transcription gain **Zoom Scribe**, **Cohere Transcribe 2** and **Sarvam AI Saaras v4**, organizations can route desktop AI text through their workspace **Anthropic** account, and Note Recording separates live speakers automatically and supports a mic on Input 2. Plans now belong to workspaces: everyone in a workspace shares its plan, billed per member. Dictation wake-word triggers are retired so the Voice Assistant runs exclusively from its own shortcut.
+
+### Local models and performance
+
+- **OpenWhispr Ribbon 1.** OpenWhispr's 25-language speech-to-text model trained for dictation, technical terms and spoken code, now the default local pick for English and European languages (`AGPL-3.0`). (#3667)
+- **OpenWhispr Text Edit.** Local 0.8B, 2B and 4B GGUF models trained for dictation cleanup, punctuation and self-corrections (`AGPL-3.0`). The 2B model is the new default local cleanup pick, Qwen 3.5 4B stays the default local assistant and note-formatting model, and Qwen 3.5 0.8B is hidden from model pickers. (#3628, #3661)
+- **Apple Neural Engine acceleration on Apple Silicon.** Ribbon 1, Parakeet TDT 0.6B, Parakeet Unified EN 0.6B and Orukeet run natively on the Neural Engine via Core ML on macOS 15.5+, and cancelling a Core ML download stops the fetch and unpack immediately. (#3562, #3599, #3656, #3667)
+- **Cohere Transcribe 2 Nano on device.** A 482 MB 14-language model with automatic language detection running on the bundled ONNX Runtime, now recommended for Chinese, Japanese, Korean, Arabic and Vietnamese. (#3664)
+- **Fourier 2B.** Experimental on-device and pilot English dictation from Oruk (`CC BY-NC 4.0`). (#3436, #3563)
+- **Faster local cleanup.** `llama-server` uses `ngram-cache` prompt-lookup speculative decoding (`n_max=32`), warms the cleanup prompt's KV cache while you speak, and ships in its own `bin/llama` folder. (#3522, #3559, #3600, #3612)
+
+### Transcription providers
+
+- **Zoom Scribe.** Bring your own Zoom API key for live dictation, Note Recording and batch uploads, with independent language selection. (#3510, thanks @jiang-levi)
+- **Cohere Cloud transcription.** Bring your own Cohere API key for Cohere Transcribe 2 and Cohere Transcribe 2 Nano in dictation, retries and uploads. (#3604)
+- **Sarvam AI Saaras v4 and v3.** Bring your own Sarvam API key for dictation, Note Recording and audio uploads across Indian languages and English. (#3262)
+- **ElevenLabs speaker labels for uploads.** Audio imports with ElevenLabs Scribe return timed segments and speaker labels. (#3419)
+- **Faster Gemini Live transcription.** Regional gateway routing with inline Gemma cleanup removes turn-end stalls. (#3608, #3614)
+
+### Dictation, assistant and chat
+
+- **Voice Assistant runs exclusively from its own shortcut.** Dictation wake-word routing ("Hey OpenWhispr…") and the agent-name trigger setting are retired so ordinary dictation never triggers an assistant reply by accident. (#3615)
+- **Streaming Voice Assistant.** Voice Assistant streams 16 kHz PCM audio with automatic batch fallback, pre-uploads screenshots while you speak, frames ultrawide displays cleanly, and can answer a waiting approval card by voice or post to the open Slack conversation. (#3420, #3613, #3616, thanks @boseq)
+- **Teamspace write confirmation and exact approval cards.** The assistant asks before creating or editing notes in a teamspace, and connector approval cards show the exact payload that Send sends. (#3548, #3549)
+- **Smoother dictation pill and audio.** Faster pill start with a tape-glide waveform, cleaner AirPods cues, stereo-to-mono downmixing before PCM streaming, AssemblyAI BYOK start cues, warm-idle timeouts across every streaming provider, preserved Chinese script choices in cleanup, top-left close buttons on toasts and the dictation popup, and no leaked Gemma channel markers in Cloud chat replies. (#2567, #3437, #3471, #3474, #3617, #3626, #3658)
+
+### Meetings, notes, Home and Insights
+
+- **Automatic speaker count and Mic Input 2 in Note Recording.** Live speaker separation works when no speaker count is set, Note Recording can capture a microphone on Input 2, transient startup failures retry automatically, each joined meeting records in its own note, missing local recording models prompt for a replacement, and the meeting prompt can ignore apps that aren't meetings. (#3270, #3443, #3502, #3538, #3542, #3545, thanks @boseq)
+- **Notes keep text styles, `$` and long `{…}` paragraphs** across save and reopen, and calendar links end cleanly before full-width punctuation. (#3292, #3438, thanks @Abhishek-B-R)
+- **Home, Insights and Get help.** Connect Google, Outlook or Apple Calendar from the Home empty state, filter the Insights leaderboard by preset periods with a time-saved card, and send feedback from the new Get help page right after verifying your email. (#3515, #3516, #3517, #3663)
+
+### Plans, billing and organization controls
+
+- **One plan per workspace.** Everyone in a workspace shares its plan, billed per member, and Plan & Billing is one view of your workspace. Owners and admins upgrade it to Pro or Business, change plans in place and see the whole bill, members can ask the owner in one click, and inviting someone to a paid workspace shows what they'll cost before you send it. Personal plans move onto their owner's own workspace with nothing to buy again, and your limits follow your best plan in every workspace. (#3627)
+- **Workspace Anthropic accounts on desktop.** Organizations can route desktop cleanup, notes, translation and chat through their workspace Anthropic account. (#3501)
+- **Meeting hours and weekly limit upgrades.** OpenWhispr Cloud meeting hours are metered and listed on Plans cards, the dictation pill offers Upgrade at the weekly Cloud limit instead of recording a take it would refuse, the weekly limit dialog opens checkout directly, and Free hides `$0` and local-model rows from Cloud usage. (#3503, #3605, #3607, #3609, #3625)
+
+### Security, sync and platforms
+
+- **Tighter local and IPC boundaries.** OAuth deep links require an app-initiated sign-in, local model servers verify child-process ownership, calendar logins stay isolated per account, settings IPC validates regions and account scope in main, Cloud sync stops duplicating legacy dictations without a client ID, and the active-model dot uses a static glow instead of an idle GPU pulse. (#2539, #3551, #3552, #3553, #3564, #3568)
+- **Windows.** GPU packs are Authenticode-signed so Smart App Control and App Control for Business let them run, and one that's still blocked falls back to CPU with a clear notice. OpenWhispr also points to Windows exclusive-mode settings when another app holds the mic, recovers dictation if the hotkey listener drops, and ships a full-resolution app icon. (#2625, #3441, #3475, #3536, #3670, thanks @boseq)
+- **Linux Hold works with arrow keys, Enter, Backspace, Delete, Print Screen, numpad and media keys.** OpenWhispr's key listener didn't recognize them and watched only the hotkey's modifiers, so with Hold on Ctrl+Shift+Up, any Ctrl+Shift shortcut started dictation. Without a desktop shortcut backend, a hotkey with a key the listener still doesn't know now turns Hold off for that hotkey and says so. (#3535)
+- **GNOME Hold explains how to stop when a modifier comes up first.** GNOME doesn't report a Hold's release when you let go of Ctrl or Shift before the hotkey's own key, so recording kept going. OpenWhispr already stops it in that case when it can read your keyboard. Without that access, Settings and onboarding now name the key to release first and show the command that grants access. (#3201, thanks @meisolated)
+- **More Linux fixes.** Escape cancels dictation on GNOME Wayland regardless of focus, KDE Plasma filters disconnected-screen panels from work-area bounds, and temp files and helper input stay private to your user. (#2642, #3550, #3669)
+
+## [1.12.2] - 2026-11-25
+
+Subfolders in the notes sidebar, a mic mute during note recordings, and date and time variables in snippets. Organizations can block transcription of meetings with outside guests. This release fixes Windows PCs with Smart App Control that couldn't start the app, Linux apps that crashed from leaked file handles after many dictations, the voice assistant failing on every take with Gemini Live, and lost words in ElevenLabs Note Recording.
+
+### Notes and meetings
+
+- **Subfolders.** Folders can hold one level of subfolders, shown nested in the notes sidebar and synced across devices. (#3002)
+- **Mute your mic during a note recording.** A toggle beside the recording control stops transcribing your microphone while system audio keeps going, without touching the meeting app's own mic. (#3385, thanks @pawisoon)
+- **The note editor keeps Tab in the note,** the formatting toolbar shows only over selected text, and the word count is gone. (#3424)
+- **Exporting a note with only an AI summary as `.txt` writes the summary** instead of an empty file. (#3427)
+- **Notes are saved as files after a tray launch.** With Start minimized or Launch at login, "Save notes as files" didn't apply until the main window opened. (#3233, thanks @stantheman0128)
+- **ElevenLabs Note Recording keeps every word.** Words lost at server cuts, dropped connections and stops are kept, and stopping takes under half a second instead of 4. (#3421)
+
+### Organization controls
+
+- **Block transcription of meetings with outside guests.** When an organization turns this on, recording checks the invite across Google Calendar, Outlook and Apple Calendar before capturing audio, and members can still join and take notes by hand. A guest added mid-recording stops transcription and keeps the note. (#3345)
+
+### Dictation and transcription
+
+- **Date and time variables in snippets.** `{{date}}`, `{{time}}`, `{{datetime}}` and `{{locale}}` are filled each time a snippet is inserted. A `{{date}}` you dictate or the model writes stays as typed. (#3296, thanks @chirag127)
+- **The voice assistant works with Gemini Live transcription.** Every assistant take failed with "Transcription failed" since 1.12.0. Chat mics and History → Retry are fixed too. (#3410)
+- **Disable thinking works for Anthropic models that think by default,** so short cleanups no longer spend their budget thinking or show `<thinking>` text. (#3372, thanks @orshih6)
+- **Notes retry when Anthropic runs out of tokens before answering,** instead of failing. (#3411, thanks @widechaos)
+- **Custom cleanup endpoints whose API isn't under `/v1` work,** by falling back to the base you typed when `/v1` returns 404. (#3340, thanks @dawarravi)
+
+### Windows
+
+- **The app starts on PCs with Smart App Control.** Native modules are now signed, so Windows no longer blocks them at startup. (#3422)
+
+### Linux
+
+- **Dictation no longer leaks file handles into other apps.** Apps like Kate, Dolphin and xdg-desktop-portal-gtk could hit the open-file limit and crash or stall after many dictations. (#3417)
+
+## [1.12.1] - 2026-11-24
+
+A richer note editor with toggles, callouts, note links and find & replace, a redesigned Plans & Billing, and new speech-to-text options: ElevenLabs Scribe for dictation, uploads and Note Recording, AssemblyAI Dictation, and custom headers for self-hosted servers. Skills now back up with Cloud, Salesforce joins Integrations, workspaces get icons, and dictation starts and stops faster. This release also fixes a Settings bug that moved Note Recording and Upload onto OpenAI, chats whose later messages never backed up, and Kimi K3.1 Pro and Gemini Extra high requests that always failed.
+
+### Notes
+
+- **A richer note editor.** Toggles, callouts, a table of contents, code with syntax colours, math, YouTube and Twitch embeds, emoji and a drag handle on every block. Highlight, sub/superscript, text colour, font and alignment in the formatting toolbar, a `/` menu for all of it, find & replace (⌘F) and word count. Type `[[` to link another note, and a "Linked from" row lists the notes that link to this one. Everything is stored as plain Markdown. (#3109, thanks @arcwel)
+- **Shared team notes name the recorder,** not whoever is viewing, in the transcript, its exports and generated notes. (#2993)
+- **A personal conversation still gets notes,** and a "Nothing to summarize" reply in any letter case is no longer saved as the summary. (#3131, thanks @larsschellhas)
+
+### Transcription
+
+- **ElevenLabs Scribe.** Bring your own ElevenLabs key for Scribe v2 in dictation, Retry and uploads, and Scribe v3 Realtime for Note Recording. Dictionary words go out as keyterms. A wrong key is rejected at the key check, and a tap too short to transcribe ends as no speech. (#2968, #2971, #3362, thanks @mariushm)
+- **AssemblyAI Dictation.** One request transcribes and cleans up a finished recording, standing in for the cleanup step. (#3177, thanks @dan-ince-aai)
+- **Custom headers for self-hosted transcription,** kept separately for the Dictation and Upload servers. (#3206, thanks @jaehunshin-git)
+- **Opening Settings no longer moves Note Recording or Upload onto OpenAI.** Signed-out and unmanaged users had a blank provider saved over as OpenAI, sending meetings and uploads (including from a self-hosted server) to api.openai.com. (#3329)
+- **A provider tab you're only browsing says which provider is still in use,** and that choosing a model switches. (#3168)
+- **Choosing OpenWhispr Cloud during onboarding keeps your transcription model** instead of saving `whisper-1` for every scope. (#3363)
+- **Cloud Whisper no longer pastes words from silence.** No-speech segments are dropped from dictation, Retry and voice drafts. (#3128, thanks @hsusul)
+- **Signing in, out or switching accounts refetches the speech-to-text config** instead of keeping the previous account's until restart. (#3308)
+
+### Dictation and audio
+
+- **Faster start and stop.** The mic opens and stops without waiting for the pill to paint, which saved up to half a second at each end on a busy GPU. (#3187, thanks @Mambokarim0731)
+- **The local cleanup model warms up as you speak,** so a model freed after five idle minutes no longer delays the paste. (#3186, thanks @Mambokarim0731)
+- **A replacement microphone that drops during recovery is retried,** instead of the pill showing a recording with flat levels while everything after the dropout was lost. (#3301)
+- **Whisper retries a GPU that already worked this session** instead of falling back to CPU, which left laptops on CPU after every sleep. (#2500)
+- **Anthropic cleanup times out like other providers** and has a consistent output budget, so a stalled request falls back to the raw transcript. (#3008, thanks @widechaos)
+
+### Models
+
+- **LFM3 1.7B, LFM3 VL 2B and LFM3 Omni 2B** join the Liquid AI local models, and the bundled llama-server and Vulkan pack move to llama.cpp b12110. (#3144)
+- **Kimi K3.1 Pro works for cleanup, notes and translation.** Requests with thinking off sent an effort it rejects, so every one failed. (#3335)
+- **Gemini Extra high effort reaches the API** instead of failing before the request. (#3337)
+
+### Assistant and integrations
+
+- **Skills back up with Cloud,** with their on/off state, and follow you to your other computers. (#2853)
+- **Salesforce.** Connect your Salesforce account to export a reviewed meeting note to an Account, Contact, Lead or Opportunity, and prepare cited briefings from CRM records and linked notes. Every write needs your approval. (#3274)
+- **Chats back up their new messages.** After a chat's first upload, later messages, finished replies and renames stayed on the device, so other devices restored incomplete conversations. (#3267)
+
+### Workspaces and billing
+
+- **Plans & Billing redesign.** It opens on Personal, with your plan, usage and invoices, and each workspace has its own view with seats and role-appropriate actions. Seat purchases preview the new total, proration and next invoice, and invoice amounts display in the right currency units. (#3358)
+- **Workspace icons.** Upload an icon in Settings and see it in the workspace switcher. (#3268)
+- **Paywalls wait until billing knows who you are,** so a purchase is never attributed to the wrong account. (#3350)
+- **Workspace lists wait for a validated sign-in** before loading. (#3293)
+- **A second account on the same computer no longer sees the first account's default folders.** (#2930)
+- **Pricing says the mobile app is free** and only Cloud usage is unlimited. (#3295, thanks @chirag127)
+
+### Organization controls
+
+- **Meeting recording audit log.** Starts, stops and policy refusals of meeting recordings are logged locally, and a managed `AuditLogPath` sends the log to IT's folder. (#3179)
+- **API keys and MCP show as managed** when workspace policy turns API access off. Existing keys can still be revoked. (#3315)
+- **Managed enterprise settings tabs match desktop policy,** and hidden personal Azure requests are blocked. (#3134, thanks @xunguangzlj-cloud)
+
+### Performance
+
+- **Less background traffic.** Idle and unmanaged clients poll the API far less often, and Insights reuses this session's answers instead of refetching on every open. (#3344, #3157, #3158)
+
+### Linux
+
+- **Desktop peak meters no longer hold the mic or prompt for meetings,** so auto-end stops a recording after the call. (#3126, #3326, thanks @maxazure)
+- **Pill menus and live transcripts stay clickable** after the pill resizes. (#3302)
+
+### Windows
+
+- **Clicks around the idle pill reach the window underneath,** instead of landing on its transparent frame. (#3234, thanks @stantheman0128)
+
+### macOS
+
+- **Auto-paste setup works with the macOS 27.3 app control picker.** Onboarding asks you to select OpenWhispr under Privacy & Security → System & App Protection Override instead of offering a drag tile, and its guide no longer covers the Settings controls. Earlier macOS versions keep the drag flow. (#3407)
+
 ## [1.12.0] - 2026-11-17
 
 A new assistant window you can use from any app, and workspaces that grow into a full team space: Private sections for your own notes, Teams, Teamspaces, Guests and a People page. Setup on a new computer is one screen with model picks for that machine, the model list updates from a signed catalog between releases, and chats keep answering while you work elsewhere. Organizations get managed device and update policy, accounts no longer share history, dictionary or chats on a shared computer, and this release fixes team notes that stalled after a sync race.

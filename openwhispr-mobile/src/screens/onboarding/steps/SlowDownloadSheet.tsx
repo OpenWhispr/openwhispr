@@ -2,9 +2,11 @@ import { useRef, useState, type ReactElement } from 'react';
 import { Modal, Pressable, View } from 'react-native';
 import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { Button } from '@/components/ui/Button';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { useReadableInset } from '@/components/ui/horizontalSafeArea';
 import { useSheetDragToDismiss } from '@/hooks/useSheetDragToDismiss';
 import { describeOnboardingError } from '@/lib/onboardingErrors';
 
@@ -42,6 +44,8 @@ export function SlowDownloadSheet({
       onKeepWaiting();
     }
   };
+  const insets = useSafeAreaInsets();
+  const columnInset = useReadableInset();
   // Pulling the sheet down means the same as Keep waiting.
   const { dragGesture, sheetStyle } = useSheetDragToDismiss(visible, keepWaiting);
   return (
@@ -54,8 +58,11 @@ export function SlowDownloadSheet({
         />
         <GestureDetector gesture={dragGesture}>
           <Animated.View
-            style={sheetStyle}
-            className="absolute bottom-0 left-0 right-0 rounded-t-3xl bg-systemBackground px-6 pb-8 pt-3"
+            style={[
+              { left: insets.left + columnInset, right: insets.right + columnInset },
+              sheetStyle,
+            ]}
+            className="absolute bottom-0 rounded-t-3xl bg-systemBackground px-6 pb-8 pt-3"
           >
             <View className="mb-4 h-1 w-9 self-center rounded-full bg-separator" />
             <Text accessibilityRole="header" className="text-[22px] font-bold text-label">

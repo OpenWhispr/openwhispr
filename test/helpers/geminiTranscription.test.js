@@ -73,6 +73,20 @@ test("language and keyterms land in transcription_config", async () => {
       custom_vocabulary: ["OpenWhispr", "Gizmo"],
     },
   });
+
+  const many = makeFetch({ status: "completed", output_text: "ok" });
+  await transcribeWithGemini(
+    {
+      audioBuffer: AUDIO,
+      keyterms: Array.from({ length: 130 }, (_, i) => `word-${i}`),
+      apiKey: "k",
+    },
+    many.fetchImpl
+  );
+  const vocab = requestBody(many.calls).generation_config.transcription_config.custom_vocabulary;
+  assert.equal(vocab.length, 100);
+  assert.equal(vocab[0], "word-30");
+  assert.equal(vocab[99], "word-129");
 });
 
 test("falls back to joining step text when output_text is absent", async () => {

@@ -55,7 +55,8 @@
         "contextLength": 262144,
         "hfRepo": "bartowski/Qwen_Qwen3.5-0.8B-GGUF",
         "supportsThinking": true,
-        "descriptionKey": "models.descriptions.local.qwen_qwen3_5_0_8b_q4_k_m"
+        "descriptionKey": "models.descriptions.local.qwen_qwen3_5_0_8b_q4_k_m",
+        "legacy": true
       },
       {
         "id": "qwen3.8-27b-q4_k_m",
@@ -537,6 +538,53 @@
     "baseUrl": "https://huggingface.co",
     "models": [
       {
+        "id": "lfm3-1.7b-qad-q4_0",
+        "name": "LFM3 1.7B",
+        "size": "1.0GB",
+        "sizeBytes": 1049615680,
+        "description": "Liquid AI's newest small model",
+        "fileName": "LFM3-1.7B-QAD-Q4_0.gguf",
+        "quantization": "q4_0",
+        "contextLength": 262144,
+        "hfRepo": "LiquidAI/LFM3-1.7B-GGUF",
+        "revision": "cd0c74c575b5c416f3011b5b4c298077f26ca8c2",
+        "sha256": "43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452",
+        "supportsThinking": true,
+        "minAppVersion": "1.12.1",
+        "descriptionKey": "models.descriptions.local.liquidai_lfm3_1_7b_qad_q4_0"
+      },
+      {
+        "id": "lfm3-vl-2b-qad-q4_0",
+        "name": "LFM3 VL 2B",
+        "size": "1.0GB",
+        "sizeBytes": 1049615648,
+        "description": "Liquid AI's LFM3 vision model, used here for text",
+        "fileName": "LFM3-VL-2B-QAD-Q4_0.gguf",
+        "quantization": "q4_0",
+        "contextLength": 128000,
+        "hfRepo": "LiquidAI/LFM3-VL-2B-GGUF",
+        "revision": "1add221a5ea6c047fcf1eaaf2d247939d7cf8849",
+        "sha256": "621c455376cb96a20891697deb9975c6fb47dd5ea98ed3ad1f3b7e8f24f0b1e6",
+        "supportsThinking": true,
+        "minAppVersion": "1.12.1",
+        "descriptionKey": "models.descriptions.local.liquidai_lfm3_vl_2b_qad_q4_0"
+      },
+      {
+        "id": "lfm3-omni-2b-q4_0",
+        "name": "LFM3 Omni 2B",
+        "size": "1.0GB",
+        "sizeBytes": 1049617920,
+        "description": "Liquid AI's LFM3 multimodal model, used here for text",
+        "fileName": "LFM3-Omni-2B-Q4_0.gguf",
+        "quantization": "q4_0",
+        "contextLength": 128000,
+        "hfRepo": "LiquidAI/LFM3-Omni-2B-GGUF",
+        "revision": "d508b88f08a5b4286f2d2805a6a8d69a0ff44c72",
+        "sha256": "6d2273a383b92dd7c5db0eb4c8dfeae13e805b485a6621c4b391ae179c2b5f28",
+        "minAppVersion": "1.12.1",
+        "descriptionKey": "models.descriptions.local.liquidai_lfm3_omni_2b_q4_0"
+      },
+      {
         "id": "lfm2.5-1.2b-instruct-q4_k_m",
         "name": "LFM2.5 1.2B",
         "size": "0.73GB",
@@ -599,5 +647,59 @@
       }
     ],
     "defaultModel": "lfm2.5-1.2b-instruct-q4_k_m"
+  },
+  {
+    "id": "openwhispr-local",
+    "name": "OpenWhispr",
+    "baseUrl": "https://huggingface.co",
+    "defaultModel": "openwhispr-text-edit-2b-v1-q4_k_m",
+    "models": [
+      {
+        "id": "openwhispr-text-edit-0.8b-v1-q8_0",
+        "name": "OpenWhispr Text Edit 0.8B",
+        "size": "0.81GB",
+        "sizeBytes": 811843616,
+        "description": "OpenWhispr's fastest cleanup model, trained for dictation",
+        "fileName": "openwhispr-text-edit-0.8b-v1-Q8_0.gguf",
+        "quantization": "q8_0",
+        "contextLength": 262144,
+        "hfRepo": "OpenWhispr/openwhispr-text-edit-0.8b-GGUF",
+        "revision": "10d3c105d746f24f3ea7e18b151fef77ef62a39b",
+        "sha256": "679ae96080489d6f97fd50222d59f9b25a7401973325ae383e700e127ecf989b",
+        "minAppVersion": "1.12.4",
+        "descriptionKey": "models.descriptions.local.openwhispr_text_edit_0_8b_v1_q8_0"
+      },
+      {
+        "id": "openwhispr-text-edit-2b-v1-q4_k_m",
+        "name": "OpenWhispr Text Edit 2B",
+        "size": "1.3GB",
+        "sizeBytes": 1274396960,
+        "description": "OpenWhispr's balanced cleanup model, trained for dictation",
+        "fileName": "openwhispr-text-edit-2b-v1-Q4_K_M.gguf",
+        "quantization": "q4_k_m",
+        "contextLength": 262144,
+        "hfRepo": "OpenWhispr/openwhispr-text-edit-2b-GGUF",
+        "revision": "c4bd05d030210d4da0389a15e17e991e0d932c1b",
+        "sha256": "2e5df29a27a68d005b2fc32cc65c879f36b0f3cedf1d38f2e82bc838b6723f98",
+        "recommended": true,
+        "minAppVersion": "1.12.4",
+        "descriptionKey": "models.descriptions.local.openwhispr_text_edit_2b_v1_q4_k_m"
+      },
+      {
+        "id": "openwhispr-text-edit-4b-v1-q4_k_m",
+        "name": "OpenWhispr Text Edit 4B",
+        "size": "2.7GB",
+        "sizeBytes": 2708804800,
+        "description": "OpenWhispr's most accurate cleanup model, trained for dictation",
+        "fileName": "openwhispr-text-edit-4b-v1-Q4_K_M.gguf",
+        "quantization": "q4_k_m",
+        "contextLength": 262144,
+        "hfRepo": "OpenWhispr/openwhispr-text-edit-4b-GGUF",
+        "revision": "eb4ff9bb5187ff4f2b29f2fd26b8d2096a773d80",
+        "sha256": "a277a013b8861eca54726d38bb5bfa81e1f6aebeb8318e0e73cec3e9a66bdc86",
+        "minAppVersion": "1.12.4",
+        "descriptionKey": "models.descriptions.local.openwhispr_text_edit_4b_v1_q4_k_m"
+      }
+    ]
   }
 ]

@@ -6,6 +6,7 @@
 // still downloading at Proceed is written off the same way and switched on when
 // its model lands, unless Settings changed it meanwhile.
 import type { InferenceScope } from "../../config/inferenceScopes";
+import { isTunedCleanupOnlyModel } from "../../config/cleanupPromptProfiles";
 import type {
   LocalSetupPlan,
   LocalSetupRow,
@@ -22,18 +23,28 @@ import {
 import {
   consumePendingLocalModel,
   discardPendingLocalSetup,
+  readPendingLocalModels,
   rememberPendingGraphicsPack,
   rememberPendingLocalModel,
 } from "./pendingLocalModels";
 
-const CLEANUP_SCOPES: InferenceScope[] = [
-  "dictationCleanup",
-  "noteFormatting",
-  "dictationTranslation",
-];
+const DICTATION_CLEANUP_SCOPES: InferenceScope[] = ["dictationCleanup"];
+const GENERAL_CLEANUP_SCOPES: InferenceScope[] = ["noteFormatting", "dictationTranslation"];
 // dictationAgentVision stays untouched: it is inactive until the user picks its
 // own model, and inherits dictationAgent meanwhile.
 const ASSISTANT_SCOPES: InferenceScope[] = ["dictationAgent", "chatIntelligence"];
+
+function cleanupRowScopes(modelId: string | undefined): InferenceScope[] {
+  return isTunedCleanupOnlyModel(modelId)
+    ? DICTATION_CLEANUP_SCOPES
+    : [...DICTATION_CLEANUP_SCOPES, ...GENERAL_CLEANUP_SCOPES];
+}
+
+function assistantRowScopes(cleanupModelId: string | undefined): InferenceScope[] {
+  return isTunedCleanupOnlyModel(cleanupModelId)
+    ? [...ASSISTANT_SCOPES, ...GENERAL_CLEANUP_SCOPES]
+    : ASSISTANT_SCOPES;
+}
 
 function isOn(row: LocalSetupRow | undefined, switchedOn: boolean): row is LocalSetupRow {
   return !!row && row.label !== "unavailable" && switchedOn;
@@ -59,11 +70,11 @@ function writeDictation(row: LocalSetupRow): void {
     s.setLocalTranscriptionProvider("whisper");
     s.setWhisperModel(row.modelId);
   } else if (row.providerIcon === "cohere") {
-    // Only reachable as an organisation-required model; Cohere has its own engine slot.
+    // Cohere models run on their own engine slot.
     s.setLocalTranscriptionProvider("cohere");
     s.setCohereModel(row.modelId);
   } else {
-    // Oruk and NVIDIA models both run on the nvidia manager.
+    // OpenWhispr, Oruk, and NVIDIA models all run on the nvidia manager.
     s.setLocalTranscriptionProvider("nvidia");
     s.setParakeetModel(row.modelId);
   }
@@ -84,21 +95,23 @@ export function applyLocalSetupSettings(plan: LocalSetupPlan, switches: LocalSet
 
   const s = useSettingsStore.getState();
   const cleanup = row("cleanup");
+  const cleanupScopes = cleanupRowScopes(cleanup?.modelId ?? "openwhispr-text-edit-");
   if (isOn(cleanup, switches.cleanup)) {
-    writeScopes(CLEANUP_SCOPES, cleanup.modelId);
+    writeScopes(cleanupScopes, cleanup.modelId);
     s.setUseCleanupModel(true);
   } else {
-    writeScopes(CLEANUP_SCOPES, null);
+    writeScopes(cleanupScopes, null);
     s.setUseCleanupModel(false);
     s.setUseDictationTranslation(false);
   }
 
   const assistant = row("assistant");
+  const assistantScopes = assistantRowScopes(cleanup?.modelId ?? "openwhispr-text-edit-");
   if (isOn(assistant, switches.assistant)) {
-    writeScopes(ASSISTANT_SCOPES, assistant.modelId);
+    writeScopes(assistantScopes, assistant.modelId);
     s.setUseDictationAgent(true);
   } else {
-    writeScopes(ASSISTANT_SCOPES, null);
+    writeScopes(assistantScopes, null);
     s.setUseDictationAgent(false);
   }
 }
@@ -127,6 +140,14 @@ export function rememberPendingLocalSetupRows(
   }
 }
 
+function pendingScopesForRow(id: OptionalRowId, modelId?: string): InferenceScope[] {
+  if (id === "cleanup") {
+    return cleanupRowScopes(modelId ?? readPendingLocalModels().cleanup?.modelId);
+  }
+  const cleanupModelId = readPendingLocalModels().cleanup?.modelId ?? "openwhispr-text-edit-";
+  return assistantRowScopes(cleanupModelId);
+}
+
 /**
  * Whether anything still waits for a pending row's model. Once Settings has given
  * every scope of the row a model or moved it off this device, the download that
@@ -134,7 +155,11 @@ export function rememberPendingLocalSetupRows(
  */
 export function pendingLocalSetupRowWanted(id: OptionalRowId): boolean {
   const state = useSettingsStore.getState();
-  return (id === "cleanup" ? CLEANUP_SCOPES : ASSISTANT_SCOPES).some((scope) => {
+  const wantedScopes =
+    id === "cleanup"
+      ? cleanupRowScopes(readPendingLocalModels().cleanup?.modelId)
+      : ASSISTANT_SCOPES;
+  return wantedScopes.some((scope) => {
     const config = selectResolvedLLMConfig(state, scope);
     return config.mode === "local" && !config.model;
   });
@@ -148,7 +173,7 @@ export function pendingLocalSetupRowWanted(id: OptionalRowId): boolean {
 export function activatePendingLocalSetupModel(modelId: string): void {
   for (const id of ["cleanup", "assistant"] as const) {
     if (!consumePendingLocalModel(id, modelId, usePolicyStore.getState())) continue;
-    const scopes = id === "cleanup" ? CLEANUP_SCOPES : ASSISTANT_SCOPES;
+    const scopes = pendingScopesForRow(id, modelId);
     const state = useSettingsStore.getState();
     const untouched = scopes.filter((scope) => {
       const config = selectResolvedLLMConfig(state, scope);

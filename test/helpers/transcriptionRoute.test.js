@@ -134,6 +134,15 @@ test("proxied providers carry their quirks as route data", async () => {
     14 * 1024 * 1024,
     "inline base64 audio must fit Gemini's 20 MB request cap"
   );
+  const geminiLive = await resolve({
+    cloudTranscriptionProvider: "gemini",
+    cloudTranscriptionModel: "gemini-3.5-transcribe-live",
+  });
+  assert.equal(
+    geminiLive.model,
+    "gemini-3.5-transcribe",
+    "the Live model streams only; a batch request takes the batch model"
+  );
 
   const elevenlabs = await resolve({ cloudTranscriptionProvider: "elevenlabs" });
   assert.equal(elevenlabs.transport, "proxied");
@@ -141,6 +150,31 @@ test("proxied providers carry their quirks as route data", async () => {
   assert.equal(elevenlabs.model, "scribe_v3");
   assert.equal(elevenlabs.sizeCapBytes, 25 * 1024 * 1024);
   assert.equal("endpoint" in elevenlabs, false, "the key never reaches an OpenAI-shaped endpoint");
+
+  const cohere = await resolve({
+    cloudTranscriptionProvider: "cohere",
+    cloudTranscriptionModel: "transcribe-2.0-nano",
+    preferredLanguage: "de",
+  });
+  assert.equal(cohere.transport, "proxied");
+  assert.equal(cohere.provider, "cohere");
+  assert.equal(cohere.model, "transcribe-2.0-nano");
+  assert.equal(cohere.language, "de");
+  assert.equal(cohere.sizeCapBytes, 25 * 1024 * 1024);
+  const cohereUnsupportedLang = await resolve({
+    cloudTranscriptionProvider: "cohere",
+    preferredLanguage: "ru",
+  });
+  assert.equal(cohereUnsupportedLang.model, "transcribe-2.0");
+  assert.equal(cohereUnsupportedLang.language, undefined, "outside Cohere's 14-language allowlist");
+
+  const sarvam = await resolve({
+    cloudTranscriptionProvider: "sarvam",
+    cloudTranscriptionModel: "whisper-1",
+  });
+  assert.equal(sarvam.transport, "proxied");
+  assert.equal(sarvam.model, "saaras:v4", "a model left by another provider resets");
+  assert.equal(sarvam.sizeCapBytes, null, "Sarvam audio goes out in 30-second pieces");
 });
 
 test("byokFileSizeLimit matches the per-provider route caps", async () => {
@@ -503,6 +537,92 @@ test("request overrides win: explicit model and effective language", async () =>
   assert.equal(route.language, "ja");
 });
 
+test("hosted Whisper drops unsupported picker languages and preserves valid language hints", async () => {
+  for (const [provider, model] of [
+    ["openai", "whisper-1"],
+    ["groq", "whisper-large-v3-turbo"],
+    ["openrouter", "openai/whisper-1"],
+  ]) {
+    for (const [preferredLanguage, expected] of [
+      ["brx", undefined],
+      ["or", undefined],
+      ["hi-IN", "hi"],
+      ["haw", "haw"],
+    ]) {
+      const route = await resolve({
+        cloudTranscriptionProvider: provider,
+        cloudTranscriptionModel: model,
+        preferredLanguage,
+      });
+      assert.equal(route.model, model);
+      assert.equal(route.language, expected, `${provider} / ${preferredLanguage}`);
+    }
+  }
+  const sarvam = await resolve({ cloudTranscriptionProvider: "sarvam", preferredLanguage: "brx" });
+  assert.equal(sarvam.language, "brx");
+});
+
+test("GPT-4o transcription omits hints without a two-letter base code", async () => {
+  for (const cloudTranscriptionModel of [
+    "gpt-4o-transcribe",
+    "gpt-4o-mini-transcribe",
+    "gpt-4o-mini-transcribe-2025-12-15",
+  ]) {
+    for (const [preferredLanguage, expected] of [
+      ["brx", undefined],
+      ["hi-IN", "hi"],
+    ]) {
+      const route = await resolve({
+        cloudTranscriptionProvider: "openai",
+        cloudTranscriptionModel,
+        preferredLanguage,
+      });
+      assert.equal(route.language, expected, cloudTranscriptionModel);
+    }
+  }
+  const current = await resolve({
+    cloudTranscriptionProvider: "openai",
+    cloudTranscriptionModel: "gpt-transcribe",
+    preferredLanguage: "yue",
+  });
+  assert.equal(current.language, "yue");
+});
+
+test("every other provider leaves out a language only Sarvam transcribes", async () => {
+  for (const provider of ["mistral", "elevenlabs", "gemini", "tinfoil", "xai", "groq", "sarvam"]) {
+    const route = await resolve({ cloudTranscriptionProvider: provider, preferredLanguage: "or" });
+    assert.equal(route.language, provider === "sarvam" ? "or" : undefined, provider);
+    const hindi = await resolve({ cloudTranscriptionProvider: provider, preferredLanguage: "hi" });
+    if (provider !== "xai") assert.equal(hindi.language, "hi", provider);
+  }
+  // Corti needs a language, so it keeps its English default.
+  const corti = await resolve({ cloudTranscriptionProvider: "corti", preferredLanguage: "or" });
+  assert.equal(corti.language, "en");
+});
+
+test("gpt-transcribe and OpenWhispr Cloud leave out languages only Sarvam transcribes", async () => {
+  const { getCloudTranscriptionLanguageHint } = await import("../../src/utils/languageSupport.ts");
+  for (const [preferredLanguage, expected] of [
+    ["brx", undefined],
+    ["or", undefined],
+    ["hi-IN", "hi-IN"],
+    ["yue", "yue"],
+  ]) {
+    const route = await resolve({
+      cloudTranscriptionProvider: "openai",
+      cloudTranscriptionModel: "gpt-transcribe",
+      preferredLanguage,
+    });
+    assert.equal(route.language, expected && expected.split("-")[0], preferredLanguage);
+    assert.equal(
+      getCloudTranscriptionLanguageHint(preferredLanguage),
+      expected && expected.split("-")[0],
+      `cloud / ${preferredLanguage}`
+    );
+  }
+  assert.equal(getCloudTranscriptionLanguageHint("auto"), undefined);
+});
+
 const MANAGED_STT = {
   kind: "managed",
   provider: "azure",
@@ -602,4 +722,41 @@ test("Orukeet fallback preserves the custom Bearer key", async () => {
   });
   assert.equal(route.endpoint, "https://orukeet.gizmovoice.ai/v1/audio/transcriptions");
   assert.deepEqual(route.auth, { scheme: "bearer", keyRef: "custom" });
+});
+
+test("Zoom Scribe routes to the proxied batch transport, never to the OpenAI endpoint", async () => {
+  const { resolveTranscriptionRoute, STREAMING_ONLY_PROVIDERS } = await load();
+  assert.equal(STREAMING_ONLY_PROVIDERS.has("zoom"), false);
+  const route = resolveTranscriptionRoute({
+    settings: {
+      transcriptionMode: "providers",
+      cloudTranscriptionProvider: "zoom",
+      cloudTranscriptionModel: "zoom-scribe-en-pro",
+      preferredLanguage: "en-US",
+    },
+    hasProviderKey: false,
+  });
+  assert.equal(route.transport, "proxied");
+  assert.equal(route.provider, "zoom");
+  assert.equal(route.model, "zoom-scribe-en-pro");
+  assert.equal(route.language, "en");
+  assert.equal(route.sizeCapBytes, 50 * 1024 * 1024);
+  assert.equal(route.endpoint, undefined);
+});
+
+test("Zoom Scribe with a stale model id falls back to the multilingual default", async () => {
+  const { resolveTranscriptionRoute, resolveByokModel } = await load();
+  assert.equal(resolveByokModel("zoom", "gpt-transcribe"), "zoom-scribe-multilingual");
+  assert.equal(resolveByokModel("zoom", "zoom-scribe-en"), "zoom-scribe-en");
+  const route = resolveTranscriptionRoute({
+    settings: { cloudTranscriptionProvider: "zoom", cloudTranscriptionModel: "whisper-1" },
+  });
+  assert.equal(route.transport, "proxied");
+  assert.equal(route.model, "zoom-scribe-multilingual");
+});
+
+test("the Zoom input limit lets over-cap recordings reach the m4a transcode path", async () => {
+  const { byokFileSizeLimit } = await load();
+  assert.equal(byokFileSizeLimit("zoom"), 500 * 1024 * 1024);
+  assert.ok(byokFileSizeLimit("zoom") > 60 * 1024 * 1024);
 });

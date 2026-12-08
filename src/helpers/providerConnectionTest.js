@@ -1,9 +1,13 @@
+const { PROVIDER_ERROR_CODES } = require("./providerHttpErrors");
+const { ZoomScribeStreaming } = require("./zoomScribeStreaming");
+
 const { selfHostedSttRequest } = require("./selfHostedSttHeaders.js");
 const { isRefusedRedirect } = require("./providerHttpErrors.js");
 const ENDPOINTS = {
   openai: "https://api.openai.com/v1/models",
   groq: "https://api.groq.com/openai/v1/models",
   xai: "https://api.x.ai/v1/models",
+  sarvam: "https://api.sarvam.ai/speech-to-text",
   mistral: "https://api.mistral.ai/v1/models",
   // The largest page each API allows, so a valid but older model is still listed.
   anthropic: "https://api.anthropic.com/v1/models?limit=1000",
@@ -23,6 +27,9 @@ const ENDPOINTS = {
   // The transcription route checks the key before the body, so a request without audio is
   // refused as unauthorised or as invalid, and transcribes nothing.
   elevenlabs: "https://api.elevenlabs.io/v1/speech-to-text",
+  // Cohere's transcription route authenticates the Bearer key before validating the body,
+  // so a request without audio confirms the key without transcribing anything.
+  cohere: "https://api.cohere.com/v2/audio/transcriptions",
 };
 // Listing the key's projects proves the key too: used only if Deepgram retires the route above.
 const DEEPGRAM_PROJECTS_ENDPOINT = "https://api.deepgram.com/v1/projects";
@@ -178,8 +185,8 @@ function resolveProviderRequest(config) {
   const apiKey = typeof config?.apiKey === "string" ? config.apiKey.trim() : "";
   let endpoints = ENDPOINTS[provider] ? [ENDPOINTS[provider]] : [];
   // A hosted provider's fixed endpoint never redirects. Following one would carry
-  // x-api-key or x-goog-api-key to whichever host it names (fetch drops only
-  // Authorization across origins), so a redirect fails the check instead. Custom
+  // x-api-key, x-goog-api-key or xi-api-key to whichever host it names (fetch drops
+  // only Authorization across origins), so a redirect fails the check instead. Custom
   // servers may redirect within themselves, such as adding a trailing slash.
   let redirect = "error";
   let transcriptionEndpoint;
@@ -252,6 +259,8 @@ function resolveProviderRequest(config) {
       headers["anthropic-version"] = "2023-06-01";
     } else if (provider === "gemini") {
       headers["x-goog-api-key"] = apiKey;
+    } else if (provider === "sarvam") {
+      headers["api-subscription-key"] = apiKey;
     } else if (provider === "deepgram") {
       headers.Authorization = `Token ${apiKey}`;
     } else if (provider === "assemblyai") {
@@ -356,8 +365,8 @@ async function readJson(response) {
   }
 }
 
-// Gemini, xAI and Corti answer a made-up key with a 400, which on its own can also
-// mean a malformed request. Their error bodies say which it was.
+// Gemini, xAI and Corti answer a made-up key with a 400, which on its own
+// can also mean a malformed request. Their error bodies say which it was.
 const KEY_REJECTED_BY_BODY = {
   gemini: (_, body) =>
     Array.isArray(body?.error?.details) &&
@@ -439,13 +448,66 @@ async function probe(endpoint, request, fetchImpl, judge, init = { method: "GET"
   }
 }
 
+// Zoom Scribe has no model list or cheap REST probe. A Live handshake with no
+// audio proves the key: session.updated means accepted, and the refusal is an HTTP
+// upgrade error (401 with a JSON body), which the Live client classifies.
+const ZOOM_SCRIBE_TEST_MODEL = "zoom-scribe-multilingual";
+
+function zoomFailure(error) {
+  const code = error?.code;
+  if (code === PROVIDER_ERROR_CODES.AUTH_FAILED) {
+    return { errorCode: "credentialsRejected", error: error.message, status: error.status };
+  }
+  if (code === PROVIDER_ERROR_CODES.TIMEOUT) {
+    return { errorCode: "timeout", error: error.message, unverified: true };
+  }
+  if (code === PROVIDER_ERROR_CODES.UNREACHABLE || code === PROVIDER_ERROR_CODES.NO_RESPONSE) {
+    return { errorCode: "network", error: error.message, unverified: true };
+  }
+  if (!code && /timeout/i.test(error?.message || "")) {
+    return { errorCode: "timeout", error: error.message, unverified: true };
+  }
+  return {
+    errorCode: "providerStatus",
+    error: error?.message || "The provider returned an error.",
+    ...(typeof error?.status === "number" ? { status: error.status } : {}),
+  };
+}
+
+async function testZoomScribeKey(config, createSocket) {
+  const apiKey = String(config?.apiKey || "").trim();
+  if (!apiKey) {
+    throw new ConnectionTestError("apiKeyRequired", "Add an API key before testing.");
+  }
+  const client = new ZoomScribeStreaming(createSocket ? { createSocket } : {});
+  try {
+    await client.connect({ apiKey, model: ZOOM_SCRIBE_TEST_MODEL });
+  } catch (error) {
+    return { success: false, ...zoomFailure(error) };
+  }
+  await client.disconnect({ commit: false });
+  return { success: true };
+}
+
 // `runPaidCheck(key, check)` runs a check that spends the user's credits. The main process
 // passes one that runs it once per key (paidKeyCheck.js).
 async function testProviderConnection(
   config,
   fetchImpl = fetch,
-  runPaidCheck = (_key, check) => check()
+  runPaidCheck = (_key, check) => check(),
+  createZoomSocket
 ) {
+  if (String(config?.provider || "").toLowerCase() === "zoom") {
+    try {
+      return await testZoomScribeKey(config, createZoomSocket);
+    } catch (error) {
+      return {
+        success: false,
+        errorCode: error.errorCode || "apiKeyRequired",
+        error: error.message,
+      };
+    }
+  }
   let request;
   try {
     request = resolveProviderRequest(config);
@@ -466,8 +528,45 @@ async function testProviderConnection(
   }
 
   const provider = String(config?.provider || "").toLowerCase();
+  if (provider === "sarvam") {
+    // Sarvam authenticates before it validates, so its refusal of a request with no
+    // file confirms the key without sending speech, whatever wording it uses.
+    const body = new FormData();
+    body.set("model", config.model || "saaras:v4");
+    const failure = await probe(
+      request.endpoint,
+      request,
+      fetchImpl,
+      async (response) => {
+        if (response.status === 400 || response.status === 422) return null;
+        // 402 means Sarvam accepted the key but the account has no credit left.
+        if (response.status === 402) {
+          return {
+            status: response.status,
+            errorCode: "sarvamNoCredits",
+            error: "Your Sarvam AI account has no credits left. Add credits to continue.",
+          };
+        }
+        if (
+          response.status === 429 &&
+          (await readJson(response))?.error?.code === "seat_budget_exhausted_error"
+        ) {
+          return {
+            status: response.status,
+            errorCode: "sarvamSeatBudgetExhausted",
+            error:
+              "Your Sarvam AI seat has reached its spending limit. Raise the limit to continue.",
+          };
+        }
+        return describeStatusFailure(response.status, provider);
+      },
+      { method: "POST", body }
+    );
+    return failure ? { success: false, ...failure } : { success: true };
+  }
   if (provider === "deepgram") return testDeepgramKey(request, fetchImpl);
   if (provider === "elevenlabs") return testElevenLabsKey(request, fetchImpl);
+  if (provider === "cohere") return testCohereKey(request, config.model, fetchImpl);
 
   const model = String(config?.model || "").trim();
   let failure = null;
@@ -552,6 +651,25 @@ async function testDeepgramKey(request, fetchImpl) {
   return fallback ? { success: false, ...fallback } : { success: true };
 }
 
+function isElevenLabsMissingFile(detail) {
+  if (Array.isArray(detail)) {
+    const [error] = detail;
+    return (
+      detail.length === 1 &&
+      ["missing", "value_error.missing"].includes(error?.type) &&
+      Array.isArray(error.loc) &&
+      error.loc.length === 2 &&
+      error.loc[0] === "body" &&
+      error.loc[1] === "file"
+    );
+  }
+  return (
+    detail?.code === "invalid_parameters" &&
+    detail.param === "file" &&
+    detail.message === "Must provide either file or a URL parameter."
+  );
+}
+
 // ElevenLabs is checked by key alone: a transcription request with a model and no audio is
 // refused as invalid (400 or 422) once the key is accepted. A key out of quota is still
 // the user's key, so it passes; transcription then reports the quota.
@@ -565,14 +683,38 @@ async function testElevenLabsKey(request, fetchImpl) {
     async (response) => {
       // 402 is how ElevenLabs now reports a key with no credit left; 401 quota_exceeded
       // below is the older form of the same answer.
-      if (response.ok || [400, 402, 422].includes(response.status)) return null;
-      if (
-        response.status === 401 &&
-        (await readJson(response))?.detail?.status === "quota_exceeded"
-      ) {
-        return null;
+      if (response.ok || response.status === 402) return null;
+      const status = response.status;
+      const failure = describeStatusFailure(status, "elevenlabs");
+      if (![400, 401, 422].includes(status)) return failure;
+      const detail = (await readJson(response))?.detail;
+      if (detail?.status === "quota_exceeded") return null;
+      if (status === 401) return failure;
+      if (detail?.code === "invalid_api_key" || detail?.status === "invalid_api_key") {
+        return { ...describeStatusFailure(401, "elevenlabs"), status };
       }
-      return describeStatusFailure(response.status, "elevenlabs");
+      // Only the expected missing-file response confirms the key was accepted.
+      return isElevenLabsMissingFile(detail) ? null : { ...failure, unverified: true };
+    },
+    { method: "POST", body }
+  );
+  return failure ? { success: false, ...failure } : { success: true };
+}
+
+// Cohere authenticates the Bearer key before validating the multipart body, so a
+// transcription request with a model and no audio answers 400/422 once the key is
+// accepted, without transcribing anything.
+async function testCohereKey(request, model, fetchImpl) {
+  const body = new FormData();
+  body.set("model", String(model || "").trim() || "transcribe-2.0");
+  body.set("language", "auto");
+  const failure = await probe(
+    request.endpoint,
+    request,
+    fetchImpl,
+    async (response) => {
+      if (response.ok || response.status === 400 || response.status === 422) return null;
+      return describeStatusFailure(response.status, "cohere");
     },
     { method: "POST", body }
   );
@@ -609,7 +751,13 @@ function testTinfoilKey(request, apiKey, fetchImpl, runPaidCheck) {
 // reporting it as "credentials rejected" sends the user to re-type a key that was never the
 // issue.
 function describeCortiTokenFailure(error) {
-  if (error?.name === "AbortError") return { success: false, ...TIMEOUT_FAILURE };
+  if (
+    error?.name === "AbortError" ||
+    error?.name === "TimeoutError" ||
+    error?.networkCode === "ETIMEDOUT"
+  ) {
+    return { success: false, ...TIMEOUT_FAILURE };
+  }
   if (!/^(Corti authentication failed|Invalid Corti)/.test(error?.message || "")) {
     return { success: false, ...NETWORK_FAILURE };
   }

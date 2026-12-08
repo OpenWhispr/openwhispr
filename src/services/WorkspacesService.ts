@@ -22,9 +22,20 @@ export interface SeatPreview {
   seats_used: number;
   amount_due: number;
   currency: string;
+  member_seats?: number;
+  pending_seats?: number;
+  unit_amount?: number | null;
+  interval?: "monthly" | "annual" | null;
+  proration_amount?: number;
+  next_invoice_amount?: number;
+  next_invoice_date?: string | null;
 }
 
-export interface EnterpriseUpgradePreview {
+/** A paid plan a workspace can buy for all its members. */
+export type MemberPlanTier = "pro" | "business";
+
+/** What moving a subscribed workspace to another plan costs: Enterprise, or Pro and Business. */
+export interface PlanChangePreview {
   // Prorated difference in cents, collected on the next invoice (Stripe
   // create_prorations), not charged at confirmation time.
   prorated_amount: number;
@@ -47,14 +58,16 @@ async function create(name: string): Promise<Workspace> {
 }
 
 /**
- * The account's default workspace, made with `name` the first time and returned as it is after
- * that. Null for an Enterprise member (`reason: "enterprise_managed"`), who gets none.
+ * The account's default workspace: one it made marked as its own, or one made with `name` when it
+ * is in none, and returned as it is after that. Null for an Enterprise member
+ * (`reason: "enterprise_managed"`) or someone already in another's workspace
+ * (`"workspace_member"`), who get none.
  */
 async function ensureDefault(name: string): Promise<Workspace | null> {
-  const res = await cloudPost<{ data: Workspace | null; reason?: "enterprise_managed" }>(
-    "/api/workspaces/default",
-    { name }
-  );
+  const res = await cloudPost<{
+    data: Workspace | null;
+    reason?: "enterprise_managed" | "workspace_member";
+  }>("/api/workspaces/default", { name });
   return res.data ?? null;
 }
 
@@ -143,10 +156,37 @@ async function removeMembers(
   return res.data;
 }
 
+interface WorkspacePeopleCounts {
+  seats?: number;
+  billable_members?: number;
+  member_count: number;
+  pending_invitations: number;
+}
+
+async function getPeopleCounts(workspaceId: string): Promise<WorkspacePeopleCounts> {
+  const res = await cloudGet<DataWrap<WorkspacePeopleCounts>>(
+    `/api/workspaces/${workspaceId}/stats`,
+    "no-store"
+  );
+  const counts = res.data;
+  if (!Number.isInteger(counts?.member_count) || !Number.isInteger(counts?.pending_invitations)) {
+    throw new Error("Workspace people counts are unavailable");
+  }
+  return counts;
+}
+
+/**
+ * `billing: "members"` buys one plan for everyone in the workspace, billed per member; without it
+ * the checkout buys seats.
+ */
 async function billingCheckout(
   workspaceId: string,
   interval: "monthly" | "annual" = "monthly",
-  options?: { tier?: "business" | "enterprise"; additionalSeats?: number }
+  options?: {
+    tier?: MemberPlanTier | "enterprise";
+    additionalSeats?: number;
+    billing?: "members";
+  }
 ): Promise<string> {
   const res = await cloudPost<DataWrap<{ url: string }>>(
     `/api/workspaces/${workspaceId}/billing/checkout`,
@@ -154,30 +194,42 @@ async function billingCheckout(
       interval,
       ...(options?.tier ? { tier: options.tier } : {}),
       ...(options?.additionalSeats ? { additional_seats: options.additionalSeats } : {}),
+      ...(options?.billing ? { billing: options.billing } : {}),
     }
   );
   return res.data.url;
 }
 
-async function billingPortal(workspaceId: string): Promise<string> {
-  const res = await cloudPost<DataWrap<{ url: string }>>(
-    `/api/workspaces/${workspaceId}/billing/portal`
-  );
+async function billingPortal(workspaceId: string, authGeneration?: number): Promise<string> {
+  const path = `/api/workspaces/${workspaceId}/billing/portal`;
+  const res =
+    authGeneration === undefined
+      ? await cloudPost<DataWrap<{ url: string }>>(path)
+      : await cloudPostForAuthGeneration<DataWrap<{ url: string }>>(
+          path,
+          undefined,
+          authGeneration
+        );
   return res.data.url;
 }
 
-async function previewSeats(workspaceId: string, additionalSeats: number): Promise<SeatPreview> {
-  const res = await cloudPost<DataWrap<SeatPreview>>(
-    `/api/workspaces/${workspaceId}/billing/preview-seats`,
-    {
-      additional_seats: additionalSeats,
-    }
-  );
+/** With an auth generation the quote is fenced to that sign-in. */
+async function previewSeats(
+  workspaceId: string,
+  additionalSeats: number,
+  authGeneration?: number
+): Promise<SeatPreview> {
+  const path = `/api/workspaces/${workspaceId}/billing/preview-seats`;
+  const body = { additional_seats: additionalSeats };
+  const res =
+    authGeneration === undefined
+      ? await cloudPost<DataWrap<SeatPreview>>(path, body)
+      : await cloudPostForAuthGeneration<DataWrap<SeatPreview>>(path, body, authGeneration);
   return res.data;
 }
 
-async function previewEnterpriseUpgrade(workspaceId: string): Promise<EnterpriseUpgradePreview> {
-  const res = await cloudPost<DataWrap<EnterpriseUpgradePreview>>(
+async function previewEnterpriseUpgrade(workspaceId: string): Promise<PlanChangePreview> {
+  const res = await cloudPost<DataWrap<PlanChangePreview>>(
     `/api/workspaces/${workspaceId}/billing/preview-upgrade`
   );
   return res.data;
@@ -187,14 +239,43 @@ async function upgradeToEnterprise(workspaceId: string): Promise<void> {
   await cloudPost<DataWrap<{ plan: string }>>(`/api/workspaces/${workspaceId}/billing/upgrade`);
 }
 
+/** What moving everyone in the workspace to `tier` costs, before it changes. */
+async function previewChangePlan(
+  workspaceId: string,
+  tier: MemberPlanTier
+): Promise<PlanChangePreview> {
+  const res = await cloudPost<DataWrap<PlanChangePreview>>(
+    `/api/workspaces/${workspaceId}/billing/preview-change-plan`,
+    { tier }
+  );
+  return res.data;
+}
+
+/** Moves everyone in the workspace to `tier`; the proration goes on the next invoice. */
+async function changePlan(workspaceId: string, tier: MemberPlanTier): Promise<string> {
+  const res = await cloudPost<DataWrap<{ plan: string }>>(
+    `/api/workspaces/${workspaceId}/billing/change-plan`,
+    { tier }
+  );
+  return res.data.plan;
+}
+
+/** With an auth generation the change is fenced to that sign-in. */
 async function updateSeats(
   workspaceId: string,
-  quantity: number
+  quantity: number,
+  authGeneration?: number
 ): Promise<{ quantity: number; seats_used: number }> {
-  const res = await cloudPost<DataWrap<{ quantity: number; seats_used: number }>>(
-    `/api/workspaces/${workspaceId}/billing/seats`,
-    { quantity }
-  );
+  const path = `/api/workspaces/${workspaceId}/billing/seats`;
+  const body = { quantity };
+  const res =
+    authGeneration === undefined
+      ? await cloudPost<DataWrap<{ quantity: number; seats_used: number }>>(path, body)
+      : await cloudPostForAuthGeneration<DataWrap<{ quantity: number; seats_used: number }>>(
+          path,
+          body,
+          authGeneration
+        );
   return res.data;
 }
 
@@ -251,10 +332,13 @@ export const WorkspacesService = {
   removeMember,
   previewMemberRemoval,
   removeMembers,
+  getPeopleCounts,
   billingCheckout,
   billingPortal,
   previewSeats,
   previewEnterpriseUpgrade,
   upgradeToEnterprise,
+  previewChangePlan,
+  changePlan,
   updateSeats,
 };

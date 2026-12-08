@@ -1,5 +1,20 @@
 /* editor additions (drag handle, toggles). */
 
+.rte-keyboard-hint {
+  position: absolute;
+  inset-inline-end: 12px;
+  bottom: calc(var(--bottom-overlay-height, 0px) + 6px);
+  z-index: 5;
+  max-width: calc(100% - 24px);
+  padding: 4px 8px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 6px;
+  background: var(--color-surface-primary);
+  color: var(--color-text-primary);
+  font-size: 0.75rem;
+  pointer-events: none;
+}
+
 /* Drag handle: shown by Tiptap beside the hovered block. */
 .rte-drag-handle {
   display: flex;
@@ -174,8 +189,8 @@
   padding: 6px;
   border-radius: 8px;
   border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
-  background: var(--color-popover, #1f1f23);
-  color: var(--color-popover-foreground, inherit);
+  background: var(--color-surface-primary, #1f1f23);
+  color: var(--color-text-primary, inherit);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
 }
 .rte-inline-input input {
@@ -279,7 +294,7 @@
   padding: 6px;
   border-radius: 8px;
   border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
-  background: var(--color-popover, #1f1f23);
+  background: var(--color-surface-primary, #1f1f23);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
   font-size: 0.8rem;
 }
@@ -322,21 +337,10 @@
   opacity: 0.6;
 }
 
-/* ---- Word count ------------------------------------------------- */
-.rte-word-count {
-  position: absolute;
-  right: 12px;
-  bottom: calc(var(--bottom-overlay-height, 0px) + 6px);
-  z-index: 5;
-  font-size: 0.7rem;
-  opacity: 0.4;
-  pointer-events: none;
-}
-
 /* ---- Note links & backlinks ------------------------------------------- */
 .ProseMirror .note-link {
-  color: var(--color-primary, #2563eb);
-  background: color-mix(in srgb, var(--color-primary, #2563eb) 10%, transparent);
+  color: var(--color-brand-text, #2e58b1);
+  background: color-mix(in srgb, var(--color-brand-solid, #2563eb) 10%, transparent);
   border-radius: 4px;
   padding: 0 3px;
   cursor: pointer;
@@ -359,7 +363,7 @@
   cursor: help;
 }
 .ProseMirror .note-link.ProseMirror-selectednode {
-  outline: 2px solid var(--color-primary, #2563eb);
+  outline: 2px solid var(--color-brand-solid, #2563eb);
 }
 .rte-backlinks {
   display: flex;

@@ -12,6 +12,85 @@ const deferred = () => {
 };
 const idToken = (email) =>
   `header.${Buffer.from(JSON.stringify({ email })).toString("base64url")}.signature`;
+// The connect saved its login for the account still signed in.
+const savedLogin = {
+  getGoogleTokensByEmail: () => ({}),
+  getMicrosoftTokensByEmail: () => ({}),
+};
+
+test("a calendar connect that finishes under another OpenWhispr account saves nothing", async () => {
+  for (const provider of ["google", "microsoft"]) {
+    const file = require.resolve(`../../src/helpers/${provider}CalendarOAuth`);
+    let flow;
+    Module._load = function (request, parent, isMain) {
+      if (request === "electron") return { net: {} };
+      if (parent?.filename === file && request === "./oauthLoopbackFlow")
+        return {
+          runOAuthLoopbackFlow: (options) => {
+            flow = options;
+            return options;
+          },
+          OAuthFlowError: Error,
+        };
+      return originalLoad.call(this, request, parent, isMain);
+    };
+    let OAuth;
+    try {
+      delete require.cache[file];
+      OAuth = require(file);
+    } finally {
+      Module._load = originalLoad;
+    }
+    const saved = [];
+    const database = {
+      activeAccountId: "account-a",
+      saveGoogleTokens: (value) => saved.push(value),
+      saveMicrosoftTokens: (value) => saved.push(value),
+    };
+    const oauth = new OAuth(database);
+    oauth.getClientId = () => "fixture";
+    oauth.exchangeCodeForTokens = async () => ({
+      access_token: "access",
+      refresh_token: "refresh",
+      expires_in: 3600,
+      id_token: idToken("calendar@test"),
+    });
+
+    oauth.startOAuthFlow();
+    database.activeAccountId = "account-b";
+    await assert.rejects(flow.handleCallback("code", "http://localhost", "verifier"));
+    assert.deepEqual(saved, [], provider);
+
+    oauth.startOAuthFlow();
+    await flow.handleCallback("code", "http://localhost", "verifier");
+    assert.equal(saved[0].account_id, "account-b", provider);
+  }
+});
+
+test("calendar managers add no account whose login isn't the signed-in account's", async () => {
+  for (const provider of ["google", "microsoft"]) {
+    const file = require.resolve(`../../src/helpers/${provider}CalendarManager`);
+    Module._load = function (request, parent, isMain) {
+      if (request === "electron") return { net: {}, BrowserWindow: { getAllWindows: () => [] } };
+      return originalLoad.call(this, request, parent, isMain);
+    };
+    let Manager;
+    try {
+      delete require.cache[file];
+      Manager = require(file);
+    } finally {
+      Module._load = originalLoad;
+    }
+    const database = { getGoogleTokensByEmail: () => null, getMicrosoftTokensByEmail: () => null };
+    const manager =
+      provider === "google" ? new Manager(database, {}, {}) : new Manager(database, {});
+    let added = 0;
+    manager.oauth.startOAuthFlow = async () => ({ success: true, email: "other@test" });
+    manager.addAccount = () => added++;
+    await assert.rejects(manager.startOAuth());
+    assert.equal(added, 0, provider);
+  }
+});
 
 test("calendar OAuth cancellation fences token writes after a callback has started", async () => {
   for (const provider of ["google", "microsoft"]) {
@@ -77,7 +156,8 @@ test("calendar managers do not add an account after authorization was cancelled"
     } finally {
       Module._load = originalLoad;
     }
-    const manager = provider === "google" ? new Manager({}, {}, {}) : new Manager({}, {});
+    const manager =
+      provider === "google" ? new Manager(savedLogin, {}, {}) : new Manager(savedLogin, {});
     let added = 0;
     const controller = new AbortController();
     manager.oauth.startOAuthFlow = async () => {
@@ -112,7 +192,8 @@ for (const stage of ["calendar fetch", "event sync"]) {
           } finally {
             Module._load = originalLoad;
           }
-          const manager = provider === "google" ? new Manager({}, {}, {}) : new Manager({}, {});
+          const manager =
+            provider === "google" ? new Manager(savedLogin, {}, {}) : new Manager(savedLogin, {});
           t.after(() => manager.stop());
           const entered = deferred(),
             finish = deferred();

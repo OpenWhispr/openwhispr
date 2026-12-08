@@ -6,13 +6,17 @@ const path = require("path");
 const fs = require("fs");
 const os = require("os");
 const debugLogger = require("./debugLogger");
+const { getUserTempDir } = require("./safeTempDir");
 const { getLinuxSessionInfo } = require("./linuxSession");
 const { getCosmicActiveAppId } = require("./cosmicToplevel");
+const { PRIVACY_SETTINGS_URL, usesAppControlPicker } = require("./macAppControl");
+const { queryPostEventAccess } = require("./settingsWindowState");
 
 const CACHE_TTL_MS = 30000;
 
-// isTrustedAccessibilityClient() is a cheap synchronous syscall, so the cache
-// only exists to debounce the dialog shown on denial.
+// isTrustedAccessibilityClient() is a cheap synchronous syscall (the macOS 27.3
+// input-posting check behind it spawns a short-lived helper), so the cache only
+// exists to debounce the dialog shown on denial.
 const ACCESSIBILITY_CHECK_TTL_MS = 5000;
 
 function pasteCancelledError() {
@@ -22,7 +26,6 @@ function pasteCancelledError() {
 const PASTE_DELAYS = {
   darwin: 120,
   win32_fast: 10,
-  win32_nircmd: 30,
   win32_pwsh: 40,
   linux: 50,
 };
@@ -51,7 +54,6 @@ const RESTORE_DELAYS = {
   // transient marker) can't trigger a restore before the target pastes.
   darwin_after_read: 50,
   darwin: 450,
-  win32_nircmd: 500,
   win32_pwsh: 500,
   linux: 800,
   linux_kde_wayland: 1200,
@@ -132,17 +134,16 @@ function writeClipboardInRenderer(webContents, text) {
 // write killed early holds the paste back, so it gets the other clipboard tools' 200 ms.
 const WL_COPY_TIMEOUT_MS = 200;
 
-// Linux refuses a single argument of 128 KiB or more (MAX_ARG_STRLEN). Reading stdin
-// costs wl-copy a temp file and a `cat`, so only text that long goes that way, typed so
-// wl-copy doesn't run xdg-mime to sniff it.
-const MAX_ARG_BYTES = 128 * 1024;
-
+// The text goes on stdin, never in the arguments: every account on the machine can
+// read /proc/<pid>/cmdline, and wl-copy's forked child keeps its arguments for as long
+// as it owns the selection (Linux also refuses one of 128 KiB or more). Typed, so
+// wl-copy doesn't run xdg-mime to sniff it. stdout and stderr are ignored: the forked
+// child keeps them open while it owns the selection, and spawnSync would wait on a
+// pipe until the timeout killed it.
 function spawnWlCopy(flags, text) {
-  if (Buffer.byteLength(text) < MAX_ARG_BYTES) {
-    return spawnSync("wl-copy", [...flags, "--", text], { timeout: WL_COPY_TIMEOUT_MS });
-  }
   return spawnSync("wl-copy", [...flags, "--type", "text/plain"], {
     input: text,
+    stdio: ["pipe", "ignore", "ignore"],
     timeout: WL_COPY_TIMEOUT_MS,
   });
 }
@@ -150,9 +151,8 @@ function spawnWlCopy(flags, text) {
 class ClipboardManager {
   constructor() {
     this.accessibilityCache = { value: null, expiresAt: 0 };
+    this.postEventAccess = null;
     this.commandAvailabilityCache = new Map();
-    this.nircmdPath = null;
-    this.nircmdChecked = false;
     this.fastPastePath = null;
     this.fastPasteChecked = false;
     this.winFastPastePath = null;
@@ -331,7 +331,7 @@ class ClipboardManager {
   _writeClipboardTextAll(text) {
     if (this._isWayland() && this.commandExists("wl-copy")) {
       try {
-        spawnSync("wl-copy", ["--", text], { timeout: 200 });
+        spawnWlCopy([], text);
       } catch {}
     }
     if (process.platform === "linux" && this.commandExists("xclip")) {
@@ -371,48 +371,6 @@ class ClipboardManager {
       texts.push(clipboard.readText());
     } catch {}
     return [...new Set(texts.filter((text) => typeof text === "string"))];
-  }
-
-  getNircmdPath() {
-    if (this.nircmdChecked) {
-      return this.nircmdPath;
-    }
-
-    this.nircmdChecked = true;
-
-    if (process.platform !== "win32") {
-      return null;
-    }
-
-    const possiblePaths = [
-      ...(process.resourcesPath ? [path.join(process.resourcesPath, "bin", "nircmd.exe")] : []),
-      path.join(__dirname, "..", "..", "resources", "bin", "nircmd.exe"),
-      path.join(process.cwd(), "resources", "bin", "nircmd.exe"),
-    ];
-
-    for (const nircmdPath of possiblePaths) {
-      try {
-        if (fs.existsSync(nircmdPath)) {
-          this.safeLog(`✅ Found nircmd.exe at: ${nircmdPath}`);
-          this.nircmdPath = nircmdPath;
-          return nircmdPath;
-        }
-      } catch {}
-    }
-
-    this.safeLog("⚠️ nircmd.exe not found, will use PowerShell fallback");
-    return null;
-  }
-
-  getNircmdStatus() {
-    if (process.platform !== "win32") {
-      return { available: false, reason: "Not Windows" };
-    }
-    const nircmdPath = this.getNircmdPath();
-    return {
-      available: !!nircmdPath,
-      path: nircmdPath,
-    };
   }
 
   _resolveNativeBinary(binaryName, platform, cacheKeyChecked, cacheKeyPath) {
@@ -731,16 +689,21 @@ class ClipboardManager {
     if (qdbus) {
       const journalMarker = `OW_CLASS_${process.pid}`;
       try {
-        if (!this._kwinScriptPath) {
-          this._kwinScriptPath = path.join(os.tmpdir(), `kwin-active-class-${process.pid}.js`);
+        // Revalidate the private directory even when reusing a script. A temp
+        // cleaner may have removed either one since the last paste.
+        const scriptPath = path.join(getUserTempDir(), `kwin-active-class-${process.pid}.js`);
+        if (this._kwinScriptPath !== scriptPath || !fs.existsSync(scriptPath)) {
+          this._kwinScriptPath = null;
           fs.writeFileSync(
-            this._kwinScriptPath,
-            `print("${journalMarker}:" + (workspace.activeWindow ? workspace.activeWindow.resourceClass : ""))`
+            scriptPath,
+            `print("${journalMarker}:" + (workspace.activeWindow ? workspace.activeWindow.resourceClass : ""))`,
+            { mode: 0o600 }
           );
+          this._kwinScriptPath = scriptPath;
         }
         const loadResult = spawnSync(
           qdbus,
-          ["org.kde.KWin", "/Scripting", "loadScript", this._kwinScriptPath],
+          ["org.kde.KWin", "/Scripting", "loadScript", scriptPath],
           { timeout: 1000, stdio: "pipe" }
         );
         if (loadResult.status === 0) {
@@ -1204,13 +1167,7 @@ class ClipboardManager {
           method = pasteResult?.method || method;
         }
       } else if (platform === "win32") {
-        const winFastPaste = this.resolveWindowsFastPasteBinary();
-        if (winFastPaste) {
-          method = "sendinput";
-        } else {
-          const nircmdPath = this.getNircmdPath();
-          method = nircmdPath ? "nircmd" : "powershell";
-        }
+        method = this.resolveWindowsFastPasteBinary() ? "sendinput" : "powershell";
         pasteResult = await this.pasteWindows(originalClipboard, {
           ...options,
           expectedClipboardText: text,
@@ -1401,10 +1358,10 @@ class ClipboardManager {
                 "Paste could not resolve the active keyboard layout. Text is copied to clipboard - please paste manually with Cmd+V."
               )
             );
-          } else if (useFastPaste) {
+          } else if (useFastPaste && this.canPasteWithOsascript()) {
             this.safeLog(
               code === 2
-                ? "CGEvent binary lacks accessibility trust, falling back to osascript"
+                ? "CGEvent binary lacks permission to post input, falling back to osascript"
                 : `CGEvent paste failed (code ${code}), falling back to osascript`,
               { stderr: errorOutput.trim() }
             );
@@ -1413,6 +1370,7 @@ class ClipboardManager {
             this.fastPastePath = null;
             this.pasteMacOSWithOsascript(originalClipboard, options).then(resolve).catch(reject);
           } else {
+            if (useFastPaste) keepTranscript();
             this.accessibilityCache = { value: null, expiresAt: 0 };
             const stderr = errorOutput.trim();
             const errorMsg = `Paste failed (code ${code}${stderr ? `: ${stderr}` : ""}). Text is copied to clipboard - please paste manually with Cmd+V.`;
@@ -1430,13 +1388,14 @@ class ClipboardManager {
             return;
           }
           if (options.isCancelled?.()) return reject(pasteCancelledError());
-          if (useFastPaste) {
+          if (useFastPaste && this.canPasteWithOsascript()) {
             keepTranscript();
             this.safeLog("CGEvent paste error, falling back to osascript");
             this.fastPasteChecked = true;
             this.fastPastePath = null;
             this.pasteMacOSWithOsascript(originalClipboard, options).then(resolve).catch(reject);
           } else {
+            if (useFastPaste) keepTranscript();
             const errorMsg = `Paste command failed: ${error.message}. Text is copied to clipboard - please paste manually with Cmd+V.`;
             reject(new Error(errorMsg));
           }
@@ -1546,7 +1505,7 @@ class ClipboardManager {
       return this.pasteWithFastPaste(fastPastePath, originalClipboard, options);
     }
 
-    return this.pasteWithNircmdOrPowerShell(originalClipboard, options);
+    return this.pasteWithPowerShell(originalClipboard, options);
   }
 
   async pasteWithFastPaste(fastPastePath, originalClipboard, options = {}) {
@@ -1602,7 +1561,7 @@ class ClipboardManager {
             if (originalClipboard != null) {
               resolve({
                 restoreComplete: this._restoreClipboardAfterDelay(originalClipboard, {
-                  delayMs: RESTORE_DELAYS.win32_nircmd,
+                  delayMs: RESTORE_DELAYS.win32_pwsh,
                   expectedText: options.expectedClipboardText,
                 }),
               });
@@ -1612,100 +1571,9 @@ class ClipboardManager {
           } else {
             if (options.isCancelled?.()) return reject(pasteCancelledError());
             this.safeLog(
-              `❌ Windows fast-paste failed (code ${code}), falling back to nircmd/PowerShell`,
+              `❌ Windows fast-paste failed (code ${code}), falling back to PowerShell`,
               { elapsedMs: elapsed, stderr: stderrData.trim() }
             );
-            this.pasteWithNircmdOrPowerShell(originalClipboard, options)
-              .then(resolve)
-              .catch(reject);
-          }
-        });
-
-        pasteProcess.on("error", (error) => {
-          if (hasTimedOut) return;
-          clearTimeout(timeoutId);
-          if (options.isCancelled?.()) return reject(pasteCancelledError());
-          this.safeLog("❌ Windows fast-paste error, falling back to nircmd/PowerShell", {
-            elapsedMs: Date.now() - startTime,
-            error: error.message,
-          });
-          this.pasteWithNircmdOrPowerShell(originalClipboard, options).then(resolve).catch(reject);
-        });
-
-        const timeoutId = setTimeout(() => {
-          hasTimedOut = true;
-          this.safeLog("⏱️ Windows fast-paste timeout, falling back to nircmd/PowerShell");
-          killProcess(pasteProcess, "SIGKILL");
-          pasteProcess.removeAllListeners();
-          if (options.isCancelled?.()) return reject(pasteCancelledError());
-          this.pasteWithNircmdOrPowerShell(originalClipboard, options).then(resolve).catch(reject);
-        }, 2000);
-      }, PASTE_DELAYS.win32_fast);
-    });
-  }
-
-  async pasteWithNircmdOrPowerShell(originalClipboard, options = {}) {
-    const nircmdPath = this.getNircmdPath();
-    if (nircmdPath) {
-      return this.pasteWithNircmd(nircmdPath, originalClipboard, options);
-    }
-    return this.pasteWithPowerShell(originalClipboard, options);
-  }
-
-  async pasteWithNircmd(nircmdPath, originalClipboard, options = {}) {
-    return new Promise((resolve, reject) => {
-      const pasteDelay = PASTE_DELAYS.win32_nircmd;
-      const restoreDelay = RESTORE_DELAYS.win32_nircmd;
-
-      setTimeout(async () => {
-        try {
-          if (options.validateTarget) await this._validatePasteTarget(options);
-          if (options.isCancelled?.()) throw pasteCancelledError();
-        } catch (error) {
-          return reject(error);
-        }
-        let hasTimedOut = false;
-        const startTime = Date.now();
-
-        this.safeLog(`⚡ nircmd paste starting (delay: ${pasteDelay}ms)`);
-
-        const pasteProcess = spawn(nircmdPath, ["sendkeypress", "ctrl+v"], {
-          windowsHide: true,
-        });
-
-        let errorOutput = "";
-
-        pasteProcess.stderr.on("data", (data) => {
-          errorOutput += data.toString();
-        });
-
-        pasteProcess.on("close", (code) => {
-          if (hasTimedOut) return;
-          clearTimeout(timeoutId);
-
-          const elapsed = Date.now() - startTime;
-
-          if (code === 0) {
-            this.safeLog(`✅ nircmd paste success`, {
-              elapsedMs: elapsed,
-              restoreDelayMs: restoreDelay,
-            });
-            if (originalClipboard != null) {
-              resolve({
-                restoreComplete: this._restoreClipboardAfterDelay(originalClipboard, {
-                  delayMs: restoreDelay,
-                  expectedText: options.expectedClipboardText,
-                }),
-              });
-            } else {
-              resolve({ restoreComplete: Promise.resolve() });
-            }
-          } else {
-            if (options.isCancelled?.()) return reject(pasteCancelledError());
-            this.safeLog(`❌ nircmd failed (code ${code}), falling back to PowerShell`, {
-              elapsedMs: elapsed,
-              stderr: errorOutput,
-            });
             this.pasteWithPowerShell(originalClipboard, options).then(resolve).catch(reject);
           }
         });
@@ -1714,9 +1582,8 @@ class ClipboardManager {
           if (hasTimedOut) return;
           clearTimeout(timeoutId);
           if (options.isCancelled?.()) return reject(pasteCancelledError());
-          const elapsed = Date.now() - startTime;
-          this.safeLog(`❌ nircmd error, falling back to PowerShell`, {
-            elapsedMs: elapsed,
+          this.safeLog("❌ Windows fast-paste error, falling back to PowerShell", {
+            elapsedMs: Date.now() - startTime,
             error: error.message,
           });
           this.pasteWithPowerShell(originalClipboard, options).then(resolve).catch(reject);
@@ -1724,14 +1591,13 @@ class ClipboardManager {
 
         const timeoutId = setTimeout(() => {
           hasTimedOut = true;
-          const elapsed = Date.now() - startTime;
-          this.safeLog(`⏱️ nircmd timeout, falling back to PowerShell`, { elapsedMs: elapsed });
+          this.safeLog("⏱️ Windows fast-paste timeout, falling back to PowerShell");
           killProcess(pasteProcess, "SIGKILL");
           pasteProcess.removeAllListeners();
           if (options.isCancelled?.()) return reject(pasteCancelledError());
           this.pasteWithPowerShell(originalClipboard, options).then(resolve).catch(reject);
         }, 2000);
-      }, pasteDelay);
+      }, PASTE_DELAYS.win32_fast);
     });
   }
 
@@ -2446,6 +2312,11 @@ class ClipboardManager {
           let stderr = "";
           let stdout = "";
 
+          if (tool.input !== undefined) {
+            proc.stdin?.on("error", () => {});
+            proc.stdin?.end(tool.input);
+          }
+
           proc.stderr?.on("data", (data) => {
             stderr += data.toString();
           });
@@ -2547,13 +2418,14 @@ class ClipboardManager {
         "clipboard"
       );
       this.safeLog("🔄 Trying xdotool type fallback for terminal...");
+      // On stdin, not in the arguments, which every account can read in /proc/<pid>/cmdline.
       const textToType = clipboard.readText();
       const typeArgs = targetWindowId
-        ? ["windowactivate", "--sync", targetWindowId, "type", "--clearmodifiers", "--", textToType]
-        : ["type", "--clearmodifiers", "--", textToType];
+        ? ["windowactivate", "--sync", targetWindowId, "type", "--clearmodifiers", "--file", "-"]
+        : ["type", "--clearmodifiers", "--file", "-"];
 
       try {
-        const pasteResult = await pasteWith({ cmd: "xdotool", args: typeArgs });
+        const pasteResult = await pasteWith({ cmd: "xdotool", args: typeArgs, input: textToType });
         this.safeLog("✅ Paste successful using xdotool type fallback");
         debugLogger.info("Terminal paste successful via xdotool type", {}, "clipboard");
         return { method: "xdotool-type", ...pasteResult };
@@ -2630,6 +2502,29 @@ class ClipboardManager {
     throw err;
   }
 
+  requestPostEventAccess() {
+    return queryPostEventAccess(true);
+  }
+
+  async hasPostEventAccess() {
+    let access = await queryPostEventAccess(false);
+    // The first spawn after launch is the slow one and has no earlier verdict
+    // to fall back on, so it gets a second try before reading as "not granted".
+    if (access === null && this.postEventAccess === null) {
+      access = await queryPostEventAccess(false);
+    }
+    // A helper that could not answer keeps the last known verdict, so a slow
+    // spawn does not turn a granted paste into a clipboard-only one.
+    if (access !== null) this.postEventAccess = access;
+    return this.postEventAccess === true;
+  }
+
+  // System Events keystrokes need assistive access; on macOS 27.3 a grant made
+  // through the app picker covers input posting only.
+  canPasteWithOsascript() {
+    return !usesAppControlPicker() || systemPreferences.isTrustedAccessibilityClient(false);
+  }
+
   async checkAccessibilityPermissions(silent = false) {
     if (process.platform !== "darwin") return true;
 
@@ -2640,7 +2535,9 @@ class ClipboardManager {
       }
     }
 
-    const allowed = systemPreferences.isTrustedAccessibilityClient(false);
+    const allowed =
+      systemPreferences.isTrustedAccessibilityClient(false) ||
+      (usesAppControlPicker() && (await this.hasPostEventAccess()));
 
     if (!silent) {
       this.accessibilityCache = {
@@ -2663,7 +2560,11 @@ class ClipboardManager {
       testError.includes("(-25006)");
 
     let dialogMessage;
-    if (isStuckPermission) {
+    if (usesAppControlPicker()) {
+      dialogMessage = `To enable automatic pasting, select OpenWhispr in Privacy & Security → System & App Protection Override. Without permission, you can paste the copied text with Command-V.
+
+Would you like to open System Settings now?`;
+    } else if (isStuckPermission) {
       dialogMessage = `🔒 OpenWhispr needs Accessibility permissions, but it looks like you may have OLD PERMISSIONS from a previous version.
 
 ❗ COMMON ISSUE: If you've rebuilt/reinstalled OpenWhispr, the old permissions may be "stuck" and preventing new ones.
@@ -2715,8 +2616,16 @@ Would you like to open System Settings now?`;
   }
 
   openSystemSettings() {
+    const useAppPicker = usesAppControlPicker();
     const settingsCommands = [
-      ["open", ["x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]],
+      [
+        "open",
+        [
+          useAppPicker
+            ? PRIVACY_SETTINGS_URL
+            : "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+        ],
+      ],
       ["open", ["-b", "com.apple.systempreferences"]],
       ["open", ["/System/Library/PreferencePanes/Security.prefPane"]],
     ];
@@ -2736,6 +2645,8 @@ Would you like to open System Settings now?`;
           if (settingsCode !== 0) {
             commandIndex++;
             tryNextCommand();
+          } else if (useAppPicker) {
+            void this.requestPostEventAccess();
           }
         });
       } else {
@@ -2863,7 +2774,7 @@ Would you like to open System Settings now?`;
       }
     }
 
-    let method = null;
+    let method;
     if (!isWayland) {
       method = nativeBinaryUsable ? "xtest" : tools[0] || null;
     } else if (hasWtype && isWlroots) {

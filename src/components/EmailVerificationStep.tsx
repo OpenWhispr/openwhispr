@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { OPENWHISPR_API_URL } from "../config/constants";
-import { authClient } from "../lib/auth";
+import { authClient, refreshSession } from "../lib/auth";
 import { Button } from "./ui/button";
 import { CircleCheck, Loader, Loader2, MailCheck, RefreshCw } from "./icons";
 import { CompactOnboardingFrame } from "./onboarding/OnboardingShell";
@@ -65,6 +65,8 @@ export default function EmailVerificationStep({
           if (data.verified) {
             setVerified(true);
             if (pollRef.current) clearInterval(pollRef.current);
+            // The session still holds the unverified user it read at sign-up.
+            refreshSession();
           }
         } else if (res.status === 401 || res.status === 400) {
           if (pollRef.current) clearInterval(pollRef.current);
@@ -150,8 +152,8 @@ export default function EmailVerificationStep({
         </div>
 
         {error && (
-          <div className="mt-5 rounded-xl border border-destructive/20 bg-destructive/5 px-3 py-2">
-            <p className="text-xs leading-snug text-destructive">{error}</p>
+          <div className="mt-5 rounded-xl border border-red-solid/20 bg-red-solid/5 px-3 py-2">
+            <p className="text-xs leading-snug text-red">{error}</p>
           </div>
         )}
 
@@ -166,7 +168,7 @@ export default function EmailVerificationStep({
               size="sm"
               onClick={handleResend}
               disabled={resendCooldown > 0 || isResending}
-              className="text-muted-foreground"
+              className="text-secondary"
             >
               {isResending ? (
                 <Loader2 className="size-3.5 animate-spin" />
@@ -182,7 +184,7 @@ export default function EmailVerificationStep({
               variant="ghost"
               size="sm"
               onClick={onBack}
-              className="text-muted-foreground"
+              className="text-secondary"
             >
               {t("emailVerification.backToSignIn")}
             </Button>

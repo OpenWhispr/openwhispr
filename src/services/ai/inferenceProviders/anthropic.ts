@@ -3,6 +3,7 @@ import { getCloudModel } from "../../../models/ModelRegistry";
 import { wrapCleanupTranscript } from "../../../config/prompts";
 import logger from "../../../utils/logger";
 import { errorFromIpcResult } from "../../../helpers/ipcErrorFields";
+import * as settingsStore from "../../../stores/settingsStore";
 
 export const anthropicProvider: InferenceProvider = {
   id: "anthropic",
@@ -12,12 +13,16 @@ export const anthropicProvider: InferenceProvider = {
       throw new Error("Anthropic reasoning is not available in this environment");
     }
 
+    const wait = settingsStore.waitForSecretPublication as
+      ((storeKey: string) => Promise<void>) | undefined;
+    await wait?.("anthropicApiKey");
+
     logger.logReasoning("ANTHROPIC_START", { model, agentName, environment: "browser" });
     const startTime = Date.now();
 
     logger.logReasoning("ANTHROPIC_IPC_CALL", { model, textLength: text.length });
 
-    const systemPrompt = config.systemPrompt || ctx.getSystemPrompt(agentName, config.toneStyle);
+    const systemPrompt = config.systemPrompt || ctx.getSystemPrompt(agentName, config);
     const userContent = config.systemPrompt ? text : wrapCleanupTranscript(text);
     // Claude models from Opus 4.7 onward reject `temperature` with a 400, so
     // unknown models default to omitting it, which every model accepts.
