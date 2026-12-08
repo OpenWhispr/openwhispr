@@ -143,3 +143,83 @@ test("segments the stop added are written after it, once the early write has lan
 
   assert.deepEqual(events, ["persist:hello", "stop", "persist:hello|world"]);
 });
+
+test("retracting every captured segment during stop clears the note without serializing []", async () => {
+  const { persistFinalTranscriptAroundStop } = await load();
+  const events = [];
+  const captured = [segment("a", "echo")];
+  let current = captured;
+
+  await persistFinalTranscriptAroundStop({
+    segments: captured,
+    settledSegments: () => current,
+    seedLength: () => 0,
+    serializeSegments: (segments) => {
+      if (segments.length === 0) throw new Error("must not serialize an empty segment list");
+      return serialize(segments);
+    },
+    persist: async (transcript) => {
+      events.push(`persist:${transcript}`);
+    },
+    stop: async () => {
+      events.push("stop");
+      current = [];
+    },
+    fallbackTranscript: () => "",
+  });
+
+  assert.deepEqual(events, ["persist:echo", "stop", "persist:"]);
+});
+
+test("adding and retracting a segment during stop on an empty note writes nothing", async () => {
+  const { persistFinalTranscriptAroundStop } = await load();
+  const events = [];
+  const initial = [];
+  let current = initial;
+
+  await persistFinalTranscriptAroundStop({
+    segments: initial,
+    settledSegments: () => current,
+    seedLength: 0,
+    serializeSegments: () => {
+      throw new Error("must not serialize an empty segment list");
+    },
+    persist: async (transcript) => {
+      events.push(`persist:${transcript}`);
+    },
+    stop: async () => {
+      events.push("stop");
+      current = []; // Distinct array reference produced by add + retract
+    },
+    fallbackTranscript: () => "",
+  });
+
+  assert.deepEqual(events, ["stop"]);
+});
+
+test("retracting to seedLength when main supplies a fallback writes only the fallback after stop", async () => {
+  const { persistFinalTranscriptAroundStop } = await load();
+  const events = [];
+  const captured = [segment("a", "echo")];
+  let current = captured;
+
+  await persistFinalTranscriptAroundStop({
+    segments: captured,
+    settledSegments: () => current,
+    seedLength: 0,
+    serializeSegments: (segments) => {
+      if (segments.length === 0) throw new Error("must not serialize an empty segment list");
+      return serialize(segments);
+    },
+    persist: async (transcript) => {
+      events.push(`persist:${transcript}`);
+    },
+    stop: async () => {
+      events.push("stop");
+      current = [];
+    },
+    fallbackTranscript: () => "fallback text",
+  });
+
+  assert.deepEqual(events, ["persist:echo", "stop", "persist:fallback text"]);
+});

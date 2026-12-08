@@ -186,7 +186,6 @@ type LiveMeetingTranscriptChatProps = Omit<
   | "systemPartial"
   | "systemPartialSpeakerId"
   | "systemPartialSpeakerName"
-  | "isRecording"
   | "micMuted"
 >;
 
@@ -212,7 +211,6 @@ function LiveMeetingTranscriptChat({
   return (
     <MeetingTranscriptChat
       {...props}
-      isRecording
       segments={segments}
       micPartial={micPartial}
       systemPartial={systemPartial}
@@ -477,6 +475,10 @@ export default function NoteEditor({
     };
   }, [conflictEditorId, conflictSpaceId]);
   const [diarizedSegments, setDiarizedSegments] = useState<TranscriptSegment[] | null>(null);
+  const isLiveTranscript = isRecording || isProcessing;
+  if (isLiveTranscript && diarizedSegments !== null) {
+    setDiarizedSegments(null);
+  }
   const [speakerMappings, setSpeakerMappings] = useState<Record<string, string>>({});
   const [speakerProfiles, setSpeakerProfiles] = useState<
     Array<{ id: number; display_name: string; email: string | null }>
@@ -533,7 +535,7 @@ export default function NoteEditor({
   const isActionRunning = actionProcessingState === "processing";
   const hasNoteMaterial = !!note.content.trim() || hasMeetingTranscript;
   const canRunTemplate =
-    !!onRunNoteAction && !!noteTemplate && canEditNote && !isRecording && hasNoteMaterial;
+    !!onRunNoteAction && !!noteTemplate && canEditNote && !isLiveTranscript && hasNoteMaterial;
   // The AI Summary tab names the template that wrote the summary, when it still exists.
   const summaryLabel =
     noteTemplate && noteTemplate.client_id === note.enhancement_template_id
@@ -553,7 +555,7 @@ export default function NoteEditor({
       hasTranscriptSegments: hasNoteMaterial,
       hasSummary: !!enhancement,
       canEdit: canEditNote,
-      isProcessingAction: actionProcessingState === "processing",
+      isProcessingAction: isProcessing || actionProcessingState === "processing",
     });
 
   const knownSpeakers = useMemo(
@@ -768,7 +770,9 @@ export default function NoteEditor({
       profileName = displayName
     ): Promise<void> => {
       markNoteEdited(note.id);
-      const segments = isRecording ? useMeetingRecordingStore.getState().segments : displaySegments;
+      const segments = isLiveTranscript
+        ? useMeetingRecordingStore.getState().segments
+        : displaySegments;
       const hasOtherRecorders = segments.some((segment) => segment.recorderName);
       const scopeSelfSpeaker = speakerId === "you" && hasOtherRecorders;
       displayName = resolveSpeakerAssignmentName(
@@ -790,7 +794,7 @@ export default function NoteEditor({
         );
       }
 
-      if (isRecording) {
+      if (isLiveTranscript) {
         onLiveSpeakerLock?.(speakerId, displayName, recorderName);
         refreshSpeakerProfiles();
         return;
@@ -807,7 +811,7 @@ export default function NoteEditor({
             })
           : s
       );
-      await persistDisplaySegments(currentSegments, !!diarizedSegments || !isRecording);
+      await persistDisplaySegments(currentSegments, !!diarizedSegments || !isLiveTranscript);
 
       refreshSpeakerProfiles();
     },
@@ -817,7 +821,7 @@ export default function NoteEditor({
       user,
       recordedByUser,
       t,
-      isRecording,
+      isLiveTranscript,
       note.id,
       onLiveSpeakerLock,
       persistDisplaySegments,
@@ -847,6 +851,7 @@ export default function NoteEditor({
 
   const handleDismissSuggestion = useCallback(
     async (speakerId: string): Promise<void> => {
+      if (isLiveTranscript) return;
       markNoteEdited(note.id);
       const currentSegments = displaySegments.map((s) =>
         s.speaker === speakerId
@@ -856,15 +861,17 @@ export default function NoteEditor({
             })
           : s
       );
-      await persistDisplaySegments(currentSegments, !!diarizedSegments || !isRecording);
+      await persistDisplaySegments(currentSegments, !!diarizedSegments || !isLiveTranscript);
     },
-    [note.id, displaySegments, diarizedSegments, isRecording, persistDisplaySegments]
+    [note.id, displaySegments, diarizedSegments, isLiveTranscript, persistDisplaySegments]
   );
 
   const [selectedSegmentIds, setSelectedSegmentIds] = useState<Set<string>>(new Set());
   const [selectionNoteId, setSelectionNoteId] = useState(note.id);
   if (selectionNoteId !== note.id) {
     setSelectionNoteId(note.id);
+    setSelectedSegmentIds(new Set());
+  } else if (isLiveTranscript && selectedSegmentIds.size > 0) {
     setSelectedSegmentIds(new Set());
   }
 
@@ -1034,7 +1041,7 @@ export default function NoteEditor({
     [chatMode, closeChat, handleChatAction, onRunNoteAction]
   );
   const offersActions =
-    !isRecording &&
+    !isLiveTranscript &&
     canEditNote &&
     !(viewMode === "transcript" && !hasMeetingTranscript && !hasChatSegments);
   // A summary action waits for a run already writing the summary; a chat action
@@ -1587,9 +1594,10 @@ export default function NoteEditor({
         />
         <div className="flex-1 relative min-h-0">
           <div ref={contentScrollRef} className="h-full overflow-y-auto">
-            {viewMode === "transcript" && (hasChatSegments || isRecording) ? (
-              isRecording ? (
+            {viewMode === "transcript" && (hasChatSegments || isLiveTranscript) ? (
+              isLiveTranscript ? (
                 <LiveMeetingTranscriptChat
+                  isRecording={isRecording}
                   recorderLabel={recorderLabel}
                   contentClassName={PAGE_CONTENT_WIDTH_CLASS}
                   speakerMappings={speakerMappings}
@@ -1695,7 +1703,7 @@ export default function NoteEditor({
               background: "linear-gradient(to bottom, transparent, var(--color-background))",
             }}
           />
-          {!isRecording && selectedSegmentIds.size > 0 && (
+          {!isLiveTranscript && selectedSegmentIds.size > 0 && (
             <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-20 pointer-events-auto">
               <SelectionBar
                 onClear={handleClearSelection}
@@ -1711,7 +1719,7 @@ export default function NoteEditor({
             </div>
           )}
           <NoteBottomBar
-            isRecording={isRecording}
+            isRecording={isLiveTranscript}
             draftText={chatDraft}
             onDraftChange={setChatDraft}
             onAskSubmit={handleAskSubmit}
@@ -1761,7 +1769,7 @@ export default function NoteEditor({
             }
             footnote={
               viewMode === "transcript" &&
-              (hasChatSegments || isRecording) && (
+              (hasChatSegments || isLiveTranscript) && (
                 <>
                   <ShieldCheck size={10} className="shrink-0" />
                   <span>{t("notes.speaker.consentNotice")}</span>

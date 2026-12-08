@@ -23,7 +23,7 @@ export async function persistFinalTranscriptAroundStop<T>({
   segments: TranscriptSegment[];
   // The same array as `segments` when the stop changed nothing.
   settledSegments: () => TranscriptSegment[];
-  seedLength: number;
+  seedLength: number | (() => number);
   serializeSegments: (segments: TranscriptSegment[]) => string;
   persist: (transcript: string) => Promise<void>;
   stop: () => Promise<T>;
@@ -37,12 +37,20 @@ export async function persistFinalTranscriptAroundStop<T>({
     await segmentWrite;
   }
   const settled = settledSegments();
-  if (settled !== segments) {
-    await persist(serializeSegments(settled));
-  }
-  if (settled.length === seedLength) {
+  const resolvedSeedLength = typeof seedLength === "function" ? seedLength() : seedLength;
+  if (settled.length === resolvedSeedLength) {
     const fallback = fallbackTranscript();
-    if (fallback) await persist(fallback);
+    if (fallback) {
+      await persist(fallback);
+      return result;
+    }
+  }
+  if (settled !== segments) {
+    if (settled.length > 0) {
+      await persist(serializeSegments(settled));
+    } else if (segments.length > 0) {
+      await persist("");
+    }
   }
   return result;
 }
