@@ -47,6 +47,7 @@ import {
 } from "../stores/settingsStore";
 import {
   filterByokProviderOptionsByPolicy,
+  isModeAllowedByPolicy,
   isProviderAllowedByPolicy,
   isLocalModelAllowedByPolicy,
   localModelRowRefusal,
@@ -55,6 +56,10 @@ import {
   type TranscriptionPolicyContext,
 } from "../stores/policyRules";
 import { usePolicyStore } from "../stores/policyStore";
+import {
+  getManagedScopeResolution,
+  useEnterpriseIdentityStore,
+} from "../stores/enterpriseIdentityStore";
 import { isByokTranscriptionModelAllowed } from "../services/managedTranscription";
 import {
   useAssemblyAiDictationCleanup,
@@ -99,6 +104,72 @@ interface LocalModel {
 
 function hasModelFiles(model: LocalModel): boolean {
   return Boolean(model.downloaded || model.filesPresent);
+}
+
+function captureTranscriptionSelectionLease(context: TranscriptionPolicyContext) {
+  const readSelection = () => {
+    const state = useSettingsStore.getState();
+    if (context === "meeting") {
+      return {
+        mode: state.meetingTranscriptionMode,
+        useLocal: state.meetingUseLocalWhisper,
+        provider: state.meetingLocalTranscriptionProvider,
+        whisperModel: state.meetingWhisperModel,
+        parakeetModel: state.meetingParakeetModel,
+        cohereModel: state.meetingCohereModel,
+        enterpriseSetupMode: state.enterpriseTranscriptionSetupMode,
+      };
+    }
+    if (context === "upload") {
+      return {
+        mode: state.uploadTranscriptionMode,
+        useLocal: state.uploadUseLocalWhisper,
+        provider: state.uploadLocalTranscriptionProvider,
+        whisperModel: state.uploadWhisperModel,
+        parakeetModel: state.uploadParakeetModel,
+        cohereModel: state.uploadCohereModel,
+        enterpriseSetupMode: state.enterpriseTranscriptionSetupMode,
+      };
+    }
+    return {
+      mode: state.transcriptionMode,
+      useLocal: state.useLocalWhisper,
+      provider: state.localTranscriptionProvider,
+      whisperModel: state.whisperModel,
+      parakeetModel: state.parakeetModel,
+      cohereModel: state.cohereModel,
+      enterpriseSetupMode: state.enterpriseTranscriptionSetupMode,
+    };
+  };
+  const snapshot = () => JSON.stringify(readSelection());
+  const operation = context === "meeting" ? "realtime" : "batch";
+  const allowed = () =>
+    getManagedScopeResolution(
+      "transcription",
+      useSettingsStore.getState().enterpriseTranscriptionSetupMode,
+      operation
+    ).kind === "manual" &&
+    isModeAllowedByPolicy(usePolicyStore.getState(), "transcription", "local");
+  const initial = snapshot();
+  const initialSelection = readSelection();
+  let current = initialSelection.mode === "local" && allowed();
+  const unsubscribeSettings = useSettingsStore.subscribe(() => {
+    if (snapshot() !== initial) current = false;
+  });
+  const unsubscribePolicy = usePolicyStore.subscribe(() => {
+    if (!allowed()) current = false;
+  });
+  const unsubscribeIdentity = useEnterpriseIdentityStore.subscribe(() => {
+    if (!allowed()) current = false;
+  });
+  return {
+    isCurrent: () => current && snapshot() === initial && allowed(),
+    release: () => {
+      unsubscribeSettings();
+      unsubscribePolicy();
+      unsubscribeIdentity();
+    },
+  };
 }
 
 interface LocalModelCardProps {
@@ -161,8 +232,6 @@ function LocalModelCard({
 
   return (
     <div
-      onClick={handleClick}
-      aria-disabled={(!filesPresent && (policyBlocked || unavailable)) || undefined}
       title={
         policyBlocked
           ? t(policyRefusal?.hintKey ?? "models.policy.modelBlocked")
@@ -174,7 +243,16 @@ function LocalModelCard({
         isSelected ? cardStyles.modelCard.selected : cardStyles.modelCard.default
       } ${isDownloaded && !isSelected && !policyBlocked && !unavailable ? "cursor-pointer" : ""}`}
     >
-      <div className="flex items-center gap-1.5 p-2">
+      <button
+        type="button"
+        aria-label={name}
+        aria-pressed={isSelected}
+        aria-disabled={policyBlocked || unavailable || undefined}
+        disabled={!isDownloaded}
+        onClick={handleClick}
+        className="absolute inset-0 w-full rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-solid"
+      />
+      <div className="flex items-center gap-1.5 p-2 pointer-events-none">
         <div className="shrink-0">
           {isDownloaded ? (
             <div
@@ -212,7 +290,7 @@ function LocalModelCard({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="relative z-10 pointer-events-none flex items-center gap-1.5 shrink-0">
           {filesPresent && !isDownloading ? (
             <>
               {isSelected && !policyBlocked && !unavailable && (
@@ -228,7 +306,7 @@ function LocalModelCard({
                 aria-label={t("common.delete")}
                 size="icon"
                 variant="ghost"
-                className={`size-6 text-secondary/70 hover:text-red-solid ${policyBlocked || unavailable ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"} transition-[color,opacity,transform] active:scale-95`}
+                className={`pointer-events-auto size-6 text-secondary/70 hover:text-red-solid ${policyBlocked || unavailable ? "" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"} transition-[color,opacity,transform] active:scale-95`}
               >
                 <Trash2 size={12} />
               </Button>
@@ -242,7 +320,7 @@ function LocalModelCard({
               disabled={isCancelling || isInstalling}
               size="sm"
               variant="outline"
-              className="h-6 px-2.5 text-xs text-red border-red-solid/25 hover:bg-red-solid/8 dark:hover:bg-red-solid/10"
+              className="pointer-events-auto h-6 px-2.5 text-xs text-red border-red-solid/25 hover:bg-red-solid/8 dark:hover:bg-red-solid/10"
             >
               <X size={11} className="me-0.5" />
               {isCancelling ? "..." : t("common.cancel")}
@@ -255,7 +333,7 @@ function LocalModelCard({
               }}
               size="sm"
               variant="default"
-              className="h-6 px-2.5 text-xs"
+              className="pointer-events-auto h-6 px-2.5 text-xs"
             >
               <Download size={11} className="me-1" />
               {t("common.download")}
@@ -272,7 +350,7 @@ function LocalModelCard({
             event.stopPropagation();
             createExternalLinkHandler(modelCardUrl)(event);
           }}
-          className="inline-block ms-7 mb-2 text-xs text-secondary underline underline-offset-2 hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+          className="relative z-10 inline-block ms-7 mb-2 text-xs text-secondary underline underline-offset-2 hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
         >
           {t("transcription.modelCard")}
         </a>
@@ -649,6 +727,8 @@ export default function TranscriptionModelPicker({
   const [gpuActivating, setGpuActivating] = useState(false);
   // Live truth from the running server; "active" is never inferred from a download
   const [gpuActive, setGpuActive] = useState(false);
+  const visible = usePanelVisible();
+  const gpuRequests = useRef({ status: 0, pack: 0, action: 0, fallback: 0 });
   const gpuBackendName = gpuBackend === "cuda" ? "CUDA" : "Vulkan";
   const gpuRemoveFailureBody = gpuRemoveFailure && (
     <>
@@ -720,12 +800,18 @@ export default function TranscriptionModelPicker({
   const parakeetModelsLoadQueueRef = useRef<Promise<void>>(Promise.resolve());
   const loadLocalModelsRef = useRef<(() => Promise<void>) | null>(null);
   const loadParakeetModelsRef = useRef<(() => Promise<void>) | null>(null);
-  const selectedLocalModelRef = useRef(selectedLocalModel);
+  const localModelsRequestRef = useRef(0);
+  const parakeetModelsRequestRef = useRef(0);
+  const selectionOwnerRef = useRef<{
+    model: string;
+    provider: string;
+    context: TranscriptionPolicyContext;
+  } | null>(null);
   const onLocalModelSelectRef = useRef(onLocalModelSelect);
 
   const { confirmDialog, showConfirmDialog, hideConfirmDialog } = useDialogs();
   const colorScheme: ColorScheme = variant === "settings" ? "purple" : "blue";
-  const styles = useMemo(() => MODEL_PICKER_COLORS[colorScheme], [colorScheme]);
+  const styles = MODEL_PICKER_COLORS[colorScheme];
   const policyState = usePolicySnapshot();
   const assemblyAiCleanup = useAssemblyAiDictationCleanup();
   const cleanupEnabled = useSettingsStore((state) => state.useCleanupModel);
@@ -794,68 +880,105 @@ export default function TranscriptionModelPicker({
   }, [localModels, parakeetCapability, parakeetModels, policyRestricted, policyState, t]);
 
   useEffect(() => {
-    selectedLocalModelRef.current = selectedLocalModel;
-  }, [selectedLocalModel]);
+    selectionOwnerRef.current = {
+      model: selectedLocalModel,
+      provider: selectedLocalProvider,
+      context: transcriptionContext,
+    };
+    return () => {
+      selectionOwnerRef.current = null;
+    };
+  }, [selectedLocalModel, selectedLocalProvider, transcriptionContext]);
   useEffect(() => {
     onLocalModelSelectRef.current = onLocalModelSelect;
   }, [onLocalModelSelect]);
 
-  const validateAndSelectModel = useCallback((loadedModels: LocalModel[]) => {
-    const current = selectedLocalModelRef.current;
+  const validateAndSelectModel = useCallback((loadedModels: LocalModel[], sherpa = false) => {
+    const current = selectionOwnerRef.current;
     if (
-      !current ||
-      !isLocalModelAllowedByPolicy(usePolicyStore.getState(), "transcription", current)
+      !current?.model ||
+      current.context === "meeting" ||
+      !isLocalModelAllowedByPolicy(usePolicyStore.getState(), "transcription", current.model)
     )
       return;
+    if (sherpa ? !isSherpaLocalProvider(current.provider) : current.provider !== "whisper") return;
 
-    // The whisper list loads on a mere browse of the Whisper tab, so the
-    // committed selection can be a foreign id (a Parakeet model while nvidia
-    // is committed) — only replace ids this list owns.
-    const currentEntry = loadedModels.find((m) => m.model === current);
-    if (!currentEntry || currentEntry.success === false || currentEntry.downloaded) return;
+    // Both lists include undownloaded catalog entries. Only an explicit missing
+    // entry proves deletion; browsing another backend must not change selection.
+    const currentEntry = loadedModels.find((m) => m.model === current.model);
+    if (!currentEntry || currentEntry.success === false || currentEntry.downloaded !== false)
+      return;
 
-    const downloaded = loadedModels.filter(
-      (m) =>
-        m.downloaded &&
-        isLocalModelAllowedByPolicy(usePolicyStore.getState(), "transcription", m.model)
+    const replacement = loadedModels.find((m) => {
+      if (
+        !m.downloaded ||
+        !isLocalModelAllowedByPolicy(usePolicyStore.getState(), "transcription", m.model)
+      ) {
+        return false;
+      }
+      if (!sherpa) return true;
+      const modelType = getRegistryData().parakeetModels[m.model]?.modelType;
+      const provider =
+        modelType === "cohere-transcribe" || modelType === "cohere-transcribe-v2"
+          ? "cohere"
+          : "nvidia";
+      return provider === current.provider;
+    });
+    onLocalModelSelectRef.current(
+      replacement?.model ?? "",
+      current.provider as LocalTranscriptionProvider
     );
-    onLocalModelSelectRef.current(downloaded[0]?.model ?? "", "whisper");
   }, []);
 
   const loadLocalModels = useCallback(() => {
+    const owner = selectionOwnerRef.current;
+    const request = ++localModelsRequestRef.current;
+    const isCurrent = () =>
+      owner !== null &&
+      owner === selectionOwnerRef.current &&
+      request === localModelsRequestRef.current;
     const load = async () => {
+      if (!isCurrent()) return;
       try {
         const result = await window.electronAPI?.listWhisperModels();
-        if (result?.success) {
+        if (isCurrent() && result?.success && Array.isArray(result.models)) {
           setLocalModels(result.models);
-          if (transcriptionContext !== "meeting") validateAndSelectModel(result.models);
-        } else setLocalModels([]);
+          validateAndSelectModel(result.models);
+        }
       } catch (error) {
         logger.error("Failed to load models", { error }, "models");
-        setLocalModels([]);
       }
     };
 
     const queuedLoad = localModelsLoadQueueRef.current.then(load);
     localModelsLoadQueueRef.current = queuedLoad;
     return queuedLoad;
-  }, [transcriptionContext, validateAndSelectModel]);
+  }, [validateAndSelectModel]);
 
   const loadParakeetModels = useCallback(() => {
+    const owner = selectionOwnerRef.current;
+    const request = ++parakeetModelsRequestRef.current;
+    const isCurrent = () =>
+      owner !== null &&
+      owner === selectionOwnerRef.current &&
+      request === parakeetModelsRequestRef.current;
     const load = async () => {
+      if (!isCurrent()) return;
       try {
         const result = await window.electronAPI?.listParakeetModels();
-        setParakeetModels(result?.success ? result.models : []);
+        if (isCurrent() && result?.success && Array.isArray(result.models)) {
+          setParakeetModels(result.models);
+          validateAndSelectModel(result.models, true);
+        }
       } catch (error) {
         logger.error("Failed to load Parakeet models", { error }, "models");
-        setParakeetModels([]);
       }
     };
 
     const queuedLoad = parakeetModelsLoadQueueRef.current.then(load);
     parakeetModelsLoadQueueRef.current = queuedLoad;
     return queuedLoad;
-  }, []);
+  }, [validateAndSelectModel]);
 
   // What runs for this tab: a blank Note Recording or Upload provider runs on the dictation
   // one, and a managed policy runs an allowed provider in place of one it refuses.
@@ -991,7 +1114,7 @@ export default function TranscriptionModelPicker({
   // family, not only the one on screen.
   const [familyInventoryLoaded, setFamilyInventoryLoaded] = useState(false);
   useEffect(() => {
-    if (!effectiveLocal || !policyRestricted) return;
+    if (!effectiveLocal || !policyRestricted || !visible) return;
     let cancelled = false;
     hasLoadedRef.current = true;
     hasLoadedParakeetRef.current = true;
@@ -1003,7 +1126,7 @@ export default function TranscriptionModelPicker({
     return () => {
       cancelled = true;
     };
-  }, [effectiveLocal, policyRestricted]);
+  }, [effectiveLocal, policyRestricted, visible]);
 
   // Tabs are browse state, so moving off a filtered one saves nothing.
   const fallbackLocalTab =
@@ -1019,10 +1142,10 @@ export default function TranscriptionModelPicker({
   useEffect(() => {
     hasLoadedRef.current = false;
     hasLoadedParakeetRef.current = false;
-  }, [registryVersion]);
+  }, [registryVersion, selectedLocalProvider, transcriptionContext]);
 
   useEffect(() => {
-    if (!effectiveLocal) return;
+    if (!effectiveLocal || !visible) return;
 
     if (internalLocalProvider === "whisper" && !hasLoadedRef.current) {
       hasLoadedRef.current = true;
@@ -1031,7 +1154,14 @@ export default function TranscriptionModelPicker({
       hasLoadedParakeetRef.current = true;
       loadParakeetModelsRef.current?.();
     }
-  }, [effectiveLocal, internalLocalProvider, registryVersion]);
+  }, [
+    effectiveLocal,
+    visible,
+    internalLocalProvider,
+    registryVersion,
+    selectedLocalProvider,
+    transcriptionContext,
+  ]);
 
   useEffect(() => {
     if (effectiveLocal) return;
@@ -1040,13 +1170,41 @@ export default function TranscriptionModelPicker({
     hasLoadedParakeetRef.current = false;
   }, [effectiveLocal]);
 
+  const visibleRef = useRef(visible);
+  const effectiveLocalRef = useRef(effectiveLocal);
+  const internalLocalProviderRef = useRef(internalLocalProvider);
+  useEffect(() => {
+    visibleRef.current = visible;
+    effectiveLocalRef.current = effectiveLocal;
+    internalLocalProviderRef.current = internalLocalProvider;
+  }, [visible, effectiveLocal, internalLocalProvider]);
+
   useEffect(() => {
     const refresh = (event: Event) => {
       const change = (event as CustomEvent<LocalModelsChange>).detail;
       // Each download hook already refreshes its family when the transfer settles.
       if (change?.action === "download") return;
-      if (!change || change.modelType === "whisper") void loadLocalModels();
-      if (!change || change.modelType === "parakeet") void loadParakeetModels();
+      const shouldLoadWhisper = !change || change.modelType === "whisper";
+      const shouldLoadParakeet = !change || change.modelType === "parakeet";
+      if (visibleRef.current && effectiveLocalRef.current) {
+        if (shouldLoadWhisper) {
+          if (internalLocalProviderRef.current === "whisper") {
+            void loadLocalModels();
+          } else {
+            hasLoadedRef.current = false;
+          }
+        }
+        if (shouldLoadParakeet) {
+          if (usesParakeetManager(internalLocalProviderRef.current)) {
+            void loadParakeetModels();
+          } else {
+            hasLoadedParakeetRef.current = false;
+          }
+        }
+      } else {
+        if (shouldLoadWhisper) hasLoadedRef.current = false;
+        if (shouldLoadParakeet) hasLoadedParakeetRef.current = false;
+      }
     };
     window.addEventListener("openwhispr-models-cleared", refresh);
     window.addEventListener(LOCAL_MODELS_CHANGED_EVENT, refresh);
@@ -1057,11 +1215,13 @@ export default function TranscriptionModelPicker({
   }, [loadLocalModels, loadParakeetModels]);
 
   const readGpuStatus = useCallback(async () => {
+    const request = ++gpuRequests.current.pack;
     try {
       const [cuda, vulkan] = await Promise.all([
         window.electronAPI?.getCudaWhisperStatus?.(),
         window.electronAPI?.getVulkanWhisperStatus?.(),
       ]);
+      if (request !== gpuRequests.current.pack) return;
       // No pack to show or offer hides the card. A re-read can land here after
       // another card removed the pack this one shows, so reset, never keep it.
       const backend = pickWhisperGpuBackend(cuda, vulkan);
@@ -1094,10 +1254,15 @@ export default function TranscriptionModelPicker({
   useEffect(() => {
     if (!effectiveLocal || internalLocalProvider !== "whisper") return;
     if (getCachedPlatform() === "darwin") return;
+    const owner = gpuRequests.current;
     readGpuStatus();
     // Retry on the fallback pop-up, or Remove on another card, changes the
     // packs or the saved failure while this card stays mounted (#1736)
-    return window.electronAPI?.onWhisperGpuStatusChanged?.(readGpuStatus);
+    const dispose = window.electronAPI?.onWhisperGpuStatusChanged?.(readGpuStatus);
+    return () => {
+      owner.pack++;
+      dispose?.();
+    };
   }, [effectiveLocal, internalLocalProvider, readGpuStatus]);
 
   useEffect(() => {
@@ -1111,17 +1276,21 @@ export default function TranscriptionModelPicker({
 
   useEffect(() => {
     if (!gpuResumedDownload || !gpuBackend) return;
+    let cancelled = false;
     const id = setInterval(async () => {
+      const request = ++gpuRequests.current.pack;
       try {
         const status =
           gpuBackend === "cuda"
             ? await window.electronAPI?.getCudaWhisperStatus?.()
             : await window.electronAPI?.getVulkanWhisperStatus?.();
-        if (!status || status.downloading) return;
+        if (cancelled || request !== gpuRequests.current.pack || !status || status.downloading)
+          return;
         setGpuResumedDownload(false);
         setGpuDownloading(false);
         setGpuDownloaded(status.downloaded);
         setGpuFailed(!!status.gpuFailed);
+        setGpuFailReason(status.gpuFailReason ?? null);
         setGpuNeedsUpdate(!!status.needsUpdate);
         if (status.downloaded) {
           setGpuRemoveFailure((prev) =>
@@ -1130,7 +1299,10 @@ export default function TranscriptionModelPicker({
         }
       } catch {}
     }, 1000);
-    return () => clearInterval(id);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
   }, [gpuResumedDownload, gpuBackend]);
 
   // Live server state: "GPU acceleration active" reflects what the server is
@@ -1138,11 +1310,21 @@ export default function TranscriptionModelPicker({
   // silently falls back to CPU). Faster poll while an activation is in flight.
   // Polls again at once when a re-read switches the card to another pack.
   useEffect(() => {
-    if (!effectiveLocal || internalLocalProvider !== "whisper" || !gpuDownloaded) return;
+    if (
+      !effectiveLocal ||
+      internalLocalProvider !== "whisper" ||
+      !gpuDownloaded ||
+      (!visible && !gpuActivating) ||
+      gpuDownloading
+    )
+      return;
+    let cancelled = false;
     const poll = () => {
+      const request = ++gpuRequests.current.status;
       window.electronAPI
         ?.whisperServerStatus?.()
         .then((status) => {
+          if (cancelled || request !== gpuRequests.current.status) return;
           setGpuActive(!!status?.gpuAccelerated);
           if (status?.gpuAccelerated) setGpuActivating(false);
         })
@@ -1150,8 +1332,19 @@ export default function TranscriptionModelPicker({
     };
     poll();
     const id = setInterval(poll, gpuActivating ? 1000 : 5000);
-    return () => clearInterval(id);
-  }, [effectiveLocal, internalLocalProvider, gpuDownloaded, gpuActivating, gpuBackend]);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [
+    effectiveLocal,
+    internalLocalProvider,
+    gpuDownloaded,
+    gpuActivating,
+    visible,
+    gpuDownloading,
+    gpuBackend,
+  ]);
 
   // Safety valve: a Vulkan cold start can take up to ~2 minutes (see #698);
   // past that the live status or a fallback notification settles the state.
@@ -1165,7 +1358,11 @@ export default function TranscriptionModelPicker({
   // saves the failure before it notifies, so the re-read shows the pack main
   // now reports in use, exactly as reopening Settings would (#1736).
   useEffect(() => {
+    const owner = gpuRequests.current;
     const onFallback = () => {
+      gpuRequests.current.status++;
+      gpuRequests.current.pack++;
+      gpuRequests.current.fallback++;
       setGpuFailed(true);
       // Never show the previous failure's reason while the new one loads
       setGpuFailReason(null);
@@ -1176,6 +1373,8 @@ export default function TranscriptionModelPicker({
     const disposeCuda = window.electronAPI?.onCudaFallbackNotification?.(onFallback);
     const disposeVulkan = window.electronAPI?.onGpuFallbackNotification?.(onFallback);
     return () => {
+      owner.action++;
+      owner.pack++;
       disposeCuda?.();
       disposeVulkan?.();
     };
@@ -1183,7 +1382,12 @@ export default function TranscriptionModelPicker({
 
   const handleGpuDownload = async () => {
     if (gpuDeletingRef.current) return;
+    const action = ++gpuRequests.current.action;
+    const fallback = gpuRequests.current.fallback;
+    gpuRequests.current.status++;
+    gpuRequests.current.pack++;
     setGpuDownloading(true);
+    setGpuResumedDownload(false);
     setGpuDownloadError(null);
     setGpuRemoveFailure(null);
     gpuDownloadCancelledRef.current = false;
@@ -1192,66 +1396,90 @@ export default function TranscriptionModelPicker({
         gpuBackend === "cuda"
           ? await window.electronAPI?.downloadCudaWhisperBinary?.()
           : await window.electronAPI?.downloadVulkanWhisperBinary?.();
+      if (action !== gpuRequests.current.action) return;
+      gpuRequests.current.status++;
+      gpuRequests.current.pack++;
       if (result?.success) {
         setGpuDownloaded(true);
-        setGpuFailed(false);
         setGpuNeedsUpdate(false);
-        // Main reloads the server with the new backend only when one is loaded;
-        // otherwise the pack simply engages on the next dictation.
-        setGpuActivating(!!result.willRestart);
+        if (fallback === gpuRequests.current.fallback) {
+          setGpuFailed(false);
+          // Main reloads only when a server is loaded; otherwise the pack is ready.
+          setGpuActivating(!!result.willRestart);
+        }
       } else if (result && !gpuDownloadCancelledRef.current) {
         setGpuDownloadError(result.error ?? "");
       }
     } finally {
-      setGpuDownloading(false);
+      if (action === gpuRequests.current.action) setGpuDownloading(false);
     }
   };
 
   const handleGpuRetry = async () => {
     if (gpuDeletingRef.current) return;
+    const action = ++gpuRequests.current.action;
+    const fallback = gpuRequests.current.fallback;
+    gpuRequests.current.status++;
+    gpuRequests.current.pack++;
     setGpuFailed(false);
     setGpuRemoveFailure(null);
     const result = await window.electronAPI?.whisperGpuRetry?.();
+    if (action !== gpuRequests.current.action || fallback !== gpuRequests.current.fallback) return;
+    gpuRequests.current.status++;
     setGpuActivating(!!result?.willRestart);
   };
 
   const handleGpuDelete = async () => {
     if (gpuDeletingRef.current) return;
     gpuDeletingRef.current = true;
+    const action = ++gpuRequests.current.action;
+    gpuRequests.current.status++;
+    const packRequest = ++gpuRequests.current.pack;
     setGpuDeleting(true);
     setGpuRemoveFailure(null);
+    // Main stops the old server before removing its pack.
+    setGpuActivating(false);
+    setGpuActive(false);
     const removedBackendName = gpuBackendName;
     try {
       const result =
         gpuBackend === "cuda"
           ? await window.electronAPI?.deleteCudaWhisperBinary?.()
           : await window.electronAPI?.deleteVulkanWhisperBinary?.();
+      if (action !== gpuRequests.current.action) return;
       const lockedPath = result?.error && result?.path ? result.path : null;
       if (lockedPath) {
         setGpuRemoveFailure({ backend: removedBackendName, path: lockedPath });
       }
       if (result?.success || lockedPath) {
-        setGpuDownloaded(false);
-        setGpuFailed(false);
-        setGpuFailReason(null);
-        setGpuNeedsUpdate(false);
-        setGpuDownloadError(null);
-        setGpuActivating(false);
-        setGpuActive(false);
+        // Main broadcasts the pack change before replying; if that re-read
+        // already ran (and may have selected another installed pack), keep it.
+        if (gpuRequests.current.pack === packRequest) {
+          setGpuDownloaded(false);
+          setGpuFailed(false);
+          setGpuFailReason(null);
+          setGpuNeedsUpdate(false);
+          setGpuDownloadError(null);
+          setGpuActivating(false);
+          setGpuActive(false);
+        }
       }
     } catch (error) {
       logger.error("Failed to remove GPU pack", error);
     } finally {
       gpuDeletingRef.current = false;
-      setGpuDeleting(false);
+      if (action === gpuRequests.current.action) setGpuDeleting(false);
     }
   };
 
   const handleGpuCancel = async () => {
+    const action = gpuRequests.current.action;
+    gpuRequests.current.pack++;
     gpuDownloadCancelledRef.current = true;
+    setGpuResumedDownload(false);
     if (gpuBackend === "cuda") await window.electronAPI?.cancelCudaWhisperDownload?.();
     else await window.electronAPI?.cancelVulkanWhisperDownload?.();
-    setGpuDownloading(false);
+    if (action === gpuRequests.current.action) setGpuDownloading(false);
   };
 
   const {
@@ -1446,7 +1674,6 @@ export default function TranscriptionModelPicker({
 
   const endpointHold = useFocusHold();
   const editing = useFocusHold();
-  const visible = usePanelVisible();
   const browsedHint =
     browsedCloudProvider && displayedCloudProvider !== providerInUse
       ? browsedTabHint(t, displayedCloudProvider, providerInUse)
@@ -1672,14 +1899,17 @@ export default function TranscriptionModelPicker({
                 provider="whisper"
                 onSelect={() => handleWhisperModelSelect(modelId)}
                 onDelete={() => handleDelete("whisper", modelId)}
-                onDownload={() =>
-                  downloadModel(modelId, (downloadedId) => {
+                onDownload={() => {
+                  const lease = captureTranscriptionSelectionLease(transcriptionContext);
+                  void downloadModel(modelId, (downloadedId) => {
                     setLocalModels((prev) =>
                       prev.map((m) => (m.model === downloadedId ? { ...m, downloaded: true } : m))
                     );
-                    handleWhisperModelSelect(downloadedId);
-                  })
-                }
+                    if (lease.isCurrent()) {
+                      handleWhisperModelSelect(downloadedId);
+                    }
+                  }).finally(() => lease.release());
+                }}
                 onCancel={() => cancelDownload(modelId)}
                 styles={styles}
               />
@@ -1746,14 +1976,17 @@ export default function TranscriptionModelPicker({
                 modelCardUrl={info.modelCardUrl}
                 onSelect={() => handleParakeetModelSelect(modelId)}
                 onDelete={() => handleDelete("parakeet", modelId)}
-                onDownload={() =>
-                  downloadParakeetModel(modelId, (downloadedId) => {
+                onDownload={() => {
+                  const lease = captureTranscriptionSelectionLease(transcriptionContext);
+                  void downloadParakeetModel(modelId, (downloadedId) => {
                     setParakeetModels((prev) =>
                       prev.map((m) => (m.model === downloadedId ? { ...m, downloaded: true } : m))
                     );
-                    handleParakeetModelSelect(downloadedId);
-                  })
-                }
+                    if (lease.isCurrent()) {
+                      handleParakeetModelSelect(downloadedId);
+                    }
+                  }).finally(() => lease.release());
+                }}
                 onCancel={() => cancelParakeetDownload(modelId)}
                 styles={styles}
               />

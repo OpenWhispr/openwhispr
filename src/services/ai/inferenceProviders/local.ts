@@ -21,7 +21,9 @@ export const localProvider: InferenceProvider = {
     // and wrapper for default dictation cleanup; see cleanupPromptProfiles.ts.
     const profile = getCleanupPromptProfile(model, {
       ...config,
-      hasCustomCleanupPrompt: !!useSettingsStore.getState().customPrompts.cleanup,
+      hasCustomCleanupPrompt: !!(
+        config.cleanupPrompt ?? useSettingsStore.getState().customPrompts.cleanup
+      ),
     });
     if (profile) {
       const systemPrompt = profile.appendsCleanupSuffixes
