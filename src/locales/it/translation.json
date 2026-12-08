@@ -166,11 +166,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}, 12 mesi a {{price}}",
-      "dueToday": "Da pagare oggi"
+      "dueToday": "Da pagare oggi",
+      "fullYearMembers": "{{plan}}, {{members}}, 12 mesi a {{price}}",
+      "monthMembers": "{{plan}}, {{members}} a {{price}} al mese"
     },
     "renewsYearly": "Si rinnova ogni anno. Puoi annullare in qualsiasi momento. Il pagamento si apre nel browser.",
     "renewsMonthly": "Si rinnova ogni mese. Puoi annullare in qualsiasi momento. Il pagamento si apre nel browser.",
-    "businessNote": "Business si paga per utente nella tua area di lavoro. Lo configurerai in {{section}}."
+    "businessNote": "Business si paga per utente nella tua area di lavoro. Lo configurerai in {{section}}.",
+    "workspace": {
+      "title": "Upgrade di {{workspace}}",
+      "justYou": "Tutti in {{workspace}} ricevono il piano. Per ora ci sei solo tu.",
+      "everyone": "Tutti in {{workspace}} ricevono il piano: {{members}}.",
+      "askDescription": "Solo proprietari e amministratori possono fare l'upgrade di {{workspace}}. Con l'upgrade tutti hanno la dettatura cloud illimitata."
+    }
   },
   "windowControls": {
     "minimize": "Riduci a icona",
@@ -1550,7 +1558,6 @@
       "description": "I microfoni esterni possono causare latenza o ridurre la qualità della trascrizione",
       "label": "Preferisci microfono integrato"
     },
-    "selectPlaceholder": "Seleziona un microfono",
     "systemDefault": "Predefinito di sistema",
     "unknownDevice": "Dispositivo sconosciuto",
     "using": "In uso: {{device}}",
@@ -1799,7 +1806,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "Personalizzato",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "Contatta le vendite",
           "upgradeCta": "Passa a Enterprise",
           "askOwner": "Chiedi a {{name}} di eseguire l'upgrade del tuo spazio di lavoro."
@@ -2809,7 +2817,24 @@
         "leaveTitle": "Abbandona area di lavoro",
         "leaveDescription": "Esci da questa area di lavoro. Perderai l'accesso ai suoi teamspace.",
         "leave": "Abbandona area di lavoro",
-        "leaving": "Uscita…"
+        "leaving": "Uscita…",
+        "discoveryTitle": "Visibilità per dominio",
+        "discoverySubtitle": "Controlla se i colleghi con il tuo dominio email possono trovare questo workspace e chiedere di unirsi.",
+        "discoveryDomainLabel": "Visibile per {{domain}}",
+        "discoveryDescription": "Chiunque si registri con un indirizzo {{domain}} può trovare questo workspace e chiedere di unirsi. Gli amministratori approvano le richieste in Persone → Membri.",
+        "discoveryOtherDomain": "Visibile per {{domain}}",
+        "discoveryOtherDescription": "I colleghi con un indirizzo {{domain}} possono trovare questo workspace e chiedere di unirsi.",
+        "discoveryDisable": "Disattiva",
+        "discoveryEnabled": "Visibilità per dominio attivata",
+        "discoveryDisabled": "Visibilità per dominio disattivata",
+        "discoveryDomainRemoved": "Visibilità disattivata per {{domain}}",
+        "discoveryNotAllowed": "La visibilità può essere attivata solo per il dominio del tuo indirizzo email di lavoro verificato.",
+        "discoverySsoEnforced": "Questo workspace richiede l'SSO, quindi le persone si uniscono tramite il tuo provider di identità. La visibilità per dominio non può essere attivata.",
+        "discoveryConflict": "Le impostazioni di visibilità sono cambiate. Riprova.",
+        "discoveryTooMany": "Un workspace può essere visibile al massimo per 5 domini email.",
+        "discoveryDefaultWorkspace": "Il tuo workspace personale non può essere reso visibile.",
+        "discoverySsoRequired": "Accedi con il Single Sign-On della tua azienda per modificare la visibilità per dominio.",
+        "discoveryDisableDomain": "Disattiva la visibilità per {{domain}}"
       },
       "members": {
         "description": "{{count}} di {{seats}} posti utilizzati.",
@@ -3219,32 +3244,41 @@
           "includes": "Tutto di Free, più",
           "features": {
             "unlimitedCloud": "Dettatura cloud illimitata",
-            "meetingHours": "20 ore di riunioni cloud al mese",
-            "syncDevices": "Sincronizzazione tra dispositivi",
-            "publicLinks": "Link pubblici per le note",
-            "apiMcp": "Accesso personale ad API e MCP",
-            "mobileApp": "App mobile"
+            "meetingHours": "20 ore di trascrizione cloud delle riunioni al mese",
+            "connectors": "Connettori per Gmail, Slack, Linear e GitHub",
+            "apiMcp": "API personale, MCP e CLI remota",
+            "emailSupport": "Supporto via email"
           }
         },
         "business": {
           "includes": "Tutto di Pro, più",
           "features": {
             "unlimitedMeetings": "Trascrizione cloud delle riunioni illimitata",
-            "workspaceRoles": "Ruoli e membri dell'area di lavoro",
-            "assistantMode": "Modalità assistente",
-            "chatOverData": "Chatta con i tuoi dati",
+            "salesforce": "Integrazione con Salesforce",
+            "workspaceApi": "Accesso all'API dell'area di lavoro",
+            "sharedDictionary": "Dizionario e snippet condivisi",
+            "groupsPolicies": "Gruppi e criteri dell'area di lavoro",
+            "hipaaBaa": "HIPAA con BAA firmato per la tua area di lavoro",
             "prioritySupport": "Supporto prioritario"
           }
         },
         "enterprise": {
           "includes": "Tutto di Business, più",
           "features": {
-            "managedCredits": "Crediti API gestiti",
-            "ssoCompliance": "SSO e conformità",
-            "adminControls": "Controlli e criteri di amministrazione",
-            "dedicatedSupport": "Supporto dedicato"
+            "ssoScim": "SSO e provisioning SCIM",
+            "auditMdm": "Log di audit e distribuzione gestita (MDM)",
+            "orgHipaa": "HIPAA per tutta l'organizzazione con BAA firmato",
+            "adminControls": "Controlli di amministrazione per condivisione e accesso API",
+            "modelControls": "Controllo dei modelli, anche solo locali",
+            "hostedModels": "Modelli ospitati su Azure, Bedrock o Vertex",
+            "retention": "Conservazione ed eliminazione automatica per tutta l'organizzazione",
+            "analyticsSupport": "Statistiche di utilizzo e supporto dedicato",
+            "freeAdminSeats": "Postazioni gratuite per gli amministratori IT"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / membro / mese",
+        "pricePerMemberYearly": "{{price}} / membro / mese, fatturazione annuale",
+        "forWorkspace": "Per {{workspace}}: {{amount}} al mese"
       },
       "personal": {
         "blocks": {
@@ -3484,6 +3518,66 @@
           "paidSeat": "Posto a pagamento",
           "noPaidSeat": "Nessun posto a pagamento"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "Dettatura locale, gratis per sempre",
+          "pro": "Dettatura cloud illimitata",
+          "business": "Trascrizione delle riunioni illimitata",
+          "enterprise": "SSO e controlli di amministrazione"
+        },
+        "everyone": "Tutti in {{workspace}} hanno {{plan}}.",
+        "everyoneJustYou": "Tutti in {{workspace}} hanno {{plan}}. Per ora ci sei solo tu.",
+        "yourPlan": {
+          "own": "Hai {{plan}} con il tuo piano personale.",
+          "workspace": "Hai {{plan}} tramite {{workspace}}."
+        },
+        "billedToYou": "Addebitato a te",
+        "billedByAppStore": "Addebitato a te tramite l'App Store",
+        "billedByPlayStore": "Addebitato a te tramite Google Play",
+        "billedByStore": "Addebitato a te tramite lo store di app del telefono",
+        "perMonth": "{{amount}} al mese",
+        "perYear": "{{amount}} all'anno",
+        "memberCount_one": "{{count}} membro",
+        "memberCount_many": "{{count}} di membri",
+        "memberCount_other": "{{count}} membri",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "si rinnova il {{date}}",
+        "managedBy": "{{owner}} gestisce la fatturazione di {{workspace}}.",
+        "actions": {
+          "upgrade": "Upgrade",
+          "askOwner": "Chiedi a {{owner}}",
+          "changePlan": "Cambia piano"
+        },
+        "banners": {
+          "weeklyLimitBody": "Le parole di ogni giorno contano solo per 7 giorni. Passa a un piano a pagamento per la dettatura cloud illimitata.",
+          "weeklyLimitAskBody": "{{workspace}} è sul piano {{plan}}. Con un upgrade, tutti avrebbero la dettatura cloud illimitata.",
+          "paymentFailedBody": "Aggiorna il pagamento per mantenere {{plan}} per tutti in {{workspace}}.",
+          "memberPaymentFailedTitle": "Il pagamento di {{workspace}} non è andato a buon fine",
+          "memberPaymentFailedBody": "Tutti mantengono {{plan}} mentre il pagamento viene ritentato.",
+          "endingBody": "Poi tutti in {{workspace}} passeranno a Free."
+        },
+        "ask": {
+          "subject": "Upgrade di {{workspace}}?",
+          "body": "Ciao {{owner}},\n\npotresti fare l'upgrade di {{workspace}} in OpenWhispr? Tutti avremmo la dettatura cloud illimitata. Si fa in Impostazioni, sotto Piano e fatturazione.",
+          "failed": "Impossibile aprire l'app di posta. Scrivi a {{email}} per chiederlo."
+        },
+        "errors": {
+          "subscriptionActive": "Quest'area di lavoro ha già un piano. Modificalo in Piano e fatturazione."
+        }
+      },
+      "changePlan": {
+        "title": "Cambia il piano di {{workspace}}",
+        "description": "Tutti nell'area di lavoro cambiano insieme.",
+        "current": "Il tuo piano attuale",
+        "newBill": "{{plan}}, {{members}}",
+        "prorated": "Proporzionale per il resto di questo periodo",
+        "credit": "Credito per il resto di questo periodo",
+        "note": "Va sulla prossima fattura, il {{date}}.",
+        "noteUndated": "Va sulla prossima fattura.",
+        "confirm": "Passa a {{plan}}",
+        "done": "{{workspace}} ora ha {{plan}}.",
+        "previewFailed": "Impossibile caricare il nuovo prezzo."
       }
     }
   },
@@ -3495,6 +3589,7 @@
     "descriptions": {
       "cohere": {
         "cohere_transcribe_2_0_nano": "ASR multilingue veloce e compatto con rilevamento automatico della lingua (14 lingue, 450M)",
+        "cohere_transcribe_2_0": "ASR multilingue ad alta precisione con rilevamento automatico della lingua e code-switching (14 lingue, 2B)",
         "cohere_transcribe_03_2026": "ASR locale più preciso (5,42% WER medio, 14 lingue). Nessun rilevamento automatico della lingua"
       },
       "parakeet": {
@@ -4653,7 +4748,54 @@
         "signoffTrigger": "Firma",
         "signoffText": "Saluti, Alex · alex@example.com"
       },
-      "addPlaceholder": "Aggiungi una frase trigger: \"mio calendario\", \"il mio LinkedIn\""
+      "addPlaceholder": "Aggiungi una frase trigger: \"mio calendario\", \"il mio LinkedIn\"",
+      "whenISay": "Quando dico",
+      "insertTextLabel": "Inserisci testo",
+      "slashHint": "Digita / per inserire una variabile",
+      "previewLabel": "Anteprima dal vivo",
+      "variablesCount_one": "{{count}} variabile",
+      "variablesCount_other": "{{count}} variabili",
+      "variables": {
+        "buttonLabel": "Variabile",
+        "insertButton": "Inserisci variabile",
+        "searchPlaceholder": "Cerca variabili…",
+        "noResults": "Nessuna variabile trovata",
+        "emptyClipboard": "Gli appunti sono vuoti",
+        "signInToFill": "Accedi per compilare",
+        "categories": {
+          "context": "Contesto",
+          "datetime": "Data e ora",
+          "profile": "Il tuo profilo"
+        },
+        "items": {
+          "clipboard": "Appunti",
+          "date": "Data di oggi",
+          "date_iso": "Data ISO",
+          "date_long": "Data estesa",
+          "time": "Ora attuale",
+          "datetime": "Data e ora",
+          "weekday": "Giorno della settimana",
+          "timezone": "Fuso orario",
+          "name": "Il tuo nome",
+          "first_name": "Nome",
+          "email": "La tua email"
+        }
+      },
+      "presets": {
+        "label": "Prova un modello",
+        "signoffLabel": "Firma email",
+        "signoffTrigger": "Firma",
+        "signoffGreeting": "Un saluto,",
+        "referralLabel": "Link di invito",
+        "referralTrigger": "Condividi OpenWhispr",
+        "referralReplacement": "Prova OpenWhispr — avrai un mese gratis con il mio link: {{link}}",
+        "quickLinkLabel": "Link rapido",
+        "quickLinkTrigger": "Condividi link",
+        "quickLinkPrefix": "Dai un'occhiata a questo:"
+      },
+      "variablesCount_many": "{{count}} variabili",
+      "search": "Cerca snippet",
+      "searchPlaceholder": "Cerca snippet…"
     },
     "emptyTitle": "Aggiungi parole al tuo dizionario",
     "emptyDescription": "Aggiungi le parole che {{agentName}} deve sempre riconoscere: nomi, strumenti, acronimi.",
@@ -6785,7 +6927,8 @@
       "workspaces": "Aree di lavoro",
       "add": "Aggiungi area di lavoro",
       "invitePeople": "Invita persone",
-      "unavailable": "Le aree di lavoro non sono disponibili al momento."
+      "unavailable": "Le aree di lavoro non sono disponibili al momento.",
+      "join": "Unisciti a un workspace"
     },
     "create": {
       "title": "Crea area di lavoro",
@@ -6794,7 +6937,10 @@
       "namePlaceholder": "Acme Corp",
       "submit": "Crea area di lavoro",
       "submitting": "Creazione…",
-      "errorTitle": "Impossibile creare l'area di lavoro"
+      "errorTitle": "Impossibile creare l'area di lavoro",
+      "discoverableLabel": "Consenti a chiunque abbia un'email {{domain}} di trovare questo workspace",
+      "discoverableHint": "I colleghi possono chiedere di unirsi. Un amministratore deve approvare ogni richiesta.",
+      "discoverableRefused": "Area di lavoro creata in modalità privata. La visibilità per dominio è disponibile solo per domini email aziendali verificati."
     },
     "created": {
       "title": "Area di lavoro creata",
@@ -6876,13 +7022,16 @@
         "requestFailed": "Impossibile invitare {{email}}. Controlla la connessione e riprova.",
         "refused": "Impossibile invitare {{email}}: {{reason}}"
       },
-      "sending": "Invito in corso…"
+      "sending": "Invito in corso…",
+      "memberCost": "Se accettano: +{{members}} in fattura · addebito proporzionale stimato di {{amount}}.",
+      "memberCostUnpriced": "Se accettano: +{{members}} in fattura."
     },
     "join": {
       "title": "Unisciti al tuo team",
-      "domainTitle": "Il tuo team è già su OpenWhispr",
-      "description": "In questi workspace c'è qualcuno del dominio della tua email.",
+      "domainTitle": "Workspace per {{domain}}",
+      "description": "Gli amministratori hanno reso questi workspace visibili per {{domain}}. Chiedi di unirti e un amministratore esaminerà la richiesta.",
       "invitedDescription": "Sei stato invitato a un workspace.",
+      "mixedDescription": "Sei stato invitato a un workspace. Gli amministratori ne hanno resi visibili anche altri per {{domain}}: chiedi di unirti e un amministratore esaminerà la richiesta.",
       "invitedBy": "Invitato da {{inviter}} come {{role}}",
       "memberCount_one": "{{count}} membro",
       "memberCount_other": "{{count}} membri",
@@ -6895,7 +7044,8 @@
       "notNow": "Non ora",
       "successTitle": "Ti sei unito",
       "successDescription": "Ora sei un membro di {{workspace}}.",
-      "errorTitle": "Impossibile unirsi"
+      "errorTitle": "Impossibile unirsi",
+      "descriptionFallback": "Gli amministratori hanno reso questi workspace visibili per il tuo dominio email. Chiedi di unirti e un amministratore esaminerà la richiesta."
     },
     "accept": {
       "title": "Unisciti all'area di lavoro",

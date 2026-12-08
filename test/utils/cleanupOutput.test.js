@@ -85,6 +85,33 @@ test("cleanup leaves legitimate, ambiguous, and out-of-scope output alone", asyn
   }
 });
 
+test("isPlausibleCombinedCleanup rejects partial-session slices on long dictations while assertValidCleanupOutput preserves self-corrections", async () => {
+  const { assertValidCleanupOutput, isPlausibleCombinedCleanup } =
+    await import("../../src/utils/cleanupOutput.ts");
+  // Spoken self-corrections on 30-50 word dictations must never throw in assertValidCleanupOutput.
+  const selfCorrectionRaw =
+    "Hey Sarah can we move the product sync to Thursday at two thirty PM Eastern actually wait never mind scratch all of that let us just keep it on Friday morning";
+  assert.doesNotThrow(() =>
+    assertValidCleanupOutput(selfCorrectionRaw, "Hey Sarah, let's just keep it on Friday morning.")
+  );
+
+  // A 300-word dictation whose inline gateway cleanup only returned a 12-word tail
+  // fails isPlausibleCombinedCleanup so audioManager falls back to /api/reason.
+  const longDictation = Array.from(
+    { length: 60 },
+    (_, i) => `idea${i} about shipping the product`
+  ).join(" ");
+  const truncatedTail = "Idea58 about shipping the product. Idea59 about shipping the product.";
+  assert.equal(isPlausibleCombinedCleanup(longDictation, truncatedTail), false);
+
+  const conciseRewrite = Array.from(
+    { length: 30 },
+    (_, i) => `Idea${i} about shipping the product.`
+  ).join(" ");
+  assert.equal(isPlausibleCombinedCleanup(longDictation, conciseRewrite), true);
+  assert.equal(isPlausibleCombinedCleanup(RAW, "Friday."), true);
+});
+
 test("the wider check rejects an empty answer to real speech", async () => {
   const { assertPlausibleCleanupOutput } = await import("../../src/utils/cleanupOutput.ts");
   for (const output of ["", "   \n", "..."]) {

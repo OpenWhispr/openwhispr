@@ -58,6 +58,28 @@ const LLAMA_DIR = path.join(BIN_DIR, LLAMA_SERVER_BIN_SUBDIR);
 // where whisper-server loads them; a checkout or cache from then still has them.
 const LEGACY_BIN_FILE = /^(lib)?(ggml|llama|mtmd)([-.]|$)|^libomp(140\.x86_64)?\.dll$/i;
 
+// llama.cpp release archives ship shared impl libraries for every CLI tool
+// (bench, cli, completion, fit-params, perplexity, quantize). OpenWhispr only
+// spawns llama-server, so excluding the others shrinks bundles and signing time.
+const UNUSED_LLAMA_IMPL_LIBRARY =
+  /^(lib)?llama-(?!server-impl\b|common\b)[\w-]+-impl\.(dll|dylib|so(\.\d+)*)$/i;
+
+function isRequiredLlamaLibrary(fileName) {
+  return !UNUSED_LLAMA_IMPL_LIBRARY.test(fileName);
+}
+
+function removeUnusedLlamaLibraries(llamaDir = LLAMA_DIR) {
+  if (!fs.existsSync(llamaDir)) return [];
+  const removed = [];
+  for (const entry of fs.readdirSync(llamaDir, { withFileTypes: true })) {
+    if (entry.isDirectory() || isRequiredLlamaLibrary(entry.name)) continue;
+    fs.unlinkSync(path.join(llamaDir, entry.name));
+    removed.push(entry.name);
+    console.log(`  Removed unused llama.cpp CLI library ${entry.name}`);
+  }
+  return removed;
+}
+
 function removeLegacyBinFiles(binDir = BIN_DIR) {
   for (const entry of fs.readdirSync(binDir, { withFileTypes: true })) {
     if (entry.isDirectory() || !LEGACY_BIN_FILE.test(entry.name)) continue;
@@ -90,7 +112,7 @@ function findAsset(release, pattern) {
   return release?.assets?.find((a) => pattern.test(a.name));
 }
 
-async function downloadBinary(key, config, release, isForce = false) {
+async function downloadBinary(key, config, getReleaseFn, isForce = false) {
   if (!config) {
     console.log(`  ${key}: Not supported`);
     return false;
@@ -109,6 +131,13 @@ async function downloadBinary(key, config, release, isForce = false) {
   if (fs.existsSync(outputPath) && !isForce) {
     console.log(`  ${key}: Already exists (use --force to re-download)`);
     return true;
+  }
+
+  const release = typeof getReleaseFn === "function" ? await getReleaseFn() : getReleaseFn;
+  if (!release) {
+    console.error(`[llama-server] Could not fetch release from ${LLAMA_CPP_REPO}`);
+    console.log(`\nMake sure release exists: https://github.com/${LLAMA_CPP_REPO}/releases`);
+    return false;
   }
 
   const asset = findAsset(release, config.assetPattern);
@@ -141,7 +170,9 @@ async function downloadBinary(key, config, release, isForce = false) {
       console.log(`  ${key}: Extracted to ${config.outputName}`);
 
       if (config.libPattern) {
-        for (const libName of copyLibraries(extractDir, LLAMA_DIR, config.libPattern)) {
+        for (const libName of copyLibraries(extractDir, LLAMA_DIR, config.libPattern, {
+          filter: isRequiredLlamaLibrary,
+        })) {
           console.log(`  ${key}: Copied library ${libName}`);
         }
       }
@@ -169,16 +200,9 @@ async function main() {
   // Before the network, so an offline run still clears what crashes whisper-server
   fs.mkdirSync(LLAMA_DIR, { recursive: true });
   removeLegacyBinFiles();
-  const release = await getRelease();
+  removeUnusedLlamaLibraries();
 
-  if (!release) {
-    console.error(`[llama-server] Could not fetch release from ${LLAMA_CPP_REPO}`);
-    console.log(`\nMake sure release exists: https://github.com/${LLAMA_CPP_REPO}/releases`);
-    process.exitCode = 1;
-    return;
-  }
-
-  console.log(`\nDownloading llama-server binaries (${release.tag})...\n`);
+  console.log(`\nDownloading llama-server binaries (${LLAMA_CPP_TAG})...\n`);
 
   const args = parseArgs();
 
@@ -194,7 +218,7 @@ async function main() {
     console.log(`Downloading for target platform (${args.platformArch}):`);
 
     for (const [key, config] of entries) {
-      const ok = await downloadBinary(key, config, release, args.isForce);
+      const ok = await downloadBinary(key, config, getRelease, args.isForce);
       if (!ok && config.optional) {
         console.warn(`  ${key}: Skipping optional variant`);
       } else if (!ok) {
@@ -210,7 +234,7 @@ async function main() {
   } else {
     console.log("Downloading binaries for all platforms:");
     for (const [key, config] of Object.entries(BINARIES)) {
-      const ok = await downloadBinary(key, config, release, args.isForce);
+      const ok = await downloadBinary(key, config, getRelease, args.isForce);
       if (!ok && config.optional) {
         console.warn(`  ${key}: Skipping optional variant`);
       }
@@ -236,4 +260,10 @@ if (require.main === module) {
   main().catch(console.error);
 }
 
-module.exports = { BINARIES, copyRuntimeLibraries, removeLegacyBinFiles };
+module.exports = {
+  BINARIES,
+  copyRuntimeLibraries,
+  isRequiredLlamaLibrary,
+  removeLegacyBinFiles,
+  removeUnusedLlamaLibraries,
+};

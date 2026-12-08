@@ -40,6 +40,7 @@ const ARABIC_PLURAL_BASES = [
   "settingsPage.billing.addSeats.confirm",
   "settingsPage.billing.personal.badges.trial",
   "settingsPage.billing.workspace.badges.trial",
+  "settingsPage.billing.workspacePlan.memberCount",
   "settingsPage.privacy.retentionDays",
   "settingsPage.privacy.audioStorageHistoryFiles",
   "settingsPage.privacy.hoursAgo",

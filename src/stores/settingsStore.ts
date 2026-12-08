@@ -118,6 +118,7 @@ import {
 import {
   PROMPT_HEAD_TERMS,
   selectDictionaryPromptTiers,
+  utf8ByteLength,
   WHISPER_DECODER_PROMPT_CHARS,
 } from "../utils/dictionaryPromptCap";
 import type { EnterpriseSetupMode } from "../types/enterpriseIdentity";
@@ -412,8 +413,10 @@ interface PromptDictionarySettings {
 // they follow the tightest STT paths: the Whisper decoder's window that local
 // engines and OpenWhispr Cloud get, less the script bias (see audioManager's
 // getCustomDictionaryPromptTiers), and the keyterm list, which drops words
-// too long for a keyterm. A team word cut from either is learned into
-// Personal, where it is always sent.
+// too long for a keyterm. The window is counted in UTF-8 bytes, as Groq counts
+// its prompt: never less than the .length other paths count, so a non-Latin
+// word kept here reaches every prompt. A team word cut from either is learned
+// into Personal, where it is always sent.
 function sharedWordsReachingPrompt(settings: PromptDictionarySettings): SharedHintWords {
   const scriptBias = getChineseScriptPromptBias(
     resolveChineseScriptTarget(settings.preferredLanguage, settings.chineseScriptPreference)
@@ -422,9 +425,10 @@ function sharedWordsReachingPrompt(settings: PromptDictionarySettings): SharedHi
     getDictionaryHintTiers(settings),
     Infinity,
     {
-      sharedChars: WHISPER_DECODER_PROMPT_CHARS - (scriptBias ? scriptBias.length + 1 : 0),
+      sharedChars: WHISPER_DECODER_PROMPT_CHARS - (scriptBias ? utf8ByteLength(scriptBias) + 1 : 0),
       sharedWords: MAX_SHARED_KEYTERMS,
       totalTerms: PROMPT_HEAD_TERMS,
+      measure: utf8ByteLength,
     }
   );
   const keyterms = new Set(getKeytermDictionaryWords(settings));
@@ -1675,6 +1679,15 @@ function createBooleanSetter(key: string) {
   };
 }
 
+// Synced from the setter, so only the window the change was made in tells main.
+function createNotificationPreferenceSetter(key: string) {
+  const setValue = createBooleanSetter(key);
+  return (value: boolean) => {
+    setValue(value);
+    if (isBrowser) void window.electronAPI?.syncNotificationPreferences?.({ [key]: value });
+  };
+}
+
 function createNumberSetter(key: string) {
   return (value: number) => {
     if (isBrowser) localStorage.setItem(key, String(value));
@@ -2897,9 +2910,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       mcalConnected: accounts.length > 0,
     });
   },
-  setNotificationsEnabled: createBooleanSetter("notificationsEnabled"),
-  setNotifyMeetingDetection: createBooleanSetter("notifyMeetingDetection"),
-  setNotifyCalendarReminders: createBooleanSetter("notifyCalendarReminders"),
+  setNotificationsEnabled: createNotificationPreferenceSetter("notificationsEnabled"),
+  setNotifyMeetingDetection: createNotificationPreferenceSetter("notifyMeetingDetection"),
+  setNotifyCalendarReminders: createNotificationPreferenceSetter("notifyCalendarReminders"),
   setMeetingDetectionIgnoredApps: (apps: MeetingDetectionApp[]) => {
     if (isBrowser) localStorage.setItem("meetingDetectionIgnoredApps", JSON.stringify(apps));
     set({ meetingDetectionIgnoredApps: apps });
@@ -2923,7 +2936,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (isBrowser) window.electronAPI?.mcalSetPrimaryOnly?.(value);
   },
   setAppleCalendarConnected: createBooleanSetter("appleCalendarConnected"),
-  setMeetingProcessDetection: createBooleanSetter("meetingProcessDetection"),
+  setMeetingProcessDetection: createNotificationPreferenceSetter("meetingProcessDetection"),
   setSpeakerDiarizationEnabled: (value: boolean) => {
     if (isBrowser) localStorage.setItem("speakerDiarizationEnabled", String(value));
     useSettingsStore.setState({ speakerDiarizationEnabled: value });
@@ -3565,6 +3578,38 @@ export function selectLocalServerPrefs(
     useDictationTranslation: state.useDictationTranslation,
     translationMode: translation.mode,
     translationModel: translation.model,
+  };
+}
+
+export function selectDictationSpeechPrefs(
+  rawState: SettingsState,
+  policyState: PolicyDecisionSnapshot
+): {
+  useLocalWhisper: boolean;
+  localTranscriptionProvider: LocalTranscriptionProvider;
+  model: string | undefined;
+} {
+  const state = selectPolicyEffectiveSettings(rawState, policyState);
+  const managed = getManagedScopeResolution(
+    "transcription",
+    state.enterpriseTranscriptionSetupMode,
+    "batch"
+  );
+  const useLocalWhisper =
+    state.useLocalWhisper &&
+    managed.kind === "manual" &&
+    !state.policyBlockedLocalScopes?.includes("dictation");
+  const model = useLocalWhisper
+    ? state.localTranscriptionProvider === "nvidia"
+      ? state.parakeetModel
+      : state.localTranscriptionProvider === "cohere"
+        ? state.cohereModel
+        : state.whisperModel
+    : "";
+  return {
+    useLocalWhisper,
+    localTranscriptionProvider: state.localTranscriptionProvider,
+    model: model || undefined,
   };
 }
 

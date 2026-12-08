@@ -2,6 +2,7 @@ import { useManagedScopeResolution } from "../../stores/enterpriseIdentityStore"
 import { ShieldCheck } from "../icons";
 import { EnterpriseAudioSettings } from "./EnterpriseAudioSettings";
 import { useRegistryVersion } from "../../hooks/useRegistryVersion";
+import { useShallow } from "zustand/react/shallow";
 import { useTranslation } from "react-i18next";
 import { Cloud, Key, Cpu, Network } from "../icons";
 import {
@@ -38,7 +39,11 @@ export function MeetingSpeakerDetectionRow() {
       label={t("settings.meeting.speakerDetection.title")}
       description={t("settings.meeting.speakerDetection.description")}
     >
-      <Toggle checked={speakerDiarizationEnabled} onChange={setSpeakerDiarizationEnabled} />
+      <Toggle
+        ariaLabel={t("settings.meeting.speakerDetection.title")}
+        checked={speakerDiarizationEnabled}
+        onChange={setSpeakerDiarizationEnabled}
+      />
     </SettingsRow>
   );
 }
@@ -53,7 +58,11 @@ function MeetingEchoCancellationRow() {
       label={t("settingsPage.transcription.aec.toggle.title")}
       description={t("settingsPage.transcription.aec.toggle.description")}
     >
-      <Toggle checked={meetingAecEnabled} onChange={setMeetingAecEnabled} />
+      <Toggle
+        ariaLabel={t("settingsPage.transcription.aec.toggle.title")}
+        checked={meetingAecEnabled}
+        onChange={setMeetingAecEnabled}
+      />
     </SettingsRow>
   );
 }
@@ -95,7 +104,6 @@ export function MeetingTranscriptionPanel() {
   const enterprise = useManagedScopeResolution("transcription", "managed", "realtime");
   const enterpriseAvailable = enterprise.kind === "managed";
 
-  const settings = useSettingsStore();
   const {
     isSignedIn,
     meetingTranscriptionMode,
@@ -103,6 +111,7 @@ export function MeetingTranscriptionPanel() {
     setMeetingUseLocalWhisper,
     meetingLocalTranscriptionProvider,
     setMeetingLocalTranscriptionProvider,
+    selectedLocalModel,
     meetingCloudTranscriptionProvider,
     setMeetingCloudTranscriptionProvider,
     meetingCloudTranscriptionModel,
@@ -111,7 +120,25 @@ export function MeetingTranscriptionPanel() {
     setMeetingCloudTranscriptionBaseUrl,
     setMeetingCloudTranscriptionMode,
     enterpriseTranscriptionSetupMode,
-  } = settings;
+  } = useSettingsStore(
+    useShallow((s) => ({
+      isSignedIn: s.isSignedIn,
+      meetingTranscriptionMode: s.meetingTranscriptionMode,
+      setMeetingTranscriptionMode: s.setMeetingTranscriptionMode,
+      setMeetingUseLocalWhisper: s.setMeetingUseLocalWhisper,
+      meetingLocalTranscriptionProvider: s.meetingLocalTranscriptionProvider,
+      setMeetingLocalTranscriptionProvider: s.setMeetingLocalTranscriptionProvider,
+      selectedLocalModel: selectSavedMeetingLocalModel(s),
+      meetingCloudTranscriptionProvider: s.meetingCloudTranscriptionProvider,
+      setMeetingCloudTranscriptionProvider: s.setMeetingCloudTranscriptionProvider,
+      meetingCloudTranscriptionModel: s.meetingCloudTranscriptionModel,
+      setMeetingCloudTranscriptionModel: s.setMeetingCloudTranscriptionModel,
+      meetingCloudTranscriptionBaseUrl: s.meetingCloudTranscriptionBaseUrl,
+      setMeetingCloudTranscriptionBaseUrl: s.setMeetingCloudTranscriptionBaseUrl,
+      setMeetingCloudTranscriptionMode: s.setMeetingCloudTranscriptionMode,
+      enterpriseTranscriptionSetupMode: s.enterpriseTranscriptionSetupMode,
+    }))
+  );
   const managed = useManagedScopeResolution(
     "transcription",
     enterpriseTranscriptionSetupMode,
@@ -200,7 +227,7 @@ export function MeetingTranscriptionPanel() {
       onCloudProviderSelect={setMeetingCloudTranscriptionProvider}
       selectedCloudModel={meetingCloudTranscriptionModel}
       onCloudModelSelect={setMeetingCloudTranscriptionModel}
-      selectedLocalModel={selectSavedMeetingLocalModel(settings)}
+      selectedLocalModel={selectedLocalModel}
       onLocalModelSelect={selectMeetingLocalModel}
       selectedLocalProvider={meetingLocalTranscriptionProvider}
       onLocalProviderSelect={setMeetingLocalTranscriptionProvider}
@@ -224,11 +251,11 @@ export function MeetingTranscriptionPanel() {
     <div className="space-y-3">
       <EnterpriseAudioSettings />
       {managedActive && (
-        <div className="rounded-lg border border-primary/20 bg-primary/[0.03] p-3">
+        <div className="rounded-lg border border-brand-solid/20 bg-brand-solid/[0.03] p-3">
           <p className="text-sm font-medium">
             {t("settingsPage.aiModels.managedEnterprise.title")}
           </p>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs text-secondary">
             {enterpriseProviderName(managed.provider)} · {managed.model}
           </p>
           {!managedRequired && (
@@ -247,12 +274,12 @@ export function MeetingTranscriptionPanel() {
         </div>
       )}
       {emptyListIsEnterpriseOnly && (
-        <p className="text-sm text-muted-foreground">
+        <p className="text-sm text-secondary">
           {t("settingsPage.transcription.meetingEnterpriseOnly")}
         </p>
       )}
       {managed.kind === "error" ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-red">
           {managed.messageKey ? t(managed.messageKey) : managed.message}
         </p>
       ) : (
@@ -268,7 +295,7 @@ export function MeetingTranscriptionPanel() {
       )}
 
       {managed.kind === "manual" && effectiveTranscriptionMode === "openwhispr" && !isSignedIn && (
-        <p className="text-sm text-muted-foreground">
+        <p className="text-sm text-secondary">
           {t("settingsPage.transcription.meetingCloudSignedOut")}{" "}
           <Button variant="link" className="h-auto p-0" onClick={requestSignIn}>
             {t("common.signIn")}

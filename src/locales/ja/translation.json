@@ -166,11 +166,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}、{{price}} × 12か月",
-      "dueToday": "本日のお支払い"
+      "dueToday": "本日のお支払い",
+      "fullYearMembers": "{{plan}}、{{members}}、{{price}} × 12か月",
+      "monthMembers": "{{plan}}、{{members}}、月額 {{price}}"
     },
     "renewsYearly": "毎年自動更新されます。いつでも解約できます。お支払いはブラウザで開きます。",
     "renewsMonthly": "毎月自動更新されます。いつでも解約できます。お支払いはブラウザで開きます。",
-    "businessNote": "Business はワークスペースのシート単位で課金されます。{{section}} で設定します。"
+    "businessNote": "Business はワークスペースのシート単位で課金されます。{{section}} で設定します。",
+    "workspace": {
+      "title": "{{workspace}} をアップグレード",
+      "justYou": "{{workspace}} の全員がこのプランを利用できます。今のところメンバーはあなただけです。",
+      "everyone": "{{workspace}} の全員（{{members}}）がこのプランを利用できます。",
+      "askDescription": "{{workspace}} をアップグレードできるのはオーナーと管理者だけです。アップグレードすると全員がクラウドディクテーションを無制限に使えます。"
+    }
   },
   "windowControls": {
     "minimize": "最小化",
@@ -1550,7 +1558,6 @@
       "description": "外部マイクは遅延や文字起こし品質の低下を引き起こす場合があります",
       "label": "内蔵マイクを優先"
     },
-    "selectPlaceholder": "マイクを選択",
     "systemDefault": "システムデフォルト",
     "unknownDevice": "不明なデバイス",
     "using": "使用中: {{device}}",
@@ -1779,7 +1786,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "カスタム",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "営業に問い合わせる",
           "upgradeCta": "Enterpriseにアップグレード",
           "askOwner": "{{name}}さんにワークスペースのアップグレードを依頼してください。"
@@ -2809,7 +2817,24 @@
         "leaveTitle": "ワークスペースから退出",
         "leaveDescription": "このワークスペースから退出します。Teamspace にアクセスできなくなります。",
         "leave": "ワークスペースから退出",
-        "leaving": "退出中…"
+        "leaving": "退出中…",
+        "discoveryTitle": "ドメインでの検索許可",
+        "discoverySubtitle": "同じメールドメインのメンバーがこのワークスペースを見つけて参加リクエストを送れるようにするかどうかを設定します。",
+        "discoveryDomainLabel": "{{domain}} に公開",
+        "discoveryDescription": "{{domain}} のメールアドレスで登録したユーザーがこのワークスペースを見つけて参加をリクエストできます。管理者は「メンバー」から承認できます。",
+        "discoveryOtherDomain": "{{domain}} に公開",
+        "discoveryOtherDescription": "{{domain}} のメールアドレスを持つメンバーがこのワークスペースを見つけて参加をリクエストできます。",
+        "discoveryDisable": "無効にする",
+        "discoveryEnabled": "ドメインでの検索許可をオンにしました",
+        "discoveryDisabled": "ドメインでの検索許可をオフにしました",
+        "discoveryDomainRemoved": "{{domain}} への公開をオフにしました",
+        "discoveryNotAllowed": "公開できるのは、確認済みの自分の仕事用メールアドレスのドメインのみです。",
+        "discoverySsoEnforced": "このワークスペースは SSO が必須のため、メンバーは ID プロバイダー経由で参加します。ドメインでの公開はオンにできません。",
+        "discoveryConflict": "公開設定が変更されました。もう一度お試しください。",
+        "discoveryTooMany": "ワークスペースを公開できるメールドメインは最大 5 つです。",
+        "discoveryDefaultWorkspace": "個人用ワークスペースは公開できません。",
+        "discoverySsoRequired": "ドメインでの検索許可を変更するには、会社のシングルサインオンでサインインしてください。",
+        "discoveryDisableDomain": "{{domain}} の検索許可を無効にする"
       },
       "members": {
         "description": "{{seats}} シート中 {{count}} シートを使用中。",
@@ -3218,32 +3243,41 @@
           "includes": "Free の全機能に加えて",
           "features": {
             "unlimitedCloud": "クラウドディクテーション無制限",
-            "meetingHours": "クラウド会議 月20時間",
-            "syncDevices": "デバイス間の同期",
-            "publicLinks": "ノートの公開リンク",
-            "apiMcp": "個人 API と MCP アクセス",
-            "mobileApp": "モバイルアプリ"
+            "meetingHours": "クラウド会議文字起こし 月20時間",
+            "connectors": "Gmail・Slack・Linear・GitHub のコネクタ",
+            "apiMcp": "個人 API、MCP、リモート CLI",
+            "emailSupport": "メールサポート"
           }
         },
         "business": {
           "includes": "Pro の全機能に加えて",
           "features": {
             "unlimitedMeetings": "クラウド会議文字起こし無制限",
-            "workspaceRoles": "ワークスペースのロールとメンバー",
-            "assistantMode": "アシスタントモード",
-            "chatOverData": "データと対話",
+            "salesforce": "Salesforce 連携",
+            "workspaceApi": "ワークスペース API アクセス",
+            "sharedDictionary": "共有辞書とスニペット",
+            "groupsPolicies": "グループとワークスペースのポリシー",
+            "hipaaBaa": "ワークスペース単位の署名済み BAA による HIPAA 対応",
             "prioritySupport": "優先サポート"
           }
         },
         "enterprise": {
           "includes": "Business の全機能に加えて",
           "features": {
-            "managedCredits": "管理された API クレジット",
-            "ssoCompliance": "SSO とコンプライアンス",
-            "adminControls": "管理者コントロールとポリシー",
-            "dedicatedSupport": "専任サポート"
+            "ssoScim": "SSO と SCIM プロビジョニング",
+            "auditMdm": "監査ログと管理配布（MDM）",
+            "orgHipaa": "組織全体の署名済み BAA による HIPAA 対応",
+            "adminControls": "共有と API アクセスの管理者コントロール",
+            "modelControls": "モデルの管理（ローカル限定を含む）",
+            "hostedModels": "Azure・Bedrock・Vertex 上のホスト型モデル",
+            "retention": "組織全体の保持期間と自動削除",
+            "analyticsSupport": "利用状況の分析と専任サポート",
+            "freeAdminSeats": "IT 管理者の無料シート"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / メンバー / 月",
+        "pricePerMemberYearly": "{{price}} / メンバー / 月（年払い）",
+        "forWorkspace": "{{workspace}} の場合: 月額 {{amount}}"
       },
       "personal": {
         "blocks": {
@@ -3483,6 +3517,65 @@
           "paidSeat": "有料シート",
           "noPaidSeat": "有料シートなし"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "ローカルディクテーション、ずっと無料",
+          "pro": "クラウドディクテーション無制限",
+          "business": "会議の文字起こし無制限",
+          "enterprise": "SSO と管理機能"
+        },
+        "everyone": "{{workspace}} の全員が {{plan}} を利用できます。",
+        "everyoneJustYou": "{{workspace}} の全員が {{plan}} を利用できます。今のところメンバーはあなただけです。",
+        "yourPlan": {
+          "own": "ご自身のプランで {{plan}} をご利用中です。",
+          "workspace": "{{workspace}} を通じて {{plan}} をご利用中です。"
+        },
+        "billedToYou": "あなたに請求されます",
+        "billedByAppStore": "App Store を通じてあなたに請求されます",
+        "billedByPlayStore": "Google Play を通じてあなたに請求されます",
+        "billedByStore": "スマートフォンのアプリストアを通じてあなたに請求されます",
+        "perMonth": "月額 {{amount}}",
+        "perYear": "年額 {{amount}}",
+        "memberCount_one": "{{count}} 人のメンバー",
+        "memberCount_other": "{{count}} 人のメンバー",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "{{date}} に更新",
+        "managedBy": "{{workspace}} の請求は {{owner}} が管理しています。",
+        "actions": {
+          "upgrade": "アップグレード",
+          "askOwner": "{{owner}} に依頼",
+          "changePlan": "プランを変更"
+        },
+        "banners": {
+          "weeklyLimitBody": "各日の単語は 7 日間だけカウントされます。今すぐアップグレードして、クラウドディクテーションを無制限に。",
+          "weeklyLimitAskBody": "{{workspace}} は {{plan}} プランです。アップグレードすると全員がクラウドディクテーションを無制限に使えます。",
+          "paymentFailedBody": "{{workspace}} の全員が {{plan}} を使い続けられるよう、支払いを更新してください。",
+          "memberPaymentFailedTitle": "{{workspace}} の支払いが完了しませんでした",
+          "memberPaymentFailedBody": "支払いの再試行中も、全員が {{plan}} を引き続き利用できます。",
+          "endingBody": "その後、{{workspace}} の全員が Free に移行します。"
+        },
+        "ask": {
+          "subject": "{{workspace}} をアップグレードしませんか？",
+          "body": "{{owner}} さん\n\nOpenWhispr で {{workspace}} をアップグレードしていただけますか？全員がクラウドディクテーションを無制限に使えるようになります。設定の「プランと請求」から行えます。",
+          "failed": "メールアプリを開けませんでした。{{email}} 宛てに連絡して依頼してください。"
+        },
+        "errors": {
+          "subscriptionActive": "このワークスペースにはすでにプランがあります。「プランと請求」で変更してください。"
+        }
+      },
+      "changePlan": {
+        "title": "{{workspace}} のプランを変更",
+        "description": "ワークスペースの全員が一緒に移行します。",
+        "current": "現在のプラン",
+        "newBill": "{{plan}}、{{members}}",
+        "prorated": "この期間の残りの日割り",
+        "credit": "この期間の残りのクレジット",
+        "note": "{{date}} の次回請求に反映されます。",
+        "noteUndated": "次回の請求に反映されます。",
+        "confirm": "{{plan}} に切り替える",
+        "done": "{{workspace}} は {{plan}} になりました。",
+        "previewFailed": "新しい料金を読み込めませんでした。"
       }
     }
   },
@@ -3494,6 +3587,7 @@
     "descriptions": {
       "cohere": {
         "cohere_transcribe_2_0_nano": "自動言語検出対応の高速・軽量な多言語音声認識（14言語、450M）",
+        "cohere_transcribe_2_0": "自動言語検出・コードスイッチング対応の高精度多言語音声認識（14言語、2B）",
         "cohere_transcribe_03_2026": "最高精度のローカルASR(平均WER 5.42%、14言語)。言語の自動検出はありません"
       },
       "parakeet": {
@@ -4579,7 +4673,53 @@
         "signoffTrigger": "署名",
         "signoffText": "よろしくお願いします。Alex · alex@example.com"
       },
-      "addPlaceholder": "トリガーフレーズを追加 — 「カレンダーリンク」「署名」など"
+      "addPlaceholder": "トリガーフレーズを追加 — 「カレンダーリンク」「署名」など",
+      "whenISay": "こう話したとき",
+      "insertTextLabel": "挿入するテキスト",
+      "slashHint": "/ を入力して変数を挿入",
+      "previewLabel": "ライブプレビュー",
+      "variablesCount_other": "{{count}} 個の変数",
+      "variables": {
+        "buttonLabel": "変数",
+        "insertButton": "変数を挿入",
+        "searchPlaceholder": "変数を検索…",
+        "noResults": "一致する変数がありません",
+        "emptyClipboard": "クリップボードは空です",
+        "signInToFill": "サインインして自動入力",
+        "categories": {
+          "context": "コンテキスト",
+          "datetime": "日付と時刻",
+          "profile": "プロフィール"
+        },
+        "items": {
+          "clipboard": "クリップボード",
+          "date": "今日の日付",
+          "date_iso": "ISO 日付",
+          "date_long": "長い日付",
+          "time": "現在時刻",
+          "datetime": "日付と時刻",
+          "weekday": "曜日",
+          "timezone": "タイムゾーン",
+          "name": "氏名",
+          "first_name": "下の名前",
+          "email": "メールアドレス"
+        }
+      },
+      "presets": {
+        "label": "プリセットを試す",
+        "signoffLabel": "メール署名",
+        "signoffTrigger": "署名",
+        "signoffGreeting": "よろしくお願いいたします。",
+        "referralLabel": "紹介リンク",
+        "referralTrigger": "OpenWhispr を共有",
+        "referralReplacement": "OpenWhispr を試してみてください。こちらのリンクから1か月無料で使えます: {{link}}",
+        "quickLinkLabel": "クイックリンク",
+        "quickLinkTrigger": "リンクを共有",
+        "quickLinkPrefix": "こちらをご確認ください:"
+      },
+      "search": "スニペットを検索",
+      "searchPlaceholder": "スニペットを検索…",
+      "variablesCount_one": "{{count}} 個の変数"
     },
     "emptyTitle": "辞書に単語を追加しましょう",
     "emptyDescription": "{{agentName}}に正しく認識してほしい言葉を追加しましょう。名前、ツール、略語など。",
@@ -6763,7 +6903,8 @@
       "workspaces": "ワークスペース",
       "add": "ワークスペースを追加",
       "invitePeople": "メンバーを招待",
-      "unavailable": "ワークスペースは現在利用できません。"
+      "unavailable": "ワークスペースは現在利用できません。",
+      "join": "ワークスペースに参加"
     },
     "create": {
       "title": "ワークスペースを作成",
@@ -6772,7 +6913,10 @@
       "namePlaceholder": "Acme Corp",
       "submit": "ワークスペースを作成",
       "submitting": "作成中…",
-      "errorTitle": "ワークスペースを作成できませんでした"
+      "errorTitle": "ワークスペースを作成できませんでした",
+      "discoverableLabel": "{{domain}} のメールアドレスを持つメンバーがこのワークスペースを見つけられるようにする",
+      "discoverableHint": "メンバーは参加をリクエストできます。すべてのリクエストに管理者の承認が必要です。",
+      "discoverableRefused": "ワークスペースは非公開で作成されました。ドメインでの検索許可は認証済みの業務用メールドメインでのみ利用できます。"
     },
     "created": {
       "title": "ワークスペースを作成しました",
@@ -6854,13 +6998,16 @@
         "requestFailed": "{{email}} を招待できませんでした。接続を確認してもう一度お試しください。",
         "refused": "{{email}} を招待できませんでした：{{reason}}"
       },
-      "sending": "招待中…"
+      "sending": "招待中…",
+      "memberCost": "承諾されると請求に {{members}} が追加され、日割りの見積額 {{amount}} が請求されます。",
+      "memberCostUnpriced": "承諾されると請求に {{members}} が追加されます。"
     },
     "join": {
       "title": "チームに参加",
-      "domainTitle": "あなたのチームはすでに OpenWhispr にいます",
-      "description": "これらのワークスペースに、あなたと同じメールドメインのメンバーがいます。",
+      "domainTitle": "{{domain}} のワークスペース",
+      "description": "管理者がこれらのワークスペースを {{domain}} に公開しています。参加をリクエストすると管理者が確認します。",
       "invitedDescription": "ワークスペースに招待されています。",
+      "mixedDescription": "ワークスペースに招待されています。管理者は他のワークスペースも {{domain}} に公開しています。参加をリクエストすると管理者が確認します。",
       "invitedBy": "{{inviter}} が {{role}} として招待しました",
       "memberCount_one": "メンバー {{count}} 人",
       "memberCount_other": "メンバー {{count}} 人",
@@ -6873,7 +7020,8 @@
       "notNow": "後で",
       "successTitle": "参加しました",
       "successDescription": "{{workspace}} のメンバーになりました。",
-      "errorTitle": "参加できませんでした"
+      "errorTitle": "参加できませんでした",
+      "descriptionFallback": "管理者がこれらのワークスペースをあなたのメールドメインに公開しています。参加をリクエストすると管理者が確認します。"
     },
     "accept": {
       "title": "ワークスペースに参加",

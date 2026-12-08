@@ -17,7 +17,7 @@ import {
   TRUNCATED_OUTPUT_MESSAGE_KEY,
 } from "../services/ai/chatRequestBody";
 import logger from "../utils/logger";
-import { assertValidCleanupOutput } from "../utils/cleanupOutput";
+import { assertValidCleanupOutput, isPlausibleCombinedCleanup } from "../utils/cleanupOutput";
 import { isAzureOpenAIEndpoint } from "../utils/urlUtils";
 import { withSessionRefresh } from "../lib/auth";
 import {
@@ -175,6 +175,7 @@ import { isEmptyRecording } from "./recordingGuard";
 import { startRecordingSpool, takeInterruptedRecordings } from "./recordingSpool";
 import {
   analyzeDictionaryPromptFragment,
+  DICTIONARY_ECHO_CODE,
   dictionaryEchoError,
   matchesDictionaryPrompt,
   isSingleKeytermUtterance,
@@ -182,6 +183,7 @@ import {
   stripTrailingDictionaryEcho,
 } from "../utils/dictionaryEchoFilter.js";
 import {
+  dictionaryPromptLength,
   dictionaryPromptLimit,
   dictionaryReachesTranscriptionModel,
   formatDictionaryPrompt,
@@ -4801,16 +4803,16 @@ class AudioManager {
         : null;
 
       // Prompt budgets follow each provider's real limit (see dictionaryPromptCap):
-      // Groq's 896-char request cap, the Whisper decoders' window, and a far
+      // Groq's 896-byte request cap, the Whisper decoders' window, and a far
       // larger context guard for the 4o transcribe models, which are LLMs and
       // read the whole thing. The script bias shares the budget, so the
-      // dictionary gets what it leaves, cut between whole terms.
-      const MAX_PROMPT_CHARS = dictionaryPromptLimit({ provider, endpoint, model });
+      // dictionary gets what it leaves, cut between whole terms. Every length
+      // checked against the budget is counted the provider's way (`measure`).
+      const maxPromptLength = dictionaryPromptLimit({ provider, endpoint, model });
+      const measure = dictionaryPromptLength({ provider, endpoint });
       const scriptBias = this.getWhisperPrompt(apiSettings, null);
-      const dictionaryBudget = Math.max(
-        0,
-        MAX_PROMPT_CHARS - (scriptBias ? scriptBias.length + 1 : 0)
-      );
+      const scriptBiasOverhead = scriptBias ? measure(scriptBias) + 1 : 0;
+      const dictionaryBudget = Math.max(0, maxPromptLength - scriptBiasOverhead);
       const uncutDictionary = usesKeywords
         ? dictionaryKeywordOverflow(keywordDictionary)
         : this.getCustomDictionaryPrompt(Infinity);
@@ -4819,13 +4821,14 @@ class AudioManager {
       const promptDictionaryTiers = usesKeywords
         ? null
         : this.getCustomDictionaryPromptTiers(dictionaryBudget, {
-            sharedChars:
-              sharedDictionaryPromptChars(MAX_PROMPT_CHARS) -
-              (scriptBias ? scriptBias.length + 1 : 0),
+            sharedChars: sharedDictionaryPromptChars(maxPromptLength) - scriptBiasOverhead,
             sharedWords: MAX_SHARED_KEYTERMS,
+            measure,
           });
       const promptDictionary = usesKeywords
-        ? formatDictionaryPrompt([uncutDictionary?.split(", ") ?? []], dictionaryBudget) || null
+        ? formatDictionaryPrompt([uncutDictionary?.split(", ") ?? []], dictionaryBudget, {
+            measure,
+          }) || null
         : joinDictionaryPromptTiers(promptDictionaryTiers) || null;
       // An echo of the user's own words is checked on its own too (isDictionaryEcho).
       const personalEchoPrompt = usesKeywords
@@ -4839,9 +4842,9 @@ class AudioManager {
           logger.debug(
             "Custom dictionary prompt truncated",
             {
-              originalLength: uncutDictionary.length,
-              truncatedLength: promptDictionary?.length ?? 0,
-              maxChars: MAX_PROMPT_CHARS,
+              originalLength: measure(uncutDictionary),
+              truncatedLength: measure(promptDictionary ?? ""),
+              maxLength: maxPromptLength,
             },
             "transcription"
           );
@@ -5133,24 +5136,81 @@ class AudioManager {
           const options = { model: fallbackModel };
           const whisperLanguage = getWhisperLanguageHint(inputLanguage);
           if (whisperLanguage) options.language = getBaseLanguageCode(whisperLanguage);
+          const customDictionaryPrompt = this.getCustomDictionaryPrompt();
+          const dictionaryPrompt = this.getWhisperPrompt();
+          const personalDictionaryPrompt = this.getPersonalDictionaryPrompt();
+          if (dictionaryPrompt) options.initialPrompt = dictionaryPrompt;
 
           throwIfRecordingCancelled(wasCancelled);
-          const result = await window.electronAPI.transcribeLocalWhisper(arrayBuffer, options);
+          let result = await window.electronAPI.transcribeLocalWhisper(arrayBuffer, options);
+          if (isTranscriptionPolicyRefusal(result)) throw errorFromIpcResult(result);
 
           if (result.success && result.text) {
-            const text = await this.processTranscription(
-              result.text,
-              "local-fallback",
-              wasCancelled,
-              { transcriptLanguage: whisperLanguage || "auto" }
-            );
+            let retried = false;
+            if (
+              dictionaryPrompt &&
+              this.isDictionaryEcho(result.text, customDictionaryPrompt, personalDictionaryPrompt)
+            ) {
+              throwIfRecordingCancelled(wasCancelled);
+              const retry = await window.electronAPI.transcribeLocalWhisper(arrayBuffer, {
+                model: fallbackModel,
+                ...(options.language ? { language: options.language } : {}),
+                skipVad: true,
+              });
+              if (isTranscriptionPolicyRefusal(retry)) throw errorFromIpcResult(retry);
+
+              const retryText = retry?.success && typeof retry.text === "string" ? retry.text : "";
+              const hasRetryText = Boolean(retryText.trim());
+              const isSilenceResult = !retry?.success && retry?.message === "No audio detected";
+              const dictionaryWords = this.getCustomDictionaryPromptTiers().flat();
+              const singleTerm = isSingleKeytermUtterance(result.text, dictionaryWords);
+
+              if (singleTerm) {
+                if (hasRetryText) {
+                  const initialWords = analyzeDictionaryPromptFragment(
+                    result.text,
+                    dictionaryPrompt
+                  ).uniqueWordCount;
+                  const retryWords = analyzeDictionaryPromptFragment(
+                    retryText,
+                    dictionaryPrompt
+                  ).uniqueWordCount;
+                  if (retryWords >= initialWords + MIN_UNIQUE_WORD_GAIN) {
+                    result = retry;
+                    retried = true;
+                  }
+                } else if (retry?.success || isSilenceResult) {
+                  throw dictionaryEchoError();
+                } else {
+                  throw error;
+                }
+              } else if (
+                hasRetryText &&
+                !this.isDictionaryEcho(retryText, customDictionaryPrompt, personalDictionaryPrompt)
+              ) {
+                result = retry;
+                retried = true;
+              } else if (retry?.success || isSilenceResult) {
+                throw dictionaryEchoError();
+              } else {
+                throw error;
+              }
+            }
+            const rawText = retried
+              ? result.text
+              : this.stripTrailingDictionaryEcho(result.text, dictionaryPrompt);
+            const text = await this.processTranscription(rawText, "local-fallback", wasCancelled, {
+              transcriptLanguage: whisperLanguage || "auto",
+            });
             if (text) {
-              return { success: true, text, rawText: result.text, source: "local-fallback" };
+              return { success: true, text, rawText, source: "local-fallback" };
             }
           }
           throw error;
         } catch (fallbackError) {
+          if (fallbackError.name === "AbortError") throw fallbackError;
           if (isTranscriptionPolicyRefusal(fallbackError)) throw fallbackError;
+          if (fallbackError.code === DICTIONARY_ECHO_CODE) throw fallbackError;
           if (fallbackError.selectionEditFatal) {
             throw fallbackError;
           }
@@ -7353,8 +7413,9 @@ class AudioManager {
           const customPrompt = this.getCustomPrompt();
           const context = this.getEffectiveCleanupLanguageContext(stSettings, transcriptLanguage);
           // ASR finished but the combined cleanup didn't: paste the raw text, as
-          // any other failed cleanup does.
-          if (pipelineFinal?.cleanupError) {
+          // any other failed cleanup does. Graceful status:"fallback" still falls
+          // through to /api/reason below.
+          if (pipelineFinal?.cleanupError && pipelineFinal?.cleanupStatus !== "fallback") {
             throw Object.assign(
               new Error(`Combined cleanup did not finish: ${pipelineFinal.cleanupError}`),
               { messageKey: "app.toasts.cleanupFailed.title" }
@@ -7366,7 +7427,9 @@ class AudioManager {
             JSON.stringify(pipelineFinal.cleanupOptions) ===
               JSON.stringify(this._activePipelineOptions) &&
             typeof pipelineFinal.cleanupText === "string" &&
-            hasTextContent(pipelineFinal.cleanupText);
+            hasTextContent(pipelineFinal.cleanupText) &&
+            (Boolean(customPrompt) ||
+              isPlausibleCombinedCleanup(finalText, pipelineFinal.cleanupText));
           const reasonResult = combinedCleanup
             ? { success: true, text: pipelineFinal.cleanupText, model: orukeetCleanup?.model }
             : await withSessionRefresh(async () => {
