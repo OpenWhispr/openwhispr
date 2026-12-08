@@ -279,7 +279,10 @@ async function createRendererServer(
         },
       },
     ],
-    server: { middlewareMode: true },
+    // Tests never edit src or use HMR: skip the chokidar watch of all of src
+    // (most of each server's cost on Windows) and the HMR WebSocket, whose
+    // fixed port 24678 clashes when test files run in parallel.
+    server: { middlewareMode: true, watch: null, ws: false },
   });
   addTeardown(t, async () => {
     try {
