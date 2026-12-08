@@ -46,6 +46,15 @@ const {
 const { EMBEDDING_VERSION } = require("../constants/speakerDetection.json");
 const { app } = require("electron");
 
+// Voiceprints saved before embeddings were unit length carry a norm several times larger,
+// so a blend of raw vectors would all but ignore the newer sample.
+const toUnitVector = (vector) => {
+  let sumSquares = 0;
+  for (const value of vector) sumSquares += value * value;
+  const norm = Math.sqrt(sumSquares);
+  return norm > 0 ? vector.map((value) => value / norm) : vector;
+};
+
 // Server-enforced trigger cap (openwhispr-api); enforced here so one oversized
 // trigger can't 400 the whole sync batch.
 const MAX_SNIPPET_TRIGGER_LENGTH = 100;
@@ -11211,14 +11220,17 @@ class DatabaseManager {
           updatedBuf = Buffer.from(incoming.buffer, incoming.byteOffset, incoming.byteLength);
           sampleCountExpr = "1";
         } else {
-          const stored = new Float32Array(
-            existing.embedding.buffer,
-            existing.embedding.byteOffset,
-            existing.embedding.byteLength / 4
+          const stored = toUnitVector(
+            new Float32Array(
+              existing.embedding.buffer,
+              existing.embedding.byteOffset,
+              existing.embedding.byteLength / 4
+            )
           );
+          const unitIncoming = toUnitVector(incoming);
           const updated = new Float32Array(stored.length);
           for (let i = 0; i < stored.length; i++) {
-            updated[i] = 0.3 * incoming[i] + 0.7 * stored[i];
+            updated[i] = 0.3 * unitIncoming[i] + 0.7 * stored[i];
           }
           updatedBuf = Buffer.from(updated.buffer);
           sampleCountExpr = "sample_count + 1";
@@ -11315,8 +11327,8 @@ class DatabaseManager {
     let finalVersion;
     let finalSampleCount;
     if (winnerCurrent && loserCurrent) {
-      const winnerEmb = toF32(winner);
-      const loserEmb = toF32(loser);
+      const winnerEmb = toUnitVector(toF32(winner));
+      const loserEmb = toUnitVector(toF32(loser));
       const blended = new Float32Array(winnerEmb.length);
       for (let i = 0; i < winnerEmb.length; i++) {
         blended[i] = (winnerEmb[i] * wSamples + loserEmb[i] * lSamples) / total;

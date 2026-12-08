@@ -2148,4 +2148,26 @@ describe("startRealtimeMeetingWs — timing for our own commit's turn", () => {
     expect(session.droppedWindows()).toEqual([]);
     expect(session.utterances().map((u) => u.text)).toEqual(['clean speech']);
   });
+
+  it('commits a word sent between the server cutting a turn and its commit arriving', async () => {
+    const { session, leg1 } = await boot({}, { sampleRate: 100 });
+    await sendSeconds(2);
+    leg1.emit(speechStarted('a', 0));
+    leg1.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'a', audio_end_ms: 2000 });
+    // Audible audio goes out before the server's commit for the turn arrives.
+    await sendSeconds(1);
+    leg1.emit(committed('a'));
+    emitFrame(new Array(100).fill(0));
+    await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+
+    const stopping = session.stop();
+    await flushMicro();
+    expect(leg1.didCommit()).toBe(true);
+
+    leg1.emit(completed('a', 'first turn'));
+    leg1.emit(committed('b'));
+    leg1.emit(completed('b', 'last word'));
+    await stopping;
+    expect(session.utterances().map((u) => u.text)).toEqual(['first turn', 'last word']);
+  });
 });

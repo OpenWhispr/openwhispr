@@ -1703,3 +1703,28 @@ test("disconnect skips manual commit on pure trailing silence while still awaiti
   });
   assert.equal((await stopping).text, "Clean speech.");
 });
+
+test("disconnect commits a word sent after the server's cut but before its committed event", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  const streaming = new OpenAIRealtimeStreaming();
+  const socket = makeFakeSocket(WS.CONNECTING);
+  await connectByok(streaming, socket, { model: "gpt-4o-mini-transcribe" });
+  const emit = (event) => socket.emit("message", JSON.stringify(event));
+
+  // 100 ms of speech, then a word that leaves before the first turn's events come back.
+  streaming.sendAudio(Buffer.alloc(4800, 1));
+  streaming.sendAudio(Buffer.alloc(9600, 0));
+  streaming.sendAudio(Buffer.alloc(4800, 1));
+  emit({ type: "input_audio_buffer.speech_started", item_id: "turn_1", audio_start_ms: 0 });
+  emit({ type: "input_audio_buffer.speech_stopped", item_id: "turn_1", audio_end_ms: 100 });
+  emit({ type: "input_audio_buffer.committed", item_id: "turn_1" });
+
+  const stopping = streaming.disconnect();
+  await new Promise((resolve) => setImmediate(resolve));
+  try {
+    assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 1);
+  } finally {
+    streaming.cleanup();
+    await stopping;
+  }
+});

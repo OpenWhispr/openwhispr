@@ -105,4 +105,22 @@ describe('assignSpeakersToSegments', () => {
       )[0].speakerLabel,
     ).toBeNull();
   });
+
+  it("leaves an utterance unlabelled when only the previous speaker's tail reaches into it", () => {
+    expect(
+      assignSpeakersToSegments(
+        [{ startMs: 1000, endMs: 2900 }],
+        [{ speakerLabel: 'speaker_0', startMs: 0, endMs: 1250 }],
+      )[0].speakerLabel,
+    ).toBeNull();
+  });
+
+  it('leaves a long utterance unlabelled when a turn covers only a sliver of it', () => {
+    expect(
+      assignSpeakersToSegments(
+        [{ startMs: 0, endMs: 15_000 }],
+        [{ speakerLabel: 'speaker_0', startMs: 7000, endMs: 7300 }],
+      )[0].speakerLabel,
+    ).toBeNull();
+  });
 });

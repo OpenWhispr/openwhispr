@@ -97,6 +97,8 @@ export function reduceMeetingSegmentEvent(
         };
       }
     }
+    // The row was retracted meanwhile, so there is nothing to refine.
+    return { kind: "retract", state, removed: [] };
   }
 
   const raw = normalizeTranscriptSegment({

@@ -69,6 +69,4 @@ function createSustainedSystemAudioDetector({
 module.exports = {
   resolveDiarizationInput,
   createSustainedSystemAudioDetector,
-  SUSTAINED_SYSTEM_AUDIO_MS,
-  SYSTEM_AUDIO_SILENCE_RESET_MS,
 };

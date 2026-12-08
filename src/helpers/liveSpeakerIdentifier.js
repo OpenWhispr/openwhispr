@@ -46,6 +46,9 @@ const LIVE_IDENTIFICATION_INTERVAL_SAMPLES = Math.round(
   SAMPLE_RATE * LIVE_IDENTIFICATION_INTERVAL_SECONDS
 );
 const LIVE_SPEAKER_CHANGE_CONFIRMATIONS = 2;
+// A sliding window flips to the new voice once that voice fills a little over half of it, so
+// the change sits about this share of a window before the first window that disagreed.
+const SPEAKER_CHANGE_WINDOW_SHARE = 0.65;
 const MAX_EMBEDDING_SAMPLES = SAMPLE_RATE * MAX_EMBEDDING_SECONDS;
 const SPEECH_CHUNKS_MAX_SAMPLES = MAX_EMBEDDING_SAMPLES * 4;
 const SPEECH_THRESHOLD = 0.25;
@@ -230,6 +233,7 @@ class LiveSpeakerIdentifier {
     this.currentSegmentForced = false;
     this.divergentLiveWindows = 0;
     this.firstDivergentSample = 0;
+    this.divergentSpeakerId = null;
     this.lastLiveIdentificationSample = 0;
     this._diarizationManager = null;
     this.maxSpeakers = MAX_SPEAKER_COUNT;
@@ -764,26 +768,28 @@ class LiveSpeakerIdentifier {
       this.currentSegmentSpeakerId !== null && resolved?.speakerId !== this.currentSegmentSpeakerId;
 
     if (speakerChanged && allSamples.length > LIVE_IDENTIFICATION_WINDOW_SAMPLES) {
-      this.divergentLiveWindows += 1;
-      if (this.divergentLiveWindows === 1) {
-        this.firstDivergentSample = Math.max(
-          this.segmentStartSample,
-          this.segmentEndSample - Math.round(LIVE_IDENTIFICATION_WINDOW_SAMPLES * 0.65)
-        );
+      const divergentSpeakerId = resolved?.speakerId ?? null;
+      // The confirming windows must agree on who took over, or one noisy window after
+      // another would split a single speaker's turn.
+      if (this.divergentLiveWindows === 0 || divergentSpeakerId !== this.divergentSpeakerId) {
+        this.divergentLiveWindows = 1;
+        this.divergentSpeakerId = divergentSpeakerId;
+        this.firstDivergentSample =
+          this.segmentEndSample -
+          Math.round(LIVE_IDENTIFICATION_WINDOW_SAMPLES * SPEAKER_CHANGE_WINDOW_SHARE);
+      } else {
+        this.divergentLiveWindows += 1;
       }
       if (this.divergentLiveWindows < LIVE_SPEAKER_CHANGE_CONFIRMATIONS) {
         return;
       }
       await this._splitActiveSpeechSegment(allSamples);
-      if (!resolved?.speakerId) {
-        return;
-      }
     } else {
       this.divergentLiveWindows = 0;
       this.firstDivergentSample = 0;
-      if (!resolved?.speakerId) {
-        return;
-      }
+    }
+    if (!resolved?.speakerId) {
+      return;
     }
 
     this.currentSegmentSpeakerId = resolved.speakerId;
@@ -803,17 +809,13 @@ class LiveSpeakerIdentifier {
   }
 
   async _splitActiveSpeechSegment(allSamples) {
-    const candidateSplit =
-      this.firstDivergentSample > this.segmentStartSample
-        ? this.firstDivergentSample
-        : this.segmentEndSample - Math.min(allSamples.length, LIVE_IDENTIFICATION_WINDOW_SAMPLES);
-    const prefixLength = Math.max(
-      0,
-      Math.min(allSamples.length, candidateSplit - this.segmentStartSample)
-    );
-    const splitSample = this.segmentStartSample + prefixLength;
+    // The buffer keeps only the latest audio of a long segment, so its first sample is not
+    // the segment's start.
+    const bufferStartSample = this.segmentEndSample - allSamples.length;
+    const prefixLength = this.firstDivergentSample - bufferStartSample;
+    const splitSample = this.firstDivergentSample;
 
-    if (prefixLength >= MIN_SEGMENT_SAMPLES && splitSample > this.segmentStartSample) {
+    if (prefixLength >= MIN_SEGMENT_SAMPLES) {
       const savedEndSample = this.segmentEndSample;
       const tailSamples = cloneFloat32Array(allSamples.subarray(prefixLength));
       this.speechChunks = [allSamples.subarray(0, prefixLength)];

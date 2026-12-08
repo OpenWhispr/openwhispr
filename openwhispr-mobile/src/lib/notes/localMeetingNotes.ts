@@ -13,7 +13,11 @@ import {
 } from '@/lib/localReasoning';
 import { formatTranscriptForExport } from '@/lib/diarization/transcriptDisplay';
 import { parseCalendarParticipants } from '@/lib/calendar/meetingContext';
-import { buildMeetingNotesInput, type MeetingNotesContext } from '@/lib/notes/meetingNotesInput';
+import {
+  buildMeetingNotesInput,
+  transcriptHasSpeakerLabels,
+  type MeetingNotesContext,
+} from '@/lib/notes/meetingNotesInput';
 import {
   buildActionSystemPrompt,
   isDefaultGenerateNotesAction,
@@ -372,9 +376,7 @@ export async function generateLocalMeetingNotes(
     options.actionPrompt ??
     notesRepository.getActions().find(isDefaultGenerateNotesAction)?.prompt ??
     DEFAULT_LOCAL_MEETING_ACTION_PROMPT;
-  const hasLabeledSpeakers = segments.some(
-    (segment) => typeof segment.speakerLabel === 'string' && segment.speakerLabel.trim().length > 0,
-  );
+  const hasLabeledSpeakers = transcriptHasSpeakerLabels(segments);
   const instructions = buildActionSystemPrompt({
     actionPrompt,
     inputKind: 'meeting-transcript',

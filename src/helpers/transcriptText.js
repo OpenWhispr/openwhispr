@@ -5,6 +5,7 @@ const MEANINGFUL_TOKEN_COVERAGE_THRESHOLD = 0.55;
 const MEANINGFUL_TOKEN_SEQUENCE_THRESHOLD = 0.55;
 const MIN_MEANINGFUL_TOKENS_FOR_OVERLAP = 4;
 const MIN_WORDS_FOR_UNFLAGGED_SYSTEM_ECHO = 4;
+const UNFLAGGED_SYSTEM_ECHO_SEQUENCE_THRESHOLD = 0.8;
 
 const LOW_SIGNAL_TOKENS = new Set([
   "a",
@@ -203,10 +204,26 @@ const buildMergedCandidates = ({
   return [...texts];
 };
 
-const hasMultiWordEchoPhrase = (text) => {
-  const normalized = normalizeTranscriptText(text);
-  if (!normalized) return false;
-  return normalized.split(" ").filter(Boolean).length >= MIN_WORDS_FOR_UNFLAGGED_SYSTEM_ECHO;
+const hasMultiWordEchoPhrase = (text) =>
+  normalizeTranscriptText(text).split(" ").filter(Boolean).length >=
+  MIN_WORDS_FOR_UNFLAGGED_SYSTEM_ECHO;
+
+// The match for a mic line the audio layer did not flag: with no waveform evidence, it is
+// speaker bleed only when nearly all of it appears, as whole words and in order, in what the
+// system said. Substring and shared-word matches would drop the user's own replies.
+const transcriptEchoesSystem = (micText, systemText) => {
+  const micTokens = normalizeTranscriptText(micText).split(" ").filter(Boolean);
+  const systemTokens = normalizeTranscriptText(systemText).split(" ").filter(Boolean);
+  if (
+    micTokens.length < MIN_WORDS_FOR_UNFLAGGED_SYSTEM_ECHO ||
+    systemTokens.length < MIN_WORDS_FOR_UNFLAGGED_SYSTEM_ECHO
+  ) {
+    return false;
+  }
+  return (
+    longestCommonTokenSubsequence(micTokens, systemTokens) / micTokens.length >=
+    UNFLAGGED_SYSTEM_ECHO_SEQUENCE_THRESHOLD
+  );
 };
 
 module.exports = {
@@ -214,4 +231,5 @@ module.exports = {
   transcriptsLooselyOverlap,
   buildMergedCandidates,
   hasMultiWordEchoPhrase,
+  transcriptEchoesSystem,
 };

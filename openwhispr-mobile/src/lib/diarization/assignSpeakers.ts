@@ -1,8 +1,10 @@
 import { UNKNOWN_SPEAKER_LABEL } from './diarizationBridge';
 import type { SpeakerTurn } from './mergeSegments';
 
-const LONG_BACKFILL_STRETCH_MS = 15_000;
-const MIN_VOICED_OVERLAP_MS = 200;
+/** Longer rows are backfilled stretches, which can hold several speakers. */
+const UTTERANCE_MAX_MS = 15_000;
+/** Share of an utterance its speaker must cover: more than a neighbour's tail in the padding. */
+const MIN_UTTERANCE_COVERAGE = 0.25;
 
 const overlapMs = (aStart: number, aEnd: number, bStart: number, bEnd: number): number =>
   Math.max(0, Math.min(aEnd, bEnd) - Math.max(aStart, bStart));
@@ -31,23 +33,19 @@ const labelFor = (startMs: number, endMs: number, turns: SpeakerTurn[]): string 
   }
   if (best === null) return null;
   if (bestMs * 2 > durationMs) return best;
-  // Long backfilled stretches can hold several speakers, so keep the >50% span requirement there.
-  // Normal realtime utterances include server VAD prefix/silence padding around tight speech turns,
-  // so assign when one speaker holds >50% of the voiced speech inside the utterance.
-  if (
-    durationMs <= LONG_BACKFILL_STRETCH_MS &&
-    totalVoicedMs > 0 &&
+  // A realtime utterance carries server VAD padding around its speech turn, so there the
+  // speaker needs most of the voiced time and a real share of the utterance, not half of it.
+  const holdsUtterance =
+    durationMs <= UTTERANCE_MAX_MS &&
     bestMs * 2 > totalVoicedMs &&
-    bestMs >= Math.min(MIN_VOICED_OVERLAP_MS, durationMs * 0.15)
-  ) {
-    return best;
-  }
-  return null;
+    bestMs >= durationMs * MIN_UTTERANCE_COVERAGE;
+  return holdsUtterance ? best : null;
 };
 
 /**
- * Each segment takes the label of the turn it overlaps most, when that speaker covers more than
- * half of it; otherwise (and with no overlap) it is unlabelled. Text and timing are untouched.
+ * Each segment takes the label of the speaker whose turns overlap it most, when that speaker
+ * covers more than half of it or, in an utterance of at most 15 s, most of its voiced time and
+ * a quarter of the utterance; otherwise it is unlabelled. Text and timing are untouched.
  */
 export function assignSpeakersToSegments<
   T extends { startMs: number; endMs: number; speakerLabel?: string | null },

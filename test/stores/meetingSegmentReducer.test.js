@@ -115,6 +115,26 @@ test("final for the system source clears systemPartial and leaves micPartial", a
   assert.equal(r.state.systemPartial, "");
 });
 
+test("a refinement of a row that was retracted meanwhile adds nothing", async () => {
+  const { reduceMeetingSegmentEvent } = await load();
+  const initial = state({ segments: [seg({ id: "seg-1", text: "other line", timestamp: 900 })] });
+  const r = reduceMeetingSegmentEvent(
+    initial,
+    {
+      type: "final",
+      source: "mic",
+      text: "Hello, how are you?",
+      replaceText: "hello how are you",
+      timestamp: 1500,
+    },
+    deps({ mintSegmentId: () => assert.fail("minted a row for a retracted turn") })
+  );
+
+  assert.equal(r.kind, "retract");
+  assert.deepEqual(r.removed, []);
+  assert.equal(r.state, initial);
+});
+
 test("insertSegmentByTimestamp: older timestamps insert before newer ones; equal timestamps go after existing (strict >)", async () => {
   const { insertSegmentByTimestamp } = await load();
   const base = [seg({ id: "a", timestamp: 100 }), seg({ id: "c", timestamp: 300 })];

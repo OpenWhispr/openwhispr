@@ -258,6 +258,69 @@ test("saving an expanded one-on-one never binds additional voices to the origina
   assert.deepEqual(mappings, []);
 });
 
+test("a resumed one-on-one maps the new session's speaker beside the one already mapped", async () => {
+  const { IPCHandlers } = loadHandlers();
+  const upserts = [];
+  const mappings = [];
+  const note = {
+    participants: JSON.stringify([{ displayName: "Ann", email: "ann@example.com" }]),
+    transcript: JSON.stringify([
+      { source: "system", speaker: "speaker_0", text: "first session" },
+      { source: "system", speaker: "speaker_1", text: "second session" },
+    ]),
+  };
+  const fake = Object.assign(Object.create(IPCHandlers.prototype), {
+    databaseManager: {
+      getNote: () => note,
+      getGoogleAccounts: () => [],
+      getNoteSpeakerEmbeddings: () => [
+        { speaker_id: "speaker_0", embedding: Buffer.alloc(16, 1) },
+        { speaker_id: "speaker_1", embedding: Buffer.alloc(16, 2) },
+      ],
+      getSpeakerMappings: () => [{ speaker_id: "speaker_0", profile_id: 7, display_name: "Ann" }],
+      upsertSpeakerProfile: (...args) => {
+        upserts.push(args);
+        return { id: 7, display_name: "Ann" };
+      },
+      setSpeakerMapping: (...args) => mappings.push(args),
+      updateNote: () => {},
+    },
+    _retroactiveMapping: () => {},
+  });
+
+  fake._tryAutoLabelOneOnOne(NOTE_ID);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(upserts.length, 1);
+  assert.deepEqual(mappings, [[NOTE_ID, "speaker_1", 7, "Ann"]]);
+});
+
+test("a one-on-one speaker beside one mapped to somebody else is not given to the attendee", async () => {
+  const { IPCHandlers } = loadHandlers();
+  const mappings = [];
+  const note = {
+    participants: JSON.stringify([{ displayName: "Ann", email: "ann@example.com" }]),
+    transcript: JSON.stringify([
+      { source: "system", speaker: "speaker_0", text: "a guest the user named" },
+      { source: "system", speaker: "speaker_1", text: "somebody" },
+    ]),
+  };
+  const fake = Object.assign(Object.create(IPCHandlers.prototype), {
+    databaseManager: {
+      getNote: () => note,
+      getGoogleAccounts: () => [],
+      getNoteSpeakerEmbeddings: () => [{ speaker_id: "speaker_1", embedding: Buffer.alloc(16, 2) }],
+      getSpeakerMappings: () => [{ speaker_id: "speaker_0", profile_id: 9, display_name: "Bo" }],
+      upsertSpeakerProfile: () => ({ id: 7, display_name: "Ann" }),
+      setSpeakerMapping: (...args) => mappings.push(args),
+    },
+  });
+
+  fake._tryAutoLabelOneOnOne(NOTE_ID);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(mappings, []);
+});
+
 // A note recorded before the current embeddings has no voice to enroll, but the
 // label still belongs to the profile the person already has.
 test("labeling a speaker without a usable voice links the person's profile", async () => {

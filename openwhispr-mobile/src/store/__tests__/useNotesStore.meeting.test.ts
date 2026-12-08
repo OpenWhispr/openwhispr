@@ -1463,6 +1463,47 @@ describe('meeting post-pass', () => {
         finishUpload();
         await resuming;
       });
+
+      it('labels only the stretch a resume added, leaving rows the first pass left unlabelled', async () => {
+        saved = [
+          { text: 'Hi.', startMs: 0, endMs: 2000, speakerLabel: 'speaker_0' },
+          // Its time was made up, so the first pass gave it no speaker.
+          { text: 'Stray.', startMs: 3000, endMs: 4000, speakerLabel: null },
+        ];
+        diarize.mockResolvedValue({
+          ...diarization,
+          segments: [
+            { start: 0, end: 4, speakerId: 0 },
+            { start: 10, end: 20, speakerId: 1 },
+          ],
+        });
+
+        await useNotesStore.getState().resumeMeetingBackfill(7);
+
+        expect(diarize).toHaveBeenCalledTimes(1);
+        expect(saved.map((row) => row.text)).toEqual([
+          'Hi.',
+          'Stray.',
+          expect.stringContaining('Backfilled'),
+        ]);
+        expect(lastLabels()).toEqual(['speaker_0', null, 'speaker_1']);
+      });
+
+      it('runs no speaker pass after a resume when the first pass labelled nothing', async () => {
+        await useNotesStore.getState().resumeMeetingBackfill(7);
+
+        expect(saved).toHaveLength(3);
+        expect(diarize).not.toHaveBeenCalled();
+      });
+
+      it('runs no speaker pass after a resume that added no transcript', async () => {
+        saved = [{ text: 'Hi.', startMs: 0, endMs: 2000, speakerLabel: 'speaker_0' }];
+        mockCloudTranscribe.mockResolvedValue({ text: '', duration: 0, provider: 'cloud' });
+
+        await useNotesStore.getState().resumeMeetingBackfill(7);
+
+        expect(diarize).not.toHaveBeenCalled();
+      });
     });
 
     it('does nothing where the diarizer is unavailable', async () => {

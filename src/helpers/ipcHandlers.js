@@ -362,6 +362,7 @@ const createMeetingSystemAudioHandover = require("./meetingSystemAudioHandover")
 const {
   partitionPendingMicFinals,
   isRiskyMicDuplicateProfile,
+  isSystemEchoCandidate,
   isDuplicateMicSegment,
   selectRacingMicEntryIndices,
   partitionOverlappingPendingMicFinals,
@@ -388,6 +389,7 @@ const {
 const {
   transcriptsOverlap,
   transcriptsLooselyOverlap,
+  transcriptEchoesSystem,
   buildMergedCandidates,
 } = require("./transcriptText");
 const {
@@ -436,6 +438,8 @@ const { CALENDAR_LOOKBACK_MS } = require("./calendarCacheWindow");
 // Meeting capture runs at 24 kHz (see meetingRecordingStore AudioContext); cloud
 // streaming providers must be told the true PCM rate or they misread the audio.
 const MEETING_STREAM_SAMPLE_RATE = 24000;
+// Mono PCM16.
+const MEETING_PCM_BYTES_PER_MS = (MEETING_STREAM_SAMPLE_RATE * 2) / 1000;
 const MEETING_RECONNECT_BUFFER_MAX_BYTES = MEETING_STREAM_SAMPLE_RATE * 2 * 30;
 // The realtime clients default to a 0.6 server-VAD threshold, raised in #630 to
 // keep mic ambient noise from opening turns. The system loopback channel's noise
@@ -11346,7 +11350,11 @@ class IPCHandlers {
     const hasNearbyTranscriptMatch = (targetSource, text, timestamp, options = {}) => {
       if (!text) return false;
 
-      const matcher = options.relaxed ? transcriptsLooselyOverlap : transcriptsOverlap;
+      const matcher = options.relaxed
+        ? transcriptsLooselyOverlap
+        : options.unflaggedEcho
+          ? transcriptEchoesSystem
+          : transcriptsOverlap;
       const candidates = buildNearbyTranscriptCandidates(targetSource, timestamp, options);
       for (const candidateText of candidates) {
         if (matcher(text, candidateText)) {
@@ -11384,8 +11392,8 @@ class IPCHandlers {
         removed.push(meetingDiarizationSegments[index]);
         meetingDiarizationSegments.splice(index, 1);
       }
-      // Named in the diarization result too so a failed stop write still drops
-      // them when diarization merges into the persisted copy (#2781).
+      // The renderer stops applying retracts once a stop begins, so the
+      // diarization result must name them for its persisted copy (#2781).
       meetingRetractedMicSegments.push(...removed);
       return removed;
     };
@@ -11423,14 +11431,7 @@ class IPCHandlers {
         suppressionReason: source === "mic" ? micSuppression?.reason || null : null,
         hasBleedEvidence: source === "mic" ? !!micSuppression?.hasBleedEvidence : false,
         likelyRenderBleed: source === "mic" ? !!micSuppression?.likelyRenderBleed : false,
-        systemSpeaking:
-          source === "mic"
-            ? !!(
-                micSuppression?.systemSpeaking &&
-                (micSuppression.averageMicToSystemRatio == null ||
-                  micSuppression.averageMicToSystemRatio <= 1.35)
-              )
-            : false,
+        systemSpeaking: source === "mic" && isSystemEchoCandidate(micSuppression),
       };
       // Local decoding and cloud finals can both arrive after speaker identification.
       if (source === "system" && timestamp != null) {
@@ -11720,7 +11721,7 @@ class IPCHandlers {
       meetingMicDiarizationStartedAt = null;
       meetingSystemAudioHeard = false;
       meetingSystemAudioHandover.reset();
-      if (typeof meetingSustainedSystemAudio !== "undefined") meetingSustainedSystemAudio.reset();
+      meetingSustainedSystemAudio.reset();
       meetingDiarizationSegments = [];
       meetingLiveIdentifications = [];
       meetingRetractedMicSegments = [];
@@ -12762,8 +12763,6 @@ class IPCHandlers {
     let meetingOneOnOneProfileBound = false;
     let meetingOneOnOneConfirmedTurns = 0;
     let meetingOneOnOneConfirmedSeconds = 0;
-    const ONE_ON_ONE_BIND_MIN_TURNS = 2;
-    const ONE_ON_ONE_BIND_MIN_SECONDS = 8;
     let meetingNoteId = null;
     // First speaker index this session may mint; past a resumed note's ids.
     let meetingSpeakerIndexBase = 0;
@@ -12803,11 +12802,14 @@ class IPCHandlers {
           this._resolveInitialMeetingSpeakerConfig(this._activeMeetingNoteId)
       );
 
+    // One stray segment must not enrol a voiceprint under the attendee's name.
+    const ONE_ON_ONE_BIND_MIN_TURNS = 2;
+    const ONE_ON_ONE_BIND_MIN_SECONDS = 8;
     const bindOneOnOneAttendeeToSpeaker = (speakerId, identification = null) => {
       if (!meetingOneOnOneAttendee || meetingOneOnOneProfileBound || !speakerId) return;
       if (!resolveDiarizationEnabled()) return;
       if (!identification?.finalized) return;
-      if (Object.keys(liveSpeakerIdentifier.getTransientState()).length !== 1) return;
+      if (liveSpeakerIdentifier.getConfirmedSpeakerCount() !== 1) return;
       const attendeeEmail = (meetingOneOnOneAttendee.email || "").toLowerCase().trim();
       if (
         attendeeEmail &&
@@ -12815,6 +12817,8 @@ class IPCHandlers {
           (profile) => (profile.email || "").toLowerCase().trim() === attendeeEmail
         )
       ) {
+        // Enrolled already: the identifier matches them by voice.
+        meetingOneOnOneProfileBound = true;
         return;
       }
       const turnStart = identification.speechStartTime ?? identification.startTime ?? 0;
@@ -13485,7 +13489,7 @@ class IPCHandlers {
       dropMeetingMicDiarizationCapture();
       meetingSystemAudioHeard = false;
       meetingSystemAudioHandover.reset();
-      if (typeof meetingSustainedSystemAudio !== "undefined") meetingSustainedSystemAudio.reset();
+      meetingSustainedSystemAudio.reset();
       meetingDiarizationSegments = [];
       meetingLiveIdentifications = [];
       meetingRetractedMicSegments = [];
@@ -14486,15 +14490,15 @@ class IPCHandlers {
           const { rms, peak } = computeChunkStats(outboundBuffer);
           const audible = rms >= MEETING_MIC_SILENCE_RMS || peak >= MEETING_MIC_SILENCE_PEAK;
           meetingSystemAudioWatchdog.recordChunk(audible);
+          // The "no system audio" warning is about a dead capture, so any sound
+          // answers it; only sustained sound proves the session is a call.
+          if (audible) clearMeetingSystemAudioSilenceTimer();
           if (!meetingSystemAudioHeard) {
-            const confirmedCall =
-              typeof meetingSustainedSystemAudio !== "undefined"
-                ? meetingSustainedSystemAudio.recordChunk({
-                    audible,
-                    durationMs: outboundBuffer.length / 48,
-                    timestampMs: chunkCapturedAt,
-                  })
-                : audible;
+            const confirmedCall = meetingSustainedSystemAudio.recordChunk({
+              audible,
+              durationMs: outboundBuffer.length / MEETING_PCM_BYTES_PER_MS,
+              timestampMs: chunkCapturedAt,
+            });
             if (confirmedCall) {
               // A call is audibly underway, so stop paying the mic capture's disk cost.
               meetingSystemAudioHeard = true;
@@ -14558,7 +14562,7 @@ class IPCHandlers {
 
     const writeMeetingPcm = (stream, buffer, capturedAt) => {
       if (!stream || stream.destroyed || stream.writableEnded) return;
-      if (typeof meetingClockByPcm !== "undefined" && Number.isFinite(capturedAt)) {
+      if (Number.isFinite(capturedAt)) {
         if (!meetingClockByPcm.has(stream))
           meetingClockByPcm.set(stream, createMeetingCaptureClock());
         meetingClockByPcm.get(stream).append(buffer, capturedAt);
@@ -19132,37 +19136,34 @@ class IPCHandlers {
         const embeddings = this.databaseManager.getNoteSpeakerEmbeddings(noteId);
         if (!embeddings.length) return;
 
-        const existingMappings = this.databaseManager.getSpeakerMappings(noteId);
-        const mappedSpeakers = new Set(existingMappings.map((m) => m.speaker_id));
+        const mappedNames = new Map(
+          this.databaseManager.getSpeakerMappings(noteId).map((m) => [m.speaker_id, m.display_name])
+        );
 
         const transcript = note.transcript ? JSON.parse(note.transcript) : [];
         const systemSpeakers = new Set(
           transcript.filter((s) => s.source !== "mic" && s.speaker).map((s) => s.speaker)
         );
-        // Multiple distinct remote speakers mean additional uninvited participants spoke;
-        // never enroll multiple voices onto the single calendar invitee's voiceprint.
-        if (systemSpeakers.size !== 1) return;
+        // A resumed note keeps the speakers its earlier sessions gave this attendee. Any
+        // other remote speaker beyond one is an uninvited participant: never enroll
+        // several voices onto the single calendar invitee's voiceprint.
+        const others = [...systemSpeakers].filter((id) => mappedNames.get(id) !== displayName);
+        if (others.length !== 1 || mappedNames.has(others[0])) return;
+        const [speakerId] = others;
 
-        const unmapped = embeddings.filter(
-          (e) => !mappedSpeakers.has(e.speaker_id) && systemSpeakers.has(e.speaker_id)
-        );
+        const unmapped = embeddings.filter((e) => e.speaker_id === speakerId);
         if (unmapped.length !== 1) return;
 
-        let profile = null;
-        for (const emb of unmapped) {
-          profile = this.databaseManager.upsertSpeakerProfile(
-            displayName,
-            email,
-            emb.embedding,
-            profile?.id ?? null
-          );
-          this.databaseManager.setSpeakerMapping(noteId, emb.speaker_id, profile.id, displayName);
-        }
+        const profile = this.databaseManager.upsertSpeakerProfile(
+          displayName,
+          email,
+          unmapped[0].embedding
+        );
+        this.databaseManager.setSpeakerMapping(noteId, speakerId, profile.id, displayName);
 
-        const unmappedSystemSpeakers = new Set(unmapped.map((e) => e.speaker_id));
         let changed = false;
         for (const seg of transcript) {
-          if (!unmappedSystemSpeakers.has(seg.speaker)) continue;
+          if (seg.speaker !== speakerId) continue;
           if (seg.speakerName && !seg.speakerIsPlaceholder) continue;
           if (canAutoRelabelSpeaker(seg)) {
             applyConfirmedSpeaker(seg, { speakerName: displayName, speakerIsPlaceholder: false });
@@ -19183,7 +19184,7 @@ class IPCHandlers {
 
         debugLogger.info(
           "Auto-labeled 1-on-1 meeting speakers",
-          { noteId, displayName, speakerCount: unmapped.length },
+          { noteId, displayName, speakerId },
           "speaker"
         );
       } catch (err) {

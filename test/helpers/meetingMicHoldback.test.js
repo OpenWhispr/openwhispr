@@ -342,16 +342,35 @@ test("isDuplicateMicSegment: short backchannels with systemSpeaking-only never c
   );
   assert.equal(calls, 0);
 
+  let options = null;
   assert.equal(
     isDuplicateMicSegment({
       text: "we should ship the pricing page on friday",
       timestamp: 10,
       suppression: { systemSpeaking: true },
-      hasNearbyTranscriptMatch: matcher,
+      hasNearbyTranscriptMatch: (source, text, timestamp, matchOptions) => {
+        options = matchOptions;
+        return matcher();
+      },
     }),
     true
   );
   assert.equal(calls, 1);
+  assert.deepEqual(options, { unflaggedEcho: true }, "no audio evidence: near-verbatim match only");
+});
+
+test("isDuplicateMicSegment: a mic line clearly louder than the system audio is never matched on text alone", () => {
+  let calls = 0;
+  assert.equal(
+    isDuplicateMicSegment({
+      text: "we should ship the pricing page on friday",
+      timestamp: 10,
+      suppression: { systemSpeaking: true, averageMicToSystemRatio: 1.36 },
+      hasNearbyTranscriptMatch: () => ((calls += 1), true),
+    }),
+    false
+  );
+  assert.equal(calls, 0);
 });
 
 const micSeg = (overrides) => ({
@@ -469,7 +488,11 @@ test("selectRacingMicEntryIndices retracts multi-word systemSpeaking mic entries
     segments: [echoed, shortBackchannel],
     systemText: "we should ship the pricing page on friday",
     systemTimestamp: NOW,
-    hasNearbyTranscriptMatch: () => true,
+    hasNearbyTranscriptMatch: (source, text, timestamp, options) => {
+      assert.equal(options.unflaggedEcho, true);
+      assert.equal(options.relaxed, false);
+      return true;
+    },
     duplicateWindowMs: DUPLICATE_WINDOW,
     retractWindowMs: RETRACT_WINDOW,
   });

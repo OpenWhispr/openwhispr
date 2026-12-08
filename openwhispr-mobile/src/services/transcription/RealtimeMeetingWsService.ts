@@ -57,27 +57,21 @@ const OPENAI_REALTIME_WS_URL = 'wss://api.openai.com/v1/realtime?intent=transcri
 // bufferedAmount is undefined on RN, so batching sends at this cadence is the only
 // backpressure control available.
 const FLUSH_INTERVAL_MS = 150;
-const WS_OPEN = 1;
+const WS_OPEN = 1; // WebSocket.OPEN, decoupled from the global so tests can inject a fake
 const AUDIBLE_COMMIT_RMS_FLOOR = 0.002;
 const AUDIBLE_COMMIT_PEAK_FLOOR = 0.006;
 
 function hasAudiblePcm(pcmBuffer: Buffer): boolean {
-  if (!pcmBuffer || pcmBuffer.length === 0) return false;
   const sampleCount = Math.floor(pcmBuffer.length / 2);
   if (sampleCount === 0) return pcmBuffer.some((byte) => byte !== 0);
   let sumSquares = 0;
-  let peak = 0;
   for (let i = 0; i < sampleCount; i++) {
     const sample = Math.abs(pcmBuffer.readInt16LE(i * 2)) / 0x7fff;
     if (sample >= AUDIBLE_COMMIT_PEAK_FLOOR) return true;
-    if (sample > peak) peak = sample;
     sumSquares += sample * sample;
   }
-  return (
-    Math.sqrt(sumSquares / sampleCount) >= AUDIBLE_COMMIT_RMS_FLOOR ||
-    peak >= AUDIBLE_COMMIT_PEAK_FLOOR
-  );
-} // WebSocket.OPEN, decoupled from the global so tests can inject a fake
+  return Math.sqrt(sumSquares / sampleCount) >= AUDIBLE_COMMIT_RMS_FLOOR;
+}
 
 // The shared API strategy treats every 4xx as final. A 408 is the token endpoint timing
 // out, which a retry can fix; a 429 stays final (here it means the plan's word limit).
@@ -245,8 +239,12 @@ export async function startRealtimeMeetingWs(
     commitSentUpToMs: number | null;
     commitTurnDone: boolean;
     ended: boolean;
-    bytesSinceLastCommit: number;
-    audibleBytesSinceLastCommit: number;
+    // Positions in the leg's own audio, in bytes: what was sent, the end of the last
+    // audible chunk, the server's last known cut, and the end VAD gave for the open turn.
+    sentBytes: number;
+    audibleThroughBytes: number;
+    committedThroughBytes: number;
+    speechStoppedAtBytes: number | null;
   }
   const legMeta = new WeakMap<WebSocketLike, LegMeta>();
 
@@ -348,10 +346,8 @@ export async function startRealtimeMeetingWs(
       const meta = legMeta.get(ws);
       if (meta) {
         meta.sentUpToMs = bytesToMsCeil(capturedBytes);
-        meta.bytesSinceLastCommit += merged.length;
-        if (hasAudiblePcm(merged)) {
-          meta.audibleBytesSinceLastCommit += merged.length;
-        }
+        meta.sentBytes += merged.length;
+        if (hasAudiblePcm(merged)) meta.audibleThroughBytes = meta.sentBytes;
       }
     } catch {
       // Socket may have closed between the readyState check and send; drop the chunk.
@@ -435,17 +431,14 @@ export async function startRealtimeMeetingWs(
     );
     const silentTailOnly =
       !!commitMeta &&
-      commitMeta.bytesSinceLastCommit > 0 &&
-      commitMeta.audibleBytesSinceLastCommit === 0 &&
+      commitMeta.sentBytes > commitMeta.committedThroughBytes &&
+      commitMeta.audibleThroughBytes <= commitMeta.committedThroughBytes &&
       openAtCommit.size === 0;
     if (silentTailOnly && commitMeta) {
       commitMeta.commitSentUpToMs = commitMeta.sentUpToMs;
       commitMeta.commitTurnDone = true;
       applyCommitCredit(commitMeta);
-      if (
-        reducer.pendingItemCountWithPrefix(legItemPrefix(commitMeta.legIndex)) === 0 &&
-        reducer.pendingItemCount() === 0
-      ) {
+      if (reducer.pendingItemCount() === 0) {
         markLegDrained(ws);
         closeWs(ws);
         forgetLegTurns(ws);
@@ -552,7 +545,7 @@ export async function startRealtimeMeetingWs(
     } catch {
       return;
     }
-    const evt = parsed as { type?: string; error?: { code?: string } };
+    const evt = parsed as { type?: string; error?: { code?: string }; audio_end_ms?: unknown };
     if (evt.type === 'error' && evt.error?.code === 'input_audio_buffer_commit_empty') {
       // Benign: our commit hit an already-drained buffer.
       markDrainReply(ws);
@@ -570,13 +563,25 @@ export async function startRealtimeMeetingWs(
     } finally {
       eventLeg = null;
     }
+    if (
+      evt.type === 'input_audio_buffer.speech_stopped' &&
+      typeof evt.audio_end_ms === 'number' &&
+      Number.isFinite(evt.audio_end_ms)
+    ) {
+      const realMeta = legMeta.get(ws);
+      if (realMeta) {
+        realMeta.speechStoppedAtBytes = Math.round((evt.audio_end_ms * sampleRate * 2) / 1000);
+      }
+    }
     // A VAD turn landing just after our commit must not settle the leg before our own turn
     // is transcribed.
     if (evt.type === 'input_audio_buffer.committed') {
+      // The cut is where VAD ended the turn, not where the reply arrived: audio sent in
+      // between is still uncommitted. A commit with no known end moves nothing.
       const realMeta = legMeta.get(ws);
-      if (realMeta) {
-        realMeta.bytesSinceLastCommit = 0;
-        realMeta.audibleBytesSinceLastCommit = 0;
+      if (realMeta && realMeta.speechStoppedAtBytes !== null) {
+        realMeta.committedThroughBytes = realMeta.speechStoppedAtBytes;
+        realMeta.speechStoppedAtBytes = null;
       }
       markDrainReplyForCommitted(
         ws,
@@ -661,8 +666,10 @@ export async function startRealtimeMeetingWs(
       commitSentUpToMs: null,
       commitTurnDone: false,
       ended: false,
-      bytesSinceLastCommit: 0,
-      audibleBytesSinceLastCommit: 0,
+      sentBytes: 0,
+      audibleThroughBytes: 0,
+      committedThroughBytes: 0,
+      speechStoppedAtBytes: null,
     });
   };
 

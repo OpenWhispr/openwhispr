@@ -1,4 +1,5 @@
 import type { RealtimeUtterance } from '@/services/transcription/realtimeEvents';
+import type { AudioWindow } from '@/services/transcription/realtimeReconnect';
 import type { NewSegment } from '@/data/types';
 
 /** A transcript segment ready to persist, minus noteId (injected at write time). */
@@ -25,17 +26,19 @@ export function inSpokenOrder<T extends { startMs: number }>(
  * timings can be null (the transcription session may not emit VAD timing), so
  * absent timings fall back to values derived from the utterance's position
  * across the captured audio, never before the utterance that finished ahead of
- * it — keeping segments ordered and non-null. Speakers are unlabeled: OpenAI
- * realtime transcription returns no diarization.
+ * it — keeping segments ordered and non-null. `untimed` lists the windows made up
+ * that way, which say nothing about when the words were spoken. Speakers are
+ * unlabeled: OpenAI realtime transcription returns no diarization.
  */
 export function mapUtterancesToSegments(
   utterances: RealtimeUtterance[],
   capturedSeconds: number,
-): CloudMeetingSegment[] {
+): { segments: CloudMeetingSegment[]; untimed: AudioWindow[] } {
   const totalMs = Math.max(0, capturedSeconds) * 1000;
   const count = utterances.length;
   let previousEndMs = 0;
-  return inSpokenOrder(
+  const untimed: AudioWindow[] = [];
+  const segments = inSpokenOrder(
     utterances.map((utterance, index) => {
       const spreadStart = count > 0 ? Math.round((index / count) * totalMs) : 0;
       const spreadEnd = count > 0 ? Math.round(((index + 1) / count) * totalMs) : totalMs;
@@ -43,29 +46,9 @@ export function mapUtterancesToSegments(
       const startMs = utterance.startMs ?? fallbackStart;
       const endMs = Math.max(utterance.endMs ?? Math.max(spreadEnd, fallbackStart), startMs);
       previousEndMs = endMs;
+      if (utterance.startMs == null || utterance.endMs == null) untimed.push({ startMs, endMs });
       return { text: utterance.text.trim(), startMs, endMs, speakerLabel: null };
     }),
   );
-}
-
-export function untimedSegmentKeysFromUtterances(
-  utterances: RealtimeUtterance[],
-  capturedSeconds: number,
-): Set<string> {
-  const totalMs = Math.max(0, capturedSeconds) * 1000;
-  const count = utterances.length;
-  let previousEndMs = 0;
-  const keys = new Set<string>();
-  utterances.forEach((utterance, index) => {
-    const spreadStart = count > 0 ? Math.round((index / count) * totalMs) : 0;
-    const spreadEnd = count > 0 ? Math.round(((index + 1) / count) * totalMs) : totalMs;
-    const fallbackStart = Math.max(spreadStart, previousEndMs);
-    const startMs = utterance.startMs ?? fallbackStart;
-    const endMs = Math.max(utterance.endMs ?? Math.max(spreadEnd, fallbackStart), startMs);
-    previousEndMs = endMs;
-    if (utterance.startMs == null || utterance.endMs == null) {
-      keys.add(`${startMs}:${endMs}:${utterance.text.trim()}`);
-    }
-  });
-  return keys;
+  return { segments, untimed };
 }

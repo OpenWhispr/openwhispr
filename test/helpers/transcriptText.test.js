@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const {
   transcriptsOverlap,
   transcriptsLooselyOverlap,
+  transcriptEchoesSystem,
 } = require("../../src/helpers/transcriptText");
 
 test("transcriptsOverlap matches near-duplicate meeting transcripts", () => {
@@ -47,4 +48,31 @@ test("transcriptsLooselyOverlap catches chunk-boundary paraphrases without match
   );
 
   assert.equal(transcriptsLooselyOverlap("and you know we have", "you know, be a..."), false);
+});
+
+test("transcriptEchoesSystem matches a mic line only when nearly all of it is in the system text", () => {
+  const remote = "Okay, so we should ship the pricing page on Friday then";
+  assert.equal(transcriptEchoesSystem("we should ship the pricing page on friday", remote), true);
+  assert.equal(
+    transcriptEchoesSystem("we should ship the pricing page on friday", `Right. ${remote}`),
+    true
+  );
+  // One misheard word in a bleed transcript still matches.
+  assert.equal(transcriptEchoesSystem("we should chip the pricing page on friday", remote), true);
+});
+
+test("transcriptEchoesSystem keeps the user's own replies", () => {
+  // Short system finals are substrings of ordinary words.
+  assert.equal(transcriptEchoesSystem("I look forward to it", "Ok."), false);
+  assert.equal(transcriptEchoesSystem("we can do that tomorrow", "A"), false);
+  assert.equal(transcriptEchoesSystem("I do not know about that", "No."), false);
+  // Shared words are not an echo.
+  assert.equal(
+    transcriptEchoesSystem(
+      "I think we could ship the docs page on Monday instead",
+      "we should ship the pricing page on friday"
+    ),
+    false
+  );
+  assert.equal(transcriptEchoesSystem("yes totally", "yes totally agreed with that"), false);
 });

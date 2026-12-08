@@ -429,7 +429,8 @@ test("identification embeds the exact tail of the concatenated speech chunks", a
   );
 });
 
-test("continuous multi-speaker speech splits and switches live speaker without requiring a VAD pause", async () => {
+// Speaker A (amplitude 0.1) talks for `aSeconds`, then B (0.2) takes over with no VAD pause.
+async function runContinuousTwoSpeakerTurn(aSeconds, bSeconds) {
   const { LiveSpeakerIdentifier } = loadIdentifier({
     extractEmbeddingFromSamples: async (samples) => {
       let sum = 0;
@@ -453,33 +454,44 @@ test("continuous multi-speaker speech splits and switches live speaker without r
   const emitted = [];
   identifier.onSpeakerIdentified = (event) => emitted.push(event);
 
-  let cursor = 16000 * 20;
-  // Speaker A (sample amplitude 0.1) talks continuously for 4 s with zero VAD pause...
-  for (let i = 0; i < Math.ceil((16000 * 4) / 512); i++) {
-    identifier.sampleCursor = cursor + 512;
-    await identifier._processWindow(new Float32Array(512).fill(0.1), cursor, cursor + 512);
-    cursor += 512;
+  const turnStart = 20;
+  let cursor = 16000 * turnStart;
+  for (const [seconds, amplitude] of [
+    [aSeconds, 0.1],
+    [bSeconds, 0.2],
+  ]) {
+    for (let i = 0; i < Math.ceil((16000 * seconds) / 512); i++) {
+      identifier.sampleCursor = cursor + 512;
+      await identifier._processWindow(new Float32Array(512).fill(amplitude), cursor, cursor + 512);
+      cursor += 512;
+    }
   }
-  // ...and Speaker B (sample amplitude 0.2) immediately takes over for 5 s with VAD staying at 1.0.
-  for (let i = 0; i < Math.ceil((16000 * 5) / 512); i++) {
-    identifier.sampleCursor = cursor + 512;
-    await identifier._processWindow(new Float32Array(512).fill(0.2), cursor, cursor + 512);
-    cursor += 512;
-  }
+  return { emitted, turnStart, changeAt: turnStart + aSeconds };
+}
 
-  const speakerAEvents = emitted.filter((e) => e.speakerId === "speaker_0");
-  const speakerBEvents = emitted.filter((e) => e.speakerId === "speaker_1");
-  assert.ok(speakerAEvents.length >= 1, "Speaker A is identified on the opening stretch");
-  assert.ok(speakerBEvents.length >= 1, "Speaker B is identified mid-turn without a silence gap");
-  assert.ok(
-    speakerAEvents.some((e) => !e.tentative),
-    "Speaker A's prefix is finalized cleanly at the mid-stream split"
-  );
-  assert.ok(
-    speakerBEvents[0].speechStartTime > speakerAEvents[0].speechStartTime,
-    "Speaker B's split segment starts after Speaker A's opening stretch so it never steals A's lines"
-  );
-});
+for (const aSeconds of [4, 40]) {
+  test(`a ${aSeconds} s turn splits at the speaker change without a VAD pause`, async () => {
+    const { emitted, turnStart, changeAt } = await runContinuousTwoSpeakerTurn(aSeconds, 5);
+
+    const finalA = emitted.find((e) => e.speakerId === "speaker_0" && !e.tentative);
+    const speakerBEvents = emitted.filter((e) => e.speakerId === "speaker_1");
+    assert.ok(finalA, "Speaker A's prefix is finalized at the mid-stream split");
+    assert.ok(speakerBEvents.length >= 1, "Speaker B is identified mid-turn without a silence gap");
+
+    assert.equal(finalA.speechStartTime, turnStart);
+    assert.ok(
+      Math.abs(finalA.speechEndTime - changeAt) <= 1,
+      `the split (${finalA.speechEndTime}) lands at the change (${changeAt}), however long A spoke`
+    );
+    for (const event of speakerBEvents) {
+      assert.equal(event.speechStartTime, finalA.speechEndTime, "B starts where A's prefix ended");
+    }
+    assert.ok(
+      emitted.every((e) => e.speakerId === "speaker_0" || e.speakerId === "speaker_1"),
+      "no third speaker is minted from the tail"
+    );
+  });
+}
 
 test("distinct voices are folded into one cluster when the session cap is 1", () => {
   const { LiveSpeakerIdentifier } = loadIdentifier();

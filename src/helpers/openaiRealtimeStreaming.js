@@ -11,6 +11,7 @@ const {
   getHostedTranscriptionLanguageHint,
 } = require("../utils/languageSupport.ts");
 const { createMeetingCaptureClock } = require("./meetingCaptureClock");
+const { computeChunkStats } = require("./meetingMicGate");
 
 const WEBSOCKET_TIMEOUT_MS = 15000;
 const DISCONNECT_TIMEOUT_MS = 3000;
@@ -30,22 +31,12 @@ const DEFAULT_VAD_THRESHOLD = 0.6;
 const AUDIBLE_COMMIT_RMS_FLOOR = 0.002;
 const AUDIBLE_COMMIT_PEAK_FLOOR = 0.006;
 
+// Below both floors a chunk is digital silence (a muted or zero-filled mic), which a manual
+// commit would only turn into a hallucinated line. Room noise sits above them on purpose: a
+// quiet speaker's last words must still be committed.
 function hasAudiblePcm(pcmBuffer) {
-  if (!pcmBuffer || pcmBuffer.length === 0) return false;
-  const sampleCount = Math.floor(pcmBuffer.length / 2);
-  if (sampleCount === 0) return pcmBuffer.some((byte) => byte !== 0);
-  let sumSquares = 0;
-  let peak = 0;
-  for (let i = 0; i < sampleCount; i++) {
-    const sample = Math.abs(pcmBuffer.readInt16LE(i * 2)) / 0x7fff;
-    if (sample >= AUDIBLE_COMMIT_PEAK_FLOOR) return true;
-    if (sample > peak) peak = sample;
-    sumSquares += sample * sample;
-  }
-  return (
-    Math.sqrt(sumSquares / sampleCount) >= AUDIBLE_COMMIT_RMS_FLOOR ||
-    peak >= AUDIBLE_COMMIT_PEAK_FLOOR
-  );
+  const { rms, peak } = computeChunkStats(pcmBuffer);
+  return rms >= AUDIBLE_COMMIT_RMS_FLOOR || peak >= AUDIBLE_COMMIT_PEAK_FLOOR;
 }
 
 // Matches the server's check, which may pin a snapshot id.
@@ -137,9 +128,9 @@ class OpenAIRealtimeStreaming {
     this.openSpeechItems = new Set();
     this._unkeyedSpeechStarts = [];
     this.captureClock = createMeetingCaptureClock((SAMPLE_RATE * 2) / 1000);
-    this._totalAudibleBytes = 0;
-    this._bytesSinceLastCommit = 0;
-    this._audibleBytesSinceLastCommit = 0;
+    this._audibleThroughBytes = 0;
+    this._committedThroughBytes = 0;
+    this._speechStoppedAtBytes = null;
     this.bufferingAudio = false;
     this.keepAliveInterval = null;
     this._onTurnSettled = null;
@@ -205,9 +196,9 @@ class OpenAIRealtimeStreaming {
     this.openSpeechItems = new Set();
     this._unkeyedSpeechStarts = [];
     this.captureClock = createMeetingCaptureClock((this.inputRate * 2) / 1000);
-    this._totalAudibleBytes = 0;
-    this._bytesSinceLastCommit = 0;
-    this._audibleBytesSinceLastCommit = 0;
+    this._audibleThroughBytes = 0;
+    this._committedThroughBytes = 0;
+    this._speechStoppedAtBytes = null;
     this.speechStartedCount = 0;
     this._vadEventCount = 0;
     this._sessionExpired = false;
@@ -501,13 +492,23 @@ class OpenAIRealtimeStreaming {
           } else {
             this.openSpeechItems.clear();
           }
-          this._bytesSinceLastCommit = 0;
-          this._audibleBytesSinceLastCommit = 0;
+          // A server-VAD commit covers audio up to its turn's end, not up to what had been
+          // sent when this event arrived: a word sent in between is still uncommitted. A
+          // commit with no known end moves nothing, so stop still sends its own.
+          if (this._speechStoppedAtBytes !== null) {
+            this._committedThroughBytes = this._speechStoppedAtBytes;
+            this._speechStoppedAtBytes = null;
+          }
           this._onTurnSettled?.("committed");
           this._logVadEvent(event.type);
           break;
         case "input_audio_buffer.speech_stopped": {
           const stoppedAt = this._audioOffsetToEpochMs(event.audio_end_ms, true);
+          if (Number.isFinite(event.audio_end_ms)) {
+            this._speechStoppedAtBytes = Math.round(
+              (event.audio_end_ms * this.inputRate * 2) / 1000
+            );
+          }
           if (event.item_id) {
             this.openSpeechItems.delete(event.item_id);
             const existing = this.itemTimings.get(event.item_id);
@@ -742,11 +743,7 @@ class OpenAIRealtimeStreaming {
     const at = Number.isFinite(capturedAt) ? capturedAt : Date.now();
     this.captureClock.append(audioBuffer, at);
     this.audioBytesSent += audioBuffer.length;
-    this._bytesSinceLastCommit += audioBuffer.length;
-    if (hasAudiblePcm(audioBuffer)) {
-      this._totalAudibleBytes += audioBuffer.length;
-      this._audibleBytesSinceLastCommit += audioBuffer.length;
-    }
+    if (hasAudiblePcm(audioBuffer)) this._audibleThroughBytes = this.audioBytesSent;
   }
 
   sendAudio(pcmBuffer, capturedAt = null) {
@@ -826,12 +823,9 @@ class OpenAIRealtimeStreaming {
     }
 
     if (this.ws.readyState === WebSocket.OPEN) {
-      const onlySilenceBuffered =
-        this._totalAudibleBytes === 0 ||
-        (this._bytesSinceLastCommit > 0 &&
-          this._audibleBytesSinceLastCommit === 0 &&
-          this.openSpeechItems.size === 0);
-      const shouldSendCommit = commit && this.audioBytesSent > 0 && !onlySilenceBuffered;
+      const hasUncommittedSpeech =
+        this._audibleThroughBytes > this._committedThroughBytes || this.openSpeechItems.size > 0;
+      const shouldSendCommit = commit && hasUncommittedSpeech;
       const shouldAwaitPending =
         commit && (shouldSendCommit || this.pendingTranscriptions.size > 0);
       if (shouldAwaitPending) {
@@ -891,7 +885,7 @@ class OpenAIRealtimeStreaming {
             debugLogger.debug(
               `${this.providerLabel} skipping manual commit on silent trailing buffer`,
               this._logContext({
-                bytesSinceLastCommit: this._bytesSinceLastCommit,
+                bytesSinceLastCommit: this.audioBytesSent - this._committedThroughBytes,
                 pendingTranscriptions: this.pendingTranscriptions.size,
               })
             );
@@ -934,3 +928,4 @@ class OpenAIRealtimeStreaming {
 
 module.exports = OpenAIRealtimeStreaming;
 module.exports.normalizeLanguage = normalizeLanguage;
+module.exports.hasAudiblePcm = hasAudiblePcm;

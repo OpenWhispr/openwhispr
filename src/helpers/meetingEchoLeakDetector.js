@@ -11,7 +11,6 @@ const MIN_RMS = MEETING_MIC_ACTIVITY_RMS;
 const MIN_SYSTEM_RMS = MEETING_SYSTEM_ACTIVITY_RMS;
 const MAX_LAG_MS = 500;
 const COARSE_DOWNSAMPLE = 4;
-const COARSE_LAG_STEP_LOW = 1; // 4 samples (0.17 ms) at 24 kHz, <= 2-sample offset to any lag
 const FINE_REFINE_RADIUS_SAMPLES = 8;
 const TOP_COARSE_CANDIDATES = 3;
 const VOICE_BAND_FALLBACK_CORRELATION = 0.62;
@@ -124,8 +123,9 @@ class MeetingEchoLeakDetector {
       return analysis;
     }
 
-    const systemWindow = this._getSystemWindow();
-    if (systemWindow.length < samples.length + this._maxLagSamples()) {
+    const systemHistoryWindow = this._getSystemWindow();
+    const maxLagSamples = this._maxLagSamples();
+    if (systemHistoryWindow.length < samples.length + maxLagSamples) {
       analysis.state = "awaiting_reference";
       this.micHistory.push(analysis);
       this._trimHistory(timestampMs);
@@ -138,11 +138,15 @@ class MeetingEchoLeakDetector {
     let bestExplainedRatio = 0;
     let bestSystemRms = 0;
 
-    // Stage 1: 6 kHz low-pass coarse lag search (0.33 ms grid) so delays between
-    // the legacy 5 ms points and dispersive room bleed never slip through.
+    // Only the tail a lag can reach is searched.
+    const systemWindow = systemHistoryWindow.subarray(
+      systemHistoryWindow.length - samples.length - maxLagSamples
+    );
+
+    // Stage 1: coarse lag search on a 4x-downsampled copy, one step per four
+    // samples (0.17 ms), so no delay falls between search points.
     const micLow = downsample4x(samples);
     const sysLow = downsample4x(systemWindow);
-    const maxLagSamples = this._maxLagSamples();
     const maxLagLow = Math.min(
       Math.floor(maxLagSamples / COARSE_DOWNSAMPLE),
       sysLow.length - micLow.length
@@ -156,7 +160,7 @@ class MeetingEchoLeakDetector {
         sysLowPrefixSq[i + 1] = sysLowPrefixSq[i] + sysLow[i] * sysLow[i];
       }
 
-      for (let lagLow = 0; lagLow <= maxLagLow; lagLow += COARSE_LAG_STEP_LOW) {
+      for (let lagLow = 0; lagLow <= maxLagLow; lagLow += 1) {
         const startLow = sysLow.length - micLow.length - lagLow;
         if (startLow < 0) break;
         const energySysLow = sysLowPrefixSq[startLow + micLow.length] - sysLowPrefixSq[startLow];
@@ -227,39 +231,18 @@ class MeetingEchoLeakDetector {
       topCoarse[0].corrLow > bestCorr
     ) {
       const peak = topCoarse[0];
-      // Check +/-1 sample at 6 kHz around the 2-sample coarse grid for the exact voice-band peak.
-      let bestPeak = peak;
-      for (const delta of [-1, 1]) {
-        const adjLagLow = peak.lagLow + delta;
-        if (adjLagLow < 0 || adjLagLow > maxLagLow) continue;
-        const startLow = sysLow.length - micLow.length - adjLagLow;
-        if (startLow < 0) continue;
-        let energySysLow = 0;
-        let dotLow = 0;
-        for (let i = 0; i < micLow.length; i += 1) {
-          const s = sysLow[startLow + i];
-          energySysLow += s * s;
-          dotLow += micLow[i] * s;
-        }
-        if (energySysLow <= 0) continue;
-        const corrLow = dotLow / Math.sqrt(energyMicLow * energySysLow);
-        if (corrLow > bestPeak.corrLow) {
-          bestPeak = { lagLow: adjLagLow, corrLow, dotLow, energySysLow, startLow };
-        }
-      }
-
-      const alphaLow = bestPeak.dotLow / bestPeak.energySysLow;
+      const alphaLow = peak.dotLow / peak.energySysLow;
       let residualLow = 0;
       for (let i = 0; i < micLow.length; i += 1) {
-        const diff = micLow[i] - alphaLow * sysLow[bestPeak.startLow + i];
+        const diff = micLow[i] - alphaLow * sysLow[peak.startLow + i];
         residualLow += diff * diff;
       }
-      bestCorr = bestPeak.corrLow;
+      bestCorr = peak.corrLow;
       bestResidualRatio = residualLow / energyMicLow;
       bestExplainedRatio = Math.max(0, Math.min(1, 1 - bestResidualRatio));
       const fullStart = Math.max(
         0,
-        systemWindow.length - samples.length - bestPeak.lagLow * COARSE_DOWNSAMPLE
+        systemWindow.length - samples.length - peak.lagLow * COARSE_DOWNSAMPLE
       );
       const fullCandidate = systemWindow.subarray(fullStart, fullStart + samples.length);
       bestSystemRms = computeRms(fullCandidate);

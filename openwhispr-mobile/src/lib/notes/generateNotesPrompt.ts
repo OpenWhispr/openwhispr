@@ -7,6 +7,7 @@ export interface BuildActionSystemPromptInput {
   actionPrompt: string;
   inputKind: GenerateNotesInputKind;
   isDefaultGenerateNotesAction: boolean;
+  /** False when no transcript line names a speaker; only the default meeting prompt reads it. */
   hasSpeakerLabels?: boolean;
   customDictionary?: string[];
   // Teammates' words, quoted as data after the personal list.
@@ -31,7 +32,12 @@ ${NOTE_OUTPUT_LANGUAGE_RULE}
 
 Instructions: `;
 
-const MEETING_SYSTEM_PROMPT = `You are a professional meeting notes assistant. You will receive a meeting transcript. Each transcript line includes a timestamp and the spoken words; when speaker labeling is available, it also includes a visible speaker name. Speaker names may be confirmed names, tentative names, or distinct generic labels such as "Speaker 1". Lines without a speaker name are unlabeled.
+const UNLABELED_TRANSCRIPT_RULE =
+  '- This transcript has no speaker labels; do not attribute lines or action items to specific people unless a person is explicitly named in the spoken words or manual notes.';
+
+const meetingSystemPrompt = (
+  hasSpeakerLabels: boolean,
+): string => `You are a professional meeting notes assistant. You will receive a meeting transcript. Each transcript line includes a timestamp and the spoken words; when speaker labeling is available, it also includes a visible speaker name. Speaker names may be confirmed names, tentative names, or distinct generic labels such as "Speaker 1". Lines without a speaker name are unlabeled.
 
 Your job is to produce clean, actionable meeting notes in markdown. Follow these rules:
 
@@ -50,7 +56,7 @@ CONTENT RULES:
 - Remove filler, small talk, false starts, and repeated or redundant content.
 - Where speakers refer to the same topic across multiple turns, consolidate it into a coherent point rather than listing every utterance.
 - If the user included manual notes alongside the transcript, integrate them; they represent the user's emphasis on what matters most.
-- Never output "Unknown speaker" or any equivalent placeholder, and never invent a speaker identity or action owner.
+- Never output "Unknown speaker" or any equivalent placeholder, and never invent a speaker identity or action owner.${hasSpeakerLabels ? '' : `\n${UNLABELED_TRANSCRIPT_RULE}`}
 - Use calendar participants only to interpret explicit speaker references or action ownership when supported by the transcript/manual notes. Do not infer ownership from the attendee list alone. Do not list attendees just because they were provided.
 - Keep the tone professional and concise. Bias toward brevity.
 
@@ -83,20 +89,11 @@ const appendCustomDictionarySuffix = (prompt: string, words: string[] | undefine
   return `${prompt}${CUSTOM_DICTIONARY_SUFFIX}${normalized.join(', ')}`;
 };
 
-const UNLABELED_TRANSCRIPT_RULE =
-  '- This transcript has no speaker labels; do not attribute lines or action items to specific people unless a person is explicitly named in the spoken words or manual notes.\n';
-
 export const buildActionSystemPrompt = (input: BuildActionSystemPromptInput): string => {
-  const isMeetingDefault =
-    input.inputKind === 'meeting-transcript' && input.isDefaultGenerateNotesAction;
-  const basePrompt = isMeetingDefault
-    ? input.hasSpeakerLabels === false
-      ? MEETING_SYSTEM_PROMPT.replace(
-          'Instructions: ',
-          `${UNLABELED_TRANSCRIPT_RULE}\nInstructions: `,
-        )
-      : MEETING_SYSTEM_PROMPT
-    : BASE_SYSTEM_PROMPT;
+  const basePrompt =
+    input.inputKind === 'meeting-transcript' && input.isDefaultGenerateNotesAction
+      ? meetingSystemPrompt(input.hasSpeakerLabels !== false)
+      : BASE_SYSTEM_PROMPT;
 
   const prompt = appendCustomDictionarySuffix(
     `${basePrompt}${input.actionPrompt}`,
