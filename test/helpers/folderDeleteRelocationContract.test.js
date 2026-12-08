@@ -1,12 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
+const { readSource } = require("./harness/sourceText");
 
-const ipcHandlersSource = fs.readFileSync(
-  path.join(__dirname, "../../src/helpers/ipcHandlers.js"),
-  "utf8"
-);
+const ipcHandlersSource = readSource("src/helpers/ipcHandlers.js");
 
 function handlerBody(channel, nextChannel) {
   const match = ipcHandlersSource.match(

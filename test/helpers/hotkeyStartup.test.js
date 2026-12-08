@@ -12,6 +12,7 @@ const {
   installBrowserGlobals,
   installHookDom,
 } = require("../lib/rendererTestHarness");
+const { readSource } = require("./harness/sourceText");
 
 const source = fs.readFileSync(path.join(__dirname, "../../src/helpers/hotkeyManager.js"), "utf8");
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -141,7 +142,7 @@ function fixture(
 // Runs main.js's startup Hold check, the code between createMainWindow() and the
 // backend's delayed registration, against the given window manager.
 function startupHoldCheck(windowManager, { writes = [], notifications = [] } = {}) {
-  const main = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
+  const main = readSource("main.js");
   const start = main.indexOf("async function dropUnsupportedStartupHold() {");
   assert.notEqual(start, -1);
   const recheck = main.indexOf("async function checkStartupHold() {", start);
@@ -463,7 +464,7 @@ test("startup checks the registered hotkey when no desktop backend delays it", a
 });
 
 test("startup checks Hold before the control panel opens and the hotkey registers", () => {
-  const main = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
+  const main = readSource("main.js");
   const created = main.indexOf("  await windowManager.createMainWindow();\n");
   assert.notEqual(created, -1);
   const next = created + "  await windowManager.createMainWindow();\n".length;
@@ -472,7 +473,7 @@ test("startup checks Hold before the control panel opens and the hotkey register
 
 async function triggerWindowsListenerStartupFailure(fixtureState, writes) {
   const { cache, manager, window } = fixtureState;
-  const main = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
+  const main = readSource("main.js");
   const helpers = main.slice(
     main.indexOf("async function dropUnsupportedStartupHold() {"),
     main.indexOf("// Main application startup")
@@ -588,7 +589,7 @@ test("recreating the Windows dictation window after startup failure keeps the sa
 // Runs main.js's native listener setup on Linux and reports `key` as one the
 // evdev listener refused, the way LinuxKeyManager does when it exits 2.
 async function refuseLinuxListenerKey(f, key, { duringStartupProbe = false } = {}) {
-  const main = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
+  const main = readSource("main.js");
   const helpers = main.slice(
     main.indexOf("async function dropUnsupportedStartupHold() {"),
     main.indexOf("// Main application startup")
@@ -844,7 +845,7 @@ for (const [platform, savedMode, persist] of [
   ["linux", "tap", true],
 ]) {
   test(`${platform} reverts a rejected Hold retry and keeps the saved ${savedMode} preference`, async () => {
-    const main = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
+    const main = readSource("main.js");
     const handler = main.slice(
       main.indexOf("  let activationModeChangeQueue"),
       main.indexOf('  ipcMain.on("floating-icon-auto-hide-changed"')

@@ -4,8 +4,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const os = require("node:os");
+const { readSource } = require("./harness/sourceText");
 
-const source = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
+const source = readSource("main.js");
 function loadMain(t, platform, argv = [], { enabled = true } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "affiliate-launch-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));

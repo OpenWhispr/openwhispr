@@ -3,6 +3,7 @@
 // real SQLite database so tombstones and relocated rows follow production rules.
 const { createSessionOwners } = require("./harness/sessionOwners");
 const { withDevicePolicy } = require("./harness/devicePolicy");
+const { readSource } = require("./harness/sourceText");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -1432,7 +1433,7 @@ for (const mode of ["normal", "update", "held delete"]) {
       return record(...args);
     };
     target.noteFiles.writeNote({ ...db.getNote(101), content: "local body at quit" });
-    const source = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
+    const source = readSource("main.js");
     const listener = source.slice(
       source.indexOf("  let isShuttingDown = false;"),
       source.indexOf("\n}\n\nfunction performSyncTeardown")
@@ -1532,7 +1533,7 @@ for (const mode of ["normal", "update", "held delete"]) {
 }
 
 test("before-quit stops in-flight meeting starts before closing the meeting audit log", async () => {
-  const source = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
+  const source = readSource("main.js");
   const listener = source.slice(
     source.indexOf("  let isShuttingDown = false;"),
     source.indexOf("\n}\n\nfunction performSyncTeardown")
