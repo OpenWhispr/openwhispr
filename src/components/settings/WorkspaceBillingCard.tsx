@@ -288,7 +288,7 @@ export default function WorkspaceBillingCard({
           <div className="pt-1">
             <div
               aria-hidden="true"
-              className="h-8 w-56 max-w-full rounded-full bg-foreground/5 dark:bg-white/5 animate-pulse"
+              className="h-8 w-56 max-w-full rounded-full bg-text-primary/5 animate-pulse"
             />
           </div>
         );
@@ -299,7 +299,7 @@ export default function WorkspaceBillingCard({
               {renderInviteButton("primary")}
               {renderUpgradeButton("secondary")}
             </div>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-secondary">
               {t("settingsPage.billing.free.proHint", {
                 price: t("settingsPage.account.pricing.pro.monthlyPrice"),
               })}
@@ -309,7 +309,7 @@ export default function WorkspaceBillingCard({
                   <button
                     type="button"
                     onClick={onViewPersonal}
-                    className="font-medium text-primary underline-offset-4 hover:underline"
+                    className="font-medium text-brand underline-offset-4 hover:underline"
                   >
                     {t("settingsPage.billing.free.viewPersonal")}
                   </button>
@@ -327,12 +327,12 @@ export default function WorkspaceBillingCard({
               {renderInviteButton("secondary")}
               {renderUpgradeButton("secondary")}
             </div>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-secondary">
               {t("settingsPage.billing.free.countFailed")}{" "}
               <button
                 type="button"
                 onClick={retryPeople}
-                className="font-medium text-primary underline-offset-4 hover:underline"
+                className="font-medium text-brand underline-offset-4 hover:underline"
               >
                 {t("common.retry")}
               </button>
@@ -464,7 +464,7 @@ export default function WorkspaceBillingCard({
           <span className="flex min-w-0 items-center gap-2">
             <span
               aria-hidden="true"
-              className="flex size-5 shrink-0 items-center justify-center rounded-full bg-surface-3 text-[10px] font-medium text-muted-foreground"
+              className="flex size-5 shrink-0 items-center justify-center rounded-full bg-surface-tertiary text-[10px] font-medium text-secondary"
             >
               {initialOf(value.name)}
             </span>
@@ -595,7 +595,7 @@ export default function WorkspaceBillingCard({
   return (
     <div className="flex flex-col gap-5">
       {authGeneration === null && (
-        <p role="status" className="text-xs text-muted-foreground">
+        <p role="status" className="text-xs text-secondary">
           {t("settingsPage.account.offlineAccount.description")}
         </p>
       )}
@@ -614,7 +614,7 @@ export default function WorkspaceBillingCard({
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <PlanName icon={TIER_ICONS[plan.tier]} name={planName} badge={badge} />
               {planLine && (
-                <p dir="auto" className="truncate text-xs text-muted-foreground">
+                <p dir="auto" className="truncate text-xs text-secondary">
                   {planLine}
                 </p>
               )}
@@ -623,7 +623,7 @@ export default function WorkspaceBillingCard({
             {!plan.freeCta && (planActions.length > 0 || plan.managedBadge) && (
               <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                 {plan.managedBadge && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-brand-solid/10 px-2 py-0.5 text-[10px] font-medium text-brand">
                     <Shield aria-hidden="true" className="size-3" />
                     {translate("managedAccount")}
                   </span>

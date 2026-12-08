@@ -39,11 +39,11 @@ export default function ConnectCalendarCard() {
               onClick={() => void connect(id)}
               disabled={connecting !== null}
               aria-busy={isConnecting || undefined}
-              className="group flex min-w-0 flex-1 flex-col items-center gap-2 rounded-xl bg-surface-3 px-2 py-3 outline-none transition-[background-color,transform] duration-200 ease-out enabled:cursor-pointer enabled:hover:bg-surface-raised enabled:active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring/30"
+              className="group flex min-w-0 flex-1 flex-col items-center gap-2 rounded-xl bg-surface-secondary px-2 py-3 outline-none transition-[background-color,transform] duration-200 ease-out enabled:cursor-pointer enabled:hover:bg-surface-tertiary enabled:active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-focus/30"
             >
               <span className="flex size-6 items-center justify-center">
                 {isConnecting ? (
-                  <Loader2 size={16} className="animate-spin text-primary" />
+                  <Loader2 size={16} className="animate-spin text-brand-solid" />
                 ) : (
                   // 24px so the 48px sources land at exactly 2x.
                   <img
@@ -63,8 +63,8 @@ export default function ConnectCalendarCard() {
               </span>
               <span
                 className={cn(
-                  "max-w-full truncate text-xs font-medium text-foreground",
-                  !isConnecting && "group-disabled:text-muted-foreground"
+                  "max-w-full truncate text-xs font-medium text-primary",
+                  !isConnecting && "group-disabled:text-secondary"
                 )}
               >
                 {name}
@@ -77,12 +77,12 @@ export default function ConnectCalendarCard() {
       {/* Apple asks through a macOS prompt; Google and Microsoft finish in the browser,
           which the user can walk away from, so they get a way out. */}
       {connecting && connecting !== "apple" && (
-        <p role="status" className="text-xs text-muted-foreground">
+        <p role="status" className="text-xs text-secondary">
           {t("upcoming.finishInBrowser")}{" "}
           <button
             type="button"
             onClick={cancel}
-            className="cursor-pointer font-medium text-primary underline-offset-2 outline-none hover:underline focus-visible:underline"
+            className="cursor-pointer font-medium text-brand-solid underline-offset-2 outline-none hover:underline focus-visible:underline"
           >
             {t("common.cancel")}
           </button>
@@ -90,7 +90,7 @@ export default function ConnectCalendarCard() {
       )}
 
       {error && (
-        <p role="alert" className="max-w-xs text-xs leading-relaxed text-destructive">
+        <p role="alert" className="max-w-xs text-xs leading-relaxed text-red">
           {error}
           {appleDenied && (
             <>

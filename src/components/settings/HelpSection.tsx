@@ -47,14 +47,14 @@ function LinkRow({
   return (
     <BillingRow>
       <div className="flex min-w-0 items-center gap-3">
-        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface-3 text-foreground/80">
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface-tertiary text-primary/80">
           {icon}
         </span>
         <div className="flex min-w-0 flex-col gap-0.5">
-          <p id={titleId} dir="auto" className="text-sm text-foreground">
+          <p id={titleId} dir="auto" className="text-sm text-primary">
             {title}
           </p>
-          <p dir="auto" className="text-xs text-muted-foreground">
+          <p dir="auto" className="text-xs text-secondary">
             {description}
           </p>
         </div>
@@ -97,12 +97,10 @@ export default function HelpSection(): ReactElement {
   return (
     <div className="space-y-5">
       <header className="space-y-1">
-        <h2 className="text-lg font-medium text-foreground">
+        <h2 className="text-lg font-medium text-primary">
           {t("settingsModal.sections.help.label")}
         </h2>
-        <p className="text-sm text-muted-foreground">
-          {t("settingsModal.sections.help.description")}
-        </p>
+        <p className="text-sm text-secondary">{t("settingsModal.sections.help.description")}</p>
       </header>
 
       <BillingBox>
@@ -122,10 +120,10 @@ export default function HelpSection(): ReactElement {
           ) : (
             <div className="flex flex-col gap-4 p-5">
               <div className="flex flex-col gap-1">
-                <p dir="auto" className="text-sm font-medium text-foreground">
+                <p dir="auto" className="text-sm font-medium text-primary">
                   {t("help.feedback.email.title")}
                 </p>
-                <p dir="auto" className="text-xs leading-relaxed text-muted-foreground">
+                <p dir="auto" className="text-xs leading-relaxed text-secondary">
                   {t(
                     canSignIn
                       ? "help.feedback.email.description"
