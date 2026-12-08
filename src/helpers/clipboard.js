@@ -148,6 +148,16 @@ function spawnWlCopy(flags, text) {
   });
 }
 
+// xclip also forks a child that owns the selection, and that child keeps the stdout and
+// stderr it inherited, so they're ignored for the same reason.
+function spawnXclip(selection, text) {
+  return spawnSync("xclip", ["-selection", selection], {
+    input: text,
+    stdio: ["pipe", "ignore", "ignore"],
+    timeout: 200,
+  });
+}
+
 class ClipboardManager {
   constructor() {
     this.accessibilityCache = { value: null, expiresAt: 0 };
@@ -242,10 +252,7 @@ class ClipboardManager {
 
     if (this.commandExists("xclip")) {
       try {
-        const result = spawnSync("xclip", ["-selection", "primary"], {
-          input: text,
-          timeout: 200,
-        });
+        const result = spawnXclip("primary", text);
         if (result.status === 0) return false;
       } catch {}
     }
@@ -336,7 +343,7 @@ class ClipboardManager {
     }
     if (process.platform === "linux" && this.commandExists("xclip")) {
       try {
-        spawnSync("xclip", ["-selection", "clipboard"], { input: text, timeout: 200 });
+        spawnXclip("clipboard", text);
       } catch {}
     }
     if (process.platform === "linux" && this.commandExists("xsel")) {
@@ -801,16 +808,19 @@ class ClipboardManager {
       ]);
       let stdout = "";
       let settled = false;
-      const timeoutId = setTimeout(() => {
-        settled = true;
-        killProcess(proc, "SIGKILL");
-        resolve(unknown);
-      }, MODIFIER_RELEASE_WAIT_MS + 1000);
-
-      const finish = () => {
+      const settle = (result) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timeoutId);
+        resolve(result);
+      };
+      // Also kills a helper that reported but is still running this late.
+      const timeoutId = setTimeout(() => {
+        killProcess(proc, "SIGKILL");
+        settle(unknown);
+      }, MODIFIER_RELEASE_WAIT_MS + 1000);
+
+      const settleFromOutput = () => {
+        if (settled) return;
         const [, state = "unknown", waitedMs = "0"] =
           stdout.match(/^MODIFIERS (released|held|unknown) (\d+)$/m) || [];
         if (state === "held" || Number(waitedMs) > 0) {
@@ -827,23 +837,25 @@ class ClipboardManager {
             "clipboard"
           );
         }
-        resolve({ state, waitedMs: Number(waitedMs) });
+        settle({ state, waitedMs: Number(waitedMs) });
       };
 
-      // The helper closes every input device it opened before exiting, and each close
-      // waits out a kernel RCU grace period, so resolve on the line, not on exit.
+      // The helper reports before it closes its X display or its input devices, and
+      // each evdev close waits out a kernel RCU grace period, so resolve on the line,
+      // not on exit.
       proc.stdout?.on("data", (data) => {
         stdout += data.toString();
-        if (/^MODIFIERS \w+ \d+\n/m.test(stdout)) finish();
+        if (/^MODIFIERS \w+ \d+\n/m.test(stdout)) settleFromOutput();
       });
 
-      proc.on("close", finish);
+      proc.on("close", () => {
+        clearTimeout(timeoutId);
+        settleFromOutput();
+      });
 
       proc.on("error", () => {
-        if (settled) return;
-        settled = true;
         clearTimeout(timeoutId);
-        resolve(unknown);
+        settle(unknown);
       });
     });
   }

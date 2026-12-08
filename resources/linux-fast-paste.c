@@ -1035,6 +1035,7 @@ static int serve_input_region(Window window)
 /* Lets the compositor process the physical release before the chord arrives. */
 #define MODIFIER_SETTLE_MS 30
 #define MAX_KEYBOARDS 64
+#define MAX_OTHER_INPUT_NODES 256
 #define KEY_BITS_SIZE (KEY_MAX / 8 + 1)
 
 typedef enum {
@@ -1057,8 +1058,10 @@ static int test_key_bit(const unsigned char *bits, int code) {
  * The name is the same in ydotool 0.1.x and 1.0.x. */
 #define YDOTOOLD_DEVICE_NAME "ydotoold virtual device"
 
-/* The KEY_A test from linux-key-listener.c: EV_KEY devices with a KEY_A bit. */
-static int open_keyboards(int *fds) {
+/* The KEY_A test from linux-key-listener.c: EV_KEY devices with a KEY_A bit.
+ * Every other node it opens is handed back in others, for the caller to close
+ * once it has reported: each evdev close waits out an RCU grace period. */
+static int open_keyboards(int *fds, int *others, int *other_count) {
     DIR *dir = opendir("/dev/input");
     if (!dir) return 0;
 
@@ -1077,7 +1080,8 @@ static int open_keyboards(int *fds) {
         ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
         if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key_bits)), key_bits) < 0 ||
             !test_key_bit(key_bits, KEY_A) || strcmp(name, YDOTOOLD_DEVICE_NAME) == 0) {
-            close(fd);
+            if (*other_count < MAX_OTHER_INPUT_NODES) others[(*other_count)++] = fd;
+            else close(fd);
             continue;
         }
         fds[count++] = fd;
@@ -1142,13 +1146,15 @@ static modifier_state_t poll_modifier_release(Display *display, int *fds, int co
     return state;
 }
 
-/* The line goes out before the devices close: each evdev close waits out an RCU
- * grace period, and the caller pastes as soon as it reads the line. */
-static void await_modifier_release(int timeout_ms) {
+/* The line goes out before any input node closes: each evdev close waits out an
+ * RCU grace period, and the caller pastes as soon as it reads the line. */
+static void print_modifier_release(int timeout_ms) {
     static const char *state_names[] = { "released", "held", "unknown" };
     Display *display = is_wayland_session() ? NULL : XOpenDisplay(NULL);
     int fds[MAX_KEYBOARDS];
-    int count = display ? 0 : open_keyboards(fds);
+    int others[MAX_OTHER_INPUT_NODES];
+    int other_count = 0;
+    int count = display ? 0 : open_keyboards(fds, others, &other_count);
     int waited_ms;
     modifier_state_t state = poll_modifier_release(display, fds, count, timeout_ms, &waited_ms);
     printf("MODIFIERS %s %d\n", state_names[state], waited_ms);
@@ -1156,6 +1162,7 @@ static void await_modifier_release(int timeout_ms) {
 
     if (display) XCloseDisplay(display);
     for (int i = 0; i < count; i++) close(fds[i]);
+    for (int i = 0; i < other_count; i++) close(others[i]);
 }
 
 int main(int argc, char *argv[]) {
@@ -1214,7 +1221,7 @@ int main(int argc, char *argv[]) {
     if (input_region_server) return serve_input_region(target_window);
 
     if (modifier_wait_ms >= 0) {
-        await_modifier_release(modifier_wait_ms);
+        print_modifier_release(modifier_wait_ms);
         return 0;
     }
 
