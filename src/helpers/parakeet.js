@@ -385,8 +385,9 @@ class ParakeetManager {
       };
     }
 
+    const cohereOnnxSupported = Boolean(this.serverManager?.cohereOnnxServer?.isAvailable());
     if (!binaryPath) {
-      return { installed: false, working: false, supported: true };
+      return { installed: false, working: false, supported: true, cohereOnnxSupported };
     }
 
     const runtimes = { offline: Boolean(offlinePath), online: Boolean(onlinePath) };
@@ -399,6 +400,7 @@ class ParakeetManager {
       installed: true,
       working: runtimes.offline || runtimes.online,
       supported: true,
+      cohereOnnxSupported,
       runtimes,
       path: binaryPath,
     };
@@ -503,7 +505,7 @@ class ParakeetManager {
     if (!serverAvailable) {
       throw new Error(
         getModelType(model) === "cohere-transcribe-v2"
-          ? "Cohere Transcribe 2 Nano requires ONNX Runtime, which is unavailable on this architecture."
+          ? "Cohere Transcribe 2 requires ONNX Runtime, which is unavailable on this architecture."
           : "sherpa-onnx binary not found. Please ensure the app is installed correctly."
       );
     }
@@ -624,7 +626,7 @@ class ParakeetManager {
           : null;
     if (bundle === cohereOnnxBundle && !this.serverManager.cohereOnnxServer.isAvailable()) {
       throw new Error(
-        "Cohere Transcribe 2 Nano requires ONNX Runtime, which is unavailable on this architecture."
+        "Cohere Transcribe 2 requires ONNX Runtime, which is unavailable on this architecture."
       );
     }
 
@@ -1029,6 +1031,15 @@ class ParakeetManager {
 
   async deleteParakeetModel(modelName) {
     const modelPath = this.getModelPath(modelName);
+    for (const server of [
+      this.serverManager?.cohereOnnxServer,
+      this.serverManager?.wsServer,
+      this.serverManager?.coreMlServer,
+    ]) {
+      if (server && (server.modelName === modelName || server.starting?.modelName === modelName)) {
+        await server.stop();
+      }
+    }
 
     if (fs.existsSync(modelPath)) {
       try {
@@ -1061,6 +1072,7 @@ class ParakeetManager {
     let failed = false;
 
     try {
+      await this.stopServer();
       if (!fs.existsSync(modelsDir)) {
         return { success: true, deleted_count: 0, freed_bytes: 0, freed_mb: 0 };
       }

@@ -74,19 +74,19 @@ const isPinnedUrl = (value) =>
   /^https:\/\/huggingface\.co\/[^/]+\/[^/]+\/resolve\/[a-f0-9]{40}\//.test(value);
 const modelUrl = z.string().max(2048).refine(isModelUrl, "Unsupported model download URL");
 const nativeManifestNames = new Map([
-  ["qwen3-asr", "/SHA256SUMS"],
-  ["cohere-transcribe-v2", "/manifest.json"],
+  ["qwen3-asr", ["/SHA256SUMS"]],
+  ["cohere-transcribe-v2", ["/manifest.json", "/config.json"]],
 ]);
 function matchesNativeArtifact(model) {
-  const manifestName = nativeManifestNames.get(model.modelType);
-  if (manifestName)
+  const manifestNames = nativeManifestNames.get(model.modelType);
+  if (manifestNames)
     return (
       model.runtime === "offline" &&
       !!model.sha256 &&
       !!model.expectedSizeBytes &&
       !model.sherpaModelType &&
       isPinnedUrl(model.downloadUrl) &&
-      model.downloadUrl.endsWith(manifestName)
+      manifestNames.some((name) => model.downloadUrl.endsWith(name))
     );
   return model.downloadUrl.endsWith(".tar.bz2");
 }
@@ -184,8 +184,8 @@ const parakeetModel = {
     .refine((value) => value.startsWith("https://huggingface.co/"))
     .optional(),
 };
-// The signed 1.12.5 Ribbon reader predates the CTC format.
-const GIGAAM_CTC_SINCE = "1.12.6";
+// The published 1.12.6 Cohere reader predates the CTC format.
+const GIGAAM_CTC_SINCE = "1.12.7";
 const gigaamCtcModel = {
   ...parakeetModel,
   modelType: z.literal("gigaam-ctc"),
@@ -229,7 +229,7 @@ function buildSchemas(strict) {
     parakeet: z.union([
       object({ ...parakeetModel, organization: object(organizationShape).optional() }).refine(
         matchesNativeArtifact,
-        "Expected a .tar.bz2 archive, a pinned Qwen3 ASR SHA256SUMS manifest, or a pinned Cohere ONNX manifest.json with hash and bundle size"
+        "Expected a .tar.bz2 archive, a pinned Qwen3 ASR SHA256SUMS manifest, or a pinned Cohere ONNX manifest.json or config.json with hash and bundle size"
       ),
       object({ ...gigaamCtcModel, organization: object(organizationShape).optional() }),
     ]),

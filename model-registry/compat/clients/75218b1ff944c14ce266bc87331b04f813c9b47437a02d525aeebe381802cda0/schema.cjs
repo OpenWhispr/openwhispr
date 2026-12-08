@@ -73,20 +73,24 @@ function isModelUrl(value) {
 const isPinnedUrl = (value) =>
   /^https:\/\/huggingface\.co\/[^/]+\/[^/]+\/resolve\/[a-f0-9]{40}\//.test(value);
 const modelUrl = z.string().max(2048).refine(isModelUrl, "Unsupported model download URL");
-const nativeManifestNames = new Map([
-  ["qwen3-asr", "/SHA256SUMS"],
-  ["cohere-transcribe-v2", "/manifest.json"],
-]);
 function matchesNativeArtifact(model) {
-  const manifestName = nativeManifestNames.get(model.modelType);
-  if (manifestName)
+  if (model.modelType === "qwen3-asr")
     return (
       model.runtime === "offline" &&
       !!model.sha256 &&
       !!model.expectedSizeBytes &&
       !model.sherpaModelType &&
       isPinnedUrl(model.downloadUrl) &&
-      model.downloadUrl.endsWith(manifestName)
+      model.downloadUrl.endsWith("/SHA256SUMS")
+    );
+  if (model.modelType === "cohere-transcribe-v2")
+    return (
+      model.runtime === "offline" &&
+      !!model.sha256 &&
+      !!model.expectedSizeBytes &&
+      !model.sherpaModelType &&
+      isPinnedUrl(model.downloadUrl) &&
+      (model.downloadUrl.endsWith("/manifest.json") || model.downloadUrl.endsWith("/config.json"))
     );
   return model.downloadUrl.endsWith(".tar.bz2");
 }
@@ -113,7 +117,7 @@ const thinkingLevelShape = { level: z.enum(["minimal", "low"]) };
 const thinkingBudgetShape = { budget: z.number().int().min(0).max(1000000) };
 // Anthropic's `thinking` value that turns thinking off, for a model that thinks unasked.
 const thinkingOffShape = { type: z.enum(["disabled", "between_tools"]) };
-const organizationShape = { id: z.enum(["openwhispr", "oruk", "nvidia", "cohere", "gigaam"]), name: text };
+const organizationShape = { id: z.enum(["openwhispr", "oruk", "nvidia", "cohere"]), name: text };
 const cloudModel = {
   ...lifecycle,
   id,
@@ -184,25 +188,6 @@ const parakeetModel = {
     .refine((value) => value.startsWith("https://huggingface.co/"))
     .optional(),
 };
-// The signed 1.12.5 Ribbon reader predates the CTC format.
-const GIGAAM_CTC_SINCE = "1.12.6";
-const gigaamCtcModel = {
-  ...parakeetModel,
-  modelType: z.literal("gigaam-ctc"),
-  runtime: z.literal("offline"),
-  sherpaModelType: z.never().optional(),
-  minAppVersion: version.refine(
-    (value) => isModelSupported({ minAppVersion: GIGAAM_CTC_SINCE }, value),
-    `GigaAM CTC requires app ${GIGAAM_CTC_SINCE} or later`
-  ),
-  expectedSizeBytes: z.number().int().positive(),
-  downloadUrl: modelUrl.refine(
-    (value) => isPinnedUrl(value) && value.endsWith("/model.int8.onnx"),
-    "GigaAM CTC requires a pinned Hugging Face model.int8.onnx"
-  ),
-  sha256,
-  tokensSha256: sha256,
-};
 const providerShape = (extra, model) => ({
   id: safeName,
   name: text,
@@ -226,13 +211,13 @@ function buildSchemas(strict) {
     transcription: object(transcriptionModel),
     local: object(localModel).refine(completeDraft, "Incomplete draft artifact"),
     whisper: object(whisperModel),
-    parakeet: z.union([
-      object({ ...parakeetModel, organization: object(organizationShape).optional() }).refine(
-        matchesNativeArtifact,
-        "Expected a .tar.bz2 archive, a pinned Qwen3 ASR SHA256SUMS manifest, or a pinned Cohere ONNX manifest.json with hash and bundle size"
-      ),
-      object({ ...gigaamCtcModel, organization: object(organizationShape).optional() }),
-    ]),
+    parakeet: object({
+      ...parakeetModel,
+      organization: object(organizationShape).optional(),
+    }).refine(
+      matchesNativeArtifact,
+      "Expected a .tar.bz2 archive, a pinned Qwen3 ASR SHA256SUMS manifest, or a pinned Cohere ONNX manifest.json with hash and bundle size"
+    ),
   };
   const providers = {
     cloudProviders: object(providerShape({}, models.cloud)),
@@ -398,12 +383,6 @@ function readPrevious(input) {
   return reading.catalog.parse(input);
 }
 
-const URL_ARTIFACT = {
-  location: ["downloadUrl"],
-  digest: "sha256",
-  pinned: (model) => isPinnedUrl(model.downloadUrl),
-};
-const GIGAAM_CTC_ARTIFACTS = [URL_ARTIFACT, { ...URL_ARTIFACT, digest: "tokensSha256" }];
 const ARTIFACTS = {
   localProviders: [
     { location: ["hfRepo", "revision"], digest: "sha256", pinned: (m) => !!m.revision },
@@ -413,16 +392,13 @@ const ARTIFACTS = {
       pinned: (m) => !!m.draftRevision,
     },
   ],
-  whisperModels: [URL_ARTIFACT],
-  parakeetModels: [URL_ARTIFACT],
+  whisperModels: [
+    { location: ["downloadUrl"], digest: "sha256", pinned: (m) => isPinnedUrl(m.downloadUrl) },
+  ],
+  parakeetModels: [
+    { location: ["downloadUrl"], digest: "sha256", pinned: (m) => isPinnedUrl(m.downloadUrl) },
+  ],
 };
-
-function artifactRules(section, model) {
-  return section === "parakeetModels" && model.modelType === "gigaam-ctc"
-    ? GIGAAM_CTC_ARTIFACTS
-    : ARTIFACTS[section];
-}
-
 const IDENTITY_FIELDS = [
   "fileName",
   "draftFileName",
@@ -444,7 +420,7 @@ function assertArtifactTransition(next, previous, section, label) {
       same(next[field], previous[field]),
       `Changed native model identity: ${label} ${field} (use a new model ID)`
     );
-  for (const artifact of artifactRules(section, next)) {
+  for (const artifact of ARTIFACTS[section]) {
     const moved = artifact.location.some((field) => next[field] !== previous[field]);
     const before = previous[artifact.digest];
     const after = next[artifact.digest];
@@ -506,14 +482,6 @@ const engine = (model) => [
   model.modelType || "transducer",
   model.sherpaModelType || "auto",
 ];
-
-function isSupportedParakeetEngine(model, previousModels) {
-  return (
-    model.modelType === "gigaam-ctc" ||
-    nativeManifestNames.has(model.modelType) ||
-    Object.values(previousModels).some((old) => same(engine(old), engine(model)))
-  );
-}
 
 // `floor` is the catalog the shipping app bundles. Its entries were reviewed in the app
 // repository, so only downloads that are new to both floor and previous need hashes.
@@ -592,7 +560,9 @@ function assertCompatibleCatalog(input, previousInput, { floor } = {}) {
       if (Object.hasOwn(previous[section], modelId)) continue;
       if (section === "parakeetModels")
         requireCondition(
-          isSupportedParakeetEngine(model, previous.parakeetModels),
+          Object.values(previous.parakeetModels).some((old) => same(engine(old), engine(model))) ||
+            same(engine(model), ["offline", "qwen3-asr", "auto"]) ||
+            same(engine(model), ["offline", "cohere-transcribe-v2", "auto"]),
           "Unsupported native engine combination"
         );
       if (!Object.hasOwn(bundled[section], modelId)) assertNewDownload(model);

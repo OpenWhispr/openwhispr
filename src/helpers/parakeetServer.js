@@ -430,7 +430,7 @@ class ParakeetServerManager {
     if (!backend.isAvailable(runtime)) {
       const reason =
         backend === this.cohereOnnxServer
-          ? "Cohere Transcribe 2 Nano requires ONNX Runtime, which is unavailable on this architecture."
+          ? "Cohere Transcribe 2 requires ONNX Runtime, which is unavailable on this architecture."
           : "parakeet WS server binary not found";
       return { success: false, reason };
     }

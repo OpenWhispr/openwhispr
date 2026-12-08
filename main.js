@@ -1618,6 +1618,7 @@ async function startApp() {
   }
 
   windowManager.onDictationStateChanged = (state, voiceAgentRequested) => {
+    ipcHandlers.dictationSpeechPrewarm.setLifecycleState(state);
     ipcHandlers.dictationCleanupPrewarm.setLifecycleState(state, voiceAgentRequested);
     trayManager?.updateTrayMenu();
   };

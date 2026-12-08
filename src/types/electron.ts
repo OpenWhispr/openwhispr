@@ -914,6 +914,9 @@ export interface WorkspaceCapabilities {
   // The one plan gate a capability reflects: it tells a paywall from a missing permission.
   // Absent from an older API or a cache written before it, which reads as allowed.
   create_teams?: boolean;
+  // Owners and admins upgrade or change the workspace's plan; `manage_billing` (the owner) still
+  // gates the portal. Absent from APIs that predate one plan per workspace.
+  upgrade_workspace?: boolean;
 }
 
 export interface SpaceCapabilities {
@@ -971,6 +974,10 @@ export interface Workspace {
   stripe_subscription_id: string | null;
   plan: string;
   status: string;
+  // "members": one plan for everyone, billed per member. "seats": seats bought and handed out
+  // (Business and Enterprise before one plan per workspace). Absent from older APIs, which read as
+  // "seats" with today's views.
+  billing_model?: "seats" | "members";
   trial_ends_at: string | null;
   current_period_end: string | null;
   cancel_at_period_end: boolean;
@@ -997,6 +1004,10 @@ export interface Workspace {
   is_account_default: boolean;
   // Absent on API responses that predate workspace icons.
   icon_url?: string | null;
+  // Email domains opted in to discover this workspace. Absent on older APIs (reads as []).
+  discoverable_domains?: string[];
+  // Enterprise "Require SSO", set in the admin console. Absent on older APIs.
+  require_sso?: boolean;
 }
 
 export interface OwnedMemberContent {
@@ -1144,6 +1155,8 @@ export interface JoinableWorkspace {
   workspace_id: string;
   workspace_name: string;
   workspace_slug: string;
+  icon_url?: string | null;
+  matched_domain?: string | null;
   role: WorkspaceRole;
   member_count: number;
   members: JoinableMember[];
@@ -1437,13 +1450,15 @@ export interface ScreenContextImage {
   activeWindow?: ScreenContextActiveWindow;
 }
 
+export type ReleaseNotes = string | Array<{ version: string; note: string | null }> | null;
+
 export interface UpdateCheckResult {
   code?: string;
   updateAvailable: boolean;
   version?: string;
   releaseDate?: string;
   files?: any[];
-  releaseNotes?: string;
+  releaseNotes?: ReleaseNotes;
   message?: string;
 }
 
@@ -1464,7 +1479,7 @@ export interface UpdateStatusResult {
 export interface UpdateInfoResult {
   version?: string;
   releaseDate?: string;
-  releaseNotes?: string | null;
+  releaseNotes?: ReleaseNotes;
   files?: any[];
 }
 
@@ -1502,6 +1517,7 @@ export interface LocalModelDownloadStatus {
 
 export interface ParakeetCheckResult {
   runtimes?: { offline: boolean; online: boolean };
+  cohereOnnxSupported?: boolean;
   installed: boolean;
   working: boolean;
   supported?: boolean;

@@ -48,15 +48,23 @@ function activeDictationModel(settings: SettingsState): string | undefined {
 function describeCandidate(
   engine: "whisper" | "parakeet",
   modelId: string,
-  capability: Pick<ParakeetCheckResult, "working" | "supported" | "runtimes">,
+  capability: Pick<
+    ParakeetCheckResult,
+    "working" | "supported" | "runtimes" | "cohereOnnxSupported"
+  >,
   settings: SettingsState,
   policy: PolicyDecisionSnapshot,
   dictationModelId?: string
 ): MeetingRecoveryCandidate | null {
   const sherpa = engine === "parakeet" ? getRunnableSpeechModel("parakeetModels", modelId) : null;
   const info = engine === "whisper" ? getRunnableSpeechModel("whisperModels", modelId) : sherpa;
-  if (!info || !capability.working || capability.supported === false) return null;
-  if (sherpa && capability.runtimes?.[sherpa.runtime ?? "offline"] === false) return null;
+  if (!info || capability.supported === false) return null;
+  if (sherpa?.modelType === "cohere-transcribe-v2") {
+    if (capability.cohereOnnxSupported === false) return null;
+  } else {
+    if (!capability.working) return null;
+    if (sherpa && capability.runtimes?.[sherpa.runtime ?? "offline"] === false) return null;
+  }
   if (!isLocalModelAllowedByPolicy(policy, "transcription", modelId)) return null;
 
   const language = getBaseLanguageCode(settings.preferredLanguage);

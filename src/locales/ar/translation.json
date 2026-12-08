@@ -273,6 +273,7 @@
     "descriptions": {
       "cohere": {
         "cohere_transcribe_2_0_nano": "التعرف الصوتي السريع والمدمج متعدد اللغات مع الكشف التلقائي عن اللغة (14 لغة، 450M)",
+        "cohere_transcribe_2_0": "التعرف الصوتي عالي الدقة متعدد اللغات مع الكشف التلقائي عن اللغة والتبديل بين اللغات (14 لغة، 2B)",
         "cohere_transcribe_03_2026": "أدق نموذج محلي للتعرف على الكلام (متوسط معدل خطأ الكلمة 5.42%، 14 لغة). بدون اكتشاف تلقائي للغة"
       },
       "parakeet": {
@@ -1882,7 +1883,8 @@
       "workspaces": "مساحات العمل",
       "add": "إضافة مساحة عمل",
       "invitePeople": "دعوة أشخاص",
-      "unavailable": "مساحات العمل غير متاحة حاليًا."
+      "unavailable": "مساحات العمل غير متاحة حاليًا.",
+      "join": "الانضمام إلى مساحة عمل"
     },
     "create": {
       "title": "إنشاء مساحة عمل",
@@ -1891,7 +1893,10 @@
       "namePlaceholder": "شركة تجريبية",
       "submit": "إنشاء مساحة عمل",
       "submitting": "جاري الإنشاء…",
-      "errorTitle": "تعذر إنشاء مساحة العمل"
+      "errorTitle": "تعذر إنشاء مساحة العمل",
+      "discoverableLabel": "السماح لأي شخص لديه بريد إلكتروني على {{domain}} بالعثور على مساحة العمل هذه",
+      "discoverableHint": "يمكن للزملاء طلب الانضمام. يجب على المشرف الموافقة على كل طلب.",
+      "discoverableRefused": "تم إنشاء مساحة العمل بشكل خاص. يتوفر اكتشاف النطاق فقط لنطاقات بريد العمل المُتحقق منها."
     },
     "created": {
       "title": "تم إنشاء مساحة العمل",
@@ -2041,13 +2046,16 @@
         "requestFailed": "تعذرت دعوة {{email}}. تحقق من اتصالك وحاول مرة أخرى.",
         "refused": "تعذرت دعوة {{email}}: {{reason}}"
       },
-      "sending": "جارٍ الدعوة…"
+      "sending": "جارٍ الدعوة…",
+      "memberCost": "إذا تم القبول: +{{members}} في الفاتورة · التكلفة التقديرية التناسبية {{amount}}.",
+      "memberCostUnpriced": "إذا تم القبول: +{{members}} في الفاتورة."
     },
     "join": {
       "title": "انضم إلى فريقك",
-      "domainTitle": "فريقك موجود على OpenWhispr",
-      "description": "تحتوي مساحات العمل هذه على شخص من نطاق بريدك الإلكتروني.",
+      "domainTitle": "مساحات العمل لـ {{domain}}",
+      "description": "جعل المشرفون مساحات العمل هذه قابلة للاكتشاف لنطاق {{domain}}. اطلب الانضمام وسيراجع المشرف طلبك.",
       "invitedDescription": "لقد تمت دعوتك إلى مساحة عمل.",
+      "mixedDescription": "لقد تمت دعوتك إلى مساحة عمل. جعل المشرفون أيضًا مساحات أخرى قابلة للاكتشاف لنطاق {{domain}}: اطلب الانضمام وسيراجع المشرف طلبك.",
       "invitedBy": "تمت دعوتك بواسطة {{inviter}} كـ {{role}}",
       "memberCount_zero": "{{count}} أعضاء",
       "memberCount_one": "{{count}} عضو",
@@ -2064,7 +2072,8 @@
       "notNow": "ليس الآن",
       "successTitle": "تم الانضمام",
       "successDescription": "أنت الآن عضو في {{workspace}}.",
-      "errorTitle": "تعذر الانضمام"
+      "errorTitle": "تعذر الانضمام",
+      "descriptionFallback": "جعل المشرفون مساحات العمل هذه قابلة للاكتشاف لنطاق بريدك الإلكتروني. اطلب الانضمام وسيراجع المشرف طلبك."
     },
     "accept": {
       "title": "الانضمام إلى مساحة العمل",
@@ -2309,7 +2318,57 @@
         "signoffTrigger": "ختام الرسالة",
         "signoffText": "أطيب التحيات، Alex · alex@example.com"
       },
-      "addPlaceholder": "أضف عبارة مفتاحية — \"طلب مستثمر\"، \"رابط التقويم\""
+      "addPlaceholder": "أضف عبارة مفتاحية — \"طلب مستثمر\"، \"رابط التقويم\"",
+      "whenISay": "عندما أقول",
+      "insertTextLabel": "أدرج النص",
+      "slashHint": "اكتب / لإدراج متغير",
+      "previewLabel": "معاينة مباشرة",
+      "variablesCount_zero": "{{count}} متغير",
+      "variablesCount_one": "{{count}} متغير",
+      "variablesCount_two": "{{count}} متغيران",
+      "variablesCount_few": "{{count}} متغيرات",
+      "variablesCount_many": "{{count}} متغيرًا",
+      "variablesCount_other": "{{count}} متغير",
+      "variables": {
+        "buttonLabel": "متغير",
+        "insertButton": "إدراج متغير",
+        "searchPlaceholder": "ابحث في المتغيرات…",
+        "noResults": "لا توجد متغيرات مطابقة",
+        "emptyClipboard": "الحافظة فارغة",
+        "signInToFill": "سجّل الدخول للتعبئة",
+        "categories": {
+          "context": "السياق",
+          "datetime": "التاريخ والوقت",
+          "profile": "ملفك الشخصي"
+        },
+        "items": {
+          "clipboard": "الحافظة",
+          "date": "تاريخ اليوم",
+          "date_iso": "تاريخ ISO",
+          "date_long": "تاريخ طويل",
+          "time": "الوقت الحالي",
+          "datetime": "التاريخ والوقت",
+          "weekday": "يوم الأسبوع",
+          "timezone": "المنطقة الزمنية",
+          "name": "اسمك",
+          "first_name": "الاسم الأول",
+          "email": "بريدك الإلكتروني"
+        }
+      },
+      "presets": {
+        "label": "جرّب قالبًا",
+        "signoffLabel": "خاتمة البريد",
+        "signoffTrigger": "توقيعي",
+        "signoffGreeting": "تحياتي،",
+        "referralLabel": "رابط الدعوة",
+        "referralTrigger": "مشاركة OpenWhispr",
+        "referralReplacement": "جرّب OpenWhispr — ستحصل على شهر مجاني عبر رابطي: {{link}}",
+        "quickLinkLabel": "رابط سريع",
+        "quickLinkTrigger": "مشاركة الرابط",
+        "quickLinkPrefix": "اطّلع على هذا:"
+      },
+      "search": "البحث في المقتطفات",
+      "searchPlaceholder": "ابحث في المقتطفات…"
     },
     "emptyTitle": "أضف كلمات إلى قاموسك",
     "emptyDescription": "أضف الكلمات التي يجب أن يكتبها {{agentName}} بشكل صحيح دائمًا: الأسماء، الأدوات، الاختصارات.",
@@ -5009,7 +5068,24 @@
         "leaveTitle": "مغادرة مساحة العمل",
         "leaveDescription": "أزل نفسك من مساحة العمل هذه. ستفقد إمكانية الوصول إلى مساحات الفريق فيها.",
         "leave": "مغادرة مساحة العمل",
-        "leaving": "جاري المغادرة…"
+        "leaving": "جاري المغادرة…",
+        "discoveryTitle": "اكتشاف النطاق",
+        "discoverySubtitle": "تحكم في ما إذا كان بإمكان زملائك على نطاق بريدك الإلكتروني العثور على مساحة العمل هذه وطلب الانضمام إليها.",
+        "discoveryDomainLabel": "قابل للاكتشاف بواسطة {{domain}}",
+        "discoveryDescription": "يمكن لأي شخص يسجل ببريد إلكتروني على {{domain}} العثور على مساحة العمل هذه وطلب الانضمام إليها. يراجع المشرفون الطلبات في الأشخاص ← الأعضاء.",
+        "discoveryOtherDomain": "قابل للاكتشاف بواسطة {{domain}}",
+        "discoveryOtherDescription": "يمكن للزملاء الذين لديهم بريد إلكتروني على {{domain}} العثور على مساحة العمل هذه وطلب الانضمام إليها.",
+        "discoveryDisable": "تعطيل",
+        "discoveryEnabled": "تم تفعيل اكتشاف النطاق",
+        "discoveryDisabled": "تم إيقاف اكتشاف النطاق",
+        "discoveryDomainRemoved": "تم إيقاف الاكتشاف لنطاق {{domain}}",
+        "discoveryNotAllowed": "لا يمكن تفعيل الاكتشاف إلا لنطاق بريدك الإلكتروني الخاص بالعمل الذي تم التحقق منه.",
+        "discoverySsoEnforced": "تتطلب مساحة العمل هذه تسجيل الدخول الموحّد (SSO)، لذا ينضم الأشخاص عبر موفّر الهوية لديك. لا يمكن تفعيل اكتشاف النطاق.",
+        "discoveryConflict": "تغيّرت إعدادات الاكتشاف. حاول مرة أخرى.",
+        "discoveryTooMany": "يمكن أن تكون مساحة العمل قابلة للاكتشاف لخمسة نطاقات بريد إلكتروني كحد أقصى.",
+        "discoveryDefaultWorkspace": "لا يمكن جعل مساحة عملك الشخصية قابلة للاكتشاف.",
+        "discoverySsoRequired": "سجّل الدخول باستخدام الدخول الموحد لشركتك لتغيير اكتشاف النطاق.",
+        "discoveryDisableDomain": "تعطيل الاكتشاف لنطاق {{domain}}"
       },
       "members": {
         "description": "المقاعد المستخدمة: {{count}} من أصل {{seats}}.",
@@ -5468,7 +5544,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "مخصص",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "اتصل بالمبيعات",
           "upgradeCta": "الترقية إلى Enterprise",
           "askOwner": "اطلب من {{name}} ترقية مساحة العمل الخاصة بك."
@@ -6276,32 +6353,41 @@
           "includes": "كل ما في Free، بالإضافة إلى",
           "features": {
             "unlimitedCloud": "إملاء سحابي غير محدود",
-            "meetingHours": "20 ساعة من الاجتماعات السحابية شهريًا",
-            "syncDevices": "مزامنة عبر الأجهزة",
-            "publicLinks": "روابط عامة للملاحظات",
-            "apiMcp": "وصول شخصي إلى API وMCP",
-            "mobileApp": "تطبيق الجوال"
+            "meetingHours": "20 ساعة من تفريغ الاجتماعات السحابي شهريًا",
+            "connectors": "موصلات لـ Gmail وSlack وLinear وGitHub",
+            "apiMcp": "API شخصية وMCP وواجهة CLI عن بُعد",
+            "emailSupport": "دعم عبر البريد الإلكتروني"
           }
         },
         "business": {
           "includes": "كل ما في Pro، بالإضافة إلى",
           "features": {
             "unlimitedMeetings": "تفريغ سحابي غير محدود للاجتماعات",
-            "workspaceRoles": "أدوار مساحة العمل وأعضاؤها",
-            "assistantMode": "وضع المساعد",
-            "chatOverData": "الدردشة حول بياناتك",
+            "salesforce": "التكامل مع Salesforce",
+            "workspaceApi": "وصول إلى API مساحة العمل",
+            "sharedDictionary": "قاموس ومقتطفات مشتركة",
+            "groupsPolicies": "المجموعات وسياسات مساحة العمل",
+            "hipaaBaa": "HIPAA مع اتفاقية BAA موقّعة لمساحة عملك",
             "prioritySupport": "دعم ذو أولوية"
           }
         },
         "enterprise": {
           "includes": "كل ما في Business، بالإضافة إلى",
           "features": {
-            "managedCredits": "أرصدة API مُدارة",
-            "ssoCompliance": "SSO والامتثال",
-            "adminControls": "عناصر تحكم وسياسات المسؤول",
-            "dedicatedSupport": "دعم مخصص"
+            "ssoScim": "SSO وتوفير المستخدمين عبر SCIM",
+            "auditMdm": "سجلات التدقيق والنشر المُدار (MDM)",
+            "orgHipaa": "HIPAA على مستوى المؤسسة مع اتفاقية BAA موقّعة",
+            "adminControls": "عناصر تحكم المسؤول في المشاركة والوصول إلى API",
+            "modelControls": "التحكم في النماذج، بما في ذلك المحلية فقط",
+            "hostedModels": "نماذج مستضافة على Azure أو Bedrock أو Vertex",
+            "retention": "الاحتفاظ والحذف التلقائي على مستوى المؤسسة",
+            "analyticsSupport": "تحليلات الاستخدام ودعم مخصص",
+            "freeAdminSeats": "مقاعد مجانية لمسؤولي تقنية المعلومات"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / عضو / شهر",
+        "pricePerMemberYearly": "{{price}} / عضو / شهر، تُدفع سنويًا",
+        "forWorkspace": "لـ {{workspace}}: {{amount}} شهريًا"
       },
       "personal": {
         "blocks": {
@@ -6557,6 +6643,69 @@
           "paidSeat": "مقعد مدفوع",
           "noPaidSeat": "لا يوجد مقعد مدفوع"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "إملاء محلي، مجاني دائمًا",
+          "pro": "إملاء سحابي غير محدود",
+          "business": "تفريغ غير محدود للاجتماعات",
+          "enterprise": "SSO وأدوات تحكم للمسؤولين"
+        },
+        "everyone": "كل من في {{workspace}} لديه {{plan}}.",
+        "everyoneJustYou": "كل من في {{workspace}} لديه {{plan}}. حاليًا أنت فقط.",
+        "yourPlan": {
+          "own": "لديك {{plan}} من خلال خطتك الخاصة.",
+          "workspace": "لديك {{plan}} من خلال {{workspace}}."
+        },
+        "billedToYou": "تُحتسب الفاتورة عليك",
+        "billedByAppStore": "تُحتسب الفاتورة عليك عبر App Store",
+        "billedByPlayStore": "تُحتسب الفاتورة عليك عبر Google Play",
+        "billedByStore": "تُحتسب الفاتورة عليك عبر متجر تطبيقات هاتفك",
+        "perMonth": "{{amount}} شهريًا",
+        "perYear": "{{amount}} سنويًا",
+        "memberCount_zero": "{{count}} عضو",
+        "memberCount_one": "عضو واحد ({{count}})",
+        "memberCount_two": "عضوان ({{count}})",
+        "memberCount_few": "{{count}} أعضاء",
+        "memberCount_many": "{{count}} عضوًا",
+        "memberCount_other": "{{count}} عضو",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "يتجدد في {{date}}",
+        "managedBy": "يدير {{owner}} فواتير {{workspace}}.",
+        "actions": {
+          "upgrade": "ترقية",
+          "askOwner": "اطلب من {{owner}}",
+          "changePlan": "تغيير الخطة"
+        },
+        "banners": {
+          "weeklyLimitBody": "تُحتسب كلمات كل يوم لمدة 7 أيام فقط. قم بالترقية الآن للإملاء السحابي غير المحدود.",
+          "weeklyLimitAskBody": "{{workspace}} على خطة {{plan}}. بالترقية يحصل الجميع على إملاء سحابي غير محدود.",
+          "paymentFailedBody": "حدّث الدفع ليحتفظ الجميع في {{workspace}} بخطة {{plan}}.",
+          "memberPaymentFailedTitle": "لم يكتمل الدفع لـ {{workspace}}",
+          "memberPaymentFailedBody": "يحتفظ الجميع بخطة {{plan}} أثناء إعادة محاولة الدفع.",
+          "endingBody": "بعد ذلك ينتقل الجميع في {{workspace}} إلى الخطة المجانية."
+        },
+        "ask": {
+          "subject": "هل يمكن ترقية {{workspace}}؟",
+          "body": "مرحبًا {{owner}}،\n\nهل يمكنك ترقية {{workspace}} في OpenWhispr؟ سيحصل الجميع على إملاء سحابي غير محدود. يمكنك ذلك من الإعدادات، ضمن الخطة والفواتير.",
+          "failed": "تعذر فتح تطبيق البريد. راسل {{email}} لتطلب ذلك."
+        },
+        "errors": {
+          "subscriptionActive": "لدى مساحة العمل هذه خطة بالفعل. غيّرها من الخطة والفواتير."
+        }
+      },
+      "changePlan": {
+        "title": "تغيير خطة {{workspace}}",
+        "description": "ينتقل الجميع في مساحة العمل معًا.",
+        "current": "خطتك الحالية",
+        "newBill": "{{plan}}، {{members}}",
+        "prorated": "تناسبيًا عن بقية هذه الفترة",
+        "credit": "رصيد عن بقية هذه الفترة",
+        "note": "يُضاف إلى الفاتورة التالية في {{date}}.",
+        "noteUndated": "يُضاف إلى الفاتورة التالية.",
+        "confirm": "التبديل إلى {{plan}}",
+        "done": "أصبحت {{workspace}} على خطة {{plan}}.",
+        "previewFailed": "تعذر تحميل السعر الجديد."
       }
     }
   },
@@ -6727,11 +6876,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}، 12 شهرًا بسعر {{price}}",
-      "dueToday": "المستحق اليوم"
+      "dueToday": "المستحق اليوم",
+      "fullYearMembers": "{{plan}}، {{members}}، 12 شهرًا بسعر {{price}}",
+      "monthMembers": "{{plan}}، {{members}} بسعر {{price}} شهريًا"
     },
     "renewsYearly": "يتجدد سنويًا. يمكنك الإلغاء في أي وقت. ستُفتح صفحة الدفع في متصفحك.",
     "renewsMonthly": "يتجدد شهريًا. يمكنك الإلغاء في أي وقت. ستُفتح صفحة الدفع في متصفحك.",
-    "businessNote": "تتم محاسبة Business لكل مقعد في مساحة العمل. ستقوم بإعداده في {{section}}."
+    "businessNote": "تتم محاسبة Business لكل مقعد في مساحة العمل. ستقوم بإعداده في {{section}}.",
+    "workspace": {
+      "title": "ترقية {{workspace}}",
+      "justYou": "يحصل كل من في {{workspace}} على الخطة. حاليًا أنت فقط.",
+      "everyone": "يحصل كل من في {{workspace}} على الخطة: {{members}}.",
+      "askDescription": "لا يمكن ترقية {{workspace}} إلا للمالكين والمسؤولين. بالترقية يحصل الجميع على إملاء سحابي غير محدود."
+    }
   },
   "windowControls": {
     "minimize": "تصغير",
@@ -6989,7 +7146,6 @@
       "description": "قد تتسبب الميكروفونات الخارجية في حدوث تأخير أو تقليل جودة التفريغ الصوتي",
       "label": "تفضيل الميكروفون المدمج"
     },
-    "selectPlaceholder": "حدد ميكروفونًا",
     "systemDefault": "الافتراضي للنظام",
     "unknownDevice": "جهاز غير معروف",
     "using": "مستخدم حاليًا: {{device}}",

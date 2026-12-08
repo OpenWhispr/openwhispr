@@ -3721,3 +3721,83 @@ test("a redirect refused for custom headers is named on retry and upload", async
     fetchResponse = originalFetchResponse;
   }
 });
+
+test("local Whisper file upload and history retry use account-scoped tiered dictionary and VAD-free echo recovery", async (t) => {
+  const IPCHandlers = require(handlersModulePath);
+  const previousWhisper = whisperBehavior;
+  const previousVad = fakeThis._resolveWhisperVadOptions;
+  const previousAccountId = fakeThis.databaseManager.activeAccountId;
+  const previousGetDictionary = fakeThis.databaseManager.getDictionary;
+  const previousPersonalSafe = fakeThis._getPersonalDictionarySafe;
+  const previousTiers = fakeThis._getDictionaryTiers;
+  const previousHotwordHints = fakeThis._dictionaryHotwordHints;
+  const { dictionaryWordKey } = require("../../src/utils/dictionaryWordKey");
+
+  fakeThis._getPersonalDictionarySafe =
+    IPCHandlers.prototype._getPersonalDictionarySafe.bind(fakeThis);
+  fakeThis._getDictionaryTiers = IPCHandlers.prototype._getDictionaryTiers.bind(fakeThis);
+  fakeThis._resolveWhisperVadOptions = () => ({ vadEnabled: true });
+
+  t.after(() => {
+    whisperBehavior = previousWhisper;
+    fakeThis._resolveWhisperVadOptions = previousVad;
+    fakeThis.databaseManager.activeAccountId = previousAccountId;
+    fakeThis.databaseManager.getDictionary = previousGetDictionary;
+    fakeThis._getPersonalDictionarySafe = previousPersonalSafe;
+    fakeThis._getDictionaryTiers = previousTiers;
+    fakeThis._dictionaryHotwordHints = previousHotwordHints;
+  });
+
+  // Bound account: personal sits at the tail, suppressedPersonal is stripped,
+  // and trailing prompt echo is trimmed.
+  fakeThis.databaseManager.activeAccountId = "acct-a";
+  fakeThis.databaseManager.getDictionary = () => ["HiddenMoved", "Schellhas", "Kisfeld"];
+  fakeThis._dictionaryHotwordHints = {
+    accountId: "acct-a",
+    space: ["SpaceTerm"],
+    workspace: ["WorkspaceTerm"],
+    suppressedPersonal: new Set([dictionaryWordKey("HiddenMoved")]),
+  };
+
+  const uploadCalls = [];
+  whisperBehavior = async (_buffer, options) => {
+    uploadCalls.push(options);
+    return {
+      success: true,
+      text: "Hello from Schellhas. WorkspaceTerm, SpaceTerm.",
+    };
+  };
+  const uploadResult = await fakeThis.transcribeLocalFile(__filename, {
+    provider: "whisper",
+    model: "turbo",
+  });
+  assert.equal(uploadResult.success, true);
+  assert.equal(uploadResult.text, "Hello from Schellhas.");
+  assert.equal(uploadCalls.length, 1);
+  assert.equal(uploadCalls[0].initialPrompt, "WorkspaceTerm, SpaceTerm, Schellhas, Kisfeld");
+  assert.equal(uploadCalls[0].vadEnabled, true);
+
+  // Account switch without fresh hints: old account's shared hints must NOT leak.
+  fakeThis.databaseManager.activeAccountId = "acct-b";
+  fakeThis.databaseManager.getDictionary = () => ["AccountBWord", "SecondWord"];
+  const retryCalls = [];
+  whisperBehavior = async (_buffer, options) => {
+    retryCalls.push(options);
+    if (retryCalls.length === 1) {
+      return { success: true, text: "AccountBWord, SecondWord" };
+    }
+    return { success: true, text: "Recovered quiet dictation" };
+  };
+  const retryResult = await invoke({
+    useLocalWhisper: true,
+    transcriptionMode: "local",
+    localTranscriptionProvider: "whisper",
+    whisperModel: "turbo",
+  });
+  assert.equal(retryResult.success, true);
+  assert.equal(retryCalls.length, 2);
+  assert.equal(retryCalls[0].initialPrompt, "AccountBWord, SecondWord");
+  assert.equal("initialPrompt" in retryCalls[1], false);
+  assert.equal(retryCalls[1].vadEnabled, false);
+  assert.equal(textUpdates.at(-1)?.text, "Recovered quiet dictation");
+});
