@@ -82,7 +82,7 @@ export const SettingsRow: React.FC<SettingsRowProps> = ({
     >
       <div className="min-w-0 flex-1">
         {htmlFor ? (
-          <label htmlFor={htmlFor} className="text-xs font-medium text-primary">
+          <label htmlFor={htmlFor} className="block text-xs font-medium text-primary">
             {label}
           </label>
         ) : (

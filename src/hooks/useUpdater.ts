@@ -57,6 +57,15 @@ function updateGlobalState(updates: Partial<UpdateState>) {
 const isBlocked = (status: UpdateStatusResult) =>
   status.updateMode == null || status.updateMode === "it_managed";
 
+const BLOCKED_UPDATE_STATE: Partial<UpdateState> = {
+  info: null,
+  isChecking: false,
+  isDownloading: false,
+  isInstalling: false,
+  installStalled: false,
+  downloadProgress: 0,
+};
+
 // Other status events (a toggled setting, a policy refresh) leave the info as it was.
 const isInfoCurrent = (versionsAtRead: typeof statusVersions) =>
   statusVersions.available === versionsAtRead.available &&
@@ -78,16 +87,7 @@ function registerEventListeners() {
       if (blocked) statusVersions.blocked++;
       updateGlobalState({
         status,
-        ...(blocked
-          ? {
-              info: null,
-              isChecking: false,
-              isDownloading: false,
-              isInstalling: false,
-              installStalled: false,
-              downloadProgress: 0,
-            }
-          : {}),
+        ...(blocked ? BLOCKED_UPDATE_STATE : {}),
       });
       if (wasBlocked && !blocked) {
         const versionsAtRead = { ...statusVersions };
@@ -203,7 +203,6 @@ export function useUpdater() {
           if (statusVersions.snapshot === versionsAtRead.snapshot) {
             // Availability and download events each supersede only their own field.
             statusVersions.snapshot++;
-            versionsAtRead.snapshot = statusVersions.snapshot;
             const merged = { ...status };
             if (statusVersions.available !== versionsAtRead.available) {
               merged.updateAvailable = globalState.status.updateAvailable;
@@ -211,7 +210,12 @@ export function useUpdater() {
             if (statusVersions.downloaded !== versionsAtRead.downloaded) {
               merged.updateDownloaded = globalState.status.updateDownloaded;
             }
-            updateGlobalState({ status: merged });
+            const blocked = isBlocked(merged);
+            if (blocked) statusVersions.blocked++;
+            updateGlobalState({
+              status: merged,
+              ...(blocked ? BLOCKED_UPDATE_STATE : {}),
+            });
           }
         }
 

@@ -283,6 +283,7 @@ export const usePermissions = (
       const alreadyGranted = await window.electronAPI?.checkAccessibilityPermission?.(true);
       if (generation !== owner.current) return;
       if (alreadyGranted) {
+        ++accessibilityRequest.current;
         setAccessibilityPermissionGranted(true);
         return;
       }

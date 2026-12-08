@@ -145,13 +145,17 @@ test("System update owner mounts on first visit and retains live state and insta
   await render(true);
   assert.deepEqual([calls.status, calls.info, calls.listen], [1, 1, 3]);
 
-  // The renderer rebuilds an allowlist of tags, skips script/style/noscript subtrees, and copies no attributes.
+  // The renderer rebuilds an allowlist of tags, skips script/style/noscript/svg/iframe subtrees, and copies no attributes.
   const collectRendered = (rootNode) => {
     const notes = [];
     const tags = [];
     let hostile = false;
     const walk = (node, inNotes) => {
-      if (["SCRIPT", "STYLE", "NOSCRIPT", "IMG", "IFRAME"].includes(node.nodeName)) hostile = true;
+      if (
+        ["SCRIPT", "STYLE", "NOSCRIPT", "IMG", "IFRAME"].includes(node.nodeName) ||
+        (inNotes && node.nodeName === "SVG")
+      )
+        hostile = true;
       if (inNotes && node.nodeName.toLowerCase() !== "#text")
         tags.push(node.nodeName.toLowerCase());
       const isNotes = String(node.attributes?.class ?? "").includes("[&_ul]:list-disc");
@@ -159,12 +163,23 @@ test("System update owner mounts on first visit and retains live state and insta
       for (const child of node.childNodes) walk(child, inNotes || isNotes);
     };
     walk(rootNode, false);
-    return { notes: notes.join(""), tags: tags.join(" "), hostile };
+    return { notes: notes.join(""), blockCount: notes.length, tags: tags.join(" "), hostile };
   };
   const malicious =
-    '<img src="bad" onerror="bad()"><a href="javascript:bad()">run</a><iframe srcdoc="bad"></iframe><script>window.bad=true</script><style>body{display:none}</style><noscript>hidden</noscript>';
+    '<img src="bad" onerror="bad()"><a href="javascript:bad()">run</a><iframe srcdoc="bad">fallback</iframe><svg><title>Warn</title></svg><script>window.bad=true</script><style>body{display:none}</style><noscript>hidden</noscript>';
   for (const [notes, expected, expectedTags] of [
     [malicious, "run", ""],
+    ["<p><style>.x{color:red}</style></p>", "", ""],
+    [
+      '<svg><title>Warn</title></svg><iframe>fallback</iframe><a href="https://example.com"><img src="x"/></a>',
+      "",
+      "",
+    ],
+    [
+      '<p>Safe <svg><title>Warn</title></svg><iframe>fallback</iframe><a href="https://example.com"><img src="x"/></a> text</p>',
+      "Safe  text",
+      "p",
+    ],
     [
       "<ul><li>Ordinary <strong>notes</strong></li></ul>\nnext line",
       "Ordinary notes\nnext line",
@@ -194,20 +209,29 @@ test("System update owner mounts on first visit and retains live state and insta
     await React.act(async () => onAvailable(null, { version: "2", releaseNotes: notes }));
     const rendered = collectRendered(container);
     assert.equal(rendered.notes, expected);
+    assert.equal(rendered.blockCount, expected ? 1 : 0);
     assert.equal(rendered.tags, expectedTags);
     assert.equal(rendered.hostile, false);
     assert.equal(container.querySelectorAll("a").length, 0);
   }
 
   const destination = "https://github.com/OpenWhispr/openwhispr/releases";
-  const linkedNote = `<p>Read <a href="${destination}" onclick="bad()"><b>release details</b></a> or <a href="file:///tmp/notes">local notes</a>.</p>`;
+  const linkedNote = `<p onclick="bad()" style="color:red" class="injected">Read <a href="${destination}" onclick="bad()"><b>release details</b></a> or <a href="file:///tmp/notes">local notes</a>.</p>`;
   for (const releaseNotes of [linkedNote, [{ version: "2", note: linkedNote }]]) {
     await React.act(async () => onAvailable(null, { version: "2", releaseNotes }));
     assert.equal(collectRendered(container).notes, "Read release details or local notes.");
+    const paragraphs = container.querySelectorAll("p");
+    const noteParagraph = paragraphs.find((node) => node.textContent.includes("release details"));
+    assert.ok(noteParagraph);
+    assert.equal(noteParagraph.hasAttribute("onclick"), false);
+    assert.equal(noteParagraph.hasAttribute("style"), false);
+    assert.equal(noteParagraph.hasAttribute("class"), false);
     const links = container.querySelectorAll("a");
     assert.equal(links.length, 1);
     assert.equal(links[0].textContent, "release details");
     assert.equal(links[0].getAttribute("href"), destination);
+    assert.equal(links[0].getAttribute("target"), "_blank");
+    assert.equal(links[0].getAttribute("rel"), "noopener noreferrer");
     assert.equal(links[0].hasAttribute("class"), false);
     assert.equal(links[0].hasAttribute("onclick"), false);
   }

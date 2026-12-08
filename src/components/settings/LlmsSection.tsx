@@ -121,24 +121,26 @@ const LlmsTabs = memo(function LlmsTabs({ navigation }: { navigation: SettingsNa
   );
 
   const rootRef = useRef<HTMLDivElement>(null);
-  const removedFocusedPanel = useRef<HTMLDivElement | null>(null);
-  const captureRemovedPanelFocus = useCallback((panel: HTMLDivElement | null) => {
-    if (!panel) return;
-    // Ref cleanup runs at removal, before the panel's DOM disappears. Unlike
+  const removedFocusedElement = useRef<HTMLElement | null>(null);
+  const captureRemovedFocus = useCallback((element: HTMLElement | null) => {
+    if (!element) return;
+    // Ref cleanup runs at removal, before the element's DOM disappears. Unlike
     // a last-focus event, this cannot retain a control removed on an earlier edit.
     return () => {
-      if (panel.contains(panel.ownerDocument.activeElement)) removedFocusedPanel.current = panel;
+      if (element.contains(element.ownerDocument.activeElement)) {
+        removedFocusedElement.current = element;
+      }
     };
   }, []);
 
   useLayoutEffect(() => {
-    const panel = removedFocusedPanel.current;
-    removedFocusedPanel.current = null;
+    const element = removedFocusedElement.current;
+    removedFocusedElement.current = null;
     const root = rootRef.current;
     if (
       agentAllowed ||
-      !panel ||
-      panel.isConnected ||
+      !element ||
+      element.isConnected ||
       !root ||
       root.closest("[hidden]") ||
       root.ownerDocument.activeElement !== root.ownerDocument.body
@@ -147,13 +149,18 @@ const LlmsTabs = memo(function LlmsTabs({ navigation }: { navigation: SettingsNa
     root.querySelector<HTMLButtonElement>(`[data-tab-id="${tab}"]`)?.focus();
   }, [agentAllowed, tab]);
 
-  const subTabs = [
-    { id: "dictationCleanup", name: t("settingsPage.llms.tabs.dictationCleanup") },
-    { id: "dictationAgent", name: t("settingsPage.llms.tabs.dictationAgent") },
-    { id: "dictationTranslation", name: t("settingsPage.llms.tabs.dictationTranslation") },
-    { id: "noteFormatting", name: t("settingsPage.llms.tabs.noteFormatting") },
-    { id: "chatIntelligence", name: t("settingsPage.llms.tabs.chatIntelligence") },
-  ].filter((item) => visibleTabIds.includes(item.id as LlmTab));
+  // A new list would make ProviderTabs re-measure its indicator on every render.
+  const subTabs = useMemo(
+    () =>
+      [
+        { id: "dictationCleanup", name: t("settingsPage.llms.tabs.dictationCleanup") },
+        { id: "dictationAgent", name: t("settingsPage.llms.tabs.dictationAgent") },
+        { id: "dictationTranslation", name: t("settingsPage.llms.tabs.dictationTranslation") },
+        { id: "noteFormatting", name: t("settingsPage.llms.tabs.noteFormatting") },
+        { id: "chatIntelligence", name: t("settingsPage.llms.tabs.chatIntelligence") },
+      ].filter((item) => visibleTabIds.includes(item.id as LlmTab)),
+    [t, visibleTabIds]
+  );
 
   return (
     <div ref={rootRef} className="space-y-4">
@@ -165,6 +172,7 @@ const LlmsTabs = memo(function LlmsTabs({ navigation }: { navigation: SettingsNa
         providers={subTabs}
         selectedId={tab}
         onSelect={(id) => selectTab(id as LlmTab)}
+        getTabRef={(id) => (AGENT_LLM_TABS.has(id as LlmTab) ? captureRemovedFocus : undefined)}
         renderIcon={(id) => {
           if (id === "dictationCleanup") return <Wand2 className="w-3.5 h-3.5" />;
           if (id === "dictationAgent") return <Sparkles className="w-3.5 h-3.5" />;
@@ -177,7 +185,7 @@ const LlmsTabs = memo(function LlmsTabs({ navigation }: { navigation: SettingsNa
         <TabPanel active={tab === "dictationCleanup"}>{content.dictationCleanup}</TabPanel>
       )}
       {agentAllowed && (tab === "dictationAgent" || visitedTabs.has("dictationAgent")) && (
-        <TabPanel active={tab === "dictationAgent"} ref={captureRemovedPanelFocus}>
+        <TabPanel active={tab === "dictationAgent"} ref={captureRemovedFocus}>
           {content.dictationAgent}
         </TabPanel>
       )}
@@ -188,7 +196,7 @@ const LlmsTabs = memo(function LlmsTabs({ navigation }: { navigation: SettingsNa
         <TabPanel active={tab === "noteFormatting"}>{content.noteFormatting}</TabPanel>
       )}
       {agentAllowed && (tab === "chatIntelligence" || visitedTabs.has("chatIntelligence")) && (
-        <TabPanel active={tab === "chatIntelligence"} ref={captureRemovedPanelFocus}>
+        <TabPanel active={tab === "chatIntelligence"} ref={captureRemovedFocus}>
           {content.chatIntelligence}
         </TabPanel>
       )}

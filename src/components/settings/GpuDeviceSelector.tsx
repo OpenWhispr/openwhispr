@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { GpuDevice } from "../../types/electron";
 import { SettingsPanel, SettingsPanelRow, SectionHeader } from "../ui/SettingsSection";
@@ -14,35 +14,45 @@ export default function GpuDeviceSelector({
   const [gpus, setGpus] = useState<GpuDevice[]>([]);
   const [selectedUuid, setSelectedUuid] = useState("");
   const [loadedPurpose, setLoadedPurpose] = useState<string | null>(null);
+  const confirmedUuidRef = useRef("");
+  const saveRequestIdRef = useRef(0);
 
   useEffect(() => {
     // Each run owns its own flag, so a cleanup only ever ignores its own reply.
     let cancelled = false;
+    const saveRequests = saveRequestIdRef;
     Promise.all([
       window.electronAPI?.listGpus?.() ?? Promise.resolve([]),
       window.electronAPI?.getGpuDeviceIndex?.(purpose) ?? Promise.resolve(""),
     ])
       .then(([gpuList, savedUuid]) => {
         if (cancelled) return;
+        const initialUuid = savedUuid || gpuList[0]?.uuid || "";
+        confirmedUuidRef.current = initialUuid;
         setGpus(gpuList);
-        setSelectedUuid(savedUuid || gpuList[0]?.uuid || "");
+        setSelectedUuid(initialUuid);
         setLoadedPurpose(purpose);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
+      saveRequests.current++;
     };
   }, [purpose]);
 
   const selectGpu = async (uuid: string) => {
-    const previousUuid = selectedUuid;
+    const requestId = ++saveRequestIdRef.current;
     setSelectedUuid(uuid);
     const saved = await window.electronAPI
       ?.setGpuDeviceIndex?.(purpose, uuid)
       .then((result) => result?.success === true)
       .catch(() => false);
-    if (saved) return;
-    setSelectedUuid((current) => (current === uuid ? previousUuid : current));
+    if (requestId !== saveRequestIdRef.current) return;
+    if (saved) {
+      confirmedUuidRef.current = uuid;
+      return;
+    }
+    setSelectedUuid(confirmedUuidRef.current);
     toast({
       title: t(`settingsPage.${purpose}.gpuDevice.title`),
       description: t("common.error"),

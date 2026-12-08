@@ -34,20 +34,33 @@ const RELEASE_NOTE_TAGS = new Set([
   "h5",
   "h6",
 ]);
-const SKIPPED_RELEASE_NOTE_TAGS = new Set(["script", "style", "noscript"]);
+const SKIPPED_RELEASE_NOTE_TAGS = new Set(["script", "style", "noscript", "svg", "iframe"]);
+
+function hasVisibleReleaseContent(node: React.ReactNode): boolean {
+  if (typeof node === "string") return node.trim().length > 0;
+  if (typeof node === "number") return true;
+  if (Array.isArray(node)) return node.some(hasVisibleReleaseContent);
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    return hasVisibleReleaseContent(node.props.children);
+  }
+  return false;
+}
 
 // Rebuilds the feed's HTML from an allowlist of tags, copying no attributes, so
 // markup the feed carries can't run or load anything.
-function renderReleaseNode(node: Node, key: number): React.ReactNode {
+function renderReleaseNode(node: Node, key: number, insideLink = false): React.ReactNode {
   if (node.nodeName === "#text") return node.nodeValue;
   if (node.nodeType !== 1) return null;
   const tag = node.nodeName.toLowerCase();
   if (SKIPPED_RELEASE_NOTE_TAGS.has(tag)) return null;
   if (tag === "br") return <br key={key} />;
-  const children = Array.from(node.childNodes, renderReleaseNode);
-  if (tag === "a") {
+  if (tag === "a" && !insideLink) {
     const url = URL.parse((node as Element).getAttribute("href") ?? "");
     if (url?.protocol === "https:" || url?.protocol === "http:") {
+      const children = Array.from(node.childNodes, (child, index) =>
+        renderReleaseNode(child, index, true)
+      );
+      if (!hasVisibleReleaseContent(children)) return null;
       return (
         <a key={key} href={url.href} target="_blank" rel="noopener noreferrer">
           {children}
@@ -55,6 +68,9 @@ function renderReleaseNode(node: Node, key: number): React.ReactNode {
       );
     }
   }
+  const children = Array.from(node.childNodes, (child, index) =>
+    renderReleaseNode(child, index, insideLink)
+  );
   return RELEASE_NOTE_TAGS.has(tag) ? (
     React.createElement(tag, { key }, ...children)
   ) : (
@@ -71,9 +87,10 @@ function renderReleaseNotes(notes: ReleaseNotes | undefined): React.ReactNode[] 
             .map((entry) => (typeof entry?.note === "string" ? `<div>${entry.note}</div>` : ""))
             .join("")
         : "";
+  if (!html.trim()) return null;
   const body = new DOMParser().parseFromString(html, "text/html").body;
-  if (!body.textContent?.trim()) return null;
-  return Array.from(body.childNodes, renderReleaseNode);
+  const rendered = Array.from(body.childNodes, (child, index) => renderReleaseNode(child, index));
+  return hasVisibleReleaseContent(rendered) ? rendered : null;
 }
 
 const SystemUpdates = React.memo(function SystemUpdates({
@@ -311,7 +328,7 @@ const SystemUpdates = React.memo(function SystemUpdates({
                     value={updateInfo?.version}
                   />
                 </p>
-                <div className="text-xs text-secondary break-words [&_ul]:list-disc [&_ul]:ps-4 [&_ul]:space-y-1 [&_ol]:list-decimal [&_ol]:ps-4 [&_ol]:space-y-1 [&_li]:ps-1 [&_p]:mb-2 [&_p:last-child]:mb-0 [&_a]:text-brand [&_a]:underline">
+                <div className="text-xs text-secondary break-words [&_ul]:list-disc [&_ul]:ps-4 [&_ul]:space-y-1 [&_ol]:list-decimal [&_ol]:ps-4 [&_ol]:space-y-1 [&_li]:ps-1 [&_p]:mb-2 [&_p:last-child]:mb-0 [&_a]:text-brand [&_a]:underline [&_h1]:text-xs [&_h1]:font-semibold [&_h1]:text-primary [&_h1]:mb-1.5 [&_h2]:text-xs [&_h2]:font-semibold [&_h2]:text-primary [&_h2]:mb-1.5 [&_h3]:text-xs [&_h3]:font-medium [&_h3]:text-primary [&_h3]:mb-1 [&_h4]:font-medium [&_h4]:text-primary [&_h4]:mb-1 [&_h5]:font-medium [&_h5]:text-primary [&_h5]:mb-1 [&_h6]:font-medium [&_h6]:text-primary [&_h6]:mb-1 [&_blockquote]:border-s-2 [&_blockquote]:border-default [&_blockquote]:ps-2.5 [&_blockquote]:my-1.5 [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:bg-surface-secondary [&_pre]:p-2 [&_pre]:my-1.5 [&_code]:font-mono [&_code]:text-[11px] [&>div+div]:mt-3">
                   {releaseNotes}
                 </div>
               </div>

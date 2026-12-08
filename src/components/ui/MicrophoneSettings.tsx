@@ -9,7 +9,7 @@ import { resolveMicDeviceSelection } from "../../helpers/micDeviceSelection";
 import { MIC_WARM_HOLD_CHOICES } from "../../stores/settingsStore";
 
 const SELECT_CLASS =
-  "h-10 rounded-xl border border-default bg-surface-secondary px-3.5 py-2 text-sm text-primary focus:outline-none focus:ring-[3px] focus:ring-brand-solid/15 focus:border-brand-solid dark:border-default disabled:cursor-not-allowed disabled:opacity-50";
+  "h-10 rounded-xl border border-default bg-surface-secondary px-3.5 py-2 text-sm text-primary focus:outline-none focus:ring-[3px] focus:ring-brand-solid/15 focus:border-brand-solid disabled:cursor-not-allowed disabled:opacity-50";
 
 interface AudioDevice {
   kind: "audioinput";
@@ -112,6 +112,10 @@ export const MicrophoneSettings: React.FC<MicrophoneSettingsProps> = ({
   const builtInDevice = devices.find((d) => d.isBuiltIn);
   const selectedDevice = devices.find((d) => d.deviceId === selectedMicDeviceId);
   const selectableDevices = devices.filter((device) => device.deviceId !== "default");
+  const builtInSuffix = t("microphoneSettings.builtIn");
+  const hasBuiltInLabel = (label: string) =>
+    /\s*\(built[ -]?in\)\s*$/i.test(label) ||
+    (builtInSuffix.length > 0 && label.trimEnd().endsWith(builtInSuffix));
   const selectorValue =
     microphoneSelectionMode === "system"
       ? "__system__"
@@ -174,7 +178,7 @@ export const MicrophoneSettings: React.FC<MicrophoneSettingsProps> = ({
             {selectableDevices.map((device) => (
               <option key={device.deviceId} value={device.deviceId}>
                 {device.label}
-                {device.isBuiltIn ? ` ${t("microphoneSettings.builtIn")}` : ""}
+                {device.isBuiltIn && !hasBuiltInLabel(device.label) ? ` ${builtInSuffix}` : ""}
               </option>
             ))}
           </select>

@@ -5,6 +5,13 @@ const { createRoot } = require("react-dom/client");
 const { mountSettingsPageOwner } = require("../lib/settingsPageOwnerHarness");
 
 test("SettingsPage retains Speech state and current section actions", async (t) => {
+  let root = null;
+  let initialRoot = null;
+  // Register BEFORE mountSettingsPageOwner so reassigned roots unmount while happy-dom globals stay installed (FIFO).
+  t.after(async () => {
+    if (root && root !== initialRoot) await React.act(async () => root.unmount());
+    root = null;
+  });
   const mounted = await mountSettingsPageOwner(t, {
     section: "workspace",
     speech: true,
@@ -15,11 +22,7 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
     },
   });
   const { dom, container, observed, SettingsPage, vite } = mounted;
-  let root = mounted.root;
-  t.after(async () => {
-    if (root) await React.act(async () => root.unmount());
-    root = null;
-  });
+  root = initialRoot = mounted.root;
   dom.electronAPI.updateHotkey = async (key) => {
     observed.registered.push(key);
     return { success: true };
@@ -401,7 +404,11 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
 
   await t.test(
     "General's Chinese script control preserves native options and store updates",
-    async () => {
+    async (scope) => {
+      scope.after(async () => {
+        if (root) await React.act(async () => root.unmount());
+        root = null;
+      });
       await update({ preferredLanguage: "auto", chineseScriptPreference: "simplified" });
       observed.locale.setState({ t: (key) => key });
       root = createRoot(container);
@@ -576,7 +583,11 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
     }
   );
 
-  await t.test("Settings sign-out awaits the meeting before clearing scope", async () => {
+  await t.test("Settings sign-out awaits the meeting before clearing scope", async (scope) => {
+    scope.after(async () => {
+      if (root) await React.act(async () => root.unmount());
+      root = null;
+    });
     observed.locale.setState({ t: (key) => key });
     const calls = [];
     let finishStop;
@@ -626,7 +637,11 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
 
   await t.test(
     "Privacy refreshes audio usage, reports partial deletion, and isolates usage-refresh errors",
-    async () => {
+    async (scope) => {
+      scope.after(async () => {
+        if (root) await React.act(async () => root.unmount());
+        root = null;
+      });
       observed.locale.setState({
         t: (key, options) => (options?.count ? `${key}:${options.count}` : key),
       });
@@ -699,6 +714,74 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
       assert.equal(usageRow().description, "settingsPage.privacy.audioStorageHistoryEmpty");
       await React.act(async () => root.unmount());
       root = null;
+    }
+  );
+
+  await t.test(
+    "Privacy model list updates toggle guards initial load, stale revisit reads, and failed writes",
+    async (scope) => {
+      const api = globalThis.window.electronAPI;
+      const previousGet = api.getModelRegistryUpdates;
+      const previousSet = api.setModelRegistryUpdates;
+      const previousUsage = api.getAudioStorageUsage;
+      scope.after(async () => {
+        if (root) await React.act(async () => root.unmount());
+        root = null;
+        api.getModelRegistryUpdates = previousGet;
+        api.setModelRegistryUpdates = previousSet;
+        api.getAudioStorageUsage = previousUsage;
+      });
+      observed.locale.setState({ t: (key) => key });
+      api.getAudioStorageUsage = async () => ({ fileCount: 0, totalBytes: 0 });
+      const reads = [];
+      api.getModelRegistryUpdates = () => new Promise((resolve) => reads.push(resolve));
+      const writes = [];
+      api.setModelRegistryUpdates = async (enabled) => {
+        writes.push(enabled);
+        return { success: true };
+      };
+      const toggle = () =>
+        container.querySelector('[aria-label="settingsPage.privacy.modelListUpdates"]');
+
+      root = createRoot(container);
+      await render("privacyData");
+      assert.equal(reads.length, 1);
+      assert.equal(toggle().disabled, true, "toggle stays disabled until initial read resolves");
+
+      await React.act(async () => reads[0](false));
+      assert.equal(toggle().disabled, false);
+      assert.equal(toggle().getAttribute("aria-checked"), "false");
+
+      // Revisit Privacy while a slow read is in flight, click the toggle, then resolve the stale read.
+      await render("workspace");
+      await render("privacyData");
+      assert.equal(reads.length, 2);
+      assert.equal(toggle().disabled, false);
+      await React.act(async () => toggle().click());
+      assert.deepEqual(writes, [true]);
+      assert.equal(toggle().getAttribute("aria-checked"), "true");
+      await React.act(async () => reads[1](false));
+      assert.equal(
+        toggle().getAttribute("aria-checked"),
+        "true",
+        "stale revisit read must not clobber a newer user toggle"
+      );
+
+      // { success: false } rolls back cleanly.
+      api.setModelRegistryUpdates = async (enabled) => {
+        writes.push(enabled);
+        return { success: false, error: "save failed" };
+      };
+      await React.act(async () => toggle().click());
+      assert.equal(toggle().getAttribute("aria-checked"), "true");
+
+      // A rejected write rolls back cleanly without unhandled rejection.
+      api.setModelRegistryUpdates = async (enabled) => {
+        writes.push(enabled);
+        throw new Error("IPC error");
+      };
+      await React.act(async () => toggle().click());
+      assert.equal(toggle().getAttribute("aria-checked"), "true");
     }
   );
 });

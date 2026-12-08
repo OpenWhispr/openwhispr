@@ -142,6 +142,22 @@ test("LLM policy removal restores only owned, visible panel focus in StrictMode"
     assert.ok(state.editors[tab].mounts > mountsAfterRemoval);
 
     await select(tab);
+    await focus(choice(tab));
+    await policy(false);
+    assert.equal(choice(tab), null);
+    assert.equal(
+      dom.document.activeElement,
+      choice("dictationCleanup"),
+      "focus on a policy-removed agent tab button recovers to the fallback tab"
+    );
+    assert.equal(
+      state.beforePaint.at(-1),
+      choice("dictationCleanup"),
+      "tab button focus recovery completes in the layout phase"
+    );
+    await policy(true);
+
+    await select(tab);
     await focus(container.querySelector(`[data-nested="${tab}"]`));
     await policy(false);
     assert.equal(

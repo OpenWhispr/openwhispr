@@ -130,7 +130,6 @@ import {
   maxAudioRetentionDays,
 } from "../stores/policyRules";
 import { usePolicyModeOptions, usePolicySnapshot } from "../hooks/usePolicy";
-import { usePolicyStore } from "../stores/policyStore";
 import { requestSignIn } from "../utils/requestSignIn";
 import { canManageSystemAudioInApp } from "../utils/systemAudioAccess";
 import WorkspaceGeneralSection from "./settings/WorkspaceGeneralSection";
@@ -1216,27 +1215,37 @@ export default function SettingsPage({
   const [modelListUpdates, setModelListUpdates] = useState(true);
   // The toggle shows the default until the saved value is read, so it stays off limits until then.
   const [modelListUpdatesLoaded, setModelListUpdatesLoaded] = useState(false);
+  const modelListUpdatesRequest = useRef(0);
   useEffect(() => {
     if (activeSection !== "privacyData") return;
-    let active = true;
+    const request = ++modelListUpdatesRequest.current;
     (window.electronAPI?.getModelRegistryUpdates?.() ?? Promise.resolve(true))
       .then((enabled) => {
-        if (active) setModelListUpdates(enabled);
+        if (request === modelListUpdatesRequest.current) setModelListUpdates(enabled);
       })
       .catch(() => {})
       .finally(() => {
-        if (active) setModelListUpdatesLoaded(true);
+        if (request === modelListUpdatesRequest.current) setModelListUpdatesLoaded(true);
       });
+    const requests = modelListUpdatesRequest;
     return () => {
-      active = false;
+      ++requests.current;
     };
   }, [activeSection]);
   const updateModelListUpdates = async (enabled: boolean) => {
+    const request = ++modelListUpdatesRequest.current;
     setModelListUpdates(enabled);
-    const result = await window.electronAPI?.setModelRegistryUpdates?.(enabled);
-    if (result && !result.success) {
+    try {
+      const result = await window.electronAPI?.setModelRegistryUpdates?.(enabled);
+      if (request !== modelListUpdatesRequest.current) return;
+      if (!result?.success) {
+        setModelListUpdates(!enabled);
+        logger.error("Failed to save model list updates", { error: result?.error }, "settings");
+      }
+    } catch (error) {
+      if (request !== modelListUpdatesRequest.current) return;
       setModelListUpdates(!enabled);
-      logger.error("Failed to save model list updates", { error: result.error }, "settings");
+      logger.error("Failed to save model list updates", { error }, "settings");
     }
   };
 

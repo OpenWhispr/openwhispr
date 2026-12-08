@@ -171,7 +171,86 @@ test("GPU StrictMode reads keep the saved purpose, mark chevron decorative, and 
   assert.deepEqual(saved, [["intelligence", "GPU-one"]]);
   assert.equal(select.value, "GPU-two", "a rejected save puts the saved GPU back");
   assert.equal(toasts.length, 1);
-  assert.equal(toasts[0].variant, "destructive");
+  assert.deepEqual(toasts[0], {
+    title: "Intelligence GPU",
+    description: translate("common.error"),
+    variant: "destructive",
+  });
+});
+
+test("GpuDeviceSelector rolls back { success: false }, rapid switches to last confirmed GPU, and suppresses stale/post-unmount toasts", async (t) => {
+  const { dom, root, container } = await mountAuditDom(t);
+  const toasts = [];
+  globalThis.__controlLabels = { t: translate, toast: (value) => toasts.push(value) };
+  t.after(() => delete globalThis.__controlLabels);
+  const saveRequests = [];
+  globalThis.window.electronAPI = {
+    listGpus: async () => [
+      { index: 0, uuid: "GPU-A", name: "Alpha", vramMb: 8192 },
+      { index: 1, uuid: "GPU-B", name: "Beta", vramMb: 12288 },
+      { index: 2, uuid: "GPU-C", name: "Gamma", vramMb: 16384 },
+    ],
+    getGpuDeviceIndex: async () => "GPU-A",
+    setGpuDeviceIndex: (purpose, uuid) =>
+      new Promise((resolve, reject) => saveRequests.push({ purpose, uuid, resolve, reject })),
+  };
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-gpu-races-",
+    noExternal: ["react-i18next"],
+    mockModules: {
+      "react-i18next": `export const useTranslation = () => ({t: globalThis.__controlLabels.t});`,
+      "/ui/useToast": `export const useToast = () => ({toast: globalThis.__controlLabels.toast});`,
+    },
+  });
+  const { default: Gpu } = await vite.ssrLoadModule("/components/settings/GpuDeviceSelector.tsx");
+  await React.act(async () => root.render(React.createElement(Gpu, { purpose: "intelligence" })));
+  const select = () => container.querySelector("select");
+  const choose = (uuid) =>
+    React.act(async () => {
+      select().value = uuid;
+      select().dispatchEvent(new dom.Event("change", { bubbles: true }));
+    });
+  assert.equal(select().value, "GPU-A");
+
+  // 1. { success: false } rolls back to confirmed GPU-A and shows destructive toast with title & description.
+  await choose("GPU-B");
+  assert.equal(select().value, "GPU-B");
+  await React.act(async () => saveRequests[0].resolve({ success: false }));
+  assert.equal(select().value, "GPU-A");
+  assert.deepEqual(toasts, [
+    {
+      title: "Intelligence GPU",
+      description: translate("common.error"),
+      variant: "destructive",
+    },
+  ]);
+
+  // 2. Rapid switches A -> B -> C where both fail roll back to last confirmed A (not B) with a single toast.
+  toasts.length = 0;
+  await choose("GPU-B");
+  await choose("GPU-C");
+  assert.equal(select().value, "GPU-C");
+  await React.act(async () => saveRequests[1].resolve({ success: false }));
+  assert.equal(toasts.length, 0, "superseded B failure does not toast or roll back");
+  assert.equal(select().value, "GPU-C");
+  await React.act(async () => saveRequests[2].resolve({ success: false }));
+  assert.equal(select().value, "GPU-A", "failing C rolls back to last confirmed A, not B");
+  assert.equal(toasts.length, 1);
+
+  // 3. A -> B (slow fail) -> A (succeed): no spurious toast when B later fails.
+  toasts.length = 0;
+  await choose("GPU-B");
+  await choose("GPU-A");
+  await React.act(async () => saveRequests[4].resolve({ success: true }));
+  await React.act(async () => saveRequests[3].reject(new Error("late failure")));
+  assert.equal(select().value, "GPU-A");
+  assert.equal(toasts.length, 0, "stale B failure after A succeeds must not fire a toast");
+
+  // 4. Unmount mid-save suppresses post-unmount toast.
+  await choose("GPU-C");
+  await React.act(async () => root.render(null));
+  await React.act(async () => saveRequests[5].resolve({ success: false }));
+  assert.equal(toasts.length, 0, "post-unmount save failure must not fire a toast");
 });
 
 test("small Settings controls use current commands, platform and keyboard selection", async (t) => {

@@ -50,7 +50,7 @@ export function UploadTranscriptionPanel() {
     setUploadRemoteTranscriptionUrl,
     uploadRemoteTranscriptionModel,
     setUploadRemoteTranscriptionModel,
-    selfHostedSttHeaders,
+    uploadSelfHostedSttHeaders,
     setSelfHostedSttHeaders,
   } = useSettingsStore(
     useShallow((s) => ({
@@ -79,7 +79,7 @@ export function UploadTranscriptionPanel() {
       setUploadRemoteTranscriptionUrl: s.setUploadRemoteTranscriptionUrl,
       uploadRemoteTranscriptionModel: s.uploadRemoteTranscriptionModel,
       setUploadRemoteTranscriptionModel: s.setUploadRemoteTranscriptionModel,
-      selfHostedSttHeaders: s.selfHostedSttHeaders,
+      uploadSelfHostedSttHeaders: s.selfHostedSttHeaders.upload,
       setSelfHostedSttHeaders: s.setSelfHostedSttHeaders,
     }))
   );
@@ -255,7 +255,7 @@ export function UploadTranscriptionPanel() {
           onUrlChange={setUploadRemoteTranscriptionUrl}
           model={uploadRemoteTranscriptionModel}
           onModelChange={setUploadRemoteTranscriptionModel}
-          headers={selfHostedSttHeaders.upload}
+          headers={uploadSelfHostedSttHeaders}
           onHeadersChange={(rows) => setSelfHostedSttHeaders("upload", rows)}
         />
       )}

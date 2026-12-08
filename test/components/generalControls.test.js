@@ -234,3 +234,139 @@ test("microphone inventory is usable before native label hydration and preserves
   assert.equal(selections.length, beforeClose);
   assert.equal(calls.removed, calls.added);
 });
+
+test("MicrophoneSettings avoids duplicating (Built-in) on labels that already carry it", async (t) => {
+  const { dom, container, render } = await mountAuditDom(t);
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      mediaDevices: {
+        enumerateDevices: async () => [
+          {
+            kind: "audioinput",
+            deviceId: "mac-built-in",
+            label: "MacBook Pro Microphone (Built-in)",
+          },
+          {
+            kind: "audioinput",
+            deviceId: "internal-mic",
+            label: "Internal Microphone",
+          },
+        ],
+        addEventListener() {},
+        removeEventListener() {},
+      },
+    },
+  });
+  dom.electronAPI = {
+    getSystemDefaultMicrophone: async () => null,
+  };
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-mic-builtin-label-",
+    noExternal: ["react-i18next"],
+    mockModules: {
+      "react-i18next": `
+        const t = (key) => (key === "microphoneSettings.builtIn" ? "(Built-in)" : key);
+        export const useTranslation = () => ({ t });
+      `,
+      "../icons": `export const RefreshCw = () => null; export const Mic = () => null;`,
+      "/stores/settingsStore": `export const MIC_WARM_HOLD_CHOICES = [0, 10, 60, 900];`,
+    },
+  });
+  const { MicrophoneSettings } = await vite.ssrLoadModule("/components/ui/MicrophoneSettings.tsx");
+  await render(
+    React.createElement(MicrophoneSettings, {
+      microphoneSelectionMode: "system",
+      selectedMicDeviceId: "",
+      selectedMicDeviceLabel: "",
+      micWarmHoldSeconds: 0,
+      onSelectionModeChange() {},
+      onDeviceSelect() {},
+      onMicWarmHoldSecondsChange() {},
+    })
+  );
+  const options = [...container.querySelector("select[aria-labelledby]").options];
+  const macOption = options.find((option) => option.value === "mac-built-in");
+  const internalOption = options.find((option) => option.value === "internal-mic");
+  assert.equal(macOption.textContent, "MacBook Pro Microphone (Built-in)");
+  assert.equal(internalOption.textContent, "Internal Microphone (Built-in)");
+});
+
+test("ProviderTabs preserves its indicator geometry when ResizeObserver fires while hidden", async (t) => {
+  const { dom, container, render } = await mountAuditDom(t);
+  let resizeCallback = null;
+  globalThis.ResizeObserver = class MockResizeObserver {
+    constructor(callback) {
+      resizeCallback = callback;
+    }
+    observe() {}
+    disconnect() {}
+  };
+  let buttonRect = { width: 84, height: 28 };
+  let offsetLeft = 4;
+  let offsetTop = 2;
+  const elementProto = dom.HTMLElement.prototype;
+  const originalRect = elementProto.getBoundingClientRect;
+  elementProto.getBoundingClientRect = function getBoundingClientRect() {
+    if (this.hasAttribute?.("data-tab-button")) return buttonRect;
+    return originalRect.call(this);
+  };
+  const originalOffsetLeft = Object.getOwnPropertyDescriptor(elementProto, "offsetLeft");
+  const originalOffsetTop = Object.getOwnPropertyDescriptor(elementProto, "offsetTop");
+  Object.defineProperty(elementProto, "offsetLeft", {
+    configurable: true,
+    get() {
+      return this.hasAttribute?.("data-tab-button") ? offsetLeft : 0;
+    },
+  });
+  Object.defineProperty(elementProto, "offsetTop", {
+    configurable: true,
+    get() {
+      return this.hasAttribute?.("data-tab-button") ? offsetTop : 0;
+    },
+  });
+  t.after(() => {
+    elementProto.getBoundingClientRect = originalRect;
+    if (originalOffsetLeft) {
+      Object.defineProperty(elementProto, "offsetLeft", originalOffsetLeft);
+    }
+    if (originalOffsetTop) {
+      Object.defineProperty(elementProto, "offsetTop", originalOffsetTop);
+    }
+  });
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-provider-tabs-hidden-",
+    noExternal: ["react-i18next"],
+    mockModules: {
+      "react-i18next": `export const useTranslation = () => ({ t: (key) => key });`,
+      "./ProviderIcon": `export const ProviderIcon = () => null;`,
+    },
+  });
+  const { ProviderTabs } = await vite.ssrLoadModule("/components/ui/ProviderTabs.tsx");
+  await render(
+    React.createElement(ProviderTabs, {
+      providers: [
+        { id: "alpha", name: "Alpha" },
+        { id: "beta", name: "Beta" },
+      ],
+      selectedId: "alpha",
+      onSelect() {},
+    })
+  );
+  const indicator = container.querySelector("div.pointer-events-none");
+  assert.ok(indicator);
+  assert.equal(indicator.style.width, "84px");
+  assert.equal(indicator.style.height, "28px");
+  assert.equal(indicator.style.transform, "translate(4px, 2px)");
+  assert.equal(indicator.style.opacity, "1");
+
+  buttonRect = { width: 0, height: 0 };
+  offsetLeft = 0;
+  offsetTop = 0;
+  assert.equal(typeof resizeCallback, "function");
+  resizeCallback();
+  assert.equal(indicator.style.width, "84px");
+  assert.equal(indicator.style.height, "28px");
+  assert.equal(indicator.style.transform, "translate(4px, 2px)");
+  assert.equal(indicator.style.opacity, "1");
+});

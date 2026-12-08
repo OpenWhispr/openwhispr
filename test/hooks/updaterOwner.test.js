@@ -9,6 +9,11 @@ const {
 } = require("../lib/rendererTestHarness");
 
 test("update hook shares listeners, but each mounted owner reads initial status", async (t) => {
+  let root = null;
+  t.after(async () => {
+    if (root) await React.act(async () => root.unmount());
+    root = null;
+  });
   const calls = { status: 0, info: 0, listen: 0, dispose: 0 };
   installBrowserGlobals(t, {
     window: {
@@ -35,10 +40,7 @@ test("update hook shares listeners, but each mounted owner reads initial status"
   });
   const container = installHookDom(t);
   const { useUpdater } = require("../../src/hooks/useUpdater.ts");
-  let root = createRoot(container);
-  t.after(async () => {
-    if (root) await React.act(async () => root.unmount());
-  });
+  root = createRoot(container);
   function Owner() {
     useUpdater();
     return null;
@@ -67,6 +69,11 @@ test("update hook shares listeners, but each mounted owner reads initial status"
 });
 
 test("a late status snapshot fills in policy while preserving a newer download", async (t) => {
+  let root = null;
+  t.after(async () => {
+    if (root) await React.act(async () => root.unmount());
+    root = null;
+  });
   const statusReplies = [];
   const infoReplies = [];
   let downloadedListener;
@@ -91,10 +98,7 @@ test("a late status snapshot fills in policy while preserving a newer download",
     current = { status, info };
     return null;
   }
-  let root = createRoot(container);
-  t.after(async () => {
-    if (root) await React.act(async () => root.unmount());
-  });
+  root = createRoot(container);
   await React.act(async () =>
     root.render(React.createElement(React.StrictMode, null, React.createElement(Owner)))
   );
@@ -130,6 +134,11 @@ test("a late status snapshot fills in policy while preserving a newer download",
 });
 
 test("stale getUpdateInfo replies cannot repopulate info after not-available or policy block, and block clears installStalled", async (t) => {
+  let root = null;
+  t.after(async () => {
+    if (root) await React.act(async () => root.unmount());
+    root = null;
+  });
   const infoReplies = [];
   let onStatusChanged;
   let onNotAvailable;
@@ -172,10 +181,7 @@ test("stale getUpdateInfo replies cannot repopulate info after not-available or 
     current = useUpdater();
     return null;
   }
-  let root = createRoot(container);
-  t.after(async () => {
-    if (root) await React.act(async () => root.unmount());
-  });
+  root = createRoot(container);
   await React.act(async () => root.render(React.createElement(Owner)));
   assert.equal(infoReplies.length, 1);
 
@@ -261,6 +267,11 @@ test("stale getUpdateInfo replies cannot repopulate info after not-available or 
 });
 
 test("an unrelated status change while getUpdateInfo is in flight keeps the reply", async (t) => {
+  let root = null;
+  t.after(async () => {
+    if (root) await React.act(async () => root.unmount());
+    root = null;
+  });
   const status = {
     updateAvailable: true,
     updateDownloaded: false,
@@ -291,11 +302,75 @@ test("an unrelated status change while getUpdateInfo is in flight keeps the repl
     current = useUpdater();
     return null;
   }
-  const root = createRoot(container);
+  root = createRoot(container);
   await React.act(async () => root.render(React.createElement(Owner)));
 
   await React.act(async () => onStatusChanged({ ...status, autoUpdatesEnabled: false }));
   await React.act(async () => resolveInfo({ version: "2.0.0", releaseNotes: "<p>New</p>" }));
   assert.equal(current.info?.version, "2.0.0");
   await React.act(async () => root.unmount());
+  root = null;
+});
+
+test("a block then unblock bounce while initial getUpdateInfo is in flight drops the stale pre-block reply", async (t) => {
+  let root = null;
+  t.after(async () => {
+    if (root) await React.act(async () => root.unmount());
+    root = null;
+  });
+  const allowedStatus = {
+    updateAvailable: true,
+    updateDownloaded: false,
+    isDevelopment: false,
+    isSupported: true,
+    policyReady: true,
+    updateMode: "user_choice",
+  };
+  const infoReplies = [];
+  let onStatusChanged;
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        getUpdateStatus: async () => allowedStatus,
+        getUpdateInfo: () => new Promise((resolve) => infoReplies.push(resolve)),
+        onUpdateStatusChanged: (listener) => {
+          onStatusChanged = listener;
+          return () => {};
+        },
+      },
+    },
+  });
+  const container = installHookDom(t);
+  const vite = await createRendererServer(t, { cachePrefix: "openwhispr-updater-bounce-" });
+  const { useUpdater } = await vite.ssrLoadModule("/hooks/useUpdater.ts");
+  let current;
+  function Owner() {
+    current = useUpdater();
+    return null;
+  }
+  root = createRoot(container);
+  await React.act(async () => root.render(React.createElement(Owner)));
+  assert.equal(infoReplies.length, 1);
+
+  await React.act(async () =>
+    onStatusChanged({ ...allowedStatus, updateAvailable: false, updateMode: "it_managed" })
+  );
+  await React.act(async () => onStatusChanged(allowedStatus));
+  assert.equal(infoReplies.length, 2, "unblocking initiates a fresh getUpdateInfo read");
+
+  await React.act(async () =>
+    infoReplies[0]({ version: "1.9.0", releaseNotes: "<p>Stale pre-block</p>" })
+  );
+  assert.equal(
+    current.info,
+    null,
+    "pre-block getUpdateInfo reply must be dropped even after policy unblocks"
+  );
+
+  await React.act(async () =>
+    infoReplies[1]({ version: "2.1.0", releaseNotes: "<p>Fresh post-unblock</p>" })
+  );
+  assert.equal(current.info?.version, "2.1.0");
+  await React.act(async () => root.unmount());
+  root = null;
 });
