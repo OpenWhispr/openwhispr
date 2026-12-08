@@ -19,10 +19,12 @@ const GATEWAY_CLEANUP_TIMEOUT_MS = 6500;
 const KEEPALIVE_INTERVAL_MS = 15000;
 const COLD_START_BUFFER_MAX = 3 * SAMPLE_RATE * 2; // 3 seconds of 16-bit PCM
 // Gemini Live hard-caps sessions at ~10 minutes with no resumption handle.
-// Never start a fresh dictation on a warm socket older than 7 minutes, and
-// proactively rotate on a quiet boundary past 8.5 minutes of continuous audio.
-const MAX_WARM_SOCKET_AGE_MS = 7 * 60 * 1000;
+// Keep warm socket reuse short enough that a new dictation still gets >=5.5
+// minutes before rotating, rotate on a quiet boundary past 8.5 minutes, and
+// force-rotate at 9.5 minutes even without a pause so active speech isn't cut.
+const MAX_WARM_SOCKET_AGE_MS = 3 * 60 * 1000;
 const SESSION_ROTATE_AGE_MS = 8.5 * 60 * 1000;
+const SESSION_FORCE_ROTATE_AGE_MS = 9.5 * 60 * 1000;
 // Google documents a 1000-phrase ceiling but only promises quality up to 100.
 // Desktop orders keyterms oldest-first with newest entries and snippet triggers
 // last, so slicing from the tail preserves recent additions and triggers.
@@ -155,6 +157,7 @@ class GeminiLiveStreaming {
     this._expectGatewayCleanup = false;
     this._gatewayCleanupResult = null;
     this._gatewayCleanupResolve = null;
+    this._hasRotated = false;
     this._connectOptions = null;
     this._finalizedSnapshot = null;
   }
@@ -235,6 +238,7 @@ class GeminiLiveStreaming {
       this.completedSegments = [];
       this.openTurnPartial = "";
       this.audioBytesSent = 0;
+      this._hasRotated = false;
     }
     this.currentModel =
       mode !== "byok" && typeof options.resolvedModel === "string" && options.resolvedModel.trim()
@@ -249,7 +253,7 @@ class GeminiLiveStreaming {
     this._reopenedWithoutPartial = false;
     this._reopenedLoudFrames = 0;
     this._expectGatewayCleanup = Boolean(
-      mode !== "byok" && options.websocketUrl && options.expectCleanup
+      !this._hasRotated && mode !== "byok" && options.websocketUrl && options.expectCleanup
     );
     this._gatewayCleanupResult = null;
     this._finalizedSnapshot = null;
@@ -274,7 +278,10 @@ class GeminiLiveStreaming {
       const nextOptions = { ...options, ...nextPatch };
       this._connectOptions = nextOptions;
       this._expectGatewayCleanup = Boolean(
-        mode !== "byok" && nextOptions.websocketUrl && nextOptions.expectCleanup
+        !this._hasRotated &&
+        mode !== "byok" &&
+        nextOptions.websocketUrl &&
+        nextOptions.expectCleanup
       );
       await this._openSocket(nextOptions);
     }
@@ -411,7 +418,11 @@ class GeminiLiveStreaming {
             : 0;
           this._asrFinalMs = Math.max(0, this._now() - this._audioStreamEndSentAt - cleanupMs);
         }
-        this._gatewayCleanupResult = serverContent.cleanup;
+        // A rotated gateway socket only saw audio after rotation; never let its
+        // partial inline cleanup overwrite the full accumulated transcript.
+        if (!this._hasRotated) {
+          this._gatewayCleanupResult = serverContent.cleanup;
+        }
         this._hasCompletedTurn = true;
         this._reopenedWithoutPartial = false;
         this._reopenedLoudFrames = 0;
@@ -530,10 +541,13 @@ class GeminiLiveStreaming {
     const opts = this._connectOptions;
     if (opts.mode !== "byok" && !opts.refreshToken) return;
     this.isRotating = true;
+    this._hasRotated = true;
+    this._expectGatewayCleanup = false;
+    this._gatewayCleanupResult = null;
     this.bufferingAudio = true;
     try {
-      if (this.ws?.readyState === WebSocket.OPEN) {
-        this.finalize();
+      if (this.ws?.readyState === WebSocket.OPEN && (!this._turnEnded || this.openTurnPartial)) {
+        this.finalize({ skipCleanup: true });
         if (!this._turnEnded) await this._awaitTurnEnd();
       }
       const openTail = this._openTurnText();
@@ -543,21 +557,27 @@ class GeminiLiveStreaming {
       }
       this.cleanup();
       this.bufferingAudio = true;
-      let nextCreds = { token: opts.token, websocketUrl: opts.websocketUrl };
+      let nextCreds = {
+        token: opts.token,
+        websocketUrl: opts.websocketUrl,
+        expectCleanup: false,
+      };
       if (opts.mode !== "byok" && opts.refreshToken) {
-        const refreshed = await opts.refreshToken();
+        const refreshed = await opts.refreshToken({ rotated: true });
         nextCreds =
           refreshed && typeof refreshed === "object"
             ? {
                 token: refreshed.token,
                 websocketUrl: refreshed.websocketUrl,
-                expectCleanup: Boolean(refreshed.cleanup),
+                resolvedModel: refreshed.model,
+                expectCleanup: false,
               }
-            : { token: refreshed };
+            : { token: refreshed, expectCleanup: false };
       }
       await this.connect({
         ...opts,
         ...nextCreds,
+        expectCleanup: false,
         preserveTranscript: true,
       });
     } catch (err) {
@@ -608,14 +628,16 @@ class GeminiLiveStreaming {
       return false;
     }
 
-    // Rotate on a natural pause before Google's ~10 minute hard cap cuts mid-word.
-    if (
-      this.connectedAt !== null &&
-      this._now() - this.connectedAt >= SESSION_ROTATE_AGE_MS &&
+    // Rotate on a natural pause past 8.5 min, or force-rotate at 9.5 min before
+    // Google/gateway's ~10 minute hard cap disconnects mid-dictation.
+    const socketAgeMs = this.connectedAt !== null ? this._now() - this.connectedAt : 0;
+    const shouldRotateOnPause =
+      socketAgeMs >= SESSION_ROTATE_AGE_MS &&
       this._turnEnded &&
       !this.openTurnPartial &&
-      computePcm16Rms(pcmBuffer) < TURN_REOPEN_RMS
-    ) {
+      computePcm16Rms(pcmBuffer) < TURN_REOPEN_RMS;
+    const shouldForceRotate = socketAgeMs >= SESSION_FORCE_ROTATE_AGE_MS;
+    if (shouldRotateOnPause || shouldForceRotate) {
       if (this.coldStartBufferSize < COLD_START_BUFFER_MAX) {
         const copy = Buffer.from(pcmBuffer);
         this.coldStartBuffer.push(copy);
@@ -645,14 +667,21 @@ class GeminiLiveStreaming {
 
   // Gemini has no mid-stream finalize: audioStreamEnd ends the turn, and the
   // server answers with the final transcript.
-  finalize() {
+  finalize({ skipCleanup = false } = {}) {
     if (this.ws?.readyState !== WebSocket.OPEN || this._audioStreamEndSentAt !== null) return false;
     this._audioStreamEndSentAt = this._now();
     if (this._turnEnded && !this.openTurnPartial) {
       this._asrFinalMs = 0;
     }
-    this.ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
-    debugLogger.debug("Gemini Live audioStreamEnd sent", { audioBytesSent: this.audioBytesSent });
+    this.ws.send(
+      JSON.stringify({
+        realtimeInput: { audioStreamEnd: true, ...(skipCleanup ? { skipCleanup: true } : {}) },
+      })
+    );
+    debugLogger.debug("Gemini Live audioStreamEnd sent", {
+      audioBytesSent: this.audioBytesSent,
+      skipCleanup,
+    });
     return true;
   }
 
@@ -677,7 +706,7 @@ class GeminiLiveStreaming {
     this._finalizedSnapshot = {
       text: this.getFullTranscript(),
       asrFinalMs: this._asrFinalMs ?? 0,
-      cleanup: this._gatewayCleanupResult,
+      cleanup: this._hasRotated ? null : this._gatewayCleanupResult,
     };
     return this._finalizedSnapshot;
   }
@@ -825,5 +854,6 @@ module.exports = {
   GEMINI_GATEWAY_PROTOCOL,
   MAX_WARM_SOCKET_AGE_MS,
   SESSION_ROTATE_AGE_MS,
+  SESSION_FORCE_ROTATE_AGE_MS,
   resolveGeminiLiveModel,
 };

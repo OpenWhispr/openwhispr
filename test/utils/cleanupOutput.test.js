@@ -85,6 +85,26 @@ test("cleanup leaves legitimate, ambiguous, and out-of-scope output alone", asyn
   }
 });
 
+test("cleanup rejects severely truncated output on long dictations while allowing normal edits", async () => {
+  const { assertValidCleanupOutput } = await import("../../src/utils/cleanupOutput.ts");
+  const longDictation = Array.from(
+    { length: 60 },
+    (_, i) => `idea${i} about shipping the product`
+  ).join(" ");
+  const truncatedTail = "Idea58 about shipping the product. Idea59 about shipping the product.";
+  assert.throws(() => assertValidCleanupOutput(longDictation, truncatedTail), {
+    code: "CLEANUP_OUTPUT_INVALID",
+    message: /dropped most of the transcript/,
+  });
+
+  // Removing half of a long dictation via heavy editing/filler stripping stays above the 35% floor.
+  const conciseRewrite = Array.from(
+    { length: 30 },
+    (_, i) => `Idea${i} about shipping the product.`
+  ).join(" ");
+  assert.doesNotThrow(() => assertValidCleanupOutput(longDictation, conciseRewrite));
+});
+
 test("the wider check rejects an empty answer to real speech", async () => {
   const { assertPlausibleCleanupOutput } = await import("../../src/utils/cleanupOutput.ts");
   for (const output of ["", "   \n", "..."]) {
