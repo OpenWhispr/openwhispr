@@ -64,7 +64,6 @@ const EXPECTED_SHARED_FIELD_DIRECTIONS = {
   "src/components/EnterpriseProviderConfig.tsx": ["ltr", "ltr", "ltr", "ltr", "ltr"],
   "src/components/ForgotPasswordView.tsx": ["ltr"],
   "src/components/LeaderboardSection.tsx": ["ltr"],
-  "src/components/SettingsPage.tsx": ["ltr", "ltr", "ltr", "ltr", "ltr", "ltr"],
   "src/components/SnippetsView.tsx": ["auto", "auto", "auto"],
   // A typed answer in any script; an API key, always LTR.
   // A Salesforce sign-in host is always written left to right.
@@ -81,6 +80,7 @@ const EXPECTED_SHARED_FIELD_DIRECTIONS = {
   "src/components/settings/EnterpriseAudioSettings.tsx": ["ltr"],
   "src/components/settings/EnterpriseCheckoutDialog.tsx": ["inherit"],
   "src/components/settings/ProfileSection.tsx": ["auto", "ltr", "ltr", "ltr"],
+  "src/components/settings/WhisperVadSettings.tsx": ["ltr", "ltr", "ltr", "ltr", "ltr", "ltr"],
   // Teamspace search: names in any script.
   "src/components/settings/TeamSpacesPanel.tsx": ["auto"],
   "src/components/settings/WorkspaceDeveloperTab.tsx": ["auto"],

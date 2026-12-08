@@ -1558,7 +1558,6 @@
       "description": "外接麥克風可能造成延遲或降低轉錄品質",
       "label": "優先使用內建麥克風"
     },
-    "selectPlaceholder": "選擇麥克風",
     "systemDefault": "系統預設",
     "unknownDevice": "未知裝置",
     "using": "使用中：{{device}}",

@@ -1678,6 +1678,15 @@ function createBooleanSetter(key: string) {
   };
 }
 
+// Synced from the setter, so only the window the change was made in tells main.
+function createNotificationPreferenceSetter(key: string) {
+  const setValue = createBooleanSetter(key);
+  return (value: boolean) => {
+    setValue(value);
+    if (isBrowser) void window.electronAPI?.syncNotificationPreferences?.({ [key]: value });
+  };
+}
+
 function createNumberSetter(key: string) {
   return (value: number) => {
     if (isBrowser) localStorage.setItem(key, String(value));
@@ -2900,9 +2909,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       mcalConnected: accounts.length > 0,
     });
   },
-  setNotificationsEnabled: createBooleanSetter("notificationsEnabled"),
-  setNotifyMeetingDetection: createBooleanSetter("notifyMeetingDetection"),
-  setNotifyCalendarReminders: createBooleanSetter("notifyCalendarReminders"),
+  setNotificationsEnabled: createNotificationPreferenceSetter("notificationsEnabled"),
+  setNotifyMeetingDetection: createNotificationPreferenceSetter("notifyMeetingDetection"),
+  setNotifyCalendarReminders: createNotificationPreferenceSetter("notifyCalendarReminders"),
   setMeetingDetectionIgnoredApps: (apps: MeetingDetectionApp[]) => {
     if (isBrowser) localStorage.setItem("meetingDetectionIgnoredApps", JSON.stringify(apps));
     set({ meetingDetectionIgnoredApps: apps });
@@ -2926,7 +2935,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (isBrowser) window.electronAPI?.mcalSetPrimaryOnly?.(value);
   },
   setAppleCalendarConnected: createBooleanSetter("appleCalendarConnected"),
-  setMeetingProcessDetection: createBooleanSetter("meetingProcessDetection"),
+  setMeetingProcessDetection: createNotificationPreferenceSetter("meetingProcessDetection"),
   setSpeakerDiarizationEnabled: (value: boolean) => {
     if (isBrowser) localStorage.setItem("speakerDiarizationEnabled", String(value));
     useSettingsStore.setState({ speakerDiarizationEnabled: value });

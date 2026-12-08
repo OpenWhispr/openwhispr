@@ -1558,7 +1558,6 @@
       "description": "I microfoni esterni possono causare latenza o ridurre la qualità della trascrizione",
       "label": "Preferisci microfono integrato"
     },
-    "selectPlaceholder": "Seleziona un microfono",
     "systemDefault": "Predefinito di sistema",
     "unknownDevice": "Dispositivo sconosciuto",
     "using": "In uso: {{device}}",

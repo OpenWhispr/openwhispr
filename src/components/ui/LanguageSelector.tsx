@@ -23,6 +23,7 @@ interface LanguageSelectorProps {
   options?: LanguageOption[];
   className?: string;
   placeholder?: string;
+  ariaLabel?: string;
 }
 
 export default function LanguageSelector({
@@ -31,6 +32,7 @@ export default function LanguageSelector({
   options,
   className = "",
   placeholder,
+  ariaLabel,
 }: LanguageSelectorProps) {
   const { t } = useTranslation();
   const items = options ?? REGISTRY_OPTIONS;
@@ -55,10 +57,10 @@ export default function LanguageSelector({
       )
     : items;
 
-  const handleSearchQueryChange = useCallback((value: string) => {
+  const handleSearchQueryChange = (value: string) => {
     setSearchQuery(value);
     setHighlightedIndex(0);
-  }, []);
+  };
 
   // Determine the portal container: use the closest dialog if inside one (to stay
   // within Radix's focus trap), otherwise fall back to document.body.
@@ -156,7 +158,9 @@ export default function LanguageSelector({
     }
   };
 
-  const selected = items.find((l) => l.value === value);
+  const selected = items.find((language) => language.value === value);
+  const selectedLabel = selected?.label ?? (value || placeholder);
+  const announcedSelection = selected?.label ?? (value || undefined);
 
   return (
     <div className={`relative ${className}`} ref={setContainerNode}>
@@ -179,12 +183,17 @@ export default function LanguageSelector({
               : "border-default/70 bg-surface-secondary/80 hover:border-hover hover:bg-surface-tertiary/60 hover:shadow active:scale-[0.985]"
           }
         `}
+        aria-label={
+          ariaLabel && announcedSelection && announcedSelection !== ariaLabel
+            ? `${ariaLabel}, ${announcedSelection}`
+            : ariaLabel
+        }
         aria-haspopup="listbox"
         aria-expanded={isOpen}
       >
         <span className={`truncate ${selected ? "text-primary" : "text-secondary"}`}>
           <span className="me-1.5">{selected?.flag ?? "\uD83C\uDF10"}</span>
-          {selected?.label ?? (value || placeholder || "")}
+          {selectedLabel}
         </span>
         <ChevronDown
           className={`w-3.5 h-3.5 shrink-0 text-secondary transition-[color,transform] duration-200 ${
@@ -218,6 +227,7 @@ export default function LanguageSelector({
                     value={searchQuery}
                     onChange={(e) => handleSearchQueryChange(e.target.value)}
                     onKeyDown={handleKeyDown}
+                    aria-label={t("languageSelector.searchPlaceholder")}
                     placeholder={t("languageSelector.searchPlaceholder")}
                     className="w-full h-7 ps-7 pe-6 text-xs bg-transparent text-primary border-0 focus:outline-none placeholder:text-secondary/70"
                   />

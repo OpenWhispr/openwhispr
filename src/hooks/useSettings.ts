@@ -364,13 +364,3 @@ export function useAutoLearnCorrections(): AutoLearnCorrectionsValue {
   if (!value) throw new Error("useAutoLearnCorrections must be used within SettingsProvider");
   return value;
 }
-
-// Temporary compatibility hook for SettingsPage while section extraction lands in a follow-up PR.
-// Subscribes in the caller rather than SettingsProvider so unrelated views do not re-render.
-export function useSettings() {
-  const autoLearn = useAutoLearnCorrections();
-  const store = useSettingsStore();
-  return { ...store, ...autoLearn };
-}
-
-export type SettingsValue = ReturnType<typeof useSettings>;

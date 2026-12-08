@@ -1,4 +1,4 @@
-import { ReactNode, useRef, useEffect, useLayoutEffect, useCallback } from "react";
+import { ReactNode, Ref, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { ProviderIcon } from "./ProviderIcon";
 import type { ColorScheme as BaseColorScheme } from "../../utils/modelPickerStyles";
@@ -19,6 +19,7 @@ interface ProviderTabsProps {
   selectedId: string;
   onSelect: (id: string) => void;
   renderIcon?: (providerId: string) => ReactNode;
+  getTabRef?: (providerId: string) => Ref<HTMLButtonElement> | undefined;
   colorScheme?: ColorScheme;
   /** Wrap pills onto multiple lines when there are many providers */
   wrap?: boolean;
@@ -29,6 +30,7 @@ export function ProviderTabs({
   selectedId,
   onSelect,
   renderIcon,
+  getTabRef,
   colorScheme = "purple",
   wrap = false,
 }: ProviderTabsProps) {
@@ -52,6 +54,7 @@ export function ProviderTabs({
     if (!selectedButton) return;
 
     const buttonRect = selectedButton.getBoundingClientRect();
+    if (buttonRect.width === 0 && buttonRect.height === 0) return;
 
     indicator.style.width = `${buttonRect.width}px`;
     indicator.style.height = `${buttonRect.height}px`;
@@ -59,15 +62,20 @@ export function ProviderTabs({
     indicator.style.opacity = "1";
   }, [providers, selectedId]);
 
+  const updateIndicatorRef = useRef(updateIndicator);
+
   useLayoutEffect(() => {
+    updateIndicatorRef.current = updateIndicator;
     updateIndicator();
   }, [updateIndicator]);
 
   useEffect(() => {
-    const observer = new ResizeObserver(() => updateIndicator());
-    if (containerRef.current) observer.observe(containerRef.current);
+    const container = containerRef.current;
+    if (!container) return;
+    const observer = new ResizeObserver(() => updateIndicatorRef.current());
+    observer.observe(container);
     return () => observer.disconnect();
-  }, [updateIndicator]);
+  }, []);
 
   return (
     <div
@@ -87,17 +95,20 @@ export function ProviderTabs({
         return (
           <button
             key={provider.id}
+            ref={getTabRef?.(provider.id)}
             data-tab-button
+            data-tab-id={provider.id}
             type="button"
             disabled={isDisabled}
             aria-disabled={isDisabled}
+            aria-pressed={isSelected}
             title={isDisabled ? provider.disabledLabel : undefined}
             onClick={() => {
               if (isDisabled) return;
               onSelect(provider.id);
             }}
             className={cn(
-              "relative z-10 flex items-center gap-1 px-2.5 py-1 rounded-full font-medium text-xs whitespace-nowrap transition-colors duration-150",
+              "relative z-10 flex items-center gap-1 px-2.5 py-1 rounded-full font-medium text-xs whitespace-nowrap transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40",
               isDisabled
                 ? "text-secondary/70 cursor-not-allowed ring-1 ring-border-default/40"
                 : isSelected

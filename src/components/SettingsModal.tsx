@@ -65,10 +65,6 @@ export default function SettingsModal({
 }: SettingsModalProps): React.ReactElement | null {
   const requestedSection = useStore(navigation, (state) => state.section);
   const requestedSubTab = useStore(navigation, (state) => state.requestedSubTab);
-  const speechTab = useStore(navigation, (state) => state.speechTab);
-  const llmTab = useStore(navigation, (state) => state.llmTab);
-  const selectSpeechTab = useStore(navigation, (state) => state.selectSpeechTab);
-  const selectLlmTab = useStore(navigation, (state) => state.selectLlmTab);
   const openSettings = useStore(navigation, (state) => state.openSettings);
   // Takes the user to a teamspace in Notes; the control panel closes Settings.
   const onOpenTeamspace = useStore(navigation, (state) => state.openTeamspace) ?? undefined;
@@ -156,13 +152,10 @@ export default function SettingsModal({
       }
     >
       <SettingsPage
+        navigation={navigation}
         activeSection={activeSection}
         onNavigateToSection={handleSectionChange}
         initialSubTab={requestedSubTab ?? undefined}
-        speechTab={speechTab ?? undefined}
-        onSpeechTabChange={selectSpeechTab}
-        llmTab={llmTab ?? undefined}
-        onLlmTabChange={selectLlmTab}
         onOpenTeamspace={onOpenTeamspace}
         billingRequest={billingRequest}
         onBillingRequestChange={setBillingRequest}

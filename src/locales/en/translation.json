@@ -1652,7 +1652,6 @@
       "description": "External microphones may cause latency or reduced transcription quality",
       "label": "Prefer Built-in Microphone"
     },
-    "selectPlaceholder": "Select a microphone",
     "systemDefault": "System Default",
     "unknownDevice": "Unknown Device",
     "using": "Using: {{device}}",

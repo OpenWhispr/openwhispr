@@ -1558,7 +1558,6 @@
       "description": "外接麦克风可能导致延迟或降低转录质量",
       "label": "优先使用内置麦克风"
     },
-    "selectPlaceholder": "选择麦克风",
     "systemDefault": "系统默认",
     "unknownDevice": "未知设备",
     "using": "当前使用：{{device}}",
