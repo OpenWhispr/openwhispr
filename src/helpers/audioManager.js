@@ -5185,6 +5185,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           if (isTranscriptionPolicyRefusal(result)) throw errorFromIpcResult(result);
 
           if (result.success && result.text) {
+            let retried = false;
             if (
               dictionaryPrompt &&
               this.isDictionaryEcho(result.text, customDictionaryPrompt, personalDictionaryPrompt)
@@ -5196,18 +5197,47 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
                 skipVad: true,
               });
               if (isTranscriptionPolicyRefusal(retry)) throw errorFromIpcResult(retry);
-              if (
-                retry?.success &&
-                typeof retry.text === "string" &&
-                retry.text.trim() &&
-                !this.isDictionaryEcho(retry.text, customDictionaryPrompt, personalDictionaryPrompt)
+
+              const retryText = retry?.success && typeof retry.text === "string" ? retry.text : "";
+              const hasRetryText = Boolean(retryText.trim());
+              const isSilenceResult = !retry?.success && retry?.message === "No audio detected";
+              const dictionaryWords = this.getCustomDictionaryPromptTiers().flat();
+              const singleTerm = isSingleKeytermUtterance(result.text, dictionaryWords);
+
+              if (singleTerm) {
+                if (hasRetryText) {
+                  const initialWords = analyzeDictionaryPromptFragment(
+                    result.text,
+                    dictionaryPrompt
+                  ).uniqueWordCount;
+                  const retryWords = analyzeDictionaryPromptFragment(
+                    retryText,
+                    dictionaryPrompt
+                  ).uniqueWordCount;
+                  if (retryWords >= initialWords + MIN_UNIQUE_WORD_GAIN) {
+                    result = retry;
+                    retried = true;
+                  }
+                } else if (retry?.success || isSilenceResult) {
+                  throw dictionaryEchoError();
+                } else {
+                  throw error;
+                }
+              } else if (
+                hasRetryText &&
+                !this.isDictionaryEcho(retryText, customDictionaryPrompt, personalDictionaryPrompt)
               ) {
                 result = retry;
-              } else {
+                retried = true;
+              } else if (retry?.success || isSilenceResult) {
                 throw dictionaryEchoError();
+              } else {
+                throw error;
               }
             }
-            const rawText = this.stripTrailingDictionaryEcho(result.text, dictionaryPrompt);
+            const rawText = retried
+              ? result.text
+              : this.stripTrailingDictionaryEcho(result.text, dictionaryPrompt);
             const text = await this.processTranscription(rawText, "local-fallback", wasCancelled, {
               transcriptLanguage: whisperLanguage || "auto",
             });
@@ -5217,6 +5247,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           }
           throw error;
         } catch (fallbackError) {
+          if (fallbackError.name === "AbortError") throw fallbackError;
           if (isTranscriptionPolicyRefusal(fallbackError)) throw fallbackError;
           if (fallbackError.code === DICTIONARY_ECHO_CODE) throw fallbackError;
           if (fallbackError.selectionEditFatal) {

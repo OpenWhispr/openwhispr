@@ -147,7 +147,8 @@ test("live preview (onEcho=discard) drops looped, dangling-comma, and consecutiv
 test("single-term dictionary protects real speech while still eliminating silence echoes and loops", async () => {
   const single = ["OpenWhispr"];
 
-  // Live preview: spoken single word survives, looped repetition is dropped.
+  // Live preview: spoken single word survives, looped repetition and dangling
+  // comma fragments are dropped (including with shared tiers present).
   const previewWord = fakeManager([{ success: true, text: "OpenWhispr" }]);
   assert.equal(
     (await transcribeWithDictionary(previewWord, "buf", {}, single, { onEcho: "discard" })).text,
@@ -158,6 +159,14 @@ test("single-term dictionary protects real speech while still eliminating silenc
     (await transcribeWithDictionary(previewLoop, "buf", {}, single, { onEcho: "discard" })).text,
     ""
   );
+  for (const dict of [single, [single, ["SpaceTerm1", "SpaceTerm2"], []]]) {
+    const previewDangling = fakeManager([{ success: true, text: "OpenWhispr, " }]);
+    assert.equal(
+      (await transcribeWithDictionary(previewDangling, "buf", {}, dict, { onEcho: "discard" }))
+        .text,
+      ""
+    );
+  }
 
   // Retry path: spoken word keeps pass-1 spelling when prompt-free retry splits it.
   const retrySplit = fakeManager([
@@ -205,6 +214,14 @@ test("retry path handles looped and consecutive-run fragments without dropping r
     (await transcribeWithDictionary(realRun, "buf", {}, DICT)).text,
     "OpenWhispr, Parakeet, Alcahest"
   );
+
+  const danglingSilence = fakeManager([
+    { success: true, text: "OpenWhispr, " },
+    { success: false, message: "No audio detected" },
+  ]);
+  assert.equal((await transcribeWithDictionary(danglingSilence, "buf", {}, DICT)).success, false);
+  assert.equal(danglingSilence.calls.length, 2);
+  assert.equal(danglingSilence.calls[1].options.vadEnabled, false);
 });
 
 test("strips trailing dictionary prompt recitals after real speech", async () => {

@@ -120,16 +120,14 @@ async function transcribeWithDictionary(
   const isFragmentEcho = !strictEcho && fragment.isPromptFragment;
 
   if (onEcho === "discard") {
-    if ((strictEcho && !singleTerm) || isFragmentEcho) {
+    if ((strictEcho && !singleTerm) || fragment.isPromptFragment) {
       return { ...result, text: "" };
     }
     const stripped = stripTrailingDictionaryEcho(result.text, spec.prompt, spec.dictionaryWords);
     return stripped === result.text ? result : { ...result, text: stripped };
   }
 
-  const retryableFragment =
-    isFragmentEcho && (fragment.hasRepeatedWords || fragment.uniqueWordCount >= 3);
-  if (strictEcho || retryableFragment) {
+  if (strictEcho || isFragmentEcho) {
     const retry = await whisperManager.transcribeLocalWhisper(audio, {
       ...baseOptions,
       vadEnabled: false,
@@ -148,7 +146,7 @@ async function transcribeWithDictionary(
       return result;
     }
 
-    if (retryableFragment) {
+    if (isFragmentEcho) {
       if (!hasRetryText) return retry;
       const retryAnalysis = analyzeDictionaryPromptFragment(retryText, spec.prompt);
       const retryStillEcho = matchesEcho(retryText) || retryAnalysis.isPromptFragment;

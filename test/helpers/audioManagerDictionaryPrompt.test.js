@@ -444,4 +444,51 @@ test("cloud->local Whisper fallback sends tiered dictionary prompt and retries p
   await assert.rejects(manager.processWithOpenAIAPI(audioBlob(), {}), {
     code: "DICTIONARY_ECHO",
   });
+
+  // Prompt-free retry output is not stripped against pass 1's prompt.
+  const retryStripCalls = [];
+  window.electronAPI.transcribeLocalWhisper = async (_buf, options) => {
+    retryStripCalls.push(options);
+    return {
+      success: true,
+      text:
+        retryStripCalls.length === 1
+          ? "SpaceTerm, OpenWhispr, Parakeet"
+          : "Compare the two builds. SpaceTerm, OpenWhispr.",
+    };
+  };
+  const retriedResult = await manager.processWithOpenAIAPI(audioBlob(), {});
+  assert.equal(retriedResult.text, "Compare the two builds. SpaceTerm, OpenWhispr.");
+
+  // Single-term personal dictionary preserves real spoken word on fallback instead
+  // of discarding it as DICTIONARY_ECHO or losing spelling on split retry.
+  setSettings(
+    dictionarySettings({
+      useLocalWhisper: false,
+      allowLocalFallback: true,
+      fallbackWhisperModel: "base",
+      personal: ["OpenWhispr"],
+      space: ["SpaceTerm"],
+    })
+  );
+  let singleCalls = 0;
+  window.electronAPI.transcribeLocalWhisper = async () => {
+    singleCalls += 1;
+    return { success: true, text: singleCalls === 1 ? "OpenWhispr" : "Open Whisper" };
+  };
+  assert.equal((await manager.processWithOpenAIAPI(audioBlob(), {})).text, "OpenWhispr");
+
+  // Non-silence retry failure surfaces the cloud failure rather than DICTIONARY_ECHO.
+  let errorCalls = 0;
+  window.electronAPI.transcribeLocalWhisper = async () => {
+    errorCalls += 1;
+    return errorCalls === 1
+      ? { success: true, text: "OpenWhispr" }
+      : { success: false, error: "invalid_response" };
+  };
+  await assert.rejects(manager.processWithOpenAIAPI(audioBlob(), {}), (err) => {
+    assert.notEqual(err.code, "DICTIONARY_ECHO");
+    assert.match(err.message, /cloud transcription unavailable/);
+    return true;
+  });
 });
