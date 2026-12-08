@@ -167,12 +167,17 @@ export default function LocalModelPicker({
 
   const loadDownloadedModels = useCallback(async () => {
     const requestId = ++loadDownloadedModelsRequestRef.current;
+    // A failed read leaves the list unknown, so the next reveal or model event reads it again.
+    const failed = () => {
+      if (requestId === loadDownloadedModelsRequestRef.current) dirtyRef.current = true;
+      return null;
+    };
 
     try {
       let downloaded: Set<string>;
       if (modelType === "whisper") {
         const result = await window.electronAPI?.listWhisperModels();
-        if (!result?.success || !Array.isArray(result.models)) return null;
+        if (!result?.success || !Array.isArray(result.models)) return failed();
         downloaded = new Set(
           result.models
             .filter((m: { downloaded?: boolean }) => m.downloaded)
@@ -180,7 +185,7 @@ export default function LocalModelPicker({
         );
       } else if (modelType === "parakeet") {
         const result = await window.electronAPI?.listParakeetModels();
-        if (!result?.success || !Array.isArray(result.models)) return null;
+        if (!result?.success || !Array.isArray(result.models)) return failed();
         downloaded = new Set(
           result.models
             .filter((m: { downloaded?: boolean }) => m.downloaded)
@@ -188,7 +193,7 @@ export default function LocalModelPicker({
         );
       } else {
         const result = await window.electronAPI?.modelGetAll?.();
-        if (!Array.isArray(result)) return null;
+        if (!Array.isArray(result)) return failed();
         downloaded = new Set(
           result
             .filter((m: { isDownloaded?: boolean }) => m.isDownloaded)
@@ -202,7 +207,7 @@ export default function LocalModelPicker({
       return null;
     } catch (error) {
       console.error("Failed to load downloaded models:", error);
-      return null;
+      return failed();
     }
   }, [modelType]);
 

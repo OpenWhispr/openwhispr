@@ -32,6 +32,7 @@ test("Prompt Studio tests are request-local, normalize default prompt to empty o
         "B4: untouched default cleanup prompt normalizes to '' so tone/script/tuned profiles stay active"
       );
       assert.equal(config.cleanupScript, "simplified");
+      assert.equal(config.language, "auto");
       assert.equal(config.requireCompleteOutput, true);
       await React.act(async () => observed.pending.resolve("clean"));
     }

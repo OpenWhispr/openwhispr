@@ -145,7 +145,8 @@ export default function ApiKeyInput({
                 ? "border-default/70 bg-surface-primary hover:border-hover dark:bg-surface-secondary dark:border-default/60"
                 : "border-dashed border-default/70 bg-transparent hover:border-default/70 hover:bg-surface-secondary/30"
             }`}
-            aria-label={`${ariaLabel || resolvedLabel || t("apiKeyInput.label")}: ${hasKey ? t("apiKeyInput.edit") : t("apiKeyInput.add")}`}
+            aria-label={ariaLabel || resolvedLabel || t("apiKeyInput.label")}
+            aria-description={hasKey ? t("apiKeyInput.edit") : t("apiKeyInput.add")}
           >
             {hasKey ? (
               <span

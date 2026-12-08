@@ -221,7 +221,7 @@ export default function SearchableModelList({
           type="search"
           aria-controls={listboxId}
           aria-describedby={`${listboxId}-active`}
-          className="h-9 pl-8 text-sm"
+          className="h-9 pl-8 text-sm [&::-webkit-search-cancel-button]:appearance-none"
         />
       </div>
 
@@ -264,7 +264,6 @@ export default function SearchableModelList({
                     </div>
                   ) : (
                     <div
-                      id={`${listboxId}-${row.data.value}`}
                       className={`pb-0.5 rounded-md ${isActive ? "ring-1 ring-brand-solid/50" : ""}`}
                     >
                       <ModelCard

@@ -450,7 +450,11 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
 
             <div className="px-5 py-4">
               <Textarea
-                aria-label={t("promptStudio.view.customPrompt")}
+                aria-label={t(
+                  isCustomPrompt
+                    ? "promptStudio.view.customPrompt"
+                    : "promptStudio.view.defaultPrompt"
+                )}
                 dir="auto"
                 value={editedPrompt}
                 onChange={(e) =>

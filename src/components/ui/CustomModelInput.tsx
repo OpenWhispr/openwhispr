@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Input } from "./input";
 
@@ -9,14 +10,15 @@ interface CustomModelInputProps {
 
 export default function CustomModelInput({ value, onChange, placeholder }: CustomModelInputProps) {
   const { t } = useTranslation();
+  const inputId = useId();
 
   return (
     <div className="space-y-1.5 pt-2">
-      <label className="text-xs font-medium text-secondary">
+      <label htmlFor={inputId} className="text-xs font-medium text-secondary">
         {t("reasoning.enterprise.customModelId", { defaultValue: "Custom Model ID" })}
       </label>
       <Input
-        aria-label={t("reasoning.enterprise.customModelId")}
+        id={inputId}
         dir="ltr"
         value={value}
         onChange={(e) => onChange(e.target.value)}

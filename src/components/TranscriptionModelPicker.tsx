@@ -301,10 +301,7 @@ function LocalModelCard({
                 </span>
               )}
               <Button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onDelete();
-                }}
+                onClick={onDelete}
                 aria-label={t("common.delete")}
                 size="icon"
                 variant="ghost"
@@ -315,10 +312,7 @@ function LocalModelCard({
             </>
           ) : isDownloading ? (
             <Button
-              onClick={(e) => {
-                e.stopPropagation();
-                onCancel();
-              }}
+              onClick={onCancel}
               disabled={isCancelling || isInstalling}
               size="sm"
               variant="outline"
@@ -329,10 +323,7 @@ function LocalModelCard({
             </Button>
           ) : policyBlocked || unavailable ? null : (
             <Button
-              onClick={(e) => {
-                e.stopPropagation();
-                onDownload();
-              }}
+              onClick={onDownload}
               size="sm"
               variant="default"
               className="pointer-events-auto h-6 px-2.5 text-xs"
@@ -348,10 +339,7 @@ function LocalModelCard({
           href={modelCardUrl}
           target="_blank"
           rel="noopener noreferrer"
-          onClick={(event) => {
-            event.stopPropagation();
-            createExternalLinkHandler(modelCardUrl)(event);
-          }}
+          onClick={createExternalLinkHandler(modelCardUrl)}
           className="relative z-10 inline-block ms-7 mb-2 text-xs text-secondary underline underline-offset-2 hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
         >
           {t("transcription.modelCard")}

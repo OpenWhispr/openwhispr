@@ -132,7 +132,7 @@ export function ModelCard({
       <button
         type="button"
         aria-label={model.label}
-        aria-pressed={isSelected}
+        aria-pressed={isSelected && !isBlocked}
         aria-disabled={isLegacy || isBlocked || undefined}
         disabled={isLocalMode && !isDownloaded}
         onClick={handleCardClick}
