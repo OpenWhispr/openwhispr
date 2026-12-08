@@ -6,12 +6,27 @@ import {
   handleAuthRequestError,
   handleAuthRequestResponse,
   handleAuthRequestSuccess,
+  isSignedOutGeneration,
   observeAuthTokenStateEvent,
   prepareAuthRequest,
   sessionAwaitsVerdict,
   subscribeAuthRequestContext,
 } from "./authRequestContext";
 import { clearOfflineAccountProfile } from "./offlineAccountProfile";
+import { refreshEffectivePolicy, usePolicyStore } from "../stores/policyStore";
+import i18n from "../i18n";
+
+async function deviceAwareAuthFetch(...args: Parameters<typeof fetch>): Promise<Response> {
+  if (window.electronAPI?.getEffectivePolicy && !usePolicyStore.getState().deviceReady)
+    await refreshEffectivePolicy();
+  const policy = usePolicyStore.getState();
+  if (policy.localOnly || policy.code === "DEVICE_POLICY_INVALID") {
+    throw Object.assign(new Error(i18n.t("auth.errors.signInDisabledByDevice")), {
+      code: "DEVICE_POLICY_BLOCKED",
+    });
+  }
+  return authContextFetch(...args);
+}
 
 export const AUTH_URL = import.meta.env.VITE_AUTH_URL || "https://auth.openwhispr.com";
 // Recorded by the API as the origin of an account created here; sent only when
@@ -24,7 +39,7 @@ export const authClient = createAuthClient({
   plugins: [ssoClient()],
   fetchOptions: {
     credentials: "omit",
-    customFetchImpl: authContextFetch,
+    customFetchImpl: deviceAwareAuthFetch,
     headers: {
       "x-openwhispr-source": "desktop",
       ...(REGISTRATION_OS ? { "x-openwhispr-os": REGISTRATION_OS } : {}),
@@ -36,6 +51,10 @@ export const authClient = createAuthClient({
   },
 });
 
+export function refreshSession(): void {
+  authClient.$store.notify("$sessionSignal");
+}
+
 let authRefetchTimer: ReturnType<typeof setTimeout> | null = null;
 window.electronAPI?.onAuthTokenStateChanged?.((state) => {
   observeAuthTokenStateEvent(state);
@@ -45,7 +64,7 @@ window.electronAPI?.onAuthTokenStateChanged?.((state) => {
   if (authRefetchTimer) clearTimeout(authRefetchTimer);
   authRefetchTimer = setTimeout(() => {
     authRefetchTimer = null;
-    authClient.$store.notify("$sessionSignal");
+    refreshSession();
   }, 0);
 });
 
@@ -176,6 +195,19 @@ export function getGracePeriodRemainingMs(): number {
   return Math.max(0, GRACE_PERIOD_MS - Math.max(0, Date.now() - startedAt));
 }
 
+// Remote account deletion already ended the server session. A second remote
+// sign-out could pick up a replacement credential while preparing its request.
+export async function signOutDeletedAccount(expectedGeneration: number) {
+  const result = await window.electronAPI?.authClearSession?.(expectedGeneration);
+  const state = result?.tokenState;
+  if (!state || state.token || !(await isSignedOutGeneration(state.generation))) {
+    throw new Error(result?.error ?? "Could not clear the deleted account session");
+  }
+  credentialAccountCache = null;
+  markSignedOutState();
+  return { success: result?.success === true, authGeneration: state.generation };
+}
+
 export async function signOut(): Promise<void> {
   credentialAccountCache = null;
   await window.electronAPI?.closeActivationStream?.().catch(() => undefined);
@@ -223,8 +255,31 @@ export async function withSessionRefresh<T>(operation: () => Promise<T>): Promis
 
 const DESKTOP_OAUTH_CALLBACK_URL = "https://openwhispr.com/auth/desktop-callback";
 
+async function buildDesktopOAuthCallbackUrl(): Promise<string> {
+  const [protocol, attempt] = await Promise.all([
+    window.electronAPI?.getOAuthProtocol?.(),
+    window.electronAPI?.beginDesktopOAuthSignIn?.(),
+  ]);
+  const callbackUrl = new URL(DESKTOP_OAUTH_CALLBACK_URL);
+  callbackUrl.searchParams.set("protocol", protocol || "openwhispr");
+  if (attempt?.state) callbackUrl.searchParams.set("desktop_state", attempt.state);
+  return callbackUrl.toString();
+}
+
+async function desktopSignInUrl(provider: SocialProvider | "sso"): Promise<URL> {
+  const callbackURL = await buildDesktopOAuthCallbackUrl();
+  const url = new URL(AUTH_URL);
+  // The desktop shim lives beside Better Auth's /api/auth. Keep any deployment prefix.
+  const prefix = url.pathname.replace(/\/+$/, "").replace(/\/api\/auth$/, "");
+  url.pathname = `${prefix}/api/desktop-signin/${provider}`;
+  url.searchParams.set("callbackURL", callbackURL);
+  return url;
+}
+
 export async function signInWithSocial(provider: SocialProvider): Promise<{ error?: Error }> {
   try {
+    if (usePolicyStore.getState().localOnly)
+      throw new Error(i18n.t("auth.errors.signInDisabledByDevice"));
     const isElectron = Boolean((window as any).electronAPI);
 
     if (isElectron) {
@@ -232,9 +287,7 @@ export async function signInWithSocial(provider: SocialProvider): Promise<{ erro
       // the state cookie Better Auth sets has to land in the same cookie jar
       // that handles the /api/auth/callback/* round-trip. The shim endpoint
       // does the POST server-side and 302s with the cookies attached.
-      const protocol = (await window.electronAPI?.getOAuthProtocol?.()) || "openwhispr";
-      const url = new URL(`${AUTH_URL}/api/desktop-signin/${provider}`);
-      url.searchParams.set("callbackURL", `${DESKTOP_OAUTH_CALLBACK_URL}?protocol=${protocol}`);
+      const url = await desktopSignInUrl(provider);
       // The browser carries none of the app's headers to the shim.
       if (REGISTRATION_OS) url.searchParams.set("os", REGISTRATION_OS);
       openExternalLink(url.toString());
@@ -251,16 +304,16 @@ export async function signInWithSocial(provider: SocialProvider): Promise<{ erro
 
 export async function signInWithSSO(email: string): Promise<{ error?: Error }> {
   try {
+    if (usePolicyStore.getState().localOnly)
+      throw new Error(i18n.t("auth.errors.signInDisabledByDevice"));
     const isElectron = Boolean((window as any).electronAPI);
 
     if (isElectron) {
       // Same browser-handoff rationale as signInWithSocial: the SSO state cookie
       // must land in the browser's cookie jar. The /sso shim routes by work-email
       // domain and 302s to the workspace's IdP with the cookies attached.
-      const protocol = (await window.electronAPI?.getOAuthProtocol?.()) || "openwhispr";
-      const url = new URL(`${AUTH_URL}/api/desktop-signin/sso`);
+      const url = await desktopSignInUrl("sso");
       url.searchParams.set("email", email);
-      url.searchParams.set("callbackURL", `${DESKTOP_OAUTH_CALLBACK_URL}?protocol=${protocol}`);
       openExternalLink(url.toString());
       return {};
     }
@@ -341,6 +394,7 @@ export const ADMIN_URL = import.meta.env.VITE_ADMIN_URL || "https://admin.openwh
  * reason, fall back to the bare console URL and let the user sign in there.
  */
 export async function openAdminConsole(): Promise<void> {
+  if (usePolicyStore.getState().localOnly) return;
   let url = ADMIN_URL;
   try {
     // The generated $fetch types don't discriminate on `throw`, and the

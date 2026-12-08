@@ -4,16 +4,15 @@ import {
   getOpenAiApiConfig,
   getProviderDisplayName,
   isEnterpriseProvider,
-  type EnterpriseProvider,
+  type EnterpriseTextProvider,
 } from "../models/ModelRegistry";
 import { BaseReasoningService, ReasoningConfig } from "./BaseReasoningService";
-import { SecureCache } from "../utils/SecureCache";
 import { withRetry, createApiRetryStrategy, httpError } from "../utils/retry";
 import { API_ENDPOINTS, TOKEN_LIMITS, buildApiUrl, ensureV1Suffix } from "../config/constants";
 import { resolveRetiredCloudModel } from "../config/retiredCloudModelPolicy.js";
 import logger from "../utils/logger";
 import { assertValidCleanupOutput } from "../utils/cleanupOutput";
-import { getSettings, isCloudCleanupMode } from "../stores/settingsStore";
+import { getSettings, isCloudCleanupMode, waitForSecretPublication } from "../stores/settingsStore";
 import { CLAIM_CHECK_NOTE, STEP_LIMIT_NOTE, wrapCleanupTranscript } from "../config/prompts";
 import { stripThinkingTags } from "../helpers/stripThinking.js";
 import {
@@ -21,13 +20,19 @@ import {
   getLlmStreamingFirstByteTimeoutSeconds,
   llmRequestTimeoutError,
 } from "../helpers/llmRequestTimeout.js";
-import { streamText, stepCountIs } from "ai";
+import { streamText, stepCountIs, type LanguageModel } from "ai";
 import { compactTranscriptHistory } from "./ai/transcriptHistory";
 import { getAIModel } from "./ai/providers";
 import { localServerFetch, startLocalServer } from "./ai/localServerFetch";
 import { createEnterpriseChatModel } from "./ai/enterpriseChatModel";
-import { getManagedScopeResolution } from "../stores/enterpriseIdentityStore";
+import {
+  DICTATION_INFERENCE_SCOPES,
+  captureInferenceOwner,
+  getManagedScopeResolution,
+  refreshEnterpriseIdentityForUse,
+} from "../stores/enterpriseIdentityStore";
 import type { InferenceScope } from "../config/inferenceScopes";
+import { enterpriseProvider } from "./ai/inferenceProviders/enterprise";
 import { PROVIDER_REGISTRY, type ProviderContext } from "./ai/inferenceProviders";
 import {
   canBorrowCleanupCustomKey,
@@ -48,9 +53,19 @@ import {
   detectEndpointDialect,
   geminiCatalogThinkingFloor,
 } from "./ai/thinkingSuppressionDialects";
-import { abortOnCancel, isRequestCancelled, requestCancelledError } from "./ai/requestCancellation";
+import {
+  abortOnCancel,
+  cancelRequest,
+  isRequestCancelled,
+  requestCancelledError,
+  requestSignal,
+  trackRequest,
+} from "./ai/requestCancellation";
 import { openCodeSessionHeaders } from "./ai/openCodeSession";
-import { createStreamingThinkFilter } from "./ai/streamingThinkFilter";
+import {
+  createStreamingChannelFilter,
+  createStreamingThinkFilter,
+} from "./ai/streamingThinkFilter";
 import { extractApiErrorMessage } from "./ai/apiErrorMessage";
 import {
   PROVIDER_ERROR_CODES,
@@ -61,7 +76,12 @@ import {
 } from "../helpers/providerHttpErrors.js";
 import { clearTinfoilClientCache } from "./ai/tinfoilClient";
 import { resolveChatRoute } from "../helpers/chatRouting";
-import { assertAgentAllowedByPolicy, assertReasoningAllowedByPolicy } from "./reasoningPolicy";
+import {
+  assertAgentAllowedByPolicy,
+  assertReasoningAllowedByPolicy,
+  onPolicyRestriction,
+  runningPolicyCheck,
+} from "./reasoningPolicy";
 import type { InferenceMode } from "../types/electron";
 import { usePolicyStore } from "../stores/policyStore";
 import i18n from "../i18n";
@@ -182,8 +202,7 @@ function createAgentStreamPolicyCheck(
   let running = false;
   const assertAllowed = (): void => {
     const state = usePolicyStore.getState();
-    const unresolved =
-      state.status === "error" || state.status === "loading" || state.status === "idle";
+    const unresolved = state.status === "loading" || state.status === "idle";
     // By account, not credential: a rotated token keeps the account's verdict.
     // A suspended policy blanks the account without naming another one, and a
     // guest who signs in had no account to lose: its verdict decides from here.
@@ -194,7 +213,8 @@ function createAgentStreamPolicyCheck(
         messageKey: "common.policyAccountChanged",
       });
     }
-    // An unresolved verdict says nothing new about work already running.
+    // An unresolved verdict says nothing new about work already running; a
+    // settled error, as in runningPolicyCheck, is a denial.
     if (running && unresolved) return;
     assertAgentSessionAllowedByPolicy(provider, mode, model);
     running = true;
@@ -239,9 +259,7 @@ function logParamFallback(logEvent: string) {
 }
 
 class ReasoningService extends BaseReasoningService {
-  private apiKeyCache: SecureCache<string>;
   private static readonly MAX_TOOL_STEPS = 20;
-  private cacheCleanupStop: (() => void) | undefined;
   private activeStreamControllers = new Set<AbortController>();
   private activeRequestControllers = new Set<AbortController>();
   private requestCancellationGeneration = 0;
@@ -250,8 +268,6 @@ class ReasoningService extends BaseReasoningService {
 
   constructor() {
     super();
-    this.apiKeyCache = new SecureCache();
-    this.cacheCleanupStop = this.apiKeyCache.startAutoCleanup();
     this.providerContext = {
       getApiKey: (provider: string) =>
         this.getApiKey(provider as Parameters<ReasoningService["getApiKey"]>[0]),
@@ -275,13 +291,24 @@ class ReasoningService extends BaseReasoningService {
 
   // Managed enterprise access owns the route. Manual self-hosted and BYOK overrides are
   // dropped so a leftover endpoint or key can never outrank the administrator's provider.
-  private resolveManagedScope<T extends ReasoningConfig, P extends string | undefined>(
+  private async resolveManagedScope<T extends ReasoningConfig, P extends string | undefined>(
     model: string,
     provider: P,
     config: T,
     fallbackScope: InferenceScope
-  ): { model: string; provider: P; config: T; isManaged: boolean } {
+  ): Promise<{ model: string; provider: P; config: T; isManaged: boolean }> {
     const inferenceScope = config.inferenceScope || fallbackScope;
+    const sameOwner = captureInferenceOwner(inferenceScope);
+    const requestGeneration = this.requestCancellationGeneration;
+    await refreshEnterpriseIdentityForUse();
+    // A cancel while the identity refreshed comes before any provider registered
+    // the request, so it is honored here or the request would still be sent.
+    if (
+      !sameOwner() ||
+      requestGeneration !== this.requestCancellationGeneration ||
+      isRequestCancelled(config.requestId)
+    )
+      throw requestCancelledError();
     const managed = getManagedScopeResolution(inferenceScope, getSettings().enterpriseSetupMode);
     if (managed.kind === "error") {
       throw Object.assign(new Error(managed.message), {
@@ -297,7 +324,10 @@ class ReasoningService extends BaseReasoningService {
       provider: managed.provider as P,
       config: {
         ...config,
-        inferenceScope,
+        inferenceScope:
+          inferenceScope === "dictationAgentVision" && managed.provider === "anthropic"
+            ? "dictationAgent"
+            : inferenceScope,
         provider: managed.provider,
         lanUrl: undefined,
         baseUrl: undefined,
@@ -312,14 +342,13 @@ class ReasoningService extends BaseReasoningService {
       "openai" | "anthropic" | "gemini" | "groq" | "tinfoil" | "custom" | "openrouter" | "corti"
   ): Promise<string> {
     if (provider === "custom") {
-      let customKey = "";
+      await waitForSecretPublication("cleanupCustomApiKey");
+      let customKey = getSettings().cleanupCustomApiKey || "";
       try {
-        customKey = (await window.electronAPI?.getCleanupCustomKey?.()) || "";
+        const published = await window.electronAPI?.getCleanupCustomKey?.();
+        if (typeof published === "string") customKey = published;
       } catch (err) {
         logger.logReasoning("CUSTOM_KEY_IPC_FALLBACK", { error: (err as Error)?.message });
-      }
-      if (!customKey || !customKey.trim()) {
-        customKey = getSettings().cleanupCustomApiKey || "";
       }
       const trimmedKey = customKey.trim();
 
@@ -332,43 +361,30 @@ class ReasoningService extends BaseReasoningService {
       return trimmedKey;
     }
 
-    let apiKey = this.apiKeyCache.get(provider);
-
-    logger.logReasoning(`${provider.toUpperCase()}_KEY_RETRIEVAL`, {
-      provider,
-      fromCache: !!apiKey,
-      cacheSize: this.apiKeyCache.size || 0,
-    });
-
-    if (!apiKey) {
-      try {
-        const keyGetters = {
-          openai: () => window.electronAPI.getOpenAIKey(),
-          anthropic: () => window.electronAPI.getAnthropicKey(),
-          gemini: () => window.electronAPI.getGeminiKey(),
-          groq: () => window.electronAPI.getGroqKey(),
-          openrouter: () => window.electronAPI.getOpenrouterKey(),
-          tinfoil: () => window.electronAPI.getTinfoilKey?.(),
-          corti: () => window.electronAPI.getCortiKey?.(),
-        };
-        apiKey = (await keyGetters[provider]()) ?? undefined;
-
-        logger.logReasoning(`${provider.toUpperCase()}_KEY_FETCHED`, {
-          provider,
-          hasKey: !!apiKey,
-          keyLength: apiKey?.length || 0,
-        });
-
-        if (apiKey) {
-          this.apiKeyCache.set(provider, apiKey);
-        }
-      } catch (error) {
-        logger.logReasoning(`${provider.toUpperCase()}_KEY_FETCH_ERROR`, {
-          provider,
-          error: (error as Error).message,
-          stack: (error as Error).stack,
-        });
-      }
+    await waitForSecretPublication(`${provider}ApiKey`);
+    let apiKey: string | undefined;
+    try {
+      const keyGetters = {
+        openai: () => window.electronAPI.getOpenAIKey(),
+        anthropic: () => window.electronAPI.getAnthropicKey(),
+        gemini: () => window.electronAPI.getGeminiKey(),
+        groq: () => window.electronAPI.getGroqKey(),
+        openrouter: () => window.electronAPI.getOpenrouterKey(),
+        tinfoil: () => window.electronAPI.getTinfoilKey?.(),
+        corti: () => window.electronAPI.getCortiKey?.(),
+      };
+      apiKey = (await keyGetters[provider]()) ?? undefined;
+      logger.logReasoning(`${provider.toUpperCase()}_KEY_FETCHED`, {
+        provider,
+        hasKey: !!apiKey,
+        keyLength: apiKey?.length || 0,
+      });
+    } catch (error) {
+      logger.logReasoning(`${provider.toUpperCase()}_KEY_FETCH_ERROR`, {
+        provider,
+        error: (error as Error).message,
+        stack: (error as Error).stack,
+      });
     }
 
     if (!apiKey) {
@@ -420,7 +436,7 @@ class ReasoningService extends BaseReasoningService {
     // No systemPrompt override means the default cleanup path: a deterministic
     // transform, so zero temperature and a delimited transcript.
     const isCleanup = !config.systemPrompt;
-    const systemPrompt = config.systemPrompt || this.getSystemPrompt(agentName, config.toneStyle);
+    const systemPrompt = config.systemPrompt || this.getSystemPrompt(agentName, config);
     const userPrompt = isCleanup ? wrapCleanupTranscript(text) : text;
 
     const messages = [
@@ -602,9 +618,15 @@ class ReasoningService extends BaseReasoningService {
     text: string,
     model: string = "",
     agentName: string | null = null,
-    config: ReasoningConfig = {}
+    config: ReasoningConfig = {},
+    onScriptHandled?: () => void
   ): Promise<string> {
-    const managed = this.resolveManagedScope(model, config.provider, config, "dictationCleanup");
+    const managed = await this.resolveManagedScope(
+      model,
+      config.provider,
+      config,
+      "dictationCleanup"
+    );
     ({ model, config } = managed);
     const trimmedModel = model?.trim?.() || "";
     const settings = getSettings();
@@ -628,9 +650,7 @@ class ReasoningService extends BaseReasoningService {
           ...config,
           provider: implicitProvider,
           baseUrl: isImplicitCustomCleanup ? settings.cleanupCloudBaseUrl : undefined,
-          customApiKey: isImplicitCustomCleanup
-            ? (config.customApiKey ?? settings.cleanupCustomApiKey)
-            : config.customApiKey,
+          customApiKey: config.customApiKey,
         }
       : config;
     const isLanCleanup = !!dispatchConfig.lanUrl || dispatchConfig.provider === "lan";
@@ -640,12 +660,15 @@ class ReasoningService extends BaseReasoningService {
     if (!providerId) {
       throw new Error("No reasoning provider selected");
     }
-    if (dispatchConfig.requiresAgent) assertAgentAllowedByPolicy();
-    assertReasoningAllowedByPolicy(
-      providerId,
-      resolveLlmDispatchMode(providerId, dispatchConfig),
-      trimmedModel
-    );
+    const assertAllowed = () => {
+      if (dispatchConfig.requiresAgent) assertAgentAllowedByPolicy();
+      assertReasoningAllowedByPolicy(
+        providerId,
+        managed.isManaged ? "enterprise" : resolveLlmDispatchMode(providerId, dispatchConfig),
+        trimmedModel
+      );
+    };
+    assertAllowed();
 
     if (!trimmedModel && providerId !== "openwhispr" && providerId !== "lan") {
       throw new Error("No reasoning model selected");
@@ -659,31 +682,35 @@ class ReasoningService extends BaseReasoningService {
       textLength: text.length,
     });
 
-    const handler = PROVIDER_REGISTRY[providerId];
+    const handler = managed.isManaged ? enterpriseProvider : PROVIDER_REGISTRY[providerId];
     if (!handler) {
       throw new Error(`Unsupported reasoning provider: ${providerId}`);
     }
 
     const startTime = Date.now();
+    const requestId = dispatchConfig.requestId ?? crypto.randomUUID();
+    const release = requestSignal(requestId) ? () => {} : trackRequest(requestId);
+    const assertStillAllowed = runningPolicyCheck(assertAllowed);
+    const unsubscribe = onPolicyRestriction(assertStillAllowed, () => cancelRequest(requestId));
     try {
+      let cleanupApplied = providerId !== "openwhispr";
       const result = await handler.call({
         text,
         // A saved selection the catalog has retired must not reach the provider.
-        model: resolveRetiredCloudModel(providerId, trimmedModel),
+        model: managed.isManaged
+          ? trimmedModel
+          : resolveRetiredCloudModel(providerId, trimmedModel),
         agentName,
-        config: dispatchConfig,
+        config: { ...dispatchConfig, requestId },
         ctx: this.providerContext,
+        onManagedCleanupApplied: () => {
+          cleanupApplied = true;
+        },
       });
-
-      // An unresolved verdict says nothing new about an answer that has finished.
-      if (usePolicyStore.getState().status === "managed") {
-        assertReasoningAllowedByPolicy(
-          providerId,
-          resolveLlmDispatchMode(providerId, dispatchConfig),
-          trimmedModel
-        );
-      }
+      assertStillAllowed();
+      if (isRequestCancelled(requestId)) throw requestCancelledError();
       if (validateCleanup) assertValidCleanupOutput(text, result);
+      if (dispatchConfig.cleanupScript && cleanupApplied && result.trim()) onScriptHandled?.();
 
       logger.logReasoning("PROVIDER_SUCCESS", {
         provider: providerId,
@@ -700,6 +727,9 @@ class ReasoningService extends BaseReasoningService {
         error: (error as Error).message,
       });
       throw error;
+    } finally {
+      unsubscribe();
+      release();
     }
   }
 
@@ -731,6 +761,69 @@ class ReasoningService extends BaseReasoningService {
     const { controller: abortController, release } = this.createStreamOperation(signal);
     try {
       if (abortController.signal.aborted) return;
+      let resolved;
+      try {
+        resolved = await this.resolveManagedScope(model, provider, config, "chatIntelligence");
+      } catch (error) {
+        if (abortController.signal.aborted) return;
+        throw error;
+      }
+      if (abortController.signal.aborted) return;
+      if (resolved.isManaged) {
+        const scope = resolved.config.inferenceScope;
+        const check = createAgentStreamPolicyCheck(
+          resolved.provider,
+          "enterprise",
+          resolved.model,
+          abortController
+        );
+        check();
+        const unsubscribe = onPolicyRestriction(check, () => abortController.abort());
+        try {
+          const chatMessages = messages
+            .filter(
+              (message, index) =>
+                !(
+                  index === 0 &&
+                  message.role === "system" &&
+                  message.content === config.systemPrompt
+                )
+            )
+            .map(({ role, content }) => {
+              if (role !== "user" && role !== "assistant" && role !== "system") {
+                throw new Error("Unsupported chat message role");
+              }
+              return { role: role as "user" | "assistant" | "system", content };
+            });
+          const response = streamText({
+            model: createEnterpriseChatModel(
+              resolved.provider as EnterpriseTextProvider,
+              resolved.model,
+              scope
+            ),
+            system: config.systemPrompt,
+            messages: chatMessages,
+            abortSignal: abortController.signal,
+            maxOutputTokens: config.maxTokens,
+            maxRetries: 0,
+          });
+          for await (const part of response.fullStream) {
+            if (abortController.signal.aborted) return;
+            check();
+            if (part.type === "error") {
+              if (abortController.signal.aborted) return;
+              throw part.error;
+            }
+            if (part.type === "text-delta") yield part.text;
+          }
+        } catch (error) {
+          if (abortController.signal.aborted) return;
+          throw error;
+        } finally {
+          unsubscribe();
+        }
+        return;
+      }
       yield* this.processTextStreamingRaw(messages, model, provider, config, abortController);
     } finally {
       release();
@@ -743,7 +836,7 @@ class ReasoningService extends BaseReasoningService {
     provider: string,
     config: ReasoningConfig & { systemPrompt: string },
     abortController: AbortController
-  ): AsyncGenerator<string, void, unknown> {
+  ): AsyncGenerator<string, string | undefined, unknown> {
     const route = resolveChatRoute({
       provider,
       lanUrl: config.lanUrl,
@@ -758,6 +851,31 @@ class ReasoningService extends BaseReasoningService {
       abortController
     );
     assertStreamAllowed();
+    const unsubscribe = onPolicyRestriction(assertStreamAllowed, () => abortController.abort());
+    try {
+      return yield* this.streamTextFromEndpoint(
+        messages,
+        model,
+        provider,
+        config,
+        abortController,
+        route,
+        assertStreamAllowed
+      );
+    } finally {
+      unsubscribe();
+    }
+  }
+
+  private async *streamTextFromEndpoint(
+    messages: Array<{ role: string; content: string }>,
+    model: string,
+    provider: string,
+    config: ReasoningConfig & { systemPrompt: string },
+    abortController: AbortController,
+    route: ReturnType<typeof resolveChatRoute>,
+    assertStreamAllowed: () => void
+  ): AsyncGenerator<string, string | undefined, unknown> {
     const isLocalProvider = route.kind === "local";
     const isLanChat = route.kind === "self-hosted";
 
@@ -930,6 +1048,7 @@ class ReasoningService extends BaseReasoningService {
 
     const decoder = new TextDecoder();
     let buffer = "";
+    let finishReason: string | undefined;
     const stripThinking = (isLocalProvider || isLanChat) && config.disableThinking !== false;
     const filterThinkTags = stripThinking ? createStreamingThinkFilter() : null;
 
@@ -937,15 +1056,14 @@ class ReasoningService extends BaseReasoningService {
       while (true) {
         const { done, value } = await reader.read();
         assertStreamAllowed();
-        if (done) break;
 
         // Reset on bytes, including keepalives, partial SSE frames and hidden
         // reasoning. A reply may stream for much longer than the idle timeout.
-        if (value.byteLength > 0) resetTimeout(timeoutSeconds);
+        if (!done && value.byteLength > 0) resetTimeout(timeoutSeconds);
 
-        buffer += decoder.decode(value, { stream: true });
+        buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
+        buffer = done ? "" : lines.pop() || "";
 
         for (const line of lines) {
           assertStreamAllowed();
@@ -957,13 +1075,17 @@ class ReasoningService extends BaseReasoningService {
             const trailing = filterThinkTags?.finish();
             if (trailing) yield trailing;
             assertStreamAllowed();
-            return;
+            return finishReason;
           }
 
           let content: string | undefined;
           try {
-            const parsed = JSON.parse(data);
-            content = parsed.choices?.[0]?.delta?.content;
+            const parsed: {
+              choices?: Array<{ delta?: { content?: string }; finish_reason?: unknown }>;
+            } = JSON.parse(data);
+            const choice = parsed.choices?.[0];
+            if (typeof choice?.finish_reason === "string") finishReason = choice.finish_reason;
+            content = choice?.delta?.content;
           } catch {
             // skip malformed SSE chunks
             continue;
@@ -975,11 +1097,13 @@ class ReasoningService extends BaseReasoningService {
           yield content;
           assertStreamAllowed();
         }
+        if (done) break;
       }
 
       const trailing = filterThinkTags?.finish();
       if (trailing) yield trailing;
       assertStreamAllowed();
+      return finishReason;
     } catch (error) {
       assertStreamAllowed();
       if ((error as Error).name === "AbortError" && abortController.signal.aborted) {
@@ -1010,17 +1134,13 @@ class ReasoningService extends BaseReasoningService {
     tools?: Record<string, import("ai").Tool>,
     signal?: AbortSignal
   ): AsyncGenerator<AgentStreamChunk, void, unknown> {
-    ({ model, provider, config } = this.resolveManagedScope(
-      model,
-      provider,
-      config,
-      "chatIntelligence"
-    ));
+    const managed = await this.resolveManagedScope(model, provider, config, "chatIntelligence");
+    ({ model, provider, config } = managed);
     const route = resolveChatRoute({
       provider,
       lanUrl: config.lanUrl,
       customApiKey: config.customApiKey,
-      isEnterpriseProvider: isEnterpriseProvider(provider),
+      isEnterpriseProvider: managed.isManaged || isEnterpriseProvider(provider),
     });
     const mode: InferenceMode =
       route.kind === "self-hosted"
@@ -1057,13 +1177,28 @@ class ReasoningService extends BaseReasoningService {
             config,
             abortController
           );
-          for await (const text of contentGen) {
-            assertStreamAllowed();
-            yield { type: "content", text };
+          let finishReason: string | undefined;
+          try {
+            while (true) {
+              const chunk = await contentGen.next();
+              if (chunk.done) {
+                finishReason = chunk.value;
+                break;
+              }
+              assertStreamAllowed();
+              yield { type: "content", text: chunk.value };
+            }
+          } finally {
+            // Manual iteration retains the final provider metadata, and must
+            // still release the reader when the consumer stops mid-response.
+            await contentGen.return(undefined);
           }
           assertStreamAllowed();
           transportComplete = true;
-          yield { type: "done", finishReason: abortController.signal.aborted ? "abort" : "stop" };
+          yield {
+            type: "done",
+            finishReason: abortController.signal.aborted ? "abort" : (finishReason ?? "unknown"),
+          };
         } catch (error) {
           if (abortController.signal.aborted && (error as Error).name === "AbortError") return;
           throw error;
@@ -1113,16 +1248,31 @@ class ReasoningService extends BaseReasoningService {
       // No Tinfoil model offers a level, so this needn't wait for the registry refresh below.
       const reasoningEffort = chosenReasoningEffort(aiProvider, model, config, baseURL);
       // Resolving a Tinfoil model refreshes the registry, so read model config after it.
-      const aiModel = isEnterprise
-        ? createEnterpriseChatModel(provider as EnterpriseProvider, model, config.inferenceScope)
-        : await resolveStreamSetup(
-            getAIModel(aiProvider, model, apiKey, baseURL, {
-              disableThinking: openrouterDisableThinking,
-              reasoningEffort: provider === "openrouter" ? reasoningEffort : undefined,
-              ...(isLocalProvider ? { fetch: localServerFetch(model) } : {}),
-            }),
-            assertStreamAllowed
-          );
+      let aiModel: LanguageModel;
+      try {
+        aiModel = isEnterprise
+          ? createEnterpriseChatModel(
+              provider as EnterpriseTextProvider,
+              model,
+              config.inferenceScope
+            )
+          : await resolveStreamSetup(
+              getAIModel(aiProvider, model, apiKey, baseURL, {
+                mode,
+                signal: abortController.signal,
+                requiresAgent: true,
+                disableThinking: openrouterDisableThinking,
+                reasoningEffort: provider === "openrouter" ? reasoningEffort : undefined,
+                ...(isLocalProvider ? { fetch: localServerFetch(model) } : {}),
+              }),
+              assertStreamAllowed
+            );
+      } catch (error) {
+        assertStreamAllowed();
+        if (!abortController.signal.aborted) throw error;
+        yield { type: "done", finishReason: "abort" };
+        return;
+      }
 
       assertStreamAllowed();
       if (abortController.signal.aborted) {
@@ -1452,6 +1602,7 @@ class ReasoningService extends BaseReasoningService {
         name?: string;
         arguments?: string;
         finishReason?: string;
+        message?: string;
       },
       void,
       unknown
@@ -1465,6 +1616,7 @@ class ReasoningService extends BaseReasoningService {
       name?: string;
       arguments?: string;
       finishReason?: string;
+      message?: string;
     };
     const queue: Array<StreamEvent | { type: "__error"; error: string } | { type: "__end" }> = [];
     let resolve: (() => void) | null = null;
@@ -1526,6 +1678,9 @@ class ReasoningService extends BaseReasoningService {
             const item = queue.shift()!;
             if (item.type === "__end") return;
             if (item.type === "__error") throw new Error((item as { error: string }).error);
+            if (item.type === "error") {
+              throw new Error((item as StreamEvent).message || "Stream interrupted");
+            }
             yield item as StreamEvent;
           }
         }
@@ -1536,28 +1691,6 @@ class ReasoningService extends BaseReasoningService {
     })();
 
     return { stream: generator, wasCancelled: () => cancelled };
-  }
-
-  /** One Cloud request about a screenshot, with no tools: the vision chain's answer as text. */
-  async askAboutScreen(
-    question: string,
-    screenContext: { data: string; mediaType: string },
-    systemPrompt: string,
-    signal?: AbortSignal
-  ): Promise<string> {
-    const { controller, release } = this.createStreamOperation(signal);
-    try {
-      const { stream } = this.streamFromIPC(
-        [{ role: "user", content: question }],
-        { systemPrompt, screenContext },
-        controller.signal
-      );
-      let answer = "";
-      for await (const ev of stream) if (ev.type === "content") answer += ev.text as string;
-      return answer;
-    } finally {
-      release();
-    }
   }
 
   async *processTextStreamingCloud(
@@ -1571,6 +1704,8 @@ class ReasoningService extends BaseReasoningService {
         toolCallId: string
       ) => Promise<ToolExecutionResult>;
       screenContext?: { data: string; mediaType: string };
+      /** The same instructions without screenshot grounding, for a failed first image request. */
+      textOnlySystemPrompt?: string;
       /** Whether a final answer claims an action no tool call in its turn did. */
       isUnbackedClaim?: (text: string) => boolean;
     },
@@ -1590,43 +1725,86 @@ class ReasoningService extends BaseReasoningService {
       // hasn't seen yet start where the last step's pairs do.
       let latestStepStart = currentMessages.length;
       let claimRetried = false;
+      let screenContext = config.screenContext;
+      let systemPrompt = config.systemPrompt;
 
       for (let step = 0; step < maxSteps; step++) {
         if (operationWasCancelled()) return;
         currentMessages = compactTranscriptHistory(currentMessages, latestStepStart);
-        // The screenshot rides every step of the tool loop so the model keeps
-        // its vision after tool results come back.
-        const ipcStream = this.streamFromIPC(
-          currentMessages,
-          {
-            systemPrompt: config.systemPrompt,
-            tools: config.tools,
-            screenContext: config.screenContext,
-          },
-          controller.signal
-        );
-
         const pendingToolCalls: Array<{ id: string; name: string; arguments: string }> = [];
         let stepText = "";
+        let finishReason = "unknown";
+        let emittedOutput = false;
+        // Gemma can leak its reasoning channel markers as text; keep them out
+        // of what is shown, saved and synced.
+        let channelFilter = createStreamingChannelFilter();
 
-        for await (const ev of ipcStream.stream) {
-          if (ev.type === "content") {
-            stepText += ev.text as string;
-            yield { type: "content", text: ev.text as string };
-          } else if (ev.type === "tool_call") {
-            const call = {
-              id: ev.id as string,
-              name: ev.name as string,
-              arguments: ev.arguments as string,
-            };
-            pendingToolCalls.push(call);
-            yield { type: "tool_calls", calls: [call] };
+        // A rejected optional image must not lose the command. Retry only before
+        // the first visible output or tool call; later retries could replay an action.
+        while (true) {
+          const ipcStream = this.streamFromIPC(
+            currentMessages,
+            { systemPrompt, tools: config.tools, screenContext },
+            controller.signal
+          );
+          try {
+            for await (const ev of ipcStream.stream) {
+              if (ev.type === "content") {
+                if (typeof ev.text !== "string" || !ev.text) continue;
+                const text = channelFilter(ev.text);
+                if (!text) continue;
+                emittedOutput = true;
+                stepText += text;
+                yield { type: "content", text };
+              } else if (ev.type === "tool_call") {
+                // Flush any buffered prefix before the tool card anchors its textOffset.
+                const trailing = channelFilter.finish();
+                if (trailing) {
+                  stepText += trailing;
+                  yield { type: "content", text: trailing };
+                }
+                emittedOutput = true;
+                const call = {
+                  id: ev.id as string,
+                  name: ev.name as string,
+                  arguments: ev.arguments as string,
+                };
+                pendingToolCalls.push(call);
+                yield { type: "tool_calls", calls: [call] };
+              } else if (ev.type === "done") {
+                finishReason = ev.finishReason || "unknown";
+              }
+            }
+          } catch (error) {
+            if (!operationWasCancelled() && step === 0 && screenContext && !emittedOutput) {
+              screenContext = undefined;
+              systemPrompt = config.textOnlySystemPrompt ?? config.systemPrompt;
+              finishReason = "unknown";
+              channelFilter = createStreamingChannelFilter();
+              continue;
+            }
+            throw error;
           }
+          if (ipcStream.wasCancelled() || operationWasCancelled()) {
+            yield { type: "done", finishReason: "abort" };
+            return;
+          }
+          break;
         }
 
-        if (ipcStream.wasCancelled() || operationWasCancelled()) {
-          yield { type: "done", finishReason: "abort" };
+        // EOF and truncation do not authorize either delivery or tool execution.
+        if (finishReason !== "stop" && finishReason !== "tool-calls") {
+          if (pendingToolCalls.length > 0) {
+            throw new Error("Cloud stream ended before tool calls completed");
+          }
+          yield { type: "done", finishReason };
           return;
+        }
+
+        const trailing = channelFilter.finish();
+        if (trailing) {
+          stepText += trailing;
+          yield { type: "content", text: trailing };
         }
 
         if (pendingToolCalls.length === 0 || !config.executeToolCall) {
@@ -1643,7 +1821,7 @@ class ReasoningService extends BaseReasoningService {
               continue;
             }
           }
-          yield { type: "done", finishReason: "stop" };
+          yield { type: "done", finishReason };
           return;
         }
 
@@ -1708,15 +1886,23 @@ class ReasoningService extends BaseReasoningService {
       // One more step, with no tools, answers with what it has.
       const answer = this.streamFromIPC(
         [...currentMessages, { role: "user", content: STEP_LIMIT_NOTE }],
-        { systemPrompt: config.systemPrompt, screenContext: config.screenContext },
+        { systemPrompt, screenContext },
         controller.signal
       );
       let answerText = "";
+      let answerFinishReason = "unknown";
+      const answerChannelFilter = createStreamingChannelFilter();
       try {
         for await (const ev of answer.stream) {
-          if (ev.type !== "content") continue;
-          answerText += ev.text as string;
-          yield { type: "content", text: ev.text as string };
+          if (ev.type === "content") {
+            if (typeof ev.text !== "string" || !ev.text) continue;
+            const text = answerChannelFilter(ev.text);
+            if (!text) continue;
+            answerText += text;
+            yield { type: "content", text };
+          } else if (ev.type === "done") {
+            answerFinishReason = ev.finishReason || "unknown";
+          }
         }
       } catch (error) {
         // The answer is extra: when it fails, the turn ends at the cap.
@@ -1731,6 +1917,13 @@ class ReasoningService extends BaseReasoningService {
         yield { type: "done", finishReason: "abort" };
         return;
       }
+      if (answerFinishReason === "stop" || answerFinishReason === "tool-calls") {
+        const trailing = answerChannelFilter.finish();
+        if (trailing) {
+          answerText += trailing;
+          yield { type: "content", text: trailing };
+        }
+      }
       // Checked like any answer, but not asked again: the turn has no steps left.
       if (config.isUnbackedClaim?.(answerText)) yield { type: "unbacked_claim", retry: false };
       yield { type: "done", finishReason: "tool-calls" };
@@ -1742,11 +1935,15 @@ class ReasoningService extends BaseReasoningService {
   async isAvailable(): Promise<boolean> {
     try {
       const settings = getSettings();
-      // Mirrors processText's precedence: managed access outranks every manual route.
-      if (
-        getManagedScopeResolution("dictationCleanup", settings.enterpriseSetupMode).kind ===
-        "managed"
-      ) {
+      // Mirrors processText's precedence: managed access on any dictation scope
+      // (cleanup, agent, or translation) outranks manual routes.
+      const managedResolutions = DICTATION_INFERENCE_SCOPES.map((scope) =>
+        getManagedScopeResolution(scope, settings.enterpriseSetupMode)
+      );
+      // A held managed scope still runs its route, which reports the policy
+      // message: a command is never pasted as text, nor cleanup/translation skipped silently.
+      if (managedResolutions.some((managed) => managed.kind === "error")) return true;
+      if (managedResolutions.some((managed) => managed.kind === "managed")) {
         logger.logReasoning("API_KEY_CHECK", { managedEnterprise: true });
         return true;
       }
@@ -1790,6 +1987,15 @@ class ReasoningService extends BaseReasoningService {
         if (hasVertexCreds) return true;
       }
 
+      await Promise.allSettled([
+        waitForSecretPublication("openaiApiKey"),
+        waitForSecretPublication("anthropicApiKey"),
+        waitForSecretPublication("geminiApiKey"),
+        waitForSecretPublication("groqApiKey"),
+        waitForSecretPublication("openrouterApiKey"),
+        waitForSecretPublication("tinfoilApiKey"),
+        waitForSecretPublication("cortiApiKey"),
+      ]);
       const openaiKey = await window.electronAPI?.getOpenAIKey?.();
       const anthropicKey = await window.electronAPI?.getAnthropicKey?.();
       const geminiKey = await window.electronAPI?.getGeminiKey?.();
@@ -1830,38 +2036,13 @@ class ReasoningService extends BaseReasoningService {
     }
   }
 
-  clearApiKeyCache(
-    provider?:
-      | "openai"
-      | "anthropic"
-      | "gemini"
-      | "groq"
-      | "mistral"
-      | "tinfoil"
-      | "custom"
-      | "openrouter"
-      | "corti"
-  ): void {
-    if (provider) {
-      if (provider !== "custom") {
-        this.apiKeyCache.delete(provider);
-      }
-      if (provider === "tinfoil") {
-        clearTinfoilClientCache();
-      }
-      logger.logReasoning("API_KEY_CACHE_CLEARED", { provider });
-    } else {
-      this.apiKeyCache.clear();
-      clearTinfoilClientCache();
-      logger.logReasoning("API_KEY_CACHE_CLEARED", { provider: "all" });
-    }
+  clearApiKeyCache(): void {
+    clearTinfoilClientCache();
+    logger.logReasoning("API_KEY_CACHE_CLEARED", { provider: "tinfoil" });
   }
 
   destroy(): void {
     this.cancelAllRequests();
-    if (this.cacheCleanupStop) {
-      this.cacheCleanupStop();
-    }
   }
 }
 

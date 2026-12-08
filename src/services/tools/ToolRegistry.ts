@@ -7,6 +7,8 @@ export interface ToolResult {
   success: boolean;
   data: unknown;
   displayText: string;
+  /** Locally rendered evidence answer; never accepted from the model or saved as tool metadata. */
+  renderedAnswer?: { key: string; content: string };
 }
 
 export interface CompletedActionOutcome {
@@ -25,6 +27,10 @@ export interface ToolExecutionContext {
   toolCallId: string;
   /** Aborts when the turn is cancelled or its conversation ends. */
   signal: AbortSignal;
+  /** The chat keeps ownership until a started note write and its receipt settle. */
+  holdForNoteReceipt?: (completion: Promise<unknown>) => void;
+  /** Called before the first card or local mutation, never during sharing lookups. */
+  onNoteWrite?: () => void;
   onApprovalRequested: () => void;
   /**
    * Counts one use of `key` in this turn and reports whether it stays within
@@ -89,10 +95,14 @@ export function executeTool(
   return new Promise((resolve, reject) => {
     const settleAborted = () => resolve(ABORTED_RESULT);
     signal.addEventListener("abort", settleAborted, { once: true });
-    def
-      .execute(args, context)
-      // A cancelled turn releases immediately, but an approved write may still commit.
-      .then(recordResult)
+    if (context?.holdForNoteReceipt) {
+      context.onNoteWrite = () => {
+        context.onNoteWrite = undefined;
+        context.holdForNoteReceipt?.(Promise.resolve().then(() => completion));
+      };
+    }
+    const completion = def.execute(args, context).then(recordResult);
+    completion
       .then(resolve, reject)
       .finally(() => signal.removeEventListener("abort", settleAborted));
   });

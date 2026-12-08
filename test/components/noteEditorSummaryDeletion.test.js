@@ -41,11 +41,11 @@ function collectEditorValues(tree) {
 
 function activeSegment(segments) {
   // The active tab is the one rendered with the full-strength label colour;
-  // the inactive ones get text-foreground/60.
+  // the inactive ones get text-primary/60.
   const active = [];
   for (const [value, node] of segments) {
     const className = String(node.props.className ?? "");
-    if (/(^|\s)text-foreground($|\s)/.test(className)) active.push(value);
+    if (/(^|\s)text-primary($|\s)/.test(className)) active.push(value);
   }
   return active;
 }
@@ -223,8 +223,11 @@ async function loadNoteEditor(t, permission, options = {}) {
       "/services/NoteSharingService": `
         export const NoteSharingService = {
           fetchAcl: async () => null,
-          // A signed-in cloud note loads its sharing state; never answered here.
-          getShareSettings: () => new Promise(() => {}),
+          // A signed-in cloud note loads its sharing state; unanswered unless a test answers.
+          getShareSettings: (cloudId) =>
+            globalThis.__noteEditorShareSettings?.[cloudId]
+              ? Promise.resolve(globalThis.__noteEditorShareSettings[cloudId])
+              : new Promise(() => {}),
         };
       `,
       "/hooks/useSpaceRoster": `export async function fetchSpaceRoster() { return []; }
@@ -232,6 +235,7 @@ export function useSpaceRoster(cloudSpaceId) {
   globalThis.__noteEditorRosterId = cloudSpaceId;
   return globalThis.__noteEditorRoster ? new Map(globalThis.__noteEditorRoster.map(member => [member.user_id, member])) : null;
 }`,
+      ...options.mockModules,
     },
   });
 
@@ -1081,6 +1085,61 @@ test("the note header hands its event link to the dropdown, changeable only by e
   }
 });
 
+test("transcript exports name the recorder only when the creator, or else the owner, is someone else", async (t) => {
+  const bob = {
+    isSignedIn: true,
+    user: { id: "bob", name: "Bob Viewer", email: "bob@example.com" },
+  };
+  const signedOut = { isSignedIn: false, user: null };
+  globalThis.__noteEditorAuth = bob;
+  t.after(() => {
+    delete globalThis.__noteEditorAuth;
+    delete globalThis.__noteEditorRosterId;
+    delete globalThis.__embeddedChatOptions;
+  });
+  let cleanup = () => {};
+  t.after(() => cleanup());
+  const { render, click, latest, unmount, vite } = await loadNoteEditor(t, "editor");
+  cleanup = unmount;
+  const { default: ShareNoteDialog } = await vite.ssrLoadModule(
+    "/components/notes/ShareNoteDialog.tsx"
+  );
+  const formats = ["txt", "srt", "md", "json"];
+  for (const [viewer, ownerId, creatorId, expectedLabel] of [
+    [bob, "bob", "alice", "Alice Recorder"],
+    [bob, "alice", "bob", undefined],
+    [bob, "bob", null, undefined],
+    [bob, "alice", null, "notes.speaker.noteTaker"],
+    [bob, null, null, undefined],
+    [signedOut, "alice", "alice", undefined],
+  ]) {
+    globalThis.__noteEditorAuth = viewer;
+    const exported = [];
+    await render(undefined, {
+      note: {
+        ...NOTE,
+        cloud_id: "shared-note",
+        owner_user_id: ownerId,
+        created_by_user_id: creatorId,
+        participants: creatorId
+          ? JSON.stringify([
+              { email: "alice@example.com", displayName: "Alice Recorder", self: true },
+            ])
+          : null,
+        transcript: JSON.stringify([{ source: "mic", speaker: "you", text: "Original words" }]),
+      },
+      onExportTranscript: (...args) => exported.push(args),
+    });
+    await click("transcript");
+    const { exportOptions } = findElementOfType(latest(), ShareNoteDialog).props;
+    exportOptions.forEach((option) => option.onSelect());
+    assert.deepEqual(
+      exported,
+      formats.map((format) => [format, expectedLabel])
+    );
+  }
+});
+
 test("a teammate's This is me correction saves their identity for display and generation", async (t) => {
   globalThis.__noteEditorAuth = {
     isSignedIn: true,
@@ -1481,4 +1540,255 @@ test("only the org's meeting switch shows a banner; other restrictions explain t
   });
   assert.equal(links.length, 1);
   await unmount();
+});
+
+test("the copy-link segment opens sharing in place for Private and team notes", async (t) => {
+  const { render, latest, unmount, vite } = await loadNoteEditor(t);
+  const { loadSpaces } = await vite.ssrLoadModule("/stores/noteStore.ts");
+  globalThis.window.electronAPI.getSpaces = async () => [
+    { id: 1, kind: "team", cloud_space_id: "team", workspace_id: "ws-1", teams: [] },
+    { id: 2, kind: "private", cloud_space_id: null, workspace_id: "ws-1", teams: [] },
+  ];
+  await loadSpaces();
+  const linkSegment = () => {
+    let found = null;
+    walk(latest(), (node) => {
+      if (node.props["aria-label"] === "noteEditor.share.dialog.copyLink") found = node;
+    });
+    return found;
+  };
+
+  for (const note of [
+    { space_id: 2, cloud_id: null, is_shared: 0 },
+    { space_id: 2, cloud_id: "backup-copy", is_shared: 0 },
+    { space_id: 2, cloud_id: "shared-note", is_shared: 1 },
+    { space_id: 1, cloud_id: null, is_shared: 0 },
+  ]) {
+    await render(undefined, { note: { ...NOTE, ...note } });
+    assert.ok(linkSegment(), JSON.stringify(note));
+    await React.act(async () => linkSegment().props.onClick());
+    let dialog = null;
+    walk(latest(), (node) => {
+      if ("copyLinkOnOpen" in node.props) dialog = node;
+    });
+    assert.equal(dialog.props.open, true);
+    assert.equal(dialog.props.copyLinkOnOpen, true);
+    assert.equal(dialog.props.note.space_id, note.space_id);
+    assert.equal(dialog.props.note.cloud_id, note.cloud_id);
+  }
+  await unmount();
+});
+
+test("a Private note's share flag follows server visibility independently of its audience", async (t) => {
+  globalThis.__noteEditorAuth = {
+    isSignedIn: true,
+    user: { id: "me", name: "Me", email: "me@example.com" },
+  };
+  const invited = { visibility: "invited", token_prefix: "ow_share_abc1234" };
+  const owner = { my_permission: "owner", can_manage_access: true, grants: [] };
+  globalThis.__noteEditorShareSettings = {
+    "nobody-left": { share: invited, invitations: [], access: owner },
+    "shared-elsewhere": {
+      share: invited,
+      invitations: [{ id: "inv-1", email: "guest@example.com" }],
+      access: owner,
+    },
+    "sharing-stopped": {
+      share: { visibility: "private", token_prefix: null },
+      invitations: [],
+      access: owner,
+    },
+  };
+  t.after(() => {
+    delete globalThis.__noteEditorAuth;
+    delete globalThis.__noteEditorShareSettings;
+  });
+  const { render, unmount, vite } = await loadNoteEditor(t);
+  const { loadSpaces } = await vite.ssrLoadModule("/stores/noteStore.ts");
+  globalThis.window.electronAPI.getSpaces = async () => [
+    { id: 2, kind: "private", cloud_space_id: null, workspace_id: "ws-1", teams: [] },
+  ];
+  await loadSpaces();
+  const written = [];
+  globalThis.window.electronAPI.updateNoteShareState = async (id, state) =>
+    written.push({ id, state });
+  const settle = () => React.act(() => new Promise((resolve) => setImmediate(resolve)));
+
+  for (const [cloudId, isShared] of [
+    ["nobody-left", 0],
+    ["shared-elsewhere", 0],
+    ["sharing-stopped", 1],
+  ]) {
+    await render(undefined, {
+      note: { ...NOTE, space_id: 2, cloud_id: cloudId, owner_user_id: "me", is_shared: isShared },
+    });
+    await settle();
+  }
+
+  assert.deepEqual(written, [
+    { id: NOTE.id, state: { is_shared: 1 } },
+    { id: NOTE.id, state: { is_shared: 1 } },
+    { id: NOTE.id, state: { is_shared: 0, share_token: null } },
+  ]);
+  await unmount();
+});
+
+test("speaker corrections and recording protect the open note before asynchronous work", async (t) => {
+  const edits = [];
+  globalThis.__noteUserEdits = edits;
+  t.after(() => delete globalThis.__noteUserEdits);
+  const { render, click, latest, unmount } = await loadNoteEditor(t, undefined, {
+    mockModules: {
+      "/stores/noteStore": `export * from "/stores/noteStore.ts";
+        export const markNoteEdited = (id) => globalThis.__noteUserEdits.push(id);`,
+    },
+  });
+  let release;
+  globalThis.window.electronAPI.setSpeakerMapping = () =>
+    new Promise((resolve) => {
+      release = resolve;
+    });
+  globalThis.window.electronAPI.updateNote = async () => ({ success: true });
+  try {
+    await render(undefined, {
+      note: { ...NOTE, transcript: JSON.stringify([{ speaker: "speaker_0", text: "Hello" }]) },
+      onStartRecording: () => assert.deepEqual(edits, [NOTE.id, NOTE.id]),
+    });
+    await click("transcript");
+    let chat;
+    let recording;
+    walk(latest(), (node) => {
+      if (node.props.onMapSpeaker) chat = node;
+      if (node.props.onStart) recording = node;
+    });
+    assert.deepEqual(edits, [], "background loads do not adopt a tree pick");
+    await React.act(async () => {
+      const saving = chat.props.onMapSpeaker("speaker_0", "Dana");
+      assert.deepEqual(edits, [NOTE.id], "adopted before awaiting speaker mapping");
+      release();
+      await saving;
+    });
+    await React.act(async () => recording.props.onStart());
+  } finally {
+    await unmount();
+  }
+});
+
+test("while a stop is draining (isProcessing), NoteEditor streams live rows, forwards speaker locks, and waits to offer summary generation", async (t) => {
+  const { render, click, latest, unmount, vite } = await loadNoteEditor(t);
+  const { useMeetingRecordingStore } = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
+  const locked = [];
+  const noteUpdates = [];
+  globalThis.window.electronAPI.setSpeakerMapping = async () => ({ success: true });
+  globalThis.window.electronAPI.updateNote = async (id, patch) => {
+    noteUpdates.push([id, patch]);
+    return { success: true };
+  };
+  useMeetingRecordingStore.setState({
+    segments: [{ id: "live-1", source: "system", speaker: "speaker_0", text: "Tail sentence" }],
+  });
+
+  try {
+    await render(undefined, {
+      note: { ...NOTE, content: "", transcript: "" },
+      isRecording: false,
+      isProcessing: true,
+      onRunNoteAction() {},
+      onLiveSpeakerLock: (...args) => locked.push(args),
+    });
+    await click("transcript");
+
+    assert.equal(
+      Boolean(summaryCallout(latest())),
+      false,
+      "summary callout waits for stop to settle"
+    );
+
+    let liveChat;
+    walk(latest(), (node) => {
+      if (node.props.onMapSpeaker) liveChat = node;
+    });
+    assert.ok(liveChat, "LiveMeetingTranscriptChat remains mounted while stop drains");
+    assert.equal(liveChat.props.isRecording, false, "live controls hide once Stop is clicked");
+
+    await React.act(async () => {
+      await liveChat.props.onMapSpeaker("speaker_0", "Dana");
+    });
+    assert.deepEqual(locked, [["speaker_0", "Dana", undefined]]);
+    assert.deepEqual(noteUpdates, [], "does not write a pre-tail snapshot over SQLite mid-stop");
+
+    // Once Write 2 lands and isProcessing clears, NoteEditor renders settled segments and offers summary.
+    const settledTranscript = JSON.stringify([
+      {
+        id: "live-1",
+        source: "system",
+        speaker: "speaker_0",
+        speakerName: "Dana",
+        text: "Tail sentence",
+      },
+    ]);
+    await render(undefined, {
+      note: { ...NOTE, content: "", transcript: settledTranscript },
+      isRecording: false,
+      isProcessing: false,
+      onRunNoteAction() {},
+    });
+    assert.equal(Boolean(summaryCallout(latest())), true);
+  } finally {
+    useMeetingRecordingStore.setState({ segments: [] });
+    await unmount();
+  }
+});
+
+test("resuming or draining a recording clears an earlier diarizedSegments overlay so new settled lines show", async (t) => {
+  const { render, click, latest, unmount } = await loadNoteEditor(t);
+  globalThis.window.electronAPI.setSpeakerMapping = async () => ({ success: true });
+  globalThis.window.electronAPI.updateNote = async () => ({ success: true });
+
+  const session1 = JSON.stringify([
+    { id: "s1", source: "system", speaker: "speaker_0", text: "Session one" },
+  ]);
+  const session1And2 = JSON.stringify([
+    { id: "s1", source: "system", speaker: "speaker_0", speakerName: "Dana", text: "Session one" },
+    { id: "s2", source: "system", speaker: "speaker_1", text: "Session two tail" },
+  ]);
+
+  try {
+    await render(undefined, {
+      note: { ...NOTE, content: "", transcript: session1 },
+    });
+    await click("transcript");
+
+    let chat;
+    walk(latest(), (node) => {
+      if (node.props.onMapSpeaker) chat = node;
+    });
+    // Renaming post-stop populates NoteEditor's local diarizedSegments overlay.
+    await React.act(async () => {
+      await chat.props.onMapSpeaker("speaker_0", "Dana");
+    });
+
+    // Session 2 records/drains on the same open note, then settles with new tail lines.
+    await render(undefined, {
+      note: { ...NOTE, content: "", transcript: session1 },
+      isRecording: false,
+      isProcessing: true,
+    });
+    await render(undefined, {
+      note: { ...NOTE, content: "", transcript: session1And2 },
+      isRecording: false,
+      isProcessing: false,
+    });
+
+    let settledChat;
+    walk(latest(), (node) => {
+      if (Array.isArray(node.props.segments)) settledChat = node;
+    });
+    assert.deepEqual(
+      settledChat.props.segments.map((s) => s.text),
+      ["Session one", "Session two tail"]
+    );
+  } finally {
+    await unmount();
+  }
 });

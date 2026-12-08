@@ -3,7 +3,13 @@ import { useSettingsStore } from "../../stores/settingsStore";
 import { en as enPrompts } from "../../locales/prompts";
 import { getLanguageInstruction } from "../../utils/languageSupport";
 import { splitSharedDictionaryWords } from "../../utils/snippets";
-import { PROMPT_KINDS, PLAIN_TEXT_RESPONSE_SUFFIX, type PromptKind } from "./registry";
+import type { ChineseScriptTarget } from "../../utils/chineseScript";
+import {
+  PROMPT_KINDS,
+  PLAIN_TEXT_RESPONSE_SUFFIX,
+  CARET_RESPONSE_DISPOSITION_SUFFIX,
+  type PromptKind,
+} from "./registry";
 
 export { PROMPT_KINDS, PROMPT_KIND_LIST, type PromptKind } from "./registry";
 
@@ -11,6 +17,7 @@ export interface ResolvePromptOptions {
   agentName: string | null;
   uiLanguage?: string;
   language?: string;
+  cleanupScript?: ChineseScriptTarget;
   customDictionary?: string[];
   targetLanguageLabel?: string;
 }
@@ -44,6 +51,24 @@ export function appendScreenContextSuffix(prompt: string, uiLanguage?: string): 
     defaultValue: enPrompts.screenContextSuffix,
   });
   return prompt + suffix;
+}
+
+// An answer typed at the user's caret in another app. Append after every other
+// suffix: trailing instructions are the ones models weight most.
+export function appendPlainTextResponseSuffix(prompt: string, requireDisposition = false): string {
+  return (
+    prompt +
+    PLAIN_TEXT_RESPONSE_SUFFIX +
+    (requireDisposition ? CARET_RESPONSE_DISPOSITION_SUFFIX : "")
+  );
+}
+
+// Auto-detect with a Chinese script preference: the script for Chinese passages
+// only, never a single output language, so mixed speech isn't translated. English
+// in every locale. A verbatim copy of openwhispr-api's cleanupScriptInstruction
+// (lib/prompts.ts), which builds the Cloud prompt; change both together.
+function cleanupScriptInstruction(script: ChineseScriptTarget): string {
+  return `Use ${script === "simplified" ? "Simplified" : "Traditional"} characters for Chinese passages. Preserve the speaker's wording and regional vocabulary. Keep each passage in its original language, including English and Japanese.`;
 }
 
 // Teammates' words are data another person controls, so they never join the
@@ -86,8 +111,19 @@ function applySubstitutions(template: string, opts: ResolvePromptOptions): strin
     prompt = prompt.replace(/\{\{targetLanguage\}\}/g, opts.targetLanguageLabel);
   }
 
-  const langInstruction = getLanguageInstruction(opts.language);
-  if (langInstruction) prompt += "\n\n" + langInstruction;
+  return appendLanguageAndDictionary(prompt, opts);
+}
 
-  return appendDictionarySuffix(prompt, opts.customDictionary, opts.uiLanguage);
+// The language line, then the dictionary lines, as every resolved prompt gets
+// them. Tuned cleanup models get the same lines after their own base line.
+export function appendLanguageAndDictionary(
+  prompt: string,
+  opts: Pick<ResolvePromptOptions, "language" | "cleanupScript" | "customDictionary" | "uiLanguage">
+): string {
+  const langInstruction =
+    opts.language === "auto" && opts.cleanupScript
+      ? cleanupScriptInstruction(opts.cleanupScript)
+      : getLanguageInstruction(opts.language);
+  const withLanguage = langInstruction ? `${prompt}\n\n${langInstruction}` : prompt;
+  return appendDictionarySuffix(withLanguage, opts.customDictionary, opts.uiLanguage);
 }

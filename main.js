@@ -1,3 +1,7 @@
+// Record the shell's VITE_AUTH_URL before any .env file is loaded into process.env,
+// so main resolves the auth server in Vite's order (shell first, then the files).
+require("./src/helpers/authSessionUrl").captureShellEnv(process.env);
+
 // Chromium picks the display backend before JS runs, so appendSwitch is too
 // late — the flag has to come from a relaunch.
 const { XWAYLAND_FLAG, shouldForceXWayland } = require("./src/helpers/xwayland");
@@ -22,7 +26,6 @@ const {
   ipcMain,
   net,
   session,
-  systemPreferences,
 } = require("electron");
 const path = require("path");
 const http = require("http");
@@ -333,6 +336,7 @@ const AppleCalendarManager = require("./src/helpers/appleCalendarManager");
 const CalendarReminderScheduler = require("./src/helpers/calendarReminderScheduler");
 const MeetingProcessDetector = require("./src/helpers/meetingProcessDetector");
 const AudioActivityDetector = require("./src/helpers/audioActivityDetector");
+const { resolveCaptureApps } = require("./src/helpers/meetingCaptureApps");
 const {
   collectAudioCaptureHelperPids,
   createExcludedProcessIdProvider,
@@ -342,6 +346,10 @@ const LinuxPortalAudioManager = require("./src/helpers/linuxPortalAudioManager")
 const WindowsLoopbackAudioManager = require("./src/helpers/windowsLoopbackAudioManager");
 const MeetingAecManager = require("./src/helpers/meetingAecManager");
 const MeetingDetectionEngine = require("./src/helpers/meetingDetectionEngine");
+const { createManagedMeetingPolicy } = require("./src/helpers/managedMeetingPolicy");
+const { createManagedDevicePolicy } = require("./src/helpers/managedDevicePolicy");
+const { createMeetingAuditLog } = require("./src/helpers/meetingAuditLog");
+const { installManagedNetworkGuard } = require("./src/helpers/devicePolicyNetwork");
 const { applyOpenWhisprOriginHeader } = require("./src/helpers/sessionHeaders");
 const { i18nMain, changeLanguage } = require("./src/helpers/i18nMain");
 const { ensureYdotool } = require("./src/helpers/ensureYdotool");
@@ -362,6 +370,8 @@ let parakeetManager = null;
 let diarizationManager = null;
 let trayManager = null;
 let updateManager = null;
+let managedDevicePolicy = null;
+let meetingAuditLog = null;
 let globeKeyManager = null;
 let windowsKeyManager = null;
 let linuxKeyManager = null;
@@ -504,13 +514,15 @@ function initializeCoreManagers() {
   // Restore the last validated account scope before any window, IPC handler,
   // or meeting flow can read or create notes. Offline launches keep the
   // account's data visible; a stale or rotated credential fails the hash
-  // check and restores nothing.
+  // check and restores nothing. This is the only call that also restores the
+  // account's last workspace scope (D43).
   const accountScopeBinding = require("./src/helpers/accountScopeBinding");
   const bootAccountId = accountScopeBinding.resolveBootAccountScope({
     token: require("./src/helpers/tokenStore").get(),
     binding: accountScopeBinding.read(),
   });
-  if (bootAccountId) databaseManager.setActiveAccountId(bootAccountId);
+  if (bootAccountId) databaseManager.setActiveAccountId(bootAccountId, { atLaunch: true });
+  databaseManager.ensureAccountDefaultFolders();
   clipboardManager = new ClipboardManager();
   const { createConnectorManager } = require("./src/helpers/connectors/connectorManager");
   const { createPendingActions } = require("./src/helpers/connectors/pendingActions");
@@ -518,6 +530,7 @@ function initializeCoreManagers() {
   const { createCredentialStore } = require("./src/helpers/connectors/credentialStore");
   const { createConnectorCredentials } = require("./src/helpers/connectors/connectorCredentials");
   const { createConnectors } = require("./src/helpers/connectors/createConnectors");
+  const { createSalesforceNoteReader } = require("./src/helpers/connectors/salesforceNotes");
   const { runOAuthLoopbackFlow, OAuthFlowError } = require("./src/helpers/oauthLoopbackFlow");
   const { broadcastToWindows } = require("./src/helpers/windowBroadcast");
   const { connectorAccountIdFrom } = require("./src/helpers/connectors/connectorIpc");
@@ -545,13 +558,22 @@ function initializeCoreManagers() {
       runOAuthLoopbackFlow,
       OAuthFlowError,
       credentials: connectorCredentials,
+      database: databaseManager,
+      getSalesforceNote: createSalesforceNoteReader({
+        database: databaseManager,
+        getAccountId: getConnectorAccountId,
+      }),
       logger: debugLogger,
       env: process.env,
       openExternal: (url) => require("./src/helpers/externalUrlOpener").openExternalUrl(url),
       writeClipboard: (text, webContents) => clipboardManager.writeClipboard(text, webContents),
-      // Read only when revoking a Gmail login on the calendar's Google project;
-      // the calendar manager is created below.
-      getGoogleCalendarAccounts: () => googleCalendarManager?.getAccounts() ?? [],
+      // Read only when revoking a Gmail login on the calendar's Google project.
+      // Every OpenWhispr account's calendar logins count, not just the signed-in
+      // one's: the grant is the Google user's.
+      getGoogleCalendarAccounts: () =>
+        (databaseManager?.getAllGoogleTokens() ?? []).map((login) => ({
+          email: login.google_email,
+        })),
       broadcast: broadcastToWindows,
       notifyStatusChanged: () => void connectorManager?.notifyStatusChanged(),
     }),
@@ -661,6 +683,20 @@ function initializeCoreManagers() {
   );
   appleCalendarManager = new AppleCalendarManager(databaseManager, calendarReminderScheduler);
   const meetingProcessDetector = new MeetingProcessDetector();
+  managedDevicePolicy = createManagedDevicePolicy();
+  const managedMeetingPolicy = createManagedMeetingPolicy({
+    getSnapshot: () => managedDevicePolicy.getSnapshot(),
+  });
+  meetingAuditLog = createMeetingAuditLog({
+    // The effective policy (MDM merged with the workspace) lives in the IPC
+    // handlers below; no recording starts before they exist.
+    isEnabled: () => ipcHandlers?.effectivePolicyManager?.getCurrent().managed === true,
+    getConfiguredPath: () => managedDevicePolicy.getSnapshot().auditLogPath,
+    userDataPath: app.getPath("userData"),
+    appVersion: app.getVersion(),
+    logger: debugLogger,
+  });
+  meetingAuditLog.recoverInterrupted();
   meetingDetectionEngine = new MeetingDetectionEngine(
     calendarReminderScheduler,
     meetingProcessDetector,
@@ -674,14 +710,21 @@ function initializeCoreManagers() {
           windowsLoopbackAudioManager,
         ])
       ),
-      () => meetingProcessDetector.getDetectedProcesses().length > 0
+      () => meetingProcessDetector.getDetectedProcesses().length > 0,
+      resolveCaptureApps
     ),
     windowManager,
-    databaseManager
+    databaseManager,
+    {
+      isMeetingRecordingDisabled: managedMeetingPolicy.isMeetingRecordingDisabled,
+      onStartRefused: (reason, trigger) => meetingAuditLog.recordingRefused({ reason, trigger }),
+    }
   );
   windowManager.meetingDetectionEngine = meetingDetectionEngine;
   calendarReminderScheduler.meetingDetectionEngine = meetingDetectionEngine;
-  updateManager = new UpdateManager();
+  updateManager = new UpdateManager({
+    getPolicy: (options) => ipcHandlers?.getUpdatePolicy?.(options) ?? { success: false },
+  });
   updateManager.setWindowManager(windowManager);
   windowsKeyManager = new WindowsKeyManager();
   linuxKeyManager = new LinuxKeyManager();
@@ -703,7 +746,8 @@ function initializeCoreManagers() {
   windowManager.permissionGuide = new PermissionGuideManager(windowManager);
   windowManager.agentWindow = new AgentWindowManager(windowManager);
   if (process.platform === "linux") {
-    windowManager.hotkeyManager.nativeListenerProbe = () => linuxKeyManager.checkAvailability();
+    windowManager.hotkeyManager.nativeListenerProbe = (hotkey) =>
+      linuxKeyManager.checkAvailability(hotkey);
   } else if (process.platform === "win32") {
     windowManager.hotkeyManager.nativeListenerProbe = () => windowsKeyManager.checkAvailability();
   }
@@ -729,6 +773,9 @@ function initializeCoreManagers() {
     appleCalendarManager,
     connectorManager,
     meetingDetectionEngine,
+    managedMeetingPolicy,
+    managedDevicePolicy,
+    meetingAuditLog,
     audioTapManager,
     linuxPortalAudioManager,
     windowsLoopbackAudioManager,
@@ -797,8 +844,7 @@ function initializeDeferredManagers() {
     });
   }
 
-  googleCalendarManager.start();
-  microsoftCalendarManager.start();
+  ipcHandlers.startPolicyCalendars();
   appleCalendarManager.start();
   meetingDetectionEngine.start();
 }
@@ -833,6 +879,7 @@ function handleEnterpriseAudioLink(url) {
 app.on("open-url", (event, url) => {
   event.preventDefault();
   if (!url.startsWith(`${OAUTH_PROTOCOL}://`)) return;
+  if (handleAffiliateDeepLink(url)) return;
 
   if (url.includes("upgrade-success")) {
     handleUpgradeDeepLink();
@@ -852,9 +899,45 @@ app.on("open-url", (event, url) => {
   }
 
   void handleOAuthDeepLink(url);
-
-  windowManager?.showControlPanel();
 });
+
+const pendingAffiliateDeepLinks = [];
+let affiliateWindowReady = false;
+
+async function flushPendingAffiliateDeepLink() {
+  if (!pendingAffiliateDeepLinks.length || !affiliateWindowReady || !windowManager) return;
+  const urls = pendingAffiliateDeepLinks.splice(0);
+  try {
+    const affiliateLinks = require("./src/helpers/affiliateLinks");
+    let captured = false;
+    for (const url of urls) {
+      if (affiliateLinks.capture(url, OAUTH_PROTOCOL)) captured = true;
+    }
+    if (!captured) return;
+    await windowManager.createControlPanelWindow();
+    windowManager.showControlPanel();
+    if (isLiveWindow(windowManager.controlPanelWindow)) {
+      windowManager.controlPanelWindow.webContents.send("affiliate-link");
+    }
+  } catch (error) {
+    debugLogger?.error("Creator link window could not be opened", { error: error.message });
+  }
+}
+
+function handleAffiliateDeepLink(url) {
+  try {
+    if (url.length > 4096) return false;
+    const parsed = new URL(url);
+    if (parsed.protocol !== `${OAUTH_PROTOCOL}:` || parsed.hostname !== "affiliate") return false;
+    // Packaged configuration may not be loaded when macOS first delivers open-url.
+    pendingAffiliateDeepLinks.push(url);
+    void flushPendingAffiliateDeepLink();
+    return true;
+  } catch {
+    debugLogger?.error("Creator link could not be saved");
+    return false;
+  }
+}
 
 function isInvitationDeepLink(url) {
   return url.slice(`${OAUTH_PROTOCOL}://`.length).startsWith("invitations/");
@@ -871,6 +954,33 @@ ipcMain.handle("get-pending-invitation-token", () => {
   pendingInvitationDeepLinkToken = null;
   return token;
 });
+
+// A blocked Windows key listener is usually found while the dictation window is
+// still loading, before it listens. The window takes the notice once it mounts.
+let pendingWindowsListenerBlocked = null;
+
+ipcMain.handle("get-pending-windows-listener-blocked", () => {
+  const notice = pendingWindowsListenerBlocked;
+  pendingWindowsListenerBlocked = null;
+  return notice;
+});
+
+// The listener can reject several saved shortcuts before the pill mounts.
+const pendingLinuxHotkeyRefusals = [];
+const reportedLinuxHotkeyRefusals = new Set();
+function reportLinuxHotkeyRefusal(hotkey, error) {
+  // The startup probe and the running listener can both discover the same key.
+  if (reportedLinuxHotkeyRefusals.has(hotkey)) return;
+  reportedLinuxHotkeyRefusals.add(hotkey);
+  pendingLinuxHotkeyRefusals.push({ hotkey, error });
+  for (const browserWindow of BrowserWindow.getAllWindows()) {
+    if (isLiveWindow(browserWindow)) {
+      browserWindow.webContents.send("linux-hotkey-unrecognized", hotkey);
+    }
+  }
+}
+
+ipcMain.handle("take-linux-hotkey-refusals", () => pendingLinuxHotkeyRefusals.splice(0));
 
 function isNoteDeepLink(url) {
   return url.slice(`${OAUTH_PROTOCOL}://`.length).startsWith("notes/");
@@ -965,18 +1075,7 @@ function handleInvitationDeepLink(deepLinkUrl) {
 }
 
 function resolveAuthUrl() {
-  const fs = require("fs");
-  const envPath = path.join(__dirname, "src", "dist", "runtime-env.json");
-  let runtimeEnv = {};
-  try {
-    if (fs.existsSync(envPath)) runtimeEnv = JSON.parse(fs.readFileSync(envPath, "utf8"));
-  } catch {}
-  return (
-    process.env.AUTH_URL ||
-    process.env.VITE_AUTH_URL ||
-    runtimeEnv.VITE_AUTH_URL ||
-    "https://auth.openwhispr.com"
-  );
+  return require("./src/helpers/authSessionUrl").getRendererAuthUrl({ appRoot: __dirname });
 }
 
 function getOauthCookieName() {
@@ -989,7 +1088,8 @@ function getOauthCookieName() {
 // for the raw session.token the bearer plugin expects.
 async function exchangeSignedTokenForRawBearer(signedToken) {
   try {
-    const res = await net.fetch(`${resolveAuthUrl()}/api/auth/get-session`, {
+    const { getSessionUrl } = require("./src/helpers/authSessionUrl");
+    const res = await net.fetch(getSessionUrl(resolveAuthUrl()), {
       headers: { Cookie: `${getOauthCookieName()}=${signedToken}` },
       signal: AbortSignal.timeout(5000),
       useSessionCookies: false,
@@ -1025,7 +1125,7 @@ async function migrateCookieToBearerToken() {
     const rawToken = await exchangeSignedTokenForRawBearer(cookies[0].value);
     if (!rawToken) return;
 
-    tokenStore.set(rawToken);
+    if (!tokenStore.set(rawToken).success) return;
     await session.defaultSession.cookies.remove(authUrl, cookieName);
     if (debugLogger) debugLogger.debug("Migrated cookie to bearer token");
   } catch (err) {
@@ -1040,11 +1140,11 @@ async function migrateCookieToBearerToken() {
 // Persist the bearer token and reload the control panel so the renderer's
 // authClient sends `Authorization: Bearer <token>` on its next request.
 async function applySessionTokenAndRefresh(token) {
-  if (!token) return;
-  if (!isLiveWindow(windowManager?.controlPanelWindow)) return;
+  if (!token) return false;
+  if (!isLiveWindow(windowManager?.controlPanelWindow)) return false;
 
   const tokenStore = require("./src/helpers/tokenStore");
-  tokenStore.set(token);
+  if (!tokenStore.set(token).success) return false;
 
   const appUrl = DevServerManager.getAppUrl(true);
   if (appUrl) {
@@ -1063,20 +1163,139 @@ async function applySessionTokenAndRefresh(token) {
     });
   }
   windowManager.showControlPanel();
+  return true;
+}
+
+const oauthDeepLinkGuard = require("./src/helpers/oauthDeepLinkGuard");
+
+async function fetchSessionUser(bearerToken) {
+  try {
+    const { getSessionUrl } = require("./src/helpers/authSessionUrl");
+    const res = await net.fetch(getSessionUrl(resolveAuthUrl()), {
+      headers: { Authorization: `Bearer ${bearerToken}` },
+      signal: AbortSignal.timeout(5000),
+      useSessionCookies: false,
+    });
+    if (res.status === 401 || res.status === 403) {
+      return { status: "invalid" };
+    }
+    if (!res.ok) {
+      return { status: "error" };
+    }
+    const data = await res.json();
+    if (!data?.user?.id) {
+      return { status: "invalid" };
+    }
+    return {
+      status: "valid",
+      user: { id: String(data.user.id), email: data.user.email || null },
+    };
+  } catch (err) {
+    if (debugLogger) {
+      debugLogger.warn("OAuth session check failed", { error: err?.message });
+    }
+    return { status: "error" };
+  }
+}
+
+async function confirmAccountSwitch({ currentEmail, incomingEmail }) {
+  const parent = isLiveWindow(windowManager?.controlPanelWindow)
+    ? windowManager.controlPanelWindow
+    : undefined;
+  const detail =
+    currentEmail && incomingEmail
+      ? `You are signed in as ${currentEmail}. Continuing will sign in as ${incomingEmail} and sync new notes and dictations to that account.`
+      : incomingEmail
+        ? `Continuing will replace your current session with ${incomingEmail} and sync new notes and dictations to that account.`
+        : "Continuing will replace your current signed-in session and sync new notes and dictations to the new account.";
+  const options = {
+    type: "warning",
+    buttons: ["Cancel", "Switch account"],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+    title: "Switch OpenWhispr account?",
+    message: "Replace your current OpenWhispr session?",
+    detail,
+  };
+  const { response } = parent
+    ? await dialog.showMessageBox(parent, options)
+    : await dialog.showMessageBox(options);
+  return response === 1;
+}
+
+async function completeDesktopOAuthSignIn({ bearerToken, signedToken, state, source }) {
+  const check = oauthDeepLinkGuard.validateCallback({ state });
+  if (!check.ok) {
+    if (debugLogger) {
+      debugLogger.warn("Rejected OAuth callback", { source, reason: check.reason });
+    }
+    return { accepted: false, reason: check.reason };
+  }
+
+  let rawToken = bearerToken || null;
+  if (!rawToken && signedToken) {
+    rawToken = await exchangeSignedTokenForRawBearer(signedToken);
+  }
+  if (!rawToken) {
+    return { accepted: false, reason: "invalid_token" };
+  }
+
+  const tokenStore = require("./src/helpers/tokenStore");
+  const decision = await oauthDeepLinkGuard.resolveSessionReplacement({
+    currentToken: tokenStore.get(),
+    incomingToken: rawToken,
+    fetchSessionUser,
+  });
+
+  if (decision.action === "reject") {
+    if (debugLogger) {
+      debugLogger.warn("Rejected OAuth callback token", { source, reason: decision.reason });
+    }
+    return { accepted: false, reason: decision.reason };
+  }
+
+  if (decision.action === "confirm") {
+    const confirmed = await confirmAccountSwitch(decision);
+    if (!confirmed) {
+      oauthDeepLinkGuard.consume(check.id);
+      if (debugLogger) {
+        debugLogger.info("User declined OAuth account switch", { source });
+      }
+      return { accepted: false, reason: "user_cancelled" };
+    }
+  }
+
+  if (!oauthDeepLinkGuard.consume(check.id)) {
+    return { accepted: false, reason: "already_consumed" };
+  }
+
+  if (!(await applySessionTokenAndRefresh(rawToken))) {
+    return { accepted: false, reason: "token_store_failed" };
+  }
+  return { accepted: true };
 }
 
 async function handleOAuthDeepLink(deepLinkUrl) {
   try {
-    const parsed = new URL(deepLinkUrl);
-    const bearerToken = parsed.searchParams.get("bearer_token");
-    if (bearerToken) {
-      void applySessionTokenAndRefresh(bearerToken);
+    const verdict = oauthDeepLinkGuard.validateCallbackDeepLink(deepLinkUrl, OAUTH_PROTOCOL);
+    if (verdict.kind === "noop") {
+      windowManager?.showControlPanel();
       return;
     }
-    const signedToken = parsed.searchParams.get("token");
-    if (!signedToken) return;
-    const rawToken = await exchangeSignedTokenForRawBearer(signedToken);
-    if (rawToken) void applySessionTokenAndRefresh(rawToken);
+    if (verdict.kind !== "callback") {
+      if (debugLogger) {
+        debugLogger.warn("Ignored unexpected OAuth deep link", { reason: verdict.reason });
+      }
+      return;
+    }
+    const parsed = new URL(deepLinkUrl);
+    await completeDesktopOAuthSignIn({
+      bearerToken: parsed.searchParams.get("bearer_token") || null,
+      signedToken: parsed.searchParams.get("token") || null,
+      state: verdict.state,
+      source: "deep-link",
+    });
   } catch (err) {
     if (debugLogger) debugLogger.error("Failed to handle OAuth deep link:", err);
   }
@@ -1113,8 +1332,10 @@ function parseJsonBody(req) {
   });
 }
 
-function writeCorsHeaders(res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+function writeCorsHeaders(res, allowOrigin) {
+  if (!allowOrigin) return;
+  res.setHeader("Access-Control-Allow-Origin", allowOrigin);
+  res.setHeader("Vary", "Origin");
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 }
@@ -1125,7 +1346,18 @@ function startAuthBridgeServer() {
   }
 
   authBridgeServer = http.createServer(async (req, res) => {
-    writeCorsHeaders(res);
+    const bridgeCheck = oauthDeepLinkGuard.validateAuthBridgeRequest({
+      origin: req.headers.origin,
+      secFetchSite: req.headers["sec-fetch-site"],
+      authUrl: resolveAuthUrl(),
+    });
+    if (!bridgeCheck.allowed) {
+      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Forbidden");
+      return;
+    }
+
+    writeCorsHeaders(res, bridgeCheck.allowOrigin);
     if (req.method === "OPTIONS") {
       res.writeHead(204);
       res.end();
@@ -1139,11 +1371,17 @@ function startAuthBridgeServer() {
       return;
     }
 
-    let token = requestUrl.searchParams.get("bearer_token") || requestUrl.searchParams.get("token");
-    if (!token && req.method === "POST") {
+    let bearerToken = requestUrl.searchParams.get("bearer_token");
+    let signedToken = requestUrl.searchParams.get("token");
+    let state =
+      requestUrl.searchParams.get("desktop_state") || requestUrl.searchParams.get("state") || null;
+
+    if (!bearerToken && !signedToken && req.method === "POST") {
       try {
         const body = await parseJsonBody(req);
-        token = body?.bearer_token || body?.token || null;
+        bearerToken = body?.bearer_token || null;
+        signedToken = body?.token || null;
+        state = body?.desktop_state || body?.state || state;
       } catch (error) {
         res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
         res.end(error.message || "Invalid request");
@@ -1151,13 +1389,24 @@ function startAuthBridgeServer() {
       }
     }
 
-    if (!token) {
+    if (!bearerToken && !signedToken) {
       res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("Missing token");
       return;
     }
 
-    void applySessionTokenAndRefresh(token);
+    const result = await completeDesktopOAuthSignIn({
+      bearerToken,
+      signedToken,
+      state,
+      source: "auth-bridge",
+    });
+
+    if (!result.accepted) {
+      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Sign-in request was not initiated by OpenWhispr or was declined");
+      return;
+    }
 
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     res.end(
@@ -1192,14 +1441,19 @@ async function dropUnsupportedStartupHold() {
   const hotkey = manager.isUsingNativeShortcut()
     ? await manager.getSavedDictationHotkey()
     : manager.getCurrentHotkey();
-  if (!manager.supportsPushToTalk(hotkey)) {
+  const failure = manager.getHoldFailure(hotkey);
+  if (failure) {
+    if (failure.reason === "unrecognized_key") reportLinuxHotkeyRefusal(hotkey, failure.error);
     const changed = await windowManager.setActivationModeCache("tap");
     if (changed) {
+      windowManager.resetWindowsPushState();
+      windowManager.reconcileNativeKeyListeners();
       for (const browserWindow of BrowserWindow.getAllWindows()) {
         if (!browserWindow.isDestroyed()) {
           browserWindow.webContents.send("setting-updated", {
             key: "activationMode",
             value: "tap",
+            persist: false,
           });
         }
       }
@@ -1255,7 +1509,6 @@ async function startApp() {
           (id) => debugLogger.warn("Refused a catalog download from an untrusted source", { id })
         ),
       }),
-    fetch: (...args) => net.fetch(...args),
     onError: (error) =>
       debugLogger.warn("Model registry update unavailable", { error: error.message }),
   });
@@ -1268,6 +1521,14 @@ async function startApp() {
 
   // Phase 1: Core managers + IPC handlers before windows
   initializeCoreManagers();
+  installManagedNetworkGuard({
+    app,
+    session,
+    isAllowed: (url) => ipcHandlers.isProductNetworkAllowed(url),
+  });
+  await managedDevicePolicy.start();
+  const effectivePolicyReady = ipcHandlers.refreshEffectivePolicy();
+  if (managedDevicePolicy.getSnapshot().localOnly) await effectivePolicyReady;
   await environmentManager.init();
   // After any upgrade the GPU gets one fresh attempt: clear the remembered
   // failure before the whisper pre-warm below resolves its GPU backend.
@@ -1282,6 +1543,7 @@ async function startApp() {
   });
 
   await migrateCookieToBearerToken();
+  void updateManager.refreshPolicy();
   ipcHandlers.loadLocalModelPolicy();
 
   applyOpenWhisprOriginHeader(session.defaultSession);
@@ -1299,11 +1561,20 @@ async function startApp() {
         if (success) {
           environmentManager.saveActivationMode(effectiveMode);
         } else {
+          const listenerStartupFailed =
+            process.platform === "win32" &&
+            windowsKeyManager?.checkAvailability().reason === "startup_failed";
+          // The renderer optimistically saved the requested mode. A session-only
+          // Linux fallback must keep the saved Hold when a retry is refused.
+          const linuxSessionFallback =
+            process.platform === "linux" &&
+            effectiveMode !== environmentManager.getActivationMode();
           for (const browserWindow of BrowserWindow.getAllWindows()) {
             if (!browserWindow.isDestroyed()) {
               browserWindow.webContents.send("setting-updated", {
                 key: "activationMode",
                 value: effectiveMode,
+                persist: !listenerStartupFailed && !linuxSessionFallback,
               });
             }
           }
@@ -1317,11 +1588,12 @@ async function startApp() {
   });
 
   ipcMain.on("floating-icon-auto-hide-changed", (_event, enabled) => {
-    windowManager.setFloatingIconAutoHide(enabled);
-    environmentManager.saveFloatingIconAutoHide(enabled);
+    const normalized = enabled === true;
+    windowManager.setFloatingIconAutoHide(normalized);
+    environmentManager.saveFloatingIconAutoHide(normalized);
     // Relay to the floating icon window so it can react immediately
     if (windowManager.mainWindow && !windowManager.mainWindow.isDestroyed()) {
-      windowManager.mainWindow.webContents.send("floating-icon-auto-hide-changed", enabled);
+      windowManager.mainWindow.webContents.send("floating-icon-auto-hide-changed", normalized);
     }
   });
 
@@ -1331,8 +1603,11 @@ async function startApp() {
   });
 
   ipcMain.on("panel-start-position-changed", (_event, position) => {
-    windowManager.setPanelStartPosition(position);
-    environmentManager.savePanelStartPosition(position);
+    const normalized = ["bottom-right", "center", "bottom-left"].includes(position)
+      ? position
+      : "bottom-right";
+    windowManager.setPanelStartPosition(normalized);
+    environmentManager.savePanelStartPosition(normalized);
   });
 
   dockManager.init();
@@ -1341,6 +1616,11 @@ async function startApp() {
   if (process.env.NODE_ENV === "development") {
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
+
+  windowManager.onDictationStateChanged = (state, voiceAgentRequested) => {
+    ipcHandlers.dictationCleanupPrewarm.setLifecycleState(state, voiceAgentRequested);
+    trayManager?.updateTrayMenu();
+  };
 
   // Create windows FIRST so the user sees UI as soon as possible.
   // A login launch goes to the tray whatever the preference says: the user asked
@@ -1354,11 +1634,15 @@ async function startApp() {
   if (!startMinimized) {
     await windowManager.createControlPanelWindow();
   }
+  affiliateWindowReady = true;
+  await flushPendingAffiliateDeepLink();
 
   // Windows/Linux cold start delivers protocol URLs via argv (macOS uses
   // open-url); without this scan a deep link that launches the app is lost.
   const initialProtocolUrl = process.argv.find((arg) => arg.startsWith(`${OAUTH_PROTOCOL}://`));
-  if (initialProtocolUrl && handleEnterpriseAudioLink(initialProtocolUrl)) {
+  if (initialProtocolUrl && handleAffiliateDeepLink(initialProtocolUrl)) {
+    await flushPendingNoteDeepLink();
+  } else if (initialProtocolUrl && handleEnterpriseAudioLink(initialProtocolUrl)) {
     // The renderer consumes the saved setup request after settings mount.
   } else if (initialProtocolUrl && isNoteDeepLink(initialProtocolUrl)) {
     await handleNoteDeepLink(initialProtocolUrl);
@@ -1436,7 +1720,7 @@ async function startApp() {
     if (!isMeetingPress()) return;
     debugLogger.info("Meeting hotkey triggered", {}, "meeting");
     // Usually pressed mid-call: an open panel updates behind the meeting app.
-    windowManager.startManualMeeting({ activate: false });
+    windowManager.startManualMeeting({ activate: false, startSource: "hotkey" });
   };
 
   const savedMeetingKey = environmentManager.getMeetingKey?.() || "";
@@ -1483,6 +1767,7 @@ async function startApp() {
   }
 
   app.on("browser-window-focus", () => {
+    managedDevicePolicy.refreshOnFocus();
     if (googleCalendarManager) googleCalendarManager.syncOnFocus();
     if (microsoftCalendarManager) microsoftCalendarManager.syncOnFocus();
     if (appleCalendarManager) appleCalendarManager.syncOnFocus();
@@ -1490,6 +1775,7 @@ async function startApp() {
 
   const { powerMonitor } = require("electron");
   powerMonitor.on("resume", () => {
+    void managedDevicePolicy.refresh();
     if (calendarReminderScheduler) calendarReminderScheduler.onWakeFromSleep();
     if (googleCalendarManager) {
       googleCalendarManager.onWakeFromSleep();
@@ -1497,6 +1783,8 @@ async function startApp() {
     if (microsoftCalendarManager) microsoftCalendarManager.onWakeFromSleep();
     if (appleCalendarManager) appleCalendarManager.onWakeFromSleep();
     // Sleep evicts the local GPU model from VRAM; reload it once the driver settles. See #766.
+    // A GPU retry left over from the last wake would fire before then.
+    whisperManager?.cancelWakeGpuRetry();
     if (wakeRewarmTimer) clearTimeout(wakeRewarmTimer);
     wakeRewarmTimer = setTimeout(() => {
       wakeRewarmTimer = null;
@@ -1569,16 +1857,8 @@ async function startApp() {
   });
   sidecarRegistry.register("qdrant", () => semanticSearch.stop());
 
-  if (process.platform === "win32") {
-    const nircmdStatus = clipboardManager.getNircmdStatus();
-    debugLogger.debug("Windows paste tool status", nircmdStatus);
-  }
-
   trayManager.setWindows(windowManager.mainWindow, windowManager.controlPanelWindow);
   trayManager.setWindowManager(windowManager);
-  // The tray's listen item is a toggle, so it has to rebuild when dictation
-  // starts or stops.
-  windowManager.onDictationStateChanged = () => trayManager.updateTrayMenu();
   trayManager.setCreateControlPanelCallback(() => windowManager.createControlPanelWindow());
   await trayManager.createTray();
 
@@ -1613,7 +1893,7 @@ async function startApp() {
           debugLogger?.debug("[Globe] Ignored — dictation processing");
         } else if (mainWindowLive) {
           // Capture target app PID BEFORE showing the overlay
-          if (textEditMonitor) textEditMonitor.captureTargetPid();
+          const targetPidPromise = textEditMonitor?.captureTargetPid?.();
           const activationMode = windowManager.getActivationMode();
           if (activationMode === "push") {
             const now = Date.now();
@@ -1621,7 +1901,7 @@ async function startApp() {
               debugLogger?.debug("[Globe] Ignored — cooldown active");
               return;
             }
-            windowManager.showDictationPanel();
+            windowManager.showDictationPanel({ reposition: true, targetPidPromise });
             windowManager.sendPrepareDictation();
             const pressTime = now;
             globeKeyDownTime = pressTime;
@@ -1742,12 +2022,12 @@ async function startApp() {
       if (windowManager.isDictationProcessing()) return;
 
       const activationMode = windowManager.getActivationMode();
-      if (textEditMonitor) textEditMonitor.captureTargetPid();
+      const targetPidPromise = textEditMonitor?.captureTargetPid?.();
       if (activationMode === "push") {
         if (rightModActiveKey && rightModActiveKey !== modifier) return;
         const now = Date.now();
         if (now - rightModLastStopTime < POST_STOP_COOLDOWN_MS) return;
-        windowManager.showDictationPanel();
+        windowManager.showDictationPanel({ reposition: true, targetPidPromise });
         windowManager.sendPrepareDictation();
         const pressTime = now;
         rightModActiveKey = modifier;
@@ -1832,13 +2112,13 @@ async function startApp() {
       if (windowManager.isDictationProcessing()) return;
 
       const activationMode = windowManager.getActivationMode();
-      if (textEditMonitor) textEditMonitor.captureTargetPid();
+      const targetPidPromise = textEditMonitor?.captureTargetPid?.();
 
       if (activationMode === "push") {
         if (mouseButtonActiveButton && mouseButtonActiveButton !== button) return;
         const now = Date.now();
         if (now - mouseButtonLastStopTime < POST_STOP_COOLDOWN_MS) return;
-        windowManager.showDictationPanel();
+        windowManager.showDictationPanel({ reposition: true, targetPidPromise });
         windowManager.sendPrepareDictation();
         const pressTime = now;
         mouseButtonActiveButton = button;
@@ -1890,8 +2170,8 @@ async function startApp() {
     // If accessibility is missing, notify the normal control panel after the
     // protected macOS features have started. During onboarding the permissions
     // screen owns this guidance, so its event has no ControlPanel listener.
-    const checkAndNotifyAccessibility = () => {
-      if (!systemPreferences.isTrustedAccessibilityClient(false)) {
+    const checkAndNotifyAccessibility = async () => {
+      if (!(await clipboardManager.checkAccessibilityPermissions(true))) {
         debugLogger.info("[Accessibility] macOS accessibility not trusted — notifying renderers");
         if (isLiveWindow(windowManager.controlPanelWindow)) {
           windowManager.controlPanelWindow.webContents.send("accessibility-missing");
@@ -1928,10 +2208,10 @@ async function startApp() {
 
     // Allow renderer to request an accessibility check (e.g. on sign-in).
     // Also sends accessibility-missing events if untrusted.
-    ipcMain.handle("check-accessibility-trusted", () => {
-      const trusted = systemPreferences.isTrustedAccessibilityClient(false);
+    ipcMain.handle("check-accessibility-trusted", async () => {
+      const trusted = await clipboardManager.checkAccessibilityPermissions(true);
       if (!trusted) {
-        checkAndNotifyAccessibility();
+        await checkAndNotifyAccessibility();
       }
       return trusted;
     });
@@ -1978,7 +2258,7 @@ async function startApp() {
       } else if (hotkeyManager.slotHasHotkey("translation", key)) {
         windowManager.sendToggleTranslation();
       } else if (hotkeyManager.slotHasHotkey("meeting", key)) {
-        windowManager.startManualMeeting({ activate: false });
+        windowManager.startManualMeeting({ activate: false, startSource: "hotkey" });
       }
     };
 
@@ -2025,7 +2305,32 @@ async function startApp() {
       debugLogger.debug("[Push-to-Talk] Native key listener ready and listening");
     });
 
-    if (!isWindows) {
+    if (isWindows) {
+      nativeKeyManager.once("startup-failed", async () => {
+        if (windowManager.isQuitting || !isLiveWindow(windowManager.mainWindow)) return;
+        try {
+          await dropUnsupportedStartupHold();
+          const hotkey = hotkeyManager.useWindowsDictationTapFallback();
+          const notice = {
+            reason: "startup_failed",
+            hotkey,
+            message: hotkey
+              ? i18nMain.t("windows.listenerBlocked", { hotkey })
+              : i18nMain.t("windows.pttUnavailable"),
+          };
+          pendingWindowsListenerBlocked = notice;
+          for (const browserWindow of BrowserWindow.getAllWindows()) {
+            if (isLiveWindow(browserWindow)) {
+              browserWindow.webContents.send("windows-ptt-unavailable", notice);
+            }
+          }
+        } catch (error) {
+          debugLogger.warn("[Push-to-Talk] Windows hotkey fallback failed", {
+            error: error.message,
+          });
+        }
+      });
+    } else {
       nativeKeyManager.on("permission-denied", () => {
         debugLogger.warn(
           "[Push-to-Talk] Linux key listener has no permission to access input devices"
@@ -2040,6 +2345,20 @@ async function startApp() {
             browserWindow.webContents.send("linux-ptt-permission-denied");
           }
         }
+      });
+
+      // A desktop backend still owns the press and release. With evdev, keep
+      // working alternates and leave Hold only if the primary can no longer hold.
+      nativeKeyManager.on("unrecognized-key", (key) => {
+        if (!hotkeyManager.reliesOnLinuxKeyListener()) return;
+        if (windowManager.getActivationMode() !== "push") return;
+        if (!hotkeyManager.slotHasHotkey("dictation", key)) return;
+        reportLinuxHotkeyRefusal(key, hotkeyManager.getPushToTalkUnavailableReason(key));
+        dropUnsupportedStartupHold().catch((err) => {
+          debugLogger.warn("[Push-to-Talk] Leaving Hold for an unrecognized key failed", {
+            error: err.message,
+          });
+        });
       });
     }
 
@@ -2106,6 +2425,7 @@ if (gotSingleInstanceLock) {
     // Check for OAuth protocol URL in command line arguments (Windows/Linux)
     const url = commandLine.find((arg) => arg.startsWith(`${OAUTH_PROTOCOL}://`));
     if (url) {
+      if (handleAffiliateDeepLink(url)) return;
       if (handleEnterpriseAudioLink(url)) return;
       if (url.includes("upgrade-success")) {
         handleUpgradeDeepLink();
@@ -2208,9 +2528,14 @@ if (gotSingleInstanceLock) {
   app.on("before-quit", (event) => {
     if (isShuttingDown) return;
     isShuttingDown = true;
+    managedDevicePolicy?.stop();
     if (updateManager && updateManager.isQuittingForUpdate) {
       // Quit must proceed for the installer to run, so no preventDefault;
       // sidecar shutdown is best-effort (the reaper cleans up orphans on relaunch).
+      // The windows haven't closed yet, so a live meeting still ends as app-quit;
+      // a stop the exit cuts short is written from its marker at the next launch.
+      ipcHandlers?.stopMeetingStartsForQuit?.();
+      meetingAuditLog?.closeOpenSession();
       performSyncTeardown();
       sidecarRegistry.shutdownAll().catch(() => {});
       return;
@@ -2219,6 +2544,19 @@ if (gotSingleInstanceLock) {
     performSyncTeardown();
     Promise.allSettled([
       sidecarRegistry.shutdownAll(),
+      // Stop in-flight meeting starts before closing the audit log so a start
+      // finishing on quit cannot write a new session after closeOpenSession().
+      Promise.race([
+        (() => {
+          const stopStarts = ipcHandlers?.stopMeetingStartsForQuit?.();
+          return stopStarts
+            ? Promise.resolve(stopStarts)
+                .catch(() => {})
+                .then(() => meetingAuditLog?.closeOpenSession?.())
+            : meetingAuditLog?.closeOpenSession?.();
+        })(),
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ]),
       Promise.race([
         ipcHandlers?.metaActivation?.shutdown(),
         new Promise((resolve) => setTimeout(resolve, 1500)),
@@ -2232,11 +2570,15 @@ if (gotSingleInstanceLock) {
           : undefined,
         new Promise((resolve) => setTimeout(resolve, 1500)),
       ]),
-    ]).finally(() => app.exit(0));
+    ]).finally(() => {
+      ipcHandlers?._noteFilesSync?.flushSync();
+      app.exit(0);
+    });
   });
 }
 
 function performSyncTeardown() {
+  ipcHandlers?._noteFilesSync?.flushSync();
   registryLoader?.stop();
   disposeRegistryIpc?.();
   disposeRegistryIpc = null;
@@ -2244,6 +2586,7 @@ function performSyncTeardown() {
     clearTimeout(wakeRewarmTimer);
     wakeRewarmTimer = null;
   }
+  whisperManager?.cancelWakeGpuRetry();
   clearPendingNoteDeepLink();
   if (authBridgeServer) {
     authBridgeServer.close();

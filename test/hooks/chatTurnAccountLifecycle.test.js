@@ -59,17 +59,13 @@ test("auth reconciliation prepares chat ownership before changing main's account
       prepareChatAccountScope: () => calls.push("chat prepared"),
     }),
     assertAuthGenerationCurrent: async () => {},
-    getAuthRequestContextSnapshot: () => ({ observedGeneration: 4 }),
-    window: {
-      electronAPI: {
-        setActiveAccountScope: async () => {
-          calls.push("scope changed");
-          return { success: false };
-        },
-      },
+    isCurrent: () => true,
+    requestActiveAccountScope: async () => {
+      calls.push("scope changed");
+      return { success: false };
     },
     resolvedUserId: "bob",
-    boundGeneration: 4,
+    scopeGeneration: 4,
   };
   const run = vm.runInNewContext(ts.transpile(`(${runSource})`), context);
   await assert.rejects(run());
@@ -126,7 +122,7 @@ for (const [file, anchor, first] of [
   [
     "src/components/AcceptInvitationModal.tsx",
     "async function handleSwitchAccount",
-    "stopRecording()",
+    "stopRecording(",
   ],
 ]) {
   test(`chat stops before ${first} after ${anchor}`, () => {

@@ -1,5 +1,5 @@
 import { useRegistryVersion } from "../../hooks/useRegistryVersion";
-import { useCallback } from "react";
+import { useCallback, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useTranslation } from "react-i18next";
 import { Cloud, Key, Cpu, Network, Building2, ShieldCheck, AlertTriangle } from "../icons";
@@ -30,7 +30,11 @@ import { enterpriseProviderName } from "../../models/ModelRegistry";
 import { AUTO_REASONING_EFFORT, isReasoningEffortSupported } from "../../models/reasoningEffort";
 import { selectableReasoningEffort } from "../../services/ai/chatRequestBody";
 import { offersThinkingToggle } from "../../services/ai/thinkingSuppression";
-import { useManagedScopeResolution } from "../../stores/enterpriseIdentityStore";
+import {
+  setManagedAnthropicModel,
+  useManagedScopeResolution,
+} from "../../stores/enterpriseIdentityStore";
+import { requiresManagedAnthropic } from "../../stores/policyRules";
 import { modeSwitchPatch } from "../../utils/llmModeSwitch";
 import { requestSignIn } from "../../utils/requestSignIn";
 import TestConnectionButton from "../TestConnectionButton";
@@ -42,6 +46,8 @@ const AUTO_REASONING_EFFORT_VALUE = "__auto__";
 
 interface InferenceConfigEditorProps {
   scope: InferenceScope;
+  selectedLabel?: string;
+  localPickerRef?: RefObject<HTMLDivElement | null>;
   onModeChange?: (mode: InferenceMode) => void;
   /** Restrict the selectable modes (e.g. vision override offers cloud/BYOK only). */
   allowedModes?: InferenceMode[];
@@ -51,6 +57,8 @@ export default function InferenceConfigEditor({
   scope,
   onModeChange,
   allowedModes,
+  selectedLabel,
+  localPickerRef,
 }: InferenceConfigEditorProps) {
   useRegistryVersion();
   const { t } = useTranslation();
@@ -73,6 +81,9 @@ export default function InferenceConfigEditor({
   const setEnterpriseSetupMode = useSettingsStore((s) => s.setEnterpriseSetupMode);
   const managed = useManagedScopeResolution(scope, enterpriseSetupMode);
   const managedAvailable = useManagedScopeResolution(scope, "managed");
+  // Under an Anthropic-only policy personal setup has nothing to run on.
+  const personalSetupBlocked =
+    policyState.status === "managed" && requiresManagedAnthropic(policyState.policy?.llm);
 
   const { modes, effectiveMode, isModeAllowed } = usePolicyModeOptions<InferenceModeOption>(
     (
@@ -162,10 +173,17 @@ export default function InferenceConfigEditor({
       setReasoningMode={setMode}
       mode={mode}
       modelNeeds={definition.modelNeeds}
+      scope={scope}
     />
   );
 
-  const showThinkingToggle = offersThinkingToggle(effectiveMode, config.provider, config.model);
+  // Chat streams Anthropic through the AI SDK, which sends no `thinking`.
+  const chatSendsNoThinking =
+    scope === "chatIntelligence" &&
+    effectiveMode === "providers" &&
+    config.provider === "anthropic";
+  const showThinkingToggle =
+    !chatSendsNoThinking && offersThinkingToggle(effectiveMode, config.provider, config.model);
 
   const effortCapability =
     effectiveMode === "providers"
@@ -174,14 +192,14 @@ export default function InferenceConfigEditor({
 
   if (managed.kind === "error") {
     return (
-      <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3" role="alert">
+      <div className="rounded-lg border border-red-solid/30 bg-red-solid/5 p-3" role="alert">
         <div className="flex items-start gap-2">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-solid" />
           <div>
             <p className="text-sm font-medium">
               {t("settingsPage.aiModels.managedEnterprise.errorTitle")}
             </p>
-            <p className="mt-0.5 text-xs text-muted-foreground">
+            <p className="mt-0.5 text-xs text-secondary">
               {managed.messageKey ? t(managed.messageKey) : managed.message}
             </p>
           </div>
@@ -192,42 +210,68 @@ export default function InferenceConfigEditor({
 
   if (managed.kind === "managed") {
     return (
-      <div className="space-y-3 rounded-lg border border-primary/20 bg-primary/[0.03] p-3">
+      <div className="space-y-3 rounded-lg border border-brand-solid/20 bg-brand-solid/[0.03] p-3">
         <div className="flex items-start gap-2.5">
-          <div className="rounded-md bg-primary/10 p-1.5 text-primary">
+          <div className="rounded-md bg-brand-solid/10 p-1.5 text-brand-solid">
             <ShieldCheck className="h-4 w-4" />
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium">
               {t("settingsPage.aiModels.managedEnterprise.title")}
             </p>
-            <p className="mt-0.5 text-xs text-muted-foreground">
+            <p className="mt-0.5 text-xs text-secondary">
               {enterpriseProviderName(managed.provider)} ·{" "}
               <span className="font-mono">{managed.model}</span>
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">
+            <p className="mt-1 text-xs text-secondary">
               {t("settingsPage.aiModels.managedEnterprise.description")}
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-3">
-          <TestConnectionButton
-            provider={managed.provider}
-            getConfig={() => ({
-              ...getEnterpriseCallSettings(managed.provider, scope),
-              model: managed.model,
-            })}
-          />
-          {managed.mode !== "managed_required" && managed.allowManualSetup && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setEnterpriseSetupMode("manual")}
+        <div className="flex flex-wrap items-center gap-2 border-t border-default/70 pt-3">
+          {managed.provider === "anthropic" ? (
+            <Select
+              value={managed.model}
+              onValueChange={(model) => {
+                try {
+                  setManagedAnthropicModel(scope, model);
+                } catch {
+                  // A background refresh removed this model while the picker was open.
+                }
+              }}
             >
-              {t("settingsPage.aiModels.managedEnterprise.usePersonalSetup")}
-            </Button>
+              <SelectTrigger aria-label={t("common.model")}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {managed.record.config.allowedModels?.map((model) => (
+                  <SelectItem key={model} value={model}>
+                    {model}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <TestConnectionButton
+              provider={managed.provider}
+              getConfig={() => ({
+                ...getEnterpriseCallSettings(managed.provider, scope),
+                model: managed.model,
+              })}
+            />
           )}
+          {managed.mode !== "managed_required" &&
+            managed.allowManualSetup &&
+            !personalSetupBlocked && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setEnterpriseSetupMode("manual")}
+              >
+                {t("settingsPage.aiModels.managedEnterprise.usePersonalSetup")}
+              </Button>
+            )}
         </div>
       </div>
     );
@@ -236,12 +280,12 @@ export default function InferenceConfigEditor({
   return (
     <div className="space-y-3">
       {enterpriseSetupMode === "manual" && managedAvailable.kind === "managed" && (
-        <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 p-3">
+        <div className="flex items-center justify-between gap-3 rounded-lg border bg-surface-secondary/30 p-3">
           <div className="min-w-0">
             <p className="text-sm font-medium">
               {t("settingsPage.aiModels.managedEnterprise.availableTitle")}
             </p>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-secondary">
               {t("settingsPage.aiModels.managedEnterprise.availableDescription", {
                 provider: enterpriseProviderName(managedAvailable.provider),
               })}
@@ -261,13 +305,26 @@ export default function InferenceConfigEditor({
       {modes.length > 1 && (
         <InferenceModeSelector
           modes={modes}
+          selectedLabel={selectedLabel}
           activeMode={effectiveMode}
           onSelect={handleModeSelect}
         />
       )}
 
       {effectiveMode === "providers" && renderModelSelector("cloud")}
-      {effectiveMode === "local" && renderModelSelector("local")}
+      {effectiveMode === "local" &&
+        (localPickerRef ? (
+          <div
+            ref={localPickerRef}
+            tabIndex={-1}
+            role="group"
+            aria-label={t("models.policy.chooseModel")}
+          >
+            {renderModelSelector("local")}
+          </div>
+        ) : (
+          renderModelSelector("local")
+        ))}
 
       {effectiveMode === "self-hosted" && (
         <OpenAICompatiblePanel
@@ -279,9 +336,7 @@ export default function InferenceConfigEditor({
           setModel={setModel}
           baseUrlPlaceholder="http://192.168.1.126:11434/v1"
           helpExamples={
-            <p className="text-xs text-muted-foreground">
-              {t("reasoning.selfHosted.endpointHelp")}
-            </p>
+            <p className="text-xs text-secondary">{t("reasoning.selfHosted.endpointHelp")}</p>
           }
         />
       )}
@@ -289,10 +344,10 @@ export default function InferenceConfigEditor({
       {showThinkingToggle && (
         <div className="flex items-start justify-between gap-3 pt-1">
           <div className="flex-1 min-w-0">
-            <h4 className="text-sm font-medium text-foreground">
+            <h4 className="text-sm font-medium text-primary">
               {t("reasoning.disableThinking.label")}
             </h4>
-            <p className="text-xs text-muted-foreground">{t("reasoning.disableThinking.help")}</p>
+            <p className="text-xs text-secondary">{t("reasoning.disableThinking.help")}</p>
           </div>
           <Toggle checked={config.disableThinking} onChange={setField("disableThinking")} />
         </div>
@@ -301,8 +356,8 @@ export default function InferenceConfigEditor({
       {effortCapability && (
         <div className="flex items-start justify-between gap-3 pt-1">
           <div className="flex-1 min-w-0">
-            <h4 className="text-sm font-medium text-foreground">{t("reasoning.effort.title")}</h4>
-            <p className="text-xs text-muted-foreground">
+            <h4 className="text-sm font-medium text-primary">{t("reasoning.effort.title")}</h4>
+            <p className="text-xs text-secondary">
               {effortCapability.defaultValue
                 ? t("reasoning.effort.descriptionWithDefault", {
                     value: t(`reasoning.effort.options.${effortCapability.defaultValue}`),
@@ -349,10 +404,10 @@ export default function InferenceConfigEditor({
       {effectiveMode === "local" && (
         <div className="flex items-start justify-between gap-3 pt-1">
           <div className="flex-1 min-w-0">
-            <h4 className="text-sm font-medium text-foreground">
+            <h4 className="text-sm font-medium text-primary">
               {t("reasoning.keepModelLoaded.label")}
             </h4>
-            <p className="text-xs text-muted-foreground">{t("reasoning.keepModelLoaded.help")}</p>
+            <p className="text-xs text-secondary">{t("reasoning.keepModelLoaded.help")}</p>
           </div>
           <Toggle checked={keepLocalModelLoaded} onChange={setKeepLocalModelLoaded} />
         </div>

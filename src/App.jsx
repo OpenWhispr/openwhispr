@@ -6,6 +6,7 @@ import { useHotkey } from "./hooks/useHotkey";
 import { formatHotkeyListLabel } from "./utils/hotkeys";
 import { useWindowDrag } from "./hooks/useWindowDrag";
 import { useLinuxPillInteractivity } from "./hooks/useLinuxPillInteractivity";
+import { useWindowsPillShape } from "./hooks/useWindowsPillShape";
 import { useAudioRecording } from "./hooks/useAudioRecording";
 import { useOnboardingAssistantDemo } from "./hooks/useOnboardingAssistantDemo";
 import { useLiveTranscriptPanel } from "./hooks/useLiveTranscriptPanel";
@@ -321,6 +322,22 @@ export default function App() {
     [refuse]
   );
 
+  // A meeting start that stopped another note's recording names that note here,
+  // over the call the user just joined.
+  useEffect(
+    () =>
+      window.electronAPI?.onMeetingRecordingSwitched?.((stoppedTitle) => {
+        void window.electronAPI?.showDictationPanel?.();
+        toast({
+          title: stoppedTitle
+            ? t("notes.meeting.recordingSwitched", { title: stoppedTitle })
+            : t("notes.meeting.recordingSwitchedUntitled"),
+          variant: "default",
+        });
+      }),
+    [toast, t]
+  );
+
   // Auto-hide the floating icon when idle (setting enabled or dictation cycle completed)
   useEffect(() => {
     let hideTimeout;
@@ -333,9 +350,11 @@ export default function App() {
       !dictationErrorPillHandoffActive &&
       !liveTranscript.mounted
     ) {
-      // Delay briefly so processing can start after recording stops without a flash
+      // Delay briefly so processing can start after recording stops without a flash.
+      // onlyIfIdle prevents a stale timer firing across IPC from hiding a newly
+      // started dictation.
       hideTimeout = setTimeout(() => {
-        window.electronAPI?.hideWindow?.();
+        window.electronAPI?.hideWindow?.({ onlyIfIdle: true });
       }, 500);
     } else if (!floatingIconAutoHide && prevAutoHideRef.current) {
       window.electronAPI?.showDictationPanel?.();
@@ -482,11 +501,13 @@ export default function App() {
   // masked shrink back from the Live Transcript panel.
   const pillVisuallySuppressed = dictationErrorSuppressesPill || panelReturnResizeActive;
 
-  useLinuxPillInteractivity({
+  const pillWindowShape = {
     pillRef: pillPresenceRef,
     captureWindow: isCommandMenuOpen || toastCount > 0 || panelMounted || isDragging,
     pillInteractive: pillIsInteractive && !pillVisuallySuppressed,
-  });
+  };
+  useLinuxPillInteractivity(pillWindowShape);
+  useWindowsPillShape(pillWindowShape);
 
   return (
     <div className="dictation-window">

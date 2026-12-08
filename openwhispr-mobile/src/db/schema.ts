@@ -63,6 +63,7 @@ export const folders = sqliteTable('folders', {
   isDefault: integer('is_default').default(0),
   sortOrder: integer('sort_order').default(0),
   clientFolderId: text('client_folder_id'),
+  privateWorkspaceId: text('private_workspace_id'),
   remoteId: text('remote_id'),
   deletedAt: text('deleted_at'),
   pendingSync: integer('pending_sync').notNull().default(0),
@@ -96,6 +97,9 @@ export const notes = sqliteTable('notes', {
   pendingSync: integer('pending_sync').notNull().default(0),
   isPrivate: integer('is_private').notNull().default(0),
   spaceId: integer('space_id').references(() => spaces.id),
+  // The workspace whose Private the server files this note in (CloudNote.private_workspace_id).
+  // A note in a folder follows its folder's placement; this places one that has no folder.
+  privateWorkspaceId: text('private_workspace_id'),
   // The note's owner (CloudNote.user_id) — who created it, not who last edited
   // it. NULL until a cloud pull or push response fills it.
   ownerUserId: text('owner_user_id'),
@@ -252,6 +256,8 @@ export const googleCalendarAccounts = sqliteTable(
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
     googleSubject: text('google_subject').notNull(),
+    credentialRef: text('credential_ref'),
+    ownerUserId: text('owner_user_id'),
     email: text('email'),
     displayName: text('display_name'),
     grantedScopes: text('granted_scopes'),
@@ -265,7 +271,12 @@ export const googleCalendarAccounts = sqliteTable(
     createdAt: text('created_at').default(sql`(datetime('now'))`),
     updatedAt: text('updated_at').default(sql`(datetime('now'))`),
   },
-  (table) => [uniqueIndex('idx_google_calendar_accounts_subject').on(table.googleSubject)],
+  (table) => [
+    uniqueIndex('idx_google_calendar_accounts_owner_subject').on(
+      table.ownerUserId,
+      table.googleSubject,
+    ),
+  ],
 );
 
 export const googleCalendars = sqliteTable(
@@ -336,6 +347,10 @@ export const googleCalendarEvents = sqliteTable(
     attendeesJson: text('attendees_json'),
     updated: text('updated'),
     htmlLink: text('html_link'),
+    // Google's eventType ('default', 'focusTime', 'outOfOffice', …) and transparency ('opaque',
+    // 'transparent'). Null on rows synced before they were kept; those count as meetings.
+    eventType: text('event_type'),
+    transparency: text('transparency'),
     createdAt: text('created_at').default(sql`(datetime('now'))`),
     updatedAt: text('updated_at').default(sql`(datetime('now'))`),
   },

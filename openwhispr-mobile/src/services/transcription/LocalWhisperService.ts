@@ -1,6 +1,11 @@
 import { initWhisper, type WhisperContext } from 'whisper.rn';
 import * as FileSystem from 'expo-file-system/legacy';
 import { TranscriptionResponse } from '../../types';
+import { refreshKeyboardEngine } from './keyboardEngineRefresh';
+
+// whisper.rn skips an empty language and whisper.cpp then decodes as English; 'auto' is the
+// only value that turns language detection on.
+const WHISPER_AUTO_LANGUAGE = 'auto';
 
 export interface LocalModelInfo {
   name: string;
@@ -74,9 +79,9 @@ export class LocalWhisperService {
     await this.initializeModel(modelPath);
   }
 
-  private static preferredModelsForLanguage(language = 'en'): string[] {
-    const normalized = language.trim().toLowerCase();
-    if (!normalized || normalized === 'auto') {
+  private static preferredModelsForLanguage(language?: string): string[] {
+    const normalized = (language ?? '').trim().toLowerCase();
+    if (!normalized || normalized === WHISPER_AUTO_LANGUAGE) {
       return ['base', 'tiny'];
     }
     if (normalized.startsWith('en')) {
@@ -85,7 +90,7 @@ export class LocalWhisperService {
     return ['base', 'tiny'];
   }
 
-  static async getRecommendedModelForLanguage(language = 'en'): Promise<string> {
+  static async getRecommendedModelForLanguage(language?: string): Promise<string> {
     const preferredModels = this.preferredModelsForLanguage(language);
     const availableModels = await this.getAvailableModels();
     return (
@@ -95,7 +100,7 @@ export class LocalWhisperService {
     );
   }
 
-  static async prepareForLanguage(language = 'en'): Promise<void> {
+  static async prepareForLanguage(language?: string): Promise<void> {
     const modelName = await this.getRecommendedModelForLanguage(language);
     const models = await this.getAvailableModels();
     const model = models.find((candidate) => candidate.name === modelName);
@@ -108,27 +113,20 @@ export class LocalWhisperService {
 
   static async transcribe(
     audioUri: string,
-    options:
-      | { modelName?: string; language?: string; wordTimestamps?: boolean; prompt?: string }
-      | string = {},
-    language: string = 'en',
+    options: {
+      modelName?: string;
+      language?: string;
+      wordTimestamps?: boolean;
+      prompt?: string;
+    } = {},
   ): Promise<TranscriptionResponse> {
-    // Back-compat: existing callers pass (uri, modelName, language) positionally.
-    const opts =
-      typeof options === 'string'
-        ? {
-            modelName: options,
-            language,
-            wordTimestamps: false,
-            prompt: undefined as string | undefined,
-          }
-        : {
-            modelName: options.modelName ?? 'base',
-            language: options.language ?? language,
-            wordTimestamps: options.wordTimestamps ?? false,
-            prompt: options.prompt,
-          };
-    const modelName = opts.modelName;
+    const modelName = options.modelName ?? 'base';
+    const opts = {
+      // An English-only model has no language tokens, so detection would only add an encoder pass.
+      language: options.language ?? (modelName.endsWith('.en') ? 'en' : WHISPER_AUTO_LANGUAGE),
+      wordTimestamps: options.wordTimestamps ?? false,
+      prompt: options.prompt,
+    };
 
     if (!this.isAvailable()) {
       throw new Error(
@@ -285,6 +283,7 @@ export class LocalWhisperService {
         this.activeModelDownloads.delete(modelName);
       }
     }
+    refreshKeyboardEngine();
   }
 
   static async cancelModelDownload(modelName: string): Promise<void> {
@@ -313,6 +312,7 @@ export class LocalWhisperService {
     }
 
     await FileSystem.deleteAsync(model.path, { idempotent: true });
+    refreshKeyboardEngine();
   }
 
   static getRecommendedModel(): string {

@@ -1,8 +1,7 @@
 const { parseEventTime } = require("../calendarAvailability");
-const { isValidEmailAddress } = require("./emailCompose");
+const { isContactEmailAddress } = require("./emailCompose");
 
-// Rooms, resources, groups and holiday calendars Google lists as attendees.
-const NON_PERSON_ADDRESS = /@(?:[^@]+\.)?calendar\.google\.com$/i;
+const { NON_PERSON_CALENDAR_ADDRESS } = require("../eventAttendees");
 
 // Spoken names arrive without punctuation: "jean luc" for Jean-Luc, "obrien"
 // or "o brien" for O'Brien, "gabe torres" for gabe.torres@.
@@ -45,7 +44,9 @@ function excludedAddresses({ meetings = [], excludedEmails = [] }) {
 }
 
 function isPersonAddress(email) {
-  return typeof email === "string" && email.includes("@") && !NON_PERSON_ADDRESS.test(email);
+  return (
+    typeof email === "string" && email.includes("@") && !NON_PERSON_CALENDAR_ADDRESS.test(email)
+  );
 }
 
 // A display name is one line of plain text for the model's attendee list.
@@ -86,7 +87,7 @@ function personAttendees(sources, attendees, { organizerEmail = null } = {}) {
   for (const attendee of all) {
     if (!attendee || attendee.self === true || attendee.resource === true) continue;
     const email = typeof attendee.email === "string" ? attendee.email.trim() : "";
-    if (!isPersonAddress(email) || !isValidEmailAddress(email)) continue;
+    if (!isPersonAddress(email) || !isContactEmailAddress(email)) continue;
     const key = email.toLowerCase();
     if (excluded.has(key) || seen.has(key)) continue;
     seen.add(key);
@@ -136,7 +137,7 @@ function createNoteAttendeesLookup({
         ],
       },
       [...participants, ...speakers],
-      { organizerEmail: calendarEvent?.organizer_email ?? null }
+      { organizerEmail: calendarEvent?.organizer_self ? null : calendarEvent?.organizer_email }
     );
   };
 }

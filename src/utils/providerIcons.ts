@@ -1,9 +1,11 @@
 import orukIcon from "@/assets/icons/providers/oruk.webp";
+import openwhisprIcon from "@/assets/logo.svg";
 import openaiIcon from "@/assets/icons/providers/openai.svg";
 import anthropicIcon from "@/assets/icons/providers/anthropic.svg";
 import geminiIcon from "@/assets/icons/providers/gemini.svg";
 import llamaIcon from "@/assets/icons/providers/llama.svg";
 import mistralIcon from "@/assets/icons/providers/mistral.svg";
+import sarvamIcon from "@/assets/icons/providers/sarvam.svg";
 import qwenIcon from "@/assets/icons/providers/qwen.svg";
 import groqIcon from "@/assets/icons/providers/groq.svg";
 // The square brand tile (green field, white mark) rather than the bare eye: the
@@ -23,8 +25,14 @@ import openrouterIcon from "@/assets/icons/providers/openrouter.svg";
 import tinfoilIcon from "@/assets/icons/providers/tinfoil.svg";
 import deepgramIcon from "@/assets/icons/providers/deepgram.svg";
 import assemblyaiIcon from "@/assets/icons/providers/assemblyai.svg";
+// The square ZM mark rather than the wordmark, which is too wide to read in a
+// square icon slot. PNG because the mark is raster art.
+import zoomScribeIcon from "@/assets/icons/providers/zoom.png";
+import elevenlabsIcon from "@/assets/icons/providers/elevenlabs.svg";
 
 export const PROVIDER_ICONS: Record<string, string> = {
+  openwhispr: openwhisprIcon,
+  "openwhispr-local": openwhisprIcon,
   oruk: orukIcon,
   openai: openaiIcon,
   whisper: openaiIcon,
@@ -32,6 +40,7 @@ export const PROVIDER_ICONS: Record<string, string> = {
   gemini: geminiIcon,
   llama: llamaIcon,
   mistral: mistralIcon,
+  sarvam: sarvamIcon,
   qwen: qwenIcon,
   groq: groqIcon,
   nvidia: nvidiaIcon,
@@ -48,6 +57,8 @@ export const PROVIDER_ICONS: Record<string, string> = {
   tinfoil: tinfoilIcon,
   deepgram: deepgramIcon,
   assemblyai: assemblyaiIcon,
+  zoom: zoomScribeIcon,
+  elevenlabs: elevenlabsIcon,
 };
 
 export function getProviderIcon(provider: string): string | undefined {
@@ -65,6 +76,8 @@ export const MONOCHROME_PROVIDERS = [
   "openrouter",
   "tinfoil",
   "assemblyai",
+  "elevenlabs",
+  "sarvam",
 ] as const;
 
 export function isMonochromeProvider(provider: string): boolean {

@@ -17,7 +17,7 @@ export const TRANSCRIPTION_AUDIO_CONSTRAINTS = Object.freeze({
 // Chromium lists the Windows default input twice ("default" and the
 // "communications" role alias) under the device's own label. They are aliases,
 // not candidates: matching them makes every Windows mic tie with itself.
-const CHROMIUM_ALIAS_DEVICE_IDS = new Set(["default", "communications"]);
+export const CHROMIUM_ALIAS_DEVICE_IDS = new Set(["default", "communications"]);
 
 export function getMicrophoneSelectionMode(settings = {}) {
   if (MICROPHONE_SELECTION_MODES.includes(settings.microphoneSelectionMode)) {
@@ -33,7 +33,7 @@ export function normalizeMicrophoneLabel(label = "") {
   return String(label)
     .normalize("NFKC")
     .replace(/^\s*(?:default|communications)\s*-\s*/i, "")
-    .replace(/\s*\((?:built[ -]?in|default)\)\s*$/i, "")
+    .replace(/\s*\((?:built[ -]?in|default|bluetooth)\)\s*$/i, "")
     .replace(/\s+/g, " ")
     .trim()
     .toLocaleLowerCase();

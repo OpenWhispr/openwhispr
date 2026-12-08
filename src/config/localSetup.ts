@@ -19,6 +19,7 @@ import { getASRModelOrganization } from "../helpers/localASROrganization";
 import { formatBytes, spaceSizeUnit } from "../utils/formatBytes";
 import modelRegistryData from "../models/modelRegistryData.json" with { type: "json" };
 import { registryData } from "../models/registryData.js";
+import { parakeetDownloadSpace } from "../models/parakeetDownload";
 import languageRegistry from "./languageRegistry.json" with { type: "json" };
 import localSetupTableData from "../models/localSetupTable.json" with { type: "json" };
 
@@ -32,7 +33,7 @@ export type MachineType =
   | "mac-16-plus" // the cautious row for unread chips
   | `mac-m${number}` // base chip, e.g. "mac-m4"
   | `mac-m${number}-${"pro" | "max"}`; // e.g. "mac-m4-pro"; an Ultra takes its Max row
-export type LanguageGroup = "english" | "european" | "hindi" | "other";
+export type LanguageGroup = "english" | "european" | "hindi" | "cohere" | "other";
 export interface LocalSetupDownload {
   kind: LocalSetupDownloadKind;
   id: string;
@@ -42,12 +43,13 @@ export type LocalSetupLine =
   | { key: "requiredByOrganization" }
   | { key: "organizationModelsUnrunnable" }
   | { key: "notEnoughMemory"; model: string; neededGb: number; haveGb: number }
-  | { key: "memoryUnread"; model: string; neededGb: number };
+  | { key: "memoryUnread"; model: string; neededGb: number }
+  | { key: "languageNotLocal"; languages: string[] };
 export interface LocalSetupRow {
   id: LocalSetupRowId;
   modelId: string;
-  modelName: string; // registry name, e.g. "Parakeet Unified EN 0.6B"
-  providerIcon: string; // ProviderIcon id: "nvidia" | "oruk" | "openai" | "qwen"
+  modelName: string; // registry name, e.g. "Ribbon 1"
+  providerIcon: string; // ProviderIcon id: "openwhispr" | "openwhispr-local" | "nvidia" | "oruk" | "openai" | "qwen"
   download: LocalSetupDownload;
   label: LocalSetupLabel | null; // null only for an organisation-required model
   /** organization: dictation only, when no model the allow-list approves runs on this computer. */
@@ -213,19 +215,32 @@ const whisperLanguages = new Set(
 const europeanLanguages = new Set(
   parakeetModels[table.models.dictation.european]?.supportedLanguages ?? []
 );
+const cohereLanguages = new Set(
+  parakeetModels[table.models.dictation.cohere]?.supportedLanguages ?? []
+);
 
-function languageGroup(languages: string[]): LanguageGroup {
-  const known = (code: string): boolean =>
-    europeanLanguages.has(code) || code === "hi" || whisperLanguages.has(code);
+const transcribedLocally = (code: string): boolean =>
+  europeanLanguages.has(code) ||
+  cohereLanguages.has(code) ||
+  code === "hi" ||
+  whisperLanguages.has(code);
+
+// onnxruntime-node ships no darwin/x64 prebuilt binding since 1.24.
+function isCohereOnnxSupported(profile: ComputerProfile): boolean {
+  return !(profile.platform === "darwin" && profile.arch === "x64");
+}
+
+function languageGroup(languages: string[], cohereSupported: boolean): LanguageGroup {
   // No language at all reads as English. One no local model knows goes to Whisper,
   // which detects the language rather than forcing another model's onto it, even
   // beside languages a narrower model covers (a guest on en-IN and bn-IN).
-  if (!languages.every(known)) return "other";
+  if (!languages.every(transcribedLocally)) return "other";
   if (languages.every((code) => code === "en")) return "english";
   if (languages.includes("hi") && languages.every((code) => code === "hi" || code === "en")) {
     return "hindi";
   }
   if (languages.every((code) => europeanLanguages.has(code))) return "european";
+  if (cohereSupported && languages.every((code) => cohereLanguages.has(code))) return "cohere";
   return "other";
 }
 
@@ -234,7 +249,9 @@ export function pickDictationModel(
   profile: ComputerProfile
 ): { modelId: string; group: LanguageGroup | "olderMac" } {
   const group =
-    profile.parakeetSupported === false ? "olderMac" : languageGroup(normalizeLanguages(languages));
+    profile.parakeetSupported === false
+      ? "olderMac"
+      : languageGroup(normalizeLanguages(languages), isCohereOnnxSupported(profile));
   return { modelId: table.models.dictation[group], group };
 }
 
@@ -285,7 +302,23 @@ function dictationRow(
   }
   const { modelId, group } = pickDictationModel(languages, profile);
   const entry = group === "olderMac" ? table.olderMacDictation : machine.dictation[group];
-  return { ...speechRowBase(modelId), label: entry.label, line: null };
+  // Only cloud providers such as Sarvam transcribe these, so the row says so.
+  const notLocal = normalizeLanguages(languages).filter((code) => !transcribedLocally(code));
+  return {
+    ...speechRowBase(modelId),
+    label: entry.label,
+    line: notLocal.length > 0 ? { key: "languageNotLocal", languages: notLocal } : null,
+  };
+}
+
+function isSpeechModelSupportedOnProfile(id: string, profile: ComputerProfile): boolean {
+  const parakeet = registryData.parakeetModels[id] as { modelType?: string } | undefined;
+  if (!parakeet) return Boolean(registryData.whisperModels[id]);
+  if (profile.parakeetSupported === false) return false;
+  if (parakeet.modelType === "cohere-transcribe-v2" && !isCohereOnnxSupported(profile)) {
+    return false;
+  }
+  return true;
 }
 
 /** The first model an allow-list approves that this computer can run, for these languages if one fits. */
@@ -295,8 +328,7 @@ function firstApprovedSpeechModel(
   languages: string[]
 ): string | undefined {
   const runnable = (allowedLocalModelIds(policy, "transcription") ?? []).filter(
-    (id) =>
-      speechInfo(id) && !(registryData.parakeetModels[id] && profile.parakeetSupported === false)
+    (id) => speechInfo(id) && isSpeechModelSupportedOnProfile(id, profile)
   );
   const fitsLanguages = (id: string): boolean => {
     const supported = speechInfo(id)?.supportedLanguages;
@@ -458,7 +490,14 @@ export function localSetupRequiredBytes(
   items: LocalSetupDownload[],
   factors: LocalSetupFactors
 ): number {
-  return items.reduce((sum, item) => sum + item.bytes * (factors[item.kind] ?? 1), 0);
+  return items.reduce((sum, item) => {
+    const factor = factors[item.kind] ?? 1;
+    const bytes =
+      item.kind === "parakeet"
+        ? parakeetDownloadSpace(item.bytes, registryData.parakeetModels[item.id]?.modelType, factor)
+        : item.bytes * factor;
+    return sum + bytes;
+  }, 0);
 }
 
 // Turned off in this order until the downloads fit (design §4.5).

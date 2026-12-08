@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, Modal, Platform } from 'react-native';
+import { AccessibilityInfo, Alert, Modal, Platform, StyleSheet } from 'react-native';
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import NoteEditorScreen from '@/screens/NoteEditorScreen';
 import { ReasoningService } from '@/services/reasoning/ReasoningService';
@@ -10,6 +10,7 @@ import { makeContentHash } from '@/lib/utils';
 import { clearLocalReasoningReadinessCache, LocalReasoningError } from '@/lib/localReasoning';
 import { extractCorrections } from '@/lib/correctionLearner';
 import type { Action, Note, Segment, Speaker, SpeakerProfile } from '@/data/types';
+import type { PrivateWorkspace } from '@/lib/privateWorkspaces';
 import type { Folder, Space } from '@/data';
 import type { UserConfig } from '@/types';
 
@@ -39,6 +40,7 @@ const mockNotesState = {
   updateNote: mockUpdateNote,
   deleteNote: mockDeleteNote,
   retryMeetingTranscription: mockRetryMeetingTranscription,
+  isMeetingAwaitingConnection: jest.fn(async (_noteId: number) => false),
   getNoteById: jest.fn((id: number) => (mockNote?.id === id ? mockNote : null)),
   getNoteSegments: jest.fn(() => mockSegments),
   getNoteSpeakers: jest.fn(() => mockSpeakers),
@@ -58,6 +60,10 @@ const mockNotesState = {
   moveNoteToSpace: jest.fn(),
   createFolder: jest.fn(),
   getSpaceFolders: jest.fn(() => [] as Folder[]),
+  getAllPrivateFolders: jest.fn((): Folder[] => mockNotesState.folders),
+  privateWorkspaces: [] as PrivateWorkspace[],
+  activePrivateWorkspaceId: null as string | null,
+  defaultPrivateWorkspaceId: null as string | null,
   voiceProfiles: [] as SpeakerProfile[],
   meetingSpeakerEmbeddingsByNoteId: {} as Record<number, Record<string, number[]>>,
   claimSpeakerAsMe: mockClaimSpeakerAsMe,
@@ -88,10 +94,28 @@ const mockDictionaryState = {
 };
 
 jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: require('react-native').View,
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
 
 const mockPush = jest.fn();
+// Which note the running meeting is recording into, set per test.
+const mockMeetingSession: { liveNoteId: number | null; open: boolean } = {
+  liveNoteId: null,
+  open: false,
+};
+jest.mock('@/components/notes/liveMeetingNote', () => ({
+  useLiveMeetingNoteId: () => mockMeetingSession.liveNoteId,
+  useMeetingOpen: () => mockMeetingSession.open,
+}));
+let mockLeaseHeld = false;
+jest.mock('@/lib/captureLease', () => ({ isCaptureLeaseHeld: () => mockLeaseHeld }));
+const mockSafeHaptics = jest.fn();
+jest.mock('@/lib/utils', () => ({
+  ...jest.requireActual<typeof import('@/lib/utils')>('@/lib/utils'),
+  safeHaptics: (...args: unknown[]) => mockSafeHaptics(...args),
+}));
+
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => ({ id: mockRouteNoteId }),
   useRouter: () => ({
@@ -163,14 +187,15 @@ jest.mock('@/store/useUsageStore', () => {
   return { useUsageStore };
 });
 
+const mockDictation = {
+  isRecording: false,
+  isProcessing: false,
+  currentText: '',
+  startRecording: jest.fn(),
+  stopRecording: jest.fn(async () => undefined),
+};
 jest.mock('@/hooks/useAudioRecording', () => ({
-  useAudioRecording: () => ({
-    isRecording: false,
-    isProcessing: false,
-    currentText: '',
-    startRecording: jest.fn(),
-    stopRecording: jest.fn(),
-  }),
+  useAudioRecording: () => mockDictation,
 }));
 
 jest.mock('@/hooks/useKeyboardHeight', () => ({
@@ -376,10 +401,14 @@ jest.mock('@/components/notes/TranscriptSheet', () => ({
 }));
 
 jest.mock('@/components/notes/MoveToFolderSheet', () => ({
-  MoveToFolderSheet: ({ visible }: { visible: boolean }) =>
+  MoveToFolderSheet: ({ visible, folders }: { visible: boolean; folders: { name: string }[] }) =>
     (() => {
       const { Text: MockText } = require('react-native');
-      return visible ? <MockText testID="move-sheet">move-sheet</MockText> : null;
+      return visible ? (
+        <MockText testID="move-sheet" accessibilityHint={folders.map((f) => f.name).join('|')}>
+          move-sheet
+        </MockText>
+      ) : null;
     })(),
 }));
 
@@ -915,6 +944,221 @@ describe('NoteEditorScreen note chat errors', () => {
   });
 });
 
+describe('NoteEditorScreen recording note', () => {
+  beforeEach(() => {
+    mockMeetingSession.liveNoteId = null;
+    mockLeaseHeld = false;
+  });
+
+  it('points a note the live session is recording back to the meeting', () => {
+    mockNote = note({ transcriptionStatus: 'recording' });
+    mockNotesState.notes = [mockNote];
+    mockSegments = [];
+    mockMeetingSession.liveNoteId = 7;
+    const { getByText, getByTestId, queryByText } = render(<NoteEditorScreen />);
+
+    // A recording note opens on its transcript, which shows the status.
+    expect(getByText('This meeting is still recording.')).toBeTruthy();
+    fireEvent.press(getByText('Open meeting'));
+    expect(mockPush).toHaveBeenCalledWith('/(tabs)/(notes)/meeting-record');
+
+    fireEvent.press(getByTestId('note-tab-notes'));
+    expect(getByText('This meeting is still recording.')).toBeTruthy();
+    expect(queryByText('You can edit these notes once the recording stops.')).toBeNull();
+    mockPush.mockClear();
+    fireEvent.press(getByText('Open meeting'));
+    expect(mockPush).toHaveBeenCalledWith('/(tabs)/(notes)/meeting-record');
+  });
+
+  describe('while dictating', () => {
+    afterEach(() => {
+      mockDictation.isRecording = false;
+      mockDictation.isProcessing = false;
+      jest.useRealTimers();
+    });
+
+    it('shows no capsule, only the mic, until dictation starts', () => {
+      mockNote = note({ noteType: 'note', transcriptionStatus: 'idle' });
+      mockNotesState.notes = [mockNote];
+      mockSegments = [];
+      const { getByLabelText, queryByTestId } = render(<NoteEditorScreen />);
+      expect(getByLabelText('Start dictation')).toBeTruthy();
+      expect(queryByTestId('dictation-capsule')).toBeNull();
+    });
+
+    it('replaces the mic with a ticking capsule whose stop ends dictation', () => {
+      jest.useFakeTimers();
+      mockNote = note({ noteType: 'note', transcriptionStatus: 'idle' });
+      mockNotesState.notes = [mockNote];
+      mockSegments = [];
+      mockDictation.isRecording = true;
+      const { getByLabelText, getByTestId, getByText, queryByLabelText } = render(
+        <NoteEditorScreen />,
+      );
+
+      expect(queryByLabelText('Start dictation')).toBeNull();
+      expect(getByText('RECORDING')).toBeTruthy();
+      expect(getByTestId('dictation-capsule-clock').props.children).toBe('00:00');
+      act(() => {
+        jest.advanceTimersByTime(3000);
+      });
+      expect(getByTestId('dictation-capsule-clock').props.children).toBe('00:03');
+
+      fireEvent.press(getByLabelText('Stop dictation'));
+      expect(mockDictation.stopRecording).toHaveBeenCalled();
+    });
+
+    it('says it is transcribing, with no clock or stop, while the dictation is processed', () => {
+      mockNote = note({ noteType: 'note', transcriptionStatus: 'idle' });
+      mockNotesState.notes = [mockNote];
+      mockSegments = [];
+      mockDictation.isProcessing = true;
+      const { getByText, queryByLabelText, queryByTestId } = render(<NoteEditorScreen />);
+
+      expect(getByText('TRANSCRIBING…')).toBeTruthy();
+      expect(queryByTestId('dictation-capsule-clock')).toBeNull();
+      expect(queryByLabelText('Stop dictation')).toBeNull();
+      expect(queryByLabelText('Start dictation')).toBeNull();
+    });
+
+    it('offers Record meeting only on a note this app made from a calendar event', () => {
+      mockSegments = [];
+      mockNote = note({
+        noteType: 'meeting',
+        transcriptionStatus: 'idle',
+        calendarEventId: JSON.stringify({
+          provider: 'google',
+          accountSubject: 'sub-1',
+          calendarId: 'primary',
+          eventId: 'evt-1',
+          iCalUID: 'uid-1@google.com',
+        }),
+      });
+      mockNotesState.notes = [mockNote];
+      const fromComingUp = render(<NoteEditorScreen />);
+      expect(fromComingUp.getByTestId('record-meeting-capsule')).toBeTruthy();
+      fromComingUp.unmount();
+
+      // Desktop links a note to its own event id: a notes-only join keeps the usual editor.
+      mockNote = note({
+        noteType: 'meeting',
+        transcriptionStatus: 'idle',
+        calendarEventId: 'calendar-event-context',
+      });
+      mockNotesState.notes = [mockNote];
+      const fromDesktop = render(<NoteEditorScreen />);
+      expect(fromDesktop.queryByTestId('record-meeting-capsule')).toBeNull();
+      expect(fromDesktop.getByLabelText('Start dictation')).toBeTruthy();
+    });
+
+    it('hides Record meeting on somebody else’s synced note', () => {
+      mockSegments = [];
+      mockNote = note({
+        transcriptionStatus: 'idle',
+        calendarEventId: JSON.stringify({ calendarId: 'primary', eventId: 'evt-1' }),
+        remoteId: 'r1',
+        ownerUserId: 'another-user',
+      });
+      mockNotesState.notes = [mockNote];
+      const view = render(<NoteEditorScreen />);
+      expect(view.queryByTestId('record-meeting-capsule')).toBeNull();
+      expect(view.getByLabelText('Start dictation')).toBeTruthy();
+    });
+
+    it('only offers to start another meeting once the current one has closed', () => {
+      mockSegments = [];
+      mockNote = note({
+        transcriptionStatus: 'idle',
+        calendarEventId: JSON.stringify({ calendarId: 'primary', eventId: 'evt-1' }),
+      });
+      mockNotesState.notes = [mockNote];
+      mockMeetingSession.open = true;
+      const view = render(<NoteEditorScreen />);
+      expect(view.queryByTestId('record-meeting-capsule')).toBeNull();
+      mockMeetingSession.open = false;
+      view.rerender(<NoteEditorScreen />);
+      expect(view.getByTestId('record-meeting-capsule')).toBeTruthy();
+    });
+
+    it('stacks the capsule above the meeting bar while a meeting is open', () => {
+      mockNote = note({ noteType: 'note', transcriptionStatus: 'idle' });
+      mockNotesState.notes = [mockNote];
+      mockSegments = [];
+      mockDictation.isRecording = true;
+      const dockBottom = (): number => {
+        const view = render(<NoteEditorScreen />);
+        const bottom = StyleSheet.flatten(view.getByTestId('dictation-capsule-dock').props.style)
+          .bottom as number;
+        view.unmount();
+        return bottom;
+      };
+
+      const alone = dockBottom();
+      mockMeetingSession.open = true;
+      const withMeetingBar = dockBottom();
+      mockMeetingSession.open = false;
+
+      expect(withMeetingBar - alone).toBeGreaterThanOrEqual(44);
+    });
+
+    it('tells VoiceOver how long it has been dictating and when it moves on', () => {
+      jest.useFakeTimers();
+      const announce = jest
+        .spyOn(AccessibilityInfo, 'announceForAccessibility')
+        .mockImplementation(() => undefined);
+      mockNote = note({ noteType: 'note', transcriptionStatus: 'idle' });
+      mockNotesState.notes = [mockNote];
+      mockSegments = [];
+      mockDictation.isRecording = true;
+      const view = render(<NoteEditorScreen />);
+      act(() => {
+        jest.advanceTimersByTime(65_000);
+      });
+      expect(view.getByLabelText('Dictating, 1 minute 5 seconds')).toBeTruthy();
+
+      mockDictation.isRecording = false;
+      mockDictation.isProcessing = true;
+      view.rerender(<NoteEditorScreen />);
+      expect(announce).toHaveBeenCalledWith('Transcribing dictation');
+
+      mockDictation.isProcessing = false;
+      view.rerender(<NoteEditorScreen />);
+      expect(announce).toHaveBeenCalledWith('Dictation finished');
+      announce.mockRestore();
+    });
+  });
+
+  it('refuses Dictate while a meeting holds the lease, before the haptic or the paywall', () => {
+    mockNote = note({ noteType: 'note', transcriptionStatus: 'idle' });
+    mockNotesState.notes = [mockNote];
+    mockSegments = [];
+    mockLeaseHeld = true;
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const { getByLabelText } = render(<NoteEditorScreen />);
+
+    fireEvent.press(getByLabelText('Start dictation'));
+
+    expect(alertSpy).toHaveBeenCalledWith(
+      'Dictation failed',
+      'A meeting is being recorded. End it to dictate.',
+    );
+    expect(mockSafeHaptics).not.toHaveBeenCalled();
+    expect(mockRegisterSuperwallGate).not.toHaveBeenCalled();
+  });
+
+  it('keeps today’s text for a stuck recording note the session does not own', () => {
+    mockNote = note({ transcriptionStatus: 'recording' });
+    mockNotesState.notes = [mockNote];
+    mockSegments = [];
+    const { getByText, getByTestId, queryByText } = render(<NoteEditorScreen />);
+
+    expect(getByText('Recording audio...')).toBeTruthy();
+    fireEvent.press(getByTestId('note-tab-notes'));
+    expect(getByText('You can edit these notes once the recording stops.')).toBeTruthy();
+    expect(queryByText('Open meeting')).toBeNull();
+  });
+});
+
 describe('NoteEditorScreen missing note', () => {
   it('keeps a way back when the note is gone, on either stack', () => {
     mockNotesState.notes = [];
@@ -1176,17 +1420,85 @@ describe('NoteEditorScreen body tabs', () => {
     expect(queryByText('Transcribing audio...')).toBeNull();
   });
 
-  it('keeps a failed transcript on its own tab beside the generated notes and My notes', () => {
+  it('keeps a failed transcript on its own tab beside the generated notes and My notes', async () => {
     mockNote = note({ transcriptionStatus: 'failed', enhancedContent: '## Summary' });
     mockNotesState.notes = [mockNote];
     mockSegments = [];
-    const { getByText, getByTestId } = render(<NoteEditorScreen />);
+    const { findByText, getByTestId } = render(<NoteEditorScreen />);
     expect(getByTestId('note-tab-enhanced')).toBeTruthy();
     expect(getByTestId('note-tab-notes')).toBeTruthy();
 
     fireEvent.press(getByTestId('note-tab-transcript'));
 
-    expect(getByText('Transcript failed')).toBeTruthy();
+    expect(await findByText('Transcript failed')).toBeTruthy();
+  });
+
+  describe('a meeting waiting for the connection', () => {
+    const WAITING =
+      "Waiting for a connection. This meeting will be transcribed when you're back online.";
+    const awaiting = mockNotesState.isMeetingAwaitingConnection;
+    let alertSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      awaiting.mockResolvedValue(true);
+      alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+      mockNote = note({ transcriptionStatus: 'failed', sourceFile: 'managed://meeting-7.wav' });
+      mockNotesState.notes = [mockNote];
+      mockSegments = [];
+    });
+    afterEach(() => {
+      awaiting.mockReset().mockResolvedValue(false);
+      alertSpy.mockRestore();
+    });
+
+    it('says it will be transcribed once back online instead of offering Retry', async () => {
+      const { findByText, queryByText } = render(<NoteEditorScreen />);
+
+      expect(await findByText(WAITING)).toBeTruthy();
+      expect(awaiting).toHaveBeenCalledWith(7);
+      expect(queryByText('Transcript failed')).toBeNull();
+      expect(queryByText('Retry transcription')).toBeNull();
+    });
+
+    it('offers Retry for a meeting that is not waiting', async () => {
+      awaiting.mockResolvedValue(false);
+      const { findByText, queryByText } = render(<NoteEditorScreen />);
+
+      expect(await findByText('Retry transcription')).toBeTruthy();
+      expect(queryByText(WAITING)).toBeNull();
+    });
+
+    it('offers Retry once an automatic upload was tried and refused', async () => {
+      const screen = render(<NoteEditorScreen />);
+      expect(await screen.findByText(WAITING)).toBeTruthy();
+
+      mockNote = { ...mockNote, transcriptionStatus: 'transcribing' };
+      mockNotesState.notes = [mockNote];
+      screen.rerender(<NoteEditorScreen />);
+      expect(screen.getByText('Transcribing audio...')).toBeTruthy();
+
+      awaiting.mockResolvedValue(false);
+      mockNote = { ...mockNote, transcriptionStatus: 'failed' };
+      mockNotesState.notes = [mockNote];
+      screen.rerender(<NoteEditorScreen />);
+
+      expect(await screen.findByText('Retry transcription')).toBeTruthy();
+      expect(screen.queryByText(WAITING)).toBeNull();
+    });
+
+    it('says so when Retry finds no connection, and shows the meeting waiting', async () => {
+      awaiting.mockResolvedValueOnce(false).mockResolvedValue(true);
+      mockRetryMeetingTranscription.mockResolvedValueOnce('waiting-for-connection');
+      const { findByText } = render(<NoteEditorScreen />);
+
+      fireEvent.press(await findByText('Retry transcription'));
+
+      expect(await findByText(WAITING)).toBeTruthy();
+      expect(alertSpy).toHaveBeenCalledWith(
+        "You're offline",
+        "This meeting will be transcribed when you're back online.",
+      );
+    });
   });
 
   it('lets an upload with a transcript keep editable notes without changing its transcript', () => {
@@ -1580,6 +1892,63 @@ describe('NoteEditorScreen meta row', () => {
     expect(queryByTestId('note-meta-attendees')).toBeNull();
   });
 
+  it('names a note’s folder in another workspace’s Private than the one on screen', () => {
+    const roadmap = {
+      ...mockNotesState.folders[0],
+      id: 5,
+      name: 'Roadmap',
+      privateWorkspaceId: 'workspace-acme',
+    } as Folder;
+    mockNotesState.getAllPrivateFolders.mockReturnValue([...mockNotesState.folders, roadmap]);
+    mockNote = note({ folderId: 5 });
+    mockNotesState.notes = [mockNote];
+    try {
+      const { getByText, queryByText } = render(<NoteEditorScreen />);
+      expect(getByText('Roadmap')).toBeTruthy();
+      expect(queryByText('Meetings')).toBeNull();
+    } finally {
+      mockNotesState.getAllPrivateFolders.mockImplementation(
+        (): Folder[] => mockNotesState.folders,
+      );
+    }
+  });
+
+  it.each(['workspace-own', null])(
+    'labels departed folders but only offers current Private targets with default %s',
+    (defaultId): void => {
+      const lost = {
+        ...mockNotesState.folders[0],
+        id: 6,
+        name: 'Old team notes',
+        privateWorkspaceId: 'workspace-gone',
+      } as Folder;
+      const lostSibling = { ...lost, id: 7, name: 'Old sibling folder' };
+      mockNotesState.privateWorkspaces = defaultId
+        ? [{ id: defaultId, name: 'Mine', is_default: true }]
+        : [];
+      mockNotesState.defaultPrivateWorkspaceId = defaultId;
+      mockNotesState.getAllPrivateFolders.mockReturnValue([
+        ...mockNotesState.folders,
+        lost,
+        lostSibling,
+      ]);
+      mockNote = note({ folderId: 6 });
+      mockNotesState.notes = [mockNote];
+      try {
+        const { getByText, getByTestId } = render(<NoteEditorScreen />);
+        expect(getByText('Old team notes')).toBeTruthy();
+        fireEvent.press(getByTestId('note-meta-folder'));
+        expect(getByTestId('move-sheet').props.accessibilityHint).toBe('Meetings');
+      } finally {
+        mockNotesState.privateWorkspaces = [];
+        mockNotesState.defaultPrivateWorkspaceId = null;
+        mockNotesState.getAllPrivateFolders.mockImplementation(
+          (): Folder[] => mockNotesState.folders,
+        );
+      }
+    },
+  );
+
   it('offers no folders for a note whose Space is not on this device', () => {
     mockNote = note({ spaceId: 99 });
     mockNotesState.notes = [mockNote];
@@ -1778,8 +2147,15 @@ describe('NoteEditorScreen voice setup', () => {
     expect(mockLoadVoiceProfiles).toHaveBeenCalled();
   });
 
-  it('does not offer it on a meeting recorded elsewhere, or once you have a profile', () => {
-    mockNote = note({ sourceFile: null });
+  it('offers it once the recording is gone, from the samples held in memory', () => {
+    mockNote = note({ sourceFile: null, transcriptionStatus: 'done' });
+    mockNotesState.notes = [mockNote];
+    const { getByTestId } = render(<NoteEditorScreen />);
+    expect(getByTestId('voice-setup-banner')).toBeTruthy();
+  });
+
+  it('does not offer it on a meeting without speaker labels, or once you have a profile', () => {
+    mockNote = note({ sourceFile: 'managed://meeting-7.wav', diarizationEnabled: 0 });
     mockNotesState.notes = [mockNote];
     const { queryByTestId, rerender } = render(<NoteEditorScreen />);
     expect(queryByTestId('voice-setup-banner')).toBeNull();

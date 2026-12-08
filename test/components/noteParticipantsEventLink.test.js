@@ -25,6 +25,7 @@ const DOM_GLOBALS = [
 ];
 
 const MOCKS = {
+  "/stores/noteStore": `export const markNoteEdited = (id) => globalThis.__participantEdits.push(id);`,
   "/stores/settingsStore": `
     export function useSettingsStore(selector) {
       return selector({ gcalConnected: true, mcalConnected: false, appleCalendarConnected: false });
@@ -77,10 +78,19 @@ const STANDUP = {
 async function mount(t, props, { events = [STANDUP] } = {}) {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const calls = { updateNote: [], openExternal: [], joinCalendarMeeting: 0 };
+  globalThis.__participantEdits = [];
+  t.after(() => delete globalThis.__participantEdits);
   happyWindow.electronAPI = {
     searchContacts: async () => ({ success: true, contacts: [] }),
     upsertContact: () => {},
-    updateNote: (...args) => calls.updateNote.push(args),
+    updateNote: (...args) => {
+      assert.equal(
+        globalThis.__participantEdits.at(-1),
+        args[0],
+        "participant edit adopts the note before IPC"
+      );
+      return calls.updateNote.push(args);
+    },
     openExternal: (url) => calls.openExternal.push(url),
     joinCalendarMeeting: () => {
       calls.joinCalendarMeeting += 1;
@@ -448,4 +458,50 @@ test("Escape on the attendees view still closes the dropdown", async (t) => {
   );
 
   assert.equal(attendeeInput(), false);
+});
+
+test("mobile Google JSON link resolves Google event and never blocks a same-id Microsoft event", async (t) => {
+  const mobileLink = JSON.stringify({
+    provider: "google_calendar",
+    calendarId: "cal",
+    eventId: STANDUP.id,
+    iCalUID: "uid-1",
+  });
+  const msCollision = {
+    ...STANDUP,
+    provider: "microsoft",
+    summary: "Outlook Standup",
+    hangout_link: null,
+  };
+  const { act, calls } = await mount(
+    t,
+    { linkedEventId: mobileLink, linkedEvent: STANDUP },
+    { events: [STANDUP] }
+  );
+  assert.equal(bodyText().includes("Team Standup"), true);
+  await act(() => buttonWith("Team Standup").click());
+  const googleRow = Array.from(happyWindow.document.querySelectorAll("[data-event-row]")).find(
+    (row) => row.textContent.includes("Team Standup")
+  );
+  assert.equal(googleRow.getAttribute("aria-current"), "true");
+  await act(() => googleRow.click());
+  assert.equal(
+    calls.updateNote.length,
+    0,
+    "re-picking the linked Google event preserves mobile JSON"
+  );
+
+  const collision = await mount(
+    t,
+    { linkedEventId: mobileLink, linkedEvent: null },
+    { events: [msCollision] }
+  );
+  await collision.act(() => buttonWith("notes.eventLink.unavailable").click());
+  const msRow = Array.from(happyWindow.document.querySelectorAll("[data-event-row]")).find((row) =>
+    row.textContent.includes("Outlook Standup")
+  );
+  assert.equal(msRow.getAttribute("aria-current"), null);
+  await collision.act(() => msRow.click());
+  assert.equal(collision.calls.updateNote.length, 1);
+  assert.equal(collision.calls.updateNote[0][1].calendar_event_id, msCollision.id);
 });

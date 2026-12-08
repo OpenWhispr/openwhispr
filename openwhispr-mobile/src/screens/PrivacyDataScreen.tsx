@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert } from 'react-native';
 import { SettingsRow, SettingsSection } from '@/components/ui/SettingsSection';
 import { SettingsScreen } from '@/components/ui/SettingsScreen';
 import { SettingsSwitch } from '@/components/ui/SettingsSwitch';
@@ -6,6 +7,7 @@ import { useConfigStore } from '@/store/useConfigStore';
 import { useConfigToggle } from '@/hooks/useConfigToggle';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useNotesStore } from '@/store/useNotesStore';
+import { useTranscriptStore } from '@/store/useTranscriptStore';
 import { useUsageStore } from '@/store/useUsageStore';
 import { useSyncStore } from '@/sync/useSyncStore';
 import { requestSync } from '@/sync/syncEngine';
@@ -44,6 +46,13 @@ export default function PrivacyDataScreen() {
   const voiceProfiles = useNotesStore((s) => s.voiceProfiles);
   const loadVoiceProfiles = useNotesStore((s) => s.loadVoiceProfiles);
   const deleteAllVoiceProfiles = useNotesStore((s) => s.deleteAllVoiceProfiles);
+  const transcriptCount = useTranscriptStore((s) => s.transcripts.length);
+  const isTranscriptsLoaded = useTranscriptStore((s) => s.isLoaded);
+  const transcriptLoadError = useTranscriptStore((s) => s.error);
+  const loadTranscripts = useTranscriptStore((s) => s.loadTranscripts);
+  const clearTranscripts = useTranscriptStore((s) => s.clearTranscripts);
+  const [isClearingHistory, setIsClearingHistory] = useState(false);
+  const clearingHistoryRef = useRef(false);
   const cloudBackupEnabled = config?.cloudBackupEnabled ?? true;
   const usageAnalytics = config?.usageAnalyticsEnabled ?? true;
   const signedIn = !!user && !isGuest;
@@ -60,6 +69,12 @@ export default function PrivacyDataScreen() {
   useEffect(() => {
     loadVoiceProfiles();
   }, [loadVoiceProfiles]);
+
+  // Only hydrate if startup hasn't loaded history yet: loadTranscripts() runs startup
+  // audio GC that must not execute while another capture or upload may be in flight.
+  useEffect(() => {
+    if (!isTranscriptsLoaded) loadTranscripts();
+  }, [isTranscriptsLoaded, loadTranscripts]);
 
   useEffect(() => {
     if (signedIn) loadUsage();
@@ -88,6 +103,42 @@ export default function PrivacyDataScreen() {
       },
     );
   }, [deleteAllVoiceProfiles]);
+
+  const handleClearTranscripts = useCallback(() => {
+    if (clearingHistoryRef.current) return;
+    confirmDestructive(
+      'Clear Transcription History',
+      'All dictations and uploaded transcriptions in your history, and any audio kept for retries, will be permanently deleted from this device. Notes and meetings are not affected.',
+      async () => {
+        if (clearingHistoryRef.current) return;
+        clearingHistoryRef.current = true;
+        setIsClearingHistory(true);
+        try {
+          await clearTranscripts();
+          safeHaptics('warning');
+        } catch {
+          Alert.alert('Clear Failed', 'Unable to clear transcription history. Try again.');
+        } finally {
+          clearingHistoryRef.current = false;
+          setIsClearingHistory(false);
+        }
+      },
+      { destructiveLabel: 'Clear History' },
+    );
+  }, [clearTranscripts]);
+
+  const canClearHistory =
+    !isClearingHistory &&
+    (transcriptCount > 0 || (!isTranscriptsLoaded && Boolean(transcriptLoadError)));
+  const clearHistoryDescription = isClearingHistory
+    ? 'Clearing transcription history…'
+    : !isTranscriptsLoaded
+      ? transcriptLoadError
+        ? 'Unable to load transcription history. You can still clear stored data.'
+        : 'Checking stored transcriptions…'
+      : transcriptCount === 0
+        ? 'No transcriptions are stored on this device.'
+        : `${transcriptCount} ${transcriptCount === 1 ? 'transcription' : 'transcriptions'} will be deleted from this device.`;
 
   const description = describeSyncStatus(
     cloudBackupEnabled,
@@ -132,6 +183,17 @@ export default function PrivacyDataScreen() {
           mdIcon="TextCursor"
           title="Voice Assistant Context"
           description="Selected text is always sent to the cloud service when you use the Voice Assistant. If Share Cursor Context is on, the surrounding text near your cursor is also sent. This setting is off by default and can be changed in Voice Assistant settings."
+          showChevron={false}
+        />
+        <SettingsRow
+          iconStyle="line"
+          icon="clock.arrow.circlepath"
+          mdIcon="History"
+          title="Clear Transcription History"
+          description={clearHistoryDescription}
+          destructive
+          disabled={!canClearHistory}
+          onPress={handleClearTranscripts}
           showChevron={false}
         />
         <SettingsRow

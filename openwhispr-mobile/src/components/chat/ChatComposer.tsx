@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, TextInput, View, type TextInputInstance } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { RecordingBars } from '@/components/features/WaveformVisualizer';
@@ -39,7 +39,7 @@ interface ChatComposerProps {
   listening?: ChatComposerListening | null;
   /** Set while a spoken question is transcribed, which the input says. */
   transcribing?: boolean;
-  inputRef?: React.Ref<TextInput>;
+  inputRef?: React.Ref<TextInputInstance>;
 }
 
 const BAR_WIDTH = 3;

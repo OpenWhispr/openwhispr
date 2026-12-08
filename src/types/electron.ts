@@ -1,10 +1,11 @@
+import type { SarvamMode } from "../utils/sarvam.js";
 import type { ModelDefinition } from "../models/ModelRegistry";
 import type { ReasoningConfig } from "../services/BaseReasoningService";
 import type { PermissionGuideState, PermissionGuideAction } from "./permissionGuide";
 import type { TinfoilCatalogModel } from "../models/tinfoilModels";
 import type { UsageResponse } from "../lib/usageStore";
 import type { DictationTone, ToneAppCategory } from "../config/toneStyle";
-import type { OrgPolicy } from "./policy";
+import type { EffectivePolicySnapshot } from "./policy";
 import type { SplitLiveSpeakers } from "../utils/transcriptSpeakerState";
 import type { EnterpriseAudioSetupContext, EnterpriseAudioTestLink } from "./enterpriseAudio";
 import type { TechnicalErrorDetailsData } from "../components/ui/useToast";
@@ -40,6 +41,9 @@ import type {
   NoteAttendeesRequest,
 } from "./connectors";
 import type {
+  CloudSkillEntry,
+  CloudSkillMeta,
+  SkillCloudExport,
   SkillCommitResult,
   SkillCreateInput,
   SkillDetail,
@@ -50,6 +54,8 @@ import type {
   SkillRef,
   SkillSaveResult,
   SkillSummary,
+  SkillSyncRow,
+  SkillSyncUnavailable,
   SkillUpdate,
   SkillUploadItem,
   SkillUploadPreview,
@@ -62,6 +68,7 @@ import type {
   SharedDictionarySnapshot,
 } from "./sharedDictionary";
 import type { ScopedSharedHintWords, SharedHintWords } from "../utils/sharedDictionaryHints";
+import type { ChineseScriptTarget } from "../utils/chineseScript";
 
 export type { SharedDictionarySnapshot } from "./sharedDictionary";
 
@@ -139,13 +146,17 @@ export interface DictationRealtimeSessionOptions {
     appCategory?: ToneAppCategory;
     language?: string;
     locale?: string;
+    cleanupScript?: ChineseScriptTarget;
   };
   provider: string;
   baseUrl?: string;
   model?: string;
   mode?: "byok" | "openwhispr";
+  transcriptionMode?: string;
   language?: string;
   sampleRate?: number;
+  sarvamMode?: SarvamMode;
+  sarvamCaptureId?: string;
   keyterms?: string[];
   environment?: string;
   tenant?: string;
@@ -195,6 +206,12 @@ export type TranscriptionErrorCode =
 
 export type MeetingPromptVariant = "detected" | "starting" | "underway";
 
+/** An app holding the microphone, as meeting detection names it. */
+export interface MeetingDetectionApp {
+  id: string;
+  name: string;
+}
+
 export interface MeetingNotificationData {
   detectionId: string;
   source: string;
@@ -205,8 +222,13 @@ export interface MeetingNotificationData {
   /** Set while the org refuses meeting recording: the card can only join. */
   recordingRefusal?: Extract<
     MeetingError,
-    "POLICY_MEETING_RECORDING_DISABLED" | "POLICY_UNRESOLVABLE"
+    | "POLICY_MEETING_RECORDING_DISABLED"
+    | "POLICY_UNRESOLVABLE"
+    | "POLICY_EXTERNAL_ATTENDEES"
+    | "POLICY_ATTENDEES_UNVERIFIABLE"
   >;
+  /** Apps behind an uncorroborated audio prompt that the card may offer to ignore. */
+  apps?: MeetingDetectionApp[];
 }
 
 export interface MeetingFolderRef {
@@ -223,7 +245,10 @@ export interface MeetingExistingNote {
 }
 export interface MeetingDestinationContext {
   folders: FolderItem[];
+  // The active workspace's Private and its teamspaces.
   spaces: SpaceItem[];
+  // The active workspace's Private, where a new folder goes unless the user picks another space.
+  privateSpaceId: number | null;
   defaultDestination: MeetingFolderRef | null;
   selectedDestination: MeetingFolderRef | null;
   recentDestinations: MeetingFolderRef[];
@@ -251,6 +276,8 @@ export type MeetingError =
   | "NOTE_UNAVAILABLE"
   | "START_FAILED"
   | "POLICY_MEETING_RECORDING_DISABLED"
+  | "POLICY_EXTERNAL_ATTENDEES"
+  | "POLICY_ATTENDEES_UNVERIFIABLE"
   | "POLICY_UNRESOLVABLE";
 
 export type MeetingResult<T> =
@@ -281,8 +308,9 @@ export interface IpcErrorFields {
  * Proxied-transcription IPC results. `ipcMain.handle` drops custom error props on
  * rejection, so these handlers resolve with a serialized error instead of throwing.
  */
-export type ProxyTranscriptionResult =
-  { text: string; model?: string; error?: undefined } | (IpcErrorFields & { text?: undefined });
+export type ProxyTranscriptionResult<SuccessFields = unknown> =
+  | ({ text: string; model?: string; error?: undefined } & SuccessFields)
+  | (IpcErrorFields & { text?: undefined });
 
 export interface AuthTokenState {
   token: string | null;
@@ -298,6 +326,18 @@ export interface AuthTokenMutationResult extends AuthTokenState {
 export interface ActiveAccountScope {
   accountId: string;
   authGeneration: number;
+}
+
+export interface NoteWriteGuard {
+  accountId: string | null;
+  authGeneration: number;
+  /** Wording and placement the user approved, checked again at the write. */
+  destination?: {
+    teamName?: string;
+    folder?: { name: string; parentId: number | null; parentName?: string };
+  };
+  /** Allows same-account bearer token renewal while still rejecting sign-out or account change. */
+  allowTokenRotation?: boolean;
 }
 
 // What main's database is scoped to: the signed-in account (null signed out),
@@ -384,7 +424,14 @@ export interface AnalyticsSummary {
 export type LeaderboardMetric =
   "total_words" | "words_per_minute" | "current_daily_streak" | "desktop_words" | "mobile_words";
 
-export type LeaderboardRange = "week" | "all";
+export type LeaderboardRange =
+  | "today"
+  | "last_7_days"
+  | "last_4_weeks"
+  | "last_6_months"
+  | "month_to_date"
+  | "quarter_to_date"
+  | "all";
 
 export interface AnalyticsParticipation {
   configured: boolean;
@@ -448,8 +495,6 @@ export interface Leaderboard {
   viewerUserId: string | null;
   metric: LeaderboardMetric;
   range: LeaderboardRange;
-  weekStart: string | null;
-  availableWeekStarts: string[];
   leaders: LeaderboardMember[];
   members: LeaderboardMember[];
   totalMembers: number;
@@ -458,6 +503,56 @@ export interface Leaderboard {
   pageSize: number;
   generatedAt: string;
   refreshAfterSeconds: number;
+}
+
+// Where a folder name is already used in the space: a parent's id, or null at the
+// top level. Or a default folder's name, which no subfolder in Private takes.
+export interface FolderNameClash {
+  takenName?: string;
+  takenInFolderId?: number | null;
+  reservedName?: string;
+}
+
+export interface DeviceNoteFolder {
+  id: number;
+  name: string;
+  is_default: number;
+  noteCount: number;
+}
+
+export interface DeviceNoteSummary {
+  id: number;
+  title: string;
+  folder_id: number | null;
+  created_at: string;
+  updated_at: string;
+  note_type: NoteItem["note_type"];
+}
+
+export interface DeviceNotesList {
+  folders: DeviceNoteFolder[];
+  notes: DeviceNoteSummary[];
+}
+
+export type DeviceNote = Pick<
+  NoteItem,
+  | "id"
+  | "title"
+  | "content"
+  | "enhanced_content"
+  | "transcript"
+  | "participants"
+  | "note_type"
+  | "created_at"
+  | "updated_at"
+  | "audio_duration_seconds"
+  | "folder_id"
+>;
+
+export interface DeviceNotesFailure {
+  success: false;
+  code: string;
+  error: string;
 }
 
 export interface NoteItem {
@@ -504,7 +599,8 @@ export interface NoteItem {
   created_at: string;
   updated_at: string;
   client_note_id: string;
-  sync_status: "synced" | "pending" | "error";
+  // folder_link_pending: nothing changed but the folder link still to send.
+  sync_status: "synced" | "pending" | "error" | "folder_link_pending";
   deleted_at: string | null;
   // Computed by getNoteByClientId and getNoteForCloudRow while a parent folder
   // DELETE awaits its server result. Held notes stay hidden and must not be
@@ -553,6 +649,13 @@ export type NotePushSnapshot = Pick<
 export type NoteCreateSnapshot = NotePushSnapshot;
 export type NoteUpdateSnapshot = NotePushSnapshot;
 
+// The copy a pulled delete decided from. Must mirror NOTE_PULLED_DELETE_FIELDS
+// in src/helpers/database.js.
+export type NoteDeleteExpectation = Pick<
+  NoteItem,
+  "client_note_id" | "cloud_id" | "sync_status" | "deleted_at" | "updated_at"
+>;
+
 export interface NoteCreateAckResult {
   success: boolean;
   outcome:
@@ -567,6 +670,7 @@ export interface NoteCreateAckResult {
 }
 
 export interface NoteCreateAckWriteOptions {
+  expectedAuthGeneration?: number;
   settleIfUnchanged?: boolean;
   cloudRevision?: number | null;
   // The server refused the create without writing it (write_applied: false).
@@ -609,7 +713,8 @@ export type ShareVisibility = "private" | "link" | "domain" | "invited";
 
 export type NotePermission = "owner" | "editor" | "viewer";
 
-export type NoteAccessPrincipalType = "user" | "email" | "team" | "folder" | "workspace";
+// "space" only appears as the implicit grant of a teamspace note's members.
+export type NoteAccessPrincipalType = "user" | "email" | "team" | "space" | "folder" | "workspace";
 
 export interface NoteAccessPrincipal {
   type: NoteAccessPrincipalType;
@@ -624,7 +729,7 @@ export interface NoteAccessGrant {
   id: string;
   principal: NoteAccessPrincipal;
   permission: Exclude<NotePermission, "owner">;
-  source: "direct" | "team" | "folder" | "workspace";
+  source: "direct" | "team" | "space" | "folder" | "workspace";
   inherited: boolean;
   pending: boolean;
   created_at: string;
@@ -663,12 +768,16 @@ export interface FolderItem {
   is_default: number;
   sort_order: number;
   space_id: number;
+  parent_folder_id: number | null;
   created_at: string;
   updated_at: string;
   client_folder_id: string;
   cloud_id: string | null;
   sync_status: "synced" | "pending" | "error";
   deleted_at: string | null;
+  // The local account that owns a private folder; NULL for team folders and
+  // device-owned ones not yet bound to an account's cloud.
+  account_id?: string | null;
   // 1 while a cloud-backed row that left a team space still owes its scope
   // retraction push (D6); cleared when the row settles.
   left_team?: number;
@@ -681,6 +790,7 @@ export type FolderPushSnapshot = Pick<
   | "is_default"
   | "sort_order"
   | "space_id"
+  | "parent_folder_id"
   | "created_at"
   | "updated_at"
   | "sync_status"
@@ -713,6 +823,12 @@ export interface SpaceItem {
   // Retained only for unambiguous adoption of pre-spaces team rows.
   cloud_team_id?: string | null;
   workspace_id: string | null;
+  // A private space's account: one per account and workspace. Null on team
+  // spaces and on the signed-out stand-in.
+  account_id?: string | null;
+  // 1 on the account's default private space once its default workspace is
+  // bound. Not the API's is_default on workspaces or teamspaces.
+  is_default_private?: number;
   kind: "private" | "team";
   name: string;
   emoji: string | null;
@@ -733,6 +849,22 @@ export interface SpaceItem {
   deleted_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+// Why main refused a move: a teamspace note or folder the cloud already has stays there (D31).
+export type MoveRefusalCode = "team_row_synced";
+
+export interface NoteMutationResult {
+  success: boolean;
+  note?: NoteItem;
+  error?: string;
+  code?: MoveRefusalCode;
+}
+
+export interface WorkspaceScope {
+  activeWorkspaceId: string | null;
+  defaultWorkspaceId: string | null;
+  accountId?: string | null;
 }
 
 export interface DictionaryEntryItem {
@@ -782,6 +914,9 @@ export interface WorkspaceCapabilities {
   // The one plan gate a capability reflects: it tells a paywall from a missing permission.
   // Absent from an older API or a cache written before it, which reads as allowed.
   create_teams?: boolean;
+  // Owners and admins upgrade or change the workspace's plan; `manage_billing` (the owner) still
+  // gates the portal. Absent from APIs that predate one plan per workspace.
+  upgrade_workspace?: boolean;
 }
 
 export interface SpaceCapabilities {
@@ -839,6 +974,10 @@ export interface Workspace {
   stripe_subscription_id: string | null;
   plan: string;
   status: string;
+  // "members": one plan for everyone, billed per member. "seats": seats bought and handed out
+  // (Business and Enterprise before one plan per workspace). Absent from older APIs, which read as
+  // "seats" with today's views.
+  billing_model?: "seats" | "members";
   trial_ends_at: string | null;
   current_period_end: string | null;
   cancel_at_period_end: boolean;
@@ -852,9 +991,23 @@ export interface Workspace {
   role: WorkspaceRole;
   is_billable?: boolean;
   billing_manager?: string | null;
+  // Absent before API release 4.
+  billing_manager_email?: string | null;
+  member_count?: number;
+  invitation_count?: number;
   // Absent on API responses that predate capabilities; read through workspaceCan().
   capabilities?: WorkspaceCapabilities;
   has_subscription?: boolean;
+  // The caller's own default workspace (only the account it was made for sees true).
+  is_default: boolean;
+  // Some account's default workspace, the caller's or another member's.
+  is_account_default: boolean;
+  // Absent on API responses that predate workspace icons.
+  icon_url?: string | null;
+  // Email domains opted in to discover this workspace. Absent on older APIs (reads as []).
+  discoverable_domains?: string[];
+  // Enterprise "Require SSO", set in the admin console. Absent on older APIs.
+  require_sso?: boolean;
 }
 
 export interface OwnedMemberContent {
@@ -1002,6 +1155,8 @@ export interface JoinableWorkspace {
   workspace_id: string;
   workspace_name: string;
   workspace_slug: string;
+  icon_url?: string | null;
+  matched_domain?: string | null;
   role: WorkspaceRole;
   member_count: number;
   members: JoinableMember[];
@@ -1153,6 +1308,7 @@ export interface WhisperModelResult {
   success: boolean;
   model: string;
   downloaded: boolean;
+  filesPresent?: boolean;
   size_mb?: number;
   error?: string;
   code?: string;
@@ -1163,11 +1319,19 @@ export interface WhisperModelResult {
   totalBytes?: number;
 }
 
+export interface SecretSaveResult {
+  success: boolean;
+  code?: string;
+  version?: number;
+}
+
 export interface WhisperModelDeleteResult {
   success: boolean;
   model: string;
   deleted: boolean;
+  freed_bytes?: number;
   freed_mb?: number;
+  code?: string;
   error?: string;
 }
 
@@ -1198,6 +1362,11 @@ export interface AudioDiagnosticsResult {
 export type SystemAudioMode = "native" | "loopback" | "portal" | "unsupported";
 export type SystemAudioStrategy =
   "native" | "loopback" | "pipewire-loopback" | "wasapi-loopback" | "unsupported";
+
+// Where a meeting recording started from and why it stopped, for the local audit log.
+export type MeetingStartSource =
+  "hotkey" | "tray" | "pill" | "prompt" | "calendar-join" | "record-button" | "new-note";
+export type MeetingStopReason = "user" | "auto-end" | "policy" | "account-change" | "error";
 
 export interface MeetingSystemAudioInterruption {
   systemAudioStrategy: SystemAudioStrategy;
@@ -1268,22 +1437,39 @@ export interface SttDetectedLanguageFields {
   sttDetectedLanguageStatus?: "detected" | "unknown";
 }
 
+export interface ScreenContextActiveWindow {
+  appName?: string;
+  windowTitle?: string;
+  urlHost?: string;
+}
+
 export interface ScreenContextImage {
   mediaType: string;
   /** Base64 image bytes, no data-URL prefix. */
   data: string;
+  activeWindow?: ScreenContextActiveWindow;
 }
 
+export type ReleaseNotes = string | Array<{ version: string; note: string | null }> | null;
+
 export interface UpdateCheckResult {
+  code?: string;
   updateAvailable: boolean;
   version?: string;
   releaseDate?: string;
   files?: any[];
-  releaseNotes?: string;
+  releaseNotes?: ReleaseNotes;
   message?: string;
 }
 
 export interface UpdateStatusResult {
+  /** null while no verdict allows updates. */
+  updateMode?: import("./policy").UpdateMode | null;
+  policyReady?: boolean;
+  /** The policy lookup failed with no verdict held; a check retries it. */
+  policyUnavailable?: boolean;
+  effectiveAutoUpdatesEnabled?: boolean;
+  stagedUpdate?: boolean;
   updateAvailable: boolean;
   updateDownloaded: boolean;
   isDevelopment: boolean;
@@ -1293,11 +1479,12 @@ export interface UpdateStatusResult {
 export interface UpdateInfoResult {
   version?: string;
   releaseDate?: string;
-  releaseNotes?: string | null;
+  releaseNotes?: ReleaseNotes;
   files?: any[];
 }
 
 export interface UpdateResult {
+  code?: string;
   success: boolean;
   message: string;
 }
@@ -1329,6 +1516,7 @@ export interface LocalModelDownloadStatus {
 }
 
 export interface ParakeetCheckResult {
+  runtimes?: { offline: boolean; online: boolean };
   installed: boolean;
   working: boolean;
   supported?: boolean;
@@ -1342,6 +1530,7 @@ export interface ParakeetModelResult {
   success: boolean;
   model: string;
   downloaded: boolean;
+  filesPresent?: boolean;
   path?: string;
   size_bytes?: number;
   size_mb?: number;
@@ -1360,6 +1549,7 @@ export interface ParakeetModelDeleteResult {
   deleted: boolean;
   freed_bytes?: number;
   freed_mb?: number;
+  code?: string;
   error?: string;
 }
 
@@ -1393,6 +1583,8 @@ export interface ParakeetDiagnosticsResult {
   resourcesPath: string | null;
   isPackaged: boolean;
   sherpaOnnx: { available: boolean; path: string | null };
+  coreMl?: { available: boolean; path: string | null };
+  cohereOnnx?: { available: boolean };
   modelsDir: string;
   models: string[];
 }
@@ -1509,6 +1701,7 @@ export type LocalLLMDownloadProgressEvent =
     };
 
 export interface ConversationPreview {
+  device_only?: number;
   id: number;
   account_id?: string | null;
   title: string;
@@ -1530,6 +1723,8 @@ export interface ConversationPreview {
   note_id?: number | null;
   note_title?: string | null;
   note_deleted_at?: string | null;
+  /** That note's space, for the Chat list's workspace scope. */
+  note_space_id?: number | null;
 }
 
 export interface AgentMessageRow {
@@ -1542,6 +1737,11 @@ export interface AgentMessageRow {
 }
 
 export interface AgentConversationWithMessages {
+  device_only?: number;
+  space_id?: number | null;
+  folder_id?: number | null;
+  note_space_id?: number | null;
+  note_deleted_at?: string | null;
   id: number;
   title: string;
   note_id?: number | null;
@@ -1578,12 +1778,28 @@ export interface ConversationCreateAckResult {
   cloud_id?: string | null;
 }
 
+export interface CloudRowWriteOptions {
+  newKeyIfTaken?: boolean;
+}
+
 // Main refused a sync write because the sign-in that read or fetched it was
 // replaced.
 export interface StaleSyncWrite {
   success: false;
   changes: 0;
   stale: true;
+}
+
+export interface PrivatePlacementBackupCandidates {
+  notes: string[];
+  folders: string[];
+}
+
+export interface PrivatePlacementBackupRow {
+  id: number;
+  cloud_id: string;
+  client_id: string;
+  workspace_id: string;
 }
 
 export type OnboardingDemoKind = "dictation" | "assistant";
@@ -1618,6 +1834,10 @@ export type AgentVoiceState = "idle" | "recording" | "transcribing";
 /** A conversational wake-word command, sent from the dictation window to the agent window. */
 export interface AgentWindowCommand {
   text: string;
+  /** Where the command's text inference was routed when it was spoken (`inferenceRoutingKey`). */
+  inferenceRoute?: string;
+  /** The originating workspace when the command was spoken, checked again before dispatch. */
+  workspaceId?: string | null;
   /** Base64 screenshot without a data-URL prefix. */
   attachment: { image: string; mediaType: string } | null;
   /** Text selected in another app when the command was spoken. */
@@ -1665,6 +1885,8 @@ declare global {
       }) => Promise<boolean>;
       agentWindowHide?: () => Promise<boolean>;
       agentWindowSetDragging?: (dragging: boolean) => void;
+      /** A new request: its Slack posts go to the conversation the latest press was over. */
+      agentWindowRequestStarted?: () => void;
       /** False refuses a recording while dictation is using the microphone. */
       agentWindowSetVoiceState?: (state: AgentVoiceState, attempt: string) => Promise<boolean>;
       openAgentWindow?: () => Promise<boolean>;
@@ -1692,6 +1914,7 @@ declare global {
         scope: "transcription" | "reasoning";
         provider: string;
         apiKey?: string;
+        headers?: { name: string; value: string }[];
         baseUrl?: string;
         model?: string;
         clientId?: string;
@@ -1729,12 +1952,17 @@ declare global {
             clipboardCopied: true;
           }
       >;
-      captureSelectedText?: () => Promise<
+      captureSelectedText?: (options?: { probeEditable?: boolean }) => Promise<
         | {
             status: "selected";
             sessionId: string;
             text: string;
             characterCount: number;
+          }
+        | {
+            /** A writable field has the caret, with nothing selected: an answer can be typed there. */
+            status: "editable";
+            sessionId: string;
           }
         | {
             status: "none" | "unavailable" | "target_changed" | "too_large";
@@ -1764,10 +1992,18 @@ declare global {
           | "selection_manager_unavailable";
         error?: string;
       }>;
-      hideWindow: () => Promise<void>;
+      pasteAtCapturedTarget?: (
+        sessionId: string,
+        text: string
+      ) => Promise<{ success: boolean; code?: string }>;
+      hideWindow: (options?: { onlyIfIdle?: boolean }) => Promise<void>;
       showDictationPanel: () => Promise<void>;
       openSettingsSection?: (
-        section: SettingsTarget | ProviderSettingsTarget | "plansBilling"
+        section:
+          | SettingsTarget
+          | ProviderSettingsTarget
+          | "plansBilling"
+          | `plansBilling:workspace:${string}`
       ) => Promise<{ success: boolean }>;
       captureDictationTarget?: () => Promise<{ success: boolean; pid: number | null }>;
       captureDictationAppCategory?: () => Promise<ToneAppCategory>;
@@ -1775,6 +2011,7 @@ declare global {
       onToggleVoiceAgent?: (callback: () => void) => () => void;
       onToggleTranslation?: (callback: () => void) => () => void;
       onMeetingStartRefused?: (callback: (code: string) => void) => () => void;
+      onMeetingRecordingSwitched?: (callback: (stoppedTitle: string) => void) => () => void;
       onStartDictation?: (callback: () => void) => () => void;
       onStopDictation?: (callback: () => void) => () => void;
       onPrepareDictation?: (callback: () => void) => () => void;
@@ -1785,64 +2022,30 @@ declare global {
       micWarmHoldChanged?: (active: boolean) => void;
       dictationLifecycleStateChanged: (
         state: "idle" | "preparing" | "recording" | "processing",
-        attempt: string
+        attempt: string,
+        voiceAgentRequested?: boolean
       ) => Promise<boolean>;
 
       // STT config
       getSttConfig?: () => Promise<
         | ({
             success: boolean;
+            optionalBatchModelAccount?: string;
+            optionalBatchModels?: Array<{ id: string; languages: string[] }>;
             dictation?: { mode: string };
             notes?: { mode: string };
             streamingProvider?: string;
             orukeetPipeline?: "gemma12";
+            geminiPipeline?: "gemma12" | "gemma31";
             orukeetLanguageRouting?: "off" | "shadow" | "supported-0.30" | "supported-0.10";
           } & PolicyFailureMetadata)
         | null
       >;
 
       // Org policy (see src/types/policy.ts)
-      getWorkspacePolicy?: (
-        accountId?: string,
-        expectedAuthGeneration?: number
-      ) => Promise<{
-        success: boolean;
-        status?: "network" | "cached" | "current" | "unsupported" | "restricted" | "error";
-        revision?: number;
-        accountId?: string | null;
-        authGeneration?: number | null;
-        managed?: boolean;
-        policy?: OrgPolicy | null;
-        policyUpdatedAt?: string | null;
-        endpointSupported?: boolean;
-        code?: string;
-        error?: string;
-        enforcementRequired?: boolean;
-      }>;
-      onWorkspacePolicyChanged?: (
-        callback: (
-          snapshot:
-            | {
-                success: true;
-                status: "network" | "cached" | "current" | "unsupported";
-                revision: number;
-                accountId: string | null;
-                authGeneration: number;
-                managed: boolean;
-                policy: OrgPolicy | null;
-                policyUpdatedAt: string | null;
-                endpointSupported: boolean;
-              }
-            | {
-                success: false;
-                status: "error";
-                revision: number;
-                accountId: string | null;
-                authGeneration: number;
-                code: "POLICY_UNRESOLVABLE";
-                error: string;
-              }
-        ) => void
+      getEffectivePolicy?: (options?: { refresh?: boolean }) => Promise<EffectivePolicySnapshot>;
+      onEffectivePolicyChanged?: (
+        callback: (snapshot: EffectivePolicySnapshot) => void
       ) => () => void;
 
       getNoteRecordingConfig?: () => Promise<NoteRecordingConfigResult | null>;
@@ -1917,7 +2120,7 @@ declare global {
       getAudioBuffer: (id: number) => Promise<ArrayBuffer | null>;
       deleteTranscriptionAudio: (id: number) => Promise<{ success: boolean }>;
       getAudioStorageUsage: () => Promise<{ fileCount: number; totalBytes: number }>;
-      deleteAllAudio: () => Promise<{ deleted: number }>;
+      deleteAllAudio: () => Promise<{ deleted: number; failed: boolean }>;
       syncRetentionSettings?: (settings: {
         audioRetentionDays: number;
         transcriptRetentionDays: number;
@@ -1927,6 +2130,7 @@ declare global {
       retryTranscription: (
         id: number,
         settings?: {
+          fourierAccount?: string;
           useLocalWhisper: boolean;
           localTranscriptionProvider: string;
           cloudTranscriptionMode: string;
@@ -1939,6 +2143,9 @@ declare global {
           cohereModel: string;
           whisperModel: string;
           preferredLanguage?: string;
+          translationSourceLanguage?: string;
+          sarvamMode?: SarvamMode;
+          keyterms?: string[];
           transcriptionMode?: InferenceMode;
           remoteTranscriptionType?: SelfHostedType;
           remoteTranscriptionUrl?: string;
@@ -1954,6 +2161,8 @@ declare global {
         success: boolean;
         transcription?: TranscriptionItem;
         warning?: string;
+        // The transcript as the provider rewrote it (AssemblyAI Dictation).
+        cleanedText?: string;
         error?: string;
         code?: string;
         messageKey?: string;
@@ -2045,8 +2254,9 @@ declare global {
         audioDuration?: number | null,
         folderId?: number | null,
         spaceId?: number | null,
-        transcript?: string | null
-      ) => Promise<{ success: boolean; note?: NoteItem }>;
+        transcript?: string | null,
+        writeGuard?: NoteWriteGuard
+      ) => Promise<{ success: boolean; note?: NoteItem; error?: string }>;
       getNote: (id: number) => Promise<NoteItem | null>;
       getNotes: (
         noteType?: string | null,
@@ -2080,8 +2290,16 @@ declare global {
           updated_by_user_id?: string | null;
           left_team?: number;
         },
-        options?: { undoable: true; expected: NoteItem; turn?: string }
-      ) => Promise<{ success: boolean; note?: NoteItem; error?: string }>;
+        options?:
+          | {
+              undoable: true;
+              expected: NoteItem;
+              turn?: string;
+              writeGuard?: NoteWriteGuard;
+              sharedCloudId?: string;
+            }
+          | { undoable?: false; writeGuard: NoteWriteGuard }
+      ) => Promise<NoteMutationResult>;
       getNoteUndos: () => Promise<Array<{ token: string; noteId: number; title: string }>>;
       claimNoteUndo: (token: string) => Promise<boolean>;
       undoNoteUpdate: (
@@ -2095,7 +2313,9 @@ declare global {
       ) => Promise<{ success: boolean; error?: string }>;
       exportTranscript: (
         noteId: number,
-        format: "txt" | "srt" | "json" | "md"
+        format: "txt" | "srt" | "json" | "md",
+        /** recorderLabel names the original recorder when someone else exports the note. */
+        options?: { recorderLabel?: string }
       ) => Promise<{ success: boolean; error?: string }>;
       exportDictionary: (words: string[]) => Promise<{ success: boolean; error?: string }>;
       searchNotes: (
@@ -2105,11 +2325,13 @@ declare global {
         folderId?: number | null,
         spaceIds?: number[] | null
       ) => Promise<NoteItem[]>;
+      // spaceIds: the spaces the assistant may read; an empty list reads nothing.
       semanticSearchNotes: (
         query: string,
         limit?: number,
         spaceId?: number | null,
-        folderId?: number | null
+        folderId?: number | null,
+        spaceIds?: readonly number[] | null
       ) => Promise<NoteItem[]>;
       updateNoteCloudId: (id: number, cloudId: string) => Promise<NoteItem>;
       updateNoteShareState: (
@@ -2119,19 +2341,54 @@ declare global {
 
       // Folder operations
       getFolders: (spaceId?: number | null) => Promise<FolderItem[]>;
+      getDeviceNotes?: () => Promise<DeviceNotesList>;
+      getDeviceNote?: (id: number) => Promise<DeviceNote | null>;
+      moveDeviceNotes?: (request: {
+        noteIds?: number[];
+        folderId?: number;
+        workspaceId?: string | null;
+        /** One of the account's Private folders to file every note in. */
+        targetFolderId?: number;
+        accountId?: string | null;
+      }) => Promise<{ success: true; moved: NoteItem[]; skipped: number } | DeviceNotesFailure>;
+      getStandInOwnershipCandidates?: () => Promise<Array<{ id: number; cloud_id: string }>>;
+      resolveStandInOwnership?: (request: {
+        noteId: number;
+        cloudId: string;
+        owned: boolean;
+        accountId?: string | null;
+      }) => Promise<{ claimed: boolean } | DeviceNotesFailure>;
+      onDeviceNotesChanged?: (callback: () => void) => () => void;
       createFolder: (
         name: string,
-        spaceId?: number | null
-      ) => Promise<{ success: boolean; folder?: FolderItem; error?: string }>;
-      deleteFolder: (id: number) => Promise<{ success: boolean; error?: string }>;
+        spaceId?: number | null,
+        writeGuard?: NoteWriteGuard,
+        parentFolderId?: number | null
+      ) => Promise<{ success: boolean; folder?: FolderItem; error?: string } & FolderNameClash>;
+      deleteFolder: (
+        id: number
+      ) => Promise<{ success: boolean; error?: string; noteIds?: number[] }>;
       renameFolder: (
         id: number,
         name: string
-      ) => Promise<{ success: boolean; folder?: FolderItem; error?: string }>;
+      ) => Promise<{ success: boolean; folder?: FolderItem; error?: string } & FolderNameClash>;
       moveFolderToSpace: (
         id: number,
         spaceId: number
-      ) => Promise<{ success: boolean; folder?: FolderItem; notes?: NoteItem[]; error?: string }>;
+      ) => Promise<
+        {
+          success: boolean;
+          folder?: FolderItem;
+          notes?: NoteItem[];
+          error?: string;
+          code?: MoveRefusalCode;
+        } & FolderNameClash
+      >;
+      setFolderParent: (
+        id: number,
+        parentFolderId: number | null,
+        writeGuard?: NoteWriteGuard
+      ) => Promise<{ success: boolean; folder?: FolderItem; error?: string } & FolderNameClash>;
       getFolderNoteCounts: () => Promise<
         Array<{ space_id: number; folder_id: number | null; count: number }>
       >;
@@ -2141,6 +2398,49 @@ declare global {
       hasOtherAccountRows?: () => Promise<boolean>;
       accountChangedSince?: (occurredAt?: string) => Promise<boolean>;
       hasUnclaimedLegacyRows?: () => Promise<boolean>;
+      // Main resolves where new private notes go from this. A call naming an
+      // account is refused (ACCOUNT_CHANGED) once another one has signed in.
+      setActiveWorkspaceScope?: (
+        scope: WorkspaceScope
+      ) => Promise<{ success: boolean; code?: string; error?: string }>;
+      // The active workspace's private space, or the named workspace's. Null
+      // for an invalid id.
+      getPrivateSpaceId?: (
+        workspaceId?: string | null,
+        expectedAuthGeneration?: number
+      ) => Promise<number | null>;
+      // The account's default workspace's private space (its pending row
+      // while that workspace isn't known yet); the stand-in signed out.
+      getDefaultPrivateSpaceId?: {
+        (): Promise<number>;
+        (expectedAuthGeneration: number | undefined): Promise<number | null>;
+      };
+      bindDefaultPrivateSpace?: (
+        defaultWorkspaceId: string,
+        accountId?: string | null
+      ) => Promise<{ success: boolean; code?: string; error?: string }>;
+      // Copy to Private: a new local note in one of the account's private
+      // spaces (in the folder given, else where a new note of its type goes).
+      // The source keeps its cloud identity and sharing; the copy has neither.
+      // Null when the note, space or folder isn't the account's to use.
+      copyNoteToSpace?: (
+        noteId: number,
+        targetSpaceId: number,
+        folderId?: number | null
+      ) => Promise<NoteItem | null>;
+      // Moves a lost workspace's Private into the default's (null) or the named
+      // workspace's, locally. The default's own Private never moves.
+      relocatePrivateSpace?: (
+        fromWorkspaceId: string,
+        toWorkspaceId: string | null,
+        accountId?: string | null
+      ) => Promise<{
+        success: boolean;
+        notes?: number;
+        folders?: number;
+        code?: string;
+        error?: string;
+      }>;
       setActiveAccountScope?: (
         accountId: string | null,
         expectedAuthGeneration?: number
@@ -2151,6 +2451,21 @@ declare global {
       finishActivationCapture?: (id: string, words: number) => Promise<void>;
       cancelActivationCapture?: (id: string) => Promise<void>;
       getActiveAccountScope?: () => Promise<ActiveAccountScope | null>;
+      /** Dashboard funnel: binds a session the renderer just validated (app sign-in). */
+      recordProductEventAppSession?: (context: AnalyticsSyncContext) => Promise<void>;
+      /** Dashboard funnel: the final onboarding completion was persisted. */
+      recordOnboardingCompleted?: (completion: {
+        setupMode: string | null;
+        flowVersion: string;
+      }) => Promise<void>;
+      /** Dashboard funnel: an original dictation finished, as its word count only. */
+      recordDictationCompleted?: (dictation: {
+        captureId: string;
+        words: number;
+        mode: string;
+        startedAt?: string;
+      }) => Promise<void>;
+      getNoteWriteGuard?: () => Promise<NoteWriteGuard>;
       getDatabaseAccountScope?: () => Promise<DatabaseAccountScope>;
       onDatabaseAccountScopeChanged?: (
         callback: (scope: DatabaseAccountScope) => void
@@ -2184,7 +2499,6 @@ declare global {
         code?: string;
         error?: string;
         noteIds?: number[];
-        folderNames?: string[];
         spaceId?: number;
         relocatedNotes?: NoteItem[];
         relocatedCount?: number;
@@ -2203,10 +2517,13 @@ declare global {
       noteFilesSetEnabled?: (
         enabled: boolean,
         customPath?: string,
-        options?: { skipRebuild?: boolean }
+        options?: { skipRebuild?: boolean; startup?: boolean }
       ) => Promise<{ success: boolean; error?: string }>;
       noteFilesSetPath?: (path: string) => Promise<{ success: boolean; error?: string }>;
       noteFilesRebuild?: () => Promise<{ success: boolean; error?: string }>;
+      noteFilesSetWorkspaceNames?: (
+        workspaces: Array<{ id: string; name: string }>
+      ) => Promise<{ success: boolean }>;
       noteFilesGetDefaultPath?: () => Promise<string>;
       noteFilesPickFolder?: () => Promise<{ canceled: boolean; path?: string }>;
       granolaImportPickAndPreview?: () => Promise<{
@@ -2235,7 +2552,7 @@ declare global {
         bytes?: Uint8Array;
       }>;
       showNoteFile?: (noteId: number) => Promise<{ success: boolean }>;
-      showFolderInExplorer?: (folderName: string) => Promise<{ success: boolean }>;
+      showFolderInExplorer?: (folderId: number) => Promise<{ success: boolean }>;
 
       // Action operations
       getActions: () => Promise<ActionItem[]>;
@@ -2317,7 +2634,10 @@ declare global {
       onNoteDeleted?: (callback: (payload: { id: number }) => void) => () => void;
       onNoteSynced?: (callback: (note: NoteItem) => void) => () => void;
       onFolderSynced?: (callback: (folder: FolderItem) => void) => () => void;
-      onFolderDeleted?: (callback: (payload: { id: number }) => void) => () => void;
+      // noteIds: the notes the delete took with the folder (main's own delete and pulled ones).
+      onFolderDeleted?: (
+        callback: (payload: { id: number; noteIds?: number[] }) => void
+      ) => () => void;
 
       // Cross-window sync events
       emitSyncEvent?: (name: string, payload?: unknown) => Promise<{ success: boolean }>;
@@ -2332,19 +2652,23 @@ declare global {
 
       // API key management
       getOpenAIKey: () => Promise<string>;
-      saveOpenAIKey: (key: string) => Promise<{ success: boolean }>;
+      saveOpenAIKey: (key: string) => Promise<SecretSaveResult>;
       getAnthropicKey: () => Promise<string | null>;
-      saveAnthropicKey: (key: string) => Promise<void>;
+      saveAnthropicKey: (key: string) => Promise<SecretSaveResult>;
       getUiLanguage: () => Promise<string>;
       saveUiLanguage: (language: string) => Promise<{ success: boolean; language: string }>;
       setUiLanguage: (language: string) => Promise<{ success: boolean; language: string }>;
       saveAllKeysToEnv: () => Promise<{ success: boolean; path: string }>;
+      onSecretKeyChanged?: (
+        callback: (metadata: { key: string; version: number }) => void
+      ) => () => void;
       syncStartupPreferences: (
         prefs: LocalServerPrefs & {
           useLocalWhisper: boolean;
           localTranscriptionProvider: LocalTranscriptionProvider;
           model?: string;
           language?: string;
+          localCleanupPrompt?: string;
           keepLocalModelLoaded: boolean;
           unloadTranscriptionModelWhenIdle?: boolean;
           policySettled: boolean;
@@ -2367,16 +2691,21 @@ declare global {
 
       // Whisper operations (whisper.cpp)
       transcribeLocalWhisper: (audioBlob: Blob | ArrayBuffer, options?: any) => Promise<any>;
-      checkWhisperInstallation: () => Promise<WhisperCheckResult>;
+      checkWhisperInstallation: (verifyExecutable?: boolean) => Promise<WhisperCheckResult>;
       downloadWhisperModel: (modelName: string) => Promise<WhisperModelResult>;
       onWhisperDownloadProgress: (
-        callback: (event: any, data: WhisperDownloadProgressData) => void
+        callback: (event: undefined, data: WhisperDownloadProgressData) => void
       ) => () => void;
       checkModelStatus: (modelName: string) => Promise<WhisperModelResult>;
       listWhisperModels: () => Promise<WhisperModelsListResult>;
+      isMeetingSpeechModelInUse: (
+        family: "whisper" | "parakeet",
+        model: string
+      ) => Promise<boolean>;
       deleteWhisperModel: (modelName: string) => Promise<WhisperModelDeleteResult>;
       deleteAllWhisperModels: () => Promise<{
         success: boolean;
+        code?: string;
         deleted_count?: number;
         freed_bytes?: number;
         freed_mb?: number;
@@ -2407,7 +2736,9 @@ declare global {
         error?: string;
       }>;
       cancelCudaWhisperDownload: () => Promise<{ success: boolean }>;
-      deleteCudaWhisperBinary: () => Promise<{ success: boolean }>;
+      /** `error` and `path` are set when the pack's files stayed on disk: main
+       * then switched the pack off (WHISPER_CUDA_ENABLED=false). */
+      deleteCudaWhisperBinary: () => Promise<{ success: boolean; error?: string; path?: string }>;
       onCudaDownloadProgress: (
         callback: (data: {
           downloadedBytes: number;
@@ -2425,7 +2756,13 @@ declare global {
         error?: string;
       }>;
       cancelVulkanWhisperDownload: () => Promise<{ success: boolean }>;
-      deleteVulkanWhisperBinary: () => Promise<{ success: boolean; deletedCount?: number }>;
+      /** Like deleteCudaWhisperBinary: `error` and `path` mean the files stayed and the pack is off. */
+      deleteVulkanWhisperBinary: () => Promise<{
+        success: boolean;
+        deletedCount?: number;
+        error?: string;
+        path?: string;
+      }>;
       onVulkanWhisperDownloadProgress: (
         callback: (data: {
           downloadedBytes: number;
@@ -2445,16 +2782,19 @@ declare global {
         audioBlob: ArrayBuffer,
         options?: { model?: string; language?: string }
       ) => Promise<ParakeetTranscriptionResult>;
-      checkParakeetInstallation: () => Promise<ParakeetCheckResult>;
+      checkParakeetInstallation: (
+        verifyRuntime?: "offline" | "online"
+      ) => Promise<ParakeetCheckResult>;
       downloadParakeetModel: (modelName: string) => Promise<ParakeetModelResult>;
       onParakeetDownloadProgress: (
-        callback: (event: any, data: ParakeetDownloadProgressData) => void
+        callback: (event: undefined, data: ParakeetDownloadProgressData) => void
       ) => () => void;
       checkParakeetModelStatus: (modelName: string) => Promise<ParakeetModelResult>;
       listParakeetModels: () => Promise<ParakeetModelsListResult>;
       deleteParakeetModel: (modelName: string) => Promise<ParakeetModelDeleteResult>;
       deleteAllParakeetModels: () => Promise<{
         success: boolean;
+        code?: string;
         deleted_count?: number;
         freed_bytes?: number;
         freed_mb?: number;
@@ -2487,7 +2827,7 @@ declare global {
         code?: string;
         details?: string;
       }>;
-      modelDeleteAll: () => Promise<{
+      modelDeleteAll: (options?: { includeSpeech: boolean }) => Promise<{
         success: boolean;
         error?: string;
         code?: string;
@@ -2501,7 +2841,7 @@ declare global {
       }>;
       modelCancelDownload: (modelId: string) => Promise<{ success: boolean; error?: string }>;
       onModelDownloadProgress: (
-        callback: (event: any, data: LocalLLMDownloadProgressEvent) => void
+        callback: (event: undefined, data: LocalLLMDownloadProgressEvent) => void
       ) => () => void;
 
       // Local reasoning
@@ -2536,7 +2876,7 @@ declare global {
         config: any
       ) => Promise<{ success: boolean; text?: string } & Partial<IpcErrorFields>>;
 
-      // Enterprise reasoning (Bedrock, Azure, Vertex)
+      // Enterprise reasoning (Bedrock, Azure, Vertex, Managed Anthropic)
       processEnterpriseReasoning: (
         text: string,
         modelId: string,
@@ -2546,6 +2886,7 @@ declare global {
         success: boolean;
         text?: string;
         error?: string;
+        code?: string;
         messageKey?: string;
         messageParams?: Record<string, string | number>;
         action?: string;
@@ -2559,14 +2900,21 @@ declare global {
           underlyingError?: string;
         };
       }>;
-      cancelEnterpriseReasoning?: () => void;
+      cancelEnterpriseReasoning?: (requestId?: string) => void;
       enterpriseStreamStart?: (payload: {
         streamId: string;
         provider: string;
         modelId: string;
         config: Record<string, unknown>;
         options: Record<string, unknown>;
-      }) => Promise<{ success: boolean; error?: string }>;
+      }) => Promise<{
+        success: boolean;
+        error?: string;
+        code?: string;
+        messageKey?: string;
+        messageParams?: Record<string, string>;
+        retryable?: boolean;
+      }>;
       enterpriseStreamCancel?: (streamId: string) => Promise<void>;
       onEnterpriseStreamPart?: (
         callback: (payload: {
@@ -2574,6 +2922,10 @@ declare global {
           part?: unknown;
           done?: boolean;
           error?: string;
+          code?: string;
+          messageKey?: string;
+          messageParams?: Record<string, string>;
+          retryable?: boolean;
         }) => void
       ) => () => void;
       listBedrockModels?: (config: Record<string, unknown>) => Promise<{
@@ -2623,6 +2975,7 @@ declare global {
       snapToMeetingMode: () => Promise<void>;
       restoreFromMeetingMode: () => Promise<void>;
       getPlatform: () => string;
+      getSystemInfo: () => { platform: string; arch: string; osVersion: string };
       startWindowDrag: () => Promise<void>;
       stopWindowDrag: () => Promise<void>;
       startControlPanelDrag: () => Promise<void>;
@@ -2657,8 +3010,14 @@ declare global {
       ) => Promise<{ success: boolean; bounds?: Electron.Rectangle; message?: string }>;
 
       // App management
-      cleanupApp: () => Promise<{ success: boolean; message: string; errors?: string[] }>;
-      relaunchApp: () => Promise<void>;
+      cleanupApp: (expectedGeneration?: number) => Promise<{
+        success: boolean;
+        message?: string;
+        code?: "AUTH_CONTEXT_CHANGED";
+        errors?: string[];
+        authGeneration?: number;
+      }>;
+      relaunchApp: (expectedGeneration?: number) => Promise<void>;
 
       // Update operations
       checkForUpdates: () => Promise<UpdateCheckResult>;
@@ -2673,6 +3032,7 @@ declare global {
       getPostMigrationState: () => Promise<{ justMigrated: boolean }>;
       getOAuthProtocolRegistered: () => Promise<boolean>;
       getOAuthProtocol: () => Promise<string>;
+      beginDesktopOAuthSignIn?: () => Promise<{ state: string; expiresAt: number }>;
       markBundleMigrated: () => Promise<void>;
       markBundleMigrationDismissed: () => Promise<void>;
       getUpdateStatus: () => Promise<UpdateStatusResult>;
@@ -2680,11 +3040,14 @@ declare global {
       setAutoUpdatesEnabled: (enabled: boolean) => Promise<{ success: boolean }>;
 
       // Update event listeners
-      onUpdateAvailable: (callback: (event: any, info: any) => void) => () => void;
-      onUpdateNotAvailable: (callback: (event: any, info: any) => void) => () => void;
-      onUpdateDownloaded: (callback: (event: any, info: any) => void) => () => void;
-      onUpdateDownloadProgress: (callback: (event: any, progressObj: any) => void) => () => void;
-      onUpdateError: (callback: (event: any, error: any) => void) => () => void;
+      onUpdateStatusChanged?: (callback: (status: UpdateStatusResult) => void) => () => void;
+      onUpdateAvailable: (callback: (event: undefined, info: any) => void) => () => void;
+      onUpdateNotAvailable: (callback: (event: undefined, info: any) => void) => () => void;
+      onUpdateDownloaded: (callback: (event: undefined, info: any) => void) => () => void;
+      onUpdateDownloadProgress: (
+        callback: (event: undefined, progressObj: any) => void
+      ) => () => void;
+      onUpdateError: (callback: (event: undefined, error: any) => void) => () => void;
 
       openExternal: (url: string) => Promise<{ success: boolean; error?: string }>;
 
@@ -2693,6 +3056,8 @@ declare global {
       setHotkeyListeningMode?: (enabled: boolean) => Promise<{ success: boolean }>;
       getHotkeyModeInfo?: (hotkey?: string) => Promise<{
         isUsingGnome: boolean;
+        gnomeHoldReleaseKey?: string | null;
+        gnomeHoldInputAccessDenied?: boolean;
         isUsingHyprland: boolean;
         isUsingKDE: boolean;
         isUsingNativeShortcut: boolean;
@@ -2733,14 +3098,29 @@ declare global {
       onHotkeyRegistrationFailed?: (
         callback: (data: { hotkey: string; error: string; suggestions: string[] }) => void
       ) => () => void;
-      onApiKeyUpdated?: (callback: (storeKey: string) => void) => () => void;
-      onSettingUpdated?: (callback: (data: { key: string; value: unknown }) => void) => () => void;
+      onSettingUpdated?: (
+        callback: (data: { key: string; value: unknown; persist?: boolean }) => void
+      ) => () => void;
       onDictationKeyActive?: (callback: (key: string) => void) => () => void;
+      onWindowsPushToTalkUnavailable?: (
+        callback: (data: { reason: string; message: string; hotkey?: string | null }) => void
+      ) => () => void;
+      getPendingWindowsListenerBlocked?: () => Promise<{
+        reason: string;
+        message: string;
+        hotkey: string | null;
+      } | null>;
+      onLinuxHotkeyUnrecognized?: (callback: (hotkey: string) => void) => () => void;
+      takeLinuxHotkeyRefusals?: () => Promise<{ hotkey: string; error: string }[]>;
       onLinuxPttPermissionDenied?: (callback: () => void) => () => void;
 
       // Settings shortcut (Cmd+, / Ctrl+,)
-      onShowSettings?: (callback: () => void) => () => void;
-      getPendingSettingsSection?: () => Promise<string | null>;
+      onShowSettings?: (
+        callback: (request: { hostId: string; requestId: number; section?: string }) => void
+      ) => () => void;
+      getSettingsDocumentId?: () => Promise<number | null>;
+      setSettingsHostReady?: (hostId: string, ready: boolean, documentId: number) => void;
+      acknowledgeSettingsOpen?: (hostId: string, requestId: number) => void;
 
       // Accessibility permission events (macOS)
       markMacAccessibilityFeaturesReady?: (expectedAccountScope?: ActiveAccountScope) => void;
@@ -2749,7 +3129,7 @@ declare global {
 
       // Gemini API key management
       getGeminiKey: () => Promise<string | null>;
-      saveGeminiKey: (key: string) => Promise<void>;
+      saveGeminiKey: (key: string) => Promise<SecretSaveResult>;
       proxyGeminiTranscription?: (data: {
         audioBuffer: ArrayBuffer;
         model?: string;
@@ -2759,22 +3139,32 @@ declare global {
 
       // Groq API key management
       getGroqKey: () => Promise<string | null>;
-      saveGroqKey: (key: string) => Promise<void>;
+      saveGroqKey: (key: string) => Promise<SecretSaveResult>;
       getOpenrouterKey: () => Promise<string | null>;
-      saveOpenrouterKey: (key: string) => Promise<void>;
+      saveOpenrouterKey: (key: string) => Promise<SecretSaveResult>;
 
       // xAI API key management
       getXaiKey?: () => Promise<string | null>;
-      saveXaiKey?: (key: string) => Promise<void>;
+      saveXaiKey?: (key: string) => Promise<SecretSaveResult>;
       proxyXaiTranscription?: (data: {
         audioBuffer: ArrayBuffer;
         language?: string;
         keyterms?: string[];
       }) => Promise<ProxyTranscriptionResult>;
 
+      getSarvamKey: () => Promise<string | null>;
+      saveSarvamKey: (key: string) => Promise<SecretSaveResult>;
+      proxySarvamTranscription: (data: {
+        audioBuffer: ArrayBuffer;
+        model: string;
+        language?: string;
+        sarvamMode?: SarvamMode;
+        sarvamCaptureId?: string;
+        keyterms?: string[];
+      }) => Promise<ProxyTranscriptionResult>;
       // Mistral API key management
       getMistralKey: () => Promise<string | null>;
-      saveMistralKey: (key: string) => Promise<void>;
+      saveMistralKey: (key: string) => Promise<SecretSaveResult>;
       proxyMistralTranscription: (data: {
         audioBuffer: ArrayBuffer;
         model?: string;
@@ -2782,13 +3172,22 @@ declare global {
         contextBias?: string[];
       }) => Promise<ProxyTranscriptionResult>;
 
+      // Zoom Scribe transcription (Fast HTTP; Live streams over dictation-realtime)
+      proxyZoomScribeTranscription?: (data: {
+        audioBuffer: ArrayBuffer;
+        mimeType?: string;
+        model?: string;
+        language?: string;
+        vocabulary?: string[];
+      }) => Promise<ProxyTranscriptionResult>;
+
       // Corti credential management
       getCortiClientId?: () => Promise<string | null>;
-      saveCortiClientId?: (key: string) => Promise<void>;
+      saveCortiClientId?: (key: string) => Promise<SecretSaveResult>;
       getCortiClientSecret?: () => Promise<string | null>;
-      saveCortiClientSecret?: (key: string) => Promise<void>;
+      saveCortiClientSecret?: (key: string) => Promise<SecretSaveResult>;
       getCortiKey?: () => Promise<string | null>;
-      saveCortiKey?: (key: string) => Promise<void>;
+      saveCortiKey?: (key: string) => Promise<SecretSaveResult>;
       proxyCortiTranscription?: (data: {
         audioBuffer: ArrayBuffer;
         language: string;
@@ -2796,7 +3195,7 @@ declare global {
         tenant: string;
       }) => Promise<ProxyTranscriptionResult>;
       getTinfoilKey?: () => Promise<string | null>;
-      saveTinfoilKey?: (key: string) => Promise<void>;
+      saveTinfoilKey?: (key: string) => Promise<SecretSaveResult>;
       getTinfoilChatModels?: () => Promise<TinfoilCatalogModel[]>;
       proxyTinfoilTranscription?: (data: {
         audioBuffer: ArrayBuffer;
@@ -2804,25 +3203,51 @@ declare global {
         prompt?: string;
       }) => Promise<ProxyTranscriptionResult>;
       getDeepgramKey?: () => Promise<string | null>;
-      saveDeepgramKey?: (key: string) => Promise<void>;
+      saveDeepgramKey?: (key: string) => Promise<SecretSaveResult>;
       getAssemblyAIKey?: () => Promise<string | null>;
-      saveAssemblyAIKey?: (key: string) => Promise<void>;
+      saveAssemblyAIKey?: (key: string) => Promise<SecretSaveResult>;
+      getZoomScribeKey?: () => Promise<string | null>;
+      saveZoomScribeKey?: (key: string) => Promise<SecretSaveResult>;
+      proxyAssemblyAiTranscription?: (data: {
+        audioBuffer: ArrayBuffer;
+        mimeType?: string;
+        durationSeconds?: number | null;
+        language?: string;
+        keyterms?: string[];
+      }) => Promise<ProxyTranscriptionResult & { cleanedText?: string }>;
+      getElevenlabsKey?: () => Promise<string | null>;
+      saveElevenlabsKey?: (key: string) => Promise<SecretSaveResult>;
+      proxyElevenlabsTranscription?: (data: {
+        audioBuffer: ArrayBuffer;
+        model?: string;
+        language?: string;
+        keyterms?: string[];
+      }) => Promise<ProxyTranscriptionResult<{ acceptedKeyterms: string[] }>>;
+      getCohereKey?: () => Promise<string | null>;
+      saveCohereKey?: (key: string) => Promise<SecretSaveResult>;
+      proxyCohereTranscription?: (data: {
+        audioBuffer: ArrayBuffer;
+        model?: string;
+        language?: string;
+      }) => Promise<ProxyTranscriptionResult>;
 
       // Custom endpoint API keys
+      getSelfHostedSttHeaders?: () => Promise<string | null>;
+      saveSelfHostedSttHeaders?: (value: string) => Promise<SecretSaveResult>;
       getCustomTranscriptionKey?: () => Promise<string | null>;
-      saveCustomTranscriptionKey?: (key: string) => Promise<void>;
+      saveCustomTranscriptionKey?: (key: string) => Promise<SecretSaveResult>;
       getCleanupCustomKey?: () => Promise<string | null>;
-      saveCleanupCustomKey?: (key: string) => Promise<void>;
+      saveCleanupCustomKey?: (key: string) => Promise<SecretSaveResult>;
       getNoteFormattingCustomKey?: () => Promise<string | null>;
-      saveNoteFormattingCustomKey?: (key: string) => Promise<void>;
+      saveNoteFormattingCustomKey?: (key: string) => Promise<SecretSaveResult>;
       getTranslationCustomKey?: () => Promise<string | null>;
-      saveTranslationCustomKey?: (key: string) => Promise<void>;
+      saveTranslationCustomKey?: (key: string) => Promise<SecretSaveResult>;
       getDictationAgentCustomKey?: () => Promise<string | null>;
-      saveDictationAgentCustomKey?: (key: string) => Promise<void>;
+      saveDictationAgentCustomKey?: (key: string) => Promise<SecretSaveResult>;
       getDictationAgentVisionCustomKey?: () => Promise<string | null>;
-      saveDictationAgentVisionCustomKey?: (key: string) => Promise<void>;
+      saveDictationAgentVisionCustomKey?: (key: string) => Promise<SecretSaveResult>;
       getChatAgentCustomKey?: () => Promise<string | null>;
-      saveChatAgentCustomKey?: (key: string) => Promise<void>;
+      saveChatAgentCustomKey?: (key: string) => Promise<SecretSaveResult>;
 
       // Enterprise provider key persistence
       getBedrockRegion?: () => Promise<string | null>;
@@ -2830,15 +3255,15 @@ declare global {
       getBedrockProfile?: () => Promise<string | null>;
       saveBedrockProfile?: (value: string) => Promise<void>;
       getBedrockAccessKeyId?: () => Promise<string | null>;
-      saveBedrockAccessKeyId?: (key: string) => Promise<void>;
+      saveBedrockAccessKeyId?: (key: string) => Promise<SecretSaveResult>;
       getBedrockSecretAccessKey?: () => Promise<string | null>;
-      saveBedrockSecretAccessKey?: (key: string) => Promise<void>;
+      saveBedrockSecretAccessKey?: (key: string) => Promise<SecretSaveResult>;
       getBedrockSessionToken?: () => Promise<string | null>;
-      saveBedrockSessionToken?: (key: string) => Promise<void>;
+      saveBedrockSessionToken?: (key: string) => Promise<SecretSaveResult>;
       getAzureEndpoint?: () => Promise<string | null>;
       saveAzureEndpoint?: (value: string) => Promise<void>;
       getAzureApiKey?: () => Promise<string | null>;
-      saveAzureApiKey?: (key: string) => Promise<void>;
+      saveAzureApiKey?: (key: string) => Promise<SecretSaveResult>;
       getAzureDeployment?: () => Promise<string | null>;
       saveAzureDeployment?: (value: string) => Promise<void>;
       getAzureApiVersion?: () => Promise<string | null>;
@@ -2848,7 +3273,7 @@ declare global {
       getVertexLocation?: () => Promise<string | null>;
       saveVertexLocation?: (value: string) => Promise<void>;
       getVertexApiKey?: () => Promise<string | null>;
-      saveVertexApiKey?: (key: string) => Promise<void>;
+      saveVertexApiKey?: (key: string) => Promise<SecretSaveResult>;
       testEnterpriseConnection?: (
         provider: string,
         config: Record<string, unknown>
@@ -3002,13 +3427,16 @@ declare global {
       requestSystemAudioAccess?: () => Promise<SystemAudioAccessResult>;
       openMicrophoneSettings?: () => Promise<{ success: boolean; error?: string }>;
       openSoundInputSettings?: () => Promise<{ success: boolean; error?: string }>;
+      openRecordingDevicesSettings?: () => Promise<{ success: boolean; error?: string }>;
       openAccessibilitySettings?: () => Promise<{ success: boolean; error?: string }>;
       openSystemAudioSettings?: () => Promise<{ success: boolean; error?: string }>;
       openScreenRecordingSettings?: () => Promise<{ success: boolean; error?: string }>;
       openLoginItemsSettings?: () => Promise<{ success: boolean; error?: string }>;
       checkScreenRecordingAccess?: () => Promise<ScreenRecordingAccessResult>;
       requestScreenRecordingAccess?: () => Promise<ScreenRecordingAccessResult>;
-      captureScreenContext?: () => Promise<ScreenContextImage | null>;
+      captureScreenContext?: (options?: {
+        preuploadCloud?: boolean;
+      }) => Promise<ScreenContextImage | null>;
       setScreenContextEnabled?: (enabled: boolean) => Promise<{ success: boolean }>;
       toggleMediaPlayback?: () => Promise<boolean>;
       pauseMediaPlayback?: () => Promise<boolean>;
@@ -3042,9 +3470,10 @@ declare global {
       setAutoStartEnabled?: (enabled: boolean) => Promise<{ success: boolean; error?: string }>;
 
       // Auth
-      authClearSession?: () => Promise<{
+      authClearSession?: (expectedGeneration?: number) => Promise<{
         success: boolean;
         tokenState?: AuthTokenState;
+        code?: "AUTH_CONTEXT_CHANGED";
         error?: string;
       }>;
       authGetToken?: () => Promise<string | null>;
@@ -3061,6 +3490,7 @@ declare global {
       cloudTranscribe?: (
         audioBuffer: ArrayBuffer,
         opts: {
+          fourierAccount?: string;
           language?: string;
           prompt?: string;
           useCase?: string;
@@ -3100,6 +3530,7 @@ declare global {
           appCategory?: ToneAppCategory;
           language?: string;
           locale?: string;
+          cleanupScript?: ChineseScriptTarget;
           streamingFallbackReason?: string;
         } & SttDetectedLanguageFields &
           OrukeetTelemetry
@@ -3111,6 +3542,8 @@ declare global {
         promptMode?: string;
         matchType?: string;
         screenContextApplied?: boolean;
+        /** Managed cleanup can return the raw transcript after an empty model reply. */
+        cleanupApplied?: boolean;
         error?: string;
         code?: string;
       }>;
@@ -3155,16 +3588,19 @@ declare global {
           code?: string;
         }
       >;
-      cloudCheckout?: (opts?: {
-        plan?: "monthly" | "annual";
-        tier?: "pro" | "business";
-      }) => Promise<{
+      cloudCheckout?: (
+        opts?: {
+          plan?: "monthly" | "annual";
+          tier?: "pro" | "business";
+        },
+        expectedAuthGeneration?: number
+      ) => Promise<{
         success: boolean;
         url?: string;
         error?: string;
         code?: string;
       }>;
-      cloudBillingPortal?: () => Promise<{
+      cloudBillingPortal?: (expectedAuthGeneration?: number) => Promise<{
         success: boolean;
         url?: string;
         error?: string;
@@ -3195,12 +3631,30 @@ declare global {
       }>;
 
       // Authenticated cloud API proxy (`public: true` skips the auth requirement)
+      getAffiliateCandidate?: () => Promise<{
+        config: { domain: string } | null;
+        candidate: { link: string; clickId: string | null; saved: boolean } | null;
+        generation: number;
+      }>;
+      saveAffiliateCandidate?: (input: {
+        link: string;
+        clickId?: string | null;
+        saved?: boolean;
+        generation: number;
+        expectedCandidate?: { link: string; clickId: string | null; saved: boolean };
+      }) => Promise<void>;
+      resolveAffiliateLink?: (
+        link: string,
+        generation: number
+      ) => Promise<{ link: string; clickId: string }>;
+      onAffiliateLink?: (callback: () => void) => () => void;
       cloudApiRequest?: (opts: {
         method?: string;
         path: string;
         body?: unknown;
         public?: boolean;
         expectedAuthGeneration?: number;
+        cache?: "no-store";
       }) => Promise<
         {
           success: boolean;
@@ -3212,7 +3666,12 @@ declare global {
       // Cloud audio file transcription
       transcribeAudioFileCloud?: (
         filePath: string,
-        options?: { requestId?: string; purpose?: "dictation" | "upload" }
+        options?: {
+          requestId?: string;
+          purpose?: "dictation" | "upload";
+          fourierAccount?: string;
+          language?: string;
+        }
       ) => Promise<
         {
           success: boolean;
@@ -3230,8 +3689,13 @@ declare global {
       ) => () => void;
 
       // BYOK audio file transcription
+      getSarvamKeyGeneration: () => Promise<number>;
       transcribeAudioFileByok?: (options: {
+        sarvamMode?: SarvamMode;
+        sarvamKeyGeneration?: number | null;
+        keyterms?: string[];
         filePath: string;
+        durationSeconds?: number;
         requestId?: string;
         purpose?: "dictation" | "upload";
         apiKey: string;
@@ -3254,6 +3718,7 @@ declare global {
         };
       }) => Promise<{
         success: boolean;
+        provider?: string;
         text?: string;
         error?: string;
         code?: string;
@@ -3412,6 +3877,12 @@ declare global {
       onAgentConversationReleased?: (
         callback: (event: { conversationId: number }) => void
       ) => () => void;
+      protectConversation?: (
+        id: number,
+        notes: ReadonlyArray<Pick<NoteItem, "id" | "space_id">>,
+        deviceOnly: boolean,
+        expectedAccountId: string | null
+      ) => Promise<{ success: boolean }>;
       getAgentConversation?: (id: number) => Promise<AgentConversationWithMessages | null>;
       deleteAgentConversation?: (id: number) => Promise<{ success: boolean }>;
       updateAgentConversationTitle?: (id: number, title: string) => Promise<{ success: boolean }>;
@@ -3436,9 +3907,14 @@ declare global {
       getAgentConversationsWithPreview?: (
         limit?: number,
         offset?: number,
-        includeArchived?: boolean
+        includeArchived?: boolean,
+        spaceIds?: number[]
       ) => Promise<ConversationPreview[]>;
-      searchAgentConversations?: (query: string, limit?: number) => Promise<ConversationPreview[]>;
+      searchAgentConversations?: (
+        query: string,
+        limit?: number,
+        spaceIds?: number[]
+      ) => Promise<ConversationPreview[]>;
       archiveAgentConversation?: (id: number) => Promise<{ success: boolean }>;
       unarchiveAgentConversation?: (id: number) => Promise<{ success: boolean }>;
       updateAgentConversationCloudId?: (
@@ -3447,7 +3923,8 @@ declare global {
       ) => Promise<{ success: boolean }>;
       semanticSearchConversations?: (
         query: string,
-        limit?: number
+        limit?: number,
+        spaceIds?: number[]
       ) => Promise<ConversationPreview[]>;
 
       // Deepgram Streaming
@@ -3497,7 +3974,19 @@ declare global {
         { success: boolean; usedWarmConnection?: boolean; error?: string } & PolicyFailureMetadata
       >;
       geminiStreamingSend?: (audioBuffer: ArrayBuffer) => void;
-      geminiStreamingFinalize?: () => void;
+      geminiStreamingFinalize?: () => Promise<{
+        success: boolean;
+        text?: string;
+        model?: string;
+        audioBytesSent?: number;
+        asrFinalMs?: number;
+        cleanupStatus?: "complete" | "fallback" | "skipped";
+        cleanupText?: string;
+        cleanupError?: string;
+        cleanup?: Record<string, unknown>;
+        cleanupOptions?: Record<string, unknown>;
+        error?: string;
+      }>;
       geminiStreamingStop?: () => Promise<{
         success: boolean;
         text?: string;
@@ -3554,12 +4043,13 @@ declare global {
         callback: (payload: {
           requestId: string;
           chunk: {
-            type: "content" | "tool_call" | "done";
+            type: "content" | "tool_call" | "done" | "error";
             text?: string;
             id?: string;
             name?: string;
             arguments?: string;
             finishReason?: string;
+            message?: string;
           };
         }) => void
       ) => () => void;
@@ -3602,6 +4092,8 @@ declare global {
         connected: boolean;
         accounts: Array<{ email: string }>;
         email: string | null;
+        // Main couldn't read the logins, so the list says nothing.
+        failed?: boolean;
       }>;
       gcalGetCalendars?: () => Promise<{ success: boolean; calendars: any[] }>;
       gcalSetCalendarSelection?: (
@@ -3652,7 +4144,11 @@ declare global {
       connectorNoteAttendees?: (
         request: NoteAttendeesRequest
       ) => Promise<{ attendees: NoteAttendee[]; unavailableReason?: string }>;
-      connectorConnect?: (connectorId: string) => Promise<ConnectorConnectResult>;
+      /** `loginDomain`: Salesforce's sandbox or My Domain sign-in host, when not the default. */
+      connectorConnect?: (
+        connectorId: string,
+        options?: { loginDomain?: string }
+      ) => Promise<ConnectorConnectResult>;
       /**
        * Stops this connector's connect in progress, whichever account started it
        * (including one still waiting on policy); the connect ends as oauth_cancelled.
@@ -3706,6 +4202,7 @@ declare global {
         >;
         provider?: string;
         model?: string;
+        sarvamMode?: SarvamMode;
         language?: string;
       }) => Promise<{ success: boolean; alreadyPrepared?: boolean } & PolicyFailureMetadata>;
       meetingTranscriptionStart?: (options: {
@@ -3716,12 +4213,14 @@ declare global {
         >;
         provider?: string;
         model?: string;
+        sarvamMode?: SarvamMode;
         language?: string;
         noteId?: number | null;
         sessionId: string;
         autoEndEligible: boolean;
         aecEnabled?: boolean;
         speakerIndexBase?: number;
+        startSource?: MeetingStartSource;
       }) => Promise<
         {
           success: boolean;
@@ -3733,6 +4232,32 @@ declare global {
           speakerIndexBase?: number;
         } & PolicyFailureMetadata
       >;
+      /** "accepted": main registered the start, so a stop can cancel it; "retrying": a fresh connection attempt follows. */
+      onMeetingTranscriptionStartProgress?: (
+        callback: (sessionId: string, phase: "accepted" | "retrying") => void
+      ) => () => void;
+      checkMeetingRecordingStart?: (options: {
+        noteId: number | null;
+        sessionId: string;
+      }) => Promise<{ success: true } | { success: false; code: string }>;
+      releaseMeetingRecordingStart?: (sessionId: string) => void;
+      onMeetingRecordingAdmissionRevoked?: (
+        callback: (data: {
+          sessionId: string;
+          code:
+            | "POLICY_EXTERNAL_ATTENDEES"
+            | "POLICY_ATTENDEES_UNVERIFIABLE"
+            | "AUDIO_OPERATION_CANCELLED";
+        }) => void
+      ) => () => void;
+      /** An OpenWhispr Cloud meeting that just stopped used up the month's meeting hours. */
+      onMeetingLimitReached?: (callback: () => void) => () => void;
+      isMeetingRecordingDisabled?: () => Promise<boolean>;
+      meetingRecordingRefused?: (details: {
+        noteId: number | null;
+        startSource?: MeetingStartSource;
+        reason: string;
+      }) => Promise<void>;
       meetingTranscriptionSend?: (
         buffer: ArrayBuffer,
         source: "mic" | "system",
@@ -3742,9 +4267,17 @@ declare global {
         sessionId: string,
         available: boolean
       ) => Promise<{ success: boolean; reason?: "stale-session" }>;
-      meetingTranscriptionStop?: (expectedSessionId?: string) => Promise<{
+      meetingTranscriptionSetMicMuted?: (
+        sessionId: string,
+        muted: boolean
+      ) => Promise<{ success: boolean; reason?: "stale-session" }>;
+      meetingTranscriptionStop?: (
+        expectedSessionId?: string,
+        reason?: MeetingStopReason
+      ) => Promise<{
         success: boolean;
         transcript?: string;
+        partialTranscript?: boolean;
         diarizationSessionId?: string;
         error?: string;
         reason?: "stale-session";
@@ -3759,6 +4292,7 @@ declare global {
           source: "mic" | "system";
           type: "partial" | "final" | "retract";
           timestamp?: number;
+          endTimestamp?: number;
         }) => void
       ) => () => void;
       onMeetingSpeakerIdentified?: (
@@ -3767,6 +4301,12 @@ declare global {
           displayName?: string | null;
           startTime: number;
           endTime: number;
+          speechStartTime?: number;
+          speechEndTime?: number;
+          retainFromTime?: number;
+          retroactive?: boolean;
+          tentative?: boolean;
+          rejudged?: boolean;
         }) => void
       ) => () => void;
       onMeetingSpeakersMerged?: (
@@ -3780,7 +4320,7 @@ declare global {
         ) => void
       ) => () => void;
       onMeetingSessionSpeakerConfigUpdated?: (
-        callback: (config: { enabled: boolean; expectedCount: number }) => void
+        callback: (config: { enabled: boolean; expectedCount: number; auto?: boolean }) => void
       ) => () => void;
       onMeetingTranscriptionError?: (callback: (error: string) => void) => () => void;
       onMeetingTranscriptionFatalError?: (callback: (error: string) => void) => () => void;
@@ -3847,6 +4387,7 @@ declare global {
           speakerEmbeddings?: Record<string, number[]> | null;
           removedSegments?: RemovedTranscriptSegment[];
           splitLiveSpeakers?: SplitLiveSpeakers;
+          reconciledLiveSpeakerIds?: Record<string, string>;
         }) => void
       ) => () => void;
 
@@ -3902,21 +4443,24 @@ declare global {
       dictationRealtimeStart?: (
         options: DictationRealtimeSessionOptions
       ) => Promise<{ success: boolean } & PolicyFailureMetadata>;
-      dictationRealtimeSend?: (buffer: ArrayBuffer) => void;
-      dictationRealtimeFinalize?: () => Promise<
+      dictationRealtimeSend?: (buffer: ArrayBuffer, captureId?: string) => void;
+      reserveSarvamDictation?: (captureId: string) => void;
+      releaseSarvamDictation?: (captureId: string) => void;
+      dictationRealtimeFinalize?: (captureId?: string) => Promise<
         {
           success: boolean;
           text?: string;
-          error?: string;
-        } & Partial<DictationLanguageMetadata>
+        } & Partial<DictationLanguageMetadata & IpcErrorFields>
       >;
-      dictationRealtimeStop?: () => Promise<{ success: boolean; text: string }>;
+      dictationRealtimeStop?: (captureId?: string) => Promise<{ success: boolean; text: string }>;
       onDictationRealtimePartial?: (callback: (text: string) => void) => () => void;
       onDictationRealtimeFinal?: (callback: (text: string) => void) => () => void;
       onDictationRealtimeLanguage?: (
         callback: (metadata: DictationLanguageMetadata) => void
       ) => () => void;
-      onDictationRealtimeError?: (callback: (error: string) => void) => () => void;
+      onDictationRealtimeError?: (
+        callback: (error: string | (IpcErrorFields & { sarvamCaptureId: string })) => void
+      ) => () => void;
       onDictationRealtimeSessionEnd?: (callback: (data: { text: string }) => void) => () => void;
 
       // Google Calendar event listeners
@@ -3934,6 +4478,8 @@ declare global {
       mcalGetConnectionStatus?: () => Promise<{
         connected: boolean;
         accounts: MicrosoftCalendarAccount[];
+        // Main couldn't read the logins, so the list says nothing.
+        failed?: boolean;
       }>;
       mcalSetPrimaryOnly?: (value: boolean) => Promise<{ success: boolean; error?: string }>;
       onMcalConnectionChanged?: (callback: (data: any) => void) => () => void;
@@ -3951,12 +4497,15 @@ declare global {
       ) => () => void;
       onAcalEventsSynced?: (callback: (data: any) => void) => () => void;
 
-      syncNotificationPreferences?: (prefs: {
-        notificationsEnabled: boolean;
-        notifyMeetingDetection: boolean;
-        notifyCalendarReminders: boolean;
-        meetingProcessDetection: boolean;
-      }) => Promise<{ success: boolean }>;
+      syncNotificationPreferences?: (
+        prefs: Partial<{
+          notificationsEnabled: boolean;
+          notifyMeetingDetection: boolean;
+          notifyCalendarReminders: boolean;
+          meetingProcessDetection: boolean;
+          meetingDetectionIgnoredApps: MeetingDetectionApp[];
+        }>
+      ) => Promise<{ success: boolean }>;
       setSpeakerDiarizationEnabled?: (
         enabled: boolean
       ) => Promise<{ success: boolean; error?: string }>;
@@ -3995,6 +4544,7 @@ declare global {
       onMeetingAutoEndRequested?: (
         callback: (request: MeetingAutoEndRequest) => void
       ) => () => void;
+      onMeetingStopRequested?: (callback: (request: { sessionId: string }) => void) => () => void;
       getMeetingNotificationDestination: () => Promise<MeetingResult<MeetingDestinationContext>>;
       selectMeetingNotificationFolder: (
         folder: MeetingFolderRef
@@ -4030,7 +4580,8 @@ declare global {
         status?: "ready" | "cancel"
       ) => Promise<MeetingResult<NoteItem>>;
       joinCalendarMeeting?: (
-        eventId: string
+        eventId: string,
+        notesOnly?: boolean
       ) => Promise<{ success: boolean; code?: string; error?: string }>;
       // Resolves with nothing once started, or with why it could not start.
       startManualMeeting?: () => Promise<{ success: false; code?: string; error: string } | void>;
@@ -4042,13 +4593,15 @@ declare global {
         folderId: number | null;
         event: any;
         trigger?: "hotkey" | "manual" | "calendar-join";
+        startSource?: MeetingStartSource;
       } | null>;
       onMeetingNoteNavigationPending?: (callback: () => void) => () => void;
       meetingNoteOpenedWithoutRecording?: (noteSessionId: string) => Promise<void>;
       meetingNoteClosed?: (noteSessionId: string) => Promise<void>;
       getPendingNoteNavigation?: () => Promise<{
         noteId: number;
-        folderId: number | null;
+        folderId?: number | null;
+        recordingSessionId?: string;
       } | null>;
       onNoteNavigationPending?: (callback: () => void) => () => void;
       onPreviewText?: (callback: (text: string) => void) => () => void;
@@ -4076,19 +4629,57 @@ declare global {
       sendDictationPreviewAudio?: (data: ArrayBuffer) => void;
 
       // Sync operations
-      getPendingNotes?: (spaceKind?: "private" | "team") => Promise<NoteItem[]>;
+      // A sync pass's upload queue: team rows (and rows that left a team), plus
+      // shared private notes for "syncable". An omitted scope includes personal Backup.
+      getPendingNotes?: (scope?: "private" | "team" | "syncable" | null) => Promise<NoteItem[]>;
       getPendingNoteDeletes?: () => Promise<NoteItem[]>;
       getNoteByClientId?: (clientNoteId: string) => Promise<NoteItem | null>;
       getNoteForCloudRow?: (
         clientNoteId: string | null | undefined,
         cloudId: string
       ) => Promise<NoteItem | null>;
-      upsertNoteFromCloud?: (
-        cloudNote: Record<string, unknown>,
-        localFolderId: number | null,
-        localSpaceId?: number | null
-      ) => Promise<NoteItem | null>;
-      markNoteCreatesAttempted?: (clientNoteIds: string[]) => Promise<string[]>;
+      upsertNoteFromCloud?: {
+        (
+          cloudNote: Record<string, unknown>,
+          localFolderId: number | null,
+          localSpaceId?: number | null
+        ): Promise<NoteItem | null>;
+        // A pull pinned to a sign-in: refused once that sign-in is replaced.
+        // newKeyIfTaken stores a cloud row whose key is taken under a key of
+        // its own without taking over another account's local row.
+        (
+          cloudNote: Record<string, unknown>,
+          localFolderId: number | null,
+          localSpaceId: number | null | undefined,
+          expectedAuthGeneration: number | undefined,
+          options?: CloudRowWriteOptions
+        ): Promise<NoteItem | StaleSyncWrite | null>;
+      };
+      markNoteCreatesAttempted?: (
+        clientNoteIds: string[],
+        expectedAuthGeneration?: number
+      ) => Promise<string[]>;
+      renewNoteCloudIdentity?: (
+        id: number,
+        expectedClientNoteId: string,
+        expectedCloudId: string | null,
+        expectedSpaceId: number,
+        expectedAuthGeneration: number
+      ) => Promise<{ success: boolean; note?: NoteItem }>;
+      getPrivatePlacementBackupCandidates?: (
+        expectedAuthGeneration: number
+      ) => Promise<PrivatePlacementBackupCandidates | StaleSyncWrite>;
+      getPrivatePlacementBackupRows?: (
+        expectedAuthGeneration: number,
+        candidates: PrivatePlacementBackupCandidates
+      ) => Promise<{
+        success: boolean;
+        notes?: PrivatePlacementBackupRow[];
+        folders?: PrivatePlacementBackupRow[];
+      }>;
+      queueUnlinkedPrivateFolders?: (
+        expectedAuthGeneration: number
+      ) => Promise<number | StaleSyncWrite>;
       acknowledgeNoteCreate?: (
         id: number,
         snapshot: NoteCreateSnapshot,
@@ -4096,7 +4687,7 @@ declare global {
         cloudUpdatedAt?: string | null,
         ownerUserId?: string | null,
         options?: NoteCreateAckWriteOptions
-      ) => Promise<NoteCreateAckResult>;
+      ) => Promise<NoteCreateAckResult | StaleSyncWrite>;
       markNoteSyncedIfUnchanged?: (
         id: number,
         snapshot: NoteUpdateSnapshot,
@@ -4104,8 +4695,9 @@ declare global {
         cloudUpdatedAt?: string | null,
         ownerUserId?: string | null,
         cloudRevision?: number | null,
-        cloudNote?: NoteCloudText | null
-      ) => Promise<NoteUpdateAckResult>;
+        cloudNote?: NoteCloudText | null,
+        expectedAuthGeneration?: number
+      ) => Promise<NoteUpdateAckResult | StaleSyncWrite>;
       setNoteCloudBase?: (
         id: number,
         cloudUpdatedAt: string | null,
@@ -4114,42 +4706,97 @@ declare global {
       ) => Promise<{ success: boolean; note?: NoteItem }>;
       setNoteOwnerFromCloud?: (id: number, ownerUserId: string) => Promise<void>;
       countTeamNotesMissingOwner?: () => Promise<number>;
-      countNotesMissingRevision?: (spaceKind?: "private" | "team") => Promise<number>;
+      countNotesMissingRevision?: (scope?: "private" | "team" | null) => Promise<number>;
       markNoteSyncError?: (id: number) => Promise<void>;
-      restoreNoteAfterDeniedDelete?: (id: number) => Promise<{ success: boolean; id: number }>;
-      hardDeleteNote?: (id: number) => Promise<void>;
+      keepDeletedNoteTranscript?: (
+        id: number,
+        transcript: string,
+        writeGuard: NoteWriteGuard
+      ) => Promise<{ success: boolean; id?: number; code?: "note_live"; error?: string }>;
+      restoreNoteAfterDeniedDelete?: (
+        id: number
+      ) => Promise<{ success: boolean; id: number; pending?: boolean }>;
+      // A pulled delete passes the copy it decided from: a row written since
+      // stays (code "note_changed") for the pull to decide again.
+      hardDeleteNote?: (
+        id: number,
+        expectedAuthGeneration?: number,
+        options?: { expected?: NoteDeleteExpectation }
+      ) => Promise<
+        { success: boolean; id: number; code?: "note_changed"; error?: string } | StaleSyncWrite
+      >;
 
-      getPendingFolders?: (spaceKind?: "private" | "team") => Promise<FolderItem[]>;
+      // An omitted scope includes personal folders for consented Backup.
+      getPendingFolders?: (scope?: "private" | "team" | null) => Promise<FolderItem[]>;
       getFolderByClientId?: (clientFolderId: string) => Promise<FolderItem | null>;
+      // The active account's folder bound to that cloud folder, under any key.
+      getFolderByCloudId?: (cloudId: string) => Promise<FolderItem | null>;
+      // Given an auth generation (a pull pinned to a sign-in), refused once
+      // that sign-in is replaced. Options as for upsertNoteFromCloud.
       upsertFolderFromCloud?: (
         cloudFolder: Record<string, unknown>,
-        localSpaceId?: number | null
-      ) => Promise<FolderItem>;
+        localSpaceId?: number | null,
+        expectedAuthGeneration?: number,
+        options?: CloudRowWriteOptions
+      ) => Promise<FolderItem | StaleSyncWrite>;
       acknowledgeFolderCreate?: (
         id: number,
         snapshot: FolderPushSnapshot,
         expectedCloudId: string | null,
         responseClientFolderId: string,
         cloudId: string,
-        cloudUpdatedAt?: string | null
-      ) => Promise<FolderAckResult>;
+        cloudUpdatedAt?: string | null,
+        expectedAuthGeneration?: number
+      ) => Promise<FolderAckResult | StaleSyncWrite>;
       markFolderSyncedIfUnchanged?: (
         id: number,
         snapshot: FolderPushSnapshot,
-        expectedCloudId: string
-      ) => Promise<FolderAckResult>;
+        expectedCloudId: string,
+        expectedAuthGeneration?: number
+      ) => Promise<FolderAckResult | StaleSyncWrite>;
+      ensureAccountDefaultFolders?: (
+        foreignCloudIds: string[],
+        expectedScope: ActiveAccountScope
+      ) => Promise<void>;
       getFolderIdMap?: () => Promise<FolderItem[]>;
+      applyCloudFolderParents?: (
+        links: Array<{
+          cloudId: string;
+          parentCloudId: string | null;
+          snapshot: FolderPushSnapshot;
+          adoptIfPending?: boolean;
+        }>,
+        expectedAuthGeneration?: number
+      ) => Promise<void | StaleSyncWrite>;
       getPendingFolderDeletes?: () => Promise<FolderItem[]>;
       restoreFolderAfterDeniedDelete?: (id: number) => Promise<{
         success: boolean;
         id: number;
         folder?: FolderItem;
         notes?: NoteItem[];
+        subfolders?: FolderItem[];
         conversationIds?: number[];
         reason?: "name-taken";
         error?: string;
       }>;
-      hardDeleteFolder?: (id: number) => Promise<{ success: boolean; id: number }>;
+      hardDeleteFolder?: (
+        id: number,
+        expectedAuthGeneration?: number,
+        options?: { preserveDirtyNotes?: boolean }
+      ) => Promise<
+        | {
+            success: boolean;
+            id: number;
+            noteIds?: number[];
+            preservedNotes?: NoteItem[];
+            unfiledNotes?: NoteItem[];
+            error?: string;
+          }
+        | StaleSyncWrite
+      >;
+      // A new client identity and no cloud link: the folder's cloud row is
+      // left to whoever still has it.
+      forkFolderIdentity?: (id: number) => Promise<{ success: boolean }>;
       relocateRevokedFolder?: (
         id: number,
         privateSpaceId: number,
@@ -4157,7 +4804,6 @@ declare global {
       ) => Promise<{
         success: boolean;
         folder?: FolderItem | null;
-        folderName?: string;
         relocatedNotes?: NoteItem[];
         deletedNoteIds?: number[];
         error?: string;
@@ -4181,6 +4827,14 @@ declare global {
         id: number,
         expectedAuthGeneration: number
       ) => Promise<{ success: boolean; stale?: boolean }>;
+      /** Queues a linked chat whose cloud copy is missing messages for the next push. */
+      markConversationPending?: (
+        id: number,
+        expectedAuthGeneration: number
+      ) => Promise<{ success: boolean; stale?: boolean }>;
+      getSyncedLinkedConversations?: (
+        expectedAuthGeneration: number
+      ) => Promise<Array<{ id: number; cloud_id: string }> | StaleSyncWrite>;
       clearConversationCreateAttempted?: (id: number) => Promise<void>;
       acknowledgeConversationCreate?: (
         id: number,
@@ -4210,6 +4864,7 @@ declare global {
 
       getPendingTranscriptions?: () => Promise<TranscriptionItem[]>;
       getTranscriptionByClientId?: (clientId: string) => Promise<TranscriptionItem | null>;
+      getTranscriptionByCloudId?: (cloudId: string) => Promise<TranscriptionItem | null>;
       upsertTranscriptionFromCloud?: (
         cloudTranscription: Record<string, unknown>,
         expectedAuthGeneration: number
@@ -4307,7 +4962,10 @@ declare global {
         hidden: SharedDictionaryHideRecord[]
       ) => Promise<{ changed: number }>;
       /** With no workspace, clears every workspace's shared words. `changed` counts rows removed. */
-      clearSharedDictionary?: (workspaceId?: string) => Promise<{ changed: number }>;
+      clearSharedDictionary?: (
+        workspaceId?: string,
+        expectedGeneration?: number
+      ) => Promise<{ changed: number; code?: "AUTH_CONTEXT_CHANGED" }>;
       /** Clears every workspace's shared words except these workspaces'. */
       pruneSharedDictionary?: (keepWorkspaceIds: string[]) => Promise<{ changed: number }>;
       /** Sends capped prompt hints for auto-learn and eligible shared hints for local hotwords. */
@@ -4348,6 +5006,32 @@ declare global {
         expectedAuthGeneration: number
       ) => Promise<{ success: boolean } | StaleSyncWrite>;
       broadcastSnippetsUpdated?: () => Promise<{ success: boolean }>;
+
+      getPendingSkills?: () => Promise<SkillSyncRow[]>;
+      getPendingSkillDeletes?: () => Promise<SkillSyncRow[]>;
+      exportSkillForCloud?: (name: string) => Promise<SkillCloudExport>;
+      getSkillForCloudMerge?: (
+        cloudEntry: CloudSkillMeta
+      ) => Promise<SkillSyncRow | null | SkillSyncUnavailable>;
+      /** False when the entry was skipped for good; a failed write answers why. */
+      applySkillFromCloud?: (
+        cloudEntry: CloudSkillEntry,
+        expectedLocal: SkillSyncRow | null
+      ) => Promise<boolean | { ok: false; error: SkillWriteError }>;
+      markSkillSynced?: (
+        name: string,
+        cloudId: string,
+        serverUpdatedAt: string | undefined,
+        expectedHash: string,
+        expectedEnabled: boolean
+      ) => Promise<{ success: boolean; changes: number } | null>;
+      hardDeleteSkill?: (name: string) => Promise<{ success: boolean } | null>;
+      queueSkillCloudDelete?: (
+        name: string,
+        cloudId: string
+      ) => Promise<{ success: boolean } | null>;
+      clearSkillCloudId?: (name: string) => Promise<{ success: boolean } | null>;
+      broadcastSkillsUpdated?: () => Promise<void>;
     };
 
     api?: {

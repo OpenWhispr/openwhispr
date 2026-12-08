@@ -70,6 +70,7 @@ function captureAuthFence(tokenStore, expectedGeneration) {
 function createCloudApiRequestHandler({
   getApiUrl,
   getAppVersion,
+  getWorkspaceId,
   proxyFetch,
   tokenStore,
   logger,
@@ -100,7 +101,11 @@ function createCloudApiRequestHandler({
       // on the legacy API contract. Authenticated cloud calls opt into policy
       // v1 using the same exact headers as direct main-process request paths.
       const headers = fence
-        ? withPolicyRequestHeaders({ Authorization: fence.authorization }, getAppVersion())
+        ? withPolicyRequestHeaders(
+            { Authorization: fence.authorization },
+            getAppVersion(),
+            getWorkspaceId?.()
+          )
         : { "x-openwhispr-version": getAppVersion() };
       headers["x-openwhispr-source"] = "desktop";
       const fetchOptions = {
@@ -108,6 +113,7 @@ function createCloudApiRequestHandler({
         headers,
         useSessionCookies: false,
       };
+      if (method === "GET" && opts.cache === "no-store") fetchOptions.cache = "no-store";
       if (opts.body !== undefined) {
         headers["Content-Type"] = "application/json";
         fetchOptions.body = JSON.stringify(opts.body);

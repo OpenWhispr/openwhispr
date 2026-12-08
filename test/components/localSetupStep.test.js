@@ -12,8 +12,8 @@ const {
 // mounted into the harness's host DOM. Translations come back as their keys,
 // with any interpolation values appended as JSON.
 const K = "onboarding.rehaul.localSetup.";
-const DICTATION = "parakeet-unified-en-0.6b";
-const CLEANUP = "qwen3.5-2b-q4_k_m";
+const DICTATION = "openwhispr-ribbon-1";
+const CLEANUP = "openwhispr-text-edit-2b-v1-q4_k_m";
 const ASSISTANT = "qwen3.5-4b-q4_k_m";
 const FACTORS = { whisper: 1.2, parakeet: 2.5, llm: 1.2, llamaVulkan: 2.5 };
 const PLENTY = 200e9;
@@ -881,7 +881,7 @@ test("NVIDIA cleanup row size includes the graphics pack, which is never named",
     graphicsName: rtx.name,
     processorName: "AMD Ryzen 7 7700",
   });
-  // The real pack (~39 MB) rounds away inside "1.3 GB"; a bigger one shows where it lands.
+  // The real pack (~38 MB) rounds away inside "1.3 GB"; a bigger one shows where it lands.
   const s = await mount(t, {
     profile,
     spokenLanguages: ["de"],

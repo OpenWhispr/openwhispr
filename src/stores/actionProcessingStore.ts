@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { subscribeAccountBoundary } from "../lib/authRequestContext";
 import { NOTE_OUTPUT_MAX_TOKENS, NOTHING_TO_SUMMARIZE } from "../helpers/builtinActions";
 import { stripThinkingTags } from "../helpers/stripThinking";
 import { compileSummaryActionPrompt, compileTemplatePrompt } from "../helpers/templatePrompts";
@@ -8,6 +9,13 @@ import {
   selectResolvedNoteFormatting,
   type ResolvedNoteFormatting,
 } from "./settingsStore";
+import {
+  captureInferenceOwner,
+  getManagedScopeResolution,
+  subscribeInferenceRouteChange,
+  useEnterpriseIdentityStore,
+  waitForPendingEnterpriseIdentity,
+} from "./enterpriseIdentityStore";
 import { localModelRefusal } from "./policyRules";
 import { usePolicyStore } from "./policyStore";
 import { appendDictionarySuffix } from "../config/prompts";
@@ -249,8 +257,9 @@ const nothingToSummarizeError = () =>
 
 /**
  * Whether the reply is the marker itself, as models wrap it: in a fence or
- * emphasis, or after a short sentence. A summary that only contains it, such as
- * a section a small model answered with the marker, is still a summary.
+ * emphasis, after a short sentence, or in another letter case. A summary that
+ * only contains it, such as a section a small model answered with the marker,
+ * is still a summary.
  */
 function isNothingToSummarizeReply(reply: string): boolean {
   const lines = stripThinkingTags(reply)
@@ -258,7 +267,7 @@ function isNothingToSummarizeReply(reply: string): boolean {
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith("```"));
   const last = lines.pop()?.replace(/^[*_`]+|[*_`.!]+$/g, "");
-  if (last !== NOTHING_TO_SUMMARIZE) return false;
+  if (last?.toUpperCase() !== NOTHING_TO_SUMMARIZE) return false;
   const lead = lines.join("\n");
   return lead.length <= 200 && !/^(?:#|[-*+]\s|\d+[.)]\s)/m.test(lead);
 }
@@ -527,9 +536,16 @@ export function runBackgroundAction(
 ): void {
   if (processingFlags.get(noteId)) return;
 
-  const modelId = options.modelId;
-  if (!modelId && !options.isCloudMode) {
-    const blocked = getSettings().policyBlockedLocalScopes?.includes("noteFormatting");
+  const settings = getSettings();
+  const managed = getManagedScopeResolution("noteFormatting", settings.enterpriseSetupMode);
+  if (managed.kind === "error") {
+    pushErrorEvent({ noteId, message: managed.message, messageKey: managed.messageKey });
+    return;
+  }
+  const modelId = managed.kind === "managed" ? managed.model : options.modelId;
+  const isCloudMode = managed.kind === "manual" && options.isCloudMode;
+  if (!modelId && !isCloudMode) {
+    const blocked = settings.policyBlockedLocalScopes?.includes("noteFormatting");
     pushErrorEvent({
       noteId,
       message: labels.noModel,
@@ -543,10 +559,9 @@ export function runBackgroundAction(
     return;
   }
 
-  const settings = getSettings();
   const noteFormatting = selectResolvedNoteFormatting(settings);
   // A self-hosted config without a URL would fall through to a cloud provider.
-  if (!options.isCloudMode && noteFormatting.mode === "self-hosted" && !noteFormatting.remoteUrl) {
+  if (!isCloudMode && noteFormatting.mode === "self-hosted" && !noteFormatting.remoteUrl) {
     pushErrorEvent({ noteId, message: labels.noEndpoint });
     return;
   }
@@ -554,12 +569,65 @@ export function runBackgroundAction(
   const runId = crypto.randomUUID();
   activeRuns.set(noteId, runId);
   const releaseRequests = trackRequest(runId);
-  const isCancelled = () => activeRuns.get(noteId) !== runId;
+  const sameOwner = captureInferenceOwner("noteFormatting");
+  let accountChanged = false;
+  const cancelWithNotice = (reason: "account" | "route"): void => {
+    if (reason === "account") accountChanged = true;
+    if (activeRuns.get(noteId) !== runId) return;
+    cancelAction(noteId);
+    if (reason === "account") {
+      pushErrorEvent({
+        noteId,
+        message: "Your account changed, so this answer was stopped.",
+        messageKey: "common.policyAccountChanged",
+        notice: true,
+      });
+      return;
+    }
+    const nextManaged = getManagedScopeResolution(
+      "noteFormatting",
+      getSettings().enterpriseSetupMode
+    );
+    if (nextManaged.kind === "error") {
+      pushErrorEvent({
+        noteId,
+        message: nextManaged.message,
+        messageKey: nextManaged.messageKey,
+        notice: true,
+      });
+      return;
+    }
+    pushErrorEvent({
+      noteId,
+      message: "Your account or workspace changed while this action was running.",
+      messageKey: "common.policyAccountChanged",
+      notice: true,
+    });
+  };
+  const unsubscribeAuth = subscribeAccountBoundary(() => cancelWithNotice("account"));
+  const unsubscribeOwner = subscribeInferenceRouteChange(() => {
+    if (!sameOwner()) cancelWithNotice("route");
+  }, "noteFormatting");
+  const isCancelled = () => activeRuns.get(noteId) !== runId || !sameOwner();
+  const ensureOwnerCurrent = async (): Promise<boolean> => {
+    if (activeRuns.get(noteId) !== runId) return false;
+    if (!sameOwner() && useEnterpriseIdentityStore.getState().status === "loading") {
+      await waitForPendingEnterpriseIdentity();
+    }
+    if (activeRuns.get(noteId) !== runId) return false;
+    if (!sameOwner()) {
+      cancelWithNotice("route");
+      return false;
+    }
+    return true;
+  };
   processingFlags.set(noteId, true);
   setNoteState(noteId, { status: "processing", actionName: action.name, progress: null });
 
   (async () => {
     try {
+      const writeGuard = await window.electronAPI.getNoteWriteGuard?.();
+      if (!(await ensureOwnerCurrent())) return;
       // Only summary actions reach the runner; chat actions run in the note chat.
       const editsSummary = action.kind === "action";
       // A summary action with no summary yet writes a first one, like a template.
@@ -574,7 +642,7 @@ export function runBackgroundAction(
             isMeetingNote: options.isMeetingNote,
             hasPlainTranscript: options.hasPlainTranscript,
           });
-      const providerOverrides = buildNoteFormattingOverrides(noteFormatting, options.isCloudMode);
+      const providerOverrides = buildNoteFormattingOverrides(noteFormatting, isCloudMode);
       const systemPrompt = appendDictionarySuffix(
         instructions,
         // Any transcript is speech-to-text, which misspells names.
@@ -624,16 +692,20 @@ export function runBackgroundAction(
         throw nothingToSummarizeError();
       }
 
-      if (isCancelled()) return;
+      if (!(await ensureOwnerCurrent())) return;
 
       let title: string | undefined;
       if (!editsSummary && options.allowTitleGeneration && getSettings().autoGenerateNoteTitle) {
-        const generated = await generateNoteTitle(enhanced, modelId, providerOverrides);
+        const generated = await generateNoteTitle(enhanced, modelId, {
+          ...providerOverrides,
+          requestId: runId,
+        });
         if (generated) title = generated;
       }
 
+      if (!(await ensureOwnerCurrent())) return;
       const before = await window.electronAPI.getNote(noteId);
-      if (isCancelled()) return;
+      if (!(await ensureOwnerCurrent())) return;
       // The note was deleted while the action ran, so there is nothing to write to.
       if (!before) {
         processingFlags.set(noteId, false);
@@ -658,34 +730,53 @@ export function runBackgroundAction(
           ? { enhanced_content: enhancedContent }
           : { enhanced_content: enhancedContent, enhanced_at_content_hash: contentHash };
       if (title) updates.title = title;
-      const result = await window.electronAPI.updateNote(noteId, updates);
-      if (!result?.success) throw new Error(labels.actionFailed);
-      const previousSummary = before?.enhanced_content ?? null;
-      pushAppliedEvent({
+      const result = await window.electronAPI.updateNote(
         noteId,
-        action,
-        previous: {
-          enhanced_content: previousSummary,
-          enhancement_prompt: before?.enhancement_prompt ?? null,
-          enhancement_template_id: before?.enhancement_template_id ?? null,
-          enhanced_at_content_hash: before?.enhanced_at_content_hash ?? null,
-          ...(title && before && { title: before.title }),
-          // Undoing a first summary is a deliberate clear, so it syncs to every
-          // device; a bare blank stays local and the summary would come back.
-          ...(!previousSummary?.trim() && { clear_fields: ["enhanced_content"] }),
-        },
-      });
+        updates,
+        writeGuard ? { writeGuard: { ...writeGuard, allowTokenRotation: true } } : undefined
+      );
+      if (!result?.success) {
+        if (isCancelled()) return;
+        throw new Error(labels.actionFailed);
+      }
+      const previousSummary = before?.enhanced_content ?? null;
+      // The DB write already succeeded, so offer Undo within the same account
+      // even if a cancel landed concurrently, but never offer Account A's Undo
+      // inside Account B.
+      if (!accountChanged) {
+        pushAppliedEvent({
+          noteId,
+          action,
+          previous: {
+            enhanced_content: previousSummary,
+            enhancement_prompt: before?.enhancement_prompt ?? null,
+            enhancement_template_id: before?.enhancement_template_id ?? null,
+            enhanced_at_content_hash: before?.enhanced_at_content_hash ?? null,
+            ...(title && before && { title: before.title }),
+            // Undoing a first summary is a deliberate clear, so it syncs to every
+            // device; a bare blank stays local and the summary would come back.
+            ...(!previousSummary?.trim() && { clear_fields: ["enhanced_content"] }),
+          },
+        });
+      }
 
-      setNoteState(noteId, { status: "success", actionName: action.name, progress: null });
-
-      const timer = setTimeout(() => {
-        processingFlags.set(noteId, false);
-        clearNoteState(noteId);
-        successTimers.delete(noteId);
-      }, 600);
-      successTimers.set(noteId, timer);
+      // Do not clobber a replacement run that already took over this note.
+      if (activeRuns.get(noteId) === runId) {
+        setNoteState(noteId, { status: "success", actionName: action.name, progress: null });
+        const existingTimer = successTimers.get(noteId);
+        if (existingTimer) clearTimeout(existingTimer);
+        const timer = setTimeout(() => {
+          processingFlags.set(noteId, false);
+          clearNoteState(noteId);
+          successTimers.delete(noteId);
+        }, 600);
+        successTimers.set(noteId, timer);
+      }
     } catch (err) {
-      if (isCancelled()) return;
+      if (isCancelled()) {
+        if (activeRuns.get(noteId) === runId && !sameOwner()) cancelWithNotice("route");
+        return;
+      }
       processingFlags.set(noteId, false);
       clearNoteState(noteId);
       const message = err instanceof Error ? err.message : labels.actionFailed;
@@ -712,8 +803,16 @@ export function runBackgroundAction(
         technicalDetails,
       });
     } finally {
+      unsubscribeAuth();
+      unsubscribeOwner();
       releaseRequests();
-      if (activeRuns.get(noteId) === runId) activeRuns.delete(noteId);
+      if (activeRuns.get(noteId) === runId) {
+        activeRuns.delete(noteId);
+        if (processingFlags.get(noteId) && !successTimers.has(noteId)) {
+          processingFlags.set(noteId, false);
+          clearNoteState(noteId);
+        }
+      }
     }
   })();
 }

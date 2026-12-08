@@ -1,0 +1,162 @@
+import { gatherKeyboardDirectInputs } from '@/lib/keyboardDirectInputs';
+import { useAuthStore } from '@/store/useAuthStore';
+import { useConfigStore } from '@/store/useConfigStore';
+import { useDictionaryStore } from '@/store/useDictionaryStore';
+import { useProcessingModeStore } from '@/store/useProcessingModeStore';
+import { useSharedDictionaryStore } from '@/store/useSharedDictionaryStore';
+import { useSnippetsStore } from '@/store/useSnippetsStore';
+
+jest.mock('../../../modules/app-group-storage/src', () => ({
+  AppGroupStorage: { getItem: jest.fn(() => null), setItem: jest.fn(() => true) },
+  APP_GROUP_KEYS: {},
+}));
+
+jest.mock('@/lib/accountAccess', () => ({
+  requiresRealAccount: (user: { id?: string; isAnonymous?: boolean } | null | undefined) =>
+    !user?.id || Boolean(user.isAnonymous),
+}));
+
+jest.mock('@/lib/apiClient', () => ({
+  getClientVersionHeader: jest.fn(() => ({ 'x-openwhispr-version': '1.2.6' })),
+}));
+
+jest.mock('@/services/storage/StorageService', () => ({
+  StorageService: { saveConfig: jest.fn(async () => {}) },
+}));
+
+jest.mock('@/store/useAuthStore', () => {
+  const { create } = jest.requireActual('zustand');
+  return { useAuthStore: create(() => ({ user: null, sessionCookie: null })) };
+});
+
+jest.mock('@/store/useDictionaryStore', () => {
+  const { create } = jest.requireActual('zustand');
+  return { useDictionaryStore: create(() => ({ entries: [], isLoaded: true })) };
+});
+
+jest.mock('@/store/useSharedDictionaryStore', () => {
+  const { create } = jest.requireActual('zustand');
+  return {
+    useSharedDictionaryStore: create(() => ({
+      hints: { space: [], workspace: [] },
+      hiddenOnlyKeys: new Set<string>(),
+    })),
+  };
+});
+
+jest.mock('@/store/useSnippetsStore', () => {
+  const { create } = jest.requireActual('zustand');
+  return { useSnippetsStore: create(() => ({ entries: [], isLoaded: true })) };
+});
+
+jest.mock('@/store/useCustomPromptsStore', () => {
+  const { create } = jest.requireActual('zustand');
+  return {
+    useCustomPromptsStore: create(() => ({ prompts: [] })),
+    getActiveCustomCleanupPrompt: jest.fn(() => undefined),
+  };
+});
+
+jest.mock('@/store/useUsageStore', () => {
+  const { create } = jest.requireActual('zustand');
+  return {
+    useUsageStore: create(() => ({ usage: null, ownerKey: null })),
+    getUsageOwnerKey: jest.fn(() => null),
+  };
+});
+
+jest.mock('@/lib/inferenceRouting', () => ({
+  snapshotTranscriptionJob: jest.fn(() => ({
+    provider: 'cloud',
+    cleanupRoute: { mode: 'openwhispr' },
+    cleanupUnavailable: false,
+  })),
+}));
+
+jest.mock('@/lib/keyboardLocalEngine', () => ({
+  readKeyboardLocalEngine: jest.fn(() => null),
+  refreshKeyboardLocalEngine: jest.fn(),
+  subscribeKeyboardLocalEngine: jest.fn(() => jest.fn()),
+}));
+
+describe('gatherKeyboardDirectInputs — assistant gating', () => {
+  const baseUser = {
+    id: 'user-1',
+    email: 'a@example.com',
+    isAnonymous: false,
+  } as NonNullable<ReturnType<typeof useAuthStore.getState>['user']>;
+
+  const baseConfig: NonNullable<ReturnType<typeof useConfigStore.getState>['config']> = {
+    defaultMode: 'cloud',
+    languages: ['en'],
+    cleanupEnabled: true,
+  };
+
+  beforeEach(() => {
+    useAuthStore.setState({ user: baseUser, sessionCookie: 'session=abc' });
+    useProcessingModeStore.setState({ activeMode: 'cloud' });
+    useConfigStore.setState({ config: baseConfig });
+    useDictionaryStore.setState({
+      entries: [{ word: 'Kubernetes' }] as ReturnType<
+        typeof useDictionaryStore.getState
+      >['entries'],
+      isLoaded: true,
+    });
+    useSharedDictionaryStore.setState({
+      hints: { space: [], workspace: ['Gizmo'] },
+      hiddenOnlyKeys: new Set<string>(),
+    });
+    useSnippetsStore.setState({
+      entries: [{ trigger: 'my email', replacement: 'a@b.co' }],
+      isLoaded: true,
+    });
+  });
+
+  it('enables Cloud assistant for a signed-in Cloud account and excludes snippet triggers from its dictionary', () => {
+    const gathered = gatherKeyboardDirectInputs();
+    expect(gathered.assistant).toEqual({
+      onCloud: true,
+      dictionary: { personal: ['Kubernetes'], shared: ['Gizmo'] },
+      language: 'en',
+    });
+    expect(gathered.dictionary.personal).toContain('my email');
+  });
+
+  it('disables Cloud assistant for guests, switched-off agent, Providers mode, and provider-key agent routes', () => {
+    useAuthStore.setState({ user: { ...baseUser, isAnonymous: true } });
+    expect(gatherKeyboardDirectInputs().assistant).toEqual({
+      onCloud: false,
+      dictionary: { personal: [], shared: [] },
+      language: 'en',
+    });
+
+    useAuthStore.setState({ user: baseUser });
+    useConfigStore.setState({
+      config: { ...baseConfig, dictationAgentEnabled: false },
+    });
+    expect(gatherKeyboardDirectInputs().assistant.onCloud).toBe(false);
+
+    useConfigStore.setState({ config: baseConfig });
+    useProcessingModeStore.setState({ activeMode: 'providers' });
+    expect(gatherKeyboardDirectInputs().assistant.onCloud).toBe(false);
+
+    useProcessingModeStore.setState({ activeMode: 'cloud' });
+    useConfigStore.setState({
+      config: {
+        ...baseConfig,
+        inference: {
+          agent: { mode: 'providers', providerId: 'openai', modelId: 'gpt-4o-mini' },
+        },
+      },
+    });
+    expect(gatherKeyboardDirectInputs().assistant.onCloud).toBe(false);
+  });
+
+  it('passes language only when exactly one language is configured', () => {
+    useConfigStore.setState({ config: { ...baseConfig, languages: ['en', 'es'] } });
+    expect(gatherKeyboardDirectInputs().assistant.language).toBeNull();
+
+    useConfigStore.setState({ config: { ...baseConfig, languages: [] } });
+    expect(gatherKeyboardDirectInputs().assistant.language).toBeNull();
+  });
+});

@@ -7,6 +7,7 @@ const {
   meetingDestinationContext,
 } = require("./meetingNotificationDestination");
 const { createLinuxWindowInputRegion } = require("./linuxWindowInputRegion");
+const { createWin32WindowShape } = require("./win32WindowShape");
 // Aliased: this class has an openExternalUrl method wrapping the helper.
 const { openExternalUrl: openUrlInExternalBrowser } = require("./externalUrlOpener");
 const HotkeyManager = require("./hotkeyManager");
@@ -70,6 +71,12 @@ class WindowManager {
   constructor() {
     this.mainWindow = null;
     this.controlPanelWindow = null;
+    this._settingsHost = null;
+    this._pendingSettingsOpen = null;
+    this._pendingSettingsSection = null;
+    this._settingsBlocked = false;
+    this._settingsRequestId = 0;
+    this._settingsDocumentId = 0;
     this._resizeMaskTokenCounter = 0;
     this._controlPanelVisibilityTimer = null;
     this._onboardingRestoreBounds = null;
@@ -82,7 +89,7 @@ class WindowManager {
     // Set by IPCHandlers so its demo session dies with the demo kind on every
     // teardown path (id-matched end, onboarding exit, control panel closed).
     this.onOnboardingDemoTeardown = null;
-    // Set by main.js so the tray's listen item rebuilds with dictation state.
+    // Main observes accepted transitions for cleanup residency and the tray.
     this.onDictationStateChanged = null;
     // Set by IPCHandlers: the org-policy refusal of meeting recording, or null.
     this.getMeetingRecordingRefusal = () => null;
@@ -126,7 +133,6 @@ class WindowManager {
     this._dictationAttempt = null;
     this._pendingMeetingNoteNavigation = null;
     this._pendingNoteNavigation = null;
-    this._pendingSettingsSection = null;
 
     app.on("before-quit", () => {
       this.isQuitting = true;
@@ -257,10 +263,28 @@ class WindowManager {
     return this._linuxWindowInputRegion;
   }
 
+  _win32MainWindowShape() {
+    const win = this.mainWindow;
+    if (this._win32WindowShape?.window !== win) {
+      this._win32WindowShape = { window: win, ...createWin32WindowShape(win) };
+    }
+    return this._win32WindowShape;
+  }
+
   async setMainWindowInputRegion(region) {
     const win = this.mainWindow;
-    if (process.platform !== "linux" || !win || win.isDestroyed()) return false;
+    if (!win || win.isDestroyed()) return false;
+    if (process.platform === "win32") {
+      const visible = win.isVisible() && !win.isMinimized();
+      // A hidden pill shows whole; the renderer shapes it again once shown.
+      this._win32MainWindowShape().set(visible ? region : null);
+      return visible;
+    }
+    if (process.platform !== "linux") return false;
     try {
+      // Electron reapplies this flag on every bounds, state and theme change. Clear it for
+      // full-window input and let the helper set the exact clickable area for a collapsed pill.
+      win.setIgnoreMouseEvents(region !== null);
       await this._mainWindowInputRegion().set(region);
       return !win.isDestroyed() && win.isVisible() && !win.isMinimized();
     } catch (error) {
@@ -311,10 +335,8 @@ class WindowManager {
     this.meetingRecentDestinations = [];
     this._pendingMeetingNoteNavigation = null;
     this._cancelMeetingNavigation("STALE_NOTIFICATION");
-    if (this.meetingDetectionEngine) {
-      this.meetingDetectionEngine._notificationQueue = [];
-      this.meetingDetectionEngine.activeDetections.clear();
-    }
+    const owner = this._meetingNotificationOwner;
+    this.meetingDetectionEngine?.retireNotificationScope(owner?.shown ? null : owner?.detection);
     this.dismissMeetingNotification({ notifyEngine: false });
   }
 
@@ -513,6 +535,13 @@ class WindowManager {
     }
   }
 
+  _setResizedMainWindowBounds(bounds) {
+    // A Windows shape measured at the old size would cover the wrong part of
+    // the resized window, or none of it, until the resize event clears it.
+    if (process.platform === "win32") this._win32MainWindowShape().prepareResize(bounds);
+    this.mainWindow.setBounds(bounds);
+  }
+
   async _performMainWindowResize(sizeKey, request) {
     // The queue can drain after the window is gone (quit, recreate); the
     // caller's guard ran before enqueueing.
@@ -579,7 +608,7 @@ class WindowManager {
         return { success: false, message: "Window not available" };
       }
       this._lastResizeBounds = restored;
-      this.mainWindow.setBounds(restored);
+      this._setResizedMainWindowBounds(restored);
       this._activeHorizontalDirection = null;
       this._notifyMainWindowHorizontalDirection();
       return { success: true, bounds: restored, changed: true };
@@ -653,7 +682,7 @@ class WindowManager {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
       return { success: false, message: "Window not available" };
     }
-    this.mainWindow.setBounds(newBounds);
+    this._setResizedMainWindowBounds(newBounds);
     this._lastResizeBounds = newBounds;
     if (sizeKey === "BASE") {
       this._activeHorizontalDirection = null;
@@ -1032,7 +1061,7 @@ class WindowManager {
     }
   }
 
-  setDictationLifecycleState(state, attempt) {
+  setDictationLifecycleState(state, attempt, voiceAgentRequested = false) {
     const nextState = normalizeDictationLifecycle(state);
     if (attempt !== undefined) {
       if (nextState === DICTATION_LIFECYCLE.PREPARING && !this._dictationAttempt) {
@@ -1047,7 +1076,7 @@ class WindowManager {
     this._dictationLifecycleState = nextState;
     this._isDictatingToggle = isDictationRecording(nextState);
     this.syncUserRecording();
-    this.onDictationStateChanged?.();
+    this.onDictationStateChanged?.(nextState, voiceAgentRequested);
     return true;
   }
 
@@ -1096,6 +1125,13 @@ class WindowManager {
   sendMeetingStartRefused(code) {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
     this.mainWindow.webContents.send("meeting-start-refused", code);
+  }
+
+  // A meeting start that stopped another note's recording says so on the pill,
+  // which stays visible over the call the user just joined.
+  sendMeetingRecordingSwitched(stoppedTitle) {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
+    this.mainWindow.webContents.send("meeting-recording-switched", stoppedTitle);
   }
 
   // The tray's and the pill menu's Ask assistant: the agent window opens to the
@@ -1173,6 +1209,7 @@ class WindowManager {
     const success = await this.hotkeyManager.setActivationMode(nextMode);
     if (!success) return false;
     this._cachedActivationMode = nextMode;
+    if (nextMode === "tap") this.requestCancelShortcutApproval();
     return true;
   }
 
@@ -1413,6 +1450,11 @@ class WindowManager {
       this._clearControlPanelVisibilityTimer();
       this.endOnboardingDemo();
       this.controlPanelWindow = null;
+      this._settingsHost = null;
+      this._pendingSettingsOpen = null;
+      this._pendingSettingsSection = null;
+      this._settingsBlocked = false;
+      this._settingsDocumentId++;
       this._onboardingActive = true;
       this._hideNormalAppSurfaces();
       this._onboardingRestoreBounds = null;
@@ -1421,12 +1463,17 @@ class WindowManager {
       dockManager.setControlPanelVisible(false);
     });
 
-    MenuManager.setupControlPanelMenu(this.controlPanelWindow, () => this.openSettings());
+    MenuManager.setupControlPanelMenu(this.controlPanelWindow, (section) =>
+      this.openSettings(section)
+    );
 
+    // Committed main-frame documents only: will-navigate can still block a started navigation.
     // The initial load may already own a queued note; only release a replaced document's session.
-    // On commit, not on start: a navigation will-navigate blocks leaves the document in place.
     let controlPanelDocumentLoaded = false;
     this.controlPanelWindow.webContents.on("did-navigate", () => {
+      this._settingsHost = null;
+      this._settingsBlocked = false;
+      this._settingsDocumentId++;
       if (!controlPanelDocumentLoaded) return;
       controlPanelDocumentLoaded = false;
       this.meetingDetectionEngine?.closeCurrentMeetingNote?.();
@@ -1459,6 +1506,9 @@ class WindowManager {
     );
 
     this.controlPanelWindow.webContents.on("render-process-gone", (_event, details) => {
+      this._settingsHost = null;
+      this._settingsBlocked = false;
+      this._settingsDocumentId++;
       this.meetingDetectionEngine?.closeCurrentMeetingNote?.();
       if (details.reason === "crashed" || details.reason === "killed" || details.reason === "oom") {
         debugLogger.error(
@@ -1707,6 +1757,7 @@ class WindowManager {
     this.hideDictationPanel();
     this._onboardingActive = false;
     if (!this._floatingIconAutoHide) this.showDictationPanel();
+    this.requestCancelShortcutApproval();
     this.agentWindow?.prewarm();
     return true;
   }
@@ -1730,6 +1781,10 @@ class WindowManager {
 
   isOnboardingDemoActive() {
     return this._onboardingDemoKind !== null;
+  }
+
+  isOnboardingActive() {
+    return this._onboardingActive;
   }
 
   stopOnboardingDemoRecording() {
@@ -1787,6 +1842,27 @@ class WindowManager {
     if (win.isMinimized()) win.restore();
     if (activate || !win.isVisible()) win.show();
     win.focus();
+    // An opener that leaves the user in another app must not raise a dialog over it.
+    if (activate) this.requestCancelShortcutApproval();
+  }
+
+  // GNOME asks once before Escape can cancel from any app. Ask while the user is
+  // in the control panel, never during onboarding or mid-dictation, where the
+  // dialog would take focus from what they are dictating into.
+  requestCancelShortcutApproval() {
+    const win = this.controlPanelWindow;
+    if (
+      this._onboardingActive ||
+      this.isDictationActive() ||
+      !win ||
+      win.isDestroyed() ||
+      !win.isVisible()
+    ) {
+      return;
+    }
+    this.hotkeyManager.requestGnomeCancelShortcutApproval().catch((err) => {
+      debugLogger.warn("[WindowManager] GNOME cancel shortcut approval failed:", err.message);
+    });
   }
 
   // Compact onboarding starts at smaller bounds, but every mode exposes the
@@ -1912,7 +1988,13 @@ class WindowManager {
     dockManager.setControlPanelVisible(false);
   }
 
-  hideDictationPanel() {
+  hideDictationPanel({ onlyIfIdle = false } = {}) {
+    if (
+      onlyIfIdle &&
+      (this.isDictationActive() || this.macCompoundPushState?.active || this.winPushState?.active)
+    ) {
+      return;
+    }
     this._mainWindowPlacementCoordinator.cancelPending();
     if (this.mainWindow && !this.mainWindow.isDestroyed()) this.mainWindow.hide();
   }
@@ -1930,14 +2012,15 @@ class WindowManager {
   }
 
   registerMainWindowEvents() {
-    if (!this.mainWindow) {
+    const win = this.mainWindow;
+    if (!win) {
       return;
     }
 
-    if (process.platform === "linux") {
-      const win = this.mainWindow;
+    if (process.platform === "linux" || process.platform === "win32") {
       // backgroundThrottling:false keeps document.visibilityState visible even
-      // after hide(). Native visibility owns the Linux input-region updates.
+      // after hide(). Native visibility owns the Linux input-region and the
+      // Windows window-shape updates, which pause while the pill is hidden.
       for (const event of ["show", "hide", "minimize", "restore"]) {
         win.on(event, () => {
           win.webContents.send(
@@ -1945,6 +2028,14 @@ class WindowManager {
             win.isVisible() && !win.isMinimized()
           );
         });
+      }
+    }
+
+    if (process.platform === "win32") {
+      const shape = this._win32MainWindowShape();
+      win.on("hide", () => shape.set(null));
+      for (const event of ["resize", "move"]) {
+        win.on(event, shape.revalidate);
       }
     }
 
@@ -1960,7 +2051,7 @@ class WindowManager {
       }
     }, 10000);
 
-    this.mainWindow.once("ready-to-show", () => {
+    win.once("ready-to-show", () => {
       clearTimeout(showTimeout);
       this.enforceMainWindowOnTop();
       if (!this.mainWindow.isVisible() && !this._floatingIconAutoHide) {
@@ -1968,14 +2059,17 @@ class WindowManager {
       }
     });
 
-    this.mainWindow.on("show", () => {
+    win.on("show", () => {
       this.enforceMainWindowOnTop();
       if (process.platform === "win32") this._restoreWin32MainWindowClicks();
     });
 
-    this.mainWindow.on("focus", () => this.enforceMainWindowOnTop());
+    win.on("focus", () => this.enforceMainWindowOnTop());
 
-    this.mainWindow.on("closed", () => {
+    win.on("closed", () => {
+      clearTimeout(showTimeout);
+      if (this.mainWindow !== win) return;
+      this.setDictationLifecycleState(DICTATION_LIFECYCLE.IDLE);
       this.dragManager.cleanup();
       this.mainWindow = null;
     });
@@ -2147,7 +2241,7 @@ class WindowManager {
       if (this._onboardingActive || this.notificationWindow !== win || win.isDestroyed()) return;
       debugLogger.warn("Notification renderer did not signal ready, force-showing", {}, "meeting");
       win.webContents.send("meeting-notification-data", promptData);
-      win.showInactive();
+      this.showNotificationWindow(win.webContents);
     }, 3000);
     this._notificationReadyFallback = readyFallback;
 
@@ -2174,6 +2268,7 @@ class WindowManager {
       this._notificationReadyFallback = null;
     }
     win.showInactive();
+    if (this._meetingNotificationOwner) this._meetingNotificationOwner.shown = true;
   }
 
   dismissMeetingNotification({ notifyEngine = true, flushQueued = true } = {}) {
@@ -2381,7 +2476,7 @@ class WindowManager {
   snapControlPanelToMeetingMode() {
     const win = this.controlPanelWindow;
     if (!win || win.isDestroyed()) return;
-    this._preMeetingBounds = win.getBounds();
+    if (!this._preMeetingBounds) this._preMeetingBounds = win.getBounds();
     const display = screen.getPrimaryDisplay();
     const workArea = display.workArea;
     const width = Math.round(workArea.width / 3);
@@ -2411,7 +2506,9 @@ class WindowManager {
     MenuManager.setupMainMenu(() => this.openSettings());
 
     if (this.controlPanelWindow && !this.controlPanelWindow.isDestroyed()) {
-      MenuManager.setupControlPanelMenu(this.controlPanelWindow, () => this.openSettings());
+      MenuManager.setupControlPanelMenu(this.controlPanelWindow, (section) =>
+        this.openSettings(section)
+      );
       this.controlPanelWindow.setTitle(i18nMain.t("window.controlPanelTitle"));
     }
 
@@ -2420,20 +2517,90 @@ class WindowManager {
     }
   }
 
-  // A named section waits here like a note navigation: a control panel created
-  // by this call registers its show-settings listener only after the event.
-  async openSettings(section) {
-    if (section) this._pendingSettingsSection = section;
-    await this.createControlPanelWindow();
-    if (this.controlPanelWindow && !this.controlPanelWindow.isDestroyed()) {
-      this.controlPanelWindow.webContents.send("show-settings");
+  _isSettingsSender(event) {
+    const win = this.controlPanelWindow;
+    return (
+      !!win &&
+      !win.isDestroyed() &&
+      event.sender === win.webContents &&
+      event.senderFrame === win.webContents.mainFrame
+    );
+  }
+
+  getSettingsDocumentId(event) {
+    return this._isSettingsSender(event) ? this._settingsDocumentId : null;
+  }
+
+  setSettingsHostReady(event, hostId, ready, documentId) {
+    if (
+      !this._isSettingsSender(event) ||
+      documentId !== this._settingsDocumentId ||
+      typeof hostId !== "string" ||
+      !hostId ||
+      hostId.length > 128 ||
+      typeof ready !== "boolean"
+    )
+      return;
+    if (ready) {
+      this._settingsHost = { id: hostId, frame: event.senderFrame, deliveredRequestId: null };
+      this._deliverPendingSettingsOpen();
+    } else if (this._settingsHost?.id === hostId) {
+      this._settingsHost = null;
     }
   }
 
-  consumePendingSettingsSection() {
-    const section = this._pendingSettingsSection;
+  // Onboarding and sign-in have no Settings host, so an open request made there
+  // is dropped instead of replayed once the normal app mounts one.
+  setSettingsBlocked(event, blocked) {
+    if (!this._isSettingsSender(event)) return;
+    this._settingsBlocked = blocked;
+    if (!blocked) return;
+    this._pendingSettingsOpen = null;
     this._pendingSettingsSection = null;
-    return section;
+  }
+
+  acknowledgeSettingsOpen(event, hostId, requestId) {
+    if (
+      !this._isSettingsSender(event) ||
+      this._settingsHost?.id !== hostId ||
+      this._settingsHost.frame !== event.senderFrame ||
+      requestId !== this._pendingSettingsOpen
+    )
+      return;
+    this._pendingSettingsOpen = null;
+    this._pendingSettingsSection = null;
+  }
+
+  _deliverPendingSettingsOpen() {
+    const win = this.controlPanelWindow;
+    if (
+      !win ||
+      win.isDestroyed() ||
+      !this._settingsHost ||
+      this._settingsHost.frame !== win.webContents.mainFrame ||
+      this._pendingSettingsOpen === null ||
+      this._settingsHost.deliveredRequestId === this._pendingSettingsOpen
+    )
+      return;
+    this._settingsHost.deliveredRequestId = this._pendingSettingsOpen;
+    win.webContents.send("show-settings", {
+      hostId: this._settingsHost.id,
+      requestId: this._pendingSettingsOpen,
+      section: this._pendingSettingsSection ?? undefined,
+    });
+  }
+
+  async openSettings(section) {
+    // A document load is not React/auth/policy readiness. Keep the open intent
+    // and any named section until the eligible host acknowledges them.
+    if (this._settingsBlocked) {
+      await this.createControlPanelWindow();
+      return;
+    }
+    if (section) this._pendingSettingsSection = section;
+    this._pendingSettingsOpen = ++this._settingsRequestId;
+    await this.createControlPanelWindow();
+    this._deliverPendingSettingsOpen();
   }
 
   showLoadFailureDialog(windowName, errorCode, errorDescription, validatedURL) {

@@ -160,6 +160,26 @@ test("POST /v1/transcribe reports silence as empty text, not an error", async ()
   });
 });
 
+test("POST /v1/transcribe reports a model's read failure only when that model is requested", async () => {
+  const { bridge } = createBridge([
+    ...MODELS,
+    {
+      provider: "whisper",
+      model: "small",
+      downloaded: false,
+      code: "EACCES",
+      error: "Permission denied",
+    },
+  ]);
+  const { file } = audioFile();
+  await assert.rejects(call(bridge, "POST", "/v1/transcribe", { path: file, model: "small" }), {
+    code: "EACCES",
+    message: /Permission denied/,
+  });
+  const result = await call(bridge, "POST", "/v1/transcribe", { path: file, model: "base" });
+  assert.equal(result.data.model, "base");
+});
+
 test("POST /v1/transcribe refuses models that are unknown or not downloaded", async () => {
   const { bridge, calls } = createBridge();
   const { file } = audioFile();
@@ -263,4 +283,25 @@ test("upload revocation aborts CLI inference and suppresses a late result", asyn
   assert.equal(signal.aborted, true);
   finish.resolve();
   await assert.rejects(pending, { code: "POLICY_AUDIO_UPLOAD_DISABLED" });
+});
+
+test("CLI inference-mode refusals return 403", async () => {
+  const { bridge } = createBridge();
+  bridge.ipcHandlers.transcribeLocalFile = async () => ({
+    success: false,
+    code: "DEVICE_POLICY_BLOCKED",
+    error: "Local inference is forbidden",
+  });
+  const { file } = audioFile();
+  const response = {
+    writeHead(status) {
+      this.status = status;
+    },
+    end() {},
+  };
+  await assert.rejects(call(bridge, "POST", "/v1/transcribe", { path: file }), (error) => {
+    bridge._sendError(response, error);
+    return error.code === "DEVICE_POLICY_BLOCKED";
+  });
+  assert.equal(response.status, 403);
 });

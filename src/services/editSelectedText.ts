@@ -1,5 +1,6 @@
 import ReasoningService from "./ReasoningService";
 import type { ReasoningConfig } from "./BaseReasoningService";
+import { cancelRequest, trackRequest } from "./ai/requestCancellation";
 import { providerSupportsImages } from "./ai/inferenceProviders";
 import { getSettings } from "../stores/settingsStore";
 import { resolveChatStreamingInference } from "../helpers/dictationAgentInference";
@@ -16,6 +17,7 @@ import {
   SELECTION_EDIT_RESPONSE_FORMAT,
 } from "../helpers/selectionEditing";
 import { appendScreenContextSuffix, resolvePrompt } from "../config/prompts";
+import { formatActiveWindowSuffix } from "../utils/activeWindowContext";
 import { getDictionaryHintWords } from "../utils/snippets";
 import { getAgentName } from "../utils/agentName";
 import { usePolicyStore } from "../stores/policyStore";
@@ -51,31 +53,38 @@ export async function editSelectedText(
     provider: target.provider,
   });
   const local = provider === "local";
-  const marker = local ? "" : createSelectionCompletionMarker();
+  const screenContext =
+    attachment && attachScreenContext && isScreenContextAllowed(usePolicyStore.getState())
+      ? { data: attachment.image, mediaType: attachment.mediaType }
+      : undefined;
+  // Cloud's vision chain can omit a nonce, and /reason does not expose its
+  // finish reason. JSON rejects interrupted strings without server finish metadata.
+  const usesJsonResponse = local || (provider === "openwhispr" && Boolean(screenContext));
+  const marker = usesJsonResponse ? "" : createSelectionCompletionMarker();
   const dictionary = getDictionaryHintWords(settings);
   const toneSentence = settings.toneStyleEnabled
     ? selectionEditToneSentence(resolveDictationToneStyle(settings.toneStyles, appCategory ?? null))
     : "";
-  const systemPrompt = local
+  const cloudBasePrompt = [
+    resolvePrompt("dictationAgent", {
+      agentName,
+      language: settings.preferredLanguage,
+      customDictionary: dictionary,
+      uiLanguage: settings.uiLanguage,
+    }),
+    toneSentence,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  const systemPrompt = usesJsonResponse
     ? buildLocalSelectionEditSystemPrompt({
-        customPrompt: settings.customPrompts.dictationAgent.replaceAll("{{agentName}}", agentName),
-        dictionary,
-        toneSentence,
+        customPrompt: local
+          ? settings.customPrompts.dictationAgent.replaceAll("{{agentName}}", agentName)
+          : cloudBasePrompt,
+        dictionary: local ? dictionary : [],
+        toneSentence: local ? toneSentence : "",
       })
-    : buildSelectionEditSystemPrompt(
-        [
-          resolvePrompt("dictationAgent", {
-            agentName,
-            language: settings.preferredLanguage,
-            customDictionary: dictionary,
-            uiLanguage: settings.uiLanguage,
-          }),
-          toneSentence,
-        ]
-          .filter(Boolean)
-          .join("\n\n"),
-        marker
-      );
+    : buildSelectionEditSystemPrompt(cloudBasePrompt, marker);
   const config: ReasoningConfig = {
     inferenceScope: "dictationAgent",
     requiresAgent: true,
@@ -95,25 +104,35 @@ export async function editSelectedText(
       : {}),
     requestId: crypto.randomUUID(),
   };
-  if (attachment && attachScreenContext && isScreenContextAllowed(usePolicyStore.getState())) {
-    config.screenContext = { data: attachment.image, mediaType: attachment.mediaType };
-    config.systemPrompt = appendScreenContextSuffix(systemPrompt, settings.uiLanguage);
+  if (screenContext) {
+    config.screenContext = screenContext;
+    const windowSuffix = formatActiveWindowSuffix(attachment?.activeWindow);
+    const screenPrompt =
+      appendScreenContextSuffix(cloudBasePrompt, settings.uiLanguage) + windowSuffix;
+    config.systemPrompt = local
+      ? appendScreenContextSuffix(systemPrompt, settings.uiLanguage) + windowSuffix
+      : usesJsonResponse
+        ? buildLocalSelectionEditSystemPrompt({ customPrompt: screenPrompt })
+        : buildSelectionEditSystemPrompt(screenPrompt, marker);
   }
-  const cancel = () => {
-    if (local) void window.electronAPI?.cancelLocalReasoning?.(config.requestId);
+  const requestId = config.requestId!;
+  const releaseRequest = trackRequest(requestId);
+  const cancel = (): void => {
+    cancelRequest(requestId);
+    if (local) void window.electronAPI?.cancelLocalReasoning?.(requestId);
   };
-  signal.throwIfAborted();
-  signal.addEventListener("abort", cancel, { once: true });
-  const run = (runConfig: ReasoningConfig) =>
-    ReasoningService.processText(
-      local
-        ? buildLocalSelectionEditUserPrompt(instruction, selectedText)
-        : buildSelectionEditUserPrompt(instruction, selectedText),
-      target.model,
-      agentName,
-      runConfig
-    );
   try {
+    signal.throwIfAborted();
+    signal.addEventListener("abort", cancel, { once: true });
+    const run = (runConfig: ReasoningConfig): Promise<string> =>
+      ReasoningService.processText(
+        usesJsonResponse
+          ? buildLocalSelectionEditUserPrompt(instruction, selectedText)
+          : buildSelectionEditUserPrompt(instruction, selectedText),
+        target.model,
+        agentName,
+        runConfig
+      );
     let result: string;
     try {
       result = await run(config);
@@ -125,10 +144,11 @@ export async function editSelectedText(
     }
     signal.throwIfAborted();
     if (isSelectionQuestionResponse(result, marker)) return null;
-    return local
+    return usesJsonResponse
       ? extractLocalSelectionEditReplacement(result)
       : extractSelectionEditReplacement(result, marker);
   } finally {
     signal.removeEventListener("abort", cancel);
+    releaseRequest();
   }
 }

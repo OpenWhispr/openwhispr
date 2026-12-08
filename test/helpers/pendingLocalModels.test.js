@@ -104,6 +104,12 @@ test("pending local model availability distinguishes active, installed, and orph
     "missing"
   );
   assert.equal(getPendingLocalModelAvailability("dictation", dictation, {}), "unknown");
+  assert.equal(
+    getPendingLocalModelAvailability("dictation", dictation, {
+      whisper: [{ model: dictation.modelId, success: false, downloaded: false, code: "EACCES" }],
+    }),
+    "unknown"
+  );
 });
 
 test("local setup remembers a row still downloading and lets the tray apply it", async () => {
@@ -194,7 +200,8 @@ const SELECTION = { provider: "whisper", modelId: "base", accountId: "first" };
 for (const unresolved of [
   { status: "loading", accountId: "first", authGeneration: 5 },
   { status: "error", accountId: "first", authGeneration: 5 },
-  // suspendPolicy and a relaunch before the first fetch both blank the account.
+  // A verdict loading before the session names its account, and a relaunch
+  // before the first read, both blank the account.
   { status: "loading", accountId: null, authGeneration: null },
   { status: "idle", accountId: null, authGeneration: null },
 ]) {

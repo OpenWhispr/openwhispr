@@ -1,6 +1,7 @@
 import React from 'react';
 import { ScrollView, View, Pressable, Linking } from 'react-native';
 import { Text } from '@/components/ui/Text';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 interface LicenseEntry {
   name: string;
@@ -18,6 +19,27 @@ const ENTRIES: LicenseEntry[] = [
     copyright: '© NVIDIA Corporation',
     note: 'On-device speech recognition models. CoreML conversion by FluidInference.',
     url: 'https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2',
+  },
+  {
+    name: 'Leipzig Corpora Collection',
+    license: 'CC BY 4.0',
+    copyright: 'D. Goldhahn, T. Eckart and U. Quasthoff, Leipzig Corpora Collection.',
+    note: 'English, German, Spanish and French keyboard word and word-pair counts derived from the news, web and Wikipedia corpora. Building Large Monolingual Dictionaries at the Leipzig Corpora Collection (LREC 2012).',
+    url: 'https://creativecommons.org/licenses/by/4.0/',
+  },
+  {
+    name: 'Tatoeba',
+    license: 'CC BY 2.0 FR',
+    copyright: 'Tatoeba sentence contributors (tatoeba.org).',
+    note: 'English, German, Spanish and French sentence exports were converted into word and word-pair counts for the keyboard.',
+    url: 'https://creativecommons.org/licenses/by/2.0/fr/',
+  },
+  {
+    name: 'Unicode Emoji & CLDR',
+    license: 'Unicode License v3',
+    copyright: '© Unicode, Inc.',
+    note: 'Unicode emoji data and CLDR English, German, Spanish and French emoji names and keywords for the keyboard emoji picker.',
+    url: 'https://www.unicode.org/license.txt',
   },
   {
     name: 'FluidAudio',
@@ -40,10 +62,11 @@ export default function LicensesScreen() {
     <ScrollView
       className="flex-1 bg-systemBackground"
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
+      contentContainerStyle={[readableColumn, { padding: 16, paddingBottom: 32 }]}
     >
       <Text className="mb-4 px-1 text-sm text-secondaryLabel">
-        OpenWhispr's on-device intelligence is built on these open models and libraries.
+        OpenWhispr's on-device intelligence is built on these open models, libraries and language
+        datasets.
       </Text>
 
       <View className="gap-3">
