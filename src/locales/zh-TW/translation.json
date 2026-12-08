@@ -3587,6 +3587,7 @@
     "descriptions": {
       "cohere": {
         "cohere_transcribe_2_0_nano": "快速輕量的多語言本地語音辨識，支援自動語言偵測（14 種語言，450M）",
+        "cohere_transcribe_2_0": "高精度多語言本地語音辨識，支援自動語言偵測與語碼轉換（14 種語言，2B）",
         "cohere_transcribe_03_2026": "最準確的本地語音辨識(平均 WER 5.42%,支援 14 種語言)。不支援自動語言偵測"
       },
       "parakeet": {

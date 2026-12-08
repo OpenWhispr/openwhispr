@@ -3571,6 +3571,38 @@ export function selectLocalServerPrefs(
   };
 }
 
+export function selectDictationSpeechPrefs(
+  rawState: SettingsState,
+  policyState: PolicyDecisionSnapshot
+): {
+  useLocalWhisper: boolean;
+  localTranscriptionProvider: LocalTranscriptionProvider;
+  model: string | undefined;
+} {
+  const state = selectPolicyEffectiveSettings(rawState, policyState);
+  const managed = getManagedScopeResolution(
+    "transcription",
+    state.enterpriseTranscriptionSetupMode,
+    "batch"
+  );
+  const useLocalWhisper =
+    state.useLocalWhisper &&
+    managed.kind === "manual" &&
+    !state.policyBlockedLocalScopes?.includes("dictation");
+  const model = useLocalWhisper
+    ? state.localTranscriptionProvider === "nvidia"
+      ? state.parakeetModel
+      : state.localTranscriptionProvider === "cohere"
+        ? state.cohereModel
+        : state.whisperModel
+    : "";
+  return {
+    useLocalWhisper,
+    localTranscriptionProvider: state.localTranscriptionProvider,
+    model: model || undefined,
+  };
+}
+
 // --- Convenience getters for non-React code ---
 
 interface TranscriptionContextKeys {

@@ -87,6 +87,7 @@ import { isGpuLaunchBlockedByWindows } from "../utils/whisperGpuFailureHint";
 import { pickWhisperGpuBackend } from "../utils/whisperGpuPack";
 import logger from "../utils/logger";
 import { isZoomScribeSingleLanguageModel } from "../helpers/zoomScribeProtocol.js";
+import { isListedModel } from "../models/legacyModels";
 import type { LocalTranscriptionProvider, ParakeetCheckResult } from "../types/electron";
 
 interface LocalModel {
@@ -117,6 +118,7 @@ interface LocalModelCardProps {
   policyRefusal?: { labelKey: string; hintKey: string };
   unavailable?: boolean;
   recommended?: boolean;
+  legacy?: boolean;
   provider: string;
   languageLabel?: string;
   modelCardUrl?: string;
@@ -143,6 +145,7 @@ function LocalModelCard({
   policyRefusal,
   unavailable = false,
   recommended,
+  legacy,
   provider,
   languageLabel,
   modelCardUrl,
@@ -195,7 +198,11 @@ function LocalModelCard({
 
         <div className="flex-1 min-w-0 flex items-center gap-1.5">
           <ProviderIcon provider={provider} className="w-3.5 h-3.5 shrink-0" />
-          <span className="font-semibold text-sm text-primary truncate tracking-tight">{name}</span>
+          <span
+            className={`font-semibold text-sm ${legacy ? "text-secondary" : "text-primary"} truncate tracking-tight`}
+          >
+            {name}
+          </span>
           <span className="text-xs text-secondary/70 tabular-nums shrink-0">
             {actualSizeMb ? `${actualSizeMb}MB` : size}
           </span>
@@ -205,6 +212,11 @@ function LocalModelCard({
           {policyBlocked && (
             <span className="text-xs text-secondary">
               {t(policyRefusal?.labelKey ?? "models.policy.notApproved")}
+            </span>
+          )}
+          {legacy && (
+            <span className="text-xs font-medium text-secondary px-1.5 py-0.5 bg-surface-tertiary rounded-sm shrink-0">
+              {t("models.legacy")}
             </span>
           )}
           {languageLabel && (
@@ -1634,11 +1646,18 @@ export default function TranscriptionModelPicker({
     return (
       <div className="space-y-0.5">
         {modelsToRender
-          .filter(
-            (model) =>
-              hasModelFiles(model) ||
-              isLocalModelAllowedByPolicy(policyState, "transcription", model.model)
-          )
+          .filter((model) => {
+            const info = WHISPER_MODEL_INFO[model.model];
+            const present = hasModelFiles(model);
+            return (
+              (present || isLocalModelAllowedByPolicy(policyState, "transcription", model.model)) &&
+              isListedModel(
+                info ?? {},
+                model.model === selectedLocalModel,
+                present || isDownloadingModel(model.model)
+              )
+            );
+          })
           .map((model) => {
             const modelId = model.model;
             const info = WHISPER_MODEL_INFO[modelId] ?? {
@@ -1646,6 +1665,7 @@ export default function TranscriptionModelPicker({
               description: t("transcription.fallback.whisperModelDescription"),
               size: t("common.unknown"),
               recommended: false,
+              legacy: false,
             };
 
             return (
@@ -1669,6 +1689,7 @@ export default function TranscriptionModelPicker({
                 isCancelling={isCancellingModel(modelId)}
                 isInstalling={whisperDownloads[modelId]?.phase === "installing"}
                 recommended={info.recommended}
+                legacy={info.legacy}
                 provider="whisper"
                 onSelect={() => handleWhisperModelSelect(modelId)}
                 onDelete={() => handleDelete("whisper", modelId)}
@@ -1705,11 +1726,18 @@ export default function TranscriptionModelPicker({
     return (
       <div className="space-y-0.5">
         {modelsToRender
-          .filter(
-            (model) =>
-              hasModelFiles(model) ||
-              isLocalModelAllowedByPolicy(policyState, "transcription", model.model)
-          )
+          .filter((model) => {
+            const info = PARAKEET_MODEL_INFO[model.model];
+            const present = hasModelFiles(model);
+            return (
+              (present || isLocalModelAllowedByPolicy(policyState, "transcription", model.model)) &&
+              isListedModel(
+                info ?? {},
+                model.model === selectedLocalModel,
+                present || isDownloadingParakeetModel(model.model)
+              )
+            );
+          })
           .map((model) => {
             const modelId = model.model;
             const info = PARAKEET_MODEL_INFO[modelId] ?? {
@@ -1719,6 +1747,7 @@ export default function TranscriptionModelPicker({
               size: t("common.unknown"),
               language: "en",
               recommended: false,
+              legacy: false,
             };
 
             return (
@@ -1735,13 +1764,19 @@ export default function TranscriptionModelPicker({
                 }
                 policyBlocked={!isLocalModelAllowedByPolicy(policyState, "transcription", modelId)}
                 policyRefusal={localModelRowRefusal(policyState, "transcription")}
-                unavailable={model.success === false || parakeetCapability?.supported === false}
+                unavailable={
+                  model.success === false ||
+                  parakeetCapability?.supported === false ||
+                  (PARAKEET_MODEL_INFO[modelId]?.modelType === "cohere-transcribe-v2" &&
+                    parakeetCapability?.cohereOnnxSupported === false)
+                }
                 isDownloaded={model.downloaded ?? false}
                 filesPresent={hasModelFiles(model)}
                 isDownloading={isDownloadingParakeetModel(modelId)}
                 isCancelling={isCancellingParakeetModel(modelId)}
                 isInstalling={parakeetDownloads[modelId]?.phase === "installing"}
                 recommended={info.recommended}
+                legacy={info.legacy}
                 provider={getASRModelOrganization(modelId)}
                 modelCardUrl={info.modelCardUrl}
                 onSelect={() => handleParakeetModelSelect(modelId)}

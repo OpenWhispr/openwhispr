@@ -3681,6 +3681,7 @@
     "descriptions": {
       "cohere": {
         "cohere_transcribe_2_0_nano": "Schnelle, kompakte mehrsprachige Spracherkennung mit automatischer Spracherkennung (14 Sprachen, 450M)",
+        "cohere_transcribe_2_0": "Hochpräzise mehrsprachige Spracherkennung mit automatischer Spracherkennung und Code-Switching (14 Sprachen, 2B)",
         "cohere_transcribe_03_2026": "Präzisestes lokales ASR (5,42 % durchschnittliche WER, 14 Sprachen). Keine automatische Spracherkennung"
       },
       "parakeet": {

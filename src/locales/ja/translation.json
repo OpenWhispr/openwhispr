@@ -3587,6 +3587,7 @@
     "descriptions": {
       "cohere": {
         "cohere_transcribe_2_0_nano": "自動言語検出対応の高速・軽量な多言語音声認識（14言語、450M）",
+        "cohere_transcribe_2_0": "自動言語検出・コードスイッチング対応の高精度多言語音声認識（14言語、2B）",
         "cohere_transcribe_03_2026": "最高精度のローカルASR(平均WER 5.42%、14言語)。言語の自動検出はありません"
       },
       "parakeet": {

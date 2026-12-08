@@ -148,7 +148,15 @@ test("setPriority errors on Windows never break inference server startup", async
   await runLlamaSpawn({ platform: "win32", pid: 5353, setPriority: throwingSetPriority });
 });
 
-test("whisperServer wires lowerWindowsInferencePriority after spawning whisper-server", () => {
-  const source = fs.readFileSync(require.resolve("../../src/helpers/whisperServer.js"), "utf8");
-  assert.match(source, /lowerWindowsInferencePriority\(this\.process\?\.pid\)/);
+test("whisperServer and cohereOnnxServer wire lowerWindowsInferencePriority after spawning", () => {
+  const whisperSource = fs.readFileSync(
+    require.resolve("../../src/helpers/whisperServer.js"),
+    "utf8"
+  );
+  assert.match(whisperSource, /lowerWindowsInferencePriority\(this\.process\?\.pid\)/);
+  const cohereSource = fs.readFileSync(
+    require.resolve("../../src/helpers/cohereOnnxServer.js"),
+    "utf8"
+  );
+  assert.match(cohereSource, /lowerWindowsInferencePriority\(child\.pid\)/);
 });
