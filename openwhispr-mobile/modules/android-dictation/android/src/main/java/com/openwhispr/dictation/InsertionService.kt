@@ -253,7 +253,8 @@ class InsertionService : AccessibilityService() {
     method = InsertionPlan.method(AccessibilityNodeInfo.ACTION_SET_TEXT in actions, AccessibilityNodeInfo.ACTION_PASTE in actions)
     val wordsStart = plan.cursor - (result.length - (currentText.length - (end - start)))
     // A paste into a paged note can fill the page and carry on onto a page accessibility doesn't show.
-    val paged = method == InsertMethod.PASTE && runCatching { focusIsContainer() }.getOrDefault(false)
+    val paged = method == InsertMethod.PASTE && pkg in InsertionPlan.PAGED_NOTE_APPS &&
+      runCatching { focusIsContainer() }.getOrDefault(false)
     val inserted = when (method) {
       InsertMethod.SET_TEXT -> current.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
         putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, result)
@@ -282,11 +283,13 @@ class InsertionService : AccessibilityService() {
       }
       if (after == null) DebugLog.event('W', "ins", "field_gone", "run" to run, "pkg" to pkg)
       if (verified && attempt > 0) DebugLog.event('I', "ins", "verified_late", "run" to run, "attempt" to attempt)
-      if (ranOn) DebugLog.event('I', "ins", "verified_page_end", "run" to run)
+      if (ranOn) DebugLog.event('I', "ins", "verified_page_end", "run" to run, "pkg" to pkg)
       if (verified && highlight && wordsStart >= 0)
         handler.postDelayed({ settleHighlight(wordsStart, plan.cursor) }, BubbleMenuPolicy.EDIT_HIGHLIGHT_MS)
       // Dictionary's C11: watch the field for a word the user fixes after the paste.
-      if (verified && !current.isPassword) runCatching { startWatch(current, after!!) }
+      // Not after a page run-on: the box holds only part of the words, and text reflowing between pages
+      // would read as an edit.
+      if (verified && !ranOn && !current.isPassword) runCatching { startWatch(current, after!!) }
       current.recycle(); complete(verified)
     }
     handler.postDelayed({ verify(0) }, InsertionPlan.VERIFY_DELAYS_MS[0])

@@ -60,17 +60,26 @@ object InsertionPlan {
    * Whether a paste into a paged note (Samsung Notes' note body) filled the page and carried on onto the next one.
    * Samsung Notes shows accessibility one text box, holding the first page only, so the words that ran onto the
    * next page can't be read back: the box ends with the start of the words, put in at [caret], and nothing else.
-   * Words that fit on the page are [landed]'s to find.
+   * The words shown stop at a space or line break, since a page ends between lines, so a paste cut off mid-word
+   * isn't taken for one. Words that fit on the page are [landed]'s to find. The box must have changed: a paste
+   * that did nothing over a selection the words start with would otherwise read as one.
    */
   fun ranOnPastPage(before: String, caret: Int, after: String, dictated: String): Boolean {
     if (caret !in 0..before.length) return false
     val head = squash(before.substring(0, caret))
     val now = squash(after)
-    if (!now.startsWith(head)) return false
+    if (now == squash(before) || !now.startsWith(head)) return false
     val shown = now.substring(head.length)
     val words = squash(dictated)
-    return shown.isNotEmpty() && shown.length < words.length && words.startsWith(shown)
+    if (shown.isEmpty() || shown.length >= words.length || !words.startsWith(shown)) return false
+    // A page ends between laid-out lines, so the words shown stop at a space or line break of the answer.
+    var seen = 0
+    val cut = dictated.indexOfFirst { !it.isWhitespace() && ++seen == shown.length }
+    return cut >= 0 && cut + 1 < dictated.length && dictated[cut + 1].isWhitespace()
   }
+
+  /** Apps whose note body is paged, with only the first page shown to accessibility: Samsung Notes. */
+  val PAGED_NOTE_APPS = setOf("com.samsung.android.app.notes")
 
   private fun squash(text: String) = text.filterNot { it.isWhitespace() }
 

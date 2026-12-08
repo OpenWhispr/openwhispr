@@ -42,6 +42,8 @@ class InsertionPlanTest {
     // A caret mid-page: the words fill the rest of the page and the old text after the caret moves on with them.
     val mid = "First line.\nSecond line."
     assertTrue(InsertionPlan.ranOnPastPage(mid, 11, "First line. Hi Priya, The review", letter))
+    // An edit over a selection that runs onto the next page.
+    assertTrue(InsertionPlan.ranOnPastPage("Old words here.", 4, "Old Hi Priya,", letter))
   }
 
   @Test fun anythingButTheStartOfTheWordsAtTheCaretIsNotAPageEnd() {
@@ -56,6 +58,12 @@ class InsertionPlanTest {
     assertFalse(InsertionPlan.ranOnPastPage("Notes.", 6, "Note Hi Priya,", letter))
     // The whole answer is there: that's landed's case, not a page end.
     assertFalse(InsertionPlan.ranOnPastPage("Notes.", 6, "Notes. $letter", letter))
+    // An edit over a selection the answer starts with, where the paste did nothing.
+    val selected = "Notes. Hi Priya, the review"
+    assertFalse(InsertionPlan.ranOnPastPage(selected, 7, selected, "Hi Priya, the review is on Monday."))
+    // Cut off mid-word: a page ends between lines, so that's a paste that stopped short.
+    assertFalse(InsertionPlan.ranOnPastPage("Notes.", 6, "Notes. H", letter))
+    assertFalse(InsertionPlan.ranOnPastPage("Notes.", 6, "Notes. Hi Pri", letter))
     // A caret outside the text.
     assertFalse(InsertionPlan.ranOnPastPage("Notes.", 9, "Notes. Hi", letter))
   }
