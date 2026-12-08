@@ -498,7 +498,7 @@ test("createCohereOnnxRunner runs encoder -> cache_init -> greedy decoder and di
     const runner = createCohereOnnxRunner(() => fakeOrt);
     await runner.load({ modelDir: dir });
     assert.equal(runner.isLoaded(), true);
-    assert.equal(decodeCall, 1, "load() warms the decoder with a single prompt step");
+    assert.equal(decodeCall, 2, "load() warms the decoder across two prompt steps");
     decodeCall = 0;
 
     const samples = new Float32Array(1600).fill(0.1);
@@ -764,7 +764,7 @@ test("createCohereOnnxRunner discovers 8-layer 2B decoder from inputMetadata and
 
     const runner = createCohereOnnxRunner(() => fakeOrt);
     await runner.load({ modelDir: dir });
-    assert.equal(decodeCall, 1, "load() warms the 8-layer decoder once");
+    assert.equal(decodeCall, 2, "load() warms the 8-layer decoder across two prompt steps");
     decodeCall = 0;
 
     assert.equal(sessionOptionsByStage.encoder.graphOptimizationLevel, "basic");

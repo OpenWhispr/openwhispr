@@ -1,3 +1,4 @@
+const fs = require("node:fs");
 const path = require("node:path");
 const debugLogger = require("./debugLogger");
 const { createAbortError } = require("./abortError");
@@ -19,8 +20,16 @@ function isOnnxRuntimeBindingAvailable() {
     return false;
   }
   try {
-    require.resolve("onnxruntime-node");
-    cachedOrtAvailable = true;
+    const pkgPath = require.resolve("onnxruntime-node/package.json");
+    const bindingPath = path.join(
+      path.dirname(pkgPath),
+      "bin",
+      "napi-v6",
+      process.platform,
+      process.arch,
+      "onnxruntime_binding.node"
+    );
+    cachedOrtAvailable = fs.existsSync(bindingPath);
   } catch {
     cachedOrtAvailable = false;
   }
@@ -76,10 +85,12 @@ class CohereOnnxServer {
   }
 
   setKeepResident(keepResident) {
-    this.keepResident = Boolean(keepResident);
-    if (this.keepResident) {
+    const next = Boolean(keepResident);
+    if (this.keepResident === next) return;
+    this.keepResident = next;
+    if (next) {
       this._clearIdleTimer();
-    } else if (this.ready && this.activeTranscriptions.size === 0) {
+    } else if (this.ready && !this.startupPromise && this.activeTranscriptions.size === 0) {
       this._resetIdleTimer();
     }
   }
@@ -115,7 +126,7 @@ class CohereOnnxServer {
       serviceName: "openwhispr-cohere-onnx",
       stdio: "pipe",
       env: { ...process.env },
-      execArgv: ["--max-old-space-size=512"],
+      execArgv: ["--max-old-space-size=1024"],
     });
 
     const forwardLog = (chunk) => {
@@ -270,19 +281,21 @@ class CohereOnnxServer {
   }
 
   async _policyAllowedStart(modelName, modelDir, stopSignal) {
-    if (this.stoppingPromise) await this.stoppingPromise;
+    while (this.startupPromise || this.stoppingPromise) {
+      if (this.stoppingPromise) await this.stoppingPromise;
+      if (stopSignal.aborted) throw createAbortError("Cohere ONNX server stopped");
+      if (this.startupPromise) {
+        if (this.starting?.modelName === modelName && this.starting?.modelDir === modelDir) {
+          return this.startupPromise;
+        }
+        await this.startupPromise.catch(() => {});
+      }
+    }
     if (stopSignal.aborted) throw createAbortError("Cohere ONNX server stopped");
 
     if (this.ready && this.child && this.modelName === modelName && this.modelDir === modelDir) {
       this._resetIdleTimer();
       return true;
-    }
-
-    if (this.startupPromise) {
-      if (this.starting?.modelName === modelName && this.starting?.modelDir === modelDir) {
-        return this.startupPromise;
-      }
-      await this.startupPromise.catch(() => {});
     }
 
     if (!this.isAvailable()) {
@@ -291,6 +304,10 @@ class CohereOnnxServer {
       );
     }
 
+    this._clearIdleTimer();
+    this.ready = false;
+    this.modelName = null;
+    this.modelDir = null;
     this.starting = { modelName, modelDir };
     this.startupPromise = (async () => {
       try {

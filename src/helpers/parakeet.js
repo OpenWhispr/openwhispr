@@ -277,8 +277,9 @@ class ParakeetManager {
       };
     }
 
+    const cohereOnnxSupported = Boolean(this.serverManager?.cohereOnnxServer?.isAvailable());
     if (!binaryPath) {
-      return { installed: false, working: false, supported: true };
+      return { installed: false, working: false, supported: true, cohereOnnxSupported };
     }
 
     const runtimes = { offline: Boolean(offlinePath), online: Boolean(onlinePath) };
@@ -291,6 +292,7 @@ class ParakeetManager {
       installed: true,
       working: runtimes.offline || runtimes.online,
       supported: true,
+      cohereOnnxSupported,
       runtimes,
       path: binaryPath,
     };
@@ -1014,6 +1016,15 @@ class ParakeetManager {
 
   async deleteParakeetModel(modelName) {
     const modelPath = this.getModelPath(modelName);
+    for (const server of [
+      this.serverManager?.cohereOnnxServer,
+      this.serverManager?.wsServer,
+      this.serverManager?.coreMlServer,
+    ]) {
+      if (server && (server.modelName === modelName || server.starting?.modelName === modelName)) {
+        await server.stop();
+      }
+    }
 
     if (fs.existsSync(modelPath)) {
       try {
@@ -1046,6 +1057,7 @@ class ParakeetManager {
     let failed = false;
 
     try {
+      await this.stopServer();
       if (!fs.existsSync(modelsDir)) {
         return { success: true, deleted_count: 0, freed_bytes: 0, freed_mb: 0 };
       }

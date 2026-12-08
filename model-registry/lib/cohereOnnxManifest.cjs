@@ -35,7 +35,9 @@ function unwrapCohereOnnxManifest(parsed) {
   ) {
     return {
       ...parsed.onnx_bundle,
-      ...(parsed.decoder_config && typeof parsed.decoder_config === "object"
+      ...(parsed.decoder_config &&
+      typeof parsed.decoder_config === "object" &&
+      !Array.isArray(parsed.decoder_config)
         ? { decoder_config: parsed.decoder_config }
         : {}),
     };

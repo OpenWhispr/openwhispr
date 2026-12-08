@@ -169,13 +169,14 @@ function createCohereOnnxRunner(getOrt) {
     decodeTokens = nextDecoderFn;
     cacheSpec = resolveSelfAttentionCacheSpec(dec, nextManifest);
 
-    // Prime ORT's threadpool/GEMM kernels and V8's Mel frontend off the dictation critical path.
+    // Prime ORT's threadpool/GEMM kernels (2 full 8x-subsampled encoder frames +
+    // 2 prompt steps so step 2 exercises non-empty KV cache) off the dictation path.
     try {
-      const warmSamples = new Float32Array((nextManifest.hop_size || 160) * 2);
-      const warmPrompt = [resolvePromptIds(nextManifest, "auto", "clean")[0]];
+      const warmSamples = new Float32Array((nextManifest.hop_size || 160) * 16);
+      const warmPrompt = resolvePromptIds(nextManifest, "auto", "clean").slice(0, 2);
       await transcribeChunk(ort, warmSamples, warmPrompt, 0);
-    } catch {
-      // Non-fatal; first real transcription will initialize kernels if warm-up fails.
+    } catch (error) {
+      console.error(`Cohere ONNX warm-up failed: ${error?.message || error}`);
     }
     return { ok: true };
   }

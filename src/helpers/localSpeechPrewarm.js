@@ -2,9 +2,9 @@ const debugLogger = require("./debugLogger");
 const { DICTATION_LIFECYCLE } = require("./dictationLifecycle");
 
 // Starts a cold local speech server when dictation recording begins so model loading
-// overlaps with speech capture (e.g. after Cohere ONNX idle unload or a model switch),
+// overlaps with speech capture (e.g. after Cohere ONNX idle unload or an engine switch),
 // without interrupting a server already serving or starting another model.
-function createLocalSpeechPrewarm({ parakeetManager, whisperManager }) {
+function createLocalSpeechPrewarm({ parakeetManager, whisperManager, startWhisper }) {
   let active = false;
   let route = null;
 
@@ -13,6 +13,7 @@ function createLocalSpeechPrewarm({ parakeetManager, whisperManager }) {
     const current = route;
     const manager = current.engine === "parakeet" ? parakeetManager : whisperManager;
     if (!manager?.isModelDownloaded?.(current.model)) return;
+    if (current.engine === "whisper" && manager.isRewarmingAfterWake?.()) return;
     const status = manager.getServerStatus?.();
     if (!status || status.running || status.starting || manager.serverManager?.startupPromise) {
       return;
@@ -21,7 +22,9 @@ function createLocalSpeechPrewarm({ parakeetManager, whisperManager }) {
     const promise =
       current.engine === "parakeet"
         ? manager.startServer(current.model, current.language)
-        : manager.startServer(current.model);
+        : startWhisper
+          ? startWhisper(current.model)
+          : manager.startServer(current.model);
     promise?.catch((error) => {
       debugLogger.debug("Local speech dictation pre-warm failed", {
         engine: current.engine,

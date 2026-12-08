@@ -1,12 +1,17 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const test = require("node:test");
 const { createLocalSpeechPrewarm } = require("../../src/helpers/localSpeechPrewarm");
 const CohereOnnxServer = require("../../src/helpers/cohereOnnxServer");
+const ParakeetManager = require("../../src/helpers/parakeet");
 
 test("localSpeechPrewarm starts a cold downloaded server when recording begins without disrupting active servers", () => {
   const starts = [];
   let parakeetStatus = { running: false, starting: false };
-  let whisperStatus = { running: false, starting: false };
+  let whisperStatus = { running: false };
+  let rewarmingAfterWake = false;
   const downloaded = new Set(["cohere-transcribe-2.0", "small"]);
 
   const prewarm = createLocalSpeechPrewarm({
@@ -17,9 +22,11 @@ test("localSpeechPrewarm starts a cold downloaded server when recording begins w
     },
     whisperManager: {
       isModelDownloaded: (id) => downloaded.has(id),
+      isRewarmingAfterWake: () => rewarmingAfterWake,
       getServerStatus: () => whisperStatus,
-      startServer: async (model) => starts.push({ engine: "whisper", model }),
+      startServer: async (model) => starts.push({ engine: "whisper-fallback", model }),
     },
+    startWhisper: async (model) => starts.push({ engine: "whisper", model, gpuVad: true }),
   });
 
   prewarm.setRoute({ engine: "parakeet", model: "cohere-transcribe-2.0", language: "auto" });
@@ -37,9 +44,16 @@ test("localSpeechPrewarm starts a cold downloaded server when recording begins w
   prewarm.setLifecycleState("recording");
   assert.equal(starts.length, 1);
 
-  // Switching to a cold downloaded Whisper model while recording warms Whisper.
+  // Wake rewarm suppresses overlapping Whisper prewarm.
+  rewarmingAfterWake = true;
   prewarm.setRoute({ engine: "whisper", model: "small" });
-  assert.deepEqual(starts[1], { engine: "whisper", model: "small" });
+  assert.equal(starts.length, 1);
+
+  // Once wake rewarm clears, recording start uses the GPU/VAD startWhisper callback.
+  rewarmingAfterWake = false;
+  prewarm.setLifecycleState("idle");
+  prewarm.setLifecycleState("recording");
+  assert.deepEqual(starts[1], { engine: "whisper", model: "small", gpuVad: true });
 
   // Undownloaded models are skipped cleanly.
   prewarm.setLifecycleState("idle");
@@ -48,15 +62,47 @@ test("localSpeechPrewarm starts a cold downloaded server when recording begins w
   assert.equal(starts.length, 2);
 });
 
-test("CohereOnnxServer.setKeepResident suppresses and restores the idle unload timer", () => {
+test("CohereOnnxServer.setKeepResident suppresses and restores the idle unload timer without resetting on no-ops", () => {
   const server = new CohereOnnxServer({ availabilityCheck: () => true });
   server.ready = true;
+  server._resetIdleTimer();
+  const initialTimer = server.idleTimer;
+  assert.notEqual(initialTimer, null);
+
+  // Repeated false resyncs must not reset an existing idle timer.
+  server.setKeepResident(false);
+  assert.equal(server.idleTimer, initialTimer);
 
   server.setKeepResident(true);
-  server._resetIdleTimer();
   assert.equal(server.idleTimer, null);
 
   server.setKeepResident(false);
   assert.notEqual(server.idleTimer, null);
   server._clearIdleTimer();
+});
+
+test("deleteParakeetModel stops a loaded Cohere ONNX server before unlinking weights", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "parakeet-delete-loaded-"));
+  try {
+    const manager = new ParakeetManager();
+    manager.getModelsDir = () => root;
+    const modelDir = path.join(root, "cohere-transcribe-2.0");
+    fs.mkdirSync(modelDir, { recursive: true });
+    fs.writeFileSync(path.join(modelDir, "manifest.json"), "{}");
+
+    let stopped = 0;
+    manager.serverManager.cohereOnnxServer.modelName = "cohere-transcribe-2.0";
+    manager.serverManager.cohereOnnxServer.stop = async () => {
+      stopped += 1;
+      manager.serverManager.cohereOnnxServer.modelName = null;
+    };
+
+    const res = await manager.deleteParakeetModel("cohere-transcribe-2.0");
+    assert.equal(res.success, true);
+    assert.equal(res.deleted, true);
+    assert.equal(stopped, 1);
+    assert.equal(fs.existsSync(modelDir), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

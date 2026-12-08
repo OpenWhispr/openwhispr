@@ -90,8 +90,24 @@ test("all three transcription pickers open the OpenWhispr tab for Ribbon 1", asy
     })
   );
   assert.match(cohereMarkup, />Cohere Transcribe 2 Nano</);
+  assert.match(cohereMarkup, />Cohere Transcribe 2</);
+  assert.doesNotMatch(cohereMarkup, />Cohere Transcribe 2B</);
   // The picker renders through the app's real i18n, so the badge reads in English.
   assert.match(cohereMarkup, />Recommended</);
+
+  const legacyCohereMarkup = await render(
+    vite,
+    React.createElement(Picker, {
+      transcriptionContext: "dictation",
+      selectedLocalProvider: "cohere",
+      selectedLocalModel: "cohere-transcribe-03-2026",
+      useLocalWhisper: true,
+      onLocalModelSelect: noop,
+      onModeChange: noop,
+    })
+  );
+  assert.match(legacyCohereMarkup, />Cohere Transcribe 2B</);
+  assert.match(legacyCohereMarkup, />Legacy</);
 });
 
 test("Dictation Cleanup puts OpenWhispr first and hides cleanup-only models from general LLM scopes", async (t) => {
