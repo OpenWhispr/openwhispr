@@ -3,15 +3,14 @@ const assert = require("node:assert/strict");
 
 // Mirrors of the shared pill contract, pinned against it below so these
 // fixtures can never drift from the geometry the component actually renders.
-const PILL = { w: 98, h: 36 };
+const PILL = { w: 120, h: 36 };
 const R = 14;
 const GAP = 8;
 const SIZE = 28;
 
 test("the fusion fixtures still match the shared pill contract", async () => {
-  const { VOICE_PILL_FOOTPRINT, VOICE_PILL_CANCEL } = await import(
-    "../../src/helpers/voicePillPresentation.js"
-  );
+  const { VOICE_PILL_FOOTPRINT, VOICE_PILL_CANCEL } =
+    await import("../../src/helpers/voicePillPresentation.js");
   assert.deepEqual(
     { w: VOICE_PILL_FOOTPRINT.recording.width, h: VOICE_PILL_FOOTPRINT.recording.height },
     PILL
@@ -35,9 +34,8 @@ function pathPoints(d) {
 }
 
 test("swallowed cancel (t=0) leaves the pill outline untouched", async () => {
-  const { traceFusedOutline, emergenceBlend } = await import(
-    "../../src/components/dictation/liquidFusion.ts"
-  );
+  const { traceFusedOutline, emergenceBlend } =
+    await import("../../src/components/dictation/liquidFusion.ts");
   const out = traceFusedOutline({ pill: PILL, circle: circleAt(0) }, { k: emergenceBlend(0) });
   assert.equal(out.loops, 1);
   const pts = pathPoints(out.d);
@@ -49,16 +47,15 @@ test("swallowed cancel (t=0) leaves the pill outline untouched", async () => {
 });
 
 test("swallowed cancel stays pill-shaped at in-between footprints", async () => {
-  const { traceFusedOutline, emergenceBlend } = await import(
-    "../../src/components/dictation/liquidFusion.ts"
-  );
+  const { traceFusedOutline, emergenceBlend } =
+    await import("../../src/components/dictation/liquidFusion.ts");
   // The skin tweens through these while the pill's own width/height
-  // transition runs (40×40 idle ⇄ 98×36 recording), so the t=0 tangency must
+  // transition runs (40×40 idle ⇄ 120×36 recording), so the t=0 tangency must
   // hold for every in-between capsule, not just the resting footprints.
   for (const pill of [
-    { w: 55, h: 39 },
-    { w: 69, h: 38 },
-    { w: 84, h: 37 },
+    { w: 60, h: 39 },
+    { w: 78, h: 38 },
+    { w: 96, h: 37 },
   ]) {
     const out = traceFusedOutline(
       { pill, circle: { cx: pill.w - R, cy: pill.h / 2, r: R } },
@@ -74,9 +71,8 @@ test("swallowed cancel stays pill-shaped at in-between footprints", async () => 
 });
 
 test("resting cancel (t=1) stays fused to the pill by a single neck", async () => {
-  const { traceFusedOutline, emergenceBlend } = await import(
-    "../../src/components/dictation/liquidFusion.ts"
-  );
+  const { traceFusedOutline, emergenceBlend } =
+    await import("../../src/components/dictation/liquidFusion.ts");
   const out = traceFusedOutline({ pill: PILL, circle: circleAt(1) }, { k: emergenceBlend(1) });
   // one loop = the 8px gap is bridged by the smin fillet, not two islands
   assert.equal(out.loops, 1);
@@ -96,9 +92,8 @@ test("resting cancel (t=1) stays fused to the pill by a single neck", async () =
 });
 
 test("emergence is monotonic: the outline's reach grows with t", async () => {
-  const { traceFusedOutline, emergenceBlend } = await import(
-    "../../src/components/dictation/liquidFusion.ts"
-  );
+  const { traceFusedOutline, emergenceBlend } =
+    await import("../../src/components/dictation/liquidFusion.ts");
   const reach = (t) => {
     const pts = pathPoints(
       traceFusedOutline({ pill: PILL, circle: circleAt(t) }, { k: emergenceBlend(t) }).d

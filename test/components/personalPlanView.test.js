@@ -58,7 +58,7 @@ const ready = (overrides = {}) => ({
   tier: "free",
   showPlansGrid: true,
   badge: null,
-  price: { key: "price.free" },
+  price: null,
   actions: [],
   banners: [],
   usage: [],
@@ -68,7 +68,7 @@ const ready = (overrides = {}) => ({
 
 const buttons = (container) => [...container.querySelectorAll("button")];
 const findButton = (container, text) => buttons(container).find((b) => b.textContent === text);
-const isPrimary = (button) => button.className.includes("text-primary-foreground");
+const isPrimary = (button) => button.className.includes("text-on-solid");
 
 test("free solo: Subscribe to Pro is the only primary button, words meter shown, no Billing Details", async (t) => {
   const { container, render } = await setup(t);
@@ -89,6 +89,30 @@ test("free solo: Subscribe to Pro is the only primary button, words meter shown,
   assert.ok(container.querySelector('[style*="width"]'), "the meter rendered");
   assert.doesNotMatch(container.textContent, new RegExp(`${P}.blocks.billingDetails`));
   assert.ok(container.querySelector('[data-testid="grid"]'));
+});
+
+test("meeting hours render as a meter with the reset date, and as Unlimited on unlimited plans", async (t) => {
+  const { container, render } = await setup(t);
+  const resetAt = "2026-12-01T00:00:00.000Z";
+  await render(
+    ready({
+      usage: [
+        { kind: "unlimited" },
+        { kind: "meetingHours", usedSeconds: 5400, limitSeconds: 72_000, resetAt, tone: "normal" },
+      ],
+    })
+  );
+  assert.match(container.textContent, new RegExp(`${P}.usage.cloudDictation`));
+  assert.match(container.textContent, new RegExp(`${P}.usage.cloudMeetings`));
+  assert.ok(
+    container.textContent.includes(`${P}.usage.meetingHoursValue{"used":"1.5","limit":"20"}`)
+  );
+  assert.ok(
+    container.textContent.includes(`${P}.usage.meetingHoursMonthly{"date":"D(2026-12-01)"}`)
+  );
+
+  await render(ready({ usage: [{ kind: "unlimited" }, { kind: "meetingUnlimited" }] }));
+  assert.match(container.textContent, new RegExp(`${P}.usage.cloudMeetings${P}.usage.unlimited`));
 });
 
 test("a covered member can use an enabled creator link without seeing the plans grid", async (t) => {
@@ -133,7 +157,7 @@ test("covered + Stripe Pro: warning banner with Cancel Pro, which reports cancel
       details: [{ labelKey: "details.periodEnds", value: { kind: "date", iso: PERIOD_END } }],
     })
   );
-  assert.match(container.innerHTML, /bg-warning\/10/);
+  assert.match(container.innerHTML, /bg-amber-solid\/10/);
   assert.match(container.textContent, new RegExp(`${P}.banners.coveredPaying.title`));
   assert.match(container.textContent, /"workspace":"Acme"/);
   const cancel = findButton(container, `${P}.actions.cancelPro`);

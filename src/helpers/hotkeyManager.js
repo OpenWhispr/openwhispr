@@ -135,6 +135,7 @@ class HotkeyManager extends EventEmitter {
     this.nativeRegistrationPending = false;
     // Injected by main.js: LinuxKeyManager or WindowsKeyManager checkAvailability.
     // Kept as a function so this module never requires the manager it asks about.
+    // Hold passes its hotkey, which the Linux listener may have refused.
     this.nativeListenerProbe = null;
   }
 
@@ -219,7 +220,7 @@ class HotkeyManager extends EventEmitter {
       suggestions = ["Control+Super", "Control+Shift+K", "Super+Shift+R"];
     }
 
-    const listenerMissing = this._isWindowsKeyListenerMissing();
+    const listenerUnavailable = this._isWindowsKeyListenerUnavailable();
     // A key another slot holds would only be refused as a conflict. Slots without
     // a callback are placeholders, not registered hotkeys.
     const boundHotkeys = new Set(
@@ -228,7 +229,7 @@ class HotkeyManager extends EventEmitter {
     const isUsable = (hotkey) =>
       hotkey !== failedHotkey &&
       !boundHotkeys.has(hotkey) &&
-      !(listenerMissing && isModifierOnlyHotkey(hotkey));
+      !(listenerUnavailable && isModifierOnlyHotkey(hotkey));
     const usable = suggestions.filter(isUsable);
     return (usable.length > 0 ? usable : FALLBACK_HOTKEYS.filter(isUsable)).slice(0, 3);
   }
@@ -556,16 +557,14 @@ class HotkeyManager extends EventEmitter {
         "settingsPage.general.hotkey.linuxPttPermissionDescription"
       )}`;
     }
-    if (process.platform === "win32" && hotkey) {
+    if (process.platform === "win32" && reason === "binary_missing" && hotkey) {
       return i18nMain.t("hotkey.errors.windowsKeyListenerMissing", { hotkey });
     }
     return i18nMain.t("windows.pttUnavailable");
   }
 
-  // Windows builds can ship without windows-key-listener.exe (#2005). Only it sees
-  // modifier-only and right-side-modifier hotkeys, so without it the defaults and
-  // suggestions must be regular keys.
-  _isWindowsKeyListenerMissing() {
+  // Only the Windows listener can see modifier-only and right-side hotkeys.
+  _isWindowsKeyListenerUnavailable() {
     return process.platform === "win32" && this.nativeListenerProbe?.().available === false;
   }
 
@@ -583,42 +582,97 @@ class HotkeyManager extends EventEmitter {
     return (process.platform === "win32" && this.isInitialized) || this.reliesOnLinuxKeyListener();
   }
 
-  // Where Hold relies on the listener, a probe failure means Hold cannot work
-  // at all. Returns the reason to show the user, or null when nothing blocks it.
-  _pushToTalkListenerBlockReason() {
-    if (!this._holdReliesOnNativeListener() || !this.nativeListenerProbe) return null;
-    const { available, reason } = this.nativeListenerProbe();
-    return available ? null : this._nativeListenerFailureMessage(reason);
+  // GNOME's portal ends a Hold only when the hotkey's own key comes up while its
+  // modifiers are still down: Mutter sends no Deactivated when a modifier is
+  // released first. The evdev listener kept on the dictation hotkey in Hold
+  // reports that release too, but only when it can read the keyboard and
+  // recognize the hotkey. Without it, Settings asks the user to release the
+  // main key first (releaseKey), and offers the input group when access is
+  // what's missing.
+  getGnomeHoldReleaseHelp(hotkey = this.currentHotkey) {
+    const none = { releaseKey: null, inputAccessDenied: false };
+    // supportsPushToTalk already refuses modifier-only hotkeys on GNOME.
+    if (!this.isUsingGnome() || !hotkey?.includes("+") || !this.supportsPushToTalk(hotkey)) {
+      return none;
+    }
+    const probe = this.nativeListenerProbe?.(hotkey);
+    if (!probe || probe.available) return none;
+    return {
+      releaseKey: hotkey.split("+").pop(),
+      inputAccessDenied: probe.reason === "input_access_denied",
+    };
   }
 
-  supportsPushToTalk(hotkey = this.currentHotkey) {
+  _getHotkeyHoldFailure(hotkey) {
     if (process.platform === "darwin" && hotkey && lacksMacReleaseSignal(hotkey)) {
-      return false;
-    }
-    if (this.isUsingNativeShortcut() && isModifierOnlyHotkey(hotkey)) {
-      return false;
-    }
-    if (this._pushToTalkListenerBlockReason()) {
-      return false;
-    }
-    if (this.useGnome && this.gnomeManager?.supportsPushToTalk) {
-      return this.gnomeManager.supportsPushToTalk();
-    }
-    return true;
-  }
-
-  getPushToTalkUnavailableReason(hotkey = this.currentHotkey) {
-    if (process.platform === "darwin" && hotkey && lacksMacReleaseSignal(hotkey)) {
-      return i18nMain.t("hotkey.errors.holdNeedsReleaseKey", { hotkey });
+      return { hotkey, error: i18nMain.t("hotkey.errors.holdNeedsReleaseKey", { hotkey }) };
     }
     // Without the portal no key can hold, so a regular key would not help.
     if (this.useGnome && this.gnomeManager?.supportsPushToTalk?.() === false) {
-      return i18nMain.t("hotkey.errors.holdNeedsGnomePortal");
+      return { hotkey, error: i18nMain.t("hotkey.errors.holdNeedsGnomePortal") };
     }
     if (this.isUsingNativeShortcut() && isModifierOnlyHotkey(hotkey)) {
-      return i18nMain.t("hotkey.errors.holdNeedsRegularKey");
+      return { hotkey, error: i18nMain.t("hotkey.errors.holdNeedsRegularKey") };
     }
-    return this._pushToTalkListenerBlockReason() ?? i18nMain.t("windows.pttUnavailable");
+    if (this._holdReliesOnNativeListener() && this.nativeListenerProbe) {
+      const { available, reason } = this.nativeListenerProbe(hotkey);
+      if (!available) {
+        const error =
+          reason === "unrecognized_key"
+            ? i18nMain.t("hotkey.errors.holdKeyNotRecognized", { hotkey })
+            : this._nativeListenerFailureMessage(reason);
+        return { hotkey, reason, error };
+      }
+    }
+    return null;
+  }
+
+  // evdev watches every dictation shortcut in Hold. Desktop shortcut backends
+  // bind only the primary, and other platforms keep their primary-key policy.
+  getHoldFailure(hotkeys = this.getSlotHotkeys("dictation")) {
+    const keys = parseHotkeyList(hotkeys);
+    if (!keys.length || !this.reliesOnLinuxKeyListener()) {
+      return this._getHotkeyHoldFailure(keys[0] ?? this.currentHotkey);
+    }
+    for (const key of keys) {
+      const failure = this._getHotkeyHoldFailure(key);
+      if (failure) return failure;
+    }
+    return null;
+  }
+
+  supportsPushToTalk(hotkey = this.currentHotkey) {
+    return !this._getHotkeyHoldFailure(hotkey);
+  }
+
+  getPushToTalkUnavailableReason(hotkey = this.currentHotkey) {
+    return this._getHotkeyHoldFailure(hotkey)?.error ?? i18nMain.t("windows.pttUnavailable");
+  }
+
+  // Returns the dictation shortcut that works in Tap, or null if none does.
+  // The caller tells the user about the replacement and the mode change.
+  useWindowsDictationTapFallback() {
+    const slot = this._ensureSlot("dictation");
+    if (!slot.callback) return null;
+
+    const unavailableHotkeys = slot.hotkeys.filter((_hotkey, index) => !slot.accelerators[index]);
+    if (unavailableHotkeys.length > 0) {
+      const workingHotkeys = slot.hotkeys.filter((_hotkey, index) => slot.accelerators[index]);
+      if (workingHotkeys.length > 0) {
+        // Keep the accelerators that are already registered with Electron.
+        slot.hotkeys = workingHotkeys;
+        slot.accelerators = slot.accelerators.filter(Boolean);
+      } else if (
+        !FALLBACK_HOTKEYS.some((hotkey) => this.setupShortcuts(hotkey, slot.callback).success)
+      ) {
+        this.notifyHotkeyFailure(unavailableHotkeys.join(","), {
+          error: i18nMain.t("windows.pttUnavailable"),
+        });
+        return null;
+      }
+      this.notifyActiveHotkey(slot.hotkeys.join(","));
+    }
+    return slot.hotkeys.join(",") || null;
   }
 
   async setActivationMode(mode) {
@@ -628,12 +682,9 @@ class HotkeyManager extends EventEmitter {
 
     const hotkey = this.currentHotkey;
     const callback = this.hotkeyCallback;
-    if (nextMode === "push" && !this.supportsPushToTalk(hotkey)) {
-      if (hotkey) {
-        this.notifyHotkeyFailure(hotkey, {
-          error: this.getPushToTalkUnavailableReason(hotkey),
-        });
-      }
+    const holdFailure = nextMode === "push" && this.getHoldFailure();
+    if (holdFailure) {
+      if (holdFailure.hotkey) this.notifyHotkeyFailure(holdFailure.hotkey, holdFailure);
       return false;
     }
 
@@ -726,7 +777,7 @@ class HotkeyManager extends EventEmitter {
     if (process.platform !== "linux" && process.platform !== "win32") return null;
     if (!this.nativeListenerProbe) return null;
 
-    const { available, reason } = this.nativeListenerProbe();
+    const { available, reason } = this.nativeListenerProbe(hotkey);
     if (available) return null;
 
     debugLogger.warn(`[HotkeyManager] "${hotkey}" rejected - native key listener unavailable`, {
@@ -1397,10 +1448,12 @@ class HotkeyManager extends EventEmitter {
         const fallbackResult = this.setupShortcuts(fallback, callback);
         if (fallbackResult.success) {
           debugLogger.log(`[HotkeyManager] Fallback hotkey "${fallback}" registered successfully`);
-          // Only persist to .env (for loadSavedHotkeyOrDefault fallback path).
-          // Do NOT update localStorage — it holds the user's preferred hotkey so the
-          // app retries it on next startup once the conflict is resolved.
-          await this._persistHotkeyToEnvFile(fallback);
+          // A fallback found without the Windows listener (blocked this session, or
+          // its binary missing as in #2005) isn't saved, so the next launch retries
+          // the saved hotkey (e.g. a re-created window after the helper was blocked).
+          if (!this._isWindowsKeyListenerUnavailable()) {
+            await this._persistHotkeyToEnvFile(fallback);
+          }
           this.notifyActiveHotkey(fallback);
           this.notifyHotkeyFallback(replacedHotkey, fallback);
           return;
@@ -1501,7 +1554,7 @@ class HotkeyManager extends EventEmitter {
    */
   getEffectiveDefaultHotkey() {
     if (process.platform === "darwin") return "GLOBE";
-    if (this._isWindowsKeyListenerMissing()) return FALLBACK_HOTKEYS[0];
+    if (this._isWindowsKeyListenerUnavailable()) return FALLBACK_HOTKEYS[0];
     if (process.platform !== "linux") return DEFAULT_HOTKEY;
 
     const isX11 = !GnomeShortcutManager.isWayland();
@@ -1604,12 +1657,8 @@ class HotkeyManager extends EventEmitter {
       // DE backends bind one accelerator per slot; extras stay in storage.
       const primary = hotkeys[0];
 
-      if (this.activationMode === "push" && !this.supportsPushToTalk(primary)) {
-        return {
-          success: false,
-          message: this.getPushToTalkUnavailableReason(primary),
-        };
-      }
+      const holdFailure = this.activationMode === "push" && this.getHoldFailure(hotkeys);
+      if (holdFailure) return { success: false, message: holdFailure.error };
 
       if (this.isUsingNativeShortcut() && isRightSideModifier(primary)) {
         return {

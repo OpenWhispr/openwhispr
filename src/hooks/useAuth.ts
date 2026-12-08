@@ -24,6 +24,7 @@ import {
   getAuthRequestContextSnapshot,
   getBoundSessionGeneration,
   getOfflineAccount,
+  getRejectedSessionGeneration,
   getSessionAnsweredAt,
   getValidatedAuthGeneration,
   invalidateValidatedAuthContext,
@@ -123,6 +124,7 @@ export function useAuth() {
   // Not gated on sessionError: the binding survives a transient refetch failure
   // and is cleared on its own by a 401 or a credential-generation change.
   const boundGeneration = isPending ? null : getBoundSessionGeneration(ambientUserId);
+  const rejectedGeneration = getRejectedSessionGeneration();
   const sessionIsBound = boundGeneration != null;
   const resolvedUserId = sessionIsBound ? ambientUserId : null;
   const rawIsSignedIn = sessionIsBound && Boolean(ambientUser);
@@ -212,30 +214,44 @@ export function useAuth() {
   }, [localOnly, boundGeneration, resolvedUserId, sessionResolutionFailed]);
 
   useEffect(() => {
+    const scopeGeneration = rejectedGeneration ?? boundGeneration;
     if (
       localOnly ||
-      boundGeneration == null ||
-      !shouldReconcileAccountScope(
-        isPending,
-        gracePeriodActive,
-        rawIsSignedIn,
-        sessionResolutionFailed
-      )
+      scopeGeneration == null ||
+      (rejectedGeneration == null &&
+        !shouldReconcileAccountScope(
+          isPending,
+          gracePeriodActive,
+          rawIsSignedIn,
+          sessionResolutionFailed
+        ))
     ) {
       return;
     }
-    const retryKey = `${boundGeneration}:${resolvedUserId ?? "signed-out"}`;
+    const retryKey = `${scopeGeneration}:${resolvedUserId ?? "signed-out"}`;
     if (isAccountScopeRetryWaiting(retryKey)) return;
 
+    // A later session verdict can replace this one without rotating the bearer.
+    const isCurrent = () =>
+      rejectedGeneration != null
+        ? getRejectedSessionGeneration() === scopeGeneration
+        : getBoundSessionGeneration(resolvedUserId) === scopeGeneration;
     let cancelled = false;
     const run = async () => {
       const { syncService, resetRendererCaches, prepareChatAccountScope } =
         await loadAccountDependencies();
-      if (getAuthRequestContextSnapshot().observedGeneration !== boundGeneration) return;
+      if (!isCurrent()) return;
       prepareChatAccountScope(resolvedUserId);
-      const scopeResult = await requestActiveAccountScope(resolvedUserId, boundGeneration);
+      const scopeResult = await requestActiveAccountScope(resolvedUserId, scopeGeneration);
+      if (!isCurrent()) return;
       if (!scopeResult?.success) {
         throw new Error(scopeResult?.error ?? "Could not establish the local account scope");
+      }
+      // A 401 ends local ownership. Leave team caches and their account marker
+      // intact until sign-out or a confirmed account replacement.
+      if (rejectedGeneration != null) {
+        resetAccountScopeRetry(retryKey);
+        return;
       }
       const purgeCachedTeamContent = async () => {
         resetRendererCaches();
@@ -268,6 +284,7 @@ export function useAuth() {
         purge: purgeCachedTeamContent,
         verify: verifyCachedTeamContent,
       });
+      if (!isCurrent()) return;
 
       if (resolvedUserId) {
         await assertAuthGenerationCurrent(boundGeneration);
@@ -297,10 +314,11 @@ export function useAuth() {
     };
 
     void run().catch((error) => {
+      if (cancelled || !isCurrent()) return;
       invalidateValidatedAuthContext();
       scheduleAccountScopeRetry(retryKey);
       logger.error("Account-scoped content reconciliation failed", { error }, "auth");
-      if (!cancelled && transientlyAuthenticated && resolvedUserId) {
+      if (transientlyAuthenticated && resolvedUserId) {
         void import("../stores/workspaceStore").then(({ hydrateCachedWorkspaces }) =>
           hydrateCachedWorkspaces(resolvedUserId)
         );
@@ -315,6 +333,7 @@ export function useAuth() {
     accountRevision,
     authContext.revision,
     boundGeneration,
+    rejectedGeneration,
     gracePeriodActive,
     isPending,
     rawIsSignedIn,

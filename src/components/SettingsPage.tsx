@@ -42,10 +42,10 @@ import {
 } from "./icons";
 import { useAuth } from "../hooks/useAuth";
 import { resetForAccountChange as resetChatForAccountChange } from "../stores/chatTurnStore";
-import { AUTH_URL, signOut } from "../lib/auth";
+import { AUTH_URL, signOut, signOutDeletedAccount } from "../lib/auth";
 import { deleteAccount } from "../lib/accountDeletionRequest";
-import { executeAccountDeletion } from "../lib/accountDeletionFlow";
-import { getValidatedAuthGeneration } from "../lib/authRequestContext";
+import { executeAccountDeletion, reloadAfterAccountDeletion } from "../lib/accountDeletionFlow";
+import { getBoundSessionGeneration, getValidatedAuthGeneration } from "../lib/authRequestContext";
 import { checkoutErrorDescriptionKey } from "../lib/billingPortalError";
 import { useBillingPortal } from "../hooks/useBillingPortal";
 import { usePersonalPlanBilling } from "../hooks/usePersonalPlanBilling";
@@ -85,7 +85,13 @@ import { ProviderTabs } from "./ui/ProviderTabs";
 import { HotkeyListInput } from "./ui/HotkeyListInput";
 import { useHotkeyRegistration } from "../hooks/useHotkeyRegistration";
 import { useHotkeyModeInfo } from "../hooks/useHotkeyModeInfo";
-import { useLocalStorage } from "../hooks/useLocalStorage";
+import {
+  AGENT_LLM_TABS,
+  LLM_TABS,
+  SPEECH_TABS,
+  type LlmTab,
+  type SpeechTab,
+} from "../stores/settingsNavigationStore";
 import { validateHotkeyForSlot } from "../utils/hotkeyValidation";
 import { getPlatform, getCachedPlatform } from "../utils/platform";
 import { formatHotkeyLabel } from "../utils/hotkeys";
@@ -97,6 +103,7 @@ import { ActivationModeSelector } from "./ui/ActivationModeSelector";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import LinuxPttSetupInfo from "./ui/LinuxPttSetupInfo";
 import { Toggle } from "./ui/toggle";
+import { FourierPilotOption } from "./settings/FourierPilotOption";
 import DeveloperSection from "./DeveloperSection";
 import ChatAgentSettings from "./settings/ChatAgentSettings";
 import DictationAgentSettings from "./settings/DictationAgentSettings";
@@ -165,8 +172,13 @@ import WorkspaceGeneralSection from "./settings/WorkspaceGeneralSection";
 import WorkspacePeopleSection from "./settings/WorkspacePeopleSection";
 import WorkspaceTeamspacesSection from "./settings/WorkspaceTeamspacesSection";
 import WorkspaceDeveloperSection from "./settings/WorkspaceDeveloperSection";
+import HelpSection from "./settings/HelpSection";
 import type { PlansBillingRequest, SettingsSectionType } from "../lib/settingsNav";
-import { resolveBillingView, settleBillingRequest } from "../lib/plansBillingView";
+import {
+  resolveBillingView,
+  settleBillingRequest,
+  workspacePlanView,
+} from "../lib/plansBillingView";
 import {
   businessDowngradeAction,
   businessTileAction,
@@ -175,6 +187,7 @@ import {
   coveringWorkspaces,
   entitledWorkspacePlans,
 } from "../lib/workspaceBilling";
+import { settingsWorkspace } from "../lib/workspaceSwitcher";
 import { showsCreatorLink, type PersonalAction } from "../lib/personalPlanState";
 import { PersonalPlanView } from "./settings/billing/PersonalPlanView";
 import { formatBillingDate } from "./settings/billing/billingFormat";
@@ -205,6 +218,10 @@ interface SettingsPageProps {
   onNavigateToSection?: (section: SettingsSectionType, subTab?: string) => void;
   /** When a legacy section ID was used (e.g. `meetings`), land on the matching sub-tab. */
   initialSubTab?: string;
+  speechTab?: SpeechTab;
+  onSpeechTabChange?: (tab: SpeechTab) => void;
+  llmTab?: LlmTab;
+  onLlmTabChange?: (tab: LlmTab) => void;
   /** Takes the user to a teamspace in Notes (owned by the control panel, which closes Settings). */
   onOpenTeamspace?: (localSpaceId: number) => void;
   /** Which plan Plans & Billing shows; owned by the modal so a link can name it. */
@@ -231,7 +248,7 @@ const UI_LANGUAGE_OPTIONS: import("./ui/LanguageSelector").LanguageOption[] = [
 const RETENTION_DAY_OPTIONS = [1, 7, 14, 30, 60, 90];
 
 const RETENTION_SELECT_CLASS =
-  "h-7 rounded border border-border/70 bg-surface-1/80 px-2.5 text-xs font-medium text-foreground shadow-sm hover:border-border-hover hover:bg-surface-2/70 focus:outline-none focus:ring-2 focus:ring-ring/30 focus:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 transition-colors duration-200";
+  "h-7 rounded border border-default/70 bg-surface-secondary/80 px-2.5 text-xs font-medium text-primary shadow-sm hover:border-hover hover:bg-surface-primary/70 focus:outline-none focus:ring-2 focus:ring-focus/30 focus:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 transition-colors duration-200";
 
 const noop = () => {};
 
@@ -246,11 +263,11 @@ function SectionHeader({
 }) {
   return (
     <div className="mb-3">
-      <h3 className="text-xs font-semibold text-foreground tracking-tight">{title}</h3>
+      <h3 className="text-xs font-semibold text-primary tracking-tight">{title}</h3>
       {description && (
-        <p className="text-xs text-muted-foreground/80 mt-0.5 leading-relaxed">{description}</p>
+        <p className="text-xs text-secondary/80 mt-0.5 leading-relaxed">{description}</p>
       )}
-      {note && <p className="text-xs text-muted-foreground/80 mt-0.5 leading-relaxed">{note}</p>}
+      {note && <p className="text-xs text-secondary/80 mt-0.5 leading-relaxed">{note}</p>}
     </div>
   );
 }
@@ -442,7 +459,7 @@ function GranolaImportSection({
           {preview && (
             <div className="space-y-2">
               {preview.sampleTitles.length > 0 && (
-                <ul className="text-xs text-muted-foreground space-y-1">
+                <ul className="text-xs text-secondary space-y-1">
                   {preview.sampleTitles.map((title, index) => (
                     <li key={`${index}-${title}`} className="truncate">
                       {title}
@@ -451,7 +468,7 @@ function GranolaImportSection({
                 </ul>
               )}
               {preview.warningCount > 0 && (
-                <p className="text-xs text-muted-foreground/80">
+                <p className="text-xs text-secondary/80">
                   {t("settings.granolaImport.preview.warnings", {
                     warningCount: preview.warningCount,
                   })}
@@ -493,6 +510,7 @@ function GranolaImportSection({
 }
 
 interface TranscriptionSectionProps {
+  accountId?: string;
   isSignedIn: boolean;
   cloudTranscriptionMode: string;
   setCloudTranscriptionMode: (mode: string) => void;
@@ -530,6 +548,7 @@ interface TranscriptionSectionProps {
 }
 
 function TranscriptionSection({
+  accountId,
   isSignedIn,
   cloudTranscriptionMode,
   setCloudTranscriptionMode,
@@ -732,14 +751,14 @@ function TranscriptionSection({
   // the GPU selector below) instead of an early return that hides it.
   const errorCard =
     managed.kind === "error" ? (
-      <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3" role="alert">
+      <div className="rounded-lg border border-red-solid/30 bg-red-solid/5 p-3" role="alert">
         <div className="flex items-start gap-2">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-solid" />
           <div>
             <p className="text-sm font-medium">
               {t("settingsPage.aiModels.managedEnterprise.errorTitle")}
             </p>
-            <p className="mt-0.5 text-xs text-muted-foreground">
+            <p className="mt-0.5 text-xs text-secondary">
               {managed.messageKey ? t(managed.messageKey) : managed.message}
             </p>
           </div>
@@ -749,26 +768,26 @@ function TranscriptionSection({
 
   const managedCard =
     managed.kind === "managed" ? (
-      <div className="space-y-3 rounded-lg border border-primary/20 bg-primary/[0.03] p-3">
+      <div className="space-y-3 rounded-lg border border-brand-solid/20 bg-brand-solid/[0.03] p-3">
         <div className="flex items-start gap-2.5">
-          <div className="rounded-md bg-primary/10 p-1.5 text-primary">
+          <div className="rounded-md bg-brand-solid/10 p-1.5 text-brand-solid">
             <ShieldCheck className="h-4 w-4" />
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium">
               {t("settingsPage.aiModels.managedEnterprise.title")}
             </p>
-            <p className="mt-0.5 text-xs text-muted-foreground">
+            <p className="mt-0.5 text-xs text-secondary">
               {enterpriseProviderName(managed.provider)} ·{" "}
               <span className="font-mono">{managed.model}</span>
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">
+            <p className="mt-1 text-xs text-secondary">
               {t("settingsPage.aiModels.managedEnterprise.description")}
             </p>
           </div>
         </div>
         {managed.mode !== "managed_required" && managed.allowManualSetup && (
-          <div className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-3">
+          <div className="flex flex-wrap items-center gap-2 border-t border-default/70 pt-3">
             <Button
               type="button"
               variant="ghost"
@@ -790,12 +809,12 @@ function TranscriptionSection({
       {!errorCard && !managedCard && (
         <>
           {enterpriseTranscriptionSetupMode === "manual" && managedAvailable.kind === "managed" && (
-            <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 p-3">
+            <div className="flex items-center justify-between gap-3 rounded-lg border bg-surface-secondary/30 p-3">
               <div className="min-w-0">
                 <p className="text-sm font-medium">
                   {t("settingsPage.aiModels.managedEnterprise.availableTitle")}
                 </p>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-secondary">
                   {t("settingsPage.aiModels.managedEnterprise.availableDescription", {
                     provider: enterpriseProviderName(managedAvailable.provider),
                   })}
@@ -818,6 +837,9 @@ function TranscriptionSection({
             onSelect={handleTranscriptionModeSelect}
           />
 
+          {effectiveTranscriptionMode === "openwhispr" && accountId && (
+            <FourierPilotOption key={accountId} account={accountId} />
+          )}
           {effectiveTranscriptionMode === "providers" && renderTranscriptionPicker("cloud")}
           {effectiveTranscriptionMode === "local" && renderTranscriptionPicker("local")}
           {previewAvailable && renderPreviewToggle()}
@@ -907,50 +929,60 @@ function AiModelsSection({ useCleanupModel, setUseCleanupModel, toast }: AiModel
   );
 }
 
-type SpeechTab = "dictation" | "noteRecording" | "upload";
-type LlmTab =
-  | "dictationCleanup"
-  | "dictationAgent"
-  | "dictationTranslation"
-  | "noteFormatting"
-  | "chatIntelligence";
-
-const SPEECH_TABS: SpeechTab[] = ["dictation", "noteRecording", "upload"];
-const LLM_TABS: LlmTab[] = [
-  "dictationCleanup",
-  "dictationAgent",
-  "dictationTranslation",
-  "noteFormatting",
-  "chatIntelligence",
-];
-const AGENT_LLM_TABS = new Set<LlmTab>(["dictationAgent", "chatIntelligence"]);
-
-function useSubTab<T extends string>(storageKey: string, options: readonly T[], initial?: T) {
-  const [tab, setTab] = useLocalStorage<T>(storageKey, initial ?? options[0]);
+function useSubTab<T extends string>(
+  storageKey: string,
+  options: readonly T[],
+  initial?: T,
+  controlled?: T,
+  onSelect?: (tab: T) => void
+) {
+  const isControlled = controlled !== undefined && onSelect !== undefined;
+  const [localTab, setLocalTab] = useState<T>(() => {
+    if (isControlled) return options[0];
+    try {
+      const stored = localStorage.getItem(storageKey);
+      if (stored !== null) return JSON.parse(stored) as T;
+    } catch {
+      // fall through to default
+    }
+    return initial ?? options[0];
+  });
+  const setUncontrolledTab = useCallback(
+    (next: T) => {
+      setLocalTab(next);
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch (error) {
+        console.error(`Error setting localStorage key "${storageKey}":`, error);
+      }
+    },
+    [storageKey]
+  );
   useEffect(() => {
-    if (initial && initial !== tab) setTab(initial);
+    if (!isControlled && initial && initial !== localTab) setUncontrolledTab(initial);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initial]);
-  const safeTab = options.includes(tab) ? tab : options[0];
-  return [safeTab, setTab] as const;
+  }, [initial, isControlled]);
+  const rawTab = isControlled ? controlled : localTab;
+  const safeTab = options.includes(rawTab) ? rawTab : options[0];
+  return [safeTab, isControlled ? onSelect : setUncontrolledTab] as const;
 }
 
 function VADLabelWithInfo({ label, description }: { label: string; description: string }) {
   return (
-    <div className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+    <div className="inline-flex items-center gap-1.5 text-xs font-medium text-primary">
       <span>{label}</span>
       <Popover>
         <PopoverTrigger asChild>
           <button
             type="button"
-            className="inline-flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground transition-colors"
+            className="inline-flex items-center justify-center rounded-sm text-secondary hover:text-primary transition-colors"
             aria-label={label}
           >
             <Info className="h-3.5 w-3.5" />
           </button>
         </PopoverTrigger>
         <PopoverContent side="top" align="start" className="max-w-sm p-3">
-          <p className="text-xs leading-relaxed text-muted-foreground">{description}</p>
+          <p className="text-xs leading-relaxed text-secondary">{description}</p>
         </PopoverContent>
       </Popover>
     </div>
@@ -997,17 +1029,27 @@ export function AccountAvatar({ image, name }: { image?: string | null; name: st
 
 function SpeechToTextTabs({
   initialTab,
+  selectedTab,
+  onSelectTab,
   renderDictation,
   renderNoteRecording,
   renderUpload,
 }: {
   initialTab?: SpeechTab;
+  selectedTab?: SpeechTab;
+  onSelectTab?: (tab: SpeechTab) => void;
   renderDictation: () => React.ReactNode;
   renderNoteRecording: () => React.ReactNode;
   renderUpload: () => React.ReactNode;
 }) {
   const { t } = useTranslation();
-  const [tab, setTab] = useSubTab<SpeechTab>("settings.speechToTextTab", SPEECH_TABS, initialTab);
+  const [tab, setTab] = useSubTab<SpeechTab>(
+    "settings.speechToTextTab",
+    SPEECH_TABS,
+    initialTab,
+    selectedTab,
+    onSelectTab
+  );
 
   const subTabs = [
     { id: "dictation", name: t("settingsPage.speechToText.tabs.dictation") },
@@ -1045,6 +1087,8 @@ function SpeechToTextTabs({
 
 function LlmsTabs({
   initialTab,
+  selectedTab,
+  onSelectTab,
   renderDictationCleanup,
   renderDictationAgent,
   renderDictationTranslation,
@@ -1052,6 +1096,8 @@ function LlmsTabs({
   renderChatIntelligence,
 }: {
   initialTab?: LlmTab;
+  selectedTab?: LlmTab;
+  onSelectTab?: (tab: LlmTab) => void;
   renderDictationCleanup: () => React.ReactNode;
   renderDictationAgent: () => React.ReactNode;
   renderDictationTranslation: () => React.ReactNode;
@@ -1063,7 +1109,13 @@ function LlmsTabs({
   const visibleTabIds = agentAllowed
     ? LLM_TABS
     : LLM_TABS.filter((tabId) => !AGENT_LLM_TABS.has(tabId));
-  const [tab, setTab] = useSubTab<LlmTab>("settings.llmsTab", visibleTabIds, initialTab);
+  const [tab, setTab] = useSubTab<LlmTab>(
+    "settings.llmsTab",
+    visibleTabIds,
+    initialTab,
+    selectedTab,
+    onSelectTab
+  );
 
   const subTabs = [
     { id: "dictationCleanup", name: t("settingsPage.llms.tabs.dictationCleanup") },
@@ -1127,7 +1179,7 @@ function GpuDeviceSelector({ purpose }: { purpose: "transcription" | "intelligen
   if (!loaded || gpus.length < 2) return null;
 
   return (
-    <div className="border-t border-border/70 pt-4 mt-4">
+    <div className="border-t border-default/70 pt-4 mt-4">
       <SectionHeader
         title={t(`settingsPage.${purpose}.gpuDevice.title`)}
         description={t(`settingsPage.${purpose}.gpuDevice.description`)}
@@ -1142,7 +1194,7 @@ function GpuDeviceSelector({ purpose }: { purpose: "transcription" | "intelligen
                 setSelectedUuid(uuid);
                 await window.electronAPI?.setGpuDeviceIndex?.(purpose, uuid);
               }}
-              className="w-full appearance-none rounded-md border border-border bg-background px-3 pe-10 py-2 text-sm"
+              className="w-full appearance-none rounded-md border border-default bg-surface-primary px-3 pe-10 py-2 text-sm"
             >
               {gpus.map((gpu) => (
                 <option key={gpu.uuid} value={gpu.uuid}>
@@ -1151,7 +1203,7 @@ function GpuDeviceSelector({ purpose }: { purpose: "transcription" | "intelligen
               ))}
             </select>
             <svg
-              className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground"
+              className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 h-4 w-4 text-secondary"
               xmlns="http://www.w3.org/2000/svg"
               viewBox="0 0 24 24"
               fill="none"
@@ -1173,6 +1225,10 @@ export default function SettingsPage({
   activeSection = "general",
   onNavigateToSection,
   initialSubTab,
+  speechTab,
+  onSpeechTabChange,
+  llmTab,
+  onLlmTabChange,
   onOpenTeamspace,
   billingRequest = PERSONAL_BILLING_REQUEST,
   onBillingRequestChange,
@@ -1411,11 +1467,27 @@ export default function SettingsPage({
   const handleClearAllAudio = async () => {
     if (!window.electronAPI?.deleteAllAudio) return;
     try {
-      await window.electronAPI.deleteAllAudio();
+      const result = await window.electronAPI.deleteAllAudio();
+      if (result?.failed) {
+        const usage = await window.electronAPI.getAudioStorageUsage?.().catch(() => null);
+        if (usage) setAudioStorageUsage(usage);
+        toast({
+          title: t("settingsPage.privacy.clearHistoryAudio"),
+          description: t("common.error"),
+          variant: "destructive",
+        });
+        return;
+      }
       setAudioStorageUsage({ fileCount: 0, totalBytes: 0 });
       toast({ title: t("settingsPage.privacy.clearHistoryAudio"), variant: "default" });
     } catch {
-      // silent fail
+      const usage = await window.electronAPI.getAudioStorageUsage?.().catch(() => null);
+      if (usage) setAudioStorageUsage(usage);
+      toast({
+        title: t("settingsPage.privacy.clearHistoryAudio"),
+        description: t("common.error"),
+        variant: "destructive",
+      });
     }
   };
 
@@ -1633,6 +1705,8 @@ export default function SettingsPage({
     isUsingNativeShortcut,
     isUsingHyprland,
     hyprlandConfigStatus,
+    gnomeHoldReleaseKey,
+    gnomeHoldInputAccessDenied,
     pushToTalkUnavailableReason,
     linuxInputAccessDenied,
   } = useHotkeyModeInfo("settings", dictationKey);
@@ -1870,21 +1944,18 @@ export default function SettingsPage({
       onConfirm: async () => {
         setIsRemovingModels(true);
         try {
-          const results = await Promise.allSettled([
-            window.electronAPI?.deleteAllWhisperModels?.(),
-            window.electronAPI?.deleteAllParakeetModels?.(),
-            window.electronAPI?.modelDeleteAll?.(),
-          ]);
-
-          const anyFailed = results.some(
-            (r) =>
-              r.status === "rejected" || (r.status === "fulfilled" && r.value && !r.value.success)
-          );
-
-          if (anyFailed) {
+          const result = await window.electronAPI.modelDeleteAll({ includeSpeech: true });
+          if (!result.success) {
+            if (result.code !== "MEETING_MODEL_IN_USE") {
+              window.dispatchEvent(new Event("openwhispr-models-cleared"));
+            }
             showAlertDialog({
               title: t("settingsPage.developer.removeModels.failedTitle"),
-              description: t("settingsPage.developer.removeModels.failedDescription"),
+              description: t(
+                result.code === "MEETING_MODEL_IN_USE"
+                  ? "transcription.deleteModel.recordingInProgress"
+                  : "settingsPage.developer.removeModels.failedDescription"
+              ),
             });
           } else {
             // Every local model is gone, so no local selection can still resolve.
@@ -2058,7 +2129,15 @@ export default function SettingsPage({
     }
   }, [usage, yearlyBilling, toast, t]);
 
-  const billingEnabled = Boolean(AUTH_URL) && activeSection === "plansBilling" && isLoaded;
+  // One plan per workspace: the active workspace's plan, in place of the Personal view and picker.
+  const planView = isSignedIn
+    ? workspacePlanView(
+        billingWorkspacesLoaded,
+        settingsWorkspace(billingWorkspaces, activeWorkspaceId)
+      )
+    : null;
+  const billingEnabled =
+    Boolean(AUTH_URL) && activeSection === "plansBilling" && isLoaded && !planView;
   const { state: personalState, refreshSummary: refreshPersonalSummary } = usePersonalPlanBilling({
     enabled: billingEnabled,
     view: billingView.kind,
@@ -2115,15 +2194,22 @@ export default function SettingsPage({
           }
         : { kind: proCardKind };
 
+  const deletionGeneration = useRef<number | null>(null);
   const handleDeleteAccount = useCallback(() => {
+    deletionGeneration.current = user?.id ? getBoundSessionGeneration(user.id) : null;
     setEraseDeviceData(false);
     setIsDeleteAccountDialogOpen(true);
-  }, []);
+  }, [user?.id]);
 
   const confirmDeleteAccount = useCallback(async () => {
     const accountId = user?.id;
     const authGeneration = getValidatedAuthGeneration();
-    if (!accountId || authGeneration == null) {
+    if (
+      !accountId ||
+      authGeneration == null ||
+      deletionGeneration.current !== authGeneration ||
+      getBoundSessionGeneration(accountId) !== authGeneration
+    ) {
       showAlertDialog({
         title: t("settingsPage.account.deleteAccount.failedTitle"),
         description: t("settingsPage.account.deleteAccount.failedDescription"),
@@ -2136,6 +2222,7 @@ export default function SettingsPage({
     setIsDeletingAccount(true);
     try {
       const result = await executeAccountDeletion({
+        authGeneration,
         eraseDeviceData,
         dependencies: {
           deleteRemoteAccount: deleteAccount,
@@ -2150,14 +2237,10 @@ export default function SettingsPage({
             }
             syncService.forgetAccount(accountId);
           },
-          clearWorkspaceSessionState: () => syncService.purgeTeamSpacesForSignOut(),
-          signOut,
-          eraseDeviceData: async () => {
-            const cleanup = await window.electronAPI?.cleanupApp();
-            if (!cleanup?.success) {
-              throw new Error(cleanup?.errors?.join(", ") || "Could not erase device data");
-            }
-          },
+          clearWorkspaceSessionState: (generation) =>
+            syncService.purgeTeamSpacesForSignOut(generation),
+          signOut: signOutDeletedAccount,
+          eraseDeviceData: (generation) => window.electronAPI.cleanupApp(generation),
         },
       });
 
@@ -2170,11 +2253,9 @@ export default function SettingsPage({
       });
       // cleanup-app leaves the database closed; only a relaunch reopens it.
       setTimeout(() => {
-        if (eraseDeviceData) {
-          window.electronAPI?.relaunchApp();
-        } else {
-          window.location.reload();
-        }
+        void reloadAfterAccountDeletion(result.signedOutGeneration, eraseDeviceData).catch(
+          (error) => logger.error("Could not reload after account deletion", error, "auth")
+        );
       }, 1000);
     } catch (error) {
       logger.error("Account deletion failed", error, "auth");
@@ -2347,10 +2428,10 @@ export default function SettingsPage({
                     name={user.name || t("settingsPage.account.user")}
                   />
                   <div className="min-w-0">
-                    <p dir="auto" className="truncate text-[13px] font-semibold text-foreground">
+                    <p dir="auto" className="truncate text-[13px] font-semibold text-primary">
                       {user.name || t("settingsPage.account.user")}
                     </p>
-                    <p className="truncate text-xs text-muted-foreground">
+                    <p className="truncate text-xs text-secondary">
                       <bdi dir="ltr">{user.email}</bdi>
                     </p>
                   </div>
@@ -2381,7 +2462,7 @@ export default function SettingsPage({
                     variant="outline"
                     disabled={isSigningOut}
                     size="sm"
-                    className="text-destructive border-destructive/30 hover:bg-destructive/10 hover:border-destructive/50"
+                    className="text-red border-red-solid/30 hover:bg-red-solid/10 dark:hover:bg-red-solid/10 hover:border-red-solid/50"
                   >
                     <LogOut className="me-1.5 h-3.5 w-3.5" />
                     {isSigningOut
@@ -2401,7 +2482,7 @@ export default function SettingsPage({
                         variant="outline"
                         disabled={isDeletingAccount || isOfflineAccount}
                         size="sm"
-                        className="text-destructive border-destructive/30 hover:bg-destructive/10 hover:border-destructive"
+                        className="text-red border-red-solid/30 hover:bg-red-solid/10 dark:hover:bg-red-solid/10 hover:border-red-solid"
                       >
                         <Trash2 className="me-1.5 h-3.5 w-3.5" />
                         {isDeletingAccount
@@ -2426,17 +2507,17 @@ export default function SettingsPage({
                   </SettingsPanelRow>
                 </SettingsPanel>
 
-                <div className="rounded-lg border border-primary/20 dark:border-primary/15 bg-primary/3 dark:bg-primary/6 p-4">
+                <div className="rounded-lg border border-brand-solid/20 dark:border-brand-solid/15 bg-brand-solid/3 dark:bg-brand-solid/6 p-4">
                   <div className="flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-md bg-primary/10 dark:bg-primary/15 flex items-center justify-center shrink-0 mt-0.5">
-                      <Sparkles className="w-4 h-4 text-primary" />
+                    <div className="w-8 h-8 rounded-md bg-brand-solid/10 dark:bg-brand-solid/15 flex items-center justify-center shrink-0 mt-0.5">
+                      <Sparkles className="w-4 h-4 text-brand-solid" />
                     </div>
                     <div className="min-w-0 flex-1 space-y-2.5">
                       <div>
-                        <p className="text-xs font-medium text-foreground">
+                        <p className="text-xs font-medium text-primary">
                           {t("settingsPage.account.trialCta.title")}
                         </p>
-                        <p className="text-xs text-muted-foreground leading-relaxed mt-0.5">
+                        <p className="text-xs text-secondary leading-relaxed mt-0.5">
                           {t("settingsPage.account.trialCta.description")}
                         </p>
                       </div>
@@ -2468,10 +2549,10 @@ export default function SettingsPage({
         return (
           <div className="space-y-5">
             <header className="space-y-1">
-              <h2 className="text-lg font-medium text-foreground">
+              <h2 className="text-lg font-medium text-primary">
                 {t("settingsModal.sections.plansBilling.label")}
               </h2>
-              <p className="text-sm text-muted-foreground">
+              <p className="text-sm text-secondary">
                 {t("settingsModal.sections.plansBilling.description")}
               </p>
             </header>
@@ -2492,6 +2573,13 @@ export default function SettingsPage({
                   </SettingsPanelRow>
                 </SettingsPanel>
               </>
+            ) : isLoaded && planView ? (
+              <WorkspaceBillingView
+                view={planView}
+                yearly={yearlyBilling}
+                onYearlyChange={setYearlyBilling}
+                onRefreshEntitlement={usage?.refetch}
+              />
             ) : isLoaded ? (
               <>
                 {isSignedIn && (
@@ -2567,9 +2655,9 @@ export default function SettingsPage({
                           </DialogDescription>
                         </DialogHeader>
                         {switchPreview && (
-                          <div className="rounded-lg border border-border/70 dark:border-border-subtle/60 overflow-hidden">
-                            <div className="flex justify-between items-center px-3 py-2.5 bg-muted/40 dark:bg-surface-2/50">
-                              <span className="text-xs text-muted-foreground">
+                          <div className="rounded-lg border border-default/70 dark:border-default/60 overflow-hidden">
+                            <div className="flex justify-between items-center px-3 py-2.5 bg-surface-secondary/40">
+                              <span className="text-xs text-secondary">
                                 {switchPreview.immediateAmount < 0
                                   ? t("settingsPage.account.pricing.confirmSwitch.accountCredit")
                                   : t("settingsPage.account.pricing.confirmSwitch.chargeToday")}
@@ -2577,9 +2665,7 @@ export default function SettingsPage({
                               <span
                                 className={cn(
                                   "text-sm font-semibold",
-                                  switchPreview.immediateAmount < 0
-                                    ? "text-emerald-600 dark:text-emerald-400"
-                                    : "text-foreground"
+                                  switchPreview.immediateAmount < 0 ? "text-green" : "text-primary"
                                 )}
                               >
                                 {formatAmount(
@@ -2588,12 +2674,12 @@ export default function SettingsPage({
                                 )}
                               </span>
                             </div>
-                            <div className="divide-y divide-border/60">
+                            <div className="divide-y divide-default/60">
                               <div className="flex justify-between items-center px-3 py-2">
-                                <span className="text-xs text-muted-foreground">
+                                <span className="text-xs text-secondary">
                                   {t("settingsPage.account.pricing.confirmSwitch.newPrice")}
                                 </span>
-                                <span className="text-xs font-medium text-foreground">
+                                <span className="text-xs font-medium text-primary">
                                   {formatAmount(
                                     switchPreview.newPriceAmount,
                                     switchPreview.currency
@@ -2606,10 +2692,10 @@ export default function SettingsPage({
                               </div>
                               {switchPreview.nextBillingDate && (
                                 <div className="flex justify-between items-center px-3 py-2">
-                                  <span className="text-xs text-muted-foreground">
+                                  <span className="text-xs text-secondary">
                                     {t("settingsPage.account.pricing.confirmSwitch.nextBilling")}
                                   </span>
-                                  <span className="text-xs font-medium text-foreground">
+                                  <span className="text-xs font-medium text-primary">
                                     {new Date(switchPreview.nextBillingDate).toLocaleDateString()}
                                   </span>
                                 </div>
@@ -2681,6 +2767,9 @@ export default function SettingsPage({
       case "workspaceDeveloper":
         return <WorkspaceDeveloperSection />;
 
+      case "help":
+        return <HelpSection />;
+
       case "toneStyle":
         return (
           <ToneStyleSection
@@ -2703,7 +2792,7 @@ export default function SettingsPage({
                     label={t("settingsPage.general.appearance.theme")}
                     description={t("settingsPage.general.appearance.themeDescription")}
                   >
-                    <div className="inline-flex items-center gap-px p-0.5 bg-muted/60 dark:bg-surface-2 rounded-md">
+                    <div className="inline-flex items-center gap-px p-0.5 bg-surface-secondary/60 rounded-md">
                       {(
                         [
                           {
@@ -2734,12 +2823,12 @@ export default function SettingsPage({
                               transition-colors duration-100
                               ${
                                 isSelected
-                                  ? "bg-background dark:bg-surface-raised text-foreground shadow-sm"
-                                  : "text-muted-foreground hover:text-foreground"
+                                  ? "bg-surface-primary dark:bg-surface-tertiary text-primary shadow-sm"
+                                  : "text-secondary hover:text-primary"
                               }
                             `}
                           >
-                            <Icon className={`w-3 h-3 ${isSelected ? "text-primary" : ""}`} />
+                            <Icon className={`w-3 h-3 ${isSelected ? "text-brand-solid" : ""}`} />
                             {option.label}
                           </button>
                         );
@@ -2811,19 +2900,16 @@ export default function SettingsPage({
                   <SettingsPanelRow
                     className={notificationsEnabled && notifyMeetingDetection ? "" : "opacity-60"}
                   >
-                    <p className="text-xs font-medium text-foreground">
+                    <p className="text-xs font-medium text-primary">
                       {t("settingsPage.general.notifications.ignoredApps")}
                     </p>
-                    <p className="text-xs text-muted-foreground/80 mt-0.5 leading-relaxed">
+                    <p className="text-xs text-secondary/80 mt-0.5 leading-relaxed">
                       {t("settingsPage.general.notifications.ignoredAppsDescription")}
                     </p>
                     <ul className="mt-2 space-y-1">
                       {meetingDetectionIgnoredApps.map((app) => (
                         <li key={app.id} className="flex items-center justify-between gap-3">
-                          <span
-                            className="min-w-0 truncate text-xs text-foreground"
-                            title={app.name}
-                          >
+                          <span className="min-w-0 truncate text-xs text-primary" title={app.name}>
                             {app.name}
                           </span>
                           <Button
@@ -2836,7 +2922,7 @@ export default function SettingsPage({
                             }
                             variant="ghost"
                             size="sm"
-                            className="shrink-0 text-foreground/70 hover:text-foreground"
+                            className="shrink-0 text-primary/70 hover:text-primary"
                           >
                             {t("settingsPage.general.notifications.stopIgnoringApp")}
                           </Button>
@@ -2976,7 +3062,7 @@ export default function SettingsPage({
                           e.target.value as "bottom-right" | "center" | "bottom-left"
                         )
                       }
-                      className="h-7 rounded border border-border/70 bg-surface-1/80 px-2.5 text-xs font-medium text-foreground shadow-sm hover:border-border-hover hover:bg-surface-2/70 focus:outline-none focus:ring-2 focus:ring-ring/30 focus:ring-offset-1 transition-colors duration-200"
+                      className="h-7 rounded border border-default/70 bg-surface-secondary/80 px-2.5 text-xs font-medium text-primary shadow-sm hover:border-hover hover:bg-surface-primary/70 focus:outline-none focus:ring-2 focus:ring-focus/30 focus:ring-offset-1 transition-colors duration-200"
                     >
                       <option value="bottom-right">
                         {t("settingsPage.general.floatingIcon.bottomRight")}
@@ -3080,10 +3166,7 @@ export default function SettingsPage({
                 </SettingsPanelRow>
                 {autoStartNeedsApproval && (
                   <SettingsPanelRow>
-                    <Alert
-                      variant="warning"
-                      className="dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-200 dark:[&>svg]:text-amber-400"
-                    >
+                    <Alert variant="warning">
                       <AlertTriangle className="h-4 w-4" />
                       <AlertTitle>
                         {t("settingsPage.general.startup.needsApproval.title")}
@@ -3508,7 +3591,7 @@ EOF`,
                           <SettingsPanelRow>
                             <div className="flex items-center justify-between">
                               <div className="flex items-center gap-2">
-                                <CircleCheck className="h-4 w-4 text-emerald-500" />
+                                <CircleCheck className="h-4 w-4 text-green-solid" />
                                 <span className="text-sm">
                                   {t("settingsPage.general.waylandPaste.allGoodDesc", {
                                     defaultValue: "Auto-paste is ready to go.",
@@ -3517,7 +3600,7 @@ EOF`,
                               </div>
                               <button
                                 onClick={refreshYdotoolStatus}
-                                className="shrink-0 text-muted-foreground hover:text-foreground transition-colors"
+                                className="shrink-0 text-secondary hover:text-primary transition-colors"
                               >
                                 <RotateCw className="w-3.5 h-3.5" />
                               </button>
@@ -3526,31 +3609,29 @@ EOF`,
                         </SettingsPanel>
                       ) : (
                         <>
-                          <div className="rounded-xl border border-border overflow-hidden">
-                            <div className="divide-y divide-border">
+                          <div className="rounded-xl border border-default overflow-hidden">
+                            <div className="divide-y divide-default">
                               {checks.map((item) => (
                                 <div key={item.key} className="px-4 py-3">
                                   <div className="flex items-center gap-2.5">
                                     {item.ok ? (
-                                      <CircleCheck className="h-4 w-4 shrink-0 text-emerald-500" />
+                                      <CircleCheck className="h-4 w-4 shrink-0 text-green-solid" />
                                     ) : (
-                                      <CircleX className="h-4 w-4 shrink-0 text-red-500" />
+                                      <CircleX className="h-4 w-4 shrink-0 text-red-solid" />
                                     )}
                                     <div className="flex-1 min-w-0">
                                       <span className="text-sm font-medium">{item.label}</span>
-                                      <span className="text-xs text-muted-foreground ms-2">
+                                      <span className="text-xs text-secondary ms-2">
                                         {item.desc}
                                       </span>
                                       {item.note && (
-                                        <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-0.5">
-                                          {item.note}
-                                        </p>
+                                        <p className="text-[11px] text-amber mt-0.5">{item.note}</p>
                                       )}
                                     </div>
                                     {!item.ok && (
                                       <button
                                         onClick={() => setYdotoolGuideKey(item.key)}
-                                        className="shrink-0 flex items-center gap-1 text-xs px-2.5 py-1 rounded-md border border-border hover:bg-muted transition-colors text-foreground"
+                                        className="shrink-0 flex items-center gap-1 text-xs px-2.5 py-1 rounded-md border border-default hover:bg-surface-secondary transition-colors text-primary"
                                       >
                                         <BookOpen className="w-3 h-3" />
                                         {t("settingsPage.general.waylandPaste.guide.open", {
@@ -3565,7 +3646,7 @@ EOF`,
                           </div>
                           <button
                             onClick={refreshYdotoolStatus}
-                            className="flex items-center gap-1.5 mt-3 text-xs text-muted-foreground hover:text-foreground transition-colors"
+                            className="flex items-center gap-1.5 mt-3 text-xs text-secondary hover:text-primary transition-colors"
                           >
                             <RotateCw className="w-3 h-3" />
                             {t("settingsPage.general.waylandPaste.recheck", {
@@ -3594,13 +3675,13 @@ EOF`,
                                 {activeGuide.steps.map((step, i) => (
                                   <div key={i}>
                                     <div className="flex items-start gap-3">
-                                      <span className="shrink-0 w-6 h-6 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-xs font-semibold">
+                                      <span className="shrink-0 w-6 h-6 rounded-full bg-brand-solid text-on-solid flex items-center justify-center text-xs font-semibold">
                                         {i + 1}
                                       </span>
                                       <div className="flex-1 min-w-0">
                                         <p className="text-sm font-medium">{step.title}</p>
                                         {step.desc && (
-                                          <p className="text-xs text-muted-foreground mt-0.5">
+                                          <p className="text-xs text-secondary mt-0.5">
                                             {step.desc}
                                           </p>
                                         )}
@@ -3609,14 +3690,14 @@ EOF`,
                                             {step.cmds.map((c, j) => (
                                               <div key={j}>
                                                 {c.label && (
-                                                  <p className="text-[11px] text-muted-foreground mb-1">
+                                                  <p className="text-[11px] text-secondary mb-1">
                                                     {c.label}
                                                   </p>
                                                 )}
                                                 <div className="flex items-start gap-1.5">
                                                   <pre
                                                     dir="ltr"
-                                                    className="flex-1 text-[11px] bg-muted/60 rounded-md px-3 py-2 font-mono whitespace-pre-wrap break-all select-all overflow-x-auto"
+                                                    className="flex-1 text-[11px] bg-surface-secondary/60 rounded-md px-3 py-2 font-mono whitespace-pre-wrap break-all select-all overflow-x-auto"
                                                   >
                                                     {c.cmd}
                                                   </pre>
@@ -3624,7 +3705,7 @@ EOF`,
                                                     onClick={() =>
                                                       navigator.clipboard.writeText(c.cmd)
                                                     }
-                                                    className="shrink-0 p-1.5 rounded-md hover:bg-muted transition-colors text-muted-foreground hover:text-foreground"
+                                                    className="shrink-0 p-1.5 rounded-md hover:bg-surface-secondary transition-colors text-secondary hover:text-primary"
                                                     title={t(
                                                       "settingsPage.general.waylandPaste.copy",
                                                       { defaultValue: "Copy" }
@@ -3696,7 +3777,7 @@ EOF`,
                         <button
                           onClick={() => registerHotkey(effectiveDefaultHotkey)}
                           disabled={isHotkeyRegistering}
-                          className="text-xs text-muted-foreground/70 hover:text-foreground transition-colors disabled:opacity-50"
+                          className="text-xs text-secondary/70 hover:text-primary transition-colors disabled:opacity-50"
                         >
                           <BidiInterpolatedText
                             text={t("settingsPage.general.hotkey.resetToDefault", {
@@ -3713,20 +3794,32 @@ EOF`,
                 {(!isUsingNativeShortcut || getCachedPlatform() === "linux") && (
                   <SettingsPanelRow>
                     <div className="flex items-center justify-between gap-3">
-                      <span className="text-xs text-muted-foreground/80">
+                      <span className="text-xs text-secondary/80">
                         {t("settingsPage.general.hotkey.activationMode")}
                       </span>
                       <ActivationModeSelector
                         value={activationMode}
-                        onChange={setActivationMode}
+                        // Main may be running a session-only mode; selecting it
+                        // again must not save it over the user's saved mode.
+                        onChange={(mode) => {
+                          if (mode !== activationMode) setActivationMode(mode);
+                        }}
                         pushDisabledReason={pushToTalkUnavailableReason ?? undefined}
                       />
                     </div>
+                    {activationMode === "push" && gnomeHoldReleaseKey && (
+                      <p className="mt-2 text-xs text-secondary">
+                        <BidiInterpolatedText
+                          text={t("settingsPage.general.hotkey.gnomeHoldReleaseHint", {
+                            key: BIDI_VALUE_TOKEN,
+                          })}
+                          value={formatHotkeyLabel(gnomeHoldReleaseKey)}
+                        />
+                      </p>
+                    )}
                     {/* Denied input access gets the setup box below instead. */}
                     {pushToTalkUnavailableReason && !linuxInputAccessDenied && (
-                      <p className="mt-2 text-xs text-muted-foreground">
-                        {pushToTalkUnavailableReason}
-                      </p>
+                      <p className="mt-2 text-xs text-secondary">{pushToTalkUnavailableReason}</p>
                     )}
                     {getCachedPlatform() === "linux" &&
                       (activationMode === "push" || linuxInputAccessDenied) && (
@@ -3734,6 +3827,9 @@ EOF`,
                           isAvailable={!linuxInputAccessDenied && linuxPttAvailable}
                         />
                       )}
+                    {activationMode === "push" && gnomeHoldInputAccessDenied && (
+                      <LinuxPttSetupInfo isAvailable={false} releaseOrder />
+                    )}
                   </SettingsPanelRow>
                 )}
               </SettingsPanel>
@@ -3811,8 +3907,8 @@ EOF`,
                     maxHotkeys={isUsingNativeShortcut ? 1 : undefined}
                   />
                 </SettingsPanelRow>
-                <SettingsPanelRow className="flex items-center justify-between gap-3 border-t border-border/70 dark:border-white/10">
-                  <span className="text-xs text-muted-foreground/80">
+                <SettingsPanelRow className="flex items-center justify-between gap-3 border-t border-default/70">
+                  <span className="text-xs text-secondary/80">
                     {t("settingsPage.general.meetingHotkey.layoutLabel")}
                   </span>
                   <Select
@@ -3890,12 +3986,12 @@ EOF`,
                       </SettingsRow>
                     </SettingsPanelRow>
                   </SettingsPanel>
-                  <p className="mt-1 text-xs text-muted-foreground">
+                  <p className="mt-1 text-xs text-secondary">
                     {t("settingsPage.privacy.cloudBackupTeamCaveat")}
                   </p>
                   {migration && (
                     <div className="mt-2 space-y-1">
-                      <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <div className="flex items-center justify-between text-xs text-secondary">
                         <span className="flex items-center gap-1.5">
                           <Loader2 className="h-3 w-3 animate-spin" />
                           {t("settingsPage.privacy.cloudNotesMigration", {
@@ -3905,9 +4001,9 @@ EOF`,
                         </span>
                         <span>{Math.round((migration.done / migration.total) * 100)}%</span>
                       </div>
-                      <div className="h-1 w-full rounded-full bg-muted overflow-hidden">
+                      <div className="h-1 w-full rounded-full bg-surface-secondary overflow-hidden">
                         <div
-                          className="h-full bg-primary transition-all duration-300 ease-out"
+                          className="h-full bg-brand-solid transition-all duration-300 ease-out"
                           style={{ width: `${(migration.done / migration.total) * 100}%` }}
                         />
                       </div>
@@ -3937,7 +4033,7 @@ EOF`,
                           minute: "2-digit",
                         });
                       return (
-                        <p className="mt-1 text-xs text-muted-foreground">
+                        <p className="mt-1 text-xs text-secondary">
                           {t("settingsPage.privacy.lastSynced", { time: relative })}
                         </p>
                       );
@@ -4036,7 +4132,7 @@ EOF`,
             </div>
 
             {/* Audio Retention */}
-            <div className="border-t border-border/70 pt-6">
+            <div className="border-t border-default/70 pt-6">
               <SectionHeader
                 title={t("settingsPage.privacy.audioRetention")}
                 description={t("settingsPage.privacy.audioRetentionDescription")}
@@ -4105,7 +4201,7 @@ EOF`,
             </div>
 
             {/* Data Retention */}
-            <div className="border-t border-border/70 pt-6">
+            <div className="border-t border-default/70 pt-6">
               <SettingsPanel>
                 <SettingsPanelRow>
                   <SettingsRow
@@ -4166,7 +4262,7 @@ EOF`,
             </div>
 
             {/* Permissions */}
-            <div className="border-t border-border/70 pt-6">
+            <div className="border-t border-default/70 pt-6">
               <SectionHeader
                 title={t("settingsPage.permissions.title")}
                 description={t("settingsPage.permissions.description")}
@@ -4229,7 +4325,7 @@ EOF`,
 
               {platform === "darwin" && (
                 <div className="mt-5">
-                  <p className="text-xs font-medium text-foreground mb-3">
+                  <p className="text-xs font-medium text-primary mb-3">
                     {t("settingsPage.permissions.troubleshootingTitle")}
                   </p>
                   <SettingsPanel>
@@ -4244,7 +4340,7 @@ EOF`,
                           onClick={resetAccessibilityPermissions}
                           variant="ghost"
                           size="sm"
-                          className="text-foreground/70 hover:text-foreground"
+                          className="text-primary/70 hover:text-primary"
                         >
                           {t("settingsPage.permissions.troubleshoot")}
                         </Button>
@@ -4284,10 +4380,7 @@ EOF`,
                     }
                   >
                     <div className="flex items-center gap-2.5">
-                      <span
-                        dir="ltr"
-                        className="text-xs tabular-nums text-muted-foreground font-mono"
-                      >
+                      <span dir="ltr" className="text-xs tabular-nums text-secondary font-mono">
                         {currentVersion || t("settingsPage.general.updates.versionPlaceholder")}
                       </span>
                       {organizationManagesUpdates ? (
@@ -4377,9 +4470,9 @@ EOF`,
                           </Button>
 
                           {downloadingUpdate && (
-                            <div className="h-1 w-full overflow-hidden rounded-full bg-muted/50">
+                            <div className="h-1 w-full overflow-hidden rounded-full bg-surface-secondary/50">
                               <div
-                                className="h-full bg-success transition-[width] duration-200 rounded-full"
+                                className="h-full bg-green-solid transition-[width] duration-200 rounded-full"
                                 style={{
                                   width: `${Math.min(100, Math.max(0, updateDownloadProgress))}%`,
                                 }}
@@ -4438,8 +4531,8 @@ EOF`,
                     </div>
 
                     {updateInfo?.releaseNotes && (
-                      <div className="mt-4 pt-4 border-t border-border/70">
-                        <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2">
+                      <div className="mt-4 pt-4 border-t border-default/70">
+                        <p className="text-xs font-medium text-secondary uppercase tracking-wider mb-2">
                           <BidiInterpolatedText
                             text={t("settingsPage.general.updates.whatsNew", {
                               version: BIDI_VALUE_TOKEN,
@@ -4448,7 +4541,7 @@ EOF`,
                           />
                         </p>
                         <div
-                          className="text-xs text-muted-foreground [&_ul]:list-disc [&_ul]:ps-4 [&_ul]:space-y-1 [&_ol]:list-decimal [&_ol]:ps-4 [&_ol]:space-y-1 [&_li]:ps-1 [&_p]:mb-2 [&_p:last-child]:mb-0 [&_a]:text-link [&_a]:underline"
+                          className="text-xs text-secondary [&_ul]:list-disc [&_ul]:ps-4 [&_ul]:space-y-1 [&_ol]:list-decimal [&_ol]:ps-4 [&_ol]:space-y-1 [&_li]:ps-1 [&_p]:mb-2 [&_p:last-child]:mb-0 [&_a]:text-brand [&_a]:underline"
                           dangerouslySetInnerHTML={{ __html: updateInfo.releaseNotes }}
                         />
                       </div>
@@ -4457,7 +4550,7 @@ EOF`,
                 )}
               </SettingsPanel>
               {organizationManagesUpdates && updateStatus.stagedUpdate && (
-                <p role="status" className="mt-3 text-xs text-warning">
+                <p role="status" className="mt-3 text-xs text-amber">
                   {t("settingsPage.general.updates.stagedBeforePolicy")}
                 </p>
               )}
@@ -4507,12 +4600,12 @@ EOF`,
             </div>
 
             {/* Developer Tools */}
-            <div className="border-t border-border/70 pt-6">
+            <div className="border-t border-default/70 pt-6">
               <DeveloperSection />
             </div>
 
             {/* Data Management */}
-            <div className="border-t border-border/70 pt-6">
+            <div className="border-t border-default/70 pt-6">
               <SectionHeader
                 title={t("settingsPage.developer.dataManagementTitle")}
                 description={t("settingsPage.developer.dataManagementDescription")}
@@ -4584,13 +4677,23 @@ EOF`,
                                 try {
                                   await signOut();
                                 } catch {}
-                                await window.electronAPI?.cleanupApp();
-                                showAlertDialog({
-                                  title: t("settingsPage.developer.resetAll.successTitle"),
-                                  description: t(
-                                    "settingsPage.developer.resetAll.successDescription"
-                                  ),
-                                });
+                                const cleanup = await window.electronAPI?.cleanupApp();
+                                if (cleanup && !cleanup.success) {
+                                  showAlertDialog({
+                                    title: t("settingsPage.developer.resetAll.failedTitle"),
+                                    description: t(
+                                      "settingsPage.developer.resetAll.failedDescription"
+                                    ),
+                                  });
+                                } else {
+                                  showAlertDialog({
+                                    title: t("settingsPage.developer.resetAll.successTitle"),
+                                    description: t(
+                                      "settingsPage.developer.resetAll.successDescription"
+                                    ),
+                                  });
+                                }
+                                // cleanup-app closes the database before removing files; relaunch reopens it.
                                 setTimeout(() => window.electronAPI?.relaunchApp(), 1000);
                               } catch {
                                 showAlertDialog({
@@ -4607,7 +4710,7 @@ EOF`,
                         }}
                         variant="outline"
                         size="sm"
-                        className="text-destructive border-destructive/30 hover:bg-destructive/10 hover:border-destructive"
+                        className="text-red border-red-solid/30 hover:bg-red-solid/10 dark:hover:bg-red-solid/10 hover:border-red-solid"
                       >
                         {t("common.reset")}
                       </Button>
@@ -4652,10 +4755,10 @@ EOF`,
         confirmText={t("settingsPage.account.deleteAccount.confirmText")}
         confirmDisabled={isDeletingAccount}
       >
-        <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3">
+        <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-default p-3">
           <input
             type="checkbox"
-            className="mt-1 h-4 w-4 rounded border-border accent-destructive"
+            className="mt-1 h-4 w-4 rounded border-default accent-red-solid"
             checked={eraseDeviceData}
             onChange={(event) => setEraseDeviceData(event.target.checked)}
           />
@@ -4663,11 +4766,11 @@ EOF`,
             <span className="block text-sm font-medium">
               {t("settingsPage.account.deleteAccount.eraseDeviceLabel")}
             </span>
-            <span className="block text-xs text-muted-foreground">
+            <span className="block text-xs text-secondary">
               {t("settingsPage.account.deleteAccount.eraseDeviceDescription")}
             </span>
             {eraseDeviceData && (
-              <span className="block text-xs font-medium text-destructive">
+              <span className="block text-xs font-medium text-red">
                 {t("settingsPage.account.deleteAccount.eraseDeviceWarning")}
               </span>
             )}
@@ -4692,9 +4795,12 @@ EOF`,
                 ? (initialSubTab as SpeechTab | undefined)
                 : undefined
             }
+            selectedTab={speechTab}
+            onSelectTab={onSpeechTabChange}
             renderDictation={() => (
               <div className="space-y-6">
                 <TranscriptionSection
+                  accountId={isSignedIn && !isOfflineAccount ? user?.id : undefined}
                   isSignedIn={isSignedIn ?? false}
                   cloudTranscriptionMode={cloudTranscriptionMode}
                   setCloudTranscriptionMode={setCloudTranscriptionMode}
@@ -4752,6 +4858,8 @@ EOF`,
             initialTab={
               activeSection === "llms" ? (initialSubTab as LlmTab | undefined) : undefined
             }
+            selectedTab={llmTab}
+            onSelectTab={onLlmTabChange}
             renderChatIntelligence={() => <ChatAgentSettings />}
             renderDictationCleanup={() => (
               <div className="space-y-6">
@@ -4762,7 +4870,7 @@ EOF`,
                   }}
                   toast={toast}
                 />
-                <div className="border-t border-border/70 pt-6">
+                <div className="border-t border-default/70 pt-6">
                   <SectionHeader
                     title={t("settingsPage.prompts.title")}
                     description={t("settingsPage.prompts.description")}

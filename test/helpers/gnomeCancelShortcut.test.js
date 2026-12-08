@@ -399,11 +399,15 @@ test("in Hold mode on GNOME, cancel stays on the X11 grab alone", async () => {
   manager.unregisterSlot("cancel");
 });
 
-test("cancel skips the portal when its X11 grab fails, so nothing is left to release", async () => {
+test("cancel skips the portal when its X11 grab fails, so nothing is left to release", async (t) => {
   const { manager, calls } = hotkeyManagerOnGnome("tap");
-  registered.set("Escape", noop);
+  // A grab owned by another app survives Electron unregistering its own shortcut.
+  t.mock.method(require("electron").globalShortcut, "register", () => false);
 
-  assert.equal((await manager.registerSlot("cancel", "Escape", noop)).success, false);
+  const result = await manager.registerSlot("cancel", "Escape", noop);
+  assert.equal(result.success, false);
+  assert.equal(result.reason, "registration_failed");
+  manager.unregisterSlot("cancel");
   assert.deepEqual(calls, []);
 });
 

@@ -202,7 +202,7 @@ private enum SimHarness {
       peak = max(peak, physFootprintMB())
     }
     sample("starting a dictation capture")
-    capture.stop()
+    capture.reset()
 
     log(String(format: "memory %@: baseline %.1f MB, peak phys_footprint %.1f MB", language.rawValue, baseline, peak))
   }
@@ -371,6 +371,7 @@ private enum SimHarness {
     }
     if arguments.contains("--tests") {
       var checks = TouchChecks()
+      KeyboardTouchTests.checkHostLayout(&checks)
       checkTypingHelp(&checks)
       checkEmojiButtonActivation(&checks)
       log("Typing UI checks on iOS \(UIDevice.current.systemVersion): \(checks.count - checks.failures.count)/\(checks.count) passed")

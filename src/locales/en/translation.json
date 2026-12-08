@@ -54,6 +54,12 @@
       "speakerDetection": {
         "title": "Identify and label speakers",
         "description": "When off, transcripts show \"You\" and \"Others\""
+      },
+      "micChannel": {
+        "title": "Microphone channel",
+        "description": "The input your microphone is plugged into on an audio interface. Pick Input 2 if Note Recording hears nothing from a mic on the interface's second input.",
+        "input1": "Input 1",
+        "input2": "Input 2"
       }
     }
   },
@@ -74,6 +80,7 @@
     "settings": "Settings...",
     "help": "Help",
     "learnMore": "Learn More",
+    "sendFeedback": "Send Feedback...",
     "file": "File",
     "closeWindow": "Close Window"
   },
@@ -127,6 +134,7 @@
       "holdNeedsReleaseKey": "Hold-to-talk needs a key macOS can see you release: Globe, a right-side key like Right Option, or a shortcut with a modifier. Tap works with any key.",
       "holdNeedsRegularKey": "To use Hold, add a regular key to the shortcut, such as Control+Alt+Space. Your desktop can't report holding modifier keys alone.",
       "holdNeedsGnomePortal": "To use Hold, GNOME needs its global shortcuts portal, which comes with GNOME 48 and newer. Tap works without it.",
+      "holdKeyNotRecognized": "To use Hold, choose another shortcut: OpenWhispr's key listener doesn't recognize a key in \"{{hotkey}}\". Tap works with it.",
       "registrationFailed": "Could not register \"{{hotkey}}\". It may be in use by another application.",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" needs the Windows key listener, which this install is missing. Choose a shortcut with a regular key.",
       "updateFailedCheckFormat": "Failed to update hotkey to \"{{hotkey}}\". Check the format is valid.",
@@ -144,18 +152,33 @@
   },
   "upgradePrompt": {
     "paymentFailed": "We couldn't process your payment",
-    "weeklyLimit": "You've reached your weekly Cloud limit",
+    "weeklyLimit": "You've used this week's free words",
     "pastDueDescription": "You're on the free plan for now — don't worry, you still get {{limit}} words per week.\nUpdate your payment method to get back to unlimited Pro.",
-    "limitDescription": "{{used}} of {{limit}} words used.\nYour transcription was saved and pasted.",
+    "limitDescription": "Your last dictation was saved and pasted. Upgrade to keep dictating in the cloud.",
     "updatePayment": "Update payment method",
-    "updatePaymentDescription": "Get back to unlimited Pro transcriptions.",
     "upgradeToPro": "Upgrade to Pro",
-    "upgradeDescription": "Get unlimited transcriptions from as little as $8/month.",
-    "useApiKey": "Use your own API key",
-    "useApiKeyDescription": "Bring your own key for unlimited use.",
-    "switchToLocal": "Switch to local",
-    "switchToLocalDescription": "Offline transcription. No limits.",
-    "rollingWeeklyLimit": "Rolling weekly limit"
+    "rollingWeeklyLimit": "Rolling weekly limit",
+    "notNow": "Not now",
+    "twoMonthsFree": "2 months free",
+    "plans": {
+      "pro": "Unlimited cloud dictation, 20 cloud meeting hours a month",
+      "business": "Unlimited meeting transcription, workspace roles and priority support"
+    },
+    "summary": {
+      "fullYear": "{{plan}}, 12 months at {{price}}",
+      "dueToday": "Due today",
+      "fullYearMembers": "{{plan}}, {{members}}, 12 months at {{price}}",
+      "monthMembers": "{{plan}}, {{members}} at {{price}} a month"
+    },
+    "renewsYearly": "Renews yearly. Cancel any time. Payment opens in your browser.",
+    "renewsMonthly": "Renews monthly. Cancel any time. Payment opens in your browser.",
+    "businessNote": "Business is billed per seat for your workspace. You'll set it up in {{section}}.",
+    "workspace": {
+      "title": "Upgrade {{workspace}}",
+      "justYou": "Everyone in {{workspace}} gets the plan. Right now that's just you.",
+      "everyone": "Everyone in {{workspace}} gets the plan, all {{members}}.",
+      "askDescription": "Only an owner or admin can upgrade {{workspace}}. Upgrading gives everyone in it unlimited cloud dictation."
+    }
   },
   "windowControls": {
     "minimize": "Minimize",
@@ -164,7 +187,8 @@
     "close": "Close"
   },
   "windows": {
-    "pttUnavailable": "OpenWhispr's key listener isn't available."
+    "pttUnavailable": "OpenWhispr's key listener isn't available.",
+    "listenerBlocked": "Windows blocked OpenWhispr's key listener, which antivirus software can do. Until you restart OpenWhispr, dictation uses \"{{hotkey}}\" in Tap mode, and Hold and modifier-only shortcuts are off."
   },
   "common": {
     "continue": "Continue",
@@ -414,6 +438,8 @@
           "endpointNotFound": "The endpoint does not expose an OpenAI-compatible model list.",
           "transcriptionEndpointNotFound": "Nothing takes transcriptions at this address.",
           "modelNotFound": "The selected model is not available from this provider.",
+          "sarvamSeatBudgetExhausted": "Your Sarvam AI seat has reached its spending limit. Raise the limit to continue.",
+          "sarvamNoCredits": "Your Sarvam AI account has no credits left. Add credits to continue.",
           "providerStatus": "The provider returned status {{status}}.",
           "timeout": "The connection test timed out.",
           "network": "The provider could not be reached.",
@@ -464,6 +490,7 @@
         "line": {
           "requiredByOrganization": "Required by your organization",
           "organizationModelsUnrunnable": "None of the models your organization approved runs on this computer",
+          "languageNotLocal": "Whisper doesn't transcribe {{languages}}, so it detects the language itself. Cloud providers such as Sarvam AI cover more languages.",
           "offToFit": "Off to fit the free space on this computer",
           "failed": "Couldn't download. Check your connection and retry"
         },
@@ -683,7 +710,7 @@
     },
     "limit": {
       "weeklyTitle": "Weekly Cloud limit reached",
-      "weeklyDescription": "Your limit resets on a rolling basis. Upgrade to Pro or use your own API key for unlimited use."
+      "weeklyDescription": "Your limit resets on a rolling basis. Upgrade to Pro for unlimited use."
     },
     "accessibilityMissing": {
       "title": "Accessibility permissions needed",
@@ -948,7 +975,9 @@
     "modelCard": "Model card",
     "deleteModel": {
       "title": "Delete Model",
-      "description": "Are you sure you want to delete this model? You'll need to re-download it if you want to use it again."
+      "description": "Are you sure you want to delete this model? You'll need to re-download it if you want to use it again.",
+      "recordingInProgress": "Stop the recording before deleting the model it is using.",
+      "usedByNoteRecording": "Note Recording uses {{model}}. If you delete it, you’ll choose another transcription option before your next recording."
     },
     "parakeet": {
       "multilingual": "25 languages",
@@ -981,8 +1010,19 @@
       "transportNote": "Tinfoil streams using Voxtral Mini 4B, and batches with Voxtral Small 24B.",
       "docsLink": "Read the docs"
     },
+    "sarvam": {
+      "outputMode": "Output mode",
+      "codemix": "Mixed languages (keep English words in Latin script)",
+      "transcribe": "Transcribe in the spoken language",
+      "verbatim": "Transcribe verbatim",
+      "translate": "Translate to English",
+      "translit": "Transliterate into Latin script"
+    },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr sends eligible words from your dictionary to ElevenLabs. ElevenLabs charges 20% more when those words are included."
+    },
+    "zoom": {
+      "premiumNote": "English Pro requires Zoom Scribe premium model access."
     }
   },
   "hooks": {
@@ -994,16 +1034,22 @@
         "offline": "You're Offline",
         "agentUnavailable": "Assistant Unavailable",
         "screenContextSkipped": "Screen Context Skipped",
-        "cloudLimitReached": "Weekly Cloud Limit Reached",
         "providerRateLimited": "Provider Rate Limited",
-        "outOfCredits": "Out of Credits"
+        "outOfCredits": "Out of Credits",
+        "micPermissionDenied": "Microphone Access Denied",
+        "micNotFound": "No Microphone Found",
+        "micInUse": "Microphone In Use",
+        "micMuted": "Microphone Muted"
       },
       "fallback": {
         "title": "Fallback Mode",
         "description": "Local Whisper failed. Used OpenAI API instead."
       },
       "errorActions": {
-        "viewTranscript": "View Transcript"
+        "viewTranscript": "View Transcript",
+        "openSoundSettings": "Sound Settings",
+        "soundSettingsFailed": "Couldn’t open settings",
+        "upgrade": "Upgrade"
       },
       "noAudio": {
         "title": "We didn’t catch that",
@@ -1013,6 +1059,16 @@
         "title": "Command not answered",
         "description": "The account changed before it finished. Its transcript is in the history of the account you spoke it under.",
         "descriptionNotSaved": "The account changed before it finished. Say it again to ask now."
+      },
+      "commandWorkspaceChanged": {
+        "title": "Command not answered",
+        "description": "Your account or workspace changed before the assistant could answer. Say it again to ask now."
+      },
+      "workspaceChanged": {
+        "title": "Dictation stopped",
+        "description": "Your account or workspace changed while you were dictating.",
+        "descriptionSaved": "Your account or workspace changed while you were dictating. Its transcript is in your history.",
+        "descriptionAudioSaved": "Your account or workspace changed while you were dictating. Your recording is saved in your history to retry."
       },
       "micDisconnected": {
         "title": "Microphone disconnected",
@@ -1031,6 +1087,7 @@
         "sessionExpired": "Your OpenWhispr Cloud session is unavailable. Please sign in again from Settings.",
         "offline": "You're offline. Cloud transcription requires an internet connection.",
         "dailyLimitReached": "You've reached today's transcription limit. Try again tomorrow or upgrade your plan.",
+        "cloudLimitReachedSaved": "Your recording is saved in History. Upgrade to transcribe it.",
         "providerRateLimited": "Your transcription provider rate-limited the request. Wait a moment and try again.",
         "openRouterOutOfCredits": "Your OpenRouter account is out of credits. Top up at openrouter.ai, then try again.",
         "chunkLoss": "A network problem lost too much of the recording. Re-transcribe it from History.",
@@ -1047,7 +1104,12 @@
         "providerKeyMissing": "No API key is set for your transcription provider. Add it in Settings → Speech to Text.",
         "cleanupTruncated": "The AI model ran out of room before it finished cleaning up your dictation.",
         "cleanupDuplicated": "AI cleanup repeated the transcript. The original text was kept.",
-        "cleanupEmptyReply": "The AI model returned an empty reply instead of the cleaned-up dictation."
+        "cleanupEmptyReply": "The AI model returned an empty reply instead of the cleaned-up dictation.",
+        "micPermissionDenied": "Please grant microphone permission in your system settings and try again.",
+        "micNotFound": "No microphone was detected. Please connect a microphone and try again.",
+        "micInUse": "The microphone is being used by another application. Please close other apps and try again.",
+        "micInUseWindows": "Close the app using your microphone and retry. To prevent exclusive control, open Windows Settings → System → Sound → More sound settings (Sound Control Panel on Windows 10) → Recording. In your microphone’s Properties → Advanced, clear “Allow applications to take exclusive control of this device”. Apply the change, close Sound and return to your text field before retrying.",
+        "micMuted": "Your microphones stayed muted and produced no audio. Please check your sound input settings and try again."
       },
       "translationFallback": {
         "unreachableTitle": "Translation unavailable",
@@ -1351,7 +1413,7 @@
     "openSettings": "Open System Settings",
     "connectCalendar": "Connect your calendar",
     "connectCalendarDescription": "See your meetings and join them without leaving OpenWhispr.",
-    "connectCalendarButton": "Connect Calendar"
+    "finishInBrowser": "Finish connecting in your browser…"
   },
   "cleanupPrompt": "Cleanup",
   "developerSection": {
@@ -1643,7 +1705,7 @@
       "reset": "Reset",
       "save": "Save"
     },
-    "defaultTestInput": "Hey Whispr, what's the weather like today?",
+    "defaultTestInput": "um so let us meet tomorrow at three thirty to review the budget",
     "dialogs": {
       "reset": {
         "description": "Prompt has been reset to the default value.",
@@ -1655,10 +1717,8 @@
       }
     },
     "edit": {
-      "agentNameLabel": "Assistant name:",
       "cautionLabel": "Caution",
       "cautionTextPrefix": "Modifying this prompt may affect transcription quality.",
-      "cautionTextSuffix": "Keep the {{agentName}} placeholder to preserve assistant detection.",
       "placeholder": "Enter your custom system prompt..."
     },
     "tabs": {
@@ -1667,7 +1727,6 @@
       "view": "View"
     },
     "test": {
-      "addressHint": "Try addressing \"{{agentName}}\" to test instruction mode",
       "aiModels": "AI Models",
       "baseUrlMissing": "{{provider}} base URL missing. Add it in AI Models settings.",
       "cleanup": "Cleanup",
@@ -1762,6 +1821,10 @@
       "system": {
         "description": "Updates, storage & developer tools",
         "label": "System"
+      },
+      "help": {
+        "label": "Get help",
+        "description": "Report a problem, suggest an idea, or find an answer."
       }
     },
     "title": "Settings"
@@ -2479,7 +2542,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "Custom",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "Contact Sales",
           "upgradeCta": "Upgrade to Enterprise",
           "askOwner": "Ask {{name}} to upgrade your workspace."
@@ -2576,27 +2640,6 @@
           "noPassword": "No password is set for this account.",
           "generic": "Something went wrong. Please try again."
         }
-      }
-    },
-    "agentConfig": {
-      "agentName": "Assistant name",
-      "description": "Name your AI assistant so you can address it directly during dictation",
-      "dialogs": {
-        "updatedDescription": "Your assistant is now named \"{{name}}\". Address it by saying \"Hey {{name}}\" followed by your instructions.",
-        "updatedTitle": "Assistant name updated"
-      },
-      "examplesTitle": "Examples",
-      "helper": "Pick something short and natural to say aloud",
-      "howItWorksDescription": "When you say \"Hey {{agentName}}\" followed by an instruction, highlighted text is safely replaced with the result. Other requests open in the assistant window.",
-      "howItWorksTitle": "How it works",
-      "instructionMode": "Instruction",
-      "placeholder": "e.g. Jarvis, Nova, Atlas...",
-      "save": "Save",
-      "title": "Voice Assistant",
-      "examples": {
-        "formalEmail": "Hey {{agentName}}, write a formal email about the budget",
-        "professional": "Select text, then say: Hey {{agentName}}, make this more professional",
-        "bulletPoints": "Hey {{agentName}}, convert this to bullet points"
       }
     },
     "aiModels": {
@@ -2719,7 +2762,6 @@
       "clearDictionaryTitle": "Clear dictionary?",
       "clearDictionaryDescription": "This will remove all words from your custom dictionary. This action cannot be undone.",
       "clearAll": "Clear all",
-      "agentNameAutoManaged": "Auto-managed — synced from assistant name",
       "removeWord": "Remove word",
       "noWords": "No words yet",
       "wordsAppearHere": "Words you add will appear here",
@@ -2751,6 +2793,9 @@
       },
       "hotkey": {
         "activationMode": "Activation Mode",
+        "gnomeHoldReleaseHint": "If recording doesn't stop when you let go, release {{key}} before the other keys.",
+        "gnomeHoldSetupTitle": "Recording can stop in any key order",
+        "gnomeHoldSetupDescription": "With access to keyboard input devices, recording stops whichever key you release first.",
         "description": "The key combination that starts and stops voice dictation",
         "resetToDefault": "Reset to {{hotkey}}",
         "title": "Dictation Hotkey",
@@ -3109,6 +3154,7 @@
         "modelsReady": "Models Ready",
         "deleteModels": "Delete Models"
       },
+      "fourierEnglishPilot": "Transcribe after release when English is selected and the dictionary is empty.",
       "transcriptionPreview": "Live Transcription Preview",
       "transcriptionPreviewDescription": "Show transcription in a floating window before cleanup",
       "aec": {
@@ -3274,31 +3320,42 @@
         "pro": {
           "includes": "Everything in Free, plus",
           "features": {
-            "unlimitedCloud": "Unlimited cloud transcription",
-            "syncDevices": "Sync across devices",
-            "publicLinks": "Public links for notes",
-            "apiMcp": "Personal API and MCP access",
-            "mobileApp": "Mobile app"
+            "unlimitedCloud": "Unlimited cloud dictation",
+            "meetingHours": "20 hours of cloud meeting transcription a month",
+            "connectors": "Connectors for Gmail, Slack, Linear and GitHub",
+            "apiMcp": "Personal API, MCP and the remote CLI",
+            "emailSupport": "Email support"
           }
         },
         "business": {
           "includes": "Everything in Pro, plus",
           "features": {
-            "workspaceRoles": "Workspace roles and members",
-            "assistantMode": "Assistant mode",
-            "chatOverData": "Chat over your data",
+            "unlimitedMeetings": "Unlimited cloud meeting transcription",
+            "salesforce": "Salesforce integration",
+            "workspaceApi": "Workspace API access",
+            "sharedDictionary": "Shared dictionary and snippets",
+            "groupsPolicies": "Groups and workspace policies",
+            "hipaaBaa": "HIPAA with a signed BAA for your workspace",
             "prioritySupport": "Priority support"
           }
         },
         "enterprise": {
           "includes": "Everything in Business, plus",
           "features": {
-            "managedCredits": "Managed API credits",
-            "ssoCompliance": "SSO and compliance",
-            "adminControls": "Admin controls and policies",
-            "dedicatedSupport": "Dedicated support"
+            "ssoScim": "SSO and SCIM provisioning",
+            "auditMdm": "Audit logs and managed deployment (MDM)",
+            "orgHipaa": "Org-wide HIPAA with a signed BAA",
+            "adminControls": "Admin controls for sharing and API access",
+            "modelControls": "Model controls, including local-only",
+            "hostedModels": "Hosted models on Azure, Bedrock or Vertex",
+            "retention": "Org-wide retention and auto-deletion",
+            "analyticsSupport": "Usage analytics and dedicated support",
+            "freeAdminSeats": "Free IT admin seats"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / member / month",
+        "pricePerMemberYearly": "{{price}} / member / month, billed yearly",
+        "forWorkspace": "For {{workspace}}: {{amount}} a month"
       },
       "personal": {
         "blocks": {
@@ -3328,8 +3385,14 @@
           "unlimited": "Unlimited",
           "wordsValue": "{{used}} / {{limit}} words",
           "wordsLeft": "{{remaining}} words left in the last 7 days",
-          "rolling": "Counts the last 7 days. Local models and your own API keys are unlimited.",
-          "limitReached": "Limit reached. Local models and your own API keys still work."
+          "rolling": "Counts the last 7 days.",
+          "limitReached": "Limit reached.",
+          "cloudDictation": "Cloud dictation",
+          "cloudMeetings": "Cloud meeting transcription",
+          "meetingHoursValue": "{{used}} / {{limit}} hours",
+          "meetingHoursMonthly": "Resets {{date}}.",
+          "meetingHoursAlmost": "Almost at this month's limit.",
+          "meetingHoursReached": "Limit reached until {{date}}."
         },
         "stores": {
           "appStore": "App Store",
@@ -3348,7 +3411,6 @@
         "price": {
           "trialStarts": "Billing starts {{date}}",
           "trialYearlyStarts": "Billed yearly from {{date}}",
-          "free": "$0",
           "billedYearly": "Billed yearly"
         },
         "banners": {
@@ -3414,7 +3476,7 @@
           },
           "weeklyLimit": {
             "title": "Weekly limit reached",
-            "body": "Cloud transcription comes back as words from more than 7 days ago drop off. Local models and your own API keys still work."
+            "body": "Cloud transcription comes back as words from more than 7 days ago drop off."
           }
         },
         "details": {
@@ -3452,7 +3514,6 @@
         "planLine": {
           "seatPrice": "{{price}} per seat per month",
           "customPricing": "Custom pricing",
-          "free": "$0",
           "invoicedByOpenWhispr": "Invoiced by OpenWhispr",
           "paidBy": "Paid by {{workspace}}",
           "personalApplies": "Your personal plan applies"
@@ -3534,6 +3595,65 @@
           "paidSeat": "Paid seat",
           "noPaidSeat": "No paid seat"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "Local dictation, free forever",
+          "pro": "Unlimited cloud dictation",
+          "business": "Unlimited meeting transcription",
+          "enterprise": "SSO and admin controls"
+        },
+        "everyone": "Everyone in {{workspace}} has {{plan}}.",
+        "everyoneJustYou": "Everyone in {{workspace}} has {{plan}}. Right now that's just you.",
+        "yourPlan": {
+          "own": "You have {{plan}} on your own plan.",
+          "workspace": "You have {{plan}} through {{workspace}}."
+        },
+        "billedToYou": "Billed to you",
+        "billedByAppStore": "Billed to you through the App Store",
+        "billedByPlayStore": "Billed to you through Google Play",
+        "billedByStore": "Billed to you through your phone's app store",
+        "perMonth": "{{amount}} a month",
+        "perYear": "{{amount}} a year",
+        "memberCount_one": "{{count}} member",
+        "memberCount_other": "{{count}} members",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "renews {{date}}",
+        "managedBy": "{{owner}} manages {{workspace}}'s billing.",
+        "actions": {
+          "upgrade": "Upgrade",
+          "askOwner": "Ask {{owner}}",
+          "changePlan": "Change plan"
+        },
+        "banners": {
+          "weeklyLimitBody": "Each day's words drop out of the last 7. Upgrade for unlimited cloud dictation now.",
+          "weeklyLimitAskBody": "{{workspace}} is on {{plan}}. Upgrading it gives everyone unlimited cloud dictation.",
+          "paymentFailedBody": "Update the payment to keep {{plan}} for everyone in {{workspace}}.",
+          "memberPaymentFailedTitle": "{{workspace}}'s payment didn't go through",
+          "memberPaymentFailedBody": "Everyone keeps {{plan}} while the payment is retried.",
+          "endingBody": "Everyone in {{workspace}} moves to Free then."
+        },
+        "ask": {
+          "subject": "Upgrade {{workspace}}?",
+          "body": "Hi {{owner}},\n\nCould you upgrade {{workspace}} in OpenWhispr? Everyone in it would get unlimited cloud dictation. It's in Settings, under Plan & Billing.",
+          "failed": "Couldn't open your mail app. Write to {{email}} to ask."
+        },
+        "errors": {
+          "subscriptionActive": "This workspace already has a plan. Change it in Plan & Billing."
+        }
+      },
+      "changePlan": {
+        "title": "Change the plan for {{workspace}}",
+        "description": "Everyone in the workspace moves together.",
+        "current": "Your plan now",
+        "newBill": "{{plan}}, {{members}}",
+        "prorated": "Prorated for the rest of this period",
+        "credit": "Credit for the rest of this period",
+        "note": "It goes on the next bill, on {{date}}.",
+        "noteUndated": "It goes on the next bill.",
+        "confirm": "Switch to {{plan}}",
+        "done": "{{workspace}} is now on {{plan}}.",
+        "previewFailed": "Couldn't load the new price."
       }
     }
   },
@@ -3544,6 +3664,7 @@
     "legacyHint": "No longer offered. Once you switch to another model, it won't be listed again.",
     "descriptions": {
       "cohere": {
+        "cohere_transcribe_2_0_nano": "Fast, compact multilingual ASR with auto language detection (14 languages, 450M)",
         "cohere_transcribe_03_2026": "Most accurate local ASR (5.42% avg WER, 14 languages). No auto language detection"
       },
       "parakeet": {
@@ -3552,7 +3673,8 @@
         "nemotron_speech_streaming_en_0_6b": "English streaming ASR from NVIDIA Nemotron",
         "nemotron_3_5_asr_streaming_0_6b": "Multilingual streaming ASR from NVIDIA Nemotron with auto language detection (15 languages)",
         "orukeet": "Parakeet fine-tune for multilingual speech recognition",
-        "parakeet_tdt_110m_en": "Lightweight English ASR with punctuation for low-end machines"
+        "parakeet_tdt_110m_en": "Lightweight English ASR with punctuation for low-end machines",
+        "ribbon_1": "OpenWhispr's fast 25-language speech model, trained for dictation and spoken code"
       },
       "diarization": {
         "segmentation": "Speech boundary detection for speaker diarization",
@@ -3575,11 +3697,15 @@
         "openai_whisper_1": "Original Whisper model",
         "groq_whisper_large_v3": "High accuracy speech recognition",
         "groq_whisper_large_v3_turbo": "216x real-time speed",
+        "sarvam_v4": "22 Indian languages, global English and dictionary hints",
+        "sarvam_v3": "22 Indian languages and Indian English",
         "mistral_voxtral_mini_latest": "Fast multilingual transcription",
         "gemini_3_5_transcribe": "Google's Gemini speech-to-text",
         "elevenlabs_scribe_v3": "Most accurate multilingual transcription",
         "elevenlabs_scribe_v2": "Accurate multilingual transcription",
         "elevenlabs_scribe_v3_live": "Live transcription for note recording",
+        "cohere_transcribe_2_0": "High-accuracy multilingual transcription (14 languages, auto-detect)",
+        "cohere_transcribe_2_0_nano": "Fast, lightweight multilingual transcription (14 languages, auto-detect)",
         "gemini_3_5_transcribe_live": "Realtime streaming speech-to-text",
         "corti_transcribe": "Clinical-grade medical transcription",
         "xai_grok_stt": "High-accuracy speech recognition by xAI",
@@ -3599,7 +3725,10 @@
         "openrouter_elevenlabs_scribe_v2": "ElevenLabs' accurate transcription in 90+ languages",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "Mistral's larger multilingual transcription model",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "NVIDIA's low-cost transcription for European languages",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA's lowest-cost multilingual transcription"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA's lowest-cost multilingual transcription",
+        "zoom_scribe_multilingual": "Realtime and file transcription in 10 languages, with auto-detect",
+        "zoom_scribe_single_language": "Single-language realtime and file transcription",
+        "zoom_scribe_en_pro": "Highest accuracy for English. Requires Zoom Scribe premium model access."
       },
       "cloud": {
         "openai_gpt_5_2": "Strong reasoning model",
@@ -3714,7 +3843,10 @@
         "mistral_ministral_3_14b_instruct_2512_q4_k_m": "Mistral's 14B model with tool use, 256K context",
         "mistral_ministral_3_8b_instruct_2512_q4_k_m": "Fast non-thinking model for cleanup and tools",
         "mistral_ministral_3_3b_instruct_2512_q4_k_m": "Small and fast for dictation cleanup",
-        "gemma_gemma_4_12b_it_qat_q4_0": "Google's official QAT build, best fit for 16 GB machines"
+        "gemma_gemma_4_12b_it_qat_q4_0": "Google's official QAT build, best fit for 16 GB machines",
+        "openwhispr_text_edit_0_8b_v1_q8_0": "OpenWhispr's fastest cleanup model, trained for dictation",
+        "openwhispr_text_edit_2b_v1_q4_k_m": "OpenWhispr's balanced cleanup model, trained for dictation",
+        "openwhispr_text_edit_4b_v1_q4_k_m": "OpenWhispr's most accurate cleanup model, trained for dictation"
       }
     },
     "errors": {
@@ -3747,9 +3879,9 @@
     "dictionary": "Dictionary",
     "referral": "Get a free month",
     "settings": "Settings",
-    "support": "Support",
+    "getHelp": "Get help",
     "limitReached": "Weekly Cloud limit reached",
-    "limitReachedDescription": "Upgrade to Pro or use your own API key for unlimited use.",
+    "limitReachedDescription": "Upgrade to Pro for unlimited use.",
     "viewPlans": "View Plans",
     "upgradeTitle": "Upgrade to Pro",
     "upgradeDescription": "Unlimited, more accurate, faster transcription.",
@@ -3757,6 +3889,13 @@
     "upgradeZeroRetention": "Zero data retention",
     "upgradeEnterpriseSecurity": "Enterprise security SOC 2 Type II, HIPAA, ISO27001",
     "learnMore": "Learn More",
+    "githubStar": {
+      "title": "OpenWhispr is open source",
+      "body": "If it saves you time, a star on GitHub helps more people find it.",
+      "localTitle": "Your voice stays on this device",
+      "localBody": "OpenWhispr is open source. A star on GitHub helps more people find it.",
+      "action": "Star on GitHub"
+    },
     "integrations": "Integrations",
     "defaultUser": "User",
     "accountMenu": "Account: {{name}}",
@@ -3772,6 +3911,8 @@
     "currentStreak": "Current streak",
     "wordsPerMinute": "Words per minute",
     "dictations": "Dictations",
+    "timeSaved": "Time saved",
+    "timeSavedDetail": "vs. typing at {{wpm}} WPM",
     "allTime": "All time",
     "days_one": "{{count}} day",
     "days_other": "{{count}} days",
@@ -3853,8 +3994,16 @@
       "disabled": "Leaderboard is disabled",
       "leave": "Leave leaderboards",
       "leavePending": "We'll finish leaving the leaderboards when you're online.",
-      "allTime": "All time",
-      "thisWeek": "This week",
+      "choosePeriod": "Choose a period",
+      "ranges": {
+        "today": "Today",
+        "last_7_days": "Last 7 days",
+        "last_4_weeks": "Last 4 weeks",
+        "last_6_months": "Last 6 months",
+        "month_to_date": "Month to date",
+        "quarter_to_date": "Quarter to date",
+        "all": "All time"
+      },
       "wpmValue": "{{count}} WPM",
       "dayValue_one": "{{count}} day",
       "dayValue_other": "{{count}} days",
@@ -3988,7 +4137,9 @@
         "requestFailed": "Couldn't invite {{email}}. Check your connection and try again.",
         "refused": "Couldn't invite {{email}}: {{reason}}"
       },
-      "sending": "Inviting…"
+      "sending": "Inviting…",
+      "memberCost": "If accepted, adds {{members}} to the bill · estimated prorated charge {{amount}}.",
+      "memberCostUnpriced": "If accepted, adds {{members}} to the bill."
     },
     "join": {
       "title": "Join your team",
@@ -4475,6 +4626,9 @@
       "transcriptEmptyTitle": "No transcript yet",
       "transcriptEmptyDescription": "Start a recording and everything said will appear here.",
       "startRecording": "Start recording",
+      "retryingConnection": "Reconnecting to start transcription…",
+      "connectionStartFailed": "Transcription didn’t start. Check your connection and try again.",
+      "retryConnection": "Retry connection",
       "generateSummary": "Generate AI Summary",
       "generateWithTemplate": "Generate with {{template}}",
       "startWriting": "Start writing...",
@@ -4747,6 +4901,21 @@
       "disabledByOrg": "Audio upload is disabled by your organization."
     },
     "meeting": {
+      "modelRecovery": {
+        "title": "Choose how to transcribe this note",
+        "missing": "{{model}} is no longer installed. Recording hasn’t started.",
+        "availableAgain": "{{model}} is available again. Recording hasn’t started.",
+        "inventoryError": "Couldn’t check the installed models. Recording hasn’t started.",
+        "installedModels": "Installed models",
+        "languages": "Languages supported: {{total}}",
+        "recordWith": "Record with {{model}}",
+        "dictation": "Already installed and used for Dictation. This will be your Note Recording model.",
+        "local": "Already installed. This will be your Note Recording model.",
+        "cloud": "Use Cloud for this recording",
+        "cloudDisclosure": "Audio from this recording will be sent to OpenWhispr for transcription.",
+        "download": "Download a local model",
+        "choose": "Choose transcription"
+      },
       "title": "Meeting Notes",
       "description": "Transcriptions & structured summaries",
       "back": "Back",
@@ -4759,6 +4928,12 @@
       "systemAudioSilent": {
         "title": "No meeting audio detected yet",
         "description": "Only your microphone has picked up sound so far. On a video call? Check that the meeting audio is playing on this computer and isn't muted. Recording in person? You can ignore this — your microphone captures the room."
+      },
+      "micInput2": {
+        "title": "Your microphone may be on Input 2",
+        "description": "Input 1 is silent while Input 2 picks up speech. Switch Note Recording to Input 2?",
+        "switch": "Switch to Input 2",
+        "keep": "Keep Input 1"
       },
       "systemAudioInterrupted": {
         "title": "Meeting audio interrupted",
@@ -4778,6 +4953,16 @@
       "internalAttendeesQuestion": "Is everyone in this meeting from your organization?",
       "internalAttendeesConfirm": "Yes, start",
       "recordingDisabledByOrg": "Meeting recording is disabled by your organization.",
+      "stoppedSarvamKeyChanged": "Recording stopped because the Sarvam API key changed.",
+      "recordingInAnotherNote": "Another note is recording. Stop that recording before starting one here.",
+      "recordingSwitched": "Stopped recording “{{title}}” to transcribe this meeting.",
+      "recordingSwitchedUntitled": "Stopped the previous recording to transcribe this meeting.",
+      "noteUnavailable": "This note isn't available any more, so recording didn't start.",
+      "meetingLimitReached": "You've used this month's cloud meeting hours. Upgrade to keep transcribing meetings in the cloud.",
+      "meetingHoursUsedUp": {
+        "title": "You've used this month's cloud meeting hours",
+        "description": "This meeting was transcribed in full. Upgrade to keep transcribing meetings in the cloud."
+      },
       "stoppedAccountChanged": "Recording stopped because you signed out or switched accounts.",
       "stoppedPolicyUnresolved": "Recording stopped because your organization's settings couldn't be checked.",
       "stoppedWorkspaceChanged": "Recording stopped because you switched workspaces.",
@@ -5015,6 +5200,7 @@
         "finalizing": "Finalizing speakers…",
         "justYou": "Just you",
         "assumedHint": "assuming 2 — adjust if more",
+        "assumedHintAuto": "assuming 2 — more are detected automatically",
         "speakersLabel": "Speakers",
         "labelToggle": "Label speakers",
         "toggleAria": "Toggle speaker identification for this recording",
@@ -5299,11 +5485,77 @@
       "stillIn": "\"{{word}}\" is still in {{list}}"
     }
   },
-  "support": {
-    "documentation": "Documentation",
-    "joinDiscord": "Join Discord",
-    "contactSupport": "Contact Support",
-    "submitBug": "Submit Bug"
+  "help": {
+    "open": "Open",
+    "helpCenter": {
+      "title": "Help Center",
+      "description": "Guides and answers to the questions we hear most."
+    },
+    "feedback": {
+      "title": "Send feedback",
+      "problem": {
+        "tab": "Problem",
+        "title": "Report a problem",
+        "description": "Tell us what happened. A person reads every report and replies by email.",
+        "placeholder": "What happened, what you expected, and what you tried",
+        "send": "Send report",
+        "sentTitle": "Thanks, your report is with us."
+      },
+      "idea": {
+        "tab": "Idea",
+        "title": "Suggest an idea",
+        "description": "What would make OpenWhispr more useful? Tell us what you'd use it for.",
+        "placeholder": "What you'd like OpenWhispr to do, and what it would help you with",
+        "send": "Send idea",
+        "sentTitle": "Thanks, your idea is with us."
+      },
+      "addScreenshot": "Add screenshot",
+      "pasteHint": "or paste one into the text box",
+      "removeScreenshot": "Remove {{name}}",
+      "includeDiagnostics": "Include app version, OS and setup summary",
+      "diagnosticsHint": "Helps us reproduce it. Never your notes, transcripts, audio or API keys.",
+      "showDetails": "Show details",
+      "hideDetails": "Hide details",
+      "details": {
+        "appVersion": "App version",
+        "os": "System",
+        "locale": "Language",
+        "transcription": "Speech to Text",
+        "cleanup": "AI cleanup",
+        "plan": "Plan"
+      },
+      "replyTo": "We'll reply to {{email}}",
+      "sentDescription": "A person will reply to {{email}}, usually within one business day. To add anything, just reply to that email.",
+      "sendAnother": "Send another",
+      "errors": {
+        "failed": "We couldn't send that. Check your connection and try again.",
+        "rateLimited": "You've sent a lot of feedback today. Try again later, or email support@openwhispr.com.",
+        "screenshotUnreadable": "That image couldn't be read. Try a PNG or JPEG.",
+        "screenshotTooLarge": "That screenshot is too large to send. Try a smaller one."
+      },
+      "email": {
+        "title": "Email us your feedback",
+        "description": "Sign in to send it from here, or write to support@openwhispr.com. Your app version and OS go into the draft for you.",
+        "localOnlyDescription": "Write to support@openwhispr.com. Your app version and OS go into the draft for you.",
+        "unverifiedDescription": "Verify your email address to send it from here, or write to support@openwhispr.com. Your app version and OS go into the draft for you.",
+        "send": "Email support",
+        "copyAddress": "Copy address",
+        "signIn": "Sign in"
+      }
+    },
+    "community": {
+      "title": "Community",
+      "github": {
+        "title": "Open an issue on GitHub",
+        "description": "For technical bugs with logs or steps. Your version and OS are filled in.",
+        "action": "New issue"
+      },
+      "discord": {
+        "title": "Discord community",
+        "description": "Ask questions and see how other people use OpenWhispr.",
+        "action": "Join Discord"
+      }
+    }
   },
   "postMigration": {
     "title": "Welcome back to OpenWhispr",
@@ -5342,6 +5594,8 @@
     "redownloadNeededDescription": "This version of OpenWhispr can't use your installed GPU pack. Download it again to turn GPU acceleration back on.",
     "redownloadButton": "Re-download GPU pack",
     "downloadFailed": "Couldn't download the GPU pack.",
+    "removeFailed": "Couldn't remove all {{backend}} files, so {{backend}} acceleration is now off. To free the space, quit OpenWhispr and delete this folder:",
+    "blockedByWindows": "Windows blocked this file. Smart App Control, an application control policy or antivirus software can block downloaded GPU packs.",
     "remove": "Remove",
     "dismiss": "Not now",
     "cancel": "Cancel"
@@ -5351,6 +5605,9 @@
       "hotkeyChanged": {
         "title": "Hotkey changed",
         "description": "\"{{original}}\" was unavailable. Using \"{{fallback}}\" instead. You can change this in Settings."
+      },
+      "keyListenerBlocked": {
+        "title": "Key listener blocked"
       },
       "hotkeyUnavailable": {
         "title": "Hotkey unavailable",
@@ -5396,7 +5653,7 @@
   },
   "dictationAgent": {
     "enabled": "Enable voice assistant",
-    "enabledDescription": "Dictate instructions to your assistant. Highlighted text is sent to the configured model and edited in place. Activate by saying \"{{agentName}}\".",
+    "enabledDescription": "Use the voice assistant shortcut to run commands, ask questions, or edit highlighted text in place.",
     "screenContext": {
       "title": "Screen Context",
       "description": "Attach a screenshot of your active screen to voice assistant commands.",
@@ -5411,7 +5668,7 @@
     },
     "prompt": {
       "title": "Assistant prompt",
-      "description": "The system prompt used when the wake word is detected. Falls back to the built-in default."
+      "description": "The system prompt used for inline voice assistant edits. Falls back to the built-in default."
     }
   },
   "agentMode": {
@@ -5594,6 +5851,40 @@
         "saved": "I saved my {{provider}} API key.",
         "done": "I'm done in Settings."
       }
+    },
+    "noteApproval": {
+      "createHeader": "Create “{{title}}” in {{space}}?",
+      "updateHeader": "Save changes to “{{title}}”?",
+      "audienceTeam": "Everyone in {{space}} can read this note.",
+      "audienceShared": "This note is shared with other people.",
+      "audienceUnknown": "Other people may be able to read this note.",
+      "folder": "Folder: {{folder}}",
+      "newFolder": "New folder: {{folder}}",
+      "createsFolder": "Saving also creates this folder.",
+      "fields": {
+        "title": "Title",
+        "content": "Notes",
+        "summary": "AI summary",
+        "folder": "Folder"
+      },
+      "empty": "(empty)",
+      "cleared": "This field will be emptied.",
+      "noChanges": "Nothing visible changes.",
+      "added": "Added:",
+      "removed": "Removed:",
+      "unchangedLines_one": "⋯ {{count}} unchanged line",
+      "unchangedLines_other": "⋯ {{count}} unchanged lines",
+      "create": "Create",
+      "save": "Save",
+      "saving": "Saving…",
+      "created": "Created in {{space}}.",
+      "saved": "Saved.",
+      "declinedCreate": "Cancelled. The note wasn't created.",
+      "declinedUpdate": "Cancelled. The note wasn't changed.",
+      "outdated": "Not saved. The note or its destination changed.",
+      "folderCreated": "The folder “{{folder}}” was created.",
+      "failed": "Couldn't save the note.",
+      "notSaved": "Nothing was saved."
     }
   },
   "agentWindow": {
@@ -5614,7 +5905,8 @@
       "transcriptionFailed": "Couldn't transcribe that",
       "micUnavailable": "Couldn't open the mic",
       "regenerateFailed": "Couldn't regenerate that answer",
-      "dictationActive": "Dictation is using the mic"
+      "dictationActive": "Dictation is using the mic",
+      "answerAgain": "Answer this question again"
     },
     "composer": {
       "placeholder": "Dictate or type your question…",
@@ -5689,6 +5981,7 @@
       "disconnectConfirm": "Disconnect {{email}}?",
       "disconnectDescription": "Meeting notes will no longer be recorded from this calendar.",
       "connectFailed": "Connection Failed",
+      "identityConflict": "This address is already connected on this device. Choose the original Microsoft account or disconnect its calendar in OpenWhispr first.",
       "connectFailedDescription": "Something went wrong while connecting Microsoft Calendar. Please try again."
     },
     "appleCalendar": {
@@ -5908,6 +6201,8 @@
         "addressHint": "Separate addresses with commas.",
         "invalidAddress": "{{address}} isn't a full email address like name@example.com.",
         "invalidAddressAnnouncement": "One of the addresses isn't a full email address.",
+        "mixedDirectionAddress": "Can't send to {{address}} from here: it mixes right-to-left and left-to-right text, so it may not appear as written. Use a different address.",
+        "mixedDirectionAddressAnnouncement": "One of the addresses mixes right-to-left and left-to-right text. Use a different address.",
         "sendsTo": "Sends to {{addresses}}",
         "missingTo": "Add at least one address to To.",
         "tooManyRecipients": "An email can go to at most {{max}} addresses, To and Cc together.",
@@ -6892,6 +7187,8 @@
     "noResponse": "Couldn't get a response from {{provider}}. Check your API key and connection.",
     "unknown": "{{provider}} returned an unexpected error.",
     "keyMissing": "No API key is set for {{provider}}. Add it in Settings → Language Model.",
+    "credentialChanged": "Your {{provider}} API key changed before transcription finished. Try again to use the new key.",
+    "settingsChanged": "Your transcription settings changed before transcription finished. Try again.",
     "selfHosted": {
       "authFailed": "Your server rejected the API key.",
       "accessDenied": "Your server denied access. The key may not include this model.",
@@ -6919,7 +7216,8 @@
     "details": {
       "provider": "Provider",
       "requestId": "Request ID"
-    }
+    },
+    "modelUnavailable": "{{provider}} can't use “{{model}}” on this account. It may require premium model access."
   },
   "toneStyle": {
     "title": "Tone & Style",

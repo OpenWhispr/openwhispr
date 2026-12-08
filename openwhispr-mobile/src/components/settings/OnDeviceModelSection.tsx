@@ -11,7 +11,9 @@ import { getPreferredTranscriptionLanguages } from '@/lib/transcriptionLanguage'
 import { pickLocalModel } from '@/lib/workflowModeSwitch';
 import { LocalTranscriptionService } from '@/services/transcription/LocalTranscriptionService';
 import {
+  PARAKEET_V3_LANGUAGES,
   localModelCoversLanguages,
+  localModelTakesPick,
   selectLocalEngine,
   type LocalEngineAvailability,
 } from '@/services/transcription/localEngine';
@@ -25,16 +27,23 @@ type Props = {
   lockedChoice?: boolean;
 };
 
+const automaticDescription = 'Best downloaded model for your languages.';
+
+function autoDetectNote(key: LocalModelKey, languages: string[]): string | undefined {
+  if (key !== 'parakeet-v3' || languages.length > 0) return undefined;
+  return `Auto-detect is limited to ${PARAKEET_V3_LANGUAGES.size} European languages.`;
+}
+
 function modelInUse(languages: string[], availability: LocalEngineAvailability): string {
   const choice = selectLocalEngine(languages, availability);
   if (choice.engine === 'none') return 'No model is downloaded yet.';
   const key: LocalModelKey =
     choice.engine === 'whisper' ? 'whisper-base' : `parakeet-${choice.version}`;
+
   // Automatic uses the only downloaded model even when it misses a language.
-  const missesLanguages = localModelCoversLanguages(key, languages)
-    ? ''
-    : " It doesn't cover your languages.";
-  return `Using ${LOCAL_MODEL_TITLES[key]}.${missesLanguages}`;
+  const summary = `Using ${LOCAL_MODEL_TITLES[key]}.`;
+  if (localModelCoversLanguages(key, languages)) return summary;
+  return `${summary} ${autoDetectNote(key, languages) ?? "It doesn't cover your languages."}`;
 }
 
 function radio(selected: boolean): { icon: string; mdIcon: 'CircleCheck' | 'Circle' } {
@@ -74,8 +83,7 @@ export function OnDeviceModelSection({
   const languages = getPreferredTranscriptionLanguages();
   const catalog = getLocalModelCatalog(languages, availability);
   const usable = (key: LocalModelKey): boolean =>
-    !!catalog.find((entry) => entry.key === key)?.downloaded &&
-    localModelCoversLanguages(key, languages);
+    !!catalog.find((entry) => entry.key === key)?.downloaded && localModelTakesPick(key, languages);
   // A pick that is deleted or misses a language runs as Automatic, so show it that way.
   const effectivePick = picked && usable(picked) ? picked : undefined;
 
@@ -85,7 +93,11 @@ export function OnDeviceModelSection({
         {...radio(!effectivePick)}
         iconStyle="line"
         title="Automatic"
-        description={`Best downloaded model for your languages. ${modelInUse(languages, availability)}`}
+        description={
+          effectivePick
+            ? automaticDescription
+            : `${automaticDescription} ${modelInUse(languages, availability)}`
+        }
         selected={!effectivePick}
         showChevron={false}
         onPress={lockedChoice ? undefined : () => pickLocalModel(scope, undefined)}
@@ -99,7 +111,7 @@ export function OnDeviceModelSection({
             title={entry.title}
             description={
               usable(entry.key)
-                ? entry.languagesNote
+                ? (autoDetectNote(entry.key, languages) ?? entry.languagesNote)
                 : `${entry.languagesNote} · Doesn't cover your languages`
             }
             descriptionAccessory={<ModelLanguagesButton model={entry.key} />}

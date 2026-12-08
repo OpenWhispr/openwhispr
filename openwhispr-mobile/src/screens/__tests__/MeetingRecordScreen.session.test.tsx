@@ -97,7 +97,10 @@ jest.mock('expo-router', () => ({
   useFocusEffect: (effect: () => (() => void) | void) =>
     require('react').useEffect(effect, [effect]),
 }));
-jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 0 }));
+jest.mock('expo-router/react-navigation', () => ({
+  useHeaderHeight: () => 0,
+  useNavigation: () => ({ getState: () => undefined }),
+}));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
@@ -135,7 +138,10 @@ jest.mock('@/lib/calendar/meetingSuggestions', () => ({
 }));
 const mockCalendarState = { accounts: [], load: jest.fn(async () => undefined) };
 jest.mock('@/store/useGoogleCalendarStore', () => ({
-  useGoogleCalendarStore: (selector: (state: unknown) => unknown) => selector(mockCalendarState),
+  useGoogleCalendarStore: Object.assign(
+    (selector: (state: unknown) => unknown) => selector(mockCalendarState),
+    { getState: () => mockCalendarState },
+  ),
 }));
 jest.mock('@/store/useAuthStore', () => {
   const state = { user: { id: 'member' } };

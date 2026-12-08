@@ -2,9 +2,10 @@ import { useState } from 'react';
 import type React from 'react';
 import { TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useHeaderHeight } from '@react-navigation/elements';
+import { useHeaderHeight } from 'expo-router/react-navigation';
 import { Text } from '@/components/ui/Text';
 import { Button } from '@/components/ui/Button';
+import { readableColumn } from '@/components/ui/readableColumn';
 import { iosColor } from '@/config/colors';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { MeetingTabs, type MeetingTab } from './MeetingTabs';
@@ -78,87 +79,89 @@ export function CloudMeetingRecording({
     keyboardHeight > 0 ? keyboardHeight + 12 : Math.max(insets.bottom + 16, 24);
 
   return (
-    <View className="flex-1 bg-systemBackground" style={{ paddingTop: headerHeight }}>
-      <View
-        className="mx-4 mt-1 flex-row items-center gap-3 rounded-[22px] border border-separator bg-secondarySystemGroupedBackground p-4 shadow-sm"
-        style={{ borderCurve: 'continuous' }}
-      >
+    <View className="flex-1 bg-systemBackground">
+      <View className="flex-1" style={[readableColumn, { paddingTop: headerHeight }]}>
         <View
-          testID="meeting-status-dot"
-          className={`h-2.5 w-2.5 rounded-full ${isCloudMeetingRecordingAudio(status, captureStarted) ? 'bg-systemRed' : 'bg-tertiaryLabel'}`}
-        />
-        <View>
-          <Text className="text-[12px] font-semibold tracking-wide text-secondaryLabel">
-            {STATUS_LABEL[status]}
-          </Text>
-          <Text
-            className="text-[26px] font-semibold leading-none text-label"
-            style={{ fontVariant: ['tabular-nums'] }}
-          >
-            {formatClock(capturedSeconds)}
-          </Text>
-        </View>
-      </View>
-      {status === 'error' && !startFailed ? (
-        <Text className="mx-4 mt-2 text-[13px] text-systemRed">
-          {withReason(error, 'Recording has stopped.')}
-        </Text>
-      ) : null}
-      {status === 'recording-only' ? (
-        <Text className="mx-4 mt-2 text-[13px] text-systemOrange">
-          {withReason(
-            error,
-            'Live transcription stopped. Still recording, so the rest can be transcribed after the meeting.',
-          )}
-        </Text>
-      ) : null}
-      {status === 'interrupted' ? (
-        <Text className="mx-4 mt-2 text-[13px] text-systemRed">
-          The microphone was interrupted. Trying to resume…
-        </Text>
-      ) : null}
-      {status === 'reconnecting' ? (
-        <Text className="mx-4 mt-2 text-[13px] text-systemOrange">
-          {recording
-            ? "Connection lost. Still recording — this part will be transcribed when you're back online."
-            : "Connection lost. Reconnecting… speech isn't being transcribed right now."}
-        </Text>
-      ) : null}
-
-      <View className="mx-4 mt-3.5">
-        <MeetingTabs active={tab} onChange={setTab} />
-      </View>
-
-      <View className="flex-1 px-4 pb-2 pt-4">
-        {tab === 'notes' ? (
+          className="mx-4 mt-1 flex-row items-center gap-3 rounded-[22px] border border-separator bg-secondarySystemGroupedBackground p-4 shadow-sm"
+          style={{ borderCurve: 'continuous' }}
+        >
           <View
-            className="flex-1 rounded-[22px] border border-separator bg-secondarySystemGroupedBackground p-4 shadow-sm"
-            style={{ borderCurve: 'continuous' }}
-          >
-            <View className="mb-2 flex-row items-center justify-between">
-              <Text className="text-[15px] font-semibold text-label">Meeting notes</Text>
-              <Text className="text-[12px] font-medium text-tertiaryLabel">Draft</Text>
-            </View>
-            <TextInput
-              testID="meeting-raw-notes"
-              value={rawNotes}
-              onChangeText={onChangeRawNotes}
-              placeholder="Jot decisions, follow-ups, or context while recording..."
-              placeholderTextColor={iosColor('tertiaryLabel')}
-              multiline
-              textAlignVertical="top"
-              className="flex-1 text-[16px] leading-6 text-label"
-            />
+            testID="meeting-status-dot"
+            className={`h-2.5 w-2.5 rounded-full ${isCloudMeetingRecordingAudio(status, captureStarted) ? 'bg-systemRed' : 'bg-tertiaryLabel'}`}
+          />
+          <View>
+            <Text className="text-[12px] font-semibold tracking-wide text-secondaryLabel">
+              {STATUS_LABEL[status]}
+            </Text>
+            <Text
+              className="text-[26px] font-semibold leading-none text-label"
+              style={{ fontVariant: ['tabular-nums'] }}
+            >
+              {formatClock(capturedSeconds)}
+            </Text>
           </View>
-        ) : (
-          <LiveTranscriptList utterances={utterances} partialText={partialText} />
-        )}
-      </View>
+        </View>
+        {status === 'error' && !startFailed ? (
+          <Text className="mx-4 mt-2 text-[13px] text-systemRed">
+            {withReason(error, 'Recording has stopped.')}
+          </Text>
+        ) : null}
+        {status === 'recording-only' ? (
+          <Text className="mx-4 mt-2 text-[13px] text-systemOrange">
+            {withReason(
+              error,
+              'Live transcription stopped. Still recording, so the rest can be transcribed after the meeting.',
+            )}
+          </Text>
+        ) : null}
+        {status === 'interrupted' ? (
+          <Text className="mx-4 mt-2 text-[13px] text-systemRed">
+            The microphone was interrupted. Trying to resume…
+          </Text>
+        ) : null}
+        {status === 'reconnecting' ? (
+          <Text className="mx-4 mt-2 text-[13px] text-systemOrange">
+            {recording
+              ? "Connection lost. Still recording — this part will be transcribed when you're back online."
+              : "Connection lost. Reconnecting… speech isn't being transcribed right now."}
+          </Text>
+        ) : null}
 
-      <View className="px-4 pt-2" style={{ paddingBottom: footerBottomPadding }}>
-        <Button testID="meeting-stop" variant="destructive" size="lg" onPress={onStop}>
-          Stop
-        </Button>
+        <View className="mx-4 mt-3.5">
+          <MeetingTabs active={tab} onChange={setTab} />
+        </View>
+
+        <View className="flex-1 px-4 pb-2 pt-4">
+          {tab === 'notes' ? (
+            <View
+              className="flex-1 rounded-[22px] border border-separator bg-secondarySystemGroupedBackground p-4 shadow-sm"
+              style={{ borderCurve: 'continuous' }}
+            >
+              <View className="mb-2 flex-row items-center justify-between">
+                <Text className="text-[15px] font-semibold text-label">Meeting notes</Text>
+                <Text className="text-[12px] font-medium text-tertiaryLabel">Draft</Text>
+              </View>
+              <TextInput
+                testID="meeting-raw-notes"
+                value={rawNotes}
+                onChangeText={onChangeRawNotes}
+                placeholder="Jot decisions, follow-ups, or context while recording..."
+                placeholderTextColor={iosColor('tertiaryLabel')}
+                multiline
+                textAlignVertical="top"
+                className="flex-1 text-[16px] leading-6 text-label"
+              />
+            </View>
+          ) : (
+            <LiveTranscriptList utterances={utterances} partialText={partialText} />
+          )}
+        </View>
+
+        <View className="px-4 pt-2" style={{ paddingBottom: footerBottomPadding }}>
+          <Button testID="meeting-stop" variant="destructive" size="lg" onPress={onStop}>
+            Stop
+          </Button>
+        </View>
       </View>
     </View>
   );

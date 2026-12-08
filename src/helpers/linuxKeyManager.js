@@ -1,4 +1,4 @@
-const { spawn } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 const path = require("path");
 const EventEmitter = require("events");
 const fs = require("fs");
@@ -10,11 +10,148 @@ const INPUT_SYSFS_DIR = "/sys/class/input";
 const EV_KEY = 1n;
 const KEY_A = 30n;
 
-// is_keyboard_device() in linux-key-listener.c, read from sysfs, where the kernel
-// prints the capability bitmaps its ioctl returns: hex words, most significant
-// first, so the bits wanted here sit in the last word (BigInt, since a 64-bit
-// word overflows a double). When sysfs cannot say, as in a sandbox without /sys,
-// the node counts as a keyboard rather than refuse a hotkey it may serve.
+// linux-key-listener.c exits with this when the hotkey names a key it can't
+// watch. It would refuse again, so the key is not started again.
+const UNRECOGNIZED_KEY_EXIT_CODE = 2;
+const INPUT_ACCESS_DENIED_EXIT_CODE = 3;
+
+// Mirrors parse_hotkey() and KEY_NAMES[] in resources/linux-key-listener.c so
+// checkAvailability(hotkey) refuses unrecognized hotkeys synchronously on the
+// first attempt even when all /dev/input nodes are readable.
+const MAX_HOTKEY_BYTES = 255;
+
+const LISTENER_MODIFIERS = new Set([
+  "commandorcontrol",
+  "control",
+  "ctrl",
+  "cmdorctrl",
+  "alt",
+  "option",
+  "shift",
+  "super",
+  "meta",
+  "win",
+  "command",
+  "cmd",
+  "rightalt",
+  "rightoption",
+  "rightcontrol",
+  "rightctrl",
+  "rightshift",
+  "rightsuper",
+  "rightwin",
+  "rightmeta",
+  "rightcommand",
+  "rightcmd",
+]);
+
+const LISTENER_KEY_NAMES = new Set([
+  "f1",
+  "f2",
+  "f3",
+  "f4",
+  "f5",
+  "f6",
+  "f7",
+  "f8",
+  "f9",
+  "f10",
+  "f11",
+  "f12",
+  "f13",
+  "f14",
+  "f15",
+  "f16",
+  "f17",
+  "f18",
+  "f19",
+  "f20",
+  "f21",
+  "f22",
+  "f23",
+  "f24",
+  "space",
+  "escape",
+  "esc",
+  "tab",
+  "enter",
+  "return",
+  "backspace",
+  "delete",
+  "del",
+  "insert",
+  "ins",
+  "home",
+  "end",
+  "pageup",
+  "pagedown",
+  "up",
+  "arrowup",
+  "down",
+  "arrowdown",
+  "left",
+  "arrowleft",
+  "right",
+  "arrowright",
+  "pause",
+  "printscreen",
+  "print",
+  "scrolllock",
+  "numlock",
+  "capslock",
+  "backquote",
+  "num0",
+  "num1",
+  "num2",
+  "num3",
+  "num4",
+  "num5",
+  "num6",
+  "num7",
+  "num8",
+  "num9",
+  "numdec",
+  "numadd",
+  "numsub",
+  "nummult",
+  "numdiv",
+  "mediaplaypause",
+  "mediastop",
+  "medianexttrack",
+  "mediaprevioustrack",
+  "volumeup",
+  "volumedown",
+  "volumemute",
+]);
+
+const SINGLE_CHAR_KEY_PATTERN = /^[a-z0-9`\-=[\]\\;',./]$/i;
+
+function isRecognizedHotkey(hotkey) {
+  if (typeof hotkey !== "string" || hotkey.length === 0) return false;
+  if (Buffer.byteLength(hotkey, "utf8") > MAX_HOTKEY_BYTES) return false;
+
+  let hasTargetKey = false;
+  for (const rawPart of hotkey.split("+")) {
+    const token = rawPart.replace(/^ +| +$/g, "");
+    if (!token) return false;
+    const lowered = token.toLowerCase();
+    if (LISTENER_MODIFIERS.has(lowered)) continue;
+    if (LISTENER_KEY_NAMES.has(lowered) || SINGLE_CHAR_KEY_PATTERN.test(token)) {
+      if (hasTargetKey) return false;
+      hasTargetKey = true;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+// The keyboard test of watches_device_keys() in linux-key-listener.c, read from
+// sysfs, where the kernel prints the capability bitmaps its ioctl returns: hex
+// words, most significant first, so the bits wanted here sit in the last word
+// (BigInt, since a 64-bit word overflows a double). When sysfs cannot say, as
+// in a sandbox without /sys, the node counts as a keyboard rather than refuse a
+// hotkey it may serve.
 function couldBeKeyboard(device) {
   const capabilities = path.join(INPUT_SYSFS_DIR, device, "device", "capabilities");
   const hasBit = (bitmap, bit) => {
@@ -41,6 +178,7 @@ class LinuxKeyManager extends EventEmitter {
     this.hasReportedError = false;
     this.hasReportedUnavailable = false;
     this.listeners = new Map(); // key string -> { child }
+    this.unrecognizedKeys = new Set();
   }
 
   /**
@@ -67,7 +205,9 @@ class LinuxKeyManager extends EventEmitter {
     }
 
     for (const key of desired) {
-      if (!this.listeners.has(key)) this._startKey(key, listenerPath);
+      if (!this.listeners.has(key) && !this.unrecognizedKeys.has(key)) {
+        this._startKey(key, listenerPath);
+      }
     }
   }
 
@@ -125,6 +265,14 @@ class LinuxKeyManager extends EventEmitter {
       // reports only unexpected exits — including signal crashes, where code is null.
       const wasTracked = this.listeners.get(key) === entry;
       if (wasTracked) this._stopKey(key);
+      if (wasTracked && code === UNRECOGNIZED_KEY_EXIT_CODE) {
+        this.unrecognizedKeys.add(key);
+        debugLogger.warn("[LinuxKeyManager] Listener doesn't recognize a key in the hotkey", {
+          key,
+        });
+        this.emit("unrecognized-key", key);
+        return;
+      }
       if (wasTracked && (code || signal)) {
         this.reportError(
           new Error(
@@ -179,18 +327,21 @@ class LinuxKeyManager extends EventEmitter {
 
   /**
    * Whether the listener could actually run right now: binary present and a
-   * readable keyboard among the /dev/input/event* nodes. Mirrors the C
-   * listener's own rule — it keeps only keyboards and prints NO_PERMISSION only
-   * when it kept none AND at least one node returned EACCES, so an event-less
-   * /dev/input is not a failure there (it waits for hotplug) and must not be
-   * one here. Any other readable node proves nothing: systemd grants the
-   * session user every joystick.
+   * readable keyboard or device that supplies the requested key. An empty
+   * /dev/input is fine because the listener waits for hotplug. A readable
+   * non-keyboard node might be a media remote or an unrelated joystick.
    * Callers ask at registration time, because a hotkey only this listener can
-   * serve must not report success when the listener cannot run.
-   * @returns {{available: true} | {available: false, reason: "binary_missing" | "input_access_denied" | "input_devices_unavailable"}}
+   * serve must not report success when the listener cannot run. Given a
+   * hotkey, it also answers whether the listener refused that hotkey.
+   * @param {string} [hotkey]
+   * @returns {{available: true} | {available: false, reason: "binary_missing" | "unrecognized_key" | "input_access_denied" | "input_devices_unavailable"}}
    */
-  checkAvailability() {
-    if (!this.resolveListenerBinary()) return { available: false, reason: "binary_missing" };
+  checkAvailability(hotkey) {
+    const listenerPath = this.resolveListenerBinary();
+    if (!listenerPath) return { available: false, reason: "binary_missing" };
+    if (hotkey && this.unrecognizedKeys.has(hotkey)) {
+      return { available: false, reason: "unrecognized_key" };
+    }
 
     let devices;
     try {
@@ -206,6 +357,7 @@ class LinuxKeyManager extends EventEmitter {
     }
 
     let denied = false;
+    let readable = false;
     for (const device of devices) {
       try {
         fs.accessSync(path.join(INPUT_DIR, device), fs.constants.R_OK);
@@ -213,10 +365,32 @@ class LinuxKeyManager extends EventEmitter {
         denied = true;
         continue;
       }
-      if (couldBeKeyboard(device)) return { available: true };
+      readable = true;
+      if (!hotkey && couldBeKeyboard(device)) return { available: true };
     }
 
-    return denied ? { available: false, reason: "input_access_denied" } : { available: true };
+    if (!denied) {
+      if (hotkey && !isRecognizedHotkey(hotkey)) {
+        return { available: false, reason: "unrecognized_key" };
+      }
+      return { available: true };
+    }
+    if (hotkey && readable) {
+      // In a mixed-permission setup the readable node could supply the whole
+      // chord, just its modifiers, or unrelated gamepad buttons.
+      const { status } = spawnSync(listenerPath, ["--check", hotkey], {
+        stdio: "ignore",
+        timeout: 1000,
+      });
+      if (status === 0) return { available: true };
+      if (status === UNRECOGNIZED_KEY_EXIT_CODE) {
+        return { available: false, reason: "unrecognized_key" };
+      }
+      if (status !== INPUT_ACCESS_DENIED_EXIT_CODE) {
+        return { available: false, reason: "input_devices_unavailable" };
+      }
+    }
+    return { available: false, reason: "input_access_denied" };
   }
 
   reportError(error) {
@@ -281,5 +455,7 @@ class LinuxKeyManager extends EventEmitter {
     return null;
   }
 }
+
+LinuxKeyManager.isRecognizedHotkey = isRecognizedHotkey;
 
 module.exports = LinuxKeyManager;

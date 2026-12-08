@@ -58,6 +58,11 @@ interface ToolRegistrySettings {
   vocabulary?: DictionaryActions & SnippetActions;
   /** Present only when connectors are available (signed in, paid, policy allows). */
   connectors?: ConnectorToolSettings;
+  /**
+   * The chat shows note cards, so the note tools may write a note other people read once the
+   * user approves it there. Off, they never write one.
+   */
+  noteApprovals?: boolean;
   /** Leaves out update_note, for a turn that must not change any note. */
   keepNotesUnchanged?: boolean;
   /** Present only on surfaces that can show interactions (questions, connect cards). */
@@ -79,6 +84,7 @@ export function createToolRegistry(settings: ToolRegistrySettings): ToolRegistry
     privateWorkspaceId: settings.privateWorkspaceId,
     privateCreationAllowed: settings.privateCreationAllowed,
     openNoteId: settings.openNoteId,
+    askApproval: settings.noteApprovals === true,
   };
   registry.register(
     createSearchNotesTool({

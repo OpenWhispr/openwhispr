@@ -53,6 +53,16 @@ jest.mock('@/store/useNotesStore', () => ({
       deleteAllVoiceProfiles: jest.fn(async () => undefined),
     }),
 }));
+const mockTranscriptStoreState = {
+  transcripts: [],
+  isLoaded: true,
+  error: null,
+  loadTranscripts: jest.fn(async () => undefined),
+  clearTranscripts: jest.fn(async () => undefined),
+};
+jest.mock('@/store/useTranscriptStore', () => ({
+  useTranscriptStore: (selector: (state: unknown) => unknown) => selector(mockTranscriptStoreState),
+}));
 jest.mock('@/lib/alerts', () => ({ confirmDestructive: jest.fn() }));
 
 import { DictationAgentScreen } from '../DictationAgentScreen';

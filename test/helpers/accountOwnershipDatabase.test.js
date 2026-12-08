@@ -15,6 +15,8 @@ function createDatabaseManager() {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`
     PRAGMA foreign_keys = ON;
+    CREATE TABLE google_calendar_tokens (account_id TEXT, google_email TEXT);
+    CREATE TABLE microsoft_calendar_tokens (account_id TEXT, microsoft_email TEXT);
     CREATE TABLE spaces (
       id INTEGER PRIMARY KEY,
       client_space_id TEXT,
@@ -418,6 +420,50 @@ test("account deletion refuses to target an account outside the active scope", (
   manager.setActiveAccountId("account-a");
 
   assert.throws(() => manager.deleteAccountData("account-b"), /active account scope/);
+  assert.throws(
+    () => manager.deleteAccountData("account-b", { remoteDeletionConfirmed: true }),
+    /active account scope/
+  );
+});
+
+test("confirmed deletion after sign-out preserves other accounts and shared legacy rows", (t) => {
+  const { manager, sqlite } = createDatabaseManager();
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    ALTER TABLE transcriptions ADD COLUMN legacy_unattributed INTEGER NOT NULL DEFAULT 0;
+    INSERT INTO transcriptions (id, text, account_id, legacy_unattributed) VALUES
+      (1, 'legacy', NULL, 1), (2, 'a', 'account-a', 0), (3, 'b', 'account-b', 0);
+    INSERT INTO notes (id, title, content, space_id, account_id)
+      VALUES (1, 'Personal A', '', 4, 'account-a');
+  `);
+  const confirmedOwner = { account_id: "account-a", remoteDeletionConfirmed: true };
+  manager.setActiveAccountId("account-b");
+  assert.deepEqual(manager.getNotesForMirrorDeletion(confirmedOwner), []);
+  manager.setActiveAccountId("account-a");
+  manager.setActiveAccountId(null);
+  assert.throws(() => manager.deleteAccountData("account-a"), /active account scope/);
+  assert.deepEqual(manager.getNotesForMirrorDeletion({ account_id: "account-a" }), []);
+  assert.deepEqual(
+    manager.getNotesForMirrorDeletion({ space_id: 4, remoteDeletionConfirmed: true }),
+    []
+  );
+  assert.deepEqual(
+    manager.getNotesForMirrorDeletion(confirmedOwner).map((note) => note.id),
+    [1]
+  );
+
+  const result = manager.deleteAccountData("account-a", { remoteDeletionConfirmed: true });
+  assert.equal(manager.activeAccountId, null);
+  assert.deepEqual(result.deletedNoteIds, [1]);
+  assert.equal(sqlite.prepare("SELECT id FROM notes WHERE id = 1").get(), undefined);
+  assert.deepEqual(result.deletedTranscriptionIds, [2]);
+  assert.deepEqual(
+    sqlite
+      .prepare("SELECT text FROM transcriptions ORDER BY id")
+      .all()
+      .map((row) => row.text),
+    ["legacy", "b"]
+  );
 });
 
 test("revoking one local account preserves a workspace used by another account", (t) => {

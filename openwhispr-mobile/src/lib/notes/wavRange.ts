@@ -4,6 +4,18 @@ import type { AudioWindow } from '../../services/transcription/realtimeReconnect
 
 export const WAV_HEADER_BYTES = 44;
 
+/**
+ * A stopped recorder can leave an empty header. Remove it so launch repair won't
+ * reattach it. A failed read must never be taken as proof that audio is missing.
+ */
+export async function discardEmptyRecording(uri: string): Promise<boolean> {
+  const info = await FileSystem.getInfoAsync(uri);
+  if (!info.exists) return true;
+  if (typeof info.size !== 'number' || info.size > WAV_HEADER_BYTES) return false;
+  await FileSystem.deleteAsync(uri, { idempotent: true });
+  return true;
+}
+
 const SAMPLE_RATE = 16_000;
 const BYTES_PER_SAMPLE = 2;
 const BYTES_PER_SECOND = SAMPLE_RATE * BYTES_PER_SAMPLE;

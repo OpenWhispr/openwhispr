@@ -60,6 +60,7 @@ async function createRouterHarness(t, initialStorage = {}) {
       "/stores/policyStore": `
         export const usePolicyStore = (selector) => selector(globalThis.__appRouterOnboardingTest.policy);
         usePolicyStore.getState = () => ({ bootstrap: async () => {} });
+        usePolicyStore.subscribe = () => () => {};
       `,
       "/stores/settingsStore": `
         export const useSettingsStore = {

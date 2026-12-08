@@ -80,6 +80,8 @@ export function useContainerChat({
     setMessages: persistence.setMessages,
     noteContext: containerContext,
     searchScope,
+    // Its cards ask before the assistant writes a teamspace note, as in the note chat.
+    allowNoteApprovals: true,
     onStreamComplete: persistence.saveAssistantMessage,
     claimConversation: persistence.claimConversation,
   });

@@ -23,9 +23,9 @@ import { PillButton } from "./BillingUi";
 import { formatBillingDate } from "./billingFormat";
 
 const PREFIX = "settingsPage.billing.addSeats.";
-const SURFACE = "overflow-hidden rounded-xl bg-surface-3";
+const SURFACE = "overflow-hidden rounded-xl bg-surface-tertiary";
 const STEP_BUTTON =
-  "h-7 w-8 rounded-full bg-surface-raised text-sm text-muted-foreground disabled:opacity-40";
+  "h-7 w-8 rounded-full bg-surface-primary text-sm text-secondary transition-colors hover:bg-surface-secondary dark:bg-text-primary/10 dark:hover:bg-text-primary/15 disabled:opacity-40";
 const SEAT_PREVIEW_DEBOUNCE_MS = 300;
 
 interface Props {
@@ -315,7 +315,7 @@ export function AddSeatsDialog({
     >
       <DialogContent
         hideCloseButton={adding}
-        className="w-[calc(100%-2rem)] max-w-[440px] max-h-[90vh] overflow-y-auto gap-4 bg-surface-1 p-5 dark:bg-surface-1"
+        className="w-[calc(100%-2rem)] max-w-[440px] max-h-[90vh] overflow-y-auto gap-4 bg-surface-secondary p-5"
         onOpenAutoFocus={(event) => {
           if (slider.current && !slider.current.disabled) {
             event.preventDefault();
@@ -335,7 +335,7 @@ export function AddSeatsDialog({
         </DialogHeader>
         <section className={SURFACE + " p-3"}>
           <div className="mb-3 flex items-center justify-between gap-3">
-            <label htmlFor="billing-seats-delta" className="text-xs text-muted-foreground">
+            <label htmlFor="billing-seats-delta" className="text-xs text-secondary">
               {t(PREFIX + "quantity")}
             </label>
             <div className="flex items-center gap-2">
@@ -363,10 +363,10 @@ export function AddSeatsDialog({
           <div className="relative flex h-6 items-center">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 h-1.5 rounded-full bg-surface-1 forced-colors:hidden"
+              className="pointer-events-none absolute inset-x-0 h-1.5 rounded-full bg-surface-secondary forced-colors:hidden"
             >
               <span
-                className="absolute inset-y-0 start-0 rounded-full bg-primary"
+                className="absolute inset-y-0 start-0 rounded-full bg-brand-solid"
                 style={{ width: `${maxDelta ? (delta / maxDelta) * 100 : 0}%` }}
               />
               <div className="absolute inset-x-2 inset-y-0">
@@ -375,7 +375,7 @@ export function AddSeatsDialog({
                   .map((tick) => (
                     <span
                       key={tick}
-                      className="absolute top-1/2 size-0.5 -translate-y-1/2 rounded-full bg-muted-foreground"
+                      className="absolute top-1/2 size-0.5 -translate-y-1/2 rounded-full bg-text-secondary"
                       style={{ insetInlineStart: `${(tick / maxDelta) * 100}%` }}
                     />
                   ))}
@@ -391,10 +391,10 @@ export function AddSeatsDialog({
               value={delta}
               disabled={quantityLocked || maxDelta === 0}
               onChange={(event) => select(event.currentTarget.valueAsNumber)}
-              className="input-inline billing-seat-range relative h-full w-full rounded-full accent-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+              className="input-inline billing-seat-range relative h-full w-full rounded-full accent-brand-solid focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus"
             />
           </div>
-          <div aria-hidden="true" className="relative mx-2 h-4 text-xs text-muted-foreground">
+          <div aria-hidden="true" className="relative mx-2 h-4 text-xs text-secondary">
             {ticks.map((tick) => (
               <span
                 key={tick}
@@ -407,9 +407,9 @@ export function AddSeatsDialog({
           </div>
         </section>
         <div className={SURFACE}>
-          <table className="w-full border-collapse text-sm text-muted-foreground tabular-nums">
+          <table className="w-full border-collapse text-sm text-secondary tabular-nums">
             <thead>
-              <tr className="h-9 border-b border-border-subtle text-xs [&>th]:font-medium">
+              <tr className="h-9 border-b border-default text-xs [&>th]:font-medium">
                 <td />
                 <th scope="col" className="text-end">
                   {t(PREFIX + "now")}
@@ -421,7 +421,7 @@ export function AddSeatsDialog({
             </thead>
             <tbody>
               {model.rows.map((row) => (
-                <tr key={row.kind} className="h-11 border-b border-border-subtle last:border-0">
+                <tr key={row.kind} className="h-11 border-b border-default last:border-0">
                   <th scope="row" className="ps-3.5 text-start text-xs font-normal">
                     {t(PREFIX + row.kind)}
                   </th>
@@ -429,7 +429,7 @@ export function AddSeatsDialog({
                   <td
                     className={
                       row.after !== row.now
-                        ? "pe-3.5 text-end font-semibold text-foreground"
+                        ? "pe-3.5 text-end font-semibold text-primary"
                         : "pe-3.5 text-end"
                     }
                   >
@@ -443,14 +443,14 @@ export function AddSeatsDialog({
         {priceRows.length > 0 && (
           <dl
             aria-busy={pending || undefined}
-            className={SURFACE + " divide-y divide-border-subtle text-sm"}
+            className={SURFACE + " divide-y divide-default text-sm"}
           >
             {priceRows.map(({ label, value }) => (
               <div
                 key={label}
                 className="flex min-h-11 items-center justify-between gap-2 px-3.5 py-2"
               >
-                <dt className="text-xs text-muted-foreground">{label}</dt>
+                <dt className="text-xs text-secondary">{label}</dt>
                 <dd className="text-end">
                   <bdi>{value ?? "—"}</bdi>
                 </dd>

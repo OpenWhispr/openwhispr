@@ -17,6 +17,9 @@ final class TypingLexicon {
   private let nodes: UnsafeRawPointer
   private let pairOffsets: UnsafePointer<UInt32>
   private let pairs: UnsafePointer<UInt32>
+  /// The file's words are filed under their letters without accents (version 2: Spanish,
+  /// French), so "ete" finds "été".
+  let foldsAccents: Bool
 
   /// How much a word pair counts against the word's own frequency.
   static let pairWeight = 0.7
@@ -26,8 +29,9 @@ final class TypingLexicon {
     self.data = data
     base = data.bytes
     let header = base.assumingMemoryBound(to: UInt32.self)
-    // "OWLX", version 1.
-    guard header[0] == 0x584C_574F, header[1] == 1 else { return nil }
+    // "OWLX"; version 2 folds accents out of the keys.
+    guard header[0] == 0x584C_574F, header[1] == 1 || header[1] == 2 else { return nil }
+    foldsAccents = header[1] == 2
     wordCount = Int(header[2])
     nodeCount = Int(header[3])
     let offsets = (0..<6).map { Int(header[5 + $0]) }
@@ -50,14 +54,53 @@ final class TypingLexicon {
     madvise(UnsafeMutableRawPointer(mutating: base), data.length, MADV_WILLNEED) == 0
   }
 
-  /// A word's key: lower case, apostrophes dropped ("Don't" → "dont").
-  static func key(of word: String) -> [UInt16] {
+  /// A word's key: lower case, apostrophes dropped ("Don't" → "dont"). With `folding`, accents
+  /// go too ("Été" → "ete", "cœur" → "coeur"); ñ stays, a letter of its own with its own key.
+  static func key(of word: String, folding: Bool = false) -> [UInt16] {
+    let lowered = word.lowercased()
+    let source = lowered.utf16.contains(where: { $0 >= 0x0300 && $0 <= 0x036F })
+      ? lowered.precomposedStringWithCanonicalMapping : lowered
     var key: [UInt16] = []
-    key.reserveCapacity(word.utf16.count)
-    for unit in word.lowercased().utf16 where unit != 0x27 && unit != 0x2019 {
-      key.append(unit)
+    key.reserveCapacity(source.utf16.count)
+    for unit in source.utf16 where unit != 0x27 && unit != 0x2019 {
+      guard folding, unit >= 0xE0 else {
+        key.append(unit)
+        continue
+      }
+      switch unit {
+      case 0xE6: key += [0x61, 0x65]  // æ
+      case 0x153: key += [0x6F, 0x65]  // œ
+      default: key.append(TypingLexicon.unaccented(unit))
+      }
     }
     return key
+  }
+
+  /// The key this word list files a word under.
+  func key(of word: String) -> [UInt16] { TypingLexicon.key(of: word, folding: foldsAccents) }
+
+  /// Whether a word has letters its key in this word list writes differently.
+  func hasAccents(_ word: String) -> Bool {
+    foldsAccents && TypingLexicon.key(of: word) != key(of: word)
+  }
+
+  /// Whether a lower-cased NFC UTF-16 unit is folded out of keys when `foldsAccents` is true.
+  static func isFolded(_ unit: UInt16) -> Bool {
+    unit == 0xE6 || unit == 0x153 || (unit >= 0xE0 && unaccented(unit) != unit)
+  }
+
+  /// Kept in step with FOLD in tools/build-lexicon.py.
+  private static func unaccented(_ unit: UInt16) -> UInt16 {
+    switch unit {
+    case 0xE0...0xE5: return 0x61  // à á â ã ä å
+    case 0xE7: return 0x63  // ç
+    case 0xE8...0xEB: return 0x65  // è é ê ë
+    case 0xEC...0xEF: return 0x69  // ì í î ï
+    case 0xF2...0xF6: return 0x6F  // ò ó ô õ ö
+    case 0xF9...0xFC: return 0x75  // ù ú û ü
+    case 0xFD, 0xFF: return 0x79  // ý ÿ
+    default: return unit
+    }
   }
 
   // MARK: Words
@@ -130,7 +173,7 @@ final class TypingLexicon {
 
   /// The id of a word as written, else of the most frequent word with its key.
   func id(of word: String) -> Int? {
-    let candidates = ids(forKey: TypingLexicon.key(of: word))
+    let candidates = ids(forKey: key(of: word))
     guard !candidates.isEmpty else { return nil }
     for id in candidates where self.word(id) == word { return id }
     return candidates.lowerBound

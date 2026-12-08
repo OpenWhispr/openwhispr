@@ -1,7 +1,60 @@
+import { ZOOM_SCRIBE_SINGLE_LANGUAGE_MODELS } from "../helpers/zoomScribeProtocol.js";
+
 // Speech-to-text providers the app ships before model-registry/ lists them. The app keeps
 // only the providers its bundled catalog has, so these join that catalog here. Once
 // model-registry/ lists one, remove it below.
 const APP_TRANSCRIPTION_PROVIDERS = [
+  {
+    id: "zoom",
+    name: "Zoom Scribe",
+    baseUrl: "https://api.zoom.us/v2/aiservices/scribe",
+    defaultModel: "zoom-scribe-multilingual",
+    models: [
+      {
+        id: "zoom-scribe-multilingual",
+        name: "Zoom Scribe Multilingual",
+        description: "Realtime and file transcription, 10 languages with auto-detect",
+        descriptionKey: "models.descriptions.transcription.zoom_scribe_multilingual",
+        streaming: true,
+      },
+      ...Object.keys(ZOOM_SCRIBE_SINGLE_LANGUAGE_MODELS).map((id) => ({
+        id,
+        name: "Zoom Scribe",
+        description: "Single-language realtime and file transcription",
+        descriptionKey: "models.descriptions.transcription.zoom_scribe_single_language",
+        streaming: true,
+      })),
+      {
+        id: "zoom-scribe-en-pro",
+        name: "Zoom Scribe English Pro",
+        description: "Highest accuracy English, requires Zoom Scribe premium model access",
+        descriptionKey: "models.descriptions.transcription.zoom_scribe_en_pro",
+        streaming: true,
+      },
+    ],
+  },
+  {
+    id: "sarvam",
+    name: "Sarvam AI",
+    baseUrl: "https://api.sarvam.ai",
+    defaultModel: "saaras:v4",
+    models: [
+      {
+        id: "saaras:v4",
+        name: "Saaras v4",
+        streaming: true,
+        description: "22 Indian languages, global English and dictionary hints",
+        descriptionKey: "models.descriptions.transcription.sarvam_v4",
+      },
+      {
+        id: "saaras:v3",
+        name: "Saaras v3",
+        streaming: true,
+        description: "22 Indian languages and Indian English",
+        descriptionKey: "models.descriptions.transcription.sarvam_v3",
+      },
+    ],
+  },
   {
     id: "elevenlabs",
     name: "ElevenLabs",
@@ -30,6 +83,26 @@ const APP_TRANSCRIPTION_PROVIDERS = [
         description: "Live transcription for note recording",
         descriptionKey: "models.descriptions.transcription.elevenlabs_scribe_v3_live",
         streaming: true,
+      },
+    ],
+  },
+  {
+    id: "cohere",
+    name: "Cohere",
+    baseUrl: "https://api.cohere.com/v2",
+    defaultModel: "transcribe-2.0",
+    models: [
+      {
+        id: "transcribe-2.0",
+        name: "Transcribe 2",
+        description: "High-accuracy multilingual transcription (14 languages, auto-detect)",
+        descriptionKey: "models.descriptions.transcription.cohere_transcribe_2_0",
+      },
+      {
+        id: "transcribe-2.0-nano",
+        name: "Transcribe 2 Nano",
+        description: "Fast, lightweight multilingual transcription (14 languages, auto-detect)",
+        descriptionKey: "models.descriptions.transcription.cohere_transcribe_2_0_nano",
       },
     ],
   },

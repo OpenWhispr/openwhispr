@@ -231,6 +231,64 @@ test("network boundary blocks direct renderer, public, WebSocket and credentiale
   );
 });
 
+test("required sign-in permits a path-prefixed auth server base path on control origins", () => {
+  const { getAuthBasePath } = require("../../src/helpers/authSessionUrl");
+  const signIn = {
+    deviceReady: true,
+    deviceManaged: true,
+    success: false,
+    status: "error",
+    code: "POLICY_SIGN_IN_REQUIRED",
+  };
+  const origins = ["https://auth.example"];
+  const authBasePath = getAuthBasePath("https://auth.example/tenant/api/auth/");
+  assert.equal(authBasePath, "/tenant/api/auth");
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      signIn,
+      "https://auth.example/tenant/api/auth/get-session",
+      origins,
+      authBasePath
+    ),
+    true
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      signIn,
+      "https://auth.example/api/auth/get-session",
+      origins,
+      authBasePath
+    ),
+    true
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      signIn,
+      "https://auth.example/tenant/api/auth-other/get-session",
+      origins,
+      authBasePath
+    ),
+    false
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(signIn, "https://auth.example/api/reason", origins, authBasePath),
+    false
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      signIn,
+      "https://other.example/tenant/api/auth/get-session",
+      origins,
+      authBasePath
+    ),
+    false
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(signIn, "https://auth.example/api/reason", origins, "/"),
+    false
+  );
+});
+
 test("required sign-in permits email discovery only on configured control origins", () => {
   const pending = {
     deviceReady: true,

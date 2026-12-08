@@ -1,10 +1,12 @@
 import {
   bareEmailAddress,
   emailBodyBytes,
+  isContactEmailAddress,
   isValidEmailAddress,
   MAX_EMAIL_BODY_BYTES,
   MAX_EMAIL_RECIPIENTS,
   MAX_EMAIL_SUBJECT_LENGTH,
+  RIGHT_TO_LEFT,
 } from "../helpers/connectors/emailCompose";
 
 /** An email card's fields, exactly as Send commits them. */
@@ -26,7 +28,14 @@ export interface EmailFieldProblems {
 
 // Commas as typed in every locale (Arabic ، and the CJK fullwidth ， and 、),
 // and the semicolons Outlook users type between addresses.
-const ADDRESS_SEPARATOR = /[,;،，、]/;
+const ADDRESS_SEPARATOR = /[,;،，、\n]/;
+
+// A comma does not end a bidi paragraph: digits from the next recipient
+// can join the preceding RTL domain. Give each its own paragraph in the
+// editor, keeping the same character offsets for the caret and selection.
+export function addressEditorText(text: string): string {
+  return RIGHT_TO_LEFT.test(text) ? text.split(ADDRESS_SEPARATOR).join("\n") : text;
+}
 
 /**
  * The addresses in a To or Cc input, in order. A pasted "Name <address>"
@@ -75,6 +84,19 @@ export function emailFieldProblems(fields: EmailFields): EmailFieldProblems {
     subjectTooLong: [...fields.subject].length > MAX_EMAIL_SUBJECT_LENGTH,
     bodyTooLong: emailBodyBytes(fields.body) > MAX_EMAIL_BODY_BYTES,
   };
+}
+
+/**
+ * A complete address the card refuses only because right-to-left text in its
+ * name part reorders how it is drawn (see isValidEmailAddress), so the card
+ * asks for another address instead of calling it incomplete.
+ */
+export function isMixedDirectionAddress(address: string): boolean {
+  return (
+    bareEmailAddress(address) === address.normalize("NFC") &&
+    isContactEmailAddress(address) &&
+    !isValidEmailAddress(address)
+  );
 }
 
 export function hasEmailFieldProblem(problems: EmailFieldProblems): boolean {

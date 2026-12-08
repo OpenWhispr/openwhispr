@@ -28,10 +28,11 @@ test("signed out shows no workspace group", async () => {
     "llms",
     "privacyData",
     "system",
+    "help",
   ]);
 });
 
-test("member sees General, People and Teamspaces, no Developer", async () => {
+test("member sees General, People, Teamspaces and Plan & Billing, no Developer", async () => {
   const { buildSettingsNav } = await load();
 
   const nav = buildSettingsNav(SIGNED_IN_MEMBER);
@@ -40,6 +41,7 @@ test("member sees General, People and Teamspaces, no Developer", async () => {
     "workspaceGeneral",
     "workspacePeople",
     "workspaceTeamspaces",
+    "plansBilling",
   ]);
 });
 
@@ -74,6 +76,7 @@ test("admin sees Developer last in the workspace group", async () => {
     "workspaceGeneral",
     "workspacePeople",
     "workspaceTeamspaces",
+    "plansBilling",
     "workspaceDeveloper",
   ]);
   assert.deepEqual(
@@ -83,25 +86,38 @@ test("admin sees Developer last in the workspace group", async () => {
       "account",
       "account",
       "account",
-      "account",
+      "workspace",
       "workspace",
       "workspace",
       "workspace",
       "workspace",
       "aiModels",
       "aiModels",
+      "system",
       "system",
       "system",
     ]
   );
 });
 
-test("no workspace shows only General in the workspace group", async () => {
+test("no workspace yet shows General and Plan & Billing in the workspace group", async () => {
   const { buildSettingsNav } = await load();
 
   const nav = buildSettingsNav({ isSignedIn: true, hasWorkspace: false, canManageSettings: true });
 
-  assert.deepEqual(ids(nav, "workspace"), ["workspaceGeneral"]);
+  assert.deepEqual(ids(nav, "workspace"), ["workspaceGeneral", "plansBilling"]);
+});
+
+test("signed in, Plan & Billing moves from Account to the workspace", async () => {
+  const { buildSettingsNav } = await load();
+
+  assert.ok(!ids(buildSettingsNav(SIGNED_IN_MEMBER), "account").includes("plansBilling"));
+  assert.ok(
+    ids(
+      buildSettingsNav({ isSignedIn: false, hasWorkspace: false, canManageSettings: false }),
+      "account"
+    ).includes("plansBilling")
+  );
 });
 
 test("Tone & Style sits right after Preferences", async () => {
@@ -115,7 +131,6 @@ test("Tone & Style sits right after Preferences", async () => {
     "general",
     "toneStyle",
     "hotkeys",
-    "plansBilling",
   ]);
 });
 
@@ -219,4 +234,19 @@ test("a workspace billing target resolves to the plansBilling section", async ()
     resolveSettingsSection(`plansBilling:workspace:${BILLING_WORKSPACE_ID}`, nav),
     "plansBilling"
   );
+});
+
+test("Get help is the last system page for everyone, and old support links land on it", async () => {
+  const { buildSettingsNav, resolveSettingsSection } = await load();
+
+  for (const input of [
+    { isSignedIn: false, hasWorkspace: false, canManageSettings: false },
+    SIGNED_IN_MEMBER,
+  ]) {
+    const nav = buildSettingsNav(input);
+    assert.equal(nav.at(-1).id, "help");
+    for (const requested of ["help", "support", "feedback"]) {
+      assert.equal(resolveSettingsSection(requested, nav), "help");
+    }
+  }
 });

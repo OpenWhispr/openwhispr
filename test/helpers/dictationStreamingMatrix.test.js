@@ -21,6 +21,7 @@ const RENDERER_STREAMING_PROVIDERS = [
   "assemblyai",
   "openai-realtime",
   "gemini",
+  "sarvam",
   "corti",
   "tinfoil-realtime",
 ];
@@ -41,6 +42,17 @@ const settingsWith = (overrides) => ({ ...SETTINGS_DEFAULTS, ...overrides });
 
 // [description, { settings, context, sttConfig }, expected provider name]
 const RESOLUTION_MATRIX = [
+  ...["saaras:v4", "saaras:v3"].map((model) => [
+    `Sarvam BYOK dictation with ${model}`,
+    {
+      settings: settingsWith({
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "sarvam",
+        cloudTranscriptionModel: model,
+      }),
+    },
+    "sarvam",
+  ]),
   ["default config (the #1624 repro) resolves to openai-realtime", {}, "openai-realtime"],
   [
     "gpt-4o-transcribe also resolves to openai-realtime",
@@ -143,6 +155,14 @@ const RESOLUTION_MATRIX = [
     },
     "assemblyai",
   ],
+  [
+    "managed gemini rollout overrides stale OpenAI realtime model",
+    {
+      settings: settingsWith({ cloudTranscriptionModel: "gpt-4o-mini-transcribe" }),
+      sttConfig: { dictation: { mode: "streaming" }, streamingProvider: "gemini" },
+    },
+    "gemini",
+  ],
 ];
 
 for (const [
@@ -227,6 +247,12 @@ const METERING_MATRIX = [
     true,
   ],
   [
+    "managed gemini rollout",
+    { sttConfig: { dictation: { mode: "streaming" }, streamingProvider: "gemini" } },
+    "gemini",
+    true,
+  ],
+  [
     "self-hosted orukeet",
     {
       settings: settingsWith({
@@ -279,6 +305,18 @@ test("options: openai-realtime sends provider explicitly and no preview (#1624)"
     environment: undefined,
     tenant: undefined,
   });
+});
+
+test("options: a language only Sarvam transcribes reaches only Sarvam's socket", async () => {
+  const { buildStreamingSessionOptions } = await loadRouting();
+  for (const providerName of ["deepgram", "assemblyai", "openai-realtime", "gemini", "sarvam"]) {
+    const options = buildStreamingSessionOptions({
+      providerName,
+      settings: settingsWith({}),
+      language: "brx",
+    });
+    assert.equal(options.language, providerName === "sarvam" ? "brx" : undefined, providerName);
+  }
 });
 
 test("options: tinfoil-realtime keeps its always-on preview (#1120)", async () => {
@@ -407,4 +445,47 @@ test("Orukeet options mark only a configured Self-Hosted route for custom header
     language: "auto",
   });
   assert.equal(options.transcriptionMode, "self-hosted");
+});
+
+test("options: sarvam resolves a model left by another provider before connecting", async () => {
+  const { buildStreamingSessionOptions } = await loadRouting();
+  const build = (cloudTranscriptionModel) =>
+    buildStreamingSessionOptions({
+      providerName: "sarvam",
+      settings: settingsWith({
+        cloudTranscriptionProvider: "sarvam",
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionModel,
+        sarvamMode: "translate",
+        customDictionary: ["OpenWhispr"],
+      }),
+      language: "hi",
+    });
+  const stale = build("gpt-4o-mini-transcribe");
+  assert.equal(stale.sarvamMode, "translate");
+  assert.equal(stale.model, "saaras:v4");
+  assert.deepEqual(stale.keyterms, ["OpenWhispr"]);
+  const v3 = build("saaras:v3");
+  assert.equal(v3.model, "saaras:v3");
+  assert.equal(v3.keyterms, undefined);
+});
+
+test("options: managed gemini forwards pipelineOptions while BYOK gemini omits them", async () => {
+  const { buildStreamingSessionOptions } = await loadRouting();
+  const pipelineOptions = { language: "en", customDictionary: ["OpenWhispr"] };
+  const managed = buildStreamingSessionOptions({
+    providerName: "gemini",
+    settings: settingsWith({ cloudTranscriptionMode: "openwhispr" }),
+    language: "en",
+    pipelineOptions,
+  });
+  assert.deepEqual(managed.pipelineOptions, pipelineOptions);
+
+  const byok = buildStreamingSessionOptions({
+    providerName: "gemini",
+    settings: settingsWith({ cloudTranscriptionMode: "byok" }),
+    language: "en",
+    pipelineOptions,
+  });
+  assert.equal(byok.pipelineOptions, undefined);
 });

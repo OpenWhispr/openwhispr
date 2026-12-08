@@ -151,6 +151,20 @@ test("legacy Settings and onboarding calendar calls still save successful connec
   assert.equal(useSettingsStore.getState().appleCalendarConnected, true);
 });
 
+test("a Microsoft identity conflict is reported without replacing the existing connection", async () => {
+  const store = await loadStore({
+    mcalStartOAuth: async () => ({ success: false, error: "microsoft_identity_conflict" }),
+  });
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const accounts = [{ email: "work@test", tenantId: "work" }];
+  useSettingsStore.setState({ mcalAccounts: accounts });
+  assert.deepEqual(await store.connectTarget("microsoft"), {
+    status: "failed",
+    errorCode: "microsoft_identity_conflict",
+  });
+  assert.deepEqual(useSettingsStore.getState().mcalAccounts, accounts);
+});
+
 test("a question waits, keeps its draft, and resolves only once every answer is in", async () => {
   const store = await loadStore();
   const ctx = context("call-1");

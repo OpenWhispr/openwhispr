@@ -26,11 +26,14 @@ enum SwipeSimulator {
   /// noise (`noise` key widths, standard deviation), corners are cut, and the finger is
   /// sampled at 60–120 Hz while its speed varies by ±30%.
   static func path(
-    for word: String, geometry: KeyGeometry, noise: Double = 0.2, generator: inout SeededGenerator
+    for word: String, geometry: KeyGeometry, noise: Double = 0.2, folding: Bool = false,
+    generator: inout SeededGenerator
   ) -> [CGPoint]? {
     var aims: [CGPoint] = []
     var lastKey: CGPoint?
-    for code in TypingLexicon.key(of: word) {
+    // `folding`: the keyboard has no accent keys, so an accented letter is swiped over its
+    // plain one (`TypingLexicon.foldsAccents`).
+    for code in TypingLexicon.key(of: word, folding: folding) {
       guard let centre = geometry.centre(code) else { return nil }
       // A double letter is one stop on its key.
       if let lastKey, lastKey.x == centre.x, lastKey.y == centre.y { continue }
@@ -126,6 +129,9 @@ enum SwipeBench {
 
     var words = 0, top1 = 0, top3 = 0, missing = 0
     var weight = 0.0, weightedTop1 = 0.0, weightedTop3 = 0.0
+    // Words that share their path with a likelier word ("está" with "esta", "it's" with
+    // "its"): without a sentence, no decoder can put them first.
+    var sharedWeight = 0.0, sharedTop1 = 0.0
     var times: [Double] = []
     for line in environment.lines("swipe-words.\(environment.language.rawValue).tsv") {
       let fields = line.split(separator: "\t")
@@ -135,8 +141,8 @@ enum SwipeBench {
       weight += count
       // Drawn even for a word the lexicon lacks, so every word's path stays the same when
       // the lexicon changes.
-      let path = SwipeSimulator.path(for: word, geometry: geometry, generator: &generator)
-      let known = lexicon.ids(forKey: TypingLexicon.key(of: word)).contains { lexicon.word($0).lowercased() == word }
+      let path = SwipeSimulator.path(for: word, geometry: geometry, folding: lexicon.foldsAccents, generator: &generator)
+      let known = lexicon.ids(forKey: lexicon.key(of: word)).contains { lexicon.word($0).lowercased() == word }
       guard known, let path else {
         missing += 1
         if verbose { print("MISSING \(word)") }
@@ -146,9 +152,12 @@ enum SwipeBench {
       let decoded = decoder.decode(path: path, limit: 3)
       times.append(Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6)
       let candidates = decoded.map { $0.lowercased() }
+      let shared = lexicon.ids(forKey: lexicon.key(of: word)).first.map { lexicon.word($0).lowercased() != word } ?? false
+      if shared { sharedWeight += count }
       if candidates.first == word {
         top1 += 1
         weightedTop1 += count
+        if shared { sharedTop1 += count }
       }
       if candidates.contains(word) {
         top3 += 1
@@ -166,8 +175,65 @@ enum SwipeBench {
     let p95 = times.isEmpty ? 0 : times[min(times.count - 1, Int(Double(times.count) * 0.95))]
     print("Swipe \(environment.language.rawValue)/\(environment.layout.rawValue) \(environment.split): \(words) words, \(missing) not in the lexicon (counted as failures)")
     print(String(format: "  weighted  top-1 %.2f%%  top-3 %.2f%%", 100 * weightedTop1 / weight, 100 * weightedTop3 / weight))
+    print(String(
+      format: "  weighted  top-1 %.2f%% of the words with a path of their own (%.2f%% of the weight is words whose path a likelier word shares)",
+      100 * (weightedTop1 - sharedTop1) / (weight - sharedWeight), 100 * sharedWeight / weight
+    ))
     print("  uniform   top-1 \(percent(top1, words))  top-3 \(percent(top3, words))")
     print(String(format: "  decode    mean %.2f ms  p95 %.2f ms  max %.2f ms", mean, p95, times.last ?? 0))
+  }
+}
+
+/// Swipes every word of the benchmark sentences in its place, so the decoder has the word
+/// before it to go on, as it does in the keyboard. The word list above has no sentences, and
+/// words that share a path ("its" and "it's"; "esta" and "está", "ou" and "où", of which
+/// Spanish and French have many among their commonest words) can only be told apart by one.
+enum SwipeSentencesBench {
+  static func run(_ environment: BenchEnvironment, verbose: Bool) {
+    let lexicon = environment.lexicon()
+    let geometry = environment.geometry()
+    let decoder = SwipeDecoder(lexicon: lexicon, geometry: geometry)
+    for (name, value) in environment.overrides { decoder.parameters.set(name, value) }
+    var generator = SeededGenerator(seed: SwipeBench.seed(for: environment.split) ^ 0x5E17)
+    let elisions = environment.language.elisions
+    let edges = CharacterSet.punctuationCharacters.union(.symbols)
+    var words = 0, top1 = 0, top3 = 0, missing = 0
+
+    for sentence in environment.lines("sentences.\(environment.language.rawValue).\(environment.split).txt") {
+      var previousID: Int? = TypingLexicon.sentenceStart
+      for token in sentence.split(separator: " ") {
+        defer { previousID = TargetsBench.previous(after: token, lexicon: lexicon, elisions: elisions) }
+        var word = token.trimmingCharacters(in: edges.subtracting(CharacterSet(charactersIn: "'\u{2019}")))
+          .replacingOccurrences(of: "\u{2019}", with: "'")
+        var before = previousID
+        // What follows an elision is the word that is swiped; the elision is typed.
+        while let apostrophe = word.firstIndex(of: "'"), elisions.contains(word[..<apostrophe].lowercased()) {
+          before = lexicon.id(of: word[..<apostrophe].lowercased() + "'")
+          word = String(word[word.index(after: apostrophe)...])
+        }
+        word = word.trimmingCharacters(in: CharacterSet(charactersIn: "'"))
+        // Shouting is typed, and one key is a tap.
+        guard word.count >= 2, word.allSatisfy({ $0.isLetter || $0 == "'" }), !(word.count > 1 && word == word.uppercased()),
+          let path = SwipeSimulator.path(for: word, geometry: geometry, folding: lexicon.foldsAccents, generator: &generator),
+          Set(lexicon.key(of: word)).count >= 2
+        else { continue }
+        let lower = word.lowercased()
+        words += 1
+        guard lexicon.ids(forKey: lexicon.key(of: word)).contains(where: { lexicon.word($0).lowercased() == lower }) else {
+          missing += 1
+          continue
+        }
+        let candidates = decoder.decode(path: path, previousID: before, limit: 3).map { $0.lowercased() }
+        if candidates.first == lower { top1 += 1 }
+        if candidates.contains(lower) { top3 += 1 }
+        if verbose, candidates.first != lower {
+          print("\(candidates.contains(lower) ? "SECOND" : "MISS") \(lower) → \(candidates.joined(separator: " "))")
+        }
+      }
+    }
+    print("Swipe in sentences \(environment.language.rawValue)/\(environment.layout.rawValue) \(environment.split): \(words) words, \(percent(missing, words)) not in the lexicon (counted as failures)")
+    print("  top-1 \(percent(top1, words))  top-3 \(percent(top3, words))")
+    print("  of the words in the lexicon: top-1 \(percent(top1, words - missing))  top-3 \(percent(top3, words - missing))")
   }
 }
 
