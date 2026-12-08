@@ -9,20 +9,20 @@ import { Toggle } from "../ui/toggle";
 
 function VADLabelWithInfo({ label, description }: { label: string; description: string }) {
   return (
-    <div className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+    <div className="inline-flex items-center gap-1.5 text-xs font-medium text-primary">
       <span>{label}</span>
       <Popover>
         <PopoverTrigger asChild>
           <button
             type="button"
-            className="inline-flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground transition-colors"
+            className="inline-flex items-center justify-center rounded-sm text-secondary hover:text-primary transition-colors"
             aria-label={label}
           >
             <Info className="h-3.5 w-3.5" />
           </button>
         </PopoverTrigger>
         <PopoverContent side="top" align="start" className="max-w-sm p-3">
-          <p className="text-xs leading-relaxed text-muted-foreground">{description}</p>
+          <p className="text-xs leading-relaxed text-secondary">{description}</p>
         </PopoverContent>
       </Popover>
     </div>

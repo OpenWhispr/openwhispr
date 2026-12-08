@@ -198,7 +198,7 @@ test("System update owner mounts on first visit and retains live state and insta
     assert.equal(links.length, 1);
     assert.equal(links[0].textContent, "release details");
     assert.equal(links[0].getAttribute("href"), destination);
-    assert.equal(links[0].getAttribute("class"), "text-link underline");
+    assert.equal(links[0].getAttribute("class"), "text-brand underline");
     assert.equal(links[0].hasAttribute("onclick"), false);
   }
 

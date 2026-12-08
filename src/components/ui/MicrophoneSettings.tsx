@@ -9,7 +9,7 @@ import { resolveMicDeviceSelection } from "../../helpers/micDeviceSelection";
 import { MIC_WARM_HOLD_CHOICES } from "../../stores/settingsStore";
 
 const SELECT_CLASS =
-  "h-10 rounded-xl border border-border bg-surface-1 px-3.5 py-2 text-sm text-foreground focus:outline-none focus:ring-[3px] focus:ring-primary/15 focus:border-primary dark:border-border-subtle disabled:cursor-not-allowed disabled:opacity-50";
+  "h-10 rounded-xl border border-default bg-surface-secondary px-3.5 py-2 text-sm text-primary focus:outline-none focus:ring-[3px] focus:ring-brand-solid/15 focus:border-brand-solid dark:border-default disabled:cursor-not-allowed disabled:opacity-50";
 
 interface AudioDevice {
   kind: "audioinput";
@@ -123,7 +123,7 @@ export const MicrophoneSettings: React.FC<MicrophoneSettingsProps> = ({
     <div className="space-y-4">
       <div className="space-y-3">
         <div className="flex items-center gap-2">
-          <span id={inputLabelId} className="text-sm font-medium text-foreground">
+          <span id={inputLabelId} className="text-sm font-medium text-primary">
             {t("microphoneSettings.inputDevice")}
           </span>
           <Button
@@ -139,7 +139,7 @@ export const MicrophoneSettings: React.FC<MicrophoneSettingsProps> = ({
         </div>
 
         {error ? (
-          <p className="text-sm text-destructive">{error}</p>
+          <p className="text-sm text-red-solid">{error}</p>
         ) : (
           <select
             aria-labelledby={inputLabelId}
@@ -180,14 +180,14 @@ export const MicrophoneSettings: React.FC<MicrophoneSettingsProps> = ({
           </select>
         )}
 
-        <p className="text-xs text-muted-foreground">{t("microphoneSettings.helpText")}</p>
+        <p className="text-xs text-secondary">{t("microphoneSettings.helpText")}</p>
       </div>
 
       {microphoneSelectionMode === "built-in" && builtInDevice && (
-        <div className="p-3 bg-success/10 dark:bg-success/20 border border-success/30 rounded-lg">
+        <div className="p-3 bg-green-solid/10 dark:bg-green-solid/20 border border-green-solid/30 rounded-lg">
           <div className="flex items-center gap-2">
-            <Mic className="w-4 h-4 text-success dark:text-success" />
-            <span className="text-sm text-success dark:text-success">
+            <Mic className="w-4 h-4 text-green-solid dark:text-green-solid" />
+            <span className="text-sm text-green-solid dark:text-green-solid">
               {t("microphoneSettings.using", { device: builtInDevice.label })}
             </span>
           </div>
@@ -195,8 +195,8 @@ export const MicrophoneSettings: React.FC<MicrophoneSettingsProps> = ({
       )}
 
       {microphoneSelectionMode === "built-in" && !builtInDevice && devices.length > 0 && (
-        <div className="p-3 bg-warning/10 dark:bg-warning/20 border border-warning/30 rounded-lg">
-          <p className="text-sm text-warning dark:text-warning">
+        <div className="p-3 bg-amber-solid/10 dark:bg-amber-solid/20 border border-amber-solid/30 rounded-lg">
+          <p className="text-sm text-amber-solid dark:text-amber-solid">
             {t("microphoneSettings.noBuiltInDetected")}
           </p>
         </div>
@@ -220,7 +220,7 @@ export const MicrophoneSettings: React.FC<MicrophoneSettingsProps> = ({
         </select>
       </SettingsRow>
       {micWarmHoldSeconds > 0 && (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-xs text-secondary">
           {t("microphoneSettings.warmHold.privacyNote")}
         </p>
       )}

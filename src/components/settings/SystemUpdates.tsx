@@ -54,7 +54,7 @@ function renderReleaseNotes(notes: ReleaseNotes | undefined): React.ReactNode[] 
             href={url.href}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-link underline"
+            className="text-brand underline"
           >
             {label}
           </a>
@@ -161,7 +161,7 @@ const SystemUpdates = React.memo(function SystemUpdates({
             }
           >
             <div className="flex items-center gap-2.5">
-              <span dir="ltr" className="text-xs tabular-nums text-muted-foreground font-mono">
+              <span dir="ltr" className="text-xs tabular-nums text-secondary font-mono">
                 {currentVersion || t("settingsPage.general.updates.versionPlaceholder")}
               </span>
               {organizationManagesUpdates ? (
@@ -240,9 +240,9 @@ const SystemUpdates = React.memo(function SystemUpdates({
                         })}
                   </Button>
                   {downloadingUpdate && (
-                    <div className="h-1 w-full overflow-hidden rounded-full bg-muted/50">
+                    <div className="h-1 w-full overflow-hidden rounded-full bg-surface-secondary/50">
                       <div
-                        className="h-full bg-success transition-[width] duration-200 rounded-full"
+                        className="h-full bg-green-solid transition-[width] duration-200 rounded-full"
                         style={{ width: `${Math.min(100, Math.max(0, updateDownloadProgress))}%` }}
                       />
                     </div>
@@ -297,14 +297,14 @@ const SystemUpdates = React.memo(function SystemUpdates({
             </div>
 
             {releaseNotes && (
-              <div className="mt-4 pt-4 border-t border-border/70">
-                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2">
+              <div className="mt-4 pt-4 border-t border-default/70">
+                <p className="text-xs font-medium text-secondary uppercase tracking-wider mb-2">
                   <BidiInterpolatedText
                     text={t("settingsPage.general.updates.whatsNew", { version: BIDI_VALUE_TOKEN })}
                     value={updateInfo?.version}
                   />
                 </p>
-                <div className="text-xs text-muted-foreground whitespace-pre-wrap break-words">
+                <div className="text-xs text-secondary whitespace-pre-wrap break-words">
                   {releaseNotes}
                 </div>
               </div>
@@ -313,7 +313,7 @@ const SystemUpdates = React.memo(function SystemUpdates({
         )}
       </SettingsPanel>
       {organizationManagesUpdates && updateStatus.stagedUpdate && (
-        <p role="status" className="mt-3 text-xs text-warning">
+        <p role="status" className="mt-3 text-xs text-amber-solid">
           {t("settingsPage.general.updates.stagedBeforePolicy")}
         </p>
       )}

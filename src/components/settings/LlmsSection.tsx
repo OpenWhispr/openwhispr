@@ -61,7 +61,7 @@ function CleanupSettings() {
       >
         <GpuDeviceSelector purpose="intelligence" />
       </DictationCleanupSettings>
-      <div className="border-t border-border/70 pt-6">
+      <div className="border-t border-default/70 pt-6">
         <SectionHeader
           title={t("settingsPage.prompts.title")}
           description={t("settingsPage.prompts.description")}

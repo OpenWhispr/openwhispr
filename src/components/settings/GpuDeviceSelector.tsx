@@ -35,7 +35,7 @@ export default function GpuDeviceSelector({
   if (loadedPurpose !== purpose || gpus.length < 2) return null;
 
   return (
-    <div className="border-t border-border/70 pt-4 mt-4">
+    <div className="border-t border-default/70 pt-4 mt-4">
       <SectionHeader
         title={t(`settingsPage.${purpose}.gpuDevice.title`)}
         description={t(`settingsPage.${purpose}.gpuDevice.description`)}
@@ -51,7 +51,7 @@ export default function GpuDeviceSelector({
                 setSelectedUuid(uuid);
                 void window.electronAPI?.setGpuDeviceIndex?.(purpose, uuid)?.catch(() => {});
               }}
-              className="w-full appearance-none rounded-md border border-border bg-background px-3 pe-10 py-2 text-sm"
+              className="w-full appearance-none rounded-md border border-default bg-surface-primary px-3 pe-10 py-2 text-sm"
             >
               {gpus.map((gpu) => (
                 <option key={gpu.uuid} value={gpu.uuid}>
@@ -61,7 +61,7 @@ export default function GpuDeviceSelector({
             </select>
             <svg
               aria-hidden="true"
-              className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground"
+              className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 h-4 w-4 text-secondary"
               xmlns="http://www.w3.org/2000/svg"
               viewBox="0 0 24 24"
               fill="none"

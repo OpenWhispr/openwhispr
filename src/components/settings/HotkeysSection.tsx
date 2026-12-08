@@ -226,7 +226,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
                     type="button"
                     onClick={() => registerHotkey(effectiveDefaultHotkey)}
                     disabled={isHotkeyRegistering}
-                    className="text-xs text-muted-foreground/70 hover:text-foreground transition-colors disabled:opacity-50"
+                    className="text-xs text-secondary/70 hover:text-primary transition-colors disabled:opacity-50"
                   >
                     <BidiInterpolatedText
                       text={t("settingsPage.general.hotkey.resetToDefault", {
@@ -243,7 +243,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
           {(!isUsingNativeShortcut || getCachedPlatform() === "linux") && (
             <SettingsPanelRow>
               <div className="flex items-center justify-between gap-3">
-                <span className="text-xs text-muted-foreground/80">
+                <span className="text-xs text-secondary/80">
                   {t("settingsPage.general.hotkey.activationMode")}
                 </span>
                 <ActivationModeSelector
@@ -255,7 +255,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
                 />
               </div>
               {activationMode === "push" && gnomeHoldReleaseKey && (
-                <p className="mt-2 text-xs text-muted-foreground">
+                <p className="mt-2 text-xs text-secondary">
                   <BidiInterpolatedText
                     text={t("settingsPage.general.hotkey.gnomeHoldReleaseHint", {
                       key: BIDI_VALUE_TOKEN,
@@ -266,7 +266,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
               )}
               {/* Denied input access gets the setup box below instead. */}
               {pushToTalkUnavailableReason && !linuxInputAccessDenied && (
-                <p className="mt-2 text-xs text-muted-foreground">{pushToTalkUnavailableReason}</p>
+                <p className="mt-2 text-xs text-secondary">{pushToTalkUnavailableReason}</p>
               )}
               {getCachedPlatform() === "linux" &&
                 (activationMode === "push" || linuxInputAccessDenied) && (
@@ -361,8 +361,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
               maxHotkeys={isUsingNativeShortcut ? 1 : undefined}
             />
           </SettingsPanelRow>
-          <SettingsPanelRow className="flex items-center justify-between gap-3 border-t border-border/70 dark:border-white/10">
-            <span className="text-xs text-muted-foreground/80">
+          <SettingsPanelRow className="flex items-center justify-between gap-3 border-t border-default/70 dark:border-white/10">
+            <span className="text-xs text-secondary/80">
               {t("settingsPage.general.meetingHotkey.layoutLabel")}
             </span>
             <Select

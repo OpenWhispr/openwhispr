@@ -211,7 +211,7 @@ const UI_LANGUAGE_OPTIONS: import("./ui/LanguageSelector").LanguageOption[] = [
 const RETENTION_DAY_OPTIONS = [1, 7, 14, 30, 60, 90];
 
 const RETENTION_SELECT_CLASS =
-  "h-7 rounded border border-border/70 bg-surface-1/80 px-2.5 text-xs font-medium text-foreground shadow-sm hover:border-border-hover hover:bg-surface-2/70 focus:outline-none focus:ring-2 focus:ring-ring/30 focus:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 transition-colors duration-200";
+  "h-7 rounded border border-default/70 bg-surface-secondary/80 px-2.5 text-xs font-medium text-primary shadow-sm hover:border-hover hover:bg-surface-primary/70 focus:outline-none focus:ring-2 focus:ring-focus/30 focus:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 transition-colors duration-200";
 
 const noop = () => {};
 
@@ -402,7 +402,7 @@ function GranolaImportSection({
           {preview && (
             <div className="space-y-2">
               {preview.sampleTitles.length > 0 && (
-                <ul className="text-xs text-muted-foreground space-y-1">
+                <ul className="text-xs text-secondary space-y-1">
                   {preview.sampleTitles.map((title, index) => (
                     <li key={`${index}-${title}`} className="truncate">
                       {title}
@@ -411,7 +411,7 @@ function GranolaImportSection({
                 </ul>
               )}
               {preview.warningCount > 0 && (
-                <p className="text-xs text-muted-foreground/80">
+                <p className="text-xs text-secondary/80">
                   {t("settings.granolaImport.preview.warnings", {
                     warningCount: preview.warningCount,
                   })}
@@ -693,14 +693,14 @@ function TranscriptionSection({
   // the GPU selector below) instead of an early return that hides it.
   const errorCard =
     managed.kind === "error" ? (
-      <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3" role="alert">
+      <div className="rounded-lg border border-red-solid/30 bg-red-solid/5 p-3" role="alert">
         <div className="flex items-start gap-2">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-solid" />
           <div>
             <p className="text-sm font-medium">
               {t("settingsPage.aiModels.managedEnterprise.errorTitle")}
             </p>
-            <p className="mt-0.5 text-xs text-muted-foreground">
+            <p className="mt-0.5 text-xs text-secondary">
               {managed.messageKey ? t(managed.messageKey) : managed.message}
             </p>
           </div>
@@ -710,26 +710,26 @@ function TranscriptionSection({
 
   const managedCard =
     managed.kind === "managed" ? (
-      <div className="space-y-3 rounded-lg border border-primary/20 bg-primary/[0.03] p-3">
+      <div className="space-y-3 rounded-lg border border-brand-solid/20 bg-brand-solid/[0.03] p-3">
         <div className="flex items-start gap-2.5">
-          <div className="rounded-md bg-primary/10 p-1.5 text-primary">
+          <div className="rounded-md bg-brand-solid/10 p-1.5 text-brand-solid">
             <ShieldCheck className="h-4 w-4" />
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium">
               {t("settingsPage.aiModels.managedEnterprise.title")}
             </p>
-            <p className="mt-0.5 text-xs text-muted-foreground">
+            <p className="mt-0.5 text-xs text-secondary">
               {enterpriseProviderName(managed.provider)} ·{" "}
               <span className="font-mono">{managed.model}</span>
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">
+            <p className="mt-1 text-xs text-secondary">
               {t("settingsPage.aiModels.managedEnterprise.description")}
             </p>
           </div>
         </div>
         {managed.mode !== "managed_required" && managed.allowManualSetup && (
-          <div className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-3">
+          <div className="flex flex-wrap items-center gap-2 border-t border-default/70 pt-3">
             <Button
               type="button"
               variant="ghost"
@@ -751,12 +751,12 @@ function TranscriptionSection({
       {!errorCard && !managedCard && (
         <>
           {enterpriseTranscriptionSetupMode === "manual" && managedAvailable.kind === "managed" && (
-            <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 p-3">
+            <div className="flex items-center justify-between gap-3 rounded-lg border bg-surface-secondary/30 p-3">
               <div className="min-w-0">
                 <p className="text-sm font-medium">
                   {t("settingsPage.aiModels.managedEnterprise.availableTitle")}
                 </p>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-secondary">
                   {t("settingsPage.aiModels.managedEnterprise.availableDescription", {
                     provider: enterpriseProviderName(managedAvailable.provider),
                   })}
@@ -1791,10 +1791,10 @@ export default function SettingsPage({
                     name={user.name || t("settingsPage.account.user")}
                   />
                   <div className="min-w-0">
-                    <p dir="auto" className="truncate text-[13px] font-semibold text-foreground">
+                    <p dir="auto" className="truncate text-[13px] font-semibold text-primary">
                       {user.name || t("settingsPage.account.user")}
                     </p>
-                    <p className="truncate text-xs text-muted-foreground">
+                    <p className="truncate text-xs text-secondary">
                       <bdi dir="ltr">{user.email}</bdi>
                     </p>
                   </div>
@@ -1825,7 +1825,7 @@ export default function SettingsPage({
                     variant="outline"
                     disabled={isSigningOut}
                     size="sm"
-                    className="text-destructive border-destructive/30 hover:bg-destructive/10 hover:border-destructive/50"
+                    className="text-red-solid border-red-solid/30 hover:bg-red-solid/10 hover:border-red-solid/50"
                   >
                     <LogOut className="me-1.5 h-3.5 w-3.5" />
                     {isSigningOut
@@ -1845,7 +1845,7 @@ export default function SettingsPage({
                         variant="outline"
                         disabled={isDeletingAccount || isOfflineAccount}
                         size="sm"
-                        className="text-destructive border-destructive/30 hover:bg-destructive/10 hover:border-destructive"
+                        className="text-red-solid border-red-solid/30 hover:bg-red-solid/10 hover:border-red-solid"
                       >
                         <Trash2 className="me-1.5 h-3.5 w-3.5" />
                         {isDeletingAccount
@@ -1870,17 +1870,17 @@ export default function SettingsPage({
                   </SettingsPanelRow>
                 </SettingsPanel>
 
-                <div className="rounded-lg border border-primary/20 dark:border-primary/15 bg-primary/3 dark:bg-primary/6 p-4">
+                <div className="rounded-lg border border-brand-solid/20 dark:border-brand-solid/15 bg-brand-solid/3 dark:bg-brand-solid/6 p-4">
                   <div className="flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-md bg-primary/10 dark:bg-primary/15 flex items-center justify-center shrink-0 mt-0.5">
-                      <Sparkles className="w-4 h-4 text-primary" />
+                    <div className="w-8 h-8 rounded-md bg-brand-solid/10 dark:bg-brand-solid/15 flex items-center justify-center shrink-0 mt-0.5">
+                      <Sparkles className="w-4 h-4 text-brand-solid" />
                     </div>
                     <div className="min-w-0 flex-1 space-y-2.5">
                       <div>
-                        <p className="text-xs font-medium text-foreground">
+                        <p className="text-xs font-medium text-primary">
                           {t("settingsPage.account.trialCta.title")}
                         </p>
-                        <p className="text-xs text-muted-foreground leading-relaxed mt-0.5">
+                        <p className="text-xs text-secondary leading-relaxed mt-0.5">
                           {t("settingsPage.account.trialCta.description")}
                         </p>
                       </div>
@@ -1912,10 +1912,10 @@ export default function SettingsPage({
         return (
           <div className="space-y-5">
             <header className="space-y-1">
-              <h2 className="text-lg font-medium text-foreground">
+              <h2 className="text-lg font-medium text-primary">
                 {t("settingsModal.sections.plansBilling.label")}
               </h2>
-              <p className="text-sm text-muted-foreground">
+              <p className="text-sm text-secondary">
                 {t("settingsModal.sections.plansBilling.description")}
               </p>
             </header>
@@ -2018,9 +2018,9 @@ export default function SettingsPage({
                           </DialogDescription>
                         </DialogHeader>
                         {switchPreview && (
-                          <div className="rounded-lg border border-border/70 dark:border-border-subtle/60 overflow-hidden">
-                            <div className="flex justify-between items-center px-3 py-2.5 bg-muted/40 dark:bg-surface-2/50">
-                              <span className="text-xs text-muted-foreground">
+                          <div className="rounded-lg border border-default/70 dark:border-default/60 overflow-hidden">
+                            <div className="flex justify-between items-center px-3 py-2.5 bg-surface-secondary/40 dark:bg-surface-primary/50">
+                              <span className="text-xs text-secondary">
                                 {switchPreview.immediateAmount < 0
                                   ? t("settingsPage.account.pricing.confirmSwitch.accountCredit")
                                   : t("settingsPage.account.pricing.confirmSwitch.chargeToday")}
@@ -2030,7 +2030,7 @@ export default function SettingsPage({
                                   "text-sm font-semibold",
                                   switchPreview.immediateAmount < 0
                                     ? "text-emerald-600 dark:text-emerald-400"
-                                    : "text-foreground"
+                                    : "text-primary"
                                 )}
                               >
                                 {formatAmount(
@@ -2039,12 +2039,12 @@ export default function SettingsPage({
                                 )}
                               </span>
                             </div>
-                            <div className="divide-y divide-border/60">
+                            <div className="divide-y divide-default/60">
                               <div className="flex justify-between items-center px-3 py-2">
-                                <span className="text-xs text-muted-foreground">
+                                <span className="text-xs text-secondary">
                                   {t("settingsPage.account.pricing.confirmSwitch.newPrice")}
                                 </span>
-                                <span className="text-xs font-medium text-foreground">
+                                <span className="text-xs font-medium text-primary">
                                   {formatAmount(
                                     switchPreview.newPriceAmount,
                                     switchPreview.currency
@@ -2057,10 +2057,10 @@ export default function SettingsPage({
                               </div>
                               {switchPreview.nextBillingDate && (
                                 <div className="flex justify-between items-center px-3 py-2">
-                                  <span className="text-xs text-muted-foreground">
+                                  <span className="text-xs text-secondary">
                                     {t("settingsPage.account.pricing.confirmSwitch.nextBilling")}
                                   </span>
-                                  <span className="text-xs font-medium text-foreground">
+                                  <span className="text-xs font-medium text-primary">
                                     {new Date(switchPreview.nextBillingDate).toLocaleDateString()}
                                   </span>
                                 </div>
@@ -2157,7 +2157,7 @@ export default function SettingsPage({
                     label={t("settingsPage.general.appearance.theme")}
                     description={t("settingsPage.general.appearance.themeDescription")}
                   >
-                    <div className="inline-flex items-center gap-px p-0.5 bg-muted/60 dark:bg-surface-2 rounded-md">
+                    <div className="inline-flex items-center gap-px p-0.5 bg-surface-secondary/60 dark:bg-surface-primary rounded-md">
                       {(
                         [
                           {
@@ -2188,12 +2188,12 @@ export default function SettingsPage({
                               transition-colors duration-100
                               ${
                                 isSelected
-                                  ? "bg-background dark:bg-surface-raised text-foreground shadow-sm"
-                                  : "text-muted-foreground hover:text-foreground"
+                                  ? "bg-surface-primary dark:bg-surface-tertiary text-primary shadow-sm"
+                                  : "text-secondary hover:text-primary"
                               }
                             `}
                           >
-                            <Icon className={`w-3 h-3 ${isSelected ? "text-primary" : ""}`} />
+                            <Icon className={`w-3 h-3 ${isSelected ? "text-brand-solid" : ""}`} />
                             {option.label}
                           </button>
                         );
@@ -2275,17 +2275,17 @@ export default function SettingsPage({
                   <SettingsPanelRow
                     className={notificationsEnabled && notifyMeetingDetection ? "" : "opacity-60"}
                   >
-                    <p className="text-xs font-medium text-foreground">
+                    <p className="text-xs font-medium text-primary">
                       {t("settingsPage.general.notifications.ignoredApps")}
                     </p>
-                    <p className="text-xs text-muted-foreground/80 mt-0.5 leading-relaxed">
+                    <p className="text-xs text-secondary/80 mt-0.5 leading-relaxed">
                       {t("settingsPage.general.notifications.ignoredAppsDescription")}
                     </p>
                     <ul className="mt-2 space-y-1">
                       {meetingDetectionIgnoredApps.map((app) => (
                         <li key={app.id} className="flex items-center justify-between gap-3">
                           <span
-                            className="min-w-0 truncate text-xs text-foreground"
+                            className="min-w-0 truncate text-xs text-primary"
                             title={app.name}
                           >
                             {app.name}
@@ -2300,7 +2300,7 @@ export default function SettingsPage({
                             }
                             variant="ghost"
                             size="sm"
-                            className="shrink-0 text-foreground/70 hover:text-foreground"
+                            className="shrink-0 text-primary/70 hover:text-primary"
                           >
                             {t("settingsPage.general.notifications.stopIgnoringApp")}
                           </Button>
@@ -2456,7 +2456,7 @@ export default function SettingsPage({
                           e.target.value as "bottom-right" | "center" | "bottom-left"
                         )
                       }
-                      className="h-7 rounded border border-border/70 bg-surface-1/80 px-2.5 text-xs font-medium text-foreground shadow-sm hover:border-border-hover hover:bg-surface-2/70 focus:outline-none focus:ring-2 focus:ring-ring/30 focus:ring-offset-1 transition-colors duration-200"
+                      className="h-7 rounded border border-default/70 bg-surface-secondary/80 px-2.5 text-xs font-medium text-primary shadow-sm hover:border-hover hover:bg-surface-primary/70 focus:outline-none focus:ring-2 focus:ring-focus/30 focus:ring-offset-1 transition-colors duration-200"
                     >
                       <option value="bottom-right">
                         {t("settingsPage.general.floatingIcon.bottomRight")}
@@ -3008,7 +3008,7 @@ EOF`,
                               <button
                                 onClick={refreshYdotoolStatus}
                                 aria-label={t("settingsPage.general.waylandPaste.recheck")}
-                                className="shrink-0 text-muted-foreground hover:text-foreground transition-colors"
+                                className="shrink-0 text-secondary hover:text-primary transition-colors"
                               >
                                 <RotateCw className="w-3.5 h-3.5" />
                               </button>
@@ -3017,8 +3017,8 @@ EOF`,
                         </SettingsPanel>
                       ) : (
                         <>
-                          <div className="rounded-xl border border-border overflow-hidden">
-                            <div className="divide-y divide-border">
+                          <div className="rounded-xl border border-default overflow-hidden">
+                            <div className="divide-y divide-default">
                               {checks.map((item) => (
                                 <div key={item.key} className="px-4 py-3">
                                   <div className="flex items-center gap-2.5">
@@ -3029,7 +3029,7 @@ EOF`,
                                     )}
                                     <div className="flex-1 min-w-0">
                                       <span className="text-sm font-medium">{item.label}</span>
-                                      <span className="text-xs text-muted-foreground ms-2">
+                                      <span className="text-xs text-secondary ms-2">
                                         {item.desc}
                                       </span>
                                       {item.note && (
@@ -3041,7 +3041,7 @@ EOF`,
                                     {!item.ok && (
                                       <button
                                         onClick={() => setYdotoolGuideKey(item.key)}
-                                        className="shrink-0 flex items-center gap-1 text-xs px-2.5 py-1 rounded-md border border-border hover:bg-muted transition-colors text-foreground"
+                                        className="shrink-0 flex items-center gap-1 text-xs px-2.5 py-1 rounded-md border border-default hover:bg-surface-secondary transition-colors text-primary"
                                       >
                                         <BookOpen className="w-3 h-3" />
                                         {t("settingsPage.general.waylandPaste.guide.open", {
@@ -3056,7 +3056,7 @@ EOF`,
                           </div>
                           <button
                             onClick={refreshYdotoolStatus}
-                            className="flex items-center gap-1.5 mt-3 text-xs text-muted-foreground hover:text-foreground transition-colors"
+                            className="flex items-center gap-1.5 mt-3 text-xs text-secondary hover:text-primary transition-colors"
                           >
                             <RotateCw className="w-3 h-3" />
                             {t("settingsPage.general.waylandPaste.recheck", {
@@ -3085,13 +3085,13 @@ EOF`,
                                 {activeGuide.steps.map((step, i) => (
                                   <div key={i}>
                                     <div className="flex items-start gap-3">
-                                      <span className="shrink-0 w-6 h-6 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-xs font-semibold">
+                                      <span className="shrink-0 w-6 h-6 rounded-full bg-brand-solid text-on-solid flex items-center justify-center text-xs font-semibold">
                                         {i + 1}
                                       </span>
                                       <div className="flex-1 min-w-0">
                                         <p className="text-sm font-medium">{step.title}</p>
                                         {step.desc && (
-                                          <p className="text-xs text-muted-foreground mt-0.5">
+                                          <p className="text-xs text-secondary mt-0.5">
                                             {step.desc}
                                           </p>
                                         )}
@@ -3100,14 +3100,14 @@ EOF`,
                                             {step.cmds.map((c, j) => (
                                               <div key={j}>
                                                 {c.label && (
-                                                  <p className="text-[11px] text-muted-foreground mb-1">
+                                                  <p className="text-[11px] text-secondary mb-1">
                                                     {c.label}
                                                   </p>
                                                 )}
                                                 <div className="flex items-start gap-1.5">
                                                   <pre
                                                     dir="ltr"
-                                                    className="flex-1 text-[11px] bg-muted/60 rounded-md px-3 py-2 font-mono whitespace-pre-wrap break-all select-all overflow-x-auto"
+                                                    className="flex-1 text-[11px] bg-surface-secondary/60 rounded-md px-3 py-2 font-mono whitespace-pre-wrap break-all select-all overflow-x-auto"
                                                   >
                                                     {c.cmd}
                                                   </pre>
@@ -3115,7 +3115,7 @@ EOF`,
                                                     onClick={() =>
                                                       navigator.clipboard.writeText(c.cmd)
                                                     }
-                                                    className="shrink-0 p-1.5 rounded-md hover:bg-muted transition-colors text-muted-foreground hover:text-foreground"
+                                                    className="shrink-0 p-1.5 rounded-md hover:bg-surface-secondary transition-colors text-secondary hover:text-primary"
                                                     title={t(
                                                       "settingsPage.general.waylandPaste.copy",
                                                       { defaultValue: "Copy" }
@@ -3192,12 +3192,12 @@ EOF`,
                       </SettingsRow>
                     </SettingsPanelRow>
                   </SettingsPanel>
-                  <p className="mt-1 text-xs text-muted-foreground">
+                  <p className="mt-1 text-xs text-secondary">
                     {t("settingsPage.privacy.cloudBackupTeamCaveat")}
                   </p>
                   {migration && (
                     <div className="mt-2 space-y-1">
-                      <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <div className="flex items-center justify-between text-xs text-secondary">
                         <span className="flex items-center gap-1.5">
                           <Loader2 className="h-3 w-3 animate-spin" />
                           {t("settingsPage.privacy.cloudNotesMigration", {
@@ -3207,9 +3207,9 @@ EOF`,
                         </span>
                         <span>{Math.round((migration.done / migration.total) * 100)}%</span>
                       </div>
-                      <div className="h-1 w-full rounded-full bg-muted overflow-hidden">
+                      <div className="h-1 w-full rounded-full bg-surface-secondary overflow-hidden">
                         <div
-                          className="h-full bg-primary transition-all duration-300 ease-out"
+                          className="h-full bg-brand-solid transition-all duration-300 ease-out"
                           style={{ width: `${(migration.done / migration.total) * 100}%` }}
                         />
                       </div>
@@ -3239,7 +3239,7 @@ EOF`,
                           minute: "2-digit",
                         });
                       return (
-                        <p className="mt-1 text-xs text-muted-foreground">
+                        <p className="mt-1 text-xs text-secondary">
                           {t("settingsPage.privacy.lastSynced", { time: relative })}
                         </p>
                       );
@@ -3345,7 +3345,7 @@ EOF`,
             </div>
 
             {/* Audio Retention */}
-            <div className="border-t border-border/70 pt-6">
+            <div className="border-t border-default/70 pt-6">
               <SectionHeader
                 title={t("settingsPage.privacy.audioRetention")}
                 description={t("settingsPage.privacy.audioRetentionDescription")}
@@ -3416,7 +3416,7 @@ EOF`,
             </div>
 
             {/* Data Retention */}
-            <div className="border-t border-border/70 pt-6">
+            <div className="border-t border-default/70 pt-6">
               <SettingsPanel>
                 <SettingsPanelRow>
                   <SettingsRow
@@ -3481,7 +3481,7 @@ EOF`,
             </div>
 
             {/* Permissions */}
-            <div className="border-t border-border/70 pt-6">
+            <div className="border-t border-default/70 pt-6">
               <SectionHeader
                 title={t("settingsPage.permissions.title")}
                 description={t("settingsPage.permissions.description")}
@@ -3544,7 +3544,7 @@ EOF`,
 
               {platform === "darwin" && (
                 <div className="mt-5">
-                  <p className="text-xs font-medium text-foreground mb-3">
+                  <p className="text-xs font-medium text-primary mb-3">
                     {t("settingsPage.permissions.troubleshootingTitle")}
                   </p>
                   <SettingsPanel>
@@ -3559,7 +3559,7 @@ EOF`,
                           onClick={resetAccessibilityPermissions}
                           variant="ghost"
                           size="sm"
-                          className="text-foreground/70 hover:text-foreground"
+                          className="text-primary/70 hover:text-primary"
                         >
                           {t("settingsPage.permissions.troubleshoot")}
                         </Button>
@@ -3576,12 +3576,12 @@ EOF`,
         return (
           <div className="space-y-6">
             {/* Developer Tools */}
-            <div className="mt-6 border-t border-border/70 pt-6">
+            <div className="mt-6 border-t border-default/70 pt-6">
               <DeveloperSection />
             </div>
 
             {/* Data Management */}
-            <div className="border-t border-border/70 pt-6">
+            <div className="border-t border-default/70 pt-6">
               <SectionHeader
                 title={t("settingsPage.developer.dataManagementTitle")}
                 description={t("settingsPage.developer.dataManagementDescription")}
@@ -3686,7 +3686,7 @@ EOF`,
                         }}
                         variant="outline"
                         size="sm"
-                        className="text-destructive border-destructive/30 hover:bg-destructive/10 hover:border-destructive"
+                        className="text-red-solid border-red-solid/30 hover:bg-red-solid/10 hover:border-red-solid"
                       >
                         {t("common.reset")}
                       </Button>
@@ -3731,10 +3731,10 @@ EOF`,
         confirmText={t("settingsPage.account.deleteAccount.confirmText")}
         confirmDisabled={isDeletingAccount}
       >
-        <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3">
+        <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-default p-3">
           <input
             type="checkbox"
-            className="mt-1 h-4 w-4 rounded border-border accent-destructive"
+            className="mt-1 h-4 w-4 rounded border-default accent-red-solid"
             checked={eraseDeviceData}
             onChange={(event) => setEraseDeviceData(event.target.checked)}
           />
@@ -3742,11 +3742,11 @@ EOF`,
             <span className="block text-sm font-medium">
               {t("settingsPage.account.deleteAccount.eraseDeviceLabel")}
             </span>
-            <span className="block text-xs text-muted-foreground">
+            <span className="block text-xs text-secondary">
               {t("settingsPage.account.deleteAccount.eraseDeviceDescription")}
             </span>
             {eraseDeviceData && (
-              <span className="block text-xs font-medium text-destructive">
+              <span className="block text-xs font-medium text-red-solid">
                 {t("settingsPage.account.deleteAccount.eraseDeviceWarning")}
               </span>
             )}
