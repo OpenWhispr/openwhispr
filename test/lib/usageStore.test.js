@@ -69,6 +69,25 @@ test("a missing limit is unknown, not the free-tier allowance", () => {
   assert.equal(normalizeUsage({ plan: "business", limit: -1 }).limit, -1);
 });
 
+test("the workspace scope passes through, and an API or request without it reads as null", () => {
+  const workspaceScope = { workspaceId: "w1", plan: "pro", source: "workspace" };
+  assert.deepEqual(normalizeUsage({ plan: "pro", workspaceScope }).workspaceScope, workspaceScope);
+  assert.equal(normalizeUsage({ plan: "free" }).workspaceScope, null);
+  assert.equal(normalizeUsage({ plan: "free", workspaceScope: null }).workspaceScope, null);
+  assert.equal(
+    normalizeUsage({ plan: "free", workspaceScope: { plan: "pro" } }).workspaceScope,
+    null
+  );
+  // A source this build doesn't know names no plan of its own.
+  assert.deepEqual(
+    normalizeUsage({
+      plan: "pro",
+      workspaceScope: { workspaceId: "w1", plan: "pro", source: "partner" },
+    }).workspaceScope,
+    { workspaceId: "w1", plan: "pro", source: "none" }
+  );
+});
+
 test("meeting usage passes through, and an API without it reads as null", () => {
   const meeting = { usedSeconds: 600, limitSeconds: 18_000, resetAt: "2026-12-01T00:00:00.000Z" };
   assert.deepEqual(normalizeUsage({ plan: "free", meeting }).meeting, meeting);

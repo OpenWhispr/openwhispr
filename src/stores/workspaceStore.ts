@@ -334,8 +334,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   setActiveWorkspaceId: (id) => selectActiveWorkspace(id, "user"),
 
   forgetWorkspace: (id) => {
-    // The Enterprise workspace that stood in as the default is gone: this session's answer that
-    // the account gets no default of its own no longer holds.
+    // The workspace that stood in as the default is gone: this session's answer that the account
+    // gets no default of its own no longer holds.
     if (id === get().defaultWorkspaceId) askForDefaultAgain();
     const workspaces = get().workspaces.filter((w) => w.id !== id);
     const defaultWorkspaceId = resolveDefaultWorkspaceId(workspaces);
@@ -612,7 +612,7 @@ export async function publishWorkspaceScope(
     useWorkspaceStore.getState();
   // A provisional pick isn't final (D46): main files unattended notes into the default's Private
   // (the pending row the bind folds into it) and saves no scope for launch that names the pick.
-  // One that is the default (an Enterprise workspace standing in) is published as is: main files
+  // One that is the default (a workspace standing in) is published as is: main files
   // into it either way, and it still scopes main's teamspaces.
   const scope = {
     activeWorkspaceId:
@@ -680,8 +680,8 @@ async function orphanedPrivateWorkspaces(
   if (!(await publishWorkspaceScope(isCurrent)) || !isCurrent()) return [];
   let spaces: SpaceItem[];
   try {
-    // Bound first, whatever the bridge has sent: a Private that was the default until now (an
-    // Enterprise workspace that stood in) keeps its mark until then, and main never moves one.
+    // Bound first, whatever the bridge has sent: a Private that was the default until now (a
+    // workspace that stood in) keeps its mark until then, and main never moves one.
     const bound = await api.bindDefaultPrivateSpace?.(defaultWorkspaceId, accountId);
     if (!isCurrent() || (bound && !bound.success)) return [];
     spaces = await api.getSpaces();
@@ -775,9 +775,9 @@ function askForDefaultAgain(): void {
 /**
  * Has the server make the account's default workspace (`name` is used the first time only),
  * then reads the list again so it shows. Asked once per account session; a failure is asked
- * again on the next call, and so is an answer that no longer holds (the Enterprise workspace
- * that stood in as the default is gone). `again` asks even after an answer, for Retry, and
- * then reads the list again whatever the answer: with no default made (enterprise_managed) or
+ * again on the next call, and so is an answer that no longer holds (the workspace that stood in
+ * as the default is gone). `again` asks even after an answer, for Retry, and then reads the
+ * list again whatever the answer: with no default made (enterprise_managed, workspace_member) or
  * a failed request, a fresh list is what can still show one.
  */
 export function ensureDefaultWorkspace(
@@ -798,7 +798,7 @@ export function ensureDefaultWorkspace(
       const workspace = await WorkspacesService.ensureDefault(name);
       if (generation !== accountGeneration) return;
       if (epoch === defaultEnsureEpoch) defaultEnsuredGeneration = generation;
-      // An Enterprise member gets none: their Enterprise workspace stays the default.
+      // An Enterprise member, or someone in another's workspace, gets none: it stands in.
       const listed =
         !workspace ||
         useWorkspaceStore

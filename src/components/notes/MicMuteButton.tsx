@@ -24,10 +24,10 @@ export default function MicMuteButton() {
       className={cn(
         "flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border",
         "transition-colors duration-150",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/30",
         micMuted
-          ? "border-amber-500/40 bg-amber-500/12 text-amber-700 hover:bg-amber-500/20 dark:text-amber-400"
-          : "border-primary/15 bg-surface-2/95 text-foreground/70 hover:border-primary/30 hover:text-foreground dark:border-primary/25"
+          ? "border-amber bg-amber-surface text-amber-solid hover:bg-amber-solid/20"
+          : "border-brand-solid/15 bg-surface-primary/95 text-primary/70 hover:border-brand-solid/30 hover:text-primary dark:border-brand-solid/25"
       )}
     >
       {micMuted ? <MicOff size={14} /> : <Mic size={14} />}

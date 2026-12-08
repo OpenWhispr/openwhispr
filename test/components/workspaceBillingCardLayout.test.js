@@ -134,27 +134,32 @@ async function setup(t) {
         export const DialogHeader = pass;
         export const DialogTitle = pass;`,
       "../icons": `const icon = () => null;
+        export const Archive = icon;
         export const AudioLines = icon;
-        export const Brain = icon;
-        export const Code2 = icon;
-        export const Key = icon;
-        export const Link2 = icon;
-        export const Mail = icon;
-        export const MessageCircle = icon;
-        export const MessageSquare = icon;
-        export const MonitorSmartphone = icon;
-        export const ShieldCheck = icon;
-        export const Sliders = icon;
-        export const Users = icon;
+        export const BarChart3 = icon;
+        export const Blocks = icon;
+        export const BookOpen = icon;
         export const Building2 = icon;
+        export const Cloud = icon;
+        export const Code2 = icon;
         export const Copy = icon;
+        export const Cpu = icon;
         export const CreditCard = icon;
         export const ExternalLink = icon;
+        export const KeyRound = icon;
         export const Loader2 = icon;
+        export const Mail = icon;
+        export const MessageCircle = icon;
         export const Plus = icon;
+        export const ScrollText = icon;
+        export const Server = icon;
         export const Shield = icon;
+        export const ShieldCheck = icon;
+        export const Sliders = icon;
         export const User = icon;
         export const UserPlus = icon;
+        export const UserSettings = icon;
+        export const Users = icon;
         export const Zap = icon;`,
     },
   });
@@ -469,7 +474,7 @@ test("the active workspace interval uses the info badge", async (t) => {
   const interval = [...container.querySelectorAll("span")].find(
     (item) => item.textContent === `${W}.interval.annual`
   );
-  assert.ok(interval?.classList.contains("text-primary"));
+  assert.ok(interval?.classList.contains("text-brand"));
 });
 
 for (const scenario of ["workspace", "workspace round trip", "generation", "role", "role error"]) {

@@ -103,6 +103,7 @@ private final class FakeDirectDictation: DirectDictationControlling {
   var onLevel: ((Float) -> Void)?
   var onText: ((String) -> Void)?
   var onLocalModelLog: ((String) -> Void)?
+  var onCaptureLog: ((String) -> Void)?
   var onLocalModelReadyChange: (() -> Void)?
   var attaches = 0
   /// What `attaches` was when the last `start()` ran.

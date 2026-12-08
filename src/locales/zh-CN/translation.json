@@ -166,11 +166,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}，12 个月 × {{price}}",
-      "dueToday": "今日应付"
+      "dueToday": "今日应付",
+      "fullYearMembers": "{{plan}}，{{members}}，12 个月 × {{price}}",
+      "monthMembers": "{{plan}}，{{members}}，每月 {{price}}"
     },
     "renewsYearly": "按年自动续订。可随时取消。付款将在浏览器中打开。",
     "renewsMonthly": "按月自动续订。可随时取消。付款将在浏览器中打开。",
-    "businessNote": "Business 按工作区席位计费，你将在{{section}}中设置。"
+    "businessNote": "Business 按工作区席位计费，你将在{{section}}中设置。",
+    "workspace": {
+      "title": "升级 {{workspace}}",
+      "justYou": "{{workspace}} 中的每个人都会获得该套餐。目前只有你一人。",
+      "everyone": "{{workspace}} 中的每个人都会获得该套餐：{{members}}。",
+      "askDescription": "只有所有者和管理员可以升级 {{workspace}}。升级后，每个人都能使用无限云端听写。"
+    }
   },
   "windowControls": {
     "minimize": "最小化",
@@ -1012,6 +1020,9 @@
     },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr 会将词典中符合条件的词条发送给 ElevenLabs。包含这些词条时，ElevenLabs 会加收 20% 的费用。"
+    },
+    "zoom": {
+      "premiumNote": "English Pro 需要 Zoom Scribe 高级模型权限。"
     }
   },
   "hooks": {
@@ -1796,7 +1807,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "自定义",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "联系销售",
           "upgradeCta": "升级到 Enterprise",
           "askOwner": "请 {{name}} 升级您的工作区。"
@@ -3215,32 +3227,41 @@
           "includes": "包含 Free 全部功能，另加",
           "features": {
             "unlimitedCloud": "无限云端听写",
-            "meetingHours": "每月 20 小时云端会议",
-            "syncDevices": "跨设备同步",
-            "publicLinks": "笔记公开链接",
-            "apiMcp": "个人 API 与 MCP 访问",
-            "mobileApp": "移动应用"
+            "meetingHours": "每月 20 小时云端会议转录",
+            "connectors": "Gmail、Slack、Linear 和 GitHub 连接器",
+            "apiMcp": "个人 API、MCP 和远程 CLI",
+            "emailSupport": "邮件支持"
           }
         },
         "business": {
           "includes": "包含 Pro 全部功能，另加",
           "features": {
             "unlimitedMeetings": "无限云端会议转录",
-            "workspaceRoles": "工作区角色与成员",
-            "assistantMode": "助手模式",
-            "chatOverData": "与您的数据对话",
+            "salesforce": "Salesforce 集成",
+            "workspaceApi": "工作区 API 访问",
+            "sharedDictionary": "共享词典和片段",
+            "groupsPolicies": "群组和工作区策略",
+            "hipaaBaa": "为你的工作区签署 BAA，符合 HIPAA",
             "prioritySupport": "优先支持"
           }
         },
         "enterprise": {
           "includes": "包含 Business 全部功能，另加",
           "features": {
-            "managedCredits": "托管 API 额度",
-            "ssoCompliance": "SSO 与合规",
-            "adminControls": "管理控制与策略",
-            "dedicatedSupport": "专属支持"
+            "ssoScim": "SSO 和 SCIM 预配",
+            "auditMdm": "审计日志和托管部署（MDM）",
+            "orgHipaa": "全组织签署 BAA，符合 HIPAA",
+            "adminControls": "共享和 API 访问的管理控制",
+            "modelControls": "模型控制，包括仅限本地",
+            "hostedModels": "托管在 Azure、Bedrock 或 Vertex 上的模型",
+            "retention": "全组织数据保留和自动删除",
+            "analyticsSupport": "使用分析和专属支持",
+            "freeAdminSeats": "IT 管理员免费席位"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / 成员 / 月",
+        "pricePerMemberYearly": "{{price}} / 成员 / 月，按年计费",
+        "forWorkspace": "{{workspace}}：每月 {{amount}}"
       },
       "personal": {
         "blocks": {
@@ -3270,12 +3291,12 @@
           "unlimited": "无限制",
           "wordsValue": "{{used}} / {{limit}} 个词",
           "wordsLeft": "过去 7 天还剩 {{remaining}} 个词",
-          "rolling": "按过去 7 天计算。本地模型和您自己的 API 密钥不受限制。",
+          "rolling": "按过去 7 天计算。",
           "limitReached": "已达上限。",
           "cloudDictation": "云端听写",
           "cloudMeetings": "云端会议转录",
           "meetingHoursValue": "{{used}} / {{limit}} 小时",
-          "meetingHoursMonthly": "将于 {{date}} 重置。本地模型和您自己的 API 密钥不受限制。",
+          "meetingHoursMonthly": "将于 {{date}} 重置。",
           "meetingHoursAlmost": "即将达到本月上限。",
           "meetingHoursReached": "已达上限，将于 {{date}} 重置。"
         },
@@ -3296,7 +3317,6 @@
         "price": {
           "trialStarts": "{{date}}开始计费",
           "trialYearlyStarts": "{{date}}起按年计费",
-          "free": "$0",
           "billedYearly": "按年计费"
         },
         "banners": {
@@ -3400,7 +3420,6 @@
         "planLine": {
           "seatPrice": "每席位每月 {{price}}",
           "customPricing": "定制定价",
-          "free": "$0",
           "invoicedByOpenWhispr": "由 OpenWhispr 开具发票",
           "paidBy": "由 {{workspace}} 付费",
           "personalApplies": "适用您的个人方案"
@@ -3482,6 +3501,65 @@
           "paidSeat": "付费席位",
           "noPaidSeat": "无付费席位"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "本地听写，永久免费",
+          "pro": "无限云端听写",
+          "business": "无限会议转写",
+          "enterprise": "SSO 与管理控制"
+        },
+        "everyone": "{{workspace}} 中的每个人都享有 {{plan}}。",
+        "everyoneJustYou": "{{workspace}} 中的每个人都享有 {{plan}}。目前只有你一人。",
+        "yourPlan": {
+          "own": "你通过自己的套餐享有 {{plan}}。",
+          "workspace": "你通过 {{workspace}} 享有 {{plan}}。"
+        },
+        "billedToYou": "由你付费",
+        "billedByAppStore": "由你通过 App Store 付费",
+        "billedByPlayStore": "由你通过 Google Play 付费",
+        "billedByStore": "由你通过手机应用商店付费",
+        "perMonth": "每月 {{amount}}",
+        "perYear": "每年 {{amount}}",
+        "memberCount_one": "{{count}} 名成员",
+        "memberCount_other": "{{count}} 名成员",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "{{date}} 续订",
+        "managedBy": "{{workspace}} 的账单由 {{owner}} 管理。",
+        "actions": {
+          "upgrade": "升级",
+          "askOwner": "请 {{owner}} 升级",
+          "changePlan": "更改套餐"
+        },
+        "banners": {
+          "weeklyLimitBody": "每天的字数只计入 7 天。立即升级，享受无限云端听写。",
+          "weeklyLimitAskBody": "{{workspace}} 当前为 {{plan}}。升级后，每个人都能享受无限云端听写。",
+          "paymentFailedBody": "请更新付款方式，让 {{workspace}} 中的每个人继续使用 {{plan}}。",
+          "memberPaymentFailedTitle": "{{workspace}} 的付款未成功",
+          "memberPaymentFailedBody": "重试付款期间，每个人仍可使用 {{plan}}。",
+          "endingBody": "届时 {{workspace}} 中的每个人都将转为免费版。"
+        },
+        "ask": {
+          "subject": "升级 {{workspace}}？",
+          "body": "{{owner}}，你好：\n\n能否在 OpenWhispr 中升级 {{workspace}}？升级后每个人都能使用无限云端听写。可在“设置”的“套餐与账单”中操作。",
+          "failed": "无法打开你的邮件应用。请发邮件至 {{email}} 提出请求。"
+        },
+        "errors": {
+          "subscriptionActive": "此工作区已有套餐。请在“套餐与账单”中更改。"
+        }
+      },
+      "changePlan": {
+        "title": "更改 {{workspace}} 的套餐",
+        "description": "工作区中的所有人会一起变更。",
+        "current": "当前套餐",
+        "newBill": "{{plan}}，{{members}}",
+        "prorated": "本周期剩余时间按比例计费",
+        "credit": "本周期剩余时间的抵扣额",
+        "note": "将计入 {{date}} 的下一张账单。",
+        "noteUndated": "将计入下一张账单。",
+        "confirm": "切换到 {{plan}}",
+        "done": "{{workspace}} 现已使用 {{plan}}。",
+        "previewFailed": "无法加载新价格。"
       }
     }
   },
@@ -3492,6 +3570,7 @@
     "legacyHint": "已不再提供。切换到其他模型后将不再显示。",
     "descriptions": {
       "cohere": {
+        "cohere_transcribe_2_0_nano": "快速轻量的多语言本地语音识别，支持自动语言检测（14 种语言，450M）",
         "cohere_transcribe_03_2026": "最准确的本地语音识别(平均 WER 5.42%,支持 14 种语言)。不支持自动语言检测"
       },
       "parakeet": {
@@ -3500,7 +3579,8 @@
         "nemotron_speech_streaming_en_0_6b": "NVIDIA Nemotron 英语流式语音识别",
         "nemotron_3_5_asr_streaming_0_6b": "NVIDIA Nemotron 多语言流式语音识别，自动语言检测（15 种语言）",
         "orukeet": "针对多语言语音识别微调的 Parakeet",
-        "parakeet_tdt_110m_en": "适用于低配设备的轻量英语 ASR，带标点"
+        "parakeet_tdt_110m_en": "适用于低配设备的轻量英语 ASR，带标点",
+        "ribbon_1": "OpenWhispr 快速 25 种语言语音模型，专为听写与口述代码训练"
       },
       "whisper": {
         "tiny": "最快速度，较低质量",
@@ -3547,7 +3627,10 @@
         "openrouter_elevenlabs_scribe_v2": "ElevenLabs 的精准转录，支持 90 多种语言",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "Mistral 的大型多语言转录模型",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "NVIDIA 的低成本转录，支持欧洲语言",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA 成本最低的多语言转录"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA 成本最低的多语言转录",
+        "zoom_scribe_multilingual": "支持 10 种语言的实时和文件转写，可自动检测语言",
+        "zoom_scribe_single_language": "指定语种的实时和文件转写",
+        "zoom_scribe_en_pro": "英文最高精度，需要 Zoom Scribe 高级模型权限。"
       },
       "cloud": {
         "openai_gpt_5_2": "强大的推理模型",
@@ -3662,7 +3745,10 @@
         "mistral_ministral_3_14b_instruct_2512_q4_k_m": "Mistral 的 14B 模型，支持工具调用，256K 上下文",
         "mistral_ministral_3_8b_instruct_2512_q4_k_m": "无思考过程的快速模型，适用于清理与工具调用",
         "mistral_ministral_3_3b_instruct_2512_q4_k_m": "小巧快速，适合听写文本清理",
-        "gemma_gemma_4_12b_it_qat_q4_0": "Google 官方 QAT 构建，最适合 16 GB 设备"
+        "gemma_gemma_4_12b_it_qat_q4_0": "Google 官方 QAT 构建，最适合 16 GB 设备",
+        "openwhispr_text_edit_0_8b_v1_q8_0": "OpenWhispr 最快的清理模型，专为听写训练",
+        "openwhispr_text_edit_2b_v1_q4_k_m": "OpenWhispr 均衡的清理模型，专为听写训练",
+        "openwhispr_text_edit_4b_v1_q4_k_m": "OpenWhispr 最准确的清理模型，专为听写训练"
       },
       "diarization": {
         "segmentation": "用于说话人分离的语音边界检测",
@@ -5091,6 +5177,7 @@
         "localOnlyDescription": "请写信到 support@openwhispr.com。应用版本和操作系统会自动填入草稿。",
         "unverifiedDescription": "验证邮箱后可直接在这里发送,也可以写信到 support@openwhispr.com。应用版本和操作系统会自动填入草稿。",
         "send": "给支持团队发邮件",
+        "copyAddress": "复制地址",
         "signIn": "登录"
       }
     },
@@ -6843,7 +6930,9 @@
         "requestFailed": "无法邀请 {{email}}。请检查网络连接后重试。",
         "refused": "无法邀请 {{email}}：{{reason}}"
       },
-      "sending": "正在邀请…"
+      "sending": "正在邀请…",
+      "memberCost": "接受邀请后账单将增加 {{members}} · 预计按比例收取 {{amount}}。",
+      "memberCostUnpriced": "接受邀请后账单将增加 {{members}}。"
     },
     "join": {
       "title": "加入你的团队",
@@ -7127,7 +7216,8 @@
     "details": {
       "provider": "服务商",
       "requestId": "请求 ID"
-    }
+    },
+    "modelUnavailable": "当前账户无法使用 {{provider}} 的“{{model}}”，可能需要高级模型权限。"
   },
   "toneStyle": {
     "title": "语气与风格",

@@ -166,11 +166,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}, 12 Monate zu je {{price}}",
-      "dueToday": "Heute fällig"
+      "dueToday": "Heute fällig",
+      "fullYearMembers": "{{plan}}, {{members}}, 12 Monate zu je {{price}}",
+      "monthMembers": "{{plan}}, {{members}} zu je {{price}} pro Monat"
     },
     "renewsYearly": "Verlängert sich jährlich. Jederzeit kündbar. Die Zahlung öffnet sich in Ihrem Browser.",
     "renewsMonthly": "Verlängert sich monatlich. Jederzeit kündbar. Die Zahlung öffnet sich in Ihrem Browser.",
-    "businessNote": "Business wird pro Platz für Ihren Workspace abgerechnet. Sie richten es unter {{section}} ein."
+    "businessNote": "Business wird pro Platz für Ihren Workspace abgerechnet. Sie richten es unter {{section}} ein.",
+    "workspace": {
+      "title": "{{workspace}} upgraden",
+      "justYou": "Alle in {{workspace}} bekommen den Tarif. Im Moment bist das nur du.",
+      "everyone": "Alle in {{workspace}} bekommen den Tarif: {{members}}.",
+      "askDescription": "Nur Inhaber und Admins können {{workspace}} upgraden. Ein Upgrade gibt allen darin unbegrenztes Cloud-Diktat."
+    }
   },
   "windowControls": {
     "minimize": "Minimieren",
@@ -1012,6 +1020,9 @@
     },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr sendet geeignete Wörter aus deinem Wörterbuch an ElevenLabs. Wenn solche Wörter mitgesendet werden, berechnet ElevenLabs 20 % mehr."
+    },
+    "zoom": {
+      "premiumNote": "English Pro erfordert Zugriff auf die Premium-Modelle von Zoom Scribe."
     }
   },
   "hooks": {
@@ -2531,7 +2542,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "Individuell",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "Vertrieb kontaktieren",
           "upgradeCta": "Auf Enterprise upgraden",
           "askOwner": "Bitte {{name}}, euren Workspace zu upgraden."
@@ -3309,32 +3321,41 @@
           "includes": "Alles aus Free, plus",
           "features": {
             "unlimitedCloud": "Unbegrenztes Cloud-Diktat",
-            "meetingHours": "20 Stunden Cloud-Besprechungen pro Monat",
-            "syncDevices": "Geräteübergreifende Synchronisierung",
-            "publicLinks": "Öffentliche Links für Notizen",
-            "apiMcp": "Persönlicher API- und MCP-Zugang",
-            "mobileApp": "Mobile App"
+            "meetingHours": "20 Stunden Cloud-Transkription von Besprechungen pro Monat",
+            "connectors": "Connectors für Gmail, Slack, Linear und GitHub",
+            "apiMcp": "Persönliche API, MCP und die Remote-CLI",
+            "emailSupport": "E-Mail-Support"
           }
         },
         "business": {
           "includes": "Alles aus Pro, plus",
           "features": {
             "unlimitedMeetings": "Unbegrenzte Cloud-Transkription von Besprechungen",
-            "workspaceRoles": "Workspace-Rollen und Mitglieder",
-            "assistantMode": "Assistentenmodus",
-            "chatOverData": "Chat über Ihre Daten",
+            "salesforce": "Salesforce-Integration",
+            "workspaceApi": "Workspace-API-Zugang",
+            "sharedDictionary": "Gemeinsames Wörterbuch und Snippets",
+            "groupsPolicies": "Gruppen und Workspace-Richtlinien",
+            "hipaaBaa": "HIPAA mit unterzeichnetem BAA für deinen Workspace",
             "prioritySupport": "Prioritäts-Support"
           }
         },
         "enterprise": {
           "includes": "Alles aus Business, plus",
           "features": {
-            "managedCredits": "Verwaltete API-Guthaben",
-            "ssoCompliance": "SSO und Compliance",
-            "adminControls": "Admin-Steuerung und Richtlinien",
-            "dedicatedSupport": "Dedizierter Support"
+            "ssoScim": "SSO und SCIM-Provisionierung",
+            "auditMdm": "Audit-Logs und verwaltete Bereitstellung (MDM)",
+            "orgHipaa": "Organisationsweites HIPAA mit unterzeichnetem BAA",
+            "adminControls": "Admin-Steuerung für Freigaben und API-Zugang",
+            "modelControls": "Modellsteuerung, auch nur lokal",
+            "hostedModels": "Gehostete Modelle auf Azure, Bedrock oder Vertex",
+            "retention": "Organisationsweite Aufbewahrung und automatische Löschung",
+            "analyticsSupport": "Nutzungsanalysen und dedizierter Support",
+            "freeAdminSeats": "Kostenlose Plätze für IT-Admins"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / Mitglied / Monat",
+        "pricePerMemberYearly": "{{price}} / Mitglied / Monat, jährliche Abrechnung",
+        "forWorkspace": "Für {{workspace}}: {{amount}} pro Monat"
       },
       "personal": {
         "blocks": {
@@ -3364,12 +3385,12 @@
           "unlimited": "Unbegrenzt",
           "wordsValue": "{{used}} / {{limit}} Wörter",
           "wordsLeft": "Noch {{remaining}} Wörter in den letzten 7 Tagen",
-          "rolling": "Zählt die letzten 7 Tage. Lokale Modelle und eigene API-Schlüssel sind unbegrenzt.",
+          "rolling": "Zählt die letzten 7 Tage.",
           "limitReached": "Limit erreicht.",
           "cloudDictation": "Cloud-Diktat",
           "cloudMeetings": "Cloud-Transkription von Besprechungen",
           "meetingHoursValue": "{{used}} / {{limit}} Std.",
-          "meetingHoursMonthly": "Wird am {{date}} zurückgesetzt. Lokale Modelle und eigene API-Schlüssel sind unbegrenzt.",
+          "meetingHoursMonthly": "Wird am {{date}} zurückgesetzt.",
           "meetingHoursAlmost": "Fast am Limit für diesen Monat.",
           "meetingHoursReached": "Limit bis {{date}} erreicht."
         },
@@ -3390,7 +3411,6 @@
         "price": {
           "trialStarts": "Abrechnung ab {{date}}",
           "trialYearlyStarts": "Jährliche Abrechnung ab {{date}}",
-          "free": "$0",
           "billedYearly": "Jährliche Abrechnung"
         },
         "banners": {
@@ -3494,7 +3514,6 @@
         "planLine": {
           "seatPrice": "{{price}} pro Platz und Monat",
           "customPricing": "Individuelle Preise",
-          "free": "$0",
           "invoicedByOpenWhispr": "Abgerechnet durch OpenWhispr",
           "paidBy": "Bezahlt von {{workspace}}",
           "personalApplies": "Dein persönlicher Plan gilt"
@@ -3576,6 +3595,65 @@
           "paidSeat": "Bezahlter Platz",
           "noPaidSeat": "Kein bezahlter Platz"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "Lokales Diktat, dauerhaft kostenlos",
+          "pro": "Unbegrenztes Cloud-Diktat",
+          "business": "Unbegrenzte Besprechungstranskription",
+          "enterprise": "SSO und Admin-Kontrollen"
+        },
+        "everyone": "Alle in {{workspace}} haben {{plan}}.",
+        "everyoneJustYou": "Alle in {{workspace}} haben {{plan}}. Im Moment bist das nur du.",
+        "yourPlan": {
+          "own": "Du hast {{plan}} über deinen eigenen Plan.",
+          "workspace": "Du hast {{plan}} über {{workspace}}."
+        },
+        "billedToYou": "Wird dir in Rechnung gestellt",
+        "billedByAppStore": "Wird dir über den App Store in Rechnung gestellt",
+        "billedByPlayStore": "Wird dir über Google Play in Rechnung gestellt",
+        "billedByStore": "Wird dir über den App-Store deines Telefons in Rechnung gestellt",
+        "perMonth": "{{amount}} pro Monat",
+        "perYear": "{{amount}} pro Jahr",
+        "memberCount_one": "{{count}} Mitglied",
+        "memberCount_other": "{{count}} Mitglieder",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "verlängert sich am {{date}}",
+        "managedBy": "{{owner}} verwaltet die Abrechnung von {{workspace}}.",
+        "actions": {
+          "upgrade": "Upgraden",
+          "askOwner": "{{owner}} fragen",
+          "changePlan": "Tarif ändern"
+        },
+        "banners": {
+          "weeklyLimitBody": "Die Wörter jedes Tages zählen nur 7 Tage lang. Upgrade jetzt für unbegrenztes Cloud-Diktat.",
+          "weeklyLimitAskBody": "{{workspace}} nutzt {{plan}}. Mit einem Upgrade bekommen alle unbegrenztes Cloud-Diktat.",
+          "paymentFailedBody": "Aktualisiere die Zahlung, damit alle in {{workspace}} {{plan}} behalten.",
+          "memberPaymentFailedTitle": "Die Zahlung für {{workspace}} ist fehlgeschlagen",
+          "memberPaymentFailedBody": "Alle behalten {{plan}}, während die Zahlung erneut versucht wird.",
+          "endingBody": "Danach wechseln alle in {{workspace}} zu Free."
+        },
+        "ask": {
+          "subject": "{{workspace}} upgraden?",
+          "body": "Hallo {{owner}},\n\nkönntest du {{workspace}} in OpenWhispr upgraden? Dann bekämen alle darin unbegrenztes Cloud-Diktat. Das geht in den Einstellungen unter Tarif & Abrechnung.",
+          "failed": "Deine Mail-App ließ sich nicht öffnen. Schreib an {{email}}, um zu fragen."
+        },
+        "errors": {
+          "subscriptionActive": "Dieser Workspace hat bereits einen Tarif. Ändere ihn unter Tarif & Abrechnung."
+        }
+      },
+      "changePlan": {
+        "title": "Tarif für {{workspace}} ändern",
+        "description": "Alle im Workspace wechseln gemeinsam.",
+        "current": "Dein aktueller Tarif",
+        "newBill": "{{plan}}, {{members}}",
+        "prorated": "Anteilig für den Rest dieses Zeitraums",
+        "credit": "Gutschrift für den Rest dieses Zeitraums",
+        "note": "Wird mit der nächsten Rechnung am {{date}} verrechnet.",
+        "noteUndated": "Wird mit der nächsten Rechnung verrechnet.",
+        "confirm": "Zu {{plan}} wechseln",
+        "done": "{{workspace}} nutzt jetzt {{plan}}.",
+        "previewFailed": "Der neue Preis konnte nicht geladen werden."
       }
     }
   },
@@ -3586,6 +3664,7 @@
     "legacyHint": "Wird nicht mehr angeboten. Nach einem Wechsel zu einem anderen Modell wird es nicht mehr angezeigt.",
     "descriptions": {
       "cohere": {
+        "cohere_transcribe_2_0_nano": "Schnelle, kompakte mehrsprachige Spracherkennung mit automatischer Spracherkennung (14 Sprachen, 450M)",
         "cohere_transcribe_03_2026": "Präzisestes lokales ASR (5,42 % durchschnittliche WER, 14 Sprachen). Keine automatische Spracherkennung"
       },
       "parakeet": {
@@ -3594,7 +3673,8 @@
         "nemotron_speech_streaming_en_0_6b": "Englische Streaming-ASR von NVIDIA Nemotron",
         "nemotron_3_5_asr_streaming_0_6b": "Mehrsprachige Streaming-ASR von NVIDIA Nemotron mit automatischer Spracherkennung (15 Sprachen)",
         "orukeet": "Feinabgestimmtes Parakeet für mehrsprachige Spracherkennung",
-        "parakeet_tdt_110m_en": "Schlanke englische ASR mit Zeichensetzung für leistungsschwache Rechner"
+        "parakeet_tdt_110m_en": "Schlanke englische ASR mit Zeichensetzung für leistungsschwache Rechner",
+        "ribbon_1": "OpenWhisprs schnelles Sprachmodell für 25 Sprachen, trainiert für Diktate und gesprochenen Code"
       },
       "diarization": {
         "segmentation": "Sprachgrenzerkennung für die Sprecherzuordnung",
@@ -3645,7 +3725,10 @@
         "openrouter_elevenlabs_scribe_v2": "Genaue Transkription von ElevenLabs in über 90 Sprachen",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "Das größere mehrsprachige Transkriptionsmodell von Mistral",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "Günstige Transkription von NVIDIA für europäische Sprachen",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "Die günstigste mehrsprachige Transkription von NVIDIA"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "Die günstigste mehrsprachige Transkription von NVIDIA",
+        "zoom_scribe_multilingual": "Echtzeit- und Dateitranskription in 10 Sprachen mit automatischer Spracherkennung",
+        "zoom_scribe_single_language": "Echtzeit- und Dateitranskription in einer ausgewählten Sprache",
+        "zoom_scribe_en_pro": "Höchste Genauigkeit für Englisch. Erfordert Zugriff auf die Premium-Modelle von Zoom Scribe."
       },
       "cloud": {
         "openai_gpt_5_2": "Starkes Reasoning-Modell",
@@ -3760,7 +3843,10 @@
         "mistral_ministral_3_14b_instruct_2512_q4_k_m": "Mistrals 14B-Modell mit Tool-Nutzung, 256K Kontext",
         "mistral_ministral_3_8b_instruct_2512_q4_k_m": "Schnelles Modell ohne Denkphase für Bereinigung und Tools",
         "mistral_ministral_3_3b_instruct_2512_q4_k_m": "Klein und schnell für die Diktatbereinigung",
-        "gemma_gemma_4_12b_it_qat_q4_0": "Offizieller QAT-Build von Google, ideal für Rechner mit 16 GB"
+        "gemma_gemma_4_12b_it_qat_q4_0": "Offizieller QAT-Build von Google, ideal für Rechner mit 16 GB",
+        "openwhispr_text_edit_0_8b_v1_q8_0": "Das schnellste Bereinigungsmodell von OpenWhispr, trainiert für Diktate",
+        "openwhispr_text_edit_2b_v1_q4_k_m": "Das ausgewogene Bereinigungsmodell von OpenWhispr, trainiert für Diktate",
+        "openwhispr_text_edit_4b_v1_q4_k_m": "Das genaueste Bereinigungsmodell von OpenWhispr, trainiert für Diktate"
       }
     },
     "errors": {
@@ -4051,7 +4137,9 @@
         "requestFailed": "{{email}} konnte nicht eingeladen werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
         "refused": "{{email}} konnte nicht eingeladen werden: {{reason}}"
       },
-      "sending": "Wird eingeladen…"
+      "sending": "Wird eingeladen…",
+      "memberCost": "Bei Annahme: +{{members}} auf der Rechnung · geschätzte anteilige Kosten: {{amount}}.",
+      "memberCostUnpriced": "Bei Annahme: +{{members}} auf der Rechnung."
     },
     "join": {
       "title": "Team beitreten",
@@ -5451,6 +5539,7 @@
         "localOnlyDescription": "Schreiben Sie an support@openwhispr.com. App-Version und Betriebssystem tragen wir für Sie in den Entwurf ein.",
         "unverifiedDescription": "Bestätigen Sie Ihre E-Mail-Adresse, um es von hier aus zu senden, oder schreiben Sie an support@openwhispr.com. App-Version und Betriebssystem tragen wir für Sie in den Entwurf ein.",
         "send": "E-Mail an den Support",
+        "copyAddress": "Adresse kopieren",
         "signIn": "Anmelden"
       }
     },
@@ -7127,7 +7216,8 @@
     "details": {
       "provider": "Anbieter",
       "requestId": "Anfrage-ID"
-    }
+    },
+    "modelUnavailable": "{{provider}} kann „{{model}}“ mit diesem Konto nicht verwenden. Dafür ist möglicherweise Zugriff auf Premium-Modelle erforderlich."
   },
   "toneStyle": {
     "title": "Ton & Stil",

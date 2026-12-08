@@ -15,6 +15,12 @@ protocol DirectCapture: AnyObject {
   var onEnded: ((String) -> Void)? { get set }
   func start()
   func stop()
+  /// Stops capture and resets the underlying audio session/web view after a capture failure.
+  func reset()
+}
+
+extension DirectCapture {
+  func reset() { stop() }
 }
 
 protocol DirectTransport {
@@ -110,6 +116,8 @@ final class DirectDictation {
   var onAssistantResult: ((DirectAssistantResult) -> Void)?
   /// An assistant failure that happened while the keyboard was hidden, surfaced on return.
   var onAssistantFailure: ((DirectFailure) -> Void)?
+  /// One line per unexpected capture end or start timeout, for keyboard diagnostics.
+  var onCaptureLog: ((String) -> Void)?
 
   /// How a take is transcribed. A Local job has no request context at all, so no code path can
   /// build a request for it.
@@ -194,6 +202,9 @@ final class DirectDictation {
   /// Bounds a 403/426 assistant refusal so server-side plan upgrades or policy unblocks recover
   /// without waiting for a keyboard process restart.
   static let assistantRefusalWindowMs: Int64 = 10 * 60 * 1000
+  /// Bounds a capture-unavailable refusal so a transient WebKit audio failure falls back to the
+  /// app right away, then retries later on a fresh WKWebView without needing a process restart.
+  static let captureRefusalWindowMs: Int64 = 5 * 60 * 1000
 
   private let deps: DirectDependencies
   private var job: Job?
@@ -350,6 +361,7 @@ final class DirectDictation {
     let startTimeout = DirectAudioRoute.startTimeout(portTypes: deps.readRoutePortTypes())
     startTimer = deps.scheduler.after(startTimeout) { [weak self] in
       guard self?.job?.token == token else { return }
+      self?.onCaptureLog?("start timeout after \(Int(startTimeout))s")
       self?.captureUnavailable()
     }
     deps.capture.start()
@@ -549,7 +561,7 @@ final class DirectDictation {
   /// keyboard is in now. Resuming uploads, so only a Cloud snapshot resumes, and only a Cloud
   /// record (the store never returns a Local one; the app's outbox makes those retryable rows).
   private func resumeCloudTake(recordedIn: UUID) -> Bool {
-    guard job == nil, let documentID = readDocumentID?(), let (config, eligible) = eligibleContext(),
+    guard job == nil, let documentID = readDocumentID?(), let (config, eligible) = eligibleContext(forCapture: false),
       case let .cloud(cookie) = eligible,
       let record = deps.store.resumable(userId: config.userId, documentID: recordedIn), record.isCloud
     else { return false }
@@ -621,21 +633,34 @@ final class DirectDictation {
     // "stopped" is the echo of our own stop().
     guard reason != "stopped" else { return }
     switch state {
-    case .starting: captureUnavailable()
-    case .recording: finishRecording(upload: true)
+    case .starting:
+      onCaptureLog?("ended state=\(state) ms=0 reason=\(reason)")
+      captureUnavailable()
+    case .recording:
+      let capturedMs = job?.writer?.durationMs ?? 0
+      onCaptureLog?("ended state=\(state) ms=\(capturedMs) reason=\(reason)")
+      let gain = DirectGain.factor(peakSample: job?.writer?.peakSample ?? 0)
+      let hasSpeech = capturedMs > 0 && !(job?.meter.result(gain: gain).noSpeechLikely ?? true)
+      // Unexpected capture death without usable speech (0 ms, < 250 ms, or dead/silent buffers)
+      // is a broken capture session, not user silence: trip the fallback rather than loop on "No speech".
+      if hasSpeech {
+        finishRecording(upload: true)
+      } else {
+        captureUnavailable()
+      }
     default: break
     }
   }
 
   private func captureUnavailable() {
-    guard state == .starting, let current = job else { return }
+    guard (state == .starting || state == .recording), let current = job else { return }
     if case let .cloud(context) = current.engine, !validateInstruction(context) { return }
     cancelTimers()
     job = nil
-    deps.capture.stop()
+    deps.capture.reset()
     current.writer?.close()
     deps.store.cancel(jobId: current.jobId)
-    pathRefusal = routeBlock(config: current.config)
+    pathRefusal = routeBlock(config: current.config, failure: .captureUnavailable)
     state = .failed(.captureUnavailable)
   }
 
@@ -925,7 +950,7 @@ final class DirectDictation {
   }
 
   /// True after a 401 refused the direct path until the snapshot or credential changes.
-  var assistantNeedsSignIn: Bool { isPathRefused && pathRefusal?.failure == .signInAgain }
+  var assistantNeedsSignIn: Bool { isPathRefused(forCapture: false) && pathRefusal?.failure == .signInAgain }
 
   /// Keep the card in the keyboard process until dismissed or inserted, including while a
   /// revision is in flight. A controller's copy is never authoritative.
@@ -949,8 +974,16 @@ final class DirectDictation {
     pendingAssistantFailure = nil
   }
 
-  private var isPathRefused: Bool {
+  private func isPathRefused(forCapture: Bool) -> Bool {
     guard let pathRefusal else { return false }
+    if pathRefusal.failure == .captureUnavailable {
+      guard forCapture else { return false }
+      if isBlocked(pathRefusal, json: deps.readConfigJSON(), maxAgeMs: Self.captureRefusalWindowMs) {
+        return true
+      }
+      self.pathRefusal = nil
+      return false
+    }
     if isBlocked(pathRefusal, json: deps.readConfigJSON()) { return true }
     self.pathRefusal = nil
     return false
@@ -1017,7 +1050,7 @@ final class DirectDictation {
     default: return .tryAgain
     }
     if assistantNeedsSignIn { return .signInAgain }
-    guard job == nil, generation == nil, let (config, cookie, assistant) = assistContext() else { return .tryAgain }
+    guard job == nil, generation == nil, let (config, cookie, assistant) = assistContext(forCapture: false) else { return .tryAgain }
     guard let session = liveSession(sessionId, owner: AssistantOwner(config, cookie)) else { return .sessionExpired }
     pendingAssistantFailure = nil
     let context = DirectRequestContext(
@@ -1033,9 +1066,9 @@ final class DirectDictation {
     return nil
   }
 
-  private func assistContext() -> (DirectDictationConfig, String, DirectDictationConfig.Assistant)? {
-    guard !assistantNeedsSetup, let (config, eligible) = eligibleContext(), case let .cloud(cookie) = eligible,
-      let assistant = config.assistant
+  private func assistContext(forCapture: Bool = true) -> (DirectDictationConfig, String, DirectDictationConfig.Assistant)? {
+    guard !assistantNeedsSetup, let (config, eligible) = eligibleContext(forCapture: forCapture),
+      case let .cloud(cookie) = eligible, let assistant = config.assistant
     else { return nil }
     return (config, cookie, assistant)
   }
@@ -1204,14 +1237,18 @@ final class DirectDictation {
 
   // MARK: - Eligibility
 
-  private func currentConfig() -> DirectDictationConfig? {
-    guard !isPathRefused else { return nil }
+  private func currentConfig(forCapture: Bool = true) -> DirectDictationConfig? {
+    guard !isPathRefused(forCapture: forCapture) else { return nil }
     return DirectDictationConfig.decode(deps.readConfigJSON())
   }
 
-  private func eligibleContext() -> (DirectDictationConfig, EligibleEngine)? {
-    guard let config = currentConfig() else {
-      releaseUnneededLocalModel()
+  private func eligibleContext(forCapture: Bool = true) -> (DirectDictationConfig, EligibleEngine)? {
+    guard let config = currentConfig(forCapture: forCapture) else {
+      // Keep a loaded Local model across a transient capture cooldown; only drop it when
+      // the snapshot itself no longer names a Local model or a non-capture refusal applies.
+      if currentConfig(forCapture: false) == nil {
+        releaseUnneededLocalModel()
+      }
       return nil
     }
     switch config.engine {
@@ -1243,7 +1280,7 @@ final class DirectDictation {
   /// for. Unlike eligibility, a Local result doesn't need the model loaded any more: only the
   /// account has to be the same.
   private func deliverableUserId(sending: Bool = false) -> String? {
-    guard let config = currentConfig() else { return nil }
+    guard let config = currentConfig(forCapture: false) else { return nil }
     switch config.engine {
     case .cloud:
       guard let cookie = deps.readCookie(config.userId), !cookie.isEmpty else { return nil }

@@ -1,3 +1,5 @@
+import { ZoomScribeLanguageSelect } from "../ui/ZoomScribeLanguageSelect";
+import { isZoomScribeSingleLanguageModel } from "../../helpers/zoomScribeProtocol.js";
 import { useRegistryVersion } from "../../hooks/useRegistryVersion";
 import {
   useCallback,
@@ -160,7 +162,7 @@ const SELECT_PANEL_CLASS =
  * every other one. The panel's vertical inset absorbs that instead.
  *
  * The bg-transparent variants neutralise the base SelectItem's theme-bound fills
- * (`hover:bg-muted`, `dark:hover:bg-primary/8`), which resolve against the app
+ * (`hover:bg-surface-secondary`, `dark:hover:bg-brand-solid/8`), which resolve against the app
  * theme out here and would paint a square band behind the slab.
  */
 const SELECT_ITEM_CLASS =
@@ -192,6 +194,8 @@ function providerCredential(provider: string, store: ReturnType<typeof useSettin
       return { value: store.deepgramApiKey, set: store.setDeepgramApiKey };
     case "assemblyai":
       return { value: store.assemblyaiApiKey, set: store.setAssemblyaiApiKey };
+    case "zoom":
+      return { value: store.zoomScribeApiKey, set: store.setZoomScribeApiKey };
     case "elevenlabs":
       return { value: store.elevenlabsApiKey, set: store.setElevenlabsApiKey };
     case "cohere":
@@ -631,6 +635,15 @@ export function ByokProviderStep({
                 <SelectContent className={`max-h-[14.625rem] ${SELECT_PANEL_CLASS}`}>
                   {models
                     .filter((model) => isListedModel(model, model.id === selectedModel))
+                    .filter(
+                      (model) =>
+                        selectedProvider !== "zoom" ||
+                        !isZoomScribeSingleLanguageModel(model.id) ||
+                        model.id ===
+                          (isZoomScribeSingleLanguageModel(selectedModel)
+                            ? selectedModel
+                            : "zoom-scribe-en")
+                    )
                     .map((model) => (
                       <SelectItem
                         key={model.id}
@@ -645,6 +658,25 @@ export function ByokProviderStep({
               </Select>
             </label>
 
+            {!assistant &&
+              selectedProvider === "zoom" &&
+              isZoomScribeSingleLanguageModel(selectedModel) && (
+                <div className="flex items-center justify-between gap-2">
+                  <FieldLabel>{t("settings.language.transcriptionLabel")}</FieldLabel>
+                  <ZoomScribeLanguageSelect
+                    value={selectedModel}
+                    onValueChange={chooseModel}
+                    isModelAllowed={(id) => modelAllowed("zoom", id)}
+                  />
+                </div>
+              )}
+            {!assistant &&
+              selectedProvider === "zoom" &&
+              selectedModel === "zoom-scribe-en-pro" && (
+                <p className="text-xs text-[var(--onboarding-text-secondary)]">
+                  {t("transcription.zoom.premiumNote")}
+                </p>
+              )}
             {!assistant && currentProvider?.id === "elevenlabs" && (
               <p className="text-xs text-[var(--onboarding-text-secondary)]">
                 {t("transcription.elevenlabs.keytermsNote")}

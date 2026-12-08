@@ -2,6 +2,7 @@ const { getRunnableSpeechModel } = require("../models/registryData.js");
 const { resolveSherpaModelLanguage } = require("./sherpaModelLanguage.js");
 
 const { files: qwenFiles } = require("./qwen3AsrBundle");
+const { files: cohereV2Files } = require("./cohereOnnxBundle");
 
 const TRANSDUCER_MODEL_FILES = [
   "encoder.int8.onnx",
@@ -39,11 +40,15 @@ function getSherpaModelType(modelName) {
     : null;
 }
 
+function isCohereModelType(modelType) {
+  return modelType === "cohere-transcribe" || modelType === "cohere-transcribe-v2";
+}
+
 function getRequiredModelFiles(modelName) {
-  if (getModelType(modelName) === "qwen3-asr") return qwenFiles;
-  return getModelType(modelName) === "cohere-transcribe"
-    ? COHERE_TRANSCRIBE_MODEL_FILES
-    : TRANSDUCER_MODEL_FILES;
+  const modelType = getModelType(modelName);
+  if (modelType === "qwen3-asr") return qwenFiles;
+  if (modelType === "cohere-transcribe-v2") return cohereV2Files;
+  return modelType === "cohere-transcribe" ? COHERE_TRANSCRIBE_MODEL_FILES : TRANSDUCER_MODEL_FILES;
 }
 
 // Both providers route to the parakeet/sherpa-onnx stack; only whisper differs.
@@ -58,6 +63,7 @@ function resolveModelLanguage(modelName, language) {
 module.exports = {
   getModelRuntime,
   getModelType,
+  isCohereModelType,
   getSherpaModelType,
   getRequiredModelFiles,
   isSherpaLocalProvider,

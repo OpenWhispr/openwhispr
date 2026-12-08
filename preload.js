@@ -17,6 +17,7 @@ const BYOK_KEY_BRIDGES = [
   { base: "corti", get: "getCortiKey", save: "saveCortiKey" },
   { base: "deepgram", get: "getDeepgramKey", save: "saveDeepgramKey" },
   { base: "assemblyai", get: "getAssemblyAIKey", save: "saveAssemblyAIKey" },
+  { base: "zoom-scribe", get: "getZoomScribeKey", save: "saveZoomScribeKey" },
   { base: "elevenlabs", get: "getElevenlabsKey", save: "saveElevenlabsKey" },
   { base: "cohere", get: "getCohereKey", save: "saveCohereKey" },
   {
@@ -729,6 +730,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   proxyMistralTranscription: (data) => ipcRenderer.invoke("proxy-mistral-transcription", data),
   proxySarvamTranscription: (data) => ipcRenderer.invoke("proxy-sarvam-transcription", data),
   proxyGeminiTranscription: (data) => ipcRenderer.invoke("proxy-gemini-transcription", data),
+  proxyZoomScribeTranscription: (data) =>
+    ipcRenderer.invoke("proxy-zoom-scribe-transcription", data),
   proxyElevenlabsTranscription: (data) =>
     ipcRenderer.invoke("proxy-elevenlabs-transcription", data),
   proxyCohereTranscription: (data) => ipcRenderer.invoke("proxy-cohere-transcription", data),

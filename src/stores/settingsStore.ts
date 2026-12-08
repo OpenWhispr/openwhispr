@@ -117,6 +117,7 @@ import {
 import {
   PROMPT_HEAD_TERMS,
   selectDictionaryPromptTiers,
+  utf8ByteLength,
   WHISPER_DECODER_PROMPT_CHARS,
 } from "../utils/dictionaryPromptCap";
 import type { EnterpriseSetupMode } from "../types/enterpriseIdentity";
@@ -411,8 +412,10 @@ interface PromptDictionarySettings {
 // they follow the tightest STT paths: the Whisper decoder's window that local
 // engines and OpenWhispr Cloud get, less the script bias (see audioManager's
 // getCustomDictionaryPromptTiers), and the keyterm list, which drops words
-// too long for a keyterm. A team word cut from either is learned into
-// Personal, where it is always sent.
+// too long for a keyterm. The window is counted in UTF-8 bytes, as Groq counts
+// its prompt: never less than the .length other paths count, so a non-Latin
+// word kept here reaches every prompt. A team word cut from either is learned
+// into Personal, where it is always sent.
 function sharedWordsReachingPrompt(settings: PromptDictionarySettings): SharedHintWords {
   const scriptBias = getChineseScriptPromptBias(
     resolveChineseScriptTarget(settings.preferredLanguage, settings.chineseScriptPreference)
@@ -421,9 +424,10 @@ function sharedWordsReachingPrompt(settings: PromptDictionarySettings): SharedHi
     getDictionaryHintTiers(settings),
     Infinity,
     {
-      sharedChars: WHISPER_DECODER_PROMPT_CHARS - (scriptBias ? scriptBias.length + 1 : 0),
+      sharedChars: WHISPER_DECODER_PROMPT_CHARS - (scriptBias ? utf8ByteLength(scriptBias) + 1 : 0),
       sharedWords: MAX_SHARED_KEYTERMS,
       totalTerms: PROMPT_HEAD_TERMS,
+      measure: utf8ByteLength,
     }
   );
   const keyterms = new Set(getKeytermDictionaryWords(settings));
@@ -1495,6 +1499,7 @@ export interface SettingsState
   setTinfoilApiKey: (key: string) => void;
   setDeepgramApiKey: (key: string) => void;
   setAssemblyaiApiKey: (key: string) => void;
+  setZoomScribeApiKey: (key: string) => void;
   setElevenlabsApiKey: (key: string) => void;
   setCohereApiKey: (key: string) => void;
   setCustomTranscriptionApiKey: (key: string) => void;
@@ -1758,6 +1763,7 @@ const SECRET_IPC_SAVERS = {
   tinfoil: "saveTinfoilKey",
   deepgram: "saveDeepgramKey",
   assemblyai: "saveAssemblyAIKey",
+  zoomScribe: "saveZoomScribeKey",
   elevenlabs: "saveElevenlabsKey",
   cohere: "saveCohereKey",
   customTranscription: "saveCustomTranscriptionKey",
@@ -1834,6 +1840,7 @@ const STALE_SECRET_LOCALSTORAGE_KEYS = [
   "tinfoilApiKey",
   "deepgramApiKey",
   "assemblyaiApiKey",
+  "zoomScribeApiKey",
   "elevenlabsApiKey",
   "cohereApiKey",
   "customTranscriptionApiKey",
@@ -1971,6 +1978,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   tinfoilApiKey: "",
   deepgramApiKey: "",
   assemblyaiApiKey: "",
+  zoomScribeApiKey: "",
   elevenlabsApiKey: "",
   cohereApiKey: "",
   customTranscriptionApiKey: "",
@@ -2685,6 +2693,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setTinfoilApiKey: createSecretSetter("tinfoilApiKey", "tinfoil", "tinfoil"),
   setDeepgramApiKey: createSecretSetter("deepgramApiKey", "deepgram"),
   setAssemblyaiApiKey: createSecretSetter("assemblyaiApiKey", "assemblyai"),
+  setZoomScribeApiKey: createSecretSetter("zoomScribeApiKey", "zoomScribe"),
   setElevenlabsApiKey: createSecretSetter("elevenlabsApiKey", "elevenlabs"),
   setCohereApiKey: createSecretSetter("cohereApiKey", "cohere"),
   setCustomTranscriptionApiKey: createSecretSetter(
@@ -3188,6 +3197,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (keys.tinfoilApiKey !== undefined) s.setTinfoilApiKey(keys.tinfoilApiKey);
     if (keys.deepgramApiKey !== undefined) s.setDeepgramApiKey(keys.deepgramApiKey);
     if (keys.assemblyaiApiKey !== undefined) s.setAssemblyaiApiKey(keys.assemblyaiApiKey);
+    if (keys.zoomScribeApiKey !== undefined) s.setZoomScribeApiKey(keys.zoomScribeApiKey);
     if (keys.elevenlabsApiKey !== undefined) s.setElevenlabsApiKey(keys.elevenlabsApiKey);
     if (keys.cohereApiKey !== undefined) s.setCohereApiKey(keys.cohereApiKey);
     if (keys.customTranscriptionApiKey !== undefined)
@@ -3449,10 +3459,14 @@ export const selectResolvedLLMConfig = (
   const parent = def.fallbackScope
     ? selectResolvedLLMConfig(state, def.fallbackScope as InferenceScope)
     : undefined;
-  // A local scope runs only local models. A parent moved to another mode can still
-  // hold one (a mode switch keeps the model), and a scope inheriting it keeps working.
+  // A local scope runs only local models, and a non-cleanup scope never borrows a
+  // transcript-only cleanup fine-tune. A parent moved to another mode can still hold a
+  // general local model (a mode switch keeps the model), so an inheriting scope keeps working.
   const fallback =
-    mode === "local" && parent?.mode !== "local" && !localLlmModelIds.has(parent?.model ?? "")
+    (mode === "local" && parent?.mode !== "local" && !localLlmModelIds.has(parent?.model ?? "")) ||
+    (scope !== "dictationCleanup" &&
+      ((parent?.model ?? "").startsWith("openwhispr-text-edit-") ||
+        (parent?.model ?? "").startsWith("openwhispr-cleanup-")))
       ? undefined
       : parent;
 
@@ -4448,6 +4462,7 @@ export async function initializeSettings(): Promise<void> {
         vertexApiKey,
         deepgram,
         assemblyai,
+        zoomScribe,
         elevenlabs,
         cohere,
       ] = await Promise.all([
@@ -4478,6 +4493,7 @@ export async function initializeSettings(): Promise<void> {
         window.electronAPI.getVertexApiKey?.(),
         window.electronAPI.getDeepgramKey?.(),
         window.electronAPI.getAssemblyAIKey?.(),
+        window.electronAPI.getZoomScribeKey?.(),
         window.electronAPI.getElevenlabsKey?.(),
         window.electronAPI.getCohereKey?.(),
       ]);
@@ -4525,6 +4541,7 @@ export async function initializeSettings(): Promise<void> {
         vertexApiKey: vertexApiKey || "",
         deepgramApiKey: deepgram || "",
         assemblyaiApiKey: assemblyai || "",
+        zoomScribeApiKey: zoomScribe || "",
         elevenlabsApiKey: elevenlabs || "",
         cohereApiKey: cohere || "",
       };

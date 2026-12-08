@@ -25,6 +25,7 @@ const PREFIX_VALIDATED_PROVIDERS = [
   "elevenlabs",
   "cohere",
   "openrouter",
+  "zoom",
 ];
 
 test("every shipping registry model resolves to itself or its provider's batch model", async () => {

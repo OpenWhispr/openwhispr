@@ -166,11 +166,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}, 12 месяцев по {{price}}",
-      "dueToday": "К оплате сегодня"
+      "dueToday": "К оплате сегодня",
+      "fullYearMembers": "{{plan}}, {{members}}, 12 месяцев по {{price}}",
+      "monthMembers": "{{plan}}, {{members}} по {{price}} в месяц"
     },
     "renewsYearly": "Продлевается ежегодно. Отменить можно в любой момент. Оплата откроется в браузере.",
     "renewsMonthly": "Продлевается ежемесячно. Отменить можно в любой момент. Оплата откроется в браузере.",
-    "businessNote": "Business оплачивается за каждое место в рабочем пространстве. Настроить его можно в разделе «{{section}}»."
+    "businessNote": "Business оплачивается за каждое место в рабочем пространстве. Настроить его можно в разделе «{{section}}».",
+    "workspace": {
+      "title": "Улучшить тариф {{workspace}}",
+      "justYou": "Тариф получат все в {{workspace}}. Пока это только вы.",
+      "everyone": "Тариф получат все в {{workspace}}: {{members}}.",
+      "askDescription": "Улучшить тариф {{workspace}} могут только владельцы и администраторы. Тогда у всех будет безлимитная облачная диктовка."
+    }
   },
   "windowControls": {
     "minimize": "Свернуть",
@@ -1012,6 +1020,9 @@
     },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr отправляет в ElevenLabs слова из вашего словаря, которые соответствуют требованиям сервиса. Если такие слова включены, ElevenLabs взимает на 20 % больше."
+    },
+    "zoom": {
+      "premiumNote": "Для English Pro требуется доступ к премиум-моделям Zoom Scribe."
     }
   },
   "hooks": {
@@ -1796,7 +1807,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "Индивидуально",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "Связаться с отделом продаж",
           "upgradeCta": "Перейти на Enterprise",
           "askOwner": "Попросите {{name}} обновить план вашего рабочего пространства."
@@ -3305,32 +3317,41 @@
           "includes": "Всё из Free, а также",
           "features": {
             "unlimitedCloud": "Безлимитная облачная диктовка",
-            "meetingHours": "20 часов облачных встреч в месяц",
-            "syncDevices": "Синхронизация между устройствами",
-            "publicLinks": "Публичные ссылки на заметки",
-            "apiMcp": "Персональный доступ к API и MCP",
-            "mobileApp": "Мобильное приложение"
+            "meetingHours": "20 часов облачной транскрипции встреч в месяц",
+            "connectors": "Коннекторы для Gmail, Slack, Linear и GitHub",
+            "apiMcp": "Персональный API, MCP и удалённый CLI",
+            "emailSupport": "Поддержка по электронной почте"
           }
         },
         "business": {
           "includes": "Всё из Pro, а также",
           "features": {
             "unlimitedMeetings": "Безлимитная облачная транскрипция встреч",
-            "workspaceRoles": "Роли и участники рабочего пространства",
-            "assistantMode": "Режим помощника",
-            "chatOverData": "Чат с вашими данными",
+            "salesforce": "Интеграция с Salesforce",
+            "workspaceApi": "Доступ к API рабочего пространства",
+            "sharedDictionary": "Общий словарь и сниппеты",
+            "groupsPolicies": "Группы и политики рабочего пространства",
+            "hipaaBaa": "HIPAA с подписанным BAA для вашего рабочего пространства",
             "prioritySupport": "Приоритетная поддержка"
           }
         },
         "enterprise": {
           "includes": "Всё из Business, а также",
           "features": {
-            "managedCredits": "Управляемые кредиты API",
-            "ssoCompliance": "SSO и соответствие требованиям",
-            "adminControls": "Административный контроль и политики",
-            "dedicatedSupport": "Выделенная поддержка"
+            "ssoScim": "SSO и подготовка пользователей через SCIM",
+            "auditMdm": "Журналы аудита и управляемое развёртывание (MDM)",
+            "orgHipaa": "HIPAA для всей организации с подписанным BAA",
+            "adminControls": "Административный контроль общего доступа и доступа к API",
+            "modelControls": "Управление моделями, включая только локальные",
+            "hostedModels": "Размещённые модели в Azure, Bedrock или Vertex",
+            "retention": "Хранение и автоудаление данных для всей организации",
+            "analyticsSupport": "Аналитика использования и выделенная поддержка",
+            "freeAdminSeats": "Бесплатные места для ИТ-администраторов"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / участник / месяц",
+        "pricePerMemberYearly": "{{price}} / участник / месяц при оплате за год",
+        "forWorkspace": "Для {{workspace}}: {{amount}} в месяц"
       },
       "personal": {
         "blocks": {
@@ -3360,12 +3381,12 @@
           "unlimited": "Без ограничений",
           "wordsValue": "{{used}} / {{limit}} слов",
           "wordsLeft": "Осталось слов за последние 7 дней: {{remaining}}",
-          "rolling": "Учитываются последние 7 дней. Локальные модели и ваши API-ключи без ограничений.",
+          "rolling": "Учитываются последние 7 дней.",
           "limitReached": "Лимит исчерпан.",
           "cloudDictation": "Облачная диктовка",
           "cloudMeetings": "Облачная транскрипция встреч",
           "meetingHoursValue": "{{used}} / {{limit}} ч",
-          "meetingHoursMonthly": "Сбрасывается {{date}}. Локальные модели и ваши API-ключи без ограничений.",
+          "meetingHoursMonthly": "Сбрасывается {{date}}.",
           "meetingHoursAlmost": "Лимит на этот месяц почти исчерпан.",
           "meetingHoursReached": "Лимит исчерпан до {{date}}."
         },
@@ -3388,7 +3409,6 @@
         "price": {
           "trialStarts": "Оплата начнётся {{date}}",
           "trialYearlyStarts": "Ежегодная оплата с {{date}}",
-          "free": "$0",
           "billedYearly": "Годовая оплата"
         },
         "banners": {
@@ -3494,7 +3514,6 @@
         "planLine": {
           "seatPrice": "{{price}} за место в месяц",
           "customPricing": "Индивидуальная цена",
-          "free": "$0",
           "invoicedByOpenWhispr": "Счета выставляет OpenWhispr",
           "paidBy": "Оплачивает {{workspace}}",
           "personalApplies": "Действует ваш личный тариф"
@@ -3580,6 +3599,67 @@
           "paidSeat": "Оплачиваемое место",
           "noPaidSeat": "Нет оплачиваемого места"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "Локальная диктовка, бесплатно навсегда",
+          "pro": "Безлимитная облачная диктовка",
+          "business": "Безлимитная расшифровка встреч",
+          "enterprise": "SSO и управление для администраторов"
+        },
+        "everyone": "У всех в {{workspace}} тариф {{plan}}.",
+        "everyoneJustYou": "У всех в {{workspace}} тариф {{plan}}. Пока это только вы.",
+        "yourPlan": {
+          "own": "У вас {{plan}} по вашему собственному тарифу.",
+          "workspace": "У вас {{plan}} через {{workspace}}."
+        },
+        "billedToYou": "Оплачиваете вы",
+        "billedByAppStore": "Оплачиваете вы через App Store",
+        "billedByPlayStore": "Оплачиваете вы через Google Play",
+        "billedByStore": "Оплачиваете вы через магазин приложений на телефоне",
+        "perMonth": "{{amount}} в месяц",
+        "perYear": "{{amount}} в год",
+        "memberCount_one": "{{count}} участник",
+        "memberCount_few": "{{count}} участника",
+        "memberCount_many": "{{count}} участников",
+        "memberCount_other": "{{count}} участника",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "продление {{date}}",
+        "managedBy": "Оплатой {{workspace}} управляет {{owner}}.",
+        "actions": {
+          "upgrade": "Улучшить тариф",
+          "askOwner": "Попросить {{owner}}",
+          "changePlan": "Сменить тариф"
+        },
+        "banners": {
+          "weeklyLimitBody": "Слова каждого дня учитываются только 7 дней. Перейдите на платный тариф, чтобы диктовать в облаке без ограничений.",
+          "weeklyLimitAskBody": "У {{workspace}} тариф {{plan}}. Если улучшить тариф, у всех будет безлимитная облачная диктовка.",
+          "paymentFailedBody": "Обновите оплату, чтобы у всех в {{workspace}} остался тариф {{plan}}.",
+          "memberPaymentFailedTitle": "Оплата {{workspace}} не прошла",
+          "memberPaymentFailedBody": "Пока платёж повторяется, у всех остаётся тариф {{plan}}.",
+          "endingBody": "После этого все в {{workspace}} перейдут на Бесплатный тариф."
+        },
+        "ask": {
+          "subject": "Улучшить тариф {{workspace}}?",
+          "body": "Здравствуйте, {{owner}}!\n\nНе могли бы вы улучшить тариф {{workspace}} в OpenWhispr? Тогда у всех будет безлимитная облачная диктовка. Это делается в настройках, в разделе «Тариф и оплата».",
+          "failed": "Не удалось открыть почтовое приложение. Напишите на {{email}}, чтобы попросить."
+        },
+        "errors": {
+          "subscriptionActive": "У этого рабочего пространства уже есть тариф. Измените его в разделе «Тариф и оплата»."
+        }
+      },
+      "changePlan": {
+        "title": "Смена тарифа {{workspace}}",
+        "description": "Тариф меняется сразу для всех в рабочем пространстве.",
+        "current": "Ваш текущий тариф",
+        "newBill": "{{plan}}, {{members}}",
+        "prorated": "Пропорционально за остаток периода",
+        "credit": "Возврат за остаток периода",
+        "note": "Сумма войдёт в следующий счёт {{date}}.",
+        "noteUndated": "Сумма войдёт в следующий счёт.",
+        "confirm": "Перейти на {{plan}}",
+        "done": "У {{workspace}} теперь тариф {{plan}}.",
+        "previewFailed": "Не удалось загрузить новую цену."
       }
     }
   },
@@ -3590,6 +3670,7 @@
     "legacyHint": "Больше не предлагается. После перехода на другую модель она больше не появится в списке.",
     "descriptions": {
       "cohere": {
+        "cohere_transcribe_2_0_nano": "Быстрое компактное многоязычное распознавание речи с автоопределением языка (14 языков, 450M)",
         "cohere_transcribe_03_2026": "Самое точное локальное распознавание речи (средний WER 5,42%, 14 языков). Без автоопределения языка"
       },
       "parakeet": {
@@ -3598,7 +3679,8 @@
         "nemotron_speech_streaming_en_0_6b": "Потоковое распознавание английской речи от NVIDIA Nemotron",
         "nemotron_3_5_asr_streaming_0_6b": "Многоязычное потоковое распознавание речи от NVIDIA Nemotron с автоопределением языка (15 языков)",
         "orukeet": "Дообученная модель Parakeet для многоязычного распознавания речи",
-        "parakeet_tdt_110m_en": "Лёгкое распознавание английской речи с пунктуацией для слабых компьютеров"
+        "parakeet_tdt_110m_en": "Лёгкое распознавание английской речи с пунктуацией для слабых компьютеров",
+        "ribbon_1": "Быстрая речевая модель OpenWhispr на 25 языков, обученная для диктовки и голосового ввода кода"
       },
       "whisper": {
         "tiny": "Самый быстрый, низкое качество",
@@ -3645,7 +3727,10 @@
         "openrouter_elevenlabs_scribe_v2": "Точная транскрипция от ElevenLabs на 90+ языках",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "Более крупная многоязычная модель транскрипции от Mistral",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "Недорогая транскрипция от NVIDIA для европейских языков",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "Самая недорогая многоязычная транскрипция от NVIDIA"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "Самая недорогая многоязычная транскрипция от NVIDIA",
+        "zoom_scribe_multilingual": "Транскрипция в реальном времени и файлов на 10 языках с автоопределением языка",
+        "zoom_scribe_single_language": "Транскрипция в реальном времени и из файлов на выбранном языке",
+        "zoom_scribe_en_pro": "Максимальная точность для английского. Требуется доступ к премиум-моделям Zoom Scribe."
       },
       "cloud": {
         "openai_gpt_5_2": "Сильная модель рассуждения",
@@ -3760,7 +3845,10 @@
         "mistral_ministral_3_14b_instruct_2512_q4_k_m": "Модель Mistral 14B с использованием инструментов, контекст 256K",
         "mistral_ministral_3_8b_instruct_2512_q4_k_m": "Быстрая модель без этапа рассуждений для очистки и инструментов",
         "mistral_ministral_3_3b_instruct_2512_q4_k_m": "Небольшая и быстрая для очистки диктовки",
-        "gemma_gemma_4_12b_it_qat_q4_0": "Официальная сборка QAT от Google, оптимальна для компьютеров с 16 ГБ"
+        "gemma_gemma_4_12b_it_qat_q4_0": "Официальная сборка QAT от Google, оптимальна для компьютеров с 16 ГБ",
+        "openwhispr_text_edit_0_8b_v1_q8_0": "Самая быстрая модель очистки OpenWhispr, обученная для диктовки",
+        "openwhispr_text_edit_2b_v1_q4_k_m": "Сбалансированная модель очистки OpenWhispr, обученная для диктовки",
+        "openwhispr_text_edit_4b_v1_q4_k_m": "Самая точная модель очистки OpenWhispr, обученная для диктовки"
       },
       "diarization": {
         "segmentation": "Обнаружение границ речи для идентификации говорящих",
@@ -5263,6 +5351,7 @@
         "localOnlyDescription": "Напишите на support@openwhispr.com. Версия приложения и ОС уже будут в черновике.",
         "unverifiedDescription": "Подтвердите адрес почты, чтобы отправить его отсюда, или напишите на support@openwhispr.com. Версия приложения и ОС уже будут в черновике.",
         "send": "Написать в поддержку",
+        "copyAddress": "Скопировать адрес",
         "signIn": "Войти"
       }
     },
@@ -7065,7 +7154,9 @@
         "requestFailed": "Не удалось пригласить {{email}}. Проверьте соединение и попробуйте снова.",
         "refused": "Не удалось пригласить {{email}}: {{reason}}"
       },
-      "sending": "Приглашаем…"
+      "sending": "Приглашаем…",
+      "memberCost": "После принятия приглашений: +{{members}} в счёте · ориентировочная пропорциональная сумма {{amount}}.",
+      "memberCostUnpriced": "После принятия приглашений: +{{members}} в счёте."
     },
     "join": {
       "title": "Присоединяйтесь к команде",
@@ -7377,7 +7468,8 @@
     "details": {
       "provider": "Провайдер",
       "requestId": "ID запроса"
-    }
+    },
+    "modelUnavailable": "{{provider}} не может использовать «{{model}}» с этой учётной записью. Может потребоваться доступ к премиум-моделям."
   },
   "toneStyle": {
     "title": "Тон и стиль",

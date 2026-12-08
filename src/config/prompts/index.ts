@@ -111,11 +111,19 @@ function applySubstitutions(template: string, opts: ResolvePromptOptions): strin
     prompt = prompt.replace(/\{\{targetLanguage\}\}/g, opts.targetLanguageLabel);
   }
 
+  return appendLanguageAndDictionary(prompt, opts);
+}
+
+// The language line, then the dictionary lines, as every resolved prompt gets
+// them. Tuned cleanup models get the same lines after their own base line.
+export function appendLanguageAndDictionary(
+  prompt: string,
+  opts: Pick<ResolvePromptOptions, "language" | "cleanupScript" | "customDictionary" | "uiLanguage">
+): string {
   const langInstruction =
     opts.language === "auto" && opts.cleanupScript
       ? cleanupScriptInstruction(opts.cleanupScript)
       : getLanguageInstruction(opts.language);
-  if (langInstruction) prompt += "\n\n" + langInstruction;
-
-  return appendDictionarySuffix(prompt, opts.customDictionary, opts.uiLanguage);
+  const withLanguage = langInstruction ? `${prompt}\n\n${langInstruction}` : prompt;
+  return appendDictionarySuffix(withLanguage, opts.customDictionary, opts.uiLanguage);
 }

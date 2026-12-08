@@ -10,7 +10,7 @@ let package = Package(
         .executable(name: "parakeet-coreml", targets: ["ParakeetCoreMLServer"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.5", traits: []),
+        .package(path: ".vendor/FluidAudio"),
     ],
     targets: [
         .executableTarget(

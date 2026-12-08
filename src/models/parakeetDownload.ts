@@ -5,6 +5,9 @@ export function parakeetDownloadSpace(
   modelType: ParakeetModelInfo["modelType"],
   archiveFactor: number
 ): number {
-  // Bundle files move into place on the same disk. Archives coexist with their extracted weights.
-  return bytes * (modelType === "qwen3-asr" ? 1.01 : archiveFactor);
+  // Bundle files move into place on the same disk. Cohere v2 unpacks compressed
+  // weights to ~1.7x their packed size. Archives coexist with their extracted weights.
+  if (modelType === "qwen3-asr") return bytes * 1.01;
+  if (modelType === "cohere-transcribe-v2") return bytes * 2;
+  return bytes * archiveFactor;
 }
