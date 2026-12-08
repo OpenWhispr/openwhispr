@@ -57,8 +57,10 @@ test("CreateWorkspaceDialog shows unchecked discovery opt-in for work domains an
     email: "ada@acme.com",
     emailVerified: true,
     discoverySupported: true,
+    loaded: true,
     emptyWorkspaces: false,
     refuseDiscovery: false,
+    legacyCreateResponse: false,
     calls: [],
     active: [],
     toasts: [],
@@ -74,6 +76,7 @@ test("CreateWorkspaceDialog shows unchecked discovery opt-in for work domains an
       "/services/cloudApi": CLOUD_API_MOCK,
       "/stores/workspaceStore": `
         export const useWorkspaceStore = (selector) => selector({
+          loaded: globalThis.__createTest.loaded,
           workspaces: globalThis.__createTest.emptyWorkspaces
             ? []
             : [
@@ -84,6 +87,9 @@ test("CreateWorkspaceDialog shows unchecked discovery opt-in for work domains an
           // The API creates the workspace private when the email can't anchor discovery.
           createWorkspace: async (name, options) => {
             globalThis.__createTest.calls.push({ name, options });
+            if (globalThis.__createTest.legacyCreateResponse) {
+              return { id: "w-new", name };
+            }
             const anchored = options?.discoverable && !globalThis.__createTest.refuseDiscovery;
             return { id: "w-new", name, discoverable_domains: anchored ? ["acme.com"] : [] };
           },
@@ -155,14 +161,32 @@ test("CreateWorkspaceDialog shows unchecked discovery opt-in for work domains an
   assert.equal(state.toasts[0].duration, 6000);
   state.refuseDiscovery = false;
 
-  // Empty workspace store (first-workspace creation): discovery checkbox still renders.
+  // Empty workspace store (first-workspace creation): discovery checkbox renders once loaded,
+  // and a legacy API response omitting discoverable_domains keeps the normal created toast.
   state.emptyWorkspaces = true;
+  state.loaded = false;
   await renderDialog(false);
   await renderDialog(true);
-  assert.ok(
+  assert.equal(
     findNode(container, (n) => propsOf(n).role === "checkbox"),
-    "empty workspace list still shows discovery opt-in"
+    undefined,
+    "unloaded empty workspace list waits before assuming discovery support"
   );
+  state.loaded = true;
+  await renderDialog(false);
+  await renderDialog(true);
+  const firstWorkspaceCheckbox = findNode(container, (n) => propsOf(n).role === "checkbox");
+  assert.ok(firstWorkspaceCheckbox, "loaded empty workspace list shows discovery opt-in");
+  state.legacyCreateResponse = true;
+  state.toasts = [];
+  await act(async () => propsOf(firstWorkspaceCheckbox).onClick());
+  const legacyForm = findNode(container, (n) => n.tagName === "FORM");
+  await act(async () => propsOf(legacyForm).onSubmit({ preventDefault() {} }));
+  assert.ok(
+    state.toasts[0].description.startsWith("workspaces.created.description"),
+    "legacy API response omitting discoverable_domains does not emit refusal toast"
+  );
+  state.legacyCreateResponse = false;
   state.emptyWorkspaces = false;
 
   const hidden = async (label) => {
@@ -309,11 +333,18 @@ test("WorkspaceGeneralSection manages opt-in domain discovery with strict guardr
   });
   state.serverDomains = null;
 
-  // 1b2. A failed pre-write refresh aborts instead of patching from stale local state.
+  // 1b2. A failed pre-write refresh aborts instead of patching from stale local state,
+  // and does not fire a redundant second refresh in the error handler.
   state.refreshError = true;
   const updatesBeforeError = state.updates.length;
+  const refreshesBeforeError = state.refreshes;
   await act(async () => propsOf(toggle).onClick());
   assert.equal(state.updates.length, updatesBeforeError, "never sends PATCH after failed refresh");
+  assert.equal(
+    state.refreshes - refreshesBeforeError,
+    1,
+    "skips post-error refresh when pre-write refresh itself failed"
+  );
   assert.equal(state.toasts.at(-1).variant, "destructive");
   state.refreshError = false;
 
@@ -478,7 +509,12 @@ test("JoinYourTeamModal omits member PII for domain matches and asks to join the
       "/services/cloudApi": CLOUD_API_MOCK,
       "/services/WorkspacesService": `
         export const WorkspacesService = {
-          join: async (id) => globalThis.__joinModalTest.joined.push(id),
+          join: async (id) => {
+            if (globalThis.__joinModalTest.joinError) {
+              throw globalThis.__joinModalTest.joinError;
+            }
+            globalThis.__joinModalTest.joined.push(id);
+          },
           requestJoin: async (id) => {
             if (globalThis.__joinModalTest.requestError) {
               throw globalThis.__joinModalTest.requestError;
@@ -640,6 +676,7 @@ test("JoinYourTeamModal omits member PII for domain matches and asks to join the
         onDismiss: () => (dismissedOnJoin += 1),
         onRequested() {},
         onJoined: ({ workspaceId }) => joinedIds.push(workspaceId),
+        onReload: () => (reloads += 1),
       })
     )
   );
@@ -650,6 +687,15 @@ test("JoinYourTeamModal omits member PII for domain matches and asks to join the
   await act(async () => propsOf(joinBtn).onClick());
   assert.deepEqual(joinedIds, ["w-invite"]);
   assert.equal(dismissedOnJoin, 0, "joining one invitation must not dismiss untouched entries");
+
+  // A 404 or 403 on join (revoked/expired invitation) triggers onReload to prune stale rows.
+  for (const status of [404, 403]) {
+    const reloadsBefore = reloads;
+    state.joinError = new globalThis.__CloudApiError("Invitation expired", status);
+    await act(async () => propsOf(joinBtn).onClick());
+    assert.equal(reloads - reloadsBefore, 1, `status ${status} reloads joinable list`);
+  }
+  state.joinError = null;
 });
 
 test("useJoinableWorkspaces suppresses domain auto-prompt for existing team members while keeping allJoinable browsable", async (t) => {
@@ -844,4 +890,97 @@ test("useJoinableWorkspaces suppresses domain auto-prompt for existing team memb
   assert.equal(latest.pending, true, "re-enabling holds pending while listJoinable is in flight");
   await act(async () => answer([]));
   assert.equal(latest.pending, false);
+});
+
+test("useJoinableWorkspaces retries after AUTH_CONTEXT_UNVALIDATED once auth commits and never deadlocks", async (t) => {
+  let root;
+  t.after(async () => {
+    if (root) await act(async () => root.unmount());
+    delete globalThis.__authRecoveryTest;
+  });
+  installBrowserGlobals(t);
+  const container = installHostDom(t);
+
+  const authListeners = new Set();
+  const state = {
+    validatedGen: null,
+    calls: 0,
+    mode: "unvalidated_then_ok",
+    notify() {
+      for (const listener of authListeners) listener();
+    },
+  };
+  globalThis.__authRecoveryTest = { state, authListeners };
+
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-joinable-auth-recovery-",
+    mockModules: {
+      "/lib/authRequestContext": `
+        export const getValidatedAuthGeneration = () => globalThis.__authRecoveryTest.state.validatedGen;
+        export const subscribeAuthRequestContext = (listener) => {
+          globalThis.__authRecoveryTest.authListeners.add(listener);
+          return () => globalThis.__authRecoveryTest.authListeners.delete(listener);
+        };
+      `,
+      "/services/WorkspacesService": `
+        export const WorkspacesService = {
+          listJoinable: async () => {
+            const s = globalThis.__authRecoveryTest.state;
+            s.calls += 1;
+            if (s.mode === "always_unvalidated" || s.validatedGen === null) {
+              throw Object.assign(new Error("Unvalidated"), { code: "AUTH_CONTEXT_UNVALIDATED" });
+            }
+            return [{
+              source: "invitation",
+              mode: "join",
+              request_state: "none",
+              invitation_id: "inv-1",
+              workspace_id: "w-1",
+              workspace_name: "Acme",
+              workspace_slug: "acme",
+              role: "member",
+              member_count: 2,
+              members: [],
+              inviter_name: "Ada",
+              inviter_email: "ada@acme.com",
+            }];
+          },
+        };
+      `,
+    },
+  });
+
+  const { useJoinableWorkspaces } = await vite.ssrLoadModule("/hooks/useJoinableWorkspaces.ts");
+  let latest;
+  function Harness(props) {
+    latest = useJoinableWorkspaces(props.userId, props.enabled);
+    return null;
+  }
+
+  root = createRoot(container);
+
+  // 1. Initial call rejects with AUTH_CONTEXT_UNVALIDATED while auth is unvalidated:
+  // pending stays true until auth commits, then automatically retries and resolves.
+  await act(async () => root.render(createElement(Harness, { userId: "u1", enabled: true })));
+  assert.equal(state.calls, 1);
+  assert.equal(latest.pending, true, "holds pending while waiting for auth validation");
+
+  await act(async () => {
+    state.validatedGen = 3;
+    state.notify();
+  });
+  assert.equal(state.calls, 2, "re-runs listJoinable once auth validates");
+  assert.equal(latest.pending, false, "clears pending after post-validation fetch succeeds");
+  assert.deepEqual(
+    latest.allJoinable.map((e) => e.workspace_id),
+    ["w-1"]
+  );
+
+  // 2. If listJoinable keeps rejecting even with a validated generation, retries once then settles
+  // pending to false so the modal gate can never deadlock.
+  state.mode = "always_unvalidated";
+  state.calls = 0;
+  await act(async () => root.render(createElement(Harness, { userId: "u2", enabled: true })));
+  assert.equal(state.calls, 2, "retries once for the validated generation then stops");
+  assert.equal(latest.pending, false, "never deadlocks pending on persistent rejection");
 });

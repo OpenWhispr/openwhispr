@@ -2185,7 +2185,7 @@
         "discoveryConflict": "Discovery settings changed. Try again.",
         "discoveryTooMany": "A workspace can be discoverable to at most 5 email domains.",
         "discoveryDefaultWorkspace": "Your personal workspace can't be made discoverable.",
-        "discoverySsoRequired": "Sign in with your company’s single sign-on to change domain discovery.",
+        "discoverySsoRequired": "Sign in with your company's single sign-on to change domain discovery.",
         "discoveryDisableDomain": "Disable discovery for {{domain}}"
       },
       "members": {

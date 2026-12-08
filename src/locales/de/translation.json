@@ -2185,7 +2185,7 @@
         "discoveryConflict": "Die Sichtbarkeitseinstellungen haben sich geändert. Versuche es erneut.",
         "discoveryTooMany": "Ein Workspace kann für höchstens 5 E-Mail-Domains sichtbar sein.",
         "discoveryDefaultWorkspace": "Dein persönlicher Workspace kann nicht sichtbar gemacht werden.",
-        "discoverySsoRequired": "Melden Sie sich mit dem Single Sign-On Ihres Unternehmens an, um die Domain-Sichtbarkeit zu ändern.",
+        "discoverySsoRequired": "Melde dich mit dem Single Sign-On deines Unternehmens an, um die Domain-Sichtbarkeit zu ändern.",
         "discoveryDisableDomain": "Sichtbarkeit für {{domain}} deaktivieren"
       },
       "members": {

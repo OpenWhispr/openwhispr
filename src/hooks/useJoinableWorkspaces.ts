@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { WorkspacesService } from "../services/WorkspacesService";
+import { getValidatedAuthGeneration, subscribeAuthRequestContext } from "../lib/authRequestContext";
 import type { JoinableWorkspace } from "../types/electron";
 
 const DISMISSED_KEY = "workspaces.joinPromptDismissed";
@@ -56,9 +57,29 @@ export function useJoinableWorkspaces(
   // from the very render that enables it (no frame in which another prompt can open first).
   const [checkedUserId, setCheckedUserId] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const authGeneration = useSyncExternalStore(
+    subscribeAuthRequestContext,
+    getValidatedAuthGeneration,
+    () => null
+  );
+  // Set when listJoinable rejected with AUTH_CONTEXT_UNVALIDATED while auth was unvalidated;
+  // cleared and retried as soon as auth commits a validated generation.
+  const pendingAuthRetryRef = useRef(false);
+  // Bounds immediate retries per user+generation so a persistent rejection cannot deadlock pending.
+  const retriedAuthGenRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (enabled && userId && authGeneration !== null && pendingAuthRetryRef.current) {
+      pendingAuthRetryRef.current = false;
+      retriedAuthGenRef.current = `${userId}:${authGeneration}`;
+      setReloadKey((key) => key + 1);
+    }
+  }, [authGeneration, enabled, userId]);
 
   useEffect(() => {
     if (!enabled || !userId) {
+      pendingAuthRetryRef.current = false;
+      retriedAuthGenRef.current = null;
       setFetched(null);
       setDismissed(null);
       setCheckedUserId(null);
@@ -66,26 +87,39 @@ export function useJoinableWorkspaces(
       return;
     }
     let cancelled = false;
-    let authUnvalidated = false;
+    let waitForAuthValidation = false;
     setDismissed({ userId, ids: readDismissed(userId) });
     // A failure here must stay silent: this is a proactive nudge, not
     // something the user asked for.
     WorkspacesService.listJoinable()
       .then((entries) => {
-        if (!cancelled) setFetched({ userId, entries });
+        if (!cancelled) {
+          pendingAuthRetryRef.current = false;
+          setFetched({ userId, entries });
+        }
       })
       .catch((error: unknown) => {
         if (
-          error &&
-          typeof error === "object" &&
-          "code" in error &&
-          (error as { code?: unknown }).code === "AUTH_CONTEXT_UNVALIDATED"
+          cancelled ||
+          !error ||
+          typeof error !== "object" ||
+          !("code" in error) ||
+          (error as { code?: unknown }).code !== "AUTH_CONTEXT_UNVALIDATED"
         ) {
-          authUnvalidated = true;
+          return;
+        }
+        const currentGen = getValidatedAuthGeneration();
+        if (currentGen === null) {
+          pendingAuthRetryRef.current = true;
+          waitForAuthValidation = true;
+        } else if (retriedAuthGenRef.current !== `${userId}:${currentGen}`) {
+          retriedAuthGenRef.current = `${userId}:${currentGen}`;
+          waitForAuthValidation = true;
+          setReloadKey((key) => key + 1);
         }
       })
       .finally(() => {
-        if (!cancelled && !authUnvalidated) setCheckedUserId(userId);
+        if (!cancelled && !waitForAuthValidation) setCheckedUserId(userId);
       });
     return () => {
       cancelled = true;

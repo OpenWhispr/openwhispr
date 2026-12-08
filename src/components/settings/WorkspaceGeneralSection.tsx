@@ -332,6 +332,7 @@ function GeneralPage({
     successTitle: string
   ): Promise<void> {
     setDiscoverySaving(true);
+    let patchAttempted = false;
     await applyUpdate(
       async () => {
         await refresh({ fresh: true });
@@ -344,6 +345,7 @@ function GeneralPage({
           throw new Error(t("common.unknownError"));
         }
         const current = freshWorkspace.discoverable_domains;
+        patchAttempted = true;
         await WorkspacesService.update(workspace.id, {
           discoverable_domains: change(current),
           expected_discoverable_domains: current,
@@ -352,8 +354,8 @@ function GeneralPage({
       successTitle,
       (error) => {
         // A refusal may come from a stale view (another admin's change, Require SSO turned on):
-        // show what the server holds now.
-        void refresh({ fresh: true });
+        // show what the server holds now. Skip when the pre-write refresh itself failed.
+        if (patchAttempted) void refresh({ fresh: true });
         return discoveryErrorMessage(error);
       }
     );

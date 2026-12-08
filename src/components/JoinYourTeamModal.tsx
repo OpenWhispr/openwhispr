@@ -31,6 +31,12 @@ interface Props {
   onReload?: () => void;
 }
 
+function errorStatus(error: unknown): unknown {
+  return error && typeof error === "object" && "status" in error
+    ? (error as { status?: unknown }).status
+    : undefined;
+}
+
 /**
  * Surfaces direct invitations and workspaces whose admins explicitly opted in
  * to domain discovery (always requiring admin approval to join).
@@ -63,6 +69,11 @@ export default function JoinYourTeamModal({
       });
       onJoined?.({ workspaceId: entry.workspace_id });
     } catch (error) {
+      // Invitation may have been revoked or expired since this list loaded: re-read so stale rows drop.
+      const status = errorStatus(error);
+      if (status === 404 || status === 403) {
+        onReload?.();
+      }
       toast({
         title: t("workspaces.join.errorTitle"),
         description: error instanceof Error ? error.message : t("common.unknownError"),
@@ -88,12 +99,7 @@ export default function JoinYourTeamModal({
       });
     } catch (error) {
       // Discovery may have been turned off since this list loaded: re-read so stale rows drop.
-      if (
-        error &&
-        typeof error === "object" &&
-        "status" in error &&
-        (error as { status?: unknown }).status === 404
-      ) {
+      if (errorStatus(error) === 404) {
         onReload?.();
       }
       toast({

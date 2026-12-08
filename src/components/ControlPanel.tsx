@@ -240,15 +240,18 @@ export default function ControlPanel({
     isSignedIn,
   });
   // Derived values only, so a workspace list refresh doesn't re-render the whole panel.
-  const { workspacesLoaded, activeWorkspaceId, suppressDomainAutoPrompt } = useWorkspaceStore(
-    useShallow((state) => ({
-      workspacesLoaded: state.loaded,
-      activeWorkspaceId: state.activeWorkspaceId,
-      // Already in a team (or membership unknown): domain matches wait for the switcher entry.
-      suppressDomainAutoPrompt:
-        state.error || state.workspaces.some((workspace) => !workspace.is_account_default),
-    }))
-  );
+  const { workspacesLoaded, workspacesReady, activeWorkspaceId, suppressDomainAutoPrompt } =
+    useWorkspaceStore(
+      useShallow((state) => ({
+        workspacesLoaded: state.loaded,
+        // Wait for a post-validation refresh if we only have an offline-cached error snapshot.
+        workspacesReady: state.loaded && !(state.error && state.loading),
+        activeWorkspaceId: state.activeWorkspaceId,
+        // Already in a team (or membership unknown): domain matches wait for the switcher entry.
+        suppressDomainAutoPrompt:
+          state.error || state.workspaces.some((workspace) => !workspace.is_account_default),
+      }))
+    );
   const memberWorkspaceIds = useWorkspaceStore(
     useShallow((state) => state.workspaces.map((workspace) => workspace.id))
   );
@@ -269,7 +272,7 @@ export default function ControlPanel({
     isSignedIn && !isOfflineAccount && !invitationToken && user?.emailVerified !== false,
     {
       suppressDomainAutoPrompt,
-      workspacesReady: workspacesLoaded,
+      workspacesReady,
       memberWorkspaceIds,
     }
   );

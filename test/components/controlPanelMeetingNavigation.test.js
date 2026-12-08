@@ -49,7 +49,7 @@ const MOCKS = {
     });`,
   "/hooks/useUsage": "export const useUsage = () => null;",
   "/hooks/useJoinableWorkspaces":
-    "export const useJoinableWorkspaces = () => ({ joinable: [], allJoinable: [], actionableCount: 0, pending: false, dismiss() {}, markRequested() {}, removeEntry() {}, reload() {} });",
+    "export const useJoinableWorkspaces = () => ({ joinable: [], allJoinable: [], actionableCount: 0, pending: false, dismiss() {}, closePrompt() {}, markRequested() {}, removeEntry() {}, reload() {} });",
   "/hooks/useSignInCloudNudge": "export const useSignInCloudNudge = () => {};",
   "/services/SyncService.js":
     "export const syncService = { setNoteOpen() {}, start() {}, stop() {} };",
