@@ -17,7 +17,7 @@ import {
   TRUNCATED_OUTPUT_MESSAGE_KEY,
 } from "../services/ai/chatRequestBody";
 import logger from "../utils/logger";
-import { assertValidCleanupOutput } from "../utils/cleanupOutput";
+import { assertValidCleanupOutput, isPlausibleCombinedCleanup } from "../utils/cleanupOutput";
 import { isAzureOpenAIEndpoint } from "../utils/urlUtils";
 import { withSessionRefresh } from "../lib/auth";
 import {
@@ -7340,8 +7340,9 @@ class AudioManager {
           const customPrompt = this.getCustomPrompt();
           const context = this.getEffectiveCleanupLanguageContext(stSettings, transcriptLanguage);
           // ASR finished but the combined cleanup didn't: paste the raw text, as
-          // any other failed cleanup does.
-          if (pipelineFinal?.cleanupError) {
+          // any other failed cleanup does. Graceful status:"fallback" still falls
+          // through to /api/reason below.
+          if (pipelineFinal?.cleanupError && pipelineFinal?.cleanupStatus !== "fallback") {
             throw Object.assign(
               new Error(`Combined cleanup did not finish: ${pipelineFinal.cleanupError}`),
               { messageKey: "app.toasts.cleanupFailed.title" }
@@ -7353,7 +7354,9 @@ class AudioManager {
             JSON.stringify(pipelineFinal.cleanupOptions) ===
               JSON.stringify(this._activePipelineOptions) &&
             typeof pipelineFinal.cleanupText === "string" &&
-            hasTextContent(pipelineFinal.cleanupText);
+            hasTextContent(pipelineFinal.cleanupText) &&
+            (Boolean(customPrompt) ||
+              isPlausibleCombinedCleanup(finalText, pipelineFinal.cleanupText));
           const reasonResult = combinedCleanup
             ? { success: true, text: pipelineFinal.cleanupText, model: orukeetCleanup?.model }
             : await withSessionRefresh(async () => {

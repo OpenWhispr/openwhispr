@@ -17695,7 +17695,11 @@ class IPCHandlers {
           ...options,
           ...connectCreds,
           model: geminiConnectionModel(options),
-          refreshToken: () => fetchRealtimeToken(event, tokenOptions),
+          refreshToken: ({ rotated = false } = {}) => {
+            if (!rotated || !isManaged) return fetchRealtimeToken(event, tokenOptions);
+            const { cleanupOptions: _omit, ...rotatedTokenOptions } = tokenOptions;
+            return fetchRealtimeToken(event, rotatedTokenOptions);
+          },
         });
       })().finally(() => {
         geminiConnectInFlight = null;
@@ -17879,7 +17883,9 @@ class IPCHandlers {
         ...(cleanupMeta ? { cleanup: cleanupMeta } : {}),
         ...(gwCleanup?.status ? { cleanupStatus: gwCleanup.status } : {}),
         ...(typeof gwCleanup?.text === "string" ? { cleanupText: gwCleanup.text } : {}),
-        ...(typeof gwCleanup?.error === "string" ? { cleanupError: gwCleanup.error } : {}),
+        ...(typeof gwCleanup?.error === "string" && gwCleanup?.status !== "fallback"
+          ? { cleanupError: gwCleanup.error }
+          : {}),
         ...(cleanupOptions ? { cleanupOptions } : {}),
       };
     };
