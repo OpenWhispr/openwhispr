@@ -3,7 +3,6 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { after } = require("node:test");
 
 // t.after for teardowns that close over a test's modules. node:test keeps every
 // finished test and hook reachable for the life of the file (its testResources
@@ -247,8 +246,35 @@ function installHostDom(t) {
 // SSR transformResult caches warm across tests while resetting evaluated module
 // state so every test still executes fresh module instances.
 const pooledServers = new Map();
+let idleCloseTimer = null;
+
+function cancelIdleClose() {
+  if (idleCloseTimer !== null) {
+    clearTimeout(idleCloseTimer);
+    idleCloseTimer = null;
+  }
+}
+
+function hasActiveServers() {
+  for (const list of pooledServers.values()) {
+    if (list.some((entry) => entry.inUse)) return true;
+  }
+  return false;
+}
+
+function scheduleIdleClose() {
+  cancelIdleClose();
+  if (pooledServers.size === 0 || hasActiveServers()) return;
+  idleCloseTimer = setTimeout(() => {
+    idleCloseTimer = null;
+    if (!hasActiveServers()) {
+      void closeAllPooledServers();
+    }
+  }, 250);
+}
 
 async function closeAllPooledServers() {
+  cancelIdleClose();
   const entries = [];
   for (const list of pooledServers.values()) entries.push(...list);
   pooledServers.clear();
@@ -269,8 +295,6 @@ async function closeAllPooledServers() {
     })
   );
 }
-
-after(closeAllPooledServers);
 
 function resetEvaluatedModules(vite) {
   const ssrEnv = vite.environments?.ssr;
@@ -319,6 +343,7 @@ async function createRendererServer(
   }
 
   let entry = pool.find((candidate) => !candidate.inUse);
+  cancelIdleClose();
 
   if (entry) {
     entry.inUse = true;
@@ -366,9 +391,11 @@ async function createRendererServer(
   }
 
   const leased = entry;
-  addTeardown(t, () => {
+  addTeardown(t, async () => {
+    await new Promise((resolve) => setImmediate(resolve));
     resetEvaluatedModules(leased.vite);
     leased.inUse = false;
+    scheduleIdleClose();
   });
 
   // Expose a lightweight facade whose invalidateAll() clears evaluated module
