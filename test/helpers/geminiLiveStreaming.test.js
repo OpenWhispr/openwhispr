@@ -9,6 +9,7 @@ const {
   GEMINI_GATEWAY_PROTOCOL,
   MAX_WARM_SOCKET_AGE_MS,
   SESSION_ROTATE_AGE_MS,
+  SESSION_FORCE_ROTATE_AGE_MS,
 } = require("../../src/helpers/geminiLiveStreaming");
 
 const FRAME = Buffer.alloc(1600); // one 50ms worklet frame at 16kHz s16le (silence)
@@ -940,6 +941,295 @@ test("gateway inline cleanup resolves turn wait immediately when >=3 noise frame
     assert.equal(finalized.text, "settled before noise");
     assert.equal(finalized.cleanup?.status, "complete");
     assert.equal(finalized.cleanup?.text, "Settled before noise.");
+  } finally {
+    streaming.cleanup();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("rotated gateway session disables inline cleanup so partial post-rotation cleanup never overwrites full transcript", async () => {
+  let clock = 2_000_000;
+  const server = new WebSocketServer({
+    host: "127.0.0.1",
+    port: 0,
+    handleProtocols: (protocols) =>
+      protocols.has(GEMINI_GATEWAY_PROTOCOL) ? GEMINI_GATEWAY_PROTOCOL : false,
+  });
+  await new Promise((resolve) => server.once("listening", resolve));
+  let connections = 0;
+  let conn2Replied = false;
+  const conn1StreamEnds = [];
+  server.on("connection", (socket) => {
+    const conn = ++connections;
+    socket.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.setup) {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      if (conn === 1 && msg.realtimeInput?.audio) {
+        socket.send(
+          JSON.stringify({
+            serverContent: { inputTranscription: { text: "First nine minutes of ideas." } },
+          })
+        );
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+      }
+      if (conn === 1 && msg.realtimeInput?.audioStreamEnd) {
+        conn1StreamEnds.push(msg.realtimeInput);
+      }
+      if (conn === 2 && msg.realtimeInput?.audio && !conn2Replied) {
+        conn2Replied = true;
+        socket.send(
+          JSON.stringify({
+            serverContent: { inputTranscription: { text: "Final two minutes." } },
+          })
+        );
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+      }
+      if (conn === 2 && msg.realtimeInput?.audioStreamEnd) {
+        // Even if an older gateway still sends inline cleanup for conn 2's partial slice,
+        // the desktop client must discard it and hand the full stitched transcript to /api/reason.
+        socket.send(
+          JSON.stringify({
+            serverContent: {
+              cleanup: {
+                status: "complete",
+                text: "Final two minutes.",
+                model: "gemma-4-31b",
+                processingMs: 50,
+              },
+            },
+          })
+        );
+      }
+    });
+  });
+
+  const gatewayUrl = `ws://127.0.0.1:${server.address().port}/v1/gemini/live`;
+  const streaming = new GeminiLiveStreaming({ now: () => clock });
+  const refreshCalls = [];
+
+  try {
+    await streaming.connect({
+      mode: "openwhispr",
+      token: "gw_token_initial_123456",
+      websocketUrl: gatewayUrl,
+      expectCleanup: true,
+      refreshToken: async (opts) => {
+        refreshCalls.push(opts);
+        return {
+          token: "gw_token_rotated_123456",
+          websocketUrl: gatewayUrl,
+          cleanup: true,
+        };
+      },
+    });
+
+    streaming.sendAudio(LOUD_FRAME);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(streaming._turnEnded, true);
+
+    clock += SESSION_ROTATE_AGE_MS + 1000;
+    assert.equal(streaming.sendAudio(FRAME), false);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    assert.equal(connections, 2);
+    assert.deepEqual(refreshCalls, [{ rotated: true }]);
+    assert.equal(
+      conn1StreamEnds.length,
+      0,
+      "settled outgoing socket rotates without sending audioStreamEnd"
+    );
+    assert.equal(streaming._expectGatewayCleanup, false);
+
+    streaming.sendAudio(LOUD_FRAME);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const finalized = await streaming.finalizeAndWait();
+    assert.equal(finalized.text, "First nine minutes of ideas. Final two minutes.");
+    assert.equal(finalized.cleanup, null);
+  } finally {
+    streaming.cleanup();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("continuous speech force-rotates at SESSION_FORCE_ROTATE_AGE_MS with skipCleanup", async () => {
+  let clock = 3_000_000;
+  const server = new WebSocketServer({
+    host: "127.0.0.1",
+    port: 0,
+    handleProtocols: (protocols) =>
+      protocols.has(GEMINI_GATEWAY_PROTOCOL) ? GEMINI_GATEWAY_PROTOCOL : false,
+  });
+  await new Promise((resolve) => server.once("listening", resolve));
+  let connections = 0;
+  let conn2Replied = false;
+  const conn1StreamEnds = [];
+  server.on("connection", (socket) => {
+    const conn = ++connections;
+    socket.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.setup) {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      if (conn === 1 && msg.realtimeInput?.audio) {
+        // Non-stop speech: only interim partial, never generationComplete until forced end.
+        socket.send(
+          JSON.stringify({
+            serverContent: { interimInputTranscription: { text: "Talking nonstop without pause" } },
+          })
+        );
+      }
+      if (conn === 1 && msg.realtimeInput?.audioStreamEnd) {
+        conn1StreamEnds.push(msg.realtimeInput);
+        socket.send(
+          JSON.stringify({
+            serverContent: { inputTranscription: { text: "Talking nonstop without pause." } },
+          })
+        );
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+      }
+      if (conn === 2 && msg.realtimeInput?.audio && !conn2Replied) {
+        conn2Replied = true;
+        socket.send(
+          JSON.stringify({
+            serverContent: { inputTranscription: { text: "Still going after rotation." } },
+          })
+        );
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+      }
+    });
+  });
+
+  const gatewayUrl = `ws://127.0.0.1:${server.address().port}/v1/gemini/live`;
+  const streaming = new GeminiLiveStreaming({ now: () => clock });
+  try {
+    await streaming.connect({
+      mode: "openwhispr",
+      token: "gw_token_nonstop_123456",
+      websocketUrl: gatewayUrl,
+      expectCleanup: true,
+      refreshToken: async () => ({
+        token: "gw_token_nonstop_2_123456",
+        websocketUrl: gatewayUrl,
+        cleanup: false,
+      }),
+    });
+
+    streaming.sendAudio(LOUD_FRAME);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(streaming._turnEnded, false);
+
+    // At 8.5 min with active speech, do NOT rotate mid-utterance yet.
+    clock += SESSION_ROTATE_AGE_MS + 1000;
+    assert.equal(streaming.sendAudio(LOUD_FRAME), true);
+    assert.equal(connections, 1);
+
+    // At 9.5 min, force-rotate even without a quiet pause so 10-min hard cap doesn't cut speech.
+    clock = 3_000_000 + SESSION_FORCE_ROTATE_AGE_MS + 1000;
+    assert.equal(streaming.sendAudio(LOUD_FRAME), false);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    assert.equal(connections, 2);
+    assert.deepEqual(conn1StreamEnds, [{ audioStreamEnd: true, skipCleanup: true }]);
+
+    streaming.sendAudio(LOUD_FRAME);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const finalized = await streaming.finalizeAndWait();
+    assert.equal(finalized.text, "Talking nonstop without pause. Still going after rotation.");
+    assert.equal(finalized.cleanup, null);
+  } finally {
+    streaming.cleanup();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("in-flight rotation awaits token refresh on stop, preserves buffered audio, omits skipCleanup on BYOK, and aborts cleanly on cancel", async () => {
+  let clock = 4_000_000;
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await new Promise((resolve) => server.once("listening", resolve));
+  let connections = 0;
+  const byokStreamEnds = [];
+  server.on("connection", (socket) => {
+    const conn = ++connections;
+    socket.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.setup) {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      if (conn === 1 && msg.realtimeInput?.audio) {
+        socket.send(
+          JSON.stringify({
+            serverContent: { interimInputTranscription: { text: "BYOK nonstop" } },
+          })
+        );
+      }
+      if (conn === 1 && msg.realtimeInput?.audioStreamEnd) {
+        byokStreamEnds.push(msg.realtimeInput);
+        socket.send(
+          JSON.stringify({
+            serverContent: { inputTranscription: { text: "BYOK nonstop." } },
+          })
+        );
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+      }
+      if (conn === 2 && msg.realtimeInput?.audio) {
+        socket.send(
+          JSON.stringify({
+            serverContent: { inputTranscription: { text: "Buffered during rotation." } },
+          })
+        );
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+      }
+    });
+  });
+
+  const streaming = new GeminiLiveStreaming({ now: () => clock });
+  streaming.buildWebSocketUrl = () => `ws://127.0.0.1:${server.address().port}/ws`;
+
+  try {
+    await streaming.connect({ mode: "byok", token: "byok-key" });
+    streaming.sendAudio(LOUD_FRAME);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    clock += SESSION_FORCE_ROTATE_AGE_MS + 1000;
+    assert.equal(streaming.sendAudio(LOUD_FRAME), false);
+    // Stop immediately while _rotateBeforeSessionCap is still in flight!
+    const stopped = await streaming.disconnect({ commit: true });
+    assert.equal(connections, 2);
+    assert.deepEqual(
+      byokStreamEnds,
+      [{ audioStreamEnd: true }],
+      "BYOK direct socket must never receive gateway-only skipCleanup field"
+    );
+    assert.equal(stopped.text, "BYOK nonstop. Buffered during rotation.");
+
+    // Also verify cancel (commit: false) during a slow refreshToken never opens a rogue socket.
+    let cancelClock = 5_000_000;
+    const cancelStream = new GeminiLiveStreaming({ now: () => cancelClock });
+    cancelStream.buildWebSocketUrl = () => `ws://127.0.0.1:${server.address().port}/ws`;
+    await cancelStream.connect({
+      mode: "openwhispr",
+      token: "m1",
+      refreshToken: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        return "m2";
+      },
+    });
+    cancelStream._turnEnded = true;
+    cancelClock += SESSION_ROTATE_AGE_MS + 1000;
+    const beforeCancelConns = connections;
+    assert.equal(cancelStream.sendAudio(FRAME), false);
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    await cancelStream.disconnect({ commit: false });
+    await new Promise((resolve) => setTimeout(resolve, 70));
+    assert.equal(connections, beforeCancelConns, "cancelled rotation must not open a new socket");
+    assert.equal(cancelStream.isConnected, false);
   } finally {
     streaming.cleanup();
     await new Promise((resolve) => server.close(resolve));
