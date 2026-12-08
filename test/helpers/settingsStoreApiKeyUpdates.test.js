@@ -185,7 +185,8 @@ for (const { name, value, failHydration } of [
   { name: "removal", value: "" },
   { name: "failed hydration", value: "new-custom", failHydration: true },
 ]) {
-  test(`startup ${name} survives hydration`, { timeout: 15_000 }, async (t) => {
+  // The limit also covers loadSettings' Vite load, which can pass 30 s on a busy machine.
+  test(`startup ${name} survives hydration`, { timeout: 120_000 }, async (t) => {
     const started = deferred();
     const held = deferred();
     let reads = 0;
