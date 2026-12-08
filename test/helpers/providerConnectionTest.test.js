@@ -1335,8 +1335,8 @@ test("Cohere key check POSTs model without audio using Bearer auth", async () =>
   assert.equal(rejected.errorCode, "credentialsRejected");
 });
 
-// xAI's /v1/stt takes no model, and /v1/models never lists grok-stt (OpenWhispr's
-// own name for it), so a valid key used to fail as modelNotFound (#3006).
+// The app sends no model to xAI's /v1/stt, and /v1/models never lists grok-stt
+// (OpenWhispr's own name for it), so a valid key used to fail as modelNotFound (#3006).
 test("an xAI transcription key passes on any model list", async () => {
   const fetchImpl = async () => jsonResponse(200, { data: [{ id: "grok-4" }] });
 

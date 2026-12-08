@@ -568,8 +568,8 @@ async function testProviderConnection(
   if (provider === "elevenlabs") return testElevenLabsKey(request, fetchImpl);
   if (provider === "cohere") return testCohereKey(request, config.model, fetchImpl);
 
-  // xAI's /v1/stt takes no model and /v1/models never lists one for it, so the
-  // transcription check is the key alone (#3006).
+  // The app sends no model to xAI's /v1/stt, and /v1/models lists no speech model,
+  // so the transcription check is the key alone (#3006).
   const model =
     provider === "xai" && config?.scope === "transcription"
       ? ""
