@@ -2662,6 +2662,7 @@ declare global {
           language?: string;
           localCleanupPrompt?: string;
           keepLocalModelLoaded: boolean;
+          freeGpuMemoryUnderPressure: boolean;
           policySettled: boolean;
         }
       ) => Promise<void>;

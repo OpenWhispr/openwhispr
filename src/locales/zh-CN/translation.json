@@ -5236,7 +5236,11 @@
     "blockedByWindows": "Windows 阻止了此文件。智能应用控制、应用程序控制策略或防病毒软件可能会阻止下载的 GPU 加速包。",
     "remove": "移除",
     "dismiss": "暂不启用",
-    "cancel": "取消"
+    "cancel": "取消",
+    "freeUnderPressure": {
+      "label": "为其他应用释放 GPU 显存",
+      "help": "当 GPU 显存不足时（例如运行游戏时）卸载模型，并在显存充足或开始听写时重新加载。仅支持 NVIDIA GPU。"
+    }
   },
   "app": {
     "toasts": {

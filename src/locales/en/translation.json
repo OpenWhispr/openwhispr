@@ -5598,7 +5598,11 @@
     "blockedByWindows": "Windows blocked this file. Smart App Control, an application control policy or antivirus software can block downloaded GPU packs.",
     "remove": "Remove",
     "dismiss": "Not now",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "freeUnderPressure": {
+      "label": "Free GPU memory for other apps",
+      "help": "Unloads the model when GPU memory runs low, for example while a game runs, and loads it again once there is room or you start dictating. NVIDIA GPUs only."
+    }
   },
   "app": {
     "toasts": {
