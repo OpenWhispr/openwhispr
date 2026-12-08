@@ -174,6 +174,7 @@ import { isEmptyRecording } from "./recordingGuard";
 import { startRecordingSpool, takeInterruptedRecordings } from "./recordingSpool";
 import {
   analyzeDictionaryPromptFragment,
+  DICTIONARY_ECHO_CODE,
   dictionaryEchoError,
   matchesDictionaryPrompt,
   isSingleKeytermUtterance,
@@ -5174,24 +5175,50 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           const options = { model: fallbackModel };
           const whisperLanguage = getWhisperLanguageHint(inputLanguage);
           if (whisperLanguage) options.language = getBaseLanguageCode(whisperLanguage);
+          const customDictionaryPrompt = this.getCustomDictionaryPrompt();
+          const dictionaryPrompt = this.getWhisperPrompt();
+          const personalDictionaryPrompt = this.getPersonalDictionaryPrompt();
+          if (dictionaryPrompt) options.initialPrompt = dictionaryPrompt;
 
           throwIfRecordingCancelled(wasCancelled);
-          const result = await window.electronAPI.transcribeLocalWhisper(arrayBuffer, options);
+          let result = await window.electronAPI.transcribeLocalWhisper(arrayBuffer, options);
+          if (isTranscriptionPolicyRefusal(result)) throw errorFromIpcResult(result);
 
           if (result.success && result.text) {
-            const text = await this.processTranscription(
-              result.text,
-              "local-fallback",
-              wasCancelled,
-              { transcriptLanguage: whisperLanguage || "auto" }
-            );
+            if (
+              dictionaryPrompt &&
+              this.isDictionaryEcho(result.text, customDictionaryPrompt, personalDictionaryPrompt)
+            ) {
+              throwIfRecordingCancelled(wasCancelled);
+              const retry = await window.electronAPI.transcribeLocalWhisper(arrayBuffer, {
+                model: fallbackModel,
+                ...(options.language ? { language: options.language } : {}),
+                skipVad: true,
+              });
+              if (isTranscriptionPolicyRefusal(retry)) throw errorFromIpcResult(retry);
+              if (
+                retry?.success &&
+                typeof retry.text === "string" &&
+                retry.text.trim() &&
+                !this.isDictionaryEcho(retry.text, customDictionaryPrompt, personalDictionaryPrompt)
+              ) {
+                result = retry;
+              } else {
+                throw dictionaryEchoError();
+              }
+            }
+            const rawText = this.stripTrailingDictionaryEcho(result.text, dictionaryPrompt);
+            const text = await this.processTranscription(rawText, "local-fallback", wasCancelled, {
+              transcriptLanguage: whisperLanguage || "auto",
+            });
             if (text) {
-              return { success: true, text, rawText: result.text, source: "local-fallback" };
+              return { success: true, text, rawText, source: "local-fallback" };
             }
           }
           throw error;
         } catch (fallbackError) {
           if (isTranscriptionPolicyRefusal(fallbackError)) throw fallbackError;
+          if (fallbackError.code === DICTIONARY_ECHO_CODE) throw fallbackError;
           if (fallbackError.selectionEditFatal) {
             throw fallbackError;
           }

@@ -397,3 +397,51 @@ test("local whisper discards an echo of the personal words with shared words pre
   assert.equal(calls[1].initialPrompt, undefined);
   assert.equal(result.rawText, "real speech here");
 });
+
+test("cloud->local Whisper fallback sends tiered dictionary prompt and retries prompt/VAD-free on echo", async (t) => {
+  const { window, setSettings, createManager } = await setUp(
+    t,
+    "openwhispr-dictionary-local-fallback-"
+  );
+  setSettings(
+    dictionarySettings({
+      useLocalWhisper: false,
+      allowLocalFallback: true,
+      fallbackWhisperModel: "base",
+      personal: ["OpenWhispr", "Parakeet"],
+      space: ["SpaceTerm"],
+    })
+  );
+  const calls = [];
+  window.electronAPI.transcribeLocalWhisper = async (_buf, options) => {
+    calls.push(options);
+    return {
+      success: true,
+      text: calls.length === 1 ? "OpenWhispr, Parakeet." : "recovered fallback speech",
+    };
+  };
+  const manager = createManager({
+    getEffectiveSttLanguage: () => "auto",
+    getAPIKey: async () => {
+      throw new Error("cloud transcription unavailable");
+    },
+  });
+
+  const result = await manager.processWithOpenAIAPI(audioBlob(), {});
+  assert.equal(result.success, true);
+  assert.equal(result.source, "local-fallback");
+  assert.equal(result.text, "recovered fallback speech");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].initialPrompt, "SpaceTerm, OpenWhispr, Parakeet");
+  assert.equal(calls[1].initialPrompt, undefined);
+  assert.equal(calls[1].skipVad, true);
+
+  // Unrecoverable echo on fallback surfaces DICTIONARY_ECHO instead of wrapping cloud error.
+  window.electronAPI.transcribeLocalWhisper = async () => ({
+    success: true,
+    text: "OpenWhispr, Parakeet.",
+  });
+  await assert.rejects(manager.processWithOpenAIAPI(audioBlob(), {}), {
+    code: "DICTIONARY_ECHO",
+  });
+});

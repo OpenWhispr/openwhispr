@@ -1614,7 +1614,7 @@ class IPCHandlers {
             this.whisperManager,
             audioBuffer,
             { ...options, ...this._resolveWhisperVadOptions("noteRecording"), signal },
-            this._getDictionarySafe()
+            this._getDictionaryTiers()
           );
       return controller.signal.aborted
         ? policyBlockedFailure(this.effectivePolicyManager.getCurrent())
@@ -1942,16 +1942,22 @@ class IPCHandlers {
     return [...this._getPersonalDictionarySafe(), ...space, ...workspace];
   }
 
-  _getDictionaryHotwords() {
+  _getDictionaryTiers() {
     const personal = this._getPersonalDictionarySafe();
     const hints = this._dictionaryHotwordHints;
-    if (!hints || hints.accountId !== this.databaseManager.activeAccountId) return personal;
+    if (!hints || hints.accountId !== this.databaseManager.activeAccountId) {
+      return [personal, [], []];
+    }
     const { space, workspace, suppressedPersonal } = hints;
     return [
-      ...personal.filter((word) => !suppressedPersonal.has(dictionaryWordKey(word))),
-      ...space,
-      ...workspace,
+      personal.filter((word) => !suppressedPersonal.has(dictionaryWordKey(word))),
+      space,
+      workspace,
     ];
+  }
+
+  _getDictionaryHotwords() {
+    return this._getDictionaryTiers().flat();
   }
 
   _clearDictionaryHotwordHints() {
@@ -10754,7 +10760,7 @@ class IPCHandlers {
               this.whisperManager,
               buffer,
               { model: settings.whisperModel, language, ...vadOptions, signal },
-              this._getDictionarySafe()
+              this._getDictionaryTiers()
             );
           }
         } else if (usesCloud) {
@@ -13335,7 +13341,7 @@ class IPCHandlers {
             this.whisperManager,
             wav,
             { model, language, ...vadOptions },
-            this._getDictionarySafe(),
+            this._getDictionaryTiers(),
             { onEcho: "discard" }
           );
         }
