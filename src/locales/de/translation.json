@@ -5324,10 +5324,6 @@
           "datetime": "Datum & Uhrzeit",
           "profile": "Dein Profil"
         },
-        "quick": {
-          "clipboard": "Zwischenablage",
-          "date": "Datum"
-        },
         "items": {
           "clipboard": "Zwischenablage",
           "date": "Heutiges Datum",

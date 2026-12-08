@@ -4673,10 +4673,6 @@
           "datetime": "日付と時刻",
           "profile": "プロフィール"
         },
-        "quick": {
-          "clipboard": "クリップボード",
-          "date": "日付"
-        },
         "items": {
           "clipboard": "クリップボード",
           "date": "今日の日付",

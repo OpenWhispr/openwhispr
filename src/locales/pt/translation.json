@@ -4755,10 +4755,6 @@
           "datetime": "Data e hora",
           "profile": "Seu perfil"
         },
-        "quick": {
-          "clipboard": "Área de transferência",
-          "date": "Data"
-        },
         "items": {
           "clipboard": "Área de transferência",
           "date": "Data de hoje",

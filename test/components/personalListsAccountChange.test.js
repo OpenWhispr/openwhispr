@@ -30,6 +30,25 @@ const MOCKS = {
     export const DialogDescription = Pass;
     export const DialogFooter = Pass;
   `,
+  "/ui/popover": `
+    import { cloneElement, createContext, createElement, useContext } from "react";
+    const Ctx = createContext({ open: false, onOpenChange: () => {} });
+    export const Popover = ({ open, onOpenChange, children }) =>
+      createElement(Ctx.Provider, { value: { open, onOpenChange } }, children);
+    export const PopoverTrigger = ({ children }) => {
+      const { open, onOpenChange } = useContext(Ctx);
+      return cloneElement(children, {
+        onClick: (event) => {
+          children.props.onClick?.(event);
+          onOpenChange?.(!open);
+        },
+      });
+    };
+    export const PopoverContent = ({ children }) => {
+      const { open } = useContext(Ctx);
+      return open ? createElement("div", { "data-popover": "" }, children) : null;
+    };
+  `,
   // A save starts a cloud sync; signed out of the cloud here, it has nothing to do.
   "/services/SyncService.js": `
     export const syncService = { canSync: () => false };
@@ -236,7 +255,14 @@ test("a variable chip inserts its placeholder at the caret and is saved as typed
     findElement(
       form,
       (node) =>
-        node.tagName === "BUTTON" && node.getAttribute("data-snippet-quick-variable") === "date"
+        node.tagName === "BUTTON" &&
+        node.getAttribute("aria-label") === "dictionary.snippets.variables.insertButton"
+    )
+  );
+  await click(
+    findElement(
+      form,
+      (node) => node.tagName === "BUTTON" && node.getAttribute("data-snippet-variable") === "date"
     )
   );
   await flush();

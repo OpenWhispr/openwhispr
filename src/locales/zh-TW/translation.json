@@ -4745,10 +4745,6 @@
           "datetime": "日期與時間",
           "profile": "個人檔案"
         },
-        "quick": {
-          "clipboard": "剪貼簿",
-          "date": "日期"
-        },
         "items": {
           "clipboard": "剪貼簿",
           "date": "今天日期",

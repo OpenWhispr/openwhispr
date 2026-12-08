@@ -4749,10 +4749,6 @@
           "datetime": "Data e ora",
           "profile": "Il tuo profilo"
         },
-        "quick": {
-          "clipboard": "Appunti",
-          "date": "Data"
-        },
         "items": {
           "clipboard": "Appunti",
           "date": "Data di oggi",

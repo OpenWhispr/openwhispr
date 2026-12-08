@@ -5324,10 +5324,6 @@
           "datetime": "Date & time",
           "profile": "Your profile"
         },
-        "quick": {
-          "clipboard": "Clipboard",
-          "date": "Date"
-        },
         "items": {
           "clipboard": "Clipboard",
           "date": "Today's date",

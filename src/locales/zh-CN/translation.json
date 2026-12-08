@@ -4745,10 +4745,6 @@
           "datetime": "日期和时间",
           "profile": "个人资料"
         },
-        "quick": {
-          "clipboard": "剪贴板",
-          "date": "日期"
-        },
         "items": {
           "clipboard": "剪贴板",
           "date": "今天日期",

@@ -5333,10 +5333,6 @@
           "datetime": "Date et heure",
           "profile": "Votre profil"
         },
-        "quick": {
-          "clipboard": "Presse-papiers",
-          "date": "Date"
-        },
         "items": {
           "clipboard": "Presse-papiers",
           "date": "Date du jour",

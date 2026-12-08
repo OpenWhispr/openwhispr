@@ -4801,10 +4801,6 @@
           "datetime": "Fecha y hora",
           "profile": "Tu perfil"
         },
-        "quick": {
-          "clipboard": "Portapapeles",
-          "date": "Fecha"
-        },
         "items": {
           "clipboard": "Portapapeles",
           "date": "Fecha de hoy",

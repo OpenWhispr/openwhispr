@@ -65,7 +65,6 @@ const VARIABLE_ICONS: Record<SnippetVariableName, IconComponent> = {
   locale: Globe,
 };
 
-const QUICK_VARIABLES: readonly SnippetVariableName[] = ["clipboard", "date"];
 const CATEGORY_ORDER: readonly SnippetVariableCategory[] = ["context", "datetime", "profile"];
 
 function useSnippetPreviewContext(active: boolean): SnippetVariableContext {
@@ -187,104 +186,84 @@ function SnippetVariablePicker({
   }, [query, t]);
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            aria-label={t("dictionary.snippets.variables.insertButton")}
-            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-default/80 bg-surface-primary px-2.5 text-xs font-medium text-primary/85 transition-colors hover:border-brand-solid/50 hover:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand-solid/50"
-          >
-            <Plus size={12} className="text-brand-solid" />
-            <span>{t("dictionary.snippets.variables.buttonLabel")}</span>
-            <ChevronDown size={11} className="text-secondary" />
-          </button>
-        </PopoverTrigger>
-        <PopoverContent
-          align="start"
-          side="top"
-          className="w-72 sm:w-80 overflow-hidden rounded-xl border border-default/80 bg-surface-primary p-0 shadow-lg"
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={t("dictionary.snippets.variables.insertButton")}
+          className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-default/80 bg-surface-primary px-2.5 text-xs font-medium text-primary/85 transition-colors hover:border-brand-solid/50 hover:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand-solid/50"
         >
-          <div className="border-b border-default/60 p-2">
-            <div className="relative">
-              <Search
-                size={12}
-                className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-secondary/70"
-              />
-              <Input
-                dir="auto"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={t("dictionary.snippets.variables.searchPlaceholder")}
-                className="h-8 ps-7 text-xs"
-              />
-            </div>
+          <Plus size={12} className="text-brand-solid" />
+          <span>{t("dictionary.snippets.variables.buttonLabel")}</span>
+          <ChevronDown size={11} className="text-secondary" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        side="top"
+        className="w-72 sm:w-80 overflow-hidden rounded-xl border border-default/80 bg-surface-primary p-0 shadow-lg"
+      >
+        <div className="border-b border-default/60 p-2">
+          <div className="relative">
+            <Search
+              size={12}
+              className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-secondary/70"
+            />
+            <Input
+              dir="auto"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t("dictionary.snippets.variables.searchPlaceholder")}
+              className="h-8 ps-7 text-xs"
+            />
           </div>
-          <div className="max-h-64 overflow-y-auto p-1.5">
-            {grouped.length === 0 ? (
-              <p className="py-5 text-center text-xs text-secondary">
-                {t("dictionary.snippets.variables.noResults")}
-              </p>
-            ) : (
-              grouped.map(({ category, items }) => (
-                <div key={category} className="mb-1.5 last:mb-0">
-                  <div className="px-2 py-1 text-[11px] font-medium text-secondary/75">
-                    {t(`dictionary.snippets.variables.categories.${category}`)}
-                  </div>
-                  {items.map(({ name }) => {
-                    const Icon = VARIABLE_ICONS[name];
-                    const sample = formatPreviewSample(name, context, t);
-                    return (
-                      <button
-                        key={name}
-                        type="button"
-                        data-snippet-variable={name}
-                        onClick={() => insert(name)}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-start text-xs transition-colors hover:bg-surface-secondary/70 focus-visible:bg-surface-secondary/70 focus-visible:outline-none"
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <Icon size={13} className="shrink-0 text-secondary" />
-                          <span className="truncate font-medium text-primary">
-                            {t(`dictionary.snippets.variables.items.${name}`)}
-                          </span>
-                        </span>
-                        <span
-                          dir="auto"
-                          className={cn(
-                            "max-w-[132px] truncate text-[11px]",
-                            sample.muted ? "italic text-secondary/60" : "font-mono text-secondary"
-                          )}
-                        >
-                          {sample.text}
-                        </span>
-                      </button>
-                    );
-                  })}
+        </div>
+        <div className="max-h-64 overflow-y-auto p-1.5">
+          {grouped.length === 0 ? (
+            <p className="py-5 text-center text-xs text-secondary">
+              {t("dictionary.snippets.variables.noResults")}
+            </p>
+          ) : (
+            grouped.map(({ category, items }) => (
+              <div key={category} className="mb-1.5 last:mb-0">
+                <div className="px-2 py-1 text-[11px] font-medium text-secondary/75">
+                  {t(`dictionary.snippets.variables.categories.${category}`)}
                 </div>
-              ))
-            )}
-          </div>
-        </PopoverContent>
-      </Popover>
-
-      <div className="hidden items-center gap-1 sm:flex">
-        {QUICK_VARIABLES.map((name) => {
-          const Icon = VARIABLE_ICONS[name];
-          return (
-            <button
-              key={name}
-              type="button"
-              data-snippet-quick-variable={name}
-              onClick={() => insert(name)}
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-transparent bg-surface-secondary/50 px-2 text-xs text-secondary transition-colors hover:border-default/80 hover:bg-surface-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand-solid/50"
-            >
-              <Icon size={12} className="shrink-0 opacity-75" />
-              <span>{t(`dictionary.snippets.variables.quick.${name}`)}</span>
-            </button>
-          );
-        })}
-      </div>
-    </div>
+                {items.map(({ name }) => {
+                  const Icon = VARIABLE_ICONS[name];
+                  const sample = formatPreviewSample(name, context, t);
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      data-snippet-variable={name}
+                      onClick={() => insert(name)}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-start text-xs transition-colors hover:bg-surface-secondary/70 focus-visible:bg-surface-secondary/70 focus-visible:outline-none"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Icon size={13} className="shrink-0 text-secondary" />
+                        <span className="truncate font-medium text-primary">
+                          {t(`dictionary.snippets.variables.items.${name}`)}
+                        </span>
+                      </span>
+                      <span
+                        dir="auto"
+                        className={cn(
+                          "max-w-[132px] truncate text-[11px]",
+                          sample.muted ? "italic text-secondary/60" : "font-mono text-secondary"
+                        )}
+                      >
+                        {sample.text}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -444,56 +423,58 @@ function SnippetEditorDialog({
             </div>
 
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <Label htmlFor="snippet-replacement" className="text-xs font-medium text-secondary">
-                  {t("dictionary.snippets.insertTextLabel")}
-                </Label>
-                <span className="hidden text-xs text-secondary/75 sm:inline">
-                  {t("dictionary.snippets.slashHint")}
-                </span>
+              <Label htmlFor="snippet-replacement" className="text-xs font-medium text-secondary">
+                {t("dictionary.snippets.insertTextLabel")}
+              </Label>
+              <div className="overflow-hidden rounded-xl border border-default bg-surface-primary shadow-sm transition-colors duration-200 hover:border-hover focus-within:border-focus focus-within:ring-2 focus-within:ring-focus/20">
+                <Textarea
+                  dir="auto"
+                  id="snippet-replacement"
+                  ref={replacementRef}
+                  autoFocus={isEditing}
+                  value={replacement}
+                  onChange={(e) => {
+                    setReplacement(e.target.value);
+                    if (typedSlashTrigger(e.target.value, e.target.selectionStart)) {
+                      setVarPickerOpen(true);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSave) {
+                      e.preventDefault();
+                      onSave({ trigger: trimmedTrigger, replacement: replacement.trim() });
+                    }
+                  }}
+                  placeholder={t("dictionary.snippets.replacementPlaceholder")}
+                  className="min-h-[92px] resize-none rounded-none border-0! bg-transparent! px-3.5 pb-1 pt-3 text-sm shadow-none! ring-0! hover:border-0! focus:border-0! focus:ring-0! focus-visible:border-0! focus-visible:ring-0!"
+                />
+                <div className="flex items-center justify-between gap-2 px-3 pb-2 pt-1">
+                  <span className="hidden text-[11px] text-secondary/70 sm:inline">
+                    {t("dictionary.snippets.slashHint")}
+                  </span>
+                  <div className="ms-auto">
+                    <SnippetVariablePicker
+                      textareaRef={replacementRef}
+                      value={replacement}
+                      onChange={setReplacement}
+                      context={previewContext}
+                      popoverOpen={varPickerOpen}
+                      onPopoverOpenChange={setVarPickerOpen}
+                    />
+                  </div>
+                </div>
               </div>
-              <Textarea
-                dir="auto"
-                id="snippet-replacement"
-                ref={replacementRef}
-                autoFocus={isEditing}
-                value={replacement}
-                onChange={(e) => {
-                  setReplacement(e.target.value);
-                  if (typedSlashTrigger(e.target.value, e.target.selectionStart)) {
-                    setVarPickerOpen(true);
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSave) {
-                    e.preventDefault();
-                    onSave({ trigger: trimmedTrigger, replacement: replacement.trim() });
-                  }
-                }}
-                placeholder={t("dictionary.snippets.replacementPlaceholder")}
-                className="min-h-[104px] text-sm"
-              />
               <SnippetLivePreview value={replacement} context={previewContext} />
             </div>
           </div>
 
-          <DialogFooter className="flex-row flex-wrap items-center justify-between gap-2 border-t border-default/60 bg-surface-secondary/40 px-6 py-3.5 sm:justify-between">
-            <SnippetVariablePicker
-              textareaRef={replacementRef}
-              value={replacement}
-              onChange={setReplacement}
-              context={previewContext}
-              popoverOpen={varPickerOpen}
-              onPopoverOpenChange={setVarPickerOpen}
-            />
-            <div className="ms-auto flex items-center gap-2">
-              <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
-                {t("common.cancel")}
-              </Button>
-              <Button type="submit" size="sm" disabled={!canSave}>
-                {isEditing ? t("common.save") : t("dictionary.snippets.create")}
-              </Button>
-            </div>
+          <DialogFooter className="flex-row items-center justify-end gap-2 border-t border-default/60 bg-surface-secondary/40 px-6 py-3.5">
+            <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button type="submit" size="sm" disabled={!canSave}>
+              {isEditing ? t("common.save") : t("dictionary.snippets.create")}
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>
