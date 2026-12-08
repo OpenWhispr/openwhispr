@@ -142,11 +142,9 @@ export default function UpgradePrompt({
     label: (
       <span className="flex flex-col gap-0.5 py-1">
         <span className="text-sm font-medium">{t(`${PRICING}.${id}.name`)}</span>
-        <span className="text-xs text-muted-foreground">{description}</span>
+        <span className="text-xs text-secondary">{description}</span>
         <span className="text-xs">
-          {yearly && (
-            <s className="me-1.5 text-muted-foreground">{t(`${PRICING}.${id}.monthlyPrice`)}</s>
-          )}
+          {yearly && <s className="me-1.5 text-secondary">{t(`${PRICING}.${id}.monthlyPrice`)}</s>}
           {planPriceLine(t, id, yearly, Boolean(forWorkspace))}
         </span>
       </span>
@@ -263,7 +261,7 @@ export default function UpgradePrompt({
 
             <label className="flex cursor-pointer items-center justify-between gap-3">
               <span className="flex items-center gap-2">
-                <span dir="auto" className="text-xs text-muted-foreground">
+                <span dir="auto" className="text-xs text-secondary">
                   {t(`${PRICING}.billedYearly`)}
                 </span>
                 <BillingBadge label={t("upgradePrompt.twoMonthsFree")} tone="success" />
@@ -276,7 +274,7 @@ export default function UpgradePrompt({
             </label>
 
             {continuesInPlans ? (
-              <p dir="auto" className="text-pretty text-xs text-muted-foreground">
+              <p dir="auto" className="text-pretty text-xs text-secondary">
                 {t("upgradePrompt.businessNote", {
                   section: t("settingsModal.sections.plansBilling.label"),
                 })}
@@ -284,7 +282,7 @@ export default function UpgradePrompt({
             ) : (
               <>
                 <BillingReceipt rows={receipt} />
-                <p dir="auto" className="text-pretty text-xs text-muted-foreground">
+                <p dir="auto" className="text-pretty text-xs text-secondary">
                   {t(yearly ? "upgradePrompt.renewsYearly" : "upgradePrompt.renewsMonthly")}
                 </p>
               </>

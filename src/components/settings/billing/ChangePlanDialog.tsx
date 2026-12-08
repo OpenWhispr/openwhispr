@@ -98,11 +98,11 @@ export function ChangePlanDialog({
 
   const planRow = (tier: MemberPlanTier): ReactElement => (
     <div className="flex flex-col gap-0.5 py-2">
-      <span className="flex items-center gap-2 text-sm font-medium text-foreground">
+      <span className="flex items-center gap-2 text-sm font-medium text-primary">
         {PLAN_NAMES[tier]}
         {tier === current && <BillingBadge label={t(`${CHANGE}.current`)} tone="neutral" />}
       </span>
-      <span dir="auto" className="text-xs text-muted-foreground">
+      <span dir="auto" className="text-xs text-secondary">
         {t(`upgradePrompt.plans.${tier}`)}
       </span>
     </div>
@@ -137,7 +137,7 @@ export function ChangePlanDialog({
         </DialogHeader>
 
         <BillingBox padded="details">
-          <div className="flex flex-col divide-y divide-border">
+          <div className="flex flex-col divide-y divide-default">
             {planRow(current)}
             {planRow(target)}
           </div>
@@ -146,7 +146,7 @@ export function ChangePlanDialog({
         {preview ? (
           <>
             <BillingReceipt rows={receipt(preview)} />
-            <p dir="auto" className="text-pretty text-xs text-muted-foreground">
+            <p dir="auto" className="text-pretty text-xs text-secondary">
               {preview.next_billing_date
                 ? t(`${CHANGE}.note`, {
                     date: formatBillingDate(preview.next_billing_date, i18n.language),
@@ -156,7 +156,7 @@ export function ChangePlanDialog({
           </>
         ) : previewError ? (
           <div className="flex items-center justify-between gap-3">
-            <p dir="auto" className="text-xs text-muted-foreground">
+            <p dir="auto" className="text-xs text-secondary">
               {t(`${CHANGE}.previewFailed`)} {previewError}
             </p>
             <PillButton variant="secondary" onClick={() => setAttempt((count) => count + 1)}>
@@ -165,7 +165,7 @@ export function ChangePlanDialog({
           </div>
         ) : (
           <div className="flex justify-center py-3" aria-busy="true">
-            <Loader2 aria-hidden="true" className="size-4 animate-spin text-muted-foreground" />
+            <Loader2 aria-hidden="true" className="size-4 animate-spin text-secondary" />
           </div>
         )}
 

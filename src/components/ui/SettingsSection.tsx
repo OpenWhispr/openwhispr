@@ -44,8 +44,9 @@ export const SettingsGroup: React.FC<SettingsGroupProps> = ({
 }) => {
   const baseClasses = "space-y-3 p-3 rounded-lg border";
   const variantClasses = {
-    default: "bg-surface-primary/50 dark:bg-surface-primary/50 border-default/70 dark:border-default",
-    highlighted: "bg-brand-solid/5 dark:bg-brand-solid/10 border-brand-solid/20 dark:border-brand-solid/30",
+    default: "bg-surface-primary/50 border-default/70 dark:border-default",
+    highlighted:
+      "bg-brand-solid/5 dark:bg-brand-solid/10 border-brand-solid/20 dark:border-brand-solid/30",
   };
 
   return (
@@ -107,7 +108,7 @@ export function SettingsPanel({
   return (
     <div
       {...props}
-      className={`rounded-lg border border-default/70 dark:border-default/70 bg-surface-primary/50 dark:bg-surface-primary/50 divide-y divide-default/60 dark:divide-default/50 ${className}`}
+      className={`rounded-lg border border-default/70 bg-surface-primary/50 divide-y divide-default/60 dark:divide-default/50 ${className}`}
     >
       {children}
     </div>
@@ -189,9 +190,7 @@ export function InferenceModeSelector({
         return (
           <SettingsPanelRow
             key={mode.id}
-            className={`transition-colors ${
-              isDimmed ? "" : "hover:bg-text-primary/3 dark:hover:bg-white/3"
-            }`}
+            className={`transition-colors ${isDimmed ? "" : "hover:bg-text-primary/3"}`}
           >
             <button
               onClick={() => onSelect(mode.id)}
@@ -203,7 +202,7 @@ export function InferenceModeSelector({
                 className={`w-8 h-8 rounded-md flex items-center justify-center shrink-0 transition-colors ${
                   isActive
                     ? "bg-brand-solid/10 dark:bg-brand-solid/15"
-                    : "bg-surface-secondary/60 dark:bg-surface-tertiary group-hover:bg-surface-secondary dark:group-hover:bg-surface-tertiary"
+                    : "bg-surface-secondary/60 dark:bg-surface-tertiary group-hover:bg-surface-secondary"
                 }`}
               >
                 <div

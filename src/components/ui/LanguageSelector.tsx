@@ -180,7 +180,7 @@ export default function LanguageSelector({
           ${
             isOpen
               ? "border-focus bg-surface-primary/90 shadow ring-1 ring-brand-solid/20"
-              : "border-default/70 bg-surface-secondary/80 hover:border-hover hover:bg-surface-primary/70 hover:shadow active:scale-[0.985]"
+              : "border-default/70 bg-surface-secondary/80 hover:border-hover hover:bg-surface-tertiary/60 hover:shadow active:scale-[0.985]"
           }
         `}
         aria-label={
@@ -245,7 +245,7 @@ export default function LanguageSelector({
             )}
 
             {/* Language list - tight, premium with smart scrollbar */}
-            <div className="max-h-48 overflow-y-auto px-1 pb-1 scrollbar-thin scrollbar-track-transparent scrollbar-thumb-border">
+            <div className="max-h-48 overflow-y-auto px-1 pb-1 scrollbar-thin scrollbar-track-transparent">
               {filteredLanguages.length === 0 ? (
                 <div className="px-2.5 py-2 text-xs text-secondary">
                   {t("languageSelector.noLanguagesFound")}

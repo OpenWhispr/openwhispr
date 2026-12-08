@@ -1825,7 +1825,7 @@ export default function SettingsPage({
                     variant="outline"
                     disabled={isSigningOut}
                     size="sm"
-                    className="text-red-solid border-red-solid/30 hover:bg-red-solid/10 hover:border-red-solid/50"
+                    className="text-red border-red-solid/30 hover:bg-red-solid/10 dark:hover:bg-red-solid/10 hover:border-red-solid/50"
                   >
                     <LogOut className="me-1.5 h-3.5 w-3.5" />
                     {isSigningOut
@@ -1845,7 +1845,7 @@ export default function SettingsPage({
                         variant="outline"
                         disabled={isDeletingAccount || isOfflineAccount}
                         size="sm"
-                        className="text-red-solid border-red-solid/30 hover:bg-red-solid/10 hover:border-red-solid"
+                        className="text-red border-red-solid/30 hover:bg-red-solid/10 dark:hover:bg-red-solid/10 hover:border-red-solid"
                       >
                         <Trash2 className="me-1.5 h-3.5 w-3.5" />
                         {isDeletingAccount
@@ -2019,7 +2019,7 @@ export default function SettingsPage({
                         </DialogHeader>
                         {switchPreview && (
                           <div className="rounded-lg border border-default/70 dark:border-default/60 overflow-hidden">
-                            <div className="flex justify-between items-center px-3 py-2.5 bg-surface-secondary/40 dark:bg-surface-primary/50">
+                            <div className="flex justify-between items-center px-3 py-2.5 bg-surface-secondary/40">
                               <span className="text-xs text-secondary">
                                 {switchPreview.immediateAmount < 0
                                   ? t("settingsPage.account.pricing.confirmSwitch.accountCredit")
@@ -2028,9 +2028,7 @@ export default function SettingsPage({
                               <span
                                 className={cn(
                                   "text-sm font-semibold",
-                                  switchPreview.immediateAmount < 0
-                                    ? "text-emerald-600 dark:text-emerald-400"
-                                    : "text-primary"
+                                  switchPreview.immediateAmount < 0 ? "text-green" : "text-primary"
                                 )}
                               >
                                 {formatAmount(
@@ -2157,7 +2155,7 @@ export default function SettingsPage({
                     label={t("settingsPage.general.appearance.theme")}
                     description={t("settingsPage.general.appearance.themeDescription")}
                   >
-                    <div className="inline-flex items-center gap-px p-0.5 bg-surface-secondary/60 dark:bg-surface-primary rounded-md">
+                    <div className="inline-flex items-center gap-px p-0.5 bg-surface-secondary/60 rounded-md">
                       {(
                         [
                           {
@@ -2284,10 +2282,7 @@ export default function SettingsPage({
                     <ul className="mt-2 space-y-1">
                       {meetingDetectionIgnoredApps.map((app) => (
                         <li key={app.id} className="flex items-center justify-between gap-3">
-                          <span
-                            className="min-w-0 truncate text-xs text-primary"
-                            title={app.name}
-                          >
+                          <span className="min-w-0 truncate text-xs text-primary" title={app.name}>
                             {app.name}
                           </span>
                           <Button
@@ -2562,10 +2557,7 @@ export default function SettingsPage({
                 </SettingsPanelRow>
                 {autoStartNeedsApproval && (
                   <SettingsPanelRow>
-                    <Alert
-                      variant="warning"
-                      className="dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-200 dark:[&>svg]:text-amber-400"
-                    >
+                    <Alert variant="warning">
                       <AlertTriangle className="h-4 w-4" />
                       <AlertTitle>
                         {t("settingsPage.general.startup.needsApproval.title")}
@@ -2998,7 +2990,7 @@ EOF`,
                           <SettingsPanelRow>
                             <div className="flex items-center justify-between">
                               <div className="flex items-center gap-2">
-                                <CircleCheck className="h-4 w-4 text-emerald-500" />
+                                <CircleCheck className="h-4 w-4 text-green-solid" />
                                 <span className="text-sm">
                                   {t("settingsPage.general.waylandPaste.allGoodDesc", {
                                     defaultValue: "Auto-paste is ready to go.",
@@ -3023,9 +3015,9 @@ EOF`,
                                 <div key={item.key} className="px-4 py-3">
                                   <div className="flex items-center gap-2.5">
                                     {item.ok ? (
-                                      <CircleCheck className="h-4 w-4 shrink-0 text-emerald-500" />
+                                      <CircleCheck className="h-4 w-4 shrink-0 text-green-solid" />
                                     ) : (
-                                      <CircleX className="h-4 w-4 shrink-0 text-red-500" />
+                                      <CircleX className="h-4 w-4 shrink-0 text-red-solid" />
                                     )}
                                     <div className="flex-1 min-w-0">
                                       <span className="text-sm font-medium">{item.label}</span>
@@ -3033,9 +3025,7 @@ EOF`,
                                         {item.desc}
                                       </span>
                                       {item.note && (
-                                        <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-0.5">
-                                          {item.note}
-                                        </p>
+                                        <p className="text-[11px] text-amber mt-0.5">{item.note}</p>
                                       )}
                                     </div>
                                     {!item.ok && (
@@ -3686,7 +3676,7 @@ EOF`,
                         }}
                         variant="outline"
                         size="sm"
-                        className="text-red-solid border-red-solid/30 hover:bg-red-solid/10 hover:border-red-solid"
+                        className="text-red border-red-solid/30 hover:bg-red-solid/10 dark:hover:bg-red-solid/10 hover:border-red-solid"
                       >
                         {t("common.reset")}
                       </Button>
@@ -3746,7 +3736,7 @@ EOF`,
               {t("settingsPage.account.deleteAccount.eraseDeviceDescription")}
             </span>
             {eraseDeviceData && (
-              <span className="block text-xs font-medium text-red-solid">
+              <span className="block text-xs font-medium text-red">
                 {t("settingsPage.account.deleteAccount.eraseDeviceWarning")}
               </span>
             )}

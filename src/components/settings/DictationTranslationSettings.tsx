@@ -121,7 +121,7 @@ export default function DictationTranslationSettings() {
                                 aria-label={t("dictationTranslation.removeTarget", {
                                   language: label,
                                 })}
-                                className="rounded-full p-0.5 hover:text-red-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid"
+                                className="rounded-full p-0.5 hover:text-red focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid"
                               >
                                 <X className="h-3 w-3" />
                               </button>

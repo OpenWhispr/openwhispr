@@ -390,7 +390,7 @@ test("Manage and Business Downgrade are full-width h-8 secondary pills", async (
   const downgrade = findButton(card(container, "business"), pricingKey("downgrade"));
   for (const button of [manage, downgrade]) {
     const classes = button.className.split(/\s+/);
-    for (const expected of ["h-8", "w-full", "rounded-full", "bg-surface-3", "text-xs"]) {
+    for (const expected of ["h-8", "w-full", "rounded-full", "bg-surface-tertiary", "text-xs"]) {
       assert.equal(classes.includes(expected), true, `missing ${expected}`);
     }
     assert.equal(classes.includes("h-6"), false);
@@ -408,7 +408,7 @@ test("WorkspacePlanActionButton keeps its default look without a className", asy
   const classes = container.querySelector("button").className.split(/\s+/);
   assert.equal(classes.includes("h-6"), true);
   assert.equal(classes.includes("text-[10px]"), true);
-  assert.equal(classes.includes("bg-surface-3"), false);
+  assert.equal(classes.includes("bg-surface-tertiary"), false);
 });
 
 test("workspace plan actions keep console/sales separate and recover from portal errors", async (t) => {

@@ -10,11 +10,11 @@ interface ToggleProps {
 export const Toggle = ({ checked, onChange, disabled = false, ariaLabel }: ToggleProps) => {
   const getTrackClasses = () => {
     if (disabled) {
-      return checked ? "bg-brand-solid/40" : "bg-surface-secondary";
+      return checked ? "bg-brand-solid/40" : "bg-text-secondary/20";
     }
     return checked
       ? "bg-brand-solid hover:bg-brand-solid/90"
-      : "bg-text-secondary/30 hover:bg-text-secondary/40 dark:bg-surface-tertiary dark:hover:bg-surface-tertiary";
+      : "bg-text-secondary/30 hover:bg-text-secondary/40";
   };
 
   return (
@@ -32,7 +32,7 @@ export const Toggle = ({ checked, onChange, disabled = false, ariaLabel }: Toggl
       <span
         className={`inline-block h-4 w-4 transform rounded-full transition-transform duration-150 ${
           checked ? "translate-x-6 rtl:-translate-x-6" : "translate-x-1 rtl:-translate-x-1"
-        } ${disabled ? "bg-text-secondary/50" : "bg-surface-primary shadow-sm"}`}
+        } ${disabled ? "bg-text-secondary/50" : "bg-text-on-solid shadow-sm"}`}
       />
     </button>
   );

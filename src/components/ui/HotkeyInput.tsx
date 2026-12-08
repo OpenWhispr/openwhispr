@@ -281,39 +281,42 @@ export function HotkeyInput({
   const platform = getPlatform();
   const isMac = platform === "darwin";
 
-  const resolveModifierOnlyCapture = (
-    modifiers: Record<ModifierKind, boolean>,
-    codes: Partial<Record<ModifierKind, string>>
-  ): ModifierOnlyCapture => {
-    const heldKinds = MODIFIER_KINDS.filter((kind) => modifiers[kind]);
+  const resolveModifierOnlyCapture = useCallback(
+    (
+      modifiers: Record<ModifierKind, boolean>,
+      codes: Partial<Record<ModifierKind, string>>
+    ): ModifierOnlyCapture => {
+      const heldKinds = MODIFIER_KINDS.filter((kind) => modifiers[kind]);
 
-    // A lone modifier is only capturable on the right side: that is the side
-    // the native listeners report on its own, and it leaves the left-side key
-    // free for ordinary chords.
-    if (heldKinds.length === 1) {
-      const kind = heldKinds[0];
-      const token = heldModifierToken(kind, codes[kind], platform);
-      if (token.startsWith("Right")) {
-        return { kind: "hotkey", hotkey: token };
+      // A lone modifier is only capturable on the right side: that is the side
+      // the native listeners report on its own, and it leaves the left-side key
+      // free for ordinary chords.
+      if (heldKinds.length === 1) {
+        const kind = heldKinds[0];
+        const token = heldModifierToken(kind, codes[kind], platform);
+        if (token.startsWith("Right")) {
+          return { kind: "hotkey", hotkey: token };
+        }
+        const rightSideToken =
+          sidedModifierToken(`${MODIFIER_CODE_STEM[kind]}Right`, platform) ?? token;
+        return {
+          kind: "needsRightSide",
+          held: formatHotkeyLabelForPlatform(token, platform),
+          rightSide: formatHotkeyLabelForPlatform(rightSideToken, platform),
+        };
       }
-      const rightSideToken =
-        sidedModifierToken(`${MODIFIER_CODE_STEM[kind]}Right`, platform) ?? token;
-      return {
-        kind: "needsRightSide",
-        held: formatHotkeyLabelForPlatform(token, platform),
-        rightSide: formatHotkeyLabelForPlatform(rightSideToken, platform),
-      };
-    }
 
-    if (heldKinds.length >= 2) {
-      return {
-        kind: "hotkey",
-        hotkey: heldKinds.map((kind) => sidelessModifierToken(kind, platform)).join("+"),
-      };
-    }
+      if (heldKinds.length >= 2) {
+        return {
+          kind: "hotkey",
+          hotkey: heldKinds.map((kind) => sidelessModifierToken(kind, platform)).join("+"),
+        };
+      }
 
-    return null;
-  };
+      return null;
+    },
+    [platform]
+  );
 
   const clearFnHeld = useCallback(() => {
     setIsFnHeld(false);
@@ -364,161 +367,170 @@ export function HotkeyInput({
     [validate, onValidationError, onChange, clearFnHeld, rejectCapture]
   );
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (disabled) return;
-    e.preventDefault();
-    e.stopPropagation();
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (disabled) return;
+      e.preventDefault();
+      e.stopPropagation();
 
-    // The user is attempting a new chord, so the previous rejection no longer
-    // applies. This is where clearing belongs, not in handleFocus.
-    onValidationError?.(null);
+      // The user is attempting a new chord, so the previous rejection no longer
+      // applies. This is where clearing belongs, not in handleFocus.
+      onValidationError?.(null);
 
-    // Track held modifiers for modifier-only capture
-    heldModifiersRef.current = {
-      ctrl: e.ctrlKey,
-      meta: e.metaKey,
-      alt: e.altKey,
-      shift: e.shiftKey,
-    };
+      // Track held modifiers for modifier-only capture
+      heldModifiersRef.current = {
+        ctrl: e.ctrlKey,
+        meta: e.metaKey,
+        alt: e.altKey,
+        shift: e.shiftKey,
+      };
 
-    // Track which specific keys are pressed (for left/right detection)
-    const code = e.nativeEvent.code;
-    if (code === "ControlLeft" || code === "ControlRight") {
-      modifierCodesRef.current.ctrl = code;
-    } else if (code === "MetaLeft" || code === "MetaRight") {
-      modifierCodesRef.current.meta = code;
-    } else if (code === "AltLeft" || code === "AltRight") {
-      modifierCodesRef.current.alt = code;
-    } else if (code === "ShiftLeft" || code === "ShiftRight") {
-      modifierCodesRef.current.shift = code;
-    }
-
-    // Track when first pressed (for hold detection)
-    if (keyDownTimeRef.current === 0) {
-      keyDownTimeRef.current = Date.now();
-    }
-
-    const codes = modifierCodesRef.current;
-    const held: string[] = [];
-    const holdKind = (kind: ModifierKind) =>
-      held.push(heldModifierToken(kind, codes[kind], platform));
-    if (isMac) {
-      if (e.metaKey) holdKind("meta");
-      if (e.ctrlKey) holdKind("ctrl");
-    } else {
-      if (e.ctrlKey) holdKind("ctrl");
-      if (e.metaKey) holdKind("meta");
-    }
-    if (e.altKey) holdKind("alt");
-    if (e.shiftKey) holdKind("shift");
-    if (fnHeldRef.current) held.push("Fn");
-    setActiveModifiers(held);
-
-    // Try to get non-modifier hotkey first
-    const hotkey = mapKeyboardEventToHotkey(e.nativeEvent);
-    if (hotkey) {
-      keyDownTimeRef.current = 0;
-      if (fnHeldRef.current) {
-        fnCapturedKeyRef.current = true;
-        finalizeCapture(`Fn+${hotkey}`);
-      } else {
-        finalizeCapture(hotkey);
+      // Track which specific keys are pressed (for left/right detection)
+      const code = e.nativeEvent.code;
+      if (code === "ControlLeft" || code === "ControlRight") {
+        modifierCodesRef.current.ctrl = code;
+      } else if (code === "MetaLeft" || code === "MetaRight") {
+        modifierCodesRef.current.meta = code;
+      } else if (code === "AltLeft" || code === "AltRight") {
+        modifierCodesRef.current.alt = code;
+      } else if (code === "ShiftLeft" || code === "ShiftRight") {
+        modifierCodesRef.current.shift = code;
       }
-    }
-    // If no base key, modifiers are held - don't finalize yet
-  };
 
-  const handleKeyUp = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (disabled) return;
-    e.preventDefault();
+      // Track when first pressed (for hold detection)
+      if (keyDownTimeRef.current === 0) {
+        keyDownTimeRef.current = Date.now();
+      }
 
-    const wasHoldingModifiers =
-      heldModifiersRef.current.ctrl ||
-      heldModifiersRef.current.meta ||
-      heldModifiersRef.current.alt ||
-      heldModifiersRef.current.shift;
+      const codes = modifierCodesRef.current;
+      const held: string[] = [];
+      const holdKind = (kind: ModifierKind) =>
+        held.push(heldModifierToken(kind, codes[kind], platform));
+      if (isMac) {
+        if (e.metaKey) holdKind("meta");
+        if (e.ctrlKey) holdKind("ctrl");
+      } else {
+        if (e.ctrlKey) holdKind("ctrl");
+        if (e.metaKey) holdKind("meta");
+      }
+      if (e.altKey) holdKind("alt");
+      if (e.shiftKey) holdKind("shift");
+      if (fnHeldRef.current) held.push("Fn");
+      setActiveModifiers(held);
 
-    let attempted = false;
-
-    if (wasHoldingModifiers && MODIFIER_CODES.has(e.nativeEvent.code)) {
-      const holdDuration = Date.now() - keyDownTimeRef.current;
-      const capture = resolveModifierOnlyCapture(
-        heldModifiersRef.current,
-        modifierCodesRef.current
-      );
-
-      if (
-        capture?.kind === "hotkey" &&
-        shouldAcceptModifierOnlyCapture(capture.hotkey, holdDuration)
-      ) {
-        attempted = true;
+      // Try to get non-modifier hotkey first
+      const hotkey = mapKeyboardEventToHotkey(e.nativeEvent);
+      if (hotkey) {
+        keyDownTimeRef.current = 0;
         if (fnHeldRef.current) {
           fnCapturedKeyRef.current = true;
-          finalizeCapture(`Fn+${capture.hotkey}`);
+          finalizeCapture(`Fn+${hotkey}`);
         } else {
-          finalizeCapture(capture.hotkey);
+          finalizeCapture(hotkey);
         }
-      } else if (
-        capture?.kind === "needsRightSide" &&
-        hasMetModifierOnlyHoldThreshold(holdDuration) &&
-        !fnHeldRef.current
-      ) {
-        // Silently dropping this release is what made a left-side Option or
-        // Control look like the field was ignoring the key entirely.
-        attempted = true;
-        rejectCapture(
-          t("hotkeyInput.singleModifierNeedsRightSide", {
-            key: capture.held,
-            alternative: capture.rightSide,
-          })
-        );
       }
-    }
+      // If no base key, modifiers are held - don't finalize yet
+    },
+    [disabled, isMac, platform, finalizeCapture, onValidationError]
+  );
 
-    if (!attempted) {
-      heldModifiersRef.current = { ctrl: false, meta: false, alt: false, shift: false };
-      modifierCodesRef.current = {};
-      setActiveModifiers(fnHeldRef.current ? ["Fn"] : []);
-      keyDownTimeRef.current = 0;
-    }
-  };
+  const handleKeyUp = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (disabled) return;
+      e.preventDefault();
 
-  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (disabled) return;
-    if (!isCapturing) {
-      containerRef.current?.focus({ preventScroll: true });
-      return;
-    }
+      const wasHoldingModifiers =
+        heldModifiersRef.current.ctrl ||
+        heldModifiersRef.current.meta ||
+        heldModifiersRef.current.alt ||
+        heldModifiersRef.current.shift;
 
-    const mouseHotkey = e.button === 3 ? "MouseButton4" : e.button === 4 ? "MouseButton5" : null;
-    if (!mouseHotkey) return;
+      let attempted = false;
 
-    e.preventDefault();
-    e.stopPropagation();
-    finalizeCapture(mouseHotkey);
-  };
+      if (wasHoldingModifiers && MODIFIER_CODES.has(e.nativeEvent.code)) {
+        const holdDuration = Date.now() - keyDownTimeRef.current;
+        const capture = resolveModifierOnlyCapture(
+          heldModifiersRef.current,
+          modifierCodesRef.current
+        );
+
+        if (
+          capture?.kind === "hotkey" &&
+          shouldAcceptModifierOnlyCapture(capture.hotkey, holdDuration)
+        ) {
+          attempted = true;
+          if (fnHeldRef.current) {
+            fnCapturedKeyRef.current = true;
+            finalizeCapture(`Fn+${capture.hotkey}`);
+          } else {
+            finalizeCapture(capture.hotkey);
+          }
+        } else if (
+          capture?.kind === "needsRightSide" &&
+          hasMetModifierOnlyHoldThreshold(holdDuration) &&
+          !fnHeldRef.current
+        ) {
+          // Silently dropping this release is what made a left-side Option or
+          // Control look like the field was ignoring the key entirely.
+          attempted = true;
+          rejectCapture(
+            t("hotkeyInput.singleModifierNeedsRightSide", {
+              key: capture.held,
+              alternative: capture.rightSide,
+            })
+          );
+        }
+      }
+
+      if (!attempted) {
+        heldModifiersRef.current = { ctrl: false, meta: false, alt: false, shift: false };
+        modifierCodesRef.current = {};
+        setActiveModifiers(fnHeldRef.current ? ["Fn"] : []);
+        keyDownTimeRef.current = 0;
+      }
+    },
+    [disabled, resolveModifierOnlyCapture, finalizeCapture, rejectCapture, t]
+  );
+
+  const handleMouseDown = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (disabled) return;
+      if (!isCapturing) {
+        containerRef.current?.focus({ preventScroll: true });
+        return;
+      }
+
+      const mouseHotkey = e.button === 3 ? "MouseButton4" : e.button === 4 ? "MouseButton5" : null;
+      if (!mouseHotkey) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      finalizeCapture(mouseHotkey);
+    },
+    [disabled, isCapturing, finalizeCapture]
+  );
 
   // Deliberately does not clear the parent's error (handleKeyDown does that on the
   // next real attempt). A rejected chord makes ShortcutSetupStep bump captureKey,
   // which remounts this input with autoFocus, so clearing here fired one frame
   // after the parent set the message and the rejection was never readable.
-  const handleFocus = () => {
+  const handleFocus = useCallback(() => {
     if (!disabled) {
       setIsCapturing(true);
       setValidationWarning(null);
       clearFnHeld();
       window.electronAPI?.setHotkeyListeningMode?.(true);
     }
-  };
+  }, [disabled, clearFnHeld]);
 
-  const handleBlur = () => {
+  const handleBlur = useCallback(() => {
     setIsCapturing(false);
     setActiveModifiers([]);
     setValidationWarning(null);
     clearFnHeld();
     window.electronAPI?.setHotkeyListeningMode?.(false);
     onBlur?.();
-  };
+  }, [onBlur, clearFnHeld]);
 
   useEffect(() => {
     if (!autoFocus) return;
@@ -622,7 +634,7 @@ export function HotkeyInput({
           e.stopPropagation();
           onClear();
         }}
-        className="rounded opacity-0 group-hover:opacity-100 focus-visible:opacity-100 outline-none focus-visible:ring-2 focus-visible:ring-focus/30 transition-opacity duration-150 text-secondary/70 hover:text-red-solid cursor-pointer"
+        className="rounded opacity-0 group-hover:opacity-100 focus-visible:opacity-100 outline-none focus-visible:ring-2 focus-visible:ring-focus/30 transition-opacity duration-150 text-secondary/70 hover:text-red cursor-pointer"
       >
         <Trash2 className="w-3.5 h-3.5" />
       </button>
@@ -641,7 +653,7 @@ export function HotkeyInput({
         onMouseDown={handleMouseDown}
         onFocus={handleFocus}
         onBlur={handleBlur}
-        className="absolute inset-0 z-10 cursor-pointer rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20"
+        className="absolute inset-0 z-10 cursor-pointer rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-focus/20"
       >
         <span className="sr-only">
           {validationWarning ??
@@ -674,7 +686,7 @@ export function HotkeyInput({
               ? "bg-surface-secondary/30 border-default cursor-not-allowed opacity-50"
               : isCapturing
                 ? "bg-brand-solid/5 border-brand-solid/30 shadow-[0_0_0_2px_rgba(37,99,212,0.1)]"
-                : "bg-surface-secondary border-default hover:border-hover hover:bg-surface-primary"
+                : "bg-surface-secondary border-default hover:border-hover hover:bg-surface-tertiary/60"
           }
         `}
       >
@@ -683,7 +695,9 @@ export function HotkeyInput({
           <div className="flex flex-col items-center gap-3">
             <div className="flex items-center gap-2">
               <div className="w-2 h-2 bg-brand-solid rounded-full animate-pulse" />
-              <span className="text-xs font-medium text-brand-solid">{t("hotkeyInput.listening")}</span>
+              <span className="text-xs font-medium text-brand-solid">
+                {t("hotkeyInput.listening")}
+              </span>
             </div>
             {activeModifiers.length > 0 ? (
               <div className="flex flex-col items-center gap-1.5">
@@ -699,9 +713,7 @@ export function HotkeyInput({
                   <span className="text-brand-solid/50 text-sm font-medium">+</span>
                 </div>
                 {isFnHeld && (
-                  <span className="text-xs text-secondary">
-                    {t("hotkeyInput.fnHeldHint")}
-                  </span>
+                  <span className="text-xs text-secondary">{t("hotkeyInput.fnHeldHint")}</span>
                 )}
               </div>
             ) : (
@@ -712,9 +724,7 @@ export function HotkeyInput({
             {validationWarning && (
               <div className="flex items-center gap-1.5 mt-2 px-3 py-1.5 rounded-md bg-amber-solid/8 border border-amber-solid/20 dark:bg-amber-solid/12 dark:border-amber-solid/25">
                 <AlertTriangle className="w-3 h-3 text-amber-solid shrink-0" />
-                <span className="text-xs text-amber-solid dark:text-amber-400">
-                  {validationWarning}
-                </span>
+                <span className="text-xs text-amber">{validationWarning}</span>
               </div>
             )}
           </div>
@@ -725,9 +735,7 @@ export function HotkeyInput({
               {hotkeyParts.length > 0 ? (
                 hotkeyParts.map((part, i) => (
                   <React.Fragment key={part}>
-                    {i > 0 && (
-                      <span className="text-secondary/70 text-lg font-light">+</span>
-                    )}
+                    {i > 0 && <span className="text-secondary/70 text-lg font-light">+</span>}
                     <kbd className="px-3 py-1.5 bg-surface-tertiary border border-default rounded-sm text-sm font-semibold text-primary shadow-sm">
                       {part}
                     </kbd>
@@ -785,7 +793,7 @@ export function HotkeyInput({
             ? "bg-surface-secondary/30 border-default cursor-not-allowed opacity-50"
             : isCapturing
               ? "bg-brand-solid/5 border-brand-solid/30 shadow-[0_0_0_2px_rgba(37,99,212,0.1)]"
-              : "bg-surface-secondary border-default hover:border-hover hover:bg-surface-primary"
+              : "bg-surface-secondary border-default hover:border-hover hover:bg-surface-tertiary/60"
         }
       `}
     >
@@ -828,9 +836,7 @@ export function HotkeyInput({
             {validationWarning && (
               <div className="flex items-center gap-1.5 mt-1.5 px-3 py-1.5 rounded-md bg-amber-solid/8 border border-amber-solid/20 dark:bg-amber-solid/12 dark:border-amber-solid/25">
                 <AlertTriangle className="w-3 h-3 text-amber-solid shrink-0" />
-                <span className="text-xs text-amber-solid dark:text-amber-400">
-                  {validationWarning}
-                </span>
+                <span className="text-xs text-amber">{validationWarning}</span>
               </div>
             )}
           </>
