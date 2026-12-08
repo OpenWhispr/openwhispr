@@ -174,6 +174,7 @@ import { isEmptyRecording } from "./recordingGuard";
 import { startRecordingSpool, takeInterruptedRecordings } from "./recordingSpool";
 import {
   analyzeDictionaryPromptFragment,
+  DICTIONARY_ECHO_CODE,
   dictionaryEchoError,
   matchesDictionaryPrompt,
   isSingleKeytermUtterance,
@@ -5122,24 +5123,81 @@ class AudioManager {
           const options = { model: fallbackModel };
           const whisperLanguage = getWhisperLanguageHint(inputLanguage);
           if (whisperLanguage) options.language = getBaseLanguageCode(whisperLanguage);
+          const customDictionaryPrompt = this.getCustomDictionaryPrompt();
+          const dictionaryPrompt = this.getWhisperPrompt();
+          const personalDictionaryPrompt = this.getPersonalDictionaryPrompt();
+          if (dictionaryPrompt) options.initialPrompt = dictionaryPrompt;
 
           throwIfRecordingCancelled(wasCancelled);
-          const result = await window.electronAPI.transcribeLocalWhisper(arrayBuffer, options);
+          let result = await window.electronAPI.transcribeLocalWhisper(arrayBuffer, options);
+          if (isTranscriptionPolicyRefusal(result)) throw errorFromIpcResult(result);
 
           if (result.success && result.text) {
-            const text = await this.processTranscription(
-              result.text,
-              "local-fallback",
-              wasCancelled,
-              { transcriptLanguage: whisperLanguage || "auto" }
-            );
+            let retried = false;
+            if (
+              dictionaryPrompt &&
+              this.isDictionaryEcho(result.text, customDictionaryPrompt, personalDictionaryPrompt)
+            ) {
+              throwIfRecordingCancelled(wasCancelled);
+              const retry = await window.electronAPI.transcribeLocalWhisper(arrayBuffer, {
+                model: fallbackModel,
+                ...(options.language ? { language: options.language } : {}),
+                skipVad: true,
+              });
+              if (isTranscriptionPolicyRefusal(retry)) throw errorFromIpcResult(retry);
+
+              const retryText = retry?.success && typeof retry.text === "string" ? retry.text : "";
+              const hasRetryText = Boolean(retryText.trim());
+              const isSilenceResult = !retry?.success && retry?.message === "No audio detected";
+              const dictionaryWords = this.getCustomDictionaryPromptTiers().flat();
+              const singleTerm = isSingleKeytermUtterance(result.text, dictionaryWords);
+
+              if (singleTerm) {
+                if (hasRetryText) {
+                  const initialWords = analyzeDictionaryPromptFragment(
+                    result.text,
+                    dictionaryPrompt
+                  ).uniqueWordCount;
+                  const retryWords = analyzeDictionaryPromptFragment(
+                    retryText,
+                    dictionaryPrompt
+                  ).uniqueWordCount;
+                  if (retryWords >= initialWords + MIN_UNIQUE_WORD_GAIN) {
+                    result = retry;
+                    retried = true;
+                  }
+                } else if (retry?.success || isSilenceResult) {
+                  throw dictionaryEchoError();
+                } else {
+                  throw error;
+                }
+              } else if (
+                hasRetryText &&
+                !this.isDictionaryEcho(retryText, customDictionaryPrompt, personalDictionaryPrompt)
+              ) {
+                result = retry;
+                retried = true;
+              } else if (retry?.success || isSilenceResult) {
+                throw dictionaryEchoError();
+              } else {
+                throw error;
+              }
+            }
+            const rawText = retried
+              ? result.text
+              : this.stripTrailingDictionaryEcho(result.text, dictionaryPrompt);
+            const text = await this.processTranscription(rawText, "local-fallback", wasCancelled, {
+              transcriptLanguage: whisperLanguage || "auto",
+            });
             if (text) {
-              return { success: true, text, rawText: result.text, source: "local-fallback" };
+              return { success: true, text, rawText, source: "local-fallback" };
             }
           }
           throw error;
         } catch (fallbackError) {
+          if (fallbackError.name === "AbortError") throw fallbackError;
           if (isTranscriptionPolicyRefusal(fallbackError)) throw fallbackError;
+          if (fallbackError.code === DICTIONARY_ECHO_CODE) throw fallbackError;
           if (fallbackError.selectionEditFatal) {
             throw fallbackError;
           }
