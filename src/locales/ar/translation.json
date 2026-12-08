@@ -2362,7 +2362,9 @@
         "quickLinkLabel": "رابط سريع",
         "quickLinkTrigger": "مشاركة الرابط",
         "quickLinkPrefix": "اطّلع على هذا:"
-      }
+      },
+      "search": "البحث في المقتطفات",
+      "searchPlaceholder": "ابحث في المقتطفات…"
     },
     "emptyTitle": "أضف كلمات إلى قاموسك",
     "emptyDescription": "أضف الكلمات التي يجب أن يكتبها {{agentName}} بشكل صحيح دائمًا: الأسماء، الأدوات، الاختصارات.",

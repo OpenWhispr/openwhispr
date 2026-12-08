@@ -4774,7 +4774,9 @@
         "quickLinkLabel": "快捷链接",
         "quickLinkTrigger": "分享链接",
         "quickLinkPrefix": "看看这个："
-      }
+      },
+      "search": "搜索片段",
+      "searchPlaceholder": "搜索片段…"
     },
     "emptyTitle": "向词典添加词语",
     "emptyDescription": "添加希望{{agentName}}始终识别正确的词：名字、工具、缩写。",

@@ -4785,7 +4785,9 @@
         "quickLinkTrigger": "Compartilhar link",
         "quickLinkPrefix": "Dá uma olhada nisso:"
       },
-      "variablesCount_many": "{{count}} variáveis"
+      "variablesCount_many": "{{count}} variáveis",
+      "search": "Buscar snippets",
+      "searchPlaceholder": "Buscar snippets…"
     },
     "emptyTitle": "Adicione palavras ao seu dicionário",
     "emptyDescription": "Adicione palavras que {{agentName}} deve sempre acertar: nomes, ferramentas, siglas.",

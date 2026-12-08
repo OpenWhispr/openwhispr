@@ -118,7 +118,7 @@ async function renderSnippets(t) {
   const { createRoot } = require("react-dom/client");
   root = createRoot(container);
   await React.act(async () => root.render(React.createElement(SnippetsView)));
-  return { container, main, settings, store: settings.useSettingsStore };
+  return { container, main, settings, store: settings.useSettingsStore, root, SnippetsView };
 }
 
 const domEvent = (type, extra = {}) => ({
@@ -178,25 +178,26 @@ test("an edit opened as A never overwrites B's snippet with the same trigger", a
 });
 
 test("a new snippet drafted as A isn't added to B's list", async (t) => {
-  const { container, main, store } = await renderSnippets(t);
+  const { container, main, store, root, SnippetsView } = await renderSnippets(t);
+  await React.act(async () => root.render(React.createElement(SnippetsView, { createRequest: 1 })));
+  const dialog = findElement(container, (node) => node.getAttribute?.("data-dialog") === "");
+  assert.ok(dialog, "the new snippet dialog is open");
   const triggerInput = findElement(
-    container,
-    (node) =>
-      node.tagName === "INPUT" &&
-      node.getAttribute("placeholder") === "dictionary.snippets.addPlaceholder"
+    dialog,
+    (node) => node.tagName === "INPUT" && node.getAttribute("id") === "snippet-trigger"
   );
   await type(triggerInput, "sig");
-  await React.act(async () => triggerInput.dispatchEvent(domEvent("keydown", { key: "Enter" })));
-  await type(byTag(container, "TEXTAREA"), "Best, A");
-  const createButton = findElement(
-    container,
-    (node) => node.tagName === "BUTTON" && node.textContent === "dictionary.snippets.create"
-  );
-  const staleCreate = reactProps(createButton).onClick;
+  await type(byTag(dialog, "TEXTAREA"), "Best, A");
+  const form = byTag(dialog, "FORM");
+  const staleSubmit = reactProps(form).onSubmit;
 
   await React.act(async () => main.rescope(store, "account-b"));
-  assert.equal(byTag(container, "TEXTAREA"), null, "the draft panel is gone");
-  await React.act(async () => staleCreate(domEvent("click")));
+  assert.equal(
+    findElement(container, (node) => node.getAttribute?.("data-dialog") === ""),
+    null,
+    "the draft dialog is gone"
+  );
+  await React.act(async () => staleSubmit(domEvent("submit")));
   await flush();
 
   assert.deepEqual(main.snippetSaves, []);

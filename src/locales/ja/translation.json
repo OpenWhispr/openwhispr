@@ -4702,7 +4702,9 @@
         "quickLinkLabel": "クイックリンク",
         "quickLinkTrigger": "リンクを共有",
         "quickLinkPrefix": "こちらをご確認ください:"
-      }
+      },
+      "search": "スニペットを検索",
+      "searchPlaceholder": "スニペットを検索…"
     },
     "emptyTitle": "辞書に単語を追加しましょう",
     "emptyDescription": "{{agentName}}に正しく認識してほしい言葉を追加しましょう。名前、ツール、略語など。",

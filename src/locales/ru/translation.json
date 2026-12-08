@@ -4893,7 +4893,9 @@
         "quickLinkLabel": "Быстрая ссылка",
         "quickLinkTrigger": "Поделиться ссылкой",
         "quickLinkPrefix": "Посмотри:"
-      }
+      },
+      "search": "Поиск фрагментов",
+      "searchPlaceholder": "Поиск фрагментов…"
     },
     "emptyTitle": "Добавьте слова в словарь",
     "emptyDescription": "Добавьте слова, которые {{agentName}} всегда должен распознавать: имена, инструменты, аббревиатуры.",

@@ -4831,7 +4831,9 @@
         "quickLinkTrigger": "Compartir enlace",
         "quickLinkPrefix": "Mira esto:"
       },
-      "variablesCount_many": "{{count}} variables"
+      "variablesCount_many": "{{count}} variables",
+      "search": "Buscar fragmentos",
+      "searchPlaceholder": "Buscar fragmentos…"
     },
     "emptyTitle": "Añade palabras a tu diccionario",
     "emptyDescription": "Añade palabras que {{agentName}} siempre debe reconocer: nombres, herramientas, siglas.",

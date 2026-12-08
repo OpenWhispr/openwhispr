@@ -5353,7 +5353,9 @@
         "quickLinkLabel": "Quick link",
         "quickLinkTrigger": "Share link",
         "quickLinkPrefix": "Check this out:"
-      }
+      },
+      "search": "Search snippets",
+      "searchPlaceholder": "Search snippets…"
     },
     "emptyTitle": "Add words to your dictionary",
     "emptyDescription": "Add words for {{agentName}} to always get right: names, tools, acronyms.",

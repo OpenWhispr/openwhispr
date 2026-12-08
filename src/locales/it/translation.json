@@ -4779,7 +4779,9 @@
         "quickLinkTrigger": "Condividi link",
         "quickLinkPrefix": "Dai un'occhiata a questo:"
       },
-      "variablesCount_many": "{{count}} variabili"
+      "variablesCount_many": "{{count}} variabili",
+      "search": "Cerca snippet",
+      "searchPlaceholder": "Cerca snippet…"
     },
     "emptyTitle": "Aggiungi parole al tuo dizionario",
     "emptyDescription": "Aggiungi le parole che {{agentName}} deve sempre riconoscere: nomi, strumenti, acronimi.",

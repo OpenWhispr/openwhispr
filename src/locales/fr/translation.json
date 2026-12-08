@@ -5363,7 +5363,9 @@
         "quickLinkTrigger": "Partager le lien",
         "quickLinkPrefix": "Regarde ça :"
       },
-      "variablesCount_many": "{{count}} variables"
+      "variablesCount_many": "{{count}} variables",
+      "search": "Rechercher des extraits",
+      "searchPlaceholder": "Rechercher des extraits…"
     },
     "emptyTitle": "Ajoutez des mots à votre dictionnaire",
     "emptyDescription": "Ajoutez les mots que {{agentName}} doit toujours reconnaître : noms, outils, acronymes.",

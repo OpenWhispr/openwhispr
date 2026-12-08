@@ -5,7 +5,6 @@ import {
   ChevronDown,
   ClipboardCheck,
   Clock,
-  CornerDownLeft,
   Eye,
   Gift,
   Globe,
@@ -39,7 +38,6 @@ import { Textarea } from "./ui/textarea";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useAuth } from "../hooks/useAuth";
 import { useListsOwnerRevision } from "../hooks/useListsOwnerRevision";
-import { getCachedPlatform } from "../utils/platform";
 import {
   SNIPPET_PICKER_VARIABLES,
   findTemplateVariables,
@@ -117,6 +115,15 @@ function formatPreviewSample(
   return { text: resolved, muted: false };
 }
 
+function typedSlashTrigger(value: string, selectionStart: number | null): boolean {
+  return (
+    selectionStart != null &&
+    selectionStart > 0 &&
+    value[selectionStart - 1] === "/" &&
+    (selectionStart === 1 || /\s/.test(value[selectionStart - 2]))
+  );
+}
+
 interface SnippetVariablePickerProps {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   value: string;
@@ -124,7 +131,6 @@ interface SnippetVariablePickerProps {
   context: SnippetVariableContext;
   popoverOpen?: boolean;
   onPopoverOpenChange?: (open: boolean) => void;
-  showQuickPicks?: boolean;
 }
 
 function SnippetVariablePicker({
@@ -134,7 +140,6 @@ function SnippetVariablePicker({
   context,
   popoverOpen,
   onPopoverOpenChange,
-  showQuickPicks = true,
 }: SnippetVariablePickerProps): React.ReactElement {
   const { t } = useTranslation();
   const [internalOpen, setInternalOpen] = useState(false);
@@ -197,7 +202,7 @@ function SnippetVariablePicker({
         </PopoverTrigger>
         <PopoverContent
           align="start"
-          side="bottom"
+          side="top"
           className="w-72 sm:w-80 overflow-hidden rounded-xl border border-default/80 bg-surface-primary p-0 shadow-lg"
         >
           <div className="border-b border-default/60 p-2">
@@ -262,25 +267,23 @@ function SnippetVariablePicker({
         </PopoverContent>
       </Popover>
 
-      {showQuickPicks && (
-        <div className="hidden items-center gap-1 sm:flex">
-          {QUICK_VARIABLES.map((name) => {
-            const Icon = VARIABLE_ICONS[name];
-            return (
-              <button
-                key={name}
-                type="button"
-                data-snippet-quick-variable={name}
-                onClick={() => insert(name)}
-                className="inline-flex h-7 items-center gap-1 rounded-lg border border-transparent bg-surface-secondary/50 px-2 text-xs text-secondary transition-colors hover:border-default/80 hover:bg-surface-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand-solid/50"
-              >
-                <Icon size={12} className="shrink-0 opacity-75" />
-                <span>{t(`dictionary.snippets.variables.quick.${name}`)}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
+      <div className="hidden items-center gap-1 sm:flex">
+        {QUICK_VARIABLES.map((name) => {
+          const Icon = VARIABLE_ICONS[name];
+          return (
+            <button
+              key={name}
+              type="button"
+              data-snippet-quick-variable={name}
+              onClick={() => insert(name)}
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-transparent bg-surface-secondary/50 px-2 text-xs text-secondary transition-colors hover:border-default/80 hover:bg-surface-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand-solid/50"
+            >
+              <Icon size={12} className="shrink-0 opacity-75" />
+              <span>{t(`dictionary.snippets.variables.quick.${name}`)}</span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -318,15 +321,6 @@ function SnippetLivePreview({
   );
 }
 
-function typedSlashTrigger(value: string, selectionStart: number | null): boolean {
-  return (
-    selectionStart != null &&
-    selectionStart > 0 &&
-    value[selectionStart - 1] === "/" &&
-    (selectionStart === 1 || /\s/.test(value[selectionStart - 2]))
-  );
-}
-
 interface SnippetPreset {
   id: string;
   label: string;
@@ -335,37 +329,50 @@ interface SnippetPreset {
   icon: IconComponent;
 }
 
-interface EditSnippetDialogProps {
+interface SnippetEditorDialogProps {
+  open: boolean;
   snippet: Snippet | null;
+  presets: readonly SnippetPreset[];
   onOpenChange: (open: boolean) => void;
-  triggerExists: (trigger: string, except: string) => boolean;
+  triggerExists: (trigger: string, except?: string) => boolean;
   onSave: (snippet: Snippet) => void;
 }
 
-function EditSnippetDialog({
+function SnippetEditorDialog({
+  open,
   snippet,
+  presets,
   onOpenChange,
   triggerExists,
   onSave,
-}: EditSnippetDialogProps) {
+}: SnippetEditorDialogProps) {
   const { t } = useTranslation();
   const [trigger, setTrigger] = useState("");
   const [replacement, setReplacement] = useState("");
   const [varPickerOpen, setVarPickerOpen] = useState(false);
+  const triggerRef = useRef<HTMLInputElement>(null);
   const replacementRef = useRef<HTMLTextAreaElement>(null);
-  const previewContext = useSnippetPreviewContext(!!snippet);
+  const previewContext = useSnippetPreviewContext(open);
+  const isEditing = snippet !== null;
 
   useEffect(() => {
-    if (snippet) {
-      setTrigger(snippet.trigger);
-      setReplacement(snippet.replacement);
+    if (open) {
+      setTrigger(snippet?.trigger ?? "");
+      setReplacement(snippet?.replacement ?? "");
       setVarPickerOpen(false);
     }
-  }, [snippet]);
+  }, [open, snippet]);
 
   const trimmedTrigger = trigger.trim();
-  const duplicate = !!snippet && !!trimmedTrigger && triggerExists(trimmedTrigger, snippet.trigger);
+  const duplicate = !!trimmedTrigger && triggerExists(trimmedTrigger, snippet?.trigger);
   const canSave = !!trimmedTrigger && !!replacement.trim() && !duplicate;
+
+  function applyPreset(preset: SnippetPreset) {
+    setTrigger(preset.trigger);
+    setReplacement(preset.replacement);
+    setVarPickerOpen(false);
+    requestAnimationFrame(() => replacementRef.current?.focus());
+  }
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -374,20 +381,54 @@ function EditSnippetDialog({
   }
 
   return (
-    <Dialog open={!!snippet} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>{t("dictionary.snippets.editTitle")}</DialogTitle>
+          <DialogTitle>
+            {isEditing ? t("dictionary.snippets.editTitle") : t("dictionary.snippets.new")}
+          </DialogTitle>
           <DialogDescription>{t("dictionary.snippets.dialogDescription")}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={handleSubmit} className="space-y-3">
+
+        {!isEditing && presets.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-default/60 bg-surface-secondary/35 px-3 py-2">
+            <span className="inline-flex items-center gap-1 text-[11px] text-secondary/80">
+              <Sparkles size={11} />
+              {t("dictionary.snippets.presets.label")}
+            </span>
+            {presets.map((preset) => {
+              const Icon = preset.icon;
+              const alreadySaved = triggerExists(preset.trigger);
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  disabled={alreadySaved}
+                  onClick={() => applyPreset(preset)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-default/70 bg-surface-primary px-2.5 py-1 text-xs text-primary/80 transition-colors enabled:hover:border-brand-solid/45 enabled:hover:text-primary disabled:cursor-default disabled:opacity-45"
+                >
+                  <Icon size={11} className="shrink-0 text-brand-solid/80" />
+                  <span>{preset.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-3.5">
           <div className="space-y-1.5">
-            <Label htmlFor="snippet-trigger" className="text-xs font-medium">
-              {t("dictionary.snippets.triggerLabel")}
+            <Label
+              htmlFor="snippet-trigger"
+              className="inline-flex items-center gap-1.5 text-xs font-medium"
+            >
+              <Mic size={12} className="text-secondary" />
+              {t("dictionary.snippets.whenISay")}
             </Label>
             <Input
               dir="auto"
               id="snippet-trigger"
+              ref={triggerRef}
+              autoFocus={!isEditing}
               value={trigger}
               onChange={(e) => setTrigger(e.target.value)}
               placeholder={t("dictionary.snippets.triggerPlaceholder")}
@@ -395,15 +436,21 @@ function EditSnippetDialog({
             />
             {duplicate && <p className="text-xs text-red">{t("dictionary.snippets.duplicate")}</p>}
           </div>
+
           <div className="space-y-2">
-            <Label htmlFor="snippet-replacement" className="text-xs font-medium">
-              {t("dictionary.snippets.replacementLabel")}
-            </Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="snippet-replacement" className="text-xs font-medium">
+                {t("dictionary.snippets.insertTextLabel")}
+              </Label>
+              <span className="hidden text-[11px] text-secondary/75 sm:inline">
+                {t("dictionary.snippets.slashHint")}
+              </span>
+            </div>
             <Textarea
               dir="auto"
               id="snippet-replacement"
               ref={replacementRef}
-              autoFocus
+              autoFocus={isEditing}
               value={replacement}
               onChange={(e) => {
                 setReplacement(e.target.value);
@@ -411,10 +458,19 @@ function EditSnippetDialog({
                   setVarPickerOpen(true);
                 }
               }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSave) {
+                  e.preventDefault();
+                  onSave({ trigger: trimmedTrigger, replacement: replacement.trim() });
+                }
+              }}
               placeholder={t("dictionary.snippets.replacementPlaceholder")}
-              className="min-h-[96px] text-xs"
+              className="min-h-[104px] text-xs"
             />
             <SnippetLivePreview value={replacement} context={previewContext} />
+          </div>
+
+          <DialogFooter className="flex-row flex-wrap items-center justify-between gap-2 pt-1 sm:justify-between">
             <SnippetVariablePicker
               textareaRef={replacementRef}
               value={replacement}
@@ -423,14 +479,14 @@ function EditSnippetDialog({
               popoverOpen={varPickerOpen}
               onPopoverOpenChange={setVarPickerOpen}
             />
-          </div>
-          <DialogFooter className="pt-2">
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button type="submit" disabled={!canSave}>
-              {t("common.save")}
-            </Button>
+            <div className="ms-auto flex items-center gap-2">
+              <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
+                {t("common.cancel")}
+              </Button>
+              <Button type="submit" size="sm" disabled={!canSave}>
+                {isEditing ? t("common.save") : t("dictionary.snippets.create")}
+              </Button>
+            </div>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -438,28 +494,41 @@ function EditSnippetDialog({
   );
 }
 
-// Remounted when the snippets start belonging to another account, which drops
-// any open draft; a save from the old instance carries its owner and is refused.
-export default function SnippetsView(): React.ReactElement {
-  const listsOwner = useListsOwnerRevision();
-  return <SnippetsEditor key={listsOwner} listsOwner={listsOwner} />;
+export interface SnippetsViewProps {
+  search?: string;
+  /** Incremented by the header toolbar's "+ New snippet" button to open the create modal. */
+  createRequest?: number;
 }
 
-function SnippetsEditor({ listsOwner }: { listsOwner: number }): React.ReactElement {
+// Remounted when the snippets start belonging to another account, which drops
+// any open draft; a save from the old instance carries its owner and is refused.
+export default function SnippetsView(props: SnippetsViewProps): React.ReactElement {
+  const listsOwner = useListsOwnerRevision();
+  return <SnippetsEditor key={listsOwner} listsOwner={listsOwner} {...props} />;
+}
+
+function SnippetsEditor({
+  listsOwner,
+  search = "",
+  createRequest = 0,
+}: SnippetsViewProps & { listsOwner: number }): React.ReactElement {
   const { t } = useTranslation();
   const snippets = useSettingsStore((settings) => settings.snippets);
   const setSnippets = useSettingsStore((settings) => settings.setSnippets);
   const { isSignedIn } = useAuth();
-  const [trigger, setTrigger] = useState("");
-  const [expansion, setExpansion] = useState("");
-  const [showEmptyInput, setShowEmptyInput] = useState(false);
-  const [panelOpen, setPanelOpen] = useState(false);
-  const [varPickerOpen, setVarPickerOpen] = useState(false);
-  const [editing, setEditing] = useState<Snippet | null>(null);
+  const [editorState, setEditorState] = useState<{ open: boolean; snippet: Snippet | null }>({
+    open: false,
+    snippet: null,
+  });
   const [referralLink, setReferralLink] = useState<string | null>(null);
-  const triggerInputRef = useRef<HTMLInputElement>(null);
-  const expansionRef = useRef<HTMLTextAreaElement>(null);
-  const previewContext = useSnippetPreviewContext(panelOpen);
+  const lastCreateRequest = useRef(createRequest);
+
+  useEffect(() => {
+    if (createRequest > lastCreateRequest.current) {
+      setEditorState({ open: true, snippet: null });
+    }
+    lastCreateRequest.current = createRequest;
+  }, [createRequest]);
 
   useEffect(() => {
     if (!isSignedIn) {
@@ -517,58 +586,26 @@ function SnippetsEditor({ listsOwner }: { listsOwner: number }): React.ReactElem
     });
   };
 
-  const trimmedTrigger = trigger.trim();
-  const duplicate = !!trimmedTrigger && triggerExists(trimmedTrigger);
+  const trimmedSearch = search.trim();
+  const searchQuery = trimmedSearch.toLowerCase();
+  const visibleSnippets = searchQuery
+    ? snippets.filter(
+        (s) =>
+          s.trigger.toLowerCase().includes(searchQuery) ||
+          s.replacement.toLowerCase().includes(searchQuery)
+      )
+    : snippets;
 
-  const searchQuery = trimmedTrigger.toLowerCase();
-  const visibleSnippets =
-    searchQuery && !panelOpen
-      ? snippets.filter(
-          (s) =>
-            s.trigger.toLowerCase().includes(searchQuery) ||
-            s.replacement.toLowerCase().includes(searchQuery)
-        )
-      : snippets;
-
-  const openPanel = () => {
-    if (!trimmedTrigger || duplicate) return;
-    setPanelOpen(true);
-  };
-
-  const closePanel = () => {
-    setPanelOpen(false);
-    setVarPickerOpen(false);
-    setExpansion("");
-    // After the first snippet the trigger input remounts outside the empty card.
-    requestAnimationFrame(() => triggerInputRef.current?.focus());
-  };
-
-  const applyPreset = (preset: SnippetPreset) => {
-    setShowEmptyInput(true);
-    setTrigger(preset.trigger);
-    setExpansion(preset.replacement);
-    setPanelOpen(true);
-    requestAnimationFrame(() => {
-      expansionRef.current?.focus();
-    });
-  };
-
-  const handleCreate = () => {
-    setSnippets(
-      [...snippets, { trigger: trimmedTrigger, replacement: expansion.trim() }],
-      listsOwner
-    );
-    setTrigger("");
-    setShowEmptyInput(false);
-    closePanel();
-  };
-
-  const handleSaveEdit = (snippet: Snippet) => {
-    setSnippets(
-      snippets.map((s) => (s.trigger === editing?.trigger ? snippet : s)),
-      listsOwner
-    );
-    setEditing(null);
+  const handleSave = (saved: Snippet) => {
+    if (editorState.snippet) {
+      setSnippets(
+        snippets.map((s) => (s.trigger === editorState.snippet?.trigger ? saved : s)),
+        listsOwner
+      );
+    } else {
+      setSnippets([...snippets, saved], listsOwner);
+    }
+    setEditorState({ open: false, snippet: null });
   };
 
   const handleRemove = (removed: string) => {
@@ -578,172 +615,20 @@ function SnippetsEditor({ listsOwner }: { listsOwner: number }): React.ReactElem
     );
   };
 
-  const canCreate = !!trimmedTrigger && !!expansion.trim() && !duplicate;
-
-  const presetRow = (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="inline-flex items-center gap-1 text-[11px] text-primary/45">
-        <Sparkles size={11} />
-        {t("dictionary.snippets.presets.label")}
-      </span>
-      {presets.map((preset) => {
-        const Icon = preset.icon;
-        const alreadySaved = triggerExists(preset.trigger);
-        return (
-          <button
-            key={preset.id}
-            type="button"
-            disabled={alreadySaved}
-            onClick={() => applyPreset(preset)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-default/70 bg-surface-primary/80 px-2.5 py-1 text-xs text-primary/75 transition-colors enabled:hover:border-brand-solid/45 enabled:hover:text-primary disabled:cursor-default disabled:opacity-45"
-          >
-            <Icon size={11} className="shrink-0 text-brand-solid/80" />
-            <span>{preset.label}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-
-  const collapsedTriggerInput = (
-    <div className="space-y-2">
-      <div className="relative">
-        <Input
-          dir="auto"
-          ref={triggerInputRef}
-          autoFocus={snippets.length === 0}
-          placeholder={t("dictionary.snippets.addPlaceholder")}
-          value={trigger}
-          onChange={(e) => setTrigger(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") openPanel();
-            if (e.key === "Escape" && snippets.length === 0 && !panelOpen) setShowEmptyInput(false);
-          }}
-          maxLength={80}
-          className="h-10 w-full rounded-full! pe-16 text-sm placeholder:text-primary/45"
-        />
-        <button
-          type="button"
-          onClick={openPanel}
-          disabled={!trimmedTrigger || duplicate}
-          aria-label={t("dictionary.snippets.create")}
-          className="absolute end-3 top-1/2 flex -translate-y-1/2 items-center gap-1 text-xs text-primary/45 transition-colors enabled:hover:text-brand-solid disabled:text-primary/45"
-        >
-          {t("dictionary.add")}
-          <CornerDownLeft size={12} />
-        </button>
-      </div>
-      {duplicate && <p className="text-xs text-red">{t("dictionary.snippets.duplicate")}</p>}
-    </div>
-  );
-
-  const unifiedComposer = (
-    <div className="space-y-2">
-      <div className="overflow-hidden rounded-2xl border border-brand-solid/35 bg-surface-primary/80 transition-shadow focus-within:border-brand-solid/55 focus-within:ring-2 focus-within:ring-brand-solid/15 dark:border-brand-solid/40">
-        {/* Spoken trigger header row */}
-        <div className="flex items-center gap-2 border-b border-default/60 px-3.5 py-2">
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface-secondary/70 px-2.5 py-0.5 text-[11px] font-medium text-secondary">
-            <Mic size={11} />
-            {t("dictionary.snippets.whenISay")}
-          </span>
-          <Input
-            dir="auto"
-            value={trigger}
-            onChange={(e) => setTrigger(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                expansionRef.current?.focus();
-              }
-              if (e.key === "Escape") closePanel();
-            }}
-            placeholder={t("dictionary.snippets.triggerPlaceholder")}
-            maxLength={80}
-            className="h-7 flex-1 border-0! bg-transparent! px-1 text-sm font-medium text-primary shadow-none! ring-0! placeholder:text-primary/45 hover:border-0! focus:border-0! focus:ring-0! focus-visible:border-0! focus-visible:ring-0!"
-          />
-        </div>
-        {duplicate && (
-          <p className="border-b border-default/50 bg-red/5 px-3.5 py-1.5 text-xs text-red">
-            {t("dictionary.snippets.duplicate")}
-          </p>
-        )}
-
-        {/* Expansion body + automatic live preview */}
-        <div className="space-y-2 px-3.5 pb-3 pt-2.5">
-          <div className="flex items-center justify-between gap-2 text-[11px] text-secondary/75">
-            <span>{t("dictionary.snippets.insertTextLabel")}</span>
-            <span className="hidden sm:inline">{t("dictionary.snippets.slashHint")}</span>
-          </div>
-          <Textarea
-            dir="auto"
-            ref={expansionRef}
-            autoFocus
-            value={expansion}
-            onChange={(e) => {
-              setExpansion(e.target.value);
-              if (typedSlashTrigger(e.target.value, e.target.selectionStart)) {
-                setVarPickerOpen(true);
-              }
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Escape" && !varPickerOpen) closePanel();
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canCreate) handleCreate();
-            }}
-            placeholder={t("dictionary.snippets.replacementPlaceholder")}
-            rows={4}
-            className="min-h-[84px] resize-none rounded-none border-0! bg-transparent! p-0 text-sm leading-relaxed text-primary shadow-none! ring-0! placeholder:text-primary/45 hover:border-0! focus:border-0! focus:ring-0! focus-visible:border-0! focus-visible:ring-0!"
-          />
-          <SnippetLivePreview value={expansion} context={previewContext} />
-        </div>
-
-        {/* Clean action footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-default/60 bg-surface-secondary/30 px-3 py-2">
-          <SnippetVariablePicker
-            textareaRef={expansionRef}
-            value={expansion}
-            onChange={setExpansion}
-            context={previewContext}
-            popoverOpen={varPickerOpen}
-            onPopoverOpenChange={setVarPickerOpen}
-          />
-          <div className="ms-auto flex items-center gap-2">
-            <div dir="ltr" className="hidden items-center gap-0.5 sm:flex">
-              <kbd className="rounded border border-default/70 bg-surface-primary/80 px-1 py-px font-mono text-[10px] leading-tight text-secondary/70">
-                {getCachedPlatform() === "darwin" ? "⌘" : "Ctrl"}
-              </kbd>
-              <kbd className="rounded border border-default/70 bg-surface-primary/80 px-1 py-px font-mono text-[10px] leading-tight text-secondary/70">
-                ⏎
-              </kbd>
-            </div>
-            <Button variant="ghost" size="sm" onClick={closePanel}>
-              {t("common.cancel")}
-            </Button>
-            <Button size="sm" onClick={handleCreate} disabled={!canCreate}>
-              {t("dictionary.snippets.create")}
-            </Button>
-          </div>
-        </div>
-      </div>
-      {presetRow}
-    </div>
-  );
-
   return (
     <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex flex-col gap-3 px-6 py-5")}>
-      <EditSnippetDialog
-        snippet={editing}
+      <SnippetEditorDialog
+        open={editorState.open}
+        snippet={editorState.snippet}
+        presets={presets}
         onOpenChange={(open) => {
-          if (!open) setEditing(null);
+          if (!open) setEditorState({ open: false, snippet: null });
         }}
         triggerExists={triggerExists}
-        onSave={handleSaveEdit}
+        onSave={handleSave}
       />
 
-      {/* ─── Add snippet / unified composer ─── */}
-      {snippets.length > 0 && (panelOpen ? unifiedComposer : collapsedTriggerInput)}
-      {snippets.length > 0 && !panelOpen && !searchQuery && presetRow}
-
-      {/* ─── Snippet list ─── */}
+      {/* ─── Snippet list / empty state ─── */}
       <div
         className={cn(
           CARD_SURFACE_CLASS,
@@ -771,25 +656,19 @@ function SnippetsEditor({ listsOwner }: { listsOwner: number }): React.ReactElem
               <p className="mt-3 max-w-xl text-base leading-relaxed text-primary/50 dark:text-primary/65">
                 {t("dictionary.snippets.emptyDescription")}
               </p>
-              {showEmptyInput ? (
-                <div className="mt-6 max-w-lg space-y-3">
-                  {panelOpen ? unifiedComposer : collapsedTriggerInput}
-                </div>
-              ) : (
-                <div className="mt-6 space-y-3">
-                  <Button className="px-5 font-normal" onClick={() => setShowEmptyInput(true)}>
-                    <Plus size={16} />
-                    {t("dictionary.snippets.new")}
-                  </Button>
-                  {presetRow}
-                </div>
-              )}
+              <Button
+                className="mt-6 px-5 font-normal"
+                onClick={() => setEditorState({ open: true, snippet: null })}
+              >
+                <Plus size={16} />
+                {t("dictionary.snippets.new")}
+              </Button>
             </div>
             <DictionaryEmptyIllustration variant="snippets" />
           </div>
         ) : visibleSnippets.length === 0 ? (
           <p className="py-6 text-center text-xs text-primary/45">
-            {t("dictionary.noMatches", { word: trimmedTrigger })}
+            {t("dictionary.noMatches", { word: trimmedSearch })}
           </p>
         ) : (
           <ul>
@@ -810,7 +689,7 @@ function SnippetsEditor({ listsOwner }: { listsOwner: number }): React.ReactElem
                 <div className="flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
                   <button
                     type="button"
-                    onClick={() => setEditing(snippet)}
+                    onClick={() => setEditorState({ open: true, snippet })}
                     aria-label={t("dictionary.snippets.edit", { trigger: snippet.trigger })}
                     className="p-1 text-primary/45 transition-colors hover:text-primary/60"
                   >

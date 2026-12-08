@@ -5353,7 +5353,9 @@
         "quickLinkLabel": "Schnelllink",
         "quickLinkTrigger": "Link teilen",
         "quickLinkPrefix": "Schau dir das mal an:"
-      }
+      },
+      "search": "Snippets durchsuchen",
+      "searchPlaceholder": "Snippets durchsuchen…"
     },
     "emptyTitle": "Füge Wörter zu deinem Wörterbuch hinzu",
     "emptyDescription": "Füge Wörter hinzu, die {{agentName}} immer richtig erkennen soll: Namen, Tools, Abkürzungen.",
