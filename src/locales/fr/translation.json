@@ -770,8 +770,7 @@
       "failedCtaAiSettings": "Vérifiez le modèle de l'Assistant vocal dans les Paramètres",
       "editFailedTranscriptKept": "Modification non appliquée · transcription conservée",
       "failedLimitReached": "Limite quotidienne atteinte",
-      "failedConnection": "Impossible de se connecter à Internet. Vérifiez votre connexion et réessayez.",
-      "failedConnectionRetry": "Impossible de se connecter à Internet. Votre enregistrement est conservé : vous pourrez réessayer une fois la connexion rétablie.",
+      "failedOffline": "Hors ligne",
       "rawTranscript": "Transcription brute",
       "clearAll": "Tout effacer",
       "clearAllTitle": "Effacer toutes les transcriptions",
@@ -1087,7 +1086,6 @@
       "errorDescriptions": {
         "sessionExpired": "Votre session OpenWhispr Cloud est indisponible. Reconnectez-vous depuis Paramètres.",
         "offline": "Vous êtes hors ligne. La transcription cloud nécessite une connexion Internet.",
-        "connectionLost": "Impossible de se connecter à Internet. Vérifiez votre connexion et réessayez.",
         "dailyLimitReached": "Vous avez atteint votre limite de transcription du jour. Réessayez demain ou améliorez votre forfait.",
         "cloudLimitReachedSaved": "Votre enregistrement est conservé dans l'historique. Passez à un forfait payant pour le transcrire.",
         "providerRateLimited": "Votre fournisseur de transcription a limité la requête. Patientez un instant et réessayez.",

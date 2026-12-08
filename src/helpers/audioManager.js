@@ -210,7 +210,6 @@ import {
   MAX_SHARED_KEYTERMS,
 } from "../utils/snippets";
 import { sanitizeElevenLabsKeyterms } from "../utils/elevenLabsKeyterms.js";
-import { CONNECTION_LOST_CODE, isConnectionLostMessage } from "../utils/connectionLost.js";
 import { SCRIBE_SILENCE_MARKER } from "../utils/scribeSilence.js";
 import { normalizeAgentSelectionContext } from "../utils/agentSelectionContext";
 import { getAgentName } from "../utils/agentName";
@@ -4328,6 +4327,10 @@ class AudioManager {
       if (!res.success) {
         const err = new Error(res.error || "Cloud transcription failed");
         err.code = res.code;
+        // Main words a request that never reached the cloud (no connection).
+        for (const key of ["messageKey", "messageParams", "technicalDetails", "surface"]) {
+          if (res[key] !== undefined) err[key] = res[key];
+        }
         // The recording is kept by saveFailedTranscription, so point the user
         // at History rather than leaving them with a raw main-process string.
         if (res.code === "CHUNK_LOSS_EXCEEDED") {
@@ -5484,9 +5487,7 @@ class AudioManager {
         {
           status: "failed",
           errorMessage,
-          // A dropped connection saves only a bare network name; tag it so history explains it.
-          errorCode:
-            errorCode || (isConnectionLostMessage(errorMessage) ? CONNECTION_LOST_CODE : null),
+          errorCode,
           routeKind: this.translationRequested ? "translation" : null,
           ...(clientTranscriptionId ? { clientTranscriptionId } : {}),
           ...(metadata?.analyticsOccurredAt

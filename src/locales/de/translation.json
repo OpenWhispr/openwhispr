@@ -770,8 +770,7 @@
       "failedCtaAiSettings": "Prüfen Sie das Modell des Sprachassistenten in den Einstellungen",
       "editFailedTranscriptKept": "Bearbeitung nicht angewendet · Transkript behalten",
       "failedLimitReached": "Tageslimit erreicht",
-      "failedConnection": "Keine Internetverbindung. Prüfe deine Verbindung und versuche es erneut.",
-      "failedConnectionRetry": "Keine Internetverbindung. Deine Aufnahme ist gespeichert, du kannst es erneut versuchen, sobald du wieder online bist.",
+      "failedOffline": "Offline",
       "rawTranscript": "Rohtranskript",
       "clearAll": "Alle löschen",
       "clearAllTitle": "Alle Transkriptionen löschen",
@@ -1087,7 +1086,6 @@
       "errorDescriptions": {
         "sessionExpired": "Deine OpenWhispr-Cloud-Sitzung ist nicht verfügbar. Bitte melde dich erneut über die Einstellungen an.",
         "offline": "Du bist offline. Die Cloud-Transkription benötigt eine Internetverbindung.",
-        "connectionLost": "Keine Internetverbindung. Prüfe deine Verbindung und versuche es erneut.",
         "dailyLimitReached": "Du hast dein heutiges Transkriptionslimit erreicht. Versuch es morgen erneut oder upgrade deinen Plan.",
         "cloudLimitReachedSaved": "Ihre Aufnahme ist im Verlauf gespeichert. Upgraden Sie, um sie zu transkribieren.",
         "providerRateLimited": "Dein Transkriptionsanbieter hat die Anfrage begrenzt. Warte kurz und versuch es erneut.",

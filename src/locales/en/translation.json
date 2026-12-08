@@ -770,8 +770,7 @@
       "failedCtaAiSettings": "Check your Voice Assistant model in Settings",
       "editFailedTranscriptKept": "Edit not applied · transcript kept",
       "failedLimitReached": "Daily limit reached",
-      "failedConnection": "Couldn't reach the internet. Check your connection and try again.",
-      "failedConnectionRetry": "Couldn't reach the internet. Your recording is saved, so you can retry once you're back online.",
+      "failedOffline": "You're offline",
       "rawTranscript": "Raw Transcript",
       "clearAll": "Clear all",
       "clearAllTitle": "Clear All Transcriptions",
@@ -1087,7 +1086,6 @@
       "errorDescriptions": {
         "sessionExpired": "Your OpenWhispr Cloud session is unavailable. Please sign in again from Settings.",
         "offline": "You're offline. Cloud transcription requires an internet connection.",
-        "connectionLost": "Couldn't reach the internet. Check your connection and try again.",
         "dailyLimitReached": "You've reached today's transcription limit. Try again tomorrow or upgrade your plan.",
         "cloudLimitReachedSaved": "Your recording is saved in History. Upgrade to transcribe it.",
         "providerRateLimited": "Your transcription provider rate-limited the request. Wait a moment and try again.",

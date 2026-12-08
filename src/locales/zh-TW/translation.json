@@ -753,8 +753,7 @@
       "failedCtaAiSettings": "請在設定中檢查語音助理模型",
       "editFailedTranscriptKept": "未套用編輯 · 已保留轉錄文字",
       "failedLimitReached": "已達每日限額",
-      "failedConnection": "無法連線到網際網路。請檢查網路連線後再試一次。",
-      "failedConnectionRetry": "無法連線到網際網路。錄音已儲存，恢復連線後即可重試。",
+      "failedOffline": "離線",
       "clearAll": "全部清除",
       "clearAllTitle": "清除所有轉錄",
       "clearAllDescription": "你的歷史紀錄中的所有轉錄、其音訊檔案和 Insights 統計資料都將從此裝置和你的帳戶中永久刪除。",
@@ -1087,7 +1086,6 @@
       "errorDescriptions": {
         "sessionExpired": "OpenWhispr Cloud 工作階段無法使用。請至「設定」重新登入。",
         "offline": "你目前離線。雲端轉錄需要網際網路連線。",
-        "connectionLost": "無法連線到網際網路。請檢查網路連線後再試一次。",
         "dailyLimitReached": "已達今日的轉錄上限。請明天再試或升級你的方案。",
         "cloudLimitReachedSaved": "你的錄音已儲存在歷史記錄中。升級即可轉錄。",
         "providerRateLimited": "你的轉錄服務商限制了請求頻率。請稍候再試。",

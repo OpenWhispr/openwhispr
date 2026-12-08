@@ -852,6 +852,21 @@ test("retry: no speech from OpenWhispr Cloud is translated like a local engine's
   assert.equal(textUpdates.length, 0);
 });
 
+test("retry: OpenWhispr Cloud out of reach is worded, not shown as net::ERR_*", async (t) => {
+  const result = await withCloudResponse(
+    t,
+    () => {
+      throw new Error("net::ERR_NAME_NOT_RESOLVED");
+    },
+    7
+  );
+  assert.equal(result.success, false);
+  assert.equal(result.code, "PROVIDER_UNREACHABLE");
+  assert.equal(result.messageKey, "providerErrors.unreachable");
+  assert.deepEqual(result.messageParams, { provider: "OpenWhispr" });
+  assert.equal(textUpdates.length, 0);
+});
+
 test("retry: an empty answer from a BYOK engine is no speech, not a missing engine", async (t) => {
   const originalFetchResponse = fetchResponse;
   const originalCortiBehavior = cortiBehavior;
