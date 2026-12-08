@@ -169,7 +169,11 @@ test(
     assert.deepEqual(registerLinuxUrlSchemeHandler("openwhispr", []), { registered: true });
 
     const wrapper = path.join(root, "install", "open-whispr");
-    assert.equal(execLine(applicationsDir), `${wrapper} %U`);
+    // A Windows temp path has backslashes, which the Desktop Entry spec reserves:
+    // the helper quotes it and writes each backslash as four.
+    const expected =
+      process.platform === "win32" ? `"${wrapper.replace(/\\/g, "\\\\\\\\")}"` : wrapper;
+    assert.equal(execLine(applicationsDir), `${expected} %U`);
   })
 );
 
