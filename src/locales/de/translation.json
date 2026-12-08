@@ -2184,7 +2184,9 @@
         "discoverySsoEnforced": "Dieser Workspace erfordert SSO, daher treten Personen über deinen Identitätsanbieter bei. Die Domain-Sichtbarkeit kann nicht aktiviert werden.",
         "discoveryConflict": "Die Sichtbarkeitseinstellungen haben sich geändert. Versuche es erneut.",
         "discoveryTooMany": "Ein Workspace kann für höchstens 5 E-Mail-Domains sichtbar sein.",
-        "discoveryDefaultWorkspace": "Dein persönlicher Workspace kann nicht sichtbar gemacht werden."
+        "discoveryDefaultWorkspace": "Dein persönlicher Workspace kann nicht sichtbar gemacht werden.",
+        "discoverySsoRequired": "Melden Sie sich mit dem Single Sign-On Ihres Unternehmens an, um die Domain-Sichtbarkeit zu ändern.",
+        "discoveryDisableDomain": "Sichtbarkeit für {{domain}} deaktivieren"
       },
       "members": {
         "description": "{{count}} von {{seats}} Plätzen belegt.",
@@ -4074,7 +4076,7 @@
       "errorTitle": "Workspace konnte nicht erstellt werden",
       "discoverableLabel": "Alle mit einer {{domain}}-E-Mail können diesen Workspace finden",
       "discoverableHint": "Teammitglieder können um Beitritt bitten. Ein Admin muss jede Anfrage genehmigen.",
-      "discoverableRefused": "Workspace erstellt, aber er konnte nicht für deine E-Mail-Domain sichtbar gemacht werden. Du kannst es unter Einstellungen → Workspace erneut versuchen."
+      "discoverableRefused": "Workspace wurde privat erstellt. Die Domain-Sichtbarkeit ist nur für bestätigte geschäftliche E-Mail-Domains verfügbar."
     },
     "created": {
       "title": "Workspace erstellt",

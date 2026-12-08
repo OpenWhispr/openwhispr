@@ -2833,7 +2833,9 @@
         "discoverySsoEnforced": "此工作區要求使用 SSO，成員需透過你的身分識別提供者加入。無法開啟網域探索。",
         "discoveryConflict": "探索設定已變更，請再試一次。",
         "discoveryTooMany": "一個工作區最多可對 5 個電子郵件網域可見。",
-        "discoveryDefaultWorkspace": "你的個人工作區無法設為可探索。"
+        "discoveryDefaultWorkspace": "你的個人工作區無法設為可探索。",
+        "discoverySsoRequired": "請使用公司的單一登入（SSO）登入後再變更網域探索設定。",
+        "discoveryDisableDomain": "停用 {{domain}} 的網域探索"
       },
       "members": {
         "description": "已使用 {{count}} / {{seats}} 個席次。",
@@ -6867,7 +6869,7 @@
       "errorTitle": "無法建立工作區",
       "discoverableLabel": "允許任何使用 {{domain}} 電子郵件的人探索此工作區",
       "discoverableHint": "同事可以申請加入，每筆申請都須由管理員核准。",
-      "discoverableRefused": "工作區已建立，但無法設為對你的電子郵件網域可見。你可以在「設定」→「工作區」中重試。"
+      "discoverableRefused": "工作區已以私密方式建立。網域探索僅適用於已驗證的公司電子郵件網域。"
     },
     "created": {
       "title": "工作區已建立",

@@ -2184,7 +2184,9 @@
         "discoverySsoEnforced": "Cet espace de travail exige le SSO : les personnes le rejoignent via votre fournisseur d'identité. La visibilité par domaine ne peut pas être activée.",
         "discoveryConflict": "Les paramètres de visibilité ont changé. Réessayez.",
         "discoveryTooMany": "Un espace de travail peut être visible pour 5 domaines de messagerie au maximum.",
-        "discoveryDefaultWorkspace": "Votre espace de travail personnel ne peut pas être rendu visible."
+        "discoveryDefaultWorkspace": "Votre espace de travail personnel ne peut pas être rendu visible.",
+        "discoverySsoRequired": "Connectez-vous avec l’authentification unique de votre entreprise pour modifier la visibilité par domaine.",
+        "discoveryDisableDomain": "Désactiver la visibilité pour {{domain}}"
       },
       "members": {
         "description": "{{count}} sur {{seats}} sièges utilisés.",
@@ -4082,7 +4084,7 @@
       "errorTitle": "Impossible de créer l'espace",
       "discoverableLabel": "Permettre à toute personne avec une adresse {{domain}} de trouver cet espace de travail",
       "discoverableHint": "Vos collègues peuvent demander à le rejoindre. Un administrateur doit approuver chaque demande.",
-      "discoverableRefused": "L'espace de travail a été créé, mais il n'a pas pu être rendu visible pour votre domaine de messagerie. Vous pouvez réessayer dans Paramètres → Espace de travail."
+      "discoverableRefused": "Espace de travail créé en mode privé. La visibilité par domaine est uniquement disponible pour les domaines professionnels vérifiés."
     },
     "created": {
       "title": "Espace de travail créé",

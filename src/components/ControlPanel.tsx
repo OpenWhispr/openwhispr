@@ -21,7 +21,7 @@ import { updatePolicyMessageKey } from "../utils/updatePolicyMessage";
 import { recordingRecorderName } from "../utils/noteRecorder";
 import { useAuth } from "../hooks/useAuth";
 import { useJoinableWorkspaces } from "../hooks/useJoinableWorkspaces";
-import { emailDomain } from "../utils/personalEmailDomains";
+import { workEmailDomain } from "../utils/personalEmailDomains";
 import { useUsage } from "../hooks/useUsage";
 import { decideUpsell } from "../lib/upsell";
 import { useCollapsibleSidebar } from "../hooks/useCollapsibleSidebar";
@@ -234,7 +234,7 @@ export default function ControlPanel({
   const { hotkey } = useHotkey();
   const { toast } = useToast();
   const useCleanupModel = useSettingsStore((settings) => settings.useCleanupModel);
-  const { isSignedIn, isLoaded: authLoaded, user } = useAuth();
+  const { isSignedIn, isOfflineAccount, isLoaded: authLoaded, user } = useAuth();
   const canAutoStartMeeting = useMeetingAutoTranscriptionCheck({
     isLoaded: authLoaded,
     isSignedIn,
@@ -253,21 +253,26 @@ export default function ControlPanel({
     useShallow((state) => state.workspaces.map((workspace) => workspace.id))
   );
   const [manualJoinOpen, setManualJoinOpen] = useState(false);
-  // Suppressed while a deep-linked invitation is open so the two never stack.
+  // Suppressed until auth is validated, email is verified, and no deep-linked invitation is open.
   const {
     joinable,
     allJoinable,
     actionableCount: actionableJoinableCount,
     pending: joinablePending,
     dismiss: dismissJoinable,
+    closePrompt: closeJoinPrompt,
     markRequested,
     removeEntry: removeJoinableEntry,
     reload: reloadJoinable,
-  } = useJoinableWorkspaces(user?.id ?? null, isSignedIn && !invitationToken, {
-    suppressDomainAutoPrompt,
-    workspacesReady: workspacesLoaded,
-    memberWorkspaceIds,
-  });
+  } = useJoinableWorkspaces(
+    user?.id ?? null,
+    isSignedIn && !isOfflineAccount && !invitationToken && user?.emailVerified !== false,
+    {
+      suppressDomainAutoPrompt,
+      workspacesReady: workspacesLoaded,
+      memberWorkspaceIds,
+    }
+  );
   // The dialog closes without a dismissal when its list empties (an invitation link opened,
   // the account changed, the last entry was joined), so the manual flag must follow, or the
   // dialog would reopen on its own once the list comes back.
@@ -1305,15 +1310,21 @@ export default function ControlPanel({
 
       <JoinYourTeamModal
         joinable={manualJoinOpen ? allJoinable : joinable}
-        domain={emailDomain(user?.email ?? "") || null}
+        domain={workEmailDomain(user?.email)}
         manual={manualJoinOpen}
         onDismiss={() => {
-          if (manualJoinOpen) setManualJoinOpen(false);
-          else dismissJoinable();
+          if (manualJoinOpen) {
+            setManualJoinOpen(false);
+            if (joinable.length > 0) dismissJoinable();
+          } else {
+            dismissJoinable();
+          }
         }}
         onRequested={markRequested}
+        onReload={reloadJoinable}
         onJoined={({ workspaceId }) => {
           removeJoinableEntry(workspaceId);
+          closeJoinPrompt();
           setManualJoinOpen(false);
           setNotesHandOff(true);
           setActiveView("personal-notes");

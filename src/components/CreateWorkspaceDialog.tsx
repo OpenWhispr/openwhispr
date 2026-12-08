@@ -38,9 +38,12 @@ export default function CreateWorkspaceDialog({
   const { user } = useAuth();
   const createWorkspace = useWorkspaceStore((s) => s.createWorkspace);
   const setActive = useWorkspaceStore((s) => s.setActiveWorkspaceId);
-  // An API that predates discovery leaves the field off every workspace and ignores the request.
-  const discoverySupported = useWorkspaceStore((s) =>
-    s.workspaces.some((workspace) => workspace.discoverable_domains !== undefined)
+  // An API that predates discovery leaves the field off every loaded workspace.
+  // When no workspaces are loaded yet (e.g. first-workspace creation), assume supported.
+  const discoverySupported = useWorkspaceStore(
+    (s) =>
+      s.workspaces.length === 0 ||
+      s.workspaces.some((workspace) => workspace.discoverable_domains !== undefined)
   );
   const [name, setName] = useState("");
   const [discoverable, setDiscoverable] = useState(false);
@@ -68,15 +71,17 @@ export default function CreateWorkspaceDialog({
       );
       setActive(workspace.id);
       onOpenChange(false);
-      toast({
-        title: t("workspaces.created.title"),
-        description: t("workspaces.created.description", { name: workspace.name }),
-      });
       // The API creates the workspace private when the email can't anchor discovery (a free-mail
       // domain its broader list knows, say), and says so with an empty list.
-      if (wantsDiscovery && (workspace.discoverable_domains ?? []).length === 0) {
-        toast({ description: t("workspaces.create.discoverableRefused") });
-      }
+      const discoveryRefused =
+        wantsDiscovery && (workspace.discoverable_domains ?? []).length === 0;
+      toast({
+        title: t("workspaces.created.title"),
+        description: discoveryRefused
+          ? t("workspaces.create.discoverableRefused")
+          : t("workspaces.created.description", { name: workspace.name }),
+        ...(discoveryRefused ? { duration: 6000 } : {}),
+      });
       onCreated?.(workspace.id);
     } catch (error) {
       toast({

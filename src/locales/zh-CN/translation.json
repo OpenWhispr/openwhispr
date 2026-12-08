@@ -2833,7 +2833,9 @@
         "discoverySsoEnforced": "此工作区要求使用 SSO，成员需通过你的身份提供商加入。无法开启域名发现。",
         "discoveryConflict": "发现设置已更改，请重试。",
         "discoveryTooMany": "一个工作区最多可对 5 个邮箱域名可见。",
-        "discoveryDefaultWorkspace": "你的个人工作区无法设为可发现。"
+        "discoveryDefaultWorkspace": "你的个人工作区无法设为可发现。",
+        "discoverySsoRequired": "请使用公司的单点登录（SSO）登录后再更改域名发现设置。",
+        "discoveryDisableDomain": "关闭 {{domain}} 的域名发现"
       },
       "members": {
         "description": "已使用 {{count}}/{{seats}} 个席位。",
@@ -6867,7 +6869,7 @@
       "errorTitle": "无法创建工作区",
       "discoverableLabel": "允许任何使用 {{domain}} 邮箱的人发现此工作区",
       "discoverableHint": "同事可以申请加入，每条申请都需要管理员批准。",
-      "discoverableRefused": "工作区已创建，但无法设为对你的邮箱域名可见。你可以在“设置”→“工作区”中重试。"
+      "discoverableRefused": "工作区已以私密方式创建。域名发现仅适用于已验证的工作邮箱域名。"
     },
     "created": {
       "title": "工作区已创建",

@@ -57,6 +57,7 @@ test("CreateWorkspaceDialog shows unchecked discovery opt-in for work domains an
     email: "ada@acme.com",
     emailVerified: true,
     discoverySupported: true,
+    emptyWorkspaces: false,
     refuseDiscovery: false,
     calls: [],
     active: [],
@@ -73,11 +74,13 @@ test("CreateWorkspaceDialog shows unchecked discovery opt-in for work domains an
       "/services/cloudApi": CLOUD_API_MOCK,
       "/stores/workspaceStore": `
         export const useWorkspaceStore = (selector) => selector({
-          workspaces: [
-            globalThis.__createTest.discoverySupported
-              ? { id: "w-default", discoverable_domains: [] }
-              : { id: "w-default" },
-          ],
+          workspaces: globalThis.__createTest.emptyWorkspaces
+            ? []
+            : [
+                globalThis.__createTest.discoverySupported
+                  ? { id: "w-default", discoverable_domains: [] }
+                  : { id: "w-default" },
+              ],
           // The API creates the workspace private when the email can't anchor discovery.
           createWorkspace: async (name, options) => {
             globalThis.__createTest.calls.push({ name, options });
@@ -134,7 +137,7 @@ test("CreateWorkspaceDialog shows unchecked discovery opt-in for work domains an
   // The "@" sits inside the isolate so right-to-left text can't pull it to the far side.
   assert.ok(container.textContent.includes('"domain":"\u2068@acme.com\u2069"'));
 
-  // A domain the API won't advertise: one request, the workspace created private, and a notice.
+  // A domain the API won't advertise: one request, workspace created private, single combined notice.
   state.refuseDiscovery = true;
   state.calls = [];
   state.toasts = [];
@@ -143,8 +146,24 @@ test("CreateWorkspaceDialog shows unchecked discovery opt-in for work domains an
   await act(async () => propsOf(reopenedForm).onSubmit({ preventDefault() {} }));
   assert.deepEqual(state.calls, [{ name: "Acme Corp", options: { discoverable: true } }]);
   assert.deepEqual(state.active.at(-1), "w-new");
-  assert.equal(state.toasts.at(-1).description, "workspaces.create.discoverableRefused");
+  assert.equal(
+    state.toasts.length,
+    1,
+    "emits a single combined toast rather than two stacked toasts"
+  );
+  assert.equal(state.toasts[0].description, "workspaces.create.discoverableRefused");
+  assert.equal(state.toasts[0].duration, 6000);
   state.refuseDiscovery = false;
+
+  // Empty workspace store (first-workspace creation): discovery checkbox still renders.
+  state.emptyWorkspaces = true;
+  await renderDialog(false);
+  await renderDialog(true);
+  assert.ok(
+    findNode(container, (n) => propsOf(n).role === "checkbox"),
+    "empty workspace list still shows discovery opt-in"
+  );
+  state.emptyWorkspaces = false;
 
   const hidden = async (label) => {
     await renderDialog(false);
@@ -196,6 +215,8 @@ test("WorkspaceGeneralSection manages opt-in domain discovery with strict guardr
     },
     // What the server holds, read fresh before every change.
     serverDomains: null,
+    refreshError: false,
+    isOfflineAccount: false,
     refuseUpdate: null,
     updates: [],
     refreshes: 0,
@@ -235,6 +256,7 @@ test("WorkspaceGeneralSection manages opt-in domain discovery with strict guardr
       "/stores/workspaceStore": `
         const state = () => ({
           refresh: async () => { globalThis.__genTest.refreshes += 1; },
+          error: globalThis.__genTest.refreshError,
           workspaces: [
             globalThis.__genTest.serverDomains
               ? { ...globalThis.__genTest.workspace, discoverable_domains: globalThis.__genTest.serverDomains }
@@ -244,7 +266,7 @@ test("WorkspaceGeneralSection manages opt-in domain discovery with strict guardr
         export const useWorkspaceStore = (selector) => selector(state());
         useWorkspaceStore.getState = state;
       `,
-      "/hooks/useAuth": `export const useAuth = () => ({ user: { id: "u1", name: "Ada", email: globalThis.__genTest.email, emailVerified: true } });`,
+      "/hooks/useAuth": `export const useAuth = () => ({ user: { id: "u1", name: "Ada", email: globalThis.__genTest.email, emailVerified: true }, isOfflineAccount: globalThis.__genTest.isOfflineAccount });`,
       "/ui/useToast": `export const useToast = () => ({ toast: (v) => globalThis.__genTest.toasts.push(v) });`,
       "/EnterpriseConsoleRow": `export default function Mock() { return null; }`,
       "/WorkspaceExitDialog": `export function WorkspaceExitDialog() { return null; }`,
@@ -266,7 +288,12 @@ test("WorkspaceGeneralSection manages opt-in domain discovery with strict guardr
   assert.equal(propsOf(toggle).disabled, false);
 
   await act(async () => propsOf(toggle).onClick());
-  assert.deepEqual(state.updates, [{ id: "w1", patch: { discoverable_domains: ["acme.com"] } }]);
+  assert.deepEqual(state.updates, [
+    {
+      id: "w1",
+      patch: { discoverable_domains: ["acme.com"], expected_discoverable_domains: [] },
+    },
+  ]);
   assert.equal(state.refreshes, 2, "reads the list fresh before the change and after it");
   assert.equal(state.toasts.at(-1).title, "settingsPage.workspace.general.discoveryEnabled");
 
@@ -275,9 +302,20 @@ test("WorkspaceGeneralSection manages opt-in domain discovery with strict guardr
   await act(async () => propsOf(toggle).onClick());
   assert.deepEqual(state.updates.at(-1), {
     id: "w1",
-    patch: { discoverable_domains: ["subsidiary.com", "acme.com"] },
+    patch: {
+      discoverable_domains: ["subsidiary.com", "acme.com"],
+      expected_discoverable_domains: ["subsidiary.com"],
+    },
   });
   state.serverDomains = null;
+
+  // 1b2. A failed pre-write refresh aborts instead of patching from stale local state.
+  state.refreshError = true;
+  const updatesBeforeError = state.updates.length;
+  await act(async () => propsOf(toggle).onClick());
+  assert.equal(state.updates.length, updatesBeforeError, "never sends PATCH after failed refresh");
+  assert.equal(state.toasts.at(-1).variant, "destructive");
+  state.refreshError = false;
 
   // 1c. Every refusal shows translated copy, not the server's English message, and re-reads the
   // workspace so a stale view (another admin's change, Require SSO turned on) corrects itself.
@@ -285,6 +323,7 @@ test("WorkspaceGeneralSection manages opt-in domain discovery with strict guardr
     ["domain_not_owned", "discoveryNotAllowed"],
     ["invalid_discovery_domain", "discoveryNotAllowed"],
     ["sso_enforced", "discoverySsoEnforced"],
+    ["SSO_REQUIRED", "discoverySsoRequired"],
     ["discoverable_domains_conflict", "discoveryConflict"],
     ["too_many_domains", "discoveryTooMany"],
     ["default_workspace", "discoveryDefaultWorkspace"],
@@ -303,7 +342,10 @@ test("WorkspaceGeneralSection manages opt-in domain discovery with strict guardr
   const enabledToggle = findNode(container, (n) => propsOf(n).role === "switch");
   assert.equal(propsOf(enabledToggle)["aria-checked"], true);
   await act(async () => propsOf(enabledToggle).onClick());
-  assert.deepEqual(state.updates.at(-1), { id: "w1", patch: { discoverable_domains: [] } });
+  assert.deepEqual(state.updates.at(-1), {
+    id: "w1",
+    patch: { discoverable_domains: [], expected_discoverable_domains: ["acme.com"] },
+  });
   assert.equal(state.toasts.at(-1).title, "settingsPage.workspace.general.discoveryDisabled");
 
   // 2b. An Enterprise workspace that requires SSO: the domain can't be turned on, but a listed
@@ -353,10 +395,17 @@ test("WorkspaceGeneralSection manages opt-in domain discovery with strict guardr
     discoverable_domains: ["acme.com"],
   };
 
-  // 3. Members see read-only disabled toggle.
+  // 3. Members see a read-only disabled toggle when enabled, and no section when discovery is off.
   state.caps = { manage_settings: false };
   await rerender();
   assert.equal(propsOf(findNode(container, (n) => propsOf(n).role === "switch")).disabled, true);
+  state.workspace = { ...state.workspace, discoverable_domains: [] };
+  await rerender();
+  assert.equal(
+    findNode(container, (n) => propsOf(n).role === "switch"),
+    undefined,
+    "non-admin does not see an empty discovery section"
+  );
 
   // 4. Personal/default workspace never shows domain discovery.
   state.caps = { manage_settings: true };
@@ -388,7 +437,10 @@ test("WorkspaceGeneralSection manages opt-in domain discovery with strict guardr
   );
   assert.ok(disableBtn, "admin can disable existing domain from another admin");
   await act(async () => propsOf(disableBtn).onClick());
-  assert.deepEqual(state.updates.at(-1), { id: "w1", patch: { discoverable_domains: [] } });
+  assert.deepEqual(state.updates.at(-1), {
+    id: "w1",
+    patch: { discoverable_domains: [], expected_discoverable_domains: ["subsidiary.com"] },
+  });
   assert.ok(
     state.toasts.at(-1).title.startsWith("settingsPage.workspace.general.discoveryDomainRemoved"),
     "names the domain that was turned off, not discovery as a whole"
@@ -423,10 +475,16 @@ test("JoinYourTeamModal omits member PII for domain matches and asks to join the
       "react-i18next": `export const useTranslation = () => ({ t: (k, p) => p ? k + "|" + JSON.stringify(p) : k });`,
       "/ui/dialog": DIALOG_MOCK,
       "/ui/useToast": `export const useToast = () => ({ toast() {} });`,
+      "/services/cloudApi": CLOUD_API_MOCK,
       "/services/WorkspacesService": `
         export const WorkspacesService = {
           join: async (id) => globalThis.__joinModalTest.joined.push(id),
-          requestJoin: async (id) => globalThis.__joinModalTest.requested.push(id),
+          requestJoin: async (id) => {
+            if (globalThis.__joinModalTest.requestError) {
+              throw globalThis.__joinModalTest.requestError;
+            }
+            globalThis.__joinModalTest.requested.push(id);
+          },
         };
       `,
       "/services/membershipActions": `export const afterWorkspaceJoined = async () => {};`,
@@ -552,6 +610,46 @@ test("JoinYourTeamModal omits member PII for domain matches and asks to join the
   assert.deepEqual(state.requested, ["w-domain"]);
   assert.deepEqual(state.joined, []);
   assert.deepEqual(state.onRequested, ["w-domain"]);
+
+  // A 404 on requestJoin triggers onReload so stale non-discoverable rows drop out.
+  let reloads = 0;
+  state.requestError = new globalThis.__CloudApiError("Workspace is not open to requests", 404);
+  await act(async () =>
+    root.render(
+      createElement(JoinYourTeamModal, {
+        joinable: entries,
+        domain: "acme.com",
+        onDismiss() {},
+        onRequested() {},
+        onReload: () => (reloads += 1),
+      })
+    )
+  );
+  await act(async () => propsOf(askButton).onClick());
+  assert.equal(reloads, 1);
+  state.requestError = null;
+
+  // Joining an invitation calls onJoined without calling onDismiss (so untouched rows stay undismissed).
+  let dismissedOnJoin = 0;
+  const joinedIds = [];
+  await act(async () =>
+    root.render(
+      createElement(JoinYourTeamModal, {
+        joinable: [invitation, entries[0]],
+        domain: "acme.com",
+        onDismiss: () => (dismissedOnJoin += 1),
+        onRequested() {},
+        onJoined: ({ workspaceId }) => joinedIds.push(workspaceId),
+      })
+    )
+  );
+  const joinBtn = findNode(
+    container,
+    (n) => n.tagName === "BUTTON" && n.textContent.trim() === "workspaces.join.join"
+  );
+  await act(async () => propsOf(joinBtn).onClick());
+  assert.deepEqual(joinedIds, ["w-invite"]);
+  assert.equal(dismissedOnJoin, 0, "joining one invitation must not dismiss untouched entries");
 });
 
 test("useJoinableWorkspaces suppresses domain auto-prompt for existing team members while keeping allJoinable browsable", async (t) => {
@@ -596,6 +694,7 @@ test("useJoinableWorkspaces suppresses domain auto-prompt for existing team memb
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-joinable-hook-",
     mockModules: {
+      "/services/cloudApi": CLOUD_API_MOCK,
       "/services/WorkspacesService": `
         export const WorkspacesService = {
           listJoinable: async () => globalThis.__hookEntries,
@@ -719,4 +818,30 @@ test("useJoinableWorkspaces suppresses domain auto-prompt for existing team memb
   assert.equal(latest.allJoinable.length, 1);
   await act(async () => answer([]));
   assert.deepEqual(latest.allJoinable, []);
+
+  // closePrompt hides the current auto-prompt without persisting dismissals or zeroing the badge.
+  globalThis.__hookEntries = [domainEntry, inviteEntry];
+  await act(async () =>
+    root.render(createElement(Harness, { userId: "u3", enabled: true, options: {} }))
+  );
+  assert.equal(latest.joinable.length, 2);
+  assert.equal(latest.actionableCount, 2);
+  await act(async () => latest.closePrompt());
+  assert.deepEqual(latest.joinable, []);
+  assert.equal(latest.actionableCount, 2, "untouched entries keep their switcher badge");
+  assert.equal(localStorage.getItem("workspaces.joinPromptDismissed.u3"), null);
+
+  // Disabling resets checkedUserId so re-enabling holds pending until the new fetch resolves.
+  await act(async () =>
+    root.render(createElement(Harness, { userId: "u3", enabled: false, options: {} }))
+  );
+  globalThis.__hookEntries = new Promise((resolve) => {
+    answer = resolve;
+  });
+  await act(async () =>
+    root.render(createElement(Harness, { userId: "u3", enabled: true, options: {} }))
+  );
+  assert.equal(latest.pending, true, "re-enabling holds pending while listJoinable is in flight");
+  await act(async () => answer([]));
+  assert.equal(latest.pending, false);
 });

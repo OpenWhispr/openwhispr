@@ -677,6 +677,7 @@ export default function LeaderboardSection({
           requestError instanceof Error ? requestError.message : t("common.unknownError"),
         variant: "destructive",
       });
+      void loadAccess();
     } finally {
       setRequestingJoin(false);
     }

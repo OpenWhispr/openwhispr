@@ -52,7 +52,7 @@ export default function WorkspaceGeneralSection({
 }: WorkspaceGeneralSectionProps): React.ReactElement | null {
   const { t } = useTranslation();
   const state = useSettingsWorkspace();
-  const { user } = useAuth();
+  const { user, isOfflineAccount } = useAuth();
   const workspaces = useWorkspaceStore((s) => s.workspaces);
   // Held here, outside the frame and not keyed by workspace, so the Left and
   // Deleted outcomes survive the refresh that moves the store to another
@@ -97,6 +97,7 @@ export default function WorkspaceGeneralSection({
             key={workspace.id}
             workspace={workspace}
             discoveryDomain={discoveryEmailDomain(user?.email, user?.emailVerified)}
+            isOfflineAccount={isOfflineAccount}
             onTransfer={() => startTransfer(workspace)}
             onDelete={() => startExit(workspace, "startDelete")}
             onLeave={() => startExit(workspace, "startLeave")}
@@ -130,6 +131,7 @@ interface GeneralPageProps {
   workspace: Workspace;
   /** The caller's verified work email domain, the only one they can make discoverable. */
   discoveryDomain: string | null;
+  isOfflineAccount?: boolean;
   onTransfer: () => void;
   onDelete: () => void;
   onLeave: () => void;
@@ -142,6 +144,7 @@ const DISCOVERY_ERROR_KEYS: Record<string, string> = {
   invalid_discovery_domain: "settingsPage.workspace.general.discoveryNotAllowed",
   domain_not_owned: "settingsPage.workspace.general.discoveryNotAllowed",
   sso_enforced: "settingsPage.workspace.general.discoverySsoEnforced",
+  SSO_REQUIRED: "settingsPage.workspace.general.discoverySsoRequired",
   discoverable_domains_conflict: "settingsPage.workspace.general.discoveryConflict",
   too_many_domains: "settingsPage.workspace.general.discoveryTooMany",
   default_workspace: "settingsPage.workspace.general.discoveryDefaultWorkspace",
@@ -153,6 +156,7 @@ const DESTRUCTIVE_PILL =
 function GeneralPage({
   workspace,
   discoveryDomain: workDomain,
+  isOfflineAccount = false,
   onTransfer,
   onDelete,
   onLeave,
@@ -186,7 +190,9 @@ function GeneralPage({
   const showDiscoverySection =
     discoverySupported &&
     !workspace.is_account_default &&
-    (workDomain !== null || discoverableDomains.length > 0);
+    ((canEdit && workDomain !== null) || discoverableDomains.length > 0);
+  const busyRef = useRef(false);
+  busyRef.current = saving || discoverySaving || iconBusy !== null;
 
   useEffect(() => {
     setName(workspace.name);
@@ -303,12 +309,14 @@ function GeneralPage({
   // Require SSO is set in the admin console, outside this app: read the workspace again when
   // the page opens and whenever the app comes back to the front, so the section isn't stale.
   useEffect(() => {
-    if (!discoverySupported || !enterpriseEntitled) return;
-    const reread = (): void => void refresh({ fresh: true });
+    if (!discoverySupported || !enterpriseEntitled || isOfflineAccount) return;
+    const reread = (): void => {
+      if (!busyRef.current) void refresh({ fresh: true });
+    };
     reread();
     window.addEventListener("focus", reread);
     return () => window.removeEventListener("focus", reread);
-  }, [discoverySupported, enterpriseEntitled, refresh]);
+  }, [discoverySupported, enterpriseEntitled, isOfflineAccount, refresh]);
 
   function discoveryErrorMessage(error: unknown): string {
     const key = error instanceof CloudApiError && error.code && DISCOVERY_ERROR_KEYS[error.code];
@@ -327,10 +335,19 @@ function GeneralPage({
     await applyUpdate(
       async () => {
         await refresh({ fresh: true });
-        const current =
-          useWorkspaceStore.getState().workspaces.find((w) => w.id === workspace.id)
-            ?.discoverable_domains ?? discoverableDomains;
-        await WorkspacesService.update(workspace.id, { discoverable_domains: change(current) });
+        const storeState = useWorkspaceStore.getState();
+        if (storeState.error) {
+          throw new Error(t("settingsPage.workspace.loadError.title"));
+        }
+        const freshWorkspace = storeState.workspaces.find((w) => w.id === workspace.id);
+        if (!freshWorkspace || freshWorkspace.discoverable_domains === undefined) {
+          throw new Error(t("common.unknownError"));
+        }
+        const current = freshWorkspace.discoverable_domains;
+        await WorkspacesService.update(workspace.id, {
+          discoverable_domains: change(current),
+          expected_discoverable_domains: current,
+        });
       },
       successTitle,
       (error) => {
@@ -493,7 +510,7 @@ function GeneralPage({
             </p>
           </div>
 
-          {workDomain && (
+          {workDomain && (canEdit || isUserDomainDiscoverable) && (
             <div className="flex items-center justify-between gap-4">
               <RowText
                 title={t("settingsPage.workspace.general.discoveryDomainLabel", {
@@ -533,6 +550,9 @@ function GeneralPage({
                 <Button
                   variant="outline"
                   size="sm"
+                  aria-label={t("settingsPage.workspace.general.discoveryDisableDomain", {
+                    domain: isolate(`@${domain}`),
+                  })}
                   onClick={() => handleRemoveDiscoverableDomain(domain)}
                   disabled={discoverySaving}
                 >

@@ -2885,7 +2885,9 @@
         "discoverySsoEnforced": "Este espacio de trabajo requiere SSO, así que las personas se unen a través de tu proveedor de identidad. No se puede activar la visibilidad por dominio.",
         "discoveryConflict": "La configuración de visibilidad cambió. Inténtalo de nuevo.",
         "discoveryTooMany": "Un espacio de trabajo puede ser visible para un máximo de 5 dominios de correo.",
-        "discoveryDefaultWorkspace": "Tu espacio de trabajo personal no puede hacerse visible."
+        "discoveryDefaultWorkspace": "Tu espacio de trabajo personal no puede hacerse visible.",
+        "discoverySsoRequired": "Inicia sesión con el inicio de sesión único de tu empresa para cambiar la visibilidad por dominio.",
+        "discoveryDisableDomain": "Desactivar visibilidad para {{domain}}"
       },
       "members": {
         "description": "{{count}} de {{seats}} asientos utilizados.",
@@ -6890,7 +6892,7 @@
       "errorTitle": "No se pudo crear el espacio de trabajo",
       "discoverableLabel": "Permitir que cualquier persona con correo {{domain}} encuentre este espacio de trabajo",
       "discoverableHint": "Tus compañeros pueden solicitar unirse. Un administrador debe aprobar cada solicitud.",
-      "discoverableRefused": "Se creó el espacio de trabajo, pero no se pudo hacer visible para tu dominio de correo. Puedes volver a intentarlo en Configuración → Espacio de trabajo."
+      "discoverableRefused": "Espacio de trabajo creado de forma privada. La visibilidad por dominio solo está disponible para dominios de correo laboral verificados."
     },
     "created": {
       "title": "Espacio de trabajo creado",

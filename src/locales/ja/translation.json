@@ -2833,7 +2833,9 @@
         "discoverySsoEnforced": "このワークスペースは SSO が必須のため、メンバーは ID プロバイダー経由で参加します。ドメインでの公開はオンにできません。",
         "discoveryConflict": "公開設定が変更されました。もう一度お試しください。",
         "discoveryTooMany": "ワークスペースを公開できるメールドメインは最大 5 つです。",
-        "discoveryDefaultWorkspace": "個人用ワークスペースは公開できません。"
+        "discoveryDefaultWorkspace": "個人用ワークスペースは公開できません。",
+        "discoverySsoRequired": "ドメインでの検索許可を変更するには、会社のシングルサインオンでサインインしてください。",
+        "discoveryDisableDomain": "{{domain}} の検索許可を無効にする"
       },
       "members": {
         "description": "{{seats}} シート中 {{count}} シートを使用中。",
@@ -6867,7 +6869,7 @@
       "errorTitle": "ワークスペースを作成できませんでした",
       "discoverableLabel": "{{domain}} のメールアドレスを持つメンバーがこのワークスペースを見つけられるようにする",
       "discoverableHint": "メンバーは参加をリクエストできます。すべてのリクエストに管理者の承認が必要です。",
-      "discoverableRefused": "ワークスペースを作成しましたが、メールドメインに公開できませんでした。「設定」→「ワークスペース」でもう一度お試しください。"
+      "discoverableRefused": "ワークスペースは非公開で作成されました。ドメインでの検索許可は認証済みの業務用メールドメインでのみ利用できます。"
     },
     "created": {
       "title": "ワークスペースを作成しました",

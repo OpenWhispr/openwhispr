@@ -573,7 +573,15 @@ test("History retry cleans Sarvam's English output and translates it back to a H
 });
 
 test("the switcher's Join a workspace dialog closes for good when an invitation link takes over", async (t) => {
-  const join = { sidebar: null, modal: null, invitation: null, pushToken: null, reloads: 0 };
+  const join = {
+    sidebar: null,
+    modal: null,
+    invitation: null,
+    pushToken: null,
+    reloads: 0,
+    dismissals: 0,
+    promptEntries: [],
+  };
   globalThis.__joinTest = join;
   t.after(() => delete globalThis.__joinTest);
   await mount(
@@ -592,7 +600,8 @@ test("the switcher's Join a workspace dialog closes for good when an invitation 
         export const useAuth = () => ({
           isLoaded: true,
           isSignedIn: true,
-          user: { id: "u1", email: "ada@acme.com" },
+          isOfflineAccount: false,
+          user: { id: "u1", email: "ada@acme.com", emailVerified: true },
         });`,
       // The real hook empties its list while it is disabled (an invitation link is open).
       "/hooks/useJoinableWorkspaces": `
@@ -602,11 +611,15 @@ test("the switcher's Join a workspace dialog closes for good when an invitation 
           role: "member", member_count: 3, members: [], inviter_name: null, inviter_email: null,
         };
         export const useJoinableWorkspaces = (_userId, enabled) => ({
-          joinable: [],
+          joinable: enabled ? globalThis.__joinTest.promptEntries : [],
           allJoinable: enabled ? [ENTRY] : [],
           actionableCount: enabled ? 1 : 0,
           pending: false,
-          dismiss() {},
+          dismiss() {
+            globalThis.__joinTest.dismissals += 1;
+            globalThis.__joinTest.promptEntries = [];
+          },
+          closePrompt() {},
           markRequested() {},
           removeEntry() {},
           reload() { globalThis.__joinTest.reloads += 1; },
@@ -645,9 +658,28 @@ test("the switcher's Join a workspace dialog closes for good when an invitation 
   assert.equal(join.modal.manual, false);
   assert.deepEqual(join.modal.joinable, []);
 
-  // Close from the dialog itself ends the manual session too.
+  // Close from the dialog itself ends the manual session too, and dismisses any promptable
+  // entry that loaded while browsing so the dialog doesn't snap back into auto-prompt mode.
+  join.promptEntries = [
+    {
+      source: "invitation",
+      mode: "join",
+      request_state: "none",
+      invitation_id: "inv-1",
+      workspace_id: "w-inv",
+      workspace_name: "Invited",
+      workspace_slug: "invited",
+      role: "member",
+      member_count: 2,
+      members: [],
+      inviter_name: "Grace",
+      inviter_email: "grace@acme.com",
+    },
+  ];
   await React.act(async () => join.sidebar.onOpenJoinWorkspaces());
   assert.equal(join.modal.manual, true);
   await React.act(async () => join.modal.onDismiss());
   assert.equal(join.modal.manual, false);
+  assert.equal(join.dismissals, 1);
+  assert.deepEqual(join.modal.joinable, []);
 });

@@ -2184,7 +2184,9 @@
         "discoverySsoEnforced": "This workspace requires SSO, so people join through your identity provider. Domain discovery can't be turned on.",
         "discoveryConflict": "Discovery settings changed. Try again.",
         "discoveryTooMany": "A workspace can be discoverable to at most 5 email domains.",
-        "discoveryDefaultWorkspace": "Your personal workspace can't be made discoverable."
+        "discoveryDefaultWorkspace": "Your personal workspace can't be made discoverable.",
+        "discoverySsoRequired": "Sign in with your company’s single sign-on to change domain discovery.",
+        "discoveryDisableDomain": "Disable discovery for {{domain}}"
       },
       "members": {
         "description": "{{count}} of {{seats}} seats used.",
@@ -4074,7 +4076,7 @@
       "errorTitle": "Couldn't create workspace",
       "discoverableLabel": "Let anyone with an {{domain}} email find this workspace",
       "discoverableHint": "Teammates can ask to join. An admin must approve every request.",
-      "discoverableRefused": "Workspace created, but it couldn't be made discoverable to your email domain. You can try again in Settings → Workspace."
+      "discoverableRefused": "Workspace created privately. Domain discovery is only available for verified work email domains."
     },
     "created": {
       "title": "Workspace created",

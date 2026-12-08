@@ -90,7 +90,11 @@ async function isLost(workspaceId: string): Promise<boolean> {
 
 async function update(
   workspaceId: string,
-  patch: { name?: string; discoverable_domains?: string[] }
+  patch: {
+    name?: string;
+    discoverable_domains?: string[];
+    expected_discoverable_domains?: string[];
+  }
 ): Promise<Workspace> {
   const res = await cloudPatch<DataWrap<Workspace>>(`/api/workspaces/${workspaceId}`, patch);
   return res.data;

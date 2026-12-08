@@ -2833,7 +2833,9 @@
         "discoverySsoEnforced": "Questo workspace richiede l'SSO, quindi le persone si uniscono tramite il tuo provider di identità. La visibilità per dominio non può essere attivata.",
         "discoveryConflict": "Le impostazioni di visibilità sono cambiate. Riprova.",
         "discoveryTooMany": "Un workspace può essere visibile al massimo per 5 domini email.",
-        "discoveryDefaultWorkspace": "Il tuo workspace personale non può essere reso visibile."
+        "discoveryDefaultWorkspace": "Il tuo workspace personale non può essere reso visibile.",
+        "discoverySsoRequired": "Accedi con il Single Sign-On della tua azienda per modificare la visibilità per dominio.",
+        "discoveryDisableDomain": "Disattiva la visibilità per {{domain}}"
       },
       "members": {
         "description": "{{count}} di {{seats}} posti utilizzati.",
@@ -6890,7 +6892,7 @@
       "errorTitle": "Impossibile creare l'area di lavoro",
       "discoverableLabel": "Consenti a chiunque abbia un'email {{domain}} di trovare questo workspace",
       "discoverableHint": "I colleghi possono chiedere di unirsi. Un amministratore deve approvare ogni richiesta.",
-      "discoverableRefused": "Workspace creato, ma non è stato possibile renderlo visibile per il tuo dominio email. Puoi riprovare in Impostazioni → Workspace."
+      "discoverableRefused": "Area di lavoro creata in modalità privata. La visibilità per dominio è disponibile solo per domini email aziendali verificati."
     },
     "created": {
       "title": "Area di lavoro creata",

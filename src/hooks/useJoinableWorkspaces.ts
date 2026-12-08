@@ -49,6 +49,9 @@ export function useJoinableWorkspaces(
     null
   );
   const [dismissed, setDismissed] = useState<{ userId: string; ids: Set<string> } | null>(null);
+  // Session-only close (e.g. after joining one invitation): hides the auto-prompt
+  // without persisting untouched invitations as dismissed or clearing their badge.
+  const [promptClosedForUserId, setPromptClosedForUserId] = useState<string | null>(null);
   // The account whose check has answered. Compared during render, so the check reads as pending
   // from the very render that enables it (no frame in which another prompt can open first).
   const [checkedUserId, setCheckedUserId] = useState<string | null>(null);
@@ -58,9 +61,12 @@ export function useJoinableWorkspaces(
     if (!enabled || !userId) {
       setFetched(null);
       setDismissed(null);
+      setCheckedUserId(null);
+      setPromptClosedForUserId(null);
       return;
     }
     let cancelled = false;
+    let authUnvalidated = false;
     setDismissed({ userId, ids: readDismissed(userId) });
     // A failure here must stay silent: this is a proactive nudge, not
     // something the user asked for.
@@ -68,9 +74,18 @@ export function useJoinableWorkspaces(
       .then((entries) => {
         if (!cancelled) setFetched({ userId, entries });
       })
-      .catch(() => {})
+      .catch((error: unknown) => {
+        if (
+          error &&
+          typeof error === "object" &&
+          "code" in error &&
+          (error as { code?: unknown }).code === "AUTH_CONTEXT_UNVALIDATED"
+        ) {
+          authUnvalidated = true;
+        }
+      })
       .finally(() => {
-        if (!cancelled) setCheckedUserId(userId);
+        if (!cancelled && !authUnvalidated) setCheckedUserId(userId);
       });
     return () => {
       cancelled = true;
@@ -90,13 +105,20 @@ export function useJoinableWorkspaces(
   );
 
   const promptJoinable = useMemo(() => {
-    if (!workspacesReady) return [];
+    if (!workspacesReady || promptClosedForUserId === userId) return [];
     return allJoinable.filter((entry) => {
       if (dismissedIds.has(entry.workspace_id)) return false;
       if (suppressDomainAutoPrompt && entry.source === "domain") return false;
       return true;
     });
-  }, [allJoinable, dismissedIds, suppressDomainAutoPrompt, workspacesReady]);
+  }, [
+    allJoinable,
+    dismissedIds,
+    promptClosedForUserId,
+    suppressDomainAutoPrompt,
+    userId,
+    workspacesReady,
+  ]);
 
   const dismiss = useCallback(() => {
     if (!userId) return;
@@ -105,6 +127,10 @@ export function useJoinableWorkspaces(
     writeDismissed(userId, nextDismissed);
     setDismissed({ userId, ids: nextDismissed });
   }, [promptJoinable, userId]);
+
+  const closePrompt = useCallback(() => {
+    if (userId) setPromptClosedForUserId(userId);
+  }, [userId]);
 
   const updateEntries = useCallback(
     (update: (entries: JoinableWorkspace[]) => JoinableWorkspace[]) => {
@@ -152,6 +178,7 @@ export function useJoinableWorkspaces(
     actionableCount,
     pending: enabled && userId !== null && (checkedUserId !== userId || !workspacesReady),
     dismiss,
+    closePrompt,
     markRequested,
     removeEntry,
     reload,

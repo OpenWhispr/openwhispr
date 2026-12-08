@@ -28,6 +28,7 @@ interface Props {
   onDismiss: () => void;
   onRequested: (workspaceId: string) => void;
   onJoined?: (entry: { workspaceId: string }) => void;
+  onReload?: () => void;
 }
 
 /**
@@ -41,12 +42,15 @@ export default function JoinYourTeamModal({
   onDismiss,
   onRequested,
   onJoined,
+  onReload,
 }: Props) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [busyId, setBusyId] = useState<string | null>(null);
   const open = joinable.length > 0;
-  useModalGate("joinYourTeam", open);
+  // Hold the gate while a join/request is in flight so refreshing workspaceStore mid-join
+  // cannot release the gate before onJoined hands off to NotesStructureIntroDialog.
+  useModalGate("joinYourTeam", open || busyId !== null);
 
   async function handleJoin(entry: JoinableWorkspace) {
     setBusyId(entry.workspace_id);
@@ -57,7 +61,6 @@ export default function JoinYourTeamModal({
         title: t("workspaces.join.successTitle"),
         description: t("workspaces.join.successDescription", { workspace: entry.workspace_name }),
       });
-      onDismiss();
       onJoined?.({ workspaceId: entry.workspace_id });
     } catch (error) {
       toast({
@@ -84,6 +87,15 @@ export default function JoinYourTeamModal({
         }),
       });
     } catch (error) {
+      // Discovery may have been turned off since this list loaded: re-read so stale rows drop.
+      if (
+        error &&
+        typeof error === "object" &&
+        "status" in error &&
+        (error as { status?: unknown }).status === 404
+      ) {
+        onReload?.();
+      }
       toast({
         title: t("workspaces.join.requestErrorTitle"),
         description: error instanceof Error ? error.message : t("common.unknownError"),
@@ -112,8 +124,8 @@ export default function JoinYourTeamModal({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onDismiss()}>
-      <DialogContent className="max-w-md">
+    <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && busyId === null && onDismiss()}>
+      <DialogContent className="max-w-md" hideCloseButton={busyId !== null}>
         <DialogHeader>
           <DialogTitle>
             {invited || !isolatedDomain
