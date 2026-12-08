@@ -30,13 +30,24 @@ static void ResetListenerState(void) {
     g_outputTail = 0;
 }
 
-static void DispatchKeyEvent(WPARAM wParam, DWORD vkCode, DWORD scanCode, DWORD flags) {
+static void DispatchKeyEventEx(
+    WPARAM wParam,
+    DWORD vkCode,
+    DWORD scanCode,
+    DWORD flags,
+    ULONG_PTR dwExtraInfo
+) {
     KBDLLHOOKSTRUCT kbd;
     ZeroMemory(&kbd, sizeof(kbd));
     kbd.vkCode = vkCode;
     kbd.scanCode = scanCode;
     kbd.flags = flags;
+    kbd.dwExtraInfo = dwExtraInfo;
     LowLevelKeyboardProc(HC_ACTION, wParam, (LPARAM)&kbd);
+}
+
+static void DispatchKeyEvent(WPARAM wParam, DWORD vkCode, DWORD scanCode, DWORD flags) {
+    DispatchKeyEventEx(wParam, vkCode, scanCode, flags, 0);
 }
 
 int main(void) {
@@ -54,25 +65,46 @@ int main(void) {
     EXPECT(ParseCompoundHotkey("Control+PrintScreen") == VK_SNAPSHOT);
     EXPECT(g_requireCtrl);
 
-    // Injected keystrokes (e.g. SendInput from windows-fast-paste) must be ignored.
+    // Synthetic keystrokes tagged by windows-fast-paste must be ignored.
     ResetListenerState();
     g_targetVk = ParseCompoundHotkey("Control+Shift+V");
-    DispatchKeyEvent(WM_KEYDOWN, VK_LCONTROL, 0x1D, LLKHF_INJECTED);
-    DispatchKeyEvent(WM_KEYDOWN, VK_LSHIFT, 0x2A, LLKHF_INJECTED);
-    DispatchKeyEvent(WM_KEYDOWN, 'V', 0x2F, LLKHF_INJECTED);
+    DispatchKeyEventEx(
+        WM_KEYDOWN, VK_LCONTROL, 0x1D, LLKHF_INJECTED, OPENWHISPR_INJECTED_EXTRA_INFO
+    );
+    DispatchKeyEventEx(
+        WM_KEYDOWN, VK_LSHIFT, 0x2A, LLKHF_INJECTED, OPENWHISPR_INJECTED_EXTRA_INFO
+    );
+    DispatchKeyEventEx(
+        WM_KEYDOWN, 'V', 0x2F, LLKHF_INJECTED, OPENWHISPR_INJECTED_EXTRA_INFO
+    );
     EXPECT(!g_ctrlDown);
     EXPECT(!g_shiftDown);
     EXPECT(!g_isKeyDown);
     EXPECT(g_outputHead == 0);
 
-    // Injected modifier key-up must not corrupt active hotkey or modifier state.
+    // Tagged modifier key-up from windows-fast-paste must not corrupt active hotkey state.
     g_ctrlDown = TRUE;
     g_shiftDown = TRUE;
     g_isKeyDown = TRUE;
-    DispatchKeyEvent(WM_KEYUP, VK_LCONTROL, 0x1D, LLKHF_INJECTED);
+    DispatchKeyEventEx(
+        WM_KEYUP, VK_LCONTROL, 0x1D, LLKHF_INJECTED, OPENWHISPR_INJECTED_EXTRA_INFO
+    );
     EXPECT(g_ctrlDown);
     EXPECT(g_isKeyDown);
     EXPECT(g_outputHead == 0);
+
+    // Untapped external LLKHF_INJECTED events (e.g. PowerToys, Stream Deck, mouse buttons,
+    // foot pedals) must STILL trigger hotkeys normally.
+    ResetListenerState();
+    g_targetVk = ParseCompoundHotkey("F8");
+    DispatchKeyEvent(WM_KEYDOWN, VK_F8, 0x42, LLKHF_INJECTED);
+    EXPECT(g_isKeyDown);
+    EXPECT(g_outputHead == 1);
+    EXPECT(g_outputQueue[0] == EVENT_KEY_DOWN);
+    DispatchKeyEvent(WM_KEYUP, VK_F8, 0x42, LLKHF_INJECTED);
+    EXPECT(!g_isKeyDown);
+    EXPECT(g_outputHead == 2);
+    EXPECT(g_outputQueue[1] == EVENT_KEY_UP);
 
     // AltGr synthetic Left Ctrl (scanCode & 0x200) must still track g_altGrCtrlDown
     // without setting g_ctrlDown, whether or not LLKHF_INJECTED is set.

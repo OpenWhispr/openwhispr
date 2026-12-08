@@ -146,6 +146,11 @@ static BOOL IsExtendedVk(WORD vk) {
     }
 }
 
+/* Tag synthetic SendInput events so windows-key-listener ignores our own
+   paste/copy/modifier keystrokes without breaking external remappers, pedals,
+   Stream Decks, or programmable mouse buttons that also set LLKHF_INJECTED. */
+#define OPENWHISPR_INJECTED_EXTRA_INFO ((ULONG_PTR)0x4F574650)
+
 static void SetKey(INPUT* input, WORD vk, DWORD flags) {
     input->type = INPUT_KEYBOARD;
     input->ki.wVk = vk;
@@ -154,6 +159,7 @@ static void SetKey(INPUT* input, WORD vk, DWORD flags) {
         flags |= KEYEVENTF_EXTENDEDKEY;
     }
     input->ki.dwFlags = flags;
+    input->ki.dwExtraInfo = OPENWHISPR_INJECTED_EXTRA_INFO;
 }
 
 /* Modifier keys that may interfere with SendInput if held by the user's

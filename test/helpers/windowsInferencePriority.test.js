@@ -51,7 +51,22 @@ function makeFakeChild(pid) {
   });
 }
 
+function loadPriorityHelper(platform, setPriority) {
+  return loadHelper(
+    "windowsInferencePriority",
+    {
+      os: {
+        ...os,
+        constants: os.constants,
+        setPriority,
+      },
+    },
+    platform
+  );
+}
+
 async function runParakeetSpawn({ platform, pid, setPriority }) {
+  const priorityHelper = loadPriorityHelper(platform, setPriority);
   const Server = loadHelper(
     "parakeetWsServer",
     {
@@ -59,11 +74,7 @@ async function runParakeetSpawn({ platform, pid, setPriority }) {
         execFile: () => {},
         spawn: () => makeFakeChild(pid),
       },
-      os: {
-        ...os,
-        constants: os.constants,
-        setPriority,
-      },
+      "./windowsInferencePriority": priorityHelper,
       "./debugLogger": { debug() {}, info() {}, warn() {}, error() {} },
       "./sidecarPidFile": { write() {}, clear() {} },
       "./safeTempDir": { getSafeTempDir: () => os.tmpdir() },
@@ -83,17 +94,14 @@ async function runParakeetSpawn({ platform, pid, setPriority }) {
 }
 
 async function runLlamaSpawn({ platform, pid, setPriority }) {
+  const priorityHelper = loadPriorityHelper(platform, setPriority);
   const LlamaServerManager = loadHelper(
     "llamaServer",
     {
       child_process: {
         spawn: () => makeFakeChild(pid),
       },
-      os: {
-        ...os,
-        constants: os.constants,
-        setPriority,
-      },
+      "./windowsInferencePriority": priorityHelper,
       electron: { app: { isPackaged: false, getPath: () => os.tmpdir() } },
       "./debugLogger": { debug() {}, info() {}, warn() {}, error() {} },
       "./sidecarPidFile": { write() {}, clear() {} },
@@ -107,40 +115,29 @@ async function runLlamaSpawn({ platform, pid, setPriority }) {
   manager.stopHealthCheck?.();
 }
 
-test("parakeetWsServer lowers child priority to BELOW_NORMAL on Windows", async () => {
+test("lowerWindowsInferencePriority sets PRIORITY_BELOW_NORMAL only for valid Windows PIDs", () => {
   const calls = [];
-  await runParakeetSpawn({
-    platform: "win32",
-    pid: 4242,
-    setPriority: (pid, priority) => calls.push({ pid, priority }),
-  });
-  assert.deepEqual(calls, [{ pid: 4242, priority: os.constants.priority.PRIORITY_BELOW_NORMAL }]);
+  const winHelper = loadPriorityHelper("win32", (pid, priority) => calls.push({ pid, priority }));
+  winHelper.lowerWindowsInferencePriority(7777);
+  winHelper.lowerWindowsInferencePriority(undefined);
+  winHelper.lowerWindowsInferencePriority(0);
+  winHelper.lowerWindowsInferencePriority(-5);
+
+  const macHelper = loadPriorityHelper("darwin", (pid, priority) => calls.push({ pid, priority }));
+  macHelper.lowerWindowsInferencePriority(8888);
+
+  assert.deepEqual(calls, [{ pid: 7777, priority: os.constants.priority.PRIORITY_BELOW_NORMAL }]);
 });
 
-test("llamaServer lowers child priority to BELOW_NORMAL on Windows", async () => {
-  const calls = [];
-  await runLlamaSpawn({
-    platform: "win32",
-    pid: 5353,
-    setPriority: (pid, priority) => calls.push({ pid, priority }),
-  });
-  assert.deepEqual(calls, [{ pid: 5353, priority: os.constants.priority.PRIORITY_BELOW_NORMAL }]);
-});
-
-test("inference servers do not adjust child priority on non-Windows platforms", async () => {
+test("parakeetWsServer and llamaServer lower child priority to BELOW_NORMAL on Windows", async () => {
   const calls = [];
   const setPriority = (pid, priority) => calls.push({ pid, priority });
-  await runParakeetSpawn({ platform: "darwin", pid: 4242, setPriority });
-  await runLlamaSpawn({ platform: "linux", pid: 5353, setPriority });
-  assert.deepEqual(calls, []);
-});
-
-test("inference servers skip setPriority when spawned child has no pid", async () => {
-  const calls = [];
-  const setPriority = (pid, priority) => calls.push({ pid, priority });
-  await runParakeetSpawn({ platform: "win32", pid: undefined, setPriority });
-  await runLlamaSpawn({ platform: "win32", pid: undefined, setPriority });
-  assert.deepEqual(calls, []);
+  await runParakeetSpawn({ platform: "win32", pid: 4242, setPriority });
+  await runLlamaSpawn({ platform: "win32", pid: 5353, setPriority });
+  assert.deepEqual(calls, [
+    { pid: 4242, priority: os.constants.priority.PRIORITY_BELOW_NORMAL },
+    { pid: 5353, priority: os.constants.priority.PRIORITY_BELOW_NORMAL },
+  ]);
 });
 
 test("setPriority errors on Windows never break inference server startup", async () => {
@@ -149,4 +146,9 @@ test("setPriority errors on Windows never break inference server startup", async
   };
   await runParakeetSpawn({ platform: "win32", pid: 4242, setPriority: throwingSetPriority });
   await runLlamaSpawn({ platform: "win32", pid: 5353, setPriority: throwingSetPriority });
+});
+
+test("whisperServer wires lowerWindowsInferencePriority after spawning whisper-server", () => {
+  const source = fs.readFileSync(require.resolve("../../src/helpers/whisperServer.js"), "utf8");
+  assert.match(source, /lowerWindowsInferencePriority\(this\.process\?\.pid\)/);
 });

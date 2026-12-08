@@ -99,20 +99,23 @@ static DWORD WINAPI OutputThreadProc(LPVOID param) {
 }
 
 static void StopOutputThread(void) {
+    BOOL exited = TRUE;
     if (g_outputThread) {
         InterlockedExchange(&g_outputStop, 1);
         if (g_outputEvent) {
             SetEvent(g_outputEvent);
         }
-        WaitForSingleObject(g_outputThread, 1000);
+        exited = (WaitForSingleObject(g_outputThread, 1000) == WAIT_OBJECT_0);
         CloseHandle(g_outputThread);
         g_outputThread = NULL;
     }
-    if (g_outputEvent) {
+    if (exited && g_outputEvent) {
         CloseHandle(g_outputEvent);
         g_outputEvent = NULL;
     }
 }
+
+#define OPENWHISPR_INJECTED_EXTRA_INFO ((ULONG_PTR)0x4F574650)
 
 // On AltGr layouts (e.g. AZERTY) Windows sends a synthetic Left Ctrl before
 // every Right Alt press, marked by 0x200 in its scan code. It is not a Ctrl
@@ -299,9 +302,9 @@ LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
             return CallNextHookEx(g_hook, nCode, wParam, lParam);
         }
 
-        // Ignore injected events (e.g. SendInput from windows-fast-paste) so
-        // synthetic keystrokes never corrupt modifier state or trigger hotkeys.
-        if (kbd->flags & LLKHF_INJECTED) {
+        // Ignore synthetic keystrokes injected by windows-fast-paste while still
+        // allowing external remappers, pedals, Stream Decks, and mouse buttons.
+        if ((kbd->flags & LLKHF_INJECTED) && kbd->dwExtraInfo == OPENWHISPR_INJECTED_EXTRA_INFO) {
             return CallNextHookEx(g_hook, nCode, wParam, lParam);
         }
 
