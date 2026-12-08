@@ -13,6 +13,7 @@
 @custom-variant agent (&:where(:root:has(.agent-window) *));
 
 :root {
+  color-scheme: light;
   /* Easing. The built-in CSS curves are too weak to read as intentional, so
      onboarding motion uses --onboarding-ease-out for anything entering or
      exiting (starts fast, so the user sees movement at the moment they are
@@ -82,6 +83,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   /* Color tokens come from theme-tokens.css; only shadows live here. */
 
   /* Card depth shadows — softer for charcoal, with top highlight for premium depth */

@@ -56,7 +56,11 @@ export default function DictationTranslationSettings() {
             label={t("dictationTranslation.enabled")}
             description={t("dictationTranslation.enabledDescription")}
           >
-            <Toggle checked={useDictationTranslation} onChange={setUseDictationTranslation} />
+            <Toggle
+              ariaLabel={t("dictationTranslation.enabled")}
+              checked={useDictationTranslation}
+              onChange={setUseDictationTranslation}
+            />
           </SettingsRow>
         </SettingsPanelRow>
       </SettingsPanel>
@@ -70,6 +74,7 @@ export default function DictationTranslationSettings() {
                 description={t("dictationTranslation.sourceLanguageDescription")}
               >
                 <LanguageSelector
+                  ariaLabel={t("dictationTranslation.sourceLanguage")}
                   value={translationSourceLanguage}
                   onChange={setTranslationSourceLanguage}
                 />
@@ -104,7 +109,7 @@ export default function DictationTranslationSettings() {
                               onClick={() => setTranslationTargetLanguage(target)}
                               aria-pressed={isActive}
                               aria-label={t("dictationTranslation.activeTarget")}
-                              className="inline-flex items-center gap-1"
+                              className="inline-flex items-center gap-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid"
                             >
                               {flag && <span aria-hidden="true">{flag}</span>}
                               <span>{label}</span>
@@ -116,7 +121,7 @@ export default function DictationTranslationSettings() {
                                 aria-label={t("dictationTranslation.removeTarget", {
                                   language: label,
                                 })}
-                                className="rounded-full p-0.5 hover:text-red"
+                                className="rounded-full p-0.5 hover:text-red focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid"
                               >
                                 <X className="h-3 w-3" />
                               </button>
@@ -128,6 +133,7 @@ export default function DictationTranslationSettings() {
                   )}
                   {!atCap && (
                     <LanguageSelector
+                      ariaLabel={t("dictationTranslation.addTarget")}
                       value=""
                       onChange={addTarget}
                       options={availableOptions}
