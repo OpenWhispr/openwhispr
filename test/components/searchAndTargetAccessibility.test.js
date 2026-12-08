@@ -56,7 +56,7 @@ test("model search retains its announced Arrow/Enter target when a connection ch
   assert.ok(container.querySelector('button[aria-pressed="true"]'), container.innerHTML);
   assert.equal(container.querySelector('[role="option"] button'), null);
   for (const button of container.querySelectorAll("button[aria-pressed]")) {
-    assert.equal(button.tabIndex, 0);
+    assert.equal(button.tabIndex, -1, "the search field drives the list, so cards stay out of Tab");
     await React.act(async () => button.focus());
     assert.equal(dom.document.activeElement, button);
   }

@@ -272,6 +272,7 @@ export default function SearchableModelList({
                         isSelected={row.data.value === selectedModel}
                         onSelect={onModelSelect}
                         truncateDescription
+                        tabStop={false}
                       />
                     </div>
                   )}

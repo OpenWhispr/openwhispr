@@ -81,6 +81,8 @@ interface ReasoningModelSelectorProps {
   mode?: "cloud" | "local";
   modelNeeds?: readonly ModelCapability[];
   scope?: InferenceScope;
+  // The scope whose settings the pick is saved to, when the list isn't laid out for that scope.
+  selectionScope?: InferenceScope;
 }
 
 function GpuStatusBadge() {
@@ -381,6 +383,7 @@ export default function ReasoningModelSelector({
   mode,
   modelNeeds,
   scope,
+  selectionScope = scope,
 }: ReasoningModelSelectorProps) {
   const registryVersion = useRegistryVersion();
   const { t } = useTranslation();
@@ -814,7 +817,7 @@ export default function ReasoningModelSelector({
             onModelSelect={handleModelSelect}
             onProviderSelect={handleLocalProviderChange}
             modelType="llm"
-            selectionScope={scope}
+            selectionScope={selectionScope}
             colorScheme="purple"
           />
           <GpuStatusBadge />

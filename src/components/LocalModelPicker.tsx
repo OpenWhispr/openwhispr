@@ -138,6 +138,7 @@ export default function LocalModelPicker({
   const loadDownloadedModelsRequestRef = useRef(0);
   const loadedModelTypeRef = useRef<ModelType | null>(null);
   const dirtyRef = useRef(false);
+  const verifiedInventoryRef = useRef<Set<string> | null>(null);
   const visibleRef = useRef(visible);
   const onModelSelectRef = useRef(onModelSelect);
   const liveOwner = useRef(false);
@@ -227,6 +228,7 @@ export default function LocalModelPicker({
     return () => {
       // A late reply cannot validate an old selection or an unmounted picker.
       requests.current++;
+      loadedModelTypeRef.current = null;
     };
   }, [modelType]);
 
@@ -257,8 +259,16 @@ export default function LocalModelPicker({
     ) {
       return;
     }
-    onModelSelectRef.current("");
-  }, [downloadedModels, selectedModel, knownModelIds, scope]);
+    // The cached list may predate a download another surface just finished,
+    // so only a list read after the selection was found missing clears it.
+    if (verifiedInventoryRef.current === downloadedModels) {
+      onModelSelectRef.current("");
+      return;
+    }
+    void loadDownloadedModels().then((fresh) => {
+      if (fresh) verifiedInventoryRef.current = fresh;
+    });
+  }, [downloadedModels, selectedModel, knownModelIds, scope, loadDownloadedModels]);
 
   const handleDownloadComplete = useCallback(async () => {
     await refreshDownloadedModels();

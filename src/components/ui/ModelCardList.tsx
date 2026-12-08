@@ -59,6 +59,8 @@ interface ModelCardProps {
   // instead of sitting flush-right like short metadata.
   truncateDescription?: boolean;
   accessory?: ReactNode;
+  // A list driven from its search field keeps its cards out of the Tab order.
+  tabStop?: boolean;
   // Local model actions (optional - when provided, enables local model UI)
   onDownload?: (modelId: string) => void;
   onDelete?: (modelId: string) => void;
@@ -72,6 +74,7 @@ export function ModelCard({
   colorScheme = "purple",
   truncateDescription = false,
   accessory,
+  tabStop = true,
   onDownload,
   onDelete,
   onCancelDownload,
@@ -124,7 +127,7 @@ export function ModelCard({
           : isLegacy || isBlocked
             ? LEGACY_CARD_CLASS
             : styles.default
-      } ${isSelectable ? "cursor-pointer" : ""}`}
+      }`}
     >
       <button
         type="button"
@@ -133,7 +136,10 @@ export function ModelCard({
         aria-disabled={isLegacy || isBlocked || undefined}
         disabled={isLocalMode && !isDownloaded}
         onClick={handleCardClick}
-        className="absolute inset-0 w-full rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-solid"
+        tabIndex={tabStop ? undefined : -1}
+        className={`absolute inset-0 w-full rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-solid ${
+          isSelectable ? "" : "cursor-default!"
+        }`}
       />
       <div className="flex items-center gap-1.5 pointer-events-none">
         <div

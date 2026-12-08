@@ -87,7 +87,11 @@ test("remote catalogs reject ABA/key/refresh races, honor H1/M6, keep drafts and
   await refresh();
   assert.equal(pending.length, 6);
   await finish(4, ["older-refresh"]);
-  assert.deepEqual(seen.options, []);
+  assert.equal(
+    seen.options[0].value,
+    "current-a",
+    "a key saved for the same address keeps its list until the reload answers"
+  );
   await finish(5, ["new-1", "new-2", "new-3"]);
   await React.act(async () => pending[3].reject(new Error("old credential failure")));
   assert.equal(seen.renderedList, "search");
@@ -101,10 +105,11 @@ test("remote catalogs reject ABA/key/refresh races, honor H1/M6, keep drafts and
   await finish(6, ["new-1", "new-2", "new-3"]);
   assert.equal(seen.search.draft, "kept search");
 
-  // M6: changing owner to an empty/small catalog drops SearchableModelList instead of latching it.
+  // M6: a key change keeps the list and its search until the reload answers; the small
+  // replacement then drops SearchableModelList instead of latching it.
   await change({ apiKey: "fake-three" });
-  assert.equal(seen.renderedList, "cards", "M6: empty pending catalog does not show search list");
-  assert.deepEqual(seen.options, []);
+  assert.equal(seen.renderedList, "search");
+  assert.equal(seen.search.draft, "kept search");
   await finish(7, ["replacement"]);
   assert.equal(
     seen.renderedList,

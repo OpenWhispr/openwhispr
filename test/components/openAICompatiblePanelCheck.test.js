@@ -426,3 +426,35 @@ test("typing, clearing, or holding a refused OpenRouter key never blanks the loa
   assert.deepEqual(listedIds(), [HAIKU], "clearing draft input keeps loaded models visible");
   assert.equal(hasNoModelsBanner(), false);
 });
+
+test("a key saved for a server keeps its loaded list on screen while the list reloads", async (t) => {
+  const saved = [];
+  let fetches = 0;
+  let finishReload;
+  const fetch = (...args) => {
+    if (++fetches === 1) return modelList(...args);
+    return new Promise((resolve) => {
+      finishReload = () => resolve(respond(200, { data: [{ id: "llama-new" }] })());
+    });
+  };
+  const panel = await mount(t, { props: savingKey(saved), fetch });
+  await panel.wait(0);
+  await panel.answer({ success: true });
+  const listedIds = () =>
+    panel
+      .find((node) => Array.isArray(node.props?.models))[0]
+      .props.models.map((option) => option.value);
+  assert.deepEqual(listedIds(), ["llama-test"]);
+
+  await panel.type(OPTIONAL_KEY, "sk-server");
+  await panel.blur(OPTIONAL_KEY);
+  await panel.wait(0);
+  await panel.answer({ success: true });
+  assert.deepEqual(saved, ["sk-server"]);
+  assert.equal(fetches, 2, "the list is asked for again with the saved key");
+  assert.deepEqual(listedIds(), ["llama-test"], "the loaded list stays until the reload answers");
+
+  finishReload();
+  await panel.wait(0);
+  assert.deepEqual(listedIds(), ["llama-new"]);
+});

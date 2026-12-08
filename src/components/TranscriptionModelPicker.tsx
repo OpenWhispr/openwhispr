@@ -241,7 +241,7 @@ function LocalModelCard({
       }
       className={`relative w-full text-start overflow-hidden rounded-md border transition-colors duration-200 group ${
         isSelected ? cardStyles.modelCard.selected : cardStyles.modelCard.default
-      } ${isDownloaded && !isSelected && !policyBlocked && !unavailable ? "cursor-pointer" : ""}`}
+      }`}
     >
       <button
         type="button"
@@ -250,7 +250,9 @@ function LocalModelCard({
         aria-disabled={policyBlocked || unavailable || undefined}
         disabled={!isDownloaded}
         onClick={handleClick}
-        className="absolute inset-0 w-full rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-solid"
+        className={`absolute inset-0 w-full rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-solid ${
+          isDownloaded && !isSelected && !policyBlocked && !unavailable ? "" : "cursor-default!"
+        }`}
       />
       <div className="flex items-center gap-1.5 p-2 pointer-events-none">
         <div className="shrink-0">

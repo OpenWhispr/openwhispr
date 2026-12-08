@@ -76,10 +76,11 @@ export default function OpenAICompatiblePanel({
   const draftBase = draft ?? baseUrl;
   const [catalog, setCatalog] = useState<{
     owner: string;
+    endpoint: string;
     options: ModelOption[];
     loading: boolean;
     error: { key: string } | { message: string } | null;
-  }>({ owner: "", options: [], loading: false, error: null });
+  }>({ owner: "", endpoint: "", options: [], loading: false, error: null });
   const requestRef = useRef(0);
   const activeRequestRef = useRef<{ owner: string; controller: AbortController } | null>(null);
   const liveRef = useRef(false);
@@ -110,7 +111,10 @@ export default function OpenAICompatiblePanel({
   const committedKey = savedApiKey.trim();
   // Memory-only ownership; bound to the committed key so live/refused drafts never blank models.
   const owner = JSON.stringify([normalizedBase, committedKey, lockedBaseUrl]);
-  const modelOptions = catalog.owner === owner ? catalog.options : EMPTY_MODEL_OPTIONS;
+  // A key saved for the same address keeps its list on screen (and the search typed into it)
+  // until the reload answers.
+  const endpoint = JSON.stringify([normalizedBase, lockedBaseUrl]);
+  const modelOptions = catalog.endpoint === endpoint ? catalog.options : EMPTY_MODEL_OPTIONS;
   const modelsLoading = catalog.owner === owner && catalog.loading;
   const modelsError =
     catalog.owner === owner && catalog.error
@@ -169,6 +173,7 @@ export default function OpenAICompatiblePanel({
       if (!liveRef.current) return;
       const normalized = normalizeBaseUrl(baseOverride);
       const requestOwner = JSON.stringify([normalized, committedKey, lockedBaseUrl]);
+      const requestEndpoint = JSON.stringify([normalized, lockedBaseUrl]);
       activeRequestRef.current?.controller.abort();
       completedOwnerRef.current = null;
       const request = ++requestRef.current;
@@ -177,7 +182,8 @@ export default function OpenAICompatiblePanel({
       activeRequestRef.current = { owner: requestOwner, controller };
       setCatalog((previous) => ({
         owner: requestOwner,
-        options: previous.owner === requestOwner ? previous.options : [],
+        endpoint: requestEndpoint,
+        options: previous.endpoint === requestEndpoint ? previous.options : [],
         loading: !!normalized,
         error: null,
       }));
@@ -190,6 +196,7 @@ export default function OpenAICompatiblePanel({
       if (invalidKey) {
         setCatalog({
           owner: requestOwner,
+          endpoint: requestEndpoint,
           options: [],
           loading: false,
           error: { key: invalidKey },
@@ -280,7 +287,13 @@ export default function OpenAICompatiblePanel({
         if (!isCurrent()) return;
         const resolvedOwner = JSON.stringify([resolvedBase, committedKey, lockedBaseUrl]);
         completedOwnerRef.current = resolvedOwner;
-        setCatalog({ owner: resolvedOwner, options: mapped, loading: false, error: null });
+        setCatalog({
+          owner: resolvedOwner,
+          endpoint: JSON.stringify([resolvedBase, lockedBaseUrl]),
+          options: mapped,
+          loading: false,
+          error: null,
+        });
         // Discovery never clears a manually entered model ID or endpoint draft.
         if (resolvedBase !== normalized) {
           activeRequestRef.current = { owner: resolvedOwner, controller };
@@ -291,6 +304,7 @@ export default function OpenAICompatiblePanel({
         const message = error instanceof Error ? error.message : "";
         setCatalog({
           owner: requestOwner,
+          endpoint: requestEndpoint,
           options: [],
           loading: false,
           error:
