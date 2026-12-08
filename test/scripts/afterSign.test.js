@@ -68,15 +68,39 @@ test("signs unsigned native modules and preserves valid Microsoft signatures", a
 
   await signWindowsNativeModules(context);
 
-  assert.deepEqual(signed, [
-    path.join("resources", "app.asar.unpacked", "better_sqlite3.node"),
-    path.join("resources", "bin", "ow-onnxrt.dll"),
-    path.join("resources", "bin", "other.dll"),
-  ]);
+  // First unsigned module primes electron-builder's signer; remaining modules
+  // are batch-signed in a single Invoke-TrustedSigning PowerShell call.
+  assert.deepEqual(signed, [path.join("resources", "app.asar.unpacked", "better_sqlite3.node")]);
+  assert.equal(commands.length, 2);
   assert.match(commands[0], /fixture''s unpacked app/);
   assert.match(commands[0], /\$extensions = '\.dll', '\.node';/);
   assert.match(commands[0], /verify \/pa \/tw /);
+  assert.match(commands[1], /Invoke-TrustedSigning/);
+  assert.match(commands[1], /ow-onnxrt\.dll/);
+  assert.match(commands[1], /other\.dll/);
+  assert.doesNotMatch(commands[1], /DirectML\.dll|already-signed\.dll|better_sqlite3\.node/);
   assert.equal(config.win.signExts, undefined);
+});
+
+test("falls back to sequential signIf when Azure Trusted Signing is not configured", async () => {
+  const { signWindowsNativeModules } = require("../../scripts/lib/windows-signatures");
+  const { context, signed, commands } = buildContext([
+    { file: "resources\\app.asar.unpacked\\better_sqlite3.node", error: "No signature found" },
+    { file: "resources\\bin\\ow-onnxrt.dll", error: "Hash mismatch" },
+  ]);
+  context.packager.platformSpecificBuildOptions = {
+    ...config.win,
+    azureSignOptions: null,
+    signtoolOptions: { publisherName: appPublisher },
+  };
+
+  await signWindowsNativeModules(context);
+
+  assert.deepEqual(signed, [
+    path.join("resources", "app.asar.unpacked", "better_sqlite3.node"),
+    path.join("resources", "bin", "ow-onnxrt.dll"),
+  ]);
+  assert.equal(commands.length, 1);
 });
 
 // The files afterPack checks for in a packaged Windows app
