@@ -5304,7 +5304,53 @@
         "signoffTrigger": "Grußformel",
         "signoffText": "Viele Grüße, Alex · alex@example.com"
       },
-      "addPlaceholder": "Auslöser-Phrase hinzufügen – „mein Kalender“, „mein LinkedIn“"
+      "addPlaceholder": "Auslöser-Phrase hinzufügen – „mein Kalender“, „mein LinkedIn“",
+      "whenISay": "Wenn ich sage",
+      "insertTextLabel": "Text einfügen",
+      "slashHint": "Tippe / für eine Variable",
+      "previewLabel": "Live-Vorschau",
+      "variablesCount_one": "{{count}} Variable",
+      "variablesCount_other": "{{count}} Variablen",
+      "variables": {
+        "buttonLabel": "Variable",
+        "insertButton": "Variable einfügen",
+        "searchPlaceholder": "Variablen durchsuchen…",
+        "noResults": "Keine passenden Variablen",
+        "emptyClipboard": "Zwischenablage ist leer",
+        "signInToFill": "Zum Ausfüllen anmelden",
+        "categories": {
+          "context": "Kontext",
+          "datetime": "Datum & Uhrzeit",
+          "profile": "Dein Profil"
+        },
+        "items": {
+          "clipboard": "Zwischenablage",
+          "date": "Heutiges Datum",
+          "date_iso": "ISO-Datum",
+          "date_long": "Langes Datum",
+          "time": "Aktuelle Uhrzeit",
+          "datetime": "Datum & Uhrzeit",
+          "weekday": "Wochentag",
+          "timezone": "Zeitzone",
+          "name": "Dein Name",
+          "first_name": "Vorname",
+          "email": "Deine E-Mail"
+        }
+      },
+      "presets": {
+        "label": "Vorlage testen",
+        "signoffLabel": "E-Mail-Grußformel",
+        "signoffTrigger": "Grußformel",
+        "signoffGreeting": "Viele Grüße,",
+        "referralLabel": "Empfehlungslink",
+        "referralTrigger": "OpenWhispr teilen",
+        "referralReplacement": "Probier OpenWhispr aus — mit meinem Link bekommst du einen Monat gratis: {{link}}",
+        "quickLinkLabel": "Schnelllink",
+        "quickLinkTrigger": "Link teilen",
+        "quickLinkPrefix": "Schau dir das mal an:"
+      },
+      "search": "Snippets durchsuchen",
+      "searchPlaceholder": "Snippets durchsuchen…"
     },
     "emptyTitle": "Füge Wörter zu deinem Wörterbuch hinzu",
     "emptyDescription": "Füge Wörter hinzu, die {{agentName}} immer richtig erkennen soll: Namen, Tools, Abkürzungen.",

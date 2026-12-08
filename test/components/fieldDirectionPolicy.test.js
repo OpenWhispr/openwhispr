@@ -64,13 +64,14 @@ const EXPECTED_SHARED_FIELD_DIRECTIONS = {
   "src/components/EnterpriseProviderConfig.tsx": ["ltr", "ltr", "ltr", "ltr", "ltr"],
   "src/components/ForgotPasswordView.tsx": ["ltr"],
   "src/components/LeaderboardSection.tsx": ["ltr"],
-  "src/components/SnippetsView.tsx": ["auto", "auto", "auto", "auto"],
+  "src/components/SnippetsView.tsx": ["auto", "auto", "auto"],
   // A typed answer in any script; an API key, always LTR.
   // A Salesforce sign-in host is always written left to right.
   "src/components/connectors/ConnectorLoginRow.tsx": ["ltr"],
   "src/components/dictionary/DictionaryAddField.tsx": ["auto"],
   "src/components/dictionary/DictionaryToolbar.tsx": ["auto"],
   "src/components/dictionary/DictionaryWordList.tsx": ["auto"],
+  "src/components/dictionary/SnippetsToolbar.tsx": ["auto"],
   "src/components/notes/ActionManagerDialog.tsx": ["auto", "auto", "auto"],
   "src/components/notes/DeleteSpaceDialog.tsx": ["auto"],
   "src/components/notes/FolderNotesPopover.tsx": ["auto"],

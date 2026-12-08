@@ -4729,7 +4729,54 @@
         "signoffTrigger": "Firma",
         "signoffText": "Saluti, Alex · alex@example.com"
       },
-      "addPlaceholder": "Aggiungi una frase trigger: \"mio calendario\", \"il mio LinkedIn\""
+      "addPlaceholder": "Aggiungi una frase trigger: \"mio calendario\", \"il mio LinkedIn\"",
+      "whenISay": "Quando dico",
+      "insertTextLabel": "Inserisci testo",
+      "slashHint": "Digita / per inserire una variabile",
+      "previewLabel": "Anteprima dal vivo",
+      "variablesCount_one": "{{count}} variabile",
+      "variablesCount_other": "{{count}} variabili",
+      "variables": {
+        "buttonLabel": "Variabile",
+        "insertButton": "Inserisci variabile",
+        "searchPlaceholder": "Cerca variabili…",
+        "noResults": "Nessuna variabile trovata",
+        "emptyClipboard": "Gli appunti sono vuoti",
+        "signInToFill": "Accedi per compilare",
+        "categories": {
+          "context": "Contesto",
+          "datetime": "Data e ora",
+          "profile": "Il tuo profilo"
+        },
+        "items": {
+          "clipboard": "Appunti",
+          "date": "Data di oggi",
+          "date_iso": "Data ISO",
+          "date_long": "Data estesa",
+          "time": "Ora attuale",
+          "datetime": "Data e ora",
+          "weekday": "Giorno della settimana",
+          "timezone": "Fuso orario",
+          "name": "Il tuo nome",
+          "first_name": "Nome",
+          "email": "La tua email"
+        }
+      },
+      "presets": {
+        "label": "Prova un modello",
+        "signoffLabel": "Firma email",
+        "signoffTrigger": "Firma",
+        "signoffGreeting": "Un saluto,",
+        "referralLabel": "Link di invito",
+        "referralTrigger": "Condividi OpenWhispr",
+        "referralReplacement": "Prova OpenWhispr — avrai un mese gratis con il mio link: {{link}}",
+        "quickLinkLabel": "Link rapido",
+        "quickLinkTrigger": "Condividi link",
+        "quickLinkPrefix": "Dai un'occhiata a questo:"
+      },
+      "variablesCount_many": "{{count}} variabili",
+      "search": "Cerca snippet",
+      "searchPlaceholder": "Cerca snippet…"
     },
     "emptyTitle": "Aggiungi parole al tuo dizionario",
     "emptyDescription": "Aggiungi le parole che {{agentName}} deve sempre riconoscere: nomi, strumenti, acronimi.",

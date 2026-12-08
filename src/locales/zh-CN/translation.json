@@ -4726,7 +4726,53 @@
         "signoffTrigger": "签名",
         "signoffText": "祝好，Alex · alex@example.com"
       },
-      "addPlaceholder": "添加触发词——“我的日程链接”“签名”"
+      "addPlaceholder": "添加触发词——“我的日程链接”“签名”",
+      "whenISay": "当我说出",
+      "insertTextLabel": "插入文本",
+      "slashHint": "输入 / 插入变量",
+      "previewLabel": "实时预览",
+      "variablesCount_other": "{{count}} 个变量",
+      "variables": {
+        "buttonLabel": "变量",
+        "insertButton": "插入变量",
+        "searchPlaceholder": "搜索变量…",
+        "noResults": "没有匹配的变量",
+        "emptyClipboard": "剪贴板为空",
+        "signInToFill": "登录后自动填充",
+        "categories": {
+          "context": "上下文",
+          "datetime": "日期和时间",
+          "profile": "个人资料"
+        },
+        "items": {
+          "clipboard": "剪贴板",
+          "date": "今天日期",
+          "date_iso": "ISO 日期",
+          "date_long": "完整日期",
+          "time": "当前时间",
+          "datetime": "日期和时间",
+          "weekday": "星期几",
+          "timezone": "时区",
+          "name": "你的姓名",
+          "first_name": "名字",
+          "email": "你的邮箱"
+        }
+      },
+      "presets": {
+        "label": "试试预设",
+        "signoffLabel": "邮件落款",
+        "signoffTrigger": "邮件落款",
+        "signoffGreeting": "祝好，",
+        "referralLabel": "推荐链接",
+        "referralTrigger": "分享 OpenWhispr",
+        "referralReplacement": "试试 OpenWhispr — 通过我的链接可免费获得一个月：{{link}}",
+        "quickLinkLabel": "快捷链接",
+        "quickLinkTrigger": "分享链接",
+        "quickLinkPrefix": "看看这个："
+      },
+      "search": "搜索片段",
+      "searchPlaceholder": "搜索片段…",
+      "variablesCount_one": "{{count}} 个变量"
     },
     "emptyTitle": "向词典添加词语",
     "emptyDescription": "添加希望{{agentName}}始终识别正确的词：名字、工具、缩写。",

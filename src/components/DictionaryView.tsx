@@ -36,6 +36,7 @@ import SnippetsView from "./SnippetsView";
 import DictionaryEmptyIllustration from "./DictionaryEmptyIllustration";
 import { DictionaryListPicker } from "./dictionary/DictionaryListPicker";
 import { DictionaryToolbar } from "./dictionary/DictionaryToolbar";
+import { SnippetsToolbar } from "./dictionary/SnippetsToolbar";
 import {
   DictionaryAddField,
   type AddTarget,
@@ -222,6 +223,8 @@ function DictionaryPage({
   const [tab, setTab] = useState("dictionary");
   const [list, setList] = useState<ListKey>(requestedList ?? "all");
   const [search, setSearch] = useState("");
+  const [snippetSearch, setSnippetSearch] = useState("");
+  const [createSnippetRequest, setCreateSnippetRequest] = useState(0);
   const [sort, setSort] = useState<SortKey>(readSort);
   const [rememberedTarget, setRememberedTarget] = useState<RememberedTarget | undefined>(
     readRememberedTarget
@@ -933,6 +936,13 @@ function DictionaryPage({
             onSync={() => void actions.sync()}
           />
         )}
+        {tab === "snippets" && snippets.length > 0 && (
+          <SnippetsToolbar
+            search={snippetSearch}
+            onSearchChange={setSnippetSearch}
+            onNewSnippet={() => setCreateSnippetRequest((count) => count + 1)}
+          />
+        )}
       </div>
 
       <TabsContent
@@ -1113,7 +1123,7 @@ function DictionaryPage({
       </TabsContent>
 
       <TabsContent value="snippets" className="flex-1 min-h-0 mt-0 overflow-y-auto">
-        <SnippetsView />
+        <SnippetsView search={snippetSearch} createRequest={createSnippetRequest} />
       </TabsContent>
     </Tabs>
   );

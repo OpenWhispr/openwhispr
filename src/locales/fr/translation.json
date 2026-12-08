@@ -5313,7 +5313,54 @@
         "signoffTrigger": "Signature",
         "signoffText": "Cordialement, Alex · alex@example.com"
       },
-      "addPlaceholder": "Ajoutez une phrase déclencheur — « mon agenda », « mon LinkedIn »"
+      "addPlaceholder": "Ajoutez une phrase déclencheur — « mon agenda », « mon LinkedIn »",
+      "whenISay": "Quand je dis",
+      "insertTextLabel": "Insérer le texte",
+      "slashHint": "Tapez / pour insérer une variable",
+      "previewLabel": "Aperçu en direct",
+      "variablesCount_one": "{{count}} variable",
+      "variablesCount_other": "{{count}} variables",
+      "variables": {
+        "buttonLabel": "Variable",
+        "insertButton": "Insérer une variable",
+        "searchPlaceholder": "Rechercher des variables…",
+        "noResults": "Aucune variable correspondante",
+        "emptyClipboard": "Le presse-papiers est vide",
+        "signInToFill": "Connectez-vous pour remplir",
+        "categories": {
+          "context": "Contexte",
+          "datetime": "Date et heure",
+          "profile": "Votre profil"
+        },
+        "items": {
+          "clipboard": "Presse-papiers",
+          "date": "Date du jour",
+          "date_iso": "Date ISO",
+          "date_long": "Date longue",
+          "time": "Heure actuelle",
+          "datetime": "Date et heure",
+          "weekday": "Jour de la semaine",
+          "timezone": "Fuseau horaire",
+          "name": "Votre nom",
+          "first_name": "Prénom",
+          "email": "Votre e-mail"
+        }
+      },
+      "presets": {
+        "label": "Essayer un modèle",
+        "signoffLabel": "Signature d'e-mail",
+        "signoffTrigger": "Signature",
+        "signoffGreeting": "Bien cordialement,",
+        "referralLabel": "Lien de parrainage",
+        "referralTrigger": "Partager OpenWhispr",
+        "referralReplacement": "Essaie OpenWhispr — tu auras un mois gratuit avec mon lien : {{link}}",
+        "quickLinkLabel": "Lien rapide",
+        "quickLinkTrigger": "Partager le lien",
+        "quickLinkPrefix": "Regarde ça :"
+      },
+      "variablesCount_many": "{{count}} variables",
+      "search": "Rechercher des extraits",
+      "searchPlaceholder": "Rechercher des extraits…"
     },
     "emptyTitle": "Ajoutez des mots à votre dictionnaire",
     "emptyDescription": "Ajoutez les mots que {{agentName}} doit toujours reconnaître : noms, outils, acronymes.",

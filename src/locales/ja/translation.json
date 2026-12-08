@@ -4654,7 +4654,53 @@
         "signoffTrigger": "署名",
         "signoffText": "よろしくお願いします。Alex · alex@example.com"
       },
-      "addPlaceholder": "トリガーフレーズを追加 — 「カレンダーリンク」「署名」など"
+      "addPlaceholder": "トリガーフレーズを追加 — 「カレンダーリンク」「署名」など",
+      "whenISay": "こう話したとき",
+      "insertTextLabel": "挿入するテキスト",
+      "slashHint": "/ を入力して変数を挿入",
+      "previewLabel": "ライブプレビュー",
+      "variablesCount_other": "{{count}} 個の変数",
+      "variables": {
+        "buttonLabel": "変数",
+        "insertButton": "変数を挿入",
+        "searchPlaceholder": "変数を検索…",
+        "noResults": "一致する変数がありません",
+        "emptyClipboard": "クリップボードは空です",
+        "signInToFill": "サインインして自動入力",
+        "categories": {
+          "context": "コンテキスト",
+          "datetime": "日付と時刻",
+          "profile": "プロフィール"
+        },
+        "items": {
+          "clipboard": "クリップボード",
+          "date": "今日の日付",
+          "date_iso": "ISO 日付",
+          "date_long": "長い日付",
+          "time": "現在時刻",
+          "datetime": "日付と時刻",
+          "weekday": "曜日",
+          "timezone": "タイムゾーン",
+          "name": "氏名",
+          "first_name": "下の名前",
+          "email": "メールアドレス"
+        }
+      },
+      "presets": {
+        "label": "プリセットを試す",
+        "signoffLabel": "メール署名",
+        "signoffTrigger": "署名",
+        "signoffGreeting": "よろしくお願いいたします。",
+        "referralLabel": "紹介リンク",
+        "referralTrigger": "OpenWhispr を共有",
+        "referralReplacement": "OpenWhispr を試してみてください。こちらのリンクから1か月無料で使えます: {{link}}",
+        "quickLinkLabel": "クイックリンク",
+        "quickLinkTrigger": "リンクを共有",
+        "quickLinkPrefix": "こちらをご確認ください:"
+      },
+      "search": "スニペットを検索",
+      "searchPlaceholder": "スニペットを検索…",
+      "variablesCount_one": "{{count}} 個の変数"
     },
     "emptyTitle": "辞書に単語を追加しましょう",
     "emptyDescription": "{{agentName}}に正しく認識してほしい言葉を追加しましょう。名前、ツール、略語など。",

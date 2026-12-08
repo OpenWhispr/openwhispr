@@ -4726,7 +4726,53 @@
         "signoffTrigger": "簽名",
         "signoffText": "祝好，Alex · alex@example.com"
       },
-      "addPlaceholder": "新增觸發詞——「我的行事曆連結」「簽名」"
+      "addPlaceholder": "新增觸發詞——「我的行事曆連結」「簽名」",
+      "whenISay": "當我說出",
+      "insertTextLabel": "插入文字",
+      "slashHint": "輸入 / 插入變數",
+      "previewLabel": "即時預覽",
+      "variablesCount_other": "{{count}} 個變數",
+      "variables": {
+        "buttonLabel": "變數",
+        "insertButton": "插入變數",
+        "searchPlaceholder": "搜尋變數…",
+        "noResults": "找不到符合的變數",
+        "emptyClipboard": "剪貼簿是空的",
+        "signInToFill": "登入後自動填入",
+        "categories": {
+          "context": "情境",
+          "datetime": "日期與時間",
+          "profile": "個人檔案"
+        },
+        "items": {
+          "clipboard": "剪貼簿",
+          "date": "今天日期",
+          "date_iso": "ISO 日期",
+          "date_long": "完整日期",
+          "time": "目前時間",
+          "datetime": "日期與時間",
+          "weekday": "星期幾",
+          "timezone": "時區",
+          "name": "你的姓名",
+          "first_name": "名字",
+          "email": "你的電子郵件"
+        }
+      },
+      "presets": {
+        "label": "試試預設",
+        "signoffLabel": "郵件結尾",
+        "signoffTrigger": "郵件結尾",
+        "signoffGreeting": "祝好，",
+        "referralLabel": "推薦連結",
+        "referralTrigger": "分享 OpenWhispr",
+        "referralReplacement": "試試 OpenWhispr — 透過我的連結可免費獲得一個月：{{link}}",
+        "quickLinkLabel": "快速連結",
+        "quickLinkTrigger": "分享連結",
+        "quickLinkPrefix": "看看這個："
+      },
+      "search": "搜尋片段",
+      "searchPlaceholder": "搜尋片段…",
+      "variablesCount_one": "{{count}} 個變數"
     },
     "emptyTitle": "將詞語加入字典",
     "emptyDescription": "新增希望{{agentName}}始終辨識正確的詞：名字、工具、縮寫。",
