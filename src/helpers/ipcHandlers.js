@@ -1285,7 +1285,7 @@ class IPCHandlers {
             localLlmManager.serverManager.modelPath
           ),
       ],
-    ];
+    ].filter(([, server]) => Boolean(server));
     this._localModelPolicy = createLocalModelPolicyGate({
       getPolicy: (options) =>
         this.refreshEffectivePolicy?.(undefined, options) ?? { success: false },
@@ -1327,7 +1327,7 @@ class IPCHandlers {
       localLlmManager,
       ...localServers.map(([, server]) => server),
     ]) {
-      manager.localModelPolicy = this._localModelPolicy;
+      if (manager) manager.localModelPolicy = this._localModelPolicy;
     }
     const samePath = (actual, expected) =>
       typeof actual === "string" && path.resolve(actual) === path.resolve(expected);
