@@ -13155,7 +13155,6 @@ class IPCHandlers {
       const chunk = describeLocalChunk(taken.entries);
       if (!chunk) return;
       const pcm24k = chunk.pcm;
-      const chunkStartedAt = chunk.startAt;
       const chunkDurationMs = bytesToMs(pcm24k.length);
 
       const pcm16k = downsample24kTo16k(pcm24k);
@@ -13275,7 +13274,7 @@ class IPCHandlers {
             timestamp: segTimestamp,
             timestampIsSpeechStart,
             endTimestamp,
-          } of toLocalMeetingSegments(result, chunkStartedAt, chunkDurationMs, chunk)) {
+          } of toLocalMeetingSegments(result, taken.entries, chunk)) {
             if (
               source === "mic" &&
               shouldSkipDuplicateMicSegment(text, segTimestamp, micSuppression)

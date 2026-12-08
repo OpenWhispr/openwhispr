@@ -25,6 +25,7 @@ const pcm = (...parts) => {
   return Buffer.concat(buffers);
 };
 const SPEECH = 0.3;
+const chunkAt = (startAt, ms) => [{ buffer: pcm([ms, 0]), startAt }];
 const cutMs = (buffer, options) => {
   const cut = findLocalChunkCut(buffer, options);
   return cut == null ? null : bytesToMs(cut);
@@ -90,7 +91,7 @@ test("whisper segments each start at their own capture time", () => {
       { start: 4.9, end: 5.0, text: " " },
     ],
   };
-  assert.deepEqual(toLocalMeetingSegments(result, 10_000, 6000), [
+  assert.deepEqual(toLocalMeetingSegments(result, chunkAt(10_000, 6000)), [
     {
       text: "Hallo zusammen.",
       timestamp: 10_400,
@@ -114,7 +115,7 @@ test("a segment end past the chunk is clamped, and an end before the start is dr
       { start: 2, end: 2, text: "b" },
     ],
   };
-  assert.deepEqual(toLocalMeetingSegments(result, 1000, 5000), [
+  assert.deepEqual(toLocalMeetingSegments(result, chunkAt(1000, 5000)), [
     { text: "a", timestamp: 2000, timestampIsSpeechStart: true, endTimestamp: 6000 },
     { text: "b", timestamp: 3000, timestampIsSpeechStart: true },
   ]);
@@ -128,17 +129,17 @@ test("a segment offset outside the chunk is clamped to it", () => {
       { start: 30, text: "y" },
     ],
   };
-  assert.deepEqual(toLocalMeetingSegments(result, 1000, 5000), [
+  assert.deepEqual(toLocalMeetingSegments(result, chunkAt(1000, 5000)), [
     { text: "x", timestamp: 1000, timestampIsSpeechStart: true },
     { text: "y", timestamp: 6000, timestampIsSpeechStart: true },
   ]);
 });
 
 test("a result without segments stays one row at the chunk start", () => {
-  assert.deepEqual(toLocalMeetingSegments({ text: " nur Text " }, 5000, 4000), [
+  assert.deepEqual(toLocalMeetingSegments({ text: " nur Text " }, chunkAt(5000, 4000)), [
     { text: "nur Text", timestamp: 5000, timestampIsSpeechStart: false },
   ]);
-  assert.deepEqual(toLocalMeetingSegments({ text: "  " }, 5000, 4000), []);
+  assert.deepEqual(toLocalMeetingSegments({ text: "  " }, chunkAt(5000, 4000)), []);
 });
 
 test("what stays buffered after a cut keeps its capture time", () => {
@@ -154,4 +155,23 @@ test("what stays buffered after a cut keeps its capture time", () => {
   assert.equal(bytes(taken) + bytes(rest), 25 * 48000);
   assert.ok(bytes(taken) > 0 && bytes(taken) <= 20 * 48000);
   assert.equal(rest[0].startAt, bytes(taken) / 48);
+});
+
+test("segments keep their capture time across a gap between buffers", () => {
+  // 2 s captured at 1.0 s, then nothing for a minute, then 3 s more.
+  const entries = [...chunkAt(1000, 2000), ...chunkAt(63_000, 3000)];
+  const result = {
+    text: "vorher nachher",
+    segments: [
+      { start: 0.5, end: 2, text: "vorher" },
+      { start: 2, end: 4, text: "nachher" },
+    ],
+  };
+  assert.deepEqual(
+    toLocalMeetingSegments(result, entries).map((row) => [row.timestamp, row.endTimestamp]),
+    [
+      [1500, 3000],
+      [63_000, 65_000],
+    ]
+  );
 });

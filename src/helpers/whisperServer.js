@@ -363,8 +363,10 @@ const srtSeconds = (value) => {
 };
 
 // Turns whisper-server's srt output into the json shape with per-segment times
-// (seconds from the audio start). Silence comes back as an empty body.
+// (seconds from the audio start). Silence comes back as an empty body. A JSON
+// body (an error, or a server that ignores the format) is passed on as it is.
 function parseSrtResponse(data) {
+  if (String(data).trimStart().startsWith("{")) return JSON.parse(data);
   const segments = [];
   for (const block of String(data)
     .replace(/\r/g, "")
