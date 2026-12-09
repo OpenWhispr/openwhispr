@@ -128,8 +128,8 @@ extension DirectDictationTests {
     let envPeak = envelopedWord.representativePeakSample()
     expect(envPeak > 3_500 && envPeak < 5_000, true, "Hann-enveloped 160 ms word measures near vowel peak")
 
-    // A short word whose peak lasts under 80 ms is measured at that peak, not at the level it
-    // sustains: a lower reading over-boosts the word into clipping.
+    // A 100 ms word is measured within its 3 dB of headroom (here its second-loudest frame), not
+    // at the level it sustains: that reading over-boosts the word into clipping.
     var peakyWord = SpeechActivityMeter()
     peakyWord.add(pcm(seconds: 0.5, amplitude: 0))
     let peakySamples = Int(0.1 * 16_000)
@@ -142,7 +142,7 @@ extension DirectDictationTests {
     peakyWord.add(peakyPcm)
     peakyWord.add(pcm(seconds: 0.5, amplitude: 0))
     let peakyPeak = peakyWord.representativePeakSample()
-    expect(peakyPeak > 1_500 && peakyPeak < 2_000, true, "100 ms peaky word measures near its peak")
+    expect(peakyPeak, 1_769, "100 ms peaky word measures near its 1963 peak")
 
     // Boundary taps around digital silence return 0 peak so gain stays at 1x instead of boosting silence.
     var tapsOnly = SpeechActivityMeter()

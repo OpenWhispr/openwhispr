@@ -1259,6 +1259,26 @@ extension DirectDictationTests {
       expect(recovered.dictation.isEligible, true, "stuck confirm after a good start: path stays on")
     }
 
+    // A stuck confirm older than the refusal window doesn't count against a later one, and
+    // cancels and quick confirms in between change nothing.
+    do {
+      let stale = Harness()
+      defer { stale.cleanup() }
+      stale.dictation.start()
+      stale.scheduler.advance(seconds: 1.2)
+      stale.dictation.confirm()
+      stale.scheduler.advance(seconds: 2)
+      stale.dictation.start()
+      stale.scheduler.advance(seconds: 1.2)
+      stale.dictation.cancel()
+      stale.scheduler.advance(seconds: 6 * 60)
+      stale.dictation.start()
+      stale.scheduler.advance(seconds: 1.2)
+      stale.dictation.confirm()
+      expect(stale.state, .failed(.noSpeech), "stuck confirm after the refusal window: no speech")
+      expect(stale.dictation.isEligible, true, "stuck confirm after the refusal window: path stays on")
+    }
+
     // Assistant turns in .starting follow the same rule: .noSpeech either way, with a reset from 700 ms.
     do {
       let quickAssistant = Harness()

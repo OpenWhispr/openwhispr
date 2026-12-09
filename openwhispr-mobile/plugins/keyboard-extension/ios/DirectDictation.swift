@@ -104,8 +104,8 @@ final class DirectDictation {
   /// True while `.starting` is waiting on a Bluetooth audio route (AirPods / HFP), which can take
   /// ~1.5-2 s to connect before the headset mic transmits audio.
   private(set) var isStartingOverBluetooth = false
-  /// Confirms in a row that found the start stuck, back to 0 once a capture starts.
-  private var stuckStartConfirms = 0
+  /// When a confirm last found the start stuck, cleared once a capture starts.
+  private var lastStuckConfirmAtMs: Int64?
 
   private(set) var state: DirectDictationState = .idle {
     didSet {
@@ -225,7 +225,8 @@ final class DirectDictation {
   /// How long a confirm, cancel or dismissal during `.starting` on a built-in/wired mic is
   /// treated as a quick accidental double-tap. Past it the web view is rebuilt in case the
   /// session is wedged, but the path stays on, since a cold WKWebView can take this long; a
-  /// second confirm in a row that finds the start still stuck falls back to the app.
+  /// second stuck confirm falls back to the app, unless a capture started since the first or
+  /// the first is older than `captureRefusalWindowMs`.
   static let quickStartConfirmWindowMs: Int64 = 700
 
   private let deps: DirectDependencies
@@ -418,8 +419,11 @@ final class DirectDictation {
       let stuckMs = stuckStartingMs(current)
       if let stuckMs {
         onCaptureLog?("confirm while stuck starting ms=\(stuckMs)")
-        stuckStartConfirms += 1
-        if stuckStartConfirms > 1 {
+        let now = deps.store.now()
+        let previous = lastStuckConfirmAtMs
+        lastStuckConfirmAtMs = now
+        if let previous, now - previous < Self.captureRefusalWindowMs {
+          lastStuckConfirmAtMs = nil
           captureUnavailable()
           return
         }
@@ -700,7 +704,7 @@ final class DirectDictation {
     guard state == .starting, let token = job?.token else { return }
     startTimer?.cancel()
     startTimer = nil
-    stuckStartConfirms = 0
+    lastStuckConfirmAtMs = nil
     state = .recording
     capTimer = deps.scheduler.after(Self.takeCap) { [weak self] in
       guard self?.job?.token == token else { return }
@@ -751,7 +755,6 @@ final class DirectDictation {
     guard (state == .starting || state == .recording), let current = job else { return }
     if case let .cloud(context) = current.engine, !validateInstruction(context) { return }
     discardCaptureJob(current, resetCapture: true)
-    stuckStartConfirms = 0
     pathRefusal = routeBlock(config: current.config, failure: .captureUnavailable)
     state = .failed(.captureUnavailable)
   }

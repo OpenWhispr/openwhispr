@@ -65,8 +65,11 @@ struct SpeechActivityMeter {
   /// the record or confirm button next to the mic lasts up to ~40 ms, so it reaches at most 3 of
   /// any 7 frames wherever it falls in the take and can't set that level.
   private static let sustainedPeakWindowFrames = 7
-  /// The peak of even a 100 ms word stands under 9.5 dB above its own sustained level; a tap on
-  /// quiet raw capture stands 20 dB and more above the speech around it.
+  /// How far above the sustained level a frame may stand and still count as speech (9.5 dB). The
+  /// peak of a word of 110 ms and up stays inside it; a shorter one reads as its next-loudest
+  /// frame. A full-scale tap on quiet raw capture stands 20 dB and more above the speech around
+  /// it and is left out, but a tap's decaying tail or a softer tap inside the band is taken as
+  /// speech, which costs at most 9.5 dB of gain.
   private static let transientPeakRatio = 3.0
 
   private let sampleRate: Int
@@ -194,7 +197,7 @@ struct SpeechActivityMeter {
   }
 }
 
-/// Speech and sustained peak of a take already on disk, for one whose keyboard died before encoding it.
+/// Speech and speech peak of a take already on disk, for one whose keyboard died before encoding it.
 enum PcmFileScan {
   static func scan(_ url: URL) throws -> (activity: SpeechActivity, peakSample: Int) {
     let handle = try FileHandle(forReadingFrom: url)

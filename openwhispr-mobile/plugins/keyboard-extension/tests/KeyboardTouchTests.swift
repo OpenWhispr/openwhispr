@@ -416,6 +416,7 @@ private extension KeyboardViewController {
   func touchTestDirectWillDisappear() { directKeyboardWillDisappear() }
   func touchTestShowLongRunning() { showLongRunningRecordState(title: "Transcribing") }
   func touchTestShowAgentWriting() { showAgentWritingState() }
+  func touchTestStartAgentInPlace() { startAgentRecordingInPlace() }
   static var touchTestDirectOwner: KeyboardViewController? {
     get { directOwner }
     set { directOwner = newValue }
@@ -1610,6 +1611,16 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
   checks.check("direct: non-owner keyboard disappearing cancels prewarmed capture",
     direct.cancelPreparedCaptures == cancelsBeforeNonOwner + 1)
   KeyboardViewController.touchTestDirectOwner = ownerBeforeNonOwner
+
+  // An assistant recording that starts in place takes the pill's targets too.
+  do {
+    let inPlace = KeyboardViewController.makeLaidOutKeyboard(width: 402)
+    let inPlaceDirect = FakeDirectDictation()
+    inPlace.touchTestUseDirect(inPlaceDirect)
+    inPlace.touchTestStartAgentInPlace()
+    checks.check("direct: in-place assistant recording cancels prewarmed capture",
+      inPlaceDirect.cancelPreparedCaptures == 1)
+  }
 
   // Built-in/wired mic skips the "Starting" pill flash and opens the canvas immediately.
   direct.isStartingOverBluetooth = false
