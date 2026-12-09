@@ -10,6 +10,7 @@ const {
 const cancelled = { success: false, code: "AUDIO_OPERATION_CANCELLED" };
 const unverifiable = "POLICY_ATTENDEES_UNVERIFIABLE";
 const noticeRequired = "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED";
+const RECENT_NOTICE_TTL_MS = 90_000;
 
 function createMeetingRecordingAdmission({
   getPolicy,
@@ -20,9 +21,11 @@ function createMeetingRecordingAdmission({
   confirmInternal,
   confirmNotification,
   onRevoked,
+  now = Date.now,
 }) {
   const pending = new Map();
   let active = null;
+  let recentNotice = null;
 
   function readInvite(noteId) {
     if (noteId === null) return { eventId: null };
@@ -33,6 +36,15 @@ function createMeetingRecordingAdmission({
       // A linked note that cannot be read must never become an in-person meeting.
     }
     return null;
+  }
+
+  function safeGetEvent(eventId) {
+    if (!eventId) return null;
+    try {
+      return getEvent(eventId) ?? null;
+    } catch {
+      return null;
+    }
   }
 
   function newAttempt(owner, { noteId = null, sessionId }) {
@@ -47,6 +59,7 @@ function createMeetingRecordingAdmission({
       notificationMethod: null,
       approved: false,
       refusal: null,
+      featureDenial: null,
     };
   }
 
@@ -67,6 +80,32 @@ function createMeetingRecordingAdmission({
     const decision = verdict(attempt);
     if (decision === "allow" || (decision === "confirm" && attempt.confirmed)) return null;
     return meetingAttendeeRefusalCode(decision) ?? unverifiable;
+  }
+
+  function rememberRecentNotice(attempt) {
+    if (!attempt?.notificationMethod || attempt.refusal) return;
+    recentNotice = {
+      owner: attempt.owner,
+      noteId: attempt.noteId,
+      eventId: attempt.eventId,
+      generation: attempt.generation,
+      method: attempt.notificationMethod,
+      expiresAt: now() + RECENT_NOTICE_TTL_MS,
+    };
+  }
+
+  function consumeRecentNotice(attempt) {
+    if (!recentNotice) return null;
+    const match =
+      recentNotice.owner === attempt.owner &&
+      recentNotice.noteId === attempt.noteId &&
+      recentNotice.eventId === attempt.eventId &&
+      recentNotice.generation === attempt.generation &&
+      now() < recentNotice.expiresAt;
+    if (!match) return null;
+    const method = recentNotice.method;
+    recentNotice = null;
+    return method;
   }
 
   function release(owner, sessionId) {
@@ -103,53 +142,88 @@ function createMeetingRecordingAdmission({
     const current = () => !controller.signal.aborted && attempt.generation === generation();
     try {
       const denied = await resolveFeature();
+      if (attempt.refusal) return { success: false, code: attempt.refusal };
       if (!current()) return cancelled;
       if (denied) return denied;
       if (verdict(attempt) === "confirm") {
         attempt.confirmed = await Promise.resolve()
           .then(() => confirmInternal(owner, controller.signal))
           .catch(() => false);
+        if (attempt.refusal) return { success: false, code: attempt.refusal };
         if (!current() || !attempt.confirmed) return cancelled;
         // The feature may have been switched off while the native sheet was open.
         const updatedFailure = await resolveFeature();
+        if (attempt.refusal) return { success: false, code: attempt.refusal };
         if (!current()) return cancelled;
         if (updatedFailure) return updatedFailure;
       }
       const code = refusal(attempt);
       if (code) return { success: false, code };
       if (requiresParticipantNotification(getPolicy())) {
-        let linkedEvent = null;
-        if (attempt.eventId) {
-          try {
-            linkedEvent = getEvent(attempt.eventId) ?? null;
-          } catch {
-            linkedEvent = null;
+        const reusedMethod = options.reuseRecentNotice ? consumeRecentNotice(attempt) : null;
+        if (reusedMethod) {
+          attempt.notificationMethod = reusedMethod;
+        } else {
+          const checkBeforePost = async () => {
+            if (!current()) {
+              return attempt.refusal
+                ? { ok: false, refusal: { success: false, code: attempt.refusal } }
+                : { ok: false, cancelled: true };
+            }
+            const featureDenied = await resolveFeature();
+            if (attempt.refusal) {
+              return { ok: false, refusal: { success: false, code: attempt.refusal } };
+            }
+            if (!current()) return { ok: false, cancelled: true };
+            if (featureDenied) {
+              attempt.featureDenial = featureDenied;
+              return { ok: false, refusal: featureDenied };
+            }
+            const attendeeCode = refusal(attempt);
+            if (attendeeCode) {
+              attempt.refusal = attendeeCode;
+              return { ok: false, refusal: { success: false, code: attendeeCode } };
+            }
+            if (!requiresParticipantNotification(getPolicy())) {
+              return { ok: false, notRequired: true };
+            }
+            return { ok: true };
+          };
+          const noticeOutcome = await Promise.resolve()
+            .then(() =>
+              confirmNotification(owner, controller.signal, {
+                sessionId: attempt.sessionId,
+                noteId: attempt.noteId,
+                event: safeGetEvent(attempt.eventId),
+                getEvent: () => safeGetEvent(attempt.eventId),
+                canContinue: () => current() && !refusal(attempt),
+                checkBeforePost,
+              })
+            )
+            .catch(() => false);
+          if (attempt.featureDenial) return attempt.featureDenial;
+          if (attempt.refusal) return { success: false, code: attempt.refusal };
+          if (noticeOutcome === "not-required" && !requiresParticipantNotification(getPolicy())) {
+            // Policy turned off participant notifications while the prompt was open.
+          } else {
+            const resolvedMethod = isValidParticipantNoticeMethod(noticeOutcome)
+              ? noticeOutcome
+              : noticeOutcome === true
+                ? PARTICIPANT_NOTICE_METHODS.MANUAL
+                : null;
+            if (!current() || !resolvedMethod) return cancelled;
+            const deniedAfterNotice = await resolveFeature();
+            if (attempt.refusal) return { success: false, code: attempt.refusal };
+            if (!current()) return cancelled;
+            if (deniedAfterNotice) return deniedAfterNotice;
+            const attendeeRefusal = refusal(attempt);
+            if (attendeeRefusal) return { success: false, code: attendeeRefusal };
+            attempt.notificationMethod = resolvedMethod;
           }
         }
-        const noticeOutcome = await Promise.resolve()
-          .then(() =>
-            confirmNotification(owner, controller.signal, {
-              sessionId: attempt.sessionId,
-              noteId: attempt.noteId,
-              event: linkedEvent,
-              canContinue: () => current() && !refusal(attempt),
-            })
-          )
-          .catch(() => false);
-        const resolvedMethod = isValidParticipantNoticeMethod(noticeOutcome)
-          ? noticeOutcome
-          : noticeOutcome === true
-            ? PARTICIPANT_NOTICE_METHODS.MANUAL
-            : null;
-        if (!current() || !resolvedMethod) return cancelled;
-        const deniedAfterNotice = await resolveFeature();
-        if (!current()) return cancelled;
-        if (deniedAfterNotice) return deniedAfterNotice;
-        const attendeeRefusal = refusal(attempt);
-        if (attendeeRefusal) return { success: false, code: attendeeRefusal };
-        attempt.notificationMethod = resolvedMethod;
       }
       attempt.approved = true;
+      rememberRecentNotice(attempt);
       return attempt.notificationMethod
         ? { success: true, notificationMethod: attempt.notificationMethod }
         : { success: true };
@@ -185,9 +259,29 @@ function createMeetingRecordingAdmission({
   }
 
   function recheck(noteId) {
+    if (recentNotice && (noteId === undefined || recentNotice.noteId === noteId)) {
+      const checkAttempt = {
+        owner: recentNotice.owner,
+        noteId: recentNotice.noteId,
+        eventId: recentNotice.eventId,
+        confirmed: false,
+      };
+      if (refusal(checkAttempt) || recentNotice.generation !== generation()) {
+        recentNotice = null;
+      }
+    }
     for (const attempt of [...pending.values(), active]) {
-      if (!attempt || attempt.refusal || (!attempt.approved && attempt !== active)) continue;
+      if (!attempt || attempt.refusal) continue;
       if (noteId !== undefined && noteId !== attempt.noteId) continue;
+      if (!attempt.approved && attempt !== active) {
+        // Abort an in-flight lobby wait or open notice prompt immediately if the
+        // meeting is now policy-blocked (e.g., an external guest joined the invite).
+        const pendingCode = refusal(attempt);
+        if (!pendingCode) continue;
+        attempt.refusal = pendingCode;
+        release(attempt.owner, attempt.sessionId);
+        continue;
+      }
       // This policy governs starts. A change while waiting for capture must
       // invalidate the approval, even if the invite still allows recording.
       const missingNotice =
@@ -209,6 +303,7 @@ function createMeetingRecordingAdmission({
     release,
     recheck,
     cancelPending() {
+      recentNotice = null;
       for (const attempt of pending.values()) {
         release(attempt.owner, attempt.sessionId);
         if (attempt.approved && requiresMeetingAdmission(getPolicy()))

@@ -4,6 +4,7 @@ const {
   createMeetingParticipantNotifier,
   classifyMeetingJoinUrl,
   parseHelperJson,
+  runNativeHelper,
 } = require("../../src/helpers/meetingParticipantNotifier");
 
 test("classifyMeetingJoinUrl identifies Zoom, Teams, and unsupported clients", () => {
@@ -47,7 +48,7 @@ test("parseHelperJson extracts the last valid JSON line from helper output", () 
   assert.equal(parseHelperJson("not json"), null);
 });
 
-test("posts automatically to Zoom using calendar meeting ID and title", async () => {
+test("posts automatically to Zoom passing meeting metadata via stdin JSON, never CLI argv", async () => {
   const calls = [];
   const notifier = createMeetingParticipantNotifier({
     platform: "darwin",
@@ -64,7 +65,7 @@ test("posts automatically to Zoom using calendar meeting ID and title", async ()
 
   const result = await notifier.attemptAutomaticNotice({
     event: {
-      summary: "Weekly Sync",
+      summary: "Confidential Board Sync",
       hangout_link: "https://us02web.zoom.us/j/88412345678?pwd=xyz",
     },
     noticeText: "I’m using OpenWhispr to transcribe this meeting.",
@@ -76,16 +77,18 @@ test("posts automatically to Zoom using calendar meeting ID and title", async ()
     client: "zoom",
   });
   assert.equal(calls.length, 2);
-  assert.deepEqual(calls[0].args, [
-    "--probe",
-    "--client",
-    "zoom",
-    "--meeting-id",
-    "88412345678",
-    "--title",
-    "Weekly Sync",
-  ]);
-  assert.equal(calls[1].stdinText, "I’m using OpenWhispr to transcribe this meeting.\n");
+  assert.deepEqual(calls[0].args, ["--probe", "--client", "zoom", "--stdin-json"]);
+  assert.deepEqual(JSON.parse(calls[0].stdinText), {
+    meetingId: "88412345678",
+    title: "Confidential Board Sync",
+  });
+  assert.ok(!calls[1].args.join(" ").includes("Confidential"));
+  assert.ok(!calls[1].args.join(" ").includes("88412345678"));
+  assert.deepEqual(JSON.parse(calls[1].stdinText), {
+    notice: "I’m using OpenWhispr to transcribe this meeting.",
+    meetingId: "88412345678",
+    title: "Confidential Board Sync",
+  });
 });
 
 test("skips automatic posting for Google Meet calendar invites without touching Zoom or Teams", async () => {
@@ -134,6 +137,41 @@ test("without a calendar link probes both Zoom and Teams and falls back on ambig
     reason: "ambiguous_meeting",
     client: null,
   });
+});
+
+test("dual-probe unavailable reports chat_unavailable and unknown probe states never post", async () => {
+  let postCalled = false;
+  const unavailableNotifier = createMeetingParticipantNotifier({
+    platform: "darwin",
+    resolveBinaryPath: () => "/fake/macos-meeting-chat",
+    runHelper: async ({ args }) => {
+      if (args.includes("--post")) postCalled = true;
+      return { aborted: false, parsed: null };
+    },
+    logger: null,
+  });
+  assert.deepEqual(
+    await unavailableNotifier.attemptAutomaticNotice({ event: null, noticeText: "Notice" }),
+    { status: "fallback", reason: "chat_unavailable", client: null }
+  );
+
+  const unknownStateNotifier = createMeetingParticipantNotifier({
+    platform: "darwin",
+    resolveBinaryPath: () => "/fake/macos-meeting-chat",
+    runHelper: async ({ args }) => {
+      if (args.includes("--post")) postCalled = true;
+      return { aborted: false, parsed: { status: "probe", client: "zoom", state: "mystery" } };
+    },
+    logger: null,
+  });
+  assert.deepEqual(
+    await unknownStateNotifier.attemptAutomaticNotice({
+      event: { hangout_link: "https://zoom.us/j/123456789" },
+      noticeText: "Notice",
+    }),
+    { status: "fallback", reason: "chat_unavailable", client: "zoom" }
+  );
+  assert.equal(postCalled, false);
 });
 
 test("without a calendar link targets the single joined desktop client and posts", async () => {
@@ -342,4 +380,45 @@ test("returns unsupported_platform when native helper binary is unavailable", as
     reason: "unsupported_platform",
     client: null,
   });
+});
+
+test("runNativeHelper handles early-exiting child (EPIPE), spawn error, timeout, and AbortSignal", async () => {
+  // Early-exiting child that closes before reading large stdin payload must not crash with EPIPE.
+  const epipeRes = await runNativeHelper({
+    binaryPath: process.execPath,
+    args: ["-e", 'console.log(JSON.stringify({status:"fallback",reason:"permission_denied"}))'],
+    stdinText: "x".repeat(128 * 1024),
+    timeoutMs: 3000,
+  });
+  assert.equal(epipeRes.aborted, false);
+  assert.deepEqual(epipeRes.parsed, { status: "fallback", reason: "permission_denied" });
+
+  // Spawn ENOENT resolves cleanly without throwing.
+  const enoentRes = await runNativeHelper({
+    binaryPath: "/nonexistent/openwhispr-meeting-chat-binary",
+    args: ["--probe"],
+    timeoutMs: 2000,
+  });
+  assert.equal(enoentRes.parsed, null);
+  assert.ok(enoentRes.error);
+
+  // Timeout terminates slow helper cleanly.
+  const timeoutRes = await runNativeHelper({
+    binaryPath: process.execPath,
+    args: ["-e", "setTimeout(() => {}, 10000)"],
+    timeoutMs: 80,
+  });
+  assert.equal(timeoutRes.timedOut, true);
+
+  // AbortSignal terminates live helper cleanly.
+  const controller = new AbortController();
+  const pending = runNativeHelper({
+    binaryPath: process.execPath,
+    args: ["-e", "setTimeout(() => {}, 10000)"],
+    timeoutMs: 5000,
+    signal: controller.signal,
+  });
+  setTimeout(() => controller.abort(), 30);
+  const abortedRes = await pending;
+  assert.equal(abortedRes.aborted, true);
 });

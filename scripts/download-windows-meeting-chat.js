@@ -68,12 +68,24 @@ async function main() {
   if (!release) {
     console.error("[windows-meeting-chat] Could not find a release matching prefix:", TAG_PREFIX);
     console.log("[windows-meeting-chat] Automatic chat notices will fall back to manual prompt");
+    if (forceDownload) {
+      try {
+        fs.rmSync(outputPath, { force: true });
+      } catch {}
+      process.exitCode = 1;
+    }
     return;
   }
 
   const zipAsset = release.assets.find((a) => a.name === ZIP_NAME);
   if (!zipAsset) {
     console.error(`[windows-meeting-chat] Release ${release.tag} does not contain ${ZIP_NAME}`);
+    if (forceDownload) {
+      try {
+        fs.rmSync(outputPath, { force: true });
+      } catch {}
+      process.exitCode = 1;
+    }
     return;
   }
 
@@ -93,9 +105,22 @@ async function main() {
     fs.copyFileSync(extractedBinary, outputPath);
     setExecutable(outputPath);
 
+    if (!supportsMeetingChatV1(outputPath)) {
+      try {
+        fs.rmSync(outputPath, { force: true });
+      } catch {}
+      throw new Error("Downloaded binary failed meeting-chat-v1 capability verification");
+    }
+
     console.log(`[windows-meeting-chat] Successfully downloaded ${release.tag}`);
   } catch (error) {
     console.error(`[windows-meeting-chat] Download failed: ${error.message}`);
+    if (forceDownload) {
+      try {
+        fs.rmSync(outputPath, { force: true });
+      } catch {}
+      process.exitCode = 1;
+    }
   } finally {
     fs.rmSync(extractDir, { recursive: true, force: true });
     if (fs.existsSync(zipPath)) {

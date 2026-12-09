@@ -42,12 +42,23 @@ enum ClientKind: String {
 struct Options {
     let mode: Mode
     let client: ClientKind?
-    let meetingId: String?
-    let title: String?
+    var meetingId: String?
+    var title: String?
     let timeoutMs: Int
+    let stdinJson: Bool
+}
+
+var focusRestoreApp: NSRunningApplication?
+var touchedFocus = false
+
+func restoreFocusIfNeeded() {
+    guard touchedFocus, let prev = focusRestoreApp, !prev.isTerminated else { return }
+    touchedFocus = false
+    prev.activate(options: [])
 }
 
 func emitJson(_ payload: [String: Any]) -> Never {
+    restoreFocusIfNeeded()
     if let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
        let line = String(data: data, encoding: .utf8) {
         print(line)
@@ -83,7 +94,14 @@ func emitProbe(client: ClientKind, state: String, windowCount: Int = 0) -> Never
 func parseArgs() -> Options {
     let args = Array(CommandLine.arguments.dropFirst())
     if args.contains("--capabilities") {
-        return Options(mode: .capabilities, client: nil, meetingId: nil, title: nil, timeoutMs: 5000)
+        return Options(
+            mode: .capabilities,
+            client: nil,
+            meetingId: nil,
+            title: nil,
+            timeoutMs: 5000,
+            stdinJson: false
+        )
     }
 
     var mode: Mode?
@@ -91,6 +109,7 @@ func parseArgs() -> Options {
     var meetingId: String?
     var title: String?
     var timeoutMs = 5000
+    var stdinJson = false
 
     var i = 0
     while i < args.count {
@@ -100,6 +119,8 @@ func parseArgs() -> Options {
             mode = .probe
         case "--post":
             mode = .post
+        case "--stdin-json":
+            stdinJson = true
         case "--client":
             if i + 1 < args.count {
                 client = ClientKind(rawValue: args[i + 1].lowercased())
@@ -135,14 +156,38 @@ func parseArgs() -> Options {
         client: resolvedClient,
         meetingId: meetingId,
         title: title,
-        timeoutMs: timeoutMs
+        timeoutMs: timeoutMs,
+        stdinJson: stdinJson
     )
 }
 
-func readStdinNotice() -> String {
+struct StdinPayload {
+    let notice: String
+    let meetingId: String?
+    let title: String?
+}
+
+func readStdinPayload(asJson: Bool) -> StdinPayload {
     let data = FileHandle.standardInput.readDataToEndOfFile()
-    guard let raw = String(data: data, encoding: .utf8) else { return "" }
-    return raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if asJson {
+        if let obj = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] {
+            let notice = (obj["notice"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let meetingId = (obj["meetingId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = (obj["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return StdinPayload(
+                notice: notice,
+                meetingId: (meetingId?.isEmpty == false) ? meetingId : nil,
+                title: (title?.isEmpty == false) ? title : nil
+            )
+        }
+        return StdinPayload(notice: "", meetingId: nil, title: nil)
+    }
+    let raw = String(data: data, encoding: .utf8) ?? ""
+    return StdinPayload(
+        notice: raw.trimmingCharacters(in: .whitespacesAndNewlines),
+        meetingId: nil,
+        title: nil
+    )
 }
 
 // MARK: - String Normalization Helpers
@@ -250,7 +295,9 @@ func axValueText(_ element: AXUIElement) -> String {
 
 func axFrame(_ element: AXUIElement) -> CGRect? {
     guard let posObj = axCopyValue(element, kAXPositionAttribute),
-          let sizeObj = axCopyValue(element, kAXSizeAttribute) else {
+          let sizeObj = axCopyValue(element, kAXSizeAttribute),
+          CFGetTypeID(posObj) == AXValueGetTypeID(),
+          CFGetTypeID(sizeObj) == AXValueGetTypeID() else {
         return nil
     }
     var point = CGPoint.zero
@@ -523,6 +570,24 @@ func classifyTeamsWindow(_ title: String, nodes: [AXNode]) -> WindowState {
         return .lobby
     }
 
+    // Exclude the main Teams hub window (which has the left app rail: Activity, Calendar,
+    // Calls, Teams) even if it shows a compact PiP call banner with Mute/Leave, so we never
+    // confuse standalone 1:1 DMs or channels with the joined meeting conversation.
+    var railSignals = 0
+    for railKey in ["activity", "calendar", "calls", "teams"] {
+        if nodes.contains(where: {
+            isInteractiveButton($0) && ($0.label == railKey || $0.label.hasPrefix("\(railKey) ") || $0.label.hasPrefix("\(railKey),"))
+        }) {
+            railSignals += 1
+        }
+    }
+    let hasMeetingChatHeading = nodes.contains {
+        ($0.role == "AXHeading" || $0.role == "AXStaticText") && $0.label.contains("meeting chat")
+    }
+    if railSignals >= 3 && !hasMeetingChatHeading {
+        return .other
+    }
+
     var callControls = 0
     if nodes.contains(where: { isInteractiveButton($0) && containsAny($0.label, ["mute", "unmute", "mic", "microphone"]) }) {
         callControls += 1
@@ -664,7 +729,8 @@ func findChatToggleButton(in nodes: [AXNode], client: ClientKind) -> AXNode? {
             || label.hasPrefix("chat,") || label.hasPrefix("chat ") {
             return true
         }
-        if client == .teams && containsAny(label, ["show conversation", "meeting chat", "chat"]) && !label.contains("new chat") {
+        if client == .teams && containsAny(label, ["show conversation", "meeting chat", "chat"])
+            && !containsAny(label, ["new chat", "copilot", "unread", "team chat"]) {
             return true
         }
         return false
@@ -704,6 +770,9 @@ func isPrivateOrRestrictedRecipient(_ text: String) -> Bool {
     let norm = normalizeText(text)
     if norm.isEmpty { return false }
     if isPublicEveryoneLabel(norm) { return false }
+    if norm.hasPrefix("message ") && !norm.hasPrefix("message everyone") && !norm.hasPrefix("message here") {
+        return true
+    }
     return containsAny(norm, [
         "direct message",
         "private",
@@ -722,16 +791,20 @@ func findZoomRecipientSelector(in nodes: [AXNode]) -> AXNode? {
             return false
         }
         let text = normalizeText(node.label + " " + node.value)
+        if containsAny(text, ["mute", "allow", "admit", "remove", "who can see your messages"]) {
+            return false
+        }
+        if node.inChatSubtree && containsAny(text, ["everyone", "to:", "send to", "chat with"]) {
+            return true
+        }
         return containsAny(text, [
-            "everyone",
             "direct message",
             "waiting room",
             "host and panelists",
             "hosts and panelists",
             "send to",
-            "chat with",
             "to:",
-        ]) && !containsAny(text, ["mute", "allow", "admit", "remove"])
+        ])
     }
 }
 
@@ -782,12 +855,6 @@ func ensureZoomPublicDestination(
         if isPublicEveryoneLabel(composerHint) {
             return (true, nil)
         }
-        let hasPublicLabel = nodes.contains { node in
-            node.role == "AXStaticText" && isPublicEveryoneLabel(node.label + " " + node.value)
-        }
-        if hasPublicLabel {
-            return (true, nil)
-        }
         return (false, "private_chat_only")
     }
 
@@ -835,23 +902,35 @@ func ensureZoomPublicDestination(
     return (false, "private_chat_only")
 }
 
+func collectSubtreeText(_ element: AXUIElement, maxDepth: Int = 10, maxNodes: Int = 120) -> String {
+    var parts: [String] = []
+    var queue: [(AXUIElement, Int)] = [(element, 0)]
+    var head = 0
+    while head < queue.count && head < maxNodes {
+        let (el, depth) = queue[head]
+        head += 1
+        if depth > 0 {
+            let role = axRole(el)
+            if role == "AXStaticText" || role == "AXTextArea" || role == "AXTextField" {
+                let text = axValueText(el).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { parts.append(text) }
+            }
+        }
+        if depth < maxDepth {
+            for child in axChildren(el) {
+                if queue.count >= maxNodes { break }
+                queue.append((child, depth + 1))
+            }
+        }
+    }
+    return parts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
 func composerDraftText(_ composer: AXUIElement) -> String {
     var raw = axValueText(composer).trimmingCharacters(in: .whitespacesAndNewlines)
     if raw.isEmpty {
-        // Chromium/WebView contenteditable textboxes can expose text on child AXStaticText nodes.
-        let childTexts = axChildren(composer).compactMap { child -> String? in
-            let role = axRole(child)
-            if role == "AXStaticText" || role == "AXGroup" {
-                let text = axValueText(child).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !text.isEmpty { return text }
-                for grandChild in axChildren(child) where axRole(grandChild) == "AXStaticText" {
-                    let gcText = axValueText(grandChild).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !gcText.isEmpty { return gcText }
-                }
-            }
-            return nil
-        }
-        raw = childTexts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        // Chromium/WebView contenteditable textboxes can expose text on nested AXStaticText nodes.
+        raw = collectSubtreeText(composer)
     }
     if raw.isEmpty { return "" }
     let placeholder = axPlaceholder(composer).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -869,15 +948,21 @@ func countNoticeOccurrences(
     in root: AXUIElement,
     excludingComposer composer: AXUIElement,
     normalizedNotice: String
-) -> (count: Int, hasSendFailure: Bool) {
+) -> (count: Int, failureCount: Int) {
     let nodes = collectNodes(from: root, excludingSubtree: composer, maxNodes: 3500, maxDepth: 28)
     var count = 0
-    var hasSendFailure = false
+    var failureCount = 0
 
     for node in nodes {
         if node.isComposerDescendant { continue }
-        // Only inspect leaf-like text / message elements to avoid double-counting ancestor containers.
-        guard ["AXStaticText", "AXTextArea", "AXCell", "AXGroup"].contains(node.role) else {
+        // Never count editable text areas/fields so a re-mounted composer cannot false-positive.
+        if node.role == "AXButton" {
+            if node.inChatSubtree && containsAny(node.label, ["retry sending", "resend", "try again"]) {
+                failureCount += 1
+            }
+            continue
+        }
+        guard ["AXStaticText", "AXCell", "AXGroup"].contains(node.role) else {
             continue
         }
         if node.role == "AXGroup" && !axChildren(node.element).isEmpty {
@@ -897,11 +982,11 @@ func countNoticeOccurrences(
             "sending...",
             "retry sending",
         ]) {
-            hasSendFailure = true
+            failureCount += 1
         }
     }
 
-    return (count, hasSendFailure)
+    return (count, failureCount)
 }
 
 func findSendButton(in nodes: [AXNode]) -> AXNode? {
@@ -977,6 +1062,7 @@ func clickCenter(of element: AXUIElement) {
 
 func insertNoticeIntoComposer(
     _ composer: AXUIElement,
+    chatRoot: AXUIElement,
     notice: String,
     targetApp: NSRunningApplication,
     normalizedNotice: String
@@ -989,9 +1075,11 @@ func insertNoticeIntoComposer(
         if normalizeText(composerDraftText(composer)).contains(normalizedNotice) {
             return true
         }
+        // Clear any partial write before falling back to paste.
+        AXUIElementSetAttributeValue(composer, kAXValueAttribute as CFString, "" as CFTypeRef)
     }
 
-    // 2. Fallback: activate target app, focus composer, paste via saved/restored clipboard.
+    // 2. Fallback: activate target app, raise the chat window, focus composer, paste via saved/restored clipboard.
     guard CGPreflightPostEventAccess() else {
         return false
     }
@@ -1001,7 +1089,9 @@ func insertNoticeIntoComposer(
         restorePasteboard(savedClipboard)
     }
 
+    touchedFocus = true
     targetApp.activate(options: [.activateIgnoringOtherApps])
+    AXUIElementPerformAction(chatRoot, kAXRaiseAction as CFString)
     usleep(150_000)
     AXUIElementSetAttributeValue(composer, kAXFocusedAttribute as CFString, kCFBooleanTrue)
     clickCenter(of: composer)
@@ -1024,7 +1114,7 @@ func insertNoticeIntoComposer(
 
 // MARK: - Main Entrypoint
 
-let options = parseArgs()
+var options = parseArgs()
 
 if options.mode == .capabilities {
     print("meeting-chat-v1")
@@ -1044,6 +1134,12 @@ if !AXIsProcessTrusted() {
     }
 }
 
+let stdinPayload = (options.stdinJson || options.mode == .post)
+    ? readStdinPayload(asJson: options.stdinJson)
+    : StdinPayload(notice: "", meetingId: nil, title: nil)
+if options.meetingId == nil { options.meetingId = stdinPayload.meetingId }
+if options.title == nil { options.title = stdinPayload.title }
+
 // Probe mode is strictly read-only and never changes window focus.
 if options.mode == .probe {
     let inspection = inspectClient(client, meetingId: options.meetingId, title: options.title)
@@ -1060,19 +1156,13 @@ if options.mode == .probe {
 }
 
 // Post mode
-let notice = readStdinNotice()
+let notice = stdinPayload.notice
 let normalizedNotice = normalizeText(notice)
 if normalizedNotice.isEmpty {
     emitFallback(client: client, reason: "chat_unavailable", detail: "empty_notice")
 }
 
-let previousFrontApp = NSWorkspace.shared.frontmostApplication
-var touchedFocus = false
-defer {
-    if touchedFocus, let prev = previousFrontApp, !prev.isTerminated {
-        prev.activate(options: [])
-    }
-}
+focusRestoreApp = NSWorkspace.shared.frontmostApplication
 
 let inspection = inspectClient(client, meetingId: options.meetingId, title: options.title)
 if inspection.joined.count > 1 {
@@ -1192,9 +1282,9 @@ let baseline = countNoticeOccurrences(
     normalizedNotice: normalizedNotice
 )
 
-touchedFocus = true
 let inserted = insertNoticeIntoComposer(
     resolvedComposer.element,
+    chatRoot: chatRoot,
     notice: notice,
     targetApp: meeting.target.app,
     normalizedNotice: normalizedNotice
@@ -1212,7 +1302,9 @@ let preSendNodes = collectNodes(from: chatRoot)
 if let sendBtn = findSendButton(in: preSendNodes) {
     AXUIElementPerformAction(sendBtn.element, kAXPressAction as CFString)
 } else if CGPreflightPostEventAccess() {
+    touchedFocus = true
     meeting.target.app.activate(options: [.activateIgnoringOtherApps])
+    AXUIElementPerformAction(chatRoot, kAXRaiseAction as CFString)
     usleep(80_000)
     AXUIElementSetAttributeValue(resolvedComposer.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
     sendKey(keyCode: CGKeyCode(kVK_Return), flags: [])
@@ -1222,7 +1314,7 @@ if let sendBtn = findSendButton(in: preSendNodes) {
     emitFallback(client: client, reason: "chat_unavailable", detail: "send_unavailable")
 }
 
-// Verify a NEW outgoing sent message appears in the chat list with no failure indicator.
+// Verify a NEW outgoing sent message appears in the chat list with no new failure indicator.
 let verifyWindowSec = max(2.0, min(Double(options.timeoutMs) / 1000.0, 5.0))
 let verifyDeadline = Date().addingTimeInterval(verifyWindowSec)
 
@@ -1234,7 +1326,7 @@ while Date() < verifyDeadline {
         normalizedNotice: normalizedNotice
     )
     let composerCleared = composerDraftText(resolvedComposer.element).isEmpty
-    if after.count > baseline.count && !after.hasSendFailure && composerCleared {
+    if after.count > baseline.count && after.failureCount <= baseline.failureCount && composerCleared {
         emitJson([
             "status": "posted",
             "client": client.rawValue,

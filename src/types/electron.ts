@@ -235,6 +235,12 @@ export interface MeetingParticipantNoticePosted {
   client: string | null;
 }
 
+export interface MeetingParticipantNoticeStatus {
+  sessionId: string;
+  phase: "waiting-lobby" | "posting";
+  client: string | null;
+}
+
 export type MeetingRecordingAdmissionResult =
   | { success: true; notificationMethod?: ParticipantNoticeMethod }
   | { success: false; code: string };
@@ -4189,6 +4195,7 @@ declare global {
       checkMeetingRecordingStart?: (options: {
         noteId: number | null;
         sessionId: string;
+        reuseRecentNotice?: boolean;
       }) => Promise<MeetingRecordingAdmissionResult>;
       releaseMeetingRecordingStart?: (sessionId: string) => void;
       onMeetingRecordingAdmissionRevoked?: (
@@ -4209,6 +4216,9 @@ declare global {
       ) => () => void;
       onMeetingParticipantNoticePosted?: (
         callback: (data: MeetingParticipantNoticePosted) => void
+      ) => () => void;
+      onMeetingParticipantNoticeStatus?: (
+        callback: (data: MeetingParticipantNoticeStatus) => void
       ) => () => void;
       answerMeetingParticipantNotice?: (
         sessionId: string,

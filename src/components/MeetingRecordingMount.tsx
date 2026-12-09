@@ -1,8 +1,10 @@
 import { lazy, Suspense, useEffect, useRef, type ReactElement } from "react";
 import { useMeetingModelRecovery } from "../stores/meetingModelRecovery";
 import {
+  cancelActiveParticipantNoticePrompt,
   dismissParticipantNoticePrompt,
   showParticipantNoticePrompt,
+  updateParticipantNoticeStatus,
   useMeetingParticipantNotice,
 } from "../stores/meetingParticipantNotice";
 import { useTranslation } from "react-i18next";
@@ -338,6 +340,11 @@ export default function MeetingRecordingMount(): ReactElement | null {
     };
   }, [isRecording]);
 
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
+  const tRef = useRef(t);
+  tRef.current = t;
+
   useEffect(() => {
     const api = window.electronAPI;
     const unsubscribePrompt = api?.onMeetingParticipantNoticePrompt?.((prompt) => {
@@ -346,23 +353,27 @@ export default function MeetingRecordingMount(): ReactElement | null {
     const unsubscribeDismiss = api?.onMeetingParticipantNoticeDismiss?.(({ sessionId }) => {
       dismissParticipantNoticePrompt(sessionId);
     });
+    const unsubscribeStatus = api?.onMeetingParticipantNoticeStatus?.((status) => {
+      updateParticipantNoticeStatus(status);
+    });
     const unsubscribePosted = api?.onMeetingParticipantNoticePosted?.(({ client }) => {
       const clientLabel =
         client === "zoom" ? "Zoom" : client === "teams" ? "Microsoft Teams" : null;
-      toast({
+      toastRef.current({
         title: clientLabel
-          ? t("notes.meeting.participantNoticePostedInClient", { client: clientLabel })
-          : t("notes.meeting.participantNoticePosted"),
+          ? tRef.current("notes.meeting.participantNoticePostedInClient", { client: clientLabel })
+          : tRef.current("notes.meeting.participantNoticePosted"),
         variant: "default",
       });
     });
     return () => {
       unsubscribePrompt?.();
       unsubscribeDismiss?.();
+      unsubscribeStatus?.();
       unsubscribePosted?.();
-      dismissParticipantNoticePrompt();
+      cancelActiveParticipantNoticePrompt();
     };
-  }, [toast, t]);
+  }, []);
 
   return (
     <>

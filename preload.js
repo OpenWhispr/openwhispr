@@ -1120,6 +1120,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "meeting-participant-notice-posted",
     (callback) => (_event, data) => callback(data)
   ),
+  onMeetingParticipantNoticeStatus: registerListener(
+    "meeting-participant-notice-status",
+    (callback) => (_event, data) => callback(data)
+  ),
   answerMeetingParticipantNotice: (sessionId, action) =>
     ipcRenderer.send("answer-meeting-participant-notice", { sessionId, action }),
   isMeetingRecordingDisabled: () => ipcRenderer.invoke("is-meeting-recording-disabled"),

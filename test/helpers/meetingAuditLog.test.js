@@ -631,10 +631,13 @@ test("recording.started records posted-by-openwhispr and told-by-member, rejecti
     notificationMethod: "spoofed-method",
   });
   await log.flush();
+  const starts = lines().filter((line) => line.event === "recording.started");
   assert.deepEqual(
-    lines()
-      .filter((line) => line.event === "recording.started")
-      .map((line) => line.notificationMethod),
+    starts.map((line) => line.notificationMethod),
     ["posted-by-openwhispr", "told-by-member", null]
+  );
+  assert.deepEqual(
+    starts.map((line) => line.participantsNotified),
+    [true, true, null]
   );
 });

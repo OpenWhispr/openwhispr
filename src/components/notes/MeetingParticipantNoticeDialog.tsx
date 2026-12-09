@@ -10,13 +10,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/dialog";
-import { answerParticipantNoticePrompt } from "../../stores/meetingParticipantNotice";
+import { isRetryableParticipantNoticeReason } from "../../helpers/meetingRecordingPolicy";
+import {
+  answerParticipantNoticePrompt,
+  useMeetingParticipantNotice,
+} from "../../stores/meetingParticipantNotice";
 import type {
   MeetingParticipantNoticePrompt,
   ParticipantNoticeFallbackReason,
 } from "../../types/electron";
 
-type CopyState = "idle" | "copied" | "copiedLimited" | "failed";
+type CopyWarning = "none" | "copiedLimited" | "failed";
 
 const REASON_KEYS: Record<ParticipantNoticeFallbackReason, string> = {
   permission_denied: "notes.meeting.participantNoticeReasons.permissionDenied",
@@ -32,25 +36,18 @@ const REASON_KEYS: Record<ParticipantNoticeFallbackReason, string> = {
   chat_unavailable: "notes.meeting.participantNoticeReasons.chatUnavailable",
 };
 
-// Never offer automatic retry on uncertain delivery (risk of double-posting) or unsupported clients.
-const RETRYABLE_REASONS = new Set<ParticipantNoticeFallbackReason>([
-  "permission_denied",
-  "no_active_meeting",
-  "lobby_waiting",
-  "ambiguous_meeting",
-  "chat_disabled",
-  "private_chat_only",
-  "draft_present",
-  "chat_unavailable",
-]);
-
 export function MeetingParticipantNoticeDialog({
   prompt,
 }: {
   prompt: MeetingParticipantNoticePrompt;
 }): ReactElement {
   const { t } = useTranslation();
-  const [copyState, setCopyState] = useState<CopyState>("idle");
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const retrying = useMeetingParticipantNotice((s) => s.retrying);
+  const [copiedFlash, setCopiedFlash] = useState(false);
+  const [copyWarning, setCopyWarning] = useState<CopyWarning>("none");
+  const [srAnnouncement, setSrAnnouncement] = useState("");
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -68,23 +65,38 @@ export function MeetingParticipantNoticeDialog({
       if (window.electronAPI?.writeClipboard) {
         const result = await window.electronAPI.writeClipboard(prompt.notice);
         if (!result?.success) {
-          setCopyState("failed");
+          setCopiedFlash(false);
+          setCopyWarning("failed");
+          setSrAnnouncement(t("notes.meeting.participantNoticeCopyFailed"));
           return;
         }
-        setCopyState(result.xwaylandOnly ? "copiedLimited" : "copied");
+        setCopiedFlash(true);
+        if (result.xwaylandOnly) {
+          setCopyWarning("copiedLimited");
+          setSrAnnouncement(t("notes.meeting.participantNoticeCopiedLimited"));
+        } else {
+          setCopyWarning("none");
+          setSrAnnouncement(t("notes.meeting.participantNoticeCopied"));
+        }
       } else if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(prompt.notice);
-        setCopyState("copied");
+        setCopiedFlash(true);
+        setCopyWarning("none");
+        setSrAnnouncement(t("notes.meeting.participantNoticeCopied"));
       } else {
-        setCopyState("failed");
+        setCopiedFlash(false);
+        setCopyWarning("failed");
+        setSrAnnouncement(t("notes.meeting.participantNoticeCopyFailed"));
         return;
       }
       resetTimerRef.current = setTimeout(() => {
-        setCopyState("idle");
+        setCopiedFlash(false);
         resetTimerRef.current = null;
       }, 2500);
     } catch {
-      setCopyState("failed");
+      setCopiedFlash(false);
+      setCopyWarning("failed");
+      setSrAnnouncement(t("notes.meeting.participantNoticeCopyFailed"));
     }
   };
 
@@ -93,17 +105,54 @@ export function MeetingParticipantNoticeDialog({
   const retry = (): void => answerParticipantNoticePrompt(prompt.sessionId, "retry");
 
   const reasonKey = REASON_KEYS[prompt.reason] ?? REASON_KEYS.chat_unavailable;
-  const canRetry = RETRYABLE_REASONS.has(prompt.reason);
+  const canRetry = isRetryableParticipantNoticeReason(prompt.reason);
+  const showOpenSettings =
+    prompt.reason === "permission_denied" && Boolean(window.electronAPI?.openAccessibilitySettings);
 
   return (
     <Dialog open onOpenChange={(open) => !open && cancel()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent
+        className="sm:max-w-md"
+        hideCloseButton
+        onPointerDownOutside={(event) => event.preventDefault()}
+        onInteractOutside={(event) => event.preventDefault()}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          openerRef.current =
+            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          titleRef.current?.focus();
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          openerRef.current?.focus();
+        }}
+      >
         <DialogHeader>
-          <DialogTitle>{t("notes.meeting.participantNoticeRequired")}</DialogTitle>
+          <DialogTitle ref={titleRef} tabIndex={-1} className="outline-none">
+            {t("notes.meeting.participantNoticeRequired")}
+          </DialogTitle>
           <DialogDescription>{t(reasonKey)}</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-3">
+          {showOpenSettings && (
+            <div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={retrying}
+                onClick={() => void window.electronAPI?.openAccessibilitySettings?.()}
+              >
+                {t("upcoming.openSettings")}
+              </Button>
+            </div>
+          )}
+
+          <p className="text-xs text-muted-foreground">
+            {t("notes.meeting.participantNoticeInstructions")}
+          </p>
+
           <div className="rounded-lg border border-border/80 bg-muted/40 p-3">
             <div className="flex items-start justify-between gap-3">
               <p className="text-sm text-foreground select-text">{prompt.notice}</p>
@@ -112,9 +161,10 @@ export function MeetingParticipantNoticeDialog({
                 variant="outline"
                 size="sm"
                 className="shrink-0 gap-1.5"
+                disabled={retrying}
                 onClick={() => void handleCopy()}
               >
-                {copyState === "copied" || copyState === "copiedLimited" ? (
+                {copiedFlash ? (
                   <>
                     <Check className="h-3.5 w-3.5" />
                     {t("notes.meeting.participantNoticeCopiedLabel")}
@@ -127,21 +177,20 @@ export function MeetingParticipantNoticeDialog({
                 )}
               </Button>
             </div>
-            {copyState === "copiedLimited" && (
-              <p className="mt-2 text-xs text-muted-foreground">
+            {copyWarning === "copiedLimited" && (
+              <p role="status" aria-live="polite" className="mt-2 text-xs text-muted-foreground">
                 {t("notes.meeting.participantNoticeCopiedLimited")}
               </p>
             )}
-            {copyState === "failed" && (
-              <p className="mt-2 text-xs text-destructive">
+            {copyWarning === "failed" && (
+              <p role="alert" className="mt-2 text-xs text-destructive">
                 {t("notes.meeting.participantNoticeCopyFailed")}
               </p>
             )}
+            <span role="status" aria-live="polite" className="sr-only">
+              {srAnnouncement}
+            </span>
           </div>
-
-          <p className="text-xs text-muted-foreground">
-            {t("notes.meeting.participantNoticeInstructions")}
-          </p>
         </div>
 
         <DialogFooter className="gap-2 sm:gap-2">
@@ -149,12 +198,18 @@ export function MeetingParticipantNoticeDialog({
             {t("common.cancel")}
           </Button>
           {canRetry && (
-            <Button type="button" variant="outline" className="gap-1.5" onClick={retry}>
-              <RefreshCw className="h-3.5 w-3.5" />
+            <Button
+              type="button"
+              variant="outline"
+              className="gap-1.5"
+              disabled={retrying}
+              onClick={retry}
+            >
+              <RefreshCw className={retrying ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
               {t("notes.meeting.retryParticipantNotice")}
             </Button>
           )}
-          <Button type="button" variant="default" onClick={confirm}>
+          <Button type="button" variant="default" disabled={retrying} onClick={confirm}>
             {t("notes.meeting.confirmParticipantNotice")}
           </Button>
         </DialogFooter>

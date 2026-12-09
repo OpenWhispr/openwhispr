@@ -7,12 +7,12 @@
  *
  * Usage:
  *   windows-meeting-chat.exe --capabilities
- *   windows-meeting-chat.exe --probe --client <zoom|teams> [--meeting-id <id>] [--title <title>]
- *   windows-meeting-chat.exe --post --client <zoom|teams> [--meeting-id <id>] [--title <title>] [--timeout-ms <ms>]
- *     (reads UTF-8 notice text from stdin)
+ *   windows-meeting-chat.exe --probe --client <zoom|teams> [--stdin-json] [--meeting-id <id>] [--title <title>]
+ *   windows-meeting-chat.exe --post --client <zoom|teams> [--stdin-json] [--meeting-id <id>] [--title <title>] [--timeout-ms <ms>]
+ *     (reads UTF-8 notice text or JSON payload from stdin)
  *
  * Compile (MSVC):
- *   cl /O2 /nologo resources/windows-meeting-chat.c /Fe:resources/bin/windows-meeting-chat.exe ole32.lib oleaut32.lib user32.lib
+ *   cl /O2 /nologo resources/windows-meeting-chat.c /Fe:resources/bin/windows-meeting-chat.exe ole32.lib oleaut32.lib user32.lib uuid.lib
  * Compile (MinGW-w64):
  *   gcc -O2 resources/windows-meeting-chat.c -o resources/bin/windows-meeting-chat.exe -lole32 -loleaut32 -luser32 -luuid
  */
@@ -31,10 +31,17 @@
 #include <oleauto.h>
 #include <uiautomation.h>
 
+#ifdef _MSC_VER
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "oleaut32.lib")
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "uuid.lib")
+#endif
+
 #define MAX_WINDOWS 64
 #define MAX_NODES 3500
-#define MAX_TEXT 1024
-#define MAX_NOTICE_BYTES 4096
+#define MAX_DEPTH 28
+#define MAX_NOTICE_BYTES 8192
 
 typedef enum {
     CLIENT_ZOOM = 0,
@@ -51,11 +58,11 @@ typedef enum {
 typedef struct {
     IUIAutomationElement *el;
     CONTROLTYPEID controlType;
-    wchar_t name[256];
+    wchar_t name[512];
     wchar_t value[512];
     wchar_t helpText[256];
     wchar_t automationId[128];
-    wchar_t normLabel[512];
+    wchar_t normLabel[768];
     BOOL enabled;
     BOOL inChatSubtree;
     BOOL isExcluded;
@@ -90,7 +97,20 @@ static void emit_json_posted(const char *client) {
     fflush(stdout);
 }
 
-/* Fold curly quotes, NBSP, zero-width chars, lowercase, and collapse whitespace. */
+static void copy_wide(wchar_t *dst, size_t dstCap, const wchar_t *src) {
+    if (dstCap == 0) return;
+    if (!src) {
+        dst[0] = L'\0';
+        return;
+    }
+    wcsncpy(dst, src, dstCap - 1);
+    dst[dstCap - 1] = L'\0';
+}
+
+static void bstr_copy(BSTR bstr, wchar_t *dst, size_t dstCap) {
+    copy_wide(dst, dstCap, bstr);
+}
+
 static void normalize_wide(const wchar_t *src, wchar_t *dst, size_t dstCap) {
     size_t out = 0;
     int prevSpace = 1;
@@ -152,18 +172,73 @@ static void utf8_to_wide(const char *src, wchar_t *dst, int dstCap) {
     }
 }
 
-static void copy_wide(wchar_t *dst, size_t dstCap, const wchar_t *src) {
-    if (dstCap == 0) return;
-    if (!src) {
-        dst[0] = L'\0';
-        return;
-    }
-    wcsncpy(dst, src, dstCap - 1);
-    dst[dstCap - 1] = L'\0';
+/* Minimal JSON string field extractor for flat --stdin-json objects. */
+static int hex_val(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    return -1;
 }
 
-static void bstr_copy(BSTR bstr, wchar_t *dst, size_t dstCap) {
-    copy_wide(dst, dstCap, bstr);
+static int extract_json_string(const char *json, const char *key, wchar_t *dst, size_t dstCap) {
+    dst[0] = L'\0';
+    if (!json || !key) return 0;
+    char pattern[64];
+    _snprintf(pattern, sizeof(pattern), "\"%s\"", key);
+    pattern[sizeof(pattern) - 1] = '\0';
+
+    const char *p = strstr(json, pattern);
+    if (!p) return 0;
+    p += strlen(pattern);
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != ':') return 0;
+    p++;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != '"') return 0;
+    p++;
+
+    char utf8Out[MAX_NOTICE_BYTES];
+    size_t out = 0;
+    while (*p && *p != '"' && out + 4 < sizeof(utf8Out)) {
+        if (*p == '\\' && p[1]) {
+            p++;
+            switch (*p) {
+                case '"': utf8Out[out++] = '"'; break;
+                case '\\': utf8Out[out++] = '\\'; break;
+                case '/': utf8Out[out++] = '/'; break;
+                case 'n': utf8Out[out++] = '\n'; break;
+                case 'r': utf8Out[out++] = '\r'; break;
+                case 't': utf8Out[out++] = '\t'; break;
+                case 'u': {
+                    int h0 = hex_val(p[1]), h1 = hex_val(p[2]), h2 = hex_val(p[3]), h3 = hex_val(p[4]);
+                    if (h0 >= 0 && h1 >= 0 && h2 >= 0 && h3 >= 0) {
+                        unsigned int cp = (unsigned int)((h0 << 12) | (h1 << 8) | (h2 << 4) | h3);
+                        p += 4;
+                        if (cp < 0x80) {
+                            utf8Out[out++] = (char)cp;
+                        } else if (cp < 0x800) {
+                            utf8Out[out++] = (char)(0xC0 | (cp >> 6));
+                            utf8Out[out++] = (char)(0x80 | (cp & 0x3F));
+                        } else {
+                            utf8Out[out++] = (char)(0xE0 | (cp >> 12));
+                            utf8Out[out++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                            utf8Out[out++] = (char)(0x80 | (cp & 0x3F));
+                        }
+                    }
+                    break;
+                }
+                default:
+                    utf8Out[out++] = *p;
+                    break;
+            }
+            p++;
+        } else {
+            utf8Out[out++] = *p++;
+        }
+    }
+    utf8Out[out] = '\0';
+    utf8_to_wide(utf8Out, dst, (int)dstCap);
+    return dst[0] != L'\0';
 }
 
 static int read_element_text_value(IUIAutomationElement *el, wchar_t *dst, size_t dstCap) {
@@ -234,82 +309,119 @@ static int elements_same(IUIAutomation *uia, IUIAutomationElement *a, IUIAutomat
     return 0;
 }
 
-static void collect_uia_subtree(
+typedef struct {
+    IUIAutomationElement *el;
+    int depth;
+    BOOL inChat;
+    BOOL inExcluded;
+} BfsEntry;
+
+/* Iterative BFS so deep sidebars cannot starve the meeting toolbar or chat composer. */
+static void collect_uia_bfs(
     IUIAutomation *uia,
     IUIAutomationTreeWalker *walker,
-    IUIAutomationElement *el,
+    IUIAutomationElement *root,
     IUIAutomationElement *excluded,
-    int depth,
-    BOOL inChat,
-    BOOL inExcluded,
     NodeList *out
 ) {
-    if (!el || depth > 28 || out->count >= MAX_NODES) return;
+    if (!root || !out || !out->items) return;
+    int queueCap = MAX_NODES * 2;
+    BfsEntry *queue = (BfsEntry *)calloc((size_t)queueCap, sizeof(BfsEntry));
+    if (!queue) return;
 
-    BOOL nowExcluded = inExcluded || elements_same(uia, el, excluded);
+    int head = 0, tail = 0;
+    IUIAutomationElement_AddRef(root);
+    queue[tail].el = root;
+    queue[tail].depth = 0;
+    queue[tail].inChat = FALSE;
+    queue[tail].inExcluded = FALSE;
+    tail++;
 
-    if (out->count >= out->capacity) {
-        int nextCap = out->capacity * 2;
-        if (nextCap > MAX_NODES) nextCap = MAX_NODES;
-        UiaNode *grown = (UiaNode *)realloc(out->items, (size_t)nextCap * sizeof(UiaNode));
-        if (!grown) return;
-        out->items = grown;
-        out->capacity = nextCap;
-    }
+    while (head < tail && out->count < MAX_NODES) {
+        BfsEntry cur = queue[head++];
+        BOOL nowExcluded = cur.inExcluded || elements_same(uia, cur.el, excluded);
 
-    UiaNode *node = &out->items[out->count];
-    memset(node, 0, sizeof(*node));
-    IUIAutomationElement_AddRef(el);
-    node->el = el;
-
-    IUIAutomationElement_get_CurrentControlType(el, &node->controlType);
-    IUIAutomationElement_get_CurrentIsEnabled(el, &node->enabled);
-
-    BSTR bName = NULL, bHelp = NULL, bAuto = NULL;
-    if (SUCCEEDED(IUIAutomationElement_get_CurrentName(el, &bName)) && bName) {
-        bstr_copy(bName, node->name, 256);
-        SysFreeString(bName);
-    }
-    if (SUCCEEDED(IUIAutomationElement_get_CurrentHelpText(el, &bHelp)) && bHelp) {
-        bstr_copy(bHelp, node->helpText, 256);
-        SysFreeString(bHelp);
-    }
-    if (SUCCEEDED(IUIAutomationElement_get_CurrentAutomationId(el, &bAuto)) && bAuto) {
-        bstr_copy(bAuto, node->automationId, 128);
-        SysFreeString(bAuto);
-    }
-
-    if (node->controlType == UIA_EditControlTypeId ||
-        node->controlType == UIA_DocumentControlTypeId ||
-        node->controlType == UIA_TextControlTypeId ||
-        node->controlType == UIA_ComboBoxControlTypeId ||
-        node->controlType == UIA_ButtonControlTypeId) {
-        read_element_text_value(el, node->value, 512);
-    }
-
-    wchar_t combined[768];
-    swprintf(combined, 768, L"%ls %ls %ls", node->name, node->helpText, node->automationId);
-    combined[767] = L'\0';
-    normalize_wide(combined, node->normLabel, 512);
-
-    BOOL nowInChat = inChat || is_chat_container_label(node->normLabel);
-    node->inChatSubtree = nowInChat;
-    node->isExcluded = nowExcluded;
-    out->count++;
-
-    IUIAutomationElement *child = NULL;
-    if (SUCCEEDED(IUIAutomationTreeWalker_GetFirstChildElement(walker, el, &child))) {
-        while (child && out->count < MAX_NODES) {
-            collect_uia_subtree(uia, walker, child, excluded, depth + 1, nowInChat, nowExcluded, out);
-            IUIAutomationElement *next = NULL;
-            if (FAILED(IUIAutomationTreeWalker_GetNextSiblingElement(walker, child, &next))) {
-                next = NULL;
+        if (out->count >= out->capacity) {
+            int nextCap = out->capacity * 2;
+            if (nextCap > MAX_NODES) nextCap = MAX_NODES;
+            UiaNode *grown = (UiaNode *)realloc(out->items, (size_t)nextCap * sizeof(UiaNode));
+            if (!grown) {
+                IUIAutomationElement_Release(cur.el);
+                break;
             }
-            IUIAutomationElement_Release(child);
-            child = next;
+            out->items = grown;
+            out->capacity = nextCap;
         }
-        if (child) IUIAutomationElement_Release(child);
+
+        UiaNode *node = &out->items[out->count];
+        memset(node, 0, sizeof(*node));
+        IUIAutomationElement_AddRef(cur.el);
+        node->el = cur.el;
+
+        IUIAutomationElement_get_CurrentControlType(cur.el, &node->controlType);
+        IUIAutomationElement_get_CurrentIsEnabled(cur.el, &node->enabled);
+
+        BSTR bName = NULL, bHelp = NULL, bAuto = NULL;
+        if (SUCCEEDED(IUIAutomationElement_get_CurrentName(cur.el, &bName)) && bName) {
+            bstr_copy(bName, node->name, 512);
+            SysFreeString(bName);
+        }
+        if (SUCCEEDED(IUIAutomationElement_get_CurrentHelpText(cur.el, &bHelp)) && bHelp) {
+            bstr_copy(bHelp, node->helpText, 256);
+            SysFreeString(bHelp);
+        }
+        if (SUCCEEDED(IUIAutomationElement_get_CurrentAutomationId(cur.el, &bAuto)) && bAuto) {
+            bstr_copy(bAuto, node->automationId, 128);
+            SysFreeString(bAuto);
+        }
+
+        if (node->controlType == UIA_EditControlTypeId ||
+            node->controlType == UIA_DocumentControlTypeId ||
+            node->controlType == UIA_TextControlTypeId ||
+            node->controlType == UIA_ComboBoxControlTypeId ||
+            node->controlType == UIA_ButtonControlTypeId) {
+            read_element_text_value(cur.el, node->value, 512);
+        }
+
+        wchar_t combined[1024];
+        swprintf(combined, 1024, L"%ls %ls %ls", node->name, node->helpText, node->automationId);
+        combined[1023] = L'\0';
+        normalize_wide(combined, node->normLabel, 768);
+
+        BOOL nowInChat = cur.inChat || is_chat_container_label(node->normLabel);
+        node->inChatSubtree = nowInChat;
+        node->isExcluded = nowExcluded;
+        out->count++;
+
+        if (cur.depth < MAX_DEPTH) {
+            IUIAutomationElement *child = NULL;
+            if (SUCCEEDED(IUIAutomationTreeWalker_GetFirstChildElement(walker, cur.el, &child))) {
+                while (child) {
+                    IUIAutomationElement *next = NULL;
+                    if (FAILED(IUIAutomationTreeWalker_GetNextSiblingElement(walker, child, &next))) {
+                        next = NULL;
+                    }
+                    if (tail < queueCap) {
+                        queue[tail].el = child; /* takes ownership */
+                        queue[tail].depth = cur.depth + 1;
+                        queue[tail].inChat = nowInChat;
+                        queue[tail].inExcluded = nowExcluded;
+                        tail++;
+                    } else {
+                        IUIAutomationElement_Release(child);
+                    }
+                    child = next;
+                }
+            }
+        }
+        IUIAutomationElement_Release(cur.el);
     }
+
+    while (head < tail) {
+        if (queue[head].el) IUIAutomationElement_Release(queue[head].el);
+        head++;
+    }
+    free(queue);
 }
 
 /* Process & Top-Level Window Enumeration */
@@ -361,6 +473,84 @@ static BOOL CALLBACK enum_windows_proc(HWND hwnd, LPARAM lParam) {
     return TRUE;
 }
 
+/* Focus & Keyboard Safety */
+
+static int focus_window_verified(HWND target) {
+    if (!target || !IsWindow(target)) return 0;
+    if (GetForegroundWindow() == target) return 1;
+
+    HWND fg = GetForegroundWindow();
+    DWORD fgThread = fg ? GetWindowThreadProcessId(fg, NULL) : 0;
+    DWORD curThread = GetCurrentThreadId();
+    DWORD targetThread = GetWindowThreadProcessId(target, NULL);
+
+    BOOL attachedFg = (fgThread && fgThread != curThread)
+        ? AttachThreadInput(curThread, fgThread, TRUE) : FALSE;
+    BOOL attachedTarget = (targetThread && targetThread != curThread && targetThread != fgThread)
+        ? AttachThreadInput(curThread, targetThread, TRUE) : FALSE;
+
+    if (IsIconic(target)) {
+        ShowWindow(target, SW_RESTORE);
+    }
+    BringWindowToTop(target);
+    SetForegroundWindow(target);
+
+    if (attachedTarget) AttachThreadInput(curThread, targetThread, FALSE);
+    if (attachedFg) AttachThreadInput(curThread, fgThread, FALSE);
+
+    for (int i = 0; i < 6; i++) {
+        if (GetForegroundWindow() == target) return 1;
+        Sleep(40);
+    }
+    return GetForegroundWindow() == target;
+}
+
+static int send_vk(WORD vk, BOOL withCtrl) {
+    INPUT inputs[10];
+    memset(inputs, 0, sizeof(inputs));
+    int count = 0;
+
+    /* Release held user modifiers so Shift+Enter doesn't insert a newline instead of sending. */
+    static const WORD MODS[] = { VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN };
+    for (int i = 0; i < 4; i++) {
+        if (GetAsyncKeyState(MODS[i]) & 0x8000) {
+            inputs[count].type = INPUT_KEYBOARD;
+            inputs[count].ki.wVk = MODS[i];
+            inputs[count].ki.wScan = (WORD)MapVirtualKeyW(MODS[i], MAPVK_VK_TO_VSC);
+            inputs[count].ki.dwFlags = KEYEVENTF_KEYUP;
+            count++;
+        }
+    }
+
+    WORD scan = (WORD)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+    if (withCtrl) {
+        inputs[count].type = INPUT_KEYBOARD;
+        inputs[count].ki.wVk = VK_CONTROL;
+        inputs[count].ki.wScan = (WORD)MapVirtualKeyW(VK_CONTROL, MAPVK_VK_TO_VSC);
+        count++;
+    }
+    inputs[count].type = INPUT_KEYBOARD;
+    inputs[count].ki.wVk = vk;
+    inputs[count].ki.wScan = scan;
+    count++;
+
+    inputs[count].type = INPUT_KEYBOARD;
+    inputs[count].ki.wVk = vk;
+    inputs[count].ki.wScan = scan;
+    inputs[count].ki.dwFlags = KEYEVENTF_KEYUP;
+    count++;
+
+    if (withCtrl) {
+        inputs[count].type = INPUT_KEYBOARD;
+        inputs[count].ki.wVk = VK_CONTROL;
+        inputs[count].ki.wScan = (WORD)MapVirtualKeyW(VK_CONTROL, MAPVK_VK_TO_VSC);
+        inputs[count].ki.dwFlags = KEYEVENTF_KEYUP;
+        count++;
+    }
+
+    return SendInput((UINT)count, inputs, sizeof(INPUT)) == (UINT)count;
+}
+
 /* Control Matching & Window Classification */
 
 static int is_button_type(CONTROLTYPEID ct) {
@@ -368,7 +558,8 @@ static int is_button_type(CONTROLTYPEID ct) {
            ct == UIA_MenuItemControlTypeId ||
            ct == UIA_SplitButtonControlTypeId ||
            ct == UIA_ComboBoxControlTypeId ||
-           ct == UIA_CheckBoxControlTypeId;
+           ct == UIA_CheckBoxControlTypeId ||
+           ct == UIA_TabItemControlTypeId;
 }
 
 static int is_search_node(const UiaNode *n) {
@@ -388,9 +579,7 @@ static int is_composer_node(const UiaNode *n, ClientKind client) {
         L"enter message", L"chat message", L"message to", L"message host"
     };
     if (contains_any(n->normLabel, PHRASES, 10)) return 1;
-    if (n->inChatSubtree && (n->controlType == UIA_EditControlTypeId || n->controlType == UIA_DocumentControlTypeId)) {
-        return 1;
-    }
+    if (n->inChatSubtree) return 1;
     static const wchar_t *const MSG_KEYS[] = { L"message", L"chat", L"everyone" };
     if (client == CLIENT_ZOOM && contains_any(n->normLabel, MSG_KEYS, 3)) return 1;
     static const wchar_t *const TEAMS_KEYS[] = { L"message", L"chat", L"reply" };
@@ -399,26 +588,28 @@ static int is_composer_node(const UiaNode *n, ClientKind client) {
 }
 
 static UiaNode *find_composer(const NodeList *nodes, ClientKind client) {
-    UiaNode *fallback = NULL;
+    UiaNode *enabledFallback = NULL;
+    UiaNode *disabledFallback = NULL;
     for (int i = 0; i < nodes->count; i++) {
         UiaNode *n = &nodes->items[i];
         if (!is_composer_node(n, client)) continue;
         if (n->enabled && n->inChatSubtree) return n;
-        if (n->enabled && !fallback) fallback = n;
-        else if (!fallback) fallback = n;
+        if (n->enabled && !enabledFallback) enabledFallback = n;
+        else if (!disabledFallback) disabledFallback = n;
     }
-    return fallback;
+    return enabledFallback ? enabledFallback : disabledFallback;
 }
 
 static UiaNode *find_chat_button(const NodeList *nodes, ClientKind client) {
     static const wchar_t *const EXCLUDE[] = {
         L"save chat", L"more chat", L"chat settings", L"chat options",
-        L"close chat", L"hide chat", L"pop out", L"leave chat", L"new chat", L"ai chat"
+        L"close chat", L"hide chat", L"pop out", L"leave chat", L"new chat",
+        L"ai chat", L"copilot", L"unread", L"team chat"
     };
     for (int i = 0; i < nodes->count; i++) {
         UiaNode *n = &nodes->items[i];
         if (!is_button_type(n->controlType)) continue;
-        if (contains_any(n->normLabel, EXCLUDE, 10)) continue;
+        if (contains_any(n->normLabel, EXCLUDE, 13)) continue;
         if (wcscmp(n->normLabel, L"chat") == 0 ||
             wcscmp(n->normLabel, L"meeting chat") == 0 ||
             wcscmp(n->normLabel, L"open chat") == 0 ||
@@ -475,7 +666,8 @@ static WindowState classify_window(const wchar_t *title, const NodeList *nodes, 
     int hasLeave = 0;
     int isLobby = 0;
     int hasZoomChrome = 0;
-    int signals = 0;
+    int hasMeetingChatHeading = 0;
+    int railAct = 0, railCal = 0, railCalls = 0, railTeams = 0;
     int sigMute = 0, sigPeople = 0, sigChatOrShare = 0;
 
     static const wchar_t *const ZOOM_CHROME[] = {
@@ -505,9 +697,18 @@ static WindowState classify_window(const wchar_t *title, const NodeList *nodes, 
         if (client == CLIENT_ZOOM && contains_any(n->normLabel, ZOOM_CHROME, 6)) {
             hasZoomChrome = 1;
         }
+        if (client == CLIENT_TEAMS && wcsstr(n->normLabel, L"meeting chat") != NULL) {
+            hasMeetingChatHeading = 1;
+        }
         if (is_button_type(n->controlType)) {
             if (wcscmp(n->normLabel, L"join now") == 0 || wcsstr(n->normLabel, L"leave waiting room")) {
                 isLobby = 1;
+            }
+            if (client == CLIENT_TEAMS) {
+                if (wcscmp(n->normLabel, L"activity") == 0 || wcsncmp(n->normLabel, L"activity ", 9) == 0) railAct = 1;
+                if (wcscmp(n->normLabel, L"calendar") == 0 || wcsncmp(n->normLabel, L"calendar ", 9) == 0) railCal = 1;
+                if (wcscmp(n->normLabel, L"calls") == 0 || wcsncmp(n->normLabel, L"calls ", 6) == 0) railCalls = 1;
+                if (wcscmp(n->normLabel, L"teams") == 0 || wcsncmp(n->normLabel, L"teams ", 6) == 0) railTeams = 1;
             }
             if (!contains_any(n->normLabel, LEAVE_EXCLUDE, 5)) {
                 if (client == CLIENT_ZOOM && contains_any(n->normLabel, ZOOM_LEAVE, 4)) hasLeave = 1;
@@ -519,8 +720,11 @@ static WindowState classify_window(const wchar_t *title, const NodeList *nodes, 
         }
     }
 
-    signals = sigMute + sigPeople + sigChatOrShare;
+    int signals = sigMute + sigPeople + sigChatOrShare;
     if (isLobby && !hasLeave) return WIN_LOBBY;
+    if (client == CLIENT_TEAMS && (railAct + railCal + railCalls + railTeams) >= 3 && !hasMeetingChatHeading) {
+        return WIN_OTHER;
+    }
     if (hasLeave && signals >= 1) return WIN_JOINED;
     if (client == CLIENT_ZOOM && wcsstr(normTitle, L"zoom meeting") != NULL && (signals >= 2 || hasZoomChrome)) {
         return WIN_JOINED;
@@ -542,25 +746,48 @@ static int is_private_recipient(const wchar_t *text) {
         L"hosts and panelists", L"host only", L"to: host", L"message host"
     };
     if (!text || !text[0] || is_public_everyone(text)) return 0;
+    if (wcsncmp(text, L"message ", 8) == 0 &&
+        wcsncmp(text, L"message everyone", 16) != 0 &&
+        wcsncmp(text, L"message here", 12) != 0) {
+        return 1;
+    }
     return contains_any(text, PRIV, 8);
 }
 
+static UiaNode *find_zoom_everyone_tab(const NodeList *nodes) {
+    for (int i = 0; i < nodes->count; i++) {
+        UiaNode *n = &nodes->items[i];
+        if (!n->inChatSubtree) continue;
+        if (n->controlType != UIA_TabItemControlTypeId &&
+            n->controlType != UIA_ButtonControlTypeId &&
+            n->controlType != UIA_CustomControlTypeId) continue;
+        if ((wcscmp(n->normLabel, L"everyone") == 0 ||
+             wcsncmp(n->normLabel, L"everyone,", 9) == 0 ||
+             wcsncmp(n->normLabel, L"everyone ", 9) == 0) &&
+            is_public_everyone(n->normLabel)) {
+            return n;
+        }
+    }
+    return NULL;
+}
+
 static UiaNode *find_zoom_recipient_selector(const NodeList *nodes) {
-    static const wchar_t *const KEYS[] = {
-        L"everyone", L"direct message", L"waiting room", L"host and panelists",
-        L"hosts and panelists", L"send to", L"chat with", L"to:"
+    static const wchar_t *const CHAT_KEYS[] = { L"everyone", L"to:", L"send to", L"chat with" };
+    static const wchar_t *const GLOBAL_KEYS[] = {
+        L"direct message", L"waiting room", L"host and panelists",
+        L"hosts and panelists", L"send to", L"to:"
     };
-    static const wchar_t *const SKIP[] = { L"mute", L"allow", L"admit", L"remove" };
+    static const wchar_t *const SKIP[] = { L"mute", L"allow", L"admit", L"remove", L"who can see your messages" };
     for (int i = 0; i < nodes->count; i++) {
         UiaNode *n = &nodes->items[i];
         if (!is_button_type(n->controlType)) continue;
-        wchar_t combined[768], norm[768];
-        swprintf(combined, 768, L"%ls %ls", n->normLabel, n->value);
-        combined[767] = L'\0';
-        normalize_wide(combined, norm, 768);
-        if (contains_any(norm, KEYS, 8) && !contains_any(norm, SKIP, 4)) {
-            return n;
-        }
+        wchar_t combined[1024], norm[1024];
+        swprintf(combined, 1024, L"%ls %ls", n->normLabel, n->value);
+        combined[1023] = L'\0';
+        normalize_wide(combined, norm, 1024);
+        if (contains_any(norm, SKIP, 5)) continue;
+        if (n->inChatSubtree && contains_any(norm, CHAT_KEYS, 4)) return n;
+        if (contains_any(norm, GLOBAL_KEYS, 6)) return n;
     }
     return NULL;
 }
@@ -588,31 +815,6 @@ static void invoke_element(IUIAutomationElement *el) {
     }
 }
 
-static void send_vk(WORD vk, BOOL withCtrl) {
-    INPUT inputs[4];
-    memset(inputs, 0, sizeof(inputs));
-    int count = 0;
-    if (withCtrl) {
-        inputs[count].type = INPUT_KEYBOARD;
-        inputs[count].ki.wVk = VK_CONTROL;
-        count++;
-    }
-    inputs[count].type = INPUT_KEYBOARD;
-    inputs[count].ki.wVk = vk;
-    count++;
-    inputs[count].type = INPUT_KEYBOARD;
-    inputs[count].ki.wVk = vk;
-    inputs[count].ki.dwFlags = KEYEVENTF_KEYUP;
-    count++;
-    if (withCtrl) {
-        inputs[count].type = INPUT_KEYBOARD;
-        inputs[count].ki.wVk = VK_CONTROL;
-        inputs[count].ki.dwFlags = KEYEVENTF_KEYUP;
-        count++;
-    }
-    SendInput((UINT)count, inputs, sizeof(INPUT));
-}
-
 static int ensure_zoom_public_destination(
     IUIAutomation *uia,
     IUIAutomationTreeWalker *walker,
@@ -620,23 +822,37 @@ static int ensure_zoom_public_destination(
     const NodeList *nodes,
     const UiaNode *composer
 ) {
-    UiaNode *selector = find_zoom_recipient_selector(nodes);
-    if (!selector) {
-        if (is_private_recipient(composer->normLabel)) return 0;
-        if (is_public_everyone(composer->normLabel)) return 1;
-        for (int i = 0; i < nodes->count; i++) {
-            if (nodes->items[i].controlType == UIA_TextControlTypeId &&
-                is_public_everyone(nodes->items[i].normLabel)) {
-                return 1;
-            }
+    /* Zoom Workplace 6.x tab-based chat switcher ("Everyone" tab vs DM tabs). */
+    UiaNode *everyoneTab = find_zoom_everyone_tab(nodes);
+    if (everyoneTab) {
+        if (wcsstr(everyoneTab->normLabel, L"selected") != NULL && is_public_everyone(composer->normLabel)) {
+            return 1;
+        }
+        if (everyoneTab->enabled) {
+            invoke_element(everyoneTab->el);
+            Sleep(250);
+            NodeList refreshed;
+            node_list_init(&refreshed);
+            collect_uia_bfs(uia, walker, chatRoot, NULL, &refreshed);
+            UiaNode *refComposer = find_composer(&refreshed, CLIENT_ZOOM);
+            int ok = refComposer && is_public_everyone(refComposer->normLabel);
+            node_list_free(&refreshed);
+            return ok;
         }
         return 0;
     }
 
-    wchar_t selCombined[768], selNorm[768];
-    swprintf(selCombined, 768, L"%ls %ls", selector->normLabel, selector->value);
-    selCombined[767] = L'\0';
-    normalize_wide(selCombined, selNorm, 768);
+    UiaNode *selector = find_zoom_recipient_selector(nodes);
+    if (!selector) {
+        if (is_private_recipient(composer->normLabel)) return 0;
+        if (is_public_everyone(composer->normLabel)) return 1;
+        return 0;
+    }
+
+    wchar_t selCombined[1024], selNorm[1024];
+    swprintf(selCombined, 1024, L"%ls %ls", selector->normLabel, selector->value);
+    selCombined[1023] = L'\0';
+    normalize_wide(selCombined, selNorm, 1024);
     if (is_public_everyone(selNorm) && !is_private_recipient(composer->normLabel)) {
         return 1;
     }
@@ -645,23 +861,31 @@ static int ensure_zoom_public_destination(
     invoke_element(selector->el);
     Sleep(250);
 
-    NodeList menuNodes;
-    node_list_init(&menuNodes);
-    collect_uia_subtree(uia, walker, chatRoot, NULL, 0, FALSE, FALSE, &menuNodes);
+    /* Scan both chatRoot and top-level Desktop popup menus for the Everyone item. */
     int switched = 0;
-    for (int i = 0; i < menuNodes.count; i++) {
-        UiaNode *m = &menuNodes.items[i];
-        if (!m->enabled) continue;
-        if (m->controlType != UIA_MenuItemControlTypeId &&
-            m->controlType != UIA_ListItemControlTypeId &&
-            m->controlType != UIA_ButtonControlTypeId) continue;
-        if (is_public_everyone(m->normLabel)) {
-            invoke_element(m->el);
-            switched = 1;
-            break;
+    IUIAutomationElement *scanRoots[2] = { chatRoot, NULL };
+    IUIAutomation_GetRootElement(uia, &scanRoots[1]);
+
+    for (int r = 0; r < 2 && !switched; r++) {
+        if (!scanRoots[r]) continue;
+        NodeList menuNodes;
+        node_list_init(&menuNodes);
+        collect_uia_bfs(uia, walker, scanRoots[r], NULL, &menuNodes);
+        for (int i = 0; i < menuNodes.count; i++) {
+            UiaNode *m = &menuNodes.items[i];
+            if (!m->enabled) continue;
+            if (m->controlType != UIA_MenuItemControlTypeId &&
+                m->controlType != UIA_ListItemControlTypeId &&
+                m->controlType != UIA_ButtonControlTypeId) continue;
+            if (is_public_everyone(m->normLabel)) {
+                invoke_element(m->el);
+                switched = 1;
+                break;
+            }
         }
+        node_list_free(&menuNodes);
     }
-    node_list_free(&menuNodes);
+    if (scanRoots[1]) IUIAutomationElement_Release(scanRoots[1]);
 
     if (!switched) {
         send_vk(VK_ESCAPE, FALSE);
@@ -671,13 +895,13 @@ static int ensure_zoom_public_destination(
 
     NodeList refreshed;
     node_list_init(&refreshed);
-    collect_uia_subtree(uia, walker, chatRoot, NULL, 0, FALSE, FALSE, &refreshed);
+    collect_uia_bfs(uia, walker, chatRoot, NULL, &refreshed);
     UiaNode *refSel = find_zoom_recipient_selector(&refreshed);
     int verified = 0;
     if (refSel) {
-        swprintf(selCombined, 768, L"%ls %ls", refSel->normLabel, refSel->value);
-        selCombined[767] = L'\0';
-        normalize_wide(selCombined, selNorm, 768);
+        swprintf(selCombined, 1024, L"%ls %ls", refSel->normLabel, refSel->value);
+        selCombined[1023] = L'\0';
+        normalize_wide(selCombined, selNorm, 1024);
         verified = is_public_everyone(selNorm);
     }
     node_list_free(&refreshed);
@@ -690,13 +914,22 @@ static int read_composer_draft(IUIAutomationElement *composer, wchar_t *normOut,
     normalize_wide(raw, normOut, cap);
     if (normOut[0] == L'\0') return 0;
 
-    /* Ignore placeholder text if UIA Value equals Name/HelpText. */
     BSTR bName = NULL;
     if (SUCCEEDED(IUIAutomationElement_get_CurrentName(composer, &bName)) && bName) {
         wchar_t normName[512];
         normalize_wide(bName, normName, 512);
         SysFreeString(bName);
         if (normName[0] && wcscmp(normOut, normName) == 0) {
+            normOut[0] = L'\0';
+            return 0;
+        }
+    }
+    BSTR bHelp = NULL;
+    if (SUCCEEDED(IUIAutomationElement_get_CurrentHelpText(composer, &bHelp)) && bHelp) {
+        wchar_t normHelp[512];
+        normalize_wide(bHelp, normHelp, 512);
+        SysFreeString(bHelp);
+        if (normHelp[0] && wcscmp(normOut, normHelp) == 0) {
             normOut[0] = L'\0';
             return 0;
         }
@@ -711,37 +944,43 @@ static void count_notice_messages(
     IUIAutomationElement *composer,
     const wchar_t *normNotice,
     int *outCount,
-    int *outFailure
+    int *outFailCount
 ) {
     static const wchar_t *const FAIL_PHRASES[] = {
         L"failed to send", L"not sent", L"couldn't send", L"could not send",
         L"message failed", L"sending...", L"retry sending"
     };
+    static const wchar_t *const FAIL_BTNS[] = { L"retry sending", L"resend", L"try again" };
     NodeList nodes;
     node_list_init(&nodes);
-    collect_uia_subtree(uia, walker, chatRoot, composer, 0, FALSE, FALSE, &nodes);
+    collect_uia_bfs(uia, walker, chatRoot, composer, &nodes);
 
     int count = 0;
-    int failure = 0;
+    int failCount = 0;
     for (int i = 0; i < nodes.count; i++) {
         const UiaNode *n = &nodes.items[i];
         if (n->isExcluded) continue;
+        if (n->controlType == UIA_ButtonControlTypeId) {
+            if (n->inChatSubtree && contains_any(n->normLabel, FAIL_BTNS, 3)) {
+                failCount++;
+            }
+            continue;
+        }
+        /* Never count Edit or Document controls so a re-mounted composer cannot false-positive. */
         if (n->controlType != UIA_TextControlTypeId &&
-            n->controlType != UIA_ListItemControlTypeId &&
-            n->controlType != UIA_DocumentControlTypeId &&
-            n->controlType != UIA_EditControlTypeId) {
+            n->controlType != UIA_ListItemControlTypeId) {
             continue;
         }
         wchar_t valNorm[512];
         normalize_wide(n->value[0] ? n->value : n->name, valNorm, 512);
         if (!valNorm[0]) continue;
         if (wcsstr(valNorm, normNotice) != NULL) count++;
-        if (contains_any(valNorm, FAIL_PHRASES, 7)) failure = 1;
+        if (contains_any(valNorm, FAIL_PHRASES, 7)) failCount++;
     }
 
     node_list_free(&nodes);
     *outCount = count;
-    *outFailure = failure;
+    *outFailCount = failCount;
 }
 
 static UiaNode *find_send_button(const NodeList *nodes) {
@@ -761,13 +1000,21 @@ static UiaNode *find_send_button(const NodeList *nodes) {
     return NULL;
 }
 
+/* Clipboard preservation: refuse to clobber non-global handles (images/files). */
+typedef struct {
+    UINT format;
+    void *data;
+    size_t size;
+} SavedClipFmt;
+
 static int insert_notice_into_composer(
     HWND targetHwnd,
     IUIAutomationElement *composer,
     const wchar_t *notice,
-    const wchar_t *normNotice
+    const wchar_t *normNotice,
+    int *outTouchedFocus
 ) {
-    /* 1. Try UIA ValuePattern directly without touching clipboard. */
+    /* 1. Prefer direct UIA ValuePattern without touching focus or clipboard. */
     IUIAutomationValuePattern *vp = NULL;
     if (SUCCEEDED(IUIAutomationElement_GetCurrentPatternAs(
             composer, UIA_ValuePatternId, &IID_IUIAutomationValuePattern, (void **)&vp)) && vp) {
@@ -785,15 +1032,23 @@ static int insert_notice_into_composer(
                         IUIAutomationValuePattern_Release(vp);
                         return 1;
                     }
+                    /* Clear partial write before falling back. */
+                    BSTR bEmpty = SysAllocString(L"");
+                    if (bEmpty) {
+                        IUIAutomationValuePattern_SetValue(vp, bEmpty);
+                        SysFreeString(bEmpty);
+                    }
                 }
             }
         }
         IUIAutomationValuePattern_Release(vp);
     }
 
-    /* 2. Fallback: focus window + composer and paste via saved/restored clipboard. */
-    SetForegroundWindow(targetHwnd);
-    Sleep(150);
+    /* 2. Fallback: verify foreground focus, save/restore clipboard, paste via Ctrl+V. */
+    *outTouchedFocus = 1;
+    if (!focus_window_verified(targetHwnd)) {
+        return 0;
+    }
     IUIAutomationElement_SetFocus(composer);
     Sleep(100);
 
@@ -802,70 +1057,122 @@ static int insert_notice_into_composer(
         return 0;
     }
 
-    wchar_t *savedText = NULL;
-    int hadUnicode = 0;
-    if (OpenClipboard(NULL)) {
-        HANDLE hOld = GetClipboardData(CF_UNICODETEXT);
-        if (hOld) {
-            const wchar_t *pOld = (const wchar_t *)GlobalLock(hOld);
-            if (pOld) {
-                size_t len = wcslen(pOld) + 1;
-                savedText = (wchar_t *)malloc(len * sizeof(wchar_t));
-                if (savedText) {
-                    memcpy(savedText, pOld, len * sizeof(wchar_t));
-                    hadUnicode = 1;
-                }
-                GlobalUnlock(hOld);
-            }
+    SavedClipFmt saved[16];
+    int savedCount = 0;
+    int canOverwriteClipboard = 1;
+
+    if (!OpenClipboard(NULL)) return 0;
+
+    UINT fmt = 0;
+    while ((fmt = EnumClipboardFormats(fmt)) != 0) {
+        if (fmt == CF_BITMAP || fmt == CF_ENHMETAFILE || fmt == CF_METAFILEPICT ||
+            fmt == CF_PALETTE || fmt == CF_HDROP || fmt == CF_DIB || fmt == CF_DIBV5) {
+            canOverwriteClipboard = 0;
+            break;
         }
-        EmptyClipboard();
-        size_t bytes = (wcslen(notice) + 1) * sizeof(wchar_t);
-        HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-        if (hMem) {
-            void *dst = GlobalLock(hMem);
-            if (dst) {
-                memcpy(dst, notice, bytes);
-                GlobalUnlock(hMem);
-                SetClipboardData(CF_UNICODETEXT, hMem);
-            } else {
-                GlobalFree(hMem);
+        if (savedCount >= 16) continue;
+        HANDLE hData = GetClipboardData(fmt);
+        if (!hData) continue;
+        SIZE_T sz = GlobalSize(hData);
+        if (sz == 0 || sz > 2 * 1024 * 1024) continue;
+        void *src = GlobalLock(hData);
+        if (src) {
+            void *copy = malloc(sz);
+            if (copy) {
+                memcpy(copy, src, sz);
+                saved[savedCount].format = fmt;
+                saved[savedCount].data = copy;
+                saved[savedCount].size = sz;
+                savedCount++;
             }
+            GlobalUnlock(hData);
         }
+    }
+
+    if (!canOverwriteClipboard) {
         CloseClipboard();
-    } else {
+        for (int i = 0; i < savedCount; i++) free(saved[i].data);
         return 0;
     }
 
-    send_vk('V', TRUE);
-    Sleep(200);
+    EmptyClipboard();
+    size_t bytes = (wcslen(notice) + 1) * sizeof(wchar_t);
+    HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    int clipSetOk = 0;
+    if (hMem) {
+        void *dst = GlobalLock(hMem);
+        if (dst) {
+            memcpy(dst, notice, bytes);
+            GlobalUnlock(hMem);
+            if (SetClipboardData(CF_UNICODETEXT, hMem) != NULL) {
+                clipSetOk = 1;
+            } else {
+                GlobalFree(hMem);
+            }
+        } else {
+            GlobalFree(hMem);
+        }
+    }
+    CloseClipboard();
 
-    /* Restore previous Unicode clipboard text. */
+    int pasted = 0;
+    if (clipSetOk && GetForegroundWindow() == targetHwnd) {
+        pasted = send_vk('V', TRUE);
+        Sleep(200);
+    }
+
+    /* Restore all saved clipboard formats. */
     if (OpenClipboard(NULL)) {
         EmptyClipboard();
-        if (hadUnicode && savedText) {
-            size_t bytes = (wcslen(savedText) + 1) * sizeof(wchar_t);
-            HGLOBAL hRestore = GlobalAlloc(GMEM_MOVEABLE, bytes);
-            if (hRestore) {
-                void *dst = GlobalLock(hRestore);
+        for (int i = 0; i < savedCount; i++) {
+            HGLOBAL hRes = GlobalAlloc(GMEM_MOVEABLE, saved[i].size);
+            if (hRes) {
+                void *dst = GlobalLock(hRes);
                 if (dst) {
-                    memcpy(dst, savedText, bytes);
-                    GlobalUnlock(hRestore);
-                    SetClipboardData(CF_UNICODETEXT, hRestore);
+                    memcpy(dst, saved[i].data, saved[i].size);
+                    GlobalUnlock(hRes);
+                    if (!SetClipboardData(saved[i].format, hRes)) {
+                        GlobalFree(hRes);
+                    }
                 } else {
-                    GlobalFree(hRestore);
+                    GlobalFree(hRes);
                 }
             }
         }
         CloseClipboard();
     }
-    if (savedText) free(savedText);
+    for (int i = 0; i < savedCount; i++) free(saved[i].data);
 
+    if (!pasted) return 0;
     wchar_t afterCheck[512];
     return read_composer_draft(composer, afterCheck, 512) && wcsstr(afterCheck, normNotice) != NULL;
 }
 
+static HWND find_zoom_popout_hwnd(IUIAutomation *uia, IUIAutomationTreeWalker *walker) {
+    EnumCtx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.client = CLIENT_ZOOM;
+    EnumWindows(enum_windows_proc, (LPARAM)&ctx);
+    HWND found = NULL;
+    int count = 0;
+    for (int i = 0; i < ctx.count; i++) {
+        IUIAutomationElement *el = NULL;
+        if (FAILED(IUIAutomation_ElementFromHandle(uia, ctx.windows[i].hwnd, &el)) || !el) continue;
+        NodeList nodes;
+        node_list_init(&nodes);
+        collect_uia_bfs(uia, walker, el, NULL, &nodes);
+        if (classify_window(ctx.windows[i].title, &nodes, CLIENT_ZOOM) == WIN_CHAT_POPOUT) {
+            found = ctx.windows[i].hwnd;
+            count++;
+        }
+        node_list_free(&nodes);
+        IUIAutomationElement_Release(el);
+    }
+    return count == 1 ? found : NULL;
+}
+
 int main(int argc, char **argv) {
-    int isProbe = 0, isPost = 0, isCaps = 0;
+    int isProbe = 0, isPost = 0, isCaps = 0, isStdinJson = 0;
     const char *clientStr = NULL;
     const char *meetingIdArg = NULL;
     const char *titleArg = NULL;
@@ -875,6 +1182,7 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--capabilities") == 0) isCaps = 1;
         else if (strcmp(argv[i], "--probe") == 0) isProbe = 1;
         else if (strcmp(argv[i], "--post") == 0) isPost = 1;
+        else if (strcmp(argv[i], "--stdin-json") == 0) isStdinJson = 1;
         else if (strcmp(argv[i], "--client") == 0 && i + 1 < argc) clientStr = argv[++i];
         else if (strcmp(argv[i], "--meeting-id") == 0 && i + 1 < argc) meetingIdArg = argv[++i];
         else if (strcmp(argv[i], "--title") == 0 && i + 1 < argc) titleArg = argv[++i];
@@ -910,17 +1218,28 @@ int main(int argc, char **argv) {
     char stdinBuf[MAX_NOTICE_BYTES] = {0};
     wchar_t noticeW[1024] = {0};
     wchar_t normNoticeW[1024] = {0};
-    if (isPost) {
+    wchar_t idW[128] = {0};
+    wchar_t titleW[256] = {0};
+
+    if (meetingIdArg) utf8_to_wide(meetingIdArg, idW, 128);
+    if (titleArg) utf8_to_wide(titleArg, titleW, 256);
+
+    if (isStdinJson || isPost) {
         size_t n = fread(stdinBuf, 1, sizeof(stdinBuf) - 1, stdin);
         stdinBuf[n] = '\0';
-        utf8_to_wide(stdinBuf, noticeW, 1024);
-        /* Trim trailing CR/LF */
+        if (isStdinJson) {
+            extract_json_string(stdinBuf, "notice", noticeW, 1024);
+            if (!idW[0]) extract_json_string(stdinBuf, "meetingId", idW, 128);
+            if (!titleW[0]) extract_json_string(stdinBuf, "title", titleW, 256);
+        } else {
+            utf8_to_wide(stdinBuf, noticeW, 1024);
+        }
         size_t wlen = wcslen(noticeW);
         while (wlen > 0 && (noticeW[wlen - 1] == L'\r' || noticeW[wlen - 1] == L'\n' || noticeW[wlen - 1] == L' ')) {
             noticeW[--wlen] = L'\0';
         }
         normalize_wide(noticeW, normNoticeW, 1024);
-        if (!normNoticeW[0]) {
+        if (isPost && !normNoticeW[0]) {
             emit_json_fallback(clientStr, "chat_unavailable");
             return 0;
         }
@@ -971,7 +1290,7 @@ int main(int argc, char **argv) {
         }
         NodeList nodes;
         node_list_init(&nodes);
-        collect_uia_subtree(uia, walker, winEl, NULL, 0, FALSE, FALSE, &nodes);
+        collect_uia_bfs(uia, walker, winEl, NULL, &nodes);
         WindowState st = classify_window(ctx.windows[i].title, &nodes, client);
         ctx.windows[i].state = st;
         if (st == WIN_JOINED) joinedIdx[joinedCount++] = i;
@@ -984,18 +1303,10 @@ int main(int argc, char **argv) {
         IUIAutomationElement_Release(winEl);
     }
 
-    /* Disambiguate multiple joined windows with meeting ID or title when supplied. */
-    if (joinedCount > 1 && (meetingIdArg || titleArg)) {
-        wchar_t idW[128] = {0}, idDigits[128] = {0};
-        wchar_t titleW[256] = {0}, normTitleW[256] = {0};
-        if (meetingIdArg) {
-            utf8_to_wide(meetingIdArg, idW, 128);
-            digits_only_wide(idW, idDigits, 128);
-        }
-        if (titleArg) {
-            utf8_to_wide(titleArg, titleW, 256);
-            normalize_wide(titleW, normTitleW, 256);
-        }
+    if (joinedCount > 1 && (idW[0] || titleW[0])) {
+        wchar_t idDigits[128] = {0}, normTitleW[256] = {0};
+        digits_only_wide(idW, idDigits, 128);
+        normalize_wide(titleW, normTitleW, 256);
         int matchedIdx = -1;
         int matchedCount = 0;
         for (int j = 0; j < joinedCount; j++) {
@@ -1048,7 +1359,7 @@ int main(int argc, char **argv) {
 
     NodeList chatNodes;
     node_list_init(&chatNodes);
-    collect_uia_subtree(uia, walker, meetingRoot, NULL, 0, FALSE, FALSE, &chatNodes);
+    collect_uia_bfs(uia, walker, meetingRoot, NULL, &chatNodes);
     chatRoot = meetingRoot;
     IUIAutomationElement_AddRef(chatRoot);
 
@@ -1058,7 +1369,7 @@ int main(int argc, char **argv) {
         if (SUCCEEDED(IUIAutomation_ElementFromHandle(uia, ctx.windows[popoutIdx].hwnd, &popEl)) && popEl) {
             NodeList popNodes;
             node_list_init(&popNodes);
-            collect_uia_subtree(uia, walker, popEl, NULL, 0, FALSE, FALSE, &popNodes);
+            collect_uia_bfs(uia, walker, popEl, NULL, &popNodes);
             if (find_composer(&popNodes, CLIENT_ZOOM) != NULL) {
                 node_list_free(&chatNodes);
                 chatNodes = popNodes;
@@ -1082,11 +1393,11 @@ int main(int argc, char **argv) {
         UiaNode *chatBtn = find_chat_button(&chatNodes, client);
         if (!chatBtn) {
             touchedFocus = 1;
-            SetForegroundWindow(meetingHwnd);
+            focus_window_verified(meetingHwnd);
             Sleep(200);
             node_list_free(&chatNodes);
             node_list_init(&chatNodes);
-            collect_uia_subtree(uia, walker, meetingRoot, NULL, 0, FALSE, FALSE, &chatNodes);
+            collect_uia_bfs(uia, walker, meetingRoot, NULL, &chatNodes);
             composerNode = find_composer(&chatNodes, client);
             chatBtn = find_chat_button(&chatNodes, client);
         }
@@ -1102,14 +1413,36 @@ int main(int argc, char **argv) {
                 goto cleanup_roots;
             }
             invoke_element(chatBtn->el);
-            DWORD openDeadline = GetTickCount() + 2000;
-            while (GetTickCount() < openDeadline) {
+            DWORD openStart = GetTickCount();
+            while ((DWORD)(GetTickCount() - openStart) < 2000) {
                 Sleep(180);
                 node_list_free(&chatNodes);
                 node_list_init(&chatNodes);
-                collect_uia_subtree(uia, walker, meetingRoot, NULL, 0, FALSE, FALSE, &chatNodes);
+                collect_uia_bfs(uia, walker, meetingRoot, NULL, &chatNodes);
                 composerNode = find_composer(&chatNodes, client);
                 if (composerNode) break;
+                if (client == CLIENT_ZOOM) {
+                    HWND newPop = find_zoom_popout_hwnd(uia, walker);
+                    if (newPop) {
+                        IUIAutomationElement *popEl = NULL;
+                        if (SUCCEEDED(IUIAutomation_ElementFromHandle(uia, newPop, &popEl)) && popEl) {
+                            NodeList popNodes;
+                            node_list_init(&popNodes);
+                            collect_uia_bfs(uia, walker, popEl, NULL, &popNodes);
+                            if (find_composer(&popNodes, CLIENT_ZOOM) != NULL) {
+                                node_list_free(&chatNodes);
+                                chatNodes = popNodes;
+                                IUIAutomationElement_Release(chatRoot);
+                                chatRoot = popEl;
+                                chatHwnd = newPop;
+                                composerNode = find_composer(&chatNodes, CLIENT_ZOOM);
+                                break;
+                            }
+                            node_list_free(&popNodes);
+                            IUIAutomationElement_Release(popEl);
+                        }
+                    }
+                }
                 if (detect_chat_disabled(&chatNodes)) {
                     emit_json_fallback(clientStr, "chat_disabled");
                     node_list_free(&chatNodes);
@@ -1141,6 +1474,16 @@ int main(int argc, char **argv) {
             node_list_free(&chatNodes);
             goto cleanup_roots;
         }
+        /* Refresh composer after potential tab/recipient switch. */
+        node_list_free(&chatNodes);
+        node_list_init(&chatNodes);
+        collect_uia_bfs(uia, walker, chatRoot, NULL, &chatNodes);
+        UiaNode *refreshedComposer = find_composer(&chatNodes, CLIENT_ZOOM);
+        if (refreshedComposer) {
+            IUIAutomationElement_Release(composerEl);
+            composerEl = refreshedComposer->el;
+            IUIAutomationElement_AddRef(composerEl);
+        }
     }
 
     wchar_t existingDraft[512];
@@ -1151,11 +1494,10 @@ int main(int argc, char **argv) {
         goto cleanup_roots;
     }
 
-    int baselineCount = 0, baselineFail = 0;
-    count_notice_messages(uia, walker, chatRoot, composerEl, normNoticeW, &baselineCount, &baselineFail);
+    int baselineCount = 0, baselineFailCount = 0;
+    count_notice_messages(uia, walker, chatRoot, composerEl, normNoticeW, &baselineCount, &baselineFailCount);
 
-    touchedFocus = 1;
-    if (!insert_notice_into_composer(chatHwnd, composerEl, noticeW, normNoticeW)) {
+    if (!insert_notice_into_composer(chatHwnd, composerEl, noticeW, normNoticeW, &touchedFocus)) {
         if (read_composer_draft(composerEl, existingDraft, 512)) {
             emit_json_fallback(clientStr, "draft_present");
         } else {
@@ -1168,28 +1510,40 @@ int main(int argc, char **argv) {
 
     node_list_free(&chatNodes);
     node_list_init(&chatNodes);
-    collect_uia_subtree(uia, walker, chatRoot, NULL, 0, FALSE, FALSE, &chatNodes);
+    collect_uia_bfs(uia, walker, chatRoot, NULL, &chatNodes);
     UiaNode *sendBtn = find_send_button(&chatNodes);
+    int submitted = 0;
     if (sendBtn) {
         invoke_element(sendBtn->el);
+        submitted = 1;
     } else {
-        SetForegroundWindow(chatHwnd);
-        Sleep(80);
-        IUIAutomationElement_SetFocus(composerEl);
-        send_vk(VK_RETURN, FALSE);
+        touchedFocus = 1;
+        if (focus_window_verified(chatHwnd)) {
+            IUIAutomationElement_SetFocus(composerEl);
+            Sleep(80);
+            if (GetForegroundWindow() == chatHwnd) {
+                submitted = send_vk(VK_RETURN, FALSE);
+            }
+        }
     }
     node_list_free(&chatNodes);
 
+    if (!submitted) {
+        emit_json_fallback(clientStr, "chat_unavailable");
+        IUIAutomationElement_Release(composerEl);
+        goto cleanup_roots;
+    }
+
     DWORD verifyMs = (DWORD)(timeoutMs < 2000 ? 2000 : (timeoutMs > 5000 ? 5000 : timeoutMs));
-    DWORD deadline = GetTickCount() + verifyMs;
+    DWORD verifyStart = GetTickCount();
     int verified = 0;
-    while (GetTickCount() < deadline) {
+    while ((DWORD)(GetTickCount() - verifyStart) < verifyMs) {
         Sleep(220);
-        int afterCount = 0, afterFail = 0;
-        count_notice_messages(uia, walker, chatRoot, composerEl, normNoticeW, &afterCount, &afterFail);
+        int afterCount = 0, afterFailCount = 0;
+        count_notice_messages(uia, walker, chatRoot, composerEl, normNoticeW, &afterCount, &afterFailCount);
         wchar_t remaining[512];
         int cleared = !read_composer_draft(composerEl, remaining, 512);
-        if (afterCount > baselineCount && !afterFail && cleared) {
+        if (afterCount > baselineCount && afterFailCount <= baselineFailCount && cleared) {
             verified = 1;
             break;
         }
@@ -1207,7 +1561,7 @@ cleanup_roots:
     if (meetingRoot) IUIAutomationElement_Release(meetingRoot);
 cleanup:
     if (touchedFocus && prevForeground && IsWindow(prevForeground)) {
-        SetForegroundWindow(prevForeground);
+        focus_window_verified(prevForeground);
     }
     IUIAutomationTreeWalker_Release(walker);
     IUIAutomation_Release(uia);

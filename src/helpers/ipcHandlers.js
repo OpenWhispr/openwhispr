@@ -61,6 +61,7 @@ const { createMeetingRecordingAdmission } = require("./meetingRecordingAdmission
 const { createMeetingParticipantNotifier } = require("./meetingParticipantNotifier");
 const {
   PARTICIPANT_NOTICE_METHODS,
+  isRetryableParticipantNoticeReason,
   requiresMeetingAdmission,
   requiresParticipantNotification,
 } = require("./meetingRecordingPolicy");
@@ -9421,10 +9422,10 @@ class IPCHandlers {
     };
     this._meetingParticipantNotifier = createMeetingParticipantNotifier();
     this._pendingParticipantNoticePrompts = new Map();
-    const resolvePendingParticipantNotice = (sessionId, action, sender = null) => {
+    const resolvePendingParticipantNotice = (sessionId, action, sender) => {
+      if (!sender) return;
       const pending = this._pendingParticipantNoticePrompts.get(sessionId);
-      if (!pending) return;
-      if (sender && pending.owner !== sender) return;
+      if (!pending || pending.owner !== sender) return;
       this._pendingParticipantNoticePrompts.delete(sessionId);
       pending.finish(action);
     };
@@ -9438,19 +9439,10 @@ class IPCHandlers {
         const previous = this._pendingParticipantNoticePrompts.get(sessionId);
         if (previous) {
           this._pendingParticipantNoticePrompts.delete(sessionId);
+          previous.dismiss();
           previous.finish("cancel");
         }
         let settled = false;
-        const finish = (action) => {
-          if (settled) return;
-          settled = true;
-          signal.removeEventListener("abort", onAbort);
-          owner.removeListener?.("destroyed", onLost);
-          owner.removeListener?.("render-process-gone", onLost);
-          owner.removeListener?.("did-start-navigation", onNavigated);
-          this._pendingParticipantNoticePrompts.delete(sessionId);
-          resolve(action);
-        };
         const dismissInRenderer = () => {
           if (!owner.isDestroyed?.()) {
             try {
@@ -9459,6 +9451,18 @@ class IPCHandlers {
               // Renderer unavailable
             }
           }
+        };
+        const finish = (action) => {
+          if (settled) return;
+          settled = true;
+          signal.removeEventListener("abort", onAbort);
+          owner.removeListener?.("destroyed", onLost);
+          owner.removeListener?.("render-process-gone", onLost);
+          owner.removeListener?.("did-start-navigation", onNavigated);
+          if (this._pendingParticipantNoticePrompts.get(sessionId)?.finish === finish) {
+            this._pendingParticipantNoticePrompts.delete(sessionId);
+          }
+          resolve(action);
         };
         const onAbort = () => {
           dismissInRenderer();
@@ -9472,7 +9476,11 @@ class IPCHandlers {
         owner.once?.("destroyed", onLost);
         owner.once?.("render-process-gone", onLost);
         owner.on?.("did-start-navigation", onNavigated);
-        this._pendingParticipantNoticePrompts.set(sessionId, { owner, finish });
+        this._pendingParticipantNoticePrompts.set(sessionId, {
+          owner,
+          finish,
+          dismiss: dismissInRenderer,
+        });
         try {
           owner.send("meeting-participant-notice-prompt", payload);
         } catch {
@@ -9520,16 +9528,58 @@ class IPCHandlers {
       confirmNotification: async (owner, signal, context = {}) => {
         const notice = i18nMain.t("notes.meeting.participantNotice");
         const sessionId = context.sessionId || "";
-        const event = context.event ?? null;
+        const sendDismiss = () => {
+          if (sessionId && !owner.isDestroyed?.()) {
+            try {
+              owner.send("meeting-participant-notice-dismiss", { sessionId });
+            } catch {
+              // Renderer unavailable
+            }
+          }
+        };
+        const sendStatus = (status) => {
+          if (sessionId && !owner.isDestroyed?.()) {
+            try {
+              owner.send("meeting-participant-notice-status", { sessionId, ...status });
+            } catch {
+              // Best-effort status update
+            }
+          }
+        };
         while (!signal.aborted && !owner.isDestroyed?.()) {
-          if (context.canContinue && !context.canContinue()) return false;
-          const auto = await this._meetingParticipantNotifier.attemptAutomaticNotice({
-            event,
-            noticeText: notice,
-            signal,
-          });
-          if (signal.aborted || auto.status === "cancelled") return false;
+          if (context.checkBeforePost) {
+            const check = await context.checkBeforePost();
+            if (!check?.ok) {
+              sendDismiss();
+              return check?.notRequired ? "not-required" : false;
+            }
+          } else if (context.canContinue && !context.canContinue()) {
+            sendDismiss();
+            return false;
+          }
+          const event = context.getEvent ? context.getEvent() : (context.event ?? null);
+          let auto;
+          try {
+            auto = await this._meetingParticipantNotifier.attemptAutomaticNotice({
+              event,
+              noticeText: notice,
+              signal,
+              onStatus: sendStatus,
+            });
+          } catch (error) {
+            debugLogger.warn(
+              "Automatic participant notice threw unexpectedly; falling back to manual confirmation",
+              { error: error?.message || String(error) },
+              "meeting"
+            );
+            auto = { status: "fallback", reason: "chat_unavailable", client: null };
+          }
+          if (signal.aborted || auto.status === "cancelled") {
+            sendDismiss();
+            return false;
+          }
           if (auto.status === "posted") {
+            sendDismiss();
             if (!owner.isDestroyed?.()) {
               try {
                 owner.send("meeting-participant-notice-posted", {
@@ -9544,7 +9594,10 @@ class IPCHandlers {
           }
 
           const parent = admissionDialogParent(owner, signal);
-          if (!parent) return false;
+          if (!parent) {
+            sendDismiss();
+            return false;
+          }
 
           if (parent === this.windowManager.controlPanelWindow && sessionId) {
             const action = await promptInAppParticipantNotice(owner, signal, {
@@ -9555,7 +9608,8 @@ class IPCHandlers {
             });
             if (signal.aborted) return false;
             if (action === "confirm") return PARTICIPANT_NOTICE_METHODS.MANUAL;
-            if (action === "retry") continue;
+            if (action === "retry" && isRetryableParticipantNoticeReason(auto.reason)) continue;
+            sendDismiss();
             return false;
           }
 
@@ -9575,6 +9629,7 @@ class IPCHandlers {
           });
           return !signal.aborted && response === 0 ? PARTICIPANT_NOTICE_METHODS.MANUAL : false;
         }
+        sendDismiss();
         return false;
       },
       onRevoked: ({ owner, sessionId, noteId }, code, active) => {
@@ -14293,6 +14348,7 @@ class IPCHandlers {
     // clamped to the connect window so a renderer can't move the timeline.
     ipcMain.on("meeting-transcription-send", (event, audioBuffer, source, capturedAt) => {
       const sender = event?.sender ?? null;
+      if (!sender) return;
       if (this._meetingAdmission && !this._meetingAdmission.hasActive(sender)) return;
       const buffer = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer);
       if (source === "system") {

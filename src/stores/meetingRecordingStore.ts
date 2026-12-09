@@ -15,6 +15,7 @@ import { useStreamingProvidersStore } from "./streamingProvidersStore";
 import { getMeetingStreamingTranscriptionProviders } from "../models/ModelRegistry";
 import { resolveMeetingTranscriptionOptions } from "../helpers/meetingTranscriptionRouting";
 import {
+  blocksExternalAttendees,
   isValidParticipantNoticeMethod,
   requiresMeetingAdmission,
   requiresParticipantNotification,
@@ -1462,7 +1463,30 @@ async function startRecordingAttempt(
     const api = window.electronAPI;
     // When retrying after a mid-start missing-model failure (#3502), let the user pick
     // a replacement model before re-prompting for a fresh participant notice.
+    const isRecoveryRetry = Boolean(previousIssue);
     let recoveredCloud = false;
+    const meetingsPolicy = (): OrgPolicy["meetings"] => usePolicyStore.getState().policy?.meetings;
+    // Avoid prematurely posting a public chat notice when a local model is already
+    // missing on initial start (skip preflight if externalAttendees is blocked so
+    // main-process attendee refusal still runs before any model chooser).
+    if (
+      !previousIssue &&
+      requiresParticipantNotification(meetingsPolicy()) &&
+      !blocksExternalAttendees(meetingsPolicy())
+    ) {
+      const initialOptions = getMeetingTranscriptionOptions(false);
+      if (
+        initialOptions.mode === "local" &&
+        "localProvider" in initialOptions &&
+        initialOptions.model
+      ) {
+        const missingIssue = await checkMeetingModel(
+          initialOptions.localProvider,
+          initialOptions.model
+        );
+        if (missingIssue) previousIssue = missingIssue;
+      }
+    }
     while (previousIssue && startOperation.isCurrent()) {
       const requested = pending.args;
       if (requested.canAutoStart?.() === false) {
@@ -1529,8 +1553,11 @@ async function startRecordingAttempt(
     try {
       if (api?.checkMeetingRecordingStart) {
         admission =
-          (await api.checkMeetingRecordingStart({ noteId: pending.args.noteId, sessionId })) ??
-          unavailableAdmission();
+          (await api.checkMeetingRecordingStart({
+            noteId: pending.args.noteId,
+            sessionId,
+            ...(isRecoveryRetry ? { reuseRecentNotice: true } : {}),
+          })) ?? unavailableAdmission();
       } else {
         admission = requiresMeetingAdmission(meetings())
           ? unavailableAdmission()

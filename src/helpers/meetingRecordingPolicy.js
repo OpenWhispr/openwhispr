@@ -20,7 +20,20 @@ export const PARTICIPANT_NOTICE_FALLBACK_REASONS = Object.freeze([
   "chat_unavailable",
 ]);
 
+// Never allow automatic retry on delivery_uncertain (risk of double-posting) or unsupported clients.
+export const RETRYABLE_PARTICIPANT_NOTICE_REASONS = Object.freeze([
+  "permission_denied",
+  "no_active_meeting",
+  "lobby_waiting",
+  "ambiguous_meeting",
+  "chat_disabled",
+  "private_chat_only",
+  "draft_present",
+  "chat_unavailable",
+]);
+
 const FALLBACK_REASON_SET = new Set(PARTICIPANT_NOTICE_FALLBACK_REASONS);
+const RETRYABLE_REASON_SET = new Set(RETRYABLE_PARTICIPANT_NOTICE_REASONS);
 
 export function isValidParticipantNoticeMethod(method) {
   return (
@@ -32,6 +45,10 @@ export function normalizeParticipantNoticeFallbackReason(reason) {
   return typeof reason === "string" && FALLBACK_REASON_SET.has(reason)
     ? reason
     : "chat_unavailable";
+}
+
+export function isRetryableParticipantNoticeReason(reason) {
+  return typeof reason === "string" && RETRYABLE_REASON_SET.has(reason);
 }
 
 /** Unknown policy strings use the restrictive behavior until the client understands them. */

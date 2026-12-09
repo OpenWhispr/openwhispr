@@ -7,6 +7,10 @@ on:
       - '.github/workflows/build-windows-meeting-chat.yml'
     branches:
       - main
+  pull_request:
+    paths:
+      - 'resources/windows-meeting-chat.c'
+      - '.github/workflows/build-windows-meeting-chat.yml'
   workflow_dispatch:
     inputs:
       version:
@@ -32,7 +36,7 @@ jobs:
 
       - name: Compile Windows Meeting Chat Helper
         run: |
-          cl /O2 /nologo resources/windows-meeting-chat.c /Fe:windows-meeting-chat.exe ole32.lib oleaut32.lib user32.lib
+          cl /O2 /nologo resources/windows-meeting-chat.c /Fe:windows-meeting-chat.exe ole32.lib oleaut32.lib user32.lib uuid.lib
         shell: cmd
 
       - name: Verify binary
@@ -63,6 +67,7 @@ jobs:
           path: windows-meeting-chat-win32-x64.zip
 
       - name: Create or update release
+        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: windows-meeting-chat-v${{ inputs.version || '1.0.0' }}

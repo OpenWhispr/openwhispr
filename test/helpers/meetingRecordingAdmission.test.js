@@ -262,3 +262,88 @@ test("automatic participant notice passes linked event context and binds posted-
     notificationMethod: "posted-by-openwhispr",
   });
 });
+
+test("recheck aborts an in-flight unapproved notice attempt and surfaces POLICY_EXTERNAL_ATTENDEES", async () => {
+  const entered = Promise.withResolvers();
+  let aborted = false;
+  const { gate, state, args, owner } = fixture({
+    confirmNotification: async (_owner, signal) => {
+      entered.resolve();
+      await new Promise((resolve) => {
+        signal.addEventListener(
+          "abort",
+          () => {
+            aborted = true;
+            resolve();
+          },
+          { once: true }
+        );
+      });
+      return false;
+    },
+  });
+  state.meetings = {
+    externalAttendees: "blocked",
+    internalDomains: ["internal.test"],
+    participantNotification: "required",
+  };
+  const pending = gate.prepare(owner, args);
+  await entered.promise;
+  state.event.attendees = '[{"email":"guest@external.test"}]';
+  gate.recheck(args.noteId);
+  const outcome = await pending;
+  assert.equal(aborted, true);
+  assert.deepEqual(outcome, { success: false, code: "POLICY_EXTERNAL_ATTENDEES" });
+});
+
+test("checkBeforePost surfaces feature refusal on retry and reuseRecentNotice avoids double-posting", async () => {
+  let featureDisabled = false;
+  let noticeCalls = 0;
+  const { gate, state, args, owner } = fixture({
+    resolveFeature: async () =>
+      featureDisabled ? { success: false, code: "POLICY_MEETING_RECORDING_DISABLED" } : null,
+    confirmNotification: async (_owner, _signal, context) => {
+      noticeCalls++;
+      if (noticeCalls === 1) {
+        featureDisabled = true;
+        const check = await context.checkBeforePost();
+        assert.equal(check.ok, false);
+        return false;
+      }
+      return "posted-by-openwhispr";
+    },
+  });
+  state.meetings = { externalAttendees: "allowed", participantNotification: "required" };
+
+  assert.deepEqual(await gate.prepare(owner, args), {
+    success: false,
+    code: "POLICY_MEETING_RECORDING_DISABLED",
+  });
+
+  // Now allow feature, post once, and confirm reuseRecentNotice skips a duplicate post.
+  featureDisabled = false;
+  const first = await gate.prepare(owner, args);
+  assert.deepEqual(first, { success: true, notificationMethod: "posted-by-openwhispr" });
+  assert.equal(noticeCalls, 2);
+
+  // Release (simulating #3502 mid-start local model failure) and retry with reuseRecentNotice.
+  gate.release(owner, args.sessionId);
+  const retry = await gate.prepare(owner, {
+    ...args,
+    sessionId: "recovery-session",
+    reuseRecentNotice: true,
+  });
+  assert.deepEqual(retry, { success: true, notificationMethod: "posted-by-openwhispr" });
+  assert.equal(noticeCalls, 2, "must not re-post into chat on immediate recovery retry");
+
+  // Direct start attempting to spoof posted-by-openwhispr without admission is refused.
+  gate.release(owner, "recovery-session");
+  assert.equal(
+    gate.start(owner, {
+      noteId: 99,
+      sessionId: "spoofed",
+      notificationMethod: "posted-by-openwhispr",
+    }).success,
+    false
+  );
+});

@@ -124,16 +124,20 @@ function runNativeHelper({ binaryPath, args, stdinText = null, timeoutMs, signal
     let stdout = "";
     let stderr = "";
     let child;
+    const hasStdin = stdinText !== null && stdinText !== undefined;
 
     try {
       child = spawn(binaryPath, args, {
-        stdio: ["pipe", "pipe", "pipe"],
+        stdio: [hasStdin ? "pipe" : "ignore", "pipe", "pipe"],
         windowsHide: true,
       });
     } catch (error) {
       resolve({ aborted: false, parsed: null, error: error.message });
       return;
     }
+
+    // Prevent unhandled EPIPE when helper exits early (e.g., permission_denied or crash).
+    child.stdin?.on("error", () => {});
 
     const finish = (outcome) => {
       if (settled) return;
@@ -186,13 +190,13 @@ function runNativeHelper({ binaryPath, args, stdinText = null, timeoutMs, signal
       });
     });
 
-    try {
-      if (stdinText !== null && stdinText !== undefined) {
+    if (hasStdin && child.stdin) {
+      try {
         child.stdin.write(stdinText, "utf8");
+        child.stdin.end();
+      } catch {
+        // Child may exit before consuming stdin
       }
-      child.stdin.end();
-    } catch {
-      // Child may exit before consuming stdin
     }
   });
 }
@@ -209,19 +213,34 @@ function createMeetingParticipantNotifier({
   lobbyPollMs = DEFAULT_LOBBY_POLL_MS,
   logger = debugLogger,
 } = {}) {
-  function buildCommonArgs(client, { meetingId, title } = {}) {
-    const args = ["--client", client];
-    if (meetingId) args.push("--meeting-id", meetingId);
-    if (title && typeof title === "string" && title.trim()) {
-      args.push("--title", title.trim().slice(0, 160));
-    }
-    return args;
+  function buildStdinPayload({ notice, meetingId, title } = {}) {
+    const payload = {};
+    if (typeof notice === "string" && notice) payload.notice = notice;
+    if (typeof meetingId === "string" && meetingId) payload.meetingId = meetingId;
+    if (typeof title === "string" && title.trim()) payload.title = title.trim().slice(0, 160);
+    return Object.keys(payload).length > 0 ? `${JSON.stringify(payload)}\n` : null;
+  }
+
+  function logFallback(client, reason, detail) {
+    logger?.info?.(
+      "Automatic participant notice fell back to manual confirmation",
+      {
+        client,
+        reason,
+        ...(typeof detail === "string" && detail ? { detail } : {}),
+      },
+      "meeting"
+    );
   }
 
   async function probeClient(binaryPath, client, hint, signal) {
+    // Pass private meeting metadata via stdin JSON rather than process argv.
+    const stdinText = buildStdinPayload(hint);
+    const args = ["--probe", "--client", client, ...(stdinText ? ["--stdin-json"] : [])];
     const res = await runHelper({
       binaryPath,
-      args: ["--probe", ...buildCommonArgs(client, hint)],
+      args,
+      stdinText,
       timeoutMs: probeTimeoutMs,
       signal,
     });
@@ -240,15 +259,19 @@ function createMeetingParticipantNotifier({
       if (probe.state === "cancelled") return { status: "cancelled" };
       if (probe.state === "joined") return { status: "joined" };
       if (probe.state === "ambiguous") {
+        logFallback(client, "ambiguous_meeting");
         return { status: "fallback", reason: "ambiguous_meeting", client };
       }
       if (probe.state === "permission_denied") {
+        logFallback(client, "permission_denied");
         return { status: "fallback", reason: "permission_denied", client };
       }
       if (probe.state === "not_in_meeting") {
+        logFallback(client, "no_active_meeting");
         return { status: "fallback", reason: "no_active_meeting", client };
       }
     }
+    logFallback(client, "lobby_waiting");
     return { status: "fallback", reason: "lobby_waiting", client };
   }
 
@@ -277,6 +300,7 @@ function createMeetingParticipantNotifier({
 
     const binaryPath = resolveBinaryPath();
     if (!binaryPath) {
+      logFallback(urlInfo?.client ?? null, "unsupported_platform");
       return {
         status: "fallback",
         reason: "unsupported_platform",
@@ -304,13 +328,16 @@ function createMeetingParticipantNotifier({
         return { status: "cancelled" };
       }
       if (probes.some((p) => p.state === "permission_denied")) {
+        logFallback(null, "permission_denied");
         return { status: "fallback", reason: "permission_denied", client: null };
       }
       if (probes.some((p) => p.state === "ambiguous")) {
+        logFallback(null, "ambiguous_meeting");
         return { status: "fallback", reason: "ambiguous_meeting", client: null };
       }
       const joined = probes.filter((p) => p.state === "joined");
       if (joined.length > 1) {
+        logFallback(null, "ambiguous_meeting");
         return { status: "fallback", reason: "ambiguous_meeting", client: null };
       }
       if (joined.length === 1) {
@@ -319,32 +346,42 @@ function createMeetingParticipantNotifier({
       } else {
         const lobbies = probes.filter((p) => p.state === "lobby");
         if (lobbies.length > 1) {
+          logFallback(null, "ambiguous_meeting");
           return { status: "fallback", reason: "ambiguous_meeting", client: null };
         }
         if (lobbies.length === 1) {
           targetClient = lobbies[0].client;
           initialState = "lobby";
+        } else if (probes.every((p) => p.state === "unavailable")) {
+          logFallback(null, "chat_unavailable", "probe_unavailable");
+          return { status: "fallback", reason: "chat_unavailable", client: null };
         } else {
+          logFallback(null, "no_active_meeting");
           return { status: "fallback", reason: "no_active_meeting", client: null };
         }
       }
     }
 
     if (initialState === "permission_denied") {
+      logFallback(targetClient, "permission_denied");
       return { status: "fallback", reason: "permission_denied", client: targetClient };
     }
     if (initialState === "ambiguous") {
+      logFallback(targetClient, "ambiguous_meeting");
       return { status: "fallback", reason: "ambiguous_meeting", client: targetClient };
     }
     if (initialState === "not_in_meeting") {
+      logFallback(targetClient, "no_active_meeting");
       return { status: "fallback", reason: "no_active_meeting", client: targetClient };
-    }
-    if (initialState === "unavailable") {
-      return { status: "fallback", reason: "chat_unavailable", client: targetClient };
     }
     if (initialState === "lobby") {
       const waited = await waitForLobbyAdmission(binaryPath, targetClient, hint, signal, onStatus);
       if (waited.status !== "joined") return waited;
+      initialState = "joined";
+    }
+    if (initialState !== "joined") {
+      logFallback(targetClient, "chat_unavailable", "unexpected_probe_state");
+      return { status: "fallback", reason: "chat_unavailable", client: targetClient };
     }
 
     if (signal?.aborted) return { status: "cancelled" };
@@ -355,11 +392,13 @@ function createMeetingParticipantNotifier({
       binaryPath,
       args: [
         "--post",
-        ...buildCommonArgs(targetClient, hint),
+        "--client",
+        targetClient,
+        "--stdin-json",
         "--timeout-ms",
         String(Math.min(postTimeoutMs, 5000)),
       ],
-      stdinText: `${trimmedNotice}\n`,
+      stdinText: buildStdinPayload({ notice: trimmedNotice, ...hint }),
       timeoutMs: postTimeoutMs,
       signal,
     });
@@ -384,17 +423,7 @@ function createMeetingParticipantNotifier({
     const reason = normalizeParticipantNoticeFallbackReason(
       postResult.parsed?.reason || (postResult.timedOut ? "delivery_uncertain" : "chat_unavailable")
     );
-    logger?.info?.(
-      "Automatic participant notice fell back to manual confirmation",
-      {
-        client: targetClient,
-        reason,
-        ...(typeof postResult.parsed?.detail === "string"
-          ? { detail: postResult.parsed.detail }
-          : {}),
-      },
-      "meeting"
-    );
+    logFallback(targetClient, reason, postResult.parsed?.detail);
     return {
       status: "fallback",
       reason,
@@ -412,4 +441,5 @@ module.exports = {
   classifyMeetingJoinUrl,
   resolveMeetingChatBinaryPath,
   parseHelperJson,
+  runNativeHelper,
 };

@@ -89,7 +89,7 @@ function tryCompile() {
       check: { command: "cl", args: [] },
       useShell: true,
       getCommand: () =>
-        `cl /O2 /nologo ${quotePath(cSource)} /Fe:${quotePath(outputBinary)} ole32.lib oleaut32.lib user32.lib`,
+        `cl /O2 /nologo ${quotePath(cSource)} /Fe:${quotePath(outputBinary)} ole32.lib oleaut32.lib user32.lib uuid.lib`,
     },
     {
       name: "MinGW-w64",
@@ -115,7 +115,7 @@ function tryCompile() {
       shell: true,
     });
 
-    if (checkResult.status !== 0 && checkResult.error) {
+    if (checkResult.status !== 0 || checkResult.error) {
       log(`${compiler.name} not found, trying next...`);
       continue;
     }
