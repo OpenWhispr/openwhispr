@@ -219,10 +219,7 @@ export function ModelCard({
             <>
               {isDownloaded ? (
                 <Button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDelete?.(model.value);
-                  }}
+                  onClick={() => onDelete?.(model.value)}
                   aria-label={t("common.delete")}
                   size="icon"
                   variant="ghost"
@@ -232,10 +229,7 @@ export function ModelCard({
                 </Button>
               ) : isDownloading ? (
                 <Button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCancelDownload?.(model.value);
-                  }}
+                  onClick={() => onCancelDownload?.(model.value)}
                   disabled={modelIsCancelling}
                   size="sm"
                   variant="outline"
@@ -246,10 +240,7 @@ export function ModelCard({
                 </Button>
               ) : isLegacy || isBlocked ? null : (
                 <Button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDownload?.(model.value);
-                  }}
+                  onClick={() => onDownload?.(model.value)}
                   size="sm"
                   variant="default"
                   className="pointer-events-auto h-6 px-2.5 text-xs"

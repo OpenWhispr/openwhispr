@@ -246,7 +246,7 @@ function LocalModelCard({
       <button
         type="button"
         aria-label={name}
-        aria-pressed={isSelected}
+        aria-pressed={isSelected && !unavailable && !policyBlocked}
         aria-disabled={policyBlocked || unavailable || undefined}
         disabled={!isDownloaded}
         onClick={handleClick}
@@ -901,6 +901,7 @@ export default function TranscriptionModelPicker({
 
     const replacement = loadedModels.find((m) => {
       if (
+        m.success === false ||
         !m.downloaded ||
         !isLocalModelAllowedByPolicy(usePolicyStore.getState(), "transcription", m.model)
       ) {

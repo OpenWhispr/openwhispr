@@ -138,7 +138,7 @@ export default function LocalModelPicker({
   const loadDownloadedModelsRequestRef = useRef(0);
   const loadedModelTypeRef = useRef<ModelType | null>(null);
   const dirtyRef = useRef(false);
-  const verifiedInventoryRef = useRef<Set<string> | null>(null);
+  const verifiedInventoryRef = useRef<{ ids: Set<string>; modelId: string } | null>(null);
   const visibleRef = useRef(visible);
   const onModelSelectRef = useRef(onModelSelect);
   const liveOwner = useRef(false);
@@ -165,51 +165,57 @@ export default function LocalModelPicker({
   const { confirmDialog, showConfirmDialog, hideConfirmDialog } = useDialogs();
   const styles = MODEL_PICKER_COLORS[colorScheme];
 
-  const loadDownloadedModels = useCallback(async () => {
-    const requestId = ++loadDownloadedModelsRequestRef.current;
-    // A failed read leaves the list unknown, so the next reveal or model event reads it again.
-    const failed = () => {
-      if (requestId === loadDownloadedModelsRequestRef.current) dirtyRef.current = true;
-      return null;
-    };
+  const loadDownloadedModels = useCallback(
+    async (verifyForModel?: string) => {
+      const requestId = ++loadDownloadedModelsRequestRef.current;
+      // A failed read leaves the list unknown, so the next reveal or model event reads it again.
+      const failed = () => {
+        if (requestId === loadDownloadedModelsRequestRef.current) dirtyRef.current = true;
+        return null;
+      };
 
-    try {
-      let downloaded: Set<string>;
-      if (modelType === "whisper") {
-        const result = await window.electronAPI?.listWhisperModels();
-        if (!result?.success || !Array.isArray(result.models)) return failed();
-        downloaded = new Set(
-          result.models
-            .filter((m: { downloaded?: boolean }) => m.downloaded)
-            .map((m: { model: string }) => m.model)
-        );
-      } else if (modelType === "parakeet") {
-        const result = await window.electronAPI?.listParakeetModels();
-        if (!result?.success || !Array.isArray(result.models)) return failed();
-        downloaded = new Set(
-          result.models
-            .filter((m: { downloaded?: boolean }) => m.downloaded)
-            .map((m: { model: string }) => m.model)
-        );
-      } else {
-        const result = await window.electronAPI?.modelGetAll?.();
-        if (!Array.isArray(result)) return failed();
-        downloaded = new Set(
-          result
-            .filter((m: { isDownloaded?: boolean }) => m.isDownloaded)
-            .map((m: { id: string }) => m.id)
-        );
+      try {
+        let downloaded: Set<string>;
+        if (modelType === "whisper") {
+          const result = await window.electronAPI?.listWhisperModels();
+          if (!result?.success || !Array.isArray(result.models)) return failed();
+          downloaded = new Set(
+            result.models
+              .filter((m: { downloaded?: boolean }) => m.downloaded)
+              .map((m: { model: string }) => m.model)
+          );
+        } else if (modelType === "parakeet") {
+          const result = await window.electronAPI?.listParakeetModels();
+          if (!result?.success || !Array.isArray(result.models)) return failed();
+          downloaded = new Set(
+            result.models
+              .filter((m: { downloaded?: boolean }) => m.downloaded)
+              .map((m: { model: string }) => m.model)
+          );
+        } else {
+          const result = await window.electronAPI?.modelGetAll?.();
+          if (!Array.isArray(result)) return failed();
+          downloaded = new Set(
+            result
+              .filter((m: { isDownloaded?: boolean }) => m.isDownloaded)
+              .map((m: { id: string }) => m.id)
+          );
+        }
+        if (requestId === loadDownloadedModelsRequestRef.current) {
+          verifiedInventoryRef.current = verifyForModel
+            ? { ids: downloaded, modelId: verifyForModel }
+            : null;
+          setDownloadedInventory({ modelType, ids: downloaded });
+          return downloaded;
+        }
+        return null;
+      } catch (error) {
+        console.error("Failed to load downloaded models:", error);
+        return failed();
       }
-      if (requestId === loadDownloadedModelsRequestRef.current) {
-        setDownloadedInventory({ modelType, ids: downloaded });
-        return downloaded;
-      }
-      return null;
-    } catch (error) {
-      console.error("Failed to load downloaded models:", error);
-      return failed();
-    }
-  }, [modelType]);
+    },
+    [modelType]
+  );
 
   const refreshDownloadedModels = useCallback(async () => {
     if (visibleRef.current) {
@@ -234,6 +240,7 @@ export default function LocalModelPicker({
       // A late reply cannot validate an old selection or an unmounted picker.
       requests.current++;
       loadedModelTypeRef.current = null;
+      verifiedInventoryRef.current = null;
     };
   }, [modelType]);
 
@@ -252,6 +259,9 @@ export default function LocalModelPicker({
   }, [modelType, refreshDownloadedModels]);
 
   useEffect(() => {
+    if (verifiedInventoryRef.current && verifiedInventoryRef.current.modelId !== selectedModel) {
+      verifiedInventoryRef.current = null;
+    }
     // Only clear ids this picker owns — a foreign id (e.g. a cloud model)
     // must survive untouched.
     if (
@@ -266,13 +276,15 @@ export default function LocalModelPicker({
     }
     // The cached list may predate a download another surface just finished,
     // so only a list read after the selection was found missing clears it.
-    if (verifiedInventoryRef.current === downloadedModels) {
+    if (
+      verifiedInventoryRef.current?.ids === downloadedModels &&
+      verifiedInventoryRef.current.modelId === selectedModel
+    ) {
+      verifiedInventoryRef.current = null;
       onModelSelectRef.current("");
       return;
     }
-    void loadDownloadedModels().then((fresh) => {
-      if (fresh) verifiedInventoryRef.current = fresh;
-    });
+    void loadDownloadedModels(selectedModel);
   }, [downloadedModels, selectedModel, knownModelIds, scope, loadDownloadedModels]);
 
   const handleDownloadComplete = useCallback(async () => {
@@ -339,7 +351,10 @@ export default function LocalModelPicker({
     showConfirmDialog({
       title: t("transcription.deleteModel.title"),
       description: t("transcription.deleteModel.description"),
-      onConfirm: () => deleteModel(modelId, loadDownloadedModels),
+      onConfirm: () =>
+        deleteModel(modelId, () => {
+          void loadDownloadedModels();
+        }),
       variant: "destructive",
     });
   };
