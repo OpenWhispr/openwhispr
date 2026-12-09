@@ -298,9 +298,9 @@ export async function processAndroidAudio(
       },
     ).finally(() => signal.removeEventListener('abort', cancelSpeech));
     assertCurrent();
-    // A cleanup that failed offers the raw words in Home. One that never ran (not set up for this
-    // transcript, or signed out) leaves them as the result, typed like any dictation; the warning
-    // stays on the Home entry.
+    // A cleanup that failed offers the raw words in Home. One that never ran (nothing saved for it
+    // under a key Default, or signed out) leaves them as the result, typed like any dictation; its
+    // warning goes on the Home entry.
     if (output.transcription.cleanupWarning && !output.transcription.cleanupNotRun)
       throw new AndroidCleanupError(output.transcription.cleanupWarning, output.originalText);
     let text = output.text;
@@ -397,6 +397,7 @@ export async function processAndroidAudio(
           duration: recording.durationMs / 1000,
           requestContext: 'keyboard',
           ...job.route,
+          cleanupWarning: output.transcription.cleanupWarning,
         });
         await applyHistoryRetention();
       } catch (error) {

@@ -47,8 +47,9 @@ interface CleanupOptions
   inferenceRoute?: ReasoningRequest['inferenceRoute'];
   requireProvider?: boolean;
   /**
-   * Cleanup didn't change the words. `setup` means it never ran because of how processing is set up
-   * (no route, no cleanup provider, not signed in); `failed` means it ran, or tried to, and failed.
+   * Cleanup didn't change the words. `setup` means it never ran because nothing is saved for it
+   * under a key Default, or Cloud cleanup needs a signed-in account; `failed` means it ran, tried
+   * to, or its saved choice can't run (a removed key, a model that isn't on the phone).
    */
   onSkipped?: (reason: string, kind: CleanupSkip) => void;
   signal?: AbortSignal;
@@ -157,7 +158,8 @@ export async function cleanupTranscript(
   const snapshottedRoute = options.inferenceRoute ?? options.cleanupRoute;
   if (options.cleanupUnavailable) {
     skipped('policy');
-    options.onSkipped?.(options.cleanupUnavailable, 'setup');
+    // Nothing saved for cleanup is a setup choice; a saved provider that can't run has failed.
+    options.onSkipped?.(options.cleanupUnavailable, cfg?.inference?.cleanup ? 'failed' : 'setup');
     return rawText;
   }
   const configuredRoute = snapshottedRoute ?? cfg?.inference?.cleanup;
@@ -190,7 +192,11 @@ export async function cleanupTranscript(
   });
   if (!resolved.ok) {
     skipped('no_route');
-    options.onSkipped?.('The cleanup route is unavailable. Your raw transcript is saved.', 'setup');
+    // Only a saved route can fail to resolve.
+    options.onSkipped?.(
+      'The cleanup route is unavailable. Your raw transcript is saved.',
+      'failed',
+    );
     return rawText;
   }
   const inferenceRoute = resolved.route;

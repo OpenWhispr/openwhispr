@@ -105,8 +105,30 @@ describe('cleanupTranscript keeps the raw transcript', () => {
     expect(mockProcessText).not.toHaveBeenCalled();
     expect(onSkipped).toHaveBeenCalledWith(
       'The cleanup route is unavailable. Your raw transcript is saved.',
-      'setup',
+      'failed',
     );
+  });
+
+  // A route the job snapshot refused: setup only when nothing was saved for cleanup (I-65-5).
+  it.each([
+    ['nothing saved', undefined, 'setup'],
+    [
+      'a saved provider that can no longer run',
+      { mode: 'providers', providerId: 'openai' },
+      'failed',
+    ],
+  ])('reports a refused snapshot route with %s as %s', async (_label, cleanup, kind) => {
+    mockConfig = {
+      cleanupEnabled: true,
+      defaultMode: 'providers',
+      inference: cleanup ? { cleanup } : {},
+    };
+    const onSkipped = jest.fn();
+    await expect(
+      cleanupTranscript('um hello there', { onSkipped, cleanupUnavailable: 'Unavailable.' }),
+    ).resolves.toBe('um hello there');
+    expect(mockProcessText).not.toHaveBeenCalled();
+    expect(onSkipped).toHaveBeenCalledWith('Unavailable.', kind);
   });
 
   it('when Bring Your Own Key mode has no cleanup choice, without using Cloud', async () => {

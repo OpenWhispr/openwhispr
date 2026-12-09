@@ -141,9 +141,9 @@ export function placementOf(
 }
 
 /**
- * Text cleanup with nothing saved under a key Default waits for a provider: a dictation
- * transcribed with a key or a custom server isn't cleaned (inferenceRoutingCore). Under any other
- * Default it runs on OpenWhispr Cloud, as its chip shows (I-65-5, Josh 8 Dec).
+ * Text cleanup with nothing saved under a key Default waits for a provider: words transcribed
+ * with a key or a custom server aren't cleaned (inferenceRoutingCore). Under any other Default it
+ * runs on OpenWhispr Cloud, as its chip shows (I-65-5, Josh 8 Dec).
  */
 function cleanupSkipped(
   config: UserConfig | null,
@@ -152,7 +152,9 @@ function cleanupSkipped(
   cloudAccess: CloudAccess,
 ): boolean {
   if (task !== 'cleanup' || activeMode !== 'providers' || config?.inference?.cleanup) return false;
-  return effectiveSelection(config, 'dictation', activeMode, cloudAccess).mode === 'providers';
+  return (['dictation', 'upload'] as const).some(
+    (speech) => effectiveSelection(config, speech, activeMode, cloudAccess).mode === 'providers',
+  );
 }
 
 /**

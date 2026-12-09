@@ -137,14 +137,11 @@ describe('Processing · Fable’s take', () => {
       place: 'cloud',
     });
     expect(at({ dictation: { mode: 'openwhispr' } }, 'providers')).toEqual({ place: 'cloud' });
-    // Not counted as running anywhere: the summary names the key that runs everything else.
-    const summary = places.processingSummary(
-      ((key: string) => key) as never,
-      config({ dictation: custom }),
-      'providers',
-      'account',
-    );
-    expect(summary.label).not.toBe('cloudShort');
+    // Uploads on a key are skipped the same way.
+    expect(at({ dictation: { mode: 'openwhispr' }, upload: custom }, 'providers')).toEqual({
+      place: 'cloud',
+      skipped: true,
+    });
   });
 
   it('splits a custom server’s models into speech and text', () => {

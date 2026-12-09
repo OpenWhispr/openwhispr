@@ -165,6 +165,7 @@ export default function ProcessingScreen() {
   );
 
   const cloud = on('cloud');
+  const cloudRunning = cloud.filter((item) => !item.skipped);
   const device = on('device');
   const keyed = on('key');
   // A skipped task's chip sits in the Cloud card but doesn't run there.
@@ -191,7 +192,7 @@ export default function ProcessingScreen() {
           {!signedIn ? (
             <OutlineButton label={t('signIn')} onPress={() => router.push('/auth?reason=cloud')} />
           ) : (
-            !cloud.length && (
+            !cloudRunning.length && (
               <OutlineButton
                 label={t('useForEverything')}
                 onPress={cloudEverything}
