@@ -7,6 +7,11 @@
  * and overwrites `config.tdtConfig.blankId` in `AsrManager.swift`, causing token 8192 to be
  * decoded as blank. The patch keeps a larger blank ID the caller configured for a v3-family
  * model, which only the Ribbon 1 wrappers do; every other model decodes exactly as upstream.
+ *
+ * It also turns FluidAudio's `TTS` trait off by default. The app uses no text-to-speech, and
+ * cocoapods-spm does not link the resources target that trait puts in, so with it on the app
+ * fails to link with `LuxTtsG2pResources` undefined. `NemoTextProcessing` stays on: cocoapods-spm
+ * links its binary whatever the trait says, so turning it off leaves the library missing.
  */
 
 const { spawnSync } = require('child_process');
@@ -36,6 +41,11 @@ const ASR_MANAGER_PATCHED = `        let modelBlankId =
                 maxSymbolsPerStep: config.tdtConfig.maxSymbolsPerStep,
                 durationBins: config.tdtConfig.durationBins,
                 blankId: modelBlankId,`;
+
+const TRAITS_MANIFEST = 'Package@swift-6.2.swift';
+const DEFAULT_TRAITS_UNPATCHED =
+  '.default(enabledTraits: ["NemoTextProcessing", "TTS", "Diarizer"])';
+const DEFAULT_TRAITS_PATCHED = '.default(enabledTraits: ["NemoTextProcessing", "Diarizer"])';
 
 function getGitRevision(dir) {
   const gitDir = path.join(dir, '.git');
@@ -69,23 +79,43 @@ function patchAsrManagerSource(src) {
   return src.replace(ASR_MANAGER_UNPATCHED, ASR_MANAGER_PATCHED);
 }
 
+function patchDefaultTraitsSource(src) {
+  if (src.includes(DEFAULT_TRAITS_PATCHED)) {
+    return src;
+  }
+  if (!src.includes(DEFAULT_TRAITS_UNPATCHED)) {
+    throw new Error(`Failed to locate the default traits in FluidAudio ${TRAITS_MANIFEST}`);
+  }
+  return src.replace(DEFAULT_TRAITS_UNPATCHED, DEFAULT_TRAITS_PATCHED);
+}
+
+function patchFile(filePath, patch) {
+  const src = fs.readFileSync(filePath, 'utf8');
+  fs.chmodSync(filePath, 0o644);
+  fs.writeFileSync(filePath, patch(src), 'utf8');
+}
+
 function applyPatchAt(rootDir) {
+  patchFile(asrManagerFilePath(rootDir), patchAsrManagerSource);
+  patchFile(path.join(rootDir, TRAITS_MANIFEST), patchDefaultTraitsSource);
+}
+
+function isPatched(rootDir) {
   const asrManagerPath = asrManagerFilePath(rootDir);
-  const src = fs.readFileSync(asrManagerPath, 'utf8');
-  fs.chmodSync(asrManagerPath, 0o644);
-  fs.writeFileSync(asrManagerPath, patchAsrManagerSource(src), 'utf8');
+  const manifestPath = path.join(rootDir, TRAITS_MANIFEST);
+  return (
+    fs.existsSync(asrManagerPath) &&
+    fs.existsSync(manifestPath) &&
+    fs.readFileSync(asrManagerPath, 'utf8').includes(ASR_MANAGER_PATCHED) &&
+    fs.readFileSync(manifestPath, 'utf8').includes(DEFAULT_TRAITS_PATCHED)
+  );
 }
 
 function ensurePatchedFluidAudio(iosRoot) {
   const vendorDir = path.join(iosRoot, VENDOR_RELATIVE_PATH);
-  const asrManagerPath = asrManagerFilePath(vendorDir);
 
   // A checkout carrying any other patch text (an earlier version of this script) is fetched again.
-  if (
-    fs.existsSync(asrManagerPath) &&
-    getGitRevision(vendorDir) === FLUIDAUDIO_REVISION &&
-    fs.readFileSync(asrManagerPath, 'utf8').includes(ASR_MANAGER_PATCHED)
-  ) {
+  if (getGitRevision(vendorDir) === FLUIDAUDIO_REVISION && isPatched(vendorDir)) {
     return vendorDir;
   }
 
@@ -155,6 +185,9 @@ module.exports = {
   VENDOR_RELATIVE_PATH,
   ASR_MANAGER_UNPATCHED,
   ASR_MANAGER_PATCHED,
+  DEFAULT_TRAITS_UNPATCHED,
+  DEFAULT_TRAITS_PATCHED,
   patchAsrManagerSource,
+  patchDefaultTraitsSource,
   ensurePatchedFluidAudio,
 };
