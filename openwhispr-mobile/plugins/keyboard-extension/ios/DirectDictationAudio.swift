@@ -65,9 +65,9 @@ struct SpeechActivityMeter {
   /// the record or confirm button next to the mic lasts up to ~40 ms, so it reaches at most 3 of
   /// any 7 frames wherever it falls in the take and can't set that level.
   private static let sustainedPeakWindowFrames = 7
-  /// A syllable's peak stands above its own sustained level, by well under 8 dB; a tap on quiet
-  /// raw capture stands 20 dB and more above the speech around it.
-  private static let transientPeakRatio = 2.5
+  /// The peak of even a 100 ms word stands under 9.5 dB above its own sustained level; a tap on
+  /// quiet raw capture stands 20 dB and more above the speech around it.
+  private static let transientPeakRatio = 3.0
 
   private let sampleRate: Int
   private let frameLength: Int
