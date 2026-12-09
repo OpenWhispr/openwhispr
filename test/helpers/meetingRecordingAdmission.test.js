@@ -432,3 +432,52 @@ test("denyPendingFeature aborts an in-flight participant notice wait with the fe
   assert.equal(aborted, true);
   assert.deepEqual(res, { success: false, code: "POLICY_MEETING_RECORDING_DISABLED" });
 });
+
+test("denyPendingFeature during resolveFeature or confirmInternal preserves the feature refusal code", async () => {
+  const owner = new EventEmitter();
+  let gate;
+  gate = createMeetingRecordingAdmission({
+    getPolicy: () => ({
+      externalAttendees: "blocked",
+      internalDomains: ["acme.com"],
+      participantNotification: "off",
+    }),
+    resolveFeature: async () => {
+      gate.denyPendingFeature("POLICY_MEETING_RECORDING_DISABLED");
+      return { success: false, code: "POLICY_MEETING_RECORDING_DISABLED" };
+    },
+    getNote: () => ({ calendar_event_id: null }),
+    getEvent: () => null,
+    generation: () => 1,
+    confirmInternal: async () => true,
+    confirmNotification: async () => true,
+    onRevoked: () => {},
+  });
+  assert.deepEqual(await gate.prepare(owner, { noteId: 7, sessionId: "deny-in-resolve" }), {
+    success: false,
+    code: "POLICY_MEETING_RECORDING_DISABLED",
+  });
+
+  let gate2;
+  gate2 = createMeetingRecordingAdmission({
+    getPolicy: () => ({
+      externalAttendees: "blocked",
+      internalDomains: ["acme.com"],
+      participantNotification: "off",
+    }),
+    resolveFeature: async () => null,
+    getNote: () => ({ calendar_event_id: null }),
+    getEvent: () => null,
+    generation: () => 1,
+    confirmInternal: async () => {
+      gate2.denyPendingFeature("POLICY_MEETING_RECORDING_DISABLED");
+      return false;
+    },
+    confirmNotification: async () => true,
+    onRevoked: () => {},
+  });
+  assert.deepEqual(await gate2.prepare(owner, { noteId: 7, sessionId: "deny-in-confirm" }), {
+    success: false,
+    code: "POLICY_MEETING_RECORDING_DISABLED",
+  });
+});

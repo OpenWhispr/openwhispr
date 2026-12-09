@@ -143,6 +143,7 @@ function createMeetingRecordingAdmission({
     const current = () => !controller.signal.aborted && attempt.generation === generation();
     try {
       const denied = await resolveFeature();
+      if (attempt.featureDenial) return attempt.featureDenial;
       if (attempt.refusal) return { success: false, code: attempt.refusal };
       if (!current()) return cancelled;
       if (denied) return denied;
@@ -150,10 +151,12 @@ function createMeetingRecordingAdmission({
         attempt.confirmed = await Promise.resolve()
           .then(() => confirmInternal(owner, controller.signal))
           .catch(() => false);
+        if (attempt.featureDenial) return attempt.featureDenial;
         if (attempt.refusal) return { success: false, code: attempt.refusal };
         if (!current() || !attempt.confirmed) return cancelled;
         // The feature may have been switched off while the native sheet was open.
         const updatedFailure = await resolveFeature();
+        if (attempt.featureDenial) return attempt.featureDenial;
         if (attempt.refusal) return { success: false, code: attempt.refusal };
         if (!current()) return cancelled;
         if (updatedFailure) return updatedFailure;
@@ -174,6 +177,9 @@ function createMeetingRecordingAdmission({
                 : { ok: false, cancelled: true };
             }
             const featureDenied = await resolveFeature();
+            if (attempt.featureDenial) {
+              return { ok: false, refusal: attempt.featureDenial };
+            }
             if (attempt.refusal) {
               return { ok: false, refusal: { success: false, code: attempt.refusal } };
             }
@@ -216,6 +222,7 @@ function createMeetingRecordingAdmission({
                 : null;
             if (!current() || !resolvedMethod) return cancelled;
             const deniedAfterNotice = await resolveFeature();
+            if (attempt.featureDenial) return attempt.featureDenial;
             if (attempt.refusal) return { success: false, code: attempt.refusal };
             if (!current()) return cancelled;
             if (deniedAfterNotice) return deniedAfterNotice;
