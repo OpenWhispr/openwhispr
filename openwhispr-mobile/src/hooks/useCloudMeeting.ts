@@ -17,6 +17,7 @@ import {
 } from '@/lib/notes/meetingCapture';
 import { reportCaptureInterrupted, reportSessionEnded } from '@/lib/meetingCaptureTelemetry';
 import { WAV_HEADER_BYTES } from '@/lib/notes/wavRange';
+import { createMeetingHallucinationGuard } from '@/lib/notes/meetingHallucinationFilter';
 
 export type { CloudMeetingStatus, MeetingStartFailure } from '@/lib/notes/meetingCapture';
 
@@ -238,20 +239,36 @@ export function useCloudMeeting({
       setFailed(true);
       reportEnded();
     };
+    const hallucinationGuard = createMeetingHallucinationGuard({ language });
     const start = startRealtimeMeetingWs(
       { language, recordingUri },
       {
         onPartial: (text) => {
           if (isLive()) setPartialText(text);
         },
+        onAudioActivity: ({ startMs, endMs, rms, peak }) => {
+          if (!isCurrent()) return;
+          hallucinationGuard.recordAudioActivity(startMs, endMs, rms, peak);
+        },
         onUtterance: (utterance) => {
           // Still delivered while Stop drains the last turn, so it is saved too.
           if (!isCurrent()) return;
+          const decision = hallucinationGuard.evaluateFinal(utterance.text, {
+            startMs: utterance.startMs,
+            endMs: utterance.endMs,
+            avgLogprob: utterance.avgLogprob,
+          });
+          if (decision.action === 'drop') {
+            setPartialText('');
+            return;
+          }
+          const cleanUtterance =
+            decision.action === 'trim' ? { ...utterance, text: decision.text } : utterance;
           const index = utteranceCountRef.current;
           utteranceCountRef.current += 1;
-          setUtterances((prev) => [...prev, utterance]);
+          setUtterances((prev) => [...prev, cleanUtterance]);
           setPartialText('');
-          onUtteranceRef.current?.(utterance, index, liveSession?.capturedMs() ?? 0);
+          onUtteranceRef.current?.(cleanUtterance, index, liveSession?.capturedMs() ?? 0);
         },
         onError: (e) => {
           // Recorded for display only: the reducer forwards non-fatal server errors too, and

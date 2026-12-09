@@ -33,6 +33,23 @@ const SESSION_PREEMPT_MS = 55 * 60 * 1000;
 const DEFAULT_VAD_THRESHOLD = 0.6;
 const AUDIBLE_COMMIT_RMS_FLOOR = 0.002;
 const AUDIBLE_COMMIT_PEAK_FLOOR = 0.006;
+// Long-running meeting sockets accumulate every turn in OpenAI's conversation
+// context for 55 minutes; keeping only the last 3 turns prevents autoregressive
+// repetition/loop hallucinations without hurting short-range continuity.
+const MAX_RETAINED_CONVERSATION_ITEMS = 3;
+
+function computeMeanLogprob(logprobs) {
+  if (!Array.isArray(logprobs) || logprobs.length === 0) return null;
+  let sum = 0;
+  let count = 0;
+  for (const entry of logprobs) {
+    if (typeof entry?.logprob === "number" && Number.isFinite(entry.logprob)) {
+      sum += entry.logprob;
+      count += 1;
+    }
+  }
+  return count > 0 ? sum / count : null;
+}
 
 // Below both floors a chunk is digital silence (a muted or zero-filled mic), which a manual
 // commit would only turn into a hallucinated line. Room noise sits above them on purpose: a
@@ -118,6 +135,10 @@ class OpenAIRealtimeStreaming {
     this._vadEventCount = 0;
     this.model = DEFAULT_OPENAI_REALTIME_MODEL;
     this.language = null;
+    this.prompt = null;
+    this.includeLogprobs = false;
+    this.enableContextPruning = false;
+    this._completedItemIds = [];
     this.inputRate = SAMPLE_RATE;
     this.captureRate = SAMPLE_RATE;
     this.coldStartBuffer = [];
@@ -159,6 +180,9 @@ class OpenAIRealtimeStreaming {
       apiKey,
       model,
       language,
+      prompt,
+      includeLogprobs,
+      enableContextPruning,
       preconfigured,
       inputRate,
       captureRate,
@@ -181,6 +205,10 @@ class OpenAIRealtimeStreaming {
     this.model = model || DEFAULT_OPENAI_REALTIME_MODEL;
     this._liveStopPromise = null;
     this.language = normalizeLanguage(language, this.model);
+    this.prompt = typeof prompt === "string" && prompt.trim() ? prompt.trim() : null;
+    this.includeLogprobs = Boolean(includeLogprobs);
+    this.enableContextPruning = Boolean(enableContextPruning);
+    this._completedItemIds = [];
     this.preconfigured = !!preconfigured;
     this.managed = options.mode === "enterprise";
     this.protocol = options.protocol ?? "openai-transcription-ga";
@@ -354,6 +382,9 @@ class OpenAIRealtimeStreaming {
                 transcription.language = this.language;
               }
             }
+            if (this.prompt && !isLiveTranscribe(this.model)) {
+              transcription.prompt = this.prompt;
+            }
             this.ws.send(
               JSON.stringify(
                 preview
@@ -369,6 +400,9 @@ class OpenAIRealtimeStreaming {
                       type: "session.update",
                       session: {
                         type: "transcription",
+                        ...(this.includeLogprobs && !isLiveTranscribe(this.model)
+                          ? { include: ["item.input_audio_transcription.logprobs"] }
+                          : {}),
                         audio: {
                           input: {
                             format: { type: "audio/pcm", rate: this.inputRate },
@@ -436,13 +470,21 @@ class OpenAIRealtimeStreaming {
           }
           if (transcript) {
             const fullText = this.getFullTranscript();
-            this.onFinalTranscript?.(fullText, speechTimestamp, speechEndTimestamp);
+            const avgLogprob = computeMeanLogprob(event.logprobs);
+            if (avgLogprob !== null) {
+              this.onFinalTranscript?.(fullText, speechTimestamp, speechEndTimestamp, {
+                avgLogprob,
+              });
+            } else {
+              this.onFinalTranscript?.(fullText, speechTimestamp, speechEndTimestamp);
+            }
             debugLogger.debug(
               `${this.providerLabel} turn completed`,
               this._logContext({
                 turnText: transcript.slice(0, 100),
                 totalLength: fullText.length,
                 segments: this.completedSegments.length,
+                ...(avgLogprob !== null ? { avgLogprob: Number(avgLogprob.toFixed(3)) } : {}),
               })
             );
           } else {
@@ -453,6 +495,9 @@ class OpenAIRealtimeStreaming {
                 audioBytesSent: this.audioBytesSent,
               })
             );
+          }
+          if (event.item_id && (this.enableContextPruning || this.onSessionExpired)) {
+            this._pruneConversationItem(event.item_id);
           }
           this.pendingTranscriptions.delete(event.item_id);
           this._onTurnSettled?.();
@@ -574,6 +619,13 @@ class OpenAIRealtimeStreaming {
             );
             this._sessionExpired = true;
             this.onSessionExpired({ proactive: false });
+            break;
+          }
+          if (errCode === "item_delete_invalid_item_id") {
+            debugLogger.debug(
+              `${this.providerLabel} ignored delete for already-expired item`,
+              this._logContext({ code: errCode })
+            );
             break;
           }
           const isEmptyBuffer =
@@ -1039,9 +1091,24 @@ class OpenAIRealtimeStreaming {
     this.itemTimings.clear();
     this.openSpeechItems.clear();
     this._unkeyedSpeechStarts = [];
+    this._completedItemIds = [];
+  }
+
+  _pruneConversationItem(itemId) {
+    this._completedItemIds.push(itemId);
+    while (this._completedItemIds.length > MAX_RETAINED_CONVERSATION_ITEMS) {
+      const oldItemId = this._completedItemIds.shift();
+      if (!oldItemId || this.ws?.readyState !== WebSocket.OPEN) continue;
+      try {
+        this.ws.send(JSON.stringify({ type: "conversation.item.delete", item_id: oldItemId }));
+      } catch {
+        break;
+      }
+    }
   }
 }
 
 module.exports = OpenAIRealtimeStreaming;
 module.exports.normalizeLanguage = normalizeLanguage;
 module.exports.hasAudiblePcm = hasAudiblePcm;
+module.exports.computeMeanLogprob = computeMeanLogprob;

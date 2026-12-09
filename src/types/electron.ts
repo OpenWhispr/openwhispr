@@ -3781,11 +3781,13 @@ declare global {
           purpose?: "dictation" | "upload";
           fourierAccount?: string;
           language?: string;
+          prompt?: string;
         }
       ) => Promise<
         {
           success: boolean;
           text?: string;
+          segments?: Array<{ text: string; start: number; end: number }>;
           warning?: string;
           failedChunks?: number;
           totalChunks?: number;

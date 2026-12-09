@@ -263,6 +263,7 @@ const REALTIME_TOKEN_PROVIDERS = {
         ),
         streams: streams || 1,
         ...(options.channel ? { channel: options.channel } : {}),
+        ...(options.purpose === "meeting" ? { includeLogprobs: true } : {}),
         ...(Array.isArray(options.keyterms) && options.keyterms.length > 0
           ? { keyterms: options.keyterms.slice(0, 100) }
           : {}),

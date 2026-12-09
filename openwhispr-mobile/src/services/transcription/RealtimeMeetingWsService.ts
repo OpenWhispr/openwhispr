@@ -35,7 +35,8 @@ import type { AudioWindow } from './realtimeReconnect';
 import { meetingRotationMs } from '@/lib/debug/meetingDebug';
 import {
   PcmRingBuffer,
-  applyLegOffset,
+  LegCaptureTimeline,
+  applyLegTimeline,
   mergeAudioWindows,
   classifyClose,
   legItemPrefix,
@@ -60,17 +61,40 @@ const FLUSH_INTERVAL_MS = 150;
 const WS_OPEN = 1; // WebSocket.OPEN, decoupled from the global so tests can inject a fake
 const AUDIBLE_COMMIT_RMS_FLOOR = 0.002;
 const AUDIBLE_COMMIT_PEAK_FLOOR = 0.006;
+// Keep streaming for 2 s after speech ends so server VAD closes the turn cleanly,
+// then suppress dead air while keeping a 300 ms pre-roll so word onsets never clip.
+const SILENCE_GATE_HANGOVER_MS = 2000;
+const SILENCE_GATE_PREROLL_MS = 300;
+// Prune old conversation items on long-running legs to prevent autoregressive loops.
+const MAX_RETAINED_CONVERSATION_ITEMS = 3;
 
-function hasAudiblePcm(pcmBuffer: Buffer): boolean {
+function computePcmStats(pcmBuffer: Buffer): { rms: number; peak: number; audible: boolean } {
   const sampleCount = Math.floor(pcmBuffer.length / 2);
-  if (sampleCount === 0) return pcmBuffer.some((byte) => byte !== 0);
+  if (sampleCount === 0) {
+    const nonZero = pcmBuffer.some((byte) => byte !== 0);
+    return {
+      rms: nonZero ? AUDIBLE_COMMIT_RMS_FLOOR : 0,
+      peak: nonZero ? AUDIBLE_COMMIT_PEAK_FLOOR : 0,
+      audible: nonZero,
+    };
+  }
   let sumSquares = 0;
+  let peak = 0;
   for (let i = 0; i < sampleCount; i++) {
     const sample = Math.abs(pcmBuffer.readInt16LE(i * 2)) / 0x7fff;
-    if (sample >= AUDIBLE_COMMIT_PEAK_FLOOR) return true;
+    if (sample > peak) peak = sample;
     sumSquares += sample * sample;
   }
-  return Math.sqrt(sumSquares / sampleCount) >= AUDIBLE_COMMIT_RMS_FLOOR;
+  const rms = Math.sqrt(sumSquares / sampleCount);
+  return {
+    rms,
+    peak,
+    audible: rms >= AUDIBLE_COMMIT_RMS_FLOOR || peak >= AUDIBLE_COMMIT_PEAK_FLOOR,
+  };
+}
+
+function hasAudiblePcm(pcmBuffer: Buffer): boolean {
+  return computePcmStats(pcmBuffer).audible;
 }
 
 // The shared API strategy treats every 4xx as final. A 408 is the token endpoint timing
@@ -106,7 +130,13 @@ const defaultWsFactory = (url: string, protocols: string[]): WebSocketLike =>
   new WebSocket(url, protocols) as unknown as WebSocketLike;
 
 export async function startRealtimeMeetingWs(
-  opts: { language?: string; model?: string; sampleRate?: number; recordingUri?: string } = {},
+  opts: {
+    language?: string;
+    model?: string;
+    sampleRate?: number;
+    recordingUri?: string;
+    keyterms?: string[];
+  } = {},
   callbacks: RealtimeCallbacks = {},
   deps: RealtimeMeetingDeps = {},
 ): Promise<RealtimeSession> {
@@ -116,8 +146,12 @@ export async function startRealtimeMeetingWs(
   const tokenBody = (): Record<string, unknown> => ({
     purpose: 'meeting',
     streams: 1,
+    includeLogprobs: true,
     ...(opts.model ? { model: opts.model } : {}),
     ...(opts.language ? { language: opts.language } : {}),
+    ...(Array.isArray(opts.keyterms) && opts.keyterms.length > 0
+      ? { keyterms: opts.keyterms.slice(0, 100) }
+      : {}),
   });
 
   const fetchClientSecret = async (): Promise<string> => {
@@ -234,6 +268,7 @@ export async function startRealtimeMeetingWs(
   interface LegMeta {
     legIndex: number;
     offsetMs: number;
+    timeline: LegCaptureTimeline;
     sentUpToMs: number;
     transcribedUpToMs: number;
     commitSentUpToMs: number | null;
@@ -245,6 +280,12 @@ export async function startRealtimeMeetingWs(
     audibleThroughBytes: number;
     committedThroughBytes: number;
     speechStoppedAtBytes: number | null;
+    // Client-side silence suppression state (hangover + 300 ms onset pre-roll).
+    silentRunMs: number;
+    preRollChunks: Array<{ buf: Buffer; startMs: number }>;
+    preRollBytes: number;
+    // Raw (un-namespaced) completed server item_ids on this leg for context pruning.
+    completedRawItemIds: string[];
   }
   const legMeta = new WeakMap<WebSocketLike, LegMeta>();
 
@@ -321,6 +362,11 @@ export async function startRealtimeMeetingWs(
   const enqueuePcm = (buf: Buffer): void => {
     const startMs = bytesToMs(capturedBytes);
     capturedBytes += buf.length;
+    const endMs = bytesToMsCeil(capturedBytes);
+    if (callbacks.onAudioActivity && buf.length >= 2) {
+      const { rms, peak } = computePcmStats(buf);
+      callbacks.onAudioActivity({ startMs, endMs, rms, peak });
+    }
     pcmRing.push(buf, startMs);
   };
 
@@ -331,6 +377,8 @@ export async function startRealtimeMeetingWs(
     pcmRing.drain();
   };
 
+  const preRollMaxBytes = Math.ceil((SILENCE_GATE_PREROLL_MS * sampleRate * 2) / 1000);
+
   const flush = (): void => {
     const ws = currentWs;
     if (!ws || ws.readyState !== WS_OPEN) return; // during an outage this no-ops; PCM keeps buffering
@@ -339,15 +387,47 @@ export async function startRealtimeMeetingWs(
     if (chunks.length === 0) return;
     // Merge by bytes; base64 concatenation is only valid on 3-byte-aligned chunks.
     const merged = Buffer.concat(chunks);
+    const meta = legMeta.get(ws);
+    const audible = hasAudiblePcm(merged);
+    if (meta) {
+      if (audible) {
+        meta.silentRunMs = 0;
+      } else {
+        meta.silentRunMs += pcmBytesToMs(merged.length, sampleRate);
+        const hasOpenSpeech = reducer.openSpeechItemIds(legItemPrefix(meta.legIndex)).length > 0;
+        if (!hasOpenSpeech && meta.silentRunMs > SILENCE_GATE_HANGOVER_MS) {
+          // Retain a short rolling pre-roll so the next word's onset is never clipped.
+          meta.preRollChunks.push({ buf: merged, startMs });
+          meta.preRollBytes += merged.length;
+          while (meta.preRollBytes > preRollMaxBytes && meta.preRollChunks.length > 1) {
+            const dropped = meta.preRollChunks.shift();
+            if (dropped) meta.preRollBytes -= dropped.buf.length;
+          }
+          return;
+        }
+      }
+    }
+
+    let payload = merged;
+    let payloadStartMs = startMs;
+    if (meta && meta.preRollChunks.length > 0) {
+      payloadStartMs = meta.preRollChunks[0].startMs;
+      payload = Buffer.concat([...meta.preRollChunks.map((entry) => entry.buf), merged]);
+      meta.preRollChunks = [];
+      meta.preRollBytes = 0;
+    }
+
     try {
+      if (meta) {
+        meta.timeline.record(pcmBytesToMs(meta.sentBytes, sampleRate), payloadStartMs);
+      }
       ws.send(
-        JSON.stringify({ type: 'input_audio_buffer.append', audio: merged.toString('base64') }),
+        JSON.stringify({ type: 'input_audio_buffer.append', audio: payload.toString('base64') }),
       );
-      const meta = legMeta.get(ws);
       if (meta) {
         meta.sentUpToMs = bytesToMsCeil(capturedBytes);
-        meta.sentBytes += merged.length;
-        if (hasAudiblePcm(merged)) meta.audibleThroughBytes = meta.sentBytes;
+        meta.sentBytes += payload.length;
+        if (audible) meta.audibleThroughBytes = meta.sentBytes;
       }
     } catch {
       // Socket may have closed between the readyState check and send; drop the chunk.
@@ -545,17 +625,29 @@ export async function startRealtimeMeetingWs(
     } catch {
       return;
     }
-    const evt = parsed as { type?: string; error?: { code?: string }; audio_end_ms?: unknown };
+    const evt = parsed as {
+      type?: string;
+      item_id?: unknown;
+      error?: { code?: string };
+      audio_end_ms?: unknown;
+    };
+    if (evt.type === 'error' && evt.error?.code === 'item_delete_invalid_item_id') {
+      return;
+    }
     if (evt.type === 'error' && evt.error?.code === 'input_audio_buffer_commit_empty') {
       // Benign: our commit hit an already-drained buffer.
       markDrainReply(ws);
       settleDrains();
       return;
     }
-    const meta = legMeta.get(ws) ?? { legIndex: 0, offsetMs: 0 };
-    const rewritten = applyLegOffset(parsed as object, meta.offsetMs) as { item_id?: unknown };
+    const rawItemId = typeof evt.item_id === 'string' ? evt.item_id : null;
+    const realMeta = legMeta.get(ws);
+    const legIdx = realMeta?.legIndex ?? 0;
+    const rewritten = (
+      realMeta ? applyLegTimeline(parsed as object, realMeta.timeline) : { ...(parsed as object) }
+    ) as { item_id?: unknown };
     if (typeof rewritten.item_id === 'string') {
-      rewritten.item_id = namespaceItemId(meta.legIndex, rewritten.item_id);
+      rewritten.item_id = namespaceItemId(legIdx, rewritten.item_id);
     }
     eventLeg = ws;
     try {
@@ -564,11 +656,26 @@ export async function startRealtimeMeetingWs(
       eventLeg = null;
     }
     if (
+      evt.type === 'conversation.item.input_audio_transcription.completed' &&
+      rawItemId &&
+      realMeta
+    ) {
+      realMeta.completedRawItemIds.push(rawItemId);
+      while (realMeta.completedRawItemIds.length > MAX_RETAINED_CONVERSATION_ITEMS) {
+        const oldId = realMeta.completedRawItemIds.shift();
+        if (!oldId || ws.readyState !== WS_OPEN) continue;
+        try {
+          ws.send(JSON.stringify({ type: 'conversation.item.delete', item_id: oldId }));
+        } catch {
+          break;
+        }
+      }
+    }
+    if (
       evt.type === 'input_audio_buffer.speech_stopped' &&
       typeof evt.audio_end_ms === 'number' &&
       Number.isFinite(evt.audio_end_ms)
     ) {
-      const realMeta = legMeta.get(ws);
       if (realMeta) {
         realMeta.speechStoppedAtBytes = Math.round((evt.audio_end_ms * sampleRate * 2) / 1000);
       }
@@ -578,7 +685,6 @@ export async function startRealtimeMeetingWs(
     if (evt.type === 'input_audio_buffer.committed') {
       // The cut is where VAD ended the turn, not where the reply arrived: audio sent in
       // between is still uncommitted. A commit with no known end moves nothing.
-      const realMeta = legMeta.get(ws);
       if (realMeta && realMeta.speechStoppedAtBytes !== null) {
         realMeta.committedThroughBytes = realMeta.speechStoppedAtBytes;
         realMeta.speechStoppedAtBytes = null;
@@ -661,6 +767,7 @@ export async function startRealtimeMeetingWs(
     return connectLeg(clientSecret, {
       legIndex,
       offsetMs: 0,
+      timeline: new LegCaptureTimeline(0),
       sentUpToMs: 0,
       transcribedUpToMs: 0,
       commitSentUpToMs: null,
@@ -670,6 +777,10 @@ export async function startRealtimeMeetingWs(
       audibleThroughBytes: 0,
       committedThroughBytes: 0,
       speechStoppedAtBytes: null,
+      silentRunMs: 0,
+      preRollChunks: [],
+      preRollBytes: 0,
+      completedRawItemIds: [],
     });
   };
 
@@ -692,6 +803,7 @@ export async function startRealtimeMeetingWs(
     const meta = legMeta.get(ws);
     if (meta) {
       meta.offsetMs = bytesToMs(capturedBytes - pcmRing.byteLength);
+      meta.timeline.reset(meta.offsetMs);
       // Nothing sent or transcribed yet: the leg's lost stretch, if any, starts at its offset.
       meta.sentUpToMs = meta.offsetMs;
       meta.transcribedUpToMs = meta.offsetMs;

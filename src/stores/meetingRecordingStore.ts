@@ -215,7 +215,7 @@ const MEETING_MIC_PRIMARY_AUDIO_CONSTRAINTS = {
   autoGainControl: false,
 } as const;
 
-const SYSTEM_SPEAKER_CARRY_FORWARD_MS = 8_000;
+const SYSTEM_SPEAKER_CARRY_FORWARD_MS = 2_500;
 
 const buildTranscriptText = (segments: TranscriptSegment[]) =>
   segments
@@ -1253,7 +1253,6 @@ function assignProvisionalSpeaker(segment: TranscriptSegment): TranscriptSegment
     return normalizeTranscriptSegment({
       ...segment,
       speaker: previousSystemSegment.speaker,
-      speakerName: previousSystemSegment.speakerName,
       speakerIsPlaceholder: true,
       speakerStatus: "provisional",
     });

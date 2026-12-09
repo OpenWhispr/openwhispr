@@ -1943,3 +1943,51 @@ test("disconnect does not settle early on an in-flight server-VAD committed even
   });
   assert.equal((await stopping).text, "First. Trailing.");
 });
+
+test("forwards mean token logprob, sends optional BYOK logprobs/prompt, and prunes old conversation items", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  const streaming = new OpenAIRealtimeStreaming();
+  const socket = makeFakeSocket(WS.CONNECTING);
+  const finals = [];
+  streaming.onFinalTranscript = (text, start, end, meta) => finals.push({ text, start, end, meta });
+
+  await connectByok(streaming, socket, {
+    model: "gpt-4o-mini-transcribe",
+    includeLogprobs: true,
+    enableContextPruning: true,
+    prompt: "OpenWhispr, Gizmo Labs",
+  });
+
+  const [update] = sentEvents(socket, "session.update");
+  assert.deepEqual(update.session.include, ["item.input_audio_transcription.logprobs"]);
+  assert.equal(update.session.audio.input.transcription.prompt, "OpenWhispr, Gizmo Labs");
+
+  const emit = (event) => socket.emit("message", JSON.stringify(event));
+  for (let i = 1; i <= 5; i++) {
+    emit({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: `item_${i}`,
+      transcript: `Turn ${i}.`,
+      logprobs: [{ logprob: -0.2 }, { logprob: -0.4 }],
+    });
+  }
+
+  assert.equal(finals.length, 5);
+  assert.ok(Math.abs(finals[0].meta.avgLogprob - -0.3) < 1e-6);
+
+  // Keeping the last 3 turns deletes item_1 and item_2.
+  const deletes = sentEvents(socket, "conversation.item.delete").map((e) => e.item_id);
+  assert.deepEqual(deletes, ["item_1", "item_2"]);
+
+  // Benign item_delete_invalid_item_id error does not trigger onError.
+  let errorCalled = false;
+  streaming.onError = () => {
+    errorCalled = true;
+  };
+  emit({
+    type: "error",
+    error: { code: "item_delete_invalid_item_id", message: "Item not found" },
+  });
+  assert.equal(errorCalled, false);
+  streaming.cleanup();
+});

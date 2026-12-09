@@ -263,7 +263,12 @@ describe('startRealtimeMeetingWs — token purpose', () => {
     const bodies = (api.post as jest.Mock).mock.calls.map(([, body]) => body);
     expect(bodies.length).toBeGreaterThanOrEqual(2);
     for (const body of bodies) {
-      expect(body).toEqual({ purpose: 'meeting', streams: 1, language: 'de' });
+      expect(body).toEqual({
+        purpose: 'meeting',
+        streams: 1,
+        includeLogprobs: true,
+        language: 'de',
+      });
     }
   });
 });
@@ -2169,5 +2174,68 @@ describe("startRealtimeMeetingWs — timing for our own commit's turn", () => {
     leg1.emit(completed('b', 'last word'));
     await stopping;
     expect(session.utterances().map((u) => u.text)).toEqual(['first turn', 'last word']);
+  });
+
+  it('prunes old conversation items after 3 completed turns and forwards avgLogprob', async () => {
+    const { session, leg1 } = await boot({}, { sampleRate: 100 });
+    for (let i = 1; i <= 5; i++) {
+      leg1.emit({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: `t${i}`,
+        transcript: `turn ${i}`,
+        logprobs: [{ logprob: -0.2 }, { logprob: -0.4 }],
+      });
+    }
+    const deletes = leg1.sent
+      .map((raw) => JSON.parse(raw) as { type: string; item_id?: string })
+      .filter((msg) => msg.type === 'conversation.item.delete')
+      .map((msg) => msg.item_id);
+    expect(deletes).toEqual(['t1', 't2']);
+    expect(session.utterances()[0].avgLogprob).toBeCloseTo(-0.3, 5);
+    const stopping = session.stop();
+    await flushMicro();
+    leg1.emit({ type: 'error', error: { code: 'input_audio_buffer_commit_empty' } });
+    await stopping;
+  });
+
+  it('suppresses long silence after hangover and preserves exact capture timestamps when speech resumes', async () => {
+    const { session, leg1 } = await boot({}, { sampleRate: 100 });
+    // 1 s speech (0..1000 ms)
+    await sendSeconds(1);
+    const sendsAfterSpeech = leg1.sent.length;
+
+    // 5 s of silence in 1 s chunks (1000..6000 ms): first 2 s stay in hangover,
+    // remaining 3 s are suppressed (no extra append frames sent).
+    for (let i = 0; i < 5; i++) {
+      emitFrame(new Array(200).fill(0));
+      await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+    }
+    const sendsAfterSilence = leg1.sent.length;
+    expect(sendsAfterSilence).toBe(sendsAfterSpeech + 2);
+
+    // Speech resumes at capture 6000..7000 ms; pre-roll + speech are sent together.
+    await sendSeconds(1);
+    expect(leg1.sent.length).toBe(sendsAfterSilence + 1);
+
+    // Server reports speech_started at leg offset 3000 ms (right after the 3 s sent
+    // before suppression), which must map to capture 5000 ms (6000 ms minus the 1 s pre-roll chunk).
+    leg1.emit(speechStarted('resumed', 3000));
+    leg1.emit({
+      type: 'input_audio_buffer.speech_stopped',
+      item_id: 'resumed',
+      audio_end_ms: 4000,
+    });
+    leg1.emit(committed('resumed'));
+    leg1.emit(completed('resumed', 'back again'));
+
+    const stopping = session.stop();
+    await flushMicro();
+    leg1.emit({ type: 'error', error: { code: 'input_audio_buffer_commit_empty' } });
+    await stopping;
+
+    const resumed = session.utterances().find((u) => u.text === 'back again');
+    expect(resumed).toBeDefined();
+    expect(resumed?.startMs).toBe(5000);
+    expect(resumed?.endMs).toBe(6000);
   });
 });

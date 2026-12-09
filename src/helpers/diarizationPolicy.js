@@ -179,9 +179,13 @@ function mergeClustersByVoice(segments, centroids, similarity, countedVoices = 0
         ? [groups[closest.i], groups[closest.j]]
         : [groups[closest.j], groups[closest.i]];
     const total = keep.total + extra.total;
-    keep.voice = keep.voice.map(
+    const blended = keep.voice.map(
       (value, k) => (value * keep.total + extra.voice[k] * extra.total) / total
     );
+    let normSq = 0;
+    for (let k = 0; k < blended.length; k += 1) normSq += blended[k] * blended[k];
+    const norm = Math.sqrt(normSq);
+    keep.voice = norm > 0 ? blended.map((value) => value / norm) : blended;
     keep.total = total;
     keep.members.push(...extra.members);
     groups.splice(groups.indexOf(extra), 1);

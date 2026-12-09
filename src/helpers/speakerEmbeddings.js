@@ -136,15 +136,52 @@ class SpeakerEmbeddings {
     return this._extractEmbeddingFromSamples(capped);
   }
 
+  // Subtracts intervals overlapped by any other speaker so cluster centroids are
+  // extracted from clean solo speech whenever possible.
+  _subtractOtherSpeakerOverlaps(segment, allSegments) {
+    let intervals = [{ start: segment.start, end: segment.end }];
+    for (const other of allSegments) {
+      if (other.speaker === segment.speaker) continue;
+      if (other.end <= segment.start || other.start >= segment.end) continue;
+      const next = [];
+      for (const cur of intervals) {
+        if (other.end <= cur.start || other.start >= cur.end) {
+          next.push(cur);
+          continue;
+        }
+        if (other.start > cur.start) next.push({ start: cur.start, end: other.start });
+        if (other.end < cur.end) next.push({ start: other.end, end: cur.end });
+      }
+      intervals = next;
+      if (intervals.length === 0) break;
+    }
+    return intervals.filter((iv) => iv.end - iv.start >= MIN_SEGMENT_SECONDS);
+  }
+
   // One voice per diarized cluster, from its longest segments. Reads only the
   // audio each embedding uses: an upload's WAV runs about 115 MB an hour. A
   // cluster whose extraction fails goes without a voice; the others keep theirs.
   async extractClusterCentroids(wavPath, segments, { signal = null } = {}) {
-    const bySpeaker = new Map();
+    const soloBySpeaker = new Map();
+    const rawBySpeaker = new Map();
     for (const segment of segments) {
       if (segment.end - segment.start < MIN_SEGMENT_SECONDS) continue;
-      if (!bySpeaker.has(segment.speaker)) bySpeaker.set(segment.speaker, []);
-      bySpeaker.get(segment.speaker).push(segment);
+      if (!rawBySpeaker.has(segment.speaker)) rawBySpeaker.set(segment.speaker, []);
+      rawBySpeaker.get(segment.speaker).push(segment);
+
+      const soloSpans = this._subtractOtherSpeakerOverlaps(segment, segments);
+      if (soloSpans.length > 0) {
+        if (!soloBySpeaker.has(segment.speaker)) soloBySpeaker.set(segment.speaker, []);
+        for (const span of soloSpans) {
+          soloBySpeaker.get(segment.speaker).push({ ...segment, start: span.start, end: span.end });
+        }
+      }
+    }
+
+    const bySpeaker = new Map();
+    for (const [speaker, rawSegments] of rawBySpeaker) {
+      const soloSegments = soloBySpeaker.get(speaker);
+      bySpeaker.set(speaker, soloSegments?.length ? soloSegments : rawSegments);
     }
 
     const centroids = new Map();

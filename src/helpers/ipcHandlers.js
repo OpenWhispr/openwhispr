@@ -386,7 +386,10 @@ const {
   selectRacingMicEntryIndices,
   partitionOverlappingPendingMicFinals,
 } = require("./meetingMicHoldback");
-const { fragmentFilterLanguages, isWrongScriptFragment } = require("./meetingFragmentFilter");
+const {
+  fragmentFilterLanguages,
+  createMeetingHallucinationGuard,
+} = require("./meetingFragmentFilter");
 const { localBufferEntry, describeLocalChunk } = require("./meetingLocalChunk");
 const {
   computeChunkStats,
@@ -518,6 +521,7 @@ const {
   isTeardownCollateral,
   summarizeChunkResults,
   assembleChunkTranscript,
+  assembleChunkSegments,
   chunkRetryDelayMs,
   abortableSleep,
   createTeardownGate,
@@ -762,6 +766,7 @@ async function chunkedCloudTranscribe({
   onProgress,
   signal,
   segmentDuration = CLOUD_CHUNK_SEGMENT_SECONDS,
+  snapToSilence = false,
 }) {
   const { splitAudioFile } = require("./ffmpegUtils");
   const chunkDir = fs.mkdtempSync(path.join(getUserTempDir(), "ow-chunks-"));
@@ -782,10 +787,15 @@ async function chunkedCloudTranscribe({
     }
     onProgress?.({ stage: "splitting", chunksTotal: 0, chunksCompleted: 0 });
 
-    const { chunkPaths, durationSeconds } = await splitAudioFile(inputPath, chunkDir, {
-      segmentDuration,
-      signal: jobSignal,
-    });
+    const { chunkPaths, chunkOffsets, durationSeconds } = await splitAudioFile(
+      inputPath,
+      chunkDir,
+      {
+        segmentDuration,
+        snapToSilence,
+        signal: jobSignal,
+      }
+    );
     const totalChunks = chunkPaths.length;
 
     onProgress?.({ stage: "transcribing", chunksTotal: totalChunks, chunksCompleted: 0 });
@@ -924,9 +934,24 @@ async function chunkedCloudTranscribe({
       });
     }
 
-    const text = assembleChunkTranscript(results, segmentDuration, durationSeconds);
+    const spans = chunkPaths.map((_, i) => {
+      const start =
+        Array.isArray(chunkOffsets) && Number.isFinite(chunkOffsets[i])
+          ? chunkOffsets[i]
+          : i * segmentDuration;
+      const nextStart =
+        Array.isArray(chunkOffsets) && Number.isFinite(chunkOffsets[i + 1])
+          ? chunkOffsets[i + 1]
+          : Number.isFinite(durationSeconds) && durationSeconds > start
+            ? durationSeconds
+            : start + segmentDuration;
+      return { start, end: Math.max(start, nextStart) };
+    });
+    const text = assembleChunkTranscript(results, segmentDuration, durationSeconds, { spans });
+    const segments = assembleChunkSegments(results, spans);
     return {
       text,
+      ...(segments.length > 0 ? { segments } : {}),
       responses,
       lastResponse: responses[responses.length - 1],
       ...(failed > 0
@@ -12129,14 +12154,24 @@ class IPCHandlers {
       };
       streaming.onFinalTranscript = (text, timestamp, endTimestamp = null, finalOptions = null) => {
         const segments = streaming.completedSegments;
-        const latestSegment = segments.length > 0 ? segments[segments.length - 1] : text;
-        if (
-          isWrongScriptFragment(latestSegment, fragmentFilterLanguages(meetingConnectionOptions))
-        ) {
-          debugLogger.debug("Dropping wrong-script meeting fragment", { source });
+        const rawSegment = segments.length > 0 ? segments[segments.length - 1] : text;
+        const filterDecision = meetingHallucinationGuard.evaluateFinal(rawSegment, {
+          source,
+          startMs: timestamp,
+          endMs: endTimestamp,
+          avgLogprob: finalOptions?.avgLogprob,
+          languages: fragmentFilterLanguages(meetingConnectionOptions),
+          dictionaryTerms: meetingConnectionOptions?.keyterms,
+        });
+        if (filterDecision.action === "drop") {
+          debugLogger.debug("Dropping hallucinated meeting fragment", {
+            source,
+            reason: filterDecision.reason,
+          });
           send("meeting-transcription-segment", { text: "", source, type: "partial" });
           return;
         }
+        const latestSegment = filterDecision.text;
         const replaceText = finalOptions?.replaceText ?? null;
         if (replaceText) {
           if (source === "mic") {
@@ -12392,6 +12427,17 @@ class IPCHandlers {
       return replayed;
     };
 
+    const openaiMeetingConnectExtras = (options) =>
+      options?.provider === "openai-realtime"
+        ? {
+            includeLogprobs: true,
+            enableContextPruning: true,
+            ...(Array.isArray(options.keyterms) && options.keyterms.length > 0
+              ? { prompt: options.keyterms.slice(0, 100).join(", ").slice(0, 2000) }
+              : {}),
+          }
+        : {};
+
     // Labels the socket for field logs and, for system, swaps in the more
     // sensitive threshold (see MEETING_SYSTEM_VAD_THRESHOLD).
     const withMeetingSourceConnectOpts = (connectOpts, source) => ({
@@ -12576,6 +12622,7 @@ class IPCHandlers {
             sampleRate: MEETING_STREAM_SAMPLE_RATE,
             inputSampleRate: MEETING_STREAM_SAMPLE_RATE,
             meetingMode: true,
+            ...openaiMeetingConnectExtras(options),
             ...(await retryOnSyncedGeneration(() =>
               enterpriseMeetingConnectOptions(tokenEvent, options)
             )),
@@ -13018,6 +13065,7 @@ class IPCHandlers {
         sampleRate: MEETING_STREAM_SAMPLE_RATE,
         inputSampleRate: MEETING_STREAM_SAMPLE_RATE,
         meetingMode: true,
+        ...openaiMeetingConnectExtras(options),
         ...(await enterpriseMeetingConnectOptions(event, options)),
       };
       const { mode: systemAudioMode } = await getMeetingSystemAudioPlan();
@@ -13206,6 +13254,7 @@ class IPCHandlers {
     let meetingStartedAt = null;
     let meetingSendCounts = { mic: 0, system: 0 };
     const meetingEchoLeakDetector = new MeetingEchoLeakDetector();
+    const meetingHallucinationGuard = createMeetingHallucinationGuard();
     let meetingReconnectPromise = null;
     let cancelMeetingReconnect = null;
     const drainingMeetingStreams = new Map();
@@ -13403,6 +13452,8 @@ class IPCHandlers {
       if (source === "mic" && buffer.length >= 2) {
         const { rms, peak, sampleCount } = computeChunkStats(buffer);
         const at = capturedAt ?? Date.now();
+        const chunkMs = buffer.length / MEETING_PCM_BYTES_PER_MS;
+        meetingHallucinationGuard.recordAudioActivity("mic", at, at + chunkMs, rms, peak);
         // Evaluated eagerly (as before) because the stats log reports it.
         const systemSpeaking = meetingEchoLeakDetector.isSystemSpeaking(
           at - MEETING_MIC_BLEED_LOOKBACK_MS,
@@ -13433,11 +13484,14 @@ class IPCHandlers {
           });
         }
       } else if (source === "system" && buffer.length >= 2 && !synthetic) {
+        const { rms, peak } = computeChunkStats(buffer);
+        const at = capturedAt ?? Date.now();
+        const chunkMs = buffer.length / MEETING_PCM_BYTES_PER_MS;
+        meetingHallucinationGuard.recordAudioActivity("system", at, at + chunkMs, rms, peak);
         // System chunks stream verbatim (no gate), so a periodic level readout
         // is the only way field logs can tell real audio from capture silence.
         const chunkCount = meetingSendCounts.system + 1;
         if (chunkCount === 1 || chunkCount % 200 === 0) {
-          const { rms, peak } = computeChunkStats(buffer);
           debugLogger.debug("Meeting system audio stats", {
             rms: rms.toFixed(4),
             peak: peak.toFixed(4),
@@ -13896,11 +13950,21 @@ class IPCHandlers {
         if (selfHosted) selfHosted.reportedCode = null;
 
         if (result?.success && result.text?.trim()) {
-          const text = result.text.trim();
-          if (isWrongScriptFragment(text, fragmentFilterLanguages(meetingConnectionOptions))) {
-            debugLogger.debug("Dropping wrong-script local meeting fragment", { source });
+          const localDecision = meetingHallucinationGuard.evaluateFinal(result.text.trim(), {
+            source,
+            startMs: chunk.startAt,
+            endMs: chunk.endAt,
+            languages: fragmentFilterLanguages(meetingConnectionOptions),
+            dictionaryTerms: meetingConnectionOptions?.keyterms,
+          });
+          if (localDecision.action === "drop") {
+            debugLogger.debug("Dropping hallucinated local meeting fragment", {
+              source,
+              reason: localDecision.reason,
+            });
             return;
           }
+          const text = localDecision.text;
           let micSuppression = null;
           if (source === "mic") {
             micSuppression = shouldSuppressMicTranscriptSegment(chunk.startAt, chunk.endAt);
@@ -14322,6 +14386,7 @@ class IPCHandlers {
       resetPendingMicFinals();
       meetingAecEnabled = false;
       meetingEchoLeakDetector.reset();
+      meetingHallucinationGuard.reset();
       meetingReconnectPromise = null;
       meetingFatalErrorSent = false;
       meetingReconnectCount = 0;
@@ -15008,6 +15073,10 @@ class IPCHandlers {
         const requestedConnectionKey = getMeetingConnectionKey(options);
         assertMeetingCredential(options, startingKey);
         meetingEchoLeakDetector.reset();
+        meetingHallucinationGuard.reset({
+          languages: fragmentFilterLanguages(options),
+          dictionaryTerms: options.keyterms,
+        });
         meetingOneOnOneAttendee = resolveOneOnOneAttendeeForNote(options.noteId);
         meetingOneOnOneProfileBound = false;
         meetingOneOnOneConfirmedTurns = 0;
@@ -17214,7 +17283,12 @@ class IPCHandlers {
             source: purpose === "dictation" ? "dictation" : "file_upload",
             ...(purpose === "dictation"
               ? fourierDictationFields(opts.fourierAccount, opts.language, authHeader, event)
-              : {}),
+              : {
+                  ...(opts.language && opts.language !== "auto" ? { language: opts.language } : {}),
+                  ...(typeof opts.prompt === "string" && opts.prompt.trim()
+                    ? { prompt: opts.prompt.trim() }
+                    : {}),
+                }),
             clientType: "desktop",
             appVersion: app.getVersion(),
             clientVersion: app.getVersion(),
@@ -17228,17 +17302,21 @@ class IPCHandlers {
               fileSize,
               filePath: path.basename(realCloud),
             });
-            const { text, warning, failedChunks, totalChunks } = await chunkedCloudTranscribe({
-              filePath: realCloud,
-              apiUrl,
-              policyHeaders: withPolicyHeaders(authHeader),
-              multipartFields,
-              onProgress: (payload) => event.sender.send("upload-transcription-progress", payload),
-              signal,
-            });
+            const { text, segments, warning, failedChunks, totalChunks } =
+              await chunkedCloudTranscribe({
+                filePath: realCloud,
+                apiUrl,
+                policyHeaders: withPolicyHeaders(authHeader),
+                multipartFields,
+                onProgress: (payload) =>
+                  event.sender.send("upload-transcription-progress", payload),
+                signal,
+                snapToSilence: purpose !== "dictation",
+              });
             return {
               success: true,
               text,
+              ...(segments?.length ? { segments } : {}),
               ...(warning ? { warning, failedChunks, totalChunks } : {}),
             };
           }
@@ -17260,8 +17338,27 @@ class IPCHandlers {
             session: getInlineCloudUploadSession(),
           });
           const result = interpretTranscribeResponse(data);
+          const inlineSegments = Array.isArray(result.segments)
+            ? result.segments
+                .filter(
+                  (seg) =>
+                    typeof seg?.text === "string" &&
+                    seg.text.trim() &&
+                    Number.isFinite(seg.start) &&
+                    Number.isFinite(seg.end)
+                )
+                .map((seg) => ({
+                  start: Math.max(0, seg.start),
+                  end: Math.max(seg.start, seg.end),
+                  text: seg.text.trim(),
+                }))
+            : [];
 
-          return { success: true, text: result.text };
+          return {
+            success: true,
+            text: result.text,
+            ...(inlineSegments.length > 0 ? { segments: inlineSegments } : {}),
+          };
         } catch (error) {
           if (signal?.aborted) {
             debugLogger.debug("Cloud audio file transcription cancelled", { requestId });

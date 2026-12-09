@@ -14,6 +14,7 @@ const {
 const {
   fragmentFilterLanguages,
   isWrongScriptFragment,
+  createMeetingHallucinationGuard,
 } = require("../../src/helpers/meetingFragmentFilter");
 const { pickIdentificationForPoint } = require("../../src/helpers/speakerRangeMatch");
 const { localBufferEntry, describeLocalChunk } = require("../../src/helpers/meetingLocalChunk");
@@ -123,7 +124,9 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
     pickIdentificationForPoint,
     meetingConnectionOptions: { language, spokenLanguages },
     fragmentFilterLanguages,
-    isWrongScriptFragment,
+    meetingHallucinationGuard: createMeetingHallucinationGuard({
+      languages: fragmentFilterLanguages({ language, spokenLanguages }),
+    }),
     debugLogger: { debug() {} },
     meetingEchoLeakDetector: { isMicProbablyRenderBleed: () => false },
     isSystemEchoCandidate,
@@ -316,7 +319,9 @@ function localHarness({ language, text }) {
     },
     meetingConnectionOptions: { language },
     fragmentFilterLanguages,
-    isWrongScriptFragment,
+    meetingHallucinationGuard: createMeetingHallucinationGuard({
+      languages: fragmentFilterLanguages({ language }),
+    }),
     Buffer,
     describeLocalChunk,
     meetingLocalBuffers: {

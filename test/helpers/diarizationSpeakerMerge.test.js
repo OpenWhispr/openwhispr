@@ -24,7 +24,7 @@ const { localBufferEntry, describeLocalChunk } = require("../../src/helpers/meet
 const { isSystemEchoCandidate } = require("../../src/helpers/meetingMicHoldback");
 const {
   fragmentFilterLanguages,
-  isWrongScriptFragment,
+  createMeetingHallucinationGuard,
 } = require("../../src/helpers/meetingFragmentFilter");
 const {
   pickSpeakerForRange,
@@ -306,7 +306,7 @@ function meetingRowsHarness({ holdMic = false } = {}) {
     meetingLocalLanguage: "en",
     meetingConnectionOptions: { language: "en" },
     fragmentFilterLanguages,
-    isWrongScriptFragment,
+    meetingHallucinationGuard: createMeetingHallucinationGuard({ languages: ["en"] }),
     LOCAL_MEETING_CHUNK_INTERVAL_MS: 5000,
     LOCAL_RISKY_MIC_SEGMENT_HOLDBACK_MS: 6000,
     STREAMING_RISKY_MIC_SEGMENT_HOLDBACK_MS: 3000,

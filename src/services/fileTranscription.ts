@@ -184,10 +184,18 @@ export async function transcribeFile(
     };
   }
 
+  const effectiveLanguage = opts.language ?? cfg.language;
   if (!managed && cfg.isOpenWhisprCloud) {
+    const dictionaryWords =
+      opts.purpose === "dictation" ? [] : getEffectiveDictionaryWords(getSettings());
+    const cloudOpts = {
+      ...opts,
+      ...(effectiveLanguage && effectiveLanguage !== "auto" ? { language: effectiveLanguage } : {}),
+      ...(dictionaryWords.length > 0 ? { prompt: dictionaryWords.join(", ") } : {}),
+    };
     return withSessionRefresh(async () => {
       signal?.throwIfAborted();
-      const r = await window.electronAPI.transcribeAudioFileCloud!(filePath, opts);
+      const r = await window.electronAPI.transcribeAudioFileCloud!(filePath, cloudOpts);
       if (!r.success && r.code) {
         throw Object.assign(new Error(r.error || "Cloud transcription failed"), {
           code: r.code,
@@ -388,7 +396,7 @@ export async function transcribeFileWithSpeakers(
   }
 
   try {
-    if (result.provider === "sarvam" && result.segments?.length) {
+    if (result.segments?.length) {
       const segments = assignSpeakers(result.segments, diar.segments, true);
       return {
         ...result,
