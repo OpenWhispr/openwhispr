@@ -2,7 +2,9 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { createProviderCredentialScope } from './ProviderCredentialScope';
 import {
   buildApiUrl,
+  buildAzureTranscriptionUrl,
   getModelListBaseCandidates,
+  isAzureOpenAIEndpoint,
   isSecureHttpEndpoint,
   normalizeBaseUrl,
 } from '@/lib/providerEndpoints';
@@ -464,7 +466,9 @@ async function transcribe(
   const parameters: Record<string, string> = { model: route.modelId };
   if (input.language && input.language !== 'auto') parameters.language = input.language;
   if (input.prompt) parameters.prompt = input.prompt;
-  const url = buildApiUrl(endpoint, '/audio/transcriptions');
+  const url =
+    (isAzureOpenAIEndpoint(endpoint) && buildAzureTranscriptionUrl(endpoint, route.modelId)) ||
+    buildApiUrl(endpoint, '/audio/transcriptions');
   let response: Response;
   try {
     response = await dependencies.requestFile({

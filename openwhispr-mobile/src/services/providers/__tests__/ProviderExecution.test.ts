@@ -213,6 +213,40 @@ describe('ProviderExecution batch transcription adapters', () => {
     },
   );
 
+  test.each([
+    'https://myres.openai.azure.com/openai/v1',
+    'https://myres.cognitiveservices.azure.com/openai/v1',
+    'https://myres.services.ai.azure.com/openai/v1',
+  ])('routes Azure custom endpoint %s to the deployments transcription URL', async (endpoint) => {
+    const fileRequests: FileRequest[] = [];
+    const execution = createProviderExecution(
+      makeDependencies(
+        [jsonResponse({ text: 'azure transcript', duration: 2.5 })],
+        [],
+        fileRequests,
+      ),
+    );
+
+    await expect(
+      execution.transcribeWithProvider({
+        route: route({
+          scope: 'dictation',
+          providerId: 'custom',
+          modelId: 'gpt-transcribe',
+          endpoint,
+        }),
+        audioUri: 'file:///recording.m4a',
+        fileName: 'recording.m4a',
+      }),
+    ).resolves.toEqual({ text: 'azure transcript', duration: 2.5 });
+
+    const origin = new URL(endpoint).origin;
+    expect(fileRequests[0]?.url).toBe(
+      `${origin}/openai/deployments/gpt-transcribe/audio/transcriptions?api-version=2025-03-01-preview`,
+    );
+    expect(fileRequests[0]?.headers.Authorization).toBe('Bearer fixture-key');
+  });
+
   test('reports an empty transcript as no speech rather than a provider failure', async () => {
     const execution = createProviderExecution(makeDependencies([jsonResponse({ text: ' ' })], []));
     await expect(

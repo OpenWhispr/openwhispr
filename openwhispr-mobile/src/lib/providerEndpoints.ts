@@ -148,3 +148,49 @@ export const getModelListBaseCandidates = (base: string): string[] => {
   const withV1 = ensureV1Suffix(normalized);
   return withV1 === normalized ? [normalized] : [normalized, withV1];
 };
+
+const AZURE_HOST_SUFFIXES = [
+  '.openai.azure.com',
+  '.cognitiveservices.azure.com',
+  '.services.ai.azure.com',
+];
+
+export const DEFAULT_AZURE_TRANSCRIPTION_API_VERSION = '2025-03-01-preview';
+
+export function isAzureOpenAIEndpoint(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return AZURE_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
+  } catch {
+    return false;
+  }
+}
+
+export function buildAzureTranscriptionUrl(
+  base: string,
+  deployment: string,
+  apiVersion?: string,
+): string | null {
+  try {
+    const parsed = new URL(base);
+    const path = parsed.pathname.replace(/\/+$/, '');
+
+    if (/\/audio\/(transcriptions|translations)$/i.test(path)) {
+      return parsed.toString();
+    }
+
+    const name = (deployment || '').trim();
+    if (!name) return null;
+
+    const version =
+      parsed.searchParams.get('api-version') ||
+      (apiVersion || '').trim() ||
+      DEFAULT_AZURE_TRANSCRIPTION_API_VERSION;
+
+    return `${parsed.origin}/openai/deployments/${encodeURIComponent(
+      name,
+    )}/audio/transcriptions?api-version=${encodeURIComponent(version)}`;
+  } catch {
+    return null;
+  }
+}
