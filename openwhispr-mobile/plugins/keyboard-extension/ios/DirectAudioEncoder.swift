@@ -20,6 +20,11 @@ enum DirectAudioEncoder {
     try FileManager.default.moveItem(at: partial, to: m4aURL)
   }
 
+  /// One sample as it is encoded: multiplied by `gain` and limited to Int16.
+  static func boosted(_ sample: Int16, gain: Float) -> Int16 {
+    Int16(DirectGain.limited(Float(sample) * gain).rounded())
+  }
+
   /// Where a take is encoded before it is moved into place: "<name>.partial.m4a". The name
   /// must still end in .m4a, because AVAudioFile chooses the container from the extension:
   /// ending in ".partial" it wrote a CoreAudio (CAF) file, which the server could not read.
@@ -55,8 +60,7 @@ enum DirectAudioEncoder {
       block.withUnsafeBytes { raw in
         let samples = raw.bindMemory(to: Int16.self)
         for index in 0..<frames {
-          let boosted = Float(Int16(littleEndian: samples[index])) * gain
-          channel[index] = Int16(DirectGain.limited(boosted).rounded())
+          channel[index] = boosted(Int16(littleEndian: samples[index]), gain: gain)
         }
       }
       buffer.frameLength = AVAudioFrameCount(frames)

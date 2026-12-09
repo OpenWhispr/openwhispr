@@ -105,6 +105,14 @@ extension DirectDictationTests {
     expect(bent > 26_213 && bent < bentMore && bentMore <= 32_767, true, "limiter bends overshoot toward full scale")
     expect(DirectGain.limited(-400_000) >= -32_767, true, "limiter holds negative overshoot inside Int16")
 
+    // The encoder writes limited samples: one past the knee comes out bent, not merely cut at
+    // full scale, and nothing wraps.
+    expect(DirectAudioEncoder.boosted(1_000, gain: 10), 10_000, "encoder leaves a sample under the knee at its boosted value")
+    expect(DirectAudioEncoder.boosted(3_000, gain: 10), 29_628, "encoder bends a sample past the knee")
+    expect(DirectAudioEncoder.boosted(-3_000, gain: 10), -29_628, "encoder bends a negative sample past the knee")
+    expect(DirectAudioEncoder.boosted(Int16.max, gain: 31.6), 32_767, "encoder holds the largest overshoot at full scale")
+    expect(DirectAudioEncoder.boosted(Int16.min, gain: 31.6), -32_767, "encoder holds the largest negative overshoot at full scale")
+
     // A single short spoken word ("Yes", 300 ms) inside a long 4 s pause still measures the word's peak, not silence.
     var shortWordInPause = SpeechActivityMeter()
     shortWordInPause.add(pcm(seconds: 2.0, amplitude: 0))
