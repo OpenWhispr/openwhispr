@@ -4,28 +4,47 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to package (e.g. v1.12.5). Defaults to the newest stable app release."
+        required: false
+        type: string
 
 permissions:
   contents: write
   pull-requests: write
 
+concurrency:
+  group: update-nix
+  cancel-in-progress: false
+
 jobs:
   update-nix:
+    if: github.event_name != 'release' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
 
       - name: Get release version
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           if [ "$EVENT_NAME" = "release" ]; then
             version="$RELEASE_TAG"
+          elif [ -n "$INPUT_TAG" ]; then
+            version="$INPUT_TAG"
           else
-            version=$(gh release view --json tagName -q .tagName)
+            # Match update-winget.yml: avoid `gh release view` because helper-binary
+            # releases can be newer than the latest app release.
+            version=$(gh release list --limit 50 --exclude-drafts --exclude-pre-releases \
+              --json tagName --jq 'map(.tagName) | map(select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))) | first')
           fi
           version="${version#v}"
           if ! echo "$version" | grep -qP '^\d+\.\d+\.\d+$'; then
@@ -36,19 +55,22 @@ jobs:
 
       - name: Check if update needed
         id: check
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
           current=$(grep 'version = ' nix/package.nix | head -1 | sed 's/.*"\(.*\)".*/\1/')
           echo "current=$current" >> "$GITHUB_OUTPUT"
-          if [ "$current" = "${{ steps.release.outputs.version }}" ]; then
+          if [ "$current" = "$VERSION" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Download AppImage and compute hash
         if: steps.check.outputs.skip != 'true'
         id: hash
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
-          version="${{ steps.release.outputs.version }}"
-          url="https://github.com/${{ github.repository }}/releases/download/v${version}/OpenWhispr-${version}-linux-x86_64.AppImage"
+          url="https://github.com/${{ github.repository }}/releases/download/v${VERSION}/OpenWhispr-${VERSION}-linux-x86_64.AppImage"
           tmpfile=$(mktemp)
           curl -fSL --retry 3 --retry-delay 10 "$url" -o "$tmpfile"
           sri="sha256-$(sha256sum "$tmpfile" | cut -d' ' -f1 | xxd -r -p | base64 -w0)"
@@ -57,27 +79,36 @@ jobs:
 
       - name: Update nix/package.nix
         if: steps.check.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          HASH: ${{ steps.hash.outputs.sri }}
         run: |
-          version="${{ steps.release.outputs.version }}"
-          hash="${{ steps.hash.outputs.sri }}"
-          sed -i "s|version = \".*\";|version = \"${version}\";|" nix/package.nix
-          sed -i "s|hash = \"sha256-.*\";|hash = \"${hash}\";|" nix/package.nix
+          sed -i "s|version = \".*\";|version = \"${VERSION}\";|" nix/package.nix
+          sed -i "s|hash = \"sha256-.*\";|hash = \"${HASH}\";|" nix/package.nix
 
       - name: Create pull request
         if: steps.check.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
-          version="${{ steps.release.outputs.version }}"
-          branch="nix/update-${version}"
+          branch="nix/update-${VERSION}"
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$branch"
+          git checkout -B "$branch"
           git add nix/package.nix
-          git commit -m "nix: update to ${version}"
-          git push origin "$branch"
+          git commit -m "nix: update to ${VERSION}"
+          git push --force origin "HEAD:refs/heads/${branch}"
 
-          gh pr create \
-            --title "nix: update to ${version}" \
-            --body "Automated bump of the Nix package to v${version}."
+          existing_pr=$(gh pr list --base "$BASE_BRANCH" --head "$branch" --state open --json url --jq '.[0].url // ""')
+          if [ -n "$existing_pr" ]; then
+            echo "Pull request already exists: $existing_pr"
+          else
+            gh pr create \
+              --base "$BASE_BRANCH" \
+              --head "$branch" \
+              --title "nix: update to ${VERSION}" \
+              --body "Automated bump of the Nix package to v${VERSION}."
+          fi

@@ -3612,6 +3612,7 @@
       },
       "transcription": {
         "openai_gpt_transcribe": "最新かつ最も正確な文字起こし",
+        "openai_gpt_live_transcribe": "音声入力向けのリアルタイム文字起こし",
         "openai_gpt_4o_mini_transcribe": "高速で正確な文字起こし",
         "openai_gpt_4o_transcribe": "最も正確な文字起こし",
         "openai_whisper_1": "オリジナル Whisper モデル",
@@ -4444,7 +4445,6 @@
       "description": "文字起こしと構造化されたサマリー",
       "back": "戻る",
       "restrictedByOrg": "会議の文字起こしは組織によって制限されています。",
-      "unsupportedSelfHosted": "ノート録音はまだセルフホストのエンドポイントを利用できません。設定を開き、ローカルまたはストリーミング対応プロバイダーを選択してください。",
       "unsupportedProvider": "ノート録音ではライブ文字起こしに {{provider}} を利用できません。設定を開き、ローカルまたはストリーミング対応プロバイダーを選択してください。",
       "noProviderSelected": "ノート録音のプロバイダーが選択されていません。設定を開き、ローカルまたはストリーミング対応プロバイダーを選択してください。",
       "signInRequired": "ノート録音にはサインインが必要です。サインインしてください。",

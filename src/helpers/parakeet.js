@@ -432,7 +432,7 @@ class ParakeetManager {
   }
 
   async stopServer() {
-    await this.serverManager.stopServer();
+    await this.serverManager?.stopServer?.();
   }
 
   getServerStatus() {
@@ -750,7 +750,7 @@ class ParakeetManager {
     }
   }
 
-  _finishModelInstall(modelName, modelPath, progressCallback, manifestConfig) {
+  _finishModelInstall(modelName, modelPath, progressCallback, manifestConfig, coreMlSpec = null) {
     if (progressCallback) {
       assertLocalModelOperation(this);
       progressCallback({ type: "complete", model: modelName, percentage: 100 });
@@ -773,9 +773,9 @@ class ParakeetManager {
     }
 
     // Optional provenance: one request after a fresh install, never on model load.
-    // Hugging Face counts this JSON request for NeMo repositories.
+    // Hugging Face counts this JSON request (config.json by default, or any JSON for NeMo).
     if (manifestConfig?.manifestUrl) {
-      this._saveModelManifest(manifestConfig, modelPath).catch((error) => {
+      this._saveModelManifest(manifestConfig, modelPath, coreMlSpec).catch((error) => {
         debugLogger.debug("Optional model manifest unavailable", {
           modelName,
           error: error.message,
@@ -837,7 +837,15 @@ class ParakeetManager {
         },
       });
 
-      const installed = this._finishModelInstall(modelName, modelPath, progressCallback);
+      const manifestConfig =
+        !signal.aborted && spec.manifestArtifact ? getParakeetModelConfig(modelName) : null;
+      const installed = this._finishModelInstall(
+        modelName,
+        modelPath,
+        progressCallback,
+        manifestConfig,
+        spec
+      );
       return { ...installed, backend: "coreml-ane" };
     } catch (error) {
       if (!error.isAbort && !signal.aborted && !isLocalModelPolicyRefusal(error)) {
@@ -856,7 +864,7 @@ class ParakeetManager {
     }
   }
 
-  async _saveModelManifest(modelConfig, modelPath) {
+  async _saveModelManifest(modelConfig, modelPath, coreMlSpec = null) {
     const manifest = await fetchJson(modelConfig.manifestUrl, {
       // Keep the default session's cookies off a third-party host, and make sure
       // the request reaches the network — a cache hit would not be counted.
@@ -864,13 +872,22 @@ class ParakeetManager {
       cache: "no-store",
       signal: AbortSignal.timeout(3000),
     });
+    const entry = coreMlSpec
+      ? manifest?.artifacts?.coreml?.[coreMlSpec.manifestArtifact]
+      : manifest;
+    const expectedArchive = path.posix.basename(
+      new URL(coreMlSpec ? coreMlSpec.archiveUrl : modelConfig.url).pathname
+    );
+    const expectedExtractDir = coreMlSpec ? coreMlSpec.archiveRoot : modelConfig.extractDir;
+    const expectedBytes = coreMlSpec ? coreMlSpec.expectedSizeBytes : modelConfig.expectedSizeBytes;
     if (
-      manifest?.archive !== path.posix.basename(new URL(modelConfig.url).pathname) ||
-      manifest.extract_dir !== modelConfig.extractDir ||
+      entry?.archive !== expectedArchive ||
+      entry.extract_dir !== expectedExtractDir ||
       // Only `expectedSizeBytes` is the archive's true size; `sizeMb` describes the
       // extracted model, so a model without it simply skips this comparison.
-      (modelConfig.expectedSizeBytes && manifest.archive_bytes !== modelConfig.expectedSizeBytes) ||
-      !/^[a-f0-9]{64}$/.test(manifest.archive_sha256)
+      (expectedBytes && entry.archive_bytes !== expectedBytes) ||
+      !/^[a-f0-9]{64}$/.test(entry.archive_sha256) ||
+      (coreMlSpec?.sha256 && entry.archive_sha256 !== coreMlSpec.sha256)
     ) {
       throw new Error("Manifest does not match the installed model");
     }

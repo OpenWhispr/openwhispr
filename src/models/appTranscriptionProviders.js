@@ -139,6 +139,14 @@ export function isNoteRecordingOnlyTranscriptionModel(providerId, modelId) {
   return providerId === "elevenlabs" && /_(realtime|live)$/.test(modelId);
 }
 
+export function isOpenAiLiveTranscribeModel(modelId) {
+  return typeof modelId === "string" && /^gpt-live-transcribe(?:-|$)/.test(modelId);
+}
+
+export function isDictationOnlyTranscriptionModel(providerId, modelId) {
+  return providerId === "openai" && isOpenAiLiveTranscribeModel(modelId);
+}
+
 /**
  * The models of one provider that a context lists. Shared by the pickers' lists and the
  * settings store so neither keeps a model the other hides.
@@ -150,11 +158,19 @@ export function isNoteRecordingOnlyTranscriptionModel(providerId, modelId) {
  * @returns {Model[]}
  */
 export function transcriptionModelsForContext(providerId, models, context) {
-  if (context === "meeting") return models.filter((model) => model.streaming);
-  const batchModels = models.filter(
+  if (context === "meeting") {
+    return models.filter(
+      (model) => model.streaming && !isDictationOnlyTranscriptionModel(providerId, model.id)
+    );
+  }
+  const dictationAndUploadModels = models.filter(
     (model) => !isNoteRecordingOnlyTranscriptionModel(providerId, model.id)
   );
   if (context === "dictation")
-    return batchModels.filter((model) => !isUploadOnlyTranscriptionModel(providerId, model.id));
-  return batchModels;
+    return dictationAndUploadModels.filter(
+      (model) => !isUploadOnlyTranscriptionModel(providerId, model.id)
+    );
+  return dictationAndUploadModels.filter(
+    (model) => !isDictationOnlyTranscriptionModel(providerId, model.id)
+  );
 }

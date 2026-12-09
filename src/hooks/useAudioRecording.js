@@ -441,9 +441,11 @@ export const useAudioRecording = (toast, options = {}) => {
         }
         const providerName = usesStreaming ? manager.getStreamingProviderName?.() : null;
         if (providerName === "sarvam" && stopRequestedDuringStartRef.current) return false;
+        const settings = getSettings();
         const streamRoute = {
           providerName,
-          cloudTranscriptionMode: getSettings().cloudTranscriptionMode,
+          cloudTranscriptionMode: settings.cloudTranscriptionMode,
+          cloudTranscriptionModel: settings.cloudTranscriptionModel,
         };
         const connectsPerRecording =
           usesStreaming &&

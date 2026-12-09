@@ -157,6 +157,7 @@ export interface DictationRealtimeSessionOptions {
   sampleRate?: number;
   sarvamMode?: SarvamMode;
   sarvamCaptureId?: string;
+  liveCaptureId?: string;
   keyterms?: string[];
   environment?: string;
   tenant?: string;
@@ -4201,6 +4202,8 @@ declare global {
           "accountId" | "workspaceId" | "authGeneration"
         >;
         provider?: string;
+        mode?: string;
+        baseUrl?: string;
         model?: string;
         sarvamMode?: SarvamMode;
         language?: string;
@@ -4212,6 +4215,8 @@ declare global {
           "accountId" | "workspaceId" | "authGeneration"
         >;
         provider?: string;
+        mode?: string;
+        baseUrl?: string;
         model?: string;
         sarvamMode?: SarvamMode;
         language?: string;
@@ -4452,7 +4457,13 @@ declare global {
           text?: string;
         } & Partial<DictationLanguageMetadata & IpcErrorFields>
       >;
-      dictationRealtimeStop?: (captureId?: string) => Promise<{ success: boolean; text: string }>;
+      dictationRealtimeStop?: (captureId?: string) => Promise<{
+        success: boolean;
+        text: string;
+        model?: string;
+        finalStatus?: "completed" | "failed" | "aborted";
+      }>;
+      dictationRealtimeAbort?: (captureId: string) => Promise<{ success: boolean }>;
       onDictationRealtimePartial?: (callback: (text: string) => void) => () => void;
       onDictationRealtimeFinal?: (callback: (text: string) => void) => () => void;
       onDictationRealtimeLanguage?: (
