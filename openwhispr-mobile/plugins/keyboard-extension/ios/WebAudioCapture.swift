@@ -34,6 +34,7 @@ final class WebAudioCapture: NSObject {
   var onStarted: (() -> Void)?
   var onAudio: ((Data, Float) -> Void)?
   var onEnded: ((String) -> Void)?
+  var isBluetoothRoute: (() -> Bool)?
 
   private weak var containerView: UIView?
   private var webView: WKWebView?
@@ -85,7 +86,7 @@ final class WebAudioCapture: NSObject {
 
   func cancelPrewarm() {
     guard isPrewarming else { return }
-    webView?.evaluateJavaScript("stopCapture(); 0", completionHandler: nil)
+    webView?.evaluateJavaScript("if (window.stopCapture) stopCapture(); 0", completionHandler: nil)
     finish(reason: "stopped", resetWebView: false)
   }
 
@@ -123,9 +124,11 @@ final class WebAudioCapture: NSObject {
   }
 
   func stop() {
-    startWhenReady = false
-    guard isCapturing else { return }
-    webView?.evaluateJavaScript("stopCapture(); 0", completionHandler: nil)
+    guard isCapturing || isPrewarming else {
+      startWhenReady = false
+      return
+    }
+    webView?.evaluateJavaScript("if (window.stopCapture) stopCapture(); 0", completionHandler: nil)
     finish(reason: "stopped", resetWebView: false)
   }
 
@@ -180,7 +183,8 @@ final class WebAudioCapture: NSObject {
     RunLoop.main.add(timer, forMode: .common)
     heartbeat = timer
     let processing = Self.voiceProcessing ? "true" : "false"
-    webView?.evaluateJavaScript("startCapture({ id: \(captureId), processing: \(processing) }); 0") {
+    let bluetooth = isBluetoothRoute?() == true ? "true" : "false"
+    webView?.evaluateJavaScript("startCapture({ id: \(captureId), processing: \(processing), bluetooth: \(bluetooth) }); 0") {
       [weak self] _, error in
       guard let error else { return }
       MainActor.assumeIsolated {
@@ -250,9 +254,10 @@ final class WebAudioCapture: NSObject {
       }
       let rms = (message["rms"] as? NSNumber)?.floatValue ?? 0
       if isPrewarming {
-        if prewarmAudio.count < Self.maxPrewarmAudioChunks {
-          prewarmAudio.append((data, rms))
+        if prewarmAudio.count >= Self.maxPrewarmAudioChunks {
+          prewarmAudio.removeFirst()
         }
+        prewarmAudio.append((data, rms))
       } else {
         onAudio?(data, rms)
       }
@@ -281,15 +286,20 @@ final class WebAudioCapture: NSObject {
       stopCapture();
       const id = options.id ?? 0;
       const processing = options.processing === true;
-      let stopping = false, started = false, lastLiveAudio = 0, stream, track, context, source, processor, sink, watchdog;
-      const deadAudioLimitMs = 1500;
+      const bluetooth = options.bluetooth === true;
+      let stopping = false, started = false, lastLiveAudio = 0, lastAudioCallback = 0, graphStartedAt = 0, stream, track, context, source, processor, sink, watchdog;
+      const mutedLimitMs = 1500;
+      const stallLimitMs = 1500;
+      // Built-in/wired raw ADC always produces thermal floor noise; Bluetooth HFP/DTX headsets
+      // and voiceProcessing can legitimately emit digital zeros during natural speech pauses.
+      const zeroAudioLimitMs = (bluetooth || processing) ? 8000 : 1500;
       const audioSession = navigator.audioSession;
       const previousType = audioSession?.type ?? 'auto';
       const cleanup = () => {
         if (stopping) return;
         stopping = true;
         clearInterval(watchdog);
-        if (track) { track.onended = null; track.onmute = null; track.onunmute = null; }
+        if (track) track.onended = null;
         if (context) context.onstatechange = null;
         if (processor) { processor.onaudioprocess = null; try { processor.disconnect(); } catch (_) {} }
         try { source?.disconnect(); } catch (_) {}
@@ -328,9 +338,7 @@ final class WebAudioCapture: NSObject {
           interrupted('context-' + context.state);
           return;
         }
-        // 256-frame blocks (~5.3 ms at 48 kHz) detect live audio 4x sooner than 1024-frame blocks,
-        // while batching output into 20 ms (320-sample) chunks keeps native IPC at ~50 Hz.
-        processor = context.createScriptProcessor(256, 1, 1);
+        processor = context.createScriptProcessor(1024, 1, 1);
         sink = context.createGain();
         sink.gain.value = 0;
         processor.connect(sink);
@@ -338,58 +346,70 @@ final class WebAudioCapture: NSObject {
         source = context.createMediaStreamSource(stream);
         source.connect(processor);
         context.onstatechange = () => { if (context.state !== 'running') interrupted('context-' + context.state); };
-        lastHeartbeat = performance.now();
-        // A dead-man's switch: stops the mic if the keyboard stops calling in, and catches a
-        // muted or wedged WebKit capture session that stops delivering live samples mid-take.
+        const graphNow = performance.now();
+        lastHeartbeat = graphNow;
+        lastAudioCallback = graphNow;
+        graphStartedAt = graphNow;
+        // A dead-man's switch: stops the mic if the keyboard stops calling in, fails fast on a
+        // wedged/muted built-in session before started, and catches mid-take mutes or stalls.
         watchdog = setInterval(() => {
           const now = performance.now();
           if (now - lastHeartbeat > 3000) {
             interrupted('native-heartbeat-expired');
-          } else if (started && now - lastLiveAudio > deadAudioLimitMs) {
+          } else if (started) {
+            if (track.muted && now - lastLiveAudio > mutedLimitMs) {
+              interrupted('track-muted');
+            } else if (now - lastAudioCallback > stallLimitMs) {
+              interrupted('audio-stalled');
+            } else if (!track.muted && now - lastLiveAudio > zeroAudioLimitMs) {
+              interrupted('zero-audio');
+            }
+          } else if (!bluetooth && now - graphStartedAt > mutedLimitMs) {
             interrupted(track.muted ? 'track-muted' : 'zero-audio');
           }
         }, 250);
         const step = context.sampleRate / targetRate;
-        const chunkSamples = Math.round(targetRate * 0.02);
-        const chunk = new Int16Array(chunkSamples);
-        let position = 0, sum = 0, count = 0, chunkOffset = 0, chunkEnergy = 0, chunkInputs = 0;
+        let position = 0, sum = 0, count = 0;
         processor.onaudioprocess = event => {
           if (stopping) return;
+          const now = performance.now();
+          lastAudioCallback = now;
           const input = event.inputBuffer.getChannelData(0);
+          const muted = Boolean(track.muted);
           let rawEnergy = 0;
-          for (let i = 0; i < input.length; i++) rawEnergy += input[i] * input[i];
-          const isLive = !track.muted && rawEnergy > 0;
+          if (!muted) {
+            for (let i = 0; i < input.length; i++) rawEnergy += input[i] * input[i];
+          }
+          const isLive = !muted && rawEnergy > 0;
           // Report started only once unmuted, non-zero mic audio flows: a wedged WebKit session
           // or muted track outputs all-zero buffers while context.state === 'running', which
           // would otherwise cancel startTimer and loop on "No speech" without resetting WebKit.
           if (!started) {
             if (!isLive) return;
             started = true;
-            lastLiveAudio = performance.now();
+            lastLiveAudio = now;
             post({ type: 'started', id, sampleRate: context.sampleRate });
           } else if (isLive) {
-            lastLiveAudio = performance.now();
+            lastLiveAudio = now;
           }
-          chunkEnergy += isLive ? rawEnergy : 0;
-          chunkInputs += input.length;
-          for (const sample of input) {
+          const output = new Int16Array(Math.ceil(input.length / step) + 1);
+          let written = 0;
+          for (let i = 0; i < input.length; i++) {
+            const sample = muted ? 0 : input[i];
             sum += sample; count += 1; position += 1;
             if (position >= step) {
               position -= step;
-              chunk[chunkOffset++] = Math.max(-1, Math.min(1, sum / count)) * 32767;
+              output[written++] = Math.max(-1, Math.min(1, sum / count)) * 32767;
               sum = 0; count = 0;
-              if (chunkOffset >= chunkSamples) {
-                post({
-                  type: 'audio',
-                  id,
-                  data: encode(chunk),
-                  rms: chunkInputs > 0 ? Math.sqrt(chunkEnergy / chunkInputs) : 0,
-                });
-                chunkOffset = 0;
-                chunkEnergy = 0;
-                chunkInputs = 0;
-              }
             }
+          }
+          if (written > 0) {
+            post({
+              type: 'audio',
+              id,
+              data: encode(output.subarray(0, written)),
+              rms: isLive ? Math.sqrt(rawEnergy / input.length) : 0,
+            });
           }
         };
       } catch (error) {

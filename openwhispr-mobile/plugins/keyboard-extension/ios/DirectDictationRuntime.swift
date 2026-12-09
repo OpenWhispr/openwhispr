@@ -97,6 +97,7 @@ final class DirectDictationRuntime {
     let localTranscriber: DirectLocalTranscriber? = nil
     #endif
 
+    capture.isBluetoothRoute = { DirectAudioRoute.hasBluetoothPort(Self.routePortTypes()) }
     dictation = DirectDictation(DirectDependencies(
       capture: capture,
       transport: URLSessionTransport(),
@@ -106,10 +107,7 @@ final class DirectDictationRuntime {
       readCookie: { userId in KeyboardCredentialStore.readCookie(accessGroup: appGroupId, userId: userId) },
       readTone: { defaults?.string(forKey: "keyboard_dictation_tone") ?? "default" },
       readTranslation: { directDictationTranslation() },
-      readRoutePortTypes: {
-        let route = AVAudioSession.sharedInstance().currentRoute
-        return (route.inputs + route.outputs).map { $0.portType.rawValue }
-      },
+      readRoutePortTypes: { Self.routePortTypes() },
       encode: { pcm, m4a, gain in try DirectAudioEncoder.encodeAAC(pcmURL: pcm, m4aURL: m4a, gain: gain) },
       // The job id format the keyboard already uses: <ms>-<UUID>.
       makeJobId: { "\(Int64(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString)" },
@@ -150,6 +148,11 @@ final class DirectDictationRuntime {
   func attach(to view: UIView) {
     guard dictation.isEligibleIgnoringTranslation else { return }
     capture.attach(to: view)
+  }
+
+  private static func routePortTypes() -> [String] {
+    let route = AVAudioSession.sharedInstance().currentRoute
+    return (route.inputs + route.outputs).map { $0.portType.rawValue }
   }
 
   // As KeyboardViewController and KeyboardHandoffProvider resolve it.

@@ -33,7 +33,6 @@ extension DirectDictationTests {
     try! writer.append(pcm(seconds: 1, amplitude: 0.05))
     writer.close()
     expect(writer.sampleCount, 16_002, "sampleCount")
-    expect(writer.peakSample, 32_768, "peak is the largest absolute value")
     expect(writer.durationMs, 1000, "durationMs")
     expect((try! Data(contentsOf: pcmURL)).count, 32_004, "bytes on disk")
 
@@ -104,6 +103,46 @@ extension DirectDictationTests {
     shortWordInPause.add(pcm(seconds: 2.0, amplitude: 0))
     let wordPeak = shortWordInPause.representativePeakSample()
     expect(abs(DirectGain.factor(peakSample: wordPeak) - 10) < 0.2, true, "short word in long pause keeps word peak")
+
+    // A crisp 100 ms word ("No", 5 frames) inside silence must not be skipped to 0 (which would collapse gain to 1x).
+    var crispWord = SpeechActivityMeter()
+    crispWord.add(pcm(seconds: 1.0, amplitude: 0))
+    crispWord.add(pcm(seconds: 0.1, amplitude: 0.015, hz: 220))
+    crispWord.add(pcm(seconds: 1.0, amplitude: 0))
+    let crispPeak = crispWord.representativePeakSample()
+    expect(crispPeak > 400 && crispPeak < 600, true, "100 ms word keeps its peak instead of collapsing to silence")
+    expect(DirectGain.factor(peakSample: crispPeak) > 30, true, "100 ms quiet word still gets full boost")
+
+    // A realistic 160 ms Hann-enveloped word keeps a peak near its vowel center (no +16 dB tail over-boost).
+    var envelopedWord = SpeechActivityMeter()
+    envelopedWord.add(pcm(seconds: 0.5, amplitude: 0))
+    let wordSamples = Int(0.16 * 16_000)
+    var wordPcm = Data(capacity: wordSamples * 2)
+    for i in 0..<wordSamples {
+      let env = 0.5 * (1 - cos(2 * .pi * Double(i) / Double(wordSamples - 1)))
+      let sample = Int16(0.15 * env * 32_767 * sin(2 * .pi * 220 * Double(i) / 16_000))
+      withUnsafeBytes(of: sample.littleEndian) { wordPcm.append(contentsOf: $0) }
+    }
+    envelopedWord.add(wordPcm)
+    envelopedWord.add(pcm(seconds: 0.5, amplitude: 0))
+    let envPeak = envelopedWord.representativePeakSample()
+    expect(envPeak > 3_500 && envPeak < 5_000, true, "Hann-enveloped 160 ms word measures near vowel peak")
+
+    // Boundary taps around digital silence return 0 peak so gain stays at 1x instead of boosting silence.
+    var tapsOnly = SpeechActivityMeter()
+    tapsOnly.add(pcm(seconds: 0.04, amplitude: 1.0, hz: 400))
+    tapsOnly.add(pcm(seconds: 1.0, amplitude: 0))
+    tapsOnly.add(pcm(seconds: 0.04, amplitude: 1.0, hz: 400))
+    expect(tapsOnly.representativePeakSample(), 0, "taps around digital silence have 0 sustained peak")
+    expect(DirectGain.factor(peakSample: tapsOnly.representativePeakSample()), 1, "taps around silence stay unity gain")
+
+    // A brief 20 ms mid-take bump inside quiet speech is also ignored.
+    var midBump = SpeechActivityMeter()
+    midBump.add(pcm(seconds: 0.5, amplitude: 0.015, hz: 220))
+    midBump.add(pcm(seconds: 0.02, amplitude: 1.0, hz: 400))
+    midBump.add(pcm(seconds: 0.5, amplitude: 0.015, hz: 220))
+    let midBumpPeak = midBump.representativePeakSample()
+    expect(midBumpPeak > 400 && midBumpPeak < 600, true, "20 ms mid-take bump ignored")
 
     // PcmFileScan recovers the sustained speech peak from disk even when bounded by full-scale tap clicks.
     let tappedFile = try! PcmFileWriter(url: pcmURL)

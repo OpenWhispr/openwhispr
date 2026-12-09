@@ -16,8 +16,6 @@ interface FakeTrack {
   muted: boolean;
   stopped: boolean;
   onended: (() => void) | null;
-  onmute: (() => void) | null;
-  onunmute: (() => void) | null;
   stop: () => void;
 }
 
@@ -72,8 +70,6 @@ function createCaptureHarness(options?: { initialMuted?: boolean; sampleRate?: n
     muted: options?.initialMuted ?? false,
     stopped: false,
     onended: null,
-    onmute: null,
-    onunmute: null,
     stop() {
       track.stopped = true;
       track.readyState = 'ended';
@@ -123,7 +119,11 @@ function createCaptureHarness(options?: { initialMuted?: boolean; sampleRate?: n
 
   const windowObj: {
     webkit: { messageHandlers: { capture: { postMessage: (msg: CaptureMessage) => void } } };
-    startCapture?: (opts?: { id?: number; processing?: boolean }) => Promise<void>;
+    startCapture?: (opts?: {
+      id?: number;
+      processing?: boolean;
+      bluetooth?: boolean;
+    }) => Promise<void>;
     stopCapture?: () => void;
     captureHeartbeat?: () => void;
   } = {
@@ -174,8 +174,9 @@ function createCaptureHarness(options?: { initialMuted?: boolean; sampleRate?: n
       throw new Error('ScriptProcessorNode is not connected');
     }
     const samples = new Float32Array(frameCount);
+    const freqHz = 220;
     for (let i = 0; i < frameCount; i++) {
-      samples[i] = i % 2 === 0 ? amplitude : -amplitude;
+      samples[i] = amplitude * Math.sin((2 * Math.PI * freqHz * i) / ctx.sampleRate);
     }
     ctx.processor.onaudioprocess({
       inputBuffer: { getChannelData: () => samples },
@@ -209,8 +210,12 @@ function createCaptureHarness(options?: { initialMuted?: boolean; sampleRate?: n
     messages,
     track,
     getContext: () => createdContext,
-    startCapture: async (id = 1) => {
-      await windowObj.startCapture?.({ id, processing: false });
+    startCapture: async (id = 1, opts?: { processing?: boolean; bluetooth?: boolean }) => {
+      await windowObj.startCapture?.({
+        id,
+        processing: opts?.processing ?? false,
+        bluetooth: opts?.bluetooth ?? false,
+      });
     },
     stopCapture: () => windowObj.stopCapture?.(),
     heartbeat: () => windowObj.captureHeartbeat?.(),
@@ -219,12 +224,18 @@ function createCaptureHarness(options?: { initialMuted?: boolean; sampleRate?: n
   };
 }
 
+function decodePcm(base64: string): Int16Array {
+  const buf = Buffer.from(base64, 'base64');
+  return new Int16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2);
+}
+
 describe('WebAudioCapture embedded script', () => {
-  it('stays unstarted while WebKit delivers all-zero or muted buffers so startTimer can trip fallback', async () => {
+  it('stays unstarted while WebKit delivers all-zero or muted buffers, then emits started + audio together', async () => {
     const h = createCaptureHarness({ initialMuted: true });
     expect(h.messages).toEqual([{ type: 'ready' }]);
 
     await h.startCapture(7);
+    expect(h.getContext()?.requestedBufferSize).toBe(1024);
 
     // Muted frames with non-zero samples and unmuted frames with 0.0 samples both stay unstarted.
     for (let i = 0; i < 10; i++) h.pushSamples(0.02);
@@ -233,25 +244,64 @@ describe('WebAudioCapture embedded script', () => {
 
     expect(h.messages.filter((m) => m.type !== 'ready')).toEqual([]);
 
-    // First unmuted non-zero mic buffer transitions to started and emits live PCM.
+    // First unmuted non-zero mic buffer transitions to started and emits live PCM in the same callback.
     h.pushSamples(0.03);
     const nonReady = h.messages.filter((m) => m.type !== 'ready');
     expect(nonReady).toHaveLength(2);
     expect(nonReady[0]).toEqual({ type: 'started', id: 7, sampleRate: 48_000 });
     expect(nonReady[1].type).toBe('audio');
     expect(nonReady[1].id).toBe(7);
-    expect(nonReady[1].rms).toBeCloseTo(0.03, 4);
+    expect(nonReady[1].rms).toBeCloseTo(0.03 / Math.SQRT2, 3);
+    const pcm = decodePcm(nonReady[1].data ?? '');
+    expect(pcm.length).toBeGreaterThanOrEqual(341);
+    expect(pcm.some((s) => Math.abs(s) > 200)).toBe(true);
   });
 
-  it('tolerates brief Bluetooth route mute glitches (<1.5s) without dropping the take', async () => {
+  it('fails fast before started on a wedged built-in mic past 1.5s while letting Bluetooth HFP wait', async () => {
+    const builtIn = createCaptureHarness({ initialMuted: true });
+    await builtIn.startCapture(11, { bluetooth: false });
+    for (let step = 0; step < 7; step++) {
+      builtIn.pushSamples(0);
+      builtIn.advanceMs(250);
+      builtIn.heartbeat();
+    }
+    expect(builtIn.messages.find((m) => m.type === 'failed')).toEqual({
+      type: 'failed',
+      id: 11,
+      reason: 'track-muted',
+    });
+    expect(builtIn.track.stopped).toBe(true);
+
+    // Bluetooth HFP link bring-up takes ~1.5-2s; do not fail prematurely before Swift's 8s startTimer.
+    const bt = createCaptureHarness({ initialMuted: true });
+    await bt.startCapture(12, { bluetooth: true });
+    for (let step = 0; step < 10; step++) {
+      bt.pushSamples(0);
+      bt.advanceMs(250);
+      bt.heartbeat();
+    }
+    expect(bt.messages.filter((m) => m.type !== 'ready')).toEqual([]);
+    expect(bt.track.stopped).toBe(false);
+  });
+
+  it('tolerates brief Bluetooth route mute glitches (<1.5s) and zeroes muted PCM alongside rms', async () => {
     const h = createCaptureHarness();
-    await h.startCapture(3);
+    await h.startCapture(3, { bluetooth: true });
     h.pushSamples(0.02);
 
     h.track.muted = true;
     h.advanceMs(600);
     h.heartbeat();
-    h.pushSamples(0);
+    h.pushSamples(0.05);
+    const mutedAudio = h.messages.filter((m) => m.type === 'audio').at(-1);
+    expect(mutedAudio?.rms).toBe(0);
+    // Sample 0 may carry a 1-sample downsampling tail from the prior unmuted block; the rest are digital zero.
+    expect(
+      Array.from(decodePcm(mutedAudio?.data ?? ''))
+        .slice(1)
+        .every((s) => s === 0),
+    ).toBe(true);
+
     h.advanceMs(600);
     h.heartbeat();
 
@@ -282,41 +332,60 @@ describe('WebAudioCapture embedded script', () => {
     expect(h.getContext()?.closed).toBe(true);
   });
 
-  it('interrupts with zero-audio when WebKit stalls or feeds digital zeros mid-take past 1.5s', async () => {
-    const h = createCaptureHarness();
-    await h.startCapture(5);
-    h.pushSamples(0.02);
+  it('interrupts with zero-audio on built-in mic and audio-stalled when callbacks stop firing', async () => {
+    const zeroFeed = createCaptureHarness();
+    await zeroFeed.startCapture(5, { bluetooth: false });
+    zeroFeed.pushSamples(0.02);
 
-    // WebKit keeps track.muted === false and context.state === 'running' while feeding 0.0.
     for (let step = 0; step < 7; step++) {
+      zeroFeed.pushSamples(0);
+      zeroFeed.advanceMs(250);
+      zeroFeed.heartbeat();
+    }
+
+    expect(zeroFeed.messages.find((m) => m.type === 'interrupted')).toEqual({
+      type: 'interrupted',
+      id: 5,
+      reason: 'zero-audio',
+    });
+    expect(zeroFeed.track.stopped).toBe(true);
+    expect(zeroFeed.getContext()?.closed).toBe(true);
+
+    // Complete onaudioprocess stall (no buffers delivered at all past 1.5s) interrupts on any route.
+    const stalled = createCaptureHarness();
+    await stalled.startCapture(6, { bluetooth: true });
+    stalled.pushSamples(0.02);
+    for (let step = 0; step < 7; step++) {
+      stalled.advanceMs(250);
+      stalled.heartbeat();
+    }
+    expect(stalled.messages.find((m) => m.type === 'interrupted')).toEqual({
+      type: 'interrupted',
+      id: 6,
+      reason: 'audio-stalled',
+    });
+    expect(stalled.track.stopped).toBe(true);
+  });
+
+  it('tolerates multi-second DTX digital-zero pauses on Bluetooth HFP once live audio has flowed', async () => {
+    const h = createCaptureHarness({ sampleRate: 16_000 });
+    await h.startCapture(9, { bluetooth: true });
+    h.pushSamples(0.04);
+
+    // 3 seconds of headset DTX digital zeros while callbacks continue arriving.
+    for (let step = 0; step < 12; step++) {
       h.pushSamples(0);
       h.advanceMs(250);
       h.heartbeat();
     }
 
-    const terminal = h.messages.find((m) => m.type === 'interrupted');
-    expect(terminal).toEqual({ type: 'interrupted', id: 5, reason: 'zero-audio' });
-    expect(h.track.stopped).toBe(true);
-    expect(h.getContext()?.closed).toBe(true);
-  });
+    expect(h.messages.some((m) => m.type === 'interrupted' || m.type === 'failed')).toBe(false);
+    expect(h.track.stopped).toBe(false);
 
-  it('uses a 256-sample processor block so started fires on the first ~5ms buffer and batches audio to 20ms', async () => {
-    const h = createCaptureHarness({ sampleRate: 48_000 });
-    await h.startCapture(9);
-    expect(h.getContext()?.requestedBufferSize).toBe(256);
-
-    // First 256-sample (~5.3ms) live block immediately posts started without waiting for 20ms.
-    h.pushSamples(0.04, 256);
-    expect(h.messages.filter((m) => m.type !== 'ready')).toEqual([
-      { type: 'started', id: 9, sampleRate: 48_000 },
-    ]);
-
-    // Three more 256-sample blocks reach >= 320 downsampled samples (20ms) and flush one audio chunk.
-    h.pushSamples(0.04, 256);
-    h.pushSamples(0.04, 256);
-    h.pushSamples(0.04, 256);
-    const audioMsgs = h.messages.filter((m) => m.type === 'audio');
-    expect(audioMsgs).toHaveLength(1);
-    expect(audioMsgs[0].rms).toBeCloseTo(0.04, 4);
+    // Resuming speech continues streaming cleanly with accurate 16 kHz PCM and RMS.
+    h.pushSamples(0.04);
+    const latest = h.messages.filter((m) => m.type === 'audio').at(-1);
+    expect(latest?.rms).toBeCloseTo(0.04 / Math.SQRT2, 3);
+    expect(decodePcm(latest?.data ?? '').length).toBe(1024);
   });
 });

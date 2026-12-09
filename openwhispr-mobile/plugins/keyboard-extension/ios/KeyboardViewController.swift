@@ -1558,8 +1558,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // The field's traits can arrive after viewWillAppear with no textDidChange to announce
     // them (an empty number field): the pad, the bottom row and the return key follow here.
     refreshFieldAwareKeys()
-    // A Local snapshot's model takes seconds to load, so start before the first tap.
-    directDictation?.warmUp()
     // Without Full Access every write below is a no-op and every resume gate
     // reads a dead App Group. Today this method reaches refreshRecordButton()
     // anyway, but only because four separate resume gates each happen to fail
@@ -5060,6 +5058,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func clearRecordButtonTargets() {
     recordButton.removeTarget(self, action: #selector(handleDarwinRecordTapped), for: .touchUpInside)
     recordButton.removeTarget(self, action: #selector(handleStopRecordingTapped), for: .touchUpInside)
+    recordButton.removeTarget(self, action: #selector(handleDirectRecordTouchDown), for: .touchDown)
+    recordButton.removeTarget(self, action: #selector(handleDirectRecordTouchCancel), for: [.touchUpOutside, .touchCancel])
     recordButton.removeTarget(self, action: #selector(handleDirectRecordTapped), for: .touchUpInside)
     recordButton.removeTarget(self, action: #selector(handleInsertHeldTapped), for: .touchUpInside)
     recordButton.removeTarget(self, action: #selector(handleMeetingRecordingTapped), for: .touchUpInside)
@@ -5179,6 +5179,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     case .inPlace:
       recordButton.addTarget(self, action: #selector(handleDarwinRecordTapped), for: .touchUpInside)
     case .direct:
+      recordButton.addTarget(self, action: #selector(handleDirectRecordTouchDown), for: .touchDown)
+      recordButton.addTarget(self, action: #selector(handleDirectRecordTouchCancel), for: [.touchUpOutside, .touchCancel])
       recordButton.addTarget(self, action: #selector(handleDirectRecordTapped), for: .touchUpInside)
     case .handoff:
       break
@@ -5398,19 +5400,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       if isRecordButtonAtRest, KeyboardHandoffProvider.shared.isMeetingRecording() != micDrawnForMeeting {
         refreshRecordButton()
       }
-      // Begin warming WebKit's microphone on touch-down so hardware startup overlaps the tap.
-      if !isDirectTakeActive, !isAgentGenerating,
-         recordButton.actions(forTarget: self, forControlEvent: .touchUpInside)?.contains("handleDirectRecordTapped") == true,
-         !KeyboardHandoffProvider.shared.isMeetingRecording(),
-         let direct = directDictation, direct.canRecordHere {
-        direct.attach(to: view)
-        direct.prepareCapture()
-      }
     case .ended:
       setRecordButtonPressed(false)
-      if !recordButton.bounds.contains(gesture.location(in: recordButton)) {
-        directDictation?.cancelPreparedCapture()
-      }
       // When the pill opens the app, the tap itself is handled by the SwiftUI link
       // overlay, which gives no callback. Stamp the tap in the App Group so
       // the app can recover the handoff when the deep link never reaches JS
@@ -6230,8 +6221,23 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     refreshRecordButton()
   }
 
+  @objc private func handleDirectRecordTouchDown() {
+    guard !isDirectTakeActive, !isAgentGenerating,
+      !KeyboardHandoffProvider.shared.isMeetingRecording(),
+      let direct = directDictation, direct.canRecordHere
+    else { return }
+    direct.attach(to: view)
+    direct.prepareCapture()
+  }
+
+  @objc private func handleDirectRecordTouchCancel() {
+    directDictation?.cancelPreparedCapture()
+  }
+
   @objc private func handleDirectRecordTapped() {
     guard !isDirectTakeActive, !isAgentGenerating else { return }
+    recordButton.removeTarget(self, action: #selector(handleDirectRecordTouchDown), for: .touchDown)
+    recordButton.removeTarget(self, action: #selector(handleDirectRecordTouchCancel), for: [.touchUpOutside, .touchCancel])
     recordButton.removeTarget(self, action: #selector(handleDirectRecordTapped), for: .touchUpInside)
     logRecordMarker("handleDirectRecordTapped")
     // A meeting may have started since the pill was drawn.

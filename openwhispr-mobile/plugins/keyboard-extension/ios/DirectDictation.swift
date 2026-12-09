@@ -199,6 +199,7 @@ final class DirectDictation {
     var writer: PcmFileWriter?
     var meter = SpeechActivityMeter()
     var hasLiveSignal = false
+    var startedAtMs: Int64 = 0
     var attempt = 0
     var durationMs = 0
     /// Set for a spoken instruction: its text goes to the assistant and is never typed.
@@ -219,6 +220,9 @@ final class DirectDictation {
   /// Bounds a capture-unavailable refusal so a transient WebKit audio failure falls back to the
   /// app right away, then retries later on a fresh WKWebView without needing a process restart.
   static let captureRefusalWindowMs: Int64 = 5 * 60 * 1000
+  /// How long a built-in/wired mic confirm tap during `.starting` is treated as a quick
+  /// accidental double-tap rather than a wedged capture session.
+  static let quickStartConfirmWindowMs: Int64 = 400
 
   private let deps: DirectDependencies
   private var job: Job?
@@ -318,6 +322,7 @@ final class DirectDictation {
     default: return
     }
     guard job == nil, generation == nil, !deps.isMeetingRecording(), readDocumentID?() != nil,
+      !DirectAudioRoute.hasBluetoothPort(deps.readRoutePortTypes()),
       newTakeContext() != nil
     else { return }
     deps.capture.prewarm()
@@ -378,7 +383,7 @@ final class DirectDictation {
       nextToken += 1
       job = Job(
         token: nextToken, jobId: jobId, config: config, engine: engine, documentID: documentID,
-        contextBefore: readContextBefore?(), writer: writer, assistant: assistant
+        contextBefore: readContextBefore?(), writer: writer, startedAtMs: deps.store.now(), assistant: assistant
       )
       // A dictation waiting for its place gives way to a newer dictation, not to an instruction.
       if assistant == nil {
@@ -406,11 +411,13 @@ final class DirectDictation {
 
   func confirm() {
     if state == .starting, let current = job {
-      cancelTimers()
-      job = nil
-      deps.capture.stop()
-      current.writer?.close()
-      deps.store.cancel(jobId: current.jobId)
+      let elapsedMs = max(0, deps.store.now() - current.startedAtMs)
+      if !isStartingOverBluetooth && elapsedMs >= Self.quickStartConfirmWindowMs {
+        onCaptureLog?("confirm while stuck starting ms=\(elapsedMs)")
+        captureUnavailable()
+        return
+      }
+      discardCaptureJob(current, resetCapture: false)
       if current.assistant != nil, case let .cloud(context) = current.engine {
         rememberHiddenAssistantFailure(.noSpeech, context: context)
       }
@@ -421,6 +428,10 @@ final class DirectDictation {
   }
 
   func cancel() {
+    cancelInternal(resetCapture: false)
+  }
+
+  private func cancelInternal(resetCapture: Bool) {
     let wasCapturing = state == .starting || state == .recording
     cancelTimers()
     inFlight?.cancel()
@@ -429,7 +440,11 @@ final class DirectDictation {
     job = nil
     generation = nil
     pendingAssistantFailure = nil
-    if wasCapturing { deps.capture.stop() }
+    if wasCapturing {
+      if resetCapture { deps.capture.reset() } else { deps.capture.stop() }
+    } else {
+      deps.capture.cancelPrewarm()
+    }
     if let current {
       current.writer?.close()
       deps.store.cancel(jobId: current.jobId)
@@ -445,9 +460,18 @@ final class DirectDictation {
     keyboardVisible = false
     if job == nil { deps.capture.cancelPrewarm() }
     switch state {
-    case .starting: cancel()
+    case .starting:
+      let stuckStarting = job.map {
+        !isStartingOverBluetooth && max(0, deps.store.now() - $0.startedAtMs) >= Self.quickStartConfirmWindowMs
+      } ?? false
+      cancelInternal(resetCapture: stuckStarting)
     case .recording:
-      if job?.assistant != nil { cancel() } else { finishRecording(upload: false) }
+      if job?.assistant != nil {
+        let isDead = (job?.writer?.durationMs ?? 0) == 0 || !(job?.hasLiveSignal ?? false)
+        cancelInternal(resetCapture: isDead)
+      } else {
+        finishRecording(upload: false)
+      }
     default: break
     }
   }
@@ -703,14 +727,18 @@ final class DirectDictation {
     }
   }
 
+  private func discardCaptureJob(_ current: Job, resetCapture: Bool) {
+    cancelTimers()
+    job = nil
+    if resetCapture { deps.capture.reset() } else { deps.capture.stop() }
+    current.writer?.close()
+    deps.store.cancel(jobId: current.jobId)
+  }
+
   private func captureUnavailable() {
     guard (state == .starting || state == .recording), let current = job else { return }
     if case let .cloud(context) = current.engine, !validateInstruction(context) { return }
-    cancelTimers()
-    job = nil
-    deps.capture.reset()
-    current.writer?.close()
-    deps.store.cancel(jobId: current.jobId)
+    discardCaptureJob(current, resetCapture: true)
     pathRefusal = routeBlock(config: current.config, failure: .captureUnavailable)
     state = .failed(.captureUnavailable)
   }
@@ -727,11 +755,7 @@ final class DirectDictation {
       if shouldUpload {
         captureUnavailable()
       } else {
-        cancelTimers()
-        job = nil
-        deps.capture.reset()
-        current.writer?.close()
-        deps.store.cancel(jobId: current.jobId)
+        discardCaptureJob(current, resetCapture: true)
         state = .idle
       }
       return

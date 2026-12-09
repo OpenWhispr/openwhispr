@@ -7,8 +7,6 @@ final class PcmFileWriter {
 
   private let handle: FileHandle
   private(set) var sampleCount = 0
-  /// Largest absolute sample value seen, 0...32768.
-  private(set) var peakSample = 0
   private var closed = false
 
   var durationMs: Int { sampleCount * 1000 / Self.sampleRate }
@@ -22,13 +20,6 @@ final class PcmFileWriter {
   func append(_ pcm: Data) throws {
     guard !closed, !pcm.isEmpty else { return }
     try handle.write(contentsOf: pcm)
-    pcm.withUnsafeBytes { raw in
-      let samples = raw.bindMemory(to: Int16.self)
-      for sample in samples {
-        let magnitude = abs(Int(Int16(littleEndian: sample)))
-        if magnitude > peakSample { peakSample = magnitude }
-      }
-    }
     sampleCount += pcm.count / 2
   }
 
@@ -70,9 +61,11 @@ struct SpeechActivity: Equatable {
 /// instead of read back from a file: the same 20 ms frames, thresholds and reasons, so the
 /// keyboard and the app agree on what counts as no speech.
 struct SpeechActivityMeter {
-  /// Maximum number of loudest 20 ms frames (~120 ms) skipped when choosing the take's gain peak,
-  /// so start/stop finger-tap impulses on the glass don't collapse speech gain by 25+ dB.
-  private static let maxSkippedTransientFrames = 6
+  /// Boundary frames trimmed at start and end (~60 ms each) so record/confirm finger-tap clicks
+  /// next to the mic don't collapse speech gain, while preserving short spoken words (~100 ms)
+  /// inside the take.
+  private static let edgeTransientFrames = 3
+  private static let minFramesForEdgeTrim = 12
 
   private let sampleRate: Int
   private let frameLength: Int
@@ -115,9 +108,17 @@ struct SpeechActivityMeter {
       peaks.append(trailingPeak)
     }
     guard !peaks.isEmpty else { return 0 }
-    let sorted = peaks.sorted()
-    let skip = min(Self.maxSkippedTransientFrames, sorted.count / 3)
-    return sorted[max(0, sorted.count - 1 - skip)]
+    let core: ArraySlice<Int>
+    let interiorSkip: Int
+    if peaks.count >= Self.minFramesForEdgeTrim {
+      core = peaks[Self.edgeTransientFrames..<(peaks.count - Self.edgeTransientFrames)]
+      interiorSkip = 1
+    } else {
+      core = peaks[...]
+      interiorSkip = min(1, core.count / 3)
+    }
+    let sorted = core.sorted()
+    return sorted[max(0, sorted.count - 1 - interiorSkip)]
   }
 
   /// `gain`: the factor the take will be amplified by before it is sent. The check judges the
