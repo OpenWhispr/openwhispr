@@ -1204,36 +1204,36 @@
       "baseUrl": "https://api.openai.com/v1",
       "models": [
         {
-          "name": "GPT Transcribe",
-          "description": "Newest, most accurate transcription",
-          "descriptionKey": "models.descriptions.transcription.openai_gpt_transcribe",
-          "id": "gpt-transcribe"
-        },
-        {
           "name": "GPT-Live-Transcribe",
-          "description": "Live transcription for dictation",
+          "description": "Latest live transcription model",
           "descriptionKey": "models.descriptions.transcription.openai_gpt_live_transcribe",
           "minAppVersion": "1.12.6",
           "id": "gpt-live-transcribe",
           "streaming": true
         },
         {
+          "name": "GPT-Transcribe",
+          "description": "Latest transcription model for recorded audio",
+          "descriptionKey": "models.descriptions.transcription.openai_gpt_transcribe",
+          "id": "gpt-transcribe"
+        },
+        {
           "name": "GPT-4o Mini Transcribe",
-          "description": "Fast and accurate transcription",
+          "description": "Legacy live transcription model",
           "descriptionKey": "models.descriptions.transcription.openai_gpt_4o_mini_transcribe",
           "id": "gpt-4o-mini-transcribe",
           "streaming": true
         },
         {
           "name": "GPT-4o Transcribe",
-          "description": "Most accurate transcription",
+          "description": "Legacy live transcription model",
           "descriptionKey": "models.descriptions.transcription.openai_gpt_4o_transcribe",
           "id": "gpt-4o-transcribe",
           "streaming": true
         },
         {
           "name": "Whisper",
-          "description": "Original Whisper model",
+          "description": "Legacy transcription model",
           "descriptionKey": "models.descriptions.transcription.openai_whisper_1",
           "id": "whisper-1"
         }

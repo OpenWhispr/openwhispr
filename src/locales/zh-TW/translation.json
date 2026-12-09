@@ -3614,11 +3614,11 @@
         "turbo_q5": "下載大小僅為三分之一的 Turbo"
       },
       "transcription": {
-        "openai_gpt_transcribe": "最新、最準確的轉錄",
-        "openai_gpt_live_transcribe": "用於聽寫的即時轉錄",
-        "openai_gpt_4o_mini_transcribe": "快速且準確的轉錄",
-        "openai_gpt_4o_transcribe": "最高準確度的轉錄",
-        "openai_whisper_1": "原始 Whisper 模型",
+        "openai_gpt_transcribe": "適用於錄製音訊的最新轉錄模型",
+        "openai_gpt_live_transcribe": "最新即時轉錄模型",
+        "openai_gpt_4o_mini_transcribe": "舊版即時轉錄模型",
+        "openai_gpt_4o_transcribe": "舊版即時轉錄模型",
+        "openai_whisper_1": "舊版轉錄模型",
         "groq_whisper_large_v3_turbo": "216 倍即時速度",
         "groq_whisper_large_v3": "Large v3 模型，快速且精準",
         "sarvam_v4": "支援 22 種印度語言、全球英語口音和詞典提示",
