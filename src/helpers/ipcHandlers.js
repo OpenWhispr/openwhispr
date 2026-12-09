@@ -72,6 +72,13 @@ const {
   CONFIG_REFRESH_MS,
 } = require("./enterpriseIdentityManager");
 const { createMeetingRecordingAdmission } = require("./meetingRecordingAdmission");
+const { createMeetingParticipantNotifier } = require("./meetingParticipantNotifier");
+const {
+  PARTICIPANT_NOTICE_METHODS,
+  isRetryableParticipantNoticeReason,
+  requiresMeetingAdmission,
+  requiresParticipantNotification,
+} = require("./meetingRecordingPolicy");
 const { createEffectivePolicyManager } = require("./effectivePolicyManager");
 const { devicePolicyNetworkAllowed } = require("./devicePolicyNetwork");
 const {
@@ -9984,10 +9991,95 @@ class IPCHandlers {
     this._audioFeaturePolicy = createAudioFeaturePolicy({
       getPolicy: (event, options) => this.refreshEffectivePolicy(event, options),
       onBlocked: (purpose, code) => {
-        if (purpose === "meeting") this._stopMeetingForPolicy?.(code);
+        if (purpose === "meeting") {
+          this._meetingAdmission?.denyPendingFeature?.(code);
+          this._stopMeetingForPolicy?.(code);
+        }
       },
       onChange: () => this._syncMeetingDetectorPolicy?.(),
       logger: debugLogger,
+    });
+    const admissionDialogParent = (owner, signal) => {
+      const parent = BrowserWindow.fromWebContents(owner);
+      if (!parent || parent.isDestroyed() || signal.aborted) return null;
+      // A meeting hotkey may leave the panel behind the call.
+      if (parent === this.windowManager.controlPanelWindow) this.windowManager.showControlPanel();
+      return parent;
+    };
+    this._meetingParticipantNotifier = createMeetingParticipantNotifier();
+    this._pendingParticipantNoticePrompts = new Map();
+    const resolvePendingParticipantNotice = (sessionId, action, sender) => {
+      if (!sender) return;
+      const pending = this._pendingParticipantNoticePrompts.get(sessionId);
+      if (!pending || pending.owner !== sender) return;
+      this._pendingParticipantNoticePrompts.delete(sessionId);
+      pending.finish(action);
+    };
+    const promptInAppParticipantNotice = (owner, signal, payload) =>
+      new Promise((resolve) => {
+        if (signal.aborted || owner.isDestroyed?.()) {
+          resolve("cancel");
+          return;
+        }
+        const { sessionId } = payload;
+        const previous = this._pendingParticipantNoticePrompts.get(sessionId);
+        if (previous) {
+          this._pendingParticipantNoticePrompts.delete(sessionId);
+          previous.dismiss();
+          previous.finish("cancel");
+        }
+        let settled = false;
+        const dismissInRenderer = () => {
+          if (!owner.isDestroyed?.()) {
+            try {
+              owner.send("meeting-participant-notice-dismiss", { sessionId });
+            } catch {
+              // Renderer unavailable
+            }
+          }
+        };
+        const finish = (action) => {
+          if (settled) return;
+          settled = true;
+          signal.removeEventListener("abort", onAbort);
+          owner.removeListener?.("destroyed", onLost);
+          owner.removeListener?.("render-process-gone", onLost);
+          owner.removeListener?.("did-start-navigation", onNavigated);
+          if (this._pendingParticipantNoticePrompts.get(sessionId)?.finish === finish) {
+            this._pendingParticipantNoticePrompts.delete(sessionId);
+          }
+          resolve(action);
+        };
+        const onAbort = () => {
+          dismissInRenderer();
+          finish("cancel");
+        };
+        const onLost = () => finish("cancel");
+        const onNavigated = (details) => {
+          if (details?.isMainFrame && !details.isSameDocument) onLost();
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        owner.once?.("destroyed", onLost);
+        owner.once?.("render-process-gone", onLost);
+        owner.on?.("did-start-navigation", onNavigated);
+        this._pendingParticipantNoticePrompts.set(sessionId, {
+          owner,
+          finish,
+          dismiss: dismissInRenderer,
+        });
+        try {
+          owner.send("meeting-participant-notice-prompt", payload);
+        } catch {
+          finish("cancel");
+        }
+      });
+    ipcMain.on("answer-meeting-participant-notice", (event, payload) => {
+      const sessionId = typeof payload?.sessionId === "string" ? payload.sessionId : "";
+      const action = payload?.action;
+      if (!sessionId || (action !== "confirm" && action !== "retry" && action !== "cancel")) {
+        return;
+      }
+      resolvePendingParticipantNotice(sessionId, action, event.sender);
     });
     this._meetingAdmission = createMeetingRecordingAdmission({
       getPolicy: () => this._audioFeaturePolicy.activeMeetingPolicy(),
@@ -9999,25 +10091,142 @@ class IPCHandlers {
       getEvent: (id) => this.databaseManager.getCalendarEventById(id),
       generation: () => tokenStore.getState().generation,
       confirmInternal: async (owner, signal) => {
-        const parent = BrowserWindow.fromWebContents(owner);
-        if (!parent || parent.isDestroyed() || signal.aborted) return false;
-        // A meeting hotkey leaves the panel behind the call; the question must be seen.
-        if (parent === this.windowManager.controlPanelWindow) this.windowManager.showControlPanel();
+        const parent = admissionDialogParent(owner, signal);
+        if (!parent) return false;
         const { response } = await require("electron").dialog.showMessageBox(parent, {
           type: "question",
           message: i18nMain.t("notes.meeting.internalAttendeesQuestion"),
           buttons: [
-            i18nMain.t("notes.meeting.internalAttendeesConfirm"),
+            i18nMain.t(
+              requiresParticipantNotification(this._audioFeaturePolicy.activeMeetingPolicy())
+                ? "notes.meeting.internalAttendeesContinue"
+                : "notes.meeting.internalAttendeesConfirm"
+            ),
             i18nMain.t("common.cancel"),
           ],
           defaultId: 1,
           cancelId: 1,
+          noLink: true,
           signal,
         });
         return response === 0;
       },
-      onRevoked: ({ owner, sessionId }, code, active) => {
+      confirmNotification: async (owner, signal, context = {}) => {
+        const notice = i18nMain.t("notes.meeting.participantNotice");
+        const sessionId = context.sessionId || "";
+        const sendDismiss = () => {
+          if (sessionId && !owner.isDestroyed?.()) {
+            try {
+              owner.send("meeting-participant-notice-dismiss", { sessionId });
+            } catch {
+              // Renderer unavailable
+            }
+          }
+        };
+        const sendStatus = (status) => {
+          if (sessionId && !owner.isDestroyed?.()) {
+            try {
+              owner.send("meeting-participant-notice-status", { sessionId, ...status });
+            } catch {
+              // Best-effort status update
+            }
+          }
+        };
+        while (!signal.aborted && !owner.isDestroyed?.()) {
+          if (context.checkBeforePost) {
+            const check = await context.checkBeforePost();
+            if (!check?.ok) {
+              sendDismiss();
+              return check?.notRequired ? "not-required" : false;
+            }
+          } else if (context.canContinue && !context.canContinue()) {
+            sendDismiss();
+            return false;
+          }
+          const event = context.getEvent ? context.getEvent() : (context.event ?? null);
+          let auto;
+          try {
+            auto = await this._meetingParticipantNotifier.attemptAutomaticNotice({
+              event,
+              noticeText: notice,
+              signal,
+              onStatus: sendStatus,
+              beforePost: context.checkBeforePost,
+            });
+          } catch (error) {
+            debugLogger.warn(
+              "Automatic participant notice threw unexpectedly; falling back to manual confirmation",
+              { error: error?.message || String(error) },
+              "meeting"
+            );
+            auto = { status: "fallback", reason: "chat_unavailable", client: null };
+          }
+          if (auto.status === "not_required") {
+            sendDismiss();
+            return "not-required";
+          }
+          if (signal.aborted || auto.status === "cancelled") {
+            sendDismiss();
+            return false;
+          }
+          if (auto.status === "posted") {
+            sendDismiss();
+            if (!owner.isDestroyed?.()) {
+              try {
+                owner.send("meeting-participant-notice-posted", {
+                  sessionId,
+                  client: auto.client ?? null,
+                });
+              } catch {
+                // Toast notification is best-effort
+              }
+            }
+            return PARTICIPANT_NOTICE_METHODS.AUTOMATIC;
+          }
+
+          const parent = admissionDialogParent(owner, signal);
+          if (!parent) {
+            sendDismiss();
+            return false;
+          }
+
+          if (parent === this.windowManager.controlPanelWindow && sessionId) {
+            const action = await promptInAppParticipantNotice(owner, signal, {
+              sessionId,
+              reason: auto.reason,
+              client: auto.client ?? null,
+              notice,
+            });
+            if (signal.aborted) return false;
+            if (action === "confirm") return PARTICIPANT_NOTICE_METHODS.MANUAL;
+            if (action === "retry" && isRetryableParticipantNoticeReason(auto.reason)) continue;
+            sendDismiss();
+            return false;
+          }
+
+          // Defensive fallback for any non-control-panel window: never loop on copy.
+          const { response } = await require("electron").dialog.showMessageBox(parent, {
+            type: "question",
+            message: i18nMain.t("notes.meeting.participantNoticeRequired"),
+            detail: `${i18nMain.t("notes.meeting.participantNoticeInstructions")}\n\n${notice}`,
+            buttons: [
+              i18nMain.t("notes.meeting.confirmParticipantNotice"),
+              i18nMain.t("common.cancel"),
+            ],
+            defaultId: 0,
+            cancelId: 1,
+            noLink: true,
+            signal,
+          });
+          return !signal.aborted && response === 0 ? PARTICIPANT_NOTICE_METHODS.MANUAL : false;
+        }
+        sendDismiss();
+        return false;
+      },
+      onRevoked: ({ owner, sessionId, noteId }, code, active) => {
         if (active) this._stopMeetingForPolicy(code, sessionId);
+        else if (code !== "AUDIO_OPERATION_CANCELLED")
+          auditMeetingRefusal({ code }, undefined, noteId);
         if (!owner?.isDestroyed?.()) {
           try {
             owner?.send?.("meeting-recording-admission-revoked", { sessionId, code });
@@ -14724,8 +14933,14 @@ class IPCHandlers {
       }
     };
 
-    const sendMeetingAudio = (audioBuffer, source, synthetic = false, capturedAt = null) => {
-      if (this._meetingAdmission?.activeRefusal()) return;
+    const sendMeetingAudio = (
+      audioBuffer,
+      source,
+      synthetic = false,
+      capturedAt = null,
+      sender = null
+    ) => {
+      if (this._meetingAdmission && !this._meetingAdmission.hasActive(sender)) return;
       const effective = this.effectivePolicyManager.getCurrent();
       if (
         this._audioFeaturePolicy.activeFailure("meeting") ||
@@ -15043,7 +15258,9 @@ class IPCHandlers {
 
     // capturedAt marks audio the renderer held while main connected; it is
     // clamped to the connect window so a renderer can't move the timeline.
-    ipcMain.on("meeting-transcription-send", (_event, audioBuffer, source, capturedAt) => {
+    ipcMain.on("meeting-transcription-send", (event, audioBuffer, source, capturedAt) => {
+      const sender = event?.sender ?? null;
+      if (this._meetingAdmission && (!sender || !this._meetingAdmission.hasActive(sender))) return;
       const buffer = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer);
       if (source === "system") {
         const route = meetingSystemAudioHandover.acceptRendererChunk(buffer);
@@ -15062,7 +15279,8 @@ class IPCHandlers {
         false,
         blockEnd !== null && meetingConnectionOptions?.provider === "sarvam-realtime"
           ? captureStartFromDelivery(buffer, blockEnd)
-          : blockEnd
+          : blockEnd,
+        sender
       );
     });
 
@@ -15303,10 +15521,14 @@ class IPCHandlers {
           if (!result?.success) this._meetingAdmission.end(sessionId);
         }
         if (result?.success) {
+          this._meetingAdmission.clearRecentNotice();
           this.meetingAuditLog?.recordingStarted({
             sessionId,
             noteId: transcriptionOptions.noteId,
             trigger: transcriptionOptions.startSource,
+            ...(admission.notificationMethod && {
+              notificationMethod: admission.notificationMethod,
+            }),
           });
           if (isCloudMeteredMeeting(transcriptionOptions)) meetingUsageMeter.start(sessionId);
         }
@@ -15349,10 +15571,7 @@ class IPCHandlers {
             ? options.sessionId
             : crypto.randomUUID();
         // A refused start must not replace the owner's current recording in the lifecycle queue.
-        if (
-          (this._audioFeaturePolicy.activeMeetingPolicy()?.externalAttendees ?? "allowed") !==
-          "allowed"
-        ) {
+        if (requiresMeetingAdmission(this._audioFeaturePolicy.activeMeetingPolicy())) {
           const admission = this._meetingAdmission.checkStart(event.sender, {
             ...options,
             sessionId,

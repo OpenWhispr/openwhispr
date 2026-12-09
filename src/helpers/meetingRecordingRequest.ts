@@ -32,9 +32,9 @@ export async function handleMeetingRecordingRequest({
   onHandled();
   if (!check || check()) {
     accepted = await startRecording(check ? { ...args, canAutoStart: check } : args);
-    if (accepted === false && !suppressed) await restoreFromMeetingMode();
+    if ((accepted === false && !suppressed) || (accepted === "cancelled" && trigger === "hotkey"))
+      await restoreFromMeetingMode();
   }
-  // "busy": another note owns a starting or live recording, whose layout stays.
-  if (accepted === "cancelled" || accepted === "busy" || (!accepted && suppressed))
-    return onSuppressed?.();
+  // Any non-recording outcome releases the note session so future meetings still prompt.
+  if (accepted !== true) return onSuppressed?.();
 }
