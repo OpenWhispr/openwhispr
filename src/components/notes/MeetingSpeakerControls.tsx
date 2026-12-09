@@ -423,7 +423,12 @@ export interface SplitTurnPopoverProps {
   currentSpeakerId?: string;
   onConfirmSplit: (
     splitIndex: number,
-    secondSpeaker: { speakerId?: string; speakerName: string; source?: "mic" | "system" }
+    secondSpeaker: {
+      speakerId?: string;
+      speakerName: string;
+      source?: "mic" | "system";
+      isMapped?: boolean;
+    }
   ) => void;
   onCancel: () => void;
   t: (key: string, opts?: Record<string, unknown>) => string;
@@ -458,6 +463,7 @@ export function SplitTurnPopoverContent({
       speakerId: chosenEntry?.speakerId,
       speakerName: resolvedSecondName,
       source: chosenEntry?.source,
+      isMapped: chosenEntry ? chosenEntry.isMapped : true,
     });
   };
 
@@ -617,6 +623,12 @@ interface RosterChipProps {
     profileId?: number,
     recorderName?: string
   ) => void;
+  onRenameRosterEntry?: (
+    entry: MeetingSpeakerRosterEntry,
+    displayName: string,
+    email?: string | null,
+    profileId?: number
+  ) => void;
   onConfirmSuggestion?: (
     speakerId: string,
     suggestedName: string,
@@ -625,6 +637,7 @@ interface RosterChipProps {
   ) => void;
   onDismissSuggestion?: (speakerId: string) => void;
   onMergeSpeakers?: (sourceSpeakerId: string, target: SpeakerMergeTarget) => void;
+  onMergeRosterEntry?: (entry: MeetingSpeakerRosterEntry, target: SpeakerMergeTarget) => void;
   t: (key: string, opts?: Record<string, unknown>) => string;
 }
 
@@ -635,9 +648,11 @@ function RosterChip({
   participants,
   isRecording,
   onMapSpeaker,
+  onRenameRosterEntry,
   onConfirmSuggestion,
   onDismissSuggestion,
   onMergeSpeakers,
+  onMergeRosterEntry,
   t,
 }: RosterChipProps) {
   const [open, setOpen] = useState(false);
@@ -650,7 +665,7 @@ function RosterChip({
         : undefined;
 
   const mergeTargets: SpeakerMergeTarget[] =
-    !isRecording && onMergeSpeakers
+    !isRecording && (onMergeRosterEntry || onMergeSpeakers)
       ? getSpeakerMergeTargets(allEntries, entry.speakerId, entry.source, {
           sourceKey: entry.key,
           isSelfSpeaker: entry.isSelf,
@@ -738,12 +753,16 @@ function RosterChip({
           }
           mergeTargets={mergeTargets}
           onMergeWith={
-            onMergeSpeakers
+            onMergeRosterEntry || onMergeSpeakers
               ? (target) => {
-                  const ids = entry.speakerIds.length > 0 ? entry.speakerIds : [entry.speakerId];
-                  for (const id of ids) {
-                    if (id !== target.speakerId) {
-                      onMergeSpeakers(id, target);
+                  if (onMergeRosterEntry) {
+                    onMergeRosterEntry(entry, target);
+                  } else if (onMergeSpeakers) {
+                    const ids = entry.speakerIds.length > 0 ? entry.speakerIds : [entry.speakerId];
+                    for (const id of ids) {
+                      if (id && id !== target.speakerId) {
+                        onMergeSpeakers(id, target);
+                      }
                     }
                   }
                   setOpen(false);
@@ -751,12 +770,17 @@ function RosterChip({
               : undefined
           }
           onSelectName={(name, email, profileId) => {
-            const idsToMap = entry.speakerIds.length > 0 ? entry.speakerIds : [entry.speakerId];
-            for (const id of idsToMap) {
-              if (entry.recorderName) {
-                onMapSpeaker?.(id, name, email, profileId, entry.recorderName);
-              } else {
-                onMapSpeaker?.(id, name, email, profileId);
+            if (onRenameRosterEntry) {
+              onRenameRosterEntry(entry, name, email, profileId);
+            } else {
+              const idsToMap = entry.speakerIds.length > 0 ? entry.speakerIds : [entry.speakerId];
+              for (const id of idsToMap) {
+                if (!id) continue;
+                if (entry.recorderName) {
+                  onMapSpeaker?.(id, name, email, profileId, entry.recorderName);
+                } else {
+                  onMapSpeaker?.(id, name, email, profileId);
+                }
               }
             }
             setOpen(false);
@@ -780,6 +804,12 @@ export interface MeetingSpeakerRosterBarProps {
     profileId?: number,
     recorderName?: string
   ) => void;
+  onRenameRosterEntry?: (
+    entry: MeetingSpeakerRosterEntry,
+    displayName: string,
+    email?: string | null,
+    profileId?: number
+  ) => void;
   onConfirmSuggestion?: (
     speakerId: string,
     suggestedName: string,
@@ -788,6 +818,7 @@ export interface MeetingSpeakerRosterBarProps {
   ) => void;
   onDismissSuggestion?: (speakerId: string) => void;
   onMergeSpeakers?: (sourceSpeakerId: string, target: SpeakerMergeTarget) => void;
+  onMergeRosterEntry?: (entry: MeetingSpeakerRosterEntry, target: SpeakerMergeTarget) => void;
   contentClassName?: string;
   t: (key: string, opts?: Record<string, unknown>) => string;
 }
@@ -798,9 +829,11 @@ export function MeetingSpeakerRosterBar({
   participants,
   isRecording,
   onMapSpeaker,
+  onRenameRosterEntry,
   onConfirmSuggestion,
   onDismissSuggestion,
   onMergeSpeakers,
+  onMergeRosterEntry,
   contentClassName,
   t,
 }: MeetingSpeakerRosterBarProps) {
@@ -847,9 +880,11 @@ export function MeetingSpeakerRosterBar({
                   participants={participants}
                   isRecording={isRecording}
                   onMapSpeaker={onMapSpeaker}
+                  onRenameRosterEntry={onRenameRosterEntry}
                   onConfirmSuggestion={onConfirmSuggestion}
                   onDismissSuggestion={onDismissSuggestion}
                   onMergeSpeakers={onMergeSpeakers}
+                  onMergeRosterEntry={onMergeRosterEntry}
                   t={t}
                 />
               ))}

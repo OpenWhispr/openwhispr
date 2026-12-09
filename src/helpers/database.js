@@ -11222,8 +11222,9 @@ class DatabaseManager {
       .run(displayName, profileId, ...accountScope.params);
   }
 
-  upsertSpeakerProfile(name, email, embeddingBuffer, profileId = null) {
+  upsertSpeakerProfile(name, email, embeddingBuffer, profileId = null, options = {}) {
     try {
+      const { allowOutlierOverride = false } = options || {};
       if (!this.db) throw new Error("Database not initialized");
       const normalizedEmail = this._normalizeEmail(email);
       const existing = this._findSpeakerProfile(name, normalizedEmail, profileId);
@@ -11257,7 +11258,7 @@ class DatabaseManager {
           const denom = Math.sqrt(normStored * normIncoming);
           const similarity = denom > 0 ? dot / denom : 0;
 
-          if (sampleCount >= 2 && similarity < 0.45) {
+          if (!allowOutlierOverride && sampleCount >= 2 && similarity < 0.45) {
             debugLogger.warn(
               "Rejected outlier embedding update for speaker profile",
               { profileId: existing.id, sampleCount, similarity: Number(similarity.toFixed(3)) },
@@ -11266,7 +11267,10 @@ class DatabaseManager {
             updatedBuf = existing.embedding;
             sampleCountExpr = "sample_count";
           } else {
-            const alpha = Math.max(0.08, 1 / (sampleCount + 1));
+            const alpha =
+              allowOutlierOverride && similarity < 0.45
+                ? 0.5
+                : Math.max(0.08, 1 / (sampleCount + 1));
             const updated = new Float32Array(unitStored.length);
             for (let i = 0; i < unitStored.length; i += 1) {
               updated[i] = alpha * unitIncoming[i] + (1 - alpha) * unitStored[i];
@@ -11497,35 +11501,25 @@ class DatabaseManager {
           .run(noteId, sourceSpeakerId);
         this.removeSpeakerMapping(noteId, sourceSpeakerId);
 
-        let didMergeProfiles = false;
-        if (
-          sourceMapping?.profile_id &&
-          resolvedProfileId &&
-          sourceMapping.profile_id !== resolvedProfileId
-        ) {
-          resolvedProfile = this.mergeSpeakerProfilesById(
-            resolvedProfileId,
-            sourceMapping.profile_id
-          );
-          resolvedProfileId = resolvedProfile?.id ?? resolvedProfileId;
-          didMergeProfiles = true;
-        }
-
+        // Merging two clusters within a single note must NOT silently merge two
+        // distinct global voice profiles across every other note.
         if (finalName) {
-          if (!didMergeProfiles && sourceEmbRow?.embedding && !sourceMapping?.profile_id) {
+          if (sourceEmbRow?.embedding && !sourceMapping?.profile_id) {
             resolvedProfile = this.upsertSpeakerProfile(
               finalName,
               null,
               sourceEmbRow.embedding,
-              resolvedProfileId
+              resolvedProfileId,
+              { allowOutlierOverride: true }
             );
             resolvedProfileId = resolvedProfile.id;
-          } else if (!didMergeProfiles && mergedEmbeddingBuf && !resolvedProfileId) {
+          } else if (mergedEmbeddingBuf && !resolvedProfileId) {
             resolvedProfile = this.upsertSpeakerProfile(
               finalName,
               null,
               mergedEmbeddingBuf,
-              resolvedProfileId
+              resolvedProfileId,
+              { allowOutlierOverride: true }
             );
             resolvedProfileId = resolvedProfile.id;
           }

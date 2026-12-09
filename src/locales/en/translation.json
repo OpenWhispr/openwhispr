@@ -5239,6 +5239,8 @@
       "confirmSuggestion": "Confirm {{name}}",
       "dismissSuggestion": "Dismiss suggestion",
       "scopeAria": "Apply speaker label to",
+      "scopeAllTurns_one": "All {{count}} turn",
+      "scopeAllTurns_other": "All {{count}} turns",
       "scopeAllTurns": "All {{count}} turns",
       "scopeThisTurn": "This turn only",
       "mergeWith": "Merge with…",

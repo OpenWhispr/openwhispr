@@ -4208,6 +4208,7 @@ declare global {
 
       // Meeting transcription (streaming, dual-channel)
       meetingTranscriptionPrepare?: (options: {
+        sessionId?: string;
         enterpriseSetupMode?: ManagedEnterpriseRequestContext["setupMode"];
         enterpriseIdentity?: Pick<
           ManagedEnterpriseRequestContext,

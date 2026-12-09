@@ -51,6 +51,7 @@ function harness() {
     meetingSystemAudioHeard: false,
     meetingMicDiarizationStream: null,
     meetingMicDiarizationStartedAt: null,
+    meetingMicDiarizationOpenFailed: false,
     meetingPendingMicChunks: [],
     meetingAecEnabled: false,
     meetingLocalMode: false,

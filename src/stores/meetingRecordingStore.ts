@@ -11,9 +11,12 @@ import {
 } from "./meetingModelRecovery";
 import i18n from "../i18n";
 import { getSettings, selectResolvedMeetingTranscription, useSettingsStore } from "./settingsStore";
-import { useStreamingProvidersStore } from "./streamingProvidersStore";
+import { fetchProviders, useStreamingProvidersStore } from "./streamingProvidersStore";
 import { getMeetingStreamingTranscriptionProviders } from "../models/ModelRegistry";
-import { resolveMeetingTranscriptionOptions } from "../helpers/meetingTranscriptionRouting";
+import {
+  mergeMeetingKeyterms,
+  resolveMeetingTranscriptionOptions,
+} from "../helpers/meetingTranscriptionRouting";
 import { followsSystemDefaultMic } from "../helpers/micSelectionRecovery";
 import { resolvePreferredMicrophone } from "../helpers/microphoneSelection";
 import { ActiveMicRecoveryController } from "../helpers/activeMicRecovery";
@@ -252,35 +255,6 @@ const describeMeetingSetupError = (err: unknown): string => {
 
 const MAX_MEETING_KEYTERMS = 100;
 
-const mergeMeetingKeyterms = (
-  baseKeyterms: string[],
-  personalCount: number,
-  attendeeNames?: readonly string[],
-  cap = MAX_MEETING_KEYTERMS
-): string[] => {
-  if (!attendeeNames?.length) return baseKeyterms;
-  const validAttendees = attendeeNames
-    .map((raw) => raw.trim())
-    .filter((name) => name.length > 0 && !name.includes("@"));
-  if (!validAttendees.length) return baseKeyterms;
-
-  const seen = new Set<string>();
-  const result: string[] = [];
-  const pushUnique = (word: string) => {
-    const key = word.toLowerCase();
-    if (seen.has(key)) return;
-    seen.add(key);
-    result.push(word);
-  };
-  for (const word of baseKeyterms.slice(0, personalCount)) pushUnique(word);
-  for (const name of validAttendees) pushUnique(name);
-  for (const word of baseKeyterms.slice(personalCount)) {
-    if (result.length >= cap) break;
-    pushUnique(word);
-  }
-  return result.length > cap ? result.slice(0, cap) : result;
-};
-
 const getMeetingTranscriptionOptions = (
   cloudForThisRecording = false,
   attendeeNames?: readonly string[]
@@ -321,12 +295,10 @@ const getMeetingTranscriptionOptions = (
     ? getEffectiveDictionaryWords(state)
     : getKeytermDictionaryWords(state).filter(Boolean);
   const personalCount = (state.customDictionary || []).filter(Boolean).length;
-  const keyterms = mergeMeetingKeyterms(
-    baseKeyterms,
+  const keyterms = mergeMeetingKeyterms(baseKeyterms, attendeeNames, {
     personalCount,
-    attendeeNames,
-    isSarvam ? Infinity : MAX_MEETING_KEYTERMS
-  );
+    cap: isSarvam ? Infinity : MAX_MEETING_KEYTERMS,
+  });
 
   return {
     ...resolveMeetingTranscriptionOptions({
@@ -1354,6 +1326,7 @@ async function cleanup(): Promise<void> {
   }
   isPrepared = false;
   preparedOptionsKey = null;
+  preparedSessionIdValue = null;
   preparedExpiresAt = 0;
   isRecordingFlag = false;
   isStartingFlag = false;
@@ -1363,6 +1336,7 @@ async function cleanup(): Promise<void> {
 const PREPARED_TRANSCRIPTION_TTL_MS = 28_000;
 let prepareGeneration = 0;
 let preparedOptionsKey: string | null = null;
+let preparedSessionIdValue: string | null = null;
 let preparedExpiresAt = 0;
 
 export async function prepareTranscription(attendeeNames?: readonly string[]): Promise<void> {
@@ -1377,7 +1351,12 @@ export async function prepareTranscription(attendeeNames?: readonly string[]): P
 
   const options = getMeetingTranscriptionOptions(false, attendeeNames);
   const optionsKey = JSON.stringify(options);
-  if (isPrepared && preparedOptionsKey === optionsKey && Date.now() < preparedExpiresAt) {
+  if (
+    isPrepared &&
+    preparedOptionsKey === optionsKey &&
+    preparedSessionIdValue &&
+    Date.now() < preparedExpiresAt
+  ) {
     return;
   }
   if (preparePromise && preparedOptionsKey === optionsKey) {
@@ -1391,12 +1370,17 @@ export async function prepareTranscription(attendeeNames?: readonly string[]): P
 
   isPrepared = false;
   preparedOptionsKey = optionsKey;
+  const sessionId = createMeetingRecordingSessionId();
+  preparedSessionIdValue = sessionId;
   logger.info("Meeting transcription preparing (pre-warming WebSockets)...", {}, "meeting");
   const generation = ++prepareGeneration;
 
   const promise = (async () => {
     try {
-      const result = await window.electronAPI?.meetingTranscriptionPrepare?.(options);
+      const result = await window.electronAPI?.meetingTranscriptionPrepare?.({
+        ...options,
+        sessionId,
+      });
 
       if (generation !== prepareGeneration) {
         if (result?.success && !isRecordingFlag && !isStartingFlag) {
@@ -1415,10 +1399,14 @@ export async function prepareTranscription(attendeeNames?: readonly string[]): P
         );
       } else {
         preparedOptionsKey = null;
+        preparedSessionIdValue = null;
         logger.error("Meeting transcription prepare failed", { error: result?.error }, "meeting");
       }
     } catch (err) {
-      if (generation === prepareGeneration) preparedOptionsKey = null;
+      if (generation === prepareGeneration) {
+        preparedOptionsKey = null;
+        preparedSessionIdValue = null;
+      }
       logger.error(
         "Meeting transcription prepare error",
         { error: (err as Error).message },
@@ -1522,7 +1510,13 @@ async function startRecordingAttempt(
     void meetingRecordingStartCoordinator.cancelActiveStart(sessionId);
   }
   const pending: PendingMeetingStart = { args: { ...args }, background, choosingModel: false };
-  const sessionId = createMeetingRecordingSessionId();
+  const reusablePreparedSessionId =
+    preparedSessionIdValue &&
+    (preparePromise !== null || (isPrepared && Date.now() < preparedExpiresAt))
+      ? preparedSessionIdValue
+      : null;
+  const sessionId = reusablePreparedSessionId ?? createMeetingRecordingSessionId();
+  if (reusablePreparedSessionId) preparedSessionIdValue = null;
   const isResumingNote =
     args.noteId != null &&
     (useMeetingRecordingStore.getState().recordingNoteId === args.noteId ||
@@ -2151,7 +2145,7 @@ async function startRecordingAttempt(
         );
         if (progressCleanup) ipcCleanups.push(progressCleanup);
         startOperation.markMainStartAttempted();
-        return window.electronAPI?.meetingTranscriptionStart?.({
+        const initialResult = await window.electronAPI?.meetingTranscriptionStart?.({
           ...meetingTranscriptionOptions,
           noteId: args.noteId ?? null,
           sessionId,
@@ -2160,6 +2154,39 @@ async function startRecordingAttempt(
           speakerIndexBase: sessionSpeakerIndexBase,
           startSource: args.startSource,
         });
+        if (
+          !initialResult?.success &&
+          meetingTranscriptionOptions.provider === "gemini-realtime" &&
+          meetingTranscriptionOptions.mode === "openwhispr" &&
+          (initialResult?.code === "MEETING_GEMINI_DISABLED" ||
+            initialResult?.code === "MEETING_GEMINI_UNAVAILABLE")
+        ) {
+          logger.warn(
+            "Meeting Gemini gateway unavailable; refreshing providers and falling back",
+            { code: initialResult.code },
+            "meeting"
+          );
+          await fetchProviders().catch(() => null);
+          const currentProviders = useStreamingProvidersStore.getState().providers;
+          if (currentProviders?.some((p) => p.id === "gemini")) {
+            useStreamingProvidersStore.setState({
+              providers: currentProviders.filter((p) => p.id !== "gemini"),
+            });
+          }
+          const fallbackOptions = getMeetingTranscriptionOptions(false, args.attendeeNames);
+          if (fallbackOptions.provider !== "gemini-realtime") {
+            return window.electronAPI?.meetingTranscriptionStart?.({
+              ...fallbackOptions,
+              noteId: args.noteId ?? null,
+              sessionId,
+              autoEndEligible: args.autoEndEligible,
+              aecEnabled: getSettings().meetingAecEnabled,
+              speakerIndexBase: sessionSpeakerIndexBase,
+              startSource: args.startSource,
+            });
+          }
+        }
+        return initialResult;
       })();
       // Observe device failures while main connects. A refusal can finish before either
       // permission prompt, and a stream granted afterward belongs to the failed session.
@@ -3399,6 +3426,7 @@ export function cancelPreparedTranscription(): void {
   prepareGeneration += 1;
   preparePromise = null;
   preparedOptionsKey = null;
+  preparedSessionIdValue = null;
   preparedExpiresAt = 0;
   isPrepared = false;
   window.electronAPI?.meetingTranscriptionCancel?.();

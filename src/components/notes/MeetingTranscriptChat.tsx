@@ -593,6 +593,12 @@ interface SegmentRowProps {
     profileId?: number,
     recorderName?: string
   ) => void;
+  onRenameRosterEntry?: (
+    entry: MeetingSpeakerRosterEntry,
+    displayName: string,
+    email?: string | null,
+    profileId?: number
+  ) => void;
   onAssignSegment?: (
     segmentId: string,
     displayName: string,
@@ -600,10 +606,16 @@ interface SegmentRowProps {
     profileId?: number
   ) => void;
   onMergeSpeakers?: (sourceSpeakerId: string, target: SpeakerMergeTarget) => void;
+  onMergeRosterEntry?: (entry: MeetingSpeakerRosterEntry, target: SpeakerMergeTarget) => void;
   onSplitSegment?: (
     segmentId: string,
     splitIndex: number,
-    secondSpeaker: { speakerId?: string; speakerName: string; source?: "mic" | "system" }
+    secondSpeaker: {
+      speakerId?: string;
+      speakerName: string;
+      source?: "mic" | "system";
+      isMapped?: boolean;
+    }
   ) => void;
   onConfirmSuggestion?: (
     speakerId: string,
@@ -641,8 +653,10 @@ const SegmentRow = memo(function SegmentRow({
   rosterEntries,
   isRecording,
   onMapSpeaker,
+  onRenameRosterEntry,
   onAssignSegment,
   onMergeSpeakers,
+  onMergeRosterEntry,
   onSplitSegment,
   onConfirmSuggestion,
   onDismissSuggestion,
@@ -843,6 +857,12 @@ interface MeetingTranscriptChatProps {
     profileId?: number,
     recorderName?: string
   ) => void;
+  onRenameRosterEntry?: (
+    entry: MeetingSpeakerRosterEntry,
+    displayName: string,
+    email?: string | null,
+    profileId?: number
+  ) => void;
   onAssignSegment?: (
     segmentId: string,
     displayName: string,
@@ -850,10 +870,16 @@ interface MeetingTranscriptChatProps {
     profileId?: number
   ) => void;
   onMergeSpeakers?: (sourceSpeakerId: string, target: SpeakerMergeTarget) => void;
+  onMergeRosterEntry?: (entry: MeetingSpeakerRosterEntry, target: SpeakerMergeTarget) => void;
   onSplitSegment?: (
     segmentId: string,
     splitIndex: number,
-    secondSpeaker: { speakerId?: string; speakerName: string; source?: "mic" | "system" }
+    secondSpeaker: {
+      speakerId?: string;
+      speakerName: string;
+      source?: "mic" | "system";
+      isMapped?: boolean;
+    }
   ) => void;
   onConfirmSuggestion?: (
     speakerId: string,
@@ -891,8 +917,10 @@ export function MeetingTranscriptChat({
   onSetSessionDiarizationEnabled,
   onSetSessionExpectedCount,
   onMapSpeaker,
+  onRenameRosterEntry,
   onAssignSegment,
   onMergeSpeakers,
+  onMergeRosterEntry,
   onSplitSegment,
   onConfirmSuggestion,
   onDismissSuggestion,
@@ -1137,9 +1165,11 @@ export function MeetingTranscriptChat({
           participants={participants}
           isRecording={isRecording}
           onMapSpeaker={onMapSpeaker}
+          onRenameRosterEntry={onRenameRosterEntry}
           onConfirmSuggestion={onConfirmSuggestion}
           onDismissSuggestion={onDismissSuggestion}
           onMergeSpeakers={onMergeSpeakers}
+          onMergeRosterEntry={onMergeRosterEntry}
           contentClassName={contentClassName}
           t={t}
         />

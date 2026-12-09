@@ -592,6 +592,12 @@ class DiarizationManager {
             speaker: speakerMap.get(bestSpeaker) || bestSpeaker,
             speakerIsPlaceholder: false,
           });
+        } else {
+          // Beyond the nearest-speaker cap: drop any stale live speaker ID so
+          // post-meeting rows don't retain live-session IDs that no longer exist.
+          enriched.speaker = undefined;
+          enriched.speakerName = undefined;
+          enriched.speakerIsPlaceholder = false;
         }
       }
 

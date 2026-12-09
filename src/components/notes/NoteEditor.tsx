@@ -128,6 +128,7 @@ import {
   replaceSpeakerNameInSummary,
   splitTranscriptSegment,
   summaryMentionsSpeaker,
+  type MeetingSpeakerRosterEntry,
   type SpeakerRenameRecord,
 } from "../../utils/speakerRoster";
 import NoteParticipants from "./NoteParticipants";
@@ -352,22 +353,32 @@ export default function NoteEditor({
   const [isCreatingFolder, setIsCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const isDiarizing = useIsNoteDiarizing(note.id);
-  const [pendingSummaryRequest, setPendingSummaryRequest] = useState<{
-    noteId: number;
-    action: ActionItem;
-  } | null>(null);
+  const [pendingSummariesByNote, setPendingSummariesByNote] = useState<Record<number, ActionItem>>(
+    {}
+  );
   const [summaryRenameState, setSummaryRenameState] = useState<{
     noteId: number;
     renames: SpeakerRenameRecord[];
   }>({ noteId: note.id, renames: [] });
-  if (pendingSummaryRequest && pendingSummaryRequest.noteId !== note.id) {
-    setPendingSummaryRequest(null);
-  }
+  const [summarySyncUndo, setSummarySyncUndo] = useState<{
+    noteId: number;
+    previousContent: string;
+  } | null>(null);
   if (summaryRenameState.noteId !== note.id) {
     setSummaryRenameState({ noteId: note.id, renames: [] });
   }
-  const activePendingSummary =
-    pendingSummaryRequest?.noteId === note.id ? pendingSummaryRequest.action : null;
+  if (summarySyncUndo && summarySyncUndo.noteId !== note.id) {
+    setSummarySyncUndo(null);
+  }
+  const activePendingSummary = pendingSummariesByNote[note.id] ?? null;
+  const clearPendingSummaryForNote = useCallback((targetNoteId: number) => {
+    setPendingSummariesByNote((prev) => {
+      if (!(targetNoteId in prev)) return prev;
+      const next = { ...prev };
+      delete next[targetNoteId];
+      return next;
+    });
+  }, []);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [shareIntent, setShareIntent] = useState<"open" | "copy-link">("open");
   const [membersDialogOpen, setMembersDialogOpen] = useState(false);
@@ -718,8 +729,8 @@ export default function NoteEditor({
         setChatMode("hidden");
         setChatDraft("");
         setDiarizedSegments(null);
-        setPendingSummaryRequest(null);
         setSummaryRenameState({ noteId: note.id, renames: [] });
+        setSummarySyncUndo(null);
         setSpeakerMappings({});
         setSelectedViewMode(defaultViewMode);
         if (titleRef.current && titleRef.current.textContent !== note.title) {
@@ -771,14 +782,22 @@ export default function NoteEditor({
   // speaker labels finish finalizing so placeholder names aren't baked into the summary.
   useEffect(() => {
     if (!activePendingSummary || isDiarizing || completedDiarization?.noteId === note.id) return;
-    setPendingSummaryRequest(null);
+    clearPendingSummaryForNote(note.id);
     onRunNoteAction?.(activePendingSummary);
-  }, [activePendingSummary, completedDiarization?.noteId, isDiarizing, note.id, onRunNoteAction]);
+  }, [
+    activePendingSummary,
+    clearPendingSummaryForNote,
+    completedDiarization?.noteId,
+    isDiarizing,
+    note.id,
+    onRunNoteAction,
+  ]);
 
   const requestNoteAction = useCallback(
     (action: ActionItem) => {
-      if (isDiarizing && action.output === "summary") {
-        setPendingSummaryRequest({ noteId: note.id, action });
+      const isSummaryAction = action.kind === "template" || action.output === "summary";
+      if (isDiarizing && isSummaryAction) {
+        setPendingSummariesByNote((prev) => ({ ...prev, [note.id]: action }));
         return;
       }
       onRunNoteAction?.(action);
@@ -787,8 +806,8 @@ export default function NoteEditor({
   );
 
   const recordSummarySpeakerRename = useCallback(
-    (previousLabel: string | undefined, nextLabel: string) => {
-      if (!enhancement?.content || !previousLabel) return;
+    (previousLabel: string | undefined, nextLabel: string, email?: string | null) => {
+      if (!canEditNote || !enhancement?.content || !previousLabel) return;
       const trimmedPrev = previousLabel.trim();
       const trimmedNext = nextLabel.trim();
       if (!trimmedPrev || !trimmedNext || trimmedPrev.toLowerCase() === trimmedNext.toLowerCase()) {
@@ -801,29 +820,43 @@ export default function NoteEditor({
           base.some((entry) => entry.to.toLowerCase() === trimmedPrev.toLowerCase());
         if (!alreadyReferenced)
           return prev.noteId === note.id ? prev : { noteId: note.id, renames: [] };
-        return { noteId: note.id, renames: queueSpeakerRename(base, trimmedPrev, trimmedNext) };
+        return {
+          noteId: note.id,
+          renames: queueSpeakerRename(base, trimmedPrev, trimmedNext, email),
+        };
       });
     },
-    [enhancement?.content, note.id]
+    [canEditNote, enhancement?.content, note.id]
   );
 
   const activeSummaryRenames = useMemo(() => {
+    if (!canEditNote) return [];
     const renames = summaryRenameState.noteId === note.id ? summaryRenameState.renames : [];
     if (!enhancement?.content || renames.length === 0) return [];
     return renames.filter((entry) => summaryMentionsSpeaker(enhancement.content, entry.from));
-  }, [enhancement?.content, note.id, summaryRenameState]);
+  }, [canEditNote, enhancement?.content, note.id, summaryRenameState]);
 
   const handleApplySummarySpeakerSync = useCallback(() => {
-    if (!enhancement || activeSummaryRenames.length === 0) return;
+    if (!canEditNote || !enhancement || activeSummaryRenames.length === 0) return;
+    const previousContent = enhancement.content;
     const { content, replacedCount } = replaceSpeakerNameInSummary(
-      enhancement.content,
+      previousContent,
       activeSummaryRenames
     );
     if (replacedCount > 0) {
+      setSummarySyncUndo({ noteId: note.id, previousContent });
       enhancement.onChange(note.id, content);
     }
     setSummaryRenameState({ noteId: note.id, renames: [] });
-  }, [activeSummaryRenames, enhancement, note.id]);
+  }, [activeSummaryRenames, canEditNote, enhancement, note.id]);
+
+  const handleUndoSummarySpeakerSync = useCallback(() => {
+    if (!canEditNote || !enhancement || !summarySyncUndo || summarySyncUndo.noteId !== note.id) {
+      return;
+    }
+    enhancement.onChange(note.id, summarySyncUndo.previousContent);
+    setSummarySyncUndo(null);
+  }, [canEditNote, enhancement, note.id, summarySyncUndo]);
 
   const resolveCurrentClusterLabel = useCallback(
     (speakerId: string, segments: TranscriptSegment[]) => {
@@ -890,7 +923,7 @@ export default function NoteEditor({
         );
       }
 
-      recordSummarySpeakerRename(previousLabel, displayName);
+      recordSummarySpeakerRename(previousLabel, displayName, email);
 
       if (isLiveTranscript) {
         refreshSpeakerProfiles();
@@ -1042,7 +1075,7 @@ export default function NoteEditor({
           email,
           profileId
         );
-        recordSummarySpeakerRename(previousLabel, displayName);
+        recordSummarySpeakerRename(previousLabel, displayName, email);
       }
 
       const nextSegments = displaySegments.map((segment) =>
@@ -1071,6 +1104,116 @@ export default function NoteEditor({
       resolveCurrentClusterLabel,
       t,
       user,
+    ]
+  );
+
+  const handleRenameRosterEntry = useCallback(
+    async (
+      entry: MeetingSpeakerRosterEntry,
+      displayName: string,
+      email?: string | null,
+      profileId?: number
+    ) => {
+      if (isLiveTranscript) {
+        const ids = entry.speakerIds.length > 0 ? entry.speakerIds : [entry.speakerId];
+        for (const id of ids) {
+          if (!id) continue;
+          await handleMapSpeaker(id, displayName, email, profileId, entry.recorderName);
+        }
+        return;
+      }
+      if (entry.segmentIds.length === 0) return;
+      const targetIds = new Set(entry.segmentIds);
+      await assignSegmentsSpeaker(targetIds, displayName, email, profileId);
+      recordSummarySpeakerRename(entry.displayName, displayName, email);
+    },
+    [assignSegmentsSpeaker, handleMapSpeaker, isLiveTranscript, recordSummarySpeakerRename]
+  );
+
+  const handleMergeRosterEntry = useCallback(
+    async (entry: MeetingSpeakerRosterEntry, target: SpeakerMergeTarget) => {
+      if (isLiveTranscript || entry.segmentIds.length === 0) return;
+      markNoteEdited(note.id);
+      const targetIds = new Set(entry.segmentIds);
+      const hasOtherRecorders = displaySegments.some((segment) => segment.recorderName);
+      const scopeTargetSelf = target.speakerId === "you" && hasOtherRecorders;
+
+      const fullySelectedSourceIds = entry.speakerIds.filter((id) => {
+        if (!id || id === target.speakerId) return false;
+        const clusterSegments = displaySegments.filter((s) => s.speaker === id);
+        return clusterSegments.length > 0 && clusterSegments.every((s) => targetIds.has(s.id));
+      });
+
+      const nextSegments = displaySegments.map((segment) => {
+        if (!targetIds.has(segment.id)) return segment;
+        if (target.isMapped && target.displayName) {
+          return lockTranscriptSpeaker(segment, {
+            speaker: target.speakerId,
+            speakerName: target.displayName,
+            speakerIsPlaceholder: false,
+            suggestedName: undefined,
+            suggestedProfileId: undefined,
+          });
+        }
+        return {
+          ...segment,
+          speaker: target.speakerId,
+          speakerName: undefined,
+          speakerNameFromUser: false,
+          speakerIsPlaceholder: false,
+          suggestedName: undefined,
+          suggestedProfileId: undefined,
+          speakerLocked: false,
+          speakerLockSource: undefined,
+          speakerStatus: "confirmed" as const,
+        };
+      });
+
+      const targetProfile =
+        target.isMapped && !scopeTargetSelf
+          ? speakerProfiles.find(
+              (p) => p.display_name.toLowerCase() === target.displayName.toLowerCase()
+            )
+          : undefined;
+
+      if (fullySelectedSourceIds.length > 0) {
+        setSpeakerMappings((prev) => {
+          const next = { ...prev };
+          for (const sourceId of fullySelectedSourceIds) {
+            delete next[sourceId];
+          }
+          if (target.isMapped && !scopeTargetSelf) {
+            next[target.speakerId] = target.displayName;
+          }
+          return next;
+        });
+      }
+
+      await persistDisplaySegments(nextSegments);
+      for (const sourceId of fullySelectedSourceIds) {
+        await window.electronAPI?.mergeNoteSpeakers?.(
+          note.id,
+          sourceId,
+          target.speakerId,
+          target.isMapped && !scopeTargetSelf ? target.displayName : null,
+          targetProfile?.id ?? null
+        );
+      }
+      recordSummarySpeakerRename(entry.displayName, target.displayName, targetProfile?.email);
+      if (fullySelectedSourceIds.length > 0) {
+        refreshSpeakerMappings();
+        refreshSpeakerProfiles();
+      }
+    },
+    [
+      displaySegments,
+      isLiveTranscript,
+      note.id,
+      persistDisplaySegments,
+      recordSummarySpeakerRename,
+      refreshSpeakerMappings,
+      refreshSpeakerProfiles,
+      speakerProfiles,
     ]
   );
 
@@ -1127,7 +1270,7 @@ export default function NoteEditor({
         target.isMapped && !scopeTargetSelf ? target.displayName : null,
         targetProfile?.id ?? null
       );
-      recordSummarySpeakerRename(previousLabel, target.displayName);
+      recordSummarySpeakerRename(previousLabel, target.displayName, targetProfile?.email);
       refreshSpeakerMappings();
       refreshSpeakerProfiles();
     },
@@ -1148,7 +1291,12 @@ export default function NoteEditor({
     async (
       segmentId: string,
       splitIndex: number,
-      secondSpeaker: { speakerId?: string; speakerName: string; source?: "mic" | "system" }
+      secondSpeaker: {
+        speakerId?: string;
+        speakerName: string;
+        source?: "mic" | "system";
+        isMapped?: boolean;
+      }
     ) => {
       if (isLiveTranscript) return;
       markNoteEdited(note.id);
@@ -1830,7 +1978,7 @@ export default function NoteEditor({
                 type="button"
                 onClick={() => {
                   const actionToRun = activePendingSummary;
-                  setPendingSummaryRequest(null);
+                  clearPendingSummaryForNote(note.id);
                   onRunNoteAction?.(actionToRun);
                 }}
                 className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium text-brand hover:bg-brand-solid/10 active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
@@ -1839,7 +1987,7 @@ export default function NoteEditor({
               </button>
               <button
                 type="button"
-                onClick={() => setPendingSummaryRequest(null)}
+                onClick={() => clearPendingSummaryForNote(note.id)}
                 aria-label={t("common.dismiss")}
                 className="shrink-0 rounded-sm p-0.5 text-secondary hover:text-primary hover:bg-text-primary/5 active:scale-95 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
               >
@@ -1849,43 +1997,71 @@ export default function NoteEditor({
           </div>
         )}
 
-        {enhancement && activeSummaryRenames.length > 0 && !isActionRunning && (
-          <div className="h-8 mt-2 shrink-0 border-y border-default/60 bg-surface-secondary/50">
-            <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex h-full items-center gap-2 px-5")}>
-              <Sparkles aria-hidden="true" className="w-3 h-3 shrink-0 text-brand-solid" />
-              <p role="status" className="text-[11px] text-primary/75 flex-1 truncate">
-                {t("notes.speaker.summaryOutOfSyncBanner")}
-              </p>
-              <button
-                type="button"
-                onClick={handleApplySummarySpeakerSync}
-                className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium bg-brand-solid/10 text-brand hover:bg-brand-solid/15 active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
-              >
-                {t("notes.speaker.updateSummaryAction")}
-              </button>
-              {canRunTemplate && noteTemplate && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSummaryRenameState({ noteId: note.id, renames: [] });
-                    requestNoteAction(noteTemplate);
-                  }}
-                  className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-secondary hover:text-primary hover:bg-text-primary/5 active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
-                >
-                  {t("notes.speaker.regenerateSummaryAction")}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setSummaryRenameState({ noteId: note.id, renames: [] })}
-                aria-label={t("common.dismiss")}
-                className="shrink-0 rounded-sm p-0.5 text-secondary hover:text-primary hover:bg-text-primary/5 active:scale-95 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
-              >
-                <X aria-hidden="true" className="w-3 h-3" />
-              </button>
+        {canEditNote &&
+          enhancement &&
+          !isActionRunning &&
+          (activeSummaryRenames.length > 0 || summarySyncUndo?.noteId === note.id) && (
+            <div className="h-8 mt-2 shrink-0 border-y border-default/60 bg-surface-secondary/50">
+              <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex h-full items-center gap-2 px-5")}>
+                <Sparkles aria-hidden="true" className="w-3 h-3 shrink-0 text-brand-solid" />
+                {activeSummaryRenames.length > 0 ? (
+                  <>
+                    <p role="status" className="text-[11px] text-primary/75 flex-1 truncate">
+                      {t("notes.speaker.summaryOutOfSyncBanner")}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleApplySummarySpeakerSync}
+                      className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium bg-brand-solid/10 text-brand hover:bg-brand-solid/15 active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+                    >
+                      {t("notes.speaker.updateSummaryAction")}
+                    </button>
+                    {canRunTemplate && noteTemplate && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSummaryRenameState({ noteId: note.id, renames: [] });
+                          requestNoteAction(noteTemplate);
+                        }}
+                        className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-secondary hover:text-primary hover:bg-text-primary/5 active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+                      >
+                        {t("notes.speaker.regenerateSummaryAction")}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSummaryRenameState({ noteId: note.id, renames: [] })}
+                      aria-label={t("common.dismiss")}
+                      className="shrink-0 rounded-sm p-0.5 text-secondary hover:text-primary hover:bg-text-primary/5 active:scale-95 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+                    >
+                      <X aria-hidden="true" className="w-3 h-3" />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p role="status" className="text-[11px] text-primary/75 flex-1 truncate">
+                      {t("notes.speaker.updateSummaryAction")}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleUndoSummarySpeakerSync}
+                      className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium bg-brand-solid/10 text-brand hover:bg-brand-solid/15 active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+                    >
+                      {t("notes.spaces.undo")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSummarySyncUndo(null)}
+                      aria-label={t("common.dismiss")}
+                      className="shrink-0 rounded-sm p-0.5 text-secondary hover:text-primary hover:bg-text-primary/5 active:scale-95 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+                    >
+                      <X aria-hidden="true" className="w-3 h-3" />
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
         {/* notes that link here with [[title]]. */}
         <NoteBacklinks
@@ -1932,8 +2108,10 @@ export default function NoteEditor({
                   onSetSessionDiarizationEnabled={onSetSessionDiarizationEnabled}
                   onSetSessionExpectedCount={onSetSessionExpectedCount}
                   onMapSpeaker={handleMapSpeaker}
+                  onRenameRosterEntry={handleRenameRosterEntry}
                   onAssignSegment={handleAssignSegment}
                   onMergeSpeakers={handleMergeSpeakers}
+                  onMergeRosterEntry={handleMergeRosterEntry}
                   onSplitSegment={handleSplitSegment}
                   onConfirmSuggestion={handleConfirmSuggestion}
                   onDismissSuggestion={handleDismissSuggestion}

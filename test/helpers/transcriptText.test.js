@@ -110,3 +110,12 @@ test("transcriptEchoesSystem keeps the user's own replies", () => {
   assert.equal(transcriptEchoesSystem("We should do that", mergedRemote), false);
   assert.equal(transcriptEchoesSystem("Yeah I think we should", mergedRemote), false);
 });
+
+test("transcriptsOverlap and transcriptsLooselyOverlap preserve CJK containment and chunk-boundary trailing prefixes", () => {
+  assert.equal(transcriptsOverlap("我们今天下午三点开会讨论发布计划", "今天下午三点开会"), true);
+  assert.equal(
+    transcriptsLooselyOverlap("我们今天下午三点开会讨论发布计划", "今天下午三点开会"),
+    true
+  );
+  assert.equal(transcriptsLooselyOverlap("we need to deploy the gateway", "we need to depl"), true);
+});

@@ -12,6 +12,7 @@ export interface MeetingSpeakerRosterEntry {
   key: string;
   speakerId: string;
   speakerIds: string[];
+  segmentIds: string[];
   displayName: string;
   resolvedName?: string;
   isMapped: boolean;
@@ -52,6 +53,7 @@ export interface SentenceSplitPoint {
 export interface SpeakerRenameRecord {
   from: string;
   to: string;
+  email?: string | null;
 }
 
 export const SPEAKER_COLORS = [
@@ -220,6 +222,7 @@ export function extractMeetingSpeakerRoster({
     key: string;
     speakerId: string;
     speakerIds: Set<string>;
+    segmentIds: string[];
     displayName: string;
     resolvedName?: string;
     isMapped: boolean;
@@ -258,7 +261,7 @@ export function extractMeetingSpeakerRoster({
       }
     }
 
-    const speakerId = segment.speaker || (selfSide ? "you" : "speaker_0");
+    const speakerId = segment.speaker || (selfSide ? "you" : "");
     const isOriginallyYou = speakerId === "you";
     const shownName =
       activeName && !isNameFromMapping && isYouSpeakerName(activeName, youLabel)
@@ -273,11 +276,12 @@ export function extractMeetingSpeakerRoster({
         segment.speakerName ||
         (isOriginallyYou || selfSide
           ? segment.recorderName || recorderLabel
-          : formatSpeakerNumber(getSpeakerNumber(speakerId)));
+          : formatSpeakerNumber(getSpeakerNumber(speakerId || "speaker_0")));
 
     const existing = buckets.get(rowKey);
     if (existing) {
       existing.turnCount += 1;
+      existing.segmentIds.push(segment.id);
       existing.texts.push(segment.text);
       if (segment.speaker) existing.speakerIds.add(segment.speaker);
       if (
@@ -302,6 +306,7 @@ export function extractMeetingSpeakerRoster({
         key: rowKey,
         speakerId,
         speakerIds,
+        segmentIds: [segment.id],
         displayName,
         resolvedName: activeName,
         isMapped: Boolean(activeName || segment.speakerName || isOriginallyYou || selfSide),
@@ -323,6 +328,7 @@ export function extractMeetingSpeakerRoster({
     key: bucket.key,
     speakerId: bucket.speakerId,
     speakerIds: Array.from(bucket.speakerIds),
+    segmentIds: bucket.segmentIds,
     displayName: bucket.displayName,
     resolvedName: bucket.resolvedName,
     isMapped: bucket.isMapped,
@@ -453,6 +459,7 @@ export function splitTranscriptSegment(
     speakerId?: string;
     speakerName: string;
     source?: "mic" | "system";
+    isMapped?: boolean;
   },
   idGenerator: () => string = () =>
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -504,13 +511,29 @@ export function splitTranscriptSegment(
     speaker: secondSpeakerId,
   };
 
-  const secondSegment = lockTranscriptSpeaker(secondBase, {
-    speaker: secondSpeakerId,
-    speakerName: secondSpeaker.speakerName,
-    speakerIsPlaceholder: false,
-    suggestedName: undefined,
-    suggestedProfileId: undefined,
-  });
+  // Splitting into an unnamed cluster (e.g. "Speaker 3") must NOT lock the placeholder
+  // string as a permanent speakerName; leave speakerName unset so renaming that cluster updates it.
+  const secondSegment: TranscriptSegment =
+    secondSpeaker.isMapped === false && secondSpeaker.speakerId
+      ? {
+          ...secondBase,
+          speaker: secondSpeakerId,
+          speakerName: undefined,
+          speakerNameFromUser: false,
+          speakerIsPlaceholder: false,
+          suggestedName: undefined,
+          suggestedProfileId: undefined,
+          speakerLocked: false,
+          speakerLockSource: undefined,
+          speakerStatus: "confirmed",
+        }
+      : lockTranscriptSpeaker(secondBase, {
+          speaker: secondSpeakerId,
+          speakerName: secondSpeaker.speakerName,
+          speakerIsPlaceholder: false,
+          suggestedName: undefined,
+          suggestedProfileId: undefined,
+        });
 
   return [
     ...segments.slice(0, targetIdx),
@@ -539,9 +562,24 @@ function splitSummaryProseSegments(content: string): string[] {
   return content.split(/(<[^>]+>|\[@[^\]]+\]\(mention:[^)\s]+\)|\]\([^)\s]+\))/g);
 }
 
+const GENERIC_PROSE_PRONOUNS = new Set(["you", "me", "i", "we", "us", "self"]);
+
+const isGenericProsePronoun = (label: string) =>
+  GENERIC_PROSE_PRONOUNS.has(label.trim().toLowerCase());
+
 export function summaryMentionsSpeaker(summary: string, oldLabel: string): boolean {
   const trimmed = oldLabel.trim();
   if (!summary || !trimmed) return false;
+  if (isGenericProsePronoun(trimmed)) {
+    // Only match generic pronouns ("You") inside explicit mention chips or structured speaker prefixes,
+    // never free-form prose like "Thank You all".
+    const mentionRe = new RegExp(`\\[@${escapeRegExp(trimmed)}\\]\\(mention:`, "iu");
+    const speakerPrefixRe = new RegExp(
+      `(?:^|\\n)(?:[-*]\\s+)?(?:\\*\\*)?${escapeRegExp(trimmed)}(?:\\*\\*)?:`,
+      "u"
+    );
+    return mentionRe.test(summary) || speakerPrefixRe.test(summary);
+  }
   const regex = buildWordBoundaryPattern(trimmed);
   for (const part of summary.split(/(<[^>]+>|\]\([^)\s]+\))/g)) {
     if (
@@ -565,7 +603,7 @@ export function replaceSpeakerNameInSummary(
   }
 
   const active = replacements
-    .map((r) => ({ from: r.from.trim(), to: r.to.trim() }))
+    .map((r) => ({ from: r.from.trim(), to: r.to.trim(), email: r.email ?? null }))
     .filter((r) => r.from && r.to && r.from.toLowerCase() !== r.to.toLowerCase());
 
   if (active.length === 0) {
@@ -587,20 +625,52 @@ export function replaceSpeakerNameInSummary(
       const match = byFrom.get(label.trim().toLowerCase());
       if (!match || !href.startsWith(MENTION_HREF_PREFIX)) return full;
       replacedCount += 1;
-      return buildMentionMarkdown({ name: match.to, email: parseMentionEmail(href) });
+      const oldEmail = parseMentionEmail(href);
+      // Never preserve the previous person's email on a renamed mention unless the caller
+      // explicitly supplied the new speaker's email (or it matches the existing email).
+      if (match.email) {
+        return buildMentionMarkdown({ name: match.to, email: match.email });
+      }
+      if (!oldEmail) {
+        return buildMentionMarkdown({ name: match.to, email: null });
+      }
+      return match.to;
     }
   );
 
+  // Generic pronouns ("You") are only replaced at structured speaker prefixes (e.g. "**You:**"),
+  // never inside arbitrary prose ("Thank You all").
+  let afterPronounPrefixes = withUpdatedMentions;
+  const proseReplacements: SpeakerRenameRecord[] = [];
+  for (const record of ordered) {
+    if (isGenericProsePronoun(record.from)) {
+      const prefixRe = new RegExp(
+        `((?:^|\\n)(?:[-*]\\s+)?(?:\\*\\*)?)${escapeRegExp(record.from)}((?:\\*\\*)?:)`,
+        "gu"
+      );
+      afterPronounPrefixes = afterPronounPrefixes.replace(prefixRe, (_full, pre, post) => {
+        replacedCount += 1;
+        return `${pre}${record.to}${post}`;
+      });
+    } else {
+      proseReplacements.push(record);
+    }
+  }
+
+  if (proseReplacements.length === 0) {
+    return { content: afterPronounPrefixes, replacedCount };
+  }
+
   const byExact = new Map<string, string>();
-  for (const { from, to } of ordered) {
+  for (const { from, to } of proseReplacements) {
     byExact.set(from, to);
   }
   const combinedRegex = new RegExp(
-    `(?<![\\p{L}\\p{N}_])(?:${ordered.map((r) => escapeRegExp(r.from)).join("|")})(?![\\p{L}\\p{N}_])`,
+    `(?<![\\p{L}\\p{N}_])(?:${proseReplacements.map((r) => escapeRegExp(r.from)).join("|")})(?![\\p{L}\\p{N}_])`,
     "gu"
   );
 
-  const parts = splitSummaryProseSegments(withUpdatedMentions).map((part) => {
+  const parts = splitSummaryProseSegments(afterPronounPrefixes).map((part) => {
     if (isProtectedSummaryToken(part)) return part;
     return part.replace(combinedRegex, (matched) => {
       const replacement = byExact.get(matched);
@@ -616,13 +686,16 @@ export function replaceSpeakerNameInSummary(
 export function queueSpeakerRename(
   existing: SpeakerRenameRecord[],
   from: string,
-  to: string
+  to: string,
+  email?: string | null
 ): SpeakerRenameRecord[] {
   const cleanFrom = from.trim();
   const cleanTo = to.trim();
   if (!cleanFrom || !cleanTo || cleanFrom.toLowerCase() === cleanTo.toLowerCase()) {
     return existing;
   }
+  const normalizedEmail = email?.trim() ? email.trim() : null;
+  const emailField = normalizedEmail ? { email: normalizedEmail } : {};
 
   let chained = false;
   const updated: SpeakerRenameRecord[] = [];
@@ -630,18 +703,18 @@ export function queueSpeakerRename(
     if (entry.to.toLowerCase() === cleanFrom.toLowerCase()) {
       chained = true;
       if (entry.from.toLowerCase() !== cleanTo.toLowerCase()) {
-        updated.push({ from: entry.from, to: cleanTo });
+        updated.push({ from: entry.from, to: cleanTo, ...emailField });
       }
     } else if (entry.from.toLowerCase() === cleanFrom.toLowerCase()) {
       chained = true;
-      updated.push({ from: entry.from, to: cleanTo });
+      updated.push({ from: entry.from, to: cleanTo, ...emailField });
     } else {
       updated.push(entry);
     }
   }
 
   if (!chained) {
-    updated.push({ from: cleanFrom, to: cleanTo });
+    updated.push({ from: cleanFrom, to: cleanTo, ...emailField });
   }
   return updated;
 }

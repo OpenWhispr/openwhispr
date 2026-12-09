@@ -129,7 +129,22 @@ const toMeaningfulTokens = (text) =>
     .filter(Boolean)
     .filter((token) => token.length > 1 && !LOW_SIGNAL_TOKENS.has(token));
 
-const containsTokenSequence = (haystack, needle) => {
+const NO_SPACE_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
+const MIN_NO_SPACE_CONTAINMENT_CHARS = 3;
+const MIN_BOUNDARY_PREFIX_CHARS = 3;
+
+const hasNoSpaceScriptOverlap = (normalizedA, normalizedB) => {
+  if (!NO_SPACE_SCRIPT_RE.test(normalizedA) || !NO_SPACE_SCRIPT_RE.test(normalizedB)) {
+    return false;
+  }
+  const compactA = normalizedA.replace(/\s+/g, "");
+  const compactB = normalizedB.replace(/\s+/g, "");
+  const shorter = compactA.length <= compactB.length ? compactA : compactB;
+  const longer = compactA.length <= compactB.length ? compactB : compactA;
+  return shorter.length >= MIN_NO_SPACE_CONTAINMENT_CHARS && longer.includes(shorter);
+};
+
+const containsTokenSequence = (haystack, needle, { allowTrailingPrefix = false } = {}) => {
   if (needle.length === 0 || needle.length > haystack.length) return false;
   if (needle.length === 1) {
     if (needle[0].length < MIN_SINGLE_TOKEN_CONTAINMENT_LENGTH) return false;
@@ -140,10 +155,19 @@ const containsTokenSequence = (haystack, needle) => {
   for (let i = 0; i <= haystack.length - needle.length; i += 1) {
     let matched = true;
     for (let j = 0; j < needle.length; j += 1) {
-      if (haystack[i + j] !== needle[j]) {
-        matched = false;
-        break;
+      const h = haystack[i + j];
+      const n = needle[j];
+      if (h === n) continue;
+      if (
+        allowTrailingPrefix &&
+        j === needle.length - 1 &&
+        n.length >= MIN_BOUNDARY_PREFIX_CHARS &&
+        h.startsWith(n)
+      ) {
+        continue;
       }
+      matched = false;
+      break;
     }
     if (matched) return true;
   }
@@ -151,14 +175,16 @@ const containsTokenSequence = (haystack, needle) => {
   return false;
 };
 
-const hasTokenSequenceOverlap = (tokensA, tokensB) =>
-  containsTokenSequence(tokensA, tokensB) || containsTokenSequence(tokensB, tokensA);
+const hasTokenSequenceOverlap = (tokensA, tokensB, options) =>
+  containsTokenSequence(tokensA, tokensB, options) ||
+  containsTokenSequence(tokensB, tokensA, options);
 
 const transcriptsOverlap = (a, b) => {
   const normalizedA = typeof a === "string" ? normalizeTranscriptText(a) : a;
   const normalizedB = typeof b === "string" ? normalizeTranscriptText(b) : b;
   if (!normalizedA || !normalizedB) return false;
   if (normalizedA === normalizedB) return true;
+  if (hasNoSpaceScriptOverlap(normalizedA, normalizedB)) return true;
 
   const tokensA = normalizedA.split(" ");
   const tokensB = normalizedB.split(" ");
@@ -181,10 +207,11 @@ const transcriptsLooselyOverlap = (a, b) => {
   const normalizedB = typeof b === "string" ? normalizeTranscriptText(b) : b;
   if (!normalizedA || !normalizedB) return false;
   if (normalizedA === normalizedB) return true;
+  if (hasNoSpaceScriptOverlap(normalizedA, normalizedB)) return true;
 
   const rawTokensA = normalizedA.split(" ");
   const rawTokensB = normalizedB.split(" ");
-  if (hasTokenSequenceOverlap(rawTokensA, rawTokensB)) return true;
+  if (hasTokenSequenceOverlap(rawTokensA, rawTokensB, { allowTrailingPrefix: true })) return true;
 
   const tokensA = toMeaningfulTokens(normalizedA);
   const tokensB = toMeaningfulTokens(normalizedB);

@@ -29,21 +29,53 @@ const DEFAULT_MANAGED_PROVIDER = {
   models: [{ id: "gpt-4o-mini-transcribe", default: true }],
 };
 
-export function mergeMeetingKeyterms(keyterms, attendeeNames) {
-  const seen = new Set();
-  const merged = [];
-  for (const list of [keyterms, attendeeNames]) {
-    if (!Array.isArray(list)) continue;
-    for (const raw of list) {
-      const term = typeof raw === "string" ? raw.trim() : "";
-      if (!term) continue;
-      const key = term.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      merged.push(term);
+export function mergeMeetingKeyterms(
+  keyterms,
+  attendeeNames,
+  { personalCount = null, cap = Infinity } = {}
+) {
+  const baseList = Array.isArray(keyterms) ? keyterms : [];
+  const validAttendees = Array.isArray(attendeeNames)
+    ? attendeeNames
+        .map((raw) => (typeof raw === "string" ? raw.trim() : ""))
+        .filter((name) => name.length > 0 && !name.includes("@"))
+    : [];
+
+  if (personalCount === null) {
+    const seen = new Set();
+    const merged = [];
+    for (const list of [baseList, validAttendees]) {
+      for (const raw of list) {
+        const term = typeof raw === "string" ? raw.trim() : "";
+        if (!term) continue;
+        const key = term.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push(term);
+        if (merged.length >= cap) return merged;
+      }
     }
+    return merged;
   }
-  return merged;
+
+  if (!validAttendees.length) return baseList;
+  const seen = new Set();
+  const result = [];
+  const pushUnique = (raw) => {
+    const word = typeof raw === "string" ? raw.trim() : "";
+    if (!word) return;
+    const key = word.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(word);
+  };
+  for (const word of baseList.slice(0, personalCount)) pushUnique(word);
+  for (const name of validAttendees) pushUnique(name);
+  for (const word of baseList.slice(personalCount)) {
+    if (result.length >= cap) break;
+    pushUnique(word);
+  }
+  return result.length > cap ? result.slice(0, cap) : result;
 }
 
 const resolveModel = (provider, selectedModel) => {

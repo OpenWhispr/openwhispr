@@ -171,10 +171,11 @@ test("mergeNoteSpeakers blends L2-normalized note embeddings, avoids double-coun
   assert.equal(result.success, true);
   assert.equal(result.profileId, sarahId);
 
-  // Merged profile sample_count is 2 + 1 = 3 (not double-counted to 4).
+  // Merging clusters inside one note must NOT silently delete or merge distinct global profiles.
   const profiles = mgr.getSpeakerProfiles();
-  assert.equal(profiles.length, 1);
-  assert.equal(profiles[0].sample_count, 3);
+  assert.equal(profiles.length, 2);
+  const sarahProfile = profiles.find((p) => p.id === sarahId);
+  assert.equal(sarahProfile.sample_count, 2);
 
   // Note embedding is L2-normalized.
   const remainingEmbeddings = mgr.getNoteSpeakerEmbeddings(noteId);

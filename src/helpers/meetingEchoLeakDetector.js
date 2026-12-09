@@ -97,6 +97,7 @@ class MeetingEchoLeakDetector {
     this.cleanSystemSpeechSinceBleedMs = 0;
     this._doubleTalkStreak = 0;
     this.cumulativeSystemSpeechMs = 0;
+    this._lastAudibleSystemAtMs = null;
   }
 
   _resetSystemRings() {
@@ -122,6 +123,7 @@ class MeetingEchoLeakDetector {
     this.cleanSystemSpeechSinceBleedMs = 0;
     this._doubleTalkStreak = 0;
     this.cumulativeSystemSpeechMs = 0;
+    this._lastAudibleSystemAtMs = null;
   }
 
   hasRecentBleed(nowMs = Date.now(), windowMs = BLEED_RECENT_WINDOW_MS) {
@@ -230,6 +232,15 @@ class MeetingEchoLeakDetector {
     this._appendEnvelopeFrames(samples, sampleCount, "system");
     this._lastSystemChunkEndMs = timestampMs + durationMs;
     if (rms >= MIN_SYSTEM_RMS) {
+      // After >=10s of remote silence, output routing may have changed (e.g.
+      // headphones unplugged), so re-probe with reference alignment on resumption.
+      if (
+        this._lastAudibleSystemAtMs !== null &&
+        timestampMs - this._lastAudibleSystemAtMs >= 10_000
+      ) {
+        this.cumulativeSystemSpeechMs = 0;
+      }
+      this._lastAudibleSystemAtMs = timestampMs;
       this.cumulativeSystemSpeechMs += durationMs;
       if (this.lastBleedObservedAtMs !== null) {
         this.cleanSystemSpeechSinceBleedMs += durationMs;
@@ -305,8 +316,9 @@ class MeetingEchoLeakDetector {
       return analysis;
     }
 
-    const metrics =
-      this._correlateEnvelope() ?? this._correlateRawPcmRing(samples, sampleCount, maxLagSamples);
+    // Use raw PCM + voice-band correlation as primary: 5 ms energy envelopes
+    // false-trigger on independent two-talker speech with similar syllable cadence.
+    const metrics = this._correlateRawPcmRing(samples, sampleCount, maxLagSamples);
 
     analysis.correlation = metrics.bestCorr;
     analysis.residualRatio = metrics.bestResidualRatio;
@@ -507,7 +519,7 @@ class MeetingEchoLeakDetector {
         for (let i = 0; i < micLow.length; i += 1) {
           dotLow += micLow[i] * sysLow[startLow + i];
         }
-        const corrLow = dotLow / Math.sqrt(energyMicLow * energySysLow);
+        const corrLow = Math.abs(dotLow) / Math.sqrt(energyMicLow * energySysLow);
         if (corrLow <= 0) continue;
 
         if (
@@ -542,7 +554,7 @@ class MeetingEchoLeakDetector {
           dot += micSamples[i] * candidate[i];
         }
 
-        const corr = dot / Math.sqrt(energyMic * energySystem);
+        const corr = Math.abs(dot) / Math.sqrt(energyMic * energySystem);
         if (corr <= bestCorr) continue;
 
         const alpha = dot / energySystem;

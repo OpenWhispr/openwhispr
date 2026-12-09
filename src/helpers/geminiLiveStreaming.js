@@ -113,24 +113,32 @@ function buildGatewayProtocols(options = {}) {
   return [GEMINI_GATEWAY_PROTOCOL, `auth.${token}`];
 }
 
-// Every Live failure arrives as a close frame after the upgrade succeeded (the
-// socket's `error` event never carries them), and the server truncates close
-// reasons to the 123-byte WebSocket limit — classify on the code alone; the
-// reason is only logged by the close handler.
-function closeFrameError(code) {
+const AUTH_EXPIRED_REASON_RE = /token|auth|expired|replay|unauthorized|used too many/i;
+
+function closeFrameError(code, reason = "", { isByok = false, isGateway = false } = {}) {
+  const reasonText = typeof reason === "string" ? reason.trim() : "";
   if (code === 1011) {
-    // "Token has been used too many times" / "Token has expired". The managed
-    // tokens are single-use, so this is the one retryable auth failure; byok
-    // re-handshakes with the same raw key and never sees it.
-    return Object.assign(new Error("Gemini Live session token expired"), {
-      code: "AUTH_EXPIRED",
+    // Only classify 1011 as AUTH_EXPIRED when the reason indicates a token/auth
+    // issue (or an empty reason on Google's direct constrained socket); server
+    // outages/upstream errors on the regional gateway are transient retries.
+    const isAuthClose = AUTH_EXPIRED_REASON_RE.test(reasonText) || (!isGateway && !reasonText);
+    if (isAuthClose) {
+      return Object.assign(new Error("Gemini Live session token expired"), {
+        code: "AUTH_EXPIRED",
+      });
+    }
+    return Object.assign(new Error(`Gemini Live temporarily unavailable (code: ${code})`), {
+      code: "TRANSIENT_CLOSE",
     });
   }
   if (code === 1007 || code === 1008) {
-    // 1007 is a malformed credential, 1008 one Google no longer knows (revoked
-    // or deleted); neither is retryable, both are fixed in Settings.
-    return Object.assign(new Error("Invalid Gemini API key. Check your key in Settings."), {
-      code: "INVALID_KEY",
+    if (isByok) {
+      return Object.assign(new Error("Invalid Gemini API key. Check your key in Settings."), {
+        code: "INVALID_KEY",
+      });
+    }
+    return Object.assign(new Error(`Gemini Live connection rejected (code: ${code})`), {
+      code: "CONNECTION_REJECTED",
     });
   }
   return new Error(`Gemini Live closed before ready (code: ${code})`);
@@ -254,7 +262,15 @@ class GeminiLiveStreaming {
         }
         rest = trimmed.slice(this.completedSegments[i].length);
       }
-      if (matched) return rest.trim();
+      if (matched) {
+        const remainder = rest.trim();
+        // A single-segment exact match (e.g. a second "Yeah." turn) is a legitimate
+        // repeated utterance, not a cumulative multi-turn prefix restatement.
+        if (!remainder && start === this.completedSegments.length - 1) {
+          return text.trim();
+        }
+        return remainder;
+      }
     }
     return text.trim();
   }
@@ -333,6 +349,8 @@ class GeminiLiveStreaming {
     this._connectionLossNotified = false;
     this._sessionExpired = false;
     this._turnSpeechStartAt = null;
+    this._turnSpeechStartStale = false;
+    this._consecutiveSilentAudioMs = 0;
     this._audioStreamEndSentAt = null;
     this._asrFinalMs = null;
     this._turnEnded = false;
@@ -349,7 +367,8 @@ class GeminiLiveStreaming {
     try {
       await this._openSocket(options);
     } catch (err) {
-      if (err.code !== "AUTH_EXPIRED" || mode === "byok" || !refreshToken) throw err;
+      const retryable = err.code === "AUTH_EXPIRED" || err.code === "TRANSIENT_CLOSE";
+      if (!retryable || mode === "byok" || !refreshToken) throw err;
       debugLogger.debug("Gemini Live re-minting single-use token after 1011 close");
       this.bufferingAudio = true;
       const refreshed = await refreshToken();
@@ -463,7 +482,12 @@ class GeminiLiveStreaming {
         this._resolveGatewayCleanup();
         this.cleanup();
         if (!wasActive) {
-          this._rejectPending(closeFrameError(code));
+          this._rejectPending(
+            closeFrameError(code, reason?.toString() || "", {
+              isByok: options.mode === "byok",
+              isGateway: this._isGatewaySession,
+            })
+          );
         } else if (!this.isDisconnecting && !this.isRotating) {
           if (this.meetingMode) this._emitOpenTurnTail();
           // A session killed mid-dictation (the ~10 minute cap, a dead network)
@@ -817,9 +841,12 @@ class GeminiLiveStreaming {
     this.audioBytesSent += pcmBuffer.length;
     const speechThreshold =
       this.meetingMode && this.streamLabel === "system" ? SYSTEM_TURN_REOPEN_RMS : TURN_REOPEN_RMS;
+    const frameDurationMs = (pcmBuffer.length / (this.inputSampleRate * 2)) * 1000;
     if (computePcm16Rms(pcmBuffer) >= speechThreshold) {
-      if (this._turnSpeechStartAt === null) {
+      this._consecutiveSilentAudioMs = 0;
+      if (this._turnSpeechStartAt === null || this._turnSpeechStartStale) {
         this._turnSpeechStartAt = capturedAt ?? this._now();
+        this._turnSpeechStartStale = false;
       }
       if (this._turnEnded) {
         this._turnEnded = false;
@@ -832,6 +859,11 @@ class GeminiLiveStreaming {
         if (this._reopenedLoudFrames >= 3) {
           this._reopenedWithoutPartial = false;
         }
+      }
+    } else if (this.meetingMode && !this.openTurnPartial && this._turnSpeechStartAt !== null) {
+      this._consecutiveSilentAudioMs += frameDurationMs;
+      if (this._consecutiveSilentAudioMs >= 1500) {
+        this._turnSpeechStartStale = true;
       }
     }
     const outbound = this._resampler ? this._resampler.process(pcmBuffer) : pcmBuffer;

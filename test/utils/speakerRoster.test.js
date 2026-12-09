@@ -251,3 +251,50 @@ test("splitTranscriptSegment assigns a distinct speaker id when splitting to a c
   assert.equal(split[1].speaker, "split_seg-1-custom");
   assert.equal(split[1].speakerName, "Guest");
 });
+
+test("splitTranscriptSegment into an unnamed cluster leaves speakerName unset so placeholder is not locked", async () => {
+  const { findSentenceSplitPoints, splitTranscriptSegment } = await loadRosterUtils();
+  const segments = [
+    {
+      id: "seg-1",
+      text: "First speaker finishes here. Second speaker starts right away.",
+      source: "system",
+      timestamp: 10,
+      endTimestamp: 20,
+      speaker: "speaker_0",
+      speakerName: "Sarah",
+    },
+  ];
+  const [point] = findSentenceSplitPoints(segments[0].text);
+  const split = splitTranscriptSegment(
+    segments,
+    "seg-1",
+    point.index,
+    { speakerId: "speaker_2", speakerName: "Speaker 3", isMapped: false },
+    () => "seg-1-unnamed"
+  );
+  assert.equal(split[1].speaker, "speaker_2");
+  assert.equal(split[1].speakerName, undefined);
+  assert.equal(split[1].speakerLocked, false);
+});
+
+test("summary speaker sync drops stale emails on renamed mentions and avoids blind pronoun replacement", async () => {
+  const { summaryMentionsSpeaker, replaceSpeakerNameInSummary } = await loadRosterUtils();
+
+  // Renaming Alice to Bob without Bob's email must NOT keep Alice's email in the mention chip
+  const emailSummary = "Action for [@Alice](mention:alice@acme.com) on Q4 launch.";
+  const withoutEmail = replaceSpeakerNameInSummary(emailSummary, [{ from: "Alice", to: "Bob" }]);
+  assert.equal(withoutEmail.content, "Action for Bob on Q4 launch.");
+
+  const withNewEmail = replaceSpeakerNameInSummary(emailSummary, [
+    { from: "Alice", to: "Bob", email: "bob@acme.com" },
+  ]);
+  assert.equal(withNewEmail.content, "Action for [@Bob](mention:bob%40acme.com) on Q4 launch.");
+
+  // "Thank You all" must never become "Thank Chad all", while "**You:**" prefix still updates
+  assert.equal(summaryMentionsSpeaker("Thank You all for joining!", "You"), false);
+  const prose = replaceSpeakerNameInSummary("Thank You all for joining!\n**You:** Let's ship.", [
+    { from: "You", to: "Chad" },
+  ]);
+  assert.equal(prose.content, "Thank You all for joining!\n**Chad:** Let's ship.");
+});
