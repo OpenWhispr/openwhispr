@@ -216,6 +216,7 @@ export default function IntegrationsView({
     cli: (
       <CliPane
         title={titleOf("cli")}
+        active={section === "cli"}
         isPaid={isPaid}
         onUpgrade={onUpgrade}
         apiRestriction={apiRestriction}

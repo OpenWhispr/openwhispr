@@ -272,6 +272,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   clearSkillCloudId: (name) => ipcRenderer.invoke("skills-clear-cloud-id", name),
   broadcastSkillsUpdated: () => ipcRenderer.invoke("skills-broadcast-updated"),
   onSkillsChanged: registerListener("skills-changed", (callback) => () => callback()),
+  agentSkillsStatus: (options) => ipcRenderer.invoke("agent-skills-status", options),
+  agentSkillsInstall: (agentId, skillId, options) =>
+    ipcRenderer.invoke("agent-skills-install", agentId, skillId, options),
+  agentSkillsRemove: (agentId, skillId) =>
+    ipcRenderer.invoke("agent-skills-remove", agentId, skillId),
   setAutoLearnEnabled: (enabled) => ipcRenderer.send("auto-learn-changed", enabled),
   onCorrectionsLearned: registerListener(
     "corrections-learned",

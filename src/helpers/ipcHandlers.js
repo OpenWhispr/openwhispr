@@ -354,6 +354,7 @@ const { transcribeWithCohere } = require("./cohereTranscription");
 const AudioStorageManager = require("./audioStorage");
 const { SkillLibrary } = require("./skills/skillLibrary");
 const { registerSkillsIpc } = require("./skills/skillsIpc");
+const { registerAgentSkillsIpc } = require("./agentSkillsIpc");
 const LocalModelDownloadStatus = require("./localModelDownloadStatus");
 const { readLocalSetupSpace } = require("./localSetupSpace");
 const AgentStreamRequestRegistry = require("./agentStreamRequestRegistry");
@@ -10337,6 +10338,10 @@ class IPCHandlers {
       library: this.skillLibrary,
       shell,
       broadcast: broadcastToWindows,
+    });
+    registerAgentSkillsIpc({
+      ipcMain,
+      isAuthorizedSender: (event) => isFromWindow(event, this.windowManager?.controlPanelWindow),
     });
     const { createEnterpriseAudioCredentials } = require("./enterpriseAudioCredentials");
     const {

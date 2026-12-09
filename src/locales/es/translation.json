@@ -5833,6 +5833,51 @@
         "label": "Nube",
         "description": "Sincroniza entre dispositivos con tu clave API.",
         "proRequired": "Actualiza a un plan de pago para usar la CLI en modo nube."
+      },
+      "pathStatus": {
+        "found": "En PATH",
+        "notFound": "No está en PATH",
+        "refresh": "Actualizar estado de CLI y skill"
+      },
+      "nodeRequirement": "Requiere Node.js 20 o superior. Si no se encuentra openwhispr tras instalarlo, añade tu carpeta bin global de npm a PATH.",
+      "agentSkill": {
+        "label": "Skill para agentes",
+        "skillToggleLabel": "Elegir skill para instalar",
+        "skills": {
+          "cli": "Skill CLI",
+          "api": "Skill API"
+        },
+        "cliDescription": "Instala la skill CLI de OpenWhispr para que tu agente de código sepa leer y gestionar tus notas en local o en la nube.",
+        "apiDescription": "Instala la skill API de OpenWhispr para agentes que llaman directamente a la API REST HTTP o al servidor MCP remoto.",
+        "status": {
+          "installed": "Instalada",
+          "updateAvailable": "Actualización disponible",
+          "notInstalled": "No instalada",
+          "symlink": "Gestionada por enlace simbólico",
+          "invalid": "Ruta no compatible"
+        },
+        "install": "Instalar",
+        "update": "Actualizar",
+        "remove": "Quitar",
+        "installAria": "Instalar skill para {{agent}}",
+        "updateAria": "Actualizar skill para {{agent}}",
+        "removeAria": "Quitar skill de {{agent}}",
+        "loadError": "No se pudo comprobar el estado de las skills del agente.",
+        "retry": "Reintentar",
+        "installedToast": "Skill instalada para {{agent}}",
+        "updatedToast": "Skill actualizada para {{agent}}",
+        "removedToast": "Skill quitada de {{agent}}",
+        "overwriteTitle": "¿Reemplazar la skill existente de {{agent}}?",
+        "overwriteDescription": "Se encontró un archivo SKILL.md en {{path}} que difiere de la versión incluida. ¿Reemplazarlo?",
+        "overwriteConfirm": "Reemplazar",
+        "errors": {
+          "permission": "No se pudo escribir en la carpeta de skills del agente (permiso denegado).",
+          "noSpace": "No se pudo instalar la skill porque el disco está lleno.",
+          "symlink": "Se rechazó modificar un archivo o carpeta de skill con enlace simbólico.",
+          "invalidTarget": "No se pudo modificar la skill porque existe una entrada que no es un archivo en esa ruta.",
+          "unavailable": "El archivo de skill incluido no está disponible en esta compilación.",
+          "unknown": "No se pudo completar el cambio en la skill del agente. Inténtalo de nuevo."
+        }
       }
     },
     "plan": {
