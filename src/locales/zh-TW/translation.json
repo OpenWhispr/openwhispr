@@ -5749,11 +5749,18 @@
         "status": {
           "installed": "已安裝",
           "updateAvailable": "有可用更新",
-          "notInstalled": "未安裝"
+          "notInstalled": "未安裝",
+          "symlink": "透過符號連結管理",
+          "invalid": "不支援的路徑"
         },
         "install": "安裝",
         "update": "更新",
         "remove": "移除",
+        "installAria": "為 {{agent}} 安裝技能",
+        "updateAria": "為 {{agent}} 更新技能",
+        "removeAria": "從 {{agent}} 移除技能",
+        "loadError": "無法檢查代理技能狀態。",
+        "retry": "重試",
         "installedToast": "已為 {{agent}} 安裝技能",
         "updatedToast": "已為 {{agent}} 更新技能",
         "removedToast": "已從 {{agent}} 移除技能",
@@ -5764,8 +5771,9 @@
           "permission": "無法寫入代理技能資料夾（權限不足）。",
           "noSpace": "磁碟空間不足，無法安裝技能。",
           "symlink": "已拒絕修改符號連結指向的技能檔案或資料夾。",
+          "invalidTarget": "該路徑存在非檔案項目，無法修改技能。",
           "unavailable": "此建置版本未包含內建技能檔案。",
-          "unknown": "無法更新代理技能，請再試一次。"
+          "unknown": "無法完成代理技能變更，請重試。"
         }
       }
     },

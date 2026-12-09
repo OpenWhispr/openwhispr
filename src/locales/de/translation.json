@@ -6117,11 +6117,18 @@
         "status": {
           "installed": "Installiert",
           "updateAvailable": "Update verfügbar",
-          "notInstalled": "Nicht installiert"
+          "notInstalled": "Nicht installiert",
+          "symlink": "Über Symlink verwaltet",
+          "invalid": "Nicht unterstützter Pfad"
         },
         "install": "Installieren",
         "update": "Aktualisieren",
         "remove": "Entfernen",
+        "installAria": "Skill für {{agent}} installieren",
+        "updateAria": "Skill für {{agent}} aktualisieren",
+        "removeAria": "Skill aus {{agent}} entfernen",
+        "loadError": "Agent-Skill-Status konnte nicht geprüft werden.",
+        "retry": "Erneut versuchen",
         "installedToast": "Skill für {{agent}} installiert",
         "updatedToast": "Skill für {{agent}} aktualisiert",
         "removedToast": "Skill aus {{agent}} entfernt",
@@ -6132,8 +6139,9 @@
           "permission": "Schreiben in den Agent-Skill-Ordner fehlgeschlagen (Zugriff verweigert).",
           "noSpace": "Skill konnte nicht installiert werden, da die Festplatte voll ist.",
           "symlink": "Ändern einer symbolisch verknüpften Skill-Datei oder eines Ordners abgelehnt.",
+          "invalidTarget": "Skill konnte nicht geändert werden, da an diesem Pfad keine reguläre Datei liegt.",
           "unavailable": "Die mitgelieferte Skill-Datei ist in diesem Build nicht verfügbar.",
-          "unknown": "Agent-Skill konnte nicht aktualisiert werden. Bitte erneut versuchen."
+          "unknown": "Änderung am Agent-Skill fehlgeschlagen. Bitte erneut versuchen."
         }
       }
     },

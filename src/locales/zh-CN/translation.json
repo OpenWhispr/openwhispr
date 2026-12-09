@@ -5749,11 +5749,18 @@
         "status": {
           "installed": "已安装",
           "updateAvailable": "可更新",
-          "notInstalled": "未安装"
+          "notInstalled": "未安装",
+          "symlink": "通过符号链接管理",
+          "invalid": "路径不受支持"
         },
         "install": "安装",
         "update": "更新",
         "remove": "移除",
+        "installAria": "为 {{agent}} 安装技能",
+        "updateAria": "为 {{agent}} 更新技能",
+        "removeAria": "从 {{agent}} 移除技能",
+        "loadError": "无法检查代理技能状态。",
+        "retry": "重试",
         "installedToast": "已为 {{agent}} 安装技能",
         "updatedToast": "已为 {{agent}} 更新技能",
         "removedToast": "已从 {{agent}} 移除技能",
@@ -5764,8 +5771,9 @@
           "permission": "无法写入代理技能目录（权限不足）。",
           "noSpace": "磁盘空间不足，无法安装技能。",
           "symlink": "已拒绝修改符号链接指向的技能文件或目录。",
+          "invalidTarget": "该路径存在非文件项，无法修改技能。",
           "unavailable": "此构建版本中不包含内置技能文件。",
-          "unknown": "无法更新代理技能，请重试。"
+          "unknown": "无法完成代理技能更改，请重试。"
         }
       }
     },

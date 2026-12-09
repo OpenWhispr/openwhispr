@@ -18,18 +18,28 @@ const CLOUD_LOGIN_CMD = "openwhispr auth login";
 
 interface CliPaneProps {
   title: string;
+  active?: boolean;
   isPaid: boolean;
   onUpgrade: () => void;
   /** Cloud mode signs in with a personal API key, which the organization may refuse. */
   apiRestriction: ApiAccessRestriction | null;
 }
 
-export function CliPane({ title, isPaid, onUpgrade, apiRestriction }: CliPaneProps): ReactElement {
+export function CliPane({
+  title,
+  active = true,
+  isPaid,
+  onUpgrade,
+  apiRestriction,
+}: CliPaneProps): ReactElement {
   const { t } = useTranslation();
+  const hasSkillsApi = Boolean(window.electronAPI?.agentSkillsStatus);
   const [status, setStatus] = useState<AgentSkillsStatusResult | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(hasSkillsApi);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const requestIdRef = useRef(0);
+  const hasLoadedRef = useRef(false);
 
   const loadStatus = useCallback(async (isRefresh = false): Promise<void> => {
     const fetchStatus = window.electronAPI?.agentSkillsStatus;
@@ -43,12 +53,19 @@ export function CliPane({ title, isPaid, onUpgrade, apiRestriction }: CliPanePro
     }
 
     try {
-      const next = await fetchStatus();
-      if (requestId === requestIdRef.current) {
+      const next = await fetchStatus(isRefresh ? { refresh: true } : undefined);
+      if (requestId !== requestIdRef.current) return;
+      if (next) {
+        hasLoadedRef.current = true;
         setStatus(next);
+        setLoadFailed(false);
+      } else {
+        setLoadFailed(true);
       }
     } catch {
-      // Leave previous status intact on transient failure.
+      if (requestId === requestIdRef.current) {
+        setLoadFailed(true);
+      }
     } finally {
       if (requestId === requestIdRef.current) {
         setLoading(false);
@@ -58,7 +75,9 @@ export function CliPane({ title, isPaid, onUpgrade, apiRestriction }: CliPanePro
   }, []);
 
   useEffect(() => {
-    void loadStatus(false);
+    if (!active) return;
+
+    void loadStatus(hasLoadedRef.current);
     const onFocus = () => {
       void loadStatus(true);
     };
@@ -67,7 +86,7 @@ export function CliPane({ title, isPaid, onUpgrade, apiRestriction }: CliPanePro
       requestIdRef.current += 1;
       window.removeEventListener?.("focus", onFocus);
     };
-  }, [loadStatus]);
+  }, [active, loadStatus]);
 
   return (
     <IntegrationsPane
@@ -78,27 +97,30 @@ export function CliPane({ title, isPaid, onUpgrade, apiRestriction }: CliPanePro
       <div>
         <div className="flex items-center justify-between gap-2">
           <SectionLabel>{t("integrations.cli.installLabel")}</SectionLabel>
-          {status && (
+          {(status || loadFailed) && (
             <div className="flex items-center gap-1.5 mb-2">
-              {status.cli.onPath ? (
-                <Badge
-                  variant="outline"
-                  className="text-[10px] px-1.5 py-0 font-normal text-emerald-700 dark:text-emerald-400 border-emerald-500/30 bg-emerald-500/5 gap-1"
-                >
-                  <Check className="h-2.5 w-2.5" />
-                  {t("integrations.cli.pathStatus.found")}
-                </Badge>
-              ) : (
-                <Badge variant="outline" className="text-[10px] px-1.5 py-0 font-normal">
-                  {t("integrations.cli.pathStatus.notFound")}
-                </Badge>
-              )}
+              {status &&
+                (status.cli.onPath ? (
+                  <Badge
+                    variant="success"
+                    title={status.cli.resolvedPath ?? undefined}
+                    className="text-[10px] px-1.5 py-0 font-normal gap-1"
+                  >
+                    <Check className="h-2.5 w-2.5" />
+                    {t("integrations.cli.pathStatus.found")}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline" className="text-[10px] px-1.5 py-0 font-normal">
+                    {t("integrations.cli.pathStatus.notFound")}
+                  </Badge>
+                ))}
               <button
                 type="button"
                 aria-label={t("integrations.cli.pathStatus.refresh")}
+                title={t("integrations.cli.pathStatus.refresh")}
                 onClick={() => void loadStatus(true)}
                 disabled={refreshing}
-                className="inline-flex h-5 w-5 items-center justify-center rounded text-secondary hover:text-primary hover:bg-muted/60 transition-colors cursor-pointer disabled:opacity-50"
+                className="inline-flex h-6 w-6 items-center justify-center rounded text-secondary hover:text-primary hover:bg-state-hover outline-none focus-visible:ring-2 focus-visible:ring-focus/40 transition-colors cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
               </button>
@@ -113,7 +135,15 @@ export function CliPane({ title, isPaid, onUpgrade, apiRestriction }: CliPanePro
         )}
       </div>
 
-      <AgentSkillsSection status={status} loading={loading} onRefresh={() => loadStatus(true)} />
+      {hasSkillsApi && (
+        <AgentSkillsSection
+          status={status}
+          loading={loading}
+          loadFailed={loadFailed}
+          apiRestriction={apiRestriction}
+          onRefresh={() => loadStatus(true)}
+        />
+      )}
 
       <div className="grid gap-3 @min-[56rem]:grid-cols-2">
         <SettingsPanel>

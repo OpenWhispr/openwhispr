@@ -6147,11 +6147,18 @@
         "status": {
           "installed": "Installé",
           "updateAvailable": "Mise à jour disponible",
-          "notInstalled": "Non installé"
+          "notInstalled": "Non installé",
+          "symlink": "Géré par lien symbolique",
+          "invalid": "Chemin non pris en charge"
         },
         "install": "Installer",
         "update": "Mettre à jour",
         "remove": "Supprimer",
+        "installAria": "Installer le skill pour {{agent}}",
+        "updateAria": "Mettre à jour le skill pour {{agent}}",
+        "removeAria": "Supprimer le skill de {{agent}}",
+        "loadError": "Impossible de vérifier l'état des skills d'agent.",
+        "retry": "Réessayer",
         "installedToast": "Skill installé pour {{agent}}",
         "updatedToast": "Skill mis à jour pour {{agent}}",
         "removedToast": "Skill supprimé de {{agent}}",
@@ -6162,8 +6169,9 @@
           "permission": "Impossible d'écrire dans le dossier de skills de l'agent (permission refusée).",
           "noSpace": "Impossible d'installer le skill car le disque est plein.",
           "symlink": "Modification refusée sur un fichier ou dossier de skill en lien symbolique.",
+          "invalidTarget": "Impossible de modifier le skill car cet emplacement n'est pas un fichier.",
           "unavailable": "Le fichier skill fourni n'est pas disponible dans cette version.",
-          "unknown": "Impossible de mettre à jour le skill d'agent. Réessayez."
+          "unknown": "Impossible d'appliquer la modification au skill d'agent. Réessayez."
         }
       }
     },

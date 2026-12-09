@@ -5749,11 +5749,18 @@
         "status": {
           "installed": "インストール済み",
           "updateAvailable": "更新あり",
-          "notInstalled": "未インストール"
+          "notInstalled": "未インストール",
+          "symlink": "シンボリックリンク管理",
+          "invalid": "非対応のパス"
         },
         "install": "インストール",
         "update": "更新",
         "remove": "削除",
+        "installAria": "{{agent}} にスキルをインストール",
+        "updateAria": "{{agent}} のスキルを更新",
+        "removeAria": "{{agent}} からスキルを削除",
+        "loadError": "エージェントスキルの状態を確認できませんでした。",
+        "retry": "再試行",
         "installedToast": "{{agent}} にスキルをインストールしました",
         "updatedToast": "{{agent}} のスキルを更新しました",
         "removedToast": "{{agent}} からスキルを削除しました",
@@ -5764,8 +5771,9 @@
           "permission": "エージェントのスキルフォルダに書き込めませんでした（権限エラー）。",
           "noSpace": "ディスクの空き容量が不足しているためスキルをインストールできませんでした。",
           "symlink": "シンボリックリンクされたスキルファイルまたはフォルダの変更は拒否されました。",
+          "invalidTarget": "そのパスにファイル以外の項目が存在するため、スキルを変更できませんでした。",
           "unavailable": "同梱のスキルファイルがこのビルドに含まれていません。",
-          "unknown": "エージェントスキルを更新できませんでした。もう一度お試しください。"
+          "unknown": "エージェントスキルの操作を完了できませんでした。もう一度お試しください。"
         }
       }
     },

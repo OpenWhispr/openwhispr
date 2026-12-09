@@ -10130,7 +10130,10 @@ class IPCHandlers {
       shell,
       broadcast: broadcastToWindows,
     });
-    registerAgentSkillsIpc({ ipcMain });
+    registerAgentSkillsIpc({
+      ipcMain,
+      isAuthorizedSender: (event) => isFromWindow(event, this.windowManager?.controlPanelWindow),
+    });
     const { createEnterpriseAudioCredentials } = require("./enterpriseAudioCredentials");
     const {
       createEnterpriseAudioTransport,

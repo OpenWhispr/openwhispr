@@ -5825,11 +5825,18 @@
         "status": {
           "installed": "Instalada",
           "updateAvailable": "Actualización disponible",
-          "notInstalled": "No instalada"
+          "notInstalled": "No instalada",
+          "symlink": "Gestionada por enlace simbólico",
+          "invalid": "Ruta no compatible"
         },
         "install": "Instalar",
         "update": "Actualizar",
         "remove": "Quitar",
+        "installAria": "Instalar skill para {{agent}}",
+        "updateAria": "Actualizar skill para {{agent}}",
+        "removeAria": "Quitar skill de {{agent}}",
+        "loadError": "No se pudo comprobar el estado de las skills del agente.",
+        "retry": "Reintentar",
         "installedToast": "Skill instalada para {{agent}}",
         "updatedToast": "Skill actualizada para {{agent}}",
         "removedToast": "Skill quitada de {{agent}}",
@@ -5840,8 +5847,9 @@
           "permission": "No se pudo escribir en la carpeta de skills del agente (permiso denegado).",
           "noSpace": "No se pudo instalar la skill porque el disco está lleno.",
           "symlink": "Se rechazó modificar un archivo o carpeta de skill con enlace simbólico.",
+          "invalidTarget": "No se pudo modificar la skill porque existe una entrada que no es un archivo en esa ruta.",
           "unavailable": "El archivo de skill incluido no está disponible en esta compilación.",
-          "unknown": "No se pudo actualizar la skill del agente. Inténtalo de nuevo."
+          "unknown": "No se pudo completar el cambio en la skill del agente. Inténtalo de nuevo."
         }
       }
     },

@@ -6117,11 +6117,18 @@
         "status": {
           "installed": "Installed",
           "updateAvailable": "Update available",
-          "notInstalled": "Not installed"
+          "notInstalled": "Not installed",
+          "symlink": "Managed via symlink",
+          "invalid": "Unsupported path"
         },
         "install": "Install",
         "update": "Update",
         "remove": "Remove",
+        "installAria": "Install skill for {{agent}}",
+        "updateAria": "Update skill for {{agent}}",
+        "removeAria": "Remove skill from {{agent}}",
+        "loadError": "Couldn't check agent skill status.",
+        "retry": "Retry",
         "installedToast": "Installed skill for {{agent}}",
         "updatedToast": "Updated skill for {{agent}}",
         "removedToast": "Removed skill from {{agent}}",
@@ -6132,8 +6139,9 @@
           "permission": "Couldn't write to the agent skill folder (permission denied).",
           "noSpace": "Couldn't install the skill because the disk is full.",
           "symlink": "Refused to modify a symlinked skill file or folder.",
+          "invalidTarget": "Couldn't modify the skill because a non-file entry exists at that path.",
           "unavailable": "The bundled skill file isn't available in this build.",
-          "unknown": "Couldn't update the agent skill. Try again."
+          "unknown": "Couldn't complete the agent skill change. Try again."
         }
       }
     },
