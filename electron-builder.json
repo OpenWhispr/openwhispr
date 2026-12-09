@@ -154,6 +154,11 @@
     {
       "from": "resources/mediaremote-adapter/LICENSE",
       "to": "bin/mediaremote-adapter.LICENSE"
+    },
+    {
+      "from": "agent-skills",
+      "to": "agent-skills",
+      "filter": ["*/SKILL.md"]
     }
   ],
   "mac": {

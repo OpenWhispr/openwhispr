@@ -5730,6 +5730,43 @@
         "label": "云端",
         "description": "使用 API 密钥在多台设备之间同步。",
         "proRequired": "升级到付费计划以在云端模式下使用 CLI。"
+      },
+      "pathStatus": {
+        "found": "已在 PATH 中",
+        "notFound": "未在 PATH 中",
+        "refresh": "刷新 CLI 和技能状态"
+      },
+      "nodeRequirement": "需要 Node.js 20 或更高版本。如果安装后找不到 openwhispr，请将 npm 全局 bin 目录添加到 PATH。",
+      "agentSkill": {
+        "label": "Agent 技能",
+        "skillToggleLabel": "选择要安装的技能",
+        "skills": {
+          "cli": "CLI 技能",
+          "api": "API 技能"
+        },
+        "cliDescription": "安装 OpenWhispr CLI 技能，让编程代理了解如何在本地或云端读取和管理你的笔记。",
+        "apiDescription": "为直接调用 HTTP REST API 或远程 MCP 服务器的代理安装 OpenWhispr API 技能。",
+        "status": {
+          "installed": "已安装",
+          "updateAvailable": "可更新",
+          "notInstalled": "未安装"
+        },
+        "install": "安装",
+        "update": "更新",
+        "remove": "移除",
+        "installedToast": "已为 {{agent}} 安装技能",
+        "updatedToast": "已为 {{agent}} 更新技能",
+        "removedToast": "已从 {{agent}} 移除技能",
+        "overwriteTitle": "替换 {{agent}} 的现有技能？",
+        "overwriteDescription": "在 {{path}} 中发现了与内置版本不同的现有 SKILL.md。是否替换？",
+        "overwriteConfirm": "替换",
+        "errors": {
+          "permission": "无法写入代理技能目录（权限不足）。",
+          "noSpace": "磁盘空间不足，无法安装技能。",
+          "symlink": "已拒绝修改符号链接指向的技能文件或目录。",
+          "unavailable": "此构建版本中不包含内置技能文件。",
+          "unknown": "无法更新代理技能，请重试。"
+        }
       }
     },
     "plan": {

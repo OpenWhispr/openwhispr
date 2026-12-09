@@ -72,6 +72,51 @@ import type { ChineseScriptTarget } from "../utils/chineseScript";
 
 export type { SharedDictionarySnapshot } from "./sharedDictionary";
 
+export type AgentSkillId = "openwhispr-cli" | "openwhispr-api";
+
+export type AgentSkillAgentId = "claude-code" | "codex" | "opencode" | "pi";
+
+export type AgentSkillInstallState = "not_installed" | "installed" | "outdated";
+
+export interface AgentSkillTargetStatus {
+  state: AgentSkillInstallState;
+  displayPath: string;
+  legacy: boolean;
+}
+
+export interface AgentSkillAgentStatus {
+  id: AgentSkillAgentId;
+  name: string;
+  detected: boolean;
+  statuses: Record<AgentSkillId, AgentSkillTargetStatus>;
+}
+
+export interface AgentSkillsStatusResult {
+  cli: {
+    onPath: boolean;
+    resolvedPath: string | null;
+  };
+  skills: Record<AgentSkillId, { available: boolean }>;
+  agents: AgentSkillAgentStatus[];
+}
+
+export type AgentSkillActionError =
+  | "invalid"
+  | "unavailable"
+  | "exists"
+  | "symlink"
+  | "permission"
+  | "noSpace"
+  | "unknown";
+
+export interface AgentSkillActionResult {
+  ok: boolean;
+  status?: AgentSkillTargetStatus;
+  removed?: boolean;
+  error?: AgentSkillActionError;
+  displayPath?: string;
+}
+
 export type LocalTranscriptionProvider = "whisper" | "nvidia" | "cohere";
 
 export interface MainWindowInputRegion {
@@ -2243,6 +2288,16 @@ declare global {
         versionId: string
       ) => Promise<{ ok: true } | { ok: false; error: SkillWriteError } | SkillInvalidRequest>;
       onSkillsChanged?: (callback: () => void) => () => void;
+      agentSkillsStatus?: () => Promise<AgentSkillsStatusResult>;
+      agentSkillsInstall?: (
+        agentId: AgentSkillAgentId,
+        skillId: AgentSkillId,
+        options?: { overwrite?: boolean }
+      ) => Promise<AgentSkillActionResult>;
+      agentSkillsRemove?: (
+        agentId: AgentSkillAgentId,
+        skillId: AgentSkillId
+      ) => Promise<AgentSkillActionResult>;
       setAutoLearnEnabled?: (enabled: boolean) => void;
       onCorrectionsLearned?: (callback: (words: string[]) => void) => () => void;
       undoLearnedCorrections?: (words: string[]) => Promise<{ success: boolean }>;

@@ -6098,6 +6098,43 @@
         "label": "Cloud",
         "description": "Synchronisiere geräteübergreifend mit deinem API-Key.",
         "proRequired": "Upgrade auf einen kostenpflichtigen Plan, um die CLI im Cloud-Modus zu nutzen."
+      },
+      "pathStatus": {
+        "found": "Im PATH",
+        "notFound": "Nicht im PATH",
+        "refresh": "CLI- und Skill-Status aktualisieren"
+      },
+      "nodeRequirement": "Erfordert Node.js 20 oder neuer. Falls openwhispr nach der Installation nicht gefunden wird, füge deinen globalen npm-bin-Ordner zu PATH hinzu.",
+      "agentSkill": {
+        "label": "Agent-Skill",
+        "skillToggleLabel": "Skill zum Installieren wählen",
+        "skills": {
+          "cli": "CLI-Skill",
+          "api": "API-Skill"
+        },
+        "cliDescription": "Installiere den OpenWhispr-CLI-Skill, damit dein Coding-Agent deine Notizen lokal oder in der Cloud lesen und verwalten kann.",
+        "apiDescription": "Installiere den OpenWhispr-API-Skill für Agents, die die HTTP-REST-API oder den Remote-MCP-Server direkt aufrufen.",
+        "status": {
+          "installed": "Installiert",
+          "updateAvailable": "Update verfügbar",
+          "notInstalled": "Nicht installiert"
+        },
+        "install": "Installieren",
+        "update": "Aktualisieren",
+        "remove": "Entfernen",
+        "installedToast": "Skill für {{agent}} installiert",
+        "updatedToast": "Skill für {{agent}} aktualisiert",
+        "removedToast": "Skill aus {{agent}} entfernt",
+        "overwriteTitle": "Vorhandenen Skill für {{agent}} ersetzen?",
+        "overwriteDescription": "In {{path}} wurde eine vorhandene SKILL.md gefunden, die sich von der mitgelieferten Version unterscheidet. Ersetzen?",
+        "overwriteConfirm": "Ersetzen",
+        "errors": {
+          "permission": "Schreiben in den Agent-Skill-Ordner fehlgeschlagen (Zugriff verweigert).",
+          "noSpace": "Skill konnte nicht installiert werden, da die Festplatte voll ist.",
+          "symlink": "Ändern einer symbolisch verknüpften Skill-Datei oder eines Ordners abgelehnt.",
+          "unavailable": "Die mitgelieferte Skill-Datei ist in diesem Build nicht verfügbar.",
+          "unknown": "Agent-Skill konnte nicht aktualisiert werden. Bitte erneut versuchen."
+        }
       }
     },
     "plan": {

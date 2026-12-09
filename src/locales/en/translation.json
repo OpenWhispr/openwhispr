@@ -6098,6 +6098,43 @@
         "label": "Cloud",
         "description": "Sync across machines using your API key.",
         "proRequired": "Upgrade to a paid plan to use the CLI in cloud mode."
+      },
+      "pathStatus": {
+        "found": "On PATH",
+        "notFound": "Not on PATH",
+        "refresh": "Refresh CLI and skill status"
+      },
+      "nodeRequirement": "Requires Node.js 20 or later. If openwhispr is not found after installing, add your npm global bin folder to PATH.",
+      "agentSkill": {
+        "label": "Agent skill",
+        "skillToggleLabel": "Choose skill to install",
+        "skills": {
+          "cli": "CLI skill",
+          "api": "API skill"
+        },
+        "cliDescription": "Install the OpenWhispr CLI skill so your coding agent knows how to read and manage your notes locally or in the cloud.",
+        "apiDescription": "Install the OpenWhispr API skill for agents that call the HTTP REST API or remote MCP server directly.",
+        "status": {
+          "installed": "Installed",
+          "updateAvailable": "Update available",
+          "notInstalled": "Not installed"
+        },
+        "install": "Install",
+        "update": "Update",
+        "remove": "Remove",
+        "installedToast": "Installed skill for {{agent}}",
+        "updatedToast": "Updated skill for {{agent}}",
+        "removedToast": "Removed skill from {{agent}}",
+        "overwriteTitle": "Replace existing skill for {{agent}}?",
+        "overwriteDescription": "An existing SKILL.md was found in {{path}} that differs from the bundled version. Replace it?",
+        "overwriteConfirm": "Replace",
+        "errors": {
+          "permission": "Couldn't write to the agent skill folder (permission denied).",
+          "noSpace": "Couldn't install the skill because the disk is full.",
+          "symlink": "Refused to modify a symlinked skill file or folder.",
+          "unavailable": "The bundled skill file isn't available in this build.",
+          "unknown": "Couldn't update the agent skill. Try again."
+        }
       }
     },
     "plan": {

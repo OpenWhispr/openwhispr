@@ -5754,6 +5754,43 @@
         "label": "Cloud",
         "description": "Sincronizza tra dispositivi usando la tua chiave API.",
         "proRequired": "Passa a un piano a pagamento per usare la CLI in modalità cloud."
+      },
+      "pathStatus": {
+        "found": "Nel PATH",
+        "notFound": "Non nel PATH",
+        "refresh": "Aggiorna stato CLI e skill"
+      },
+      "nodeRequirement": "Richiede Node.js 20 o successivo. Se openwhispr non viene trovato dopo l'installazione, aggiungi la cartella bin globale di npm al PATH.",
+      "agentSkill": {
+        "label": "Skill per agenti",
+        "skillToggleLabel": "Scegli la skill da installare",
+        "skills": {
+          "cli": "Skill CLI",
+          "api": "Skill API"
+        },
+        "cliDescription": "Installa la skill CLI di OpenWhispr così il tuo agente di coding sa leggere e gestire le tue note in locale o nel cloud.",
+        "apiDescription": "Installa la skill API di OpenWhispr per agenti che chiamano direttamente l'API REST HTTP o il server MCP remoto.",
+        "status": {
+          "installed": "Installata",
+          "updateAvailable": "Aggiornamento disponibile",
+          "notInstalled": "Non installata"
+        },
+        "install": "Installa",
+        "update": "Aggiorna",
+        "remove": "Rimuovi",
+        "installedToast": "Skill installata per {{agent}}",
+        "updatedToast": "Skill aggiornata per {{agent}}",
+        "removedToast": "Skill rimossa da {{agent}}",
+        "overwriteTitle": "Sostituire la skill esistente per {{agent}}?",
+        "overwriteDescription": "In {{path}} è stato trovato un file SKILL.md diverso dalla versione inclusa. Sostituirlo?",
+        "overwriteConfirm": "Sostituisci",
+        "errors": {
+          "permission": "Impossibile scrivere nella cartella delle skill dell'agente (permesso negato).",
+          "noSpace": "Impossibile installare la skill perché il disco è pieno.",
+          "symlink": "Modifica rifiutata per un file o una cartella skill con collegamento simbolico.",
+          "unavailable": "Il file skill incluso non è disponibile in questa build.",
+          "unknown": "Impossibile aggiornare la skill dell'agente. Riprova."
+        }
       }
     },
     "plan": {

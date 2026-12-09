@@ -5730,6 +5730,43 @@
         "label": "クラウド",
         "description": "API キーを使ってデバイス間で同期します。",
         "proRequired": "クラウドモードで CLI を利用するには有料プランへのアップグレードが必要です。"
+      },
+      "pathStatus": {
+        "found": "PATH にあり",
+        "notFound": "PATH に未登録",
+        "refresh": "CLI とスキルの状態を更新"
+      },
+      "nodeRequirement": "Node.js 20 以降が必要です。インストール後に openwhispr が見つからない場合は、npm のグローバル bin フォルダを PATH に追加してください。",
+      "agentSkill": {
+        "label": "エージェントスキル",
+        "skillToggleLabel": "インストールするスキルを選択",
+        "skills": {
+          "cli": "CLI スキル",
+          "api": "API スキル"
+        },
+        "cliDescription": "OpenWhispr CLI スキルをインストールすると、コーディングエージェントがローカルやクラウドのノートを読み書きできるようになります。",
+        "apiDescription": "HTTP REST API やリモート MCP サーバーを直接呼び出すエージェント向けに OpenWhispr API スキルをインストールします。",
+        "status": {
+          "installed": "インストール済み",
+          "updateAvailable": "更新あり",
+          "notInstalled": "未インストール"
+        },
+        "install": "インストール",
+        "update": "更新",
+        "remove": "削除",
+        "installedToast": "{{agent}} にスキルをインストールしました",
+        "updatedToast": "{{agent}} のスキルを更新しました",
+        "removedToast": "{{agent}} からスキルを削除しました",
+        "overwriteTitle": "{{agent}} の既存スキルを置き換えますか？",
+        "overwriteDescription": "{{path}} に同梱版と異なる SKILL.md が見つかりました。置き換えますか？",
+        "overwriteConfirm": "置き換える",
+        "errors": {
+          "permission": "エージェントのスキルフォルダに書き込めませんでした（権限エラー）。",
+          "noSpace": "ディスクの空き容量が不足しているためスキルをインストールできませんでした。",
+          "symlink": "シンボリックリンクされたスキルファイルまたはフォルダの変更は拒否されました。",
+          "unavailable": "同梱のスキルファイルがこのビルドに含まれていません。",
+          "unknown": "エージェントスキルを更新できませんでした。もう一度お試しください。"
+        }
       }
     },
     "plan": {

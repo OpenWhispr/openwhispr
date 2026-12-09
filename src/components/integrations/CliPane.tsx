@@ -1,10 +1,13 @@
-import type { ReactElement } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
+import { Check, RefreshCw } from "../icons";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { CopyableCommand } from "../ui/CopyableCommand";
 import { SectionLabel, SettingsPanel, SettingsPanelRow } from "../ui/SettingsSection";
 import type { ApiAccessRestriction } from "../../stores/policyRules";
+import type { AgentSkillsStatusResult } from "../../types/electron";
+import { AgentSkillsSection } from "./AgentSkillsSection";
 import { ApiAccessNotice } from "./ApiAccessNotice";
 import { IntegrationsPane } from "./IntegrationsPane";
 
@@ -23,6 +26,48 @@ interface CliPaneProps {
 
 export function CliPane({ title, isPaid, onUpgrade, apiRestriction }: CliPaneProps): ReactElement {
   const { t } = useTranslation();
+  const [status, setStatus] = useState<AgentSkillsStatusResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const requestIdRef = useRef(0);
+
+  const loadStatus = useCallback(async (isRefresh = false): Promise<void> => {
+    const fetchStatus = window.electronAPI?.agentSkillsStatus;
+    if (!fetchStatus) return;
+
+    const requestId = ++requestIdRef.current;
+    if (isRefresh) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
+
+    try {
+      const next = await fetchStatus();
+      if (requestId === requestIdRef.current) {
+        setStatus(next);
+      }
+    } catch {
+      // Leave previous status intact on transient failure.
+    } finally {
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStatus(false);
+    const onFocus = () => {
+      void loadStatus(true);
+    };
+    window.addEventListener?.("focus", onFocus);
+    return () => {
+      requestIdRef.current += 1;
+      window.removeEventListener?.("focus", onFocus);
+    };
+  }, [loadStatus]);
 
   return (
     <IntegrationsPane
@@ -31,9 +76,44 @@ export function CliPane({ title, isPaid, onUpgrade, apiRestriction }: CliPanePro
       docsUrl={CLI_DOCS_URL}
     >
       <div>
-        <SectionLabel>{t("integrations.cli.installLabel")}</SectionLabel>
+        <div className="flex items-center justify-between gap-2">
+          <SectionLabel>{t("integrations.cli.installLabel")}</SectionLabel>
+          {status && (
+            <div className="flex items-center gap-1.5 mb-2">
+              {status.cli.onPath ? (
+                <Badge
+                  variant="outline"
+                  className="text-[10px] px-1.5 py-0 font-normal text-emerald-700 dark:text-emerald-400 border-emerald-500/30 bg-emerald-500/5 gap-1"
+                >
+                  <Check className="h-2.5 w-2.5" />
+                  {t("integrations.cli.pathStatus.found")}
+                </Badge>
+              ) : (
+                <Badge variant="outline" className="text-[10px] px-1.5 py-0 font-normal">
+                  {t("integrations.cli.pathStatus.notFound")}
+                </Badge>
+              )}
+              <button
+                type="button"
+                aria-label={t("integrations.cli.pathStatus.refresh")}
+                onClick={() => void loadStatus(true)}
+                disabled={refreshing}
+                className="inline-flex h-5 w-5 items-center justify-center rounded text-secondary hover:text-primary hover:bg-muted/60 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
+              </button>
+            </div>
+          )}
+        </div>
         <CopyableCommand command={INSTALL_CMD} />
+        {status && !status.cli.onPath && (
+          <p className="text-[11px] text-secondary/75 mt-1.5 ps-1 leading-relaxed">
+            {t("integrations.cli.nodeRequirement")}
+          </p>
+        )}
       </div>
+
+      <AgentSkillsSection status={status} loading={loading} onRefresh={() => loadStatus(true)} />
 
       <div className="grid gap-3 @min-[56rem]:grid-cols-2">
         <SettingsPanel>
