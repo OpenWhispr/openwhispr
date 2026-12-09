@@ -994,6 +994,7 @@
     "customInUseHint": "Votre endpoint personnalisé est toujours utilisé. Choisissez un modèle pour passer à {{provider}}.",
     "customProvider": "Personnalisé",
     "providerUnavailable": "{{provider}} ne peut pas être utilisé ici. Choisissez un modèle pour changer de fournisseur.",
+    "languageUnsupported": "Ne prend pas en charge {{languages}}",
     "fallback": {
       "whisperModelDescription": "Modèle",
       "parakeetModelDescription": "Modèle NVIDIA Parakeet"

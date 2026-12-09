@@ -994,6 +994,7 @@
     "customInUseHint": "当前仍在使用你的自定义端点。选择一个模型即可切换到 {{provider}}。",
     "customProvider": "自定义",
     "providerUnavailable": "此处无法使用 {{provider}}。选择一个模型即可切换服务商。",
+    "languageUnsupported": "不支持{{languages}}",
     "fallback": {
       "whisperModelDescription": "模型",
       "parakeetModelDescription": "NVIDIA Parakeet 模型"
