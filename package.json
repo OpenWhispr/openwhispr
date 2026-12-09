@@ -113,7 +113,7 @@
     "autoprefixer": "^10.5.0",
     "concurrently": "^10.0.3",
     "cross-env": "^10.0.0",
-    "electron": "^43.8.3",
+    "electron": "^45.6.1",
     "electron-builder": "^26.4.0",
     "emojibase-data": "^17.0.0",
     "eslint": "^10.7.0",
