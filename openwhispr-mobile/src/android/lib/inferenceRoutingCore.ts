@@ -181,7 +181,10 @@ export function createInferenceRouting(routingPolicy?: InferenceRoutingPolicy) {
               (cleanupMode === 'openwhispr' && cloudAccess !== 'account')))
       ) {
         result[routeKey] = { mode: 'local', scope };
-      } else if (!selection && provider === 'byok') {
+      } else if (!selection && provider === 'byok' && activeMode === 'providers') {
+        // A key Default leaves a text task with nothing saved waiting for a provider, and
+        // Processing shows it Skipped. Under any other Default it runs where Processing shows it
+        // (OpenWhispr Cloud, below), whoever transcribed (I-65-5, Josh 8 Dec).
         result[errorKey] =
           `Choose ${scope === 'agent' ? 'a voice assistant' : 'a cleanup'} provider in AI Models. Your raw transcript is saved.`;
       } else if (selection?.mode === 'providers') {

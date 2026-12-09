@@ -94,17 +94,20 @@ export function TaskChip({
 }
 
 /** A task's chip as a place shows it: Meetings is Live everywhere but on device (After). */
-export function taskChip(t: FableT, task: SheetTask, place: Place) {
+export function taskChip(t: FableT, task: SheetTask, place: Place, skipped = false) {
   return {
     label: t(TASK_TITLE[task]),
     icon: TASK_ICON[task],
-    tag:
-      task === 'meeting'
+    tag: skipped
+      ? { label: t('skipped'), neutral: true }
+      : task === 'meeting'
         ? place === 'device'
           ? { label: t('after'), neutral: true }
           : { label: t('live') }
         : undefined,
-    accessibilityLabel: chipLabel(t, task, place),
+    accessibilityLabel: skipped
+      ? `${chipLabel(t, task, place)}, ${t('skipped')}`
+      : chipLabel(t, task, place),
   };
 }
 

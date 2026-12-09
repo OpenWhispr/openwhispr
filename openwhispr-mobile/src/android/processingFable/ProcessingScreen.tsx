@@ -157,7 +157,7 @@ export default function ProcessingScreen() {
       {items.map((item) => (
         <TaskChip
           key={item.task}
-          {...taskChip(t, item.task, item.place)}
+          {...taskChip(t, item.task, item.place, item.skipped)}
           onPress={() => setTask(item.task)}
         />
       ))}
@@ -167,8 +167,11 @@ export default function ProcessingScreen() {
   const cloud = on('cloud');
   const device = on('device');
   const keyed = on('key');
-  const count = (items: unknown[]) =>
-    items.length ? t('taskCount', { count: items.length }) : undefined;
+  // A skipped task's chip sits in the Cloud card but doesn't run there.
+  const count = (items: typeof placements) => {
+    const running = items.filter((item) => !item.skipped).length;
+    return running ? t('taskCount', { count: running }) : undefined;
+  };
 
   return (
     <SettingsPage title={t('processing')}>
