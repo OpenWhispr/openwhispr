@@ -297,8 +297,8 @@ func isChatContainerLabel(_ label: String) -> Bool {
 func collectNodes(
     from root: AXUIElement,
     excludingSubtree excluded: AXUIElement? = nil,
-    maxNodes: Int = 2800,
-    maxDepth: Int = 18
+    maxNodes: Int = 3500,
+    maxDepth: Int = 28
 ) -> [AXNode] {
     var result: [AXNode] = []
     result.reserveCapacity(256)
@@ -385,17 +385,26 @@ func findRunningTargets(for client: ClientKind) -> [RunningTarget] {
 }
 
 func appWindows(for target: RunningTarget, client: ClientKind) -> [AXUIElement] {
+    // Wake Chromium/CEF accessibility trees for Teams and Zoom Workplace 6.x chat webviews.
+    AXUIElementSetAttributeValue(target.axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     var windows = (axCopyValue(target.axApp, kAXWindowsAttribute) as? [AXUIElement]) ?? []
-    if client == .teams {
-        // Teams (WebView/Electron) may keep its AX tree dormant until requested.
-        let needsWake = windows.isEmpty || windows.allSatisfy { axChildren($0).isEmpty }
-        if needsWake {
-            AXUIElementSetAttributeValue(target.axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-            usleep(180_000)
-            windows = (axCopyValue(target.axApp, kAXWindowsAttribute) as? [AXUIElement]) ?? windows
-        }
+    if windows.isEmpty || windows.allSatisfy({ axChildren($0).isEmpty }) {
+        usleep(250_000)
+        windows = (axCopyValue(target.axApp, kAXWindowsAttribute) as? [AXUIElement]) ?? windows
     }
     return windows
+}
+
+func wakeEmbeddedWebViewsIfNeeded(_ target: RunningTarget, window: AXUIElement, nodes: [AXNode], client: ClientKind) -> [AXNode] {
+    let hasEmptyWebArea = nodes.contains { $0.role == "AXWebArea" && axChildren($0.element).isEmpty }
+    // New Microsoft Teams on macOS embeds WebKit/WebView2 whose DOM stays hidden
+    // behind ~11 AppKit shell nodes until AXEnhancedUserInterface is enabled.
+    let teamsShellOnly = client == .teams && nodes.count <= 25
+    guard hasEmptyWebArea || teamsShellOnly else { return nodes }
+    AXUIElementSetAttributeValue(target.axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    AXUIElementSetAttributeValue(target.axApp, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+    usleep(350_000)
+    return collectNodes(from: window)
 }
 
 enum WindowState {
@@ -469,6 +478,26 @@ func classifyZoomWindow(_ title: String, nodes: [AXNode]) -> WindowState {
     if normTitle.contains("zoom meeting") && callControlSignals >= 2 {
         return .joined
     }
+    // Zoom Workplace 6.x auto-hides the bottom toolbar after a few seconds of
+    // inactivity, removing Mute/End/Participants from the AX tree while keeping
+    // the "Zoom Meeting" title, disabled window Close button, and in-meeting chrome.
+    let hasDisabledCloseButton = nodes.contains { $0.subrole == "AXCloseButton" && !$0.enabled }
+    let hasInMeetingChrome = nodes.contains {
+        containsAny($0.label, [
+            "meeting chat tab control",
+            "chat list",
+            "message everyone",
+            "who can see your messages",
+            "upgrade to zoom pro",
+            "meetingtopbarinfobutton",
+            "open meeting security",
+        ])
+    }
+    if (normTitle == "zoom meeting" || normTitle.contains("zoom meeting"))
+        && !isWaitingRoom
+        && (hasDisabledCloseButton || hasInMeetingChrome) {
+        return .joined
+    }
     return .other
 }
 
@@ -524,7 +553,10 @@ func inspectClient(_ client: ClientKind, meetingId: String?, title: String?) -> 
     for target in targets {
         for window in appWindows(for: target, client: client) {
             let winTitle = axString(window, kAXTitleAttribute)
-            let nodes = collectNodes(from: window)
+            var nodes = collectNodes(from: window)
+            if client == .teams {
+                nodes = wakeEmbeddedWebViewsIfNeeded(target, window: window, nodes: nodes, client: .teams)
+            }
             let state: WindowState = (client == .zoom)
                 ? classifyZoomWindow(winTitle, nodes: nodes)
                 : classifyTeamsWindow(winTitle, nodes: nodes)
@@ -620,11 +652,15 @@ func findChatToggleButton(in nodes: [AXNode], client: ClientKind) -> AXNode? {
     return nodes.first { node in
         guard isInteractiveButton(node) else { return false }
         let label = node.label
-        if containsAny(label, ["save chat", "more chat", "chat settings", "close chat", "pop out", "leave chat"]) {
+        if containsAny(label, [
+            "save chat", "more chat", "chat settings", "chat options",
+            "close chat", "hide chat", "pop out", "leave chat", "ai chat",
+        ]) {
             return false
         }
         if label == "chat" || label == "meeting chat" || label == "open chat" || label == "show chat"
             || label == "show conversation" || label == "open meeting chat"
+            || label.contains("open chat panel")
             || label.hasPrefix("chat,") || label.hasPrefix("chat ") {
             return true
         }
@@ -699,27 +735,53 @@ func findZoomRecipientSelector(in nodes: [AXNode]) -> AXNode? {
     }
 }
 
+func findZoomEveryoneTab(in nodes: [AXNode]) -> AXNode? {
+    return nodes.first { node in
+        guard node.inChatSubtree,
+              ["AXUnknown", "AXRadioButton", "AXButton"].contains(node.role) else {
+            return false
+        }
+        let text = normalizeText(node.label + " " + node.value)
+        return (text == "everyone" || text.hasPrefix("everyone,") || text.hasPrefix("everyone "))
+            && isPublicEveryoneLabel(text)
+    }
+}
+
 func ensureZoomPublicDestination(
     root: AXUIElement,
     nodes: [AXNode],
     composer: AXNode
 ) -> (ok: Bool, reason: String?) {
-    // First check composer placeholder/label directly for DM / host-only / waiting-room hints.
     let composerHint = normalizeText(composer.label + " " + composer.placeholder)
-    if isPrivateOrRestrictedRecipient(composerHint) {
-        // Only allow if we can switch via recipient selector below.
+
+    // Zoom Workplace 6.x uses tabs in the meeting chat panel ("everyone, selected, 1 of 2"
+    // vs DM tabs where composer says "message <person>").
+    if let everyoneTab = findZoomEveryoneTab(in: nodes) {
+        let tabText = normalizeText(everyoneTab.label + " " + everyoneTab.value)
+        if tabText.contains("selected") && isPublicEveryoneLabel(composerHint) {
+            return (true, nil)
+        }
+        if everyoneTab.enabled {
+            AXUIElementPerformAction(everyoneTab.element, kAXPressAction as CFString)
+            usleep(250_000)
+            let updatedNodes = collectNodes(from: root, maxNodes: 2000, maxDepth: 16)
+            if let refreshedComposer = findChatComposer(in: updatedNodes, client: .zoom) {
+                let refreshedHint = normalizeText(refreshedComposer.label + " " + refreshedComposer.placeholder)
+                if isPublicEveryoneLabel(refreshedHint) {
+                    return (true, nil)
+                }
+            }
+        }
+        return (false, "private_chat_only")
     }
 
     guard let selector = findZoomRecipientSelector(in: nodes) else {
         if isPrivateOrRestrictedRecipient(composerHint) {
             return (false, "private_chat_only")
         }
-        // If composer explicitly says "message everyone" / "everyone", we're verified public.
         if isPublicEveryoneLabel(composerHint) {
             return (true, nil)
         }
-        // Zoom requires verifying public Everyone destination; if neither selector nor
-        // composer confirms Everyone, check for a static "To: Everyone" label in chat pane.
         let hasPublicLabel = nodes.contains { node in
             node.role == "AXStaticText" && isPublicEveryoneLabel(node.label + " " + node.value)
         }
@@ -808,7 +870,7 @@ func countNoticeOccurrences(
     excludingComposer composer: AXUIElement,
     normalizedNotice: String
 ) -> (count: Int, hasSendFailure: Bool) {
-    let nodes = collectNodes(from: root, excludingSubtree: composer, maxNodes: 3000, maxDepth: 20)
+    let nodes = collectNodes(from: root, excludingSubtree: composer, maxNodes: 3500, maxDepth: 28)
     var count = 0
     var hasSendFailure = false
 
@@ -1025,7 +1087,7 @@ guard let meeting = inspection.joined.first else {
 
 // Resolve chat container (in-window chat pane or Zoom's popped-out chat window).
 var chatRoot: AXUIElement = meeting.window
-var chatNodes: [AXNode] = meeting.nodes
+var chatNodes: [AXNode] = wakeEmbeddedWebViewsIfNeeded(meeting.target, window: meeting.window, nodes: meeting.nodes, client: client)
 var composer: AXNode? = findChatComposer(in: chatNodes, client: client)
 
 if composer == nil, client == .zoom, inspection.chatPopouts.count == 1 {
@@ -1054,13 +1116,20 @@ if composer == nil {
     }
 
     if composer == nil {
-        guard let button = chatButton else {
+        if let button = chatButton {
+            if !button.enabled {
+                emitFallback(client: client, reason: "chat_disabled")
+            }
+            AXUIElementPerformAction(button.element, kAXPressAction as CFString)
+        } else if client == .zoom && CGPreflightPostEventAccess() {
+            // Zoom's bottom toolbar can stay auto-hidden when inactive; Shift+Cmd+H opens chat.
+            touchedFocus = true
+            meeting.target.app.activate(options: [.activateIgnoringOtherApps])
+            usleep(150_000)
+            sendKey(keyCode: CGKeyCode(kVK_ANSI_H), flags: [.maskCommand, .maskShift])
+        } else {
             emitFallback(client: client, reason: "chat_unavailable", detail: "chat_button_not_found")
         }
-        if !button.enabled {
-            emitFallback(client: client, reason: "chat_disabled")
-        }
-        AXUIElementPerformAction(button.element, kAXPressAction as CFString)
 
         let openDeadline = Date().addingTimeInterval(2.0)
         while Date() < openDeadline {
@@ -1088,7 +1157,7 @@ if composer == nil {
     }
 }
 
-guard let resolvedComposer = composer else {
+guard var resolvedComposer = composer else {
     if detectChatDisabled(in: chatNodes) {
         emitFallback(client: client, reason: "chat_disabled")
     }
@@ -1106,6 +1175,9 @@ if client == .zoom {
         emitFallback(client: client, reason: destCheck.reason ?? "private_chat_only")
     }
     chatNodes = collectNodes(from: chatRoot)
+    if let refreshed = findChatComposer(in: chatNodes, client: .zoom) {
+        resolvedComposer = refreshed
+    }
 }
 
 // Never clobber an unsent user draft.

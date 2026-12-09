@@ -32,7 +32,7 @@
 #include <uiautomation.h>
 
 #define MAX_WINDOWS 64
-#define MAX_NODES 2400
+#define MAX_NODES 3500
 #define MAX_TEXT 1024
 #define MAX_NOTICE_BYTES 4096
 
@@ -244,7 +244,7 @@ static void collect_uia_subtree(
     BOOL inExcluded,
     NodeList *out
 ) {
-    if (!el || depth > 18 || out->count >= MAX_NODES) return;
+    if (!el || depth > 28 || out->count >= MAX_NODES) return;
 
     BOOL nowExcluded = inExcluded || elements_same(uia, el, excluded);
 
@@ -412,17 +412,19 @@ static UiaNode *find_composer(const NodeList *nodes, ClientKind client) {
 
 static UiaNode *find_chat_button(const NodeList *nodes, ClientKind client) {
     static const wchar_t *const EXCLUDE[] = {
-        L"save chat", L"more chat", L"chat settings", L"close chat", L"pop out", L"leave chat", L"new chat"
+        L"save chat", L"more chat", L"chat settings", L"chat options",
+        L"close chat", L"hide chat", L"pop out", L"leave chat", L"new chat", L"ai chat"
     };
     for (int i = 0; i < nodes->count; i++) {
         UiaNode *n = &nodes->items[i];
         if (!is_button_type(n->controlType)) continue;
-        if (contains_any(n->normLabel, EXCLUDE, 7)) continue;
+        if (contains_any(n->normLabel, EXCLUDE, 10)) continue;
         if (wcscmp(n->normLabel, L"chat") == 0 ||
             wcscmp(n->normLabel, L"meeting chat") == 0 ||
             wcscmp(n->normLabel, L"open chat") == 0 ||
             wcscmp(n->normLabel, L"show chat") == 0 ||
             wcscmp(n->normLabel, L"show conversation") == 0 ||
+            wcsstr(n->normLabel, L"open chat panel") != NULL ||
             wcsncmp(n->normLabel, L"chat ", 5) == 0 ||
             wcsncmp(n->normLabel, L"chat,", 5) == 0) {
             return n;
@@ -472,9 +474,14 @@ static WindowState classify_window(const wchar_t *title, const NodeList *nodes, 
 
     int hasLeave = 0;
     int isLobby = 0;
+    int hasZoomChrome = 0;
     int signals = 0;
     int sigMute = 0, sigPeople = 0, sigChatOrShare = 0;
 
+    static const wchar_t *const ZOOM_CHROME[] = {
+        L"meeting chat tab control", L"chat list", L"message everyone",
+        L"who can see your messages", L"upgrade to zoom pro", L"open meeting security"
+    };
     static const wchar_t *const ZOOM_LEAVE[] = { L"leave meeting", L"end meeting", L"leave", L"end call" };
     static const wchar_t *const TEAMS_LEAVE[] = { L"leave", L"hang up", L"leave call", L"end call", L"leave meeting" };
     static const wchar_t *const LEAVE_EXCLUDE[] = { L"leave waiting room", L"leave computer audio", L"leave chat", L"leave team", L"leave channel" };
@@ -495,6 +502,9 @@ static WindowState classify_window(const wchar_t *title, const NodeList *nodes, 
         if (contains_any(n->normLabel, LOBBY_PHRASES, 8) || contains_any(valNorm, LOBBY_PHRASES, 8)) {
             isLobby = 1;
         }
+        if (client == CLIENT_ZOOM && contains_any(n->normLabel, ZOOM_CHROME, 6)) {
+            hasZoomChrome = 1;
+        }
         if (is_button_type(n->controlType)) {
             if (wcscmp(n->normLabel, L"join now") == 0 || wcsstr(n->normLabel, L"leave waiting room")) {
                 isLobby = 1;
@@ -512,7 +522,7 @@ static WindowState classify_window(const wchar_t *title, const NodeList *nodes, 
     signals = sigMute + sigPeople + sigChatOrShare;
     if (isLobby && !hasLeave) return WIN_LOBBY;
     if (hasLeave && signals >= 1) return WIN_JOINED;
-    if (client == CLIENT_ZOOM && wcsstr(normTitle, L"zoom meeting") != NULL && signals >= 2) {
+    if (client == CLIENT_ZOOM && wcsstr(normTitle, L"zoom meeting") != NULL && (signals >= 2 || hasZoomChrome)) {
         return WIN_JOINED;
     }
     return WIN_OTHER;

@@ -386,7 +386,13 @@ function createMeetingParticipantNotifier({
     );
     logger?.info?.(
       "Automatic participant notice fell back to manual confirmation",
-      { client: targetClient, reason },
+      {
+        client: targetClient,
+        reason,
+        ...(typeof postResult.parsed?.detail === "string"
+          ? { detail: postResult.parsed.detail }
+          : {}),
+      },
       "meeting"
     );
     return {
