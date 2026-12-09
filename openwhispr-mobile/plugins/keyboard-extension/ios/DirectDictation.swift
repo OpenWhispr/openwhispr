@@ -431,7 +431,7 @@ final class DirectDictation {
   }
 
   func cancel() {
-    cancelInternal(resetCapture: false)
+    cancelInternal(resetCapture: state == .starting && (job.map(isStuckStarting) ?? false))
   }
 
   private func cancelInternal(resetCapture: Bool) {
@@ -748,12 +748,17 @@ final class DirectDictation {
   private func finishRecording(upload shouldUpload: Bool) {
     guard state == .recording, var current = job else { return }
     let capturedMs = current.writer?.durationMs ?? 0
-    // Zero frames or exclusively zero-RMS buffers means the capture pipeline produced digital
-    // silence (never real mic ADC noise): reset capture and fall back instead of looping on "No speech".
+    // Exclusively zero-RMS buffers mean the capture pipeline produced digital silence (never real
+    // mic ADC noise): reset capture and fall back instead of looping on "No speech". Zero frames
+    // can also be a confirm that beat the first chunk, so that resets but keeps the path on.
     if capturedMs == 0 || !current.hasLiveSignal {
       onCaptureLog?("dead capture on finish ms=\(capturedMs) upload=\(shouldUpload)")
-      if shouldUpload {
+      if shouldUpload, capturedMs > 0 {
         captureUnavailable()
+      } else if shouldUpload {
+        if case let .cloud(context) = current.engine, !validateInstruction(context) { return }
+        discardCaptureJob(current, resetCapture: true)
+        state = .failed(.noSpeech)
       } else {
         discardCaptureJob(current, resetCapture: true)
         state = .idle

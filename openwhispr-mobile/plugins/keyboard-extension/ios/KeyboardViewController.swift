@@ -5055,11 +5055,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     )
   }
 
+  /// Every way a press on the direct pill ends without a tap. A finger that slides off counts
+  /// before it lifts, so the microphone a touch-down opened doesn't wait for the lift.
+  private static let directPrewarmCancelEvents: UIControl.Event = [.touchUpOutside, .touchCancel, .touchDragExit]
+
   private func clearRecordButtonTargets() {
     recordButton.removeTarget(self, action: #selector(handleDarwinRecordTapped), for: .touchUpInside)
     recordButton.removeTarget(self, action: #selector(handleStopRecordingTapped), for: .touchUpInside)
     recordButton.removeTarget(self, action: #selector(handleDirectRecordTouchDown), for: .touchDown)
-    recordButton.removeTarget(self, action: #selector(handleDirectRecordTouchCancel), for: [.touchUpOutside, .touchCancel])
+    recordButton.removeTarget(self, action: #selector(handleDirectRecordTouchCancel), for: Self.directPrewarmCancelEvents)
     recordButton.removeTarget(self, action: #selector(handleDirectRecordTapped), for: .touchUpInside)
     recordButton.removeTarget(self, action: #selector(handleInsertHeldTapped), for: .touchUpInside)
     recordButton.removeTarget(self, action: #selector(handleMeetingRecordingTapped), for: .touchUpInside)
@@ -5185,7 +5189,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       recordButton.addTarget(self, action: #selector(handleDarwinRecordTapped), for: .touchUpInside)
     case .direct:
       recordButton.addTarget(self, action: #selector(handleDirectRecordTouchDown), for: .touchDown)
-      recordButton.addTarget(self, action: #selector(handleDirectRecordTouchCancel), for: [.touchUpOutside, .touchCancel])
+      recordButton.addTarget(self, action: #selector(handleDirectRecordTouchCancel), for: Self.directPrewarmCancelEvents)
       recordButton.addTarget(self, action: #selector(handleDirectRecordTapped), for: .touchUpInside)
     case .handoff:
       break
@@ -5281,6 +5285,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     issueResetTimer?.invalidate()
     issueResetTimer = nil
     clearRecordButtonTargets()
+    directDictation?.cancelPreparedCapture()
     dictationLinkHosting?.view.isUserInteractionEnabled = false
     // Cleanup uses the desktop accent purple to match the widget; the other
     // long-running states stay on the brand blue.
@@ -5765,7 +5770,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     didRequestStopForCurrentSession = false
     didRequestCancelForCurrentSession = false
 
+    // The pill's targets go, so a press in progress would never report its end.
     clearRecordButtonTargets()
+    directDictation?.cancelPreparedCapture()
 
     showRecordingCanvas()
     logRecordMarker("enterRecordingMode")
@@ -5974,7 +5981,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private static weak var directOwner: KeyboardViewController?
 
   private func directKeyboardWillDisappear() {
-    guard Self.directOwner === self else { return }
+    guard Self.directOwner === self else {
+      directDictation?.cancelPreparedCapture()
+      return
+    }
     directDictation?.keyboardWillDisappear()
   }
 
@@ -6240,9 +6250,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   @objc private func handleDirectRecordTapped() {
-    guard !isDirectTakeActive, !isAgentGenerating else { return }
+    guard !isDirectTakeActive, !isAgentGenerating else {
+      directDictation?.cancelPreparedCapture()
+      return
+    }
     recordButton.removeTarget(self, action: #selector(handleDirectRecordTouchDown), for: .touchDown)
-    recordButton.removeTarget(self, action: #selector(handleDirectRecordTouchCancel), for: [.touchUpOutside, .touchCancel])
+    recordButton.removeTarget(self, action: #selector(handleDirectRecordTouchCancel), for: Self.directPrewarmCancelEvents)
     recordButton.removeTarget(self, action: #selector(handleDirectRecordTapped), for: .touchUpInside)
     logRecordMarker("handleDirectRecordTapped")
     // A meeting may have started since the pill was drawn.
@@ -6410,6 +6423,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     issueResetTimer?.invalidate()
     issueResetTimer = nil
     clearRecordButtonTargets()
+    directDictation?.cancelPreparedCapture()
     dictationLinkHosting?.view.isUserInteractionEnabled = false
     applyRecordButtonStyle(
       title: "Writing",

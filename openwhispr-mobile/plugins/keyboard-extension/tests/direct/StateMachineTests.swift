@@ -1212,6 +1212,26 @@ extension DirectDictationTests {
       expect(logs.first?.contains("stuck starting"), true, "stuck starting confirm: logged")
     }
 
+    // Cancel follows the same rule: the web view is kept on a quick cancel and rebuilt from 700 ms.
+    do {
+      let quickCancel = Harness()
+      defer { quickCancel.cleanup() }
+      quickCancel.dictation.start()
+      quickCancel.dictation.cancel()
+      expect(quickCancel.state, .idle, "quick cancel during starting: idle")
+      expect(quickCancel.capture.resetCount, 0, "quick cancel during starting: keeps healthy web view")
+
+      let stuckCancel = Harness()
+      defer { stuckCancel.cleanup() }
+      stuckCancel.dictation.start()
+      stuckCancel.scheduler.advance(seconds: 1.2)
+      stuckCancel.dictation.cancel()
+      expect(stuckCancel.state, .idle, "stuck starting cancel: idle")
+      expect(stuckCancel.capture.resetCount, 1, "stuck starting cancel: resets wedged web view")
+      expect(stuckCancel.dictation.isEligible, true, "stuck starting cancel: path stays on")
+      expect(stuckCancel.files(), [], "stuck starting cancel: cleans up record")
+    }
+
     // Assistant turns in .starting follow the same rule: .noSpeech either way, with a reset from 700 ms.
     do {
       let quickAssistant = Harness()
@@ -1500,15 +1520,16 @@ extension DirectDictationTests {
       expect(logs.count, 1, "dead 0-RMS confirm: logged")
     }
     do {
-      // Confirming with 0 ms written also resets and falls back rather than reporting "No speech".
+      // Confirming with 0 ms written can be a confirm that beat the first chunk: the web view is
+      // reset in case it is dead, but the direct path stays on.
       let h = Harness()
       defer { h.cleanup() }
       h.dictation.start()
       h.capture.started()
       h.dictation.confirm()
-      expect(h.state, .failed(.captureUnavailable), "0 ms confirm: capture unavailable")
+      expect(h.state, .failed(.noSpeech), "0 ms confirm: no speech")
       expect(h.capture.resetCount, 1, "0 ms confirm: capture reset")
-      expect(h.dictation.isEligible, false, "0 ms confirm: path off for fallback")
+      expect(h.dictation.isEligible, true, "0 ms confirm: path stays on")
       expect(h.files(), [], "0 ms confirm: no files left")
     }
     do {

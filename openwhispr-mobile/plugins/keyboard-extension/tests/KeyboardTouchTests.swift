@@ -389,6 +389,7 @@ private extension KeyboardViewController {
   var touchTestPillTouchCancelActions: [String] {
     (recordButton.actions(forTarget: self, forControlEvent: .touchUpOutside) ?? [])
       + (recordButton.actions(forTarget: self, forControlEvent: .touchCancel) ?? [])
+      + (recordButton.actions(forTarget: self, forControlEvent: .touchDragExit) ?? [])
   }
   var touchTestCanvasShown: Bool { recordingCanvas.isUserInteractionEnabled }
   func touchTestTapDirectPill() { handleDirectRecordTapped() }
@@ -413,6 +414,10 @@ private extension KeyboardViewController {
   func touchTestTapConfirm() { handleStopRecordingTapped() }
   func touchTestTapCancel() { handleCancelRecordingTapped() }
   func touchTestDirectWillDisappear() { directKeyboardWillDisappear() }
+  static var touchTestDirectOwner: KeyboardViewController? {
+    get { directOwner }
+    set { directOwner = newValue }
+  }
   var touchTestOptionsButton: KeyButton { optionsButton }
   func touchTestRefreshOptions() { refreshOptionsButton() }
   /// What the options menu's deferred element hands UIKit each time the menu opens.
@@ -1549,8 +1554,8 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
   // Direct pill binds UIControl touch-down / cancel targets in lockstep with touchUpInside.
   checks.check("direct: pill registers touchDown prewarm action",
     keyboard.touchTestPillTouchDownActions == ["handleDirectRecordTouchDown"])
-  checks.check("direct: pill registers touchUpOutside and touchCancel prewarm cancel actions",
-    keyboard.touchTestPillTouchCancelActions == ["handleDirectRecordTouchCancel", "handleDirectRecordTouchCancel"])
+  checks.check("direct: pill registers touchUpOutside, touchCancel and touchDragExit prewarm cancel actions",
+    keyboard.touchTestPillTouchCancelActions == Array(repeating: "handleDirectRecordTouchCancel", count: 3))
 
   let preparesBeforePress = direct.prepareCaptures
   let cancelsBeforePress = direct.cancelPreparedCaptures
@@ -1584,6 +1589,15 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
     direct.cancelPreparedCaptures == cancelsBeforeRouteFlip + 2)
   direct.hasHeldDictation = false
   keyboard.touchTestRefreshPill()
+
+  // A keyboard that isn't the direct owner still drops a prewarm its own pill started.
+  let cancelsBeforeNonOwner = direct.cancelPreparedCaptures
+  let ownerBeforeNonOwner = KeyboardViewController.touchTestDirectOwner
+  KeyboardViewController.touchTestDirectOwner = nil
+  keyboard.touchTestDirectWillDisappear()
+  checks.check("direct: non-owner keyboard disappearing cancels prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforeNonOwner + 1)
+  KeyboardViewController.touchTestDirectOwner = ownerBeforeNonOwner
 
   // Built-in/wired mic skips the "Starting" pill flash and opens the canvas immediately.
   direct.isStartingOverBluetooth = false

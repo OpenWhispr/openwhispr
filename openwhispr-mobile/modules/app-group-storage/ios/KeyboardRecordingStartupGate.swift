@@ -82,7 +82,7 @@ enum RecordingStopOutcome: Equatable {
   case stalledZeroFrames
 }
 
-// Decides whether a finished warm-mic clip should transcribe or be discarded before speech,
+// Decides whether a finished clip should transcribe or be discarded before speech,
 // tearing down a stalled 0-frame pipeline without surfacing a spurious error on user cancel.
 enum RecordingStopPolicy {
   static func evaluate(

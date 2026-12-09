@@ -121,6 +121,31 @@ struct KeyboardRecordingStartupGateTests {
         isAudioInterruption: true, cancelRequested: false, writtenFrames: 8_000,
         capturedAudioMs: 500, durationMs: 500, minSpeechDurationMs: 250
       ) == .transcribe)
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: false, cancelRequested: false, writtenFrames: 0,
+        capturedAudioMs: 0, durationMs: 249, minSpeechDurationMs: 250
+      ) == .transcribe, "0-frame clip one ms short of 250ms is not stalled")
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: false, cancelRequested: true, writtenFrames: 0,
+        capturedAudioMs: 0, durationMs: 120, minSpeechDurationMs: 250
+      ) == .transcribe, "quick user cancel with no frames stays on JS cancel path")
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: true, cancelRequested: false, writtenFrames: 0,
+        capturedAudioMs: 0, durationMs: 800, minSpeechDurationMs: 250
+      ) == .interruptedBeforeSpeech, "interruption with no frames is an interruption, not a stall")
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: true, cancelRequested: false, writtenFrames: 4_000,
+        capturedAudioMs: 250, durationMs: 250, minSpeechDurationMs: 250
+      ) == .transcribe, "interruption with exactly 250ms captured transcribes")
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: true, cancelRequested: true, writtenFrames: 8_000,
+        capturedAudioMs: 500, durationMs: 500, minSpeechDurationMs: 250
+      ) == .transcribe, "user cancel during interruption with speech stays on JS cancel path")
     print("Keyboard recording startup gate tests passed")
   }
 }
