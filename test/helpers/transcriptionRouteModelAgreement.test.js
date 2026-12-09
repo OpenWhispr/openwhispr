@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 
 const { registryData: registry } = require("../../src/models/registryData.js");
 const {
-  isDictationOnlyTranscriptionModel,
   isNoteRecordingOnlyTranscriptionModel,
+  isOpenAiLiveTranscribeSelection,
   transcriptionModelsForContext,
 } = require("../../src/models/appTranscriptionProviders.js");
 const load = () => import("../../src/helpers/transcriptionRoute.ts");
@@ -42,7 +42,7 @@ test("every shipping registry model resolves to itself or a compatible batch mod
     for (const model of provider.models.filter(
       (m) => !isNoteRecordingOnlyTranscriptionModel(providerId, m.id)
     )) {
-      const expected = isDictationOnlyTranscriptionModel(providerId, model.id)
+      const expected = isOpenAiLiveTranscribeSelection(providerId, model.id)
         ? "gpt-transcribe"
         : (model.streaming && provider.batchModel) || model.id;
       assert.equal(
@@ -65,7 +65,7 @@ test("GPT-Live-Transcribe is selectable for BYOK dictation and uses GPT Transcri
       (m) => m.id === model
     );
   assert.equal(inContext("dictation")?.streaming, true);
-  assert.equal(inContext("meeting"), undefined);
+  assert.equal(inContext("meeting")?.streaming, true);
   assert.equal(inContext("upload"), undefined);
   const settings = {
     cloudTranscriptionMode: "byok",

@@ -143,7 +143,7 @@ export function isOpenAiLiveTranscribeModel(modelId) {
   return typeof modelId === "string" && /^gpt-live-transcribe(?:-|$)/.test(modelId);
 }
 
-export function isDictationOnlyTranscriptionModel(providerId, modelId) {
+export function isOpenAiLiveTranscribeSelection(providerId, modelId) {
   return providerId === "openai" && isOpenAiLiveTranscribeModel(modelId);
 }
 
@@ -159,8 +159,12 @@ export function isDictationOnlyTranscriptionModel(providerId, modelId) {
  */
 export function transcriptionModelsForContext(providerId, models, context) {
   if (context === "meeting") {
-    return models.filter(
-      (model) => model.streaming && !isDictationOnlyTranscriptionModel(providerId, model.id)
+    const streaming = models.filter((model) => model.streaming);
+    if (providerId !== "openai") return streaming;
+    // Keep the existing fallback for users who have not selected GPT-Live-Transcribe.
+    return streaming.sort(
+      (a, b) =>
+        Number(isOpenAiLiveTranscribeModel(a.id)) - Number(isOpenAiLiveTranscribeModel(b.id))
     );
   }
   const dictationAndUploadModels = models.filter(
@@ -171,6 +175,6 @@ export function transcriptionModelsForContext(providerId, models, context) {
       (model) => !isUploadOnlyTranscriptionModel(providerId, model.id)
     );
   return dictationAndUploadModels.filter(
-    (model) => !isDictationOnlyTranscriptionModel(providerId, model.id)
+    (model) => !isOpenAiLiveTranscribeSelection(providerId, model.id)
   );
 }

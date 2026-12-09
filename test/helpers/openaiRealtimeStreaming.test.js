@@ -21,8 +21,15 @@ function makeFakeSocket(readyState) {
   return socket;
 }
 
-function emitCommit(socket, itemId = "item_1") {
-  socket.emit("message", JSON.stringify({ type: "input_audio_buffer.committed", item_id: itemId }));
+function emitCommit(socket, itemId = "item_1", previousItemId) {
+  socket.emit(
+    "message",
+    JSON.stringify({
+      type: "input_audio_buffer.committed",
+      item_id: itemId,
+      previous_item_id: previousItemId,
+    })
+  );
 }
 
 async function connectPreconfigured(streaming, socket) {
@@ -1576,6 +1583,250 @@ test("gpt-live-transcribe drains audio captured before configuration even if no 
   emitCommit(socket);
   socket.emit("message", completedEvent("buffered speech"));
   assert.equal((await stopping).text, "buffered speech");
+});
+
+// -- gpt-live-transcribe meeting turns --
+
+const START_CAPTURE_MS = 1_795_000_000_000;
+const FRAME_MS = 100;
+
+async function connectLiveMeeting(t) {
+  const Streaming = (await load()).default;
+  const streaming = new Streaming();
+  const socket = makeFakeSocket(WS.CONNECTING);
+  t.after(() => streaming.cleanup());
+  await connectByok(streaming, socket, {
+    model: "gpt-live-transcribe",
+    manualMeetingTurns: true,
+  });
+  return { streaming, socket };
+}
+
+function sendMeetingFrames(streaming, count, startFrame = 0, audible = true) {
+  const pcm = Buffer.alloc(4800);
+  if (audible) {
+    for (let offset = 0; offset < pcm.length; offset += 2) {
+      pcm.writeInt16LE(Math.round(Math.sin(((offset / 2) * Math.PI) / 40) * 2400), offset);
+    }
+  }
+  for (let frame = startFrame; frame < startFrame + count; frame++) {
+    assert.equal(streaming.sendAudio(pcm, START_CAPTURE_MS + frame * FRAME_MS), true);
+  }
+}
+
+function emitMeetingFinal(socket, itemId, transcript) {
+  socket.emit(
+    "message",
+    JSON.stringify({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: itemId,
+      content_index: 0,
+      transcript,
+    })
+  );
+}
+
+test("GPT Live meeting publishes a rolling final and commits fresh audio on Stop", async (t) => {
+  const { streaming, socket } = await connectLiveMeeting(t);
+  const finals = [];
+  const partials = [];
+  streaming.onFinalTranscript = (text, start, end) => finals.push({ text, start, end });
+  streaming.onPartialTranscript = (text) => partials.push(text);
+
+  sendMeetingFrames(streaming, 3);
+  socket.emit(
+    "message",
+    JSON.stringify({
+      type: "conversation.item.input_audio_transcription.delta",
+      item_id: "first",
+      content_index: 0,
+      delta: "First",
+    })
+  );
+  assert.equal(partials.at(-1), "First");
+  assert.equal(finals.length, 0);
+
+  sendMeetingFrames(streaming, 102, 3);
+  assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 1);
+  emitCommit(socket, "first");
+  emitMeetingFinal(socket, "first", "First result.");
+  assert.equal(finals[0].text, "First result.");
+  assert.equal(socket.readyState, WS.OPEN);
+
+  sendMeetingFrames(streaming, 4, 105);
+  const stopping = streaming.disconnect();
+  const duplicateStop = streaming.disconnect();
+  assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 2);
+  emitCommit(socket, "tail");
+  emitMeetingFinal(socket, "tail", "Last words.");
+
+  const result = await stopping;
+  assert.deepEqual(await duplicateStop, result);
+  assert.equal(result.finalStatus, "completed");
+  assert.notEqual(result.partialTranscript, true);
+  assert.deepEqual(
+    finals.map((final) => final.text),
+    ["First result.", "First result. Last words."]
+  );
+  assert.ok(finals.every(({ start, end }) => Number.isFinite(start) && end > start));
+  assert.ok(finals[1].start >= finals[0].end, "the Stop item owns the later audio only");
+  assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 2);
+  assert.equal(socket.readyState, WS.CLOSED);
+});
+
+test("GPT Live meeting holds a newer terminal until an older item settles", async (t) => {
+  const { streaming, socket } = await connectLiveMeeting(t);
+  const finals = [];
+  streaming.onFinalTranscript = (text) => finals.push(text);
+
+  sendMeetingFrames(streaming, 105);
+  assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 1);
+  sendMeetingFrames(streaming, 4, 105);
+  const stopping = streaming.disconnect();
+  assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 2);
+  emitMeetingFinal(socket, "tail", "Later.");
+  emitCommit(socket, "tail", "first");
+  assert.deepEqual(finals, []);
+
+  emitCommit(socket, "first", null);
+  assert.deepEqual(finals, []);
+  assert.equal(socket.readyState, WS.OPEN);
+  emitMeetingFinal(socket, "first", "Earlier.");
+
+  assert.equal((await stopping).finalStatus, "completed");
+  assert.deepEqual(finals, ["Earlier.", "Earlier. Later."]);
+  assert.equal(socket.readyState, WS.CLOSED);
+});
+
+for (const terminal of ["failed", "missing"]) {
+  test(`GPT Live meeting marks the transcript incomplete after a ${terminal} Stop item`, async (t) => {
+    if (terminal === "missing") t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { streaming, socket } = await connectLiveMeeting(t);
+    const finals = [];
+    streaming.onFinalTranscript = (text) => finals.push(text);
+    sendMeetingFrames(streaming, 105);
+    emitCommit(socket, "first");
+    emitMeetingFinal(socket, "first", "Kept result.");
+
+    sendMeetingFrames(streaming, 4, 105);
+    const stopping = streaming.disconnect();
+    assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 2);
+    emitCommit(socket, "tail");
+    if (terminal === "failed") {
+      socket.emit(
+        "message",
+        JSON.stringify({
+          type: "conversation.item.input_audio_transcription.failed",
+          item_id: "tail",
+          content_index: 0,
+          error: { code: "audio_unintelligible" },
+        })
+      );
+    } else {
+      t.mock.timers.tick(60_000);
+    }
+
+    const result = await stopping;
+    assert.equal(result.finalStatus, "failed");
+    assert.equal(result.partialTranscript, true);
+    assert.deepEqual(finals, ["Kept result."]);
+    assert.equal(socket.readyState, WS.CLOSED);
+  });
+}
+
+test("GPT Live meeting skips rolling and Stop commits for silence only", async (t) => {
+  const { streaming, socket } = await connectLiveMeeting(t);
+  const finals = [];
+  streaming.onFinalTranscript = (text) => finals.push(text);
+  sendMeetingFrames(streaming, 120, 0, false);
+
+  const stopping = streaming.disconnect();
+  assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 0);
+  const result = await stopping;
+  assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 0);
+  assert.equal(result.text, "");
+  assert.notEqual(result.partialTranscript, true);
+  assert.deepEqual(finals, []);
+  assert.equal(socket.readyState, WS.CLOSED);
+});
+
+test("GPT Live meeting abort drops a completed item buffered behind an older turn", async (t) => {
+  const { streaming, socket } = await connectLiveMeeting(t);
+  const finals = [];
+  streaming.onFinalTranscript = (text) => finals.push(text);
+
+  sendMeetingFrames(streaming, 105);
+  emitCommit(socket, "first");
+  sendMeetingFrames(streaming, 4, 105);
+  const stopping = streaming.disconnect();
+  assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 2);
+  emitCommit(socket, "tail");
+  emitMeetingFinal(socket, "tail", "Unpublished tail.");
+  assert.deepEqual(finals, []);
+
+  const aborted = await streaming.disconnect({ commit: false });
+  assert.equal(aborted.finalStatus, "aborted");
+  assert.equal((await stopping).finalStatus, "aborted");
+  assert.deepEqual(finals, []);
+  assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 2);
+  assert.equal(socket.readyState, WS.CLOSED);
+});
+
+test("GPT Live meeting commits at a quiet boundary and drops further idle silence", async (t) => {
+  const { streaming, socket } = await connectLiveMeeting(t);
+  sendMeetingFrames(streaming, 4);
+  sendMeetingFrames(streaming, 8, 4, false);
+
+  const appendCount = sentEvents(socket, "input_audio_buffer.append").length;
+  assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 1);
+  emitCommit(socket, "first");
+  emitMeetingFinal(socket, "first", "Finished turn.");
+
+  sendMeetingFrames(streaming, 10, 12, false);
+  assert.equal(sentEvents(socket, "input_audio_buffer.append").length, appendCount);
+  const result = await streaming.disconnect();
+  assert.equal(result.finalStatus, "completed");
+  assert.equal(result.text, "Finished turn.");
+  assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 1);
+});
+
+test(
+  "GPT Live meeting Stop settles when the final callback throws",
+  { timeout: 1000 },
+  async (t) => {
+    const { streaming, socket } = await connectLiveMeeting(t);
+    let delivered = 0;
+    streaming.onFinalTranscript = () => {
+      delivered++;
+      throw new Error("Renderer disconnected");
+    };
+
+    sendMeetingFrames(streaming, 4);
+    const stopping = streaming.disconnect();
+    assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 1);
+    emitCommit(socket, "tail");
+    emitMeetingFinal(socket, "tail", "Only final.");
+
+    const result = await stopping;
+    assert.equal(delivered, 1);
+    assert.equal(result.finalStatus, "failed");
+    assert.equal(result.partialTranscript, true);
+    assert.equal(socket.readyState, WS.CLOSED);
+  }
+);
+
+test("GPT Live meeting stops accepting audio as soon as its session expires", async (t) => {
+  const { streaming, socket } = await connectLiveMeeting(t);
+  const expirations = [];
+  streaming.onSessionExpired = (event) => expirations.push(event);
+  sendMeetingFrames(streaming, 2);
+  const appendCount = sentEvents(socket, "input_audio_buffer.append").length;
+
+  socket.emit("message", JSON.stringify({ type: "error", error: { code: "session_expired" } }));
+
+  assert.deepEqual(expirations, [{ proactive: false }]);
+  assert.equal(streaming.sendAudio(Buffer.alloc(4800, 1), START_CAPTURE_MS + 2 * FRAME_MS), false);
+  assert.equal(sentEvents(socket, "input_audio_buffer.append").length, appendCount);
 });
 
 test("preconfigured sessions adopt the model the server minted (session.created echo) and never send session.update", async (t) => {

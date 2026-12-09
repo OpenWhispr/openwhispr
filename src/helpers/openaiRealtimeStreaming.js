@@ -13,6 +13,7 @@ const {
 const { createMeetingCaptureClock } = require("./meetingCaptureClock");
 const { computeChunkStats } = require("./meetingMicGate");
 const { toInt16Samples } = require("../utils/audioUtils");
+const { OpenAILiveMeetingTurns } = require("./openaiLiveMeetingTurns");
 const {
   isOpenAiLiveTranscribeModel: isLiveTranscribe,
 } = require("../models/appTranscriptionProviders.js");
@@ -63,7 +64,7 @@ function hasAudiblePcm(pcmBuffer) {
 // gpt-live-transcribe rejects every turn_detection config ("Turn detection is
 // not supported for this transcription model"), so it never emits
 // speech_started/speech_stopped and a turn only completes once the client
-// commits — which disconnect() does on stop. Legacy models keep server VAD.
+// commits. Legacy models keep server VAD.
 const turnDetectionFor = (model, vadThreshold) =>
   isLiveTranscribe(model)
     ? null
@@ -158,6 +159,7 @@ class OpenAIRealtimeStreaming {
     this._onTurnSettled = null;
     this._liveCommit = null;
     this._liveStopPromise = null;
+    this.liveMeetingTurns = null;
   }
 
   static isLiveTranscribe = isLiveTranscribe;
@@ -239,6 +241,25 @@ class OpenAIRealtimeStreaming {
     this._connectionLossNotified = false;
     this._setupError = null;
     this._usesSocketFactory = Boolean(createSocket);
+    this.liveMeetingTurns =
+      options.manualMeetingTurns && isLiveTranscribe(this.model)
+        ? new OpenAILiveMeetingTurns({
+            bytesPerMs: (this.inputRate * 2) / 1000,
+            send: (event) => this.ws.send(JSON.stringify(event)),
+            audioTime: (offset, endExclusive) => this._audioOffsetToEpochMs(offset, endExclusive),
+            onPartial: (text) => this.onPartialTranscript?.(text),
+            onFinal: (text, start, end) => {
+              this.completedSegments.push(text);
+              this.onFinalTranscript?.(this.getFullTranscript(), start, end);
+            },
+            onStall: () => {
+              this.cleanup();
+              if (!this.isDisconnecting) {
+                this._notifyConnectionLost(new Error("Meeting transcription commit stalled"));
+              }
+            },
+          })
+        : null;
 
     const url = "wss://api.openai.com/v1/realtime?intent=transcription";
     debugLogger.debug(`${this.providerLabel} connecting`, this._logContext({ model: this.model }));
@@ -341,6 +362,7 @@ class OpenAIRealtimeStreaming {
   handleMessage(data) {
     try {
       const event = JSON.parse(data.toString());
+      if (this.liveMeetingTurns?.handleEvent(event)) return;
 
       switch (event.type) {
         case "transcription_session.created":
@@ -619,6 +641,12 @@ class OpenAIRealtimeStreaming {
               this._logContext({ message: this.managed ? "Session expired" : rawMessage })
             );
             this._sessionExpired = true;
+            if (this.liveMeetingTurns) {
+              // The server no longer accepts audio, even while the socket is open.
+              // Let meeting capture queue new frames for the replacement session.
+              this.isConnected = false;
+              this.bufferingAudio = false;
+            }
             this.onSessionExpired({ proactive: false });
             break;
           }
@@ -655,6 +683,7 @@ class OpenAIRealtimeStreaming {
             );
           }
           const error = new Error(errMsg);
+          if (this.liveMeetingTurns?.handleCommitError(event)) break;
           if (this._liveCommit) {
             this._liveCommit.finish("failed");
             break;
@@ -836,11 +865,11 @@ class OpenAIRealtimeStreaming {
     );
   }
 
-  _recordSentAudio(audioBuffer, capturedAt = null) {
+  _recordSentAudio(audioBuffer, capturedAt = null, audible = hasAudiblePcm(audioBuffer)) {
     const at = Number.isFinite(capturedAt) ? capturedAt : Date.now();
     this.captureClock.append(audioBuffer, at);
     this.audioBytesSent += audioBuffer.length;
-    if (hasAudiblePcm(audioBuffer)) this._audibleThroughBytes = this.audioBytesSent;
+    if (audible) this._audibleThroughBytes = this.audioBytesSent;
   }
 
   sendAudio(pcmBuffer, capturedAt = null) {
@@ -882,20 +911,26 @@ class OpenAIRealtimeStreaming {
 
   _appendAudio(pcmBuffer, capturedAt = null) {
     const audio = this._resampleToInputRate(Buffer.from(pcmBuffer));
+    const audible = hasAudiblePcm(audio);
+    if (this.liveMeetingTurns && !audible && !this.liveMeetingTurns.hasAudio) return;
     this.ws.send(
       JSON.stringify({ type: "input_audio_buffer.append", audio: audio.toString("base64") })
     );
-    this._recordSentAudio(audio, capturedAt);
+    this._recordSentAudio(audio, capturedAt, audible);
+    this.liveMeetingTurns?.recordAudio(this.audioBytesSent, audio.length, audible);
   }
 
   async disconnect({ commit = true } = {}) {
     if (isLiveTranscribe(this.model)) {
       if (!commit) {
         this._liveCommit?.finish("aborted");
+        this.liveMeetingTurns?.close({ discard: true });
         this._closeLiveSocket();
         return { text: "", model: this.model, finalStatus: "aborted" };
       }
-      this._liveStopPromise ??= this._commitLiveInput();
+      this._liveStopPromise ??= this.liveMeetingTurns
+        ? this._drainLiveMeeting()
+        : this._commitLiveInput();
       return this._liveStopPromise;
     }
 
@@ -1060,6 +1095,24 @@ class OpenAIRealtimeStreaming {
     }
   }
 
+  async _drainLiveMeeting() {
+    this.isDisconnecting = true;
+    const turns = this.liveMeetingTurns;
+    try {
+      await turns.drain();
+      if (turns.aborted) return { text: "", model: this.model, finalStatus: "aborted" };
+      return {
+        text: this.getFullTranscript(),
+        model: this.model,
+        finalStatus: turns.incomplete ? "failed" : "completed",
+        partialTranscript: turns.incomplete,
+      };
+    } finally {
+      this._closeLiveSocket();
+      this.isDisconnecting = false;
+    }
+  }
+
   _closeLiveSocket() {
     this.pendingReject?.(new Error("Realtime connection cancelled"));
     this.pendingReject = null;
@@ -1078,6 +1131,7 @@ class OpenAIRealtimeStreaming {
     // A socket that dies mid-commit can never deliver the turn.
     this._onTurnSettled?.("closed");
     this._liveCommit?.finish("failed");
+    this.liveMeetingTurns?.close();
 
     if (this.ws) {
       try {

@@ -40,7 +40,7 @@ import {
 import type { ManagedEnterpriseRequestContext } from "../types/enterpriseIdentity.ts";
 import { getRegistryData } from "../models/registryData.js";
 import {
-  isDictationOnlyTranscriptionModel,
+  isOpenAiLiveTranscribeSelection,
   isNoteRecordingOnlyTranscriptionModel,
 } from "../models/appTranscriptionProviders.js";
 import { retiredReplacement } from "../models/modelLifecycle.js";
@@ -327,7 +327,7 @@ export function resolveByokModel(provider: string, configuredModel?: string): st
     const replacement = retiredReplacement("transcriptionProviders", provider, trimmed);
     const selectedId = replacement ?? trimmed;
     const listed = catalogProvider?.models.find((model) => model.id === selectedId);
-    const batchModel = isDictationOnlyTranscriptionModel(provider, selectedId)
+    const batchModel = isOpenAiLiveTranscribeSelection(provider, selectedId)
       ? "gpt-transcribe"
       : listed?.streaming && catalogProvider?.batchModel;
     if (batchModel) {

@@ -1,4 +1,4 @@
-import { isDictationOnlyTranscriptionModel } from "../models/appTranscriptionProviders.js";
+import { isOpenAiLiveTranscribeModel } from "../models/appTranscriptionProviders.js";
 
 // Where a streaming session's batch fallback goes. "skip" keeps a signed-out
 // cloud user's audio from being diverted to a leftover BYOK provider.
@@ -61,7 +61,7 @@ export function isByokOpenAiLiveStream({
   return (
     providerName === "openai-realtime" &&
     cloudTranscriptionMode === "byok" &&
-    isDictationOnlyTranscriptionModel("openai", cloudTranscriptionModel)
+    isOpenAiLiveTranscribeModel(cloudTranscriptionModel)
   );
 }
 

@@ -76,7 +76,7 @@ import {
 } from "../helpers/meetingTranscriptionRouting";
 import { STREAMING_ONLY_PROVIDERS } from "../helpers/transcriptionRoute";
 import {
-  isDictationOnlyTranscriptionModel,
+  isOpenAiLiveTranscribeSelection,
   isUploadOnlyTranscriptionModel,
   transcriptionModelsForContext,
 } from "../models/appTranscriptionProviders.js";
@@ -3127,14 +3127,12 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     );
     s.setTranscriptionMode(mode);
     const hasSelfHostedServer = mode === "self-hosted" && Boolean(remoteTranscriptionUrl.trim());
-    const dictationOnlyModel = isDictationOnlyTranscriptionModel(
+    const uploadModel = isOpenAiLiveTranscribeSelection(
       cloudTranscriptionProvider,
       cloudTranscriptionModel
-    );
-    const mirroredModel = (context: "meeting" | "upload") =>
-      dictationOnlyModel
-        ? defaultTranscriptionModel(cloudTranscriptionProvider, context)
-        : cloudTranscriptionModel;
+    )
+      ? defaultTranscriptionModel(cloudTranscriptionProvider, "upload")
+      : cloudTranscriptionModel;
     const applyToMeeting =
       mode === "self-hosted"
         ? hasSelfHostedServer
@@ -3145,7 +3143,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       s.setMeetingLocalTranscriptionProvider(localTranscriptionProvider);
       s.setMeetingCloudTranscriptionMode(cloudTranscriptionMode);
       s.setMeetingCloudTranscriptionProvider(cloudTranscriptionProvider);
-      s.setMeetingCloudTranscriptionModel(mirroredModel("meeting"));
+      s.setMeetingCloudTranscriptionModel(cloudTranscriptionModel);
       if (hasSelfHostedServer) {
         s.setMeetingRemoteTranscriptionUrl(remoteTranscriptionUrl);
         s.setMeetingRemoteTranscriptionModel(remoteTranscriptionModel);
@@ -3161,7 +3159,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     s.setUploadLocalTranscriptionProvider(localTranscriptionProvider);
     s.setUploadCloudTranscriptionMode(cloudTranscriptionMode);
     s.setUploadCloudTranscriptionProvider(cloudTranscriptionProvider);
-    s.setUploadCloudTranscriptionModel(mirroredModel("upload"));
+    s.setUploadCloudTranscriptionModel(uploadModel);
     if (hasSelfHostedServer) {
       s.setUploadRemoteTranscriptionUrl(remoteTranscriptionUrl);
       s.setUploadRemoteTranscriptionModel(remoteTranscriptionModel);
@@ -3173,7 +3171,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       for (const { context } of TRANSCRIPTION_CONTEXT_KEYS) {
         if (context !== "meeting" || applyToMeeting) {
           memory[`${context}:${cloudTranscriptionProvider}`] =
-            context === "dictation" ? cloudTranscriptionModel : mirroredModel(context);
+            context === "upload" ? uploadModel : cloudTranscriptionModel;
         }
       }
       persistTranscriptionModelMemory(memory);

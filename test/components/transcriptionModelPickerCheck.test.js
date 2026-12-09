@@ -1154,7 +1154,7 @@ test("ElevenLabs shows the dictionary surcharge on dictation and Note Recording"
   assert.equal(notices().length, 0);
 });
 
-test("GPT-Live-Transcribe appears only in the OpenAI dictation picker", async (t) => {
+test("GPT-Live-Transcribe appears in OpenAI Dictation and Note Recording only", async (t) => {
   const selected = [];
   const panel = await mount(t, {
     overrides: {
@@ -1174,7 +1174,9 @@ test("GPT-Live-Transcribe appears only in the OpenAI dictation picker", async (t
   assert.deepEqual(selected, [model]);
 
   await panel.setProps({ transcriptionContext: "meeting", streamingOnly: true });
-  assert.ok(!modelIds().includes(model));
+  assert.ok(modelIds().includes(model));
+  await panel.selectModel(model);
+  assert.deepEqual(selected, [model, model]);
   await panel.setProps({ transcriptionContext: "upload", streamingOnly: false });
   assert.ok(!modelIds().includes(model));
 });
