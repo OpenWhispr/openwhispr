@@ -85,27 +85,18 @@ enum RecordingStopOutcome: Equatable {
 // Decides whether a finished clip should transcribe or be discarded before speech,
 // tearing down a stalled 0-frame pipeline without surfacing a spurious error on user cancel.
 enum RecordingStopPolicy {
-  /// How long after it starts an engine counts as fresh: its first buffer may not have arrived.
-  static let freshEngineMs: Int64 = 2_500
-  /// A fresh engine with no frames is called stalled only after this long, so a quick stop
-  /// before its first buffer doesn't tear the warm mic down.
-  static let freshEngineStallMs: Int64 = 1_000
-
   static func evaluate(
     isAudioInterruption: Bool,
     cancelRequested: Bool,
     writtenFrames: Int64,
     capturedAudioMs: Double,
     durationMs: Int64,
-    minSpeechDurationMs: Double,
-    engineAgeMs: Int64
+    minSpeechDurationMs: Double
   ) -> RecordingStopOutcome {
     let interruptedBeforeSpeech =
       isAudioInterruption && (writtenFrames == 0 || capturedAudioMs < minSpeechDurationMs)
-    let stallMs =
-      engineAgeMs <= freshEngineMs
-      ? max(Int64(minSpeechDurationMs), freshEngineStallMs) : Int64(minSpeechDurationMs)
-    let stalledZeroCapture = !isAudioInterruption && writtenFrames == 0 && durationMs >= stallMs
+    let stalledZeroCapture =
+      !isAudioInterruption && writtenFrames == 0 && durationMs >= Int64(minSpeechDurationMs)
     if interruptedBeforeSpeech || stalledZeroCapture {
       if cancelRequested {
         return .cancelledBeforeSpeech(releaseWarmMic: stalledZeroCapture)

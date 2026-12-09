@@ -6074,9 +6074,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     refreshAgentButton()
     switch state {
     case .starting:
-      // Built-in/wired mics spin up within ~150-250 ms, so enter the recording canvas immediately
-      // (captioned "Starting…" until the mic is live) with no "Starting" pill flash; Bluetooth routes take ~1.5-2 s to bring up HFP and keep the
-      // indicator so users don't speak before the headset link is live.
+      // Built-in/wired mics spin up within ~150-250 ms, so enter the recording canvas immediately,
+      // captioned "Starting…" until the mic is live, with no "Starting" pill flash; Bluetooth
+      // routes take ~1.5-2 s to bring up HFP and keep the indicator so users don't speak before
+      // the headset link is live.
       if directDictation?.isStartingOverBluetooth == true {
         clearRecordButtonTargets()
         showTransientRecordState(

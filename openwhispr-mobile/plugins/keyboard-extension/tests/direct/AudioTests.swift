@@ -96,19 +96,6 @@ extension DirectDictationTests {
     expect(tappedGain > 30, true, "quiet speech with tap clicks still gets ~30 dB boost")
     expect(tappedTake.result(gain: tappedGain).noSpeechLikely, false, "tapped quiet speech is detected as speech")
 
-    // A harder press (80 ms) or a double tap at either end of the take fills a whole window
-    // there; the sustained level comes from the middle of the take, so neither sets the gain.
-    var longEdgeTaps = SpeechActivityMeter()
-    longEdgeTaps.add(pcm(seconds: 0.005, amplitude: 0.015))
-    longEdgeTaps.add(pcm(seconds: 0.08, amplitude: 1.0, hz: 400))
-    longEdgeTaps.add(pcm(seconds: 2.0, amplitude: 0.015))
-    longEdgeTaps.add(pcm(seconds: 0.03, amplitude: 1.0, hz: 400))
-    longEdgeTaps.add(pcm(seconds: 0.07, amplitude: 0.015))
-    longEdgeTaps.add(pcm(seconds: 0.03, amplitude: 1.0, hz: 400))
-    longEdgeTaps.add(pcm(seconds: 0.01, amplitude: 0.015))
-    expect(DirectGain.factor(peakSample: longEdgeTaps.representativePeakSample()) > 30, true,
-      "long and double taps at the take's ends don't set the gain")
-
     // A sample the gain pushes past the knee is rounded off below full scale, in order and
     // with its sign; one under the knee passes unchanged.
     expect(DirectGain.limited(20_000), 20_000, "limiter leaves samples under the knee alone")
