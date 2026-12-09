@@ -4202,6 +4202,8 @@ declare global {
           "accountId" | "workspaceId" | "authGeneration"
         >;
         provider?: string;
+        mode?: string;
+        baseUrl?: string;
         model?: string;
         sarvamMode?: SarvamMode;
         language?: string;
@@ -4213,6 +4215,8 @@ declare global {
           "accountId" | "workspaceId" | "authGeneration"
         >;
         provider?: string;
+        mode?: string;
+        baseUrl?: string;
         model?: string;
         sarvamMode?: SarvamMode;
         language?: string;
