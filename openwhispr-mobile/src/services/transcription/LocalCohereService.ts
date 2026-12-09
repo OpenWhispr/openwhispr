@@ -12,7 +12,6 @@ const IDLE_UNLOAD_MS = 5 * 60 * 1000;
 
 export interface CohereTranscribeServiceOptions {
   language?: string;
-  transcriptMode?: 'clean' | 'verbatim';
 }
 
 export class LocalCohereService {
@@ -101,10 +100,7 @@ export class LocalCohereService {
 
         const startTime = Date.now();
         try {
-          const result = await CohereASR.transcribe(audioUri, {
-            language: options.language,
-            transcriptMode: options.transcriptMode ?? 'clean',
-          });
+          const result = await CohereASR.transcribe(audioUri, { language: options.language });
 
           return {
             text: result.text.trim(),

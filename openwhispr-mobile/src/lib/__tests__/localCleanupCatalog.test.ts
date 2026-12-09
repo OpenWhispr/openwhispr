@@ -95,6 +95,31 @@ describe('selectLocalCleanupEngine', () => {
     });
   });
 
+  it('picks a downloaded model made for the device RAM before a larger one in Automatic mode', () => {
+    const downloaded = {
+      'openwhispr-text-edit-0.8b-v1-q8_0': true,
+      'openwhispr-text-edit-2b-v1-q4_k_m': false,
+      'openwhispr-text-edit-4b-v1-q4_k_m': true,
+    };
+    expect(selectLocalCleanupEngine(makeAvailability({ downloaded }))).toEqual({
+      engine: 'openwhispr-gguf',
+      modelId: 'openwhispr-text-edit-0.8b-v1-q8_0',
+    });
+    expect(
+      selectLocalCleanupEngine(
+        makeAvailability({ downloaded }),
+        'openwhispr-text-edit-4b-v1-q4_k_m',
+      ),
+    ).toEqual({ engine: 'openwhispr-gguf', modelId: 'openwhispr-text-edit-4b-v1-q4_k_m' });
+    expect(
+      selectLocalCleanupEngine(
+        makeAvailability({
+          downloaded: { ...downloaded, 'openwhispr-text-edit-0.8b-v1-q8_0': false },
+        }),
+      ),
+    ).toEqual({ engine: 'openwhispr-gguf', modelId: 'openwhispr-text-edit-4b-v1-q4_k_m' });
+  });
+
   it('returns none with the hardware-recommended model when neither Text Edit nor Apple Intelligence is ready', () => {
     expect(
       selectLocalCleanupEngine(

@@ -69,7 +69,10 @@ public class SpeakerDiarizationModule: Module {
           // Always auto-cluster: forcing `withSpeakers(exactly:)` when fewer invitees actually
           // speak shatters single voices into short/long fragments. JS caps the count instead,
           // merging surplus clusters by embedding similarity.
-          let config = OfflineDiarizerConfig.default
+          var config = OfflineDiarizerConfig.default
+          // FluidAudio 0.18 flipped this default to false (overlapping turns). JS attributes each
+          // transcript row to one speaker, which needs a single speaker at every instant.
+          config.postProcessing.exclusiveSegments = true
 
           let manager = OfflineDiarizerManager(config: config)
           let models = try await Self.loadModels()

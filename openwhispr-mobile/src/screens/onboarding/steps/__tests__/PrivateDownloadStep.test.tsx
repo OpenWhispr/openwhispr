@@ -294,6 +294,47 @@ it('stops a stale download even when the new recommendation is already installed
   expect(LocalParakeetService.downloadModel).not.toHaveBeenCalled();
 });
 
+it('keeps an installed model that covers the languages instead of downloading the recommended one', async () => {
+  useModelDownloadStore.setState(realDownloadActions);
+  jest.mocked(LocalTranscriptionService.getAvailability).mockResolvedValueOnce({
+    parakeetSupported: true,
+    ribbon1Downloaded: false,
+    parakeetV2Downloaded: true,
+    parakeetV3Downloaded: false,
+    cohereSupported: true,
+    cohereNanoDownloaded: false,
+    whisperDownloaded: false,
+  });
+
+  render(<PrivateDownloadStep />);
+
+  await screen.findByText('Continue with Local Mode');
+  expect(LocalParakeetService.downloadModel).not.toHaveBeenCalled();
+});
+
+it('downloads the recommended model when the installed one misses a language', async () => {
+  useModelDownloadStore.setState(realDownloadActions);
+  mockLanguages = ['en', 'es'];
+  jest.mocked(LocalTranscriptionService.getAvailability).mockResolvedValueOnce({
+    parakeetSupported: true,
+    ribbon1Downloaded: false,
+    parakeetV2Downloaded: true,
+    parakeetV3Downloaded: false,
+    cohereSupported: true,
+    cohereNanoDownloaded: false,
+    whisperDownloaded: false,
+  });
+
+  render(<PrivateDownloadStep />);
+
+  await waitFor(() =>
+    expect(LocalParakeetService.downloadModel).toHaveBeenCalledWith(
+      'ribbon-1',
+      expect.any(Function),
+    ),
+  );
+});
+
 it('does not start the new download once the user has left the step', async () => {
   useModelDownloadStore.setState(realDownloadActions);
   setDownload('parakeet-v2', { status: 'downloading', progress: 0.3 });

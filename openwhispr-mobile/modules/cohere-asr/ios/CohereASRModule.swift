@@ -7,7 +7,6 @@ import UIKit
 
 struct CohereTranscribeOptions: Record {
   @Field var language: String? = nil
-  @Field var transcriptMode: String? = nil
 }
 
 /// On-device Cohere Transcribe 2 Nano runtime using ONNX Runtime 1.24 ARM64 CPU / KleidiAI
@@ -34,6 +33,14 @@ public class CohereASRModule: Module {
     "decoder/model.onnx.data",
   ]
 
+  /// The encoder's `input.attention_mask` is a bool tensor. onnxruntime-objc cannot create one (its
+  /// element-type enum has no bool case) but hands a session's bool output on untouched, so this
+  /// one-node graph makes it: Cast(uint8 -> bool), `mask_uint8` -> `mask_bool`, [batch, frames],
+  /// IR 8, opset 13.
+  private static let maskCastModelBase64 =
+    "CAg6hgEKKAoKbWFza191aW50OBIJbWFza19ib29sIgRDYXN0KgkKAnRvGAmgAQISCW1hc2tfY2FzdFonCgptYXNrX3VpbnQ4"
+    + "EhkKFwgCEhMKBxIFYmF0Y2gKCBIGZnJhbWVzYiYKCW1hc2tfYm9vbBIZChcICRITCgcSBWJhdGNoCggSBmZyYW1lc0ICEA0="
+
   private static let numDecoderLayers = 4
   private static let selfKvHeads = 4
   private static let headDim = 128
@@ -47,6 +54,7 @@ public class CohereASRModule: Module {
 
   // Warm runtime state (accessed exclusively on `runtimeQueue`).
   private var env: ORTEnv?
+  private var maskCastSession: ORTSession?
   private var encoderSession: ORTSession?
   private var cacheInitSession: ORTSession?
   private var decoderSession: ORTSession?
@@ -134,6 +142,8 @@ public class CohereASRModule: Module {
             storageBlockBytes: storageBlockBytes
           )
           promise.resolve(nil)
+        } catch let error as CohereBsgzUnpacker.UnpackError {
+          promise.reject("UNPACK_CORRUPT", error.localizedDescription)
         } catch {
           promise.reject("UNPACK_ERROR", error.localizedDescription)
         }
@@ -190,6 +200,7 @@ public class CohereASRModule: Module {
           }
 
           guard
+            let maskCast = self.maskCastSession,
             let encoder = self.encoderSession,
             let cacheInit = self.cacheInitSession,
             let decoder = self.decoderSession,
@@ -208,8 +219,7 @@ public class CohereASRModule: Module {
           let (samples, audioSeconds) = try CohereAudioPipeline.loadAudioSamples(from: audioURL)
           let promptIds = try CohereAudioPipeline.resolvePromptIds(
             manifest: manifest,
-            language: options.language,
-            transcriptMode: options.transcriptMode ?? "clean"
+            language: options.language
           )
 
           let chunks = CohereAudioPipeline.splitLongAudio(
@@ -228,6 +238,7 @@ public class CohereASRModule: Module {
                 manifest: manifest,
                 tokenizer: tokenizer,
                 promptIds: promptIds,
+                maskCast: maskCast,
                 encoder: encoder,
                 cacheInit: cacheInit,
                 decoder: decoder
@@ -308,6 +319,7 @@ public class CohereASRModule: Module {
     self.releaseSessionsLocked(evictedByMemoryWarning: false)
 
     let ortEnv = try ORTEnv(loggingLevel: .warning)
+    let maskCast = try Self.createMaskCastSession(env: ortEnv)
     let enc = try Self.createSession(
       env: ortEnv,
       modelPath: dir.appendingPathComponent("encoder/model.onnx").path
@@ -322,6 +334,7 @@ public class CohereASRModule: Module {
     )
 
     self.env = ortEnv
+    self.maskCastSession = maskCast
     self.encoderSession = enc
     self.cacheInitSession = cacheInit
     self.decoderSession = dec
@@ -335,6 +348,7 @@ public class CohereASRModule: Module {
   }
 
   private func releaseSessionsLocked(evictedByMemoryWarning: Bool) {
+    maskCastSession = nil
     encoderSession = nil
     cacheInitSession = nil
     decoderSession = nil
@@ -396,12 +410,22 @@ public class CohereASRModule: Module {
     return try ORTSession(env: env, modelPath: modelPath, sessionOptions: options)
   }
 
+  private static func createMaskCastSession(env: ORTEnv) throws -> ORTSession {
+    // ORTSession loads from a path only; the graph is held in memory once the session exists.
+    let url = FileManager.default.temporaryDirectory
+      .appendingPathComponent("cohere-mask-cast-\(UUID().uuidString).onnx")
+    try Data(base64Encoded: maskCastModelBase64)!.write(to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+    return try createSession(env: env, modelPath: url.path)
+  }
+
   private static func transcribeChunk(
     samples: ArraySlice<Float>,
     frontend: [Float],
     manifest: CohereAudioPipeline.ManifestConfig,
     tokenizer: CohereAudioPipeline.Tokenizer,
     promptIds: [Int],
+    maskCast: ORTSession,
     encoder: ORTSession,
     cacheInit: ORTSession,
     decoder: ORTSession
@@ -431,11 +455,22 @@ public class CohereASRModule: Module {
           shape: [1, NSNumber(value: feat.totalFrames), NSNumber(value: feat.nMels)]
         )
         let maskData = NSMutableData(bytes: feat.mask, length: feat.mask.count)
-        let maskTensor = try ORTValue(
+        let maskBytes = try ORTValue(
           tensorData: maskData,
-          elementType: .bool,
+          elementType: .uInt8,
           shape: [1, NSNumber(value: feat.totalFrames)]
         )
+        let castOut = try maskCast.run(
+          withInputs: ["mask_uint8": maskBytes],
+          outputNames: ["mask_bool"],
+          runOptions: nil
+        )
+        guard let maskTensor = castOut["mask_bool"] else {
+          throw NSError(
+            domain: "CohereASR", code: 23,
+            userInfo: [NSLocalizedDescriptionKey: "Mask cast did not produce a bool tensor"]
+          )
+        }
 
         let encOut = try encoder.run(
           withInputs: [

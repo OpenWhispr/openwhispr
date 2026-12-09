@@ -57,11 +57,11 @@ const mockGetFreeDiskStorage = FileSystem.getFreeDiskStorageAsync as jest.Mocked
 >;
 
 /** The store awaits its staged-size and free-space checks before it reaches downloadModel. */
-async function untilCalled(mock: { mock: { calls: unknown[] } }): Promise<void> {
-  for (let i = 0; i < 20 && mock.mock.calls.length === 0; i += 1) {
+async function untilCalled(mock: { mock: { calls: unknown[] } }, times = 1): Promise<void> {
+  for (let i = 0; i < 20 && mock.mock.calls.length < times; i += 1) {
     await Promise.resolve();
   }
-  expect(mock).toHaveBeenCalled();
+  expect(mock).toHaveBeenCalledTimes(times);
 }
 
 describe('useModelDownloadStore', () => {
@@ -335,19 +335,73 @@ describe('useModelDownloadStore', () => {
     expect(mockParakeet.downloadModel).toHaveBeenCalledWith('ribbon-1', expect.any(Function));
   });
 
-  it('requires unpack headroom for Cohere Transcribe 2 Nano', async () => {
+  it('requires room for a packed Cohere file beside the unpacked model', async () => {
+    const cohere = 'cohere-transcribe-2.0-nano';
+    // The encoder unpacks with every other file already restored: about 703 MB in staging.
     mockCohere.stagedDownloadBytes.mockResolvedValue(0);
-    mockGetFreeDiskStorage.mockResolvedValue(550_000_000);
-    await useModelDownloadStore.getState().startDownload('cohere-transcribe-2.0-nano');
-    expect(useModelDownloadStore.getState().downloads['cohere-transcribe-2.0-nano'].status).toBe(
-      'error',
-    );
+    mockGetFreeDiskStorage.mockResolvedValue(700_000_000);
+    await useModelDownloadStore.getState().startDownload(cohere);
+    expect(useModelDownloadStore.getState().downloads[cohere].status).toBe('error');
     expect(mockCohere.downloadModel).not.toHaveBeenCalled();
 
-    useModelDownloadStore.getState().reset('cohere-transcribe-2.0-nano');
-    mockGetFreeDiskStorage.mockResolvedValue(700_000_000);
-    await useModelDownloadStore.getState().startDownload('cohere-transcribe-2.0-nano');
-    expect(mockCohere.downloadModel).toHaveBeenCalled();
+    // A resume holding 334 MB still unpacks the encoder next to its packed file (~369 MB more).
+    useModelDownloadStore.getState().reset(cohere);
+    mockCohere.stagedDownloadBytes.mockResolvedValue(334_000_000);
+    mockGetFreeDiskStorage.mockResolvedValue(350_000_000);
+    await useModelDownloadStore.getState().startDownload(cohere);
+    expect(useModelDownloadStore.getState().downloads[cohere].status).toBe('error');
+    expect(mockCohere.downloadModel).not.toHaveBeenCalled();
+
+    useModelDownloadStore.getState().reset(cohere);
+    mockGetFreeDiskStorage.mockResolvedValue(450_000_000);
+    await useModelDownloadStore.getState().startDownload(cohere);
+    expect(mockCohere.downloadModel).toHaveBeenCalledTimes(1);
+
+    useModelDownloadStore.getState().reset(cohere);
+    mockCohere.stagedDownloadBytes.mockResolvedValue(0);
+    mockGetFreeDiskStorage.mockResolvedValue(800_000_000);
+    await useModelDownloadStore.getState().startDownload(cohere);
+    expect(mockCohere.downloadModel).toHaveBeenCalledTimes(2);
+  });
+
+  it('frees the row at once when cancelled while preparing, and queues one cleanup', async () => {
+    let finishPrepare: (() => void) | undefined;
+    mockParakeet.prepare.mockImplementation(
+      () => new Promise<void>((resolve) => (finishPrepare = resolve)),
+    );
+    // deleteModel waits behind the native prepare, as it does on the service's serial chain.
+    let finishDelete: (() => void) | undefined;
+    mockParakeet.deleteModel.mockImplementation(
+      () => new Promise<void>((resolve) => (finishDelete = resolve)),
+    );
+    const row = (): string => useModelDownloadStore.getState().downloads['parakeet-v3'].status;
+
+    const start = useModelDownloadStore.getState().startDownload('parakeet-v3');
+    await untilCalled(mockParakeet.prepare);
+    expect(row()).toBe('preparing');
+
+    const cancel = useModelDownloadStore.getState().cancelDownload('parakeet-v3');
+    expect(row()).toBe('idle');
+    const again = useModelDownloadStore.getState().cancelDownload('parakeet-v3');
+    await untilCalled(mockParakeet.deleteModel);
+
+    // A restart waits for the cleanup, so the queued delete can't remove the new download.
+    const restart = useModelDownloadStore.getState().startDownload('parakeet-v3');
+    expect(row()).toBe('downloading');
+    await Promise.resolve();
+    expect(mockParakeet.downloadModel).toHaveBeenCalledTimes(1);
+
+    finishPrepare?.();
+    finishDelete?.();
+    await Promise.all([start, cancel, again]);
+    expect(mockParakeet.cancelModelDownload).toHaveBeenCalledTimes(1);
+    expect(mockParakeet.deleteModel).toHaveBeenCalledTimes(1);
+
+    await untilCalled(mockParakeet.prepare, 2);
+    expect(mockParakeet.downloadModel).toHaveBeenCalledTimes(2);
+    finishPrepare?.();
+    await restart;
+    expect(row()).toBe('completed');
   });
 
   it('uses platform-specific rebuild instructions when cleanup native module is missing', async () => {

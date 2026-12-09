@@ -24,20 +24,11 @@ import {
   type DownloadRun,
 } from '@/services/transcription/resumableModelDownloader';
 import { buildTunedCleanupPrompt, stripThinkingTags } from './buildProviderPrompt';
+import type { LlamaContext, NativeCompletionResult } from 'llama.rn';
 import type { ReasoningRequest, ReasoningResponse } from '@/types';
 
-type LlamaContextLike = {
-  completion: (params: Record<string, unknown>) => Promise<{
-    text: string;
-    stopped_limit?: boolean;
-  }>;
-  stopCompletion: () => Promise<void>;
-  release: () => Promise<void>;
-};
-
-type LlamaRnModule = {
-  initLlama: (params: Record<string, unknown>) => Promise<LlamaContextLike>;
-};
+type LlamaRnModule = Pick<typeof import('llama.rn'), 'initLlama'>;
+type LlamaContextLike = Pick<LlamaContext, 'completion' | 'stopCompletion' | 'release'>;
 
 type ParakeetASRModuleLike = {
   isAvailable: () => boolean;
@@ -78,11 +69,32 @@ const MAX_CHUNK_WORDS = 600;
 const IDLE_UNLOAD_MS = 5 * 60 * 1000;
 const CONTEXT_SIZE = 4096;
 const BATCH_SIZE = 512;
+// Chat-template tokens around the system and user messages.
+const TEMPLATE_TOKENS = 64;
+const MIN_CHUNK_TOKENS = 256;
 
 const activeDownloadRuns = new Map<LocalCleanupModelKey, DownloadRun>();
 
 function calculateMaxTokens(textLength: number): number {
   return Math.max(512, Math.min(textLength * 2, 2048));
+}
+
+// An upper bound, not a count: scripts outside ASCII run up to about a token a character, ASCII
+// about one per three.
+function estimateTokens(text: string): number {
+  const nonAscii = text.match(/[\u0080-\uFFFF]/g)?.length ?? 0;
+  return nonAscii + Math.ceil((text.length - nonAscii) / 3);
+}
+
+// A part and its cleaned copy, which is about as long, must fit the context beside the system
+// prompt. English keeps the 600-word part; token-dense scripts get shorter ones.
+function maxChunkChars(text: string, systemPrompt: string): number {
+  const chunkTokens = Math.max(
+    MIN_CHUNK_TOKENS,
+    Math.floor((CONTEXT_SIZE - estimateTokens(systemPrompt) - TEMPLATE_TOKENS) / 2),
+  );
+  const tokensPerChar = Math.max(1, estimateTokens(text)) / Math.max(1, text.length);
+  return Math.min(MAX_CHUNK_WORDS * 6, Math.max(1, Math.floor(chunkTokens / tokensPerChar)));
 }
 
 function createAbortError(): Error {
@@ -201,11 +213,12 @@ export async function resolveLocalCleanupChoice(
   const [downloaded, appleReadiness, totalMemoryBytes] = await Promise.all([
     llamaSupported
       ? LocalCleanupModelService.getDownloadedMap()
-      : Promise.resolve({
-          'openwhispr-text-edit-0.8b-v1-q8_0': false,
-          'openwhispr-text-edit-2b-v1-q4_k_m': false,
-          'openwhispr-text-edit-4b-v1-q4_k_m': false,
-        }),
+      : Promise.resolve(
+          Object.fromEntries(LOCAL_CLEANUP_MODEL_KEYS.map((key) => [key, false])) as Record<
+            LocalCleanupModelKey,
+            boolean
+          >,
+        ),
     getLocalReasoningReadiness(options?.refreshAppleReadiness ? { refresh: true } : undefined),
     llamaSupported ? getDeviceTotalMemoryBytes() : Promise.resolve(null),
   ]);
@@ -451,6 +464,8 @@ export class LocalCleanupModelService {
       this.loadedWithGpu &&
       (!trimmedSystem || this.warmedPromptKey === promptKey)
     ) {
+      // The dictation this prewarm is for must not find the model unloaded by an older timer.
+      this.scheduleIdleUnload();
       return true;
     }
 
@@ -523,7 +538,7 @@ export class LocalCleanupModelService {
       if (!(await this.isModelDownloaded(modelId))) {
         throw Object.assign(
           new Error(
-            `Model "${LOCAL_CLEANUP_MODEL_SPECS[modelId].title}" is not available. Please download it first from Settings → On-Device Models.`,
+            `Model "${LOCAL_CLEANUP_MODEL_SPECS[modelId].title}" is not available. Please download it first in Settings → AI Models → Text Cleanup.`,
           ),
           { code: 'LOCAL_MODEL_MISSING', retryable: false },
         );
@@ -543,11 +558,15 @@ export class LocalCleanupModelService {
         this.clearIdleTimer();
 
         const profile = buildTunedCleanupPrompt(request);
-        const chunks = splitAtSentenceEnds(request.text, MAX_CHUNK_WORDS);
+        const chunks = splitAtSentenceEnds(
+          request.text,
+          MAX_CHUNK_WORDS,
+          maxChunkChars(request.text, profile.systemPrompt),
+        );
         const cleanedParts: string[] = [];
 
         const onAbort = (): void => {
-          this.context?.stopCompletion?.().catch(() => undefined);
+          this.context?.stopCompletion().catch(() => undefined);
         };
         request.signal?.addEventListener('abort', onAbort, { once: true });
 
@@ -571,7 +590,7 @@ export class LocalCleanupModelService {
             const userContent = profile.buildUserContent(part);
             const maxTokens = request.maxTokens ?? calculateMaxTokens(part.length);
 
-            let result: { text: string; stopped_limit?: boolean };
+            let result: NativeCompletionResult;
             let retriedOnCpu = false;
             while (true) {
               const runningOnGpu = this.loadedWithGpu;
@@ -633,7 +652,13 @@ export class LocalCleanupModelService {
               break;
             }
 
-            if (result.stopped_limit) {
+            // Each of these ends the reply before the model finished it.
+            if (
+              result.stopped_limit ||
+              result.context_full ||
+              result.truncated ||
+              result.interrupted
+            ) {
               throw Object.assign(new Error('On-device cleanup output was truncated.'), {
                 code: 'OUTPUT_TRUNCATED',
                 retryable: false,
@@ -756,7 +781,7 @@ export class LocalCleanupModelService {
           this.gpuBackgroundAborted = true;
           this.prewarmEpoch += 1;
           if (this.context && (this.prewarmInFlight || this.completionInFlight)) {
-            this.context.stopCompletion?.().catch(() => undefined);
+            this.context.stopCompletion().catch(() => undefined);
           }
           this.cleanup().catch(() => undefined);
         }

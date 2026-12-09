@@ -57,7 +57,10 @@ export async function prewarmLocalCleanup(
     require('@/store/useCustomPromptsStore') as typeof import('@/store/useCustomPromptsStore');
 
   const isDictation = options.context === 'keyboard' || options.context === 'recording';
-  const lang = cfg?.preferredLanguage || 'auto';
+  // As cleanupTranscript sends it, or a custom prompt's prewarm would carry a language line the
+  // real request doesn't.
+  const preferred = cfg?.preferredLanguage;
+  const lang = preferred && preferred !== 'auto' ? preferred : undefined;
   const hintTiers = buildDictationHintTiers(options.includeSnippetTriggers ?? isDictation);
   const { personal, shared } = capDictionaryForLocalGguf(splitLlmDictionary(hintTiers));
   const agentName = isDictation

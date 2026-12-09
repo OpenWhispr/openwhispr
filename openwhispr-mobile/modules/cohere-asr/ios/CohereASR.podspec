@@ -21,7 +21,7 @@ Pod::Spec.new do |s|
   # ONNX Runtime 1.24+ includes MatMulNBits ARM64/KleidiAI kernels.
   s.dependency 'onnxruntime-objc', '~> 1.24.0'
 
-  s.frameworks     = 'Accelerate', 'AVFoundation', 'CoreML'
+  s.frameworks     = 'Accelerate', 'AVFoundation'
   s.libraries      = 'z'
 
   s.pod_target_xcconfig = {

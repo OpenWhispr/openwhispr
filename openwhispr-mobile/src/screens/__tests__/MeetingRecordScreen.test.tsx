@@ -48,6 +48,9 @@ const mockNotesState = {
   isDiarizerAvailable: jest.fn(async () => true),
   isDiarizerModelReady: jest.fn(async () => true),
   isLocalAsrModelReady: jest.fn(async () => true),
+  missingMeetingAsrModel: jest.fn(
+    async (): Promise<{ model: 'whisper-base'; onlyTimestampsMissing: boolean } | null> => null,
+  ),
   downloadDiarizerModel: jest.fn(async () => undefined),
   getNoteById: jest.fn((_id: number): Record<string, unknown> | null => null),
 };
@@ -500,6 +503,31 @@ describe('MeetingRecordScreen', () => {
       spaceId: 4,
       context: null,
     });
+  });
+
+  it('names the model to download when the installed one cannot time words', async () => {
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    mockNotesState.isLocalAsrModelReady.mockResolvedValueOnce(false);
+    mockNotesState.missingMeetingAsrModel.mockResolvedValueOnce({
+      model: 'whisper-base',
+      onlyTimestampsMissing: true,
+    });
+    render(<MeetingRecordScreen />);
+
+    fireEvent.press(screen.getByTestId('speaker-count-submit'));
+    await flush();
+    await flush();
+    mockRegisteredGate?.feature?.();
+    await flush();
+    await flush();
+
+    expect(alertSpy).toHaveBeenCalledWith(
+      'Speech model needed',
+      expect.stringMatching(/times each word.*Download Whisper base in Settings/),
+      expect.any(Array),
+    );
+    expect(mockSession.startLocal).not.toHaveBeenCalled();
+    alertSpy.mockRestore();
   });
 
   it('discards pending recording input across an account switch', async () => {

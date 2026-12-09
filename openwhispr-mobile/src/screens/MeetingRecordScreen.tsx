@@ -29,6 +29,7 @@ import {
   getSpeakerCountSuggestion,
   parseCalendarParticipants,
 } from '@/lib/calendar/meetingContext';
+import { LOCAL_MODEL_TITLES } from '@/lib/localModelCatalog';
 import { getMeetingCalendarEventSuggestions } from '@/lib/calendar/meetingSuggestions';
 import { Sentry } from '@/lib/sentry';
 import { formatClock, type MeetingSessionPhase } from '@/lib/notes/meetingCapture';
@@ -107,6 +108,7 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
   const isDiarizerAvailable = useNotesStore((s) => s.isDiarizerAvailable);
   const isDiarizerModelReady = useNotesStore((s) => s.isDiarizerModelReady);
   const isLocalAsrModelReady = useNotesStore((s) => s.isLocalAsrModelReady);
+  const missingMeetingAsrModel = useNotesStore((s) => s.missingMeetingAsrModel);
   const downloadDiarizerModel = useNotesStore((s) => s.downloadDiarizerModel);
   const { register: registerSuperwallGate } = useSuperwallGate();
   // Where the meeting was started from; createMeetingNote files it there when it still can.
@@ -334,10 +336,18 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
       return;
     }
     if (!(await isLocalAsrModelReady())) {
+      const missing = await missingMeetingAsrModel();
       if (!mountedRef.current) return;
+      const title = missing ? LOCAL_MODEL_TITLES[missing.model] : 'a local speech model';
       Alert.alert(
         'Speech model needed',
-        'Download a local speech model in Settings → AI Models → Dictation, then try again.',
+        missing?.onlyTimestampsMissing
+          ? `Meetings need a speech model that times each word, which your downloaded model doesn't. Download ${title} in Settings → AI Models → Dictation → Manage downloads, then try again.`
+          : `Download ${title} in Settings → AI Models → Dictation → Manage downloads, then try again.`,
+        [
+          { text: 'Not now', style: 'cancel' },
+          { text: 'Download', onPress: () => router.push('/(account)/model-download') },
+        ],
       );
       setLocalPhase('prompt');
       return;

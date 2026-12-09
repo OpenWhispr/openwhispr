@@ -22,6 +22,7 @@ import { parakeetVersionForLocalModelKey } from '@/services/transcription/localE
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { readableColumn } from '@/components/ui/readableColumn';
 import {
+  RIBBON_1_ZIP_BYTES,
   useModelDownloadStore,
   type DownloadableModelKey,
   type LocalModelKey,
@@ -31,7 +32,6 @@ import { safeHaptics } from '@/lib/utils';
 import { ModelLanguagesButton } from '@/components/settings/ModelLanguagesButton';
 
 const GIB = 1024 * 1024 * 1024;
-const RIBBON_1_ZIP_BYTES = 556_001_729;
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -69,6 +69,7 @@ export default function ModelDownloadScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isAvailable, setIsAvailable] = useState(false);
   const [deviceMemoryBytes, setDeviceMemoryBytes] = useState<number | null>(null);
+  // Bytes a failed or interrupted download left staged, per key (absent = none).
   const [stagedBytes, setStagedBytes] = useState<Partial<Record<DownloadableModelKey, number>>>({});
   const hasLoadedRef = useRef(false);
   const downloads = useModelDownloadStore((state) => state.downloads);
@@ -130,6 +131,8 @@ export default function ModelDownloadScreen() {
     loadCatalog();
   }, [loadCatalog, completedCount]);
 
+  // Staging only changes between transfers, and every such change (a download ending in error,
+  // cancel or completion; a partial download being cleared) also changes `downloads`.
   useEffect(() => {
     if (anyBusy) return;
     let stale = false;
@@ -218,12 +221,16 @@ export default function ModelDownloadScreen() {
     [loadCatalog],
   );
 
+  // The delete button only exists for installed models; this is the only way to get the storage
+  // back once the user gives up on a download.
   const handleClearPartial = useCallback(
     (row: RenderableModelRow, bytes: number) => {
       confirmDestructive(
         'Clear Partial Download',
         `This removes the ${formatBytes(bytes)} saved from an interrupted "${row.title}" download. The next download starts from the beginning.`,
         async () => {
+          // Nothing is transferring for this key, so cancelling only reclaims the staged files and
+          // resets the row's error state.
           await cancelDownload(row.key);
           safeHaptics('warning');
         },
@@ -239,6 +246,8 @@ export default function ModelDownloadScreen() {
     const isPreparing = download.status === 'preparing' && !model.downloaded;
     const downloadPercent = Math.round(download.progress * 100);
     const staged = stagedBytes[model.key] ?? 0;
+    // Staged bytes are only re-read between transfers, so the label is stale while any download
+    // runs.
     const canClearPartial = staged > 0 && !model.downloaded && !anyBusy;
 
     return (
@@ -272,7 +281,9 @@ export default function ModelDownloadScreen() {
             <View className="mt-0.5 flex-row items-center gap-1">
               <Text className="text-xs text-tertiaryLabel">{model.metaNote}</Text>
               {model.speechModelKey ? <ModelLanguagesButton model={model.speechModelKey} /> : null}
-              <Text className="text-xs text-tertiaryLabel">· {formatBytes(model.sizeBytes)}</Text>
+              <Text className="text-xs text-tertiaryLabel">
+                · {formatBytes(model.sizeBytes)} on disk
+              </Text>
             </View>
 
             {isDownloading ? (
@@ -308,6 +319,7 @@ export default function ModelDownloadScreen() {
                   {partialDownloadMessage(model.key, staged)}
                 </Text>
                 <Pressable
+                  accessibilityRole="button"
                   onPress={() => handleClearPartial(model, staged)}
                   hitSlop={8}
                   style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
@@ -323,6 +335,8 @@ export default function ModelDownloadScreen() {
 
           {model.downloaded ? (
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Delete ${model.title}`}
               onPress={() => handleDelete(model)}
               style={({ pressed }) => ({
                 opacity: pressed ? 0.85 : 1,
@@ -352,6 +366,8 @@ export default function ModelDownloadScreen() {
             </Pressable>
           ) : (
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Download ${model.title}`}
               onPress={() => handleDownload(model)}
               disabled={anyBusy}
               style={({ pressed }) => ({

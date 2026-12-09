@@ -578,6 +578,41 @@ describe('LocalCleanupModelService', () => {
     expect(cjkResult.text).toBe(`${cjkSentenceA}${cjkSentenceB}`);
   });
 
+  it('cuts token-dense scripts into shorter parts so a part and its reply fit the context', async () => {
+    Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true });
+    mockCompletion.mockImplementation(async (params: { messages: { content: string }[] }) => ({
+      text: params.messages[1].content.replace(/<\/?transcript>/g, '').trim(),
+    }));
+    const userContents = (): string[] =>
+      mockCompletion.mock.calls.map(([params]) => params.messages[1].content as string);
+
+    // 560 words in 3,360 characters: one part by the word limit alone.
+    const hindi = 'यह एक लंबा वाक्य है जो बार बार दोहराया जाता है। '.repeat(70).trim();
+    await LocalCleanupModelService.cleanText(modelId, { text: hindi });
+    expect(userContents().length).toBeGreaterThan(1);
+    for (const content of userContents()) expect(content.length).toBeLessThan(2400);
+
+    mockCompletion.mockClear();
+    const english = `${Array.from({ length: 599 }, () => 'hello').join(' ')}.`;
+    await LocalCleanupModelService.cleanText(modelId, { text: english });
+    expect(userContents()).toHaveLength(1);
+  });
+
+  it('keeps the model loaded for the dictation an already-warm prewarm is for', async () => {
+    Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true });
+    const memory = { totalMemoryBytes: 8 * 1024 * 1024 * 1024 };
+    await LocalCleanupModelService.prewarm(modelId, OPENWHISPR_TUNED_SYSTEM_PROMPT, memory);
+
+    const setTimeoutSpy = jest.spyOn(global, 'setTimeout');
+    expect(
+      await LocalCleanupModelService.prewarm(modelId, OPENWHISPR_TUNED_SYSTEM_PROMPT, memory),
+    ).toBe(true);
+    expect(mockCompletion).toHaveBeenCalledTimes(1);
+    expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), 5 * 60 * 1000);
+  });
+
   it('marks OUTPUT_TRUNCATED, AbortError, and missing model errors as non-retryable', async () => {
     Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
     Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true });
@@ -586,6 +621,13 @@ describe('LocalCleanupModelService', () => {
     await expect(
       LocalCleanupModelService.cleanText(modelId, { text: 'hello world' }),
     ).rejects.toMatchObject({ code: 'OUTPUT_TRUNCATED', retryable: false });
+
+    for (const flag of ['context_full', 'truncated', 'interrupted']) {
+      mockCompletion.mockResolvedValueOnce({ text: 'partial', [flag]: true });
+      await expect(
+        LocalCleanupModelService.cleanText(modelId, { text: 'hello world' }),
+      ).rejects.toMatchObject({ code: 'OUTPUT_TRUNCATED', retryable: false });
+    }
 
     const controller = new AbortController();
     controller.abort();

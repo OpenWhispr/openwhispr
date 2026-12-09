@@ -332,9 +332,41 @@ describe('selectLocalEngine with requireWordTimestamps', () => {
     });
   });
 
-  it('falls back to installed Ribbon/Parakeet when Whisper is missing for uncovered languages', () => {
+  it('asks for Whisper instead of running a Cohere-covered language through a model that misses it', () => {
+    // Cohere handles Japanese dictation here, so Ribbon 1 standing in for the meeting would be a
+    // silent downgrade to a model that cannot transcribe the language.
     expect(
       selectLocalEngine(['ja'], all({ whisperDownloaded: false }), undefined, {
+        requireWordTimestamps: true,
+      }),
+    ).toEqual({ engine: 'none', preferred: 'whisper' });
+    expect(
+      selectLocalEngine(['ja', 'en'], all({ whisperDownloaded: false }), undefined, {
+        requireWordTimestamps: true,
+      }),
+    ).toEqual({ engine: 'none', preferred: 'whisper' });
+  });
+
+  it('still falls back to an installed Ribbon/Parakeet when no installed model covers the language', () => {
+    expect(
+      selectLocalEngine(
+        ['ja'],
+        all({ whisperDownloaded: false, cohereNanoDownloaded: false }),
+        undefined,
+        { requireWordTimestamps: true },
+      ),
+    ).toEqual({ engine: 'parakeet', version: 'ribbon-1' });
+    // Hebrew is outside Cohere too, so the installed Cohere model changes nothing.
+    expect(
+      selectLocalEngine(['he'], all({ whisperDownloaded: false }), undefined, {
+        requireWordTimestamps: true,
+      }),
+    ).toEqual({ engine: 'parakeet', version: 'ribbon-1' });
+  });
+
+  it('keeps a covering timestamp-capable model ahead of the Cohere-only guard', () => {
+    expect(
+      selectLocalEngine(['en'], all({ whisperDownloaded: false }), undefined, {
         requireWordTimestamps: true,
       }),
     ).toEqual({ engine: 'parakeet', version: 'ribbon-1' });

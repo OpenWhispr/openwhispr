@@ -12,7 +12,7 @@ export interface LocalEngineAvailability {
   ribbon1Downloaded?: boolean;
   parakeetV2Downloaded: boolean;
   parakeetV3Downloaded: boolean;
-  /** Native ONNX Runtime module linked for Cohere Transcribe 2 Nano (iOS dev/prod build). */
+  /** Native ONNX Runtime (CPU) module linked for Cohere Transcribe 2 Nano (iOS dev/prod build). */
   cohereSupported?: boolean;
   cohereNanoDownloaded?: boolean;
   whisperDownloaded: boolean;
@@ -126,6 +126,9 @@ export function parakeetVersionForLocalModelKey(key: LocalModelKey): ParakeetVer
  * - one or more languages, all inside Cohere's 14 languages (CJK, Arabic, Vietnamese, or mixes
  *   with English/European languages in that set) → Cohere Transcribe 2 Nano
  * - empty ('auto') or anything outside both sets → Whisper (attempts all ~99 languages)
+ *
+ * Per-recording engine routing is impossible — the spoken language isn't known before
+ * transcription — so a mixed selection like en+he must go to Whisper for everything.
  */
 export function preferredEngineForLanguages(
   languages: readonly string[],
@@ -193,7 +196,7 @@ function isInstalled(model: LocalModelKey, availability: LocalEngineAvailability
 }
 
 // Automatic takes the first downloaded model here that covers every selected language.
-// Ribbon 1 leads for English and 25 European languages; existing Parakeet v2/v3 downloads still
+// Ribbon 1 leads for English and 24 other European languages; existing Parakeet v2/v3 downloads still
 // run seamlessly when Ribbon 1 isn't installed; Cohere Transcribe 2 Nano covers CJK, Arabic,
 // Vietnamese (and its 14-language set); Whisper base covers the rest.
 const AUTOMATIC_ORDER: readonly LocalModelKey[] = [
@@ -214,20 +217,22 @@ const UNCOVERED_FALLBACK_ORDER: readonly LocalModelKey[] = [
 ];
 
 function choiceFor(model: LocalModelKey): Exclude<LocalEngineChoice, { engine: 'none' }> {
-  if (model === 'whisper-base') return { engine: 'whisper' };
   if (model === 'cohere-transcribe-2.0-nano') return { engine: 'cohere' };
   const version = parakeetVersionForLocalModelKey(model);
-  return { engine: 'parakeet', version: version ?? 'ribbon-1' };
+  return version ? { engine: 'parakeet', version } : { engine: 'whisper' };
 }
 
 /**
  * Resolve the engine against what's actually installed: the picked model (when it takes the
- * languages), else the first entry of AUTOMATIC_ORDER that is downloaded and covers the languages,
- * else any downloaded model. 'none' only when nothing is downloaded.
+ * languages, see localModelTakesPick), else the first entry of AUTOMATIC_ORDER that is downloaded
+ * and covers the languages, else any downloaded model. 'none' (caller surfaces a download prompt)
+ * when nothing usable is downloaded.
  */
 export function selectLocalEngine(
   languages: readonly string[],
   availability: LocalEngineAvailability,
+  // The model the user picked for this workflow. A missing or unsuitable pick falls back to the
+  // automatic choice, so a deleted model or a language change never breaks transcription.
   picked?: LocalModelKey,
   options?: LocalEngineSelectionOptions,
 ): LocalEngineChoice {
@@ -242,7 +247,18 @@ export function selectLocalEngine(
   if (picked && installed(picked) && localModelTakesPick(picked, languages)) {
     return choiceFor(picked);
   }
-  const model = AUTOMATIC_ORDER.find(usable) ?? UNCOVERED_FALLBACK_ORDER.find(installed);
+  // A model that covers the languages is installed and only lacks word timestamps (Cohere): the
+  // user set this phone up for those languages, so a model that misses them is no stand-in. The
+  // caller asks for a timestamp-capable model instead.
+  const coveredWithoutTimestamps = AUTOMATIC_ORDER.some(
+    (candidate) =>
+      !eligible(candidate) &&
+      isInstalled(candidate, availability) &&
+      localModelCoversLanguages(candidate, languages),
+  );
+  const model =
+    AUTOMATIC_ORDER.find(usable) ??
+    (coveredWithoutTimestamps ? undefined : UNCOVERED_FALLBACK_ORDER.find(installed));
   if (model) return choiceFor(model);
 
   const preferred = preferredEngineForLanguages(languages);

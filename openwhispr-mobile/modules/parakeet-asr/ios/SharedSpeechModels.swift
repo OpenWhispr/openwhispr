@@ -42,6 +42,18 @@ enum SpeechModelSlot: String, Equatable {
 ///     v2:       parakeet-tdt-0.6b-v2
 ///     v3:       parakeet-tdt-0.6b-v3
 ///     ribbon-1: openwhispr-ribbon-1
+///
+/// The v2 and v3 folder names are FluidAudio's `Repo.folderName`, which `AsrModels.modelsExist`
+/// requires: it reads the files from `directory.deletingLastPathComponent()/<folderName>`. They
+/// are also the last component of `AsrModels.defaultCacheDirectory`, so the legacy move below
+/// keeps the same name.
+///
+/// Staging for a download in progress is the same path with ".downloading" appended: a sibling in
+/// the same folder, so the downloader's final move is a same-volume rename and a keyboard loading
+/// at that moment never sees a half-written set.
+///
+/// `SpeechModels` is excluded from backup (it holds ~0.5 GB per model that can be downloaded
+/// again), which covers everything inside it.
 enum SharedSpeechModels {
   static let v2FolderName = "parakeet-tdt-0.6b-v2"
   static let v3FolderName = "parakeet-tdt-0.6b-v3"
@@ -49,15 +61,20 @@ enum SharedSpeechModels {
 
   private static let stagingSuffix = ".downloading"
 
+  /// The App Group install directory for `slot`, or nil when the App Group container is
+  /// unavailable (simulator without the entitlement, unsigned builds).
   static func directory(for slot: SpeechModelSlot, appGroupId: String) -> URL? {
     guard let root = speechModelsRoot(appGroupId: appGroupId) else { return nil }
     return root.appendingPathComponent(slot.folderName, isDirectory: true)
   }
 
+  /// Where the JS downloader stages a transfer for `slot`; nil when `directory` is nil.
   static func stagingDirectory(for slot: SpeechModelSlot, appGroupId: String) -> URL? {
     directory(for: slot, appGroupId: appGroupId).map(staging(of:))
   }
 
+  /// The directory the app installs to and loads from: the App Group one, or FluidAudio's own
+  /// cache directory when there is no App Group container, so those builds keep working.
   static func resolvedDirectory(for slot: SpeechModelSlot, appGroupId: String) -> URL {
     if let shared = directory(for: slot, appGroupId: appGroupId) {
       return shared
@@ -69,10 +86,15 @@ enum SharedSpeechModels {
     return AsrModels.defaultCacheDirectory(for: slot.asrModelVersion)
   }
 
+  /// Staging beside `resolvedDirectory`.
   static func resolvedStagingDirectory(for slot: SpeechModelSlot, appGroupId: String) -> URL {
     staging(of: resolvedDirectory(for: slot, appGroupId: appGroupId))
   }
 
+  /// Moves weights an earlier build left in FluidAudio's cache directory (inside the app's own
+  /// container, which the keyboard can't read) into the App Group, along with any staged partial
+  /// download so it can resume. Never downloads. Leaves the old folder alone when the App Group
+  /// already holds this version; once migrated it costs one `fileExists` per folder.
   static func migrateLegacy(version: AsrModelVersion, appGroupId: String) {
     let slot: SpeechModelSlot = (version == .v2) ? .v2 : .v3
     guard let target = directory(for: slot, appGroupId: appGroupId) else { return }
@@ -81,6 +103,10 @@ enum SharedSpeechModels {
     moveIfNeeded(from: staging(of: legacy), to: staging(of: target))
   }
 
+  /// Removes the old FluidAudio-cache copy and its staging folder for `slot`. `moveIfNeeded`
+  /// leaves them when the App Group holds the version too, so without this a deleted model's old
+  /// copy would be moved back in by the next `migrateLegacy`, and stay on disk meanwhile. A
+  /// failure is logged, never thrown: the delete itself already succeeded.
   static func removeLegacy(slot: SpeechModelSlot) {
     guard slot == .v2 || slot == .v3 else { return }
     let fm = FileManager.default
@@ -118,6 +144,8 @@ enum SharedSpeechModels {
     URL(fileURLWithPath: directory.path + stagingSuffix, isDirectory: true)
   }
 
+  /// `<container>/Library/Application Support/SpeechModels`, created and excluded from backup on
+  /// first use. Nil without an App Group container, or if the folder can't be created.
   private static func speechModelsRoot(appGroupId: String) -> URL? {
     let fm = FileManager.default
     guard let container = fm.containerURL(forSecurityApplicationGroupIdentifier: appGroupId)

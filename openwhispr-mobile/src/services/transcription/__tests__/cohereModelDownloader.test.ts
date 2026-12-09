@@ -52,7 +52,11 @@ jest.mock('expo-file-system/legacy', () => ({
   moveAsync: (...args: unknown[]) => mockMove(...args),
 }));
 
-import { downloadCohereModel, parseCohereManifest } from '../cohereModelDownloader';
+import {
+  cancelCohereDownload,
+  downloadCohereModel,
+  parseCohereManifest,
+} from '../cohereModelDownloader';
 
 function validManifest(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -151,16 +155,43 @@ describe('cohereModelDownloader', () => {
     expect(progressValues[progressValues.length - 1]).toBe(1);
   });
 
-  it('deletes a corrupt staged .bsgz archive when unpackBsgzFile fails so retries do not loop', async () => {
+  const PACKED_ARCHIVE =
+    'file:///shared/SpeechModels/cohere-transcribe-2.0-nano.downloading/encoder/model.onnx.data.bsgz';
+
+  it('deletes a corrupt staged .bsgz archive so a retry downloads it again', async () => {
     const httpClient = makeHttpClient(JSON.stringify(validManifest()));
-    mockUnpackBsgzFile.mockRejectedValueOnce(new Error('Packed archive SHA-256 mismatch'));
+    mockUnpackBsgzFile.mockRejectedValueOnce(
+      Object.assign(new Error('Packed archive SHA-256 mismatch'), { code: 'UNPACK_CORRUPT' }),
+    );
 
     await expect(downloadCohereModel({ httpClient })).rejects.toThrow(/SHA-256 mismatch/);
 
-    expect(mockDelete).toHaveBeenCalledWith(
-      'file:///shared/SpeechModels/cohere-transcribe-2.0-nano.downloading/encoder/model.onnx.data.bsgz',
-      { idempotent: true },
+    expect(mockDelete).toHaveBeenCalledWith(PACKED_ARCHIVE, { idempotent: true });
+    expect(mockMove).not.toHaveBeenCalled();
+  });
+
+  it('keeps an intact .bsgz archive when unpacking fails for another reason', async () => {
+    const httpClient = makeHttpClient(JSON.stringify(validManifest()));
+    mockUnpackBsgzFile.mockRejectedValueOnce(
+      Object.assign(new Error('No space left on device'), { code: 'UNPACK_ERROR' }),
     );
+
+    await expect(downloadCohereModel({ httpClient })).rejects.toThrow(/No space left/);
+
+    expect(mockDelete).not.toHaveBeenCalledWith(PACKED_ARCHIVE, { idempotent: true });
+    expect(mockMove).not.toHaveBeenCalled();
+  });
+
+  it('leaves the archive path alone when the run was cancelled during the unpack', async () => {
+    const httpClient = makeHttpClient(JSON.stringify(validManifest()));
+    mockUnpackBsgzFile.mockImplementationOnce(async () => {
+      await cancelCohereDownload();
+      return undefined;
+    });
+
+    await expect(downloadCohereModel({ httpClient })).rejects.toThrow(/cancelled/);
+
+    expect(mockDelete).not.toHaveBeenCalledWith(PACKED_ARCHIVE, { idempotent: true });
     expect(mockMove).not.toHaveBeenCalled();
   });
 

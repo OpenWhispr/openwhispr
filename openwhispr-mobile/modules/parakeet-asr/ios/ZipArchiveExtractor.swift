@@ -57,8 +57,16 @@ enum ZipArchiveExtractor {
     let handle = try FileHandle(forReadingFrom: fileURL)
     defer { try? handle.close() }
     var hasher = SHA256()
-    while let chunk = try handle.read(upToCount: 1024 * 1024), !chunk.isEmpty {
-      hasher.update(data: chunk)
+    // Each read is autoreleased; without a pool per chunk the whole archive stays in memory.
+    var reachedEnd = false
+    while !reachedEnd {
+      try autoreleasepool {
+        guard let chunk = try handle.read(upToCount: 1024 * 1024), !chunk.isEmpty else {
+          reachedEnd = true
+          return
+        }
+        hasher.update(data: chunk)
+      }
     }
     return hasher.finalize().map { String(format: "%02x", $0) }.joined()
   }
@@ -381,12 +389,14 @@ enum ZipArchiveExtractor {
       }
       var remaining = entry.compressedSize
       while remaining > 0 {
-        let toRead = Int(min(remaining, UInt64(chunkSize)))
-        guard let chunk = try handle.read(upToCount: toRead), !chunk.isEmpty else {
-          throw ExtractionError.corruptArchive("unexpected EOF reading \(entry.name)")
+        try autoreleasepool {
+          let toRead = Int(min(remaining, UInt64(chunkSize)))
+          guard let chunk = try handle.read(upToCount: toRead), !chunk.isEmpty else {
+            throw ExtractionError.corruptArchive("unexpected EOF reading \(entry.name)")
+          }
+          try writeVerified(chunk)
+          remaining -= UInt64(chunk.count)
         }
-        try writeVerified(chunk)
-        remaining -= UInt64(chunk.count)
       }
 
     case 8:  // Deflate (raw RFC 1951 stream)
@@ -407,39 +417,41 @@ enum ZipArchiveExtractor {
       var finished = false
 
       while remaining > 0 && !finished {
-        let toRead = Int(min(remaining, UInt64(chunkSize)))
-        guard let chunk = try handle.read(upToCount: toRead), !chunk.isEmpty else {
-          throw ExtractionError.corruptArchive("unexpected EOF inflating \(entry.name)")
-        }
-        remaining -= UInt64(chunk.count)
+        try autoreleasepool {
+          let toRead = Int(min(remaining, UInt64(chunkSize)))
+          guard let chunk = try handle.read(upToCount: toRead), !chunk.isEmpty else {
+            throw ExtractionError.corruptArchive("unexpected EOF inflating \(entry.name)")
+          }
+          remaining -= UInt64(chunk.count)
 
-        try chunk.withUnsafeBytes { rawIn in
-          guard let baseIn = rawIn.bindMemory(to: Bytef.self).baseAddress else { return }
-          stream.next_in = UnsafeMutablePointer(mutating: baseIn)
-          stream.avail_in = uInt(chunk.count)
+          try chunk.withUnsafeBytes { rawIn in
+            guard let baseIn = rawIn.bindMemory(to: Bytef.self).baseAddress else { return }
+            stream.next_in = UnsafeMutablePointer(mutating: baseIn)
+            stream.avail_in = uInt(chunk.count)
 
-          repeat {
-            let status: Int32 = outBuffer.withUnsafeMutableBytes { rawOut in
-              let baseOut = rawOut.bindMemory(to: Bytef.self).baseAddress!
-              stream.next_out = baseOut
-              stream.avail_out = uInt(chunkSize)
-              return inflate(&stream, Z_NO_FLUSH)
-            }
+            repeat {
+              let status: Int32 = outBuffer.withUnsafeMutableBytes { rawOut in
+                let baseOut = rawOut.bindMemory(to: Bytef.self).baseAddress!
+                stream.next_out = baseOut
+                stream.avail_out = uInt(chunkSize)
+                return inflate(&stream, Z_NO_FLUSH)
+              }
 
-            let produced = chunkSize - Int(stream.avail_out)
-            if produced > 0 {
-              try writeVerified(Data(bytes: outBuffer, count: produced))
-            }
+              let produced = chunkSize - Int(stream.avail_out)
+              if produced > 0 {
+                try writeVerified(Data(bytes: outBuffer, count: produced))
+              }
 
-            if status == Z_STREAM_END {
-              finished = true
-              break
-            } else if status == Z_BUF_ERROR && produced == 0 {
-              break
-            } else if status != Z_OK && status != Z_BUF_ERROR {
-              throw ExtractionError.inflateFailed(status, entry.name)
-            }
-          } while !finished && (stream.avail_in > 0 || stream.avail_out == 0)
+              if status == Z_STREAM_END {
+                finished = true
+                break
+              } else if status == Z_BUF_ERROR && produced == 0 {
+                break
+              } else if status != Z_OK && status != Z_BUF_ERROR {
+                throw ExtractionError.inflateFailed(status, entry.name)
+              }
+            } while !finished && (stream.avail_in > 0 || stream.avail_out == 0)
+          }
         }
       }
 

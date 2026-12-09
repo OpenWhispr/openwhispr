@@ -22,10 +22,10 @@ const ENTRIES: LicenseEntry[] = [
   },
   {
     name: 'OpenWhispr Text Edit (0.8B, 2B, 4B)',
-    license: 'Apache-2.0',
-    copyright: '© OpenWhispr',
+    license: 'AGPL-3.0',
+    copyright: '© OpenWhispr (fine-tuned from Alibaba Cloud Qwen3.5 0.8B, 2B and 4B, Apache-2.0)',
     note: 'On-device dictation cleanup models in GGUF format.',
-    url: 'https://huggingface.co/OpenWhispr/openwhispr-text-edit-2b-GGUF',
+    url: 'https://huggingface.co/OpenWhispr',
   },
   {
     name: 'Cohere Transcribe 2 Nano',

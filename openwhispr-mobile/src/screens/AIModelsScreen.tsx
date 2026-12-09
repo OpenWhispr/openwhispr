@@ -32,16 +32,6 @@ import { useModelDownloadStore } from '@/store/useModelDownloadStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import type { LocalReasoningReadiness } from '@/types';
 
-function useScreenFocusEffect(effect: () => void | (() => void)): void {
-  if (typeof useFocusEffect === 'function') {
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    useFocusEffect(effect);
-  } else {
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    useEffect(effect, [effect]);
-  }
-}
-
 const WORKFLOW_ICONS: Record<MobileInferenceScope, { icon: string; mdIcon: LucideIconName }> = {
   dictation: { icon: 'waveform', mdIcon: 'AudioLines' },
   upload: { icon: 'square.and.arrow.up', mdIcon: 'Upload' },
@@ -132,7 +122,7 @@ export default function AIModelsScreen(): React.JSX.Element {
     };
   }, [config]);
 
-  useScreenFocusEffect(
+  useFocusEffect(
     useCallback(() => {
       let cancelled = false;
       if (!localIntelligenceEnabled) {

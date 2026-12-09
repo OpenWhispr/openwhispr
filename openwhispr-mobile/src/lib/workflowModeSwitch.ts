@@ -154,9 +154,14 @@ export async function switchWorkflowMode(
 
 // Saves the on-device model for a workflow; undefined means Automatic. The pick is also
 // remembered so switching back to On-Device restores it.
+export async function pickLocalModel(scope: SpeechScope, model?: LocalModelKey): Promise<void>;
+export async function pickLocalModel(
+  scope: 'cleanup',
+  model?: LocalCleanupOptionKey,
+): Promise<void>;
 export async function pickLocalModel(
   scope: SpeechScope | 'cleanup',
-  model: LocalModelKey | LocalCleanupOptionKey | undefined,
+  model?: LocalModelKey | LocalCleanupOptionKey,
 ): Promise<void> {
   const { config, updateConfig } = useConfigStore.getState();
   const selection: InferenceSelection = model

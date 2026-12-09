@@ -94,6 +94,9 @@ export class LocalParakeetService {
     if (this.currentVersion === version) {
       return;
     }
+    // Native prepare releases the loaded engine before loading the new one, so a failed load
+    // leaves nothing warm.
+    this.currentVersion = null;
     await ParakeetASR.prepare(version);
     this.currentVersion = version;
   }

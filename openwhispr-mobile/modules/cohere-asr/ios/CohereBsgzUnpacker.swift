@@ -35,9 +35,12 @@ enum CohereBsgzUnpacker {
     let handle = try FileHandle(forReadingFrom: fileURL)
     defer { try? handle.close() }
     var hasher = SHA256()
-    while let chunk = try handle.read(upToCount: 1024 * 1024), !chunk.isEmpty {
+    // FileHandle returns autoreleased chunks; without a pool per read the whole file stays resident.
+    while try autoreleasepool(invoking: {
+      guard let chunk = try handle.read(upToCount: 1024 * 1024), !chunk.isEmpty else { return false }
       hasher.update(data: chunk)
-    }
+      return true
+    }) {}
     return hasher.finalize().map { String(format: "%02x", $0) }.joined()
   }
 
@@ -113,15 +116,18 @@ enum CohereBsgzUnpacker {
     }
 
     let fm = FileManager.default
-    try fm.createDirectory(
-      at: destURL.deletingLastPathComponent(),
-      withIntermediateDirectories: true
-    )
+    let destDirectory = destURL.deletingLastPathComponent()
+    try fm.createDirectory(at: destDirectory, withIntermediateDirectories: true)
 
-    let tmpURL = destURL.appendingPathExtension("unpacking-\(UUID().uuidString)")
-    if fm.fileExists(atPath: tmpURL.path) {
-      try fm.removeItem(at: tmpURL)
+    // An unpack killed mid-write leaves its temp file behind, and staging is installed whole:
+    // remove those before they ship with the model.
+    let tmpPrefix = destURL.lastPathComponent + ".unpacking-"
+    for name in try fm.contentsOfDirectory(atPath: destDirectory.path)
+    where name.hasPrefix(tmpPrefix) {
+      try? fm.removeItem(at: destDirectory.appendingPathComponent(name))
     }
+
+    let tmpURL = destDirectory.appendingPathComponent(tmpPrefix + UUID().uuidString)
     fm.createFile(atPath: tmpURL.path, contents: nil)
     defer {
       if fm.fileExists(atPath: tmpURL.path) {
@@ -200,9 +206,10 @@ enum CohereBsgzUnpacker {
     }
 
     var streamDone = false
-    while let chunk = try inHandle.read(upToCount: ioChunkSize), !chunk.isEmpty {
+    while try autoreleasepool(invoking: {
+      guard let chunk = try inHandle.read(upToCount: ioChunkSize), !chunk.isEmpty else { return false }
       packedHasher.update(data: chunk)
-      if streamDone { continue }
+      if streamDone { return true }
 
       try chunk.withUnsafeBytes { rawIn in
         guard let baseIn = rawIn.bindMemory(to: Bytef.self).baseAddress else { return }
@@ -231,7 +238,8 @@ enum CohereBsgzUnpacker {
           }
         }
       }
-    }
+      return true
+    }) {}
 
     while !streamDone {
       stream.next_in = nil

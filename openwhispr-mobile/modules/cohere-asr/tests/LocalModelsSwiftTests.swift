@@ -334,6 +334,8 @@ struct LocalModelsSwiftTests {
     let srcURL = tmp.appendingPathComponent("weights.onnx.data.bsgz")
     let destURL = tmp.appendingPathComponent("weights.onnx.data")
     try bsgzData.write(to: srcURL)
+    let staleTmpURL = tmp.appendingPathComponent("weights.onnx.data.unpacking-killed")
+    try Data([0xFF]).write(to: staleTmpURL)
 
     let packedSha = SHA256.hash(data: bsgzData).map { String(format: "%02x", $0) }.joined()
     let restoredSha = SHA256.hash(data: Data(rawBytes)).map { String(format: "%02x", $0) }.joined()
@@ -349,6 +351,11 @@ struct LocalModelsSwiftTests {
 
     let restored = try Data(contentsOf: destURL)
     expect(Array(restored) == rawBytes, "bsgz unpacked bytes do not match original")
+    expect(
+      try FileManager.default.contentsOfDirectory(atPath: tmp.path).sorted()
+        == ["weights.onnx.data", "weights.onnx.data.bsgz"],
+      "unpack must leave no temp file, including one from a killed earlier unpack"
+    )
 
     // 2. >256 KiB highly compressible payload (single small compressed chunk expands past 64 KiB!)
     let bigSize = 512 * 1024 + 37

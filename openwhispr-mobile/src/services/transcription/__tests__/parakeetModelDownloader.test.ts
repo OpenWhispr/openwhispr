@@ -1144,7 +1144,9 @@ describe('parakeetModelDownloader zip archives (Ribbon 1)', () => {
   });
 
   it('deletes a corrupt staged archive when installZipArchive fails so retry redownloads', async () => {
-    mockParakeetASR.installZipArchive.mockRejectedValueOnce(new Error('Archive SHA-256 mismatch'));
+    mockParakeetASR.installZipArchive.mockRejectedValueOnce(
+      Object.assign(new Error('Archive SHA-256 mismatch'), { code: 'ARCHIVE_CORRUPT' }),
+    );
 
     await expect(downloadParakeetModel('ribbon-1')).rejects.toThrow(/SHA-256 mismatch/);
 
@@ -1175,5 +1177,52 @@ describe('parakeetModelDownloader zip archives (Ribbon 1)', () => {
 
     await expect(download).rejects.toThrow(/cancelled/i);
     expect(mockParakeetASR.deleteModel).toHaveBeenCalledWith('ribbon-1');
+  });
+
+  it('keeps the staged archive when the install fails for a reason other than a bad archive', async () => {
+    mockParakeetASR.installZipArchive.mockRejectedValueOnce(
+      new Error('The file couldn’t be saved because there isn’t enough space.'),
+    );
+
+    await expect(downloadParakeetModel('ribbon-1')).rejects.toThrow(/enough space/);
+
+    expect(written.get(RIBBON_ARCHIVE_URI)).toBe(RIBBON_SIZE);
+
+    // The retry installs from the staged archive without transferring it again.
+    await downloadParakeetModel('ribbon-1');
+    expect(mockCreateDownloadResumable).toHaveBeenCalledTimes(1);
+    expect(mockParakeetASR.installZipArchive).toHaveBeenCalledTimes(2);
+  });
+
+  it('holds a restart until the cancelled run has left the native install', async () => {
+    const installRelease: { current: (() => void) | null } = { current: null };
+    mockParakeetASR.installZipArchive.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          installRelease.current = resolve;
+        }),
+    );
+
+    const cancelled = downloadParakeetModel('ribbon-1');
+    await flush();
+    await cancelParakeetDownload('ribbon-1');
+
+    const restart = downloadParakeetModel('ribbon-1');
+    await flush();
+    // Nothing is staged while the first run's install, and the delete that follows it, can still
+    // remove the staging directory.
+    expect(mockCreateDownloadResumable).toHaveBeenCalledTimes(1);
+    expect(mockParakeetASR.deleteModel).not.toHaveBeenCalled();
+
+    installRelease.current?.();
+    await expect(cancelled).rejects.toThrow(/cancelled/i);
+    await restart;
+
+    expect(mockParakeetASR.deleteModel).toHaveBeenCalledTimes(1);
+    expect(mockCreateDownloadResumable).toHaveBeenCalledTimes(2);
+    expect(mockParakeetASR.installZipArchive).toHaveBeenCalledTimes(2);
+    expect(mockParakeetASR.deleteModel.mock.invocationCallOrder[0]).toBeLessThan(
+      mockCreateDownloadResumable.mock.invocationCallOrder[1],
+    );
   });
 });

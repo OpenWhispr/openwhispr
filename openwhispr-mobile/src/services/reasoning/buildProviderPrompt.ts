@@ -80,9 +80,11 @@ export function buildProviderPrompt(request: ReasoningRequest): ProviderPrompt {
 }
 
 /**
- * Builds the exact training-matched prompt for OpenWhispr Text Edit fine-tuned cleanup models:
- * one-line base instruction + standard language/dictionary/tone suffixes + bare `<transcript>`
- * wrapper (no trailing instruction). Falls back to the caller's or user's custom prompt when set.
+ * Builds the training-matched prompt for OpenWhispr Text Edit fine-tuned cleanup models: one-line
+ * base instruction + language and dictionary suffixes + bare `<transcript>` wrapper (no trailing
+ * instruction). Falls back to the caller's or user's custom prompt when set. On-device cleanup
+ * is never given a tone; one would be appended without the app-category sentence desktop's
+ * trained shape puts before it.
  */
 export function buildTunedCleanupPrompt(request: ReasoningRequest): {
   systemPrompt: string;

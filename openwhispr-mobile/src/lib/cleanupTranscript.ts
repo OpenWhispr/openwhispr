@@ -137,7 +137,7 @@ async function prepareLocalRun(
   if (LocalCleanupModelService.isAvailable()) {
     const preferredTitle = LOCAL_CLEANUP_MODEL_SPECS[choice.preferred].title;
     return {
-      skipReason: `Download "${preferredTitle}" in Settings → On-Device Models or enable Apple Intelligence to run On-Device cleanup.`,
+      skipReason: `Download "${preferredTitle}" in Settings → AI Models → Text Cleanup or enable Apple Intelligence to run On-Device cleanup.`,
     };
   }
   return { skipReason: getLocalReasoningUnavailableMessage(appleReadiness) };

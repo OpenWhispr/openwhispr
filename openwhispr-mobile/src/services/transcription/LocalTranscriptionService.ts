@@ -56,8 +56,9 @@ function missingModelError(choice: Extract<LocalEngineChoice, { engine: 'none' }
 
 /**
  * Single entry point for on-device transcription. Routes each request to OpenWhispr Ribbon 1 /
- * Parakeet (CoreML ANE), Cohere Transcribe 2 Nano (ONNX Runtime + CoreML EP), or Whisper based on
- * the user's selected languages and installed models. Routing policy lives in localEngine.ts.
+ * Parakeet (CoreML ANE), Cohere Transcribe 2 Nano (ONNX Runtime on the CPU), or Whisper based on
+ * the user's selected languages and installed models — callers never pick an engine themselves.
+ * Routing policy lives in localEngine.ts.
  */
 export class LocalTranscriptionService {
   static isAvailable(): boolean {
@@ -95,6 +96,8 @@ export class LocalTranscriptionService {
       parakeetV3Downloaded,
       cohereSupported,
       cohereNanoDownloaded,
+      // The fallback tier is specifically multilingual Whisper base. English-only or smaller
+      // legacy artifacts must not make unsupported-language routes appear ready.
       whisperDownloaded: whisperModels.some((model) => model.name === 'base' && model.downloaded),
     };
   }
@@ -120,16 +123,15 @@ export class LocalTranscriptionService {
     });
 
     if (choice.engine === 'parakeet') {
-      // Release idle runtimes before loading weights to keep iOS memory headroom comfortable.
+      // Don't keep several runtimes' weights resident (~600 MB + ~500 MB) — release the idle ones.
       await Promise.all([LocalWhisperService.cleanup(), LocalCohereService.cleanup()]);
       const response = await LocalParakeetService.transcribe(audioUri, {
         version: choice.version,
+        // Exactly one selected language → pass the decoder hint; several → auto language ID.
         language: languages.length === 1 ? languages[0] : undefined,
         wordTimestamps: options.wordTimestamps,
       });
-      const endpoint =
-        choice.version === 'ribbon-1' ? 'openwhispr-ribbon-1' : `parakeet-${choice.version}`;
-      return { ...response, endpoint };
+      return { ...response, endpoint: localModelKeyForParakeetVersion(choice.version) };
     }
 
     if (choice.engine === 'cohere') {
@@ -155,6 +157,10 @@ export class LocalTranscriptionService {
     throw missingModelError(choice);
   }
 
+  /**
+   * Warm the engine the current language selection routes to (keyboard/Home pre-warm path).
+   * Never downloads; a choice that isn't installed resolves to another installed model or a no-op.
+   */
   static async prepareForLanguage(language?: string, model?: LocalModelKey): Promise<void> {
     const { choice } = await this.resolveEngine(model);
     if (choice.engine === 'parakeet') {
@@ -170,11 +176,34 @@ export class LocalTranscriptionService {
     }
   }
 
+  /** True when a model that can run the current selection (under `options`) is installed. */
   static async isReadyForLanguage(options?: LocalEngineSelectionOptions): Promise<boolean> {
     const { choice } = await this.resolveEngine(undefined, options);
     return choice.engine !== 'none';
   }
 
+  /**
+   * The model to download before a meeting can be transcribed, or null when one is ready.
+   * `onlyTimestampsMissing` is true when dictation already has a model for these languages and it
+   * just can't time words.
+   */
+  static async missingMeetingModel(): Promise<{
+    model: LocalModelKey;
+    onlyTimestampsMissing: boolean;
+  } | null> {
+    const languages = getPreferredTranscriptionLanguages();
+    const availability = await this.getAvailability();
+    const choice = selectLocalEngine(languages, availability, undefined, {
+      requireWordTimestamps: true,
+    });
+    if (choice.engine !== 'none') return null;
+    return {
+      model: choice.preferred === 'whisper' ? 'whisper-base' : choice.preferred,
+      onlyTimestampsMissing: selectLocalEngine(languages, availability).engine !== 'none',
+    };
+  }
+
+  /** Display descriptor for the engine the current selection *should* use (installed or not). */
   static preferredEngineDescriptor(): LocalEngineDescriptor {
     const preferred = preferredEngineForLanguages(getPreferredTranscriptionLanguages());
     if (preferred.engine === 'parakeet' && !LocalParakeetService.isAvailable()) {

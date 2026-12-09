@@ -5,8 +5,8 @@
  * Why: OpenWhispr Ribbon 1 expands Parakeet TDT v3's 8,192-token vocabulary to 8,198 tokens
  * (blankId = 8198). Upstream FluidAudio 0.18.5 hardcodes `AsrModelVersion.v3.blankId` to 8192
  * and overwrites `config.tdtConfig.blankId` in `AsrManager.swift`, causing token 8192 to be
- * decoded as blank. Patching `AsrManager.swift` derives `modelBlankId` dynamically from the
- * loaded vocabulary so both Parakeet v3 and Ribbon 1 decode cleanly.
+ * decoded as blank. The patch keeps a larger blank ID the caller configured for a v3-family
+ * model, which only the Ribbon 1 wrappers do; every other model decodes exactly as upstream.
  */
 
 const { spawnSync } = require('child_process');
@@ -26,7 +26,9 @@ const ASR_MANAGER_UNPATCHED = `        var workingConfig = config
                 durationBins: config.tdtConfig.durationBins,
                 blankId: models.version.blankId,`;
 
-const ASR_MANAGER_PATCHED = `        let modelBlankId = max(models.version.blankId, (models.vocabulary.keys.max() ?? -1) + 1)
+const ASR_MANAGER_PATCHED = `        let modelBlankId =
+            models.version.isV3Family && config.tdtConfig.blankId > models.version.blankId
+            ? config.tdtConfig.blankId : models.version.blankId
         var workingConfig = config
         if config.tdtConfig.blankId != modelBlankId {
             let adaptedTdtConfig = TdtConfig(
@@ -70,19 +72,20 @@ function patchAsrManagerSource(src) {
 function applyPatchAt(rootDir) {
   const asrManagerPath = asrManagerFilePath(rootDir);
   const src = fs.readFileSync(asrManagerPath, 'utf8');
-  const patched = patchAsrManagerSource(src);
-  if (patched !== src) {
-    fs.chmodSync(asrManagerPath, 0o644);
-    fs.writeFileSync(asrManagerPath, patched, 'utf8');
-  }
+  fs.chmodSync(asrManagerPath, 0o644);
+  fs.writeFileSync(asrManagerPath, patchAsrManagerSource(src), 'utf8');
 }
 
 function ensurePatchedFluidAudio(iosRoot) {
-  const vendorDir = path.join(iosRoot, '.vendor', 'FluidAudio');
+  const vendorDir = path.join(iosRoot, VENDOR_RELATIVE_PATH);
   const asrManagerPath = asrManagerFilePath(vendorDir);
 
-  if (fs.existsSync(asrManagerPath) && getGitRevision(vendorDir) === FLUIDAUDIO_REVISION) {
-    applyPatchAt(vendorDir);
+  // A checkout carrying any other patch text (an earlier version of this script) is fetched again.
+  if (
+    fs.existsSync(asrManagerPath) &&
+    getGitRevision(vendorDir) === FLUIDAUDIO_REVISION &&
+    fs.readFileSync(asrManagerPath, 'utf8').includes(ASR_MANAGER_PATCHED)
+  ) {
     return vendorDir;
   }
 

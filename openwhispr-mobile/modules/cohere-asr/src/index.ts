@@ -17,8 +17,6 @@ export interface CoherePrepareResult {
 export interface CohereTranscribeOptions {
   /** ISO-639-1 language hint or 'auto'. */
   language?: string;
-  /** 'clean' (default) or 'verbatim'. */
-  transcriptMode?: 'clean' | 'verbatim';
 }
 
 export interface CohereTranscribeResult {

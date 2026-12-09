@@ -9,6 +9,7 @@ import { useModelDownloadStore, type LocalModelKey } from '@/store/useModelDownl
 import { LocalTranscriptionService } from '@/services/transcription/LocalTranscriptionService';
 import { getPreferredTranscriptionLanguages } from '@/lib/transcriptionLanguage';
 import { getLocalModelCatalog, type LocalModelCatalogEntry } from '@/lib/localModelCatalog';
+import { localModelCoversLanguages } from '@/services/transcription/localEngine';
 import { getPrivateModeUnavailableMessage } from '@/lib/privateMode';
 import { SlowDownloadSheet } from './SlowDownloadSheet';
 
@@ -46,8 +47,13 @@ export function PrivateDownloadStep() {
       .then((availability) => {
         if (cancelled) return;
         // Catalog is sorted recommended-first; on platforms without Parakeet the first
-        // visible entry is the Whisper fallback.
-        const model = getLocalModelCatalog(languages, availability)[0];
+        // visible entry is the Whisper fallback. A replayed onboarding keeps a model that is
+        // already installed and covers the languages instead of downloading another.
+        const catalog = getLocalModelCatalog(languages, availability);
+        const model =
+          catalog.find(
+            (entry) => entry.downloaded && localModelCoversLanguages(entry.key, languages),
+          ) ?? catalog[0];
         if (!model) throw new Error('No local model is available for these languages.');
         setRecommended(model);
       })

@@ -1,11 +1,14 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { CohereASR } from '../../../modules/cohere-asr/src';
 import {
+  ALREADY_RUNNING_MESSAGE,
   DownloadCancelledError,
   RATE_LIMIT_MESSAGE,
+  REVISION_MARKER,
   downloadResumableFile,
   isRateLimited,
   parentDirectoryOf,
+  prepareStaging,
   type DownloadRun,
 } from './resumableModelDownloader';
 
@@ -45,13 +48,12 @@ export interface DownloadCohereModelOptions {
   httpClient?: typeof globalThis.fetch;
 }
 
-const REVISION_MARKER = '.revision';
-const ALREADY_RUNNING_MESSAGE = 'This model is already downloading.';
 const EXPECTED_STORAGE_BLOCK_BYTES = 1_048_576;
 const SUPPORTED_ENCODINGS = new Set<string>(['raw', 'byte-shuffle-gzip-v1']);
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const TRANSFER_PROGRESS_WEIGHT = 0.95;
 const RESTORE_PROGRESS_WEIGHT = 0.05;
+const UNPACK_CORRUPT_CODE = 'UNPACK_CORRUPT';
 
 let activeRun: DownloadRun | null = null;
 
@@ -149,15 +151,6 @@ export function parseCohereManifest(
 function resolveAssetUrl(manifestUrl: string, assetPath: string): string {
   const base = manifestUrl.slice(0, manifestUrl.lastIndexOf('/') + 1);
   return `${base}${encodeURI(assetPath)}`;
-}
-
-async function prepareStaging(stagingDirectory: string, revision: string): Promise<void> {
-  const marker = `${stagingDirectory}/${REVISION_MARKER}`;
-  const info = await FileSystem.getInfoAsync(marker);
-  if (info.exists && (await FileSystem.readAsStringAsync(marker)) === revision) return;
-  await FileSystem.deleteAsync(stagingDirectory, { idempotent: true });
-  await FileSystem.makeDirectoryAsync(stagingDirectory, { intermediates: true });
-  await FileSystem.writeAsStringAsync(marker, revision);
 }
 
 export async function downloadCohereModel(options: DownloadCohereModelOptions = {}): Promise<void> {
@@ -268,9 +261,16 @@ export async function downloadCohereModel(options: DownloadCohereModelOptions = 
             entry.bytes,
             storageBlockBytes,
           );
-        } finally {
-          // Reclaim packed .bsgz right after restoring or failing so a corrupted
-          // archive never traps retries in an infinite verification loop.
+        } catch (error) {
+          // Only a corrupt archive is fetched again; one that failed to unpack for another
+          // reason (disk full) stays for the retry.
+          if (!run.cancelled && (error as { code?: string }).code === UNPACK_CORRUPT_CODE) {
+            await FileSystem.deleteAsync(packedDest, { idempotent: true });
+          }
+          throw error;
+        }
+        // A cancelled run leaves the path alone: a run started since may be writing to it.
+        if (!run.cancelled) {
           await FileSystem.deleteAsync(packedDest, { idempotent: true });
         }
       } else {

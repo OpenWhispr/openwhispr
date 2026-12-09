@@ -103,7 +103,7 @@ describe('getParakeetNudge', () => {
     ).toBeNull();
   });
 
-  it('still nudges for Cohere when Ribbon 1 is installed and user switches to CJK/Arabic/Vietnamese without Whisper', () => {
+  it('reports a missing model, whatever was dismissed, when Ribbon 1 is installed and the user switches to CJK/Arabic/Vietnamese without Whisper', () => {
     for (const code of ['ja', 'zh', 'ko', 'ar', 'vi']) {
       expect(
         getParakeetNudge(
@@ -118,7 +118,7 @@ describe('getParakeetNudge', () => {
             config: { parakeetUpgradeNudgeDismissedAt: '2026-01-01' },
           }),
         ),
-      ).toEqual({ kind: 'faster-model', suggestedLanguageCode: code });
+      ).toEqual({ kind: 'missing-model', suggestedLanguageCode: code });
     }
   });
 
@@ -139,7 +139,7 @@ describe('getParakeetNudge', () => {
     ).toBeNull();
   });
 
-  it('still nudges for Ribbon 1 when only Parakeet v2 is installed and user switches to German without Whisper', () => {
+  it('reports a missing model when only Parakeet v2 is installed and the user switches to German without Whisper', () => {
     expect(
       getParakeetNudge(
         input({
@@ -151,6 +151,21 @@ describe('getParakeetNudge', () => {
           config: { parakeetUpgradeNudgeDismissedAt: '2026-01-01' },
         }),
       ),
-    ).toEqual({ kind: 'faster-model', suggestedLanguageCode: 'de' });
+    ).toEqual({ kind: 'missing-model', suggestedLanguageCode: 'de' });
+  });
+
+  it('names no language for a missing model when several are selected', () => {
+    expect(
+      getParakeetNudge(
+        input({
+          languages: ['en', 'ja'],
+          availability: availability({
+            ribbon1Downloaded: true,
+            cohereSupported: true,
+            whisperDownloaded: false,
+          }),
+        }),
+      ),
+    ).toEqual({ kind: 'missing-model' });
   });
 });

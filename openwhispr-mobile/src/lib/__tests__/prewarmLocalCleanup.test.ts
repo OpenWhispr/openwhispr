@@ -37,6 +37,7 @@ jest.mock('@/store/useCustomPromptsStore', () => ({
   getActiveCustomCleanupPrompt: jest.fn(() => undefined),
 }));
 
+import { getActiveCustomCleanupPrompt } from '@/store/useCustomPromptsStore';
 import { prewarmLocalCleanup } from '../prewarmLocalCleanup';
 
 describe('prewarmLocalCleanup', () => {
@@ -107,5 +108,21 @@ describe('prewarmLocalCleanup', () => {
     expect(passedPrompt).toContain(
       'LANGUAGE CONTEXT: The language preference is set to auto-detect.',
     );
+  });
+
+  it('prewarms a custom cleanup prompt as cleanup sends it on auto-detect: no language line', async () => {
+    useConfigStore.setState({
+      config: {
+        cleanupEnabled: true,
+        preferredLanguage: 'auto',
+        inference: { cleanup: { mode: 'local' } },
+      } as never,
+    });
+    (getActiveCustomCleanupPrompt as jest.Mock).mockReturnValueOnce('Convert to bullet points.');
+
+    await prewarmLocalCleanup({ context: 'recording' });
+    const passedPrompt = (LocalCleanupModelService.prewarm as jest.Mock).mock.calls[0][1] as string;
+    expect(passedPrompt).not.toContain('LANGUAGE CONTEXT');
+    expect(passedPrompt.startsWith('Convert to bullet points.')).toBe(true);
   });
 });

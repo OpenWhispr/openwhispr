@@ -106,7 +106,9 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
         let models = try await Task.detached(priority: .utility) {
           try Self.loadModels(from: directory, model: model)
         }.value
-        let blankId = max(models.version.blankId, (models.vocabulary.keys.max() ?? -1) + 1)
+        // Ribbon 1 loads as v3 with a longer vocabulary, so its blank ID follows the vocabulary.
+        let blankId =
+          model == .ribbon1 ? (models.vocabulary.keys.max() ?? -1) + 1 : models.version.blankId
         let asr = AsrManager(
           config: ASRConfig(tdtConfig: TdtConfig(blankId: blankId), parallelChunkConcurrency: 1)
         )
@@ -305,21 +307,22 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
     }
   }
 
-  /// Read-only presence check. The app swaps a model in by deleting the folder and renaming a
-  /// complete staging folder into place, so files that are present are never half-written.
+  /// Read-only presence check (`fileExists` only: FluidAudio's own check now reads every bundle,
+  /// too slow for each eligibility read). The app swaps a model in by deleting the folder and
+  /// renaming a complete staging folder into place, so files that are present are never
+  /// half-written.
   private static func modelFilesPresent(in directory: URL, model: DirectLocalModel) -> Bool {
-    if model == .ribbon1 {
-      let fm = FileManager.default
-      let required = [
-        ModelNames.ASR.preprocessorFile,
-        ModelNames.ASR.encoderFile,
-        ModelNames.ASR.decoderFile,
-        ModelNames.ASR.jointV3File,
-        ModelNames.ASR.vocabularyFile,
-      ]
-      return required.allSatisfy { fm.fileExists(atPath: directory.appendingPathComponent($0).path) }
+    let names = fileNames(for: model)
+    let required = [
+      ModelNames.ASR.preprocessorFile,
+      names.encoder,
+      ModelNames.ASR.decoderFile,
+      names.joint,
+      ModelNames.ASR.vocabularyFile,
+    ]
+    return required.allSatisfy {
+      FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
     }
-    return AsrModels.modelsExist(at: directory, version: fileNames(for: model).version, encoderPrecision: .int8)
   }
 
   nonisolated private static func loadModels(from directory: URL, model: DirectLocalModel) throws -> AsrModels {

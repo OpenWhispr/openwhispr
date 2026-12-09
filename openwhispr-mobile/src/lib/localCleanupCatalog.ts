@@ -115,8 +115,17 @@ function isOptionUsable(
   return availability.llamaSupported && !!availability.downloaded[option];
 }
 
+// The download screen warns below the same 90% of a model's stated RAM.
+function fitsDeviceMemory(key: LocalCleanupModelKey, totalMemoryBytes?: number | null): boolean {
+  return (
+    typeof totalMemoryBytes !== 'number' ||
+    totalMemoryBytes >= LOCAL_CLEANUP_MODEL_SPECS[key].minMemoryGb * 0.9 * GIB
+  );
+}
+
 // Explicit pick wins when usable; Automatic prefers a downloaded OpenWhispr Text Edit model
-// (recommended first), then Apple Intelligence so existing users continue uninterrupted.
+// (recommended first, and one made for this device's RAM before a larger one), then Apple
+// Intelligence so existing users continue uninterrupted.
 export function selectLocalCleanupEngine(
   availability: LocalCleanupAvailability,
   picked?: LocalCleanupOptionKey,
@@ -133,7 +142,10 @@ export function selectLocalCleanupEngine(
       recommended,
       ...AUTOMATIC_GGUF_FALLBACK_ORDER.filter((key) => key !== recommended),
     ];
-    const installed = order.find((key) => availability.downloaded[key]);
+    const downloaded = order.filter((key) => availability.downloaded[key]);
+    const installed =
+      downloaded.find((key) => fitsDeviceMemory(key, availability.totalMemoryBytes)) ??
+      downloaded[0];
     if (installed) {
       return { engine: 'openwhispr-gguf', modelId: installed };
     }

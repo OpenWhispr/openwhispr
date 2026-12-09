@@ -19,10 +19,12 @@ struct ParakeetTranscribeOptions: Record {
 //
 // Verified against patched FluidAudio 0.18.5 (scripts/ensure-patched-fluidaudio.js):
 //   - Offline MLModel loading: never calls FluidAudio's download-on-failure loader.
-//   - Dynamic blankId: max(version.blankId, (vocabulary.keys.max() ?? -1) + 1) supports both
-//     8,192-token Parakeet v3 and 8,198-token OpenWhispr Ribbon 1 natively on ANE.
+//   - Ribbon 1 loads as v3 with an 8,198-token vocabulary, so its blank ID follows the
+//     vocabulary; the patch keeps it. Parakeet v2 and v3 keep FluidAudio's own blank ID.
 //   - Weights live in the App Group (SharedSpeechModels) so the iOS keyboard extension shares them.
 public class ParakeetASRModule: Module {
+  // int8 is the only precision we ship (applies to v3 only; v2 ignores it). One constant so a
+  // future int4 experiment is a one-line change across modelSpec/exists/load.
   private static let encoderPrecision: ParakeetEncoderPrecision = .int8
 
   // Pinned OpenWhispr Ribbon 1 CoreML ANE archive (matches desktop parakeetCoreMlCatalog.js).
@@ -43,6 +45,8 @@ public class ParakeetASRModule: Module {
   // Warm state: a loaded manager kept between runs so dictation pays load cost once, not per clip.
   private var asr: AsrManager?
   private var loadedSlot: SpeechModelSlot?
+  // Standalone sampler used to bracket the Whisper benchmark run (driven from JS) with the SAME
+  // probe as Parakeet.
   private let externalSampler = PeakSampler()
 
   public func definition() -> ModuleDefinition {
@@ -101,18 +105,21 @@ public class ParakeetASRModule: Module {
         var extractDirToClean: URL?
         do {
           let slot = try Self.parseSlot(version)
-          let enforcedSha256: String?
-          if slot == .ribbon1 {
-            if let provided = expectedSha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-              !provided.isEmpty, provided != Self.ribbon1ZipSha256
-            {
-              throw ZipArchiveExtractor.ExtractionError.sha256Mismatch(
-                expected: Self.ribbon1ZipSha256, actual: provided
-              )
-            }
-            enforcedSha256 = Self.ribbon1ZipSha256
-          } else {
-            enforcedSha256 = expectedSha256
+          // Only Ribbon 1 ships as an archive, and only its hash is pinned here; nothing is
+          // extracted on a hash JS supplies alone.
+          guard slot == .ribbon1 else {
+            throw NSError(
+              domain: "ParakeetASR", code: 8,
+              userInfo: [
+                NSLocalizedDescriptionKey: "Model \(version) is not installed from an archive."
+              ])
+          }
+          if let provided = expectedSha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+            !provided.isEmpty, provided != Self.ribbon1ZipSha256
+          {
+            throw ZipArchiveExtractor.ExtractionError.sha256Mismatch(
+              expected: Self.ribbon1ZipSha256, actual: provided
+            )
           }
 
           let zipURL = Self.fileURL(from: zipUri)
@@ -128,7 +135,7 @@ public class ParakeetASRModule: Module {
           try ZipArchiveExtractor.extract(
             zipURL: zipURL,
             to: extractDir,
-            expectedSha256: enforcedSha256,
+            expectedSha256: Self.ribbon1ZipSha256,
             archiveRoot: archiveRoot
           )
 
@@ -158,7 +165,12 @@ public class ParakeetASRModule: Module {
           if let extractDir = extractDirToClean {
             try? fm.removeItem(at: extractDir)
           }
-          promise.reject("ARCHIVE_INSTALL_ERROR", error.localizedDescription)
+          // A bad archive is reported apart from other failures (no space, a failed move), so JS
+          // re-downloads only what cannot install from the staged file.
+          let missingFiles = (error as NSError).domain == "ParakeetASR" && (error as NSError).code == 4
+          let corrupt = error is ZipArchiveExtractor.ExtractionError || missingFiles
+          promise.reject(
+            corrupt ? "ARCHIVE_CORRUPT" : "ARCHIVE_INSTALL_ERROR", error.localizedDescription)
         }
       }
     }
@@ -223,6 +235,8 @@ public class ParakeetASRModule: Module {
           if FileManager.default.fileExists(atPath: dir.path) {
             try FileManager.default.removeItem(at: dir)
           }
+          // A failed or cancelled download leaves partial weights in the JS staging sibling;
+          // "Delete model" is the only thing that reclaims them.
           let staging = Self.stagingDirectory(for: slot)
           if FileManager.default.fileExists(atPath: staging.path) {
             try FileManager.default.removeItem(at: staging)
@@ -235,6 +249,10 @@ public class ParakeetASRModule: Module {
       }
     }
 
+    // On-disk footprint of this version: installed weights plus anything a previous attempt left
+    // staged. Includes the staged partial download so the reported footprint matches what
+    // deleteModel reclaims. Bytes as a Double (safe: sizes are far under 2^53). Returns 0 if
+    // nothing is downloaded or staged for this version.
     AsyncFunction("modelSizeBytes") { (version: String) -> Double in
       let slot = try Self.parseSlot(version)
       return Double(
@@ -242,6 +260,7 @@ public class ParakeetASRModule: Module {
           + Self.directorySize(Self.stagingDirectory(for: slot)))
     }
 
+    // Device context for the benchmark screen so results are interpretable across hardware.
     AsyncFunction("deviceInfo") { () -> [String: Any] in
       return [
         "model": Self.deviceIdentifier(),
@@ -252,7 +271,9 @@ public class ParakeetASRModule: Module {
 
     // --- Engine lifecycle + transcription ---
 
-    // Load already-downloaded weights + build the warm AsrManager on ANE (100% offline).
+    // Load already-downloaded weights + build the warm AsrManager on ANE (100% offline). The
+    // first load after a download is where CoreML's one-time ANE compile happens (~seconds), and
+    // the download UI owns that wait ("Preparing model…") — a dictation tap must never pay it.
     AsyncFunction("prepare") { (version: String, promise: Promise) in
       Task {
         do {
@@ -274,7 +295,8 @@ public class ParakeetASRModule: Module {
           let models = try await Task.detached(priority: .userInitiated) {
             try Self.loadModelsOffline(from: dir, slot: slot)
           }.value
-          let blankId = Self.resolvedBlankId(for: models)
+          let blankId =
+            slot == .ribbon1 ? (models.vocabulary.keys.max() ?? -1) + 1 : models.version.blankId
           let manager = AsrManager(config: ASRConfig(tdtConfig: TdtConfig(blankId: blankId)))
           try await manager.loadModels(models)
           let loadMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000
@@ -289,6 +311,7 @@ public class ParakeetASRModule: Module {
       }
     }
 
+    // One transcription on the already-prepared warm manager.
     AsyncFunction("transcribe") {
       (wavUri: String, version: String, options: ParakeetTranscribeOptions, promise: Promise) in
       Task {
@@ -311,6 +334,7 @@ public class ParakeetASRModule: Module {
             sampler?.start()
           }
           var state = TdtDecoderState.make()
+          // Unknown codes fall back to nil (auto language ID).
           let language: Language? =
             slot.supportsLanguageHint ? options.language.flatMap { Language(rawValue: $0) } : nil
           let result = try await manager.transcribe(url, decoderState: &state, language: language)
@@ -346,12 +370,16 @@ public class ParakeetASRModule: Module {
       }
     }
 
+    // Release the warm manager + its CoreML models (frees ~600 MB when another engine or the
+    // system needs the memory; also how JS-side cancellation discards an in-flight engine).
     AsyncFunction("release") { (promise: Promise) in
       Task {
         await self.releaseManager()
         promise.resolve(nil)
       }
     }
+
+    // --- Memory probe exposed for the Whisper benchmark run (measured with the identical sampler) ---
 
     AsyncFunction("startMemorySampling") { () in
       self.externalSampler.start()
@@ -369,6 +397,7 @@ public class ParakeetASRModule: Module {
 
   // MARK: - Helpers
 
+  // AsrManager is an actor, so cleanup() is actor-isolated and must be awaited.
   private func releaseManager() async {
     await asr?.cleanup()
     asr = nil
@@ -395,10 +424,6 @@ public class ParakeetASRModule: Module {
     }
     return AsrModels.modelsExist(
       at: dir, version: slot.asrModelVersion, encoderPrecision: Self.encoderPrecision)
-  }
-
-  private static func resolvedBlankId(for models: AsrModels) -> Int {
-    max(models.version.blankId, (models.vocabulary.keys.max() ?? -1) + 1)
   }
 
   private static func loadModelsOffline(from dir: URL, slot: SpeechModelSlot) throws -> AsrModels {
@@ -472,24 +497,34 @@ public class ParakeetASRModule: Module {
     return Double(file.length) / sampleRate
   }
 
+  /// Same id `AppGroupStorageModule` builds, so the app, its modules and the keyboard extension
+  /// all read one container.
   private static var appGroupId: String {
     "group.\(Bundle.main.bundleIdentifier ?? "com.gizmolabs.openwhispr")"
   }
 
+  /// Where a model's weights are installed and loaded from (see SharedSpeechModels).
   private static func modelDirectory(for slot: SpeechModelSlot) -> URL {
     SharedSpeechModels.resolvedDirectory(for: slot, appGroupId: appGroupId)
   }
 
+  /// Where the JS downloader stages an in-progress transfer: a sibling of the install directory
+  /// (SharedSpeechModels defines the suffix), so its final move is a same-volume rename. JS reads
+  /// the path from `modelSpec` instead of rebuilding it. Staging is kept between attempts so
+  /// completed files are reused, which also means a failed run leaves it behind.
   private static func stagingDirectory(for slot: SpeechModelSlot) -> URL {
     SharedSpeechModels.resolvedStagingDirectory(for: slot, appGroupId: appGroupId)
   }
 
+  /// Moves weights an earlier build kept in the app's own container into the App Group. Once
+  /// migrated it costs a few file checks per version, so every entry point can call it.
   private static func migrateLegacyModels() {
     for v in [AsrModelVersion.v2, .v3] {
       SharedSpeechModels.migrateLegacy(version: v, appGroupId: appGroupId)
     }
   }
 
+  /// Recursive sum of file sizes under `dir` (`.mlmodelc` are directories of weight files). 0 if absent.
   private static func directorySize(_ dir: URL) -> UInt64 {
     let fm = FileManager.default
     guard let en = fm.enumerator(at: dir, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey])

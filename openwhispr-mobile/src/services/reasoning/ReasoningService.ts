@@ -229,7 +229,7 @@ export class ReasoningService {
           skipAppleFm = true;
         } else if (choice.engine === 'none' && !allowCloudFallback) {
           const message = LocalCleanupModelService.isAvailable()
-            ? `Download "${LOCAL_CLEANUP_MODEL_SPECS[choice.preferred].title}" in Settings → On-Device Models or enable Apple Intelligence to run cleanup on-device.`
+            ? `Download "${LOCAL_CLEANUP_MODEL_SPECS[choice.preferred].title}" in Settings → AI Models → Text Cleanup or enable Apple Intelligence to run cleanup on-device.`
             : getLocalReasoningUnavailableMessage(appleReadiness);
           throw new LocalReasoningError('LOCAL_REASONING_UNAVAILABLE', message, {
             readiness: appleReadiness,
