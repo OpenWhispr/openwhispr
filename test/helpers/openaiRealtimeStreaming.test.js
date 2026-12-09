@@ -21,6 +21,10 @@ function makeFakeSocket(readyState) {
   return socket;
 }
 
+function emitCommit(socket, itemId = "item_1") {
+  socket.emit("message", JSON.stringify({ type: "input_audio_buffer.committed", item_id: itemId }));
+}
+
 async function connectPreconfigured(streaming, socket) {
   const connected = streaming.connect({
     apiKey: "key",
@@ -1266,16 +1270,34 @@ const completedEvent = (transcript) =>
     transcript,
   });
 
-test("gpt-live-transcribe session.update sends turn_detection: null (any VAD config is rejected); the rest is the legacy payload", async () => {
+test("gpt-live-transcribe session.update disables server VAD and omits the auto language hint", async () => {
   const OpenAIRealtimeStreaming = (await load()).default;
   const streaming = new OpenAIRealtimeStreaming();
   const socket = makeFakeSocket(WS.CONNECTING);
-  await connectByok(streaming, socket, { model: "gpt-live-transcribe", vadThreshold: 0.3 });
+  await connectByok(streaming, socket, {
+    model: "gpt-live-transcribe",
+    language: "auto",
+    vadThreshold: 0.3,
+  });
 
   const updates = sentEvents(socket, "session.update");
   assert.equal(updates.length, 1);
   assert.deepEqual(updates[0], LIVE_UPDATE_BODY);
   assert.ok(socket.sent[0].includes('"turn_detection":null'), "null is on the wire, not dropped");
+  streaming.cleanup();
+});
+
+test("gpt-live-transcribe session.update sends the selected language as an array", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  const streaming = new OpenAIRealtimeStreaming();
+  const socket = makeFakeSocket(WS.CONNECTING);
+  await connectByok(streaming, socket, { model: "gpt-live-transcribe", language: "de" });
+
+  const [update] = sentEvents(socket, "session.update");
+  assert.deepEqual(update.session.audio.input.transcription, {
+    model: "gpt-live-transcribe",
+    languages: ["de"],
+  });
   streaming.cleanup();
 });
 
@@ -1329,7 +1351,11 @@ test("gpt-live-transcribe stop: disconnect() commits once, then consumes the .co
   const result = await disconnecting;
 
   assert.deepEqual(partials, ["Hello", "Hello world"]);
-  assert.equal(result.text, "Hello world.");
+  assert.deepEqual(result, {
+    text: "Hello world.",
+    model: "gpt-live-transcribe",
+    finalStatus: "completed",
+  });
   assert.deepEqual(
     finals.map((f) => f.text),
     ["Hello world."]
@@ -1354,6 +1380,7 @@ test("gpt-live-transcribe stop with no audio sent never commits (an empty commit
 
   assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 0);
   assert.equal(result.text, "");
+  assert.equal(result.finalStatus, "failed");
   assert.equal(socket.readyState, WS.CLOSED);
 });
 
@@ -1376,6 +1403,7 @@ test("gpt-live-transcribe stop outlives the legacy 3 s commit budget; legacy kee
     t.mock.timers.tick(3000);
     await settle();
     assert.equal(liveSettled, false, "a long dictation's final trails stop by more than 3 s");
+    emitCommit(liveSocket);
     liveSocket.emit("message", completedEvent("late tail"));
     assert.equal((await liveDisconnect).text, "late tail");
 
@@ -1384,12 +1412,13 @@ test("gpt-live-transcribe stop outlives the legacy 3 s commit budget; legacy kee
     await connectByok(legacy, legacySocket, { model: "gpt-4o-mini-transcribe" });
     legacy.sendAudio(Buffer.alloc(4800, 1));
     let legacySettled = false;
-    const legacyDisconnect = legacy.disconnect().then(() => {
+    const legacyDisconnect = legacy.disconnect().then((result) => {
       legacySettled = true;
+      return result;
     });
     await settle();
     t.mock.timers.tick(3000);
-    await legacyDisconnect;
+    assert.deepEqual(await legacyDisconnect, { text: "", model: "gpt-4o-mini-transcribe" });
     assert.equal(legacySettled, true);
   })();
 });
@@ -1404,7 +1433,7 @@ test("an empty or failed committed turn ends the stop wait at once instead of st
       error: { code: "audio_unintelligible", message: "audio too noisy" },
     }),
   ];
-  for (const terminal of terminalEvents) {
+  for (const [index, terminal] of terminalEvents.entries()) {
     const streaming = new OpenAIRealtimeStreaming();
     const socket = makeFakeSocket(WS.CONNECTING);
     await connectByok(streaming, socket, { model: "gpt-live-transcribe" });
@@ -1416,6 +1445,7 @@ test("an empty or failed committed turn ends the stop wait at once instead of st
 
     const disconnecting = streaming.disconnect();
     await new Promise((resolve) => setImmediate(resolve));
+    emitCommit(socket);
     socket.emit("message", terminal);
     const result = await Promise.race([
       disconnecting,
@@ -1423,17 +1453,22 @@ test("an empty or failed committed turn ends the stop wait at once instead of st
     ]);
 
     assert.equal(result.text, "");
+    assert.equal(result.finalStatus, index === 0 ? "completed" : "failed");
     assert.equal(finalCalled, false);
     assert.equal(streaming._onTurnSettled, null, "hook is released once the wait ends");
   }
 });
 
-test("a socket that closes during the commit wait ends the stop at once with the accumulated text", async () => {
+test("a socket that closes during the live commit wait fails rather than returning its partial", async () => {
   const OpenAIRealtimeStreaming = (await load()).default;
   const streaming = new OpenAIRealtimeStreaming();
   const socket = makeFakeSocket(WS.CONNECTING);
   await connectByok(streaming, socket, { model: "gpt-live-transcribe" });
   streaming.sendAudio(Buffer.alloc(4800, 1));
+  socket.emit(
+    "message",
+    JSON.stringify({ type: "conversation.item.input_audio_transcription.delta", delta: "preview" })
+  );
 
   const disconnecting = streaming.disconnect();
   await new Promise((resolve) => setImmediate(resolve));
@@ -1445,7 +1480,102 @@ test("a socket that closes during the commit wait ends the stop at once with the
   ]);
 
   assert.equal(result.text, "");
+  assert.equal(result.finalStatus, "failed");
   assert.equal(streaming.ws, null);
+});
+
+test("gpt-live-transcribe pairs the terminal with the committed item even if acknowledgment is late", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  const streaming = new OpenAIRealtimeStreaming();
+  const socket = makeFakeSocket(WS.CONNECTING);
+  await connectByok(streaming, socket, { model: "gpt-live-transcribe" });
+  streaming.sendAudio(Buffer.alloc(4800, 1));
+
+  socket.emit("message", completedEvent("outside this stop"));
+  const stopping = streaming.disconnect();
+  socket.emit("message", completedEvent("matched final"));
+  socket.emit(
+    "message",
+    JSON.stringify({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: "other",
+      transcript: "unrelated final",
+    })
+  );
+  assert.equal(socket.readyState, WS.OPEN);
+  emitCommit(socket);
+  assert.deepEqual(await stopping, {
+    text: "matched final",
+    model: "gpt-live-transcribe",
+    finalStatus: "completed",
+  });
+});
+
+test("gpt-live-transcribe rejects a commit timeout or server error with no final", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const OpenAIRealtimeStreaming = (await load()).default;
+  for (const rejectsCommit of [false, true]) {
+    const streaming = new OpenAIRealtimeStreaming();
+    const socket = makeFakeSocket(WS.CONNECTING);
+    await connectByok(streaming, socket, { model: "gpt-live-transcribe" });
+    streaming.sendAudio(Buffer.alloc(4800, 1));
+
+    const stopping = streaming.disconnect();
+    if (rejectsCommit) {
+      socket.emit(
+        "message",
+        JSON.stringify({ type: "error", error: { code: "input_audio_buffer_commit_empty" } })
+      );
+    } else {
+      emitCommit(socket);
+      t.mock.timers.tick(30000);
+    }
+    assert.deepEqual(await stopping, {
+      text: "",
+      model: "gpt-live-transcribe",
+      finalStatus: "failed",
+    });
+    assert.equal(socket.readyState, WS.CLOSED);
+  }
+});
+
+test("gpt-live-transcribe cancels before or during stop without issuing another commit", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  for (const stoppedFirst of [false, true]) {
+    const streaming = new OpenAIRealtimeStreaming();
+    const socket = makeFakeSocket(WS.CONNECTING);
+    await connectByok(streaming, socket, { model: "gpt-live-transcribe" });
+    streaming.sendAudio(Buffer.alloc(4800, 1));
+
+    const pending = stoppedFirst ? [streaming.disconnect(), streaming.disconnect()] : [];
+    const aborted = await streaming.disconnect({ commit: false });
+    assert.deepEqual(aborted, { text: "", model: "gpt-live-transcribe", finalStatus: "aborted" });
+    for (const stopping of pending) assert.deepEqual(await stopping, aborted);
+    assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, stoppedFirst ? 1 : 0);
+    assert.equal(socket.readyState, WS.CLOSED);
+  }
+});
+
+test("gpt-live-transcribe drains audio captured before configuration even if no more frames arrive", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  const streaming = new OpenAIRealtimeStreaming();
+  const socket = makeFakeSocket(WS.OPEN);
+  const connecting = streaming.connect({
+    model: "gpt-live-transcribe",
+    createSocket: async () => socket,
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(streaming.sendAudio(Buffer.alloc(4800, 1)), false);
+  assert.equal(sentEvents(socket, "input_audio_buffer.append").length, 0);
+  socket.emit("message", JSON.stringify({ type: "session.created" }));
+  assert.equal(sentEvents(socket, "input_audio_buffer.append").length, 0);
+  socket.emit("message", JSON.stringify({ type: "session.updated" }));
+  await connecting;
+  assert.equal(sentEvents(socket, "input_audio_buffer.append").length, 1);
+  const stopping = streaming.disconnect();
+  emitCommit(socket);
+  socket.emit("message", completedEvent("buffered speech"));
+  assert.equal((await stopping).text, "buffered speech");
 });
 
 test("preconfigured sessions adopt the model the server minted (session.created echo) and never send session.update", async (t) => {

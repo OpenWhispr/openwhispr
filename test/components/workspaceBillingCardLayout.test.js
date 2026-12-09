@@ -474,7 +474,7 @@ test("the active workspace interval uses the info badge", async (t) => {
   const interval = [...container.querySelectorAll("span")].find(
     (item) => item.textContent === `${W}.interval.annual`
   );
-  assert.ok(interval?.classList.contains("text-primary"));
+  assert.ok(interval?.classList.contains("text-brand"));
 });
 
 for (const scenario of ["workspace", "workspace round trip", "generation", "role", "role error"]) {

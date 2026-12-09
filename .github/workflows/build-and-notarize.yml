@@ -300,6 +300,13 @@ jobs:
           node --import tsx --test --test-name-pattern="current-user-only ACL"
           test/helpers/parakeetWsStartup.test.js
 
+      - name: Verify the PowerShell zip extraction fallback
+        # Windows PowerShell, so powershell.exe inherits a 5.1 module path, as for the user.
+        shell: powershell
+        run: >-
+          node --import tsx --test --test-name-pattern="PowerShell fallback (extracts|rejects)"
+          test/helpers/extractArchive.test.js
+
       - name: Install platform-specific native binaries
         run: npm install @rollup/rollup-win32-x64-msvc lightningcss-win32-x64-msvc @tailwindcss/oxide-win32-x64-msvc --no-save
 

@@ -1,6 +1,7 @@
-const fs = require("node:fs");
+const fsp = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
+const { unwrapCohereOnnxManifest } = require("../../model-registry/lib/cohereOnnxManifest.cjs");
 const {
   computeFeatures,
   splitLongAudio,
@@ -9,11 +10,58 @@ const {
   argmax,
 } = require("./cohereOnnxPipeline");
 
-const NUM_DECODER_LAYERS = 4;
-const SELF_KV_HEADS = 4;
-const HEAD_DIM = 128;
+const DEFAULT_DECODER_LAYERS = 4;
+const DEFAULT_SELF_KV_HEADS = 4;
+const DEFAULT_HEAD_DIM = 128;
+const SELF_CACHE_KEY_RE = /^input\.cache\.self_attention_cache\.layers\.(\d+)\.keys$/;
 
 const intraOpNumThreads = Math.min(4, Math.max(2, Math.floor((os.cpus()?.length || 4) / 2)));
+
+function toPositiveInt(value) {
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+function resolveSelfAttentionCacheSpec(decoderSession, manifest) {
+  let maxLayer = -1;
+  let selfKvHeads = null;
+  let headDim = null;
+
+  if (Array.isArray(decoderSession?.inputMetadata)) {
+    for (const meta of decoderSession.inputMetadata) {
+      const match = typeof meta?.name === "string" && SELF_CACHE_KEY_RE.exec(meta.name);
+      if (!match) continue;
+      maxLayer = Math.max(maxLayer, Number(match[1]));
+      if (selfKvHeads === null) selfKvHeads = toPositiveInt(meta.shape?.[1]);
+      if (headDim === null) headDim = toPositiveInt(meta.shape?.[3]);
+    }
+  }
+  if (maxLayer < 0 && Array.isArray(decoderSession?.inputNames)) {
+    for (const name of decoderSession.inputNames) {
+      const match = typeof name === "string" && SELF_CACHE_KEY_RE.exec(name);
+      if (match) maxLayer = Math.max(maxLayer, Number(match[1]));
+    }
+  }
+
+  const decoderCfg = manifest?.decoder_config;
+  return {
+    numDecoderLayers:
+      maxLayer >= 0
+        ? maxLayer + 1
+        : (toPositiveInt(decoderCfg?.num_hidden_layers) ?? DEFAULT_DECODER_LAYERS),
+    selfKvHeads:
+      selfKvHeads ?? toPositiveInt(decoderCfg?.num_key_value_heads) ?? DEFAULT_SELF_KV_HEADS,
+    headDim: headDim ?? toPositiveInt(decoderCfg?.head_dim) ?? DEFAULT_HEAD_DIM,
+  };
+}
+
+function isNanoModel(manifest) {
+  if (typeof manifest?.source?.repository === "string") {
+    return manifest.source.repository === "CohereLabs/cohere-transcribe-2.0-nano";
+  }
+  const layers = toPositiveInt(manifest?.decoder_config?.num_hidden_layers);
+  return layers === null ? true : layers <= DEFAULT_DECODER_LAYERS;
+}
 
 function disposeTensor(tensor) {
   if (tensor && typeof tensor.dispose === "function") {
@@ -40,6 +88,7 @@ function createCohereOnnxRunner(getOrt) {
   let frontendFloat32 = null;
   let manifest = null;
   let decodeTokens = null;
+  let cacheSpec = null;
 
   async function unload() {
     const sessions = [encoderSession, cacheInitSession, decoderSession];
@@ -50,6 +99,7 @@ function createCohereOnnxRunner(getOrt) {
     frontendFloat32 = null;
     manifest = null;
     decodeTokens = null;
+    cacheSpec = null;
     for (const session of sessions) {
       if (session) await session.release().catch(() => {});
     }
@@ -62,42 +112,53 @@ function createCohereOnnxRunner(getOrt) {
     }
     await unload();
     const ort = getOrt();
-    const sessionOptions = { intraOpNumThreads, executionMode: "sequential" };
 
-    const nextManifest = JSON.parse(fs.readFileSync(path.join(modelDir, "manifest.json"), "utf8"));
-    const frontendBuf = fs.readFileSync(path.join(modelDir, "frontend.f32"));
+    const [manifestText, frontendBuf, tokenizerText] = await Promise.all([
+      fsp.readFile(path.join(modelDir, "manifest.json"), "utf8"),
+      fsp.readFile(path.join(modelDir, "frontend.f32")),
+      fsp.readFile(path.join(modelDir, "tokenizer.json"), "utf8"),
+    ]);
+    const nextManifest = unwrapCohereOnnxManifest(JSON.parse(manifestText));
     const nextFrontend = new Float32Array(
       frontendBuf.buffer,
       frontendBuf.byteOffset,
       frontendBuf.byteLength / 4
     );
-    const tokenizerJson = JSON.parse(
-      fs.readFileSync(path.join(modelDir, "tokenizer.json"), "utf8")
-    );
-    const nextDecoderFn = createTokenDecoder(tokenizerJson);
+    const nextDecoderFn = createTokenDecoder(JSON.parse(tokenizerText));
 
-    let enc = null;
-    let init = null;
-    let dec = null;
-    try {
-      enc = await ort.InferenceSession.create(
-        path.join(modelDir, "encoder", "model.onnx"),
-        sessionOptions
+    // Upstream CPU benchmarks favor full graph optimization for Nano and basic
+    // optimization for the 48-layer 2B encoder; disabling the arena on encoder and
+    // cache_init keeps peak RSS down while preserving arena speed for decoding.
+    const baseSessionOptions = {
+      intraOpNumThreads,
+      executionMode: "sequential",
+      graphOptimizationLevel: isNanoModel(nextManifest) ? "all" : "basic",
+    };
+
+    const settled = await Promise.allSettled([
+      ort.InferenceSession.create(path.join(modelDir, "encoder", "model.onnx"), {
+        ...baseSessionOptions,
+        enableCpuMemArena: false,
+      }),
+      ort.InferenceSession.create(path.join(modelDir, "cache_init", "model.onnx"), {
+        ...baseSessionOptions,
+        enableCpuMemArena: false,
+      }),
+      ort.InferenceSession.create(path.join(modelDir, "decoder", "model.onnx"), {
+        ...baseSessionOptions,
+        enableCpuMemArena: true,
+      }),
+    ]);
+    const rejected = settled.find((item) => item.status === "rejected");
+    if (rejected) {
+      await Promise.all(
+        settled.map((item) =>
+          item.status === "fulfilled" && item.value ? item.value.release().catch(() => {}) : null
+        )
       );
-      init = await ort.InferenceSession.create(
-        path.join(modelDir, "cache_init", "model.onnx"),
-        sessionOptions
-      );
-      dec = await ort.InferenceSession.create(
-        path.join(modelDir, "decoder", "model.onnx"),
-        sessionOptions
-      );
-    } catch (error) {
-      for (const session of [enc, init, dec]) {
-        if (session) await session.release().catch(() => {});
-      }
-      throw error;
+      throw rejected.reason;
     }
+    const [enc, init, dec] = settled.map((item) => item.value);
 
     encoderSession = enc;
     cacheInitSession = init;
@@ -106,10 +167,21 @@ function createCohereOnnxRunner(getOrt) {
     frontendFloat32 = nextFrontend;
     manifest = nextManifest;
     decodeTokens = nextDecoderFn;
+    cacheSpec = resolveSelfAttentionCacheSpec(dec, nextManifest);
+
+    // Prime ORT's threadpool/GEMM kernels (2 full 8x-subsampled encoder frames +
+    // 2 prompt steps so step 2 exercises non-empty KV cache) off the dictation path.
+    try {
+      const warmSamples = new Float32Array((nextManifest.hop_size || 160) * 16);
+      const warmPrompt = resolvePromptIds(nextManifest, "auto", "clean").slice(0, 2);
+      await transcribeChunk(ort, warmSamples, warmPrompt, 0);
+    } catch (error) {
+      console.error(`Cohere ONNX warm-up failed: ${error?.message || error}`);
+    }
     return { ok: true };
   }
 
-  async function transcribeChunk(ort, samples, promptIds) {
+  async function transcribeChunk(ort, samples, promptIds, maxDecodeSteps) {
     const { features, mask, totalFrames, validFrames, nMels } = computeFeatures(
       samples,
       frontendFloat32,
@@ -144,17 +216,18 @@ function createCohereOnnxRunner(getOrt) {
         crossFeeds[`input.${name}`] = tensor;
       }
 
+      const { numDecoderLayers, selfKvHeads, headDim } = cacheSpec;
       selfFeeds = {};
-      for (let l = 0; l < NUM_DECODER_LAYERS; l++) {
+      for (let l = 0; l < numDecoderLayers; l++) {
         selfFeeds[`input.cache.self_attention_cache.layers.${l}.keys`] = new ort.Tensor(
           "float32",
           new Float32Array(0),
-          [1, SELF_KV_HEADS, 0, HEAD_DIM]
+          [1, selfKvHeads, 0, headDim]
         );
         selfFeeds[`input.cache.self_attention_cache.layers.${l}.values`] = new ort.Tensor(
           "float32",
           new Float32Array(0),
-          [1, SELF_KV_HEADS, 0, HEAD_DIM]
+          [1, selfKvHeads, 0, headDim]
         );
       }
 
@@ -169,7 +242,7 @@ function createCohereOnnxRunner(getOrt) {
           });
           disposeRecord(selfFeeds);
           const nextSelf = {};
-          for (let l = 0; l < NUM_DECODER_LAYERS; l++) {
+          for (let l = 0; l < numDecoderLayers; l++) {
             nextSelf[`input.cache.self_attention_cache.layers.${l}.keys`] =
               out[`output.cache.self_attention_cache.layers.${l}.keys`];
             nextSelf[`input.cache.self_attention_cache.layers.${l}.values`] =
@@ -187,7 +260,10 @@ function createCohereOnnxRunner(getOrt) {
         lastLogits = await step(tokenId);
       }
 
-      const maxGen = Math.max(0, manifest.max_length - promptIds.length);
+      const maxGen =
+        typeof maxDecodeSteps === "number"
+          ? maxDecodeSteps
+          : Math.max(0, manifest.max_length - promptIds.length);
       const generated = [];
       for (let i = 0; i < maxGen; i++) {
         const bestId = argmax(lastLogits.data);

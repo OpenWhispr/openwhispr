@@ -51,7 +51,7 @@ interface WorkspaceState {
    * server: an answer to a request sent before that change is dropped, and a new one is sent.
    */
   refresh: (options?: { fresh?: boolean }) => Promise<void>;
-  createWorkspace: (name: string) => Promise<Workspace>;
+  createWorkspace: (name: string, options?: { discoverable?: boolean }) => Promise<Workspace>;
   refreshMembers: (workspaceId: string) => Promise<void>;
 }
 
@@ -514,9 +514,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     return request;
   },
 
-  createWorkspace: async (name) => {
+  createWorkspace: async (name, options) => {
     const generation = accountGeneration;
-    const workspace = await WorkspacesService.create(name);
+    const workspace = await WorkspacesService.create(name, options);
     // A new workspace is a new leaderboard scope.
     clearCachedLeaderboards();
     if (generation === accountGeneration) {

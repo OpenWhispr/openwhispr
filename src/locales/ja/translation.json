@@ -1558,7 +1558,6 @@
       "description": "外部マイクは遅延や文字起こし品質の低下を引き起こす場合があります",
       "label": "内蔵マイクを優先"
     },
-    "selectPlaceholder": "マイクを選択",
     "systemDefault": "システムデフォルト",
     "unknownDevice": "不明なデバイス",
     "using": "使用中: {{device}}",
@@ -2818,7 +2817,24 @@
         "leaveTitle": "ワークスペースから退出",
         "leaveDescription": "このワークスペースから退出します。Teamspace にアクセスできなくなります。",
         "leave": "ワークスペースから退出",
-        "leaving": "退出中…"
+        "leaving": "退出中…",
+        "discoveryTitle": "ドメインでの検索許可",
+        "discoverySubtitle": "同じメールドメインのメンバーがこのワークスペースを見つけて参加リクエストを送れるようにするかどうかを設定します。",
+        "discoveryDomainLabel": "{{domain}} に公開",
+        "discoveryDescription": "{{domain}} のメールアドレスで登録したユーザーがこのワークスペースを見つけて参加をリクエストできます。管理者は「メンバー」から承認できます。",
+        "discoveryOtherDomain": "{{domain}} に公開",
+        "discoveryOtherDescription": "{{domain}} のメールアドレスを持つメンバーがこのワークスペースを見つけて参加をリクエストできます。",
+        "discoveryDisable": "無効にする",
+        "discoveryEnabled": "ドメインでの検索許可をオンにしました",
+        "discoveryDisabled": "ドメインでの検索許可をオフにしました",
+        "discoveryDomainRemoved": "{{domain}} への公開をオフにしました",
+        "discoveryNotAllowed": "公開できるのは、確認済みの自分の仕事用メールアドレスのドメインのみです。",
+        "discoverySsoEnforced": "このワークスペースは SSO が必須のため、メンバーは ID プロバイダー経由で参加します。ドメインでの公開はオンにできません。",
+        "discoveryConflict": "公開設定が変更されました。もう一度お試しください。",
+        "discoveryTooMany": "ワークスペースを公開できるメールドメインは最大 5 つです。",
+        "discoveryDefaultWorkspace": "個人用ワークスペースは公開できません。",
+        "discoverySsoRequired": "ドメインでの検索許可を変更するには、会社のシングルサインオンでサインインしてください。",
+        "discoveryDisableDomain": "{{domain}} の検索許可を無効にする"
       },
       "members": {
         "description": "{{seats}} シート中 {{count}} シートを使用中。",
@@ -3571,6 +3587,7 @@
     "descriptions": {
       "cohere": {
         "cohere_transcribe_2_0_nano": "自動言語検出対応の高速・軽量な多言語音声認識（14言語、450M）",
+        "cohere_transcribe_2_0": "自動言語検出・コードスイッチング対応の高精度多言語音声認識（14言語、2B）",
         "cohere_transcribe_03_2026": "最高精度のローカルASR(平均WER 5.42%、14言語)。言語の自動検出はありません"
       },
       "parakeet": {
@@ -3594,6 +3611,7 @@
       },
       "transcription": {
         "openai_gpt_transcribe": "最新かつ最も正確な文字起こし",
+        "openai_gpt_live_transcribe": "音声入力向けのリアルタイム文字起こし",
         "openai_gpt_4o_mini_transcribe": "高速で正確な文字起こし",
         "openai_gpt_4o_transcribe": "最も正確な文字起こし",
         "openai_whisper_1": "オリジナル Whisper モデル",
@@ -4426,7 +4444,6 @@
       "description": "文字起こしと構造化されたサマリー",
       "back": "戻る",
       "restrictedByOrg": "会議の文字起こしは組織によって制限されています。",
-      "unsupportedSelfHosted": "ノート録音はまだセルフホストのエンドポイントを利用できません。設定を開き、ローカルまたはストリーミング対応プロバイダーを選択してください。",
       "unsupportedProvider": "ノート録音ではライブ文字起こしに {{provider}} を利用できません。設定を開き、ローカルまたはストリーミング対応プロバイダーを選択してください。",
       "noProviderSelected": "ノート録音のプロバイダーが選択されていません。設定を開き、ローカルまたはストリーミング対応プロバイダーを選択してください。",
       "signInRequired": "ノート録音にはサインインが必要です。サインインしてください。",
@@ -4655,7 +4672,53 @@
         "signoffTrigger": "署名",
         "signoffText": "よろしくお願いします。Alex · alex@example.com"
       },
-      "addPlaceholder": "トリガーフレーズを追加 — 「カレンダーリンク」「署名」など"
+      "addPlaceholder": "トリガーフレーズを追加 — 「カレンダーリンク」「署名」など",
+      "whenISay": "こう話したとき",
+      "insertTextLabel": "挿入するテキスト",
+      "slashHint": "/ を入力して変数を挿入",
+      "previewLabel": "ライブプレビュー",
+      "variablesCount_other": "{{count}} 個の変数",
+      "variables": {
+        "buttonLabel": "変数",
+        "insertButton": "変数を挿入",
+        "searchPlaceholder": "変数を検索…",
+        "noResults": "一致する変数がありません",
+        "emptyClipboard": "クリップボードは空です",
+        "signInToFill": "サインインして自動入力",
+        "categories": {
+          "context": "コンテキスト",
+          "datetime": "日付と時刻",
+          "profile": "プロフィール"
+        },
+        "items": {
+          "clipboard": "クリップボード",
+          "date": "今日の日付",
+          "date_iso": "ISO 日付",
+          "date_long": "長い日付",
+          "time": "現在時刻",
+          "datetime": "日付と時刻",
+          "weekday": "曜日",
+          "timezone": "タイムゾーン",
+          "name": "氏名",
+          "first_name": "下の名前",
+          "email": "メールアドレス"
+        }
+      },
+      "presets": {
+        "label": "プリセットを試す",
+        "signoffLabel": "メール署名",
+        "signoffTrigger": "署名",
+        "signoffGreeting": "よろしくお願いいたします。",
+        "referralLabel": "紹介リンク",
+        "referralTrigger": "OpenWhispr を共有",
+        "referralReplacement": "OpenWhispr を試してみてください。こちらのリンクから1か月無料で使えます: {{link}}",
+        "quickLinkLabel": "クイックリンク",
+        "quickLinkTrigger": "リンクを共有",
+        "quickLinkPrefix": "こちらをご確認ください:"
+      },
+      "search": "スニペットを検索",
+      "searchPlaceholder": "スニペットを検索…",
+      "variablesCount_one": "{{count}} 個の変数"
     },
     "emptyTitle": "辞書に単語を追加しましょう",
     "emptyDescription": "{{agentName}}に正しく認識してほしい言葉を追加しましょう。名前、ツール、略語など。",
@@ -6839,7 +6902,8 @@
       "workspaces": "ワークスペース",
       "add": "ワークスペースを追加",
       "invitePeople": "メンバーを招待",
-      "unavailable": "ワークスペースは現在利用できません。"
+      "unavailable": "ワークスペースは現在利用できません。",
+      "join": "ワークスペースに参加"
     },
     "create": {
       "title": "ワークスペースを作成",
@@ -6848,7 +6912,10 @@
       "namePlaceholder": "Acme Corp",
       "submit": "ワークスペースを作成",
       "submitting": "作成中…",
-      "errorTitle": "ワークスペースを作成できませんでした"
+      "errorTitle": "ワークスペースを作成できませんでした",
+      "discoverableLabel": "{{domain}} のメールアドレスを持つメンバーがこのワークスペースを見つけられるようにする",
+      "discoverableHint": "メンバーは参加をリクエストできます。すべてのリクエストに管理者の承認が必要です。",
+      "discoverableRefused": "ワークスペースは非公開で作成されました。ドメインでの検索許可は認証済みの業務用メールドメインでのみ利用できます。"
     },
     "created": {
       "title": "ワークスペースを作成しました",
@@ -6936,9 +7003,10 @@
     },
     "join": {
       "title": "チームに参加",
-      "domainTitle": "あなたのチームはすでに OpenWhispr にいます",
-      "description": "これらのワークスペースに、あなたと同じメールドメインのメンバーがいます。",
+      "domainTitle": "{{domain}} のワークスペース",
+      "description": "管理者がこれらのワークスペースを {{domain}} に公開しています。参加をリクエストすると管理者が確認します。",
       "invitedDescription": "ワークスペースに招待されています。",
+      "mixedDescription": "ワークスペースに招待されています。管理者は他のワークスペースも {{domain}} に公開しています。参加をリクエストすると管理者が確認します。",
       "invitedBy": "{{inviter}} が {{role}} として招待しました",
       "memberCount_one": "メンバー {{count}} 人",
       "memberCount_other": "メンバー {{count}} 人",
@@ -6951,7 +7019,8 @@
       "notNow": "後で",
       "successTitle": "参加しました",
       "successDescription": "{{workspace}} のメンバーになりました。",
-      "errorTitle": "参加できませんでした"
+      "errorTitle": "参加できませんでした",
+      "descriptionFallback": "管理者がこれらのワークスペースをあなたのメールドメインに公開しています。参加をリクエストすると管理者が確認します。"
     },
     "accept": {
       "title": "ワークスペースに参加",

@@ -922,6 +922,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "auth-token-state-changed",
     (callback) => (_event, state) => callback(state)
   ),
+  onBrowserSignInStatus: registerListener(
+    "auth-browser-sign-in-status",
+    (callback) => (_event, status) => callback(status)
+  ),
 
   // OpenWhispr Cloud API
   cloudHealthCheck: () => ipcRenderer.invoke("cloud-health-check"),
@@ -1139,6 +1143,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   dictationRealtimeFinalize: (captureId) =>
     ipcRenderer.invoke("dictation-realtime-finalize", captureId),
   dictationRealtimeStop: (captureId) => ipcRenderer.invoke("dictation-realtime-stop", captureId),
+  dictationRealtimeAbort: (captureId) => ipcRenderer.invoke("dictation-realtime-abort", captureId),
   onDictationRealtimePartial: registerListener(
     "dictation-realtime-partial",
     (callback) => (_event, data) => callback(data)

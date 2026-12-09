@@ -1,11 +1,13 @@
+const fs = require("node:fs");
 const path = require("node:path");
 const debugLogger = require("./debugLogger");
 const { createAbortError } = require("./abortError");
 const { computeTranscriptionTimeoutMs } = require("./transcriptionTimeout");
 const { runLocalModelOperation, localModelOperationSignal } = require("./localModelPolicyGate");
+const { lowerWindowsInferencePriority } = require("./windowsInferencePriority");
 
 const WORKER_SCRIPT = path.join(__dirname, "..", "workers", "cohereOnnxWorker.js");
-const LOAD_TIMEOUT_MS = 60_000;
+const LOAD_TIMEOUT_MS = 120_000;
 const IDLE_UNLOAD_MS = 15 * 60 * 1000;
 const FLOAT32_BYTES_PER_SECOND = 16000 * 4;
 
@@ -19,8 +21,16 @@ function isOnnxRuntimeBindingAvailable() {
     return false;
   }
   try {
-    require.resolve("onnxruntime-node");
-    cachedOrtAvailable = true;
+    const pkgPath = require.resolve("onnxruntime-node/package.json");
+    const bindingPath = path.join(
+      path.dirname(pkgPath),
+      "bin",
+      "napi-v6",
+      process.platform,
+      process.arch,
+      "onnxruntime_binding.node"
+    );
+    cachedOrtAvailable = fs.existsSync(bindingPath);
   } catch {
     cachedOrtAvailable = false;
   }
@@ -42,6 +52,7 @@ class CohereOnnxServer {
     this.pending = new Map();
     this.nextRequestId = 1;
     this.idleTimer = null;
+    this.keepResident = false;
     this.maxConcurrentDecodes = 1;
     this._availabilityCheck = options.availabilityCheck || isOnnxRuntimeBindingAvailable;
     this._forkWorker = options.forkWorker || null;
@@ -74,9 +85,20 @@ class CohereOnnxServer {
     }
   }
 
+  setKeepResident(keepResident) {
+    const next = Boolean(keepResident);
+    if (this.keepResident === next) return;
+    this.keepResident = next;
+    if (next) {
+      this._clearIdleTimer();
+    } else if (this.ready && !this.startupPromise && this.activeTranscriptions.size === 0) {
+      this._resetIdleTimer();
+    }
+  }
+
   _resetIdleTimer() {
     this._clearIdleTimer();
-    if (!this.ready || this.activeTranscriptions.size > 0) return;
+    if (this.keepResident || !this.ready || this.activeTranscriptions.size > 0) return;
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null;
       if (this.activeTranscriptions.size === 0 && !this.startupPromise) {
@@ -105,7 +127,7 @@ class CohereOnnxServer {
       serviceName: "openwhispr-cohere-onnx",
       stdio: "pipe",
       env: { ...process.env },
-      execArgv: ["--max-old-space-size=512"],
+      execArgv: ["--max-old-space-size=1024"],
     });
 
     const forwardLog = (chunk) => {
@@ -137,6 +159,7 @@ class CohereOnnxServer {
 
     this.child = child;
     this.port = port1;
+    lowerWindowsInferencePriority(child.pid);
     debugLogger.info("Cohere ONNX worker spawned", { pid: child.pid });
   }
 
@@ -260,7 +283,16 @@ class CohereOnnxServer {
   }
 
   async _policyAllowedStart(modelName, modelDir, stopSignal) {
-    if (this.stoppingPromise) await this.stoppingPromise;
+    while (this.startupPromise || this.stoppingPromise) {
+      if (this.stoppingPromise) await this.stoppingPromise;
+      if (stopSignal.aborted) throw createAbortError("Cohere ONNX server stopped");
+      if (this.startupPromise) {
+        if (this.starting?.modelName === modelName && this.starting?.modelDir === modelDir) {
+          return this.startupPromise;
+        }
+        await this.startupPromise.catch(() => {});
+      }
+    }
     if (stopSignal.aborted) throw createAbortError("Cohere ONNX server stopped");
 
     if (this.ready && this.child && this.modelName === modelName && this.modelDir === modelDir) {
@@ -268,19 +300,16 @@ class CohereOnnxServer {
       return true;
     }
 
-    if (this.startupPromise) {
-      if (this.starting?.modelName === modelName && this.starting?.modelDir === modelDir) {
-        return this.startupPromise;
-      }
-      await this.startupPromise.catch(() => {});
-    }
-
     if (!this.isAvailable()) {
       throw new Error(
-        "Cohere Transcribe 2 Nano requires ONNX Runtime, which is unavailable on this architecture."
+        "Cohere Transcribe 2 requires ONNX Runtime, which is unavailable on this architecture."
       );
     }
 
+    this._clearIdleTimer();
+    this.ready = false;
+    this.modelName = null;
+    this.modelDir = null;
     this.starting = { modelName, modelDir };
     this.startupPromise = (async () => {
       try {

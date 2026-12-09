@@ -13,6 +13,7 @@ const COREML_MODEL_CATALOG = {
       "https://huggingface.co/OpenWhispr/ribbon-1/resolve/ba14e13d579ab6c5966abcd178a82bf4487cad90/coreml/openwhispr-ribbon-1-coreml.zip",
     sha256: "7b543746c1877056b2f9e1ea4c89febb7f68a75bd50ed5211d57f68bd212ba72",
     archiveRoot: "openwhispr-ribbon-1-coreml",
+    manifestArtifact: "verbatim",
     expectedSizeBytes: 556_001_729,
     version: "v3",
     precision: "int8",

@@ -46,14 +46,14 @@ export const SlashMenuList = forwardRef<ListHandle, ListProps>(function SlashMen
   if (!items.length) return null;
   let lastGroup = "";
   return (
-    <div className="rte-slash-menu w-72 max-h-80 overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-lg">
+    <div className="rte-slash-menu w-72 max-h-80 overflow-y-auto rounded-md border border-default bg-surface-primary p-1 shadow-lg">
       {items.map((item, index) => {
         const header = item.group !== lastGroup ? tb(`groups.${item.group}`) : null;
         lastGroup = item.group;
         return (
           <div key={item.id}>
             {header && (
-              <div className="px-2 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+              <div className="px-2 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide text-secondary">
                 {header}
               </div>
             )}
@@ -64,12 +64,19 @@ export const SlashMenuList = forwardRef<ListHandle, ListProps>(function SlashMen
               onClick={() => command(item)}
               className={cn(
                 "flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-sm",
-                index === selected ? "bg-accent text-accent-foreground" : "hover:bg-accent/60"
+                index === selected ? "bg-accent-solid text-on-solid" : "hover:bg-accent-solid/60"
               )}
             >
               <span className="truncate">{item.title()}</span>
               {item.hint && (
-                <span className="shrink-0 text-xs text-muted-foreground">{item.hint()}</span>
+                <span
+                  className={cn(
+                    "shrink-0 text-xs",
+                    index === selected ? "text-on-solid/75" : "text-secondary"
+                  )}
+                >
+                  {item.hint()}
+                </span>
               )}
             </button>
           </div>

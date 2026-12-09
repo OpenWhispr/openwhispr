@@ -122,6 +122,7 @@ export interface WhisperModelInfo {
   sha256?: string;
   downloadUrl: string;
   recommended?: boolean;
+  legacy?: boolean;
 }
 
 export interface WhisperModelConfig {
@@ -151,6 +152,7 @@ export interface ParakeetModelInfo {
   license?: string;
   modelCardUrl?: string;
   recommended?: boolean;
+  legacy?: boolean;
   downloadUrl: string;
   extractDir: string;
   sha256?: string;

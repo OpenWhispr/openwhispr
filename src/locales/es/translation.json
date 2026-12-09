@@ -1610,7 +1610,6 @@
       "description": "Los micrófonos externos pueden causar latencia o menor calidad de transcripción",
       "label": "Preferir micrófono integrado"
     },
-    "selectPlaceholder": "Selecciona un micrófono",
     "systemDefault": "Predeterminado del sistema",
     "unknownDevice": "Dispositivo desconocido",
     "using": "Usando: {{device}}",
@@ -2870,7 +2869,24 @@
         "leaveTitle": "Salir del espacio de trabajo",
         "leaveDescription": "Sal de este espacio de trabajo. Perderás el acceso a sus teamspaces.",
         "leave": "Salir del espacio de trabajo",
-        "leaving": "Saliendo…"
+        "leaving": "Saliendo…",
+        "discoveryTitle": "Visibilidad por dominio",
+        "discoverySubtitle": "Controla si los compañeros de tu dominio de correo pueden encontrar este espacio de trabajo y solicitar unirse.",
+        "discoveryDomainLabel": "Visible para {{domain}}",
+        "discoveryDescription": "Cualquier persona que se registre con un correo {{domain}} puede encontrar este espacio de trabajo y solicitar unirse. Los administradores revisan las solicitudes en Personas → Miembros.",
+        "discoveryOtherDomain": "Visible para {{domain}}",
+        "discoveryOtherDescription": "Los compañeros con un correo {{domain}} pueden encontrar este espacio de trabajo y solicitar unirse.",
+        "discoveryDisable": "Desactivar",
+        "discoveryEnabled": "Visibilidad por dominio activada",
+        "discoveryDisabled": "Visibilidad por dominio desactivada",
+        "discoveryDomainRemoved": "Visibilidad desactivada para {{domain}}",
+        "discoveryNotAllowed": "Solo puedes activar la visibilidad para el dominio de tu propio correo de trabajo verificado.",
+        "discoverySsoEnforced": "Este espacio de trabajo requiere SSO, así que las personas se unen a través de tu proveedor de identidad. No se puede activar la visibilidad por dominio.",
+        "discoveryConflict": "La configuración de visibilidad cambió. Inténtalo de nuevo.",
+        "discoveryTooMany": "Un espacio de trabajo puede ser visible para un máximo de 5 dominios de correo.",
+        "discoveryDefaultWorkspace": "Tu espacio de trabajo personal no puede hacerse visible.",
+        "discoverySsoRequired": "Inicia sesión con el inicio de sesión único de tu empresa para cambiar la visibilidad por dominio.",
+        "discoveryDisableDomain": "Desactivar visibilidad para {{domain}}"
       },
       "members": {
         "description": "{{count}} de {{seats}} asientos utilizados.",
@@ -3625,6 +3641,7 @@
     "descriptions": {
       "cohere": {
         "cohere_transcribe_2_0_nano": "ASR multilingüe rápido y compacto con detección automática de idioma (14 idiomas, 450M)",
+        "cohere_transcribe_2_0": "ASR multilingüe de alta precisión con detección automática de idioma y cambio de código (14 idiomas, 2B)",
         "cohere_transcribe_03_2026": "ASR local más preciso (5,42% WER promedio, 14 idiomas). Sin detección automática de idioma"
       },
       "parakeet": {
@@ -3648,6 +3665,7 @@
       },
       "transcription": {
         "openai_gpt_transcribe": "Transcripción más reciente y precisa",
+        "openai_gpt_live_transcribe": "Transcripción en vivo para dictado",
         "openai_gpt_4o_mini_transcribe": "Transcripción rápida y precisa",
         "openai_gpt_4o_transcribe": "Transcripción más precisa",
         "openai_whisper_1": "Modelo Whisper original",
@@ -4396,7 +4414,6 @@
       "description": "Transcripciones y resúmenes estructurados",
       "back": "Atrás",
       "restrictedByOrg": "La transcripción de reuniones está restringida por tu organización.",
-      "unsupportedSelfHosted": "La grabación de notas aún no puede usar un servidor propio. Abre Ajustes y elige Local o un proveedor de streaming.",
       "unsupportedProvider": "La grabación de notas no puede usar {{provider}} para transcripción en vivo. Abre Ajustes y elige Local o un proveedor de streaming.",
       "noProviderSelected": "No hay ningún proveedor seleccionado para la grabación de notas. Abre Ajustes y elige Local o un proveedor de streaming.",
       "signInRequired": "La grabación de notas requiere iniciar sesión. Por favor, inicia sesión.",
@@ -4782,7 +4799,54 @@
         "signoffTrigger": "Despedida",
         "signoffText": "Saludos, Alex · alex@example.com"
       },
-      "addPlaceholder": "Añade una frase disparadora: \"mi agenda\", \"mi LinkedIn\""
+      "addPlaceholder": "Añade una frase disparadora: \"mi agenda\", \"mi LinkedIn\"",
+      "whenISay": "Cuando diga",
+      "insertTextLabel": "Insertar texto",
+      "slashHint": "Escribe / para insertar una variable",
+      "previewLabel": "Vista previa",
+      "variablesCount_one": "{{count}} variable",
+      "variablesCount_other": "{{count}} variables",
+      "variables": {
+        "buttonLabel": "Variable",
+        "insertButton": "Insertar variable",
+        "searchPlaceholder": "Buscar variables…",
+        "noResults": "No hay variables coincidentes",
+        "emptyClipboard": "El portapapeles está vacío",
+        "signInToFill": "Inicia sesión para completar",
+        "categories": {
+          "context": "Contexto",
+          "datetime": "Fecha y hora",
+          "profile": "Tu perfil"
+        },
+        "items": {
+          "clipboard": "Portapapeles",
+          "date": "Fecha de hoy",
+          "date_iso": "Fecha ISO",
+          "date_long": "Fecha larga",
+          "time": "Hora actual",
+          "datetime": "Fecha y hora",
+          "weekday": "Día de la semana",
+          "timezone": "Zona horaria",
+          "name": "Tu nombre",
+          "first_name": "Nombre",
+          "email": "Tu correo"
+        }
+      },
+      "presets": {
+        "label": "Prueba una plantilla",
+        "signoffLabel": "Despedida de correo",
+        "signoffTrigger": "Despedida",
+        "signoffGreeting": "Un saludo,",
+        "referralLabel": "Enlace de referido",
+        "referralTrigger": "Compartir OpenWhispr",
+        "referralReplacement": "Prueba OpenWhispr — obtendrás un mes gratis con mi enlace: {{link}}",
+        "quickLinkLabel": "Enlace rápido",
+        "quickLinkTrigger": "Compartir enlace",
+        "quickLinkPrefix": "Mira esto:"
+      },
+      "variablesCount_many": "{{count}} variables",
+      "search": "Buscar fragmentos",
+      "searchPlaceholder": "Buscar fragmentos…"
     },
     "emptyTitle": "Añade palabras a tu diccionario",
     "emptyDescription": "Añade palabras que {{agentName}} siempre debe reconocer: nombres, herramientas, siglas.",
@@ -6862,7 +6926,8 @@
       "workspaces": "Espacios de trabajo",
       "add": "Añadir espacio de trabajo",
       "invitePeople": "Invitar personas",
-      "unavailable": "Los espacios de trabajo no están disponibles en este momento."
+      "unavailable": "Los espacios de trabajo no están disponibles en este momento.",
+      "join": "Unirse a un espacio de trabajo"
     },
     "create": {
       "title": "Crear espacio de trabajo",
@@ -6871,7 +6936,10 @@
       "namePlaceholder": "Acme Corp",
       "submit": "Crear espacio de trabajo",
       "submitting": "Creando…",
-      "errorTitle": "No se pudo crear el espacio de trabajo"
+      "errorTitle": "No se pudo crear el espacio de trabajo",
+      "discoverableLabel": "Permitir que cualquier persona con correo {{domain}} encuentre este espacio de trabajo",
+      "discoverableHint": "Tus compañeros pueden solicitar unirse. Un administrador debe aprobar cada solicitud.",
+      "discoverableRefused": "Espacio de trabajo creado de forma privada. La visibilidad por dominio solo está disponible para dominios de correo laboral verificados."
     },
     "created": {
       "title": "Espacio de trabajo creado",
@@ -6959,9 +7027,10 @@
     },
     "join": {
       "title": "Únete a tu equipo",
-      "domainTitle": "Tu equipo ya está en OpenWhispr",
-      "description": "Estos espacios de trabajo tienen a alguien de tu dominio de correo.",
+      "domainTitle": "Espacios de trabajo para {{domain}}",
+      "description": "Los administradores hicieron visibles estos espacios de trabajo para {{domain}}. Solicita unirte y un administrador revisará tu solicitud.",
       "invitedDescription": "Te han invitado a un espacio de trabajo.",
+      "mixedDescription": "Te han invitado a un espacio de trabajo. Los administradores también hicieron visibles otros para {{domain}}: solicita unirte y un administrador revisará tu solicitud.",
       "invitedBy": "Invitado por {{inviter}} como {{role}}",
       "memberCount_one": "{{count}} miembro",
       "memberCount_other": "{{count}} miembros",
@@ -6974,7 +7043,8 @@
       "notNow": "Ahora no",
       "successTitle": "Te uniste",
       "successDescription": "Ya eres miembro de {{workspace}}.",
-      "errorTitle": "No se pudo unir"
+      "errorTitle": "No se pudo unir",
+      "descriptionFallback": "Los administradores hicieron visibles estos espacios de trabajo para tu dominio de correo. Solicita unirte y un administrador revisará tu solicitud."
     },
     "accept": {
       "title": "Unirse al espacio de trabajo",

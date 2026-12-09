@@ -132,7 +132,7 @@ const CONTACT_SALES: EnterpriseCardAction = { kind: "contactSales", ownerName: n
 const CARD_BUTTON = "h-8 w-full py-0";
 // WorkspacePlanActionButton is a ui Button; these turn it into the secondary pill.
 const WORKSPACE_ACTION_PILL =
-  "h-8 w-full bg-surface-3 px-4 text-xs font-medium text-muted-foreground hover:bg-surface-3 hover:text-foreground dark:text-muted-foreground dark:hover:bg-surface-3";
+  "h-8 w-full bg-surface-tertiary px-4 text-xs font-medium text-secondary hover:bg-text-primary/15 hover:text-primary";
 
 function PlanCard({
   plan,
@@ -155,26 +155,29 @@ function PlanCard({
 }): ReactElement {
   const { t } = useTranslation();
   return (
-    <div data-plan={plan} className="flex min-w-0 flex-col gap-3 rounded-[10px] bg-surface-1 p-4">
+    <div
+      data-plan={plan}
+      className="flex min-w-0 flex-col gap-3 rounded-[10px] bg-surface-secondary p-4"
+    >
       <div className="flex flex-col gap-1">
         <PlanName icon={icon} name={name} />
-        <p dir="auto" className="text-xs text-foreground">
+        <p dir="auto" className="text-xs text-primary">
           {price}
         </p>
         {total && (
-          <p dir="auto" className="text-xs text-muted-foreground">
+          <p dir="auto" className="text-xs text-secondary">
             {total}
           </p>
         )}
       </div>
-      <div className="flex flex-col gap-1.5 border-b border-border pb-3">{actions}</div>
+      <div className="flex flex-col gap-1.5 border-b border-default pb-3">{actions}</div>
       <div className="flex flex-col gap-2">
-        <p dir="auto" className="text-xs text-muted-foreground/70">
+        <p dir="auto" className="text-xs text-secondary/70">
           {includes}
         </p>
         <ul className="flex flex-col gap-2">
           {features.map(({ icon: FeatureIcon, key }) => (
-            <li key={key} className="flex items-center gap-2 text-xs text-muted-foreground">
+            <li key={key} className="flex items-center gap-2 text-xs text-secondary">
               <FeatureIcon aria-hidden="true" className="size-3.5 shrink-0" />
               <span dir="auto">{t(key)}</span>
             </li>
@@ -187,7 +190,7 @@ function PlanCard({
 
 function PlanLabel({ children }: { children: string }): ReactElement {
   return (
-    <p dir="auto" className="flex h-8 items-center justify-center text-xs font-medium text-primary">
+    <p dir="auto" className="flex h-8 items-center justify-center text-xs font-medium text-brand">
       {children}
     </p>
   );
@@ -327,7 +330,7 @@ export function PlansGrid({
       <button
         type="button"
         onClick={() => onEnterprise(CONTACT_SALES)}
-        className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-full text-xs font-medium text-muted-foreground hover:text-foreground"
+        className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-full text-xs font-medium text-secondary hover:text-primary"
       >
         <Mail aria-hidden="true" className="size-3.5" />
         {t(`${PRICING}.enterprise.cta`)}
@@ -365,7 +368,7 @@ export function PlansGrid({
         <>
           {contactSalesButton(enterpriseAction)}
           {enterpriseAction.ownerName && (
-            <p dir="auto" className="text-center text-xs text-muted-foreground">
+            <p dir="auto" className="text-center text-xs text-secondary">
               {t(`${PRICING}.enterprise.askOwner`, { name: enterpriseAction.ownerName })}
             </p>
           )}
@@ -377,10 +380,10 @@ export function PlansGrid({
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-3">
-        <h3 className="text-base font-medium text-foreground">{t(`${PRICING}.title`)}</h3>
+        <h3 className="text-base font-medium text-primary">{t(`${PRICING}.title`)}</h3>
         {onYearlyChange && (
           <label className="flex cursor-pointer items-center gap-2">
-            <span dir="auto" className="text-xs text-muted-foreground">
+            <span dir="auto" className="text-xs text-secondary">
               {t(`${PRICING}.billedYearly`)}
             </span>
             <Toggle

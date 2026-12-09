@@ -450,7 +450,7 @@ test("disconnect drains an in-flight commit before committing the tail", (t) => 
     assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 2);
 
     streaming.handleMessage(completed("tail"));
-    assert.deepEqual(await disconnected, { text: "first tail" });
+    assert.deepEqual(await disconnected, { text: "first tail", model: streaming.model });
   })();
 });
 
@@ -466,7 +466,7 @@ test("disconnect commits a quiet tail that never reached the speech thresholds",
   assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 1);
 
   streaming.handleMessage(completed("quiet words"));
-  assert.deepEqual(await disconnected, { text: "quiet words" });
+  assert.deepEqual(await disconnected, { text: "quiet words", model: streaming.model });
 });
 
 test("disconnect does not commit a turn of digital silence", async (t) => {
@@ -491,7 +491,7 @@ test("disconnect remains bounded when the provider never completes", (t) => {
     t.mock.timers.tick(3000);
     await new Promise((resolve) => setImmediate(resolve));
 
-    assert.deepEqual(await disconnected, { text: "" });
+    assert.deepEqual(await disconnected, { text: "", model: streaming.model });
   })();
 });
 
@@ -520,7 +520,7 @@ test("disconnect uses one drain deadline across the active turn and its tail", (
     assert.equal(finished, false);
 
     t.mock.timers.tick(1);
-    assert.deepEqual(await disconnected, { text: "first" });
+    assert.deepEqual(await disconnected, { text: "first", model: streaming.model });
   })();
 });
 

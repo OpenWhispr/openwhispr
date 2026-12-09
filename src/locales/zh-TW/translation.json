@@ -1558,7 +1558,6 @@
       "description": "外接麥克風可能造成延遲或降低轉錄品質",
       "label": "優先使用內建麥克風"
     },
-    "selectPlaceholder": "選擇麥克風",
     "systemDefault": "系統預設",
     "unknownDevice": "未知裝置",
     "using": "使用中：{{device}}",
@@ -2818,7 +2817,24 @@
         "leaveTitle": "離開工作區",
         "leaveDescription": "將自己從此工作區移除。你將失去其 Teamspace 的存取權。",
         "leave": "離開工作區",
-        "leaving": "離開中…"
+        "leaving": "離開中…",
+        "discoveryTitle": "網域探索",
+        "discoverySubtitle": "控制使用相同電子郵件網域的同事是否能探索此工作區並申請加入。",
+        "discoveryDomainLabel": "對 {{domain}} 可見",
+        "discoveryDescription": "任何使用 {{domain}} 電子郵件註冊的使用者都能探索此工作區並申請加入。管理員可在「成員」中審核申請。",
+        "discoveryOtherDomain": "對 {{domain}} 可見",
+        "discoveryOtherDescription": "使用 {{domain}} 電子郵件的同事可以探索此工作區並申請加入。",
+        "discoveryDisable": "停用",
+        "discoveryEnabled": "已開啟網域探索",
+        "discoveryDisabled": "已關閉網域探索",
+        "discoveryDomainRemoved": "已關閉對 {{domain}} 的探索",
+        "discoveryNotAllowed": "只能為你自己已驗證的工作電子郵件網域開啟探索。",
+        "discoverySsoEnforced": "此工作區要求使用 SSO，成員需透過你的身分識別提供者加入。無法開啟網域探索。",
+        "discoveryConflict": "探索設定已變更，請再試一次。",
+        "discoveryTooMany": "一個工作區最多可對 5 個電子郵件網域可見。",
+        "discoveryDefaultWorkspace": "你的個人工作區無法設為可探索。",
+        "discoverySsoRequired": "請使用公司的單一登入（SSO）登入後再變更網域探索設定。",
+        "discoveryDisableDomain": "停用 {{domain}} 的網域探索"
       },
       "members": {
         "description": "已使用 {{count}} / {{seats}} 個席次。",
@@ -3571,6 +3587,7 @@
     "descriptions": {
       "cohere": {
         "cohere_transcribe_2_0_nano": "快速輕量的多語言本地語音辨識，支援自動語言偵測（14 種語言，450M）",
+        "cohere_transcribe_2_0": "高精度多語言本地語音辨識，支援自動語言偵測與語碼轉換（14 種語言，2B）",
         "cohere_transcribe_03_2026": "最準確的本地語音辨識(平均 WER 5.42%,支援 14 種語言)。不支援自動語言偵測"
       },
       "parakeet": {
@@ -3594,6 +3611,7 @@
       },
       "transcription": {
         "openai_gpt_transcribe": "最新、最準確的轉錄",
+        "openai_gpt_live_transcribe": "用於聽寫的即時轉錄",
         "openai_gpt_4o_mini_transcribe": "快速且準確的轉錄",
         "openai_gpt_4o_transcribe": "最高準確度的轉錄",
         "openai_whisper_1": "原始 Whisper 模型",
@@ -4342,7 +4360,6 @@
       "description": "轉錄與結構化摘要",
       "back": "返回",
       "restrictedByOrg": "會議轉錄已被您的組織限制。",
-      "unsupportedSelfHosted": "筆記錄音尚不支援自架端點。請開啟設定，選擇本機或支援串流的服務商。",
       "unsupportedProvider": "筆記錄音無法使用 {{provider}} 進行即時轉錄。請開啟設定，選擇本機或支援串流的服務商。",
       "noProviderSelected": "尚未為筆記錄音選擇服務商。請開啟設定，選擇本機或支援串流的服務商。",
       "signInRequired": "筆記錄音需要登入，請先登入。",
@@ -4727,7 +4744,53 @@
         "signoffTrigger": "簽名",
         "signoffText": "祝好，Alex · alex@example.com"
       },
-      "addPlaceholder": "新增觸發詞——「我的行事曆連結」「簽名」"
+      "addPlaceholder": "新增觸發詞——「我的行事曆連結」「簽名」",
+      "whenISay": "當我說出",
+      "insertTextLabel": "插入文字",
+      "slashHint": "輸入 / 插入變數",
+      "previewLabel": "即時預覽",
+      "variablesCount_other": "{{count}} 個變數",
+      "variables": {
+        "buttonLabel": "變數",
+        "insertButton": "插入變數",
+        "searchPlaceholder": "搜尋變數…",
+        "noResults": "找不到符合的變數",
+        "emptyClipboard": "剪貼簿是空的",
+        "signInToFill": "登入後自動填入",
+        "categories": {
+          "context": "情境",
+          "datetime": "日期與時間",
+          "profile": "個人檔案"
+        },
+        "items": {
+          "clipboard": "剪貼簿",
+          "date": "今天日期",
+          "date_iso": "ISO 日期",
+          "date_long": "完整日期",
+          "time": "目前時間",
+          "datetime": "日期與時間",
+          "weekday": "星期幾",
+          "timezone": "時區",
+          "name": "你的姓名",
+          "first_name": "名字",
+          "email": "你的電子郵件"
+        }
+      },
+      "presets": {
+        "label": "試試預設",
+        "signoffLabel": "郵件結尾",
+        "signoffTrigger": "郵件結尾",
+        "signoffGreeting": "祝好，",
+        "referralLabel": "推薦連結",
+        "referralTrigger": "分享 OpenWhispr",
+        "referralReplacement": "試試 OpenWhispr — 透過我的連結可免費獲得一個月：{{link}}",
+        "quickLinkLabel": "快速連結",
+        "quickLinkTrigger": "分享連結",
+        "quickLinkPrefix": "看看這個："
+      },
+      "search": "搜尋片段",
+      "searchPlaceholder": "搜尋片段…",
+      "variablesCount_one": "{{count}} 個變數"
     },
     "emptyTitle": "將詞語加入字典",
     "emptyDescription": "新增希望{{agentName}}始終辨識正確的詞：名字、工具、縮寫。",
@@ -6839,7 +6902,8 @@
       "workspaces": "工作區",
       "add": "新增工作區",
       "invitePeople": "邀請成員",
-      "unavailable": "工作區暫時無法使用。"
+      "unavailable": "工作區暫時無法使用。",
+      "join": "加入工作區"
     },
     "create": {
       "title": "建立工作區",
@@ -6848,7 +6912,10 @@
       "namePlaceholder": "Acme Corp",
       "submit": "建立工作區",
       "submitting": "建立中…",
-      "errorTitle": "無法建立工作區"
+      "errorTitle": "無法建立工作區",
+      "discoverableLabel": "允許任何使用 {{domain}} 電子郵件的人探索此工作區",
+      "discoverableHint": "同事可以申請加入，每筆申請都須由管理員核准。",
+      "discoverableRefused": "工作區已以私密方式建立。網域探索僅適用於已驗證的公司電子郵件網域。"
     },
     "created": {
       "title": "工作區已建立",
@@ -6936,9 +7003,10 @@
     },
     "join": {
       "title": "加入你的團隊",
-      "domainTitle": "你的團隊已在 OpenWhispr",
-      "description": "這些工作區中有與你相同電子郵件網域的成員。",
+      "domainTitle": "{{domain}} 的工作區",
+      "description": "管理員已將這些工作區設為對 {{domain}} 可見。申請加入後，管理員會審核你的請求。",
       "invitedDescription": "有人邀請你加入一個工作區。",
+      "mixedDescription": "有人邀請你加入一個工作區。管理員也將其他工作區設為對 {{domain}} 可見：申請加入後，管理員會審核你的請求。",
       "invitedBy": "{{inviter}} 邀請你擔任{{role}}",
       "memberCount_one": "{{count}} 位成員",
       "memberCount_other": "{{count}} 位成員",
@@ -6951,7 +7019,8 @@
       "notNow": "暫不",
       "successTitle": "已加入",
       "successDescription": "你現在是 {{workspace}} 的成員。",
-      "errorTitle": "無法加入"
+      "errorTitle": "無法加入",
+      "descriptionFallback": "管理員已將這些工作區設為對你的電子郵件網域可見。申請加入後，管理員會審核你的請求。"
     },
     "accept": {
       "title": "加入工作區",

@@ -49,7 +49,7 @@ const MOCKS = {
     });`,
   "/hooks/useUsage": "export const useUsage = () => null;",
   "/hooks/useJoinableWorkspaces":
-    "export const useJoinableWorkspaces = () => ({ workspaces: [] });",
+    "export const useJoinableWorkspaces = () => ({ joinable: [], allJoinable: [], actionableCount: 0, pending: false, dismiss() {}, closePrompt() {}, markRequested() {}, removeEntry() {}, reload() {} });",
   "/hooks/useSignInCloudNudge": "export const useSignInCloudNudge = () => {};",
   "/services/SyncService.js":
     "export const syncService = { setNoteOpen() {}, start() {}, stop() {} };",
@@ -570,4 +570,116 @@ test("History retry cleans Sarvam's English output and translates it back to a H
   updates.length = 0;
   await React.act(async () => globalThis.__historyRetry(1));
   assert.deepEqual(updates, ["会議の資料です。"]);
+});
+
+test("the switcher's Join a workspace dialog closes for good when an invitation link takes over", async (t) => {
+  const join = {
+    sidebar: null,
+    modal: null,
+    invitation: null,
+    pushToken: null,
+    reloads: 0,
+    dismissals: 0,
+    promptEntries: [],
+  };
+  globalThis.__joinTest = join;
+  t.after(() => delete globalThis.__joinTest);
+  await mount(
+    t,
+    null,
+    "automatic",
+    {},
+    {
+      onWorkspaceInvitationToken: (callback) => {
+        globalThis.__joinTest.pushToken = callback;
+        return () => {};
+      },
+    },
+    {
+      "/useAuth": `
+        export const useAuth = () => ({
+          isLoaded: true,
+          isSignedIn: true,
+          isOfflineAccount: false,
+          user: { id: "u1", email: "ada@acme.com", emailVerified: true },
+        });`,
+      // The real hook empties its list while it is disabled (an invitation link is open).
+      "/hooks/useJoinableWorkspaces": `
+        const ENTRY = {
+          source: "domain", mode: "request", request_state: "none", invitation_id: null,
+          workspace_id: "w-eng", workspace_name: "Engineering", workspace_slug: "eng",
+          role: "member", member_count: 3, members: [], inviter_name: null, inviter_email: null,
+        };
+        export const useJoinableWorkspaces = (_userId, enabled) => ({
+          joinable: enabled ? globalThis.__joinTest.promptEntries : [],
+          allJoinable: enabled ? [ENTRY] : [],
+          actionableCount: enabled ? 1 : 0,
+          pending: false,
+          dismiss() {
+            globalThis.__joinTest.dismissals += 1;
+            globalThis.__joinTest.promptEntries = [];
+          },
+          closePrompt() {},
+          markRequested() {},
+          removeEntry() {},
+          reload() { globalThis.__joinTest.reloads += 1; },
+        });`,
+      "./ControlPanelSidebar": `
+        export default function Sidebar(props) {
+          globalThis.__joinTest.sidebar = props;
+          return null;
+        }`,
+      "./JoinYourTeamModal": `
+        export default function Modal(props) {
+          globalThis.__joinTest.modal = props;
+          return null;
+        }`,
+      "./AcceptInvitationModal": `
+        export default function Invitation(props) {
+          globalThis.__joinTest.invitation = props;
+          return null;
+        }`,
+    }
+  );
+  await until(() => join.sidebar?.joinableCount === 1 && join.pushToken !== null);
+
+  await React.act(async () => join.sidebar.onOpenJoinWorkspaces());
+  assert.equal(join.modal.manual, true);
+  assert.equal(join.modal.joinable.length, 1);
+  assert.equal(join.reloads, 1, "opening from the switcher reads the list again");
+
+  await React.act(async () => join.pushToken("invite-token"));
+  assert.equal(join.invitation.token, "invite-token");
+  assert.equal(join.modal.manual, false);
+
+  // The invitation closes and the list comes back: the dialog must not reopen by itself.
+  await React.act(async () => join.invitation.onClose());
+  assert.equal(join.sidebar.joinableCount, 1);
+  assert.equal(join.modal.manual, false);
+  assert.deepEqual(join.modal.joinable, []);
+
+  // Close from the dialog itself ends the manual session too, and dismisses any promptable
+  // entry that loaded while browsing so the dialog doesn't snap back into auto-prompt mode.
+  join.promptEntries = [
+    {
+      source: "invitation",
+      mode: "join",
+      request_state: "none",
+      invitation_id: "inv-1",
+      workspace_id: "w-inv",
+      workspace_name: "Invited",
+      workspace_slug: "invited",
+      role: "member",
+      member_count: 2,
+      members: [],
+      inviter_name: "Grace",
+      inviter_email: "grace@acme.com",
+    },
+  ];
+  await React.act(async () => join.sidebar.onOpenJoinWorkspaces());
+  assert.equal(join.modal.manual, true);
+  await React.act(async () => join.modal.onDismiss());
+  assert.equal(join.modal.manual, false);
+  assert.equal(join.dismissals, 1);
+  assert.deepEqual(join.modal.joinable, []);
 });

@@ -75,10 +75,10 @@ function CurrentPlanMessage({
     <BillingBox>
       <BillingRow>
         <div className="flex min-w-0 flex-col gap-1">
-          <p dir="auto" className="text-base font-medium text-foreground">
+          <p dir="auto" className="text-base font-medium text-primary">
             {title}
           </p>
-          <p dir="auto" className="text-xs text-muted-foreground">
+          <p dir="auto" className="text-xs text-secondary">
             {body}
           </p>
         </div>
@@ -239,7 +239,7 @@ export function PersonalPlanView({
                 }
               />
               {state.price && (
-                <p dir="auto" className="text-xs text-muted-foreground">
+                <p dir="auto" className="text-xs text-secondary">
                   {t(`${P}.${state.price.key}`, translationParams(state.price.params, formatDate))}
                 </p>
               )}

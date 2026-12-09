@@ -1,16 +1,14 @@
 import CreatorLinkField from "./CreatorLinkField";
 import { EnterpriseAudioSettings } from "./settings/EnterpriseAudioSettings";
 import { useRegistryVersion } from "../hooks/useRegistryVersion";
-import React, { useState, useCallback, useEffect, useRef } from "react";
+import React, { useState, useCallback, useEffect, useRef, useId, useMemo } from "react";
+import { useStore } from "zustand";
+import type { SettingsNavigationStore } from "../stores/settingsNavigationStore";
 import { useTranslation } from "react-i18next";
-import { LocalOffInstalledModels } from "./settings/LocalOffInstalledModels";
+import { useShallow } from "zustand/react/shallow";
 import { Button } from "./ui/button";
-import { Input } from "./ui/input";
-import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "./ui/BidiInterpolatedText";
 import { Badge } from "./ui/badge";
 import {
-  RefreshCw,
-  Download,
   Mic,
   Shield,
   FolderOpen,
@@ -33,12 +31,6 @@ import {
   BookOpen,
   Copy,
   Trash2,
-  Info,
-  MessageSquare,
-  FileAudio,
-  Wand2,
-  Upload,
-  Languages,
 } from "./icons";
 import { useAuth } from "../hooks/useAuth";
 import { resetForAccountChange as resetChatForAccountChange } from "../stores/chatTurnStore";
@@ -67,75 +59,49 @@ import {
   DialogFooter,
 } from "./ui/dialog";
 import { Alert, AlertTitle, AlertDescription } from "./ui/alert";
-import { useSettings } from "../hooks/useSettings";
+import { useAutoLearnCorrections } from "../hooks/useSettings";
 import { useDialogs } from "../hooks/useDialogs";
 import { useSignOut } from "../hooks/useSignOut";
 import { useInsightsSyncOptIn } from "../hooks/useInsightsSyncOptIn";
 import { useLeaderboardParticipation } from "../hooks/useLeaderboardParticipation";
 import { clearInsightsCache } from "../lib/insightsCache";
-import { useWhisper } from "../hooks/useWhisper";
 import { usePermissions } from "../hooks/usePermissions";
 import { useSystemAudioPermission } from "../hooks/useSystemAudioPermission";
-import { useClipboard } from "../hooks/useClipboard";
-import { useUpdater } from "../hooks/useUpdater";
-import { updatePolicyMessageKey } from "../utils/updatePolicyMessage";
-
-import PromptStudio from "./ui/PromptStudio";
-import { ProviderTabs } from "./ui/ProviderTabs";
-import { HotkeyListInput } from "./ui/HotkeyListInput";
-import { useHotkeyRegistration } from "../hooks/useHotkeyRegistration";
-import { useHotkeyModeInfo } from "../hooks/useHotkeyModeInfo";
-import {
-  AGENT_LLM_TABS,
-  LLM_TABS,
-  SPEECH_TABS,
-  type LlmTab,
-  type SpeechTab,
-} from "../stores/settingsNavigationStore";
-import { validateHotkeyForSlot } from "../utils/hotkeyValidation";
-import { getPlatform, getCachedPlatform } from "../utils/platform";
-import { formatHotkeyLabel } from "../utils/hotkeys";
+import SystemUpdates from "./settings/SystemUpdates";
+import HotkeysSection from "./settings/HotkeysSection";
+import { getCachedPlatform } from "../utils/platform";
 import {
   getLinuxPasteInstallCommands,
   needsLinuxPasteToolGuidance,
 } from "../utils/linuxPasteTools";
-import { ActivationModeSelector } from "./ui/ActivationModeSelector";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
-import LinuxPttSetupInfo from "./ui/LinuxPttSetupInfo";
 import { Toggle } from "./ui/toggle";
 import { FourierPilotOption } from "./settings/FourierPilotOption";
 import DeveloperSection from "./DeveloperSection";
-import ChatAgentSettings from "./settings/ChatAgentSettings";
-import DictationAgentSettings from "./settings/DictationAgentSettings";
-import DictationTranslationSettings from "./settings/DictationTranslationSettings";
-import DictationCleanupSettings from "./settings/DictationCleanupSettings";
-import InferenceConfigEditor from "./settings/InferenceConfigEditor";
+import GpuDeviceSelector from "./settings/GpuDeviceSelector";
+import LlmsKeepAlive from "./settings/LlmsSection";
+import SpeechToTextTabs from "./settings/SpeechToTextTabs";
+import { KeepAlive } from "./settings/KeepAlive";
 import { MeetingTranscriptionPanel } from "./settings/MeetingSettings";
 import { UploadTranscriptionPanel } from "./settings/UploadSettings";
 import LanguageSelector from "./ui/LanguageSelector";
 import { Skeleton } from "./ui/skeleton";
 import { useToast } from "./ui/useToast";
 import { useTheme } from "../hooks/useTheme";
-import type {
-  ChineseScriptPreference,
-  GpuDevice,
-  LocalTranscriptionProvider,
-  InferenceMode,
-} from "../types/electron";
+import type { ChineseScriptPreference, InferenceMode } from "../types/electron";
 import logger from "../utils/logger";
 import {
   SettingsRow,
   SettingsPanel,
   SettingsPanelRow,
+  SectionHeader,
   InferenceModeSelector,
 } from "./ui/SettingsSection";
 import type { InferenceModeOption } from "./ui/SettingsSection";
-import { TabPanel } from "./ui/TabPanel";
 import { useSettingsLayout } from "./ui/useSettingsLayout";
 import { useUsage } from "../hooks/useUsage";
 import { cn } from "./lib/utils";
 import { GRADIENT_CIRCLE } from "./ui/gradientCircle";
-import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
+import WhisperVadSettings from "./settings/WhisperVadSettings";
 import {
   startMigration,
   useMigration,
@@ -147,25 +113,23 @@ import { formatBytes } from "../utils/formatBytes";
 import { discardPendingLocalSetup } from "./onboarding/pendingLocalModels";
 import {
   clearMissingLocalModelSelections,
+  reconcileLocalModelSelections,
   selectedLocalSpeechModelIds,
   TRANSCRIPTION_ENTERPRISE_POLICY_PROVIDER_IDS,
   TRANSCRIPTION_POLICY_PROVIDER_IDS,
   useSettingsStore,
-  type HotkeyRegistrationResult,
 } from "../stores/settingsStore";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 import {
   canChangeCloudBackupPreference,
   effectiveAudioRetentionDays,
   effectiveLocalHistoryEnabled,
-  isAgentAllowed,
   isCloudBackupAllowed,
   isEnterpriseTranscriptionOfferable,
   lockedLocalHistoryValue,
   maxAudioRetentionDays,
 } from "../stores/policyRules";
 import { usePolicyModeOptions, usePolicySnapshot } from "../hooks/usePolicy";
-import { usePolicyStore } from "../stores/policyStore";
 import { requestSignIn } from "../utils/requestSignIn";
 import { canManageSystemAudioInApp } from "../utils/systemAudioAccess";
 import WorkspaceGeneralSection from "./settings/WorkspaceGeneralSection";
@@ -214,14 +178,12 @@ import { supportsLiveTranscriptionPreview } from "../utils/transcriptionPreview"
 export type { SettingsSectionType };
 
 interface SettingsPageProps {
+  navigation: SettingsNavigationStore;
+  /** The section SettingsModal shows, once corrected for pages that no longer exist. */
   activeSection?: SettingsSectionType;
   onNavigateToSection?: (section: SettingsSectionType, subTab?: string) => void;
-  /** When a legacy section ID was used (e.g. `meetings`), land on the matching sub-tab. */
+  /** Sub-tab for a section opened from another page (e.g. People → Members). */
   initialSubTab?: string;
-  speechTab?: SpeechTab;
-  onSpeechTabChange?: (tab: SpeechTab) => void;
-  llmTab?: LlmTab;
-  onLlmTabChange?: (tab: LlmTab) => void;
   /** Takes the user to a teamspace in Notes (owned by the control panel, which closes Settings). */
   onOpenTeamspace?: (localSpaceId: number) => void;
   /** Which plan Plans & Billing shows; owned by the modal so a link can name it. */
@@ -248,29 +210,9 @@ const UI_LANGUAGE_OPTIONS: import("./ui/LanguageSelector").LanguageOption[] = [
 const RETENTION_DAY_OPTIONS = [1, 7, 14, 30, 60, 90];
 
 const RETENTION_SELECT_CLASS =
-  "h-7 rounded border border-border/70 bg-surface-1/80 px-2.5 text-xs font-medium text-foreground shadow-sm hover:border-border-hover hover:bg-surface-2/70 focus:outline-none focus:ring-2 focus:ring-ring/30 focus:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 transition-colors duration-200";
+  "h-7 rounded border border-default/70 bg-surface-secondary/80 px-2.5 text-xs font-medium text-primary shadow-sm hover:border-hover hover:bg-surface-primary/70 focus:outline-none focus:ring-2 focus:ring-focus/30 focus:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 transition-colors duration-200";
 
 const noop = () => {};
-
-function SectionHeader({
-  title,
-  description,
-  note,
-}: {
-  title: string;
-  description?: string;
-  note?: string;
-}) {
-  return (
-    <div className="mb-3">
-      <h3 className="text-xs font-semibold text-foreground tracking-tight">{title}</h3>
-      {description && (
-        <p className="text-xs text-muted-foreground/80 mt-0.5 leading-relaxed">{description}</p>
-      )}
-      {note && <p className="text-xs text-muted-foreground/80 mt-0.5 leading-relaxed">{note}</p>}
-    </div>
-  );
-}
 
 interface GranolaImportPreview {
   total: number;
@@ -459,7 +401,7 @@ function GranolaImportSection({
           {preview && (
             <div className="space-y-2">
               {preview.sampleTitles.length > 0 && (
-                <ul className="text-xs text-muted-foreground space-y-1">
+                <ul className="text-xs text-secondary space-y-1">
                   {preview.sampleTitles.map((title, index) => (
                     <li key={`${index}-${title}`} className="truncate">
                       {title}
@@ -468,7 +410,7 @@ function GranolaImportSection({
                 </ul>
               )}
               {preview.warningCount > 0 && (
-                <p className="text-xs text-muted-foreground/80">
+                <p className="text-xs text-secondary/80">
                   {t("settings.granolaImport.preview.warnings", {
                     warningCount: preview.warningCount,
                   })}
@@ -509,77 +451,72 @@ function GranolaImportSection({
   );
 }
 
-interface TranscriptionSectionProps {
-  accountId?: string;
-  isSignedIn: boolean;
-  cloudTranscriptionMode: string;
-  setCloudTranscriptionMode: (mode: string) => void;
-  useLocalWhisper: boolean;
-  setUseLocalWhisper: (value: boolean) => void;
-  updateTranscriptionSettings: (settings: { useLocalWhisper: boolean }) => void;
-  cloudTranscriptionProvider: string;
-  setCloudTranscriptionProvider: (provider: string) => void;
-  cloudTranscriptionModel: string;
-  setCloudTranscriptionModel: (model: string) => void;
-  localTranscriptionProvider: string;
-  setLocalTranscriptionProvider: (provider: LocalTranscriptionProvider) => void;
-  whisperModel: string;
-  setWhisperModel: (model: string) => void;
-  parakeetModel: string;
-  setParakeetModel: (model: string) => void;
-  cohereModel: string;
-  setCohereModel: (model: string) => void;
-  cloudTranscriptionBaseUrl?: string;
-  setCloudTranscriptionBaseUrl: (url: string) => void;
-  transcriptionMode: InferenceMode;
-  setTranscriptionMode: (mode: InferenceMode) => void;
-  remoteTranscriptionUrl: string;
-  setRemoteTranscriptionUrl: (url: string) => void;
-  remoteTranscriptionModel: string;
-  setRemoteTranscriptionModel: (model: string) => void;
-  showTranscriptionPreview: boolean;
-  setShowTranscriptionPreview: (value: boolean) => void;
-  toast: (opts: {
-    title: string;
-    description: string;
-    variant?: "default" | "destructive" | "success";
-    duration?: number;
-  }) => void;
-}
-
 function TranscriptionSection({
   accountId,
   isSignedIn,
-  cloudTranscriptionMode,
-  setCloudTranscriptionMode,
-  useLocalWhisper,
-  setUseLocalWhisper,
-  updateTranscriptionSettings,
-  cloudTranscriptionProvider,
-  setCloudTranscriptionProvider,
-  cloudTranscriptionModel,
-  setCloudTranscriptionModel,
-  localTranscriptionProvider,
-  setLocalTranscriptionProvider,
-  whisperModel,
-  setWhisperModel,
-  parakeetModel,
-  setParakeetModel,
-  cohereModel,
-  setCohereModel,
-  cloudTranscriptionBaseUrl,
-  setCloudTranscriptionBaseUrl,
-  transcriptionMode,
-  setTranscriptionMode,
-  remoteTranscriptionUrl,
-  setRemoteTranscriptionUrl,
-  remoteTranscriptionModel,
-  setRemoteTranscriptionModel,
-  showTranscriptionPreview,
-  setShowTranscriptionPreview,
-  toast,
-}: TranscriptionSectionProps) {
+}: {
+  accountId?: string;
+  isSignedIn: boolean;
+}) {
   const { t } = useTranslation();
+  const { toast } = useToast();
+  const {
+    setCloudTranscriptionMode,
+    useLocalWhisper,
+    setUseLocalWhisper,
+    updateTranscriptionSettings,
+    cloudTranscriptionProvider,
+    setCloudTranscriptionProvider,
+    cloudTranscriptionModel,
+    setCloudTranscriptionModel,
+    localTranscriptionProvider,
+    setLocalTranscriptionProvider,
+    whisperModel,
+    setWhisperModel,
+    parakeetModel,
+    setParakeetModel,
+    cohereModel,
+    setCohereModel,
+    cloudTranscriptionBaseUrl,
+    setCloudTranscriptionBaseUrl,
+    transcriptionMode,
+    setTranscriptionMode,
+    remoteTranscriptionUrl,
+    setRemoteTranscriptionUrl,
+    remoteTranscriptionModel,
+    setRemoteTranscriptionModel,
+    showTranscriptionPreview,
+    setShowTranscriptionPreview,
+  } = useSettingsStore(
+    useShallow((s) => ({
+      setCloudTranscriptionMode: s.setCloudTranscriptionMode,
+      useLocalWhisper: s.useLocalWhisper,
+      setUseLocalWhisper: s.setUseLocalWhisper,
+      updateTranscriptionSettings: s.updateTranscriptionSettings,
+      cloudTranscriptionProvider: s.cloudTranscriptionProvider,
+      setCloudTranscriptionProvider: s.setCloudTranscriptionProvider,
+      cloudTranscriptionModel: s.cloudTranscriptionModel,
+      setCloudTranscriptionModel: s.setCloudTranscriptionModel,
+      localTranscriptionProvider: s.localTranscriptionProvider,
+      setLocalTranscriptionProvider: s.setLocalTranscriptionProvider,
+      whisperModel: s.whisperModel,
+      setWhisperModel: s.setWhisperModel,
+      parakeetModel: s.parakeetModel,
+      setParakeetModel: s.setParakeetModel,
+      cohereModel: s.cohereModel,
+      setCohereModel: s.setCohereModel,
+      cloudTranscriptionBaseUrl: s.cloudTranscriptionBaseUrl,
+      setCloudTranscriptionBaseUrl: s.setCloudTranscriptionBaseUrl,
+      transcriptionMode: s.transcriptionMode,
+      setTranscriptionMode: s.setTranscriptionMode,
+      remoteTranscriptionUrl: s.remoteTranscriptionUrl,
+      setRemoteTranscriptionUrl: s.setRemoteTranscriptionUrl,
+      remoteTranscriptionModel: s.remoteTranscriptionModel,
+      setRemoteTranscriptionModel: s.setRemoteTranscriptionModel,
+      showTranscriptionPreview: s.showTranscriptionPreview,
+      setShowTranscriptionPreview: s.setShowTranscriptionPreview,
+    }))
+  );
   const policySnapshot = usePolicySnapshot();
   const enterpriseTranscriptionSetupMode = useSettingsStore(
     (s) => s.enterpriseTranscriptionSetupMode
@@ -707,7 +644,11 @@ function TranscriptionSection({
           label={t("settingsPage.transcription.transcriptionPreview")}
           description={t("settingsPage.transcription.transcriptionPreviewDescription")}
         >
-          <Toggle checked={showTranscriptionPreview} onChange={setShowTranscriptionPreview} />
+          <Toggle
+            ariaLabel={t("settingsPage.transcription.transcriptionPreview")}
+            checked={showTranscriptionPreview}
+            onChange={setShowTranscriptionPreview}
+          />
         </SettingsRow>
       </SettingsPanelRow>
     </SettingsPanel>
@@ -751,14 +692,14 @@ function TranscriptionSection({
   // the GPU selector below) instead of an early return that hides it.
   const errorCard =
     managed.kind === "error" ? (
-      <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3" role="alert">
+      <div className="rounded-lg border border-red-solid/30 bg-red-solid/5 p-3" role="alert">
         <div className="flex items-start gap-2">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-solid" />
           <div>
             <p className="text-sm font-medium">
               {t("settingsPage.aiModels.managedEnterprise.errorTitle")}
             </p>
-            <p className="mt-0.5 text-xs text-muted-foreground">
+            <p className="mt-0.5 text-xs text-secondary">
               {managed.messageKey ? t(managed.messageKey) : managed.message}
             </p>
           </div>
@@ -768,26 +709,26 @@ function TranscriptionSection({
 
   const managedCard =
     managed.kind === "managed" ? (
-      <div className="space-y-3 rounded-lg border border-primary/20 bg-primary/[0.03] p-3">
+      <div className="space-y-3 rounded-lg border border-brand-solid/20 bg-brand-solid/[0.03] p-3">
         <div className="flex items-start gap-2.5">
-          <div className="rounded-md bg-primary/10 p-1.5 text-primary">
+          <div className="rounded-md bg-brand-solid/10 p-1.5 text-brand-solid">
             <ShieldCheck className="h-4 w-4" />
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium">
               {t("settingsPage.aiModels.managedEnterprise.title")}
             </p>
-            <p className="mt-0.5 text-xs text-muted-foreground">
+            <p className="mt-0.5 text-xs text-secondary">
               {enterpriseProviderName(managed.provider)} ·{" "}
               <span className="font-mono">{managed.model}</span>
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">
+            <p className="mt-1 text-xs text-secondary">
               {t("settingsPage.aiModels.managedEnterprise.description")}
             </p>
           </div>
         </div>
         {managed.mode !== "managed_required" && managed.allowManualSetup && (
-          <div className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-3">
+          <div className="flex flex-wrap items-center gap-2 border-t border-default/70 pt-3">
             <Button
               type="button"
               variant="ghost"
@@ -809,12 +750,12 @@ function TranscriptionSection({
       {!errorCard && !managedCard && (
         <>
           {enterpriseTranscriptionSetupMode === "manual" && managedAvailable.kind === "managed" && (
-            <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 p-3">
+            <div className="flex items-center justify-between gap-3 rounded-lg border bg-surface-secondary/30 p-3">
               <div className="min-w-0">
                 <p className="text-sm font-medium">
                   {t("settingsPage.aiModels.managedEnterprise.availableTitle")}
                 </p>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-secondary">
                   {t("settingsPage.aiModels.managedEnterprise.availableDescription", {
                     provider: enterpriseProviderName(managedAvailable.provider),
                   })}
@@ -864,130 +805,22 @@ function TranscriptionSection({
   );
 }
 
-interface AiModelsSectionProps {
-  useCleanupModel: boolean;
-  setUseCleanupModel: (value: boolean) => void;
-  toast: (opts: {
-    title: string;
-    description: string;
-    variant?: "default" | "destructive" | "success";
-    duration?: number;
-  }) => void;
-}
-
-const CLEANUP_MODE_TOAST_KEY: Record<InferenceMode, string> = {
-  openwhispr: "switchedCloud",
-  providers: "switchedProviders",
-  local: "switchedLocal",
-  "self-hosted": "switchedSelfHosted",
-  enterprise: "switchedEnterprise",
-};
-
-function NoteFormattingSettings() {
-  const { t } = useTranslation();
-  const autoGenerateNoteTitle = useSettingsStore((s) => s.autoGenerateNoteTitle);
-  const setAutoGenerateNoteTitle = useSettingsStore((s) => s.setAutoGenerateNoteTitle);
-
+// Only validated auth comes from SettingsPage; settings/policy/locale updates
+// belong to the retained children. Avoid mounting a second auth sync owner.
+const DictationPanel = React.memo(function DictationPanel({
+  accountId,
+  isSignedIn,
+}: {
+  accountId?: string;
+  isSignedIn: boolean;
+}) {
   return (
-    <div className="space-y-4">
-      <SettingsPanel>
-        <SettingsPanelRow>
-          <SettingsRow
-            label={t("settingsPage.noteFormatting.autoGenerateTitle")}
-            description={t("settingsPage.noteFormatting.autoGenerateTitleDescription")}
-          >
-            <Toggle checked={autoGenerateNoteTitle} onChange={setAutoGenerateNoteTitle} />
-          </SettingsRow>
-        </SettingsPanelRow>
-      </SettingsPanel>
-      <InferenceConfigEditor scope="noteFormatting" />
+    <div className="space-y-6">
+      <TranscriptionSection accountId={accountId} isSignedIn={isSignedIn} />
+      <WhisperVadSettings context="dictation" />
     </div>
   );
-}
-
-function AiModelsSection({ useCleanupModel, setUseCleanupModel, toast }: AiModelsSectionProps) {
-  const { t } = useTranslation();
-
-  const handleCleanupModeChange = (mode: InferenceMode) => {
-    const toastKey = CLEANUP_MODE_TOAST_KEY[mode];
-    toast({
-      title: t(`settingsPage.aiModels.toasts.${toastKey}.title`),
-      description: t(`settingsPage.aiModels.toasts.${toastKey}.description`),
-      variant: "success",
-      duration: 3000,
-    });
-  };
-
-  return (
-    <DictationCleanupSettings
-      enabled={useCleanupModel}
-      onEnabledChange={setUseCleanupModel}
-      onModeChange={handleCleanupModeChange}
-    >
-      <GpuDeviceSelector purpose="intelligence" />
-    </DictationCleanupSettings>
-  );
-}
-
-function useSubTab<T extends string>(
-  storageKey: string,
-  options: readonly T[],
-  initial?: T,
-  controlled?: T,
-  onSelect?: (tab: T) => void
-) {
-  const isControlled = controlled !== undefined && onSelect !== undefined;
-  const [localTab, setLocalTab] = useState<T>(() => {
-    if (isControlled) return options[0];
-    try {
-      const stored = localStorage.getItem(storageKey);
-      if (stored !== null) return JSON.parse(stored) as T;
-    } catch {
-      // fall through to default
-    }
-    return initial ?? options[0];
-  });
-  const setUncontrolledTab = useCallback(
-    (next: T) => {
-      setLocalTab(next);
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch (error) {
-        console.error(`Error setting localStorage key "${storageKey}":`, error);
-      }
-    },
-    [storageKey]
-  );
-  useEffect(() => {
-    if (!isControlled && initial && initial !== localTab) setUncontrolledTab(initial);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initial, isControlled]);
-  const rawTab = isControlled ? controlled : localTab;
-  const safeTab = options.includes(rawTab) ? rawTab : options[0];
-  return [safeTab, isControlled ? onSelect : setUncontrolledTab] as const;
-}
-
-function VADLabelWithInfo({ label, description }: { label: string; description: string }) {
-  return (
-    <div className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
-      <span>{label}</span>
-      <Popover>
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            className="inline-flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground transition-colors"
-            aria-label={label}
-          >
-            <Info className="h-3.5 w-3.5" />
-          </button>
-        </PopoverTrigger>
-        <PopoverContent side="top" align="start" className="max-w-sm p-3">
-          <p className="text-xs leading-relaxed text-muted-foreground">{description}</p>
-        </PopoverContent>
-      </Popover>
-    </div>
-  );
-}
+});
 
 // "Gabriel Stein" → "GS"; single names fall back to their first letter.
 function nameInitials(name: string): string {
@@ -1027,213 +860,36 @@ export function AccountAvatar({ image, name }: { image?: string | null; name: st
   );
 }
 
-function SpeechToTextTabs({
-  initialTab,
-  selectedTab,
-  onSelectTab,
-  renderDictation,
-  renderNoteRecording,
-  renderUpload,
-}: {
-  initialTab?: SpeechTab;
-  selectedTab?: SpeechTab;
-  onSelectTab?: (tab: SpeechTab) => void;
-  renderDictation: () => React.ReactNode;
-  renderNoteRecording: () => React.ReactNode;
-  renderUpload: () => React.ReactNode;
-}) {
-  const { t } = useTranslation();
-  const [tab, setTab] = useSubTab<SpeechTab>(
-    "settings.speechToTextTab",
-    SPEECH_TABS,
-    initialTab,
-    selectedTab,
-    onSelectTab
-  );
-
-  const subTabs = [
-    { id: "dictation", name: t("settingsPage.speechToText.tabs.dictation") },
-    { id: "noteRecording", name: t("settingsPage.speechToText.tabs.noteRecording") },
-    { id: "upload", name: t("settingsPage.speechToText.tabs.upload") },
-  ];
-
-  return (
-    <div className="space-y-4">
-      <SectionHeader
-        title={t("settingsPage.speechToText.title")}
-        description={t("settingsPage.speechToText.description")}
-      />
-      <ProviderTabs
-        providers={subTabs}
-        selectedId={tab}
-        onSelect={(id) => setTab(id as SpeechTab)}
-        renderIcon={(id) =>
-          id === "dictation" ? (
-            <Mic className="w-3.5 h-3.5" />
-          ) : id === "upload" ? (
-            <Upload className="w-3.5 h-3.5" />
-          ) : (
-            <FileAudio className="w-3.5 h-3.5" />
-          )
-        }
-      />
-      <TabPanel active={tab === "dictation"}>{renderDictation()}</TabPanel>
-      <TabPanel active={tab === "noteRecording"}>{renderNoteRecording()}</TabPanel>
-      <TabPanel active={tab === "upload"}>{renderUpload()}</TabPanel>
-      <LocalOffInstalledModels scope="transcription" />
-    </div>
-  );
-}
-
-function LlmsTabs({
-  initialTab,
-  selectedTab,
-  onSelectTab,
-  renderDictationCleanup,
-  renderDictationAgent,
-  renderDictationTranslation,
-  renderNoteFormatting,
-  renderChatIntelligence,
-}: {
-  initialTab?: LlmTab;
-  selectedTab?: LlmTab;
-  onSelectTab?: (tab: LlmTab) => void;
-  renderDictationCleanup: () => React.ReactNode;
-  renderDictationAgent: () => React.ReactNode;
-  renderDictationTranslation: () => React.ReactNode;
-  renderNoteFormatting: () => React.ReactNode;
-  renderChatIntelligence: () => React.ReactNode;
-}) {
-  const { t } = useTranslation();
-  const agentAllowed = usePolicyStore(isAgentAllowed);
-  const visibleTabIds = agentAllowed
-    ? LLM_TABS
-    : LLM_TABS.filter((tabId) => !AGENT_LLM_TABS.has(tabId));
-  const [tab, setTab] = useSubTab<LlmTab>(
-    "settings.llmsTab",
-    visibleTabIds,
-    initialTab,
-    selectedTab,
-    onSelectTab
-  );
-
-  const subTabs = [
-    { id: "dictationCleanup", name: t("settingsPage.llms.tabs.dictationCleanup") },
-    { id: "dictationAgent", name: t("settingsPage.llms.tabs.dictationAgent") },
-    { id: "dictationTranslation", name: t("settingsPage.llms.tabs.dictationTranslation") },
-    { id: "noteFormatting", name: t("settingsPage.llms.tabs.noteFormatting") },
-    { id: "chatIntelligence", name: t("settingsPage.llms.tabs.chatIntelligence") },
-  ].filter((item) => visibleTabIds.includes(item.id as LlmTab));
-
-  return (
-    <div className="space-y-4">
-      <SectionHeader
-        title={t("settingsPage.llms.title")}
-        description={t("settingsPage.llms.description")}
-      />
-      <ProviderTabs
-        providers={subTabs}
-        selectedId={tab}
-        onSelect={(id) => setTab(id as LlmTab)}
-        renderIcon={(id) => {
-          if (id === "dictationCleanup") return <Wand2 className="w-3.5 h-3.5" />;
-          if (id === "dictationAgent") return <Sparkles className="w-3.5 h-3.5" />;
-          if (id === "dictationTranslation") return <Languages className="w-3.5 h-3.5" />;
-          if (id === "noteFormatting") return <BookOpen className="w-3.5 h-3.5" />;
-          return <MessageSquare className="w-3.5 h-3.5" />;
-        }}
-      />
-      <TabPanel active={tab === "dictationCleanup"}>{renderDictationCleanup()}</TabPanel>
-      {agentAllowed && (
-        <TabPanel active={tab === "dictationAgent"}>{renderDictationAgent()}</TabPanel>
-      )}
-      <TabPanel active={tab === "dictationTranslation"}>{renderDictationTranslation()}</TabPanel>
-      <TabPanel active={tab === "noteFormatting"}>{renderNoteFormatting()}</TabPanel>
-      {agentAllowed && (
-        <TabPanel active={tab === "chatIntelligence"}>{renderChatIntelligence()}</TabPanel>
-      )}
-      <LocalOffInstalledModels scope="llm" />
-    </div>
-  );
-}
-
-function GpuDeviceSelector({ purpose }: { purpose: "transcription" | "intelligence" }) {
-  const { t } = useTranslation();
-  const [gpus, setGpus] = useState<GpuDevice[]>([]);
-  const [selectedUuid, setSelectedUuid] = useState("");
-  const [loaded, setLoaded] = useState(false);
-
-  useEffect(() => {
-    Promise.all([
-      window.electronAPI?.listGpus?.() ?? Promise.resolve([]),
-      window.electronAPI?.getGpuDeviceIndex?.(purpose) ?? Promise.resolve(""),
-    ])
-      .then(([gpuList, savedUuid]) => {
-        setGpus(gpuList);
-        setSelectedUuid(savedUuid || gpuList[0]?.uuid || "");
-        setLoaded(true);
-      })
-      .catch(() => setLoaded(true));
-  }, [purpose]);
-
-  if (!loaded || gpus.length < 2) return null;
-
-  return (
-    <div className="border-t border-border/70 pt-4 mt-4">
-      <SectionHeader
-        title={t(`settingsPage.${purpose}.gpuDevice.title`)}
-        description={t(`settingsPage.${purpose}.gpuDevice.description`)}
-      />
-      <SettingsPanel>
-        <SettingsPanelRow>
-          <div className="relative w-full">
-            <select
-              value={selectedUuid}
-              onChange={async (e) => {
-                const uuid = e.target.value;
-                setSelectedUuid(uuid);
-                await window.electronAPI?.setGpuDeviceIndex?.(purpose, uuid);
-              }}
-              className="w-full appearance-none rounded-md border border-border bg-background px-3 pe-10 py-2 text-sm"
-            >
-              {gpus.map((gpu) => (
-                <option key={gpu.uuid} value={gpu.uuid}>
-                  GPU {gpu.index}: {gpu.name} ({Math.round(gpu.vramMb / 1024)}GB)
-                </option>
-              ))}
-            </select>
-            <svg
-              className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground"
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="m6 9 6 6 6-6" />
-            </svg>
-          </div>
-        </SettingsPanelRow>
-      </SettingsPanel>
-    </div>
-  );
-}
-
 export default function SettingsPage({
-  activeSection = "general",
+  navigation,
+  activeSection: shownSection,
   onNavigateToSection,
   initialSubTab,
-  speechTab,
-  onSpeechTabChange,
-  llmTab,
-  onLlmTabChange,
   onOpenTeamspace,
   billingRequest = PERSONAL_BILLING_REQUEST,
   onBillingRequestChange,
 }: SettingsPageProps) {
   const registryVersion = useRegistryVersion();
+  const navigationSection = useStore(navigation, (state) => state.section ?? "general");
+  const activeSection = shownSection ?? navigationSection;
+  // Stable children still isolate hidden panels from unrelated page renders.
+  const speechPanels = useMemo(
+    () => ({
+      noteRecording: (
+        <div className="space-y-6">
+          <MeetingTranscriptionPanel />
+          <WhisperVadSettings context="meeting" />
+        </div>
+      ),
+      upload: (
+        <div className="space-y-6">
+          <UploadTranscriptionPanel />
+        </div>
+      ),
+    }),
+    []
+  );
+  const settingsId = useId();
   const { isCompact } = useSettingsLayout();
   const {
     confirmDialog,
@@ -1244,22 +900,11 @@ export default function SettingsPage({
     hideAlertDialog,
   } = useDialogs();
 
+  const { autoLearnCorrections, setAutoLearnCorrections } = useAutoLearnCorrections();
   const {
-    useLocalWhisper,
-    whisperModel,
-    localTranscriptionProvider,
-    parakeetModel,
-    cohereModel,
     uiLanguage,
     preferredLanguage,
     chineseScriptPreference,
-    cloudTranscriptionProvider,
-    cloudTranscriptionModel,
-    cloudTranscriptionBaseUrl,
-    useCleanupModel,
-    dictationKey,
-    activationMode,
-    setActivationMode,
     microphoneSelectionMode,
     selectedMicDeviceId,
     selectedMicDeviceLabel,
@@ -1267,47 +912,18 @@ export default function SettingsPage({
     setMicrophoneSelectionMode,
     setSelectedMicDevice,
     setMicWarmHoldSeconds,
-    setUseLocalWhisper,
     setUiLanguage,
-    setWhisperModel,
-    setLocalTranscriptionProvider,
-    setParakeetModel,
-    setCohereModel,
-    setCloudTranscriptionProvider,
-    setCloudTranscriptionModel,
-    setCloudTranscriptionBaseUrl,
-    setUseCleanupModel,
-    setDictationKey,
-    meetingKey,
-    setMeetingKey,
-    meetingHotkeyLayoutMode,
-    setMeetingHotkeyLayoutMode,
-    autoLearnCorrections,
-    setAutoLearnCorrections,
     updateTranscriptionSettings,
-    updateCleanupSettings,
-    cloudTranscriptionMode,
-    setCloudTranscriptionMode,
-    transcriptionMode,
-    setTranscriptionMode,
-    remoteTranscriptionUrl,
-    setRemoteTranscriptionUrl,
-    remoteTranscriptionModel,
-    setRemoteTranscriptionModel,
     notificationsEnabled,
     setNotificationsEnabled,
     notifyMeetingDetection,
     setNotifyMeetingDetection,
     notifyCalendarReminders,
     setNotifyCalendarReminders,
-    autoUpdatesEnabled,
-    setAutoUpdatesEnabled,
     audioCuesEnabled,
     setAudioCuesEnabled,
     pauseMediaOnDictation,
     setPauseMediaOnDictation,
-    showTranscriptionPreview,
-    setShowTranscriptionPreview,
     autoPasteEnabled,
     setAutoPasteEnabled,
     keepTranscriptionInClipboard,
@@ -1331,45 +947,74 @@ export default function SettingsPage({
     setDataRetentionEnabled,
     saveDiscardedTranscriptions,
     setSaveDiscardedTranscriptions,
-    customDictionary,
     noteFilesEnabled,
     setNoteFilesEnabled,
     noteFilesPath,
     setNoteFilesPath,
-    dictationSileroEnabled,
-    setDictationSileroEnabled,
-    noteRecordingSileroEnabled,
-    setNoteRecordingSileroEnabled,
-    meetingSileroEnabled,
-    setMeetingSileroEnabled,
-    whisperVadThreshold,
-    setWhisperVadThreshold,
-    whisperVadMinSpeechDurationMs,
-    setWhisperVadMinSpeechDurationMs,
-    whisperVadMinSilenceDurationMs,
-    setWhisperVadMinSilenceDurationMs,
-    whisperVadMaxSpeechDurationS,
-    setWhisperVadMaxSpeechDurationS,
-    whisperVadSpeechPadMs,
-    setWhisperVadSpeechPadMs,
-    whisperVadSamplesOverlap,
-    setWhisperVadSamplesOverlap,
-  } = useSettings();
+  } = useSettingsStore(
+    useShallow((settings) => ({
+      uiLanguage: settings.uiLanguage,
+      preferredLanguage: settings.preferredLanguage,
+      chineseScriptPreference: settings.chineseScriptPreference,
+      microphoneSelectionMode: settings.microphoneSelectionMode,
+      selectedMicDeviceId: settings.selectedMicDeviceId,
+      selectedMicDeviceLabel: settings.selectedMicDeviceLabel,
+      micWarmHoldSeconds: settings.micWarmHoldSeconds,
+      setMicrophoneSelectionMode: settings.setMicrophoneSelectionMode,
+      setSelectedMicDevice: settings.setSelectedMicDevice,
+      setMicWarmHoldSeconds: settings.setMicWarmHoldSeconds,
+      setUiLanguage: settings.setUiLanguage,
+      updateTranscriptionSettings: settings.updateTranscriptionSettings,
+      notificationsEnabled: settings.notificationsEnabled,
+      setNotificationsEnabled: settings.setNotificationsEnabled,
+      notifyMeetingDetection: settings.notifyMeetingDetection,
+      setNotifyMeetingDetection: settings.setNotifyMeetingDetection,
+      notifyCalendarReminders: settings.notifyCalendarReminders,
+      setNotifyCalendarReminders: settings.setNotifyCalendarReminders,
+      audioCuesEnabled: settings.audioCuesEnabled,
+      setAudioCuesEnabled: settings.setAudioCuesEnabled,
+      pauseMediaOnDictation: settings.pauseMediaOnDictation,
+      setPauseMediaOnDictation: settings.setPauseMediaOnDictation,
+      autoPasteEnabled: settings.autoPasteEnabled,
+      setAutoPasteEnabled: settings.setAutoPasteEnabled,
+      keepTranscriptionInClipboard: settings.keepTranscriptionInClipboard,
+      setKeepTranscriptionInClipboard: settings.setKeepTranscriptionInClipboard,
+      floatingIconAutoHide: settings.floatingIconAutoHide,
+      setFloatingIconAutoHide: settings.setFloatingIconAutoHide,
+      startMinimized: settings.startMinimized,
+      setStartMinimized: settings.setStartMinimized,
+      panelStartPosition: settings.panelStartPosition,
+      setPanelStartPosition: settings.setPanelStartPosition,
+      cloudBackupEnabled: settings.cloudBackupEnabled,
+      setCloudBackupEnabled: settings.setCloudBackupEnabled,
+      insightsSyncEnabled: settings.insightsSyncEnabled,
+      telemetryEnabled: settings.telemetryEnabled,
+      setTelemetryEnabled: settings.setTelemetryEnabled,
+      audioRetentionDays: settings.audioRetentionDays,
+      setAudioRetentionDays: settings.setAudioRetentionDays,
+      transcriptRetentionDays: settings.transcriptRetentionDays,
+      setTranscriptRetentionDays: settings.setTranscriptRetentionDays,
+      dataRetentionEnabled: settings.dataRetentionEnabled,
+      setDataRetentionEnabled: settings.setDataRetentionEnabled,
+      saveDiscardedTranscriptions: settings.saveDiscardedTranscriptions,
+      setSaveDiscardedTranscriptions: settings.setSaveDiscardedTranscriptions,
+      noteFilesEnabled: settings.noteFilesEnabled,
+      setNoteFilesEnabled: settings.setNoteFilesEnabled,
+      noteFilesPath: settings.noteFilesPath,
+      setNoteFilesPath: settings.setNoteFilesPath,
+    }))
+  );
 
-  const meetingProcessDetection = useSettingsStore((state) => state.meetingProcessDetection);
+  // The Settings-wide Linux denial listener must work before Hotkeys is visited.
+  const setActivationMode = useSettingsStore((s) => s.setActivationMode);
   const meetingDetectionIgnoredApps = useSettingsStore(
     (state) => state.meetingDetectionIgnoredApps
   );
   const setMeetingDetectionIgnoredApps = useSettingsStore(
     (state) => state.setMeetingDetectionIgnoredApps
   );
-  const voiceAgentKey = useSettingsStore((s) => s.voiceAgentKey);
-  const setVoiceAgentKey = useSettingsStore((s) => s.setVoiceAgentKey);
-  const translationKey = useSettingsStore((s) => s.translationKey);
-  const setTranslationKey = useSettingsStore((s) => s.setTranslationKey);
 
   const settingsPolicyState = usePolicySnapshot();
-  const agentAllowedByPolicy = isAgentAllowed(settingsPolicyState);
   const historyLockedByPolicy = lockedLocalHistoryValue(settingsPolicyState) !== null;
   const effectiveDataRetentionEnabled = effectiveLocalHistoryEnabled(
     settingsPolicyState,
@@ -1385,7 +1030,6 @@ export default function SettingsPage({
   const { t, i18n } = useTranslation();
   const { toast } = useToast();
 
-  const [currentVersion, setCurrentVersion] = useState<string>("");
   const [isRemovingModels, setIsRemovingModels] = useState(false);
   const [retiredLocalModels, setRetiredLocalModels] = useState<Array<{ name: string }>>([]);
   const [cachePathHint, setCachePathHint] = useState(
@@ -1394,101 +1038,64 @@ export default function SettingsPage({
       : "~/.cache/openwhispr"
   );
   useEffect(() => {
+    if (activeSection !== "system") return;
+    let active = true;
     window.electronAPI
       ?.getModelCacheRoot?.()
       .then((root) => {
-        if (root) setCachePathHint(root);
+        if (active && root) setCachePathHint(root);
       })
       .catch(() => {});
-  }, []);
-
-  const {
-    status: updateStatus,
-    info: updateInfo,
-    downloadProgress: updateDownloadProgress,
-    isChecking: checkingForUpdates,
-    isDownloading: downloadingUpdate,
-    isInstalling: installInitiated,
-    checkForUpdates,
-    downloadUpdate,
-    installUpdate: installUpdateAction,
-    getAppVersion,
-  } = useUpdater();
-
-  const organizationManagesUpdates = updateStatus.updateMode === "it_managed";
-  const updatePolicyUnavailable =
-    updateStatus.policyReady === false && updateStatus.policyUnavailable === true;
-  const updatePolicyPending = updateStatus.policyReady === false && !updatePolicyUnavailable;
-  const updateToggleLocked =
-    updatePolicyPending || updateStatus.updateMode === "always_on" || organizationManagesUpdates;
-
-  const isUpdateAvailable =
-    !updateStatus.isDevelopment && (updateStatus.updateAvailable || updateStatus.updateDownloaded);
-  const showUpdateDetails =
-    !organizationManagesUpdates &&
-    (isUpdateAvailable || updateStatus.updateDownloaded || updateInfo?.releaseNotes);
+    return () => {
+      active = false;
+    };
+  }, [activeSection]);
 
   const migration = useMigration();
 
-  const { checkWhisperInstallation } = useWhisper();
   const permissionsHook = usePermissions(showAlertDialog);
   const systemAudio = useSystemAudioPermission();
-  useClipboard(showAlertDialog);
   const [audioStorageUsage, setAudioStorageUsage] = useState<{
     fileCount: number;
     totalBytes: number;
   }>({ fileCount: 0, totalBytes: 0 });
+  const audioUsageRequest = useRef(0);
 
   useEffect(() => {
     if (activeSection !== "privacyData") return;
+    const request = ++audioUsageRequest.current;
+    let active = true;
     window.electronAPI
       ?.getAudioStorageUsage?.()
       .then((usage: { fileCount: number; totalBytes: number }) => {
-        if (usage) setAudioStorageUsage(usage);
+        if (active && usage && request === audioUsageRequest.current) setAudioStorageUsage(usage);
       })
       .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [activeSection]);
-
-  // Lazy keep-alive: mount AI sections only after the user has visited them once,
-  // then keep them mounted so model-download progress and IPC listeners survive
-  // section switches. The setState-during-render pattern flips the flag in the
-  // same commit as the section change, so there's no blank frame on first visit.
-  const [hasMountedSpeechToText, setHasMountedSpeechToText] = useState(
-    activeSection === "speechToText"
-  );
-  const [hasMountedLlms, setHasMountedLlms] = useState(activeSection === "llms");
-  if (activeSection === "speechToText" && !hasMountedSpeechToText) {
-    setHasMountedSpeechToText(true);
-  }
-  if (activeSection === "llms" && !hasMountedLlms) {
-    setHasMountedLlms(true);
-  }
 
   const handleClearAllAudio = async () => {
     if (!window.electronAPI?.deleteAllAudio) return;
+    let failed = true;
     try {
-      const result = await window.electronAPI.deleteAllAudio();
-      if (result?.failed) {
-        const usage = await window.electronAPI.getAudioStorageUsage?.().catch(() => null);
-        if (usage) setAudioStorageUsage(usage);
-        toast({
-          title: t("settingsPage.privacy.clearHistoryAudio"),
-          description: t("common.error"),
-          variant: "destructive",
-        });
-        return;
-      }
-      setAudioStorageUsage({ fileCount: 0, totalBytes: 0 });
-      toast({ title: t("settingsPage.privacy.clearHistoryAudio"), variant: "default" });
-    } catch {
+      failed = !!(await window.electronAPI.deleteAllAudio())?.failed;
+    } catch {}
+    // A read issued while the delete ran may hold the count from before it.
+    const request = ++audioUsageRequest.current;
+    if (failed) {
       const usage = await window.electronAPI.getAudioStorageUsage?.().catch(() => null);
-      if (usage) setAudioStorageUsage(usage);
-      toast({
-        title: t("settingsPage.privacy.clearHistoryAudio"),
-        description: t("common.error"),
-        variant: "destructive",
-      });
+      if (usage && request === audioUsageRequest.current) setAudioStorageUsage(usage);
+    } else {
+      setAudioStorageUsage({ fileCount: 0, totalBytes: 0 });
     }
+    const title = t("settingsPage.privacy.clearHistoryAudio");
+    toast(
+      failed
+        ? { title, description: t("common.error"), variant: "destructive" }
+        : { title, variant: "default" }
+    );
   };
 
   // Wayland paste tool status for diagnostics.
@@ -1512,16 +1119,24 @@ export default function SettingsPage({
   } | null>(null);
   const [ydotoolGuideKey, setYdotoolGuideKey] = useState<string | null>(null);
 
+  const ydotoolRequest = useRef(0);
   const refreshYdotoolStatus = useCallback(async () => {
+    const request = ++ydotoolRequest.current;
     try {
       const status = await window.electronAPI?.getYdotoolStatus?.();
-      if (status) setYdotoolStatus(status);
+      if (status && request === ydotoolRequest.current) setYdotoolStatus(status);
     } catch {}
   }, []);
 
   useEffect(() => {
-    refreshYdotoolStatus();
-  }, [refreshYdotoolStatus]);
+    if (activeSection === "general" && getCachedPlatform() === "linux") {
+      void refreshYdotoolStatus();
+    }
+    const requests = ydotoolRequest;
+    return () => {
+      ++requests.current;
+    };
+  }, [activeSection, refreshYdotoolStatus]);
 
   const { theme, setTheme } = useTheme();
   const usage = useUsage();
@@ -1593,141 +1208,44 @@ export default function SettingsPage({
     }
   }, [usage?.isApproachingLimit, usage?.wordsUsed, usage?.limit, toast, t, i18n.language]);
 
-  const installTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const { registerHotkey, isRegistering: isHotkeyRegistering } = useHotkeyRegistration({
-    onSuccess: (registeredHotkey) => {
-      setDictationKey(registeredHotkey);
-    },
-    showSuccessToast: false,
-    showErrorToast: true,
-    showAlert: showAlertDialog,
-  });
-
-  const meetingRegisterFn = useCallback(async (hotkey: string) => {
-    const result = await window.electronAPI?.registerMeetingHotkey?.(hotkey);
-    // No `message`: useHotkeyRegistration falls back to the translated
-    // hooks.hotkeyRegistration.errors.couldNotRegister, and that string is what
-    // gets shown in a toast. An English literal here would surface untranslated.
-    return result ?? { success: false };
-  }, []);
-
-  const { registerHotkey: registerMeetingHotkey, isRegistering: isMeetingHotkeyRegistering } =
-    useHotkeyRegistration({
-      onSuccess: (registeredHotkey) => {
-        setMeetingKey(registeredHotkey);
-      },
-      showSuccessToast: false,
-      showErrorToast: true,
-      showAlert: showAlertDialog,
-      registerFn: meetingRegisterFn,
-    });
-
-  // Agent hotkey setters resolve to false when main-process registration fails;
-  // surface it and return the result so HotkeyListInput rolls the row back.
-  const [isAgentHotkeyCommitting, setIsAgentHotkeyCommitting] = useState(false);
-  const commitAgentHotkey = useCallback(
-    async (setter: (key: string) => Promise<HotkeyRegistrationResult>, key: string) => {
-      setIsAgentHotkeyCommitting(true);
-      try {
-        const result = await setter(key);
-        if (!result.success) {
-          showAlertDialog({
-            title: t("hooks.hotkeyRegistration.titles.notRegistered"),
-            description: result.message || t("hooks.hotkeyRegistration.errors.failedToRegister"),
-          });
-        }
-        return result.success;
-      } finally {
-        setIsAgentHotkeyCommitting(false);
-      }
-    },
-    [showAlertDialog, t]
-  );
-
-  const validateDictationHotkey = useCallback(
-    (hotkey: string) =>
-      validateHotkeyForSlot(
-        hotkey,
-        {
-          "settingsPage.general.meetingHotkey.title": meetingKey,
-          "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
-          "settingsPage.general.translationHotkey.title": translationKey,
-        },
-        t
-      ),
-    [meetingKey, voiceAgentKey, translationKey, t]
-  );
-
-  const validateMeetingHotkey = useCallback(
-    (hotkey: string) =>
-      validateHotkeyForSlot(
-        hotkey,
-        {
-          "settingsPage.general.hotkey.title": dictationKey,
-          "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
-          "settingsPage.general.translationHotkey.title": translationKey,
-        },
-        t
-      ),
-    [dictationKey, voiceAgentKey, translationKey, t]
-  );
-
-  const validateVoiceAgentHotkey = useCallback(
-    (hotkey: string) =>
-      validateHotkeyForSlot(
-        hotkey,
-        {
-          "settingsPage.general.hotkey.title": dictationKey,
-          "settingsPage.general.meetingHotkey.title": meetingKey,
-          "settingsPage.general.translationHotkey.title": translationKey,
-        },
-        t
-      ),
-    [dictationKey, meetingKey, translationKey, t]
-  );
-
-  const validateTranslationHotkey = useCallback(
-    (hotkey: string) =>
-      validateHotkeyForSlot(
-        hotkey,
-        {
-          "settingsPage.general.hotkey.title": dictationKey,
-          "settingsPage.general.meetingHotkey.title": meetingKey,
-          "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
-        },
-        t
-      ),
-    [dictationKey, meetingKey, voiceAgentKey, t]
-  );
-
-  const {
-    isUsingNativeShortcut,
-    isUsingHyprland,
-    hyprlandConfigStatus,
-    gnomeHoldReleaseKey,
-    gnomeHoldInputAccessDenied,
-    pushToTalkUnavailableReason,
-    linuxInputAccessDenied,
-  } = useHotkeyModeInfo("settings", dictationKey);
-  const [effectiveDefaultHotkey, setEffectiveDefaultHotkey] = useState<string | null>(null);
   const [linuxPttAvailable, setLinuxPttAvailable] = useState(true);
 
   const platform = getCachedPlatform();
 
   const [modelListUpdates, setModelListUpdates] = useState(true);
+  // The toggle shows the default until the saved value is read, so it stays off limits until then.
+  const [modelListUpdatesLoaded, setModelListUpdatesLoaded] = useState(false);
+  const modelListUpdatesRequest = useRef(0);
   useEffect(() => {
-    window.electronAPI
-      ?.getModelRegistryUpdates?.()
-      .then(setModelListUpdates)
-      .catch(() => {});
-  }, []);
+    if (activeSection !== "privacyData") return;
+    const request = ++modelListUpdatesRequest.current;
+    (window.electronAPI?.getModelRegistryUpdates?.() ?? Promise.resolve(true))
+      .then((enabled) => {
+        if (request === modelListUpdatesRequest.current) setModelListUpdates(enabled);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (request === modelListUpdatesRequest.current) setModelListUpdatesLoaded(true);
+      });
+    const requests = modelListUpdatesRequest;
+    return () => {
+      ++requests.current;
+    };
+  }, [activeSection]);
   const updateModelListUpdates = async (enabled: boolean) => {
+    const request = ++modelListUpdatesRequest.current;
     setModelListUpdates(enabled);
-    const result = await window.electronAPI?.setModelRegistryUpdates?.(enabled);
-    if (result && !result.success) {
+    try {
+      const result = await window.electronAPI?.setModelRegistryUpdates?.(enabled);
+      if (request !== modelListUpdatesRequest.current) return;
+      if (!result?.success) {
+        setModelListUpdates(!enabled);
+        logger.error("Failed to save model list updates", { error: result?.error }, "settings");
+      }
+    } catch (error) {
+      if (request !== modelListUpdatesRequest.current) return;
       setModelListUpdates(!enabled);
-      logger.error("Failed to save model list updates", { error: result.error }, "settings");
+      logger.error("Failed to save model list updates", { error }, "settings");
     }
   };
 
@@ -1735,47 +1253,61 @@ export default function SettingsPage({
   const [autoStartNeedsApproval, setAutoStartNeedsApproval] = useState(false);
   const [autoStartLoading, setAutoStartLoading] = useState(true);
 
+  const autoStartRequest = useRef(0);
+  const autoStartAction = useRef(0);
   const readAutoStartState = useCallback(async () => {
-    if (!window.electronAPI?.getAutoStartEnabled) return;
+    const request = ++autoStartRequest.current;
+    if (!window.electronAPI?.getAutoStartEnabled) {
+      setAutoStartLoading(false);
+      return;
+    }
+    setAutoStartLoading(true);
     try {
       const state = await window.electronAPI.getAutoStartEnabled();
+      if (request !== autoStartRequest.current) return;
       setAutoStartEnabled(state.enabled);
       setAutoStartNeedsApproval(state.requiresApproval);
     } catch (error) {
-      logger.error("Failed to get auto-start status", error, "settings");
+      if (request === autoStartRequest.current)
+        logger.error("Failed to get auto-start status", error, "settings");
+    } finally {
+      if (request === autoStartRequest.current) setAutoStartLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    readAutoStartState().finally(() => setAutoStartLoading(false));
-  }, [readAutoStartState]);
+    if (activeSection !== "general") return;
+    void readAutoStartState();
+    const requests = autoStartRequest;
+    return () => {
+      ++requests.current;
+    };
+  }, [activeSection, readAutoStartState]);
 
-  useEffect(() => {
-    window.electronAPI?.syncNotificationPreferences?.({
-      notificationsEnabled,
-      notifyMeetingDetection,
-      notifyCalendarReminders,
-      meetingProcessDetection,
-    });
-  }, [
-    notificationsEnabled,
-    notifyMeetingDetection,
-    notifyCalendarReminders,
-    meetingProcessDetection,
-  ]);
+  useEffect(
+    () => () => {
+      ++autoStartAction.current;
+      ++autoStartRequest.current;
+    },
+    []
+  );
 
   const handleAutoStartChange = async (enabled: boolean) => {
     if (!window.electronAPI?.setAutoStartEnabled) return;
+    const action = ++autoStartAction.current;
+    const request = ++autoStartRequest.current;
     try {
       setAutoStartLoading(true);
       const result = await window.electronAPI.setAutoStartEnabled(enabled);
-      // Read the state back rather than assuming: on Windows the OS can have the
-      // item disabled out from under us, and on macOS it can need approval first.
-      if (result.success) await readAutoStartState();
+      // A completed OS write still needs read-back while Settings is mounted,
+      // even if General was hidden meanwhile. Closing Settings ends this owner.
+      if (result.success && action === autoStartAction.current) await readAutoStartState();
     } catch (error) {
-      logger.error("Failed to set auto-start", error, "settings");
+      if (action === autoStartAction.current)
+        logger.error("Failed to set auto-start", error, "settings");
     } finally {
-      setAutoStartLoading(false);
+      if (action === autoStartAction.current && request === autoStartRequest.current)
+        setAutoStartLoading(false);
     }
   };
 
@@ -1783,28 +1315,32 @@ export default function SettingsPage({
   const [noteFilesRebuilding, setNoteFilesRebuilding] = useState(false);
 
   useEffect(() => {
-    if (!noteFilesEnabled) return;
-    window.electronAPI?.noteFilesGetDefaultPath?.().then((p) => {
-      if (p) setNoteFilesDefaultPath(p);
-    });
-  }, [noteFilesEnabled]);
+    if (activeSection !== "general" || !noteFilesEnabled) return;
+    let active = true;
+    window.electronAPI
+      ?.noteFilesGetDefaultPath?.()
+      .then((p) => {
+        if (active && p) setNoteFilesDefaultPath(p);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [activeSection, noteFilesEnabled]);
 
-  const handleNoteFilesToggle = useCallback(
-    async (enabled: boolean) => {
-      setNoteFilesEnabled(enabled);
-      await window.electronAPI?.noteFilesSetEnabled?.(enabled, noteFilesPath || undefined);
-    },
-    [setNoteFilesEnabled, noteFilesPath]
-  );
+  const handleNoteFilesToggle = async (enabled: boolean) => {
+    setNoteFilesEnabled(enabled);
+    await window.electronAPI?.noteFilesSetEnabled?.(enabled, noteFilesPath || undefined);
+  };
 
-  const handleNoteFilesChangePath = useCallback(async () => {
+  const handleNoteFilesChangePath = async () => {
     const result = await window.electronAPI?.noteFilesPickFolder?.();
     if (result?.canceled || !result?.path) return;
     setNoteFilesPath(result.path);
     await window.electronAPI?.noteFilesSetPath?.(result.path);
-  }, [setNoteFilesPath]);
+  };
 
-  const handleNoteFilesRebuild = useCallback(async () => {
+  const handleNoteFilesRebuild = async () => {
     setNoteFilesRebuilding(true);
     try {
       const result = await window.electronAPI?.noteFilesRebuild?.();
@@ -1818,39 +1354,7 @@ export default function SettingsPage({
     } finally {
       setNoteFilesRebuilding(false);
     }
-  }, [toast, t]);
-
-  useEffect(() => {
-    let mounted = true;
-
-    const timer = setTimeout(async () => {
-      if (!mounted) return;
-
-      const version = await getAppVersion();
-      if (version && mounted) setCurrentVersion(version);
-
-      if (mounted) {
-        checkWhisperInstallation();
-      }
-    }, 100);
-
-    return () => {
-      mounted = false;
-      clearTimeout(timer);
-    };
-  }, [checkWhisperInstallation, getAppVersion]);
-
-  useEffect(() => {
-    const loadEffectiveDefaultHotkey = async () => {
-      try {
-        const key = await window.electronAPI?.getEffectiveDefaultHotkey?.();
-        if (key) setEffectiveDefaultHotkey(key);
-      } catch (error) {
-        logger.error("Failed to get effective default hotkey", error, "settings");
-      }
-    };
-    loadEffectiveDefaultHotkey();
-  }, []);
+  };
 
   useEffect(() => {
     const cleanup = window.electronAPI?.onLinuxPttPermissionDenied?.(() => {
@@ -1866,30 +1370,6 @@ export default function SettingsPage({
     return () => cleanup?.();
   }, [toast, t, setActivationMode]);
 
-  useEffect(() => {
-    if (installInitiated) {
-      if (installTimeoutRef.current) {
-        clearTimeout(installTimeoutRef.current);
-      }
-      installTimeoutRef.current = setTimeout(() => {
-        showAlertDialog({
-          title: t("settingsPage.general.updates.dialogs.almostThere.title"),
-          description: t("settingsPage.general.updates.dialogs.almostThere.description"),
-        });
-      }, 10000);
-    } else if (installTimeoutRef.current) {
-      clearTimeout(installTimeoutRef.current);
-      installTimeoutRef.current = null;
-    }
-
-    return () => {
-      if (installTimeoutRef.current) {
-        clearTimeout(installTimeoutRef.current);
-        installTimeoutRef.current = null;
-      }
-    };
-  }, [installInitiated, showAlertDialog, t]);
-
   const resetAccessibilityPermissions = () => {
     const message = t("settingsPage.permissions.resetAccessibility.description");
 
@@ -1902,15 +1382,27 @@ export default function SettingsPage({
     });
   };
 
+  const retiredModelsRequest = useRef(0);
   const refreshRetiredLocalModels = useCallback(async () => {
-    setRetiredLocalModels(
-      (await window.electronAPI?.listRetiredLocalModels?.(selectedLocalSpeechModelIds())) ?? []
-    );
+    const request = ++retiredModelsRequest.current;
+    try {
+      const models = await window.electronAPI?.listRetiredLocalModels?.(
+        selectedLocalSpeechModelIds()
+      );
+      if (request === retiredModelsRequest.current) {
+        setRetiredLocalModels(models ?? []);
+      }
+    } catch {}
   }, []);
 
   useEffect(() => {
-    void refreshRetiredLocalModels().catch(() => {});
-  }, [refreshRetiredLocalModels, registryVersion]);
+    if (activeSection !== "system") return;
+    void refreshRetiredLocalModels();
+    const requests = retiredModelsRequest;
+    return () => {
+      ++requests.current;
+    };
+  }, [activeSection, refreshRetiredLocalModels, registryVersion]);
 
   const handleRemoveRetiredModels = useCallback(() => {
     showConfirmDialog({
@@ -1933,7 +1425,7 @@ export default function SettingsPage({
     });
   }, [refreshRetiredLocalModels, showConfirmDialog, showAlertDialog, t]);
 
-  const handleRemoveModels = useCallback(() => {
+  const handleRemoveModels = () => {
     if (isRemovingModels) return;
 
     showConfirmDialog({
@@ -1947,7 +1439,9 @@ export default function SettingsPage({
           const result = await window.electronAPI.modelDeleteAll({ includeSpeech: true });
           if (!result.success) {
             if (result.code !== "MEETING_MODEL_IN_USE") {
+              // A partial deletion must refresh inventory without declaring every model gone.
               window.dispatchEvent(new Event("openwhispr-models-cleared"));
+              await reconcileLocalModelSelections();
             }
             showAlertDialog({
               title: t("settingsPage.developer.removeModels.failedTitle"),
@@ -1977,7 +1471,7 @@ export default function SettingsPage({
         }
       },
     });
-  }, [isRemovingModels, cachePathHint, showConfirmDialog, showAlertDialog, t]);
+  };
 
   const { isSignedIn, isLoaded, user, refetch, isOfflineAccount } = useAuth();
   const {
@@ -2268,135 +1762,6 @@ export default function SettingsPage({
     }
   }, [eraseDeviceData, showAlertDialog, t, user?.id]);
 
-  const renderWhisperVadSettings = () => (
-    <div>
-      <SectionHeader
-        title={t("settingsPage.transcription.vad.title")}
-        description={t("settingsPage.transcription.vad.description")}
-      />
-      <SettingsPanel>
-        <SettingsPanelRow>
-          <SettingsRow
-            label={t("settingsPage.transcription.vad.toggles.dictation.title")}
-            description={t("settingsPage.transcription.vad.toggles.dictation.description")}
-          >
-            <Toggle checked={dictationSileroEnabled} onChange={setDictationSileroEnabled} />
-          </SettingsRow>
-        </SettingsPanelRow>
-        <SettingsPanelRow>
-          <SettingsRow
-            label={t("settingsPage.transcription.vad.toggles.noteRecording.title")}
-            description={t("settingsPage.transcription.vad.toggles.noteRecording.description")}
-          >
-            <Toggle checked={noteRecordingSileroEnabled} onChange={setNoteRecordingSileroEnabled} />
-          </SettingsRow>
-        </SettingsPanelRow>
-        <SettingsPanelRow>
-          <SettingsRow
-            label={t("settingsPage.transcription.vad.toggles.meeting.title")}
-            description={t("settingsPage.transcription.vad.toggles.meeting.description")}
-          >
-            <Toggle checked={meetingSileroEnabled} onChange={setMeetingSileroEnabled} />
-          </SettingsRow>
-        </SettingsPanelRow>
-        <SettingsPanelRow>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
-            <div className="space-y-1.5">
-              <VADLabelWithInfo
-                label={t("settingsPage.transcription.vad.fields.threshold.label")}
-                description={t("settingsPage.transcription.vad.fields.threshold.info")}
-              />
-              <Input
-                dir="ltr"
-                type="number"
-                step="0.01"
-                min="0.1"
-                max="0.95"
-                value={whisperVadThreshold}
-                onChange={(e) => setWhisperVadThreshold(Number(e.target.value))}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <VADLabelWithInfo
-                label={t("settingsPage.transcription.vad.fields.minSpeechDurationMs.label")}
-                description={t("settingsPage.transcription.vad.fields.minSpeechDurationMs.info")}
-              />
-              <Input
-                dir="ltr"
-                type="number"
-                step="10"
-                min="50"
-                max="2000"
-                value={whisperVadMinSpeechDurationMs}
-                onChange={(e) => setWhisperVadMinSpeechDurationMs(Number(e.target.value))}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <VADLabelWithInfo
-                label={t("settingsPage.transcription.vad.fields.minSilenceDurationMs.label")}
-                description={t("settingsPage.transcription.vad.fields.minSilenceDurationMs.info")}
-              />
-              <Input
-                dir="ltr"
-                type="number"
-                step="10"
-                min="50"
-                max="2000"
-                value={whisperVadMinSilenceDurationMs}
-                onChange={(e) => setWhisperVadMinSilenceDurationMs(Number(e.target.value))}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <VADLabelWithInfo
-                label={t("settingsPage.transcription.vad.fields.maxSpeechDurationS.label")}
-                description={t("settingsPage.transcription.vad.fields.maxSpeechDurationS.info")}
-              />
-              <Input
-                dir="ltr"
-                type="number"
-                step="1"
-                min="5"
-                max="120"
-                value={whisperVadMaxSpeechDurationS}
-                onChange={(e) => setWhisperVadMaxSpeechDurationS(Number(e.target.value))}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <VADLabelWithInfo
-                label={t("settingsPage.transcription.vad.fields.speechPadMs.label")}
-                description={t("settingsPage.transcription.vad.fields.speechPadMs.info")}
-              />
-              <Input
-                dir="ltr"
-                type="number"
-                step="10"
-                min="0"
-                max="1000"
-                value={whisperVadSpeechPadMs}
-                onChange={(e) => setWhisperVadSpeechPadMs(Number(e.target.value))}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <VADLabelWithInfo
-                label={t("settingsPage.transcription.vad.fields.samplesOverlap.label")}
-                description={t("settingsPage.transcription.vad.fields.samplesOverlap.info")}
-              />
-              <Input
-                dir="ltr"
-                type="number"
-                step="0.01"
-                min="0"
-                max="0.95"
-                value={whisperVadSamplesOverlap}
-                onChange={(e) => setWhisperVadSamplesOverlap(Number(e.target.value))}
-              />
-            </div>
-          </div>
-        </SettingsPanelRow>
-      </SettingsPanel>
-    </div>
-  );
-
   const renderSectionContent = () => {
     switch (activeSection) {
       case "account":
@@ -2428,10 +1793,10 @@ export default function SettingsPage({
                     name={user.name || t("settingsPage.account.user")}
                   />
                   <div className="min-w-0">
-                    <p dir="auto" className="truncate text-[13px] font-semibold text-foreground">
+                    <p dir="auto" className="truncate text-[13px] font-semibold text-primary">
                       {user.name || t("settingsPage.account.user")}
                     </p>
-                    <p className="truncate text-xs text-muted-foreground">
+                    <p className="truncate text-xs text-secondary">
                       <bdi dir="ltr">{user.email}</bdi>
                     </p>
                   </div>
@@ -2462,7 +1827,7 @@ export default function SettingsPage({
                     variant="outline"
                     disabled={isSigningOut}
                     size="sm"
-                    className="text-destructive border-destructive/30 hover:bg-destructive/10 hover:border-destructive/50"
+                    className="text-red border-red-solid/30 hover:bg-red-solid/10 dark:hover:bg-red-solid/10 hover:border-red-solid/50"
                   >
                     <LogOut className="me-1.5 h-3.5 w-3.5" />
                     {isSigningOut
@@ -2482,7 +1847,7 @@ export default function SettingsPage({
                         variant="outline"
                         disabled={isDeletingAccount || isOfflineAccount}
                         size="sm"
-                        className="text-destructive border-destructive/30 hover:bg-destructive/10 hover:border-destructive"
+                        className="text-red border-red-solid/30 hover:bg-red-solid/10 dark:hover:bg-red-solid/10 hover:border-red-solid"
                       >
                         <Trash2 className="me-1.5 h-3.5 w-3.5" />
                         {isDeletingAccount
@@ -2507,17 +1872,17 @@ export default function SettingsPage({
                   </SettingsPanelRow>
                 </SettingsPanel>
 
-                <div className="rounded-lg border border-primary/20 dark:border-primary/15 bg-primary/3 dark:bg-primary/6 p-4">
+                <div className="rounded-lg border border-brand-solid/20 dark:border-brand-solid/15 bg-brand-solid/3 dark:bg-brand-solid/6 p-4">
                   <div className="flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-md bg-primary/10 dark:bg-primary/15 flex items-center justify-center shrink-0 mt-0.5">
-                      <Sparkles className="w-4 h-4 text-primary" />
+                    <div className="w-8 h-8 rounded-md bg-brand-solid/10 dark:bg-brand-solid/15 flex items-center justify-center shrink-0 mt-0.5">
+                      <Sparkles className="w-4 h-4 text-brand-solid" />
                     </div>
                     <div className="min-w-0 flex-1 space-y-2.5">
                       <div>
-                        <p className="text-xs font-medium text-foreground">
+                        <p className="text-xs font-medium text-primary">
                           {t("settingsPage.account.trialCta.title")}
                         </p>
-                        <p className="text-xs text-muted-foreground leading-relaxed mt-0.5">
+                        <p className="text-xs text-secondary leading-relaxed mt-0.5">
                           {t("settingsPage.account.trialCta.description")}
                         </p>
                       </div>
@@ -2549,10 +1914,10 @@ export default function SettingsPage({
         return (
           <div className="space-y-5">
             <header className="space-y-1">
-              <h2 className="text-lg font-medium text-foreground">
+              <h2 className="text-lg font-medium text-primary">
                 {t("settingsModal.sections.plansBilling.label")}
               </h2>
-              <p className="text-sm text-muted-foreground">
+              <p className="text-sm text-secondary">
                 {t("settingsModal.sections.plansBilling.description")}
               </p>
             </header>
@@ -2655,9 +2020,9 @@ export default function SettingsPage({
                           </DialogDescription>
                         </DialogHeader>
                         {switchPreview && (
-                          <div className="rounded-lg border border-border/70 dark:border-border-subtle/60 overflow-hidden">
-                            <div className="flex justify-between items-center px-3 py-2.5 bg-muted/40 dark:bg-surface-2/50">
-                              <span className="text-xs text-muted-foreground">
+                          <div className="rounded-lg border border-default/70 dark:border-default/60 overflow-hidden">
+                            <div className="flex justify-between items-center px-3 py-2.5 bg-surface-secondary/40">
+                              <span className="text-xs text-secondary">
                                 {switchPreview.immediateAmount < 0
                                   ? t("settingsPage.account.pricing.confirmSwitch.accountCredit")
                                   : t("settingsPage.account.pricing.confirmSwitch.chargeToday")}
@@ -2665,9 +2030,7 @@ export default function SettingsPage({
                               <span
                                 className={cn(
                                   "text-sm font-semibold",
-                                  switchPreview.immediateAmount < 0
-                                    ? "text-emerald-600 dark:text-emerald-400"
-                                    : "text-foreground"
+                                  switchPreview.immediateAmount < 0 ? "text-green" : "text-primary"
                                 )}
                               >
                                 {formatAmount(
@@ -2676,12 +2039,12 @@ export default function SettingsPage({
                                 )}
                               </span>
                             </div>
-                            <div className="divide-y divide-border/60">
+                            <div className="divide-y divide-default/60">
                               <div className="flex justify-between items-center px-3 py-2">
-                                <span className="text-xs text-muted-foreground">
+                                <span className="text-xs text-secondary">
                                   {t("settingsPage.account.pricing.confirmSwitch.newPrice")}
                                 </span>
-                                <span className="text-xs font-medium text-foreground">
+                                <span className="text-xs font-medium text-primary">
                                   {formatAmount(
                                     switchPreview.newPriceAmount,
                                     switchPreview.currency
@@ -2694,10 +2057,10 @@ export default function SettingsPage({
                               </div>
                               {switchPreview.nextBillingDate && (
                                 <div className="flex justify-between items-center px-3 py-2">
-                                  <span className="text-xs text-muted-foreground">
+                                  <span className="text-xs text-secondary">
                                     {t("settingsPage.account.pricing.confirmSwitch.nextBilling")}
                                   </span>
-                                  <span className="text-xs font-medium text-foreground">
+                                  <span className="text-xs font-medium text-primary">
                                     {new Date(switchPreview.nextBillingDate).toLocaleDateString()}
                                   </span>
                                 </div>
@@ -2775,7 +2138,7 @@ export default function SettingsPage({
       case "toneStyle":
         return (
           <ToneStyleSection
-            onOpenCleanupSettings={() => onNavigateToSection?.("llms", "dictationCleanup")}
+            onOpenCleanupSettings={() => navigation.getState().openSettings("intelligence")}
           />
         );
 
@@ -2794,7 +2157,7 @@ export default function SettingsPage({
                     label={t("settingsPage.general.appearance.theme")}
                     description={t("settingsPage.general.appearance.themeDescription")}
                   >
-                    <div className="inline-flex items-center gap-px p-0.5 bg-muted/60 dark:bg-surface-2 rounded-md">
+                    <div className="inline-flex items-center gap-px p-0.5 bg-surface-secondary/60 rounded-md">
                       {(
                         [
                           {
@@ -2825,12 +2188,12 @@ export default function SettingsPage({
                               transition-colors duration-100
                               ${
                                 isSelected
-                                  ? "bg-background dark:bg-surface-raised text-foreground shadow-sm"
-                                  : "text-muted-foreground hover:text-foreground"
+                                  ? "bg-surface-primary dark:bg-surface-tertiary text-primary shadow-sm"
+                                  : "text-secondary hover:text-primary"
                               }
                             `}
                           >
-                            <Icon className={`w-3 h-3 ${isSelected ? "text-primary" : ""}`} />
+                            <Icon className={`w-3 h-3 ${isSelected ? "text-brand-solid" : ""}`} />
                             {option.label}
                           </button>
                         );
@@ -2850,7 +2213,11 @@ export default function SettingsPage({
                     label={t("settingsPage.general.soundEffects.dictationSounds")}
                     description={t("settingsPage.general.soundEffects.dictationSoundsDescription")}
                   >
-                    <Toggle checked={audioCuesEnabled} onChange={setAudioCuesEnabled} />
+                    <Toggle
+                      ariaLabel={t("settingsPage.general.soundEffects.dictationSounds")}
+                      checked={audioCuesEnabled}
+                      onChange={setAudioCuesEnabled}
+                    />
                   </SettingsRow>
                 </SettingsPanelRow>
                 <SettingsPanelRow>
@@ -2858,7 +2225,11 @@ export default function SettingsPage({
                     label={t("settingsPage.general.soundEffects.pauseMedia")}
                     description={t("settingsPage.general.soundEffects.pauseMediaDescription")}
                   >
-                    <Toggle checked={pauseMediaOnDictation} onChange={setPauseMediaOnDictation} />
+                    <Toggle
+                      ariaLabel={t("settingsPage.general.soundEffects.pauseMedia")}
+                      checked={pauseMediaOnDictation}
+                      onChange={setPauseMediaOnDictation}
+                    />
                   </SettingsRow>
                 </SettingsPanelRow>
               </SettingsPanel>
@@ -2877,6 +2248,7 @@ export default function SettingsPage({
                     description={t("settingsPage.general.notifications.disableAllDescription")}
                   >
                     <Toggle
+                      ariaLabel={t("settingsPage.general.notifications.disableAll")}
                       checked={!notificationsEnabled}
                       onChange={(v) => setNotificationsEnabled(!v)}
                     />
@@ -2890,6 +2262,7 @@ export default function SettingsPage({
                     )}
                   >
                     <Toggle
+                      ariaLabel={t("settingsPage.general.notifications.meetingDetection")}
                       checked={notifyMeetingDetection}
                       onChange={setNotifyMeetingDetection}
                       disabled={!notificationsEnabled}
@@ -2902,19 +2275,16 @@ export default function SettingsPage({
                   <SettingsPanelRow
                     className={notificationsEnabled && notifyMeetingDetection ? "" : "opacity-60"}
                   >
-                    <p className="text-xs font-medium text-foreground">
+                    <p className="text-xs font-medium text-primary">
                       {t("settingsPage.general.notifications.ignoredApps")}
                     </p>
-                    <p className="text-xs text-muted-foreground/80 mt-0.5 leading-relaxed">
+                    <p className="text-xs text-secondary/80 mt-0.5 leading-relaxed">
                       {t("settingsPage.general.notifications.ignoredAppsDescription")}
                     </p>
                     <ul className="mt-2 space-y-1">
                       {meetingDetectionIgnoredApps.map((app) => (
                         <li key={app.id} className="flex items-center justify-between gap-3">
-                          <span
-                            className="min-w-0 truncate text-xs text-foreground"
-                            title={app.name}
-                          >
+                          <span className="min-w-0 truncate text-xs text-primary" title={app.name}>
                             {app.name}
                           </span>
                           <Button
@@ -2927,7 +2297,7 @@ export default function SettingsPage({
                             }
                             variant="ghost"
                             size="sm"
-                            className="shrink-0 text-foreground/70 hover:text-foreground"
+                            className="shrink-0 text-primary/70 hover:text-primary"
                           >
                             {t("settingsPage.general.notifications.stopIgnoringApp")}
                           </Button>
@@ -2944,6 +2314,7 @@ export default function SettingsPage({
                     )}
                   >
                     <Toggle
+                      ariaLabel={t("settingsPage.general.notifications.calendarReminders")}
                       checked={notifyCalendarReminders}
                       onChange={setNotifyCalendarReminders}
                       disabled={!notificationsEnabled}
@@ -2962,7 +2333,11 @@ export default function SettingsPage({
                     label={t("settingsPage.general.clipboard.autoPaste")}
                     description={t("settingsPage.general.clipboard.autoPasteDescription")}
                   >
-                    <Toggle checked={autoPasteEnabled} onChange={setAutoPasteEnabled} />
+                    <Toggle
+                      ariaLabel={t("settingsPage.general.clipboard.autoPaste")}
+                      checked={autoPasteEnabled}
+                      onChange={setAutoPasteEnabled}
+                    />
                   </SettingsRow>
                 </SettingsPanelRow>
                 <SettingsPanelRow>
@@ -2971,6 +2346,7 @@ export default function SettingsPage({
                     description={t("settingsPage.general.clipboard.keepInClipboardDescription")}
                   >
                     <Toggle
+                      ariaLabel={t("settingsPage.general.clipboard.keepInClipboard")}
                       checked={keepTranscriptionInClipboard}
                       onChange={setKeepTranscriptionInClipboard}
                     />
@@ -2988,7 +2364,11 @@ export default function SettingsPage({
                     label={t("settings.noteFiles.title")}
                     description={t("settings.noteFiles.description")}
                   >
-                    <Toggle checked={noteFilesEnabled} onChange={handleNoteFilesToggle} />
+                    <Toggle
+                      ariaLabel={t("settings.noteFiles.title")}
+                      checked={noteFilesEnabled}
+                      onChange={handleNoteFilesToggle}
+                    />
                   </SettingsRow>
                 </SettingsPanelRow>
                 {noteFilesEnabled && (
@@ -3052,22 +2432,28 @@ export default function SettingsPage({
                     label={t("settingsPage.general.floatingIcon.autoHide")}
                     description={t("settingsPage.general.floatingIcon.autoHideDescription")}
                   >
-                    <Toggle checked={floatingIconAutoHide} onChange={setFloatingIconAutoHide} />
+                    <Toggle
+                      ariaLabel={t("settingsPage.general.floatingIcon.autoHide")}
+                      checked={floatingIconAutoHide}
+                      onChange={setFloatingIconAutoHide}
+                    />
                   </SettingsRow>
                 </SettingsPanelRow>
                 <SettingsPanelRow>
                   <SettingsRow
                     label={t("settingsPage.general.floatingIcon.startPosition")}
+                    htmlFor={`${settingsId}-start-position`}
                     description={t("settingsPage.general.floatingIcon.startPositionDescription")}
                   >
                     <select
+                      id={`${settingsId}-start-position`}
                       value={panelStartPosition}
                       onChange={(e) =>
                         setPanelStartPosition(
                           e.target.value as "bottom-right" | "center" | "bottom-left"
                         )
                       }
-                      className="h-7 rounded border border-border/70 bg-surface-1/80 px-2.5 text-xs font-medium text-foreground shadow-sm hover:border-border-hover hover:bg-surface-2/70 focus:outline-none focus:ring-2 focus:ring-ring/30 focus:ring-offset-1 transition-colors duration-200"
+                      className="h-7 rounded border border-default/70 bg-surface-secondary/80 px-2.5 text-xs font-medium text-primary shadow-sm hover:border-hover hover:bg-surface-primary/70 focus:outline-none focus:ring-2 focus:ring-focus/30 focus:ring-offset-1 transition-colors duration-200"
                     >
                       <option value="bottom-right">
                         {t("settingsPage.general.floatingIcon.bottomRight")}
@@ -3097,6 +2483,7 @@ export default function SettingsPage({
                     description={t("settings.language.uiDescription")}
                   >
                     <LanguageSelector
+                      ariaLabel={t("settings.language.uiLabel")}
                       value={uiLanguage}
                       onChange={setUiLanguage}
                       options={UI_LANGUAGE_OPTIONS}
@@ -3110,6 +2497,7 @@ export default function SettingsPage({
                     description={t("settings.language.transcriptionDescription")}
                   >
                     <LanguageSelector
+                      ariaLabel={t("settings.language.transcriptionLabel")}
                       value={preferredLanguage}
                       onChange={(value) =>
                         updateTranscriptionSettings({ preferredLanguage: value })
@@ -3123,27 +2511,26 @@ export default function SettingsPage({
                       label={t("settings.language.chineseScriptLabel")}
                       description={t("settings.language.chineseScriptDescription")}
                     >
-                      <Select
+                      <select
+                        className={`${RETENTION_SELECT_CLASS} w-44`}
+                        aria-label={t("settings.language.chineseScriptLabel")}
                         value={chineseScriptPreference}
-                        onValueChange={(value: ChineseScriptPreference) =>
-                          updateTranscriptionSettings({ chineseScriptPreference: value })
+                        onChange={(event) =>
+                          updateTranscriptionSettings({
+                            chineseScriptPreference: event.target.value as ChineseScriptPreference,
+                          })
                         }
                       >
-                        <SelectTrigger className="h-7 w-44 text-xs rounded-lg px-2.5 [&>svg]:h-3 [&>svg]:w-3">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="as-transcribed">
-                            {t("settings.language.chineseScriptAsTranscribed")}
-                          </SelectItem>
-                          <SelectItem value="simplified">
-                            {t("settings.language.chineseScriptSimplified")}
-                          </SelectItem>
-                          <SelectItem value="traditional">
-                            {t("settings.language.chineseScriptTraditional")}
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
+                        <option value="as-transcribed">
+                          {t("settings.language.chineseScriptAsTranscribed")}
+                        </option>
+                        <option value="simplified">
+                          {t("settings.language.chineseScriptSimplified")}
+                        </option>
+                        <option value="traditional">
+                          {t("settings.language.chineseScriptTraditional")}
+                        </option>
+                      </select>
                     </SettingsRow>
                   </SettingsPanelRow>
                 )}
@@ -3163,6 +2550,7 @@ export default function SettingsPage({
                     description={t("settingsPage.general.startup.launchAtLoginDescription")}
                   >
                     <Toggle
+                      ariaLabel={t("settingsPage.general.startup.launchAtLogin")}
                       checked={autoStartEnabled}
                       onChange={(checked: boolean) => handleAutoStartChange(checked)}
                       disabled={autoStartLoading}
@@ -3171,10 +2559,7 @@ export default function SettingsPage({
                 </SettingsPanelRow>
                 {autoStartNeedsApproval && (
                   <SettingsPanelRow>
-                    <Alert
-                      variant="warning"
-                      className="dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-200 dark:[&>svg]:text-amber-400"
-                    >
+                    <Alert variant="warning">
                       <AlertTriangle className="h-4 w-4" />
                       <AlertTitle>
                         {t("settingsPage.general.startup.needsApproval.title")}
@@ -3197,7 +2582,11 @@ export default function SettingsPage({
                     label={t("settingsPage.general.startup.startMinimized")}
                     description={t("settingsPage.general.startup.startMinimizedDescription")}
                   >
-                    <Toggle checked={startMinimized} onChange={setStartMinimized} />
+                    <Toggle
+                      ariaLabel={t("settingsPage.general.startup.startMinimized")}
+                      checked={startMinimized}
+                      onChange={setStartMinimized}
+                    />
                   </SettingsRow>
                 </SettingsPanelRow>
               </SettingsPanel>
@@ -3242,7 +2631,11 @@ export default function SettingsPage({
                         "When you correct a transcription in the target app, the corrected word is automatically added to your dictionary.",
                     })}
                   >
-                    <Toggle checked={autoLearnCorrections} onChange={setAutoLearnCorrections} />
+                    <Toggle
+                      ariaLabel={t("settingsPage.dictionary.autoLearnTitle")}
+                      checked={autoLearnCorrections}
+                      onChange={setAutoLearnCorrections}
+                    />
                   </SettingsRow>
                 </SettingsPanelRow>
               </SettingsPanel>
@@ -3599,7 +2992,7 @@ EOF`,
                           <SettingsPanelRow>
                             <div className="flex items-center justify-between">
                               <div className="flex items-center gap-2">
-                                <CircleCheck className="h-4 w-4 text-emerald-500" />
+                                <CircleCheck className="h-4 w-4 text-green-solid" />
                                 <span className="text-sm">
                                   {t("settingsPage.general.waylandPaste.allGoodDesc", {
                                     defaultValue: "Auto-paste is ready to go.",
@@ -3608,7 +3001,8 @@ EOF`,
                               </div>
                               <button
                                 onClick={refreshYdotoolStatus}
-                                className="shrink-0 text-muted-foreground hover:text-foreground transition-colors"
+                                aria-label={t("settingsPage.general.waylandPaste.recheck")}
+                                className="shrink-0 text-secondary hover:text-primary transition-colors"
                               >
                                 <RotateCw className="w-3.5 h-3.5" />
                               </button>
@@ -3617,31 +3011,29 @@ EOF`,
                         </SettingsPanel>
                       ) : (
                         <>
-                          <div className="rounded-xl border border-border overflow-hidden">
-                            <div className="divide-y divide-border">
+                          <div className="rounded-xl border border-default overflow-hidden">
+                            <div className="divide-y divide-default">
                               {checks.map((item) => (
                                 <div key={item.key} className="px-4 py-3">
                                   <div className="flex items-center gap-2.5">
                                     {item.ok ? (
-                                      <CircleCheck className="h-4 w-4 shrink-0 text-emerald-500" />
+                                      <CircleCheck className="h-4 w-4 shrink-0 text-green-solid" />
                                     ) : (
-                                      <CircleX className="h-4 w-4 shrink-0 text-red-500" />
+                                      <CircleX className="h-4 w-4 shrink-0 text-red-solid" />
                                     )}
                                     <div className="flex-1 min-w-0">
                                       <span className="text-sm font-medium">{item.label}</span>
-                                      <span className="text-xs text-muted-foreground ms-2">
+                                      <span className="text-xs text-secondary ms-2">
                                         {item.desc}
                                       </span>
                                       {item.note && (
-                                        <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-0.5">
-                                          {item.note}
-                                        </p>
+                                        <p className="text-[11px] text-amber mt-0.5">{item.note}</p>
                                       )}
                                     </div>
                                     {!item.ok && (
                                       <button
                                         onClick={() => setYdotoolGuideKey(item.key)}
-                                        className="shrink-0 flex items-center gap-1 text-xs px-2.5 py-1 rounded-md border border-border hover:bg-muted transition-colors text-foreground"
+                                        className="shrink-0 flex items-center gap-1 text-xs px-2.5 py-1 rounded-md border border-default hover:bg-surface-secondary transition-colors text-primary"
                                       >
                                         <BookOpen className="w-3 h-3" />
                                         {t("settingsPage.general.waylandPaste.guide.open", {
@@ -3656,7 +3048,7 @@ EOF`,
                           </div>
                           <button
                             onClick={refreshYdotoolStatus}
-                            className="flex items-center gap-1.5 mt-3 text-xs text-muted-foreground hover:text-foreground transition-colors"
+                            className="flex items-center gap-1.5 mt-3 text-xs text-secondary hover:text-primary transition-colors"
                           >
                             <RotateCw className="w-3 h-3" />
                             {t("settingsPage.general.waylandPaste.recheck", {
@@ -3685,13 +3077,13 @@ EOF`,
                                 {activeGuide.steps.map((step, i) => (
                                   <div key={i}>
                                     <div className="flex items-start gap-3">
-                                      <span className="shrink-0 w-6 h-6 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-xs font-semibold">
+                                      <span className="shrink-0 w-6 h-6 rounded-full bg-brand-solid text-on-solid flex items-center justify-center text-xs font-semibold">
                                         {i + 1}
                                       </span>
                                       <div className="flex-1 min-w-0">
                                         <p className="text-sm font-medium">{step.title}</p>
                                         {step.desc && (
-                                          <p className="text-xs text-muted-foreground mt-0.5">
+                                          <p className="text-xs text-secondary mt-0.5">
                                             {step.desc}
                                           </p>
                                         )}
@@ -3700,14 +3092,14 @@ EOF`,
                                             {step.cmds.map((c, j) => (
                                               <div key={j}>
                                                 {c.label && (
-                                                  <p className="text-[11px] text-muted-foreground mb-1">
+                                                  <p className="text-[11px] text-secondary mb-1">
                                                     {c.label}
                                                   </p>
                                                 )}
                                                 <div className="flex items-start gap-1.5">
                                                   <pre
                                                     dir="ltr"
-                                                    className="flex-1 text-[11px] bg-muted/60 rounded-md px-3 py-2 font-mono whitespace-pre-wrap break-all select-all overflow-x-auto"
+                                                    className="flex-1 text-[11px] bg-surface-secondary/60 rounded-md px-3 py-2 font-mono whitespace-pre-wrap break-all select-all overflow-x-auto"
                                                   >
                                                     {c.cmd}
                                                   </pre>
@@ -3715,7 +3107,7 @@ EOF`,
                                                     onClick={() =>
                                                       navigator.clipboard.writeText(c.cmd)
                                                     }
-                                                    className="shrink-0 p-1.5 rounded-md hover:bg-muted transition-colors text-muted-foreground hover:text-foreground"
+                                                    className="shrink-0 p-1.5 rounded-md hover:bg-surface-secondary transition-colors text-secondary hover:text-primary"
                                                     title={t(
                                                       "settingsPage.general.waylandPaste.copy",
                                                       { defaultValue: "Copy" }
@@ -3746,213 +3138,6 @@ EOF`,
         );
 
       case "hotkeys":
-        return (
-          <div className="space-y-6">
-            {isUsingHyprland && hyprlandConfigStatus && !hyprlandConfigStatus.canWrite && (
-              <Alert>
-                <Info className="h-4 w-4" />
-                <AlertTitle>
-                  {t("settingsPage.general.hotkey.hyprlandConfigWriteWarningTitle")}
-                </AlertTitle>
-                <AlertDescription>
-                  <BidiInterpolatedText
-                    text={t("settingsPage.general.hotkey.hyprlandConfigWriteWarningDescription", {
-                      path: BIDI_VALUE_TOKEN,
-                    })}
-                    value={hyprlandConfigStatus.path}
-                  />
-                </AlertDescription>
-              </Alert>
-            )}
-            {/* Dictation Hotkey */}
-            <div>
-              <SectionHeader
-                title={t("settingsPage.general.hotkey.title")}
-                description={t("settingsPage.general.hotkey.description")}
-                note={isUsingHyprland && t("settingsPage.general.hotkey.hyprlandUnbindDescription")}
-              />
-              <SettingsPanel>
-                <SettingsPanelRow>
-                  <HotkeyListInput
-                    value={dictationKey}
-                    onChange={(list) => registerHotkey(list)}
-                    validate={validateDictationHotkey}
-                    disabled={isHotkeyRegistering}
-                    maxHotkeys={isUsingNativeShortcut ? 1 : undefined}
-                    required
-                    footerEnd={
-                      effectiveDefaultHotkey &&
-                      dictationKey &&
-                      dictationKey !== effectiveDefaultHotkey ? (
-                        <button
-                          onClick={() => registerHotkey(effectiveDefaultHotkey)}
-                          disabled={isHotkeyRegistering}
-                          className="text-xs text-muted-foreground/70 hover:text-foreground transition-colors disabled:opacity-50"
-                        >
-                          <BidiInterpolatedText
-                            text={t("settingsPage.general.hotkey.resetToDefault", {
-                              hotkey: BIDI_VALUE_TOKEN,
-                            })}
-                            value={formatHotkeyLabel(effectiveDefaultHotkey)}
-                          />
-                        </button>
-                      ) : null
-                    }
-                  />
-                </SettingsPanelRow>
-
-                {(!isUsingNativeShortcut || getCachedPlatform() === "linux") && (
-                  <SettingsPanelRow>
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-xs text-muted-foreground/80">
-                        {t("settingsPage.general.hotkey.activationMode")}
-                      </span>
-                      <ActivationModeSelector
-                        value={activationMode}
-                        // Main may be running a session-only mode; selecting it
-                        // again must not save it over the user's saved mode.
-                        onChange={(mode) => {
-                          if (mode !== activationMode) setActivationMode(mode);
-                        }}
-                        pushDisabledReason={pushToTalkUnavailableReason ?? undefined}
-                      />
-                    </div>
-                    {activationMode === "push" && gnomeHoldReleaseKey && (
-                      <p className="mt-2 text-xs text-muted-foreground">
-                        <BidiInterpolatedText
-                          text={t("settingsPage.general.hotkey.gnomeHoldReleaseHint", {
-                            key: BIDI_VALUE_TOKEN,
-                          })}
-                          value={formatHotkeyLabel(gnomeHoldReleaseKey)}
-                        />
-                      </p>
-                    )}
-                    {/* Denied input access gets the setup box below instead. */}
-                    {pushToTalkUnavailableReason && !linuxInputAccessDenied && (
-                      <p className="mt-2 text-xs text-muted-foreground">
-                        {pushToTalkUnavailableReason}
-                      </p>
-                    )}
-                    {getCachedPlatform() === "linux" &&
-                      (activationMode === "push" || linuxInputAccessDenied) && (
-                        <LinuxPttSetupInfo
-                          isAvailable={!linuxInputAccessDenied && linuxPttAvailable}
-                        />
-                      )}
-                    {activationMode === "push" && gnomeHoldInputAccessDenied && (
-                      <LinuxPttSetupInfo isAvailable={false} releaseOrder />
-                    )}
-                  </SettingsPanelRow>
-                )}
-              </SettingsPanel>
-            </div>
-
-            {/* Voice Agent Hotkey */}
-            {agentAllowedByPolicy && (
-              <div>
-                <SectionHeader
-                  title={t("settingsPage.general.voiceAgentHotkey.title")}
-                  description={t("settingsPage.general.voiceAgentHotkey.description")}
-                />
-                <SettingsPanel>
-                  <SettingsPanelRow>
-                    <HotkeyListInput
-                      value={voiceAgentKey}
-                      onChange={(list) => commitAgentHotkey(setVoiceAgentKey, list)}
-                      onClear={() => commitAgentHotkey(setVoiceAgentKey, "")}
-                      validate={validateVoiceAgentHotkey}
-                      disabled={isAgentHotkeyCommitting}
-                      maxHotkeys={isUsingNativeShortcut ? 1 : undefined}
-                    />
-                  </SettingsPanelRow>
-                </SettingsPanel>
-              </div>
-            )}
-
-            {/* Translation Hotkey */}
-            <div>
-              <SectionHeader
-                title={t("settingsPage.general.translationHotkey.title")}
-                description={t("settingsPage.general.translationHotkey.description")}
-              />
-              <SettingsPanel>
-                <SettingsPanelRow>
-                  <HotkeyListInput
-                    value={translationKey}
-                    onChange={(list) => commitAgentHotkey(setTranslationKey, list)}
-                    onClear={() => commitAgentHotkey(setTranslationKey, "")}
-                    validate={validateTranslationHotkey}
-                    disabled={isAgentHotkeyCommitting}
-                    maxHotkeys={isUsingNativeShortcut ? 1 : undefined}
-                  />
-                </SettingsPanelRow>
-              </SettingsPanel>
-            </div>
-
-            {/* Meeting Mode Hotkey */}
-            <div>
-              <SectionHeader
-                title={t("settingsPage.general.meetingHotkey.title")}
-                description={t("settingsPage.general.meetingHotkey.description")}
-              />
-              <SettingsPanel>
-                <SettingsPanelRow>
-                  <HotkeyListInput
-                    value={meetingKey}
-                    onChange={(list) => registerMeetingHotkey(list)}
-                    onClear={async (): Promise<boolean> => {
-                      const result = await window.electronAPI?.registerMeetingHotkey?.("");
-                      if (!result?.success) {
-                        showAlertDialog({
-                          title: t("hooks.hotkeyRegistration.titles.notRegistered"),
-                          description:
-                            result?.message ||
-                            t("hooks.hotkeyRegistration.errors.couldNotRegister"),
-                        });
-                        return false;
-                      }
-                      setMeetingKey("");
-                      return true;
-                    }}
-                    validate={validateMeetingHotkey}
-                    disabled={isMeetingHotkeyRegistering}
-                    maxHotkeys={isUsingNativeShortcut ? 1 : undefined}
-                  />
-                </SettingsPanelRow>
-                <SettingsPanelRow className="flex items-center justify-between gap-3 border-t border-border/70 dark:border-white/10">
-                  <span className="text-xs text-muted-foreground/80">
-                    {t("settingsPage.general.meetingHotkey.layoutLabel")}
-                  </span>
-                  <Select
-                    value={meetingHotkeyLayoutMode}
-                    onValueChange={(value) =>
-                      setMeetingHotkeyLayoutMode(value as "side-panel" | "full-width")
-                    }
-                  >
-                    <SelectTrigger className="h-7 w-36 text-xs rounded-lg px-2.5 [&>svg]:h-3 [&>svg]:w-3">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem
-                        value="full-width"
-                        className="text-xs py-1.5 ps-2.5 pe-7 rounded-md"
-                      >
-                        {t("settingsPage.general.meetingHotkey.layoutFullWidth")}
-                      </SelectItem>
-                      <SelectItem
-                        value="side-panel"
-                        className="text-xs py-1.5 ps-2.5 pe-7 rounded-md"
-                      >
-                        {t("settingsPage.general.meetingHotkey.layoutSidePanel")}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </SettingsPanelRow>
-              </SettingsPanel>
-            </div>
-          </div>
-        );
-
       case "speechToText":
       case "llms":
         return null;
@@ -3980,6 +3165,7 @@ EOF`,
                         }
                       >
                         <Toggle
+                          ariaLabel={t("settingsPage.privacy.cloudBackup")}
                           checked={cloudBackupEnabled}
                           disabled={
                             !canChangeCloudBackupPreference(
@@ -3998,12 +3184,12 @@ EOF`,
                       </SettingsRow>
                     </SettingsPanelRow>
                   </SettingsPanel>
-                  <p className="mt-1 text-xs text-muted-foreground">
+                  <p className="mt-1 text-xs text-secondary">
                     {t("settingsPage.privacy.cloudBackupTeamCaveat")}
                   </p>
                   {migration && (
                     <div className="mt-2 space-y-1">
-                      <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <div className="flex items-center justify-between text-xs text-secondary">
                         <span className="flex items-center gap-1.5">
                           <Loader2 className="h-3 w-3 animate-spin" />
                           {t("settingsPage.privacy.cloudNotesMigration", {
@@ -4013,9 +3199,9 @@ EOF`,
                         </span>
                         <span>{Math.round((migration.done / migration.total) * 100)}%</span>
                       </div>
-                      <div className="h-1 w-full rounded-full bg-muted overflow-hidden">
+                      <div className="h-1 w-full rounded-full bg-surface-secondary overflow-hidden">
                         <div
-                          className="h-full bg-primary transition-all duration-300 ease-out"
+                          className="h-full bg-brand-solid transition-all duration-300 ease-out"
                           style={{ width: `${(migration.done / migration.total) * 100}%` }}
                         />
                       </div>
@@ -4045,7 +3231,7 @@ EOF`,
                           minute: "2-digit",
                         });
                       return (
-                        <p className="mt-1 text-xs text-muted-foreground">
+                        <p className="mt-1 text-xs text-secondary">
                           {t("settingsPage.privacy.lastSynced", { time: relative })}
                         </p>
                       );
@@ -4074,6 +3260,7 @@ EOF`,
                         could therefore only promise a sync that never happens —
                         but an already-on toggle must stay switchable off. */}
                     <Toggle
+                      ariaLabel={t("settingsPage.privacy.insightsSync")}
                       checked={insightsSyncEnabled}
                       disabled={
                         !isSignedIn ||
@@ -4105,6 +3292,7 @@ EOF`,
                     }
                   >
                     <Toggle
+                      ariaLabel={t("insights.leaderboard.title")}
                       checked={isSignedIn && leaderboardParticipationEnabled}
                       disabled={
                         !isSignedIn ||
@@ -4126,7 +3314,11 @@ EOF`,
                     label={t("settingsPage.privacy.usageAnalytics")}
                     description={t("settingsPage.privacy.usageAnalyticsDescription")}
                   >
-                    <Toggle checked={telemetryEnabled} onChange={setTelemetryEnabled} />
+                    <Toggle
+                      ariaLabel={t("settingsPage.privacy.usageAnalytics")}
+                      checked={telemetryEnabled}
+                      onChange={setTelemetryEnabled}
+                    />
                   </SettingsRow>
                 </SettingsPanelRow>
                 <SettingsPanelRow>
@@ -4135,7 +3327,9 @@ EOF`,
                     description={t("settingsPage.privacy.modelListUpdatesDescription")}
                   >
                     <Toggle
+                      ariaLabel={t("settingsPage.privacy.modelListUpdates")}
                       checked={modelListUpdates}
+                      disabled={!modelListUpdatesLoaded}
                       onChange={(enabled) => void updateModelListUpdates(enabled)}
                     />
                   </SettingsRow>
@@ -4144,7 +3338,7 @@ EOF`,
             </div>
 
             {/* Audio Retention */}
-            <div className="border-t border-border/70 pt-6">
+            <div className="border-t border-default/70 pt-6">
               <SectionHeader
                 title={t("settingsPage.privacy.audioRetention")}
                 description={t("settingsPage.privacy.audioRetentionDescription")}
@@ -4154,9 +3348,11 @@ EOF`,
                 <SettingsPanelRow>
                   <SettingsRow
                     label={t("settingsPage.privacy.audioRetention")}
+                    htmlFor={`${settingsId}-audio-retention`}
                     description={t("settingsPage.privacy.audioRetentionDescription")}
                   >
                     <select
+                      id={`${settingsId}-audio-retention`}
                       value={enforcedAudioRetentionDays}
                       onChange={(e) => {
                         const days = parseInt(e.target.value, 10);
@@ -4213,7 +3409,7 @@ EOF`,
             </div>
 
             {/* Data Retention */}
-            <div className="border-t border-border/70 pt-6">
+            <div className="border-t border-default/70 pt-6">
               <SettingsPanel>
                 <SettingsPanelRow>
                   <SettingsRow
@@ -4225,6 +3421,7 @@ EOF`,
                     }
                   >
                     <Toggle
+                      ariaLabel={t("settingsPage.privacy.dataRetention")}
                       checked={effectiveDataRetentionEnabled}
                       disabled={historyLockedByPolicy}
                       onChange={setDataRetentionEnabled}
@@ -4234,9 +3431,11 @@ EOF`,
                 <SettingsPanelRow>
                   <SettingsRow
                     label={t("settingsPage.privacy.transcriptRetention")}
+                    htmlFor={`${settingsId}-transcript-retention`}
                     description={t("settingsPage.privacy.transcriptRetentionDescription")}
                   >
                     <select
+                      id={`${settingsId}-transcript-retention`}
                       value={transcriptRetentionDays}
                       disabled={!effectiveDataRetentionEnabled}
                       onChange={(e) => {
@@ -4264,6 +3463,7 @@ EOF`,
                     description={t("settingsPage.privacy.saveDiscardedDescription")}
                   >
                     <Toggle
+                      ariaLabel={t("settingsPage.privacy.saveDiscarded")}
                       checked={saveDiscardedTranscriptions}
                       disabled={!effectiveDataRetentionEnabled || enforcedAudioRetentionDays === 0}
                       onChange={setSaveDiscardedTranscriptions}
@@ -4274,7 +3474,7 @@ EOF`,
             </div>
 
             {/* Permissions */}
-            <div className="border-t border-border/70 pt-6">
+            <div className="border-t border-default/70 pt-6">
               <SectionHeader
                 title={t("settingsPage.permissions.title")}
                 description={t("settingsPage.permissions.description")}
@@ -4337,7 +3537,7 @@ EOF`,
 
               {platform === "darwin" && (
                 <div className="mt-5">
-                  <p className="text-xs font-medium text-foreground mb-3">
+                  <p className="text-xs font-medium text-primary mb-3">
                     {t("settingsPage.permissions.troubleshootingTitle")}
                   </p>
                   <SettingsPanel>
@@ -4352,7 +3552,7 @@ EOF`,
                           onClick={resetAccessibilityPermissions}
                           variant="ghost"
                           size="sm"
-                          className="text-foreground/70 hover:text-foreground"
+                          className="text-primary/70 hover:text-primary"
                         >
                           {t("settingsPage.permissions.troubleshoot")}
                         </Button>
@@ -4368,259 +3568,13 @@ EOF`,
       case "system":
         return (
           <div className="space-y-6">
-            {/* Software Updates */}
-            <div>
-              <SectionHeader title={t("settingsPage.general.updates.title")} />
-              <SettingsPanel>
-                <SettingsPanelRow>
-                  <SettingsRow
-                    label={t("settingsPage.general.updates.currentVersion")}
-                    description={
-                      organizationManagesUpdates
-                        ? t("settingsPage.general.updates.itManaged")
-                        : updateStatus.isDevelopment
-                          ? t("settingsPage.general.updates.devMode")
-                          : !updateStatus.isSupported
-                            ? t("settingsPage.general.updates.managedByPackageManager")
-                            : isUpdateAvailable
-                              ? t("settingsPage.general.updates.newVersionAvailable")
-                              : updatePolicyPending
-                                ? t("settingsPage.general.updates.policyLoading")
-                                : updatePolicyUnavailable
-                                  ? t("settingsPage.general.updates.policyUnavailable")
-                                  : t("settingsPage.general.updates.latestVersion")
-                    }
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        dir="ltr"
-                        className="text-xs tabular-nums text-muted-foreground font-mono"
-                      >
-                        {currentVersion || t("settingsPage.general.updates.versionPlaceholder")}
-                      </span>
-                      {organizationManagesUpdates ? (
-                        <Badge variant="outline">
-                          {t("settingsPage.general.updates.managedBadge")}
-                        </Badge>
-                      ) : updateStatus.isDevelopment ? (
-                        <Badge variant="warning">
-                          {t("settingsPage.general.updates.badges.dev")}
-                        </Badge>
-                      ) : isUpdateAvailable ? (
-                        <Badge variant="success">
-                          {t("settingsPage.general.updates.badges.update")}
-                        </Badge>
-                      ) : (
-                        <Badge variant="outline">
-                          {t("settingsPage.general.updates.badges.latest")}
-                        </Badge>
-                      )}
-                    </div>
-                  </SettingsRow>
-                </SettingsPanelRow>
-
-                {updateStatus.isSupported && (
-                  <SettingsPanelRow>
-                    <SettingsRow
-                      label={t("settingsPage.general.updates.automaticUpdates")}
-                      description={t(
-                        updatePolicyPending
-                          ? "settingsPage.general.updates.policyLoading"
-                          : updateToggleLocked
-                            ? "settingsPage.general.updates.managedByOrganization"
-                            : "settingsPage.general.updates.automaticUpdatesDescription"
-                      )}
-                    >
-                      <Toggle
-                        checked={updateStatus.effectiveAutoUpdatesEnabled ?? autoUpdatesEnabled}
-                        onChange={setAutoUpdatesEnabled}
-                        disabled={updateToggleLocked}
-                        ariaLabel={t("settingsPage.general.updates.automaticUpdates")}
-                      />
-                    </SettingsRow>
-                  </SettingsPanelRow>
-                )}
-
-                {showUpdateDetails && (
-                  <SettingsPanelRow>
-                    <div className="space-y-2.5">
-                      {isUpdateAvailable && !updateStatus.updateDownloaded && (
-                        <div className="space-y-2">
-                          <Button
-                            onClick={async () => {
-                              try {
-                                await downloadUpdate();
-                              } catch (error) {
-                                const policyMessage = updatePolicyMessageKey(error);
-                                if (policyMessage) {
-                                  toast({ title: t(policyMessage) });
-                                  return;
-                                }
-                                showAlertDialog({
-                                  title: t(
-                                    "settingsPage.general.updates.dialogs.downloadFailed.title"
-                                  ),
-                                  description: t(
-                                    "settingsPage.general.updates.dialogs.downloadFailed.description"
-                                  ),
-                                });
-                              }
-                            }}
-                            disabled={downloadingUpdate}
-                            variant="success"
-                            className="w-full"
-                            size="sm"
-                          >
-                            <Download
-                              size={13}
-                              className={`me-1.5 ${downloadingUpdate ? "animate-pulse" : ""}`}
-                            />
-                            {downloadingUpdate
-                              ? t("settingsPage.general.updates.downloading", {
-                                  progress: Math.round(updateDownloadProgress),
-                                })
-                              : t("settingsPage.general.updates.downloadUpdate", {
-                                  version: updateInfo?.version || "",
-                                })}
-                          </Button>
-
-                          {downloadingUpdate && (
-                            <div className="h-1 w-full overflow-hidden rounded-full bg-muted/50">
-                              <div
-                                className="h-full bg-success transition-[width] duration-200 rounded-full"
-                                style={{
-                                  width: `${Math.min(100, Math.max(0, updateDownloadProgress))}%`,
-                                }}
-                              />
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {updateStatus.updateDownloaded && (
-                        <Button
-                          onClick={() => {
-                            showConfirmDialog({
-                              title: t("settingsPage.general.updates.dialogs.installUpdate.title"),
-                              description: t(
-                                "settingsPage.general.updates.dialogs.installUpdate.description",
-                                { version: updateInfo?.version || "" }
-                              ),
-                              confirmText: t(
-                                "settingsPage.general.updates.dialogs.installUpdate.confirmText"
-                              ),
-                              onConfirm: async () => {
-                                try {
-                                  await installUpdateAction();
-                                } catch (error) {
-                                  const policyMessage = updatePolicyMessageKey(error);
-                                  if (policyMessage) {
-                                    toast({ title: t(policyMessage) });
-                                    return;
-                                  }
-                                  showAlertDialog({
-                                    title: t(
-                                      "settingsPage.general.updates.dialogs.installFailed.title"
-                                    ),
-                                    description: t(
-                                      "settingsPage.general.updates.dialogs.installFailed.description"
-                                    ),
-                                  });
-                                }
-                              },
-                            });
-                          }}
-                          disabled={installInitiated}
-                          className="w-full"
-                          size="sm"
-                        >
-                          <RefreshCw
-                            size={14}
-                            className={`me-2 ${installInitiated ? "animate-spin" : ""}`}
-                          />
-                          {installInitiated
-                            ? t("settingsPage.general.updates.restarting")
-                            : t("settingsPage.general.updates.installAndRestart")}
-                        </Button>
-                      )}
-                    </div>
-
-                    {updateInfo?.releaseNotes && (
-                      <div className="mt-4 pt-4 border-t border-border/70">
-                        <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2">
-                          <BidiInterpolatedText
-                            text={t("settingsPage.general.updates.whatsNew", {
-                              version: BIDI_VALUE_TOKEN,
-                            })}
-                            value={updateInfo.version}
-                          />
-                        </p>
-                        <div
-                          className="text-xs text-muted-foreground [&_ul]:list-disc [&_ul]:ps-4 [&_ul]:space-y-1 [&_ol]:list-decimal [&_ol]:ps-4 [&_ol]:space-y-1 [&_li]:ps-1 [&_p]:mb-2 [&_p:last-child]:mb-0 [&_a]:text-link [&_a]:underline"
-                          dangerouslySetInnerHTML={{ __html: updateInfo.releaseNotes }}
-                        />
-                      </div>
-                    )}
-                  </SettingsPanelRow>
-                )}
-              </SettingsPanel>
-              {organizationManagesUpdates && updateStatus.stagedUpdate && (
-                <p role="status" className="mt-3 text-xs text-warning">
-                  {t("settingsPage.general.updates.stagedBeforePolicy")}
-                </p>
-              )}
-              <div className="mt-5 flex justify-end">
-                <Button
-                  onClick={async () => {
-                    try {
-                      const result = await checkForUpdates();
-                      const policyMessage = updatePolicyMessageKey(result);
-                      if (policyMessage) {
-                        toast({ title: t(policyMessage) });
-                      } else if (result && !result.updateAvailable) {
-                        toast({
-                          title: t("settingsPage.general.updates.dialogs.noUpdates.title"),
-                          description: t(
-                            "settingsPage.general.updates.dialogs.noUpdates.description"
-                          ),
-                        });
-                      }
-                    } catch {
-                      showAlertDialog({
-                        title: t("settingsPage.general.updates.dialogs.checkFailed.title"),
-                        description: t(
-                          "settingsPage.general.updates.dialogs.checkFailed.description"
-                        ),
-                      });
-                    }
-                  }}
-                  disabled={
-                    checkingForUpdates ||
-                    updatePolicyPending ||
-                    (!organizationManagesUpdates &&
-                      (updateStatus.isDevelopment || !updateStatus.isSupported))
-                  }
-                  variant="outline"
-                  size="sm"
-                >
-                  <RefreshCw
-                    size={13}
-                    className={`me-1.5 ${checkingForUpdates ? "animate-spin" : ""}`}
-                  />
-                  {checkingForUpdates
-                    ? t("settingsPage.general.updates.checking")
-                    : t("settingsPage.general.updates.checkForUpdates")}
-                </Button>
-              </div>
-            </div>
-
             {/* Developer Tools */}
-            <div className="border-t border-border/70 pt-6">
+            <div className="mt-6 border-t border-default/70 pt-6">
               <DeveloperSection />
             </div>
 
             {/* Data Management */}
-            <div className="border-t border-border/70 pt-6">
+            <div className="border-t border-default/70 pt-6">
               <SectionHeader
                 title={t("settingsPage.developer.dataManagementTitle")}
                 description={t("settingsPage.developer.dataManagementDescription")}
@@ -4725,7 +3679,7 @@ EOF`,
                         }}
                         variant="outline"
                         size="sm"
-                        className="text-destructive border-destructive/30 hover:bg-destructive/10 hover:border-destructive"
+                        className="text-red border-red-solid/30 hover:bg-red-solid/10 dark:hover:bg-red-solid/10 hover:border-red-solid"
                       >
                         {t("common.reset")}
                       </Button>
@@ -4770,10 +3724,10 @@ EOF`,
         confirmText={t("settingsPage.account.deleteAccount.confirmText")}
         confirmDisabled={isDeletingAccount}
       >
-        <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3">
+        <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-default p-3">
           <input
             type="checkbox"
-            className="mt-1 h-4 w-4 rounded border-border accent-destructive"
+            className="mt-1 h-4 w-4 rounded border-default accent-red-solid"
             checked={eraseDeviceData}
             onChange={(event) => setEraseDeviceData(event.target.checked)}
           />
@@ -4781,11 +3735,11 @@ EOF`,
             <span className="block text-sm font-medium">
               {t("settingsPage.account.deleteAccount.eraseDeviceLabel")}
             </span>
-            <span className="block text-xs text-muted-foreground">
+            <span className="block text-xs text-secondary">
               {t("settingsPage.account.deleteAccount.eraseDeviceDescription")}
             </span>
             {eraseDeviceData && (
-              <span className="block text-xs font-medium text-destructive">
+              <span className="block text-xs font-medium text-red">
                 {t("settingsPage.account.deleteAccount.eraseDeviceWarning")}
               </span>
             )}
@@ -4802,104 +3756,30 @@ EOF`,
       />
 
       {/* Mounted on first visit and kept alive so model-download progress and IPC listeners survive section switches. */}
-      {hasMountedSpeechToText && (
-        <TabPanel active={activeSection === "speechToText"}>
-          <SpeechToTextTabs
-            initialTab={
-              activeSection === "speechToText"
-                ? (initialSubTab as SpeechTab | undefined)
-                : undefined
-            }
-            selectedTab={speechTab}
-            onSelectTab={onSpeechTabChange}
-            renderDictation={() => (
-              <div className="space-y-6">
-                <TranscriptionSection
-                  accountId={isSignedIn && !isOfflineAccount ? user?.id : undefined}
-                  isSignedIn={isSignedIn ?? false}
-                  cloudTranscriptionMode={cloudTranscriptionMode}
-                  setCloudTranscriptionMode={setCloudTranscriptionMode}
-                  useLocalWhisper={useLocalWhisper}
-                  setUseLocalWhisper={setUseLocalWhisper}
-                  updateTranscriptionSettings={updateTranscriptionSettings}
-                  cloudTranscriptionProvider={cloudTranscriptionProvider}
-                  setCloudTranscriptionProvider={setCloudTranscriptionProvider}
-                  cloudTranscriptionModel={cloudTranscriptionModel}
-                  setCloudTranscriptionModel={setCloudTranscriptionModel}
-                  localTranscriptionProvider={localTranscriptionProvider}
-                  setLocalTranscriptionProvider={setLocalTranscriptionProvider}
-                  whisperModel={whisperModel}
-                  setWhisperModel={setWhisperModel}
-                  parakeetModel={parakeetModel}
-                  setParakeetModel={setParakeetModel}
-                  cohereModel={cohereModel}
-                  setCohereModel={setCohereModel}
-                  cloudTranscriptionBaseUrl={cloudTranscriptionBaseUrl}
-                  setCloudTranscriptionBaseUrl={setCloudTranscriptionBaseUrl}
-                  transcriptionMode={transcriptionMode}
-                  setTranscriptionMode={setTranscriptionMode}
-                  remoteTranscriptionUrl={remoteTranscriptionUrl}
-                  setRemoteTranscriptionUrl={setRemoteTranscriptionUrl}
-                  remoteTranscriptionModel={remoteTranscriptionModel}
-                  setRemoteTranscriptionModel={setRemoteTranscriptionModel}
-                  showTranscriptionPreview={showTranscriptionPreview}
-                  setShowTranscriptionPreview={setShowTranscriptionPreview}
-                  toast={toast}
-                />
-                {transcriptionMode === "local" &&
-                  localTranscriptionProvider === "whisper" &&
-                  renderWhisperVadSettings()}
-              </div>
-            )}
-            renderNoteRecording={() => (
-              <div className="space-y-6">
-                <MeetingTranscriptionPanel />
-                {transcriptionMode === "local" &&
-                  localTranscriptionProvider === "whisper" &&
-                  renderWhisperVadSettings()}
-              </div>
-            )}
-            renderUpload={() => (
-              <div className="space-y-6">
-                <UploadTranscriptionPanel />
-              </div>
-            )}
-          />
-        </TabPanel>
-      )}
-      {hasMountedLlms && (
-        <TabPanel active={activeSection === "llms"}>
-          <LlmsTabs
-            initialTab={
-              activeSection === "llms" ? (initialSubTab as LlmTab | undefined) : undefined
-            }
-            selectedTab={llmTab}
-            onSelectTab={onLlmTabChange}
-            renderChatIntelligence={() => <ChatAgentSettings />}
-            renderDictationCleanup={() => (
-              <div className="space-y-6">
-                <AiModelsSection
-                  useCleanupModel={useCleanupModel}
-                  setUseCleanupModel={(value) => {
-                    updateCleanupSettings({ useCleanupModel: value });
-                  }}
-                  toast={toast}
-                />
-                <div className="border-t border-border/70 pt-6">
-                  <SectionHeader
-                    title={t("settingsPage.prompts.title")}
-                    description={t("settingsPage.prompts.description")}
-                  />
-                  <PromptStudio />
-                </div>
-              </div>
-            )}
-            renderDictationAgent={() => <DictationAgentSettings />}
-            renderDictationTranslation={() => <DictationTranslationSettings />}
-            renderNoteFormatting={() => <NoteFormattingSettings />}
-          />
-        </TabPanel>
-      )}
+      <KeepAlive active={activeSection === "speechToText"}>
+        <SpeechToTextTabs
+          navigation={navigation}
+          dictation={
+            <DictationPanel
+              accountId={isSignedIn && !isOfflineAccount ? user?.id : undefined}
+              isSignedIn={isSignedIn ?? false}
+            />
+          }
+          noteRecording={speechPanels.noteRecording}
+          upload={speechPanels.upload}
+        />
+      </KeepAlive>
+      <HotkeysSection
+        active={activeSection === "hotkeys"}
+        linuxPttAvailable={linuxPttAvailable}
+        showAlertDialog={showAlertDialog}
+      />
+      <LlmsKeepAlive navigation={navigation} />
+      <SystemUpdates
+        active={activeSection === "system"}
+        showAlertDialog={showAlertDialog}
+        showConfirmDialog={showConfirmDialog}
+      />
       {renderSectionContent()}
     </>
   );

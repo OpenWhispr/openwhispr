@@ -65,3 +65,14 @@ test("other failed rows keep showing the saved error", async (t) => {
   assert.ok(html.includes("API Error: 500 upstream unavailable"));
   assert.ok(!html.includes("openRouterOutOfCredits"));
 });
+
+// Rows saved before main worded Cloud network failures kept the bare network name.
+test("an older row that saved a bare network error explains it", async (t) => {
+  const html = await renderFailedRow(t, {
+    errorCode: null,
+    errorMessage: "net::ERR_NAME_NOT_RESOLVED",
+  });
+
+  assert.ok(html.includes("providerErrors.unreachable"));
+  assert.ok(!html.includes("net::ERR"), "the raw network name is not shown");
+});

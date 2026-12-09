@@ -121,10 +121,10 @@ export default function WorkspacePlanCard({
         <BillingBox>
           <BillingRow>
             <div className="flex min-w-0 flex-col gap-1">
-              <p dir="auto" className="text-base font-medium text-foreground">
+              <p dir="auto" className="text-base font-medium text-primary">
                 {t("settingsPage.billing.personal.failed.title")}
               </p>
-              <p dir="auto" className="text-xs text-muted-foreground">
+              <p dir="auto" className="text-xs text-secondary">
                 {t("settingsPage.billing.personal.failed.body")}
               </p>
             </div>
@@ -351,7 +351,7 @@ export default function WorkspacePlanCard({
                 }}
               />
               {coverage && (
-                <p dir="auto" className="text-xs text-muted-foreground">
+                <p dir="auto" className="text-xs text-secondary">
                   {coverage}
                 </p>
               )}
@@ -364,9 +364,9 @@ export default function WorkspacePlanCard({
           </BillingRow>
           {(card.bill || detail) && (
             <BillingRow>
-              <p dir="auto" className="min-w-0 text-xs text-muted-foreground">
+              <p dir="auto" className="min-w-0 text-xs text-secondary">
                 {card.bill && (
-                  <span className="me-2 text-sm font-medium text-foreground tabular-nums">
+                  <span className="me-2 text-sm font-medium text-primary tabular-nums">
                     {t(card.bill.interval === "annual" ? `${WP}.perYear` : `${WP}.perMonth`, {
                       amount: formatAmount(card.bill.amount, card.bill.currency),
                     })}

@@ -52,8 +52,11 @@ async function list(): Promise<Workspace[]> {
   return res.data;
 }
 
-async function create(name: string): Promise<Workspace> {
-  const res = await cloudPost<DataWrap<Workspace>>("/api/workspaces", { name });
+async function create(name: string, options?: { discoverable?: boolean }): Promise<Workspace> {
+  const res = await cloudPost<DataWrap<Workspace>>("/api/workspaces", {
+    name,
+    ...(options?.discoverable ? { discoverable: true } : {}),
+  });
   return res.data;
 }
 
@@ -85,7 +88,14 @@ async function isLost(workspaceId: string): Promise<boolean> {
   }
 }
 
-async function update(workspaceId: string, patch: { name?: string }): Promise<Workspace> {
+async function update(
+  workspaceId: string,
+  patch: {
+    name?: string;
+    discoverable_domains?: string[];
+    expected_discoverable_domains?: string[];
+  }
+): Promise<Workspace> {
   const res = await cloudPatch<DataWrap<Workspace>>(`/api/workspaces/${workspaceId}`, patch);
   return res.data;
 }

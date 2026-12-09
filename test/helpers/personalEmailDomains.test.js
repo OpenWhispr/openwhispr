@@ -23,3 +23,24 @@ test("does not throw on non-string input", async () => {
   assert.equal(emailDomain(null), "");
   assert.equal(isPersonalEmailDomain(null), false);
 });
+
+test("Apple's Hide My Email domains are personal, as on the API", async () => {
+  const { workEmailDomain } = await load();
+  assert.equal(workEmailDomain("x1y2@privaterelay.appleid.com"), null);
+  assert.equal(workEmailDomain("ada@private.icloud.com"), null);
+  assert.equal(workEmailDomain("Ada <ada@Acme.com>"), "acme.com");
+  assert.equal(workEmailDomain(undefined), null);
+});
+
+test("discovery needs a verified work address that isn't a privacy relay", async () => {
+  const { discoveryEmailDomain } = await load();
+  assert.equal(discoveryEmailDomain("ada@acme.com", true), "acme.com");
+  assert.equal(discoveryEmailDomain("ada@acme.com", false), null);
+  assert.equal(discoveryEmailDomain("ada@acme.com", undefined), null);
+  assert.equal(discoveryEmailDomain("ada@gmail.com", true), null);
+  assert.equal(discoveryEmailDomain("alias@mozmail.com", true), null);
+  assert.equal(discoveryEmailDomain("alias@ada.mozmail.com", true), null);
+  assert.equal(discoveryEmailDomain("alias@addy.io", true), null);
+  // A company whose name merely ends like a relay is still a company.
+  assert.equal(discoveryEmailDomain("ada@notmozmail.com", true), "notmozmail.com");
+});
