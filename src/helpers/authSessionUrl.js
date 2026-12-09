@@ -15,6 +15,18 @@ function getSessionUrl(authUrl) {
   return url.href;
 }
 
+function getDesktopSignInPrefix(pathname) {
+  return pathname.replace(/\/+$/, "").replace(/\/api\/auth$/, "");
+}
+
+function getDesktopSignInTokenUrl(authUrl) {
+  const url = new URL(authUrl);
+  url.pathname = `${getDesktopSignInPrefix(url.pathname)}/api/desktop-signin/token`;
+  url.search = "";
+  url.hash = "";
+  return url.href;
+}
+
 // The auth server the renderer signs in with. Vite inlines VITE_AUTH_URL into the
 // renderer and writes the same value to runtime-env.json, so a renderer built for
 // production reads it there (a VITE_AUTH_URL in the user's .env never reached the
@@ -86,6 +98,7 @@ module.exports = {
   captureShellEnv,
   forgetRendererEnvFiles,
   getAuthBasePath,
+  getDesktopSignInTokenUrl,
   getRendererAuthUrl,
   getSessionUrl,
   resolveRendererAuthUrl,

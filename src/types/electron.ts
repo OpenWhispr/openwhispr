@@ -3033,7 +3033,11 @@ declare global {
       getPostMigrationState: () => Promise<{ justMigrated: boolean }>;
       getOAuthProtocolRegistered: () => Promise<boolean>;
       getOAuthProtocol: () => Promise<string>;
-      beginDesktopOAuthSignIn?: () => Promise<{ state: string; expiresAt: number }>;
+      beginDesktopOAuthSignIn?: () => Promise<{
+        state: string;
+        codeChallenge: string;
+        expiresAt: number;
+      }>;
       markBundleMigrated: () => Promise<void>;
       markBundleMigrationDismissed: () => Promise<void>;
       getUpdateStatus: () => Promise<UpdateStatusResult>;
@@ -3485,6 +3489,12 @@ declare global {
       ) => Promise<AuthTokenMutationResult>;
       onAuthTokenStateChanged?: (
         callback: (state: { generation: number; hasToken: boolean }) => void
+      ) => () => void;
+      onBrowserSignInStatus?: (
+        callback: (status: {
+          status: "exchanging" | "failed" | "cancelled";
+          reason?: string;
+        }) => void
       ) => () => void;
 
       // OpenWhispr Cloud API
