@@ -15,7 +15,7 @@ import { useStreamingProvidersStore } from "./streamingProvidersStore";
 import { getMeetingStreamingTranscriptionProviders } from "../models/ModelRegistry";
 import { resolveMeetingTranscriptionOptions } from "../helpers/meetingTranscriptionRouting";
 import {
-  PARTICIPANT_NOTICE_METHOD,
+  isValidParticipantNoticeMethod,
   requiresMeetingAdmission,
   requiresParticipantNotification,
 } from "../helpers/meetingRecordingPolicy";
@@ -1541,7 +1541,9 @@ async function startRecordingAttempt(
     }
     const missingNotice = (): boolean =>
       requiresParticipantNotification(meetings()) &&
-      !(admission?.success === true && admission.notificationMethod === PARTICIPANT_NOTICE_METHOD);
+      !(
+        admission?.success === true && isValidParticipantNoticeMethod(admission.notificationMethod)
+      );
     const refusalCode =
       admission?.success !== true
         ? (admission?.success === false && admission.code) || unavailableAdmission().code

@@ -1,0 +1,77 @@
+name: Build Windows Meeting Chat Helper
+
+on:
+  push:
+    paths:
+      - 'resources/windows-meeting-chat.c'
+      - '.github/workflows/build-windows-meeting-chat.yml'
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tag (e.g., 1.0.0)'
+        required: false
+        default: '1.0.0'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup MSVC
+        uses: microsoft/setup-msbuild@v3
+
+      - name: Setup MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Compile Windows Meeting Chat Helper
+        run: |
+          cl /O2 /nologo resources/windows-meeting-chat.c /Fe:windows-meeting-chat.exe ole32.lib oleaut32.lib user32.lib
+        shell: cmd
+
+      - name: Verify binary
+        run: |
+          if (Test-Path "windows-meeting-chat.exe") {
+            Write-Host "Binary built successfully"
+            Get-Item "windows-meeting-chat.exe" | Select-Object Name, Length
+            $caps = & .\windows-meeting-chat.exe --capabilities
+            if ($caps -notmatch "meeting-chat-v1") {
+              Write-Error "Unexpected capabilities output: $caps"
+              exit 1
+            }
+          } else {
+            Write-Error "Binary not found"
+            exit 1
+          }
+        shell: pwsh
+
+      - name: Create zip archive
+        run: |
+          Compress-Archive -Path windows-meeting-chat.exe -DestinationPath windows-meeting-chat-win32-x64.zip
+        shell: pwsh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-meeting-chat
+          path: windows-meeting-chat-win32-x64.zip
+
+      - name: Create or update release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: windows-meeting-chat-v${{ inputs.version || '1.0.0' }}
+          name: Windows Meeting Chat Helper v${{ inputs.version || '1.0.0' }}
+          body: |
+            Prebuilt Windows meeting chat helper binary for automatic participant notices.
+
+            Uses Windows UI Automation to verify joined Zoom and Microsoft Teams windows and post public meeting chat notices.
+          files: windows-meeting-chat-win32-x64.zip
+          make_latest: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

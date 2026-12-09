@@ -1108,6 +1108,20 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "meeting-recording-admission-revoked",
     (callback) => (_event, data) => callback(data)
   ),
+  onMeetingParticipantNoticePrompt: registerListener(
+    "meeting-participant-notice-prompt",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onMeetingParticipantNoticeDismiss: registerListener(
+    "meeting-participant-notice-dismiss",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onMeetingParticipantNoticePosted: registerListener(
+    "meeting-participant-notice-posted",
+    (callback) => (_event, data) => callback(data)
+  ),
+  answerMeetingParticipantNotice: (sessionId, action) =>
+    ipcRenderer.send("answer-meeting-participant-notice", { sessionId, action }),
   isMeetingRecordingDisabled: () => ipcRenderer.invoke("is-meeting-recording-disabled"),
   meetingRecordingRefused: (details) => ipcRenderer.invoke("meeting-recording-refused", details),
   meetingTranscriptionSend: (buffer, source, capturedAt) =>

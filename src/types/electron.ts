@@ -206,8 +206,38 @@ export type TranscriptionErrorCode =
 
 export type MeetingPromptVariant = "detected" | "starting" | "underway";
 
+export type ParticipantNoticeMethod = "posted-by-openwhispr" | "told-by-member";
+
+export type ParticipantNoticeFallbackReason =
+  | "permission_denied"
+  | "unsupported_platform"
+  | "unsupported_client"
+  | "no_active_meeting"
+  | "lobby_waiting"
+  | "ambiguous_meeting"
+  | "chat_disabled"
+  | "private_chat_only"
+  | "draft_present"
+  | "delivery_uncertain"
+  | "chat_unavailable";
+
+export type ParticipantNoticePromptAction = "confirm" | "retry" | "cancel";
+
+export interface MeetingParticipantNoticePrompt {
+  sessionId: string;
+  reason: ParticipantNoticeFallbackReason;
+  client: string | null;
+  notice: string;
+}
+
+export interface MeetingParticipantNoticePosted {
+  sessionId: string;
+  client: string | null;
+}
+
 export type MeetingRecordingAdmissionResult =
-  { success: true; notificationMethod?: "told-by-member" } | { success: false; code: string };
+  | { success: true; notificationMethod?: ParticipantNoticeMethod }
+  | { success: false; code: string };
 
 /** An app holding the microphone, as meeting detection names it. */
 export interface MeetingDetectionApp {
@@ -4171,6 +4201,19 @@ declare global {
             | "AUDIO_OPERATION_CANCELLED";
         }) => void
       ) => () => void;
+      onMeetingParticipantNoticePrompt?: (
+        callback: (prompt: MeetingParticipantNoticePrompt) => void
+      ) => () => void;
+      onMeetingParticipantNoticeDismiss?: (
+        callback: (data: { sessionId: string }) => void
+      ) => () => void;
+      onMeetingParticipantNoticePosted?: (
+        callback: (data: MeetingParticipantNoticePosted) => void
+      ) => () => void;
+      answerMeetingParticipantNotice?: (
+        sessionId: string,
+        action: ParticipantNoticePromptAction
+      ) => void;
       isMeetingRecordingDisabled?: () => Promise<boolean>;
       meetingRecordingRefused?: (details: {
         noteId: number | null;

@@ -1,0 +1,409 @@
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+const debugLogger = require("./debugLogger");
+const { getMeetingJoinUrl } = require("./meetingJoinUrl");
+const {
+  PARTICIPANT_NOTICE_METHODS,
+  normalizeParticipantNoticeFallbackReason,
+} = require("./meetingRecordingPolicy");
+
+const DEFAULT_PROBE_TIMEOUT_MS = 4500;
+const DEFAULT_POST_TIMEOUT_MS = 8000;
+const DEFAULT_LOBBY_WAIT_MS = 12000;
+const DEFAULT_LOBBY_POLL_MS = 1200;
+const SUPPORTED_CLIENTS = ["zoom", "teams"];
+
+function binaryNameForPlatform(platform = process.platform) {
+  if (platform === "darwin") return "macos-meeting-chat";
+  if (platform === "win32") return "windows-meeting-chat.exe";
+  return null;
+}
+
+function resolveMeetingChatBinaryPath(platform = process.platform) {
+  const binaryName = binaryNameForPlatform(platform);
+  if (!binaryName) return null;
+
+  const candidates = [
+    ...(process.resourcesPath ? [path.join(process.resourcesPath, "bin", binaryName)] : []),
+    path.join(__dirname, "..", "..", "resources", "bin", binaryName),
+  ];
+
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) return candidate;
+    } catch {
+      // Try next candidate
+    }
+  }
+  return null;
+}
+
+function extractZoomMeetingId(pathname) {
+  const match = /^\/(?:j|w)\/(\d{6,15})/i.exec(pathname || "");
+  return match ? match[1] : null;
+}
+
+function classifyMeetingJoinUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase();
+    if (host === "zoom.us" || host.endsWith(".zoom.us")) {
+      return {
+        supported: true,
+        client: "zoom",
+        meetingId: extractZoomMeetingId(parsed.pathname),
+      };
+    }
+    if (host === "teams.microsoft.com" || host === "teams.live.com") {
+      return {
+        supported: true,
+        client: "teams",
+        meetingId: null,
+      };
+    }
+    if (host === "meet.google.com") {
+      return { supported: false, clientHint: "google-meet" };
+    }
+    if (host === "webex.com" || host.endsWith(".webex.com")) {
+      return { supported: false, clientHint: "webex" };
+    }
+    if (host === "chime.aws") {
+      return { supported: false, clientHint: "chime" };
+    }
+    return { supported: false, clientHint: "other" };
+  } catch {
+    return null;
+  }
+}
+
+function parseHelperJson(stdout) {
+  if (!stdout || typeof stdout !== "string") return null;
+  const lines = stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try {
+      const parsed = JSON.parse(lines[i]);
+      if (parsed && typeof parsed === "object") return parsed;
+    } catch {
+      // Keep scanning backwards for a valid JSON line
+    }
+  }
+  return null;
+}
+
+function abortableSleep(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    function onAbort() {
+      clearTimeout(timer);
+      resolve(false);
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function runNativeHelper({ binaryPath, args, stdinText = null, timeoutMs, signal }) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve({ aborted: true, parsed: null });
+      return;
+    }
+
+    let settled = false;
+    let stdout = "";
+    let stderr = "";
+    let child;
+
+    try {
+      child = spawn(binaryPath, args, {
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+      });
+    } catch (error) {
+      resolve({ aborted: false, parsed: null, error: error.message });
+      return;
+    }
+
+    const finish = (outcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      resolve(outcome);
+    };
+
+    const killChild = () => {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // Process already exited
+      }
+    };
+
+    const onAbort = () => {
+      killChild();
+      finish({ aborted: true, parsed: null });
+    };
+
+    const timer = setTimeout(() => {
+      killChild();
+      finish({ aborted: false, timedOut: true, parsed: parseHelperJson(stdout) });
+    }, timeoutMs);
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+
+    child.on("error", (error) => {
+      finish({ aborted: false, parsed: null, error: error.message });
+    });
+
+    child.on("close", (code) => {
+      finish({
+        aborted: Boolean(signal?.aborted),
+        code,
+        parsed: parseHelperJson(stdout),
+        stderr: stderr.trim() || undefined,
+      });
+    });
+
+    try {
+      if (stdinText !== null && stdinText !== undefined) {
+        child.stdin.write(stdinText, "utf8");
+      }
+      child.stdin.end();
+    } catch {
+      // Child may exit before consuming stdin
+    }
+  });
+}
+
+function createMeetingParticipantNotifier({
+  platform = process.platform,
+  resolveBinaryPath = () => resolveMeetingChatBinaryPath(platform),
+  runHelper = runNativeHelper,
+  sleep = abortableSleep,
+  now = Date.now,
+  probeTimeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
+  postTimeoutMs = DEFAULT_POST_TIMEOUT_MS,
+  lobbyWaitMs = DEFAULT_LOBBY_WAIT_MS,
+  lobbyPollMs = DEFAULT_LOBBY_POLL_MS,
+  logger = debugLogger,
+} = {}) {
+  function buildCommonArgs(client, { meetingId, title } = {}) {
+    const args = ["--client", client];
+    if (meetingId) args.push("--meeting-id", meetingId);
+    if (title && typeof title === "string" && title.trim()) {
+      args.push("--title", title.trim().slice(0, 160));
+    }
+    return args;
+  }
+
+  async function probeClient(binaryPath, client, hint, signal) {
+    const res = await runHelper({
+      binaryPath,
+      args: ["--probe", ...buildCommonArgs(client, hint)],
+      timeoutMs: probeTimeoutMs,
+      signal,
+    });
+    if (res.aborted || signal?.aborted) return { client, state: "cancelled" };
+    const state = typeof res.parsed?.state === "string" ? res.parsed.state : "unavailable";
+    return { client, state };
+  }
+
+  async function waitForLobbyAdmission(binaryPath, client, hint, signal, onStatus) {
+    onStatus?.({ phase: "waiting-lobby", client });
+    const deadline = now() + lobbyWaitMs;
+    while (now() < deadline) {
+      const slept = await sleep(lobbyPollMs, signal);
+      if (!slept || signal?.aborted) return { status: "cancelled" };
+      const probe = await probeClient(binaryPath, client, hint, signal);
+      if (probe.state === "cancelled") return { status: "cancelled" };
+      if (probe.state === "joined") return { status: "joined" };
+      if (probe.state === "ambiguous") {
+        return { status: "fallback", reason: "ambiguous_meeting", client };
+      }
+      if (probe.state === "permission_denied") {
+        return { status: "fallback", reason: "permission_denied", client };
+      }
+      if (probe.state === "not_in_meeting") {
+        return { status: "fallback", reason: "no_active_meeting", client };
+      }
+    }
+    return { status: "fallback", reason: "lobby_waiting", client };
+  }
+
+  async function attemptAutomaticNotice({ event = null, noticeText, signal, onStatus } = {}) {
+    if (signal?.aborted) return { status: "cancelled" };
+
+    const trimmedNotice = typeof noticeText === "string" ? noticeText.trim() : "";
+    if (!trimmedNotice) {
+      return { status: "fallback", reason: "chat_unavailable", client: null };
+    }
+
+    const joinUrl = event ? getMeetingJoinUrl(event) : null;
+    const urlInfo = classifyMeetingJoinUrl(joinUrl);
+    if (urlInfo && !urlInfo.supported) {
+      logger?.info?.(
+        "Automatic participant notice skipped for unsupported meeting client",
+        { clientHint: urlInfo.clientHint },
+        "meeting"
+      );
+      return {
+        status: "fallback",
+        reason: "unsupported_client",
+        client: urlInfo.clientHint,
+      };
+    }
+
+    const binaryPath = resolveBinaryPath();
+    if (!binaryPath) {
+      return {
+        status: "fallback",
+        reason: "unsupported_platform",
+        client: urlInfo?.client ?? null,
+      };
+    }
+
+    const hint = {
+      meetingId: urlInfo?.meetingId ?? null,
+      title: typeof event?.summary === "string" ? event.summary : null,
+    };
+
+    let targetClient = urlInfo?.client ?? null;
+    let initialState = null;
+
+    if (targetClient) {
+      const probe = await probeClient(binaryPath, targetClient, hint, signal);
+      if (probe.state === "cancelled" || signal?.aborted) return { status: "cancelled" };
+      initialState = probe.state;
+    } else {
+      const probes = await Promise.all(
+        SUPPORTED_CLIENTS.map((client) => probeClient(binaryPath, client, hint, signal))
+      );
+      if (signal?.aborted || probes.some((p) => p.state === "cancelled")) {
+        return { status: "cancelled" };
+      }
+      if (probes.some((p) => p.state === "permission_denied")) {
+        return { status: "fallback", reason: "permission_denied", client: null };
+      }
+      if (probes.some((p) => p.state === "ambiguous")) {
+        return { status: "fallback", reason: "ambiguous_meeting", client: null };
+      }
+      const joined = probes.filter((p) => p.state === "joined");
+      if (joined.length > 1) {
+        return { status: "fallback", reason: "ambiguous_meeting", client: null };
+      }
+      if (joined.length === 1) {
+        targetClient = joined[0].client;
+        initialState = "joined";
+      } else {
+        const lobbies = probes.filter((p) => p.state === "lobby");
+        if (lobbies.length > 1) {
+          return { status: "fallback", reason: "ambiguous_meeting", client: null };
+        }
+        if (lobbies.length === 1) {
+          targetClient = lobbies[0].client;
+          initialState = "lobby";
+        } else {
+          return { status: "fallback", reason: "no_active_meeting", client: null };
+        }
+      }
+    }
+
+    if (initialState === "permission_denied") {
+      return { status: "fallback", reason: "permission_denied", client: targetClient };
+    }
+    if (initialState === "ambiguous") {
+      return { status: "fallback", reason: "ambiguous_meeting", client: targetClient };
+    }
+    if (initialState === "not_in_meeting") {
+      return { status: "fallback", reason: "no_active_meeting", client: targetClient };
+    }
+    if (initialState === "unavailable") {
+      return { status: "fallback", reason: "chat_unavailable", client: targetClient };
+    }
+    if (initialState === "lobby") {
+      const waited = await waitForLobbyAdmission(binaryPath, targetClient, hint, signal, onStatus);
+      if (waited.status !== "joined") return waited;
+    }
+
+    if (signal?.aborted) return { status: "cancelled" };
+
+    onStatus?.({ phase: "posting", client: targetClient });
+
+    const postResult = await runHelper({
+      binaryPath,
+      args: [
+        "--post",
+        ...buildCommonArgs(targetClient, hint),
+        "--timeout-ms",
+        String(Math.min(postTimeoutMs, 5000)),
+      ],
+      stdinText: `${trimmedNotice}\n`,
+      timeoutMs: postTimeoutMs,
+      signal,
+    });
+
+    if (postResult.aborted || signal?.aborted) {
+      return { status: "cancelled" };
+    }
+
+    if (postResult.parsed?.status === "posted") {
+      logger?.info?.(
+        "Automatic participant notice confirmed in meeting chat",
+        { client: targetClient },
+        "meeting"
+      );
+      return {
+        status: "posted",
+        method: PARTICIPANT_NOTICE_METHODS.AUTOMATIC,
+        client: targetClient,
+      };
+    }
+
+    const reason = normalizeParticipantNoticeFallbackReason(
+      postResult.parsed?.reason || (postResult.timedOut ? "delivery_uncertain" : "chat_unavailable")
+    );
+    logger?.info?.(
+      "Automatic participant notice fell back to manual confirmation",
+      { client: targetClient, reason },
+      "meeting"
+    );
+    return {
+      status: "fallback",
+      reason,
+      client: targetClient,
+    };
+  }
+
+  return {
+    attemptAutomaticNotice,
+  };
+}
+
+module.exports = {
+  createMeetingParticipantNotifier,
+  classifyMeetingJoinUrl,
+  resolveMeetingChatBinaryPath,
+  parseHelperJson,
+};

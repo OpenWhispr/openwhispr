@@ -3,7 +3,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { AUDIO_POLICY_REFUSAL_CODES } = require("./audioPolicyRefusals");
 const { LOCAL_POLICY_CODES } = require("./localModelPolicyGate");
-const { PARTICIPANT_NOTICE_METHOD } = require("./meetingRecordingPolicy");
+const { isValidParticipantNoticeMethod } = require("./meetingRecordingPolicy");
 
 // A local, append-only record of meeting recordings for an IT log collector
 // (#3029). Meeting audio never reaches the server, and a managed device may run
@@ -264,8 +264,9 @@ function createMeetingAuditLog({
       await append(open.dir, startedAt, {
         event: "recording.started",
         ...open,
-        notificationMethod:
-          notificationMethod === PARTICIPANT_NOTICE_METHOD ? notificationMethod : null,
+        notificationMethod: isValidParticipantNoticeMethod(notificationMethod)
+          ? notificationMethod
+          : null,
       });
       await writeMarker(open);
     });

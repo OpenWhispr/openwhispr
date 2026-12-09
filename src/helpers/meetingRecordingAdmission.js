@@ -1,6 +1,7 @@
 const { meetingAttendeeVerdict, meetingAttendeeRefusalCode } = require("./meetingAttendeePolicy");
 const {
-  PARTICIPANT_NOTICE_METHOD,
+  PARTICIPANT_NOTICE_METHODS,
+  isValidParticipantNoticeMethod,
   blocksExternalAttendees,
   requiresParticipantNotification,
   requiresMeetingAdmission,
@@ -117,16 +118,36 @@ function createMeetingRecordingAdmission({
       const code = refusal(attempt);
       if (code) return { success: false, code };
       if (requiresParticipantNotification(getPolicy())) {
-        const told = await Promise.resolve()
-          .then(() => confirmNotification(owner, controller.signal))
+        let linkedEvent = null;
+        if (attempt.eventId) {
+          try {
+            linkedEvent = getEvent(attempt.eventId) ?? null;
+          } catch {
+            linkedEvent = null;
+          }
+        }
+        const noticeOutcome = await Promise.resolve()
+          .then(() =>
+            confirmNotification(owner, controller.signal, {
+              sessionId: attempt.sessionId,
+              noteId: attempt.noteId,
+              event: linkedEvent,
+              canContinue: () => current() && !refusal(attempt),
+            })
+          )
           .catch(() => false);
-        if (!current() || !told) return cancelled;
+        const resolvedMethod = isValidParticipantNoticeMethod(noticeOutcome)
+          ? noticeOutcome
+          : noticeOutcome === true
+            ? PARTICIPANT_NOTICE_METHODS.MANUAL
+            : null;
+        if (!current() || !resolvedMethod) return cancelled;
         const deniedAfterNotice = await resolveFeature();
         if (!current()) return cancelled;
         if (deniedAfterNotice) return deniedAfterNotice;
         const attendeeRefusal = refusal(attempt);
         if (attendeeRefusal) return { success: false, code: attendeeRefusal };
-        attempt.notificationMethod = PARTICIPANT_NOTICE_METHOD;
+        attempt.notificationMethod = resolvedMethod;
       }
       attempt.approved = true;
       return attempt.notificationMethod

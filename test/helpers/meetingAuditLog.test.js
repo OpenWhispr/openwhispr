@@ -609,3 +609,32 @@ test("a session id that isn't id-shaped is logged as null", async () => {
     [null, null, "6f1c-ok_id"]
   );
 });
+
+test("recording.started records posted-by-openwhispr and told-by-member, rejecting unknown methods", async () => {
+  const { log } = harness();
+  log.recordingStarted({
+    sessionId: "auto-1",
+    noteId: 1,
+    trigger: "record-button",
+    notificationMethod: "posted-by-openwhispr",
+  });
+  log.recordingStarted({
+    sessionId: "manual-1",
+    noteId: 2,
+    trigger: "record-button",
+    notificationMethod: "told-by-member",
+  });
+  log.recordingStarted({
+    sessionId: "invalid-1",
+    noteId: 3,
+    trigger: "record-button",
+    notificationMethod: "spoofed-method",
+  });
+  await log.flush();
+  assert.deepEqual(
+    lines()
+      .filter((line) => line.event === "recording.started")
+      .map((line) => line.notificationMethod),
+    ["posted-by-openwhispr", "told-by-member", null]
+  );
+});

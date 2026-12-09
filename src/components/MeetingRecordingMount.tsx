@@ -1,5 +1,10 @@
 import { lazy, Suspense, useEffect, useRef, type ReactElement } from "react";
 import { useMeetingModelRecovery } from "../stores/meetingModelRecovery";
+import {
+  dismissParticipantNoticePrompt,
+  showParticipantNoticePrompt,
+  useMeetingParticipantNotice,
+} from "../stores/meetingParticipantNotice";
 import { useTranslation } from "react-i18next";
 import { useToast } from "./ui/useToast";
 import {
@@ -28,6 +33,12 @@ import type { MeetingStopReason } from "../types/electron";
 const MeetingModelRecoveryDialog = lazy(() =>
   import("./notes/MeetingModelRecoveryDialog").then((module) => ({
     default: module.MeetingModelRecoveryDialog,
+  }))
+);
+
+const MeetingParticipantNoticeDialog = lazy(() =>
+  import("./notes/MeetingParticipantNoticeDialog").then((module) => ({
+    default: module.MeetingParticipantNoticeDialog,
   }))
 );
 
@@ -77,6 +88,7 @@ let micInput2PromptOpen = false;
 
 export default function MeetingRecordingMount(): ReactElement | null {
   const request = useMeetingModelRecovery((state) => state.request);
+  const participantNoticePrompt = useMeetingParticipantNotice((state) => state.prompt);
   const { t } = useTranslation();
   const { toast, dismiss } = useToast();
   const policy = usePolicySnapshot();
@@ -326,9 +338,47 @@ export default function MeetingRecordingMount(): ReactElement | null {
     };
   }, [isRecording]);
 
-  return request ? (
-    <Suspense fallback={null}>
-      <MeetingModelRecoveryDialog key={request.sessionId} request={request} />
-    </Suspense>
-  ) : null;
+  useEffect(() => {
+    const api = window.electronAPI;
+    const unsubscribePrompt = api?.onMeetingParticipantNoticePrompt?.((prompt) => {
+      showParticipantNoticePrompt(prompt);
+    });
+    const unsubscribeDismiss = api?.onMeetingParticipantNoticeDismiss?.(({ sessionId }) => {
+      dismissParticipantNoticePrompt(sessionId);
+    });
+    const unsubscribePosted = api?.onMeetingParticipantNoticePosted?.(({ client }) => {
+      const clientLabel =
+        client === "zoom" ? "Zoom" : client === "teams" ? "Microsoft Teams" : null;
+      toast({
+        title: clientLabel
+          ? t("notes.meeting.participantNoticePostedInClient", { client: clientLabel })
+          : t("notes.meeting.participantNoticePosted"),
+        variant: "default",
+      });
+    });
+    return () => {
+      unsubscribePrompt?.();
+      unsubscribeDismiss?.();
+      unsubscribePosted?.();
+      dismissParticipantNoticePrompt();
+    };
+  }, [toast, t]);
+
+  return (
+    <>
+      {request ? (
+        <Suspense fallback={null}>
+          <MeetingModelRecoveryDialog key={request.sessionId} request={request} />
+        </Suspense>
+      ) : null}
+      {participantNoticePrompt ? (
+        <Suspense fallback={null}>
+          <MeetingParticipantNoticeDialog
+            key={`${participantNoticePrompt.sessionId}:${participantNoticePrompt.reason}`}
+            prompt={participantNoticePrompt}
+          />
+        </Suspense>
+      ) : null}
+    </>
+  );
 }

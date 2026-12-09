@@ -230,3 +230,35 @@ test("hasActive enforces owner-bound active sessions and prompt errors cancel cl
   gate.end(args.sessionId);
   assert.equal(gate.hasActive(owner), false);
 });
+
+test("automatic participant notice passes linked event context and binds posted-by-openwhispr", async () => {
+  let receivedContext = null;
+  const { gate, state, args, owner } = fixture({
+    confirmNotification: async (_owner, _signal, context) => {
+      receivedContext = context;
+      return "posted-by-openwhispr";
+    },
+  });
+  state.meetings = { externalAttendees: "allowed", participantNotification: "required" };
+  state.event = {
+    summary: "Product Sync",
+    hangout_link: "https://zoom.us/j/123456789",
+    attendees_count: 1,
+    attendees: '[{"email":"person@internal.test"}]',
+  };
+
+  const prepared = await gate.prepare(owner, args);
+  assert.deepEqual(prepared, {
+    success: true,
+    notificationMethod: "posted-by-openwhispr",
+  });
+  assert.equal(receivedContext.sessionId, args.sessionId);
+  assert.equal(receivedContext.noteId, args.noteId);
+  assert.equal(receivedContext.event.hangout_link, "https://zoom.us/j/123456789");
+
+  const started = gate.start(owner, args);
+  assert.deepEqual(started, {
+    success: true,
+    notificationMethod: "posted-by-openwhispr",
+  });
+});

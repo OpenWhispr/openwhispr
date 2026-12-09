@@ -58,7 +58,9 @@ const {
   CONFIG_REFRESH_MS,
 } = require("./enterpriseIdentityManager");
 const { createMeetingRecordingAdmission } = require("./meetingRecordingAdmission");
+const { createMeetingParticipantNotifier } = require("./meetingParticipantNotifier");
 const {
+  PARTICIPANT_NOTICE_METHODS,
   requiresMeetingAdmission,
   requiresParticipantNotification,
 } = require("./meetingRecordingPolicy");
@@ -9417,6 +9419,74 @@ class IPCHandlers {
       if (parent === this.windowManager.controlPanelWindow) this.windowManager.showControlPanel();
       return parent;
     };
+    this._meetingParticipantNotifier = createMeetingParticipantNotifier();
+    this._pendingParticipantNoticePrompts = new Map();
+    const resolvePendingParticipantNotice = (sessionId, action, sender = null) => {
+      const pending = this._pendingParticipantNoticePrompts.get(sessionId);
+      if (!pending) return;
+      if (sender && pending.owner !== sender) return;
+      this._pendingParticipantNoticePrompts.delete(sessionId);
+      pending.finish(action);
+    };
+    const promptInAppParticipantNotice = (owner, signal, payload) =>
+      new Promise((resolve) => {
+        if (signal.aborted || owner.isDestroyed?.()) {
+          resolve("cancel");
+          return;
+        }
+        const { sessionId } = payload;
+        const previous = this._pendingParticipantNoticePrompts.get(sessionId);
+        if (previous) {
+          this._pendingParticipantNoticePrompts.delete(sessionId);
+          previous.finish("cancel");
+        }
+        let settled = false;
+        const finish = (action) => {
+          if (settled) return;
+          settled = true;
+          signal.removeEventListener("abort", onAbort);
+          owner.removeListener?.("destroyed", onLost);
+          owner.removeListener?.("render-process-gone", onLost);
+          owner.removeListener?.("did-start-navigation", onNavigated);
+          this._pendingParticipantNoticePrompts.delete(sessionId);
+          resolve(action);
+        };
+        const dismissInRenderer = () => {
+          if (!owner.isDestroyed?.()) {
+            try {
+              owner.send("meeting-participant-notice-dismiss", { sessionId });
+            } catch {
+              // Renderer unavailable
+            }
+          }
+        };
+        const onAbort = () => {
+          dismissInRenderer();
+          finish("cancel");
+        };
+        const onLost = () => finish("cancel");
+        const onNavigated = (details) => {
+          if (details?.isMainFrame && !details.isSameDocument) onLost();
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        owner.once?.("destroyed", onLost);
+        owner.once?.("render-process-gone", onLost);
+        owner.on?.("did-start-navigation", onNavigated);
+        this._pendingParticipantNoticePrompts.set(sessionId, { owner, finish });
+        try {
+          owner.send("meeting-participant-notice-prompt", payload);
+        } catch {
+          finish("cancel");
+        }
+      });
+    ipcMain.on("answer-meeting-participant-notice", (event, payload) => {
+      const sessionId = typeof payload?.sessionId === "string" ? payload.sessionId : "";
+      const action = payload?.action;
+      if (!sessionId || (action !== "confirm" && action !== "retry" && action !== "cancel")) {
+        return;
+      }
+      resolvePendingParticipantNotice(sessionId, action, event.sender);
+    });
     this._meetingAdmission = createMeetingRecordingAdmission({
       getPolicy: () => this._audioFeaturePolicy.activeMeetingPolicy(),
       resolveFeature: () =>
@@ -9447,43 +9517,63 @@ class IPCHandlers {
         });
         return response === 0;
       },
-      confirmNotification: async (owner, signal) => {
-        const parent = admissionDialogParent(owner, signal);
-        if (!parent) return false;
+      confirmNotification: async (owner, signal, context = {}) => {
         const notice = i18nMain.t("notes.meeting.participantNotice");
-        let instructions = i18nMain.t("notes.meeting.participantNoticeInstructions");
-        while (!signal.aborted && !parent.isDestroyed()) {
-          if (parent === this.windowManager.controlPanelWindow && parent.isVisible?.() === false) {
-            this.windowManager.showControlPanel();
+        const sessionId = context.sessionId || "";
+        const event = context.event ?? null;
+        while (!signal.aborted && !owner.isDestroyed?.()) {
+          if (context.canContinue && !context.canContinue()) return false;
+          const auto = await this._meetingParticipantNotifier.attemptAutomaticNotice({
+            event,
+            noticeText: notice,
+            signal,
+          });
+          if (signal.aborted || auto.status === "cancelled") return false;
+          if (auto.status === "posted") {
+            if (!owner.isDestroyed?.()) {
+              try {
+                owner.send("meeting-participant-notice-posted", {
+                  sessionId,
+                  client: auto.client ?? null,
+                });
+              } catch {
+                // Toast notification is best-effort
+              }
+            }
+            return PARTICIPANT_NOTICE_METHODS.AUTOMATIC;
           }
+
+          const parent = admissionDialogParent(owner, signal);
+          if (!parent) return false;
+
+          if (parent === this.windowManager.controlPanelWindow && sessionId) {
+            const action = await promptInAppParticipantNotice(owner, signal, {
+              sessionId,
+              reason: auto.reason,
+              client: auto.client ?? null,
+              notice,
+            });
+            if (signal.aborted) return false;
+            if (action === "confirm") return PARTICIPANT_NOTICE_METHODS.MANUAL;
+            if (action === "retry") continue;
+            return false;
+          }
+
+          // Defensive fallback for any non-control-panel window: never loop on copy.
           const { response } = await require("electron").dialog.showMessageBox(parent, {
             type: "question",
             message: i18nMain.t("notes.meeting.participantNoticeRequired"),
-            detail: `${instructions}\n\n${notice}`,
+            detail: `${i18nMain.t("notes.meeting.participantNoticeInstructions")}\n\n${notice}`,
             buttons: [
-              i18nMain.t("notes.meeting.copyParticipantNotice"),
               i18nMain.t("notes.meeting.confirmParticipantNotice"),
               i18nMain.t("common.cancel"),
             ],
             defaultId: 0,
-            cancelId: 2,
+            cancelId: 1,
             noLink: true,
             signal,
           });
-          if (signal.aborted || response !== 0) return !signal.aborted && response === 1;
-          try {
-            const copy = await this.clipboardManager.writeClipboard(notice, owner);
-            // Native Wayland apps can't paste a copy that only XWayland holds.
-            instructions = i18nMain.t(
-              !copy?.success
-                ? "notes.meeting.participantNoticeCopyFailed"
-                : copy.xwaylandOnly
-                  ? "notes.meeting.participantNoticeCopiedLimited"
-                  : "notes.meeting.participantNoticeCopied"
-            );
-          } catch {
-            instructions = i18nMain.t("notes.meeting.participantNoticeCopyFailed");
-          }
+          return !signal.aborted && response === 0 ? PARTICIPANT_NOTICE_METHODS.MANUAL : false;
         }
         return false;
       },
