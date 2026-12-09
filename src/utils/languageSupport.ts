@@ -88,6 +88,20 @@ function buildGenericInstruction(langCode: string): string {
   return template.replace("{{code}}", langCode);
 }
 
+// The languages a speech model would be asked to transcribe that it doesn't support:
+// the selected language, or under auto the languages the user said they speak.
+export function getUnsupportedSpeechLanguages(
+  supported: ReadonlySet<string>,
+  preferredLanguage: string,
+  spokenLanguages: readonly string[]
+): string[] {
+  const expected = getBaseLanguageCode(preferredLanguage) ? [preferredLanguage] : spokenLanguages;
+  return expected.filter((code) => {
+    const base = getBaseLanguageCode(code);
+    return base && !supported.has(base);
+  });
+}
+
 export function getLanguageLabel(code: string | null | undefined): string {
   if (!code) return "";
   const entry = registry.languages.find((l) => l.code === code);
