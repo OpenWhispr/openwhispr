@@ -166,11 +166,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}, 12 meses a {{price}}",
-      "dueToday": "A pagar hoy"
+      "dueToday": "A pagar hoy",
+      "fullYearMembers": "{{plan}}, {{members}}, 12 meses a {{price}}",
+      "monthMembers": "{{plan}}, {{members}} a {{price}} al mes"
     },
     "renewsYearly": "Se renueva cada año. Cancela cuando quieras. El pago se abre en tu navegador.",
     "renewsMonthly": "Se renueva cada mes. Cancela cuando quieras. El pago se abre en tu navegador.",
-    "businessNote": "Business se factura por usuario para tu espacio de trabajo. Lo configurarás en {{section}}."
+    "businessNote": "Business se factura por usuario para tu espacio de trabajo. Lo configurarás en {{section}}.",
+    "workspace": {
+      "title": "Mejorar {{workspace}}",
+      "justYou": "Todos en {{workspace}} reciben el plan. Por ahora solo eres tú.",
+      "everyone": "Todos en {{workspace}} reciben el plan: {{members}}.",
+      "askDescription": "Solo un propietario o administrador puede mejorar {{workspace}}. Al mejorarlo, todos tendrán dictado en la nube ilimitado."
+    }
   },
   "windowControls": {
     "minimize": "Minimizar",
@@ -1012,6 +1020,9 @@
     },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr envía a ElevenLabs las palabras compatibles de tu diccionario. ElevenLabs cobra un 20 % más cuando se incluyen estas palabras."
+    },
+    "zoom": {
+      "premiumNote": "English Pro requiere acceso a los modelos premium de Zoom Scribe."
     }
   },
   "hooks": {
@@ -1599,7 +1610,6 @@
       "description": "Los micrófonos externos pueden causar latencia o menor calidad de transcripción",
       "label": "Preferir micrófono integrado"
     },
-    "selectPlaceholder": "Selecciona un micrófono",
     "systemDefault": "Predeterminado del sistema",
     "unknownDevice": "Dispositivo desconocido",
     "using": "Usando: {{device}}",
@@ -1828,7 +1838,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "Personalizado",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "Contactar a ventas",
           "upgradeCta": "Mejorar a Enterprise",
           "askOwner": "Pide a {{name}} que actualice tu espacio de trabajo."
@@ -2858,7 +2869,24 @@
         "leaveTitle": "Salir del espacio de trabajo",
         "leaveDescription": "Sal de este espacio de trabajo. Perderás el acceso a sus teamspaces.",
         "leave": "Salir del espacio de trabajo",
-        "leaving": "Saliendo…"
+        "leaving": "Saliendo…",
+        "discoveryTitle": "Visibilidad por dominio",
+        "discoverySubtitle": "Controla si los compañeros de tu dominio de correo pueden encontrar este espacio de trabajo y solicitar unirse.",
+        "discoveryDomainLabel": "Visible para {{domain}}",
+        "discoveryDescription": "Cualquier persona que se registre con un correo {{domain}} puede encontrar este espacio de trabajo y solicitar unirse. Los administradores revisan las solicitudes en Personas → Miembros.",
+        "discoveryOtherDomain": "Visible para {{domain}}",
+        "discoveryOtherDescription": "Los compañeros con un correo {{domain}} pueden encontrar este espacio de trabajo y solicitar unirse.",
+        "discoveryDisable": "Desactivar",
+        "discoveryEnabled": "Visibilidad por dominio activada",
+        "discoveryDisabled": "Visibilidad por dominio desactivada",
+        "discoveryDomainRemoved": "Visibilidad desactivada para {{domain}}",
+        "discoveryNotAllowed": "Solo puedes activar la visibilidad para el dominio de tu propio correo de trabajo verificado.",
+        "discoverySsoEnforced": "Este espacio de trabajo requiere SSO, así que las personas se unen a través de tu proveedor de identidad. No se puede activar la visibilidad por dominio.",
+        "discoveryConflict": "La configuración de visibilidad cambió. Inténtalo de nuevo.",
+        "discoveryTooMany": "Un espacio de trabajo puede ser visible para un máximo de 5 dominios de correo.",
+        "discoveryDefaultWorkspace": "Tu espacio de trabajo personal no puede hacerse visible.",
+        "discoverySsoRequired": "Inicia sesión con el inicio de sesión único de tu empresa para cambiar la visibilidad por dominio.",
+        "discoveryDisableDomain": "Desactivar visibilidad para {{domain}}"
       },
       "members": {
         "description": "{{count}} de {{seats}} asientos utilizados.",
@@ -3268,32 +3296,41 @@
           "includes": "Todo lo de Free, más",
           "features": {
             "unlimitedCloud": "Dictado en la nube ilimitado",
-            "meetingHours": "20 horas de reuniones en la nube al mes",
-            "syncDevices": "Sincronización entre dispositivos",
-            "publicLinks": "Enlaces públicos para notas",
-            "apiMcp": "Acceso personal a la API y MCP",
-            "mobileApp": "Aplicación móvil"
+            "meetingHours": "20 horas de transcripción de reuniones en la nube al mes",
+            "connectors": "Conectores para Gmail, Slack, Linear y GitHub",
+            "apiMcp": "API personal, MCP y la CLI remota",
+            "emailSupport": "Soporte por correo electrónico"
           }
         },
         "business": {
           "includes": "Todo lo de Pro, más",
           "features": {
             "unlimitedMeetings": "Transcripción de reuniones en la nube ilimitada",
-            "workspaceRoles": "Roles y miembros del espacio de trabajo",
-            "assistantMode": "Modo asistente",
-            "chatOverData": "Chatea sobre tus datos",
+            "salesforce": "Integración con Salesforce",
+            "workspaceApi": "Acceso a la API del espacio de trabajo",
+            "sharedDictionary": "Diccionario y fragmentos compartidos",
+            "groupsPolicies": "Grupos y políticas del espacio de trabajo",
+            "hipaaBaa": "HIPAA con un BAA firmado para tu espacio de trabajo",
             "prioritySupport": "Soporte prioritario"
           }
         },
         "enterprise": {
           "includes": "Todo lo de Business, más",
           "features": {
-            "managedCredits": "Créditos API gestionados",
-            "ssoCompliance": "SSO y cumplimiento normativo",
-            "adminControls": "Controles y políticas de administración",
-            "dedicatedSupport": "Soporte dedicado"
+            "ssoScim": "SSO y aprovisionamiento SCIM",
+            "auditMdm": "Registros de auditoría e implementación gestionada (MDM)",
+            "orgHipaa": "HIPAA en toda la organización con un BAA firmado",
+            "adminControls": "Controles de administración para compartir y acceder a la API",
+            "modelControls": "Control de modelos, incluido solo local",
+            "hostedModels": "Modelos alojados en Azure, Bedrock o Vertex",
+            "retention": "Retención y eliminación automática en toda la organización",
+            "analyticsSupport": "Analíticas de uso y soporte dedicado",
+            "freeAdminSeats": "Puestos gratuitos para administradores de TI"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / miembro / mes",
+        "pricePerMemberYearly": "{{price}} / miembro / mes, facturación anual",
+        "forWorkspace": "Para {{workspace}}: {{amount}} al mes"
       },
       "personal": {
         "blocks": {
@@ -3533,6 +3570,66 @@
           "paidSeat": "Puesto de pago",
           "noPaidSeat": "Sin puesto de pago"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "Dictado local, gratis para siempre",
+          "pro": "Dictado en la nube ilimitado",
+          "business": "Transcripción de reuniones ilimitada",
+          "enterprise": "SSO y controles de administración"
+        },
+        "everyone": "Todos en {{workspace}} tienen {{plan}}.",
+        "everyoneJustYou": "Todos en {{workspace}} tienen {{plan}}. Por ahora solo eres tú.",
+        "yourPlan": {
+          "own": "Tienes {{plan}} con tu propio plan.",
+          "workspace": "Tienes {{plan}} a través de {{workspace}}."
+        },
+        "billedToYou": "Se te factura a ti",
+        "billedByAppStore": "Se te factura a través de App Store",
+        "billedByPlayStore": "Se te factura a través de Google Play",
+        "billedByStore": "Se te factura a través de la tienda de apps de tu teléfono",
+        "perMonth": "{{amount}} al mes",
+        "perYear": "{{amount}} al año",
+        "memberCount_one": "{{count}} miembro",
+        "memberCount_many": "{{count}} de miembros",
+        "memberCount_other": "{{count}} miembros",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "se renueva el {{date}}",
+        "managedBy": "{{owner}} gestiona la facturación de {{workspace}}.",
+        "actions": {
+          "upgrade": "Mejorar",
+          "askOwner": "Pedírselo a {{owner}}",
+          "changePlan": "Cambiar plan"
+        },
+        "banners": {
+          "weeklyLimitBody": "Las palabras de cada día dejan de contar a los 7 días. Mejora tu plan para tener dictado en la nube ilimitado ya.",
+          "weeklyLimitAskBody": "{{workspace}} está en {{plan}}. Si se mejora, todos tendrán dictado en la nube ilimitado.",
+          "paymentFailedBody": "Actualiza el pago para que todos en {{workspace}} mantengan {{plan}}.",
+          "memberPaymentFailedTitle": "El pago de {{workspace}} no se completó",
+          "memberPaymentFailedBody": "Todos mantienen {{plan}} mientras se reintenta el pago.",
+          "endingBody": "Entonces todos en {{workspace}} pasarán a Gratis."
+        },
+        "ask": {
+          "subject": "¿Mejoramos {{workspace}}?",
+          "body": "Hola, {{owner}}:\n\n¿Podrías mejorar {{workspace}} en OpenWhispr? Todos tendríamos dictado en la nube ilimitado. Se hace en Ajustes, en Plan y facturación.",
+          "failed": "No se pudo abrir tu app de correo. Escribe a {{email}} para pedirlo."
+        },
+        "errors": {
+          "subscriptionActive": "Este espacio de trabajo ya tiene un plan. Cámbialo en Plan y facturación."
+        }
+      },
+      "changePlan": {
+        "title": "Cambiar el plan de {{workspace}}",
+        "description": "Todos en el espacio de trabajo cambian juntos.",
+        "current": "Tu plan actual",
+        "newBill": "{{plan}}, {{members}}",
+        "prorated": "Prorrateo por el resto de este período",
+        "credit": "Crédito por el resto de este período",
+        "note": "Se aplica en la próxima factura, el {{date}}.",
+        "noteUndated": "Se aplica en la próxima factura.",
+        "confirm": "Cambiar a {{plan}}",
+        "done": "{{workspace}} ahora tiene {{plan}}.",
+        "previewFailed": "No se pudo cargar el nuevo precio."
       }
     }
   },
@@ -3544,6 +3641,7 @@
     "descriptions": {
       "cohere": {
         "cohere_transcribe_2_0_nano": "ASR multilingüe rápido y compacto con detección automática de idioma (14 idiomas, 450M)",
+        "cohere_transcribe_2_0": "ASR multilingüe de alta precisión con detección automática de idioma y cambio de código (14 idiomas, 2B)",
         "cohere_transcribe_03_2026": "ASR local más preciso (5,42% WER promedio, 14 idiomas). Sin detección automática de idioma"
       },
       "parakeet": {
@@ -3552,7 +3650,8 @@
         "nemotron_speech_streaming_en_0_6b": "ASR en inglés por streaming de NVIDIA Nemotron",
         "nemotron_3_5_asr_streaming_0_6b": "ASR multilingüe por streaming de NVIDIA Nemotron con detección automática de idioma (15 idiomas)",
         "orukeet": "Parakeet ajustado para reconocimiento de voz multilingüe",
-        "parakeet_tdt_110m_en": "ASR ligero en inglés con puntuación para equipos modestos"
+        "parakeet_tdt_110m_en": "ASR ligero en inglés con puntuación para equipos modestos",
+        "ribbon_1": "El rápido modelo de voz de OpenWhispr en 25 idiomas, entrenado para dictado y código hablado"
       },
       "whisper": {
         "tiny": "El más rápido, menor calidad",
@@ -3566,6 +3665,7 @@
       },
       "transcription": {
         "openai_gpt_transcribe": "Transcripción más reciente y precisa",
+        "openai_gpt_live_transcribe": "Transcripción en vivo para dictado",
         "openai_gpt_4o_mini_transcribe": "Transcripción rápida y precisa",
         "openai_gpt_4o_transcribe": "Transcripción más precisa",
         "openai_whisper_1": "Modelo Whisper original",
@@ -3599,7 +3699,10 @@
         "openrouter_elevenlabs_scribe_v2": "Transcripción precisa de ElevenLabs en más de 90 idiomas",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "El modelo de transcripción multilingüe más grande de Mistral",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "Transcripción económica de NVIDIA para idiomas europeos",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "La transcripción multilingüe más económica de NVIDIA"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "La transcripción multilingüe más económica de NVIDIA",
+        "zoom_scribe_multilingual": "Transcripción en tiempo real y de archivos en 10 idiomas, con detección automática",
+        "zoom_scribe_single_language": "Transcripción en tiempo real y de archivos en un idioma seleccionado",
+        "zoom_scribe_en_pro": "Máxima precisión en inglés. Requiere acceso a los modelos premium de Zoom Scribe."
       },
       "cloud": {
         "openai_gpt_5_2": "Modelo fuerte de razonamiento",
@@ -4697,7 +4800,54 @@
         "signoffTrigger": "Despedida",
         "signoffText": "Saludos, Alex · alex@example.com"
       },
-      "addPlaceholder": "Añade una frase disparadora: \"mi agenda\", \"mi LinkedIn\""
+      "addPlaceholder": "Añade una frase disparadora: \"mi agenda\", \"mi LinkedIn\"",
+      "whenISay": "Cuando diga",
+      "insertTextLabel": "Insertar texto",
+      "slashHint": "Escribe / para insertar una variable",
+      "previewLabel": "Vista previa",
+      "variablesCount_one": "{{count}} variable",
+      "variablesCount_other": "{{count}} variables",
+      "variables": {
+        "buttonLabel": "Variable",
+        "insertButton": "Insertar variable",
+        "searchPlaceholder": "Buscar variables…",
+        "noResults": "No hay variables coincidentes",
+        "emptyClipboard": "El portapapeles está vacío",
+        "signInToFill": "Inicia sesión para completar",
+        "categories": {
+          "context": "Contexto",
+          "datetime": "Fecha y hora",
+          "profile": "Tu perfil"
+        },
+        "items": {
+          "clipboard": "Portapapeles",
+          "date": "Fecha de hoy",
+          "date_iso": "Fecha ISO",
+          "date_long": "Fecha larga",
+          "time": "Hora actual",
+          "datetime": "Fecha y hora",
+          "weekday": "Día de la semana",
+          "timezone": "Zona horaria",
+          "name": "Tu nombre",
+          "first_name": "Nombre",
+          "email": "Tu correo"
+        }
+      },
+      "presets": {
+        "label": "Prueba una plantilla",
+        "signoffLabel": "Despedida de correo",
+        "signoffTrigger": "Despedida",
+        "signoffGreeting": "Un saludo,",
+        "referralLabel": "Enlace de referido",
+        "referralTrigger": "Compartir OpenWhispr",
+        "referralReplacement": "Prueba OpenWhispr — obtendrás un mes gratis con mi enlace: {{link}}",
+        "quickLinkLabel": "Enlace rápido",
+        "quickLinkTrigger": "Compartir enlace",
+        "quickLinkPrefix": "Mira esto:"
+      },
+      "variablesCount_many": "{{count}} variables",
+      "search": "Buscar fragmentos",
+      "searchPlaceholder": "Buscar fragmentos…"
     },
     "emptyTitle": "Añade palabras a tu diccionario",
     "emptyDescription": "Añade palabras que {{agentName}} siempre debe reconocer: nombres, herramientas, siglas.",
@@ -6777,7 +6927,8 @@
       "workspaces": "Espacios de trabajo",
       "add": "Añadir espacio de trabajo",
       "invitePeople": "Invitar personas",
-      "unavailable": "Los espacios de trabajo no están disponibles en este momento."
+      "unavailable": "Los espacios de trabajo no están disponibles en este momento.",
+      "join": "Unirse a un espacio de trabajo"
     },
     "create": {
       "title": "Crear espacio de trabajo",
@@ -6786,7 +6937,10 @@
       "namePlaceholder": "Acme Corp",
       "submit": "Crear espacio de trabajo",
       "submitting": "Creando…",
-      "errorTitle": "No se pudo crear el espacio de trabajo"
+      "errorTitle": "No se pudo crear el espacio de trabajo",
+      "discoverableLabel": "Permitir que cualquier persona con correo {{domain}} encuentre este espacio de trabajo",
+      "discoverableHint": "Tus compañeros pueden solicitar unirse. Un administrador debe aprobar cada solicitud.",
+      "discoverableRefused": "Espacio de trabajo creado de forma privada. La visibilidad por dominio solo está disponible para dominios de correo laboral verificados."
     },
     "created": {
       "title": "Espacio de trabajo creado",
@@ -6868,13 +7022,16 @@
         "requestFailed": "No se pudo invitar a {{email}}. Revisa tu conexión e inténtalo de nuevo.",
         "refused": "No se pudo invitar a {{email}}: {{reason}}"
       },
-      "sending": "Invitando…"
+      "sending": "Invitando…",
+      "memberCost": "Si aceptan: +{{members}} en la factura · cargo prorrateado estimado de {{amount}}.",
+      "memberCostUnpriced": "Si aceptan: +{{members}} en la factura."
     },
     "join": {
       "title": "Únete a tu equipo",
-      "domainTitle": "Tu equipo ya está en OpenWhispr",
-      "description": "Estos espacios de trabajo tienen a alguien de tu dominio de correo.",
+      "domainTitle": "Espacios de trabajo para {{domain}}",
+      "description": "Los administradores hicieron visibles estos espacios de trabajo para {{domain}}. Solicita unirte y un administrador revisará tu solicitud.",
       "invitedDescription": "Te han invitado a un espacio de trabajo.",
+      "mixedDescription": "Te han invitado a un espacio de trabajo. Los administradores también hicieron visibles otros para {{domain}}: solicita unirte y un administrador revisará tu solicitud.",
       "invitedBy": "Invitado por {{inviter}} como {{role}}",
       "memberCount_one": "{{count}} miembro",
       "memberCount_other": "{{count}} miembros",
@@ -6887,7 +7044,8 @@
       "notNow": "Ahora no",
       "successTitle": "Te uniste",
       "successDescription": "Ya eres miembro de {{workspace}}.",
-      "errorTitle": "No se pudo unir"
+      "errorTitle": "No se pudo unir",
+      "descriptionFallback": "Los administradores hicieron visibles estos espacios de trabajo para tu dominio de correo. Solicita unirte y un administrador revisará tu solicitud."
     },
     "accept": {
       "title": "Unirse al espacio de trabajo",
@@ -7152,7 +7310,8 @@
     "details": {
       "provider": "Proveedor",
       "requestId": "ID de solicitud"
-    }
+    },
+    "modelUnavailable": "{{provider}} no puede usar «{{model}}» con esta cuenta. Puede requerir acceso a los modelos premium."
   },
   "toneStyle": {
     "title": "Tono y estilo",

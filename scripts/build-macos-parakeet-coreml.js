@@ -19,14 +19,35 @@ if (targetArch !== "arm64") {
 }
 
 const ARM64_CPU_TYPE = 0x0100000c;
+const FLUIDAUDIO_REPO = "https://github.com/FluidInference/FluidAudio.git";
+const FLUIDAUDIO_TAG = "0.18.5";
+const FLUIDAUDIO_REVISION = "84f3724aa6fd7b53cb90360270acdf0276665fb4";
+
 const projectRoot = path.resolve(__dirname, "..");
 const packageDir = path.join(projectRoot, "resources", "macos-parakeet-coreml");
+const vendorFluidAudioDir = path.join(packageDir, ".vendor", "FluidAudio");
 const packageManifest = path.join(packageDir, "Package.swift");
-const packageResolved = path.join(packageDir, "Package.resolved");
 const mainSwift = path.join(packageDir, "Sources", "ParakeetCoreMLServer", "main.swift");
 const outputDir = path.join(projectRoot, "resources", "bin");
 const outputBinary = path.join(outputDir, "parakeet-coreml-darwin-arm64");
 const hashFile = path.join(outputDir, ".parakeet-coreml.arm64.hash");
+
+const ASR_MANAGER_UNPATCHED = `        var workingConfig = config
+        if config.tdtConfig.blankId != models.version.blankId {
+            let adaptedTdtConfig = TdtConfig(
+                includeTokenDuration: config.tdtConfig.includeTokenDuration,
+                maxSymbolsPerStep: config.tdtConfig.maxSymbolsPerStep,
+                durationBins: config.tdtConfig.durationBins,
+                blankId: models.version.blankId,`;
+
+const ASR_MANAGER_PATCHED = `        let modelBlankId = max(models.version.blankId, (models.vocabulary.keys.max() ?? -1) + 1)
+        var workingConfig = config
+        if config.tdtConfig.blankId != modelBlankId {
+            let adaptedTdtConfig = TdtConfig(
+                includeTokenDuration: config.tdtConfig.includeTokenDuration,
+                maxSymbolsPerStep: config.tdtConfig.maxSymbolsPerStep,
+                durationBins: config.tdtConfig.durationBins,
+                blankId: modelBlankId,`;
 
 function log(message) {
   console.log(`[parakeet-coreml] ${message}`);
@@ -46,12 +67,77 @@ function verifyArm64MachO(binaryPath) {
 
 function computeSourceHash() {
   const hash = crypto.createHash("sha256");
-  for (const file of [packageManifest, packageResolved, mainSwift]) {
+  for (const file of [__filename, packageManifest, mainSwift]) {
     if (fs.existsSync(file)) {
       hash.update(fs.readFileSync(file, "utf8"));
     }
   }
   return hash.digest("hex");
+}
+
+function getGitRevision(dir) {
+  const res = spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" });
+  return res.status === 0 ? res.stdout.trim() : "";
+}
+
+function ensurePatchedFluidAudio() {
+  const asrManagerPath = path.join(
+    vendorFluidAudioDir,
+    "Sources",
+    "FluidAudio",
+    "ASR",
+    "Parakeet",
+    "SlidingWindow",
+    "TDT",
+    "AsrManager.swift"
+  );
+
+  if (
+    !fs.existsSync(asrManagerPath) ||
+    getGitRevision(vendorFluidAudioDir) !== FLUIDAUDIO_REVISION
+  ) {
+    log(`Fetching FluidAudio ${FLUIDAUDIO_TAG} (${FLUIDAUDIO_REVISION.slice(0, 10)})...`);
+    fs.rmSync(vendorFluidAudioDir, { recursive: true, force: true });
+    fs.mkdirSync(vendorFluidAudioDir, { recursive: true });
+
+    for (const args of [
+      ["init", "-q"],
+      ["remote", "add", "origin", FLUIDAUDIO_REPO],
+      ["fetch", "--depth", "1", "origin", FLUIDAUDIO_REVISION],
+      ["checkout", "-q", "FETCH_HEAD"],
+    ]) {
+      const step = spawnSync("git", args, { cwd: vendorFluidAudioDir, stdio: "inherit" });
+      if (step.status !== 0) {
+        console.error(
+          `[parakeet-coreml] Failed to fetch FluidAudio ${FLUIDAUDIO_TAG} (${args.join(" ")}).`
+        );
+        process.exit(step.status ?? 1);
+      }
+    }
+
+    const fetchedRev = getGitRevision(vendorFluidAudioDir);
+    if (fetchedRev !== FLUIDAUDIO_REVISION) {
+      console.error(
+        `[parakeet-coreml] FluidAudio ${FLUIDAUDIO_TAG} resolved to unexpected commit ${fetchedRev} (expected ${FLUIDAUDIO_REVISION}).`
+      );
+      process.exit(1);
+    }
+  }
+
+  const src = fs.readFileSync(asrManagerPath, "utf8");
+  if (src.includes(ASR_MANAGER_PATCHED)) {
+    return;
+  }
+  if (!src.includes(ASR_MANAGER_UNPATCHED)) {
+    console.error(
+      `[parakeet-coreml] Failed to locate blankId adaptation block in ${asrManagerPath}.`
+    );
+    process.exit(1);
+  }
+
+  fs.chmodSync(asrManagerPath, 0o644);
+  fs.writeFileSync(asrManagerPath, src.replace(ASR_MANAGER_UNPATCHED, ASR_MANAGER_PATCHED), "utf8");
+  log("Applied dynamic vocabulary blankId support to FluidAudio AsrManager.swift");
 }
 
 if (!fs.existsSync(packageManifest) || !fs.existsSync(mainSwift)) {
@@ -73,7 +159,9 @@ if (
   process.exit(0);
 }
 
-log("Building macOS arm64 CoreML Parakeet sidecar (FluidAudio 0.18.5)...");
+ensurePatchedFluidAudio();
+
+log(`Building macOS arm64 CoreML Parakeet sidecar (FluidAudio ${FLUIDAUDIO_TAG})...`);
 const result = spawnSync("swift", ["build", "-c", "release", "--arch", "arm64"], {
   cwd: packageDir,
   stdio: "inherit",

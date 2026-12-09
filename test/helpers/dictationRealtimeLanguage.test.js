@@ -68,15 +68,25 @@ class FakeRealtimeStreaming {
   async disconnect({ commit = true } = {}) {
     this.isConnected = false;
     calls.disconnects.push({ id: this.id, commit });
-    return { text: "" };
+    const result = { text: "" };
+    if (!this.requiresLiveCapture) return result;
+    const liveResult = {
+      ...result,
+      model: this.options?.model,
+      finalStatus: commit ? "completed" : "aborted",
+    };
+    if (commit && this.stopGate) return this.stopGate.promise;
+    if (!commit) this.stopGate?.resolve(liveResult);
+    return liveResult;
   }
   sendAudio() {
     calls.audio.push(this.id);
     return true;
   }
 }
-FakeRealtimeStreaming.normalizeLanguage =
-  require("../../src/helpers/openaiRealtimeStreaming").normalizeLanguage;
+const realtimeTransport = require("../../src/helpers/openaiRealtimeStreaming");
+FakeRealtimeStreaming.normalizeLanguage = realtimeTransport.normalizeLanguage;
+FakeRealtimeStreaming.isLiveTranscribe = realtimeTransport.isLiveTranscribe;
 
 Module._load = function loadWithMocks(request, parent, isMain) {
   if (request === "electron") return electronStub;
@@ -152,7 +162,8 @@ function scenario(t) {
       listeners.get("dictation-realtime-reserve")(event, options.sarvamCaptureId);
     return handlers.get(channel)(event, options);
   };
-  const sendAudio = () => listeners.get("dictation-realtime-send")(event, new Uint8Array(4));
+  const sendAudio = (captureId) =>
+    listeners.get("dictation-realtime-send")(event, new Uint8Array(4), captureId);
   t.after(() => invoke("dictation-realtime-stop"));
   return { invoke, sendAudio, sender, target };
 }
@@ -163,6 +174,146 @@ const byok = (overrides) => ({
   model: "gpt-4o-mini-transcribe",
   language: "de",
   ...overrides,
+});
+
+const liveTranscribe = (liveCaptureId) => byok({ model: "gpt-live-transcribe", liveCaptureId });
+
+test("a live warmup stays unowned until a scoped recording starts and is then reused", async (t) => {
+  const s = scenario(t);
+  const foreignEvents = [];
+  const other = {
+    sender: Object.assign(new EventEmitter(), {
+      id: 2,
+      send: (...args) => foreignEvents.push(args),
+    }),
+  };
+  const warmup = await handlers.get("dictation-realtime-warmup")(other, liveTranscribe());
+  assert.equal(warmup.success, true);
+  assert.equal((await s.invoke("dictation-realtime-start", liveTranscribe())).success, false);
+  const warm = s.target._dictationStreaming;
+  s.sendAudio();
+  assert.deepEqual(calls.audio, []);
+  assert.deepEqual(calls.disconnects, []);
+
+  assert.deepEqual(await s.invoke("dictation-realtime-start", liveTranscribe("active")), {
+    success: true,
+  });
+  assert.equal(s.target._dictationStreaming, warm);
+  assert.equal(calls.connects.length, 1);
+  assert.equal((await s.invoke("dictation-realtime-warmup", byok())).alreadyWarm, true);
+  warm.onPartialTranscript("preview");
+  assert.deepEqual(foreignEvents, []);
+  assert.deepEqual(calls.sent, [{ channel: "dictation-realtime-partial", payload: "preview" }]);
+  assert.equal((await handlers.get("dictation-realtime-abort")(other, "active")).success, false);
+  assert.equal(
+    (await handlers.get("dictation-realtime-stop")(other, "active")).finalStatus,
+    "aborted"
+  );
+  listeners.get("dictation-realtime-send")(other, new Uint8Array(4), "active");
+  s.sendAudio("stale");
+  s.sendAudio("active");
+  assert.deepEqual(calls.audio, [warm.id]);
+  assert.deepEqual(await s.invoke("dictation-realtime-stop", "active"), {
+    success: true,
+    text: "",
+    model: "gpt-live-transcribe",
+    finalStatus: "completed",
+  });
+  assert.deepEqual(calls.disconnects, [{ id: warm.id, commit: true }]);
+});
+
+test("a live capture can abort during authentication without waiting or opening a late socket", async (t) => {
+  const s = scenario(t);
+  const gate = deferred();
+  tokenGate = gate;
+  t.after(() => {
+    tokenGate = null;
+    gate.resolve();
+  });
+  const started = s.invoke("dictation-realtime-start", liveTranscribe("opening"));
+  while (!calls.tokens.length) await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(await s.invoke("dictation-realtime-abort", "opening"), { success: true });
+  const interrupted = await Promise.race([
+    started,
+    new Promise((resolve) => setImmediate(resolve)),
+  ]);
+  assert.equal(interrupted?.code, "TRANSCRIPTION_CANCELLED");
+  assert.equal(s.target._dictationStreaming, null);
+  assert.equal(
+    (await s.invoke("dictation-realtime-start", liveTranscribe("opening"))).success,
+    false
+  );
+  tokenGate = null;
+  assert.equal(
+    (await s.invoke("dictation-realtime-start", liveTranscribe("replacement"))).success,
+    true
+  );
+  const replacement = s.target._dictationStreaming;
+  gate.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(s.target._dictationStreaming, replacement);
+  assert.deepEqual(
+    calls.connects.map(({ id }) => id),
+    [replacement.id]
+  );
+  assert.deepEqual(calls.disconnects, [{ id: calls.instances[0].id, commit: false }]);
+  assert.deepEqual(await s.invoke("dictation-realtime-abort", "replacement"), { success: true });
+});
+
+test("a live capture can retry a failed start with the same ID", async (t) => {
+  const s = scenario(t);
+  const gate = deferred();
+  tokenGate = gate;
+  t.after(() => {
+    tokenGate = null;
+    gate.resolve();
+  });
+  const started = s.invoke("dictation-realtime-start", liveTranscribe("retry"));
+  while (!calls.tokens.length) await new Promise((resolve) => setImmediate(resolve));
+  gate.reject(new Error("Authentication expired"));
+  assert.equal((await started).success, false);
+  tokenGate = null;
+  assert.equal((await s.invoke("dictation-realtime-start", liveTranscribe("retry"))).success, true);
+  assert.equal(calls.connects.length, 1);
+  assert.deepEqual(await s.invoke("dictation-realtime-abort", "retry"), { success: true });
+});
+
+test("a stale live stop or abort cannot clear a newer capture", async (t) => {
+  const s = scenario(t);
+  await s.invoke("dictation-realtime-start", liveTranscribe("first"));
+  const first = s.target._dictationStreaming;
+  first.stopGate = deferred();
+  const stopping = s.invoke("dictation-realtime-stop", "first");
+  const duplicateStop = s.invoke("dictation-realtime-stop", "first");
+  await s.invoke("dictation-realtime-abort", "first");
+  assert.equal(
+    (await s.invoke("dictation-realtime-start", liveTranscribe("second"))).success,
+    true
+  );
+  const second = s.target._dictationStreaming;
+  assert.notEqual(second, first);
+  assert.equal((await stopping).finalStatus, "aborted");
+  assert.equal((await duplicateStop).finalStatus, "aborted");
+  assert.deepEqual(await s.invoke("dictation-realtime-abort", "first"), { success: false });
+  assert.equal((await s.invoke("dictation-realtime-stop", "first")).finalStatus, "aborted");
+  assert.equal(s.target._dictationStreaming, second);
+  assert.deepEqual(calls.disconnects, [
+    { id: first.id, commit: true },
+    { id: first.id, commit: false },
+  ]);
+  assert.deepEqual(await s.invoke("dictation-realtime-abort", "second"), { success: true });
+  // An older retired ID remains rejected even after a newer capture has also retired.
+  assert.equal(
+    (await s.invoke("dictation-realtime-start", liveTranscribe("first"))).success,
+    false
+  );
+  assert.equal((await s.invoke("dictation-realtime-stop", "first")).finalStatus, "aborted");
+});
+
+test("OpenAI Live language normalization drops Sarvam-only and three-letter codes", () => {
+  assert.equal(realtimeTransport.normalizeLanguage("brx", "gpt-live-transcribe"), null);
+  assert.equal(realtimeTransport.normalizeLanguage("ks", "gpt-live-transcribe"), null);
+  assert.equal(realtimeTransport.normalizeLanguage("zh-TW", "gpt-live-transcribe"), "zh");
 });
 
 test("a cold BYOK start passes the dictation language to the realtime session", async (t) => {

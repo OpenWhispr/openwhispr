@@ -61,7 +61,7 @@ test("the production host and ControlPanel isolate 150 History rows, and retry p
       "/hooks/useToneStylePrompt": `export const useToneStylePrompt = () => ({});`,
       "/hooks/useUiLocale": `export const useUiLocale = () => "en";`,
       "/hooks/useSignInCloudNudge": `export const useSignInCloudNudge = () => {};`,
-      "/hooks/useJoinableWorkspaces": `export const useJoinableWorkspaces = () => ({});`,
+      "/hooks/useJoinableWorkspaces": `export const useJoinableWorkspaces = () => ({ joinable: [], allJoinable: [], actionableCount: 0, pending: false, dismiss() {}, closePrompt() {}, markRequested() {}, removeEntry() {}, reload() {} });`,
       "/hooks/useCollapsibleSidebar": `export const useCollapsibleSidebar = () => ({collapsed: false, peek: false});`,
       "/hooks/useCreateNote": `export const useCreateNote = () => ({}); export const startRecordingForNote = async () => false;`,
       "/stores/noteStore": `export const subscribeMeetingNotificationFolders = () => () => {}; export const initializeNotes = async () => {}; export const useActiveNoteId = () => null; export const setActiveNoteId = () => {}; export const setActiveFolderId = () => {}; export const navigateToContainer = () => {};`,

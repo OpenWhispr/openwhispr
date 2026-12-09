@@ -3,10 +3,11 @@ const assert = require("node:assert/strict");
 
 const { createCloudApiRequestHandler } = require("../../src/helpers/cloudApiRequest");
 
-function createHandler(state, proxyFetch) {
+function createHandler(state, proxyFetch, getWorkspaceId) {
   return createCloudApiRequestHandler({
     getApiUrl: () => "https://api.openwhispr.test",
     getAppVersion: () => "1.2.3",
+    getWorkspaceId,
     proxyFetch,
     tokenStore: {
       getState: () => ({ ...state.current }),
@@ -331,4 +332,27 @@ test("a response's Date header reaches the renderer, answered or refused", async
   assert.equal(answered.serverDate, date);
   assert.equal(refused.serverDate, date);
   assert.equal(refused.code, "note_version_conflict");
+});
+
+test("authenticated requests name the active workspace; public ones and no workspace don't", async () => {
+  const state = { current: { token: "token-a", generation: 1 } };
+  let workspaceId = "6f0c1d9e-2b7a-4c1e-9f3d-8a5b4c3d2e1f";
+  const headers = [];
+  const handler = createHandler(
+    state,
+    async (_url, init) => {
+      headers.push(init.headers);
+      return new Response("{}");
+    },
+    () => workspaceId
+  );
+
+  await handler({ method: "GET", path: "/api/notes/list", expectedAuthGeneration: 1 });
+  await handler({ method: "GET", path: "/api/invitations/preview", public: true });
+  workspaceId = null;
+  await handler({ method: "GET", path: "/api/notes/list", expectedAuthGeneration: 1 });
+
+  assert.equal(headers[0]["x-openwhispr-workspace-id"], "6f0c1d9e-2b7a-4c1e-9f3d-8a5b4c3d2e1f");
+  assert.equal("x-openwhispr-workspace-id" in headers[1], false);
+  assert.equal("x-openwhispr-workspace-id" in headers[2], false);
 });

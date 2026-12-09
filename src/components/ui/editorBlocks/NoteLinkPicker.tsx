@@ -43,12 +43,12 @@ export const NoteLinkPicker = forwardRef<PickerHandle, PickerProps>(function Not
     [items, selected, command]
   );
   return (
-    <div className="w-72 rounded-md border border-border bg-popover p-1 shadow-lg">
-      <div className="px-2 pb-1 pt-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+    <div className="w-72 rounded-md border border-default bg-surface-primary p-1 shadow-lg">
+      <div className="px-2 pb-1 pt-1.5 text-[11px] font-medium uppercase tracking-wide text-secondary">
         {tb("link.header")}
       </div>
       {!items.length && (
-        <div className="px-2 py-1.5 text-xs text-muted-foreground">{tb("link.empty")}</div>
+        <div className="px-2 py-1.5 text-xs text-secondary">{tb("link.empty")}</div>
       )}
       {items.map((item, index) => (
         <button
@@ -58,10 +58,13 @@ export const NoteLinkPicker = forwardRef<PickerHandle, PickerProps>(function Not
           onClick={() => command(item)}
           className={cn(
             "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm",
-            index === selected ? "bg-accent text-accent-foreground" : "hover:bg-accent/60"
+            index === selected ? "bg-accent-solid text-on-solid" : "hover:bg-accent-solid/60"
           )}
         >
-          <span aria-hidden="true" className="text-muted-foreground">
+          <span
+            aria-hidden="true"
+            className={index === selected ? "text-on-solid/75" : "text-secondary"}
+          >
             {item.id ? "📄" : "＋"}
           </span>
           <span className="truncate">

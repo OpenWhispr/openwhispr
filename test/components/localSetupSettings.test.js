@@ -239,7 +239,7 @@ test("dictation writes the engine and model for all three transcription contexts
   applyLocalSetupSettings(plan(mac({}), { languages: ["de"] }), switches);
   let state = store.useSettingsStore.getState();
   assert.equal(state.localTranscriptionProvider, "nvidia");
-  assert.equal(state.parakeetModel, "orukeet-v0.1.0");
+  assert.equal(state.parakeetModel, "openwhispr-ribbon-1");
   assert.equal(state.useLocalWhisper, true);
   assert.equal(state.meetingUseLocalWhisper, true);
   assert.equal(state.uploadUseLocalWhisper, true);
@@ -250,6 +250,13 @@ test("dictation writes the engine and model for all three transcription contexts
   }
 
   applyLocalSetupSettings(plan(mac({}), { languages: ["ja"] }), switches);
+  state = store.useSettingsStore.getState();
+  assert.equal(state.localTranscriptionProvider, "cohere");
+  assert.equal(state.cohereModel, "cohere-transcribe-2.0-nano");
+  assert.equal(state.meetingLocalTranscriptionProvider, "cohere");
+  assert.equal(state.uploadLocalTranscriptionProvider, "cohere");
+
+  applyLocalSetupSettings(plan(mac({}), { languages: ["nb"] }), switches);
   state = store.useSettingsStore.getState();
   assert.equal(state.localTranscriptionProvider, "whisper");
   assert.equal(state.whisperModel, "small");

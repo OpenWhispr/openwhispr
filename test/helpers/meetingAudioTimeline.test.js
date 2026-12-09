@@ -8,6 +8,7 @@ const { Writable } = require("node:stream");
 const createWatchdog = require("../../src/helpers/meetingSystemAudioWatchdog");
 const createMeetingSystemAudioHandover = require("../../src/helpers/meetingSystemAudioHandover");
 const micGate = require("../../src/helpers/meetingMicGate");
+const { sendMeetingStreamingAudio } = require("../../src/helpers/meetingStreamingProviders");
 const { localBufferEntry } = require("../../src/helpers/meetingLocalChunk");
 
 // Execute the real IPC closures with only their native/network boundaries replaced.
@@ -102,6 +103,7 @@ function harness({ native = true, local = false } = {}) {
     meetingSystemAudioHeard: false,
     dropMeetingMicDiarizationCapture() {},
     ...micGate,
+    sendMeetingStreamingAudio,
     meetingLocalMode: local,
     localBufferEntry,
     meetingLocalBuffers: { mic: [], system: [] },

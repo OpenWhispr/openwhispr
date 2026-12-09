@@ -88,6 +88,13 @@ const BYOK_API_KEYS = [
     storeKey: "assemblyaiApiKey",
   },
   {
+    base: "zoom-scribe",
+    env: "ZOOM_SCRIBE_API_KEY",
+    get: "getZoomScribeKey",
+    save: "saveZoomScribeKey",
+    storeKey: "zoomScribeApiKey",
+  },
+  {
     base: "elevenlabs",
     env: "ELEVENLABS_API_KEY",
     get: "getElevenlabsKey",

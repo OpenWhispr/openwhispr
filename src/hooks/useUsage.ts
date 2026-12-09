@@ -17,6 +17,7 @@ import {
   type StoreBilling,
   type UsageResponse,
   type UsageState,
+  type WorkspaceScope,
 } from "../lib/usageStore";
 
 export interface UseUsageResult {
@@ -55,6 +56,11 @@ export interface UseUsageResult {
   resetAt: string | null;
   /** Cloud meeting transcription this month; `null` while unknown or from an older API. */
   meeting: MeetingUsage | null;
+  /**
+   * The workspace the plan and limits describe (main asks in the active workspace); `null` when
+   * the request named none or the API predates it, and the plan is account-wide.
+   */
+  workspaceScope: WorkspaceScope | null;
   /** Any Stripe action — checkout, switch-plan or portal — is in flight; they share one guard. */
   checkoutLoading: boolean;
   openCheckout: (opts?: {
@@ -319,6 +325,7 @@ export function useUsage(): UseUsageResult | null {
     isApproachingLimit,
     resetAt: data?.resetAt ?? null,
     meeting: data?.meeting ?? null,
+    workspaceScope: data?.workspaceScope ?? null,
     checkoutLoading,
     openCheckout,
     openBillingPortal,

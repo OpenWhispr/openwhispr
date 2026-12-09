@@ -1975,6 +1975,125 @@ test("modifiers still held leave the text on the clipboard without injecting", a
   assert.equal(restoreScheduled, false, "the transcript stays on the clipboard");
 });
 
+// The helper reports before it closes its X display or input devices, which can take
+// hundreds of milliseconds, so the wait settles on the line rather than on exit.
+function loadWithModifierHelper() {
+  const helper = new EventEmitter();
+  helper.stdout = new EventEmitter();
+  helper.stderr = new EventEmitter();
+  helper.exitCode = null;
+  helper.kills = [];
+  helper.kill = (signal) => helper.kills.push(signal);
+  const TestClipboardManager = loadClipboardManager({
+    spawn: () => helper,
+    realModifierWait: true,
+  });
+  const manager = new TestClipboardManager();
+  manager.resolveLinuxFastPasteBinary = () => "/tmp/linux-fast-paste";
+  let result = null;
+  const awaitRelease = () => manager._awaitModifierRelease().then((value) => (result = value));
+  // A setImmediate turn, which the mocked setTimeout doesn't hold back.
+  const settledResult = () => new Promise((resolve) => setImmediate(() => resolve(result)));
+  return { awaitRelease, settledResult, helper };
+}
+
+test("the modifier wait resolves on the helper's line, and still kills a helper that never exits", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { awaitRelease, settledResult, helper } = loadWithModifierHelper();
+
+  awaitRelease();
+  helper.stdout.emit("data", "MODIFIERS released 0\n");
+  assert.deepEqual(await settledResult(), { state: "released", waitedMs: 0 });
+
+  t.mock.timers.tick(2499);
+  assert.deepEqual(helper.kills, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(helper.kills, ["SIGKILL"]);
+});
+
+test("the modifier wait reads a line split across chunks only once it is whole", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { awaitRelease, settledResult, helper } = loadWithModifierHelper();
+
+  awaitRelease();
+  helper.stdout.emit("data", "MODIFIERS released 4");
+  assert.equal(await settledResult(), null, "a partial line could still grow digits");
+
+  helper.stdout.emit("data", "0\n");
+  assert.deepEqual(await settledResult(), { state: "released", waitedMs: 40 });
+});
+
+test("a helper that exits after its line is logged once and never killed", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const debugLogger = require("../../src/helpers/debugLogger");
+  const info = t.mock.method(debugLogger, "info", () => {});
+  const { awaitRelease, settledResult, helper } = loadWithModifierHelper();
+
+  awaitRelease();
+  helper.stdout.emit("data", "MODIFIERS held 1500\n");
+  // exitCode stays null, so only clearing the watchdog on close keeps it from killing.
+  helper.emit("close", 0);
+  assert.deepEqual(await settledResult(), { state: "held", waitedMs: 1500 });
+
+  t.mock.timers.tick(2500);
+  assert.deepEqual(helper.kills, []);
+  assert.equal(
+    info.mock.calls.filter((call) => call.arguments[0] === "Waited for held modifier keys").length,
+    1
+  );
+});
+
+// wl-copy and xclip exit once a forked child owns the selection, and that child keeps
+// every descriptor it inherited. The stand-in does the same, and its child outlives
+// the timeout given here, so a write that waited on an inherited pipe would take
+// seconds, not milliseconds.
+function loadWithForkingClipboardTool(t, name) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `${name}-`));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, name), "#!/bin/sh\n( sleep 5 ) &\nexit 0\n", {
+    mode: 0o755,
+  });
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${dir}${path.delimiter}${previousPath}`;
+  t.after(() => (process.env.PATH = previousPath));
+
+  const TestClipboardManager = loadClipboardManager({
+    spawnSync: (command, args, options) =>
+      childProcess.spawnSync(command, args, { ...options, timeout: 10000 }),
+  });
+  const manager = new TestClipboardManager();
+  manager.commandExists = (command) => command === name;
+  return manager;
+}
+
+function timed(write) {
+  const startedAt = Date.now();
+  const result = write();
+  return { result, elapsedMs: Date.now() - startedAt };
+}
+
+test("a wl-copy write returns once wl-copy exits, not when its forked child does", (t) => {
+  if (process.platform === "win32") return t.skip("needs a POSIX shell");
+  resetClipboard({ text: "" });
+  const manager = loadWithForkingClipboardTool(t, "wl-copy");
+
+  const { result, elapsedMs } = timed(() => manager._writeClipboardWayland("dictated text"));
+
+  assert.equal(result, true);
+  assert.ok(elapsedMs < 2500, `wl-copy took ${elapsedMs} ms, waiting on its child`);
+});
+
+test("an xclip write returns once xclip exits, not when its forked child does", (t) => {
+  if (process.platform !== "linux") return t.skip("the X11 selection writes run on Linux only");
+  const manager = loadWithForkingClipboardTool(t, "xclip");
+
+  const { elapsedMs: primaryMs } = timed(() => manager._writePrimarySelection("dictated text"));
+  const { elapsedMs: clipboardMs } = timed(() => manager._writeClipboardTextAll("dictated text"));
+
+  assert.ok(primaryMs < 2500, `xclip -selection primary took ${primaryMs} ms`);
+  assert.ok(clipboardMs < 2500, `xclip -selection clipboard took ${clipboardMs} ms`);
+});
+
 // Stands in for `command -v` (only `installed` commands exist, and succeed) and for
 // wl-copy, whose status null is a write killed by its timeout.
 function linuxClipboardToolsSpawnSync(

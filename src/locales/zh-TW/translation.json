@@ -166,11 +166,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}，12 個月 × {{price}}",
-      "dueToday": "今日應付"
+      "dueToday": "今日應付",
+      "fullYearMembers": "{{plan}}，{{members}}，12 個月 × {{price}}",
+      "monthMembers": "{{plan}}，{{members}}，每月 {{price}}"
     },
     "renewsYearly": "按年自動續訂。可隨時取消。付款將在瀏覽器中開啟。",
     "renewsMonthly": "按月自動續訂。可隨時取消。付款將在瀏覽器中開啟。",
-    "businessNote": "Business 按工作區席位計費，你將在{{section}}中設定。"
+    "businessNote": "Business 按工作區席位計費，你將在{{section}}中設定。",
+    "workspace": {
+      "title": "升級 {{workspace}}",
+      "justYou": "{{workspace}} 中的每個人都會獲得此方案。目前只有你一人。",
+      "everyone": "{{workspace}} 中的每個人都會獲得此方案：{{members}}。",
+      "askDescription": "只有擁有者和管理員可以升級 {{workspace}}。升級後，每個人都能使用無限雲端聽寫。"
+    }
   },
   "windowControls": {
     "minimize": "最小化",
@@ -1012,6 +1020,9 @@
     },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr 會將詞典中符合條件的詞條傳送給 ElevenLabs。包含這些詞條時，ElevenLabs 會加收 20% 的費用。"
+    },
+    "zoom": {
+      "premiumNote": "English Pro 需要 Zoom Scribe 進階模型權限。"
     }
   },
   "hooks": {
@@ -1547,7 +1558,6 @@
       "description": "外接麥克風可能造成延遲或降低轉錄品質",
       "label": "優先使用內建麥克風"
     },
-    "selectPlaceholder": "選擇麥克風",
     "systemDefault": "系統預設",
     "unknownDevice": "未知裝置",
     "using": "使用中：{{device}}",
@@ -1796,7 +1806,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "自訂",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "聯繫銷售",
           "upgradeCta": "升級至 Enterprise",
           "askOwner": "請 {{name}} 升級您的工作區。"
@@ -2806,7 +2817,24 @@
         "leaveTitle": "離開工作區",
         "leaveDescription": "將自己從此工作區移除。你將失去其 Teamspace 的存取權。",
         "leave": "離開工作區",
-        "leaving": "離開中…"
+        "leaving": "離開中…",
+        "discoveryTitle": "網域探索",
+        "discoverySubtitle": "控制使用相同電子郵件網域的同事是否能探索此工作區並申請加入。",
+        "discoveryDomainLabel": "對 {{domain}} 可見",
+        "discoveryDescription": "任何使用 {{domain}} 電子郵件註冊的使用者都能探索此工作區並申請加入。管理員可在「成員」中審核申請。",
+        "discoveryOtherDomain": "對 {{domain}} 可見",
+        "discoveryOtherDescription": "使用 {{domain}} 電子郵件的同事可以探索此工作區並申請加入。",
+        "discoveryDisable": "停用",
+        "discoveryEnabled": "已開啟網域探索",
+        "discoveryDisabled": "已關閉網域探索",
+        "discoveryDomainRemoved": "已關閉對 {{domain}} 的探索",
+        "discoveryNotAllowed": "只能為你自己已驗證的工作電子郵件網域開啟探索。",
+        "discoverySsoEnforced": "此工作區要求使用 SSO，成員需透過你的身分識別提供者加入。無法開啟網域探索。",
+        "discoveryConflict": "探索設定已變更，請再試一次。",
+        "discoveryTooMany": "一個工作區最多可對 5 個電子郵件網域可見。",
+        "discoveryDefaultWorkspace": "你的個人工作區無法設為可探索。",
+        "discoverySsoRequired": "請使用公司的單一登入（SSO）登入後再變更網域探索設定。",
+        "discoveryDisableDomain": "停用 {{domain}} 的網域探索"
       },
       "members": {
         "description": "已使用 {{count}} / {{seats}} 個席次。",
@@ -3215,32 +3243,41 @@
           "includes": "包含 Free 全部功能，另加",
           "features": {
             "unlimitedCloud": "無限雲端聽寫",
-            "meetingHours": "每月 20 小時雲端會議",
-            "syncDevices": "跨裝置同步",
-            "publicLinks": "筆記公開連結",
-            "apiMcp": "個人 API 與 MCP 存取",
-            "mobileApp": "行動應用程式"
+            "meetingHours": "每月 20 小時雲端會議轉錄",
+            "connectors": "Gmail、Slack、Linear 和 GitHub 連接器",
+            "apiMcp": "個人 API、MCP 和遠端 CLI",
+            "emailSupport": "電子郵件支援"
           }
         },
         "business": {
           "includes": "包含 Pro 全部功能，另加",
           "features": {
             "unlimitedMeetings": "無限雲端會議轉錄",
-            "workspaceRoles": "工作區角色與成員",
-            "assistantMode": "助理模式",
-            "chatOverData": "與您的資料對話",
+            "salesforce": "Salesforce 整合",
+            "workspaceApi": "工作區 API 存取",
+            "sharedDictionary": "共用字典和片段",
+            "groupsPolicies": "群組和工作區政策",
+            "hipaaBaa": "為你的工作區簽署 BAA，符合 HIPAA",
             "prioritySupport": "優先支援"
           }
         },
         "enterprise": {
           "includes": "包含 Business 全部功能，另加",
           "features": {
-            "managedCredits": "託管 API 額度",
-            "ssoCompliance": "SSO 與合規",
-            "adminControls": "管理控制與政策",
-            "dedicatedSupport": "專屬支援"
+            "ssoScim": "SSO 和 SCIM 佈建",
+            "auditMdm": "稽核記錄和受管部署（MDM）",
+            "orgHipaa": "全組織簽署 BAA，符合 HIPAA",
+            "adminControls": "共用和 API 存取的管理控制",
+            "modelControls": "模型控制，包括僅限本機",
+            "hostedModels": "託管於 Azure、Bedrock 或 Vertex 的模型",
+            "retention": "全組織資料保留和自動刪除",
+            "analyticsSupport": "使用分析和專屬支援",
+            "freeAdminSeats": "IT 管理員免費席位"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / 成員 / 月",
+        "pricePerMemberYearly": "{{price}} / 成員 / 月，按年計費",
+        "forWorkspace": "{{workspace}}：每月 {{amount}}"
       },
       "personal": {
         "blocks": {
@@ -3480,6 +3517,65 @@
           "paidSeat": "付費席位",
           "noPaidSeat": "無付費席位"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "本機聽寫，永久免費",
+          "pro": "無限雲端聽寫",
+          "business": "無限會議轉錄",
+          "enterprise": "SSO 與管理控制"
+        },
+        "everyone": "{{workspace}} 中的每個人都享有 {{plan}}。",
+        "everyoneJustYou": "{{workspace}} 中的每個人都享有 {{plan}}。目前只有你一人。",
+        "yourPlan": {
+          "own": "你透過自己的方案享有 {{plan}}。",
+          "workspace": "你透過 {{workspace}} 享有 {{plan}}。"
+        },
+        "billedToYou": "由你付費",
+        "billedByAppStore": "由你透過 App Store 付費",
+        "billedByPlayStore": "由你透過 Google Play 付費",
+        "billedByStore": "由你透過手機的應用程式商店付費",
+        "perMonth": "每月 {{amount}}",
+        "perYear": "每年 {{amount}}",
+        "memberCount_one": "{{count}} 位成員",
+        "memberCount_other": "{{count}} 位成員",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "{{date}} 續訂",
+        "managedBy": "{{workspace}} 的帳單由 {{owner}} 管理。",
+        "actions": {
+          "upgrade": "升級",
+          "askOwner": "請 {{owner}} 升級",
+          "changePlan": "變更方案"
+        },
+        "banners": {
+          "weeklyLimitBody": "每天的字數只計入 7 天。立即升級，享受無限雲端聽寫。",
+          "weeklyLimitAskBody": "{{workspace}} 目前為 {{plan}}。升級後，每個人都能享受無限雲端聽寫。",
+          "paymentFailedBody": "請更新付款方式，讓 {{workspace}} 中的每個人繼續使用 {{plan}}。",
+          "memberPaymentFailedTitle": "{{workspace}} 的付款未成功",
+          "memberPaymentFailedBody": "重試付款期間，每個人仍可使用 {{plan}}。",
+          "endingBody": "屆時 {{workspace}} 中的每個人都將轉為免費方案。"
+        },
+        "ask": {
+          "subject": "升級 {{workspace}}？",
+          "body": "{{owner}}，你好：\n\n能否在 OpenWhispr 中升級 {{workspace}}？升級後每個人都能使用無限雲端聽寫。可在「設定」的「方案與帳單」中操作。",
+          "failed": "無法開啟你的郵件應用程式。請寄信至 {{email}} 提出請求。"
+        },
+        "errors": {
+          "subscriptionActive": "此工作區已有方案。請在「方案與帳單」中變更。"
+        }
+      },
+      "changePlan": {
+        "title": "變更 {{workspace}} 的方案",
+        "description": "工作區中的所有人會一起變更。",
+        "current": "目前方案",
+        "newBill": "{{plan}}，{{members}}",
+        "prorated": "本週期剩餘時間按比例計費",
+        "credit": "本週期剩餘時間的折抵額",
+        "note": "將計入 {{date}} 的下一張帳單。",
+        "noteUndated": "將計入下一張帳單。",
+        "confirm": "切換到 {{plan}}",
+        "done": "{{workspace}} 現已使用 {{plan}}。",
+        "previewFailed": "無法載入新價格。"
       }
     }
   },
@@ -3491,6 +3587,7 @@
     "descriptions": {
       "cohere": {
         "cohere_transcribe_2_0_nano": "快速輕量的多語言本地語音辨識，支援自動語言偵測（14 種語言，450M）",
+        "cohere_transcribe_2_0": "高精度多語言本地語音辨識，支援自動語言偵測與語碼轉換（14 種語言，2B）",
         "cohere_transcribe_03_2026": "最準確的本地語音辨識(平均 WER 5.42%,支援 14 種語言)。不支援自動語言偵測"
       },
       "parakeet": {
@@ -3499,7 +3596,8 @@
         "nemotron_speech_streaming_en_0_6b": "NVIDIA Nemotron 英語串流語音辨識",
         "nemotron_3_5_asr_streaming_0_6b": "NVIDIA Nemotron 多語言串流語音辨識，自動語言偵測（15 種語言）",
         "orukeet": "針對多語言語音辨識微調的 Parakeet",
-        "parakeet_tdt_110m_en": "適用於低階裝置的輕量英語 ASR，含標點"
+        "parakeet_tdt_110m_en": "適用於低階裝置的輕量英語 ASR，含標點",
+        "ribbon_1": "OpenWhispr 快速 25 種語言語音模型，專為聽寫與口述程式碼訓練"
       },
       "whisper": {
         "tiny": "最快速，品質較低",
@@ -3513,6 +3611,7 @@
       },
       "transcription": {
         "openai_gpt_transcribe": "最新、最準確的轉錄",
+        "openai_gpt_live_transcribe": "用於聽寫的即時轉錄",
         "openai_gpt_4o_mini_transcribe": "快速且準確的轉錄",
         "openai_gpt_4o_transcribe": "最高準確度的轉錄",
         "openai_whisper_1": "原始 Whisper 模型",
@@ -3546,7 +3645,10 @@
         "openrouter_elevenlabs_scribe_v2": "ElevenLabs 的精準轉錄，支援 90 多種語言",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "Mistral 的大型多語言轉錄模型",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "NVIDIA 的低成本轉錄，支援歐洲語言",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA 成本最低的多語言轉錄"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA 成本最低的多語言轉錄",
+        "zoom_scribe_multilingual": "支援 10 種語言的即時與檔案轉寫，可自動偵測語言",
+        "zoom_scribe_single_language": "指定語種的即時和檔案轉寫",
+        "zoom_scribe_en_pro": "英文最高精度，需要 Zoom Scribe 進階模型權限。"
       },
       "cloud": {
         "openai_gpt_5_2": "強大的推理模型",
@@ -4643,7 +4745,53 @@
         "signoffTrigger": "簽名",
         "signoffText": "祝好，Alex · alex@example.com"
       },
-      "addPlaceholder": "新增觸發詞——「我的行事曆連結」「簽名」"
+      "addPlaceholder": "新增觸發詞——「我的行事曆連結」「簽名」",
+      "whenISay": "當我說出",
+      "insertTextLabel": "插入文字",
+      "slashHint": "輸入 / 插入變數",
+      "previewLabel": "即時預覽",
+      "variablesCount_other": "{{count}} 個變數",
+      "variables": {
+        "buttonLabel": "變數",
+        "insertButton": "插入變數",
+        "searchPlaceholder": "搜尋變數…",
+        "noResults": "找不到符合的變數",
+        "emptyClipboard": "剪貼簿是空的",
+        "signInToFill": "登入後自動填入",
+        "categories": {
+          "context": "情境",
+          "datetime": "日期與時間",
+          "profile": "個人檔案"
+        },
+        "items": {
+          "clipboard": "剪貼簿",
+          "date": "今天日期",
+          "date_iso": "ISO 日期",
+          "date_long": "完整日期",
+          "time": "目前時間",
+          "datetime": "日期與時間",
+          "weekday": "星期幾",
+          "timezone": "時區",
+          "name": "你的姓名",
+          "first_name": "名字",
+          "email": "你的電子郵件"
+        }
+      },
+      "presets": {
+        "label": "試試預設",
+        "signoffLabel": "郵件結尾",
+        "signoffTrigger": "郵件結尾",
+        "signoffGreeting": "祝好，",
+        "referralLabel": "推薦連結",
+        "referralTrigger": "分享 OpenWhispr",
+        "referralReplacement": "試試 OpenWhispr — 透過我的連結可免費獲得一個月：{{link}}",
+        "quickLinkLabel": "快速連結",
+        "quickLinkTrigger": "分享連結",
+        "quickLinkPrefix": "看看這個："
+      },
+      "search": "搜尋片段",
+      "searchPlaceholder": "搜尋片段…",
+      "variablesCount_one": "{{count}} 個變數"
     },
     "emptyTitle": "將詞語加入字典",
     "emptyDescription": "新增希望{{agentName}}始終辨識正確的詞：名字、工具、縮寫。",
@@ -6755,7 +6903,8 @@
       "workspaces": "工作區",
       "add": "新增工作區",
       "invitePeople": "邀請成員",
-      "unavailable": "工作區暫時無法使用。"
+      "unavailable": "工作區暫時無法使用。",
+      "join": "加入工作區"
     },
     "create": {
       "title": "建立工作區",
@@ -6764,7 +6913,10 @@
       "namePlaceholder": "Acme Corp",
       "submit": "建立工作區",
       "submitting": "建立中…",
-      "errorTitle": "無法建立工作區"
+      "errorTitle": "無法建立工作區",
+      "discoverableLabel": "允許任何使用 {{domain}} 電子郵件的人探索此工作區",
+      "discoverableHint": "同事可以申請加入，每筆申請都須由管理員核准。",
+      "discoverableRefused": "工作區已以私密方式建立。網域探索僅適用於已驗證的公司電子郵件網域。"
     },
     "created": {
       "title": "工作區已建立",
@@ -6846,13 +6998,16 @@
         "requestFailed": "無法邀請 {{email}}。請檢查你的網路連線後再試。",
         "refused": "無法邀請 {{email}}：{{reason}}"
       },
-      "sending": "正在邀請…"
+      "sending": "正在邀請…",
+      "memberCost": "接受邀請後帳單將增加 {{members}} · 預計按比例收取 {{amount}}。",
+      "memberCostUnpriced": "接受邀請後帳單將增加 {{members}}。"
     },
     "join": {
       "title": "加入你的團隊",
-      "domainTitle": "你的團隊已在 OpenWhispr",
-      "description": "這些工作區中有與你相同電子郵件網域的成員。",
+      "domainTitle": "{{domain}} 的工作區",
+      "description": "管理員已將這些工作區設為對 {{domain}} 可見。申請加入後，管理員會審核你的請求。",
       "invitedDescription": "有人邀請你加入一個工作區。",
+      "mixedDescription": "有人邀請你加入一個工作區。管理員也將其他工作區設為對 {{domain}} 可見：申請加入後，管理員會審核你的請求。",
       "invitedBy": "{{inviter}} 邀請你擔任{{role}}",
       "memberCount_one": "{{count}} 位成員",
       "memberCount_other": "{{count}} 位成員",
@@ -6865,7 +7020,8 @@
       "notNow": "暫不",
       "successTitle": "已加入",
       "successDescription": "你現在是 {{workspace}} 的成員。",
-      "errorTitle": "無法加入"
+      "errorTitle": "無法加入",
+      "descriptionFallback": "管理員已將這些工作區設為對你的電子郵件網域可見。申請加入後，管理員會審核你的請求。"
     },
     "accept": {
       "title": "加入工作區",
@@ -7130,7 +7286,8 @@
     "details": {
       "provider": "服務商",
       "requestId": "請求 ID"
-    }
+    },
+    "modelUnavailable": "目前帳號無法使用 {{provider}} 的「{{model}}」，可能需要進階模型權限。"
   },
   "toneStyle": {
     "title": "語氣與風格",

@@ -15,6 +15,11 @@ const MOCKS = {
     export const useTranslation = () => ({ t, i18n: { language: "en", dir: () => "ltr" } });
     export const initReactI18next = { type: "3rdParty", init() {} };
   `,
+  "/hooks/useAuth": `
+    export function useAuth() {
+      return { isSignedIn: false, user: null };
+    }
+  `,
   "/ui/dialog": `
     import { createElement } from "react";
     const Pass = ({ children }) => createElement("div", null, children);
@@ -24,6 +29,25 @@ const MOCKS = {
     export const DialogTitle = Pass;
     export const DialogDescription = Pass;
     export const DialogFooter = Pass;
+  `,
+  "/ui/popover": `
+    import { cloneElement, createContext, createElement, useContext } from "react";
+    const Ctx = createContext({ open: false, onOpenChange: () => {} });
+    export const Popover = ({ open, onOpenChange, children }) =>
+      createElement(Ctx.Provider, { value: { open, onOpenChange } }, children);
+    export const PopoverTrigger = ({ children }) => {
+      const { open, onOpenChange } = useContext(Ctx);
+      return cloneElement(children, {
+        onClick: (event) => {
+          children.props.onClick?.(event);
+          onOpenChange?.(!open);
+        },
+      });
+    };
+    export const PopoverContent = ({ children }) => {
+      const { open } = useContext(Ctx);
+      return open ? createElement("div", { "data-popover": "" }, children) : null;
+    };
   `,
   // A save starts a cloud sync; signed out of the cloud here, it has nothing to do.
   "/services/SyncService.js": `
@@ -113,7 +137,7 @@ async function renderSnippets(t) {
   const { createRoot } = require("react-dom/client");
   root = createRoot(container);
   await React.act(async () => root.render(React.createElement(SnippetsView)));
-  return { container, main, settings, store: settings.useSettingsStore };
+  return { container, main, settings, store: settings.useSettingsStore, root, SnippetsView };
 }
 
 const domEvent = (type, extra = {}) => ({
@@ -173,25 +197,26 @@ test("an edit opened as A never overwrites B's snippet with the same trigger", a
 });
 
 test("a new snippet drafted as A isn't added to B's list", async (t) => {
-  const { container, main, store } = await renderSnippets(t);
+  const { container, main, store, root, SnippetsView } = await renderSnippets(t);
+  await React.act(async () => root.render(React.createElement(SnippetsView, { createRequest: 1 })));
+  const dialog = findElement(container, (node) => node.getAttribute?.("data-dialog") === "");
+  assert.ok(dialog, "the new snippet dialog is open");
   const triggerInput = findElement(
-    container,
-    (node) =>
-      node.tagName === "INPUT" &&
-      node.getAttribute("placeholder") === "dictionary.snippets.addPlaceholder"
+    dialog,
+    (node) => node.tagName === "INPUT" && node.getAttribute("id") === "snippet-trigger"
   );
   await type(triggerInput, "sig");
-  await React.act(async () => triggerInput.dispatchEvent(domEvent("keydown", { key: "Enter" })));
-  await type(byTag(container, "TEXTAREA"), "Best, A");
-  const createButton = findElement(
-    container,
-    (node) => node.tagName === "BUTTON" && node.textContent === "dictionary.snippets.create"
-  );
-  const staleCreate = reactProps(createButton).onClick;
+  await type(byTag(dialog, "TEXTAREA"), "Best, A");
+  const form = byTag(dialog, "FORM");
+  const staleSubmit = reactProps(form).onSubmit;
 
   await React.act(async () => main.rescope(store, "account-b"));
-  assert.equal(byTag(container, "TEXTAREA"), null, "the draft panel is gone");
-  await React.act(async () => staleCreate(domEvent("click")));
+  assert.equal(
+    findElement(container, (node) => node.getAttribute?.("data-dialog") === ""),
+    null,
+    "the draft dialog is gone"
+  );
+  await React.act(async () => staleSubmit(domEvent("submit")));
   await flush();
 
   assert.deepEqual(main.snippetSaves, []);
@@ -227,7 +252,18 @@ test("a variable chip inserts its placeholder at the caret and is saved as typed
   textarea.setSelectionRange("A's".length, "A's".length);
 
   await click(
-    findElement(form, (node) => node.tagName === "BUTTON" && node.textContent === "{{date}}")
+    findElement(
+      form,
+      (node) =>
+        node.tagName === "BUTTON" &&
+        node.getAttribute("aria-label") === "dictionary.snippets.variables.insertButton"
+    )
+  );
+  await click(
+    findElement(
+      form,
+      (node) => node.tagName === "BUTTON" && node.getAttribute("data-snippet-variable") === "date"
+    )
   );
   await flush();
   assert.equal(textarea.selectionStart, "A's{{date}}".length, "the caret follows the placeholder");

@@ -174,7 +174,7 @@ export function ContainerOverview({
 
   if (loadFailed || !isLoaded) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-sm text-muted-foreground">
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-sm text-secondary">
         <p>{t(loadFailed ? "common.error" : "common.loading")}</p>
         {loadFailed && (
           <button
@@ -188,7 +188,7 @@ export function ContainerOverview({
                 setReloadKey((value) => value + 1);
               }
             }}
-            className="text-primary hover:underline focus-visible:underline"
+            className="text-brand-solid hover:underline focus-visible:underline"
           >
             {t("common.retry")}
           </button>
@@ -221,25 +221,23 @@ export function ContainerOverview({
           <div className={cn(PAGE_HERO_ICON_TILE_CLASS, "mb-1")}>
             <ContainerIcon space={space} folder={folder} size={20} />
           </div>
-          <h1 className="text-xl font-semibold text-foreground tracking-tight">
+          <h1 className="text-xl font-semibold text-primary tracking-tight">
             {folder
               ? defaultFolderDisplayName(folder, t)
               : space.kind === "private"
                 ? t("meetingNotification.folders.private")
                 : space.name}
           </h1>
-          <p className="text-[13px] text-foreground/50 dark:text-foreground/45">
+          <p className="text-[13px] text-primary/50 dark:text-primary/45">
             {t(`notes.overview.subtitle.${space.kind === "team" ? "team" : "private"}`)}
           </p>
-          <p className="text-xs text-foreground/45 dark:text-foreground/45">
-            {metaParts.join(" · ")}
-          </p>
+          <p className="text-xs text-primary/45">{metaParts.join(" · ")}</p>
           <div className="mt-1 flex items-center gap-2">
             {/* The empty state keeps its own focal create CTA in the list. */}
             {hasNotes && (
               <button
                 onClick={onNewNote}
-                className="inline-flex items-center gap-1.5 px-3 h-7 rounded-md border border-border/70 dark:border-white/10 text-xs font-medium text-foreground/60 hover:text-foreground/85 hover:border-border/70 hover:bg-foreground/3 dark:hover:bg-white/3 transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-ring/30"
+                className="inline-flex items-center gap-1.5 px-3 h-7 rounded-md border border-default/70 text-xs font-medium text-primary/60 hover:text-primary/85 hover:border-default/70 hover:bg-text-primary/3 transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/30"
               >
                 <Plus size={12} />
                 {t("notes.list.newNote")}
@@ -248,7 +246,7 @@ export function ContainerOverview({
             {canInvite && (
               <button
                 onClick={() => setShowInviteDialog(true)}
-                className="inline-flex items-center gap-1.5 px-3 h-7 rounded-md border border-border/70 dark:border-white/10 text-xs font-medium text-foreground/60 hover:text-foreground/85 hover:border-border/70 hover:bg-foreground/3 dark:hover:bg-white/3 transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-ring/30"
+                className="inline-flex items-center gap-1.5 px-3 h-7 rounded-md border border-default/70 text-xs font-medium text-primary/60 hover:text-primary/85 hover:border-default/70 hover:bg-text-primary/3 transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/30"
               >
                 <UserPlus size={12} />
                 {t("notes.overview.invite")}
@@ -260,21 +258,21 @@ export function ContainerOverview({
         {hasNotes && <OverviewExplainerBanner kind={space.kind === "team" ? "team" : "private"} />}
         {hasNotes && askSection}
         {subfolders.length > 0 && (
-          <div className={hasNotes ? "border-t border-border/70 dark:border-white/10" : ""}>
-            <div className="pt-4 pb-1 text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider select-none">
+          <div className={hasNotes ? "border-t border-default/70" : ""}>
+            <div className="pt-4 pb-1 text-[10px] font-semibold text-secondary/70 uppercase tracking-wider select-none">
               {t("notes.overview.subfolders")}
             </div>
             {subfolders.map((subfolder) => (
               <button
                 key={subfolder.id}
                 onClick={() => navigateToContainer(subfolder.space_id, subfolder.id)}
-                className="w-full flex items-center gap-3 px-2 py-2 -mx-2 rounded-md text-start hover:bg-foreground/4 dark:hover:bg-white/4 transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-ring/30"
+                className="w-full flex items-center gap-3 px-2 py-2 -mx-2 rounded-md text-start hover:bg-text-primary/4 transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/30"
               >
                 <ContainerIcon space={space} folder={subfolder} />
-                <span dir="auto" className="text-[13px] text-foreground/85 truncate flex-1">
+                <span dir="auto" className="text-[13px] text-primary/85 truncate flex-1">
                   {defaultFolderDisplayName(subfolder, t)}
                 </span>
-                <span className="text-[11px] text-foreground/45 dark:text-foreground/45 shrink-0 tabular-nums">
+                <span className="text-[11px] text-primary/45 shrink-0 tabular-nums">
                   {t("notes.spaces.noteCount", { count: folderCounts[subfolder.id] ?? 0 })}
                 </span>
               </button>
@@ -282,7 +280,7 @@ export function ContainerOverview({
           </div>
         )}
         {(notes.length > 0 || !hasNotes) && (
-          <div className={notes.length > 0 ? "border-t border-border/70 dark:border-white/10" : ""}>
+          <div className={notes.length > 0 ? "border-t border-default/70" : ""}>
             <OverviewNoteList
               notes={notes}
               space={space}

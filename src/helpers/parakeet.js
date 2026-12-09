@@ -277,8 +277,9 @@ class ParakeetManager {
       };
     }
 
+    const cohereOnnxSupported = Boolean(this.serverManager?.cohereOnnxServer?.isAvailable());
     if (!binaryPath) {
-      return { installed: false, working: false, supported: true };
+      return { installed: false, working: false, supported: true, cohereOnnxSupported };
     }
 
     const runtimes = { offline: Boolean(offlinePath), online: Boolean(onlinePath) };
@@ -291,6 +292,7 @@ class ParakeetManager {
       installed: true,
       working: runtimes.offline || runtimes.online,
       supported: true,
+      cohereOnnxSupported,
       runtimes,
       path: binaryPath,
     };
@@ -322,7 +324,7 @@ class ParakeetManager {
   }
 
   async stopServer() {
-    await this.serverManager.stopServer();
+    await this.serverManager?.stopServer?.();
   }
 
   getServerStatus() {
@@ -395,7 +397,7 @@ class ParakeetManager {
     if (!serverAvailable) {
       throw new Error(
         getModelType(model) === "cohere-transcribe-v2"
-          ? "Cohere Transcribe 2 Nano requires ONNX Runtime, which is unavailable on this architecture."
+          ? "Cohere Transcribe 2 requires ONNX Runtime, which is unavailable on this architecture."
           : "sherpa-onnx binary not found. Please ensure the app is installed correctly."
       );
     }
@@ -515,7 +517,7 @@ class ParakeetManager {
       !this.serverManager.cohereOnnxServer.isAvailable()
     ) {
       throw new Error(
-        "Cohere Transcribe 2 Nano requires ONNX Runtime, which is unavailable on this architecture."
+        "Cohere Transcribe 2 requires ONNX Runtime, which is unavailable on this architecture."
       );
     }
 
@@ -686,7 +688,7 @@ class ParakeetManager {
       }
 
       // Optional provenance: one request after a fresh install, never on model load.
-      // Hugging Face counts this JSON request for NeMo repositories.
+      // Hugging Face counts this JSON request (config.json by default, or any JSON for NeMo).
       if (!archiveReady && !signal.aborted && modelConfig.manifestUrl) {
         this._saveModelManifest(modelConfig, modelPath).catch((error) => {
           debugLogger.debug("Optional model manifest unavailable", {
@@ -802,6 +804,17 @@ class ParakeetManager {
         });
       }
 
+      // Optional provenance: one request after a fresh install, never on model load.
+      const modelConfig = getParakeetModelConfig(modelName);
+      if (!signal.aborted && spec.manifestArtifact && modelConfig?.manifestUrl) {
+        this._saveModelManifest(modelConfig, modelPath, spec).catch((error) => {
+          debugLogger.debug("Optional model manifest unavailable", {
+            modelName,
+            error: error.message,
+          });
+        });
+      }
+
       rememberInstalledModel("parakeetModels", "", modelName);
       return {
         model: modelName,
@@ -839,7 +852,7 @@ class ParakeetManager {
     }
   }
 
-  async _saveModelManifest(modelConfig, modelPath) {
+  async _saveModelManifest(modelConfig, modelPath, coreMlSpec = null) {
     const manifest = await fetchJson(modelConfig.manifestUrl, {
       // Keep the default session's cookies off a third-party host, and make sure
       // the request reaches the network — a cache hit would not be counted.
@@ -847,13 +860,22 @@ class ParakeetManager {
       cache: "no-store",
       signal: AbortSignal.timeout(3000),
     });
+    const entry = coreMlSpec
+      ? manifest?.artifacts?.coreml?.[coreMlSpec.manifestArtifact]
+      : manifest;
+    const expectedArchive = path.posix.basename(
+      new URL(coreMlSpec ? coreMlSpec.archiveUrl : modelConfig.url).pathname
+    );
+    const expectedExtractDir = coreMlSpec ? coreMlSpec.archiveRoot : modelConfig.extractDir;
+    const expectedBytes = coreMlSpec ? coreMlSpec.expectedSizeBytes : modelConfig.expectedSizeBytes;
     if (
-      manifest?.archive !== path.posix.basename(new URL(modelConfig.url).pathname) ||
-      manifest.extract_dir !== modelConfig.extractDir ||
+      entry?.archive !== expectedArchive ||
+      entry.extract_dir !== expectedExtractDir ||
       // Only `expectedSizeBytes` is the archive's true size; `sizeMb` describes the
       // extracted model, so a model without it simply skips this comparison.
-      (modelConfig.expectedSizeBytes && manifest.archive_bytes !== modelConfig.expectedSizeBytes) ||
-      !/^[a-f0-9]{64}$/.test(manifest.archive_sha256)
+      (expectedBytes && entry.archive_bytes !== expectedBytes) ||
+      !/^[a-f0-9]{64}$/.test(entry.archive_sha256) ||
+      (coreMlSpec?.sha256 && entry.archive_sha256 !== coreMlSpec.sha256)
     ) {
       throw new Error("Manifest does not match the installed model");
     }
@@ -1014,6 +1036,15 @@ class ParakeetManager {
 
   async deleteParakeetModel(modelName) {
     const modelPath = this.getModelPath(modelName);
+    for (const server of [
+      this.serverManager?.cohereOnnxServer,
+      this.serverManager?.wsServer,
+      this.serverManager?.coreMlServer,
+    ]) {
+      if (server && (server.modelName === modelName || server.starting?.modelName === modelName)) {
+        await server.stop();
+      }
+    }
 
     if (fs.existsSync(modelPath)) {
       try {
@@ -1046,6 +1077,7 @@ class ParakeetManager {
     let failed = false;
 
     try {
+      await this.stopServer();
       if (!fs.existsSync(modelsDir)) {
         return { success: true, deleted_count: 0, freed_bytes: 0, freed_mb: 0 };
       }

@@ -182,7 +182,7 @@ test("extractArchive falls back to PowerShell when Windows tar rejects a zip arc
         args: [
           "-NoProfile",
           "-Command",
-          "Expand-Archive -Force -LiteralPath 'C:\\cache\\binary.zip' -DestinationPath 'C:\\cache\\extract'",
+          "Expand-Archive -Force -LiteralPath 'C:\\cache\\binary.zip' -DestinationPath 'C:\\cache\\extract' -ErrorAction Stop",
         ],
       },
     ]);
@@ -219,7 +219,7 @@ test("extractArchive PowerShell fallback quotes apostrophe paths safely", async 
     assert.deepEqual(execCalls[0].args, [
       "-NoProfile",
       "-Command",
-      "Expand-Archive -Force -LiteralPath 'C:\\Users\\O''Brien\\cache\\binary.zip' -DestinationPath 'C:\\Users\\O''Brien\\cache\\extract'",
+      "Expand-Archive -Force -LiteralPath 'C:\\Users\\O''Brien\\cache\\binary.zip' -DestinationPath 'C:\\Users\\O''Brien\\cache\\extract' -ErrorAction Stop",
     ]);
   } finally {
     cp.execFile = originalExecFile;
@@ -248,6 +248,54 @@ test(
       const content = fs.readFileSync(path.join(dest, "test-file.txt"), "utf8");
       assert.equal(content.trim(), "hello from test");
     } finally {
+      delete require.cache[downloadUtilsPath];
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
+  "extractArchive PowerShell fallback rejects when Expand-Archive fails",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const tmp = makeTmpDir();
+    const zipPath = writeZip(tmp, "corrupt.zip", Buffer.from("not a zip file"));
+    const dest = path.join(tmp, "out");
+    fs.mkdirSync(dest);
+
+    // A PowerShell 7 PSModulePath makes Windows PowerShell 5.1 load the wrong
+    // Archive module, which fails for a different reason. That failure would make the
+    // old code reject too, so clear it: 5.1 then runs its inbox Expand-Archive, whose
+    // corrupt-zip error only fails the process with -ErrorAction Stop.
+    const originalPSModulePath = process.env.PSModulePath;
+
+    try {
+      delete process.env.PSModulePath;
+
+      const { extractArchive } = freshRequire({
+        runSystemTar: async () => {
+          throw new Error("tar extraction timed out");
+        },
+      });
+
+      await assert.rejects(
+        () => extractArchive(zipPath, dest),
+        (error) => {
+          assert.match(error.message, /^Zip extraction failed: /);
+          // The first line echoes the command; the rest is PowerShell's stderr. Rule out
+          // failures to start PowerShell or load Expand-Archive, which also reject. Error
+          // IDs are checked because the messages around them are localized.
+          const stderr = error.message.split("\n").slice(1).join("\n");
+          assert.ok(stderr.trim(), "expected PowerShell to report the extraction error");
+          assert.doesNotMatch(
+            error.message,
+            /\bENOENT\b|CommandNotFoundException|CouldNotAutoloadMatchingModule|Modules_ModuleNotFound|is not recognized|could not be loaded/
+          );
+          return true;
+        }
+      );
+    } finally {
+      if (originalPSModulePath !== undefined) process.env.PSModulePath = originalPSModulePath;
       delete require.cache[downloadUtilsPath];
       fs.rmSync(tmp, { recursive: true, force: true });
     }
