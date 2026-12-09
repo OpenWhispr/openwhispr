@@ -1,6 +1,7 @@
 import {
   PARAKEET_V3_LANGUAGES,
   localModelCoversLanguages,
+  localModelTakesPick,
   preferredEngineForLanguages,
   selectLocalEngine,
   type LocalEngineAvailability,
@@ -146,6 +147,25 @@ describe('localModelCoversLanguages', () => {
   });
 });
 
+describe('localModelTakesPick', () => {
+  it('takes what the model covers', () => {
+    expect(localModelTakesPick('parakeet-v2', ['en'])).toBe(true);
+    expect(localModelTakesPick('parakeet-v3', ['fr', 'de'])).toBe(true);
+    expect(localModelTakesPick('whisper-base', [])).toBe(true);
+  });
+
+  it('lets Parakeet v3 take auto-detect, but not v2', () => {
+    expect(localModelTakesPick('parakeet-v3', [])).toBe(true);
+    expect(localModelTakesPick('parakeet-v3', ['auto'])).toBe(true);
+    expect(localModelTakesPick('parakeet-v2', [])).toBe(false);
+  });
+
+  it('still refuses a language outside the model', () => {
+    expect(localModelTakesPick('parakeet-v3', ['he'])).toBe(false);
+    expect(localModelTakesPick('parakeet-v2', ['fr'])).toBe(false);
+  });
+});
+
 describe('selectLocalEngine with a picked model', () => {
   it('uses a downloaded model that covers the languages over the automatic choice', () => {
     expect(selectLocalEngine(['fr'], all(), 'whisper-base')).toEqual({ engine: 'whisper' });
@@ -153,6 +173,23 @@ describe('selectLocalEngine with a picked model', () => {
       engine: 'parakeet',
       version: 'v3',
     });
+  });
+
+  // The keyboard runs Parakeet only, so resolving this to Whisper handed every take to the app.
+  it('keeps a picked Parakeet v3 on auto-detect while Whisper base is downloaded', () => {
+    expect(selectLocalEngine([], all(), 'parakeet-v3')).toEqual({
+      engine: 'parakeet',
+      version: 'v3',
+    });
+    expect(selectLocalEngine(['auto'], all(), 'parakeet-v3')).toEqual({
+      engine: 'parakeet',
+      version: 'v3',
+    });
+  });
+
+  it('leaves auto-detect to Whisper for Automatic and for a picked Parakeet v2', () => {
+    expect(selectLocalEngine([], all())).toEqual({ engine: 'whisper' });
+    expect(selectLocalEngine([], all(), 'parakeet-v2')).toEqual({ engine: 'whisper' });
   });
 
   it('falls back to the automatic choice when the picked model is not downloaded', () => {

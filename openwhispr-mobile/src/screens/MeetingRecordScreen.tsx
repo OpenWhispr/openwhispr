@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import { Alert, TextInput, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useHeaderHeight } from 'expo-router/react-navigation';
+import { useHeaderHeight, useNavigation } from 'expo-router/react-navigation';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { Button } from '@/components/ui/Button';
@@ -22,14 +22,20 @@ import type { GoogleCalendarEvent } from '@/data/calendarTypes';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { useSuperwallGate } from '@/hooks/useSuperwallGate';
 import { canRunCloudMeeting } from '@/lib/accountAccess';
-import { buildCalendarMeetingContext } from '@/lib/calendar/meetingContext';
+import { alertMeetingStartFailed } from '@/lib/alerts';
+import { MEETING_NOTE_UNAVAILABLE } from '@/lib/notes/meetingNote';
+import {
+  buildCalendarMeetingContext,
+  getSpeakerCountSuggestion,
+  parseCalendarParticipants,
+} from '@/lib/calendar/meetingContext';
 import { getMeetingCalendarEventSuggestions } from '@/lib/calendar/meetingSuggestions';
 import { Sentry } from '@/lib/sentry';
 import { formatClock, type MeetingSessionPhase } from '@/lib/notes/meetingCapture';
 import { SUPERWALL_PLACEMENTS } from '@/lib/superwall';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useGoogleCalendarStore } from '@/store/useGoogleCalendarStore';
-import { useNotesStore } from '@/store/useNotesStore';
+import { meetingNoteBlockedByPrivateMode, useNotesStore } from '@/store/useNotesStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 
 // What the screen walks through before a meeting exists; once one does, the session's phase wins.
@@ -41,6 +47,11 @@ type Phase = PreStartPhase | 'starting' | Exclude<MeetingSessionPhase, 'idle'>;
  * shows it. Leaving the screen (Back, a tab switch) never stops the meeting; only Stop does.
  */
 export const MeetingRecordScreen = (): React.JSX.Element => {
+  const revision = useGoogleCalendarStore((s) => s.accountRevision);
+  return <MeetingRecord key={revision} revision={revision} />;
+};
+
+const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element => {
   const session = useMeetingSession();
   // Callbacks that resolve later (a download, the paywall) must start with the current session.
   const sessionRef = useRef<MeetingSession>(session);
@@ -49,6 +60,8 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
   const [count, setCount] = useState<number | undefined>(undefined);
   const [calendarEvents, setCalendarEvents] = useState<GoogleCalendarEvent[]>([]);
   const [selectedCalendarEventId, setSelectedCalendarEventId] = useState<number | null>(null);
+  // Tracks a calendar note created from the picker so retrying after an empty stop reuses it.
+  const lastCalendarNoteRef = useRef<{ eventId: number; noteId: number } | null>(null);
   // A download or paywall that resolves after the user has left must not start a meeting.
   const mountedRef = useRef(true);
   const gateAbortRef = useRef<AbortController | null>(null);
@@ -84,6 +97,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
         ? 'starting'
         : localPhase;
 
+  const navigation = useNavigation();
   const headerHeight = useHeaderHeight();
   const insets = useSafeAreaInsets();
   // Only the recording phase has a notes field to keep above the keyboard.
@@ -97,11 +111,30 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
   const { register: registerSuperwallGate } = useSuperwallGate();
   // Where the meeting was started from; createMeetingNote files it there when it still can.
   // Ignored while a meeting runs: it was filed when it started.
-  const params = useLocalSearchParams<{ folderId?: string; spaceId?: string }>();
+  const params = useLocalSearchParams<{ folderId?: string; spaceId?: string; noteId?: string }>();
   const startedIn = {
     folderId: params.folderId ? Number(params.folderId) : undefined,
     spaceId: params.spaceId ? Number(params.spaceId) : undefined,
   };
+  // A meeting note made from Coming up records into itself, with its own meeting's title and
+  // attendees. A stale route must never silently start a different meeting.
+  const getNoteById = useNotesStore((s) => s.getNoteById);
+  const targetNote = useMemo(() => {
+    const id = params.noteId ? Number(params.noteId) : NaN;
+    if (!Number.isFinite(id) || !getNoteById) return null;
+    const note = getNoteById(id);
+    if (!note || note.deletedAt != null || note.noteType !== 'meeting') return null;
+    return (note.transcriptionStatus ?? 'idle') === 'idle' ? note : null;
+  }, [getNoteById, params.noteId]);
+  const targetSpeakerHint = useMemo(
+    () =>
+      targetNote
+        ? getSpeakerCountSuggestion(
+            parseCalendarParticipants(targetNote.participants ?? null) ?? [],
+          )
+        : undefined,
+    [targetNote],
+  );
 
   // Whether the user is looking at this screen. A screen left mounted in the Notes stack while
   // the user is on another tab must not pull them into the note when a meeting finishes.
@@ -120,9 +153,23 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     if (navigatedNoteRef.current === finishedNoteId) return;
     navigatedNoteRef.current = finishedNoteId;
     setHandedOff(true);
-    router.replace(`/(tabs)/(notes)/${finishedNoteId}`);
+    const route = `/(tabs)/(notes)/${finishedNoteId}` as const;
+    // Reopening from the live note or the meeting bar supplies no target parameter.
+    // Return to the original editor only when it's the same note.
+    const state = navigation.getState();
+    const previous = state?.routes[state.index - 1];
+    if (
+      previous?.name === '[id]' &&
+      previous.params &&
+      'id' in previous.params &&
+      String(previous.params.id) === String(finishedNoteId)
+    ) {
+      router.back();
+    } else {
+      router.replace(route);
+    }
     acknowledgeFinished();
-  }, [finishedNoteId, acknowledgeFinished]);
+  }, [finishedNoteId, acknowledgeFinished, navigation]);
 
   // A screen the replace didn't remove (or one the user comes back to) must not stay on
   // "Preparing meeting notes…": once it has been left and is shown again, show its normal phase.
@@ -144,6 +191,17 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
   useEffect(() => {
     if (session.phase !== 'idle') setHandedOff(false);
   }, [session.phase]);
+
+  useEffect(() => {
+    if (
+      session.phase !== 'idle' &&
+      session.noteId != null &&
+      selectedCalendarEventId != null &&
+      !targetNote
+    ) {
+      lastCalendarNoteRef.current = { eventId: selectedCalendarEventId, noteId: session.noteId };
+    }
+  }, [session.noteId, session.phase, selectedCalendarEventId, targetNote]);
 
   const accountsById = useMemo(
     () => new Map(googleCalendarAccounts.map((account) => [account.id, account])),
@@ -190,32 +248,82 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     }
   }, [googleCalendarAccounts, phase]);
 
-  const buildStartInput = (expected: number | undefined): MeetingStartInput => ({
-    expectedSpeakerCount: expected,
-    folderId: startedIn.folderId,
-    spaceId: startedIn.spaceId,
-    context: selectedMeetingContext,
-  });
+  const resolveReusableCalendarNote = () => {
+    if (targetNote || !selectedCalendarEvent) return null;
+    const recent = lastCalendarNoteRef.current;
+    if (!recent || recent.eventId !== selectedCalendarEvent.id || !getNoteById) return null;
+    const note = getNoteById(recent.noteId);
+    if (
+      !note ||
+      note.deletedAt != null ||
+      note.noteType !== 'meeting' ||
+      (note.transcriptionStatus ?? 'idle') !== 'idle' ||
+      note.sourceFile ||
+      note.transcript ||
+      (selectedMeetingContext?.calendarEventId &&
+        note.calendarEventId !== selectedMeetingContext.calendarEventId)
+    ) {
+      return null;
+    }
+    return note;
+  };
+
+  const buildStartInput = (
+    expected: number | undefined,
+    reusedNoteId: number | undefined = resolveReusableCalendarNote()?.id,
+  ): MeetingStartInput =>
+    targetNote || reusedNoteId != null
+      ? {
+          expectedSpeakerCount: expected,
+          context: null,
+          noteId: targetNote?.id ?? reusedNoteId,
+        }
+      : {
+          expectedSpeakerCount: expected,
+          folderId: startedIn.folderId,
+          spaceId: startedIn.spaceId,
+          context: selectedMeetingContext,
+        };
 
   // Once the session holds the meeting its phase is shown, so the screen's own phase goes back to
   // the prompt: that is what shows if the meeting fails to start or ends without a note.
   const startLocalMeeting = async (input: MeetingStartInput): Promise<void> => {
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || useGoogleCalendarStore.getState().accountRevision !== revision)
+      return;
     await sessionRef.current.startLocal(input);
     if (mountedRef.current) setLocalPhase('prompt');
   };
 
-  const isCloudMeeting = (): boolean =>
-    canRunCloudMeeting(useAuthStore.getState().user, useProcessingModeStore.getState().activeMode);
+  // A private note stays on this device, so recording into one takes the on-device path even in
+  // Cloud mode.
+  const isCloudMeeting = (noteIdForCheck?: number): boolean =>
+    canRunCloudMeeting(
+      useAuthStore.getState().user,
+      useProcessingModeStore.getState().activeMode,
+    ) && !(noteIdForCheck != null && getNoteById?.(noteIdForCheck)?.isPrivate === 1);
 
   const begin = async (expected: number | undefined): Promise<void> => {
+    if (useGoogleCalendarStore.getState().accountRevision !== revision) return;
     // A meeting already running is shown instead of the prompt; never start a second one.
     if (sessionRef.current.phase !== 'idle') return;
+    const reused = resolveReusableCalendarNote();
+    const target = targetNote ? getNoteById(targetNote.id) : reused;
+    if (params.noteId != null && !target) {
+      alertMeetingStartFailed(MEETING_NOTE_UNAVAILABLE);
+      return;
+    }
+    if (target && meetingNoteBlockedByPrivateMode(target)) {
+      Alert.alert(
+        'Switch to Cloud mode to record',
+        'This note is in a team space, and Private mode keeps meetings on this device. Switch to Cloud mode to record into it.',
+      );
+      return;
+    }
     setCount(expected);
-    const input = buildStartInput(expected);
+    const input = buildStartInput(expected, reused?.id);
     // Cloud realtime path (signed in + not private): stream live captions instead of the
     // on-device whisper + diarizer pipeline, skipping the on-device model gates below.
-    if (isCloudMeeting()) {
+    if (isCloudMeeting(target?.id)) {
       sessionRef.current.startCloud(input);
       return;
     }
@@ -272,7 +380,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     return (
       <SpeakerCountPrompt
         eventSlot={
-          calendarEvents.length > 0 ? (
+          params.noteId == null && calendarEvents.length > 0 ? (
             <CalendarEventPicker
               events={calendarEvents}
               selectedEventId={selectedCalendarEventId}
@@ -281,9 +389,9 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
             />
           ) : null
         }
-        selectedEventTitle={selectedMeetingContext?.title ?? null}
-        countHint={selectedMeetingContext?.suggestedSpeakerCount}
-        countHintKey={selectedCalendarEventId}
+        selectedEventTitle={targetNote ? targetNote.title : (selectedMeetingContext?.title ?? null)}
+        countHint={targetNote ? targetSpeakerHint : selectedMeetingContext?.suggestedSpeakerCount}
+        countHintKey={targetNote ? `note-${targetNote.id}` : selectedCalendarEventId}
         onSubmit={(n) => {
           begin(n).catch((error) => {
             Sentry.captureException(error);

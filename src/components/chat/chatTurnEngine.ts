@@ -61,6 +61,7 @@ import {
   buildMessageContext,
   getAgentSystemPrompt,
 } from "../../config/prompts";
+import { formatActiveWindowSuffix } from "../../utils/activeWindowContext";
 import {
   CONNECTOR_NAMES,
   calendarProviders,
@@ -202,12 +203,13 @@ function completedActionKeys(messages: ReadonlyArray<Message>): string[] {
 // the user (their OpenWhispr address included) and rooms with find_contact's
 // rules; a failed lookup just leaves the block out.
 async function buildNoteAttendeesContext(
-  meeting: NoteAttendeesRequest | undefined
+  meeting: NoteAttendeesRequest | undefined,
+  gmailSend: boolean
 ): Promise<string> {
   if (!meeting || !window.electronAPI?.connectorNoteAttendees) return "";
   try {
     const result = await window.electronAPI.connectorNoteAttendees(meeting);
-    return noteAttendeesContext(result?.attendees ?? []);
+    return noteAttendeesContext(result?.attendees ?? [], { gmailSend });
   } catch {
     return "";
   }
@@ -755,18 +757,18 @@ export function createChatTurnEngine(
             (ref) => ref.builtin || !removedSkills.has(ref.name)
           )
         : [];
+      const scope = turnOptions.searchScope;
+      // Refresh active skills and resolve note scope in parallel to save an IPC hop.
+      const [, noteScope] = await Promise.all([
+        skillsEnabled ? refreshSkills() : Promise.resolve(),
+        resolveAssistantNoteScope(),
+      ]);
       if (skillsEnabled) {
-        // Read fresh: a skill switched off or edited since the last send is never offered.
-        await refreshSkills();
         usableSkills = useSkillsStore
           .getState()
           .skills.filter((skill) => skill.enabled && skill.valid);
         offeredSkills = usableSkills.filter((skill) => !removedSkills.has(skill.name));
       }
-
-      const scope = turnOptions.searchScope;
-      // The spaces this turn may read, for its tools and its library context alike.
-      const noteScope = await resolveAssistantNoteScope();
       const scopeSpaceIds = noteScope.spaceIds;
       if (cancelled()) return;
       const { openNoteSpaceId, sourceNoteId } = turnOptions;
@@ -793,6 +795,7 @@ export function createChatTurnEngine(
         allowConnectors && settings.isSignedIn && connectorPlan && isConnectorsAllowed(policy);
       let registry: ToolRegistry | null = null;
       let connectorsOffered = false;
+      let draftsSendFromGmail = false;
       let interactions: InteractionToolOptions | undefined;
       if (supportsTools) {
         // The first send in a window must not miss a connector that is already connected.
@@ -841,6 +844,7 @@ export function createChatTurnEngine(
             }
           : undefined;
         connectorsOffered = connectors !== undefined;
+        draftsSendFromGmail = connectors?.emailDraftTarget === "gmailSend";
         const creatorAttached = Boolean(options?.attachedSkill?.builtin);
         const keepNotesUnchanged = !!options?.keepNotesUnchanged;
         registry = createToolRegistry({
@@ -999,11 +1003,19 @@ export function createChatTurnEngine(
       if (turnOptions.noteContext) await protectNotes([], true);
       if (cancelled()) return;
 
-      // A note's chat is about its note: other notes up front would compete with
-      // it, and search_notes still reaches them when it doesn't answer.
+      // A note's chat is about its note, and a screenshot-grounded voice-assistant
+      // command already has search_notes callable on demand without blocking on
+      // local embedding + Qdrant before the stream starts.
+      const skipAutomaticRag =
+        Boolean(groundingNote) ||
+        (inferenceScope === "dictationAgent" &&
+          Boolean(requestedAttachment) &&
+          Boolean(registry?.get("search_notes")));
       const [ragContext, attendeesContext] = await Promise.all([
-        groundingNote ? "" : buildRAGContext(userText, scopeSpaceIds, scope, protectNotes),
-        connectorsOffered ? buildNoteAttendeesContext(turnOptions.noteMeeting) : "",
+        skipAutomaticRag ? "" : buildRAGContext(userText, scopeSpaceIds, scope, protectNotes),
+        connectorsOffered
+          ? buildNoteAttendeesContext(turnOptions.noteMeeting, draftsSendFromGmail)
+          : "",
       ]);
       if (cancelled()) return;
       // A transcript too long for the model is read through get_note, except
@@ -1121,7 +1133,9 @@ export function createChatTurnEngine(
       if (requestedAttachment) {
         // Either way it needs its grounding instruction, as the dictation path
         // pairs the suffix with an attached image.
-        systemPrompt = appendScreenContextSuffix(systemPrompt, settings.uiLanguage);
+        systemPrompt =
+          appendScreenContextSuffix(systemPrompt, settings.uiLanguage) +
+          formatActiveWindowSuffix(requestedAttachment.activeWindow);
       }
       if (options?.plainTextResponse) {
         systemPrompt = appendPlainTextResponseSuffix(systemPrompt, requireCaretDisposition);
@@ -1637,7 +1651,7 @@ export function createChatTurnEngine(
 
         const hasDeliverableContent = fullContent.trim().length > 0;
         // Visible text or a tool call of this stream; one with neither still ends in a reply.
-        const responseShown = Boolean(fullContent) || toolCalls.length > carriedCallCount;
+        const responseShown = hasDeliverableContent || toolCalls.length > carriedCallCount;
         if (!responseShown) {
           // The stream ended without a visible token or tool call (think-only
           // local model, empty completion). Show that as a reply so every

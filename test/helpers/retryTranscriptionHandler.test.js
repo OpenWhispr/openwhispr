@@ -194,6 +194,9 @@ Module._load = function loadWithMocks(request, parent, isMain) {
         getState: () => ({ ...tokenState }),
       };
     }
+    // Chunk retries back off for seconds; the tests only need them to happen.
+    if (request === "./cloudChunkPolicy")
+      return { ...originalLoad.call(this, request, parent, isMain), chunkRetryDelayMs: () => 0 };
     if (request === "./accountScopeBinding")
       return {
         ...originalLoad.call(this, request, parent, isMain),
@@ -852,6 +855,21 @@ test("retry: no speech from OpenWhispr Cloud is translated like a local engine's
   assert.equal(textUpdates.length, 0);
 });
 
+test("retry: OpenWhispr Cloud out of reach is worded, not shown as net::ERR_*", async (t) => {
+  const result = await withCloudResponse(
+    t,
+    () => {
+      throw new Error("net::ERR_NAME_NOT_RESOLVED");
+    },
+    7
+  );
+  assert.equal(result.success, false);
+  assert.equal(result.code, "PROVIDER_UNREACHABLE");
+  assert.equal(result.messageKey, "providerErrors.unreachable");
+  assert.deepEqual(result.messageParams, { provider: "OpenWhispr" });
+  assert.equal(textUpdates.length, 0);
+});
+
 test("retry: an empty answer from a BYOK engine is no speech, not a missing engine", async (t) => {
   const originalFetchResponse = fetchResponse;
   const originalCortiBehavior = cortiBehavior;
@@ -1007,6 +1025,36 @@ test("retry: a chunked cloud retry that lost a chunk saves the rest and returns 
   assert.equal(result.warning, "1 of 4 chunks failed");
   assert.equal(textUpdates.length, 1);
   assert.match(textUpdates[0].text, /part/);
+});
+
+test("retry: a long recording whose pieces never reach OpenWhispr Cloud is worded", async (t) => {
+  const result = await withCloudResponse(
+    t,
+    () => {
+      throw new Error("net::ERR_INTERNET_DISCONNECTED");
+    },
+    9
+  );
+  assert.equal(result.success, false);
+  assert.equal(result.code, "PROVIDER_UNREACHABLE");
+  assert.equal(result.messageKey, "providerErrors.unreachable");
+  assert.deepEqual(result.messageParams, { provider: "OpenWhispr" });
+  assert.equal(textUpdates.length, 0);
+});
+
+test("retry: a long recording the cloud answered with errors is not called out of reach", async (t) => {
+  const result = await withCloudResponse(
+    t,
+    (init) => {
+      if (init.body.includes("chunk-001.mp3")) throw new Error("net::ERR_INTERNET_DISCONNECTED");
+      return { status: 400, body: { error: "Bad chunk" } };
+    },
+    9
+  );
+  assert.equal(result.success, false);
+  assert.notEqual(result.code, "PROVIDER_UNREACHABLE");
+  assert.equal(result.messageKey, undefined);
+  assert.match(result.error, /All chunks failed/);
 });
 
 test("retry: a clean chunked cloud retry reports no warning", async (t) => {
@@ -2845,12 +2893,64 @@ test("file IPCs preserve dictation when uploads are disabled, including cloud so
   }
   assert.equal(localCalls, 1);
 
-  // A deleted draft's path is an upload again.
-  await handlers.get("delete-temp-audio")({}, draftFile);
+  // Revoke the exemption even if a lock prevents immediate cleanup.
+  const unlink = fs.unlinkSync;
+  let attempts = 0;
+  t.mock.method(fs, "unlinkSync", (file) => {
+    if (file === path.resolve(draftFile) && ++attempts <= 5) {
+      throw Object.assign(new Error("File busy"), { code: "EBUSY" });
+    }
+    unlink(file);
+  });
+  const remove = () => handlers.get("delete-temp-audio")({}, draftFile);
+  const pending = remove();
+  const refused = await handlers.get("transcribe-audio-file")({ sender: {} }, draftFile, {
+    purpose: "dictation",
+  });
+  assert.equal(refused.code, "POLICY_AUDIO_UPLOAD_DISABLED");
+  assert.deepEqual(await pending, { success: false, error: "File busy" });
+  assert.equal(attempts, 4);
+  assert.ok(fs.existsSync(draftFile));
+
+  // The next request survives a transient lock and finishes removal.
+  assert.deepEqual(await remove(), { success: true });
+  assert.equal(attempts, 6);
+  assert.equal(fs.existsSync(draftFile), false);
   const deleted = await handlers.get("transcribe-audio-file")({ sender: {} }, draftFile, {
     purpose: "dictation",
   });
   assert.equal(deleted.code, "POLICY_AUDIO_UPLOAD_DISABLED");
+});
+
+test("a failed draft write closes and removes the partial recording", async (t) => {
+  const open = fs.openSync;
+  const write = fs.writeSync;
+  let draft;
+  let draftFd;
+  t.mock.method(fs, "openSync", (file, ...args) => {
+    const fd = open(file, ...args);
+    if (path.basename(file).startsWith("ow-voice-draft-")) {
+      draft = file;
+      draftFd = fd;
+    }
+    return fd;
+  });
+  t.mock.method(fs, "writeSync", (fd, audio, ...args) => {
+    if (fd !== draftFd) return write(fd, audio, ...args);
+    write(fd, audio.subarray(0, 4));
+    throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+  });
+  await assert.rejects(handlers.get("save-temp-audio")({}, WAV_BUFFER), { code: "ENOSPC" });
+  assert.ok(draft);
+  assert.throws(() => fs.fstatSync(draftFd), { code: "EBADF" });
+  assert.equal(fs.existsSync(draft), false);
+  assert.equal((await handlers.get("delete-temp-audio")({}, draft)).success, false);
+});
+
+test("a missing voice draft counts as removed", async () => {
+  const { path: draft } = await handlers.get("save-temp-audio")({}, WAV_BUFFER);
+  fs.unlinkSync(draft);
+  assert.deepEqual(await handlers.get("delete-temp-audio")({}, draft), { success: true });
 });
 
 test("only a voice draft owned by an opted-in account can request hosted Fourier", async (t) => {
@@ -3668,4 +3768,84 @@ test("a redirect refused for custom headers is named on retry and upload", async
   } finally {
     fetchResponse = originalFetchResponse;
   }
+});
+
+test("local Whisper file upload and history retry use account-scoped tiered dictionary and VAD-free echo recovery", async (t) => {
+  const IPCHandlers = require(handlersModulePath);
+  const previousWhisper = whisperBehavior;
+  const previousVad = fakeThis._resolveWhisperVadOptions;
+  const previousAccountId = fakeThis.databaseManager.activeAccountId;
+  const previousGetDictionary = fakeThis.databaseManager.getDictionary;
+  const previousPersonalSafe = fakeThis._getPersonalDictionarySafe;
+  const previousTiers = fakeThis._getDictionaryTiers;
+  const previousHotwordHints = fakeThis._dictionaryHotwordHints;
+  const { dictionaryWordKey } = require("../../src/utils/dictionaryWordKey");
+
+  fakeThis._getPersonalDictionarySafe =
+    IPCHandlers.prototype._getPersonalDictionarySafe.bind(fakeThis);
+  fakeThis._getDictionaryTiers = IPCHandlers.prototype._getDictionaryTiers.bind(fakeThis);
+  fakeThis._resolveWhisperVadOptions = () => ({ vadEnabled: true });
+
+  t.after(() => {
+    whisperBehavior = previousWhisper;
+    fakeThis._resolveWhisperVadOptions = previousVad;
+    fakeThis.databaseManager.activeAccountId = previousAccountId;
+    fakeThis.databaseManager.getDictionary = previousGetDictionary;
+    fakeThis._getPersonalDictionarySafe = previousPersonalSafe;
+    fakeThis._getDictionaryTiers = previousTiers;
+    fakeThis._dictionaryHotwordHints = previousHotwordHints;
+  });
+
+  // Bound account: personal sits at the tail, suppressedPersonal is stripped,
+  // and trailing prompt echo is trimmed.
+  fakeThis.databaseManager.activeAccountId = "acct-a";
+  fakeThis.databaseManager.getDictionary = () => ["HiddenMoved", "Schellhas", "Kisfeld"];
+  fakeThis._dictionaryHotwordHints = {
+    accountId: "acct-a",
+    space: ["SpaceTerm"],
+    workspace: ["WorkspaceTerm"],
+    suppressedPersonal: new Set([dictionaryWordKey("HiddenMoved")]),
+  };
+
+  const uploadCalls = [];
+  whisperBehavior = async (_buffer, options) => {
+    uploadCalls.push(options);
+    return {
+      success: true,
+      text: "Hello from Schellhas. WorkspaceTerm, SpaceTerm.",
+    };
+  };
+  const uploadResult = await fakeThis.transcribeLocalFile(__filename, {
+    provider: "whisper",
+    model: "turbo",
+  });
+  assert.equal(uploadResult.success, true);
+  assert.equal(uploadResult.text, "Hello from Schellhas.");
+  assert.equal(uploadCalls.length, 1);
+  assert.equal(uploadCalls[0].initialPrompt, "WorkspaceTerm, SpaceTerm, Schellhas, Kisfeld");
+  assert.equal(uploadCalls[0].vadEnabled, true);
+
+  // Account switch without fresh hints: old account's shared hints must NOT leak.
+  fakeThis.databaseManager.activeAccountId = "acct-b";
+  fakeThis.databaseManager.getDictionary = () => ["AccountBWord", "SecondWord"];
+  const retryCalls = [];
+  whisperBehavior = async (_buffer, options) => {
+    retryCalls.push(options);
+    if (retryCalls.length === 1) {
+      return { success: true, text: "AccountBWord, SecondWord" };
+    }
+    return { success: true, text: "Recovered quiet dictation" };
+  };
+  const retryResult = await invoke({
+    useLocalWhisper: true,
+    transcriptionMode: "local",
+    localTranscriptionProvider: "whisper",
+    whisperModel: "turbo",
+  });
+  assert.equal(retryResult.success, true);
+  assert.equal(retryCalls.length, 2);
+  assert.equal(retryCalls[0].initialPrompt, "AccountBWord, SecondWord");
+  assert.equal("initialPrompt" in retryCalls[1], false);
+  assert.equal(retryCalls[1].vadEnabled, false);
+  assert.equal(textUpdates.at(-1)?.text, "Recovered quiet dictation");
 });

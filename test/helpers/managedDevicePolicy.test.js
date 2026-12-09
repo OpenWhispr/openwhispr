@@ -239,11 +239,12 @@ test("a REG_EXPAND_SZ value reads expanded, as PowerShell reads it", async (t) =
 
 // reg.exe refused by a policy against registry tools, and PowerShell, which
 // still reads the key, writing `entries` (null: no key) where it is told to.
-function powershellRegistry(entries, calls = []) {
-  return async (command, args) => {
+function powershellRegistry(entries, calls = [], onPowerShell) {
+  return async (command, args, options) => {
     calls.push(path.win32.basename(command));
     if (path.win32.basename(command) === "reg.exe")
       return registryWithoutPolicy({ blocked: true })();
+    onPowerShell?.(command, args, options);
     // PowerShell rejects a ";" between try and catch, so the script must not have one.
     assert.doesNotMatch(args.at(-1), /\}\s*;\s*catch/);
     const file = /Set-Content -LiteralPath '((?:[^']|'')+)'/
@@ -254,15 +255,42 @@ function powershellRegistry(entries, calls = []) {
   };
 }
 
-test("with reg.exe blocked, PowerShell reads the deployment", async () => {
+test("with reg.exe blocked, PowerShell reads the deployment", async (t) => {
+  const originalModulePath = process.env.PSModulePath;
+  const originalExecPolicy = process.env.PSExecutionPolicyPreference;
+  process.env.PSModulePath = "C:\\Program Files\\PowerShell\\7\\Modules";
+  process.env.PSExecutionPolicyPreference = "AllSigned";
+  t.after(() => {
+    if (originalModulePath === undefined) delete process.env.PSModulePath;
+    else process.env.PSModulePath = originalModulePath;
+    if (originalExecPolicy === undefined) delete process.env.PSExecutionPolicyPreference;
+    else process.env.PSExecutionPolicyPreference = originalExecPolicy;
+  });
+
   const Policy = JSON.stringify(defaultDevicePolicy());
   const calls = [];
+  let psOptions;
   const deployed = { Policy, RequireSignIn: 0, DisableMeetingRecording: null };
-  assert.deepEqual(await readWindowsValues(powershellRegistry(deployed, calls)), {
-    Policy,
-    RequireSignIn: false,
-  });
+  assert.deepEqual(
+    await readWindowsValues(
+      powershellRegistry(deployed, calls, (_cmd, _args, options) => {
+        psOptions = options;
+      })
+    ),
+    {
+      Policy,
+      RequireSignIn: false,
+    }
+  );
   assert.deepEqual(calls, ["reg.exe", "powershell.exe"]);
+  assert.equal(
+    Object.keys(psOptions.env).some((key) => key.toLowerCase() === "psmodulepath"),
+    false
+  );
+  assert.equal(
+    Object.keys(psOptions.env).some((key) => key.toLowerCase() === "psexecutionpolicypreference"),
+    false
+  );
   assert.deepEqual(await readWindowsValues(powershellRegistry(null)), {});
   for (const entries of [{ RequireSignIn: "0" }, { Policy: 1 }, { RequireSignIn: [1] }])
     assert.deepEqual(Object.values(await readWindowsValues(powershellRegistry(entries))), [null]);

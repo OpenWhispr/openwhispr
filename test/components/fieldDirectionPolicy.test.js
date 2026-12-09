@@ -61,26 +61,26 @@ const EXPECTED_SHARED_FIELD_DIRECTIONS = {
   "src/components/CreateWorkspaceDialog.tsx": ["auto"],
   "src/components/CreatorLinkField.tsx": ["ltr"],
   "src/components/DictionaryView.tsx": ["auto"],
-  "src/components/EnterpriseProviderConfig.tsx": ["ltr", "ltr", "ltr", "ltr", "ltr", "ltr"],
+  "src/components/EnterpriseProviderConfig.tsx": ["ltr", "ltr", "ltr", "ltr", "ltr"],
   "src/components/ForgotPasswordView.tsx": ["ltr"],
   "src/components/LeaderboardSection.tsx": ["ltr"],
-  "src/components/SettingsPage.tsx": ["ltr", "ltr", "ltr", "ltr", "ltr", "ltr"],
-  "src/components/SnippetsView.tsx": ["auto", "auto", "auto", "auto"],
+  "src/components/SnippetsView.tsx": ["auto", "auto", "auto"],
   // A typed answer in any script; an API key, always LTR.
   // A Salesforce sign-in host is always written left to right.
   "src/components/connectors/ConnectorLoginRow.tsx": ["ltr"],
   "src/components/dictionary/DictionaryAddField.tsx": ["auto"],
   "src/components/dictionary/DictionaryToolbar.tsx": ["auto"],
   "src/components/dictionary/DictionaryWordList.tsx": ["auto"],
+  "src/components/dictionary/SnippetsToolbar.tsx": ["auto"],
   "src/components/notes/ActionManagerDialog.tsx": ["auto", "auto", "auto"],
   "src/components/notes/DeleteSpaceDialog.tsx": ["auto"],
   "src/components/notes/FolderNotesPopover.tsx": ["auto"],
   // Names, emails and teams typed in one field: a name may be in any script.
   "src/components/notes/UploadAudioView.tsx": ["auto"],
-  "src/components/settings/DictationAgentSettings.tsx": ["auto"],
   "src/components/settings/EnterpriseAudioSettings.tsx": ["ltr"],
   "src/components/settings/EnterpriseCheckoutDialog.tsx": ["inherit"],
   "src/components/settings/ProfileSection.tsx": ["auto", "ltr", "ltr", "ltr"],
+  "src/components/settings/WhisperVadSettings.tsx": ["ltr", "ltr", "ltr", "ltr", "ltr", "ltr"],
   // Teamspace search: names in any script.
   "src/components/settings/TeamSpacesPanel.tsx": ["auto"],
   "src/components/settings/WorkspaceDeveloperTab.tsx": ["auto"],
@@ -113,8 +113,9 @@ const EXPECTED_NATIVE_FIELD_DIRECTIONS = {
   // An answer card's title and message: prose in any script.
   "src/components/chat/ApprovalCard.tsx": ["auto", "auto"],
   "src/components/chat/ChatInput.tsx": ["auto"],
-  // To, Cc, Subject: people's names and prose in any script.
-  "src/components/chat/EmailApprovalFields.tsx": ["auto", "auto", "auto"],
+  // To and Cc share one LTR address editor. Lists containing RTL text
+  // put each recipient on its own line. The subject is prose in any script.
+  "src/components/chat/EmailApprovalFields.tsx": ["ltr", "auto"],
   // Title and description, or a comment: prose in any script.
   "src/components/chat/IssueApprovalFields.tsx": ["auto", "auto"],
   // An API key, always LTR; a typed answer in any script.

@@ -149,13 +149,13 @@ export function MeetingParticipantNoticeDialog({
             </div>
           )}
 
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs text-secondary">
             {t("notes.meeting.participantNoticeInstructions")}
           </p>
 
-          <div className="rounded-lg border border-border/80 bg-muted/40 p-3">
+          <div className="rounded-lg border border-default/80 bg-surface-secondary/40 p-3">
             <div className="flex items-start justify-between gap-3">
-              <p className="text-sm text-foreground select-text">{prompt.notice}</p>
+              <p className="text-sm text-primary select-text">{prompt.notice}</p>
               <Button
                 type="button"
                 variant="outline"
@@ -178,12 +178,12 @@ export function MeetingParticipantNoticeDialog({
               </Button>
             </div>
             {copyWarning === "copiedLimited" && (
-              <p role="status" aria-live="polite" className="mt-2 text-xs text-muted-foreground">
+              <p role="status" aria-live="polite" className="mt-2 text-xs text-secondary">
                 {t("notes.meeting.participantNoticeCopiedLimited")}
               </p>
             )}
             {copyWarning === "failed" && (
-              <p role="alert" className="mt-2 text-xs text-destructive">
+              <p role="alert" className="mt-2 text-xs text-red-solid">
                 {t("notes.meeting.participantNoticeCopyFailed")}
               </p>
             )}

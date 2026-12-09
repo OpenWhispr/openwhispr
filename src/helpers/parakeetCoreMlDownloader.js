@@ -10,11 +10,10 @@ const HUGGINGFACE_BASE_URL = "https://huggingface.co";
 
 function runUnzip(zipPath, destDir, signal) {
   return new Promise((resolve, reject) => {
-    const child = execFile("ditto", ["-x", "-k", zipPath, destDir], { signal }, (err) => {
+    execFile("ditto", ["-x", "-k", zipPath, destDir], { signal: signal?.nativeSignal }, (err) => {
       if (err) reject(err);
       else resolve();
     });
-    child.on("error", reject);
   });
 }
 
@@ -31,7 +30,7 @@ function assertSafeRelativePath(relPath) {
 async function listHfFilesForEntries(hfRepo, requiredEntries, signal) {
   const files = [];
   const rootEntries = await fetchJson(`${HUGGINGFACE_BASE_URL}/api/models/${hfRepo}/tree/main`, {
-    signal,
+    signal: signal?.nativeSignal,
   });
   if (!Array.isArray(rootEntries)) {
     throw new Error(`Unexpected HuggingFace listing for ${hfRepo}`);
@@ -49,7 +48,7 @@ async function listHfFilesForEntries(hfRepo, requiredEntries, signal) {
     } else if (rootItem.type === "directory") {
       const subItems = await fetchJson(
         `${HUGGINGFACE_BASE_URL}/api/models/${hfRepo}/tree/main/${encodeURIComponent(entry)}?recursive=true`,
-        { signal }
+        { signal: signal?.nativeSignal }
       );
       if (!Array.isArray(subItems)) {
         throw new Error(`Unexpected HuggingFace subtree listing for ${hfRepo}/${entry}`);
@@ -91,6 +90,9 @@ async function downloadZipCoreMl({ modelName, modelDir, spec, signal, onProgress
 
     await fsPromises.mkdir(stagingDir, { recursive: true });
     await runUnzip(zipPath, stagingDir, signal);
+    if (signal?.aborted) {
+      throw Object.assign(new Error("Download cancelled"), { isAbort: true });
+    }
 
     const extractedRoot = spec.archiveRoot ? path.join(stagingDir, spec.archiveRoot) : stagingDir;
     const missing = spec.requiredEntries.filter(
@@ -145,6 +147,10 @@ async function downloadHfTreeCoreMl({ modelName, modelDir, spec, signal, onProgr
       });
       completedBytes += file.size;
       onProgress?.(completedBytes, totalBytes);
+    }
+
+    if (signal?.aborted) {
+      throw Object.assign(new Error("Download cancelled"), { isAbort: true });
     }
 
     const missing = spec.requiredEntries.filter(

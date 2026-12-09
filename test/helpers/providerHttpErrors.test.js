@@ -549,3 +549,60 @@ test("ElevenLabs' quota_exceeded is an exhausted quota, not a refused key or a b
   });
   assert.equal(invalid.code, "PROVIDER_AUTH_FAILED");
 });
+
+test("an UNSUPPORTED_MODEL 400 is a model failure with the model-unavailable message", async () => {
+  const c = await classify({
+    provider: "Zoom Scribe",
+    model: "zoom-scribe-en-pro",
+    status: 400,
+    body: '{"reason":"UNSUPPORTED_MODEL"}',
+  });
+  assert.equal(c.code, "PROVIDER_MODEL_NOT_FOUND");
+  assert.equal(c.messageKey, "providerErrors.modelUnavailable");
+  assert.equal(c.messageParams.model, "zoom-scribe-en-pro");
+  assert.match(c.message, /premium model access/);
+});
+
+test("the underscore form of an unsupported model is recognised by the model signal", async () => {
+  const c = await classify({
+    provider: "Zoom Scribe",
+    status: 400,
+    body: "UNSUPPORTED_MODEL",
+  });
+  assert.equal(c.code, "PROVIDER_MODEL_NOT_FOUND");
+  assert.equal(c.messageKey, "providerErrors.modelNotFoundNoModel");
+});
+
+test("a Cloud request that never reached the server is worded as a network failure", async () => {
+  const { asCloudNetworkError } = await load();
+  const unreachable = asCloudNetworkError(new Error("net::ERR_NAME_NOT_RESOLVED"));
+  assert.equal(unreachable.code, "PROVIDER_UNREACHABLE");
+  assert.equal(unreachable.messageKey, "providerErrors.unreachable");
+  assert.deepEqual(unreachable.messageParams, { provider: "OpenWhispr" });
+  assert.equal(unreachable.message, "Couldn't reach OpenWhispr. Check your connection.");
+  assert.equal(unreachable.technicalDetails.underlyingError, "net::ERR_NAME_NOT_RESOLVED");
+
+  const timedOut = asCloudNetworkError(new Error("net::ERR_CONNECTION_TIMED_OUT"));
+  assert.equal(timedOut.code, "PROVIDER_TIMEOUT");
+  // AbortSignal.timeout's DOMException carries a numeric legacy code, not an error code.
+  const uploadTimeout = Object.assign(new Error("signal timed out"), {
+    name: "TimeoutError",
+    code: 23,
+  });
+  assert.equal(asCloudNetworkError(uploadTimeout).code, "PROVIDER_TIMEOUT");
+});
+
+test("Cloud's own answers, cancellations and other failures keep their meaning", async () => {
+  const { asCloudNetworkError } = await load();
+  const coded = Object.assign(new Error("Session expired"), { code: "AUTH_EXPIRED" });
+  // A server error that names its own upstream DNS failure is not the user's connection.
+  const answered = Object.assign(new Error("getaddrinfo ENOTFOUND upstream.test"), {
+    status: 502,
+    statusCode: 502,
+  });
+  const cancelled = new Error("net::ERR_ABORTED");
+  const plain = new Error("Not authenticated");
+  for (const error of [coded, answered, cancelled, plain]) {
+    assert.equal(asCloudNetworkError(error), error, error.message);
+  }
+});

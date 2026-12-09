@@ -44,7 +44,23 @@ test("isAppleSiliconMac only enables CoreML on darwin-arm64", () => {
   assert.equal(isAppleSiliconMac("linux", "arm64"), false);
 });
 
-test("CoreML catalog covers Parakeet v3, Orukeet, and Parakeet 110M, and excludes non-CoreML models", () => {
+test("CoreML catalog covers Ribbon 1, Parakeet Unified EN, Parakeet v3, Orukeet, and Parakeet 110M, and excludes non-CoreML models", () => {
+  const ribbon1 = getCoreMlModelSpec("openwhispr-ribbon-1");
+  assert.equal(ribbon1.kind, "zip");
+  assert.equal(ribbon1.version, "v3");
+  assert.equal(ribbon1.precision, "int8");
+  assert.match(ribbon1.sha256, /^[a-f0-9]{64}$/);
+  assert.ok(ribbon1.requiredEntries.includes("Encoder.mlmodelc"));
+  assert.ok(ribbon1.requiredEntries.includes("JointDecisionv3.mlmodelc"));
+  assert.ok(ribbon1.requiredEntries.includes("parakeet_vocab.json"));
+
+  const unified = getCoreMlModelSpec("parakeet-unified-en-0.6b");
+  assert.equal(unified.kind, "hf-tree");
+  assert.equal(unified.version, "unified");
+  assert.equal(unified.precision, "int8");
+  assert.ok(unified.requiredEntries.includes("parakeet_unified_encoder_int8.mlmodelc"));
+  assert.ok(unified.requiredEntries.includes("vocab.json"));
+
   const v3 = getCoreMlModelSpec("parakeet-tdt-0.6b-v3");
   assert.equal(v3.kind, "hf-tree");
   assert.equal(v3.version, "v3");
@@ -252,6 +268,155 @@ process.on("SIGTERM", () => server.close(() => process.exit(0)));
     } finally {
       await server.stop();
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+);
+
+function makeFakeCoreMlServer(t) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-coreml-owner-"));
+  const scriptPath = path.join(tmpDir, "stand-in.js");
+  const fakeBin = path.join(tmpDir, "fake-parakeet-coreml");
+  const fakeModelDir = path.join(tmpDir, "coreml");
+  fs.mkdirSync(fakeModelDir, { recursive: true });
+
+  fs.writeFileSync(
+    scriptPath,
+    `const http = require("http");
+const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ status: "ok" }));
+});
+server.listen(port, "127.0.0.1", () => {
+  process.stderr.write("Listening on: 127.0.0.1:" + port + "\\n");
+});
+process.on("SIGTERM", () => server.close(() => process.exit(0)));
+`
+  );
+  fs.writeFileSync(fakeBin, `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}" "$@"\n`, {
+    mode: 0o755,
+  });
+
+  const ParakeetCoreMlServer = loadWithElectronStub("../../src/helpers/parakeetCoreMlServer.js");
+  const server = new ParakeetCoreMlServer();
+  server.getBinaryPath = () => fakeBin;
+  t.after(async () => {
+    await server.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+  return { server, fakeModelDir };
+}
+
+test("ParakeetCoreMlServer health check disables connection pooling (agent: false)", async () => {
+  const seenOptions = [];
+  const realLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === "electron") {
+      return { app: { getPath: () => os.tmpdir(), isPackaged: false } };
+    }
+    if (request === "http") {
+      return {
+        ...realLoad.call(this, request, parent, isMain),
+        get(options, cb) {
+          seenOptions.push(options);
+          const EventEmitter = require("events");
+          const req = new EventEmitter();
+          req.destroy = () => {};
+          queueMicrotask(() => cb({ statusCode: 200, resume() {} }));
+          return req;
+        },
+      };
+    }
+    return realLoad.call(this, request, parent, isMain);
+  };
+  try {
+    const resolved = require.resolve("../../src/helpers/parakeetCoreMlServer.js");
+    delete require.cache[resolved];
+    const ParakeetCoreMlServer = require(resolved);
+    const server = new ParakeetCoreMlServer();
+    server.port = 6030;
+    assert.equal(await server._checkHealth(), true);
+    assert.equal(seenOptions.length, 1);
+    assert.equal(seenOptions[0].agent, false);
+  } finally {
+    Module._load = realLoad;
+  }
+});
+
+test(
+  "ParakeetCoreMlServer fails fast on foreign listener and rotates past takenPort on retry",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const { server, fakeModelDir } = makeFakeCoreMlServer(t);
+    server._checkHealth = async () => true;
+    server._checkPortOwner = async () => "other";
+
+    await assert.rejects(server.start("orukeet-v0.1.0", fakeModelDir), { portConflict: true });
+    assert.equal(server.ready, false);
+    assert.equal(server.process, null);
+    const takenPort = server.takenPort;
+    assert.ok(Number.isInteger(takenPort));
+
+    server._checkPortOwner = async () => "child";
+    await server.start("orukeet-v0.1.0", fakeModelDir);
+    assert.equal(server.ready, true);
+    assert.notEqual(server.port, takenPort);
+  }
+);
+
+test(
+  "ParakeetCoreMlServer trusts health immediately when port owner lookup is unavailable",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const { server, fakeModelDir } = makeFakeCoreMlServer(t);
+    server._checkHealth = async () => true;
+    let checks = 0;
+    server._checkPortOwner = async () => {
+      checks++;
+      return "unavailable";
+    };
+
+    await server.start("orukeet-v0.1.0", fakeModelDir);
+    assert.equal(checks, 1);
+    assert.equal(server.ready, true);
+  }
+);
+
+test(
+  "ParakeetCoreMlServer caps consecutive unknown port-owner checks and recovers on transient unknown",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    // 1) Transient unknown followed by child succeeds
+    {
+      const { server, fakeModelDir } = makeFakeCoreMlServer(t);
+      server._checkHealth = async () => true;
+      const answers = ["unknown", "child"];
+      let checks = 0;
+      server._checkPortOwner = async () => {
+        checks++;
+        return answers.shift() ?? "child";
+      };
+
+      await server.start("orukeet-v0.1.0", fakeModelDir);
+      assert.equal(checks, 2);
+      assert.equal(server.ready, true);
+    }
+
+    // 2) Persistent unknown fails open after cap (3 checks) promptly
+    {
+      const { server, fakeModelDir } = makeFakeCoreMlServer(t);
+      server._checkHealth = async () => true;
+      let checks = 0;
+      server._checkPortOwner = async () => {
+        checks++;
+        return "unknown";
+      };
+      const startedAt = Date.now();
+
+      await server.start("orukeet-v0.1.0", fakeModelDir);
+      assert.ok(Date.now() - startedAt < 10000);
+      assert.equal(checks, 3);
+      assert.equal(server.ready, true);
     }
   }
 );

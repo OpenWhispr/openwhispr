@@ -155,6 +155,14 @@ const RESOLUTION_MATRIX = [
     },
     "assemblyai",
   ],
+  [
+    "managed gemini rollout overrides stale OpenAI realtime model",
+    {
+      settings: settingsWith({ cloudTranscriptionModel: "gpt-4o-mini-transcribe" }),
+      sttConfig: { dictation: { mode: "streaming" }, streamingProvider: "gemini" },
+    },
+    "gemini",
+  ],
 ];
 
 for (const [
@@ -236,6 +244,12 @@ const METERING_MATRIX = [
     "managed orukeet",
     { sttConfig: { dictation: { mode: "streaming" }, streamingProvider: "orukeet" } },
     "orukeet",
+    true,
+  ],
+  [
+    "managed gemini rollout",
+    { sttConfig: { dictation: { mode: "streaming" }, streamingProvider: "gemini" } },
+    "gemini",
     true,
   ],
   [
@@ -391,8 +405,9 @@ test("closure: every personal meeting provider has a token entry", async () => {
   const { REALTIME_TOKEN_PROVIDERS } = await loadTokens();
   const { ALLOWED_MEETING_PROVIDERS } = await loadMeeting();
   for (const provider of ALLOWED_MEETING_PROVIDERS) {
-    // Enterprise uses the profile's socket factory, covered by enterpriseAudioTransport.test.js.
-    if (provider === "local" || provider === "enterprise-realtime") continue;
+    // Local, self-hosted HTTP batch, and enterprise profiles open no token-minted socket.
+    if (provider === "local" || provider === "self-hosted" || provider === "enterprise-realtime")
+      continue;
     assert.equal(
       typeof REALTIME_TOKEN_PROVIDERS[provider],
       "function",
@@ -454,4 +469,24 @@ test("options: sarvam resolves a model left by another provider before connectin
   const v3 = build("saaras:v3");
   assert.equal(v3.model, "saaras:v3");
   assert.equal(v3.keyterms, undefined);
+});
+
+test("options: managed gemini forwards pipelineOptions while BYOK gemini omits them", async () => {
+  const { buildStreamingSessionOptions } = await loadRouting();
+  const pipelineOptions = { language: "en", customDictionary: ["OpenWhispr"] };
+  const managed = buildStreamingSessionOptions({
+    providerName: "gemini",
+    settings: settingsWith({ cloudTranscriptionMode: "openwhispr" }),
+    language: "en",
+    pipelineOptions,
+  });
+  assert.deepEqual(managed.pipelineOptions, pipelineOptions);
+
+  const byok = buildStreamingSessionOptions({
+    providerName: "gemini",
+    settings: settingsWith({ cloudTranscriptionMode: "byok" }),
+    language: "en",
+    pipelineOptions,
+  });
+  assert.equal(byok.pipelineOptions, undefined);
 });

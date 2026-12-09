@@ -58,6 +58,20 @@ const OPENAI_REALTIME_WS_URL = 'wss://api.openai.com/v1/realtime?intent=transcri
 // backpressure control available.
 const FLUSH_INTERVAL_MS = 150;
 const WS_OPEN = 1; // WebSocket.OPEN, decoupled from the global so tests can inject a fake
+const AUDIBLE_COMMIT_RMS_FLOOR = 0.002;
+const AUDIBLE_COMMIT_PEAK_FLOOR = 0.006;
+
+function hasAudiblePcm(pcmBuffer: Buffer): boolean {
+  const sampleCount = Math.floor(pcmBuffer.length / 2);
+  if (sampleCount === 0) return pcmBuffer.some((byte) => byte !== 0);
+  let sumSquares = 0;
+  for (let i = 0; i < sampleCount; i++) {
+    const sample = Math.abs(pcmBuffer.readInt16LE(i * 2)) / 0x7fff;
+    if (sample >= AUDIBLE_COMMIT_PEAK_FLOOR) return true;
+    sumSquares += sample * sample;
+  }
+  return Math.sqrt(sumSquares / sampleCount) >= AUDIBLE_COMMIT_RMS_FLOOR;
+}
 
 // The shared API strategy treats every 4xx as final. A 408 is the token endpoint timing
 // out, which a retry can fix; a 429 stays final (here it means the plan's word limit).
@@ -225,6 +239,12 @@ export async function startRealtimeMeetingWs(
     commitSentUpToMs: number | null;
     commitTurnDone: boolean;
     ended: boolean;
+    // Positions in the leg's own audio, in bytes: what was sent, the end of the last
+    // audible chunk, the server's last known cut, and the end VAD gave for the open turn.
+    sentBytes: number;
+    audibleThroughBytes: number;
+    committedThroughBytes: number;
+    speechStoppedAtBytes: number | null;
   }
   const legMeta = new WeakMap<WebSocketLike, LegMeta>();
 
@@ -263,6 +283,7 @@ export async function startRealtimeMeetingWs(
   // The native writer gave up on the meeting's file (`recording-failed`).
   let recordingFailed = false;
   let micStopped = false;
+  let micStopPromise: Promise<void> | null = null;
   // Flips false on the first release so every exit path can call releaseLease safely.
   let leaseHeld = false;
   // Legs committed and waiting for their last turn; `sawReply` is set once the server
@@ -323,7 +344,11 @@ export async function startRealtimeMeetingWs(
         JSON.stringify({ type: 'input_audio_buffer.append', audio: merged.toString('base64') }),
       );
       const meta = legMeta.get(ws);
-      if (meta) meta.sentUpToMs = bytesToMsCeil(capturedBytes);
+      if (meta) {
+        meta.sentUpToMs = bytesToMsCeil(capturedBytes);
+        meta.sentBytes += merged.length;
+        if (hasAudiblePcm(merged)) meta.audibleThroughBytes = meta.sentBytes;
+      }
     } catch {
       // Socket may have closed between the readyState check and send; drop the chunk.
       sendDroppedBytes += merged.length;
@@ -404,19 +429,36 @@ export async function startRealtimeMeetingWs(
     const openAtCommit = new Set(
       commitMeta ? reducer.openSpeechItemIds(legItemPrefix(commitMeta.legIndex)) : [],
     );
-    try {
-      ws.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
-      if (commitMeta) commitMeta.commitSentUpToMs = commitMeta.sentUpToMs;
-    } catch {
-      recordLegLoss(ws);
-      closeWs(ws);
-      return Promise.resolve();
+    const silentTailOnly =
+      !!commitMeta &&
+      commitMeta.sentBytes > commitMeta.committedThroughBytes &&
+      commitMeta.audibleThroughBytes <= commitMeta.committedThroughBytes &&
+      openAtCommit.size === 0;
+    if (silentTailOnly && commitMeta) {
+      commitMeta.commitSentUpToMs = commitMeta.sentUpToMs;
+      commitMeta.commitTurnDone = true;
+      applyCommitCredit(commitMeta);
+      if (reducer.pendingItemCount() === 0) {
+        markLegDrained(ws);
+        closeWs(ws);
+        forgetLegTurns(ws);
+        return Promise.resolve();
+      }
+    } else {
+      try {
+        ws.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
+        if (commitMeta) commitMeta.commitSentUpToMs = commitMeta.sentUpToMs;
+      } catch {
+        recordLegLoss(ws);
+        closeWs(ws);
+        return Promise.resolve();
+      }
     }
     const promise = new Promise<void>((resolve) => {
       let timer: ReturnType<typeof setTimeout> | null = null;
       const drain = {
         ws,
-        sawReply: false,
+        sawReply: silentTailOnly,
         openAtCommit,
         // `clean`: the reply came and none of this leg's own turns are still pending.
         finish: (clean: boolean): void => {
@@ -444,8 +486,8 @@ export async function startRealtimeMeetingWs(
     releaseCaptureLease('meeting-cloud');
   };
 
-  const stopMic = (): void => {
-    if (micStopped) return;
+  const stopMic = (): Promise<void> => {
+    if (micStopped) return micStopPromise ?? Promise.resolve();
     micStopped = true;
     frameSub?.remove();
     frameSub = null;
@@ -455,9 +497,15 @@ export async function startRealtimeMeetingWs(
     recordingFailedSub = null;
     // Release only once the native stop has settled: re-arming the keyboard's warm mic while
     // this teardown is still deactivating the audio session is the bug the lease prevents.
-    Promise.resolve(LivePCMStreaming.stop())
-      .catch(() => {})
-      .finally(releaseLease);
+    let nativeStop: Promise<void>;
+    try {
+      nativeStop = Promise.resolve(LivePCMStreaming.stop()).then(() => undefined);
+    } catch {
+      nativeStop = Promise.resolve();
+    }
+    const stopTask = nativeStop.catch(() => undefined).finally(releaseLease);
+    micStopPromise = stopTask;
+    return stopTask;
   };
 
   const clearTimers = (): void => {
@@ -497,7 +545,7 @@ export async function startRealtimeMeetingWs(
     } catch {
       return;
     }
-    const evt = parsed as { type?: string; error?: { code?: string } };
+    const evt = parsed as { type?: string; error?: { code?: string }; audio_end_ms?: unknown };
     if (evt.type === 'error' && evt.error?.code === 'input_audio_buffer_commit_empty') {
       // Benign: our commit hit an already-drained buffer.
       markDrainReply(ws);
@@ -515,9 +563,26 @@ export async function startRealtimeMeetingWs(
     } finally {
       eventLeg = null;
     }
+    if (
+      evt.type === 'input_audio_buffer.speech_stopped' &&
+      typeof evt.audio_end_ms === 'number' &&
+      Number.isFinite(evt.audio_end_ms)
+    ) {
+      const realMeta = legMeta.get(ws);
+      if (realMeta) {
+        realMeta.speechStoppedAtBytes = Math.round((evt.audio_end_ms * sampleRate * 2) / 1000);
+      }
+    }
     // A VAD turn landing just after our commit must not settle the leg before our own turn
     // is transcribed.
     if (evt.type === 'input_audio_buffer.committed') {
+      // The cut is where VAD ended the turn, not where the reply arrived: audio sent in
+      // between is still uncommitted. A commit with no known end moves nothing.
+      const realMeta = legMeta.get(ws);
+      if (realMeta && realMeta.speechStoppedAtBytes !== null) {
+        realMeta.committedThroughBytes = realMeta.speechStoppedAtBytes;
+        realMeta.speechStoppedAtBytes = null;
+      }
       markDrainReplyForCommitted(
         ws,
         typeof rewritten.item_id === 'string' ? rewritten.item_id : null,
@@ -601,6 +666,10 @@ export async function startRealtimeMeetingWs(
       commitSentUpToMs: null,
       commitTurnDone: false,
       ended: false,
+      sentBytes: 0,
+      audibleThroughBytes: 0,
+      committedThroughBytes: 0,
+      speechStoppedAtBytes: null,
     });
   };
 
@@ -807,7 +876,7 @@ export async function startRealtimeMeetingWs(
   const finishSession = async (): Promise<void> => {
     // The mic goes first so nothing more is captured, then the held audio is sent and
     // committed so the last turn is transcribed before the socket closes.
-    stopMic();
+    const micDone = stopMic();
     clearTimers();
     flush();
     // Stopped while no socket was open (mid-reconnect): what the ring holds is lost to the stream.
@@ -815,13 +884,13 @@ export async function startRealtimeMeetingWs(
     const ws = currentWs;
     currentWs = null;
     if (ws) void finishLeg(ws);
-    // Also waits for a leg a recent rotation is still retiring.
-    await Promise.all([...drainPromises]);
+    // Wait for both native capture/writer teardown and any retiring socket legs.
+    await Promise.all([micDone, ...drainPromises]);
   };
 
   const stop = (): Promise<void> => {
     if (stopPromise) return stopPromise;
-    if (terminated) return Promise.resolve();
+    if (terminated) return micStopPromise ?? Promise.resolve();
     terminated = true;
     stopPromise = finishSession();
     return stopPromise;

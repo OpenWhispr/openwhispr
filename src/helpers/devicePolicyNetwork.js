@@ -2,7 +2,20 @@ function isLoopback(url) {
   return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname.toLowerCase());
 }
 
-function devicePolicyNetworkAllowed(snapshot, target, controlOrigins = []) {
+function normalizeAuthPrefix(basePath) {
+  if (typeof basePath !== "string") return null;
+  const trimmed = basePath.replace(/\/+$/, "");
+  return trimmed.startsWith("/") && trimmed.length > 1 ? `${trimmed}/` : null;
+}
+
+function desktopSignInTokenPath(basePath) {
+  if (typeof basePath !== "string") return "/api/desktop-signin/token";
+  const trimmed = basePath.replace(/\/+$/, "").replace(/\/api\/auth$/, "");
+  if (!trimmed.startsWith("/") || trimmed.length <= 1) return "/api/desktop-signin/token";
+  return `${trimmed}/api/desktop-signin/token`;
+}
+
+function devicePolicyNetworkAllowed(snapshot, target, controlOrigins = [], authBasePath = null) {
   let url;
   try {
     url = new URL(target);
@@ -16,9 +29,14 @@ function devicePolicyNetworkAllowed(snapshot, target, controlOrigins = []) {
   // verdict) leaves only the control plane. A workspace's own policy is the
   // product gates' to apply, and a verdict still loading stops nothing.
   if (snapshot.status === "error" && snapshot.deviceManaged) {
+    const configuredAuthPrefix = normalizeAuthPrefix(authBasePath);
+    const signInTokenPath = desktopSignInTokenPath(authBasePath);
     return (
       controlOrigins.includes(url.origin) &&
       (url.pathname.startsWith("/api/auth/") ||
+        (configuredAuthPrefix !== null && url.pathname.startsWith(configuredAuthPrefix)) ||
+        url.pathname === "/api/desktop-signin/token" ||
+        url.pathname === signInTokenPath ||
         url.pathname === "/api/check-user" ||
         url.pathname === "/api/workspace-policy")
     );

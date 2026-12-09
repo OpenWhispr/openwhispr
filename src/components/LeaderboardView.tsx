@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../hooks/useAuth";
 import { useLeaderboardParticipation } from "../hooks/useLeaderboardParticipation";
 import type { EnableInsightsSyncOptions } from "../hooks/useInsightsSyncOptIn";
-import { useSettings } from "../hooks/useSettings";
+import { useSettingsStore } from "../stores/settingsStore";
 import { signInWithSSO } from "../lib/auth";
 import { getValidatedAuthGeneration } from "../lib/authRequestContext";
 import { effectiveLocalHistoryEnabled } from "../stores/policyRules";
@@ -29,7 +29,12 @@ export default function LeaderboardView({
   const [oauthProtocolRegistered, setOauthProtocolRegistered] = useState<boolean | null>(null);
   const [ssoStarting, setSsoStarting] = useState(false);
   const [ssoError, setSsoError] = useState<string | null>(null);
-  const { dataRetentionEnabled: personalDataRetentionEnabled } = useSettings();
+  const isExchangingRef = useRef(false);
+  const pendingSsoRef = useRef(false);
+  const focusTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const personalDataRetentionEnabled = useSettingsStore(
+    (settings) => settings.dataRetentionEnabled
+  );
   const {
     enabled: participationEnabled,
     error: participationError,
@@ -54,6 +59,8 @@ export default function LeaderboardView({
   // releases the launch guard and gives LeaderboardSection a reason to retry
   // the request that returned SSO_REQUIRED.
   useEffect(() => {
+    pendingSsoRef.current = false;
+    isExchangingRef.current = false;
     setSsoStarting(false);
     setSsoError(null);
   }, [authGeneration]);
@@ -63,17 +70,55 @@ export default function LeaderboardView({
   useEffect(() => {
     if (!ssoStarting) return;
 
-    let timeout: ReturnType<typeof setTimeout>;
     const handleFocus = () => {
-      timeout = setTimeout(() => setSsoStarting(false), 1000);
+      if (isExchangingRef.current) return;
+      if (focusTimeoutRef.current) clearTimeout(focusTimeoutRef.current);
+      focusTimeoutRef.current = setTimeout(() => {
+        focusTimeoutRef.current = null;
+        if (isExchangingRef.current) return;
+        setSsoStarting(false);
+      }, 1000);
     };
 
     window.addEventListener("focus", handleFocus);
     return () => {
       window.removeEventListener("focus", handleFocus);
-      clearTimeout(timeout);
+      if (focusTimeoutRef.current) {
+        clearTimeout(focusTimeoutRef.current);
+        focusTimeoutRef.current = null;
+      }
     };
   }, [ssoStarting]);
+
+  useEffect(() => {
+    const unsubscribe = window.electronAPI?.onBrowserSignInStatus?.((event) => {
+      if (!pendingSsoRef.current && !isExchangingRef.current) return;
+      if (event.status === "exchanging") {
+        isExchangingRef.current = true;
+        if (focusTimeoutRef.current) {
+          clearTimeout(focusTimeoutRef.current);
+          focusTimeoutRef.current = null;
+        }
+        setSsoStarting(true);
+        return;
+      }
+      pendingSsoRef.current = false;
+      isExchangingRef.current = false;
+      if (focusTimeoutRef.current) {
+        clearTimeout(focusTimeoutRef.current);
+        focusTimeoutRef.current = null;
+      }
+      setSsoStarting(false);
+      if (event.status === "failed") {
+        setSsoError(t("auth.sso.failed"));
+      }
+    });
+    return () => {
+      pendingSsoRef.current = false;
+      isExchangingRef.current = false;
+      unsubscribe?.();
+    };
+  }, [t]);
 
   const startSsoSignIn = useCallback(async () => {
     const email = user?.email;
@@ -82,10 +127,12 @@ export default function LeaderboardView({
       return;
     }
     if (oauthProtocolRegistered !== true || ssoStarting) return;
+    pendingSsoRef.current = true;
     setSsoStarting(true);
     setSsoError(null);
     const { error } = await signInWithSSO(email);
     if (!error) return;
+    pendingSsoRef.current = false;
     console.error("Starting leaderboard SSO sign-in failed:", error);
     setSsoError(t("auth.sso.failed"));
     setSsoStarting(false);

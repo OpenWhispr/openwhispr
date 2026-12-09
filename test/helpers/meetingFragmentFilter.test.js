@@ -17,6 +17,8 @@ const {
 } = require("../../src/helpers/meetingFragmentFilter");
 const { pickIdentificationForPoint } = require("../../src/helpers/speakerRangeMatch");
 const { localBufferEntry, describeLocalChunk } = require("../../src/helpers/meetingLocalChunk");
+const { isSystemEchoCandidate } = require("../../src/helpers/meetingMicHoldback");
+const { createMeetingUsageMeter } = require("../../src/helpers/meetingUsageMeter");
 
 test("a short fragment in a script the meeting language doesn't use is dropped", () => {
   for (const fragment of ["어.", "Да.", "うん。", "是啊。", "음."]) {
@@ -111,6 +113,7 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
   const noSuppression = { suppress: false, reason: null };
   const context = {
     DeepgramStreaming,
+    createMeetingUsageMeter,
     _meetingMicStreaming: streams.mic,
     _meetingSystemStreaming: streams.system,
     windowManager: { controlPanelWindow: win },
@@ -123,6 +126,7 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
     isWrongScriptFragment,
     debugLogger: { debug() {} },
     meetingEchoLeakDetector: { isMicProbablyRenderBleed: () => false },
+    isSystemEchoCandidate,
     shouldSuppressMicTranscriptSegment: () => noSuppression,
     shouldSkipDuplicateMicSegment: () => false,
     hasRiskyMicDuplicateProfile: () => false,
@@ -185,6 +189,7 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
     finishOnStop(source, text) {
       const streaming = streams[source];
       streaming.audioBytesSent = 1;
+      streaming._audibleThroughBytes = 1;
       streaming.ws = {
         readyState: 1,
         send() {
@@ -283,7 +288,10 @@ test("valid speech finalized during disconnect still reaches the saved note", as
   streaming.finishOnStop("mic", "One last thing.");
   await store.stopRecording();
   assert.equal(store.useMeetingRecordingStore.getState().transcript, "One last thing.");
-  assert.equal(writes.at(-1).patch.transcript, "One last thing.");
+  assert.deepEqual(
+    JSON.parse(writes.at(-1).patch.transcript).map(({ text, source }) => ({ text, source })),
+    [{ text: "One last thing.", source: "mic" }]
+  );
 });
 
 test("a wrong-script final arriving during disconnect is not saved", async (t) => {
@@ -315,6 +323,7 @@ function localHarness({ language, text }) {
       mic: [localBufferEntry(Buffer.alloc(4800), { capturedAt: 0 })],
       system: [localBufferEntry(Buffer.alloc(4800), { capturedAt: 0 })],
     },
+    isSystemEchoCandidate,
     shouldSuppressMicTranscriptSegment: () => ({ suppress: false }),
     shouldSkipDuplicateMicSegment: () => false,
     hasRiskyMicDuplicateProfile: () => false,

@@ -4,6 +4,8 @@ const Module = require("node:module");
 const { EventEmitter } = require("node:events");
 const childProcess = require("node:child_process");
 const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 
 const fakeClipboard = {
   text: "",
@@ -166,8 +168,8 @@ function createSpawn(calls, exitCodes, { stdout = [] } = {}) {
 }
 
 function createSpawnSync(calls) {
-  return function mockedSpawnSync(command, args = []) {
-    calls.push({ command, args });
+  return function mockedSpawnSync(command, args = [], options = {}) {
+    calls.push({ command, args, input: options.input });
     return { status: 0, stdout: Buffer.from("") };
   };
 }
@@ -760,8 +762,8 @@ for (const { original, x11, when, writeAppText } of [
     resetClipboard(x11);
     let waylandText = x11.text ?? null;
     const Manager = loadClipboardManager({
-      spawnSync: (command, args) => {
-        if (command === "wl-copy" && !args.includes("--primary")) waylandText = args.at(-1);
+      spawnSync: (command, args, options = {}) => {
+        if (command === "wl-copy" && !args.includes("--primary")) waylandText = options.input;
         return waylandText === null
           ? { status: 1, stdout: Buffer.from("") }
           : { status: 0, stdout: Buffer.from(waylandText) };
@@ -1660,6 +1662,56 @@ for (const usePortal of [true, false]) {
   });
 }
 
+test(
+  "KWin class detection recovers after temp cleanup or a failed script write",
+  {
+    skip: process.platform === "win32",
+  },
+  (t) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ow-kwin-"));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    fs.chmodSync(tmp, 0o755);
+    t.mock.method(os, "tmpdir", () => tmp);
+
+    let script;
+    const marker = `OW_CLASS_${process.pid}:`;
+    const Manager = loadClipboardManager({
+      spawnSync(command, args) {
+        if (args.includes("loadScript")) {
+          script = args.at(-1);
+          if (!fs.existsSync(script) || !fs.readFileSync(script, "utf8").includes(marker)) {
+            return { status: 1 };
+          }
+        }
+        return { status: 0, stdout: Buffer.from(command === "journalctl" ? marker + "kate" : "1") };
+      },
+    });
+    const manager = new Manager();
+    manager.commandExists = (command) => command === "qdbus6";
+    assert.equal(manager._detectKdeWindowClass(), "kate");
+    const dir = path.dirname(script);
+    assert.equal(path.dirname(dir), tmp);
+    assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(script).mode & 0o777, 0o600);
+
+    fs.unlinkSync(script);
+    assert.equal(manager._detectKdeWindowClass(), "kate");
+    fs.rmSync(dir, { recursive: true });
+    const write = fs.writeFileSync;
+    t.mock.method(
+      fs,
+      "writeFileSync",
+      (file, data, options) => {
+        write(file, "", options);
+        throw new Error("interrupted write");
+      },
+      { times: 1 }
+    );
+    assert.equal(manager._detectKdeWindowClass(), null);
+    assert.equal(manager._detectKdeWindowClass(), "kate");
+  }
+);
+
 // On a non-Latin layout KWin can't map XK_v, so the Ctrl+V (or Ctrl+Shift+V) a
 // detected window would get reaches it as Ctrl alone (#2055).
 for (const windowClass of ["chromium", "kitty"]) {
@@ -1923,6 +1975,125 @@ test("modifiers still held leave the text on the clipboard without injecting", a
   assert.equal(restoreScheduled, false, "the transcript stays on the clipboard");
 });
 
+// The helper reports before it closes its X display or input devices, which can take
+// hundreds of milliseconds, so the wait settles on the line rather than on exit.
+function loadWithModifierHelper() {
+  const helper = new EventEmitter();
+  helper.stdout = new EventEmitter();
+  helper.stderr = new EventEmitter();
+  helper.exitCode = null;
+  helper.kills = [];
+  helper.kill = (signal) => helper.kills.push(signal);
+  const TestClipboardManager = loadClipboardManager({
+    spawn: () => helper,
+    realModifierWait: true,
+  });
+  const manager = new TestClipboardManager();
+  manager.resolveLinuxFastPasteBinary = () => "/tmp/linux-fast-paste";
+  let result = null;
+  const awaitRelease = () => manager._awaitModifierRelease().then((value) => (result = value));
+  // A setImmediate turn, which the mocked setTimeout doesn't hold back.
+  const settledResult = () => new Promise((resolve) => setImmediate(() => resolve(result)));
+  return { awaitRelease, settledResult, helper };
+}
+
+test("the modifier wait resolves on the helper's line, and still kills a helper that never exits", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { awaitRelease, settledResult, helper } = loadWithModifierHelper();
+
+  awaitRelease();
+  helper.stdout.emit("data", "MODIFIERS released 0\n");
+  assert.deepEqual(await settledResult(), { state: "released", waitedMs: 0 });
+
+  t.mock.timers.tick(2499);
+  assert.deepEqual(helper.kills, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(helper.kills, ["SIGKILL"]);
+});
+
+test("the modifier wait reads a line split across chunks only once it is whole", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { awaitRelease, settledResult, helper } = loadWithModifierHelper();
+
+  awaitRelease();
+  helper.stdout.emit("data", "MODIFIERS released 4");
+  assert.equal(await settledResult(), null, "a partial line could still grow digits");
+
+  helper.stdout.emit("data", "0\n");
+  assert.deepEqual(await settledResult(), { state: "released", waitedMs: 40 });
+});
+
+test("a helper that exits after its line is logged once and never killed", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const debugLogger = require("../../src/helpers/debugLogger");
+  const info = t.mock.method(debugLogger, "info", () => {});
+  const { awaitRelease, settledResult, helper } = loadWithModifierHelper();
+
+  awaitRelease();
+  helper.stdout.emit("data", "MODIFIERS held 1500\n");
+  // exitCode stays null, so only clearing the watchdog on close keeps it from killing.
+  helper.emit("close", 0);
+  assert.deepEqual(await settledResult(), { state: "held", waitedMs: 1500 });
+
+  t.mock.timers.tick(2500);
+  assert.deepEqual(helper.kills, []);
+  assert.equal(
+    info.mock.calls.filter((call) => call.arguments[0] === "Waited for held modifier keys").length,
+    1
+  );
+});
+
+// wl-copy and xclip exit once a forked child owns the selection, and that child keeps
+// every descriptor it inherited. The stand-in does the same, and its child outlives
+// the timeout given here, so a write that waited on an inherited pipe would take
+// seconds, not milliseconds.
+function loadWithForkingClipboardTool(t, name) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `${name}-`));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, name), "#!/bin/sh\n( sleep 5 ) &\nexit 0\n", {
+    mode: 0o755,
+  });
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${dir}${path.delimiter}${previousPath}`;
+  t.after(() => (process.env.PATH = previousPath));
+
+  const TestClipboardManager = loadClipboardManager({
+    spawnSync: (command, args, options) =>
+      childProcess.spawnSync(command, args, { ...options, timeout: 10000 }),
+  });
+  const manager = new TestClipboardManager();
+  manager.commandExists = (command) => command === name;
+  return manager;
+}
+
+function timed(write) {
+  const startedAt = Date.now();
+  const result = write();
+  return { result, elapsedMs: Date.now() - startedAt };
+}
+
+test("a wl-copy write returns once wl-copy exits, not when its forked child does", (t) => {
+  if (process.platform === "win32") return t.skip("needs a POSIX shell");
+  resetClipboard({ text: "" });
+  const manager = loadWithForkingClipboardTool(t, "wl-copy");
+
+  const { result, elapsedMs } = timed(() => manager._writeClipboardWayland("dictated text"));
+
+  assert.equal(result, true);
+  assert.ok(elapsedMs < 2500, `wl-copy took ${elapsedMs} ms, waiting on its child`);
+});
+
+test("an xclip write returns once xclip exits, not when its forked child does", (t) => {
+  if (process.platform !== "linux") return t.skip("the X11 selection writes run on Linux only");
+  const manager = loadWithForkingClipboardTool(t, "xclip");
+
+  const { elapsedMs: primaryMs } = timed(() => manager._writePrimarySelection("dictated text"));
+  const { elapsedMs: clipboardMs } = timed(() => manager._writeClipboardTextAll("dictated text"));
+
+  assert.ok(primaryMs < 2500, `xclip -selection primary took ${primaryMs} ms`);
+  assert.ok(clipboardMs < 2500, `xclip -selection clipboard took ${clipboardMs} ms`);
+});
+
 // Stands in for `command -v` (only `installed` commands exist, and succeed) and for
 // wl-copy, whose status null is a write killed by its timeout.
 function linuxClipboardToolsSpawnSync(
@@ -2023,12 +2194,15 @@ test("niri pastes once wl-copy wrote the Wayland clipboard", async (t) => {
   ]);
 });
 
-// Linux refuses an argument of 128 KiB or more, which would hold back every Retry too.
-test("wl-copy takes text too long for an argument on stdin", async (t) => {
+// Arguments are readable by every account in /proc/<pid>/cmdline, for as long as
+// wl-copy owns the selection. Linux also refuses one of 128 KiB or more.
+test("wl-copy takes the text on stdin, never as an argument", async (t) => {
   const wlCopyCalls = [];
   const spawnSync = linuxClipboardToolsSpawnSync(new Set(["wl-copy"]));
   const manager = loadLinuxPasteManager(t, [], (command, args = [], options = {}) => {
-    if (command === "wl-copy") wlCopyCalls.push({ args, input: options.input });
+    if (command === "wl-copy") {
+      wlCopyCalls.push({ args, input: options.input, stdio: options.stdio });
+    }
     return spawnSync(command, args);
   });
   const longText = "x".repeat(128 * 1024);
@@ -2036,14 +2210,66 @@ test("wl-copy takes text too long for an argument on stdin", async (t) => {
   await withWaylandEnvironment("niri", async () => {
     await manager._pasteText("short");
     await manager._pasteText(longText);
+    manager._writeClipboardTextAll("selection capture");
   });
 
+  const stdio = ["pipe", "ignore", "ignore"];
   assert.deepEqual(wlCopyCalls, [
-    { args: ["--", "short"], input: undefined },
-    { args: ["--primary", "--", "short"], input: undefined },
-    { args: ["--type", "text/plain"], input: longText },
-    { args: ["--primary", "--type", "text/plain"], input: longText },
+    { args: ["--type", "text/plain"], input: "short", stdio },
+    { args: ["--primary", "--type", "text/plain"], input: "short", stdio },
+    { args: ["--type", "text/plain"], input: longText, stdio },
+    { args: ["--primary", "--type", "text/plain"], input: longText, stdio },
+    { args: ["--type", "text/plain"], input: "selection capture", stdio },
   ]);
+});
+
+// The same goes for xdotool's arguments, which pasteWith also logs.
+test("the xdotool type fallback for a terminal takes the text on stdin", async (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "linux" });
+  const { XDG_SESSION_TYPE, WAYLAND_DISPLAY } = process.env;
+  process.env.XDG_SESSION_TYPE = "x11";
+  delete process.env.WAYLAND_DISPLAY;
+  t.after(() => {
+    Object.defineProperty(process, "platform", platform);
+    if (XDG_SESSION_TYPE === undefined) delete process.env.XDG_SESSION_TYPE;
+    else process.env.XDG_SESSION_TYPE = XDG_SESSION_TYPE;
+    if (WAYLAND_DISPLAY !== undefined) process.env.WAYLAND_DISPLAY = WAYLAND_DISPLAY;
+  });
+  const calls = [];
+  const TestClipboardManager = loadClipboardManager({
+    // The paste chord fails, so the fallback types the text.
+    spawn: (command, args = []) => {
+      const call = { command, args, input: undefined };
+      calls.push(call);
+      const pasteProcess = new EventEmitter();
+      pasteProcess.stderr = new EventEmitter();
+      pasteProcess.stdout = new EventEmitter();
+      pasteProcess.stdin = { on() {}, end: (input) => (call.input = input) };
+      process.nextTick(() => pasteProcess.emit("close", args.includes("type") ? 0 : 1));
+      return pasteProcess;
+    },
+    spawnSync: (command, args = []) => {
+      const values = { getactivewindow: "123", getwindowclassname: "kitty", getwindowpid: "" };
+      return { status: 0, stdout: Buffer.from(values[args[0]] ?? "") };
+    },
+  });
+  const manager = new TestClipboardManager();
+  manager.commandExists = (command) => command === "xdotool";
+  manager.resolveLinuxFastPasteBinary = () => null;
+  manager._restoreClipboardAfterDelay = async () => {};
+  resetClipboard({ text: "dictated into a terminal" });
+
+  const result = await manager.pasteLinux(null);
+
+  assert.equal(result.method, "xdotool-type");
+  const typed = calls.at(-1);
+  assert.equal(typed.command, "xdotool");
+  assert.deepEqual(typed.args.slice(-4), ["type", "--clearmodifiers", "--file", "-"]);
+  assert.equal(typed.input, "dictated into a terminal");
+  for (const call of calls) {
+    assert.ok(!call.args.includes("dictated into a terminal"), "the text is never an argument");
+  }
 });
 
 // A write killed early holds the paste back where wl-copy is required, and 50 ms is
@@ -2973,8 +3199,8 @@ test("_writeClipboardWayland on KDE writes wl-copy (Wayland) and Electron's X11 
   });
 
   assert.deepEqual(
-    spawnSyncCalls.map((call) => [call.command, call.args]),
-    [["wl-copy", ["--", "dictated KDE text"]]]
+    spawnSyncCalls.map((call) => [call.command, call.args, call.input]),
+    [["wl-copy", ["--type", "text/plain"], "dictated KDE text"]]
   );
   assert.equal(fakeClipboard.text, "dictated KDE text");
 });
@@ -3018,8 +3244,8 @@ test("_writePrimarySelection on KDE mirrors wl-copy to Electron's X11 selection"
   });
 
   assert.deepEqual(
-    spawnSyncCalls.map((call) => [call.command, call.args]),
-    [["wl-copy", ["--primary", "--", "selection text"]]]
+    spawnSyncCalls.map((call) => [call.command, call.args, call.input]),
+    [["wl-copy", ["--primary", "--type", "text/plain"], "selection text"]]
   );
   assert.deepEqual(fakeClipboard.writes, [["writeText", "selection text", "selection"]]);
 });

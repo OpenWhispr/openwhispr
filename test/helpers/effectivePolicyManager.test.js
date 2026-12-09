@@ -231,6 +231,64 @@ test("network boundary blocks direct renderer, public, WebSocket and credentiale
   );
 });
 
+test("required sign-in permits a path-prefixed auth server base path on control origins", () => {
+  const { getAuthBasePath } = require("../../src/helpers/authSessionUrl");
+  const signIn = {
+    deviceReady: true,
+    deviceManaged: true,
+    success: false,
+    status: "error",
+    code: "POLICY_SIGN_IN_REQUIRED",
+  };
+  const origins = ["https://auth.example"];
+  const authBasePath = getAuthBasePath("https://auth.example/tenant/api/auth/");
+  assert.equal(authBasePath, "/tenant/api/auth");
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      signIn,
+      "https://auth.example/tenant/api/auth/get-session",
+      origins,
+      authBasePath
+    ),
+    true
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      signIn,
+      "https://auth.example/api/auth/get-session",
+      origins,
+      authBasePath
+    ),
+    true
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      signIn,
+      "https://auth.example/tenant/api/auth-other/get-session",
+      origins,
+      authBasePath
+    ),
+    false
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(signIn, "https://auth.example/api/reason", origins, authBasePath),
+    false
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      signIn,
+      "https://other.example/tenant/api/auth/get-session",
+      origins,
+      authBasePath
+    ),
+    false
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(signIn, "https://auth.example/api/reason", origins, "/"),
+    false
+  );
+});
+
 test("required sign-in permits email discovery only on configured control origins", () => {
   const pending = {
     deviceReady: true,
@@ -262,6 +320,102 @@ test("required sign-in permits email discovery only on configured control origin
       false
     );
   }
+});
+
+test("required sign-in permits desktop sign-in token exchange on control origins only", () => {
+  const pending = {
+    deviceReady: true,
+    deviceManaged: true,
+    success: false,
+    status: "error",
+    code: "POLICY_SIGN_IN_REQUIRED",
+  };
+  const origins = ["https://auth.example"];
+
+  for (const basePath of [null, "/", "/api/auth"]) {
+    assert.equal(
+      devicePolicyNetworkAllowed(
+        pending,
+        "https://auth.example/api/desktop-signin/token",
+        origins,
+        basePath
+      ),
+      true
+    );
+    assert.equal(
+      devicePolicyNetworkAllowed(
+        pending,
+        "https://auth.example/api/desktop-signin/google",
+        origins,
+        basePath
+      ),
+      false
+    );
+    assert.equal(
+      devicePolicyNetworkAllowed(
+        pending,
+        "https://auth.example/api/desktop-signin/token/extra",
+        origins,
+        basePath
+      ),
+      false
+    );
+  }
+
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      pending,
+      "https://auth.example/tenant/api/desktop-signin/token",
+      origins,
+      "/tenant/api/auth"
+    ),
+    true
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      pending,
+      "https://auth.example/api/desktop-signin/token",
+      origins,
+      "/tenant/api/auth"
+    ),
+    true
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      pending,
+      "https://auth.example/tenant/api/desktop-signin/google",
+      origins,
+      "/tenant/api/auth"
+    ),
+    false
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      pending,
+      "https://auth.example/tenant/api/desktop-signin/token",
+      origins,
+      "/tenant"
+    ),
+    true
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      pending,
+      "https://other.example/api/desktop-signin/token",
+      origins,
+      "/api/auth"
+    ),
+    false
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      pending,
+      "https://other.example/tenant/api/desktop-signin/token",
+      origins,
+      "/tenant/api/auth"
+    ),
+    false
+  );
 });
 
 test("the network guard enforces only a device policy, and not while a verdict loads", () => {

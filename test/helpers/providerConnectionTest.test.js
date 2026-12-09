@@ -1304,3 +1304,51 @@ test("ElevenLabs recognizes missing-file validation, quota and legacy key refusa
     );
   }
 });
+
+test("Cohere key check POSTs model without audio using Bearer auth", async () => {
+  const request = resolveProviderRequest({ provider: "cohere", apiKey: "co-secret" });
+  assert.equal(request.endpoint, "https://api.cohere.com/v2/audio/transcriptions");
+  assert.equal(request.headers.Authorization, "Bearer co-secret");
+  assert.equal(request.redirect, "error");
+
+  for (const status of [400, 422]) {
+    let seen;
+    const result = await testProviderConnection(
+      { provider: "cohere", apiKey: "co-secret", model: "transcribe-2.0-nano" },
+      async (url, init) => {
+        seen = { url, init };
+        return new Response(JSON.stringify({ message: "file is required" }), { status });
+      }
+    );
+    assert.deepEqual(result, { success: true });
+    assert.equal(seen.url, "https://api.cohere.com/v2/audio/transcriptions");
+    assert.equal(seen.init.method, "POST");
+    assert.equal(seen.init.body.get("model"), "transcribe-2.0-nano");
+    assert.equal(seen.init.body.get("language"), "auto");
+    assert.equal(seen.init.body.has("file"), false);
+  }
+
+  const rejected = await testProviderConnection({ provider: "cohere", apiKey: "bad" }, async () =>
+    Response.json({ message: "invalid api token" }, { status: 401 })
+  );
+  assert.equal(rejected.success, false);
+  assert.equal(rejected.errorCode, "credentialsRejected");
+});
+
+// The app sends no model to xAI's /v1/stt, and /v1/models never lists grok-stt
+// (OpenWhispr's own name for it), so a valid key used to fail as modelNotFound (#3006).
+test("an xAI transcription key passes on any model list", async () => {
+  const fetchImpl = async () => jsonResponse(200, { data: [{ id: "grok-4" }] });
+
+  const transcription = await testProviderConnection(
+    { scope: "transcription", provider: "xai", apiKey: "xai-made-up", model: "grok-stt" },
+    fetchImpl
+  );
+  assert.deepEqual(transcription, { success: true });
+
+  const reasoning = await testProviderConnection(
+    { scope: "reasoning", provider: "xai", apiKey: "xai-made-up", model: "grok-missing" },
+    fetchImpl
+  );
+  assert.equal(reasoning.errorCode, "modelNotFound", "a chat model must still be checked");
+});

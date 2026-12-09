@@ -25,12 +25,18 @@ import { confirmAccountDeletion, confirmDestructive } from '@/lib/alerts';
 import { safeHaptics } from '@/lib/utils';
 import { iosColor } from '@/config/colors';
 import { getAccountDisplay } from '@/lib/accountDisplay';
+import { calendarOwnerUserId } from '@/lib/calendar/calendarAccountStatus';
 import { useSuperwallGate } from '@/hooks/useSuperwallGate';
 import { useAffiliateStore } from '@/store/useAffiliateStore';
 import { getAffiliateClientConfig } from '@/lib/affiliateLink';
 import { loadAffiliateOffer, type AffiliateOffer } from '@/lib/affiliateOffer';
 import { AccountCreatorLink, type CreatorOfferResult } from '@/components/AccountCreatorLink';
 import { SUPERWALL_PLACEMENTS } from '@/lib/superwall';
+import { CARD_SHADOW } from '@/components/ui/cardShadow';
+import { LaptopWaveIcon } from '@/components/features/desktopLink/LaptopWaveIcon';
+
+// The desktop row stands apart from settings rows: a card edged with the app's soft shadow.
+const DESKTOP_ROW_STYLE = { ...CARD_SHADOW, borderCurve: 'continuous' } as const;
 
 const MUTED_ICON_BG = iosColor('systemGray2');
 const SHOW_GOOGLE_CALENDAR_INTEGRATION = Platform.OS === 'ios';
@@ -321,6 +327,31 @@ export default function AccountScreen() {
           </Pressable>
         )}
 
+        <Pressable
+          testID="account-desktop-row"
+          accessibilityRole="button"
+          accessibilityLabel="Get OpenWhispr on your computer"
+          onPress={() => {
+            safeHaptics('selection');
+            router.push('/(account)/desktop');
+          }}
+          style={({ pressed }) => [DESKTOP_ROW_STYLE, { opacity: pressed ? 0.85 : 1 }]}
+          className="mx-4 mb-5 flex-row items-center gap-3.5 rounded-[18px] bg-secondarySystemGroupedBackground p-3.5"
+        >
+          <View className="h-[46px] w-[46px] items-center justify-center">
+            <LaptopWaveIcon size={42} />
+          </View>
+          <View className="min-w-0 flex-1 gap-0.5">
+            <Text className="text-[16px] font-semibold text-label">
+              Get OpenWhispr on your computer
+            </Text>
+            <Text className="text-[13px] leading-[18px] text-secondaryLabel">
+              Dictate into any app and take meeting notes on Mac, Windows and Linux.
+            </Text>
+          </View>
+          <SystemIcon name="chevron.right" mdName="ChevronRight" size={13} color="tertiaryLabel" />
+        </Pressable>
+
         <PrivateWorkspaceSwitcher />
 
         {user && usage ? (
@@ -363,7 +394,7 @@ export default function AccountScreen() {
           />
         </SettingsSection>
 
-        {user && SHOW_GOOGLE_CALENDAR_INTEGRATION ? (
+        {calendarOwnerUserId(user) && SHOW_GOOGLE_CALENDAR_INTEGRATION ? (
           <SettingsSection title="Integrations">
             <SettingsRow
               iconStyle="line"

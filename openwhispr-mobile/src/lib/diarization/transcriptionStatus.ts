@@ -1,5 +1,8 @@
 import type { TranscriptionStatus } from './diarizer';
 
+export const isTranscriptionInProgress = (status: string | null): boolean =>
+  status === 'recording' || status === 'transcribing' || status === 'diarizing';
+
 /** Legal next-statuses per status. The orchestrator routes every status write through assertTransition. */
 export const TRANSCRIPTION_TRANSITIONS: Record<
   TranscriptionStatus,

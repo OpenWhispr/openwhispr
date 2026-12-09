@@ -1,3 +1,4 @@
+const { createSessionOwners } = require("./harness/sessionOwners");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
@@ -25,6 +26,7 @@ const bindings = [
   })),
 ];
 const handlers = new Map();
+const sessionOwners = createSessionOwners();
 const eventHandlers = new Map();
 const keys = new Map();
 const notifications = [];
@@ -146,7 +148,11 @@ const electron = {
     isPackaged: false,
   },
   ipcMain: {
-    handle: (name, fn) => handlers.set(name, fn),
+    handle: (name, fn) =>
+      handlers.set(
+        name,
+        sessionOwners.trusting(name, fn, () => "account")
+      ),
     on: (name, fn) => eventHandlers.set(name, fn),
     removeHandler() {},
   },
@@ -157,14 +163,15 @@ const electron = {
   },
   net: {
     // BYOK mints present the saved key; managed ones present the account session.
-    fetch: async (url, init) => ({
-      ok: true,
-      json: async () => {
-        if (url.endsWith("/api/workspaces")) return { data: [] };
-        const token = await fetchToken(init.headers.Authorization);
-        return { token, clientSecret: token, clientSecrets: [token, token] };
+    fetch: async (url, init) =>
+      sessionOwners.answer(url, init) ?? {
+        ok: true,
+        json: async () => {
+          if (url.endsWith("/api/workspaces")) return { data: [] };
+          const token = await fetchToken(init.headers.Authorization);
+          return { token, clientSecret: token, clientSecrets: [token, token] };
+        },
       },
-    }),
   },
   shell: {},
   dialog: {},
@@ -779,16 +786,15 @@ function withManagedApi(t) {
 const rodeWarm = (provider, property, result) =>
   provider === "gemini" ? result.usedWarmConnection : target[property].rodeWarm;
 
-test("every secret saver notifies peers by name only, including removal", () => {
+// Renderers hear about a change from the environment manager's secret-key-changed event.
+test("every secret saver saves its key, including removal, without notifying windows itself", () => {
   for (const { channel, storeKey, get } of bindings) {
     for (const value of ["secret-sentinel", ""]) {
       notifications.length = 0;
       assert.deepEqual(invoke(channel, value), { success: true });
       assert.equal(environmentManager[get](), value);
-      assert.deepEqual(notifications, [[2, "api-key-updated", storeKey]]);
-      notifications.length = 0;
       assert.deepEqual(invoke(channel, value), { success: true });
-      assert.deepEqual(notifications, [], `${storeKey} re-saved unchanged`);
+      assert.deepEqual(notifications, [], storeKey);
     }
   }
   assert.throws(
@@ -2189,12 +2195,14 @@ test("valid inference restrictions retire active provider streams without disabl
   );
   assert.ok(proxyChannels.includes("proxy-elevenlabs-transcription"));
   assert.ok(proxyChannels.includes("proxy-assemblyai-transcription"));
+  assert.ok(proxyChannels.includes("proxy-zoom-scribe-transcription"));
   for (const channel of proxyChannels)
     assert.equal((await invoke(channel, {})).code, "DEVICE_POLICY_BLOCKED", channel);
   for (const path of [
     "/api/reason",
     "/api/transcribe",
     "/api/agent/stream",
+    "/api/agent/screen-context",
     "/api/stt/orukeet/session",
   ])
     assert.equal(
@@ -2672,7 +2680,7 @@ test("the in-person question answers yes, and says continue when a notice follow
   );
 });
 
-test("copying the notice keeps the gate closed until the member confirms, and only main supplies audit proof", async (t) => {
+test("in-app participant notice keeps the gate closed until automatic post or member confirmation, and only main supplies audit proof", async (t) => {
   resetMeeting(t);
   const policy = defaultDevicePolicy();
   policy.meetings = { participantNotification: "required" };
@@ -2684,36 +2692,42 @@ test("copying the notice keeps the gate closed until the member confirms, and on
     sessionId: "manual-notice",
     noteId: 23,
   };
-  const copied = [];
   const started = [];
-  const responses = [0, 2, 0, 0, 1];
-  const sheets = [];
-  target.clipboardManager = {
-    writeClipboard: async (text, sender) => {
-      assert.equal(sender, editor);
-      copied.push(text);
-      if (copied.length === 1) throw new Error("Clipboard is unavailable");
-      return { success: true, xwaylandOnly: copied.length === 2 };
+  const prompts = [];
+  const answers = ["cancel", "retry", "confirm"];
+  const autoAttempts = [];
+  const originalWindowManager = target.windowManager;
+  const originalNotifier = target._meetingParticipantNotifier;
+  target.windowManager = { controlPanelWindow: windows[1], showControlPanel() {} };
+  target._meetingParticipantNotifier = {
+    attemptAutomaticNotice: async ({ noticeText }) => {
+      autoAttempts.push(noticeText);
+      return { status: "fallback", reason: "no_active_meeting", client: "zoom" };
     },
+  };
+  editor.send = (channel, payload) => {
+    if (channel === "meeting-participant-notice-prompt") {
+      assert.equal(target._meetingAdmission.checkStart(editor, options).success, false);
+      prompts.push(payload);
+      const action = answers.shift();
+      queueMicrotask(() => {
+        eventHandlers.get("answer-meeting-participant-notice")(
+          { sender: editor },
+          { sessionId: payload.sessionId, action }
+        );
+      });
+    }
   };
   target.meetingAuditLog = {
     recordingStarted: (entry) => started.push(entry),
     recordingStopped() {},
     recordingRefused() {},
   };
-  electron.dialog.showMessageBox = async (parent, dialog) => {
-    assert.equal(parent, windows[1]);
-    assert.equal(dialog.cancelId, 2);
-    assert.equal(dialog.defaultId, 0);
-    assert.equal(dialog.noLink, true);
-    assert.equal(target._meetingAdmission.checkStart(editor, options).success, false);
-    sheets.push(dialog);
-    return { response: responses.shift() };
-  };
   t.after(() => {
-    delete target.clipboardManager;
+    target.windowManager = originalWindowManager;
+    target._meetingParticipantNotifier = originalNotifier;
+    delete editor.send;
     delete target.meetingAuditLog;
-    delete electron.dialog.showMessageBox;
   });
   assert.equal(
     (await invoke("check-meeting-recording-start", options)).code,
@@ -2742,14 +2756,41 @@ test("copying the notice keeps the gate closed until the member confirms, and on
       notificationMethod: "told-by-member",
     },
   ]);
-  assert.equal(sheets.length, 5);
   const notice = i18nMain.t("notes.meeting.participantNotice");
-  assert.ok(sheets.every((sheet) => sheet.detail.includes(notice)));
-  assert.ok(sheets[1].detail.includes(i18nMain.t("notes.meeting.participantNoticeCopyFailed")));
-  assert.ok(sheets[3].detail.includes(i18nMain.t("notes.meeting.participantNoticeCopiedLimited")));
-  assert.ok(sheets[4].detail.includes(i18nMain.t("notes.meeting.participantNoticeCopied")));
-  assert.deepEqual(copied, [notice, notice, notice]);
+  assert.equal(prompts.length, 3);
+  assert.ok(
+    prompts.every((prompt) => prompt.notice === notice && prompt.reason === "no_active_meeting")
+  );
+  assert.deepEqual(autoAttempts, [notice, notice, notice]);
   await invoke("meeting-transcription-stop", options.sessionId);
+
+  // Automatic chat post admits directly without prompting and audits posted-by-openwhispr.
+  const autoEvents = [];
+  editor.send = (channel, payload) => autoEvents.push([channel, payload]);
+  target._meetingParticipantNotifier = {
+    attemptAutomaticNotice: async () => ({ status: "posted", client: "zoom" }),
+  };
+  const autoOptions = { ...options, sessionId: "auto-notice", noteId: 24 };
+  assert.deepEqual(await invoke("check-meeting-recording-start", autoOptions), {
+    success: true,
+    notificationMethod: "posted-by-openwhispr",
+  });
+  assert.equal((await invoke("meeting-transcription-start", autoOptions)).success, true);
+  assert.deepEqual(started.at(-1), {
+    sessionId: autoOptions.sessionId,
+    noteId: 24,
+    trigger: undefined,
+    notificationMethod: "posted-by-openwhispr",
+  });
+  assert.ok(
+    autoEvents.some(
+      ([channel, payload]) =>
+        channel === "meeting-participant-notice-posted" &&
+        payload.sessionId === "auto-notice" &&
+        payload.client === "zoom"
+    )
+  );
+  await invoke("meeting-transcription-stop", autoOptions.sessionId);
 });
 
 test("meeting-transcription-send drops audio without an admitted start and main-revoked starts audit refusals", async (t) => {
@@ -2803,29 +2844,39 @@ test("meeting-transcription-send drops audio without an admitted start and main-
     },
   ]);
 
-  // Aborting an active participant notice dialog resolves as cancelled.
+  // Aborting an active participant notice prompt dismisses the dialog and resolves as cancelled.
   const opened = Promise.withResolvers();
-  const dialogDone = Promise.withResolvers();
-  let capturedSignal;
-  electron.dialog.showMessageBox = async (_parent, dialog) => {
-    capturedSignal = dialog.signal;
-    opened.resolve();
-    await dialogDone.promise;
-    return { response: 1 };
+  const dismissed = [];
+  const originalWindowManager = target.windowManager;
+  const originalNotifier = target._meetingParticipantNotifier;
+  target.windowManager = { controlPanelWindow: windows[1], showControlPanel() {} };
+  target._meetingParticipantNotifier = {
+    attemptAutomaticNotice: async () => ({
+      status: "fallback",
+      reason: "unsupported_client",
+      client: null,
+    }),
+  };
+  editor.send = (channel, payload) => {
+    if (channel === "meeting-participant-notice-prompt") {
+      opened.resolve(payload);
+    } else if (channel === "meeting-participant-notice-dismiss") {
+      dismissed.push(payload);
+    }
   };
   t.after(() => {
-    delete electron.dialog.showMessageBox;
+    target.windowManager = originalWindowManager;
+    target._meetingParticipantNotifier = originalNotifier;
+    delete editor.send;
   });
   const pendingNotice = invoke("check-meeting-recording-start", {
     sessionId: "aborted-notice",
     noteId: 92,
   });
   await opened.promise;
-  assert.equal(capturedSignal.aborted, false);
   target._meetingAdmission.cancelPending();
-  assert.equal(capturedSignal.aborted, true);
-  dialogDone.resolve();
   assert.equal((await pendingNotice).code, "AUDIO_OPERATION_CANCELLED");
+  assert.deepEqual(dismissed, [{ sessionId: "aborted-notice" }]);
 });
 
 test("a local decode retains its speaker through a later identification and meeting stop", async (t) => {
@@ -2891,4 +2942,116 @@ test("a local decode retains its speaker through a later identification and meet
   assert.equal((await invoke("meeting-transcription-stop")).success, true);
   assert.equal(saved[0].text, "Delayed audio");
   assert.equal(saved[0].speaker, "speaker_0");
+});
+
+test("screen context pre-uploads in parallel, sends screenContextId, and falls back inline on 409", async (t) => {
+  const previousApiUrl = process.env.OPENWHISPR_API_URL;
+  process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";
+  const screenContextCapture = require("../../src/helpers/screenContextCapture");
+  const targetReady = deferred();
+  const capturedBounds = [];
+  target.windowManager = { controlPanelWindow: null };
+  target.textEditMonitor = {
+    lastTargetPid: null,
+    _captureTargetPromise: targetReady.promise.then(() => {
+      target.textEditMonitor.lastTargetPid = 777;
+      target.textEditMonitor._captureTargetPromise = null;
+    }),
+    getTargetWindowBounds: async (pid) => ({ x: pid, y: 20, width: 1200, height: 800 }),
+    getAppContext: async (pid) => ({
+      appName: `Cursor\n(${pid})`,
+      windowTitle: 'chatTurnEngine.ts — "OpenWhispr"',
+      urlHost: "github.com",
+    }),
+  };
+  t.after(() => {
+    process.env.OPENWHISPR_API_URL = previousApiUrl;
+    delete target.windowManager;
+    delete target.textEditMonitor;
+  });
+
+  t.mock.method(screenContextCapture, "captureActiveDisplay", async (bounds) => {
+    capturedBounds.push(bounds);
+    return { mediaType: "image/jpeg", data: "/9j/4AAQSkZJRgABAQAAAQABAAD/2w==" };
+  });
+
+  const requests = [];
+  let streamCalls = 0;
+  t.mock.method(electron.net, "fetch", async (url, init) => {
+    const parsedBody = init?.body ? JSON.parse(init.body) : null;
+    requests.push({ url: String(url), body: parsedBody });
+    if (String(url).endsWith("/api/agent/screen-context")) {
+      return new Response(
+        JSON.stringify({
+          screenContextId: "11111111-2222-4333-8444-555555555555",
+          expiresInSeconds: 180,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (String(url).endsWith("/api/agent/stream")) {
+      streamCalls += 1;
+      if (streamCalls === 1) {
+        return new Response('{"type":"text","text":"First reply"}\n', { status: 200 });
+      }
+      if (streamCalls === 2) {
+        return new Response(JSON.stringify({ error: "Expired", code: "SCREEN_CONTEXT_EXPIRED" }), {
+          status: 409,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response('{"type":"text","text":"Fallback reply"}\n', { status: 200 });
+    }
+    return new Response("{}", { status: 200 });
+  });
+
+  const capturing = invoke("capture-screen-context", { preuploadCloud: true });
+  targetReady.resolve();
+  const captured = await capturing;
+
+  assert.deepEqual(capturedBounds, [{ x: 777, y: 20, width: 1200, height: 800 }]);
+  assert.deepEqual(captured.activeWindow, {
+    appName: "Cursor (777)",
+    windowTitle: 'chatTurnEngine.ts — "OpenWhispr"',
+    urlHost: "github.com",
+  });
+
+  // Let the background pre-upload settle.
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+
+  const chunks = [];
+  const sender = {
+    id: 1,
+    isDestroyed: () => false,
+    send: (channel, payload) => chunks.push([channel, payload]),
+    once() {},
+    removeListener() {},
+  };
+
+  await eventHandlers.get("cloud-agent-stream-start")(
+    { sender },
+    "req-fast",
+    [{ role: "user", content: "What is on screen?" }],
+    { screenContext: { mediaType: captured.mediaType, data: captured.data } }
+  );
+  const firstStreamReq = requests.find((r) => r.url.endsWith("/api/agent/stream"));
+  assert.equal(firstStreamReq.body.screenContextId, "11111111-2222-4333-8444-555555555555");
+  assert.equal(firstStreamReq.body.screenContext, undefined);
+
+  // Simulate cache expiry on the server (409) -> transparent inline retry.
+  chunks.length = 0;
+  await eventHandlers.get("cloud-agent-stream-start")(
+    { sender },
+    "req-expired",
+    [{ role: "user", content: "Try again" }],
+    { screenContext: { mediaType: captured.mediaType, data: captured.data } }
+  );
+  const streamReqs = requests.filter((r) => r.url.endsWith("/api/agent/stream"));
+  assert.equal(streamReqs.length, 3);
+  assert.equal(streamReqs[1].body.screenContextId, "11111111-2222-4333-8444-555555555555");
+  assert.equal(streamReqs[2].body.screenContextId, undefined);
+  assert.equal(streamReqs[2].body.screenContext.data, captured.data);
+  assert.equal(chunks[0][0], "cloud-agent-stream-chunk");
+  assert.equal(chunks[0][1].chunk.text, "Fallback reply");
 });

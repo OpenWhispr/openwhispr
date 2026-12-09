@@ -2,10 +2,12 @@ import { useEffect, useId, useState, type ReactElement, type ReactNode } from "r
 import { useTranslation } from "react-i18next";
 import githubMark from "../../assets/icons/github.svg";
 import { useAuth } from "../../hooks/useAuth";
+import { useCopyFeedback } from "../../hooks/useCopyFeedback";
 import { AUTH_URL } from "../../lib/auth";
 import {
   DISCORD_URL,
   HELP_CENTER_URL,
+  SUPPORT_EMAIL,
   githubIssueUrl,
   supportGmailComposeUrl,
   supportMailto,
@@ -16,7 +18,7 @@ import { usePolicyStore } from "../../stores/policyStore";
 import { openExternalLink } from "../../utils/externalLinks";
 import logger from "../../utils/logger";
 import { requestSignIn } from "../../utils/requestSignIn";
-import { BookOpen, ExternalLink, Mail } from "../icons";
+import { BookOpen, Check, Copy, ExternalLink, Mail } from "../icons";
 import { BillingBlock, BillingBox, BillingRow, PillButton } from "./billing/BillingUi";
 import { FeedbackForm } from "./FeedbackForm";
 
@@ -45,14 +47,14 @@ function LinkRow({
   return (
     <BillingRow>
       <div className="flex min-w-0 items-center gap-3">
-        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface-3 text-foreground/80">
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface-tertiary text-primary/80">
           {icon}
         </span>
         <div className="flex min-w-0 flex-col gap-0.5">
-          <p id={titleId} dir="auto" className="text-sm text-foreground">
+          <p id={titleId} dir="auto" className="text-sm text-primary">
             {title}
           </p>
-          <p dir="auto" className="text-xs text-muted-foreground">
+          <p dir="auto" className="text-xs text-secondary">
             {description}
           </p>
         </div>
@@ -74,6 +76,7 @@ export default function HelpSection(): ReactElement {
   const { isSignedIn, user } = useAuth();
   const localOnly = usePolicyStore((s) => s.localOnly);
   const [diagnostics, setDiagnostics] = useState<FeedbackDiagnostics>({});
+  const { copied, copy: copySupportEmail } = useCopyFeedback(SUPPORT_EMAIL);
 
   useEffect(() => {
     collectFeedbackDiagnostics()
@@ -94,12 +97,10 @@ export default function HelpSection(): ReactElement {
   return (
     <div className="space-y-5">
       <header className="space-y-1">
-        <h2 className="text-lg font-medium text-foreground">
+        <h2 className="text-lg font-medium text-primary">
           {t("settingsModal.sections.help.label")}
         </h2>
-        <p className="text-sm text-muted-foreground">
-          {t("settingsModal.sections.help.description")}
-        </p>
+        <p className="text-sm text-secondary">{t("settingsModal.sections.help.description")}</p>
       </header>
 
       <BillingBox>
@@ -119,10 +120,10 @@ export default function HelpSection(): ReactElement {
           ) : (
             <div className="flex flex-col gap-4 p-5">
               <div className="flex flex-col gap-1">
-                <p dir="auto" className="text-sm font-medium text-foreground">
+                <p dir="auto" className="text-sm font-medium text-primary">
                   {t("help.feedback.email.title")}
                 </p>
-                <p dir="auto" className="text-xs leading-relaxed text-muted-foreground">
+                <p dir="auto" className="text-xs leading-relaxed text-secondary">
                   {t(
                     canSignIn
                       ? "help.feedback.email.description"
@@ -135,6 +136,14 @@ export default function HelpSection(): ReactElement {
               <div className="flex items-center gap-2">
                 <PillButton variant="primary" icon={Mail} onClick={() => void emailSupport()}>
                   {t("help.feedback.email.send")}
+                </PillButton>
+                {/* A mailto: handed to a browser with no mail site set opens nothing, and the OS still reports success. */}
+                <PillButton
+                  variant="secondary"
+                  icon={copied ? Check : Copy}
+                  onClick={() => void copySupportEmail()}
+                >
+                  {copied ? t("common.copied") : t("help.feedback.email.copyAddress")}
                 </PillButton>
                 {canSignIn && (
                   <PillButton variant="secondary" onClick={requestSignIn}>

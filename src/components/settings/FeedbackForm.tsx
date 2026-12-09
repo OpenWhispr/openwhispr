@@ -118,14 +118,14 @@ export function FeedbackForm({
   if (status === "sent") {
     return (
       <div role="status" className="flex items-start gap-3 px-5 py-6">
-        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-success/15 text-success">
+        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-green-solid/15 text-green-solid">
           <Check aria-hidden="true" className="size-4" />
         </span>
         <div className="flex min-w-0 flex-col gap-1">
-          <p dir="auto" className="text-sm font-medium text-foreground">
+          <p dir="auto" className="text-sm font-medium text-primary">
             {t(`${KEY}.${kind}.sentTitle`)}
           </p>
-          <p dir="auto" className="text-xs leading-relaxed text-muted-foreground">
+          <p dir="auto" className="text-xs leading-relaxed text-secondary">
             {t(`${KEY}.sentDescription`, { email })}
           </p>
           <PillButton variant="secondary" className="mt-3 self-start" onClick={reset}>
@@ -154,10 +154,10 @@ export function FeedbackForm({
       </Tabs>
 
       <div className="flex flex-col gap-1">
-        <p dir="auto" className="text-sm font-medium text-foreground">
+        <p dir="auto" className="text-sm font-medium text-primary">
           {t(`${KEY}.${kind}.title`)}
         </p>
-        <p dir="auto" className="text-xs text-muted-foreground">
+        <p dir="auto" className="text-xs text-secondary">
           {t(`${KEY}.${kind}.description`)}
         </p>
       </div>
@@ -178,7 +178,7 @@ export function FeedbackForm({
         {screenshots.map((screenshot, index) => (
           <div
             key={screenshot.id}
-            className="relative size-16 overflow-hidden rounded-lg bg-surface-3"
+            className="relative size-16 overflow-hidden rounded-lg bg-surface-tertiary"
           >
             <img
               src={`data:image/jpeg;base64,${screenshot.content}`}
@@ -191,7 +191,7 @@ export function FeedbackForm({
                 setScreenshots((current) => current.filter(({ id }) => id !== screenshot.id))
               }
               aria-label={t(`${KEY}.removeScreenshot`, { name: `screenshot-${index + 1}.jpg` })}
-              className="absolute end-1 top-1 grid size-5 place-items-center rounded-full bg-background/90 text-foreground outline-none hover:bg-background focus-visible:ring-2 focus-visible:ring-ring/30"
+              className="absolute end-1 top-1 grid size-5 place-items-center rounded-full bg-surface-primary/90 text-primary outline-none hover:bg-surface-primary focus-visible:ring-2 focus-visible:ring-focus/30"
             >
               <X aria-hidden="true" className="size-3" />
             </button>
@@ -207,7 +207,7 @@ export function FeedbackForm({
               {t(`${KEY}.addScreenshot`)}
             </PillButton>
             {screenshots.length === 0 && (
-              <span dir="auto" className="text-xs text-muted-foreground/70">
+              <span dir="auto" className="text-xs text-secondary/70">
                 {t(`${KEY}.pasteHint`)}
               </span>
             )}
@@ -233,7 +233,7 @@ export function FeedbackForm({
               <Checkbox checked={includeDiagnostics} onChange={setIncludeDiagnostics}>
                 {t(`${KEY}.includeDiagnostics`)}
               </Checkbox>
-              <p dir="auto" className="ps-7 text-xs text-muted-foreground">
+              <p dir="auto" className="ps-7 text-xs text-secondary">
                 {t(`${KEY}.diagnosticsHint`)}
               </p>
             </div>
@@ -242,14 +242,14 @@ export function FeedbackForm({
                 type="button"
                 onClick={() => setShowDetails((shown) => !shown)}
                 aria-expanded={showDetails}
-                className="shrink-0 rounded-sm py-1.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30"
+                className="shrink-0 rounded-sm py-1.5 text-xs text-secondary outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-focus/30"
               >
                 {t(showDetails ? `${KEY}.hideDetails` : `${KEY}.showDetails`)}
               </button>
             )}
           </div>
           {includeDiagnostics && showDetails && (
-            <div className="ms-7 rounded-lg bg-surface-2 px-2">
+            <div className="ms-7 rounded-lg bg-surface-primary px-2">
               <DetailRows rows={detailRows} />
             </div>
           )}
@@ -257,7 +257,7 @@ export function FeedbackForm({
       )}
 
       {error && (
-        <p role="alert" dir="auto" className="text-xs text-destructive">
+        <p role="alert" dir="auto" className="text-xs text-red">
           {error}
         </p>
       )}
@@ -271,7 +271,7 @@ export function FeedbackForm({
         >
           {t(`${KEY}.${kind}.send`)}
         </PillButton>
-        <span dir="auto" className="text-xs text-muted-foreground">
+        <span dir="auto" className="text-xs text-secondary">
           {t(`${KEY}.replyTo`, { email })}
         </span>
       </div>

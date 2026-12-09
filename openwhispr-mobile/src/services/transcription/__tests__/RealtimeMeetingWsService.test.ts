@@ -928,15 +928,45 @@ describe('startRealtimeMeetingWs — capture lease', () => {
       }),
     );
 
-    void session.stop();
+    const stopSettled = jest.fn();
+    const stopped = session.stop().then(stopSettled);
+    // Even after the WebSocket leg finishes draining, stop() must wait for LivePCMStreaming.stop().
+    lastLeg().emit(commitEmpty);
     await flushMicro();
     expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
     expect(releaseCaptureLease).not.toHaveBeenCalled();
+    expect(stopSettled).not.toHaveBeenCalled();
 
     finishStop();
-    await flushMicro();
+    await stopped;
+    expect(stopSettled).toHaveBeenCalledTimes(1);
     expect(releaseCaptureLease).toHaveBeenCalledTimes(1);
     expect(releaseCaptureLease).toHaveBeenCalledWith('meeting-cloud');
+  });
+
+  it('stop() still waits for LivePCMStreaming.stop() when no socket is open', async () => {
+    let finishStop: () => void = () => undefined;
+    (LivePCMStreaming.stop as jest.Mock).mockReturnValue(
+      new Promise<void>((resolve) => {
+        finishStop = resolve;
+      }),
+    );
+    // Recording-backed session starts capture before the first socket connects.
+    const session = await startRealtimeMeetingWs(
+      { recordingUri: 'file:///docs/meeting-1.wav' },
+      {},
+      { wsFactory },
+    );
+
+    const stopSettled = jest.fn();
+    const stopped = session.stop().then(stopSettled);
+    await flushMicro();
+    expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
+    expect(stopSettled).not.toHaveBeenCalled();
+
+    finishStop();
+    await stopped;
+    expect(stopSettled).toHaveBeenCalledTimes(1);
   });
 
   it('still releases when the native stop rejects', async () => {
@@ -2092,5 +2122,52 @@ describe("startRealtimeMeetingWs — timing for our own commit's turn", () => {
     // As before: a turn with no end never moved the transcribed mark, so the leg's death
     // loses everything it was sent.
     expect(session.droppedWindows()).toEqual([{ startMs: 0, endMs: 2000 }]);
+  });
+
+  it('skips manual commit on pure silent trailing PCM after a VAD commit without marking dropped audio', async () => {
+    const { session, leg1 } = await boot({}, { sampleRate: 100 });
+    await sendSeconds(2); // 0–2000 ms audible speech
+    leg1.emit(speechStarted('a', 0));
+    leg1.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'a', audio_end_ms: 2000 });
+    leg1.emit(committed('a'));
+
+    // 2 seconds of pure digital silence (2000–4000 ms) flushed after the VAD commit.
+    emitFrame(new Array(400).fill(0));
+    await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+
+    const stopping = session.stop();
+    await flushMicro();
+    expect(leg1.didCommit()).toBe(false);
+    // Socket stays open until the pending VAD turn finishes transcribing.
+    expect(leg1.closed).toBe(false);
+
+    leg1.emit(completed('a', 'clean speech'));
+    await stopping;
+
+    expect(leg1.closed).toBe(true);
+    expect(session.droppedWindows()).toEqual([]);
+    expect(session.utterances().map((u) => u.text)).toEqual(['clean speech']);
+  });
+
+  it('commits a word sent between the server cutting a turn and its commit arriving', async () => {
+    const { session, leg1 } = await boot({}, { sampleRate: 100 });
+    await sendSeconds(2);
+    leg1.emit(speechStarted('a', 0));
+    leg1.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'a', audio_end_ms: 2000 });
+    // Audible audio goes out before the server's commit for the turn arrives.
+    await sendSeconds(1);
+    leg1.emit(committed('a'));
+    emitFrame(new Array(100).fill(0));
+    await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+
+    const stopping = session.stop();
+    await flushMicro();
+    expect(leg1.didCommit()).toBe(true);
+
+    leg1.emit(completed('a', 'first turn'));
+    leg1.emit(committed('b'));
+    leg1.emit(completed('b', 'last word'));
+    await stopping;
+    expect(session.utterances().map((u) => u.text)).toEqual(['first turn', 'last word']);
   });
 });

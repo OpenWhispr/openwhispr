@@ -172,3 +172,37 @@ test("fetchLatestRelease lets the process exit after a request timeout", async (
     assert.match(result.output, /\{"stalled":null\}/);
   });
 });
+
+test("copyLibraries preserves relative symlinks and respects optional filter", (t) => {
+  const { copyLibraries } = require(DOWNLOAD_UTILS);
+  const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), "download-utils-src-"));
+  const destDir = fs.mkdtempSync(path.join(os.tmpdir(), "download-utils-dest-"));
+  t.after(() => {
+    fs.rmSync(srcDir, { recursive: true, force: true });
+    fs.rmSync(destDir, { recursive: true, force: true });
+  });
+
+  fs.writeFileSync(path.join(srcDir, "libllama.0.9.0.dylib"), "binary-payload");
+  fs.writeFileSync(path.join(srcDir, "libllama-bench-impl.dylib"), "unused-bench");
+  if (process.platform !== "win32") {
+    fs.symlinkSync("libllama.0.9.0.dylib", path.join(srcDir, "libllama.0.dylib"));
+    fs.symlinkSync("libllama.0.dylib", path.join(srcDir, "libllama.dylib"));
+  }
+
+  const copied = copyLibraries(srcDir, destDir, "*.dylib", {
+    filter: (name) => !name.includes("bench-impl"),
+  });
+
+  assert.ok(!copied.includes("libllama-bench-impl.dylib"));
+  assert.ok(!fs.existsSync(path.join(destDir, "libllama-bench-impl.dylib")));
+  assert.equal(
+    fs.readFileSync(path.join(destDir, "libllama.0.9.0.dylib"), "utf8"),
+    "binary-payload"
+  );
+  if (process.platform !== "win32") {
+    assert.equal(fs.lstatSync(path.join(destDir, "libllama.0.dylib")).isSymbolicLink(), true);
+    assert.equal(fs.readlinkSync(path.join(destDir, "libllama.0.dylib")), "libllama.0.9.0.dylib");
+    assert.equal(fs.lstatSync(path.join(destDir, "libllama.dylib")).isSymbolicLink(), true);
+    assert.equal(fs.readlinkSync(path.join(destDir, "libllama.dylib")), "libllama.0.dylib");
+  }
+});

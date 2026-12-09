@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useVoiceDraft } from "../chat/useVoiceDraft";
 import { playStartCue, playStopCue } from "../../utils/dictationCues";
 import { getSettings } from "../../stores/settingsStore";
-import { expandSnippets, snippetLocale } from "../../utils/snippets";
+import { expandSnippetsWithRuntimeContext } from "../../utils/snippetRuntimeContext";
 
 /** What a finished take is for: a request to send, or text for the typed draft. */
 export type AgentVoiceIntent = "submit" | "draft";
@@ -40,13 +40,15 @@ export function useAgentVoice({
     void window.electronAPI?.agentWindowSetVoiceState?.(state, attempt.id).catch(() => {});
   }, []);
   const voice = useVoiceDraft({
-    onTranscript: (text) =>
-      onTranscript(
-        expandSnippets(text, getSettings().snippets, {
-          locale: snippetLocale(getSettings().uiLanguage),
-        }),
-        intentRef.current
-      ),
+    allowStreaming: true,
+    onTranscript: (text) => {
+      const intent = intentRef.current;
+      void expandSnippetsWithRuntimeContext(
+        text,
+        getSettings().snippets,
+        getSettings().uiLanguage
+      ).then((expanded) => onTranscript(expanded, intent));
+    },
     onEmpty,
     onError,
     onMicError,

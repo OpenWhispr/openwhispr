@@ -4,7 +4,11 @@ import type {
   LanguageModelV3StreamPart,
 } from "@ai-sdk/provider";
 import type { EnterpriseTextProvider } from "../../models/ModelRegistry";
-import { getEnterpriseCallSettings, type EnterpriseCallSettings } from "./enterpriseSettings";
+import {
+  getEnterpriseCallSettings,
+  waitForEnterpriseSecretPublication,
+  type EnterpriseCallSettings,
+} from "./enterpriseSettings";
 import type { InferenceScope } from "../../config/inferenceScopes";
 
 // Enterprise SDKs (Bedrock/Azure/Vertex) must run in the main process — SigV4
@@ -84,6 +88,7 @@ export function createEnterpriseChatModel(
 
       options.abortSignal?.throwIfAborted();
       const config = settingsForStep();
+      await waitForEnterpriseSecretPublication(provider, config);
       const streamId = crypto.randomUUID();
       let removeAbortListener: (() => void) | undefined;
       let unsubscribe: (() => void) | undefined;

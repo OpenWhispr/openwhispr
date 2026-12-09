@@ -48,8 +48,6 @@ test("the upload folder list follows the active workspace's Private", async (t) 
       "react-i18next": `const t=(key)=>key; export const useTranslation=()=>({t}); export const initReactI18next={type:"3rdParty",init(){}};`,
       "/hooks/useAuth": "export const useAuth=()=>({isSignedIn:true});",
       "/hooks/useUsage": "export const useUsage=()=>({ hasPaidAccessOptimistic: false });",
-      "/hooks/useSettings":
-        "import {useSettingsStore} from '/stores/settingsStore.ts'; export const useSettings=()=>useSettingsStore();",
       "/ui/dialog":
         "export const Dialog=()=>null; export const DialogContent=()=>null; export const DialogHeader=()=>null; export const DialogTitle=()=>null; export const DialogFooter=()=>null;",
       "/utils/logger": "export default {warn(){},error(){},info(){},debug(){}};",
@@ -132,8 +130,6 @@ test("after a switch, the saved upload's folder picker stays on the note's own P
       "react-i18next": `const t=(key)=>key; export const useTranslation=()=>({t}); export const initReactI18next={type:"3rdParty",init(){}};`,
       "/hooks/useAuth": "export const useAuth=()=>({isSignedIn:true});",
       "/hooks/useUsage": "export const useUsage=()=>({ hasPaidAccessOptimistic: false });",
-      "/hooks/useSettings":
-        "import {useSettingsStore} from '/stores/settingsStore.ts'; export const useSettings=()=>useSettingsStore();",
       "/ui/dialog":
         "export const Dialog=()=>null; export const DialogContent=()=>null; export const DialogHeader=()=>null; export const DialogTitle=()=>null; export const DialogFooter=()=>null;",
       "/ui/DropZone":

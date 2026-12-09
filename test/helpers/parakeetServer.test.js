@@ -1,7 +1,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 
 const ParakeetServerManager = require("../../src/helpers/parakeetServer");
+const { getFFmpegPath } = require("../../src/helpers/ffmpegUtils");
 
 const SAMPLE_RATE = 16000;
 const SEGMENT_BYTES = 15 * SAMPLE_RATE * 4; // float32, mirrors MAX_SEGMENT_SECONDS
@@ -66,6 +68,20 @@ function managerWith(fake) {
   });
   return manager;
 }
+
+test(
+  "a failed conversion removes the incomplete recording",
+  { skip: !getFFmpegPath() },
+  async (t) => {
+    const manager = managerWith(fakeWsServer([]));
+    const input = Buffer.from("incomplete recording");
+    const write = t.mock.method(fs, "writeFileSync");
+    await assert.rejects(manager.transcribe(input), /ffmpeg/i);
+    const staged = write.mock.calls.find((call) => call.arguments[1] === input);
+    assert.ok(staged, "conversion staged the input");
+    assert.equal(fs.existsSync(staged.arguments[0]), false);
+  }
+);
 
 test("audio at or under the 15s cap decodes in one request", async () => {
   const fake = fakeWsServer([{ text: "hello" }]);
@@ -468,7 +484,7 @@ test("stopping during audio conversion cancels the pending transcription before 
   const transcription = manager.transcribe(Buffer.alloc(4));
   const cancelled = assert.rejects(transcription, isAbortError);
   await manager.stopServer();
-  finishConversion({ wavBuffer: wavFromSeconds([{ seconds: 1 }]), filesToCleanup: [] });
+  finishConversion(wavFromSeconds([{ seconds: 1 }]));
 
   await cancelled;
   assert.equal(starts, 0);

@@ -1066,25 +1066,34 @@ class WhisperManager extends EventEmitter {
     const modelPath = this.getModelPath(modelName);
 
     if (fs.existsSync(modelPath)) {
-      const stats = await fsPromises.stat(modelPath);
-      await fsPromises.unlink(modelPath);
-      forgetInstalledModels("whisperModels", "", modelName);
-      return {
-        model: modelName,
-        deleted: true,
-        freed_bytes: stats.size,
-        freed_mb: Math.round(stats.size / (1024 * 1024)),
-        success: true,
-      };
+      try {
+        const stats = await fsPromises.stat(modelPath);
+        await fsPromises.unlink(modelPath);
+        forgetInstalledModels("whisperModels", "", modelName);
+        return {
+          model: modelName,
+          deleted: true,
+          freed_bytes: stats.size,
+          freed_mb: Math.round(stats.size / (1024 * 1024)),
+          success: true,
+        };
+      } catch (error) {
+        if (error?.code !== "ENOENT") {
+          return { model: modelName, deleted: false, error: error.message, success: false };
+        }
+      }
     }
 
-    return { model: modelName, deleted: false, error: "Model not found", success: false };
+    // Already absent counts as deleted, so the renderer refreshes its stale list.
+    forgetInstalledModels("whisperModels", "", modelName);
+    return { model: modelName, deleted: false, freed_bytes: 0, freed_mb: 0, success: true };
   }
 
   async deleteAllWhisperModels() {
     const modelsDir = this.getModelsDir();
     let totalFreed = 0;
     let deletedCount = 0;
+    let failed = false;
 
     try {
       if (!fs.existsSync(modelsDir)) {
@@ -1100,8 +1109,14 @@ class WhisperManager extends EventEmitter {
             await fsPromises.unlink(filePath);
             totalFreed += stats.size;
             deletedCount++;
-          } catch {
-            // Continue with other files if one fails
+          } catch (error) {
+            if (error?.code === "ENOENT") continue;
+            failed = true;
+            debugLogger.error(
+              "Failed to delete Whisper model",
+              { file, error: error?.message },
+              "whisper"
+            );
           }
         }
       }
@@ -1110,7 +1125,7 @@ class WhisperManager extends EventEmitter {
         fs.existsSync(path.join(modelsDir, model.fileName))
       );
       return {
-        success: true,
+        success: !failed,
         deleted_count: deletedCount,
         freed_bytes: totalFreed,
         freed_mb: Math.round(totalFreed / (1024 * 1024)),

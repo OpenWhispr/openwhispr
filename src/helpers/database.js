@@ -20,6 +20,7 @@ const debugLogger = require("./debugLogger");
 const { buildNoteSearchQuery } = require("./noteSearch");
 const { normalizeStoredSpeakerCount } = require("./speakerCount");
 const { parseEventTime } = require("./calendarAvailability");
+const { mobileGoogleEventId } = require("./calendarNoteLink");
 const { isCloudEntryNewer } = require("./cloudSyncGuards");
 // An explicit zone marks an instant this app captured at dictation time. A
 // naive timestamp may instead be a sync artifact: upsertTranscriptionFromCloud
@@ -44,6 +45,15 @@ const {
 } = require("./analytics");
 const { EMBEDDING_VERSION } = require("../constants/speakerDetection.json");
 const { app } = require("electron");
+
+// Voiceprints saved before embeddings were unit length carry a norm several times larger,
+// so a blend of raw vectors would all but ignore the newer sample.
+const toUnitVector = (vector) => {
+  let sumSquares = 0;
+  for (const value of vector) sumSquares += value * value;
+  const norm = Math.sqrt(sumSquares);
+  return norm > 0 && Number.isFinite(norm) ? vector.map((value) => value / norm) : vector;
+};
 
 // Server-enforced trigger cap (openwhispr-api); enforced here so one oversized
 // trigger can't 400 the whole sync batch.
@@ -992,8 +1002,8 @@ class DatabaseManager {
 
   // Another local account has used this device if it signed in here or owns
   // anything here.
-  hasOtherAccountRows() {
-    if (!this.activeAccountId) return false;
+  hasOtherAccountRows(accountId = this.activeAccountId) {
+    if (!accountId) return false;
     const tables = [...ACCOUNT_OWNED_TABLES, "device_accounts"];
     return Boolean(
       this.db
@@ -1002,7 +1012,7 @@ class DatabaseManager {
             .map((table) => `SELECT 1 FROM ${table} WHERE account_id != ?`)
             .join(" UNION ALL ")} LIMIT 1`
         )
-        .get(...tables.map(() => this.activeAccountId))
+        .get(...tables.map(() => accountId))
     );
   }
 
@@ -1392,6 +1402,7 @@ class DatabaseManager {
 
       this.db = new Database(dbPath);
       this._registerKeyFolding();
+      this.db.function("mobile_google_event_id", { deterministic: true }, mobileGoogleEventId);
       this.db.pragma("journal_mode = WAL");
 
       this.db.exec(`
@@ -6600,9 +6611,17 @@ class DatabaseManager {
     }
   }
 
-  deleteAccountData(accountId) {
+  // Remote deletion can sign the user out before local cleanup runs.
+  _signedOutAfterDeletion(remoteDeletionConfirmed) {
+    return remoteDeletionConfirmed === true && this.activeAccountId === null;
+  }
+
+  deleteAccountData(accountId, { remoteDeletionConfirmed = false } = {}) {
     if (!this.db) throw new Error("Database not initialized");
-    if (!accountId || accountId !== this.activeAccountId) {
+    if (
+      !accountId ||
+      (accountId !== this.activeAccountId && !this._signedOutAfterDeletion(remoteDeletionConfirmed))
+    ) {
       throw new Error("Account deletion must match the active account scope");
     }
 
@@ -6636,7 +6655,7 @@ class DatabaseManager {
     // The account's own history, chats, words and snippets, in every space. Rows
     // from before attribution are the account's too if nobody else used this
     // device; otherwise they may be someone else's, and stay.
-    const legacyRowsAreOwned = !this.hasOtherAccountRows();
+    const legacyRowsAreOwned = !this.hasOtherAccountRows(accountId);
     const owned = (tableName) =>
       legacyRowsAreOwned
         ? `(account_id = ? OR (account_id IS NULL AND ${tableName}.legacy_unattributed != 0))`
@@ -8468,6 +8487,14 @@ class DatabaseManager {
     if (!this.db) throw new Error("Database not initialized");
     const field = ["folder_id", "space_id", "account_id"].find((key) => key in filter);
     if (!field) throw new Error("Missing note deletion scope");
+    if (field === "account_id" && this._signedOutAfterDeletion(filter.remoteDeletionConfirmed)) {
+      return this.db
+        .prepare(
+          `SELECT notes.* FROM notes JOIN spaces ON spaces.id = notes.space_id
+           WHERE spaces.kind = 'private' AND notes.account_id = ?`
+        )
+        .all(filter.account_id);
+    }
     const accountScope = this._accountScopeCondition("notes");
     return this.db
       .prepare(`SELECT notes.* FROM notes WHERE notes.${field} = ? AND ${accountScope.sql}`)
@@ -9945,16 +9972,18 @@ class DatabaseManager {
   getCalendarEventById(eventId, copy) {
     try {
       if (!this.db) throw new Error("Database not initialized");
+      const mobileId = mobileGoogleEventId(eventId);
       const scope = this._calendarEventScope();
       return (
         this.db
           .prepare(
             `SELECT * FROM calendar_events WHERE id = ? AND ${scope.sql}
+            ${mobileId ? "AND provider = 'google'" : ""}
             ${copy ? "AND provider = ? AND calendar_id = ? AND account_email = ?" : ""}
             ORDER BY ${EVENT_COPY_ORDER} LIMIT 1`
           )
           .get(
-            eventId,
+            mobileId ?? eventId,
             ...scope.params,
             ...(copy ? [copy.provider, copy.id, copy.account_email] : [])
           ) || null
@@ -10139,25 +10168,42 @@ class DatabaseManager {
   // event the same id, so a teammate's synced note for the meeting must never
   // match, or both apps record into one note. Ownership follows ownsNote() in
   // spacePermissions.ts, plus Personal rows synced before owners were recorded.
-  getOwnNoteByCalendarEventId(eventId, { throwOnError = false } = {}) {
+  getOwnNoteByCalendarEventId(eventId, { throwOnError = false, provider = null } = {}) {
     // An unlinked note stores "", which must never match.
     if (!eventId) return null;
     try {
       if (!this.db) throw new Error("Database not initialized");
       const accountScope = this._accountScopeCondition("notes");
+      let matchSql;
+      let matchParams;
+      if (provider === "google") {
+        matchSql =
+          "(notes.calendar_event_id = ? OR mobile_google_event_id(notes.calendar_event_id) = ?)";
+        matchParams = [eventId, eventId];
+      } else if (provider) {
+        matchSql = "notes.calendar_event_id = ?";
+        matchParams = [eventId];
+      } else {
+        const events = this._calendarEventScope();
+        matchSql = `(notes.calendar_event_id = ? OR
+                 (mobile_google_event_id(notes.calendar_event_id) = ?
+                   AND NOT EXISTS (SELECT 1 FROM calendar_events WHERE id = ? AND provider != 'google' AND ${events.sql})))`;
+        matchParams = [eventId, eventId, eventId, ...events.params];
+      }
       return (
         this.db
           .prepare(
             `SELECT notes.* FROM notes
              JOIN spaces ON spaces.id = notes.space_id
-             WHERE notes.calendar_event_id = ? AND notes.deleted_at IS NULL
+             WHERE notes.deleted_at IS NULL AND notes.calendar_event_id IS NOT NULL
+               AND ${matchSql}
                AND ${accountScope.sql}
                AND (notes.cloud_id IS NULL OR notes.owner_user_id = ?
                  OR (notes.owner_user_id IS NULL AND spaces.kind = 'private'))
              ORDER BY datetime(notes.created_at) DESC, notes.id DESC
              LIMIT 1`
           )
-          .get(eventId, ...accountScope.params, this.activeAccountId) || null
+          .get(...matchParams, ...accountScope.params, this.activeAccountId) || null
       );
     } catch (error) {
       debugLogger.error(
@@ -10170,10 +10216,17 @@ class DatabaseManager {
     }
   }
 
-  createMeetingNoteForNotification({ title, folderId, spaceId, eventId, participants }) {
+  createMeetingNoteForNotification({
+    title,
+    folderId,
+    spaceId,
+    eventId,
+    provider = null,
+    participants,
+  }) {
     return this.db.transaction(() => {
       const existing = eventId
-        ? this.getOwnNoteByCalendarEventId(eventId, { throwOnError: true })
+        ? this.getOwnNoteByCalendarEventId(eventId, { throwOnError: true, provider })
         : null;
       if (existing) return { created: false, note: existing };
       const { note } = this.saveNote(title, "", "meeting", null, null, folderId, spaceId);
@@ -10409,7 +10462,11 @@ class DatabaseManager {
       // the provider window a linked copy cannot be fetched again when
       // the login returns. Inside it, only this account can pin a copy.
       const oldest = new Date(Date.now() - CALENDAR_LOOKBACK_MS).toISOString();
-      const linked = `SELECT calendar_event_id FROM notes
+      const linkedId =
+        provider === "google"
+          ? "COALESCE(mobile_google_event_id(calendar_event_id), calendar_event_id)"
+          : "calendar_event_id";
+      const linked = `SELECT ${linkedId} FROM notes
         WHERE calendar_event_id IS NOT NULL AND deleted_at IS NULL`;
       const params = [
         provider,
@@ -11163,14 +11220,17 @@ class DatabaseManager {
           updatedBuf = Buffer.from(incoming.buffer, incoming.byteOffset, incoming.byteLength);
           sampleCountExpr = "1";
         } else {
-          const stored = new Float32Array(
-            existing.embedding.buffer,
-            existing.embedding.byteOffset,
-            existing.embedding.byteLength / 4
+          const stored = toUnitVector(
+            new Float32Array(
+              existing.embedding.buffer,
+              existing.embedding.byteOffset,
+              existing.embedding.byteLength / 4
+            )
           );
+          const unitIncoming = toUnitVector(incoming);
           const updated = new Float32Array(stored.length);
           for (let i = 0; i < stored.length; i++) {
-            updated[i] = 0.3 * incoming[i] + 0.7 * stored[i];
+            updated[i] = 0.3 * unitIncoming[i] + 0.7 * stored[i];
           }
           updatedBuf = Buffer.from(updated.buffer);
           sampleCountExpr = "sample_count + 1";
@@ -11267,8 +11327,8 @@ class DatabaseManager {
     let finalVersion;
     let finalSampleCount;
     if (winnerCurrent && loserCurrent) {
-      const winnerEmb = toF32(winner);
-      const loserEmb = toF32(loser);
+      const winnerEmb = toUnitVector(toF32(winner));
+      const loserEmb = toUnitVector(toF32(loser));
       const blended = new Float32Array(winnerEmb.length);
       for (let i = 0; i < winnerEmb.length; i++) {
         blended[i] = (winnerEmb[i] * wSamples + loserEmb[i] * lSamples) / total;
@@ -13346,6 +13406,8 @@ class DatabaseManager {
       const serverOwnedChildren =
         "SELECT id FROM notes WHERE folder_id = ? AND (deleted_at IS NOT NULL OR (sync_status = 'synced' AND cloud_id IS NOT NULL))";
       const result = this.db.transaction(() => {
+        // Other accounts' notes are not this account's to fork or delete.
+        const releasedNotes = this._releaseOutOfScopeChildNotes(id);
         const unfiledNotes = this._unfileNotesWithoutFolderLink(folder);
         const preservedIds = this.db
           .prepare(`SELECT id FROM notes WHERE folder_id = ? AND ${NOTE_HAS_UNSENT_WORK}`)
@@ -13406,6 +13468,7 @@ class DatabaseManager {
           relocatedNotes,
           unfiledNotes,
           deletedNoteIds,
+          releasedNotes,
         };
       })();
       return { success: true, ...result };

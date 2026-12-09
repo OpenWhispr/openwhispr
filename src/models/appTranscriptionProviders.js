@@ -1,7 +1,38 @@
+import { ZOOM_SCRIBE_SINGLE_LANGUAGE_MODELS } from "../helpers/zoomScribeProtocol.js";
+
 // Speech-to-text providers the app ships before model-registry/ lists them. The app keeps
 // only the providers its bundled catalog has, so these join that catalog here. Once
 // model-registry/ lists one, remove it below.
 const APP_TRANSCRIPTION_PROVIDERS = [
+  {
+    id: "zoom",
+    name: "Zoom Scribe",
+    baseUrl: "https://api.zoom.us/v2/aiservices/scribe",
+    defaultModel: "zoom-scribe-multilingual",
+    models: [
+      {
+        id: "zoom-scribe-multilingual",
+        name: "Zoom Scribe Multilingual",
+        description: "Realtime and file transcription, 10 languages with auto-detect",
+        descriptionKey: "models.descriptions.transcription.zoom_scribe_multilingual",
+        streaming: true,
+      },
+      ...Object.keys(ZOOM_SCRIBE_SINGLE_LANGUAGE_MODELS).map((id) => ({
+        id,
+        name: "Zoom Scribe",
+        description: "Single-language realtime and file transcription",
+        descriptionKey: "models.descriptions.transcription.zoom_scribe_single_language",
+        streaming: true,
+      })),
+      {
+        id: "zoom-scribe-en-pro",
+        name: "Zoom Scribe English Pro",
+        description: "Highest accuracy English, requires Zoom Scribe premium model access",
+        descriptionKey: "models.descriptions.transcription.zoom_scribe_en_pro",
+        streaming: true,
+      },
+    ],
+  },
   {
     id: "sarvam",
     name: "Sarvam AI",
@@ -55,6 +86,26 @@ const APP_TRANSCRIPTION_PROVIDERS = [
       },
     ],
   },
+  {
+    id: "cohere",
+    name: "Cohere",
+    baseUrl: "https://api.cohere.com/v2",
+    defaultModel: "transcribe-2.0",
+    models: [
+      {
+        id: "transcribe-2.0",
+        name: "Transcribe 2",
+        description: "High-accuracy multilingual transcription (14 languages, auto-detect)",
+        descriptionKey: "models.descriptions.transcription.cohere_transcribe_2_0",
+      },
+      {
+        id: "transcribe-2.0-nano",
+        name: "Transcribe 2 Nano",
+        description: "Fast, lightweight multilingual transcription (14 languages, auto-detect)",
+        descriptionKey: "models.descriptions.transcription.cohere_transcribe_2_0_nano",
+      },
+    ],
+  },
 ];
 
 // Models only Audio Upload offers. The catalog has no field for this, so it lives here,
@@ -88,6 +139,14 @@ export function isNoteRecordingOnlyTranscriptionModel(providerId, modelId) {
   return providerId === "elevenlabs" && /_(realtime|live)$/.test(modelId);
 }
 
+export function isOpenAiLiveTranscribeModel(modelId) {
+  return typeof modelId === "string" && /^gpt-live-transcribe(?:-|$)/.test(modelId);
+}
+
+export function isDictationOnlyTranscriptionModel(providerId, modelId) {
+  return providerId === "openai" && isOpenAiLiveTranscribeModel(modelId);
+}
+
 /**
  * The models of one provider that a context lists. Shared by the pickers' lists and the
  * settings store so neither keeps a model the other hides.
@@ -99,11 +158,19 @@ export function isNoteRecordingOnlyTranscriptionModel(providerId, modelId) {
  * @returns {Model[]}
  */
 export function transcriptionModelsForContext(providerId, models, context) {
-  if (context === "meeting") return models.filter((model) => model.streaming);
-  const batchModels = models.filter(
+  if (context === "meeting") {
+    return models.filter(
+      (model) => model.streaming && !isDictationOnlyTranscriptionModel(providerId, model.id)
+    );
+  }
+  const dictationAndUploadModels = models.filter(
     (model) => !isNoteRecordingOnlyTranscriptionModel(providerId, model.id)
   );
   if (context === "dictation")
-    return batchModels.filter((model) => !isUploadOnlyTranscriptionModel(providerId, model.id));
-  return batchModels;
+    return dictationAndUploadModels.filter(
+      (model) => !isUploadOnlyTranscriptionModel(providerId, model.id)
+    );
+  return dictationAndUploadModels.filter(
+    (model) => !isDictationOnlyTranscriptionModel(providerId, model.id)
+  );
 }

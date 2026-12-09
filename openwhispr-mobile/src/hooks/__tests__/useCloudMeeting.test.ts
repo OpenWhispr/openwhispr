@@ -290,6 +290,40 @@ describe('useCloudMeeting', () => {
     expect(result.current.liveSinceMs).toBeNull();
   });
 
+  it('drains an opening local writer before Stop decides if the recording is empty', async () => {
+    const recordingUri = 'file:///docs/meeting-1.wav';
+    const { result, setEnabled } = setup(true, recordingUri);
+    const fake = latest();
+    const stopped = result.current.stop();
+    const settled = jest.fn();
+    stopped.then(settled);
+    setEnabled(false);
+    await goLive(fake);
+    expect(fake.session.stop).toHaveBeenCalledTimes(1);
+    expect(settled).not.toHaveBeenCalled();
+    fake.drain.resolve();
+    await expect(stopped).resolves.toMatchObject({ recordingUri });
+  });
+
+  it('observes recording-failed emitted during stop() even after enabled flips false', async () => {
+    const recordingUri = 'file:///docs/meeting-1.wav';
+    const { result, setEnabled } = setup(true, recordingUri);
+    const fake = latest();
+    await goLive(fake);
+    mockRemove.mockClear();
+
+    const stopped = result.current.stop();
+    setEnabled(false);
+    // Listener stays attached while stop() drains the native writer.
+    expect(mockRemove).not.toHaveBeenCalled();
+    act(() => {
+      mockFailedListeners.forEach((listener) => listener());
+    });
+    fake.drain.resolve();
+    await expect(stopped).resolves.toMatchObject({ recordingUri: null });
+    expect(mockRemove).toHaveBeenCalledTimes(1);
+  });
+
   it('waits for the drain and returns every utterance, including one delivered meanwhile', async () => {
     const { result, onUtterance } = setup();
     const fake = latest();

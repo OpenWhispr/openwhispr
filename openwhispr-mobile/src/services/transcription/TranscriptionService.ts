@@ -26,6 +26,7 @@ import {
   PROMPT_HEAD_TERMS,
   WHISPER_PROMPT_CHARS,
   cloudDictationPrompt,
+  dictionaryPromptLength,
   dictionaryPromptLimit,
   formatDictionaryPrompt,
   promptLimitKeepingPersonal,
@@ -1074,6 +1075,7 @@ export class TranscriptionService {
           {
             sharedChars: sharedDictionaryPromptChars(promptLimit),
             sharedWords: MAX_SHARED_KEYTERMS,
+            measure: dictionaryPromptLength(route),
           },
         );
         const result = await transcribeWithProvider({

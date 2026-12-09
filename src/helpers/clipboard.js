@@ -6,10 +6,12 @@ const path = require("path");
 const fs = require("fs");
 const os = require("os");
 const debugLogger = require("./debugLogger");
+const { getUserTempDir } = require("./safeTempDir");
 const { getLinuxSessionInfo } = require("./linuxSession");
 const { getCosmicActiveAppId } = require("./cosmicToplevel");
 const { PRIVACY_SETTINGS_URL, usesAppControlPicker } = require("./macAppControl");
 const { queryPostEventAccess } = require("./settingsWindowState");
+const { windowsPowerShellEnv } = require("./windowsPowerShell");
 
 const CACHE_TTL_MS = 30000;
 
@@ -133,18 +135,27 @@ function writeClipboardInRenderer(webContents, text) {
 // write killed early holds the paste back, so it gets the other clipboard tools' 200 ms.
 const WL_COPY_TIMEOUT_MS = 200;
 
-// Linux refuses a single argument of 128 KiB or more (MAX_ARG_STRLEN). Reading stdin
-// costs wl-copy a temp file and a `cat`, so only text that long goes that way, typed so
-// wl-copy doesn't run xdg-mime to sniff it.
-const MAX_ARG_BYTES = 128 * 1024;
-
+// The text goes on stdin, never in the arguments: every account on the machine can
+// read /proc/<pid>/cmdline, and wl-copy's forked child keeps its arguments for as long
+// as it owns the selection (Linux also refuses one of 128 KiB or more). Typed, so
+// wl-copy doesn't run xdg-mime to sniff it. stdout and stderr are ignored: the forked
+// child keeps them open while it owns the selection, and spawnSync would wait on a
+// pipe until the timeout killed it.
 function spawnWlCopy(flags, text) {
-  if (Buffer.byteLength(text) < MAX_ARG_BYTES) {
-    return spawnSync("wl-copy", [...flags, "--", text], { timeout: WL_COPY_TIMEOUT_MS });
-  }
   return spawnSync("wl-copy", [...flags, "--type", "text/plain"], {
     input: text,
+    stdio: ["pipe", "ignore", "ignore"],
     timeout: WL_COPY_TIMEOUT_MS,
+  });
+}
+
+// xclip also forks a child that owns the selection, and that child keeps the stdout and
+// stderr it inherited, so they're ignored for the same reason.
+function spawnXclip(selection, text) {
+  return spawnSync("xclip", ["-selection", selection], {
+    input: text,
+    stdio: ["pipe", "ignore", "ignore"],
+    timeout: 200,
   });
 }
 
@@ -242,10 +253,7 @@ class ClipboardManager {
 
     if (this.commandExists("xclip")) {
       try {
-        const result = spawnSync("xclip", ["-selection", "primary"], {
-          input: text,
-          timeout: 200,
-        });
+        const result = spawnXclip("primary", text);
         if (result.status === 0) return false;
       } catch {}
     }
@@ -331,12 +339,12 @@ class ClipboardManager {
   _writeClipboardTextAll(text) {
     if (this._isWayland() && this.commandExists("wl-copy")) {
       try {
-        spawnSync("wl-copy", ["--", text], { timeout: 200 });
+        spawnWlCopy([], text);
       } catch {}
     }
     if (process.platform === "linux" && this.commandExists("xclip")) {
       try {
-        spawnSync("xclip", ["-selection", "clipboard"], { input: text, timeout: 200 });
+        spawnXclip("clipboard", text);
       } catch {}
     }
     if (process.platform === "linux" && this.commandExists("xsel")) {
@@ -689,16 +697,21 @@ class ClipboardManager {
     if (qdbus) {
       const journalMarker = `OW_CLASS_${process.pid}`;
       try {
-        if (!this._kwinScriptPath) {
-          this._kwinScriptPath = path.join(os.tmpdir(), `kwin-active-class-${process.pid}.js`);
+        // Revalidate the private directory even when reusing a script. A temp
+        // cleaner may have removed either one since the last paste.
+        const scriptPath = path.join(getUserTempDir(), `kwin-active-class-${process.pid}.js`);
+        if (this._kwinScriptPath !== scriptPath || !fs.existsSync(scriptPath)) {
+          this._kwinScriptPath = null;
           fs.writeFileSync(
-            this._kwinScriptPath,
-            `print("${journalMarker}:" + (workspace.activeWindow ? workspace.activeWindow.resourceClass : ""))`
+            scriptPath,
+            `print("${journalMarker}:" + (workspace.activeWindow ? workspace.activeWindow.resourceClass : ""))`,
+            { mode: 0o600 }
           );
+          this._kwinScriptPath = scriptPath;
         }
         const loadResult = spawnSync(
           qdbus,
-          ["org.kde.KWin", "/Scripting", "loadScript", this._kwinScriptPath],
+          ["org.kde.KWin", "/Scripting", "loadScript", scriptPath],
           { timeout: 1000, stdio: "pipe" }
         );
         if (loadResult.status === 0) {
@@ -795,20 +808,20 @@ class ClipboardManager {
         String(MODIFIER_RELEASE_WAIT_MS),
       ]);
       let stdout = "";
-      let timedOut = false;
+      let settled = false;
+      const settle = (result) => {
+        if (settled) return;
+        settled = true;
+        resolve(result);
+      };
+      // Also kills a helper that reported but is still running this late.
       const timeoutId = setTimeout(() => {
-        timedOut = true;
         killProcess(proc, "SIGKILL");
-        resolve(unknown);
+        settle(unknown);
       }, MODIFIER_RELEASE_WAIT_MS + 1000);
 
-      proc.stdout?.on("data", (data) => {
-        stdout += data.toString();
-      });
-
-      proc.on("close", () => {
-        if (timedOut) return;
-        clearTimeout(timeoutId);
+      const settleFromOutput = () => {
+        if (settled) return;
         const [, state = "unknown", waitedMs = "0"] =
           stdout.match(/^MODIFIERS (released|held|unknown) (\d+)$/m) || [];
         if (state === "held" || Number(waitedMs) > 0) {
@@ -825,12 +838,25 @@ class ClipboardManager {
             "clipboard"
           );
         }
-        resolve({ state, waitedMs: Number(waitedMs) });
+        settle({ state, waitedMs: Number(waitedMs) });
+      };
+
+      // The helper reports before it closes its X display or its input devices, and
+      // each evdev close waits out a kernel RCU grace period, so resolve on the line,
+      // not on exit.
+      proc.stdout?.on("data", (data) => {
+        stdout += data.toString();
+        if (/^MODIFIERS \w+ \d+\n/m.test(stdout)) settleFromOutput();
+      });
+
+      proc.on("close", () => {
+        clearTimeout(timeoutId);
+        settleFromOutput();
       });
 
       proc.on("error", () => {
         clearTimeout(timeoutId);
-        resolve(unknown);
+        settle(unknown);
       });
     });
   }
@@ -1625,7 +1651,7 @@ class ClipboardManager {
             "-Command",
             "[void][System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms');[System.Windows.Forms.SendKeys]::SendWait('^v')",
           ],
-          { windowsHide: true }
+          { windowsHide: true, env: windowsPowerShellEnv() }
         );
 
         let errorOutput = "";
@@ -2307,6 +2333,11 @@ class ClipboardManager {
           let stderr = "";
           let stdout = "";
 
+          if (tool.input !== undefined) {
+            proc.stdin?.on("error", () => {});
+            proc.stdin?.end(tool.input);
+          }
+
           proc.stderr?.on("data", (data) => {
             stderr += data.toString();
           });
@@ -2408,13 +2439,14 @@ class ClipboardManager {
         "clipboard"
       );
       this.safeLog("🔄 Trying xdotool type fallback for terminal...");
+      // On stdin, not in the arguments, which every account can read in /proc/<pid>/cmdline.
       const textToType = clipboard.readText();
       const typeArgs = targetWindowId
-        ? ["windowactivate", "--sync", targetWindowId, "type", "--clearmodifiers", "--", textToType]
-        : ["type", "--clearmodifiers", "--", textToType];
+        ? ["windowactivate", "--sync", targetWindowId, "type", "--clearmodifiers", "--file", "-"]
+        : ["type", "--clearmodifiers", "--file", "-"];
 
       try {
-        const pasteResult = await pasteWith({ cmd: "xdotool", args: typeArgs });
+        const pasteResult = await pasteWith({ cmd: "xdotool", args: typeArgs, input: textToType });
         this.safeLog("✅ Paste successful using xdotool type fallback");
         debugLogger.info("Terminal paste successful via xdotool type", {}, "clipboard");
         return { method: "xdotool-type", ...pasteResult };
@@ -2765,7 +2797,7 @@ Would you like to open System Settings now?`;
       }
     }
 
-    let method = null;
+    let method;
     if (!isWayland) {
       method = nativeBinaryUsable ? "xtest" : tools[0] || null;
     } else if (hasWtype && isWlroots) {

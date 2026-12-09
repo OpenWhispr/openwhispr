@@ -2,10 +2,11 @@ import i18n from "../../i18n";
 import {
   MAX_SNIPPET_TRIGGER_LENGTH,
   SNIPPET_VARIABLE_NAMES,
+  findTemplateVariables,
   resolveSnippetVariables,
-  snippetLocale,
   type Snippet,
 } from "../../utils/snippets";
+import { resolveSnippetRuntimeContext } from "../../utils/snippetRuntimeContext";
 import type { ToolDefinition, ToolResult } from "./ToolRegistry";
 import { cleanWordList } from "./dictionaryTool";
 
@@ -57,9 +58,11 @@ export function createSnippetTool(snippets: Snippet[]): ToolDefinition {
       }
       // Dictating the trigger fills these variables, so inserting it through
       // the agent must too; the template lets an edit keep them.
-      const text = resolveSnippetVariables(snippet.replacement, {
-        locale: snippetLocale(i18n.language),
-      });
+      const context = await resolveSnippetRuntimeContext(
+        findTemplateVariables(snippet.replacement),
+        i18n.language
+      );
+      const text = resolveSnippetVariables(snippet.replacement, context);
       return {
         success: true,
         data:

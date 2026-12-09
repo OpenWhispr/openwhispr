@@ -1,3 +1,7 @@
+// Record the shell's VITE_AUTH_URL before any .env file is loaded into process.env,
+// so main resolves the auth server in Vite's order (shell first, then the files).
+require("./src/helpers/authSessionUrl").captureShellEnv(process.env);
+
 // Chromium picks the display backend before JS runs, so appendSwitch is too
 // late — the flag has to come from a relaunch.
 const { XWAYLAND_FLAG, shouldForceXWayland } = require("./src/helpers/xwayland");
@@ -1071,18 +1075,7 @@ function handleInvitationDeepLink(deepLinkUrl) {
 }
 
 function resolveAuthUrl() {
-  const fs = require("fs");
-  const envPath = path.join(__dirname, "src", "dist", "runtime-env.json");
-  let runtimeEnv = {};
-  try {
-    if (fs.existsSync(envPath)) runtimeEnv = JSON.parse(fs.readFileSync(envPath, "utf8"));
-  } catch {}
-  return (
-    process.env.AUTH_URL ||
-    process.env.VITE_AUTH_URL ||
-    runtimeEnv.VITE_AUTH_URL ||
-    "https://auth.openwhispr.com"
-  );
+  return require("./src/helpers/authSessionUrl").getRendererAuthUrl({ appRoot: __dirname });
 }
 
 function getOauthCookieName() {
@@ -1091,11 +1084,12 @@ function getOauthCookieName() {
     : "openwhispr.session_token";
 }
 
-// Older website builds send the signed cookie value as `?token=`; trade it
-// for the raw session.token the bearer plugin expects.
+// Trade a signed session cookie value for the raw session.token the bearer
+// plugin expects (used only by the cookie migration below).
 async function exchangeSignedTokenForRawBearer(signedToken) {
   try {
-    const res = await net.fetch(`${resolveAuthUrl()}/api/auth/get-session`, {
+    const { getSessionUrl } = require("./src/helpers/authSessionUrl");
+    const res = await net.fetch(getSessionUrl(resolveAuthUrl()), {
       headers: { Cookie: `${getOauthCookieName()}=${signedToken}` },
       signal: AbortSignal.timeout(5000),
       useSessionCookies: false,
@@ -1131,7 +1125,7 @@ async function migrateCookieToBearerToken() {
     const rawToken = await exchangeSignedTokenForRawBearer(cookies[0].value);
     if (!rawToken) return;
 
-    tokenStore.set(rawToken);
+    if (!tokenStore.set(rawToken).success) return;
     await session.defaultSession.cookies.remove(authUrl, cookieName);
     if (debugLogger) debugLogger.debug("Migrated cookie to bearer token");
   } catch (err) {
@@ -1146,11 +1140,11 @@ async function migrateCookieToBearerToken() {
 // Persist the bearer token and reload the control panel so the renderer's
 // authClient sends `Authorization: Bearer <token>` on its next request.
 async function applySessionTokenAndRefresh(token) {
-  if (!token) return;
-  if (!isLiveWindow(windowManager?.controlPanelWindow)) return;
+  if (!token) return false;
+  if (!isLiveWindow(windowManager?.controlPanelWindow)) return false;
 
   const tokenStore = require("./src/helpers/tokenStore");
-  tokenStore.set(token);
+  if (!tokenStore.set(token).success) return false;
 
   const appUrl = DevServerManager.getAppUrl(true);
   if (appUrl) {
@@ -1169,16 +1163,18 @@ async function applySessionTokenAndRefresh(token) {
     });
   }
   windowManager.showControlPanel();
+  return true;
 }
 
 const oauthDeepLinkGuard = require("./src/helpers/oauthDeepLinkGuard");
 
 async function fetchSessionUser(bearerToken) {
   try {
-    const res = await net.fetch(`${resolveAuthUrl()}/api/auth/get-session`, {
+    const { getSessionUrl } = require("./src/helpers/authSessionUrl");
+    const res = await net.fetch(getSessionUrl(resolveAuthUrl()), {
       headers: { Authorization: `Bearer ${bearerToken}` },
       signal: AbortSignal.timeout(5000),
-      useSessionCookies: false,
+      credentials: "omit",
     });
     if (res.status === 401 || res.status === 403) {
       return { status: "invalid" };
@@ -1228,54 +1224,97 @@ async function confirmAccountSwitch({ currentEmail, incomingEmail }) {
   return response === 1;
 }
 
-async function completeDesktopOAuthSignIn({ bearerToken, signedToken, state, source }) {
-  const check = oauthDeepLinkGuard.validateCallback({ state });
-  if (!check.ok) {
+function emitBrowserSignInStatus(payload) {
+  if (isLiveWindow(windowManager?.controlPanelWindow)) {
+    windowManager.controlPanelWindow.webContents.send("auth-browser-sign-in-status", payload);
+  }
+}
+
+async function completeDesktopOAuthSignIn({ code, state, source }) {
+  const policy = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
+  if (policy?.localOnly || policy?.code === "DEVICE_POLICY_INVALID") {
     if (debugLogger) {
-      debugLogger.warn("Rejected OAuth callback", { source, reason: check.reason });
+      debugLogger.warn("Browser sign-in callback blocked by device policy", {
+        source,
+        code: policy.code || "LOCAL_ONLY",
+      });
     }
-    return { accepted: false, reason: check.reason };
+    emitBrowserSignInStatus({ status: "failed", reason: "policy_blocked" });
+    return { accepted: false, reason: "policy_blocked" };
   }
 
-  let rawToken = bearerToken || null;
-  if (!rawToken && signedToken) {
-    rawToken = await exchangeSignedTokenForRawBearer(signedToken);
-  }
-  if (!rawToken) {
-    return { accepted: false, reason: "invalid_token" };
-  }
-
-  const tokenStore = require("./src/helpers/tokenStore");
-  const decision = await oauthDeepLinkGuard.resolveSessionReplacement({
-    currentToken: tokenStore.get(),
-    incomingToken: rawToken,
-    fetchSessionUser,
+  let exchangeStarted = false;
+  const redeemed = await oauthDeepLinkGuard.redeemCallback({
+    code,
+    state,
+    authUrl: resolveAuthUrl(),
+    fetch: (url, init) => net.fetch(url, { ...init, credentials: "omit", redirect: "error" }),
+    onExchangeStart: () => {
+      exchangeStarted = true;
+      emitBrowserSignInStatus({ status: "exchanging" });
+    },
   });
 
-  if (decision.action === "reject") {
+  if (!redeemed.ok) {
+    if (redeemed.reason === "already_in_progress") {
+      return { accepted: false, reason: "already_in_progress" };
+    }
     if (debugLogger) {
-      debugLogger.warn("Rejected OAuth callback token", { source, reason: decision.reason });
+      debugLogger.warn("Browser sign-in callback not accepted", {
+        source,
+        reason: redeemed.reason,
+        status: redeemed.status,
+        error: redeemed.error,
+      });
     }
-    return { accepted: false, reason: decision.reason };
+    emitBrowserSignInStatus({ status: "failed", reason: redeemed.reason });
+    return { accepted: false, reason: redeemed.reason };
   }
 
-  if (decision.action === "confirm") {
-    const confirmed = await confirmAccountSwitch(decision);
-    if (!confirmed) {
-      oauthDeepLinkGuard.consume(check.id);
+  try {
+    const tokenStore = require("./src/helpers/tokenStore");
+    const decision = await oauthDeepLinkGuard.resolveSessionReplacement({
+      currentToken: tokenStore.get(),
+      incomingToken: redeemed.token,
+      fetchSessionUser,
+    });
+
+    if (decision.action === "reject") {
       if (debugLogger) {
-        debugLogger.info("User declined OAuth account switch", { source });
+        debugLogger.warn("Rejected OAuth callback token", { source, reason: decision.reason });
       }
-      return { accepted: false, reason: "user_cancelled" };
+      emitBrowserSignInStatus({ status: "failed", reason: decision.reason });
+      return { accepted: false, reason: decision.reason };
     }
-  }
 
-  if (!oauthDeepLinkGuard.consume(check.id)) {
-    return { accepted: false, reason: "already_consumed" };
-  }
+    if (decision.action === "confirm") {
+      const confirmed = await confirmAccountSwitch(decision);
+      if (!confirmed) {
+        if (debugLogger) {
+          debugLogger.info("User declined OAuth account switch", { source });
+        }
+        emitBrowserSignInStatus({ status: "cancelled" });
+        return { accepted: false, reason: "user_cancelled" };
+      }
+    }
 
-  await applySessionTokenAndRefresh(rawToken);
-  return { accepted: true };
+    if (!(await applySessionTokenAndRefresh(redeemed.token))) {
+      if (debugLogger) {
+        debugLogger.warn("Failed to store browser sign-in token", { source });
+      }
+      emitBrowserSignInStatus({ status: "failed", reason: "token_store_failed" });
+      return { accepted: false, reason: "token_store_failed" };
+    }
+    return { accepted: true };
+  } catch (err) {
+    if (debugLogger) {
+      debugLogger.error("Browser sign-in completion failed unexpectedly:", err);
+    }
+    if (exchangeStarted) {
+      emitBrowserSignInStatus({ status: "failed", reason: "unexpected_error" });
+    }
+    return { accepted: false, reason: "unexpected_error" };
+  }
 }
 
 async function handleOAuthDeepLink(deepLinkUrl) {
@@ -1285,16 +1324,20 @@ async function handleOAuthDeepLink(deepLinkUrl) {
       windowManager?.showControlPanel();
       return;
     }
-    if (verdict.kind !== "callback") {
+    if (verdict.kind === "ignored") {
+      return;
+    }
+    if (verdict.kind === "rejected") {
       if (debugLogger) {
         debugLogger.warn("Ignored unexpected OAuth deep link", { reason: verdict.reason });
       }
+      if (verdict.reason === "token_in_link" || verdict.reason === "malformed_code") {
+        emitBrowserSignInStatus({ status: "failed", reason: verdict.reason });
+      }
       return;
     }
-    const parsed = new URL(deepLinkUrl);
     await completeDesktopOAuthSignIn({
-      bearerToken: parsed.searchParams.get("bearer_token") || null,
-      signedToken: parsed.searchParams.get("token") || null,
+      code: verdict.code,
       state: verdict.state,
       source: "deep-link",
     });
@@ -1366,24 +1409,44 @@ function startAuthBridgeServer() {
       return;
     }
 
-    const requestUrl = new URL(req.url || "/", `http://${AUTH_BRIDGE_HOST}:${AUTH_BRIDGE_PORT}`);
+    let requestUrl;
+    try {
+      requestUrl = new URL(req.url || "/", `http://${AUTH_BRIDGE_HOST}:${AUTH_BRIDGE_PORT}`);
+    } catch {
+      res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Invalid request URL");
+      return;
+    }
     if (requestUrl.pathname !== AUTH_BRIDGE_PATH) {
       res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("Not found");
       return;
     }
 
-    let bearerToken = requestUrl.searchParams.get("bearer_token");
-    let signedToken = requestUrl.searchParams.get("token");
-    let state =
-      requestUrl.searchParams.get("desktop_state") || requestUrl.searchParams.get("state") || null;
+    if (req.method !== "GET" && req.method !== "POST") {
+      res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Method not allowed");
+      return;
+    }
 
-    if (!bearerToken && !signedToken && req.method === "POST") {
+    let code = requestUrl.searchParams.get("code") || null;
+    let state = requestUrl.searchParams.get("state") || null;
+    let hasToken =
+      requestUrl.searchParams.has("bearer_token") || requestUrl.searchParams.has("token");
+
+    if (req.method === "POST") {
       try {
         const body = await parseJsonBody(req);
-        bearerToken = body?.bearer_token || null;
-        signedToken = body?.token || null;
-        state = body?.desktop_state || body?.state || state;
+        if (typeof body?.code === "string" && body.code) code = body.code;
+        if (typeof body?.state === "string" && body.state) state = body.state;
+        if (
+          body &&
+          typeof body === "object" &&
+          (Object.prototype.hasOwnProperty.call(body, "bearer_token") ||
+            Object.prototype.hasOwnProperty.call(body, "token"))
+        ) {
+          hasToken = true;
+        }
       } catch (error) {
         res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
         res.end(error.message || "Invalid request");
@@ -1391,22 +1454,27 @@ function startAuthBridgeServer() {
       }
     }
 
-    if (!bearerToken && !signedToken) {
+    if (hasToken || !code || !state) {
       res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("Missing token");
+      res.end("Sign-in link not accepted. Start signing in again from OpenWhispr.");
       return;
     }
 
-    const result = await completeDesktopOAuthSignIn({
-      bearerToken,
-      signedToken,
-      state,
-      source: "auth-bridge",
-    });
+    let result;
+    try {
+      result = await completeDesktopOAuthSignIn({
+        code,
+        state,
+        source: "auth-bridge",
+      });
+    } catch (error) {
+      if (debugLogger) debugLogger.error("OAuth auth bridge sign-in failed:", error);
+      result = { accepted: false, reason: "unexpected_error" };
+    }
 
-    if (!result.accepted) {
+    if (!result?.accepted) {
       res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("Sign-in request was not initiated by OpenWhispr or was declined");
+      res.end("Sign-in link not accepted. Start signing in again from OpenWhispr.");
       return;
     }
 
@@ -1590,11 +1658,12 @@ async function startApp() {
   });
 
   ipcMain.on("floating-icon-auto-hide-changed", (_event, enabled) => {
-    windowManager.setFloatingIconAutoHide(enabled);
-    environmentManager.saveFloatingIconAutoHide(enabled);
+    const normalized = enabled === true;
+    windowManager.setFloatingIconAutoHide(normalized);
+    environmentManager.saveFloatingIconAutoHide(normalized);
     // Relay to the floating icon window so it can react immediately
     if (windowManager.mainWindow && !windowManager.mainWindow.isDestroyed()) {
-      windowManager.mainWindow.webContents.send("floating-icon-auto-hide-changed", enabled);
+      windowManager.mainWindow.webContents.send("floating-icon-auto-hide-changed", normalized);
     }
   });
 
@@ -1604,8 +1673,11 @@ async function startApp() {
   });
 
   ipcMain.on("panel-start-position-changed", (_event, position) => {
-    windowManager.setPanelStartPosition(position);
-    environmentManager.savePanelStartPosition(position);
+    const normalized = ["bottom-right", "center", "bottom-left"].includes(position)
+      ? position
+      : "bottom-right";
+    windowManager.setPanelStartPosition(normalized);
+    environmentManager.savePanelStartPosition(normalized);
   });
 
   dockManager.init();
@@ -1616,6 +1688,7 @@ async function startApp() {
   }
 
   windowManager.onDictationStateChanged = (state, voiceAgentRequested) => {
+    ipcHandlers.dictationSpeechPrewarm.setLifecycleState(state);
     ipcHandlers.dictationCleanupPrewarm.setLifecycleState(state, voiceAgentRequested);
     trayManager?.updateTrayMenu();
   };
@@ -1891,7 +1964,7 @@ async function startApp() {
           debugLogger?.debug("[Globe] Ignored — dictation processing");
         } else if (mainWindowLive) {
           // Capture target app PID BEFORE showing the overlay
-          if (textEditMonitor) textEditMonitor.captureTargetPid();
+          const targetPidPromise = textEditMonitor?.captureTargetPid?.();
           const activationMode = windowManager.getActivationMode();
           if (activationMode === "push") {
             const now = Date.now();
@@ -1899,7 +1972,7 @@ async function startApp() {
               debugLogger?.debug("[Globe] Ignored — cooldown active");
               return;
             }
-            windowManager.showDictationPanel();
+            windowManager.showDictationPanel({ reposition: true, targetPidPromise });
             windowManager.sendPrepareDictation();
             const pressTime = now;
             globeKeyDownTime = pressTime;
@@ -2020,12 +2093,12 @@ async function startApp() {
       if (windowManager.isDictationProcessing()) return;
 
       const activationMode = windowManager.getActivationMode();
-      if (textEditMonitor) textEditMonitor.captureTargetPid();
+      const targetPidPromise = textEditMonitor?.captureTargetPid?.();
       if (activationMode === "push") {
         if (rightModActiveKey && rightModActiveKey !== modifier) return;
         const now = Date.now();
         if (now - rightModLastStopTime < POST_STOP_COOLDOWN_MS) return;
-        windowManager.showDictationPanel();
+        windowManager.showDictationPanel({ reposition: true, targetPidPromise });
         windowManager.sendPrepareDictation();
         const pressTime = now;
         rightModActiveKey = modifier;
@@ -2110,13 +2183,13 @@ async function startApp() {
       if (windowManager.isDictationProcessing()) return;
 
       const activationMode = windowManager.getActivationMode();
-      if (textEditMonitor) textEditMonitor.captureTargetPid();
+      const targetPidPromise = textEditMonitor?.captureTargetPid?.();
 
       if (activationMode === "push") {
         if (mouseButtonActiveButton && mouseButtonActiveButton !== button) return;
         const now = Date.now();
         if (now - mouseButtonLastStopTime < POST_STOP_COOLDOWN_MS) return;
-        windowManager.showDictationPanel();
+        windowManager.showDictationPanel({ reposition: true, targetPidPromise });
         windowManager.sendPrepareDictation();
         const pressTime = now;
         mouseButtonActiveButton = button;

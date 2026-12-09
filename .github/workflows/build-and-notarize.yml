@@ -76,8 +76,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libatspi2.0-dev libglib2.0-dev libx11-dev libxtst-dev libxext-dev xvfb
+      - name: Cache better-sqlite3 for the runner's node
+        id: sqlite-cache
+        uses: actions/cache@v4
+        with:
+          path: node_modules/better-sqlite3/build/Release
+          key: linux-node24-better-sqlite3-${{ hashFiles('package-lock.json') }}
       - name: Build better-sqlite3 for the runner's node
-        # --ignore-scripts skips the native build; DB-backed tests silently
+        if: steps.sqlite-cache.outputs.cache-hit != 'true'
+        # --ignore-scripts skips the native build, so DB-backed tests silently
         # skip without it. This job is the only test gate on push to main.
         run: npm rebuild better-sqlite3
       - name: Run tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
@@ -109,6 +116,7 @@ jobs:
       CC: clang-15
       CXX: clang++-15
       OPENWHISPR_VERIFY_SQLITE_BASELINE: "1"
+      XZ_OPT: "-T0 -3"
     steps:
       - uses: actions/checkout@v7
 
@@ -120,6 +128,19 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+        env:
+          SKIP_INSTALL_APP_DEPS: "1"
+
+      - name: Cache better-sqlite3 for Electron
+        id: electron-sqlite-cache
+        uses: actions/cache@v4
+        with:
+          path: node_modules/better-sqlite3/build/Release
+          key: linux-ubuntu22-electron-better-sqlite3-${{ hashFiles('package-lock.json') }}
+
+      - name: Rebuild native Electron dependencies
+        if: steps.electron-sqlite-cache.outputs.cache-hit != 'true'
+        run: npx electron-builder install-app-deps
 
       - name: Install platform-specific native binaries
         run: npm install @rollup/rollup-linux-x64-gnu lightningcss-linux-x64-gnu @tailwindcss/oxide-linux-x64-gnu --no-save
@@ -128,7 +149,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: resources/bin
-          key: linux-x64-bin-${{ hashFiles('scripts/download-*.js', 'src/helpers/*CppRelease.js') }}
+          key: linux-x64-bin-${{ hashFiles('scripts/download-*.js', 'scripts/lib/download-utils.js', 'src/helpers/*CppRelease.js') }}
+          restore-keys: linux-x64-bin-
 
       - name: Download whisper.cpp binaries
         run: node scripts/download-whisper-cpp.js --current
@@ -158,31 +180,42 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
 
-      - name: Cache Electron
+      - name: Cache Electron & electron-builder
         uses: actions/cache@v4
         with:
-          path: ~/.cache/electron
-          key: linux-electron-${{ hashFiles('package-lock.json') }}
-          restore-keys: linux-electron-
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+          key: linux-electron-v2-${{ hashFiles('package-lock.json') }}
+          restore-keys: linux-electron-v2-
 
       - name: Install Linux build and packaging dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y rpm libx11-dev libxtst-dev libatspi2.0-dev libglib2.0-dev libpipewire-0.3-dev pkg-config libgtk-3-0 libnss3 libasound2
 
+      - name: Cache QEMU for SQLite CPU checks
+        id: qemu-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/sqlite-qemu
+          key: linux-qemu-trixie-x64-v1
+
       - name: Install current QEMU for SQLite CPU checks
         # Jammy's QEMU 6.2 misexecutes Electron's JavaScript. Copy only a static
         # emulator so the app keeps the older build host's glibc baseline.
         run: |
           qemu_dir="$RUNNER_TEMP/sqlite-qemu"
-          mkdir -p "$qemu_dir"
-          docker run --rm -v "$qemu_dir:/output" debian:trixie-slim sh -ec '
-            apt-get update
-            cd /tmp
-            apt-get download qemu-user
-            dpkg-deb --extract qemu-user_*.deb /tmp/qemu
-            cp /tmp/qemu/usr/bin/qemu-x86_64 /output/qemu-x86_64
-          '
+          if [ ! -x "$qemu_dir/qemu-x86_64" ]; then
+            mkdir -p "$qemu_dir"
+            docker run --rm -v "$qemu_dir:/output" debian:trixie-slim sh -ec '
+              apt-get update
+              cd /tmp
+              apt-get download qemu-user
+              dpkg-deb --extract qemu-user_*.deb /tmp/qemu
+              cp /tmp/qemu/usr/bin/qemu-x86_64 /output/qemu-x86_64
+            '
+          fi
           "$qemu_dir/qemu-x86_64" --version
           echo "$qemu_dir" >> "$GITHUB_PATH"
 
@@ -239,6 +272,19 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+        env:
+          SKIP_INSTALL_APP_DEPS: "1"
+
+      - name: Cache better-sqlite3 for Electron
+        id: electron-sqlite-cache
+        uses: actions/cache@v4
+        with:
+          path: node_modules/better-sqlite3/build/Release
+          key: windows-x64-electron-better-sqlite3-${{ hashFiles('package-lock.json') }}
+
+      - name: Rebuild native Electron dependencies
+        if: steps.electron-sqlite-cache.outputs.cache-hit != 'true'
+        run: npx electron-builder install-app-deps
 
       # The release pins the catalog on this platform too, and starts with this check.
       - name: Check the bundled model catalog on a Windows checkout
@@ -254,6 +300,13 @@ jobs:
           node --import tsx --test --test-name-pattern="current-user-only ACL"
           test/helpers/parakeetWsStartup.test.js
 
+      - name: Verify the PowerShell zip extraction fallback
+        # PowerShell 7 sets a 7.x PSModulePath, proving extractZipWindows isolates 5.1 from it.
+        shell: pwsh
+        run: >-
+          node --import tsx --test --test-name-pattern="PowerShell fallback (extracts|rejects)"
+          test/helpers/extractArchive.test.js
+
       - name: Install platform-specific native binaries
         run: npm install @rollup/rollup-win32-x64-msvc lightningcss-win32-x64-msvc @tailwindcss/oxide-win32-x64-msvc --no-save
 
@@ -263,7 +316,8 @@ jobs:
           path: resources/bin
           # Native helper sources are in the key so source changes cannot
           # restore stale helper binaries from the cache.
-          key: windows-x64-bin-${{ hashFiles('scripts/download-*.js', 'src/helpers/*CppRelease.js', 'resources/windows-system-audio-helper.c', 'resources/windows-mic-listener.c', 'resources/windows-meeting-chat.c') }}
+          key: windows-x64-bin-${{ hashFiles('scripts/download-*.js', 'scripts/lib/download-utils.js', 'src/helpers/*CppRelease.js', 'resources/windows-system-audio-helper.c', 'resources/windows-mic-listener.c', 'resources/windows-meeting-chat.c') }}
+          restore-keys: windows-x64-bin-
 
       - name: Download whisper.cpp binaries
         run: node scripts/download-whisper-cpp.js --current
@@ -304,12 +358,14 @@ jobs:
           if not exist resources\bin mkdir resources\bin
           cl /O2 /nologo resources\windows-mic-listener.c /Fe:resources\bin\windows-mic-listener.exe ole32.lib oleaut32.lib
 
-      - name: Cache Electron
+      - name: Cache Electron & electron-builder
         uses: actions/cache@v4
         with:
-          path: ~/AppData/Local/electron/Cache
-          key: windows-electron-${{ hashFiles('package-lock.json') }}
-          restore-keys: windows-electron-
+          path: |
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: windows-electron-v2-${{ hashFiles('package-lock.json') }}
+          restore-keys: windows-electron-v2-
 
       - name: Create runtime env
         shell: bash
@@ -367,6 +423,19 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+        env:
+          SKIP_INSTALL_APP_DEPS: "1"
+
+      - name: Cache better-sqlite3 for Electron (${{ matrix.arch }})
+        id: electron-sqlite-cache
+        uses: actions/cache@v4
+        with:
+          path: node_modules/better-sqlite3/build/Release
+          key: macos-${{ matrix.arch }}-electron-better-sqlite3-${{ hashFiles('package-lock.json') }}
+
+      - name: Rebuild native Electron dependencies (${{ matrix.arch }})
+        if: steps.electron-sqlite-cache.outputs.cache-hit != 'true'
+        run: npx electron-builder install-app-deps --arch=${{ matrix.arch }}
 
       - name: Install ffmpeg-static for target architecture
         if: matrix.arch == 'x64'
@@ -378,7 +447,20 @@ jobs:
         uses: actions/cache@v4
         with:
           path: resources/bin
-          key: macos-${{ matrix.arch }}-bin-${{ hashFiles('scripts/download-*.js', 'src/helpers/*CppRelease.js', 'scripts/build-globe-listener.js', 'resources/macos-globe-listener.swift', 'scripts/build-macos-fast-paste.js', 'resources/macos-fast-paste.swift', 'scripts/build-media-remote.js', 'resources/macos-media-remote.swift', 'scripts/build-macos-audio-tap.js', 'resources/macos-audio-tap.swift', 'scripts/build-macos-meeting-chat.js', 'resources/macos-meeting-chat.swift', 'scripts/build-macos-parakeet-coreml.js', 'resources/macos-parakeet-coreml/Package.swift', 'resources/macos-parakeet-coreml/Package.resolved', 'resources/macos-parakeet-coreml/Sources/ParakeetCoreMLServer/main.swift') }}
+          key: macos-${{ matrix.arch }}-bin-${{ hashFiles('scripts/download-*.js', 'scripts/lib/download-utils.js', 'src/helpers/*CppRelease.js', 'scripts/build-globe-listener.js', 'resources/macos-globe-listener.swift', 'scripts/build-macos-fast-paste.js', 'resources/macos-fast-paste.swift', 'scripts/build-media-remote.js', 'resources/macos-media-remote.swift', 'scripts/build-macos-audio-tap.js', 'resources/macos-audio-tap.swift', 'scripts/build-macos-meeting-chat.js', 'resources/macos-meeting-chat.swift') }}
+          restore-keys: macos-${{ matrix.arch }}-bin-
+
+      - name: Cache parakeet-coreml binary & Swift build
+        if: matrix.arch == 'arm64'
+        uses: actions/cache@v4
+        with:
+          path: |
+            resources/bin/parakeet-coreml-darwin-arm64
+            resources/bin/.parakeet-coreml.arm64.hash
+            resources/macos-parakeet-coreml/.build
+            resources/macos-parakeet-coreml/.vendor
+          key: macos-arm64-parakeet-coreml-${{ hashFiles('scripts/build-macos-parakeet-coreml.js', 'resources/macos-parakeet-coreml/Package.swift', 'resources/macos-parakeet-coreml/Sources/**') }}
+          restore-keys: macos-arm64-parakeet-coreml-
 
       - name: Compile macos-globe-listener binary
         run: npm run compile:globe -- --arch ${{ matrix.arch }}
@@ -426,12 +508,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
 
-      - name: Cache Electron
+      - name: Cache Electron & electron-builder
         uses: actions/cache@v4
         with:
-          path: ~/.cache/electron
-          key: macos-${{ matrix.arch }}-electron-${{ hashFiles('package-lock.json') }}
-          restore-keys: macos-${{ matrix.arch }}-electron-
+          path: |
+            ~/.cache/electron
+            ~/Library/Caches/electron-builder
+          key: macos-${{ matrix.arch }}-electron-v2-${{ hashFiles('package-lock.json') }}
+          restore-keys: macos-${{ matrix.arch }}-electron-v2-
 
       - name: Setup macOS Code Signing
         if: github.event_name != 'pull_request'

@@ -71,6 +71,12 @@ class WindowManager {
   constructor() {
     this.mainWindow = null;
     this.controlPanelWindow = null;
+    this._settingsHost = null;
+    this._pendingSettingsOpen = null;
+    this._pendingSettingsSection = null;
+    this._settingsBlocked = false;
+    this._settingsRequestId = 0;
+    this._settingsDocumentId = 0;
     this._resizeMaskTokenCounter = 0;
     this._controlPanelVisibilityTimer = null;
     this._onboardingRestoreBounds = null;
@@ -127,7 +133,6 @@ class WindowManager {
     this._dictationAttempt = null;
     this._pendingMeetingNoteNavigation = null;
     this._pendingNoteNavigation = null;
-    this._pendingSettingsSection = null;
 
     app.on("before-quit", () => {
       this.isQuitting = true;
@@ -142,8 +147,7 @@ class WindowManager {
       await this._reanchorMainWindow();
       this.agentWindow?.refit();
     });
-    const cursorPos = screen.getCursorScreenPoint();
-    const display = plasmaWorkAreas.resolve(screen.getDisplayNearestPoint(cursorPos));
+    const display = this._getCursorDisplay();
     const position = WindowPositionUtil.getMainWindowPosition(
       display,
       null,
@@ -381,7 +385,7 @@ class WindowManager {
       return { success: false, code: "INVALID_REQUEST" };
     }
     const win = owner.window;
-    const display = screen.getDisplayMatching(win.getBounds());
+    const display = plasmaWorkAreas.resolve(screen.getDisplayMatching(win.getBounds()));
     const bounds = fitMeetingNotificationWindow(
       state.contentHeight,
       display.workArea || display.bounds
@@ -503,6 +507,10 @@ class WindowManager {
     // once more at the native boundary so setBounds calls cannot interleave.
     this._mainWindowResizeQueue = (this._mainWindowResizeQueue || Promise.resolve()).then(run, run);
     return this._mainWindowResizeQueue;
+  }
+
+  _getCursorDisplay() {
+    return plasmaWorkAreas.resolve(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()));
   }
 
   // The pill is bottom-anchored, so the display that owns its bottom-center
@@ -1445,6 +1453,11 @@ class WindowManager {
       this._clearControlPanelVisibilityTimer();
       this.endOnboardingDemo();
       this.controlPanelWindow = null;
+      this._settingsHost = null;
+      this._pendingSettingsOpen = null;
+      this._pendingSettingsSection = null;
+      this._settingsBlocked = false;
+      this._settingsDocumentId++;
       this._onboardingActive = true;
       this._hideNormalAppSurfaces();
       this._onboardingRestoreBounds = null;
@@ -1457,10 +1470,13 @@ class WindowManager {
       this.openSettings(section)
     );
 
+    // Committed main-frame documents only: will-navigate can still block a started navigation.
     // The initial load may already own a queued note; only release a replaced document's session.
-    // On commit, not on start: a navigation will-navigate blocks leaves the document in place.
     let controlPanelDocumentLoaded = false;
     this.controlPanelWindow.webContents.on("did-navigate", () => {
+      this._settingsHost = null;
+      this._settingsBlocked = false;
+      this._settingsDocumentId++;
       if (!controlPanelDocumentLoaded) return;
       controlPanelDocumentLoaded = false;
       this.meetingDetectionEngine?.closeCurrentMeetingNote?.();
@@ -1493,6 +1509,9 @@ class WindowManager {
     );
 
     this.controlPanelWindow.webContents.on("render-process-gone", (_event, details) => {
+      this._settingsHost = null;
+      this._settingsBlocked = false;
+      this._settingsDocumentId++;
       this.meetingDetectionEngine?.closeCurrentMeetingNote?.();
       if (details.reason === "crashed" || details.reason === "killed" || details.reason === "oom") {
         debugLogger.error(
@@ -1575,11 +1594,9 @@ class WindowManager {
       }
     }
     const bounds = pid ? await this.textEditMonitor.getTargetWindowBounds(pid) : null;
-    return plasmaWorkAreas.resolve(
-      bounds
-        ? screen.getDisplayMatching(bounds)
-        : screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-    );
+    return bounds
+      ? plasmaWorkAreas.resolve(screen.getDisplayMatching(bounds))
+      : this._getCursorDisplay();
   }
 
   _repositionToActiveDisplay(targetPidPromise) {
@@ -1972,7 +1989,13 @@ class WindowManager {
     dockManager.setControlPanelVisible(false);
   }
 
-  hideDictationPanel() {
+  hideDictationPanel({ onlyIfIdle = false } = {}) {
+    if (
+      onlyIfIdle &&
+      (this.isDictationActive() || this.macCompoundPushState?.active || this.winPushState?.active)
+    ) {
+      return;
+    }
     this._mainWindowPlacementCoordinator.cancelPending();
     if (this.mainWindow && !this.mainWindow.isDestroyed()) this.mainWindow.hide();
   }
@@ -2093,8 +2116,8 @@ class WindowManager {
       this._notificationReadyFallback = null;
     }
 
-    const display = screen.getPrimaryDisplay();
-    const position = WindowPositionUtil.getNotificationPosition(display);
+    void plasmaWorkAreas.refresh();
+    const position = WindowPositionUtil.getNotificationPosition(this._getCursorDisplay());
 
     const win = new BrowserWindow({
       ...NOTIFICATION_WINDOW_CONFIG,
@@ -2495,20 +2518,90 @@ class WindowManager {
     }
   }
 
-  // A named section waits here like a note navigation: a control panel created
-  // by this call registers its show-settings listener only after the event.
-  async openSettings(section) {
-    if (section) this._pendingSettingsSection = section;
-    await this.createControlPanelWindow();
-    if (this.controlPanelWindow && !this.controlPanelWindow.isDestroyed()) {
-      this.controlPanelWindow.webContents.send("show-settings");
+  _isSettingsSender(event) {
+    const win = this.controlPanelWindow;
+    return (
+      !!win &&
+      !win.isDestroyed() &&
+      event.sender === win.webContents &&
+      event.senderFrame === win.webContents.mainFrame
+    );
+  }
+
+  getSettingsDocumentId(event) {
+    return this._isSettingsSender(event) ? this._settingsDocumentId : null;
+  }
+
+  setSettingsHostReady(event, hostId, ready, documentId) {
+    if (
+      !this._isSettingsSender(event) ||
+      documentId !== this._settingsDocumentId ||
+      typeof hostId !== "string" ||
+      !hostId ||
+      hostId.length > 128 ||
+      typeof ready !== "boolean"
+    )
+      return;
+    if (ready) {
+      this._settingsHost = { id: hostId, frame: event.senderFrame, deliveredRequestId: null };
+      this._deliverPendingSettingsOpen();
+    } else if (this._settingsHost?.id === hostId) {
+      this._settingsHost = null;
     }
   }
 
-  consumePendingSettingsSection() {
-    const section = this._pendingSettingsSection;
+  // Onboarding and sign-in have no Settings host, so an open request made there
+  // is dropped instead of replayed once the normal app mounts one.
+  setSettingsBlocked(event, blocked) {
+    if (!this._isSettingsSender(event)) return;
+    this._settingsBlocked = blocked;
+    if (!blocked) return;
+    this._pendingSettingsOpen = null;
     this._pendingSettingsSection = null;
-    return section;
+  }
+
+  acknowledgeSettingsOpen(event, hostId, requestId) {
+    if (
+      !this._isSettingsSender(event) ||
+      this._settingsHost?.id !== hostId ||
+      this._settingsHost.frame !== event.senderFrame ||
+      requestId !== this._pendingSettingsOpen
+    )
+      return;
+    this._pendingSettingsOpen = null;
+    this._pendingSettingsSection = null;
+  }
+
+  _deliverPendingSettingsOpen() {
+    const win = this.controlPanelWindow;
+    if (
+      !win ||
+      win.isDestroyed() ||
+      !this._settingsHost ||
+      this._settingsHost.frame !== win.webContents.mainFrame ||
+      this._pendingSettingsOpen === null ||
+      this._settingsHost.deliveredRequestId === this._pendingSettingsOpen
+    )
+      return;
+    this._settingsHost.deliveredRequestId = this._pendingSettingsOpen;
+    win.webContents.send("show-settings", {
+      hostId: this._settingsHost.id,
+      requestId: this._pendingSettingsOpen,
+      section: this._pendingSettingsSection ?? undefined,
+    });
+  }
+
+  async openSettings(section) {
+    // A document load is not React/auth/policy readiness. Keep the open intent
+    // and any named section until the eligible host acknowledges them.
+    if (this._settingsBlocked) {
+      await this.createControlPanelWindow();
+      return;
+    }
+    if (section) this._pendingSettingsSection = section;
+    this._pendingSettingsOpen = ++this._settingsRequestId;
+    await this.createControlPanelWindow();
+    this._deliverPendingSettingsOpen();
   }
 
   showLoadFailureDialog(windowName, errorCode, errorDescription, validatedURL) {
