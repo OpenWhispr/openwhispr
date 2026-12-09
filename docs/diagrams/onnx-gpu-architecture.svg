@@ -1,0 +1,170 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 820" width="1200" height="820" role="img" aria-labelledby="title desc">
+  <title id="title">OpenWhispr Shared ONNX GPU Pack and Cohere Transcribe 2 (Nano &amp; 2B) Architecture</title>
+  <desc id="desc">Four-layer architecture diagram showing Renderer UI, Preload IPC Bridge, Electron Main Process managers, and the isolated utilityProcess worker executing Cohere Transcribe 2 Nano and 2B on CUDA, DirectML, or CPU via onnxruntime-node.</desc>
+  <defs>
+    <style>
+      .font { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+      .title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12.5px; font-weight: 500; fill: #475569; }
+      .layer-label { font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+      .card-title { font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .card-body { font-size: 11.5px; fill: #334155; }
+      .card-mono { font-size: 10.5px; fill: #1e293b; }
+      .badge-text { font-size: 10.5px; font-weight: 600; }
+      .pill-text { font-size: 10.5px; font-weight: 600; fill: #0f172a; }
+    </style>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#475569" />
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#2563eb" />
+    </marker>
+    <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#059669" />
+    </marker>
+    <filter id="card-shadow" x="-2%" y="-4%" width="104%" height="112%">
+      <feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.06" />
+    </filter>
+  </defs>
+
+  <!-- Outer Canvas (high-contrast on both GitHub Light & Dark modes) -->
+  <rect x="0" y="0" width="1200" height="820" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" />
+
+  <!-- Header -->
+  <text x="32" y="38" class="font title">Shared ONNX GPU Pack — Cohere Transcribe 2 (Nano &amp; 2B) Architecture</text>
+  <text x="32" y="58" class="font subtitle">One shared GPU runtime pack accelerates both Cohere Transcribe 2 Nano (450M, 4-layer) and Cohere Transcribe 2B (2B, 8-layer) inside an isolated Electron utilityProcess.</text>
+
+  <!-- Status Badges top-right -->
+  <rect x="866" y="18" width="150" height="26" rx="13" fill="#dcfce7" stroke="#86efac" stroke-width="1" />
+  <circle cx="881" cy="31" r="4" fill="#16a34a" />
+  <text x="892" y="35" class="font badge-text" fill="#166534">Linux CUDA: Verified</text>
+
+  <rect x="1024" y="18" width="146" height="26" rx="13" fill="#fef3c7" stroke="#fcd34d" stroke-width="1" />
+  <circle cx="1039" cy="31" r="4" fill="#d97706" />
+  <text x="1050" y="35" class="font badge-text" fill="#92400e">Win DirectML: Pending</text>
+
+  <!-- ==================== LAYER 1: RENDERER ==================== -->
+  <rect x="24" y="76" width="1152" height="132" rx="10" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2" />
+  <text x="40" y="96" class="font layer-label" fill="#1d4ed8">1. Renderer Process (React 19 / TypeScript)</text>
+
+  <!-- Renderer Card 1 -->
+  <rect x="40" y="108" width="356" height="86" rx="8" fill="#ffffff" stroke="#bfdbfe" stroke-width="1" filter="url(#card-shadow)" />
+  <text x="54" y="128" class="font card-title">TranscriptionModelPicker.tsx</text>
+  <text x="54" y="146" class="font card-body">Mounts Whisper &amp; ONNX GPU cards per local tab</text>
+  <text x="54" y="163" class="font card-body">Preserves visibility &amp; race guards (#3697)</text>
+  <text x="54" y="180" class="mono card-mono">useTranscriptionGpuCard · usePanelVisible</text>
+
+  <!-- Renderer Card 2 -->
+  <rect x="422" y="108" width="356" height="86" rx="8" fill="#ffffff" stroke="#bfdbfe" stroke-width="1" filter="url(#card-shadow)" />
+  <text x="436" y="128" class="font card-title">TranscriptionGpuCard.tsx (Shared UI)</text>
+  <text x="436" y="146" class="font card-body">Unified GPU card for Whisper &amp; Cohere tabs</text>
+  <text x="436" y="163" class="font card-body">Enable/Disable/Remove, progress bar, LTR error reason</text>
+  <text x="436" y="180" class="mono card-mono">onnxGpuPack.ts · gpuBannerPolicy.ts</text>
+
+  <!-- Renderer Card 3 -->
+  <rect x="804" y="108" width="356" height="86" rx="8" fill="#ffffff" stroke="#bfdbfe" stroke-width="1" filter="url(#card-shadow)" />
+  <text x="818" y="128" class="font card-title">Hooks &amp; 11-Locale i18n</text>
+  <text x="818" y="146" class="mono card-mono">useGpuBannerAvailability.ts</text>
+  <text x="818" y="163" class="mono card-mono">useMainProcessNotifications.tsx</text>
+  <text x="818" y="180" class="font card-body">Automatic CPU fallback toast · all 11 locale JSONs</text>
+
+  <!-- Connector 1 -> 2 -->
+  <line x1="600" y1="208" x2="600" y2="232" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow-blue)" />
+
+  <!-- ==================== LAYER 2: PRELOAD IPC ==================== -->
+  <rect x="24" y="234" width="1152" height="78" rx="10" fill="#eef2ff" stroke="#a5b4fc" stroke-width="1.2" />
+  <text x="40" y="254" class="font layer-label" fill="#4338ca">2. Context-Isolated Preload Bridge (preload.js &amp; src/types/electron.ts)</text>
+  <text x="40" y="274" class="mono card-mono">Invoke:  get-onnx-gpu-status · download-onnx-cuda-pack · cancel-onnx-cuda-download · delete-onnx-cuda-pack · set-onnx-dml-enabled · onnx-gpu-retry</text>
+  <text x="40" y="295" class="mono card-mono">Events:  onnx-cuda-download-progress · onnx-gpu-fallback-notification · onnx-gpu-status-changed</text>
+
+  <!-- Connector 2 -> 3 -->
+  <line x1="600" y1="312" x2="600" y2="336" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow-blue)" />
+
+  <!-- ==================== LAYER 3: ELECTRON MAIN ==================== -->
+  <rect x="24" y="338" width="1152" height="254" rx="10" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" />
+  <text x="40" y="358" class="font layer-label" fill="#334155">3. Electron Main Process</text>
+
+  <!-- Main Card Top-Left: IPC + Env + Upgrade Reset -->
+  <rect x="40" y="370" width="544" height="98" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" filter="url(#card-shadow)" />
+  <text x="54" y="390" class="font card-title">IPC, Lifecycle &amp; Persisted State</text>
+  <text x="54" y="408" class="mono card-mono">main.js · ipcHandlers.js · environment.js · onnxGpuUpgradeReset.js</text>
+  <text x="54" y="426" class="font card-body">Persists .env flags: ONNX_CUDA_ENABLED, ONNX_DML_ENABLED,</text>
+  <text x="54" y="443" class="font card-body">ONNX_GPU_FAILED, ONNX_GPU_FAILED_REASON_{CUDA,DML}, TRANSCRIPTION_GPU_UUID</text>
+  <text x="54" y="460" class="font card-body">Upgrade sentinel (.onnx-gpu-retry-version) grants one fresh GPU retry per release</text>
+
+  <!-- Main Card Top-Right: GPU Detection + CUDA Pack Manager -->
+  <rect x="616" y="370" width="544" height="98" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" filter="url(#card-shadow)" />
+  <text x="630" y="390" class="font card-title">GPU Detection &amp; Shared ONNX Pack Manager</text>
+  <text x="630" y="408" class="mono card-mono">src/utils/gpuDetection.js · src/helpers/onnxCudaManager.js</text>
+  <text x="630" y="426" class="font card-body">Linux: detectNvidiaGpu (SM ≥ 7.5, driver ≥ 580) → 6 pinned CUDA 13.0 / cuDNN 9.13</text>
+  <text x="630" y="443" class="font card-body">PyPI wheels (SHA-256) → userData/onnx-cuda/ + SONAME symlinks (.custom-build)</text>
+  <text x="630" y="460" class="font card-body">Windows: detectDirectMlGpu (DX12) + isDirectMlBundled() toggle (no extra download)</text>
+
+  <!-- Main Card Bottom-Left: Shared Worker Spawn Contract -->
+  <rect x="40" y="482" width="544" height="96" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" filter="url(#card-shadow)" />
+  <text x="54" y="502" class="font card-title">Shared ONNX Worker Spawn Contract</text>
+  <text x="54" y="520" class="mono" font-size="10" fill="#1e293b">src/helpers/onnxSpawnEnv.js · buildOnnxWorkerSpawnEnv()</text>
+  <text x="54" y="538" class="font card-body">Normalizes provider (cuda | dml | cpu) and builds worker launch env</text>
+  <text x="54" y="555" class="font card-body">Linux: prepends cudaLibDir to LD_LIBRARY_PATH · sets PCI_BUS_ID + GPU UUID</text>
+  <text x="54" y="571" class="font card-body">Reusable across Cohere ASR and future ONNX utilityProcess workers</text>
+
+  <!-- Main Card Bottom-Right: Parakeet + CohereOnnxServer -->
+  <rect x="616" y="482" width="544" height="96" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" filter="url(#card-shadow)" />
+  <text x="630" y="502" class="font card-title">Parakeet Routing &amp; CohereOnnxServer Host</text>
+  <text x="630" y="520" class="mono card-mono">parakeet.js · parakeetServer.js · cohereOnnxServer.js · onnxGpuFailureReason.js</text>
+  <text x="630" y="538" class="font card-body">resolveOnnxGpuStartOptions() builds LD_LIBRARY_PATH, CUDA_VISIBLE_DEVICES,</text>
+  <text x="630" y="555" class="font card-body">CUDA_DEVICE_ORDER=PCI_BUS_ID · respawns worker on env change · stderr ring (64 lines)</text>
+  <text x="630" y="571" class="font card-body">Tracks GPU proofs · classifies errors → persists failure &amp; falls back to CPU cleanly</text>
+
+  <!-- Internal Main Process arrows -->
+  <line x1="584" y1="419" x2="614" y2="419" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow-slate)" />
+  <line x1="888" y1="468" x2="888" y2="480" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow-slate)" />
+  <line x1="584" y1="530" x2="614" y2="530" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow-slate)" />
+
+  <!-- Connector 3 -> 4 (utilityProcess fork + MessagePort) -->
+  <line x1="888" y1="592" x2="888" y2="624" stroke="#059669" stroke-width="2" marker-end="url(#arrow-emerald)" />
+  <rect x="330" y="598" width="538" height="22" rx="11" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1" />
+  <text x="599" y="613" text-anchor="middle" class="mono" font-size="10.5" fill="#065f46">utilityProcess.fork() · MessagePort IPC · LD_LIBRARY_PATH + CUDA_VISIBLE_DEVICES</text>
+
+  <!-- ==================== LAYER 4: UTILITY PROCESS WORKER ==================== -->
+  <rect x="24" y="626" width="1152" height="172" rx="10" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.2" />
+  <text x="40" y="646" class="font layer-label" fill="#047857">4. Isolated Electron utilityProcess Worker (src/workers/cohereOnnxWorker.js)</text>
+
+  <!-- Worker Left: Shared Inference Pipeline -->
+  <rect x="40" y="658" width="586" height="126" rx="8" fill="#ffffff" stroke="#a7f3d0" stroke-width="1" filter="url(#card-shadow)" />
+  <text x="54" y="678" class="font card-title">Shared Cohere Transcribe 2 Pipeline (cohereOnnxPipeline.js)</text>
+  <text x="54" y="696" class="font card-body">16 kHz PCM → Pure-JS log-Mel frontend → Energy splitter → Encoder / Cache-Init / Decoder</text>
+  <text x="54" y="714" class="font card-body">Parallel session load + warm-up (#3704) · resolveSelfAttentionCacheSpec():</text>
+
+  <!-- Model Pills inside Worker Left -->
+  <rect x="54" y="724" width="268" height="48" rx="6" fill="#eff6ff" stroke="#93c5fd" stroke-width="1" />
+  <text x="64" y="742" class="font pill-text" fill="#1e40af">Cohere Transcribe 2 Nano (450M)</text>
+  <text x="64" y="760" class="mono" font-size="10" fill="#334155">4 decoder layers · 14 langs · auto-detect</text>
+
+  <rect x="336" y="724" width="276" height="48" rx="6" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1" />
+  <text x="346" y="742" class="font pill-text" fill="#5b21b6">Cohere Transcribe 2B (2B)</text>
+  <text x="346" y="760" class="mono" font-size="10" fill="#334155">8 decoder layers · 14 langs · auto-detect</text>
+
+  <!-- Worker Right: ONNX Runtime Execution Providers -->
+  <rect x="644" y="658" width="516" height="126" rx="8" fill="#ffffff" stroke="#a7f3d0" stroke-width="1" filter="url(#card-shadow)" />
+  <text x="658" y="678" class="font card-title">onnxruntime-node Execution Providers (Strict — No Silent CPU)</text>
+
+  <rect x="658" y="690" width="154" height="82" rx="6" fill="#dcfce7" stroke="#86efac" stroke-width="1" />
+  <text x="668" y="708" class="font pill-text" fill="#166534">CUDA EP (Linux)</text>
+  <text x="668" y="724" class="mono" font-size="10" fill="#14532d">{ name: "cuda" }</text>
+  <text x="668" y="740" class="font" font-size="10.5" fill="#166534">CUDA 13.0 + cuDNN 9.13</text>
+  <text x="668" y="756" class="font" font-size="10.5" fill="#166534">Verified on RTX 2070</text>
+
+  <rect x="824" y="690" width="154" height="82" rx="6" fill="#fef3c7" stroke="#fcd34d" stroke-width="1" />
+  <text x="834" y="708" class="font pill-text" fill="#92400e">DirectML EP (Win)</text>
+  <text x="834" y="724" class="mono" font-size="10" fill="#78350f">{ name: "dml" }</text>
+  <text x="834" y="740" class="font" font-size="10.5" fill="#92400e">enableMemPattern: false</text>
+  <text x="834" y="756" class="font" font-size="10.5" fill="#92400e">Win test planned</text>
+
+  <rect x="990" y="690" width="156" height="82" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1" />
+  <text x="1000" y="708" class="font pill-text" fill="#334155">CPU EP (Fallback)</text>
+  <text x="1000" y="724" class="mono" font-size="10" fill="#334155">["cpu"]</text>
+  <text x="1000" y="740" class="font" font-size="10.5" fill="#475569">Auto fallback + macOS</text>
+  <text x="1000" y="756" class="font" font-size="10.5" fill="#475569">ARM64 (darwin/x64 off)</text>
+</svg>

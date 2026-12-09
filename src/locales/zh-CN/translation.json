@@ -5287,6 +5287,7 @@
     "enableBackend": "启用 {{backend}}",
     "cudaDescription": "适用于受支持的 NVIDIA GPU 的 CUDA 加速。需要当前兼容的 NVIDIA 驱动程序。",
     "vulkanDescription": "适用于兼容的 AMD、Intel 和 NVIDIA GPU 的 Vulkan 加速。",
+    "directmlDescription": "适用于 Windows 上兼容 DirectX 12 的 GPU 的 DirectML 加速。",
     "activationFailed": "GPU 加速不可用",
     "activationFailedDescription": "OpenWhispr 已切换为 CPU 转录。",
     "reasoningActivationFailedDescription": "OpenWhispr 已切换为 CPU 处理。",
@@ -5298,6 +5299,7 @@
     "removeFailed": "无法移除所有 {{backend}} 文件，因此已关闭 {{backend}} 加速。如需释放空间，请退出 OpenWhispr 并删除此文件夹：",
     "blockedByWindows": "Windows 阻止了此文件。智能应用控制、应用程序控制策略或防病毒软件可能会阻止下载的 GPU 加速包。",
     "remove": "移除",
+    "disable": "停用",
     "dismiss": "暂不启用",
     "cancel": "取消"
   },

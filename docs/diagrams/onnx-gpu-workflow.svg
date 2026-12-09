@@ -1,0 +1,188 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" width="1200" height="760" role="img" aria-labelledby="wtitle wdesc">
+  <title id="wtitle">OpenWhispr Shared ONNX GPU Pack Runtime, Fallback, and Recovery Workflow</title>
+  <desc id="wdesc">Three-track workflow diagram showing GPU pack enablement on Linux CUDA and Windows DirectML, Cohere Transcribe 2 Nano and 2B inference with automatic CPU fallback, and manual retry or app upgrade recovery.</desc>
+  <defs>
+    <style>
+      .font { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+      .title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12.5px; font-weight: 500; fill: #475569; }
+      .track-label { font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+      .step-num { font-size: 10.5px; font-weight: 700; fill: #ffffff; }
+      .card-title { font-size: 12.5px; font-weight: 700; fill: #0f172a; }
+      .card-body { font-size: 11px; fill: #334155; }
+      .card-mono { font-size: 10px; fill: #1e293b; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#2563eb" />
+    </marker>
+    <marker id="arr-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#059669" />
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#d97706" />
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#dc2626" />
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#7c3aed" />
+    </marker>
+    <filter id="shadow" x="-2%" y="-4%" width="104%" height="112%">
+      <feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.06" />
+    </filter>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="1200" height="760" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" />
+
+  <!-- Header -->
+  <text x="32" y="38" class="font title">Shared ONNX GPU Pack — End-to-End Runtime, Fallback &amp; Recovery Workflow</text>
+  <text x="32" y="58" class="font subtitle">Covers Linux NVIDIA CUDA 13.0/cuDNN 9.13 pack install, Windows DirectML toggle, Cohere 2 Nano &amp; 2B execution, automatic CPU fallback, and upgrade recovery.</text>
+
+  <!-- ==================== TRACK A: SETUP & ENABLEMENT ==================== -->
+  <rect x="24" y="76" width="1152" height="186" rx="10" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2" />
+  <text x="40" y="96" class="font track-label" fill="#1d4ed8">Track A — GPU Detection &amp; Enablement (Cohere Tab → TranscriptionGpuCard)</text>
+
+  <!-- Step A1 -->
+  <rect x="40" y="108" width="234" height="140" rx="8" fill="#ffffff" stroke="#bfdbfe" stroke-width="1" filter="url(#shadow)" />
+  <circle cx="58" cy="126" r="10" fill="#2563eb" />
+  <text x="58" y="130" text-anchor="middle" class="font step-num">1</text>
+  <text x="76" y="130" class="font card-title">Hardware Probe</text>
+  <text x="52" y="152" class="mono card-mono">get-onnx-gpu-status</text>
+  <text x="52" y="170" class="font card-body">Linux: detectNvidiaGpu()</text>
+  <text x="52" y="185" class="font card-body">Requires SM ≥ 7.5, driver ≥ 580</text>
+  <text x="52" y="205" class="font card-body">Windows: detectDirectMlGpu()</text>
+  <text x="52" y="220" class="font card-body">Checks DX12 adapter + bundled</text>
+  <text x="52" y="235" class="font card-body">DirectML EP in onnxruntime-node</text>
+
+  <!-- Arrows A1 -> A2a & A2b -->
+  <path d="M 274 146 L 312 146" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)" />
+  <path d="M 274 214 L 312 214" stroke="#d97706" stroke-width="1.8" marker-end="url(#arr-amber)" />
+
+  <!-- Step A2a (Linux CUDA) -->
+  <rect x="316" y="108" width="490" height="66" rx="8" fill="#ffffff" stroke="#86efac" stroke-width="1.2" filter="url(#shadow)" />
+  <circle cx="334" cy="126" r="10" fill="#16a34a" />
+  <text x="334" y="130" text-anchor="middle" class="font step-num">2a</text>
+  <text x="352" y="130" class="font card-title">Linux NVIDIA CUDA Pack (Verified on Ubuntu + RTX 2070)</text>
+  <text x="328" y="148" class="font card-body">Download 6 pinned PyPI wheels (~1.14 GB) → verify SHA-256 → atomic extract to</text>
+  <text x="328" y="164" class="mono card-mono">userData/onnx-cuda/ + SONAME symlinks → set ONNX_CUDA_ENABLED=true</text>
+
+  <!-- Step A2b (Windows DirectML) -->
+  <rect x="316" y="182" width="490" height="66" rx="8" fill="#ffffff" stroke="#fcd34d" stroke-width="1.2" filter="url(#shadow)" />
+  <circle cx="334" cy="200" r="10" fill="#d97706" />
+  <text x="334" y="204" text-anchor="middle" class="font step-num">2b</text>
+  <text x="352" y="204" class="font card-title">Windows DirectML Toggle (Pending manual Windows test)</text>
+  <text x="328" y="222" class="font card-body">No extra pack download — DirectML ships bundled inside onnxruntime-node.</text>
+  <text x="328" y="238" class="mono card-mono">set-onnx-dml-enabled(true) → persists ONNX_DML_ENABLED=true</text>
+
+  <!-- Arrows A2 -> A3 -->
+  <path d="M 806 146 L 844 146 L 844 176 L 870 176" fill="none" stroke="#16a34a" stroke-width="1.8" marker-end="url(#arr-emerald)" />
+  <path d="M 806 214 L 844 214 L 844 184 L 870 184" fill="none" stroke="#d97706" stroke-width="1.8" marker-end="url(#arr-amber)" />
+
+  <!-- Step A3 -->
+  <rect x="874" y="108" width="286" height="140" rx="8" fill="#ffffff" stroke="#bfdbfe" stroke-width="1" filter="url(#shadow)" />
+  <circle cx="892" cy="126" r="10" fill="#2563eb" />
+  <text x="892" y="130" text-anchor="middle" class="font step-num">3</text>
+  <text x="910" y="130" class="font card-title">Clear Failure &amp; Reload</text>
+  <text x="886" y="152" class="font card-body">Clears remembered failure for backend</text>
+  <text x="886" y="170" class="font card-body">Stops existing CPU worker cleanly</text>
+  <text x="886" y="188" class="font card-body">Calls _applyOnnxGpuPreference()</text>
+  <text x="886" y="206" class="font card-body">Broadcasts onnx-gpu-status-changed</text>
+  <text x="886" y="224" class="font card-body">Pre-warms active Cohere Nano or 2B</text>
+  <text x="886" y="239" class="font card-body">model on the selected GPU backend</text>
+
+  <!-- ==================== TRACK B: INFERENCE & AUTOMATIC FALLBACK ==================== -->
+  <rect x="24" y="278" width="1152" height="278" rx="10" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.2" />
+  <text x="40" y="298" class="font track-label" fill="#047857">Track B — Transcription Execution (Nano &amp; 2B) &amp; Automatic CPU Fallback</text>
+
+  <!-- Step B1 -->
+  <rect x="40" y="312" width="240" height="136" rx="8" fill="#ffffff" stroke="#a7f3d0" stroke-width="1" filter="url(#shadow)" />
+  <circle cx="58" cy="330" r="10" fill="#059669" />
+  <text x="58" y="334" text-anchor="middle" class="font step-num">1</text>
+  <text x="76" y="334" class="font card-title">Resolve Start Options</text>
+  <text x="52" y="356" class="mono card-mono">resolveOnnxGpuStartOptions()</text>
+  <text x="52" y="374" class="font card-body">Priority: CUDA (if enabled, not</text>
+  <text x="52" y="389" class="font card-body">failed, lib dir ready) → DirectML</text>
+  <text x="52" y="404" class="font card-body">(if enabled, not failed, bundled)</text>
+  <text x="52" y="419" class="font card-body">→ CPU fallback.</text>
+  <text x="52" y="437" class="font card-body">Respawns worker if env changed</text>
+
+  <line x1="280" y1="380" x2="314" y2="380" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-emerald)" />
+
+  <!-- Step B2 -->
+  <rect x="318" y="312" width="286" height="136" rx="8" fill="#ffffff" stroke="#a7f3d0" stroke-width="1" filter="url(#shadow)" />
+  <circle cx="336" cy="330" r="10" fill="#059669" />
+  <text x="336" y="334" text-anchor="middle" class="font step-num">2</text>
+  <text x="354" y="334" class="font card-title">Spawn &amp; Load Nano or 2B</text>
+  <text x="330" y="356" class="mono card-mono">LD_LIBRARY_PATH · CUDA_VISIBLE_DEVICES</text>
+  <text x="330" y="374" class="font card-body">Explicit EP list (no silent CPU in ORT):</text>
+  <text x="330" y="390" class="mono card-mono">[{ name: "cuda" }] or [{ name: "dml" }]</text>
+  <text x="330" y="408" class="font card-body">Parallel load + warm-up · onnxSpawnEnv.js:</text>
+  <text x="330" y="424" class="font card-body">• Cohere 2 Nano → 4 KV cache layers</text>
+  <text x="330" y="439" class="font card-body">• Cohere 2B → 8 KV cache layers</text>
+
+  <!-- Branch arrows from B2 -->
+  <path d="M 604 352 L 664 352" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-emerald)" />
+  <text x="634" y="344" text-anchor="middle" class="font" font-size="10" font-weight="700" fill="#047857">OK</text>
+
+  <path d="M 604 418 L 634 418 L 634 486 L 664 486" fill="none" stroke="#dc2626" stroke-width="1.8" marker-end="url(#arr-red)" />
+  <text x="620" y="458" text-anchor="end" class="font" font-size="10.5" font-weight="700" fill="#b91c1c">Fail</text>
+
+  <!-- Step B3 Success -->
+  <rect x="668" y="312" width="492" height="96" rx="8" fill="#ffffff" stroke="#86efac" stroke-width="1.2" filter="url(#shadow)" />
+  <circle cx="686" cy="330" r="10" fill="#16a34a" />
+  <text x="686" y="334" text-anchor="middle" class="font step-num">✓</text>
+  <text x="704" y="334" class="font card-title">GPU Accelerated Transcription (Active)</text>
+  <text x="680" y="354" class="font card-body">Records GPU proof keys (_startedGpuKeys, _transcribedGpuKeys) per provider/UUID/model</text>
+  <text x="680" y="370" class="font card-body">Transcribes audio chunks with deterministic tensor disposal → Settings badge: Active</text>
+  <text x="680" y="386" class="font card-body">Idle unload after 15 minutes releases VRAM; next dictation reloads transparently</text>
+
+  <!-- Step B4 Failure & Automatic CPU Fallback -->
+  <rect x="668" y="422" width="492" height="120" rx="8" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.2" filter="url(#shadow)" />
+  <circle cx="686" cy="440" r="10" fill="#dc2626" />
+  <text x="686" y="444" text-anchor="middle" class="font step-num">!</text>
+  <text x="704" y="444" class="font card-title" fill="#991b1b">Automatic CPU Fallback (No Lost Dictation)</text>
+  <text x="680" y="464" class="font card-body">1. Captures error + 64-line stderr ring + exit/signal → extractOnnxGpuFailureReason()</text>
+  <text x="680" y="480" class="font card-body">2. Persists ONNX_GPU_FAILED + REASON_{CUDA,DML} (sanitized, single-line LTR)</text>
+  <text x="680" y="496" class="font card-body">3. Respawns utilityProcess on ["cpu"] and completes the transcription transparently</text>
+  <text x="680" y="512" class="font card-body">4. Emits onnx-gpu-fallback-notification (toast) + shows reason &amp; Retry in Settings</text>
+  <text x="680" y="528" class="mono card-mono" fill="#7f1d1d">Classifies: missing .so · CUDA error · CUDNN_STATUS_* · DXGI/DML 0x887A* · OOM</text>
+
+  <!-- ==================== TRACK C: RECOVERY & LIFECYCLE ==================== -->
+  <rect x="24" y="572" width="1152" height="166" rx="10" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.2" />
+  <text x="40" y="592" class="font track-label" fill="#6d28d9">Track C — Recovery, App Upgrade Reset &amp; Pack Removal</text>
+
+  <!-- Recovery Card 1 -->
+  <rect x="40" y="606" width="356" height="116" rx="8" fill="#ffffff" stroke="#ddd6fe" stroke-width="1" filter="url(#shadow)" />
+  <circle cx="58" cy="624" r="10" fill="#7c3aed" />
+  <text x="58" y="628" text-anchor="middle" class="font step-num">R</text>
+  <text x="76" y="628" class="font card-title">Manual Retry (Settings Card)</text>
+  <text x="52" y="648" class="mono card-mono">IPC: onnx-gpu-retry</text>
+  <text x="52" y="666" class="font card-body">Clears session failures, GPU proofs, and</text>
+  <text x="52" y="681" class="font card-body">persisted ONNX_GPU_FAILED* keys in .env.</text>
+  <text x="52" y="698" class="font card-body">Restarts worker on GPU if a Cohere 2</text>
+  <text x="52" y="713" class="font card-body">model (Nano or 2B) is currently loaded.</text>
+
+  <!-- Recovery Card 2 -->
+  <rect x="422" y="606" width="356" height="116" rx="8" fill="#ffffff" stroke="#ddd6fe" stroke-width="1" filter="url(#shadow)" />
+  <circle cx="440" cy="624" r="10" fill="#7c3aed" />
+  <text x="440" y="628" text-anchor="middle" class="font step-num">U</text>
+  <text x="458" y="628" class="font card-title">Automatic Upgrade Reset</text>
+  <text x="434" y="648" class="mono card-mono">resetOnnxGpuFailureOnUpgrade()</text>
+  <text x="434" y="666" class="font card-body">Compares app.getVersion() against</text>
+  <text x="434" y="681" class="mono card-mono">userData/.onnx-gpu-retry-version</text>
+  <text x="434" y="698" class="font card-body">On version bump, clears remembered failure</text>
+  <text x="434" y="713" class="font card-body">once so driver/ORT fixes take effect.</text>
+
+  <!-- Recovery Card 3 -->
+  <rect x="804" y="606" width="356" height="116" rx="8" fill="#ffffff" stroke="#ddd6fe" stroke-width="1" filter="url(#shadow)" />
+  <circle cx="822" cy="624" r="10" fill="#475569" />
+  <text x="822" y="628" text-anchor="middle" class="font step-num">D</text>
+  <text x="840" y="628" class="font card-title">Disable / Remove / Overrides</text>
+  <text x="816" y="648" class="mono card-mono">delete-onnx-cuda-pack · set-onnx-dml-enabled</text>
+  <text x="816" y="666" class="font card-body">Stops worker before deleting userData/onnx-cuda/.</text>
+  <text x="816" y="681" class="font card-body">Power users: ONNX_CUDA_LIB_DIR override or</text>
+  <text x="816" y="696" class="mono card-mono">.custom-build sentinel skips pack overwrite.</text>
+  <text x="816" y="713" class="font card-body">TRANSCRIPTION_GPU_UUID pins multi-GPU index.</text>
+</svg>

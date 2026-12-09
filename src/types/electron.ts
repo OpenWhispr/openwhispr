@@ -1248,6 +1248,54 @@ export interface GpuInfo {
   computeCap?: number;
   /** Whether the card meets the shipped CUDA build's minimum compute capability. */
   cudaSupported?: boolean;
+  /** Whether the card and driver meet ONNX Runtime's CUDA 13 floor (sm_75+, R580+). */
+  onnxCudaSupported?: boolean;
+}
+
+export interface OnnxCudaStatus {
+  supported: boolean;
+  downloaded: boolean;
+  needsUpdate: boolean;
+  downloading: boolean;
+  path: string | null;
+  bundledGpu?: boolean;
+  totalDownloadBytes: number;
+  gpuFailed?: boolean;
+  gpuFailReason?: string | null;
+  inUse?: boolean;
+}
+
+export interface OnnxDirectMlStatus {
+  supported: boolean;
+  enabled: boolean;
+  available: boolean;
+  deviceName?: string;
+  gpuFailed?: boolean;
+  gpuFailReason?: string | null;
+  inUse?: boolean;
+}
+
+export interface OnnxGpuStatus {
+  platform: string;
+  arch: string;
+  gpuInfo: GpuInfo;
+  cuda: OnnxCudaStatus;
+  directml: OnnxDirectMlStatus;
+  activeProvider: "cuda" | "dml" | "cpu";
+  gpuAccelerated: boolean;
+  running: boolean;
+  starting: boolean;
+}
+
+export interface ParakeetServerStatus {
+  available: boolean;
+  running: boolean;
+  starting?: boolean;
+  port: number | null;
+  modelName: string | null;
+  backend?: string;
+  gpuAccelerated?: boolean;
+  gpuBackend?: "cuda" | "dml" | null;
 }
 
 export interface CudaWhisperStatus {
@@ -2773,6 +2821,41 @@ declare global {
       ) => () => void;
       onGpuFallbackNotification: (callback: () => void) => () => void;
       onWhisperGpuStatusChanged: (callback: () => void) => () => void;
+
+      // Shared ONNX Runtime GPU acceleration (Cohere Transcribe 2 Nano & 2B)
+      getOnnxGpuStatus: () => Promise<OnnxGpuStatus>;
+      downloadOnnxCudaPack: () => Promise<{
+        success: boolean;
+        willRestart?: boolean;
+        error?: string;
+      }>;
+      cancelOnnxCudaDownload: () => Promise<{ success: boolean }>;
+      deleteOnnxCudaPack: () => Promise<{
+        success: boolean;
+        deleted_count?: number;
+        freed_bytes?: number;
+        freed_mb?: number;
+        error?: string;
+        path?: string;
+      }>;
+      setOnnxDmlEnabled: (enabled: boolean) => Promise<{
+        success: boolean;
+        willRestart?: boolean;
+        error?: string;
+      }>;
+      onnxGpuRetry: () => Promise<{ success: boolean; willRestart: boolean }>;
+      onOnnxCudaDownloadProgress: (
+        callback: (data: {
+          downloadedBytes: number;
+          totalBytes: number;
+          percentage: number;
+        }) => void
+      ) => () => void;
+      onOnnxGpuFallbackNotification: (
+        callback: (data?: { backend?: "cuda" | "dml" }) => void
+      ) => () => void;
+      onOnnxGpuStatusChanged: (callback: () => void) => () => void;
+      parakeetServerStatus?: () => Promise<ParakeetServerStatus>;
 
       // One-time "GPU pack needs re-downloading" notice, taken by the window that shows it
       takeGpuPackMigrationNotice: () => Promise<{ packs: string[] } | null>;

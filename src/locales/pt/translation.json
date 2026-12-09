@@ -5317,6 +5317,7 @@
     "enableBackend": "Ativar {{backend}}",
     "cudaDescription": "Aceleração CUDA para GPUs NVIDIA compatíveis. Requer um driver NVIDIA atual e compatível.",
     "vulkanDescription": "Aceleração Vulkan para GPUs AMD, Intel e NVIDIA compatíveis.",
+    "directmlDescription": "Aceleração DirectML para GPUs compatíveis com DirectX 12 no Windows.",
     "activationFailed": "Aceleração GPU indisponível",
     "activationFailedDescription": "OpenWhispr mudou para a transcrição por CPU.",
     "reasoningActivationFailedDescription": "OpenWhispr mudou para o processamento por CPU.",
@@ -5328,6 +5329,7 @@
     "removeFailed": "Não foi possível remover todos os arquivos do {{backend}}, então a aceleração {{backend}} foi desativada. Para liberar espaço, feche o OpenWhispr e exclua esta pasta:",
     "blockedByWindows": "O Windows bloqueou este arquivo. O Controle Inteligente de Aplicativos, uma política de controle de aplicativos ou um antivírus podem bloquear pacotes GPU baixados.",
     "remove": "Remover",
+    "disable": "Desativar",
     "dismiss": "Agora não",
     "cancel": "Cancelar"
   },

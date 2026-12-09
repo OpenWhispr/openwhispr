@@ -45,6 +45,7 @@ const { hasLinuxMailtoHandler } = require("./connectors/emailConnector");
 const { PRIVACY_SETTINGS_URL, usesAppControlPicker } = require("./macAppControl");
 const { resolveFailedGpuBackends } = require("./whisper");
 const { WHISPER_GPU_FAILURE_REASON_KEYS } = require("./whisperGpuFailureReason");
+const { ONNX_GPU_FAILURE_REASON_KEYS } = require("./onnxGpuFailureReason");
 const { BYOK_API_KEYS } = require("../config/secretKeys");
 const { dictionaryWordKey } = require("../utils/dictionaryWordKey");
 const tokenStore = require("./tokenStore");
@@ -1031,6 +1032,7 @@ class IPCHandlers {
     this.getTrayManager = managers.getTrayManager;
     this.whisperCudaManager = managers.whisperCudaManager;
     this.whisperVulkanManager = managers.whisperVulkanManager;
+    this.onnxCudaManager = managers.onnxCudaManager || null;
     this.googleCalendarManager = managers.googleCalendarManager;
     this.connectorManager = managers.connectorManager;
     this.microsoftCalendarManager = managers.microsoftCalendarManager;
@@ -1118,6 +1120,9 @@ class IPCHandlers {
 
     if (this.whisperManager?.serverManager) {
       this._attachWhisperServerListeners(this.whisperManager.serverManager);
+    }
+    if (this.parakeetManager?.serverManager?.cohereOnnxServer) {
+      this._attachCohereOnnxServerListeners(this.parakeetManager.serverManager.cohereOnnxServer);
     }
   }
 
@@ -2313,6 +2318,80 @@ class IPCHandlers {
     // runs in the dictation window, and Settings keeps up to three GPU cards
     // mounted (#1736). A fallback is announced where it is recorded.
     broadcastToWindows("whisper-gpu-status-changed");
+    return !!modelName;
+  }
+
+  _onnxGpuFailedBackends() {
+    return resolveFailedGpuBackends(process.env.ONNX_GPU_FAILED);
+  }
+
+  _attachCohereOnnxServerListeners(cohereOnnxServer) {
+    cohereOnnxServer.on(
+      "onnx-gpu-fallback",
+      ({ backend, fallbackBackend, reason, proven } = {}) => {
+        if (!proven && backend) this._recordOnnxGpuFailure(backend, reason);
+        broadcastToWindows("onnx-gpu-status-changed");
+        if (fallbackBackend === "cpu") {
+          broadcastToWindows("onnx-gpu-fallback-notification", { backend: backend || "cuda" });
+        }
+      }
+    );
+    cohereOnnxServer.on("gpu-status-changed", () => {
+      broadcastToWindows("onnx-gpu-status-changed");
+    });
+  }
+
+  _onnxGpuPackEnabled(enabledEnvVar) {
+    return (process.env[enabledEnvVar] || "").toLowerCase() !== "false";
+  }
+
+  _recordOnnxGpuFailure(backend, reason) {
+    const failed = this._onnxGpuFailedBackends();
+    if (!failed.includes(backend)) failed.push(backend);
+    const reasonKey = ONNX_GPU_FAILURE_REASON_KEYS[backend];
+    this._syncStartupEnv(
+      {
+        ONNX_GPU_FAILED: failed.join(","),
+        ...(reason && reasonKey ? { [reasonKey]: reason } : {}),
+      },
+      !reason && reasonKey ? [reasonKey] : []
+    );
+  }
+
+  _clearOnnxGpuFailure(backend) {
+    this.parakeetManager?.forgetSessionOnnxGpuFailures?.(backend);
+    this.parakeetManager?.serverManager?.cohereOnnxServer?.forgetGpuProofs?.(backend);
+    const failed = this._onnxGpuFailedBackends().filter((b) => b !== backend);
+    const reasonKey = ONNX_GPU_FAILURE_REASON_KEYS[backend];
+    if (failed.length > 0) {
+      this._syncStartupEnv({ ONNX_GPU_FAILED: failed.join(",") }, reasonKey ? [reasonKey] : []);
+    } else {
+      this._syncStartupEnv({}, ["ONNX_GPU_FAILED", ...(reasonKey ? [reasonKey] : [])]);
+    }
+  }
+
+  _onnxGpuFailureStatus(backend) {
+    const gpuFailed = this.parakeetManager?.getFailedOnnxGpuBackends?.().includes(backend) ?? false;
+    const reasonKey = ONNX_GPU_FAILURE_REASON_KEYS[backend];
+    const reason = gpuFailed
+      ? this.parakeetManager?.getSessionOnnxGpuFailureReason?.(backend) ||
+        (reasonKey ? process.env[reasonKey] : null)
+      : null;
+    return { gpuFailed, gpuFailReason: reason || null };
+  }
+
+  _cohereOnnxReloadModel() {
+    const server = this.parakeetManager?.serverManager?.cohereOnnxServer;
+    return server?.modelName || server?.starting?.modelName || null;
+  }
+
+  _applyOnnxGpuPreference(modelName) {
+    this.parakeetManager?.restartCohereOnnxWithGpuPreference?.(modelName).catch((err) => {
+      debugLogger.error("Cohere ONNX worker GPU preference restart failed", {
+        error: err.message,
+      });
+    });
+    broadcastToWindows("onnx-gpu-status-changed");
     return !!modelName;
   }
 
@@ -6228,6 +6307,17 @@ class IPCHandlers {
             );
             await this.whisperManager.restartServerWithGpuPreference();
           }
+          if (
+            purpose === "transcription" &&
+            this.parakeetManager?.serverManager?.cohereOnnxServer?.child
+          ) {
+            debugLogger.info(
+              "Restarting Cohere ONNX worker for GPU change",
+              { from: oldUuid, to: uuid },
+              "gpu"
+            );
+            await this.parakeetManager.restartCohereOnnxWithGpuPreference();
+          }
           if (purpose === "intelligence") {
             const modelManager = require("./modelManagerBridge").default;
             if (modelManager.serverManager?.process) {
@@ -6432,6 +6522,137 @@ class IPCHandlers {
       return {
         success: true,
         willRestart: this._applyWhisperGpuPreference(this._whisperReloadModel()),
+      };
+    });
+
+    // Shared ONNX Runtime GPU acceleration (Cohere Transcribe 2 Nano & 2B)
+    ipcMain.handle("get-onnx-gpu-status", async () => {
+      const { detectNvidiaGpu, detectDirectMlGpu } = require("../utils/gpuDetection");
+      const [gpuInfo, directMlInfo] = await Promise.all([detectNvidiaGpu(), detectDirectMlGpu()]);
+      const cudaEnabled = this._onnxGpuPackEnabled("ONNX_CUDA_ENABLED");
+      const cudaBundled = Boolean(this.onnxCudaManager?.isBundledGpu?.());
+      const cudaSupported = Boolean(this.onnxCudaManager?.isSupported?.());
+      const cudaDownloaded =
+        !cudaBundled && cudaEnabled && Boolean(this.onnxCudaManager?.isDownloaded?.());
+      const cudaNeedsUpdate =
+        !cudaBundled && cudaEnabled && Boolean(this.onnxCudaManager?.needsUpdate?.());
+      const dmlSupported = Boolean(this.onnxCudaManager?.isDirectMlBundled?.());
+      const dmlEnabled = (process.env.ONNX_DML_ENABLED || "").toLowerCase() === "true";
+      const inUsePack = this.parakeetManager?.resolveOnnxGpuPackInUse?.() ?? null;
+      const serverStatus = this.parakeetManager?.serverManager?.cohereOnnxServer?.getStatus?.() || {
+        running: false,
+        starting: false,
+        gpuAccelerated: false,
+        gpuBackend: null,
+      };
+      return {
+        platform: process.platform,
+        arch: process.arch,
+        gpuInfo,
+        cuda: {
+          supported: cudaSupported,
+          downloaded: cudaDownloaded,
+          needsUpdate: cudaNeedsUpdate,
+          downloading: Boolean(this.onnxCudaManager?.isDownloading?.()),
+          path: cudaEnabled ? this.onnxCudaManager?.getCudaLibDir?.() || null : null,
+          bundledGpu: cudaBundled,
+          totalDownloadBytes: this.onnxCudaManager?.getTotalDownloadBytes?.() || 0,
+          ...this._onnxGpuFailureStatus("cuda"),
+          inUse: !cudaBundled && inUsePack === "cuda",
+        },
+        directml: {
+          supported: dmlSupported,
+          enabled: dmlEnabled,
+          available: dmlSupported && Boolean(directMlInfo?.available),
+          deviceName: directMlInfo?.deviceName || undefined,
+          ...this._onnxGpuFailureStatus("dml"),
+          inUse: inUsePack === "dml",
+        },
+        activeProvider: serverStatus.gpuBackend || "cpu",
+        gpuAccelerated: Boolean(serverStatus.gpuAccelerated),
+        running: Boolean(serverStatus.running),
+        starting: Boolean(serverStatus.starting),
+      };
+    });
+
+    ipcMain.handle("download-onnx-cuda-pack", async (event) => {
+      if (!this.onnxCudaManager || !this.onnxCudaManager.isSupported()) {
+        return {
+          success: false,
+          error: "ONNX CUDA runtime pack is not supported on this platform",
+        };
+      }
+      try {
+        const reloadModel = this._cohereOnnxReloadModel();
+        await this.parakeetManager?.serverManager?.cohereOnnxServer?.stop?.().catch(() => {});
+        await this.onnxCudaManager.download((downloaded, total) => {
+          if (!event.sender.isDestroyed()) {
+            event.sender.send("onnx-cuda-download-progress", {
+              downloadedBytes: downloaded,
+              totalBytes: total,
+              percentage: total > 0 ? Math.round((downloaded / total) * 100) : 0,
+            });
+          }
+        });
+        this._syncStartupEnv({ ONNX_CUDA_ENABLED: "true" });
+        this._clearOnnxGpuFailure("cuda");
+        return { success: true, willRestart: this._applyOnnxGpuPreference(reloadModel) };
+      } catch (error) {
+        debugLogger.error("ONNX CUDA pack download failed", {
+          error: error.message,
+          stack: error.stack,
+        });
+        return { success: false, error: error.message };
+      }
+    });
+
+    ipcMain.handle("cancel-onnx-cuda-download", async () => {
+      if (!this.onnxCudaManager) return { success: false };
+      return this.onnxCudaManager.cancelDownload();
+    });
+
+    ipcMain.handle("delete-onnx-cuda-pack", async () => {
+      if (!this.onnxCudaManager) return { success: false };
+      if (this.onnxCudaManager.isSupported?.() === false) {
+        return { success: false, error: "Not supported on this platform" };
+      }
+      const reloadModel = this._cohereOnnxReloadModel();
+      await this.parakeetManager?.serverManager?.cohereOnnxServer?.stop?.().catch(() => {});
+      const result = await this.onnxCudaManager.delete();
+      if (result.error) {
+        this._syncStartupEnv({ ONNX_CUDA_ENABLED: "false" });
+      } else if (result.success) {
+        this._syncStartupEnv({}, ["ONNX_CUDA_ENABLED"]);
+      }
+      if (result.success || result.error) {
+        this._clearOnnxGpuFailure("cuda");
+        this._applyOnnxGpuPreference(reloadModel);
+      }
+      return result;
+    });
+
+    ipcMain.handle("set-onnx-dml-enabled", async (_event, enabled) => {
+      const nextEnabled = Boolean(enabled);
+      if (nextEnabled && !this.onnxCudaManager?.isDirectMlBundled?.()) {
+        return { success: false, error: "DirectML is not available on this platform" };
+      }
+      const reloadModel = this._cohereOnnxReloadModel();
+      if (nextEnabled) {
+        this._syncStartupEnv({ ONNX_DML_ENABLED: "true" });
+      } else {
+        this._syncStartupEnv({}, ["ONNX_DML_ENABLED"]);
+      }
+      this._clearOnnxGpuFailure("dml");
+      return { success: true, willRestart: this._applyOnnxGpuPreference(reloadModel) };
+    });
+
+    ipcMain.handle("onnx-gpu-retry", async () => {
+      this.parakeetManager?.forgetSessionOnnxGpuFailures?.();
+      this.parakeetManager?.serverManager?.cohereOnnxServer?.forgetGpuProofs?.();
+      this._syncStartupEnv({}, ["ONNX_GPU_FAILED", ...Object.values(ONNX_GPU_FAILURE_REASON_KEYS)]);
+      return {
+        success: true,
+        willRestart: this._applyOnnxGpuPreference(this._cohereOnnxReloadModel()),
       };
     });
 

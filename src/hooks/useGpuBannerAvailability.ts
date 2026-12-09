@@ -38,13 +38,25 @@ export function useGpuBannerAvailability({
       const results: GpuOffers = { ...EMPTY_GPU_OFFERS };
       if (offers.transcription) {
         try {
-          const status = await window.electronAPI?.getCudaWhisperStatus?.();
-          if (status?.gpuInfo.hasNvidiaGpu && status.gpuInfo.cudaSupported) {
-            if (!status.downloaded && !status.bundledGpu) results.transcription = true;
+          if (settings.localTranscriptionProvider === "cohere") {
+            const onnx = await window.electronAPI?.getOnnxGpuStatus?.();
+            const cudaOffer =
+              !!onnx?.cuda?.supported &&
+              !!onnx.gpuInfo?.hasNvidiaGpu &&
+              !!onnx.gpuInfo?.onnxCudaSupported &&
+              !onnx.cuda.downloaded &&
+              !onnx.cuda.bundledGpu;
+            const dmlOffer = !!onnx?.directml?.available && !onnx.directml.enabled;
+            if (cudaOffer || dmlOffer) results.transcription = true;
           } else {
-            const vulkan = await window.electronAPI?.getVulkanWhisperStatus?.();
-            if (vulkan?.vulkan.available && !vulkan.downloaded && !vulkan.bundledGpu) {
-              results.transcription = true;
+            const status = await window.electronAPI?.getCudaWhisperStatus?.();
+            if (status?.gpuInfo.hasNvidiaGpu && status.gpuInfo.cudaSupported) {
+              if (!status.downloaded && !status.bundledGpu) results.transcription = true;
+            } else {
+              const vulkan = await window.electronAPI?.getVulkanWhisperStatus?.();
+              if (vulkan?.vulkan.available && !vulkan.downloaded && !vulkan.bundledGpu) {
+                results.transcription = true;
+              }
             }
           }
         } catch {}
@@ -61,12 +73,14 @@ export function useGpuBannerAvailability({
       if (!cancelled) setAvailability(results);
     };
     detect();
-    // A whisper-server that comes up on a bundled GPU build after this probe
+    // A server that comes up on a bundled GPU build after this probe
     // (the launch pre-warm) takes the offer back
-    const unsubscribe = window.electronAPI?.onWhisperGpuStatusChanged?.(detect);
+    const unsubscribeWhisper = window.electronAPI?.onWhisperGpuStatusChanged?.(detect);
+    const unsubscribeOnnx = window.electronAPI?.onOnnxGpuStatusChanged?.(detect);
     return () => {
       cancelled = true;
-      unsubscribe?.();
+      unsubscribeWhisper?.();
+      unsubscribeOnnx?.();
     };
   }, [settings, agentAllowedByPolicy, dismissed, settingsOpen, platform]);
 

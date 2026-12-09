@@ -561,6 +561,26 @@ contextBridge.exposeInMainWorld("electronAPI", {
     (callback) => () => callback()
   ),
 
+  // Shared ONNX Runtime GPU acceleration (Cohere Transcribe 2 Nano & 2B)
+  getOnnxGpuStatus: () => ipcRenderer.invoke("get-onnx-gpu-status"),
+  downloadOnnxCudaPack: () => ipcRenderer.invoke("download-onnx-cuda-pack"),
+  cancelOnnxCudaDownload: () => ipcRenderer.invoke("cancel-onnx-cuda-download"),
+  deleteOnnxCudaPack: () => ipcRenderer.invoke("delete-onnx-cuda-pack"),
+  setOnnxDmlEnabled: (enabled) => ipcRenderer.invoke("set-onnx-dml-enabled", enabled),
+  onnxGpuRetry: () => ipcRenderer.invoke("onnx-gpu-retry"),
+  onOnnxCudaDownloadProgress: registerListener(
+    "onnx-cuda-download-progress",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onOnnxGpuFallbackNotification: registerListener(
+    "onnx-gpu-fallback-notification",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onOnnxGpuStatusChanged: registerListener(
+    "onnx-gpu-status-changed",
+    (callback) => () => callback()
+  ),
+
   // One-time "GPU pack needs re-downloading" notice
   takeGpuPackMigrationNotice: () => ipcRenderer.invoke("take-gpu-pack-migration-notice"),
   onGpuPackMigrationNoticeReady: registerListener(
