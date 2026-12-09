@@ -104,6 +104,8 @@ final class DirectDictation {
   /// True while `.starting` is waiting on a Bluetooth audio route (AirPods / HFP), which can take
   /// ~1.5-2 s to connect before the headset mic transmits audio.
   private(set) var isStartingOverBluetooth = false
+  /// Confirms in a row that found the start stuck, back to 0 once a capture starts.
+  private var stuckStartConfirms = 0
 
   private(set) var state: DirectDictationState = .idle {
     didSet {
@@ -220,10 +222,10 @@ final class DirectDictation {
   /// Bounds a capture-unavailable refusal so a transient WebKit audio failure falls back to the
   /// app right away, then retries later on a fresh WKWebView without needing a process restart.
   static let captureRefusalWindowMs: Int64 = 5 * 60 * 1000
-  /// How long a built-in/wired mic confirm tap during `.starting` is treated as a quick
-  /// accidental double-tap. Past it the web view is rebuilt in case the session is wedged, but
-  /// the path stays on: a cold WKWebView can take this long, and only the start timer and the
-  /// page's own watchdog know capture is unavailable.
+  /// How long a confirm, cancel or dismissal during `.starting` on a built-in/wired mic is
+  /// treated as a quick accidental double-tap. Past it the web view is rebuilt in case the
+  /// session is wedged, but the path stays on, since a cold WKWebView can take this long; a
+  /// second confirm in a row that finds the start still stuck falls back to the app.
   static let quickStartConfirmWindowMs: Int64 = 700
 
   private let deps: DirectDependencies
@@ -413,9 +415,16 @@ final class DirectDictation {
 
   func confirm() {
     if state == .starting, let current = job {
-      let isStuck = isStuckStarting(current)
-      if isStuck { onCaptureLog?("confirm while stuck starting") }
-      discardCaptureJob(current, resetCapture: isStuck)
+      let stuckMs = stuckStartingMs(current)
+      if let stuckMs {
+        onCaptureLog?("confirm while stuck starting ms=\(stuckMs)")
+        stuckStartConfirms += 1
+        if stuckStartConfirms > 1 {
+          captureUnavailable()
+          return
+        }
+      }
+      discardCaptureJob(current, resetCapture: stuckMs != nil)
       if current.assistant != nil, case let .cloud(context) = current.engine {
         rememberHiddenAssistantFailure(.noSpeech, context: context)
       }
@@ -425,13 +434,15 @@ final class DirectDictation {
     finishRecording(upload: true)
   }
 
-  private func isStuckStarting(_ current: Job) -> Bool {
-    !isStartingOverBluetooth
-      && max(0, deps.store.now() - current.startedAtMs) >= Self.quickStartConfirmWindowMs
+  /// How long a start has been waiting for capture, once that is long enough to call it stuck.
+  private func stuckStartingMs(_ current: Job) -> Int64? {
+    guard state == .starting, !isStartingOverBluetooth else { return nil }
+    let elapsedMs = max(0, deps.store.now() - current.startedAtMs)
+    return elapsedMs >= Self.quickStartConfirmWindowMs ? elapsedMs : nil
   }
 
   func cancel() {
-    cancelInternal(resetCapture: state == .starting && (job.map(isStuckStarting) ?? false))
+    cancelInternal(resetCapture: job.flatMap(stuckStartingMs) != nil)
   }
 
   private func cancelInternal(resetCapture: Bool) {
@@ -464,7 +475,7 @@ final class DirectDictation {
     if job == nil { deps.capture.cancelPrewarm() }
     switch state {
     case .starting:
-      cancelInternal(resetCapture: job.map(isStuckStarting) ?? false)
+      cancelInternal(resetCapture: job.flatMap(stuckStartingMs) != nil)
     case .recording:
       if job?.assistant != nil {
         let isDead = (job?.writer?.durationMs ?? 0) == 0 || !(job?.hasLiveSignal ?? false)
@@ -689,6 +700,7 @@ final class DirectDictation {
     guard state == .starting, let token = job?.token else { return }
     startTimer?.cancel()
     startTimer = nil
+    stuckStartConfirms = 0
     state = .recording
     capTimer = deps.scheduler.after(Self.takeCap) { [weak self] in
       guard self?.job?.token == token else { return }
@@ -739,6 +751,7 @@ final class DirectDictation {
     guard (state == .starting || state == .recording), let current = job else { return }
     if case let .cloud(context) = current.engine, !validateInstruction(context) { return }
     discardCaptureJob(current, resetCapture: true)
+    stuckStartConfirms = 0
     pathRefusal = routeBlock(config: current.config, failure: .captureUnavailable)
     state = .failed(.captureUnavailable)
   }

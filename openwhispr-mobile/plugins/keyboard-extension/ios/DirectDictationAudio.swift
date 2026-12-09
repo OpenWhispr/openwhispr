@@ -61,10 +61,13 @@ struct SpeechActivity: Equatable {
 /// instead of read back from a file: the same 20 ms frames, thresholds and reasons, so the
 /// keyboard and the app agree on what counts as no speech.
 struct SpeechActivityMeter {
-  /// The sustained peak is the median frame peak of the loudest 140 ms stretch. A finger tap on
+  /// The sustained level is the median frame peak of the loudest 140 ms stretch. A finger tap on
   /// the record or confirm button next to the mic lasts up to ~40 ms, so it reaches at most 3 of
-  /// any 7 frames wherever it falls in the take; a spoken word (~100 ms and up) fills at least 4.
+  /// any 7 frames wherever it falls in the take and can't set that level.
   private static let sustainedPeakWindowFrames = 7
+  /// A syllable's peak stands above its own sustained level, by well under 8 dB; a tap on quiet
+  /// raw capture stands 20 dB and more above the speech around it.
+  private static let transientPeakRatio = 2.5
 
   private let sampleRate: Int
   private let frameLength: Int
@@ -94,9 +97,9 @@ struct SpeechActivityMeter {
     if start > 0 { pending.removeFirst(start) }
   }
 
-  /// Sustained peak sample (0...32768) across 20 ms frames, ignoring transient spikes (such as
-  /// tapping the record/confirm button next to the bottom mic) while still tracking even a
-  /// single short spoken word inside a long pause.
+  /// Peak sample (0...32768) of the take's speech: the loudest 20 ms frame that isn't a
+  /// transient spike (such as tapping the record/confirm button next to the bottom mic), which
+  /// still tracks even a single short spoken word inside a long pause.
   func representativePeakSample() -> Int {
     var peaks = framePeakSamples
     if !pending.isEmpty {
@@ -113,7 +116,8 @@ struct SpeechActivityMeter {
       let median = peaks[start..<(start + window)].sorted()[window / 2]
       sustained = max(sustained, median)
     }
-    return sustained
+    let ceiling = Int(Double(sustained) * Self.transientPeakRatio)
+    return peaks.lazy.filter { $0 <= ceiling }.max() ?? sustained
   }
 
   /// `gain`: the factor the take will be amplified by before it is sent. The check judges the

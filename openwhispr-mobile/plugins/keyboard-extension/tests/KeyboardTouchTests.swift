@@ -414,6 +414,8 @@ private extension KeyboardViewController {
   func touchTestTapConfirm() { handleStopRecordingTapped() }
   func touchTestTapCancel() { handleCancelRecordingTapped() }
   func touchTestDirectWillDisappear() { directKeyboardWillDisappear() }
+  func touchTestShowLongRunning() { showLongRunningRecordState(title: "Transcribing") }
+  func touchTestShowAgentWriting() { showAgentWritingState() }
   static var touchTestDirectOwner: KeyboardViewController? {
     get { directOwner }
     set { directOwner = newValue }
@@ -1588,6 +1590,16 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
   checks.check("direct: switching pill to held dictation cancels prewarmed capture",
     direct.cancelPreparedCaptures == cancelsBeforeRouteFlip + 2)
   direct.hasHeldDictation = false
+  keyboard.touchTestRefreshPill()
+
+  // States that take the pill's targets away mid-press drop the prewarm, since no lift reports.
+  let cancelsBeforeTargetsCleared = direct.cancelPreparedCaptures
+  keyboard.touchTestShowLongRunning()
+  checks.check("direct: long-running status cancels prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforeTargetsCleared + 1)
+  keyboard.touchTestShowAgentWriting()
+  checks.check("direct: assistant writing cancels prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforeTargetsCleared + 2)
   keyboard.touchTestRefreshPill()
 
   // A keyboard that isn't the direct owner still drops a prewarm its own pill started.

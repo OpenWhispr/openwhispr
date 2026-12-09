@@ -5587,6 +5587,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func startAgentRecordingInPlace(caption: String? = nil) {
     agentRecordingHeaderText = caption
     clearRecordButtonTargets()
+    directDictation?.cancelPreparedCapture()
 
     cancelledProcessingJobId = nil
     isRemoteRecordingActive = false

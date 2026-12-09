@@ -1209,7 +1209,16 @@ extension DirectDictationTests {
       expect(wedged.capture.resetCount, 1, "stuck starting confirm: resets wedged web view")
       expect(wedged.dictation.isEligible, true, "stuck starting confirm: path stays on")
       expect(wedged.files(), [], "stuck starting confirm: cleans up record")
-      expect(logs.first?.contains("stuck starting"), true, "stuck starting confirm: logged")
+      expect(logs.first?.contains("stuck starting ms=1200"), true, "stuck starting confirm: logged")
+
+      // A second confirm in a row that finds the rebuilt web view stuck too falls back to the app.
+      wedged.scheduler.advance(seconds: 2)
+      wedged.dictation.start()
+      wedged.scheduler.advance(seconds: 1.2)
+      wedged.dictation.confirm()
+      expect(wedged.state, .failed(.captureUnavailable), "second stuck confirm: capture unavailable")
+      expect(wedged.capture.resetCount, 2, "second stuck confirm: resets again")
+      expect(wedged.dictation.isEligible, false, "second stuck confirm: path off for fallback")
     }
 
     // Cancel follows the same rule: the web view is kept on a quick cancel and rebuilt from 700 ms.
@@ -1230,6 +1239,24 @@ extension DirectDictationTests {
       expect(stuckCancel.capture.resetCount, 1, "stuck starting cancel: resets wedged web view")
       expect(stuckCancel.dictation.isEligible, true, "stuck starting cancel: path stays on")
       expect(stuckCancel.files(), [], "stuck starting cancel: cleans up record")
+    }
+
+    // A capture that starts in between clears the count: the next stuck confirm is a first one again.
+    do {
+      let recovered = Harness()
+      defer { recovered.cleanup() }
+      recovered.dictation.start()
+      recovered.scheduler.advance(seconds: 1.2)
+      recovered.dictation.confirm()
+      recovered.scheduler.advance(seconds: 2)
+      recovered.dictation.start()
+      recovered.capture.started()
+      recovered.dictation.cancel()
+      recovered.dictation.start()
+      recovered.scheduler.advance(seconds: 1.2)
+      recovered.dictation.confirm()
+      expect(recovered.state, .failed(.noSpeech), "stuck confirm after a good start: no speech")
+      expect(recovered.dictation.isEligible, true, "stuck confirm after a good start: path stays on")
     }
 
     // Assistant turns in .starting follow the same rule: .noSpeech either way, with a reset from 700 ms.
