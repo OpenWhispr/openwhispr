@@ -518,3 +518,54 @@ test("deepgram warm proactive refresh keeps the original idle deadline and stops
     }
   });
 });
+
+test("KeepAlive stays active and resumes during >3s idle gaps after audio has been sent", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"] });
+  const streaming = new DeepgramStreaming();
+  const sent = [];
+  const socket = {
+    readyState: 1,
+    send: (data) => sent.push(data),
+    close() {},
+  };
+  streaming.ws = socket;
+  streaming.isConnected = true;
+  streaming.startKeepAlive(socket);
+
+  // Send audio at t=0: KeepAlive interval must stay armed, not be destroyed.
+  assert.equal(streaming.sendAudio(Buffer.alloc(4800)), true);
+  assert.notEqual(streaming.keepAliveInterval, null);
+
+  // Keep sending audio every 1s for 3s -> no redundant KeepAlive sent while audio flows.
+  t.mock.timers.tick(1000);
+  streaming.sendAudio(Buffer.alloc(4800));
+  t.mock.timers.tick(1000);
+  streaming.sendAudio(Buffer.alloc(4800));
+  t.mock.timers.tick(1000);
+  const keepAlivesDuringAudio = sent.filter(
+    (msg) => typeof msg === "string" && msg.includes("KeepAlive")
+  );
+  assert.equal(keepAlivesDuringAudio.length, 0);
+
+  // Now go idle for 6 seconds (e.g., mic muted / silent meeting pause) -> KeepAlive fires.
+  t.mock.timers.tick(6000);
+  const keepAlivesAfterIdle = sent.filter(
+    (msg) => typeof msg === "string" && msg.includes("KeepAlive")
+  );
+  assert.ok(keepAlivesAfterIdle.length >= 1, "KeepAlive must resume during idle audio gaps");
+
+  streaming.cleanupAll();
+});
+
+test("Deepgram cold-start buffer scales to 3 seconds at 24 kHz meeting sample rate", () => {
+  const streaming = new DeepgramStreaming();
+  streaming.sessionSampleRate = 24000;
+  streaming.ws = { readyState: 0 /* CONNECTING */ };
+
+  // 3 seconds @ 24 kHz 16-bit PCM = 144,000 bytes (3 chunks of 48,000 B buffered, 4th dropped).
+  for (let i = 0; i < 4; i += 1) {
+    streaming.sendAudio(Buffer.alloc(48000));
+  }
+  assert.equal(streaming.coldStartBuffer.length, 3);
+  assert.equal(streaming.coldStartBufferSize, 144000);
+});

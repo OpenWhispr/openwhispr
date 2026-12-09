@@ -16,7 +16,7 @@ const TOKEN_EXPIRY_MS = 300000;
 const REWARM_DELAY_MS = 2000;
 const MAX_REWARM_ATTEMPTS = 10;
 const KEEPALIVE_INTERVAL_MS = 3000;
-const COLD_START_BUFFER_MAX = 3 * SAMPLE_RATE * 2; // 3 seconds of 16-bit PCM
+const COLD_START_BUFFER_SECONDS = 3;
 const LIVENESS_TIMEOUT_MS = 2500; // Max wait for first Results from a warm connection
 
 // Languages supported by Nova-3 (base codes). If a language isn't here, fall back to Nova-2.
@@ -152,6 +152,8 @@ class DeepgramStreaming {
     this.proactiveRefreshTimer = null;
     this._generation = 0;
     this.audioBytesSent = 0;
+    this.lastAudioSentAt = 0;
+    this.sessionSampleRate = SAMPLE_RATE;
     this.currentModel = "nova-3";
     this.resultsReceived = 0;
     this.livenessTimer = null;
@@ -235,6 +237,10 @@ class DeepgramStreaming {
     return this.isTokenValid() ? this.cachedToken : null;
   }
 
+  _coldStartBufferMaxBytes() {
+    return COLD_START_BUFFER_SECONDS * (this.sessionSampleRate || SAMPLE_RATE) * 2;
+  }
+
   startKeepAlive(socket) {
     this.stopKeepAlive();
     const target = socket || this.warmConnection;
@@ -242,8 +248,15 @@ class DeepgramStreaming {
     debugLogger.debug("Deepgram keep-alive started", { isWarm });
     this.keepAliveInterval = setInterval(() => {
       if (target && target.readyState === WebSocket.OPEN) {
+        if (
+          !isWarm &&
+          this.lastAudioSentAt > 0 &&
+          Date.now() - this.lastAudioSentAt < KEEPALIVE_INTERVAL_MS
+        ) {
+          return;
+        }
         try {
-          // KeepAlive also prevents idle timeouts before capture starts sending audio.
+          // KeepAlive prevents idle timeouts before capture starts and across >3s silent/muted gaps.
           target.send(isWarm ? SILENCE_FRAME : JSON.stringify({ type: "KeepAlive" }));
         } catch (err) {
           debugLogger.debug("Deepgram keep-alive failed", { error: err.message });
@@ -259,6 +272,7 @@ class DeepgramStreaming {
         this.stopKeepAlive();
       }
     }, KEEPALIVE_INTERVAL_MS);
+    this.keepAliveInterval.unref?.();
   }
 
   stopKeepAlive() {
@@ -600,7 +614,9 @@ class DeepgramStreaming {
   }
 
   cleanupWarmConnection() {
-    this.stopKeepAlive();
+    if (!this.isConnected) {
+      this.stopKeepAlive();
+    }
     this.stopWarmIdleTimer();
     clearTimeout(this.proactiveRefreshTimer);
     this.proactiveRefreshTimer = null;
@@ -707,10 +723,12 @@ class DeepgramStreaming {
       model: options.model,
       resolvedModel: resolveModel(options),
     };
+    this.sessionSampleRate = options.sampleRate || SAMPLE_RATE;
     this.accumulatedText = "";
     this.finalSegments = [];
     this.sessionStartedAt = null;
     this.audioBytesSent = 0;
+    this.lastAudioSentAt = 0;
     this.resultsReceived = 0;
     this.connectionLossNotified = false;
 
@@ -920,17 +938,13 @@ class DeepgramStreaming {
       // Buffer audio during cold start so no frames are lost while WebSocket connects
       if (
         this.ws.readyState === WebSocket.CONNECTING &&
-        this.coldStartBufferSize < COLD_START_BUFFER_MAX
+        this.coldStartBufferSize < this._coldStartBufferMaxBytes()
       ) {
         const copy = Buffer.from(pcmBuffer);
         this.coldStartBuffer.push(copy);
         this.coldStartBufferSize += copy.length;
       }
       return false;
-    }
-
-    if (this.keepAliveInterval) {
-      this.stopKeepAlive();
     }
 
     // Deepgram offsets start with PCM audio, not the earlier socket handshake.
@@ -958,6 +972,7 @@ class DeepgramStreaming {
     }
 
     this.audioBytesSent += pcmBuffer.length;
+    this.lastAudioSentAt = Date.now();
     this.ws.send(pcmBuffer);
     return true;
   }
@@ -999,6 +1014,7 @@ class DeepgramStreaming {
     if (!this.ws) return { text: this.accumulatedText };
 
     this.isDisconnecting = true;
+    this.stopKeepAlive();
 
     if (commit && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: "CloseStream" }));
@@ -1052,6 +1068,7 @@ class DeepgramStreaming {
     }
 
     this.isConnected = false;
+    this.lastAudioSentAt = 0;
     this.sessionId = null;
     this.closeResolve = null;
   }

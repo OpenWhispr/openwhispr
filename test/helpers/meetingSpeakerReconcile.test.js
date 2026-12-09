@@ -209,7 +209,15 @@ test("auto-labeling a finished one-on-one leaves the live speaker unnamed", asyn
   liveSpeakerIdentifier._assignSpeakerId(new Float32Array(embedding));
   const note = {
     participants: JSON.stringify([{ displayName: "Ann", email: "ann@example.com" }]),
-    transcript: JSON.stringify([{ source: "system", speaker: "speaker_0", text: "hi" }]),
+    transcript: JSON.stringify([
+      {
+        source: "system",
+        speaker: "speaker_0",
+        text: "hi everyone thanks for joining the weekly sync",
+        timestamp: 0,
+        endTimestamp: 12,
+      },
+    ]),
   };
   const mappings = [];
   const fakeThis = Object.assign(Object.create(IPCHandlers.prototype), {
@@ -255,6 +263,53 @@ test("saving an expanded one-on-one never binds additional voices to the origina
   });
   fake._tryAutoLabelOneOnOne(NOTE_ID);
   await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(mappings, []);
+});
+
+test("auto-labeling skips voiceprint enrollment for brief <10s clusters or multiple unmapped clusters", async () => {
+  const { IPCHandlers } = loadHandlers();
+  const mappings = [];
+  const upserts = [];
+  const makeFake = (transcript, embeddings) =>
+    Object.assign(Object.create(IPCHandlers.prototype), {
+      databaseManager: {
+        getNote: () => ({
+          participants: JSON.stringify([{ displayName: "Ann", email: "ann@example.com" }]),
+          transcript: JSON.stringify(transcript),
+        }),
+        getGoogleAccounts: () => [],
+        getNoteSpeakerEmbeddings: () => embeddings,
+        getSpeakerMappings: () => [],
+        upsertSpeakerProfile: (...args) => {
+          upserts.push(args);
+          return { id: 7, display_name: "Ann" };
+        },
+        setSpeakerMapping: (...args) => mappings.push(args),
+        updateNote: () => {},
+      },
+    });
+
+  // Case 1: Single unmapped remote cluster with < 10 s speech -> skip
+  makeFake(
+    [{ source: "system", speaker: "speaker_0", text: "hi", timestamp: 0, endTimestamp: 3 }],
+    [{ speaker_id: "speaker_0", embedding: Buffer.from(new Float32Array(embedding).buffer) }]
+  )._tryAutoLabelOneOnOne(NOTE_ID);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // Case 2: Multiple unmapped remote clusters -> never blend into 1 attendee
+  makeFake(
+    [
+      { source: "system", speaker: "speaker_0", text: "hello", timestamp: 0, endTimestamp: 15 },
+      { source: "system", speaker: "speaker_1", text: "world", timestamp: 16, endTimestamp: 30 },
+    ],
+    [
+      { speaker_id: "speaker_0", embedding: Buffer.from(new Float32Array(embedding).buffer) },
+      { speaker_id: "speaker_1", embedding: Buffer.from(new Float32Array(embedding).buffer) },
+    ]
+  )._tryAutoLabelOneOnOne(NOTE_ID);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(upserts, []);
   assert.deepEqual(mappings, []);
 });
 

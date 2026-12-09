@@ -1,0 +1,232 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { DatabaseSync } = require("node:sqlite");
+
+const { installElectronStub } = require("./harness/electronStub.js");
+installElectronStub();
+const DatabaseManager = require("../../src/helpers/database.js");
+const { EMBEDDING_DIM, EMBEDDING_VERSION } = require("../../src/constants/speakerDetection.json");
+
+const voice = (value) => Buffer.from(new Float32Array(EMBEDDING_DIM).fill(value).buffer);
+
+const valuesOf = (profile) =>
+  new Float32Array(
+    profile.embedding.buffer,
+    profile.embedding.byteOffset,
+    profile.embedding.byteLength / 4
+  );
+
+// Uses node:sqlite so speaker DB tests still execute locally when better-sqlite3 is built for Electron's ABI.
+function createSpeakerDb(t, activeAccountId = "acct-a") {
+  const raw = new DatabaseSync(":memory:");
+  raw.exec(`
+    CREATE TABLE spaces (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind TEXT NOT NULL DEFAULT 'private',
+      account_id TEXT,
+      workspace_id TEXT
+    );
+    CREATE TABLE space_accounts (
+      space_id INTEGER NOT NULL,
+      account_id TEXT NOT NULL,
+      PRIMARY KEY (space_id, account_id)
+    );
+    CREATE TABLE notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL DEFAULT '',
+      account_id TEXT,
+      space_id INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE speaker_profiles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      display_name TEXT NOT NULL,
+      email TEXT,
+      embedding BLOB NOT NULL,
+      embedding_version INTEGER,
+      sample_count INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE speaker_mappings (
+      note_id INTEGER NOT NULL,
+      speaker_id TEXT NOT NULL,
+      profile_id INTEGER,
+      display_name TEXT NOT NULL,
+      PRIMARY KEY (note_id, speaker_id)
+    );
+    CREATE TABLE note_speaker_embeddings (
+      note_id INTEGER NOT NULL,
+      speaker_id TEXT NOT NULL,
+      embedding BLOB NOT NULL,
+      embedding_version INTEGER,
+      PRIMARY KEY (note_id, speaker_id)
+    );
+  `);
+  raw
+    .prepare("INSERT INTO spaces (id, kind, account_id) VALUES (1, 'private', ?)")
+    .run(activeAccountId);
+
+  let txDepth = 0;
+  let spCounter = 0;
+  const dbAdapter = {
+    prepare: (sql) => raw.prepare(sql),
+    exec: (sql) => raw.exec(sql),
+    transaction:
+      (fn) =>
+      (...args) => {
+        const spName = txDepth > 0 ? `sp_${++spCounter}` : null;
+        raw.exec(spName ? `SAVEPOINT ${spName}` : "BEGIN");
+        txDepth += 1;
+        try {
+          const result = fn(...args);
+          txDepth -= 1;
+          raw.exec(spName ? `RELEASE SAVEPOINT ${spName}` : "COMMIT");
+          return result;
+        } catch (err) {
+          txDepth -= 1;
+          raw.exec(spName ? `ROLLBACK TO SAVEPOINT ${spName}` : "ROLLBACK");
+          throw err;
+        }
+      },
+    close: () => raw.close(),
+  };
+
+  t.after(() => raw.close());
+
+  const mgr = Object.create(DatabaseManager.prototype);
+  mgr.db = dbAdapter;
+  mgr.activeAccountId = activeAccountId;
+  return { mgr, raw };
+}
+
+function insertNote(raw, title, { accountId = "acct-a", spaceId = 1 } = {}) {
+  return Number(
+    raw
+      .prepare("INSERT INTO notes (title, account_id, space_id) VALUES (?, ?, ?)")
+      .run(title, accountId, spaceId).lastInsertRowid
+  );
+}
+
+function insertProfile(raw, name, { email = null, samples = 1, value = 1 } = {}) {
+  return Number(
+    raw
+      .prepare(
+        "INSERT INTO speaker_profiles (display_name, email, embedding, embedding_version, sample_count) VALUES (?, ?, ?, ?, ?)"
+      )
+      .run(name, email, voice(value), EMBEDDING_VERSION, samples).lastInsertRowid
+  );
+}
+
+test("deleteSpeakerProfile removes profile and clears speaker_mappings FK without dropping display names", (t) => {
+  const { mgr, raw } = createSpeakerDb(t);
+  const noteId = insertNote(raw, "Weekly");
+  const profileId = insertProfile(raw, "Sarah", { email: "sarah@example.com", samples: 4 });
+  mgr.setSpeakerMapping(noteId, "speaker_0", profileId, "Sarah");
+
+  const res = mgr.deleteSpeakerProfile(profileId);
+  assert.deepEqual(res, { success: true, deleted: true });
+
+  assert.equal(mgr.getSpeakerProfiles().length, 0);
+  const mappings = mgr.getSpeakerMappings(noteId);
+  assert.equal(mappings.length, 1);
+  assert.equal(mappings[0].display_name, "Sarah");
+  assert.equal(mappings[0].profile_id, null);
+});
+
+test("renameSpeakerProfile updates display name, mappings on active account notes, and merges on email collision", (t) => {
+  const { mgr, raw } = createSpeakerDb(t);
+  const noteId = insertNote(raw, "Roadmap");
+  const sarahId = insertProfile(raw, "Sarah", { email: "sarah@example.com", samples: 3, value: 1 });
+  const duplicateId = insertProfile(raw, "Sarah J", { email: null, samples: 1, value: 0 });
+  mgr.setSpeakerMapping(noteId, "speaker_0", sarahId, "Sarah");
+
+  const renamedOnly = mgr.renameSpeakerProfile(sarahId, "Sarah Chen");
+  assert.equal(renamedOnly.display_name, "Sarah Chen");
+  assert.equal(renamedOnly.email, "sarah@example.com");
+  assert.equal(mgr.getSpeakerMappings(noteId)[0].display_name, "Sarah Chen");
+
+  const merged = mgr.renameSpeakerProfile(duplicateId, "Sarah Chen (VP)", "SARAH@example.com");
+  assert.equal(merged.display_name, "Sarah Chen (VP)");
+  assert.equal(merged.email, "sarah@example.com");
+  assert.equal(merged.sample_count, 4);
+  assert.ok(Math.abs(valuesOf(merged)[0] - 0.75) < 1e-6);
+  assert.equal(mgr.getSpeakerProfiles().length, 1);
+  assert.equal(mgr.getSpeakerMappings(noteId)[0].display_name, "Sarah Chen (VP)");
+
+  assert.throws(() => mgr.renameSpeakerProfile(merged.id, "   "), /Display name is required/);
+});
+
+test("mergeSpeakerProfilesById blends embeddings, combines sample counts, and keeps target name", (t) => {
+  const { mgr, raw } = createSpeakerDb(t);
+  const noteId = insertNote(raw, "Sync");
+  const targetId = insertProfile(raw, "Alex", { samples: 1, value: 1 });
+  const sourceId = insertProfile(raw, "Alex M.", {
+    email: "alex@example.com",
+    samples: 3,
+    value: 0,
+  });
+  mgr.setSpeakerMapping(noteId, "speaker_1", sourceId, "Alex M.");
+
+  const merged = mgr.mergeSpeakerProfilesById(targetId, sourceId);
+  assert.equal(merged.display_name, "Alex");
+  assert.equal(merged.email, "alex@example.com");
+  assert.equal(merged.sample_count, 4);
+  assert.ok(Math.abs(valuesOf(merged)[0] - 0.25) < 1e-6);
+  assert.equal(mgr.getSpeakerProfiles().length, 1);
+
+  const mappings = mgr.getSpeakerMappings(noteId);
+  assert.equal(mappings[0].profile_id, merged.id);
+  assert.equal(mappings[0].display_name, "Alex");
+});
+
+test("mergeNoteSpeakers blends L2-normalized note embeddings, avoids double-counting merged profiles, and enforces account scope", (t) => {
+  const { mgr, raw } = createSpeakerDb(t, "acct-a");
+  const noteId = insertNote(raw, "Design", { accountId: "acct-a" });
+  raw.prepare("INSERT INTO spaces (id, kind, account_id) VALUES (2, 'private', 'acct-b')").run();
+  const foreignNoteId = insertNote(raw, "Foreign", { accountId: "acct-b", spaceId: 2 });
+
+  const sarahId = insertProfile(raw, "Sarah", { samples: 2, value: 1 });
+  const sarahAltId = insertProfile(raw, "S. Chen", { samples: 1, value: 0 });
+  mgr.setSpeakerMapping(noteId, "speaker_0", sarahId, "Sarah");
+  mgr.setSpeakerMapping(noteId, "speaker_2", sarahAltId, "S. Chen");
+  raw
+    .prepare(
+      "INSERT INTO speaker_mappings (note_id, speaker_id, profile_id, display_name) VALUES (?, 'speaker_0', ?, 'Sarah Original')"
+    )
+    .run(foreignNoteId, sarahId);
+
+  mgr.saveNoteSpeakerEmbeddings(noteId, {
+    speaker_0: voice(1),
+    speaker_2: voice(0),
+  });
+
+  // Foreign account note is rejected cleanly.
+  assert.deepEqual(mgr.mergeNoteSpeakers(foreignNoteId, "speaker_1", "speaker_0", "Sarah"), {
+    success: false,
+    error: "Note not found",
+  });
+
+  const result = mgr.mergeNoteSpeakers(noteId, "speaker_2", "speaker_0", "Sarah", sarahId);
+  assert.equal(result.success, true);
+  assert.equal(result.profileId, sarahId);
+
+  // Merged profile sample_count is 2 + 1 = 3 (not double-counted to 4).
+  const profiles = mgr.getSpeakerProfiles();
+  assert.equal(profiles.length, 1);
+  assert.equal(profiles[0].sample_count, 3);
+
+  // Note embedding is L2-normalized.
+  const remainingEmbeddings = mgr.getNoteSpeakerEmbeddings(noteId);
+  assert.equal(remainingEmbeddings.length, 1);
+  assert.equal(remainingEmbeddings[0].speaker_id, "speaker_0");
+  const vec = valuesOf(remainingEmbeddings[0]);
+  const norm = Math.sqrt(vec.reduce((acc, x) => acc + x * x, 0));
+  assert.ok(Math.abs(norm - 1) < 1e-5);
+
+  // Foreign account's speaker_mappings display_name was NOT overwritten by acct-a's merge/rename.
+  mgr.renameSpeakerProfile(sarahId, "Sarah Updated");
+  const foreignMapping = raw
+    .prepare("SELECT display_name FROM speaker_mappings WHERE note_id = ?")
+    .get(foreignNoteId);
+  assert.equal(foreignMapping.display_name, "Sarah Original");
+});

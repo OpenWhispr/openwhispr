@@ -55,25 +55,40 @@ const isWithinRetractWindow = ({ candidate, systemTimestamp, windowMs }) => {
 };
 
 /**
- * A mic final is "risky" (held back rather than committed on arrival) during
- * the startup warmup, whenever the system tap was speaking, or when the audio
- * analysis flagged double-talk / render bleed. Verified 2026-08-17: bare
- * `systemSpeaking` is sufficient today (design plan D4b tightens this).
- * @returns {boolean|undefined} falsy (may be `undefined`, not `false`) when not risky — callers test truthiness only.
+ * A mic final is "risky" (held back rather than committed on arrival) when
+ * acoustic bleed evidence exists for the segment, during brief startup warmup
+ * before bleed can be ruled out (when native AEC is off), or when the system
+ * was speaking and bleed was recently observed in this session.
+ * Bare `systemSpeaking` without bleed evidence (e.g. headphone calls) or active
+ * AEC without residual bleed does NOT trigger holdback.
+ * @returns {boolean}
  */
-const isRiskyMicDuplicateProfile = ({ suppression = null, inStartupWarmup = false } = {}) => {
+const isRiskyMicDuplicateProfile = ({
+  suppression = null,
+  inStartupWarmup = false,
+  aecEnabled = false,
+  recentBleedObserved = false,
+} = {}) => {
+  const hasActualBleed =
+    !!suppression &&
+    (suppression.reason === "double_talk" ||
+      suppression.reason === "render_bleed" ||
+      !!suppression.hasBleedEvidence ||
+      !!suppression.likelyRenderBleed);
+
+  if (hasActualBleed) {
+    return true;
+  }
+
+  if (aecEnabled) {
+    return false;
+  }
+
   if (inStartupWarmup) {
     return true;
   }
-  if (suppression?.systemSpeaking) {
-    return true;
-  }
-  return (
-    !!suppression &&
-    (suppression.reason === "double_talk" ||
-      suppression.hasBleedEvidence ||
-      suppression.likelyRenderBleed)
-  );
+
+  return !!(suppression?.systemSpeaking && recentBleedObserved);
 };
 
 /**
@@ -87,7 +102,11 @@ const isDuplicateMicSegment = ({
   suppression = null,
   hasNearbyTranscriptMatch,
 }) => {
-  if (suppression?.likelyRenderBleed || suppression?.hasBleedEvidence) {
+  if (
+    suppression?.likelyRenderBleed ||
+    suppression?.hasBleedEvidence ||
+    suppression?.reason === "render_bleed"
+  ) {
     if (hasNearbyTranscriptMatch("system", text, timestamp)) {
       return true;
     }
@@ -132,6 +151,7 @@ const selectRacingMicEntryIndices = ({
     const hasMicDuplicateRisk =
       candidate.likelyRenderBleed ||
       candidate.hasBleedEvidence ||
+      candidate.suppressionReason === "render_bleed" ||
       candidate.suppressionReason === "double_talk";
     const overlapsSystem = hasNearbyTranscriptMatch("system", candidate.text, candidate.timestamp, {
       extraSegment: {

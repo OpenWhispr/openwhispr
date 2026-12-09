@@ -127,6 +127,8 @@ export interface NoteRecordingProviderModel {
 export interface NoteRecordingProvider {
   id: string;
   name: string;
+  model?: string;
+  defaultModel?: string;
   models: NoteRecordingProviderModel[];
 }
 
@@ -4205,6 +4207,7 @@ declare global {
         model?: string;
         sarvamMode?: SarvamMode;
         language?: string;
+        keyterms?: string[];
       }) => Promise<{ success: boolean; alreadyPrepared?: boolean } & PolicyFailureMetadata>;
       meetingTranscriptionStart?: (options: {
         enterpriseSetupMode?: ManagedEnterpriseRequestContext["setupMode"];
@@ -4216,6 +4219,7 @@ declare global {
         model?: string;
         sarvamMode?: SarvamMode;
         language?: string;
+        keyterms?: string[];
         noteId?: number | null;
         sessionId: string;
         autoEndEligible: boolean;
@@ -4432,6 +4436,47 @@ declare global {
           sample_count: number;
         };
       }>;
+      deleteSpeakerProfile?: (
+        profileId: number
+      ) => Promise<{ success: boolean; deleted?: boolean; error?: string }>;
+      renameSpeakerProfile?: (
+        profileId: number,
+        displayName: string,
+        email?: string | null
+      ) => Promise<{
+        success: boolean;
+        error?: string;
+        profile?: {
+          id: number;
+          display_name: string;
+          email: string | null;
+          sample_count: number;
+          created_at: string;
+          updated_at: string;
+        };
+      }>;
+      mergeSpeakerProfiles?: (
+        targetProfileId: number,
+        sourceProfileId: number
+      ) => Promise<{
+        success: boolean;
+        error?: string;
+        profile?: {
+          id: number;
+          display_name: string;
+          email: string | null;
+          sample_count: number;
+          created_at: string;
+          updated_at: string;
+        };
+      }>;
+      mergeNoteSpeakers?: (
+        noteId: number,
+        sourceSpeakerId: string,
+        targetSpeakerId: string,
+        targetDisplayName?: string | null,
+        targetProfileId?: number | null
+      ) => Promise<{ success: boolean; profileId?: number | null; error?: string }>;
       saveNoteSpeakerEmbeddings?: (
         noteId: number,
         embeddings: Record<string, number[]>

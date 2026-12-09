@@ -94,7 +94,9 @@ test("labeling a stale profile replaces its voice in place, then blends as befor
   const blended = db.upsertSpeakerProfile("Alice", null, voice(EMBEDDING_DIM, 0));
   assert.equal(blended.sample_count, 2);
   assert.equal(valuesOf(blended).length, EMBEDDING_DIM);
-  assert.ok(Math.abs(valuesOf(blended)[0] - 0.7) < 1e-6);
+  // L2-normalized centroid has unit norm.
+  const norm = Math.sqrt(valuesOf(blended).reduce((sum, v) => sum + v * v, 0));
+  assert.ok(Math.abs(norm - 1) < 1e-5, `expected unit norm, got ${norm}`);
 });
 
 // attachEmailToProfile merges the two profiles when the email belongs to another.

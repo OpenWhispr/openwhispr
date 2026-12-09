@@ -50,8 +50,10 @@ import { RichTextEditor } from "../ui/RichTextEditor";
 import { NoteBacklinks } from "../ui/editorBlocks/NoteBacklinks";
 import type { Editor } from "@tiptap/react";
 import { MeetingTranscriptChat, SelectionBar } from "./MeetingTranscriptChat";
+import type { SpeakerMergeTarget } from "./MeetingSpeakerControls";
 import {
   dismissConnectionStartFailure,
+  useIsNoteDiarizing,
   useMeetingRecordingStore,
   watchConnectionStartStatus,
   type TranscriptSegment,
@@ -119,6 +121,15 @@ import {
   lockTranscriptSpeaker,
   serializeTranscriptSegments,
 } from "../../utils/transcriptSpeakerState";
+import {
+  getSpeakerNumber,
+  mergeSpeakerSegments,
+  queueSpeakerRename,
+  replaceSpeakerNameInSummary,
+  splitTranscriptSegment,
+  summaryMentionsSpeaker,
+  type SpeakerRenameRecord,
+} from "../../utils/speakerRoster";
 import NoteParticipants from "./NoteParticipants";
 import { parseNoteParticipants } from "../../utils/noteAttendees";
 import { observeFloatingChatLayout } from "./floatingChatLayout";
@@ -244,7 +255,6 @@ interface NoteEditorProps {
   actionName?: string | null;
   actionProgress?: NoteActionProgress | null;
   onCancelAction?: () => void;
-  diarizationSessionId?: string | null;
   onLiveSpeakerLock?: (speakerId: string, displayName: string, recorderName?: string) => void;
   sessionDiarizationEnabled?: boolean;
   sessionExpectedCount?: number;
@@ -283,7 +293,6 @@ export default function NoteEditor({
   actionName,
   actionProgress,
   onCancelAction,
-  diarizationSessionId,
   onLiveSpeakerLock,
   sessionDiarizationEnabled,
   sessionExpectedCount,
@@ -342,7 +351,23 @@ export default function NoteEditor({
   const [folderSearch, setFolderSearch] = useState("");
   const [isCreatingFolder, setIsCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
-  const [isDiarizing, setIsDiarizing] = useState(false);
+  const isDiarizing = useIsNoteDiarizing(note.id);
+  const [pendingSummaryRequest, setPendingSummaryRequest] = useState<{
+    noteId: number;
+    action: ActionItem;
+  } | null>(null);
+  const [summaryRenameState, setSummaryRenameState] = useState<{
+    noteId: number;
+    renames: SpeakerRenameRecord[];
+  }>({ noteId: note.id, renames: [] });
+  if (pendingSummaryRequest && pendingSummaryRequest.noteId !== note.id) {
+    setPendingSummaryRequest(null);
+  }
+  if (summaryRenameState.noteId !== note.id) {
+    setSummaryRenameState({ noteId: note.id, renames: [] });
+  }
+  const activePendingSummary =
+    pendingSummaryRequest?.noteId === note.id ? pendingSummaryRequest.action : null;
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [shareIntent, setShareIntent] = useState<"open" | "copy-link">("open");
   const [membersDialogOpen, setMembersDialogOpen] = useState(false);
@@ -676,12 +701,15 @@ export default function NoteEditor({
     let cancelScheduledUpdate: (() => void) | undefined;
 
     if (prevProcessingStateRef.current === "processing" && actionProcessingState === "success") {
-      cancelScheduledUpdate = scheduleUiUpdate(() => setSelectedViewMode("enhanced"));
+      cancelScheduledUpdate = scheduleUiUpdate(() => {
+        setSelectedViewMode("enhanced");
+        setSummaryRenameState({ noteId: note.id, renames: [] });
+      });
     }
     prevProcessingStateRef.current = actionProcessingState;
 
     return cancelScheduledUpdate;
-  }, [actionProcessingState, scheduleUiUpdate]);
+  }, [actionProcessingState, note.id, scheduleUiUpdate]);
 
   useEffect(() => {
     if (note.id !== prevNoteIdRef.current) {
@@ -690,7 +718,8 @@ export default function NoteEditor({
         setChatMode("hidden");
         setChatDraft("");
         setDiarizedSegments(null);
-        setIsDiarizing(false);
+        setPendingSummaryRequest(null);
+        setSummaryRenameState({ noteId: note.id, renames: [] });
         setSpeakerMappings({});
         setSelectedViewMode(defaultViewMode);
         if (titleRef.current && titleRef.current.textContent !== note.title) {
@@ -720,16 +749,6 @@ export default function NoteEditor({
     }
   }, [note.title]);
 
-  const prevRecordingForDiarizationRef = useRef(false);
-  useEffect(() => {
-    if (prevRecordingForDiarizationRef.current && !isRecording && diarizationSessionId) {
-      const cancelScheduledUpdate = scheduleUiUpdate(() => setIsDiarizing(true));
-      prevRecordingForDiarizationRef.current = isRecording;
-      return cancelScheduledUpdate;
-    }
-    prevRecordingForDiarizationRef.current = isRecording;
-  }, [diarizationSessionId, isRecording, scheduleUiUpdate]);
-
   // Persistence happens in meetingRecordingStore's module-level listener
   // (#1495); this only mirrors a published result into the rendered note's UI.
   const completedDiarization = useMeetingRecordingStore((s) => s.completedDiarization);
@@ -738,26 +757,97 @@ export default function NoteEditor({
     // Consume so a remount can't repaint this overlay over newer edits; the
     // transcript itself is already persisted.
     useMeetingRecordingStore.setState({ completedDiarization: null });
-    setIsDiarizing(false);
 
     const enriched = completedDiarization.segments;
     if (enriched.length === 0) return;
     setDiarizedSegments(enriched);
+    updateNoteInStore({ ...note, transcript: serializeTranscriptSegments(enriched) });
     // Diarization moves a live speaker's name to the voice it matched, whose id
     // can differ from the one the name was given to.
     refreshSpeakerMappings();
-  }, [completedDiarization, note.id, refreshSpeakerMappings]);
+  }, [completedDiarization, note, refreshSpeakerMappings]);
+
+  // If the user requested a summary while diarization was in flight, run it once
+  // speaker labels finish finalizing so placeholder names aren't baked into the summary.
+  useEffect(() => {
+    if (!activePendingSummary || isDiarizing || completedDiarization?.noteId === note.id) return;
+    setPendingSummaryRequest(null);
+    onRunNoteAction?.(activePendingSummary);
+  }, [activePendingSummary, completedDiarization?.noteId, isDiarizing, note.id, onRunNoteAction]);
+
+  const requestNoteAction = useCallback(
+    (action: ActionItem) => {
+      if (isDiarizing && action.output === "summary") {
+        setPendingSummaryRequest({ noteId: note.id, action });
+        return;
+      }
+      onRunNoteAction?.(action);
+    },
+    [isDiarizing, note.id, onRunNoteAction]
+  );
+
+  const recordSummarySpeakerRename = useCallback(
+    (previousLabel: string | undefined, nextLabel: string) => {
+      if (!enhancement?.content || !previousLabel) return;
+      const trimmedPrev = previousLabel.trim();
+      const trimmedNext = nextLabel.trim();
+      if (!trimmedPrev || !trimmedNext || trimmedPrev.toLowerCase() === trimmedNext.toLowerCase()) {
+        return;
+      }
+      setSummaryRenameState((prev) => {
+        const base = prev.noteId === note.id ? prev.renames : [];
+        const alreadyReferenced =
+          summaryMentionsSpeaker(enhancement.content, trimmedPrev) ||
+          base.some((entry) => entry.to.toLowerCase() === trimmedPrev.toLowerCase());
+        if (!alreadyReferenced)
+          return prev.noteId === note.id ? prev : { noteId: note.id, renames: [] };
+        return { noteId: note.id, renames: queueSpeakerRename(base, trimmedPrev, trimmedNext) };
+      });
+    },
+    [enhancement?.content, note.id]
+  );
+
+  const activeSummaryRenames = useMemo(() => {
+    const renames = summaryRenameState.noteId === note.id ? summaryRenameState.renames : [];
+    if (!enhancement?.content || renames.length === 0) return [];
+    return renames.filter((entry) => summaryMentionsSpeaker(enhancement.content, entry.from));
+  }, [enhancement?.content, note.id, summaryRenameState]);
+
+  const handleApplySummarySpeakerSync = useCallback(() => {
+    if (!enhancement || activeSummaryRenames.length === 0) return;
+    const { content, replacedCount } = replaceSpeakerNameInSummary(
+      enhancement.content,
+      activeSummaryRenames
+    );
+    if (replacedCount > 0) {
+      enhancement.onChange(note.id, content);
+    }
+    setSummaryRenameState({ noteId: note.id, renames: [] });
+  }, [activeSummaryRenames, enhancement, note.id]);
+
+  const resolveCurrentClusterLabel = useCallback(
+    (speakerId: string, segments: TranscriptSegment[]) => {
+      if (speakerMappings[speakerId]) return speakerMappings[speakerId];
+      const match = segments.find((s) => s.speaker === speakerId);
+      if (match?.speakerName) return match.speakerName;
+      if (speakerId === "you") return recorderLabel;
+      return t("notes.speaker.label", { n: getSpeakerNumber(speakerId) });
+    },
+    [recorderLabel, speakerMappings, t]
+  );
 
   const persistDisplaySegments = useCallback(
     async (nextSegments: TranscriptSegment[], updateOverlay = true) => {
       if (updateOverlay) {
         setDiarizedSegments(nextSegments);
       }
-      await window.electronAPI?.updateNote(note.id, {
-        transcript: serializeTranscriptSegments(nextSegments),
+      const serialized = serializeTranscriptSegments(nextSegments);
+      const result = await window.electronAPI?.updateNote(note.id, {
+        transcript: serialized,
       });
+      updateNoteInStore(result?.note ?? { ...note, transcript: serialized });
     },
-    [note.id]
+    [note]
   );
 
   const handleMapSpeaker = useCallback(
@@ -773,6 +863,7 @@ export default function NoteEditor({
       const segments = isLiveTranscript
         ? useMeetingRecordingStore.getState().segments
         : displaySegments;
+      const previousLabel = resolveCurrentClusterLabel(speakerId, segments);
       const hasOtherRecorders = segments.some((segment) => segment.recorderName);
       const scopeSelfSpeaker = speakerId === "you" && hasOtherRecorders;
       displayName = resolveSpeakerAssignmentName(
@@ -798,6 +889,8 @@ export default function NoteEditor({
           profileId
         );
       }
+
+      recordSummarySpeakerRename(previousLabel, displayName);
 
       if (isLiveTranscript) {
         refreshSpeakerProfiles();
@@ -828,7 +921,9 @@ export default function NoteEditor({
       note.id,
       onLiveSpeakerLock,
       persistDisplaySegments,
+      recordSummarySpeakerRename,
       refreshSpeakerProfiles,
+      resolveCurrentClusterLabel,
     ]
   );
 
@@ -900,39 +995,173 @@ export default function NoteEditor({
     return () => window.removeEventListener("keydown", onKey);
   }, [selectedSegmentIds.size, handleClearSelection]);
 
-  const handleBulkAssignName = useCallback(
-    async (displayName: string, _email?: string | null, profileId?: number) => {
-      if (!selectedSegmentIds.size) return;
+  const assignSegmentsSpeaker = useCallback(
+    async (
+      targetSegmentIds: Set<string>,
+      rawDisplayName: string,
+      email?: string | null,
+      profileId?: number
+    ) => {
+      if (!targetSegmentIds.size || isLiveTranscript) return;
       markNoteEdited(note.id);
-      displayName = resolveSpeakerAssignmentName(
-        displayName,
+      const hasOtherRecorders = displaySegments.some((segment) => segment.recorderName);
+      const displayName = resolveSpeakerAssignmentName(
+        rawDisplayName,
         user,
-        recordedByUser && !displaySegments.some((segment) => segment.recorderName),
+        recordedByUser && !hasOtherRecorders,
         t
       );
+
+      // If every turn of an affected speaker cluster is being reassigned, update
+      // its speaker_mappings entry as well so cluster-level identity stays consistent.
+      const affectedSpeakers = new Set<string>();
+      for (const segment of displaySegments) {
+        if (targetSegmentIds.has(segment.id) && segment.speaker) {
+          affectedSpeakers.add(segment.speaker);
+        }
+      }
+      const fullySelectedClusters: string[] = [];
+      for (const speakerId of affectedSpeakers) {
+        if (speakerId === "you" && hasOtherRecorders) continue;
+        const clusterSegments = displaySegments.filter((s) => s.speaker === speakerId);
+        if (
+          clusterSegments.length > 0 &&
+          clusterSegments.every((s) => targetSegmentIds.has(s.id))
+        ) {
+          fullySelectedClusters.push(speakerId);
+        }
+      }
+
+      for (const speakerId of fullySelectedClusters) {
+        const previousLabel = resolveCurrentClusterLabel(speakerId, displaySegments);
+        setSpeakerMappings((prev) => ({ ...prev, [speakerId]: displayName }));
+        await window.electronAPI?.setSpeakerMapping?.(
+          note.id,
+          speakerId,
+          rawDisplayName,
+          email,
+          profileId
+        );
+        recordSummarySpeakerRename(previousLabel, displayName);
+      }
+
       const nextSegments = displaySegments.map((segment) =>
-        selectedSegmentIds.has(segment.id)
+        targetSegmentIds.has(segment.id)
           ? lockTranscriptSpeaker(segment, {
               speakerName: displayName,
               speakerIsPlaceholder: false,
               suggestedName: undefined,
-              suggestedProfileId: profileId ?? undefined,
+              suggestedProfileId: undefined,
             })
           : segment
       );
       await persistDisplaySegments(nextSegments);
-      handleClearSelection();
+      if (fullySelectedClusters.length > 0) {
+        refreshSpeakerProfiles();
+      }
     },
     [
       displaySegments,
-      selectedSegmentIds,
+      isLiveTranscript,
       note.id,
       persistDisplaySegments,
-      handleClearSelection,
-      user,
+      recordSummarySpeakerRename,
       recordedByUser,
+      refreshSpeakerProfiles,
+      resolveCurrentClusterLabel,
       t,
+      user,
     ]
+  );
+
+  const handleAssignSegment = useCallback(
+    async (segmentId: string, displayName: string, email?: string | null, profileId?: number) => {
+      await assignSegmentsSpeaker(new Set([segmentId]), displayName, email, profileId);
+    },
+    [assignSegmentsSpeaker]
+  );
+
+  const handleBulkAssignName = useCallback(
+    async (displayName: string, email?: string | null, profileId?: number) => {
+      if (!selectedSegmentIds.size) return;
+      await assignSegmentsSpeaker(selectedSegmentIds, displayName, email, profileId);
+      handleClearSelection();
+    },
+    [assignSegmentsSpeaker, handleClearSelection, selectedSegmentIds]
+  );
+
+  const handleMergeSpeakers = useCallback(
+    async (sourceSpeakerId: string, target: SpeakerMergeTarget) => {
+      if (isLiveTranscript || !sourceSpeakerId || sourceSpeakerId === target.speakerId) return;
+      markNoteEdited(note.id);
+      const previousLabel = resolveCurrentClusterLabel(sourceSpeakerId, displaySegments);
+      const hasOtherRecorders = displaySegments.some((segment) => segment.recorderName);
+      const scopeTargetSelf = target.speakerId === "you" && hasOtherRecorders;
+      const nextSegments = mergeSpeakerSegments(displaySegments, sourceSpeakerId, {
+        speakerId: target.speakerId,
+        displayName: target.displayName,
+        isMapped: target.isMapped,
+      });
+
+      const targetProfile =
+        target.isMapped && !scopeTargetSelf
+          ? speakerProfiles.find(
+              (p) => p.display_name.toLowerCase() === target.displayName.toLowerCase()
+            )
+          : undefined;
+
+      setSpeakerMappings((prev) => {
+        const next = { ...prev };
+        delete next[sourceSpeakerId];
+        if (target.isMapped && !scopeTargetSelf) {
+          next[target.speakerId] = target.displayName;
+        }
+        return next;
+      });
+
+      await persistDisplaySegments(nextSegments);
+      await window.electronAPI?.mergeNoteSpeakers?.(
+        note.id,
+        sourceSpeakerId,
+        target.speakerId,
+        target.isMapped && !scopeTargetSelf ? target.displayName : null,
+        targetProfile?.id ?? null
+      );
+      recordSummarySpeakerRename(previousLabel, target.displayName);
+      refreshSpeakerMappings();
+      refreshSpeakerProfiles();
+    },
+    [
+      displaySegments,
+      isLiveTranscript,
+      note.id,
+      persistDisplaySegments,
+      recordSummarySpeakerRename,
+      refreshSpeakerMappings,
+      refreshSpeakerProfiles,
+      resolveCurrentClusterLabel,
+      speakerProfiles,
+    ]
+  );
+
+  const handleSplitSegment = useCallback(
+    async (
+      segmentId: string,
+      splitIndex: number,
+      secondSpeaker: { speakerId?: string; speakerName: string; source?: "mic" | "system" }
+    ) => {
+      if (isLiveTranscript) return;
+      markNoteEdited(note.id);
+      const nextSegments = splitTranscriptSegment(
+        displaySegments,
+        segmentId,
+        splitIndex,
+        secondSpeaker
+      );
+      if (nextSegments === displaySegments) return;
+      await persistDisplaySegments(nextSegments);
+    },
+    [displaySegments, isLiveTranscript, note.id, persistDisplaySegments]
   );
 
   const handleTitleInput = useCallback(() => {
@@ -1039,9 +1268,9 @@ export default function NoteEditor({
       }
       // Uncover the summary the action rewrites; a docked chat already sits beside it.
       if (chatMode === "floating") closeChat();
-      onRunNoteAction?.(action);
+      requestNoteAction(action);
     },
-    [chatMode, closeChat, handleChatAction, onRunNoteAction]
+    [chatMode, closeChat, handleChatAction, requestNoteAction]
   );
   const offersActions =
     !isLiveTranscript &&
@@ -1341,6 +1570,15 @@ export default function NoteEditor({
                 {t("notes.editor.saving")}
               </span>
             )}
+            {isDiarizing && (
+              <span
+                role="status"
+                className="inline-flex items-center gap-1.5 rounded-md border border-default/60 bg-surface-secondary/60 px-2 py-0.5 text-[11px] font-medium text-secondary"
+              >
+                <Loader2 size={11} className="animate-spin text-brand-solid shrink-0" />
+                {t("notes.speaker.pill.finalizing")}
+              </span>
+            )}
           </div>
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
             <div
@@ -1410,7 +1648,7 @@ export default function NoteEditor({
                       <TemplatePicker
                         templates={templates}
                         current={noteTemplate}
-                        onRun={(template) => onRunNoteAction?.(template)}
+                        onRun={(template) => requestNoteAction(template)}
                         onManage={() => onManageActions?.("template")}
                         disabled={isActionRunning}
                         alignTo={summaryTabRef}
@@ -1578,6 +1816,77 @@ export default function NoteEditor({
             </div>
           )}
 
+        {activePendingSummary && isDiarizing && (
+          <div className="h-8 mt-2 shrink-0 border-y border-default/60 bg-surface-secondary/45">
+            <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex h-full items-center gap-2 px-5")}>
+              <Loader2
+                aria-hidden="true"
+                className="w-3 h-3 shrink-0 animate-spin text-brand-solid"
+              />
+              <p role="status" className="text-[11px] text-primary/75 flex-1 truncate">
+                {t("notes.speaker.waitingForSpeakersBeforeSummary")}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  const actionToRun = activePendingSummary;
+                  setPendingSummaryRequest(null);
+                  onRunNoteAction?.(actionToRun);
+                }}
+                className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium text-brand hover:bg-brand-solid/10 active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+              >
+                {t("notes.speaker.generateNow")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingSummaryRequest(null)}
+                aria-label={t("common.dismiss")}
+                className="shrink-0 rounded-sm p-0.5 text-secondary hover:text-primary hover:bg-text-primary/5 active:scale-95 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+              >
+                <X aria-hidden="true" className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {enhancement && activeSummaryRenames.length > 0 && !isActionRunning && (
+          <div className="h-8 mt-2 shrink-0 border-y border-default/60 bg-surface-secondary/50">
+            <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex h-full items-center gap-2 px-5")}>
+              <Sparkles aria-hidden="true" className="w-3 h-3 shrink-0 text-brand-solid" />
+              <p role="status" className="text-[11px] text-primary/75 flex-1 truncate">
+                {t("notes.speaker.summaryOutOfSyncBanner")}
+              </p>
+              <button
+                type="button"
+                onClick={handleApplySummarySpeakerSync}
+                className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium bg-brand-solid/10 text-brand hover:bg-brand-solid/15 active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+              >
+                {t("notes.speaker.updateSummaryAction")}
+              </button>
+              {canRunTemplate && noteTemplate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSummaryRenameState({ noteId: note.id, renames: [] });
+                    requestNoteAction(noteTemplate);
+                  }}
+                  className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-secondary hover:text-primary hover:bg-text-primary/5 active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+                >
+                  {t("notes.speaker.regenerateSummaryAction")}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSummaryRenameState({ noteId: note.id, renames: [] })}
+                aria-label={t("common.dismiss")}
+                className="shrink-0 rounded-sm p-0.5 text-secondary hover:text-primary hover:bg-text-primary/5 active:scale-95 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+              >
+                <X aria-hidden="true" className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* notes that link here with [[title]]. */}
         <NoteBacklinks
           noteId={note.id}
@@ -1623,6 +1932,9 @@ export default function NoteEditor({
                   onSetSessionDiarizationEnabled={onSetSessionDiarizationEnabled}
                   onSetSessionExpectedCount={onSetSessionExpectedCount}
                   onMapSpeaker={handleMapSpeaker}
+                  onAssignSegment={handleAssignSegment}
+                  onMergeSpeakers={handleMergeSpeakers}
+                  onSplitSegment={handleSplitSegment}
                   onConfirmSuggestion={handleConfirmSuggestion}
                   onDismissSuggestion={handleDismissSuggestion}
                   onAttachSpeakerEmail={handleAttachSpeakerEmail}
@@ -1740,7 +2052,7 @@ export default function NoteEditor({
                 <Button
                   className="h-9 max-w-full min-w-0 gap-2 px-4 text-sm"
                   aria-label={summaryCalloutLabel}
-                  onClick={() => onRunNoteAction?.(defaultTemplate)}
+                  onClick={() => requestNoteAction(defaultTemplate)}
                 >
                   <AlignLeft size={16} className="shrink-0" />
                   <span className="truncate">

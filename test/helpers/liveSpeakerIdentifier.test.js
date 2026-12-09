@@ -1095,3 +1095,38 @@ test("an enrolled overflow voice cannot train the weakly matching speaker it is 
   assert.deepEqual(identifier.getSpeakerEmbedding("speaker_0"), voiceA);
   assert.equal(identifier.getConfirmedSpeakerCount(), 2);
 });
+
+test("ad-hoc strictMatch profiles require 0.68 similarity and 0.06 margin", () => {
+  const { LiveSpeakerIdentifier } = loadIdentifier();
+  const identifier = new LiveSpeakerIdentifier();
+  const query = new Float32Array([1, 0, 0]);
+
+  // 0.65 similarity passes calendar-attendee matching (0.60) but fails strict ad-hoc matching (0.68).
+  const borderVoice = new Float32Array([0.65, Math.sqrt(1 - 0.65 * 0.65), 0]);
+  identifier.getSpeakerProfiles = () => [
+    { id: 1, display_name: "Alice", embedding: borderVoice, strictMatch: false },
+  ];
+  assert.equal(identifier._findStoredProfileMatch(query)?.display_name, "Alice");
+
+  identifier.getSpeakerProfiles = () => [
+    { id: 1, display_name: "Alice", embedding: borderVoice, strictMatch: true },
+  ];
+  assert.equal(identifier._findStoredProfileMatch(query), null);
+
+  // 0.75 similarity with >= 0.06 margin matches strict ad-hoc profile; narrow 0.04 margin rejects.
+  const strongVoice = new Float32Array([0.75, Math.sqrt(1 - 0.75 * 0.75), 0]);
+  const runnerUpTight = new Float32Array([0.71, 0, Math.sqrt(1 - 0.71 * 0.71)]);
+  const runnerUpFar = new Float32Array([0.65, 0, Math.sqrt(1 - 0.65 * 0.65)]);
+
+  identifier.getSpeakerProfiles = () => [
+    { id: 1, display_name: "Alice", embedding: strongVoice, strictMatch: true },
+    { id: 2, display_name: "Bob", embedding: runnerUpTight, strictMatch: true },
+  ];
+  assert.equal(identifier._findStoredProfileMatch(query), null);
+
+  identifier.getSpeakerProfiles = () => [
+    { id: 1, display_name: "Alice", embedding: strongVoice, strictMatch: true },
+    { id: 2, display_name: "Bob", embedding: runnerUpFar, strictMatch: true },
+  ];
+  assert.equal(identifier._findStoredProfileMatch(query)?.display_name, "Alice");
+});

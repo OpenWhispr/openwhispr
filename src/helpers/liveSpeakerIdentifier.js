@@ -2,7 +2,11 @@ const fs = require("fs");
 const debugLogger = require("./debugLogger");
 const speakerEmbeddings = require("./speakerEmbeddings");
 const { MAX_EMBEDDING_SECONDS } = speakerEmbeddings;
-const { downsample24kTo16k, pcm16ToFloat32 } = require("../utils/audioUtils");
+const {
+  createDownsample24kTo16kState,
+  downsample24kTo16k,
+  pcm16ToFloat32,
+} = require("../utils/audioUtils");
 const { MAX_SPEAKER_COUNT } = require("../constants/speakerDetection.json");
 const { normalizeSpeakerIndexBase } = require("./speakerIndexBase");
 
@@ -53,6 +57,9 @@ const SILENCE_WINDOWS_TO_END = 24;
 // was tuned to the previous model, whose embeddings sat in such a narrow cone that
 // most different speakers still cleared it.
 const MATCH_THRESHOLD = 0.6;
+// Stricter bar for ad-hoc calls without calendar attendee filtering (larger search pool).
+const AD_HOC_PROFILE_MATCH_THRESHOLD = 0.68;
+const AD_HOC_PROFILE_MATCH_MARGIN = 0.06;
 // Merging two in-meeting voices has no runner-up margin to lean on, so it needs a
 // stricter bar: at 0.70 fewer than 1% of voices had a different speaker that close.
 const RECLUSTER_THRESHOLD = 0.7;
@@ -187,6 +194,7 @@ class LiveSpeakerIdentifier {
     this.onSpeakerIdentified = null;
     this.getSpeakerProfiles = null;
     this.pcmRemainder = Buffer.alloc(0);
+    this.resampleState = createDownsample24kTo16kState();
     this.audioRemainder = new Float32Array(0);
     this.vadStateInputs = [];
     this.vadStateOutputs = [];
@@ -532,6 +540,7 @@ class LiveSpeakerIdentifier {
     this.enabledFromSample = 0;
     this.queue = Promise.resolve();
     this.pcmRemainder = Buffer.alloc(0);
+    this.resampleState = createDownsample24kTo16kState();
     this.audioRemainder = new Float32Array(0);
     this.speechChunks = [];
     this.speechActive = false;
@@ -580,7 +589,7 @@ class LiveSpeakerIdentifier {
     this.pcmRemainder = Buffer.from(pending.subarray(usableBytes));
     if (!usableBytes) return;
 
-    const downsampled = downsample24kTo16k(pending.subarray(0, usableBytes));
+    const downsampled = downsample24kTo16k(pending.subarray(0, usableBytes), this.resampleState);
     if (!downsampled.length) return;
 
     this.audioRemainder = appendFloat32(this.audioRemainder, pcm16ToFloat32(downsampled));
@@ -876,8 +885,10 @@ class LiveSpeakerIdentifier {
       }
     }
 
-    return bestSimilarity >= MATCH_THRESHOLD &&
-      bestSimilarity - secondBestSimilarity >= MATCH_MARGIN
+    if (!bestProfile) return null;
+    const threshold = bestProfile.strictMatch ? AD_HOC_PROFILE_MATCH_THRESHOLD : MATCH_THRESHOLD;
+    const margin = bestProfile.strictMatch ? AD_HOC_PROFILE_MATCH_MARGIN : MATCH_MARGIN;
+    return bestSimilarity >= threshold && bestSimilarity - secondBestSimilarity >= margin
       ? bestProfile
       : null;
   }

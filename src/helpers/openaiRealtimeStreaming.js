@@ -111,6 +111,8 @@ class OpenAIRealtimeStreaming {
     this.coldStartBuffer = [];
     this.coldStartBufferSize = 0;
     this.speechStartedAt = null;
+    this._speechStartQueue = [];
+    this._speechStartByItemId = new Map();
     this.bufferingAudio = false;
     this.keepAliveInterval = null;
     this._onTurnSettled = null;
@@ -176,6 +178,8 @@ class OpenAIRealtimeStreaming {
     this.currentPartial = "";
     this.audioBytesSent = 0;
     this.speechStartedAt = null;
+    this._speechStartQueue = [];
+    this._speechStartByItemId = new Map();
     this.speechStartedCount = 0;
     this._vadEventCount = 0;
     this._sessionExpired = false;
@@ -389,8 +393,16 @@ class OpenAIRealtimeStreaming {
             this.completedSegments.push(transcript);
           }
           this.currentPartial = "";
-          const speechTimestamp = this.speechStartedAt || Date.now();
-          this.speechStartedAt = null;
+          let speechTimestamp;
+          if (event.item_id && this._speechStartByItemId.has(event.item_id)) {
+            speechTimestamp = this._speechStartByItemId.get(event.item_id);
+            this._speechStartByItemId.delete(event.item_id);
+          } else if (this._speechStartQueue.length > 0) {
+            speechTimestamp = this._speechStartQueue.shift();
+          } else {
+            speechTimestamp = this.speechStartedAt || Date.now();
+          }
+          this.speechStartedAt = this._speechStartQueue[0] ?? null;
           if (transcript) {
             const fullText = this.getFullTranscript();
             this.onFinalTranscript?.(fullText, speechTimestamp);
@@ -433,23 +445,50 @@ class OpenAIRealtimeStreaming {
                 : event.error?.message || event.error?.code || null,
             })
           );
+          if (event.item_id) {
+            this._speechStartByItemId.delete(event.item_id);
+          } else if (this._speechStartQueue.length > 0) {
+            this._speechStartQueue.shift();
+          }
           this.pendingTranscriptions.delete(event.item_id);
           this._onTurnSettled?.();
           break;
         }
 
-        case "input_audio_buffer.speech_started":
-          this.speechStartedAt = Date.now();
+        case "input_audio_buffer.speech_started": {
+          const startedAt = Date.now();
+          this.speechStartedAt = startedAt;
+          if (event.item_id) {
+            if (this._speechStartByItemId.size >= 64) {
+              this._speechStartByItemId.delete(this._speechStartByItemId.keys().next().value);
+            }
+            this._speechStartByItemId.set(event.item_id, startedAt);
+          } else {
+            if (this._speechStartQueue.length >= 64) this._speechStartQueue.shift();
+            this._speechStartQueue.push(startedAt);
+          }
           this.speechStartedCount++;
           this._logVadEvent(event.type);
           break;
+        }
         case "input_audio_buffer.committed":
           if (isLiveTranscribe(this.model)) {
             this._handleLiveCommitEvent(event);
             break;
           }
           this.serverAcksCommits = true;
-          if (event.item_id) this.pendingTranscriptions.add(event.item_id);
+          if (event.item_id) {
+            this.pendingTranscriptions.add(event.item_id);
+            if (
+              !this._speechStartByItemId.has(event.item_id) &&
+              this._speechStartQueue.length > 0
+            ) {
+              if (this._speechStartByItemId.size >= 64) {
+                this._speechStartByItemId.delete(this._speechStartByItemId.keys().next().value);
+              }
+              this._speechStartByItemId.set(event.item_id, this._speechStartQueue.shift());
+            }
+          }
           this._onTurnSettled?.("committed");
           this._logVadEvent(event.type);
           break;
@@ -895,6 +934,9 @@ class OpenAIRealtimeStreaming {
     this.isConnected = false;
     this.isConnecting = false;
     this.bufferingAudio = false;
+    this.speechStartedAt = null;
+    this._speechStartQueue = [];
+    this._speechStartByItemId.clear();
   }
 }
 

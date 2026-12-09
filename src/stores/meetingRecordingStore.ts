@@ -159,6 +159,8 @@ interface MeetingRecordingState {
   systemPartialSpeakerId: string | null;
   systemPartialSpeakerName: string | null;
   diarizationSessionId: string | null;
+  /** Notes currently awaiting post-recording speaker diarization, keyed by String(noteId). */
+  diarizingNoteIds: Record<string, boolean>;
   /** Latest diarization result published for UI mirroring; consumed (nulled) by the editor that applies it. */
   completedDiarization: { noteId: number; segments: TranscriptSegment[] } | null;
   sessionDiarizationEnabled: boolean;
@@ -248,7 +250,41 @@ const describeMeetingSetupError = (err: unknown): string => {
   return message || error || "Failed to start meeting transcription";
 };
 
-const getMeetingTranscriptionOptions = (cloudForThisRecording = false) => {
+const MAX_MEETING_KEYTERMS = 100;
+
+const mergeMeetingKeyterms = (
+  baseKeyterms: string[],
+  personalCount: number,
+  attendeeNames?: readonly string[],
+  cap = MAX_MEETING_KEYTERMS
+): string[] => {
+  if (!attendeeNames?.length) return baseKeyterms;
+  const validAttendees = attendeeNames
+    .map((raw) => raw.trim())
+    .filter((name) => name.length > 0 && !name.includes("@"));
+  if (!validAttendees.length) return baseKeyterms;
+
+  const seen = new Set<string>();
+  const result: string[] = [];
+  const pushUnique = (word: string) => {
+    const key = word.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(word);
+  };
+  for (const word of baseKeyterms.slice(0, personalCount)) pushUnique(word);
+  for (const name of validAttendees) pushUnique(name);
+  for (const word of baseKeyterms.slice(personalCount)) {
+    if (result.length >= cap) break;
+    pushUnique(word);
+  }
+  return result.length > cap ? result.slice(0, cap) : result;
+};
+
+const getMeetingTranscriptionOptions = (
+  cloudForThisRecording = false,
+  attendeeNames?: readonly string[]
+) => {
   const { accountId, authGeneration } = usePolicyStore.getState();
   const workspaceId = useWorkspaceStore.getState().activeWorkspaceId;
   const enterpriseIdentity =
@@ -277,6 +313,20 @@ const getMeetingTranscriptionOptions = (cloudForThisRecording = false) => {
   const state = getSettings();
   const resolved = selectResolvedMeetingTranscription(state);
   const language = getBaseLanguageCode(state.preferredLanguage);
+  const isSarvam =
+    !cloudForThisRecording &&
+    resolved.transcriptionMode === "providers" &&
+    resolved.cloudTranscriptionProvider === "sarvam";
+  const baseKeyterms = isSarvam
+    ? getEffectiveDictionaryWords(state)
+    : getKeytermDictionaryWords(state).filter(Boolean);
+  const personalCount = (state.customDictionary || []).filter(Boolean).length;
+  const keyterms = mergeMeetingKeyterms(
+    baseKeyterms,
+    personalCount,
+    attendeeNames,
+    isSarvam ? Infinity : MAX_MEETING_KEYTERMS
+  );
 
   return {
     ...resolveMeetingTranscriptionOptions({
@@ -293,10 +343,7 @@ const getMeetingTranscriptionOptions = (cloudForThisRecording = false) => {
       sarvamMode: state.meetingSarvamMode,
       cortiEnvironment: state.cortiEnvironment,
       cortiTenant: state.cortiTenant,
-      keyterms:
-        resolved.cloudTranscriptionProvider === "sarvam"
-          ? getEffectiveDictionaryWords(state)
-          : getKeytermDictionaryWords(state).filter(Boolean),
+      keyterms,
     }),
     // A model revoked mid-start stays blank for main to refuse, not the default chosen above.
     ...(!cloudForThisRecording && state.policyBlockedLocalScopes?.includes("meeting")
@@ -601,6 +648,8 @@ interface DiarizationSeed {
 }
 const seedByDiarizationSession = new Map<string, DiarizationSeed>();
 const enqueueDiarizationCompletion = createSerialQueue();
+const DIARIZATION_SAFETY_TIMEOUT_MS = 120_000;
+const diarizationTimeoutsByNoteId = new Map<string, ReturnType<typeof setTimeout>>();
 let preparePromise: Promise<void> | null = null;
 interface PendingMeetingStart {
   args: StartRecordingArgs;
@@ -659,6 +708,7 @@ export const useMeetingRecordingStore = create<MeetingRecordingState>()(() => ({
   systemPartialSpeakerId: null,
   systemPartialSpeakerName: null,
   diarizationSessionId: null,
+  diarizingNoteIds: {},
   completedDiarization: null,
   sessionDiarizationEnabled:
     (getSettings() as { speakerDiarizationEnabled?: boolean }).speakerDiarizationEnabled ?? true,
@@ -678,6 +728,58 @@ export const useMeetingRecordingStore = create<MeetingRecordingState>()(() => ({
   windowWidth: typeof window !== "undefined" ? window.innerWidth : SIDE_PANEL_BREAKPOINT_PX,
   recordingCopy: null,
 }));
+
+export function setNoteDiarizing(noteId: number, active: boolean): void {
+  const key = String(noteId);
+  const existingTimer = diarizationTimeoutsByNoteId.get(key);
+  if (existingTimer) {
+    clearTimeout(existingTimer);
+    diarizationTimeoutsByNoteId.delete(key);
+  }
+  const current = useMeetingRecordingStore.getState().diarizingNoteIds;
+  if (active) {
+    if (!current[key]) {
+      useMeetingRecordingStore.setState({
+        diarizingNoteIds: { ...current, [key]: true },
+      });
+    }
+    const timer = setTimeout(() => {
+      diarizationTimeoutsByNoteId.delete(key);
+      const latest = useMeetingRecordingStore.getState().diarizingNoteIds;
+      if (!latest[key]) return;
+      const next = { ...latest };
+      delete next[key];
+      useMeetingRecordingStore.setState({ diarizingNoteIds: next });
+    }, DIARIZATION_SAFETY_TIMEOUT_MS);
+    if (
+      typeof timer === "object" &&
+      timer &&
+      "unref" in timer &&
+      typeof timer.unref === "function"
+    ) {
+      timer.unref();
+    }
+    diarizationTimeoutsByNoteId.set(key, timer);
+  } else if (current[key]) {
+    const next = { ...current };
+    delete next[key];
+    useMeetingRecordingStore.setState({ diarizingNoteIds: next });
+  }
+}
+
+function clearDiarizingIfNoPending(noteId: number | null | undefined): void {
+  if (noteId == null) return;
+  for (const pending of seedByDiarizationSession.values()) {
+    if (pending.noteId === noteId) return;
+  }
+  setNoteDiarizing(noteId, false);
+}
+
+export function useIsNoteDiarizing(noteId: number | null | undefined): boolean {
+  return useMeetingRecordingStore((s) =>
+    noteId != null ? Boolean(s.diarizingNoteIds[String(noteId)]) : false
+  );
+}
 
 function setSessionSystemAudioActive(active: boolean): void {
   sessionSystemAudioActive = active;
@@ -751,7 +853,7 @@ async function resolveReadyMeetingStart(
   args: StartRecordingArgs;
 } | null> {
   const { args } = pending;
-  const options = getMeetingTranscriptionOptions();
+  const options = getMeetingTranscriptionOptions(false, args.attendeeNames);
   const start = { args, options };
   if (options.provider !== "local" || !("localProvider" in options)) return start;
 
@@ -787,13 +889,14 @@ async function resolveReadyMeetingStart(
   const cloud = choice.mode === "cloud";
   if (cloud ? !canUseMeetingRecoveryCloud() : !isMeetingAllowedByPolicy(usePolicyStore.getState()))
     return null;
-  const confirmed = getMeetingTranscriptionOptions(cloud);
+  const nextArgs = choice.note
+    ? { ...args, seedSegments: undefined, ...getMeetingNoteRecordingArgs(choice.note) }
+    : args;
+  const confirmed = getMeetingTranscriptionOptions(cloud, nextArgs.attendeeNames);
   if (cloud ? confirmed.mode !== "openwhispr" : confirmed.provider !== "local") return null;
   return {
     options: confirmed,
-    args: choice.note
-      ? { ...args, seedSegments: undefined, ...getMeetingNoteRecordingArgs(choice.note) }
-      : args,
+    args: nextArgs,
   };
 }
 
@@ -1247,15 +1350,21 @@ async function cleanup(): Promise<void> {
     pushConfigTimeout = null;
   }
   isPrepared = false;
+  preparedOptionsKey = null;
+  preparedExpiresAt = 0;
   isRecordingFlag = false;
   isStartingFlag = false;
   setSessionSystemAudioActive(false);
 }
 
-export async function prepareTranscription(): Promise<void> {
-  if (isPrepared || isRecordingFlag || isStartingFlag || isStoppingFlag) return;
+const PREPARED_TRANSCRIPTION_TTL_MS = 28_000;
+let prepareGeneration = 0;
+let preparedOptionsKey: string | null = null;
+let preparedExpiresAt = 0;
+
+export async function prepareTranscription(attendeeNames?: readonly string[]): Promise<void> {
+  if (isRecordingFlag || isStartingFlag || isStoppingFlag) return;
   if (!isMeetingAllowedByPolicy(usePolicyStore.getState())) return;
-  if (preparePromise) return preparePromise;
   if (
     getSettings().meetingTranscriptionMode === "local" &&
     getSettings().meetingRemovedLocalModel &&
@@ -1263,31 +1372,59 @@ export async function prepareTranscription(): Promise<void> {
   )
     return;
 
+  const options = getMeetingTranscriptionOptions(false, attendeeNames);
+  const optionsKey = JSON.stringify(options);
+  if (isPrepared && preparedOptionsKey === optionsKey && Date.now() < preparedExpiresAt) {
+    return;
+  }
+  if (preparePromise && preparedOptionsKey === optionsKey) {
+    return preparePromise;
+  }
+  if (preparePromise) {
+    prepareGeneration += 1;
+    await preparePromise.catch(() => {});
+    if (isRecordingFlag || isStartingFlag || isStoppingFlag) return;
+  }
+
+  isPrepared = false;
+  preparedOptionsKey = optionsKey;
   logger.info("Meeting transcription preparing (pre-warming WebSockets)...", {}, "meeting");
+  const generation = ++prepareGeneration;
 
   const promise = (async () => {
     try {
-      const options = getMeetingTranscriptionOptions();
       const result = await window.electronAPI?.meetingTranscriptionPrepare?.(options);
+
+      if (generation !== prepareGeneration) {
+        if (result?.success && !isRecordingFlag && !isStartingFlag) {
+          void window.electronAPI?.meetingTranscriptionCancel?.();
+        }
+        return;
+      }
 
       if (result?.success) {
         isPrepared = true;
+        preparedExpiresAt = Date.now() + PREPARED_TRANSCRIPTION_TTL_MS;
         logger.info(
           "Meeting transcription prepared",
           { alreadyPrepared: result.alreadyPrepared },
           "meeting"
         );
       } else {
+        preparedOptionsKey = null;
         logger.error("Meeting transcription prepare failed", { error: result?.error }, "meeting");
       }
     } catch (err) {
+      if (generation === prepareGeneration) preparedOptionsKey = null;
       logger.error(
         "Meeting transcription prepare error",
         { error: (err as Error).message },
         "meeting"
       );
     } finally {
-      preparePromise = null;
+      if (preparePromise === promise) {
+        preparePromise = null;
+      }
     }
   })();
 
@@ -1305,6 +1442,7 @@ export interface StartRecordingArgs {
   diarizationEnabled?: boolean | null;
   expectedCount?: number | null;
   expectedCountIsExplicit?: boolean;
+  attendeeNames?: string[];
   autoEndEligible: boolean;
   startSource?: MeetingStartSource;
   noteSessionId?: string;
@@ -2713,6 +2851,7 @@ export function markRecordingNoteDeletedByUser(noteId: number): () => void {
 // The recording's note was deleted, on its own or with its folder. Saves to it stop at
 // once; unless the user deleted it here, the recording goes on in a copy.
 function noteLeftRecording(noteId: number): void {
+  setNoteDiarizing(noteId, false);
   if (awaitingMeetingAdmission?.pending.args.noteId === noteId) {
     void meetingRecordingStartCoordinator.cancelActiveStart(awaitingMeetingAdmission.sessionId);
   }
@@ -3089,6 +3228,9 @@ export async function stopRecording(
             if (result?.diarizationSessionId) {
               stoppedDiarizationSessionId = result.diarizationSessionId;
               seedByDiarizationSession.set(stoppedDiarizationSessionId, seed);
+              if (seed.noteId != null) {
+                setNoteDiarizing(seed.noteId, true);
+              }
               useMeetingRecordingStore.setState({
                 diarizationSessionId: stoppedDiarizationSessionId,
               });
@@ -3163,9 +3305,14 @@ export async function stopRecording(
         // The stop write can create a recording copy while main drains the session.
         // Its transcript starts with this session's speech, without the old note's seed.
         if (seed.noteId !== current.recordingNoteId) {
+          const previousNoteId = seed.noteId;
           seed.noteId = current.recordingNoteId;
           seed.seedLength = sessionSeedLength;
           seed.savedRowCount = current.segments.length - sessionSeedLength;
+          clearDiarizingIfNoPending(previousNoteId);
+          if (seed.noteId != null) {
+            setNoteDiarizing(seed.noteId, true);
+          }
         }
         if (stopWriteFailed) seed.savedRowCount = null;
       }
@@ -3236,6 +3383,11 @@ export function lockSpeaker(speakerId: string, displayName: string, recorderName
 }
 
 export function cancelPreparedTranscription(): void {
+  prepareGeneration += 1;
+  preparePromise = null;
+  preparedOptionsKey = null;
+  preparedExpiresAt = 0;
+  isPrepared = false;
   window.electronAPI?.meetingTranscriptionCancel?.();
 }
 
@@ -3281,9 +3433,17 @@ if (typeof window !== "undefined") {
         }
       };
 
+      const clearTargetDiarizing = () => {
+        clearDiarizingIfNoPending(targetNoteId);
+        if (payloadNoteId != null && payloadNoteId !== targetNoteId) {
+          clearDiarizingIfNoPending(payloadNoteId);
+        }
+      };
+
       if (!data?.segments?.length) {
         await meetingRecordingStopBarrier.waitForPendingStop();
         if (data?.sessionId) seedByDiarizationSession.delete(data.sessionId);
+        clearTargetDiarizing();
         publish([]);
         return;
       }
@@ -3319,6 +3479,7 @@ if (typeof window !== "undefined") {
         if (data.sessionId && (persisted === null || persisted?.deleted_at)) {
           seedByDiarizationSession.delete(data.sessionId);
         }
+        clearTargetDiarizing();
         publish([]);
         return;
       }
@@ -3370,31 +3531,42 @@ if (typeof window !== "undefined") {
       );
       let saved = false;
       try {
-        // Awaited so the next queued completion's getNote is guaranteed to
-        // read this write — without it the ordering depends on db-update-note
-        // staying synchronous ahead of its first await.
-        const result = await window.electronAPI?.updateNote?.(targetNoteId, {
-          transcript: serializeTranscriptSegments(enriched),
-        });
-        if (result && !result.success) throw new Error(result.error || "Failed to save transcript");
-        saved = true;
-      } catch (error) {
-        publish([]);
-        throw error;
-      } finally {
-        // A resumed recording already owns this merge and retries it on its
-        // next save. Otherwise retain the old boundaries if the write failed.
-        if (saved || resumedRecording) {
-          if (data.sessionId) seedByDiarizationSession.delete(data.sessionId);
-          for (const pending of laterSeeds) pending.seedLength -= removedCount;
+        try {
+          // Awaited so the next queued completion's getNote is guaranteed to
+          // read this write — without it the ordering depends on db-update-note
+          // staying synchronous ahead of its first await.
+          const result = await window.electronAPI?.updateNote?.(targetNoteId, {
+            transcript: serializeTranscriptSegments(enriched),
+          });
+          if (result && !result.success) {
+            throw new Error(result.error || "Failed to save transcript");
+          }
+          saved = true;
+        } catch (error) {
+          publish([]);
+          throw error;
+        } finally {
+          // A resumed recording already owns this merge and retries it on its
+          // next save. Otherwise retain the old boundaries if the write failed.
+          if (saved || resumedRecording) {
+            if (data.sessionId) seedByDiarizationSession.delete(data.sessionId);
+            for (const pending of laterSeeds) pending.seedLength -= removedCount;
+          }
         }
-      }
-      publish(enriched, seed?.sequence);
+        publish(enriched, seed?.sequence);
 
-      if (data.speakerEmbeddings) {
-        await window.electronAPI?.saveNoteSpeakerEmbeddings?.(targetNoteId, data.speakerEmbeddings);
+        if (data.speakerEmbeddings) {
+          await window.electronAPI?.saveNoteSpeakerEmbeddings?.(
+            targetNoteId,
+            data.speakerEmbeddings
+          );
+        }
+      } finally {
+        clearTargetDiarizing();
       }
     }).catch((error) => {
+      if (data?.sessionId) seedByDiarizationSession.delete(data.sessionId);
+      if (data?.noteId != null) clearDiarizingIfNoPending(data.noteId);
       logger.error(
         "Diarization completion handling failed",
         { error: (error as Error).message },

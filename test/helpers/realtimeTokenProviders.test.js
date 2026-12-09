@@ -565,3 +565,90 @@ test("ElevenLabs credentials are read only for a meeting", async () => {
   }
   assert.equal(reads, 0);
 });
+
+test("gemini meeting mint sends gatewayVersion:1 + streams + meetingSessionId and unpacks dual gateway tokens", async () => {
+  const { fetchRealtimeTokenForProvider } = await load();
+  const calls = [];
+  const gatewayUrl = "wss://openwhispr-gemini-stt-us-123.us-east4.run.app/v1/gemini/live";
+  const gwDeps = deps({
+    postServerToken: async (path, body) => {
+      calls.push({ path, body });
+      return {
+        gatewayUrl,
+        clientSecrets: ["gw_mic_token_1234567890", "gw_sys_token_1234567890"],
+        model: "gemini-3.5-transcribe-live",
+        speechBackend: "vertex-gemini-live",
+        speechBackends: ["vertex-gemini-live", "azure-mai-streaming"],
+        targetLanguage: "es",
+        omitLanguage: false,
+        expiresAt: "2026-12-08T20:00:00Z",
+      };
+    },
+  });
+
+  const pair = await fetchRealtimeTokenForProvider(
+    "gemini-realtime",
+    gwDeps,
+    {
+      mode: "openwhispr",
+      purpose: "meeting",
+      sessionId: "meeting-42",
+      language: "es",
+    },
+    { streams: 2 }
+  );
+
+  assert.equal(calls.length, 1, "dual-stream gateway mint takes a single POST");
+  assert.deepEqual(calls[0], {
+    path: "/api/gemini-live-token",
+    body: {
+      purpose: "meeting",
+      meetingSessionId: "meeting-42",
+      gatewayVersion: 1,
+      streams: 2,
+      language: "es",
+    },
+  });
+  assert.deepEqual(pair, [
+    {
+      token: "gw_mic_token_1234567890",
+      gatewayUrl,
+      websocketUrl: gatewayUrl,
+      model: "gemini-3.5-transcribe-live",
+      targetLanguage: "es",
+      omitLanguage: false,
+    },
+    {
+      token: "gw_sys_token_1234567890",
+      gatewayUrl,
+      websocketUrl: gatewayUrl,
+      model: "gemini-3.5-transcribe-live",
+      targetLanguage: "es",
+      omitLanguage: false,
+    },
+  ]);
+
+  // Single-stream meeting mint and non-gateway direct fallback (single token -> second mint for stream 2).
+  let directCount = 0;
+  const directDeps = deps({
+    postServerToken: async (_path, body) => ({
+      token: `direct-tok-${++directCount}-${body.streams}`,
+      model: "gemini-3.5-transcribe-live",
+    }),
+  });
+  const directSingle = await fetchRealtimeTokenForProvider("gemini-realtime", directDeps, {
+    mode: "openwhispr",
+    purpose: "meeting",
+    sessionId: "meeting-43",
+    language: "auto",
+  });
+  assert.equal(directSingle, "direct-tok-1-1");
+
+  const directDual = await fetchRealtimeTokenForProvider(
+    "gemini-realtime",
+    directDeps,
+    { mode: "openwhispr", purpose: "meeting", sessionId: "meeting-44" },
+    { streams: 2 }
+  );
+  assert.deepEqual(directDual, ["direct-tok-2-2", "direct-tok-3-1"]);
+});

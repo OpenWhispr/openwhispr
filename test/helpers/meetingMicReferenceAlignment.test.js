@@ -127,3 +127,121 @@ test("a fallback releases held mic even after the wall clock steps back", () => 
 
   assert.deepEqual(dispatched, ["a"]);
 });
+
+test("AEC enabled skips the mic reference alignment delay immediately", () => {
+  let now = 1_000_000;
+  const dispatched = [];
+  const context = {
+    effectivePolicyManager: { getCurrent: () => ({ success: true, managed: false }) },
+    app: { getVersion: () => "1.11.1" },
+    productOperationAllowed: require("../../src/helpers/productPolicy").productOperationAllowed,
+    meetingConnectionOptions: null,
+    Buffer,
+    _audioFeaturePolicy: { activeFailure: () => null },
+    Date: { now: () => now },
+    ...micGate,
+    meetingPendingMicChunks: [],
+    meetingSystemAudioStrategy: "native",
+    meetingSystemChunkReceivedAt: now,
+    meetingAecEnabled: true,
+    meetingLocalMode: false,
+    meetingLiveSpeakerActive: false,
+    meetingDiarizationStream: { write() {} },
+    meetingSystemAudioHeard: true,
+    meetingSystemAudioWatchdog: { recordChunk() {} },
+    meetingEchoLeakDetector: {
+      recordSystemChunk() {},
+      analyzeMicChunk: () => ({ shouldMute: false }),
+      hasProbedSystemAudio: () => false,
+      hasRecentBleed: () => false,
+    },
+    dispatchMeetingAudioBuffer: (buffer, source) => {
+      if (source === "mic") dispatched.push(String(buffer));
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    `
+    ${sliceBetween("const MEETING_MIC_REFERENCE_ALIGNMENT_MS =", "const MEETING_STARTUP_WARMUP_MS =")}
+    ${sliceBetween("const flushPendingMeetingMicChunks =", "const stopLiveSpeakerIdentification =")}
+    globalThis.needsAlignment = meetingMicNeedsReferenceAlignment;
+    `,
+    context
+  );
+  assert.equal(context.needsAlignment(), false);
+});
+
+test("headphone auto-detection skips alignment once system audio is probed with no bleed, and re-enables if bleed appears", () => {
+  let probed = false;
+  let bleed = false;
+  let now = 1_000_000;
+  const dispatched = [];
+  const analyzed = [];
+  const context = {
+    effectivePolicyManager: { getCurrent: () => ({ success: true, managed: false }) },
+    app: { getVersion: () => "1.11.1" },
+    productOperationAllowed: require("../../src/helpers/productPolicy").productOperationAllowed,
+    meetingConnectionOptions: null,
+    Buffer,
+    _audioFeaturePolicy: { activeFailure: () => null },
+    Date: { now: () => now },
+    ...micGate,
+    meetingPendingMicChunks: [],
+    meetingSystemAudioStrategy: null,
+    meetingSystemChunkReceivedAt: null,
+    meetingAecEnabled: false,
+    meetingLocalMode: false,
+    meetingLiveSpeakerActive: false,
+    meetingDiarizationStream: { write() {} },
+    meetingSystemAudioHeard: true,
+    meetingSystemAudioWatchdog: { recordChunk() {} },
+    meetingEchoLeakDetector: {
+      recordSystemChunk() {},
+      analyzeMicChunk: (buf) => {
+        analyzed.push(String(buf));
+        return { shouldMute: false };
+      },
+      hasProbedSystemAudio: () => probed,
+      hasRecentBleed: () => bleed,
+    },
+    dispatchMeetingAudioBuffer: (buffer, source) => {
+      if (source === "mic") dispatched.push(String(buffer));
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    `
+    ${sliceBetween("const MEETING_MIC_REFERENCE_ALIGNMENT_MS =", "const MEETING_STARTUP_WARMUP_MS =")}
+    ${sliceBetween("const flushPendingMeetingMicChunks =", "const stopLiveSpeakerIdentification =")}
+    ${sliceBetween("const sendMeetingAudio =", "// The Windows helper reports capture_silent")}
+    globalThis.api = {
+      setStrategy: setMeetingSystemAudioStrategy,
+      system: () => sendMeetingAudio(Buffer.alloc(4), "system"),
+      mic: (text) => sendMeetingAudio(Buffer.from(text), "mic"),
+    };
+    `,
+    context
+  );
+
+  context.api.setStrategy("native");
+  context.api.system();
+
+  // Once probed with no bleed (headphones), mic dispatches immediately with 0 ms delay
+  // while still queueing analysisOnly so a later unplug is caught.
+  probed = true;
+  context.api.mic("headphone");
+  assert.deepEqual(dispatched, ["headphone"]);
+  assert.deepEqual(analyzed, []);
+
+  now += 320;
+  context.api.system();
+  assert.deepEqual(analyzed, ["headphone"]);
+
+  // If bleed appears later (user switched to speakers), alignment automatically re-enables.
+  bleed = true;
+  context.api.mic("speaker");
+  assert.deepEqual(dispatched, ["headphone"]);
+  now += 320;
+  context.api.system();
+  assert.deepEqual(dispatched, ["headphone", "speaker"]);
+});

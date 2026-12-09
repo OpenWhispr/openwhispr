@@ -34,10 +34,25 @@ const { applyConfirmedSpeaker } = require("../../src/helpers/speakerAssignmentPo
 const systemSegment = (timestamp, text) => ({ source: "system", timestamp, text });
 const micSegment = (timestamp, text) => ({ source: "mic", timestamp, text });
 
-test("a segment between clusters takes the nearest cluster, not the first", () => {
+test("a segment between clusters takes the nearest cluster within 5 s, not the first", () => {
   const manager = new DiarizationManager();
 
-  // Midpoint 51.25s: 46.25s past speaker_0, 8.75s before speaker_1.
+  // Midpoint 51.25s: 46.25s past speaker_0, 2.75s before speaker_1 (within 5 s cap).
+  const merged = manager.mergeWithTranscript(
+    [systemSegment(50, "so where did we land on pricing")],
+    [
+      { start: 0, end: 5, speaker: "speaker_0" },
+      { start: 54, end: 64, speaker: "speaker_1" },
+    ]
+  );
+
+  assert.equal(merged[0].speaker, "speaker_1");
+});
+
+test("a silent-gap segment more than 5 s from every cluster stays unlabeled instead of snapping", () => {
+  const manager = new DiarizationManager();
+
+  // Midpoint 51.25s: 46.25s past speaker_0, 8.75s before speaker_1 (both > 5 s).
   const merged = manager.mergeWithTranscript(
     [systemSegment(50, "so where did we land on pricing")],
     [
@@ -46,7 +61,7 @@ test("a segment between clusters takes the nearest cluster, not the first", () =
     ]
   );
 
-  assert.equal(merged[0].speaker, "speaker_1");
+  assert.equal(merged[0].speaker, undefined);
 });
 
 test("a row followed by a pause keeps its own speaker, not the busier one after it", () => {
@@ -97,18 +112,24 @@ test("a last row stamped just before the recording starts still covers its words
   assert.equal(merged[0].speaker, "speaker_1");
 });
 
-test("a segment past the last cluster belongs to that cluster", () => {
+test("a segment past the last cluster belongs to that cluster only within 5 s", () => {
   const manager = new DiarizationManager();
+  const clusters = [
+    { start: 0, end: 5, speaker: "speaker_0" },
+    { start: 60, end: 70, speaker: "speaker_1" },
+  ];
 
-  const merged = manager.mergeWithTranscript(
-    [systemSegment(100, "one last thing before we wrap")],
-    [
-      { start: 0, end: 5, speaker: "speaker_0" },
-      { start: 60, end: 70, speaker: "speaker_1" },
-    ]
+  const near = manager.mergeWithTranscript(
+    [systemSegment(71, "one last thing before we wrap")],
+    clusters
   );
+  assert.equal(near[0].speaker, "speaker_1");
 
-  assert.equal(merged[0].speaker, "speaker_1");
+  const far = manager.mergeWithTranscript(
+    [systemSegment(100, "one last thing before we wrap")],
+    clusters
+  );
+  assert.equal(far[0].speaker, undefined);
 });
 
 test("the largest overlapping cluster still wins over the nearest one", () => {
@@ -159,12 +180,12 @@ test("mic mode assigns mic segments to clusters by overlap and nearest distance"
   const merged = manager.mergeWithTranscript(
     [
       micSegment(1, "so what did everyone think of the draft"),
-      // Midpoint 51.25s: 46.25s past speaker_00, 8.75s before speaker_01.
+      // Midpoint 51.25s: 46.25s past speaker_00, 2.75s before speaker_01.
       micSegment(50, "honestly the second section needs work"),
     ],
     [
       { start: 0, end: 5, speaker: "speaker_00" },
-      { start: 60, end: 70, speaker: "speaker_01" },
+      { start: 54, end: 64, speaker: "speaker_01" },
     ],
     { diarizedSource: "mic" }
   );

@@ -1,0 +1,636 @@
+import type { TranscriptSegment } from "../stores/meetingRecordingStore";
+import { buildMentionMarkdown, MENTION_HREF_PREFIX, parseMentionEmail } from "./mentionMarkdown";
+import {
+  isSelfSideSegment,
+  isYouSpeakerName,
+  lockTranscriptSpeaker,
+  resolveMappedSpeakerName,
+  resolveSegmentSpeakerName,
+} from "./transcriptSpeakerState";
+
+export interface MeetingSpeakerRosterEntry {
+  key: string;
+  speakerId: string;
+  speakerIds: string[];
+  displayName: string;
+  resolvedName?: string;
+  isMapped: boolean;
+  isSelf: boolean;
+  isSuggested: boolean;
+  suggestedName?: string;
+  suggestedProfileId?: number;
+  turnCount: number;
+  representativeQuote: string;
+  firstTimestamp?: number;
+  formattedFirstTimestamp: string | null;
+  source: "mic" | "system";
+  recorderName?: string;
+  colorIdx: number;
+}
+
+export interface SpeakerMergeTarget {
+  speakerId: string;
+  displayName: string;
+  isMapped: boolean;
+  isSelf: boolean;
+  turnCount: number;
+  colorIdx: number;
+}
+
+export interface MeetingSpeakerRosterResult {
+  entries: MeetingSpeakerRosterEntry[];
+  hasRemoteOrDiarizedSpeakers: boolean;
+  turnCountBySpeakerId: Map<string, number>;
+}
+
+export interface SentenceSplitPoint {
+  index: number;
+  before: string;
+  after: string;
+}
+
+export interface SpeakerRenameRecord {
+  from: string;
+  to: string;
+}
+
+export const SPEAKER_COLORS = [
+  "text-blue-400",
+  "text-green-400",
+  "text-purple-400",
+  "text-orange-400",
+  "text-pink-400",
+  "text-cyan-400",
+  "text-yellow-400",
+  "text-red-400",
+];
+
+export const SPEAKER_BORDER_COLORS = [
+  "border-s-blue-400/50",
+  "border-s-green-400/50",
+  "border-s-purple-400/50",
+  "border-s-orange-400/50",
+  "border-s-pink-400/50",
+  "border-s-cyan-400/50",
+  "border-s-yellow-400/50",
+  "border-s-red-400/50",
+];
+
+export const SPEAKER_DOT_COLORS = [
+  "bg-blue-400",
+  "bg-green-400",
+  "bg-purple-400",
+  "bg-orange-400",
+  "bg-pink-400",
+  "bg-cyan-400",
+  "bg-yellow-400",
+  "bg-red-400",
+];
+
+export const isLikelyEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+
+export const nameFromEmail = (email: string) => email.split("@")[0] || email;
+
+const ABBREVIATIONS = new Set([
+  "mr",
+  "mrs",
+  "ms",
+  "dr",
+  "prof",
+  "sr",
+  "jr",
+  "st",
+  "vs",
+  "etc",
+  "fig",
+  "no",
+  "inc",
+  "ltd",
+  "corp",
+  "e.g",
+  "i.e",
+  "u.s",
+  "u.k",
+]);
+
+export const getSpeakerNumber = (speakerId: string): number => {
+  const match = speakerId.match(/speaker_(\d+)/);
+  return match ? Number(match[1]) + 1 : 1;
+};
+
+export const getEffectiveSpeakerKey = (
+  segment: TranscriptSegment,
+  speakerMappings?: Record<string, string>
+): string => {
+  const name = resolveSegmentSpeakerName(segment, speakerMappings);
+  if (name) return `name:${name.toLowerCase()}`;
+  if (segment.speaker) return `id:${segment.speaker}`;
+  return `src:${segment.source}`;
+};
+
+export function formatSpeakerTimestamp(
+  timestamp?: number,
+  baselineTimestamp?: number
+): string | null {
+  if (timestamp == null || !Number.isFinite(timestamp)) return null;
+  let totalSeconds: number;
+  if (timestamp > 1e11) {
+    if (
+      baselineTimestamp == null ||
+      !Number.isFinite(baselineTimestamp) ||
+      baselineTimestamp <= 1e11
+    ) {
+      return null;
+    }
+    totalSeconds = Math.max(0, Math.floor((timestamp - baselineTimestamp) / 1000));
+  } else {
+    totalSeconds = Math.max(0, Math.floor(timestamp));
+  }
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${minutes}:${pad(seconds)}`;
+}
+
+export function pickRepresentativeQuote(texts: string[]): string {
+  let best = "";
+  let bestScore = -1;
+  for (const raw of texts) {
+    const cleaned = raw.trim().replace(/\s+/g, " ");
+    if (!cleaned) continue;
+    const words = cleaned.split(/\s+/).length;
+    // Prefer substantive utterances over short backchannels like "Yeah."
+    const substantiveBonus = words >= 4 && cleaned.length >= 20 ? 10_000 : 0;
+    const score = substantiveBonus + cleaned.length;
+    if (score > bestScore) {
+      bestScore = score;
+      best = cleaned;
+    }
+  }
+  return best;
+}
+
+export function extractMeetingSpeakerRoster({
+  segments,
+  speakerMappings,
+  youLabel,
+  recorderLabel,
+  formatSpeakerNumber,
+  colorByKey,
+  paletteSize = 8,
+}: {
+  segments: TranscriptSegment[];
+  speakerMappings?: Record<string, string>;
+  youLabel: string;
+  recorderLabel: string;
+  formatSpeakerNumber: (n: number) => string;
+  colorByKey?: Map<string, number>;
+  paletteSize?: number;
+}): MeetingSpeakerRosterResult {
+  const turnCountBySpeakerId = new Map<string, number>();
+  let hasRemoteOrDiarizedSpeakers = false;
+
+  let baselineTimestamp: number | undefined;
+  for (const segment of segments) {
+    if (segment.speaker) {
+      turnCountBySpeakerId.set(
+        segment.speaker,
+        (turnCountBySpeakerId.get(segment.speaker) ?? 0) + 1
+      );
+    }
+    if (segment.source === "system" || (segment.speaker && segment.speaker !== "you")) {
+      hasRemoteOrDiarizedSpeakers = true;
+    }
+    const candidateBase = segment.recordingStartTimestamp ?? segment.timestamp;
+    if (
+      candidateBase != null &&
+      Number.isFinite(candidateBase) &&
+      (baselineTimestamp === undefined || candidateBase < baselineTimestamp)
+    ) {
+      baselineTimestamp = candidateBase;
+    }
+  }
+
+  if (!hasRemoteOrDiarizedSpeakers) {
+    return { entries: [], hasRemoteOrDiarizedSpeakers: false, turnCountBySpeakerId };
+  }
+
+  interface Bucket {
+    key: string;
+    speakerId: string;
+    speakerIds: Set<string>;
+    displayName: string;
+    resolvedName?: string;
+    isMapped: boolean;
+    isSelf: boolean;
+    isSuggested: boolean;
+    suggestedName?: string;
+    suggestedProfileId?: number;
+    turnCount: number;
+    texts: string[];
+    firstTimestamp?: number;
+    source: "mic" | "system";
+    recorderName?: string;
+    colorIdx: number;
+  }
+
+  const buckets = new Map<string, Bucket>();
+  const localColorMap = new Map<string, number>();
+  let nextColorIdx = 0;
+
+  for (const segment of segments) {
+    const activeName = resolveSegmentSpeakerName(segment, speakerMappings);
+    const isNameFromMapping = !!resolveMappedSpeakerName(segment, speakerMappings);
+    const selfSide = isSelfSideSegment(segment, speakerMappings, youLabel);
+    const rowKey = `${getEffectiveSpeakerKey(segment, speakerMappings)}:${segment.recorderName ?? ""}`;
+
+    let colorIdx = 0;
+    if (!selfSide && !(segment.source === "mic" && !segment.speaker)) {
+      if (colorByKey?.has(rowKey)) {
+        colorIdx = colorByKey.get(rowKey)!;
+      } else {
+        if (!localColorMap.has(rowKey)) {
+          localColorMap.set(rowKey, nextColorIdx % paletteSize);
+          nextColorIdx += 1;
+        }
+        colorIdx = localColorMap.get(rowKey)!;
+      }
+    }
+
+    const speakerId = segment.speaker || (selfSide ? "you" : "speaker_0");
+    const isOriginallyYou = speakerId === "you";
+    const shownName =
+      activeName && !isNameFromMapping && isYouSpeakerName(activeName, youLabel)
+        ? segment.recorderName || recorderLabel
+        : activeName;
+    const hasSuggestion = !!segment.suggestedName && !activeName;
+    const displayName = hasSuggestion
+      ? isYouSpeakerName(segment.suggestedName!, youLabel)
+        ? segment.recorderName || recorderLabel
+        : segment.suggestedName!
+      : shownName ||
+        segment.speakerName ||
+        (isOriginallyYou || selfSide
+          ? segment.recorderName || recorderLabel
+          : formatSpeakerNumber(getSpeakerNumber(speakerId)));
+
+    const existing = buckets.get(rowKey);
+    if (existing) {
+      existing.turnCount += 1;
+      existing.texts.push(segment.text);
+      if (segment.speaker) existing.speakerIds.add(segment.speaker);
+      if (
+        segment.timestamp != null &&
+        Number.isFinite(segment.timestamp) &&
+        (existing.firstTimestamp === undefined || segment.timestamp < existing.firstTimestamp)
+      ) {
+        existing.firstTimestamp = segment.timestamp;
+      }
+      if (!existing.suggestedName && hasSuggestion) {
+        existing.isSuggested = true;
+        existing.suggestedName = segment.suggestedName;
+        existing.suggestedProfileId = segment.suggestedProfileId;
+      }
+      if (segment.source === "system") {
+        existing.source = "system";
+      }
+    } else {
+      const speakerIds = new Set<string>();
+      if (segment.speaker) speakerIds.add(segment.speaker);
+      buckets.set(rowKey, {
+        key: rowKey,
+        speakerId,
+        speakerIds,
+        displayName,
+        resolvedName: activeName,
+        isMapped: Boolean(activeName || segment.speakerName || isOriginallyYou || selfSide),
+        isSelf: selfSide,
+        isSuggested: hasSuggestion,
+        suggestedName: hasSuggestion ? segment.suggestedName : undefined,
+        suggestedProfileId: hasSuggestion ? segment.suggestedProfileId : undefined,
+        turnCount: 1,
+        texts: [segment.text],
+        firstTimestamp: segment.timestamp,
+        source: segment.source,
+        recorderName: segment.recorderName,
+        colorIdx,
+      });
+    }
+  }
+
+  const allEntries: MeetingSpeakerRosterEntry[] = Array.from(buckets.values()).map((bucket) => ({
+    key: bucket.key,
+    speakerId: bucket.speakerId,
+    speakerIds: Array.from(bucket.speakerIds),
+    displayName: bucket.displayName,
+    resolvedName: bucket.resolvedName,
+    isMapped: bucket.isMapped,
+    isSelf: bucket.isSelf,
+    isSuggested: bucket.isSuggested,
+    suggestedName: bucket.suggestedName,
+    suggestedProfileId: bucket.suggestedProfileId,
+    turnCount: bucket.turnCount,
+    representativeQuote: pickRepresentativeQuote(bucket.texts),
+    firstTimestamp: bucket.firstTimestamp,
+    formattedFirstTimestamp: formatSpeakerTimestamp(bucket.firstTimestamp, baselineTimestamp),
+    source: bucket.source,
+    recorderName: bucket.recorderName,
+    colorIdx: bucket.colorIdx,
+  }));
+
+  // Keep self entry first, preserve appearance order for the rest so chips don't jump on rename.
+  const selfEntries = allEntries.filter((e) => e.isSelf);
+  const otherEntries = allEntries.filter((e) => !e.isSelf);
+
+  return {
+    entries: [...selfEntries, ...otherEntries],
+    hasRemoteOrDiarizedSpeakers: true,
+    turnCountBySpeakerId,
+  };
+}
+
+export function getSpeakerMergeTargets(
+  entries: MeetingSpeakerRosterEntry[],
+  sourceSpeakerId: string,
+  sourceChannel: "mic" | "system",
+  options?: { sourceKey?: string; isSelfSpeaker?: boolean }
+): SpeakerMergeTarget[] {
+  if (options?.isSelfSpeaker || sourceSpeakerId === "you") return [];
+  return entries
+    .filter(
+      (other) =>
+        (options?.sourceKey ? other.key !== options.sourceKey : true) &&
+        other.speakerId !== sourceSpeakerId &&
+        !(sourceChannel === "system" && other.isSelf)
+    )
+    .map((other) => ({
+      speakerId: other.speakerId,
+      displayName: other.displayName,
+      isMapped: other.isMapped,
+      isSelf: other.isSelf,
+      turnCount: other.turnCount,
+      colorIdx: other.colorIdx,
+    }));
+}
+
+export function mergeSpeakerSegments(
+  segments: TranscriptSegment[],
+  sourceSpeakerId: string,
+  target: {
+    speakerId: string;
+    displayName?: string;
+    isMapped: boolean;
+  }
+): TranscriptSegment[] {
+  if (!sourceSpeakerId || !target.speakerId || sourceSpeakerId === target.speakerId) {
+    return segments;
+  }
+  return segments.map((segment) => {
+    if (segment.speaker !== sourceSpeakerId) return segment;
+    if (target.isMapped && target.displayName) {
+      return lockTranscriptSpeaker(segment, {
+        speaker: target.speakerId,
+        speakerName: target.displayName,
+        speakerIsPlaceholder: false,
+        suggestedName: undefined,
+        suggestedProfileId: undefined,
+      });
+    }
+    return {
+      ...segment,
+      speaker: target.speakerId,
+      speakerName: undefined,
+      speakerIsPlaceholder: false,
+      suggestedName: undefined,
+      suggestedProfileId: undefined,
+      speakerLocked: false,
+      speakerLockSource: undefined,
+      speakerStatus: "confirmed",
+    };
+  });
+}
+
+export function findSentenceSplitPoints(text: string): SentenceSplitPoint[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+
+  const points: SentenceSplitPoint[] = [];
+  const boundaryRe = /([.!?…]+["'”’)\]]*)(?=\s+\S)|([。！？…]+["'”’）」』】]*)(?=\s*\S)/gu;
+
+  let match: RegExpExecArray | null;
+  while ((match = boundaryRe.exec(trimmed)) !== null) {
+    const tokenWithQuotes = match[1] || match[2];
+    const endIdx = match.index + tokenWithQuotes.length;
+
+    if (tokenWithQuotes.startsWith(".")) {
+      const prefix = trimmed.slice(0, match.index);
+      // Skip abbreviations and single-letter initials like "Dr." or "J."
+      const wordMatch = prefix.match(/([A-Za-z]+(?:\.[A-Za-z]+)*)$/);
+      if (wordMatch) {
+        const token = wordMatch[1].toLowerCase();
+        if (ABBREVIATIONS.has(token) || token.length === 1) {
+          continue;
+        }
+      }
+    }
+
+    const before = trimmed.slice(0, endIdx).trim();
+    const after = trimmed.slice(endIdx).trim();
+    if (before.length > 0 && after.length > 0) {
+      points.push({ index: endIdx, before, after });
+    }
+  }
+
+  return points;
+}
+
+export function splitTranscriptSegment(
+  segments: TranscriptSegment[],
+  segmentId: string,
+  splitIndex: number,
+  secondSpeaker: {
+    speakerId?: string;
+    speakerName: string;
+    source?: "mic" | "system";
+  },
+  idGenerator: () => string = () =>
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${segmentId}-split-${Date.now()}`
+): TranscriptSegment[] {
+  const targetIdx = segments.findIndex((s) => s.id === segmentId);
+  if (targetIdx < 0) return segments;
+
+  const original = segments[targetIdx];
+  const trimmed = original.text.trim();
+  if (splitIndex <= 0 || splitIndex >= trimmed.length) return segments;
+
+  const before = trimmed.slice(0, splitIndex).trim();
+  const after = trimmed.slice(splitIndex).trim();
+  if (!before || !after) return segments;
+
+  let splitTimestamp = original.timestamp;
+  let firstEndTimestamp = original.endTimestamp;
+  if (
+    original.timestamp != null &&
+    original.endTimestamp != null &&
+    original.endTimestamp > original.timestamp
+  ) {
+    const ratio = before.length / (before.length + after.length);
+    const interpolated = original.timestamp + (original.endTimestamp - original.timestamp) * ratio;
+    firstEndTimestamp = interpolated;
+    splitTimestamp = interpolated;
+  }
+
+  const firstSegment: TranscriptSegment = {
+    ...original,
+    text: before,
+    endTimestamp: firstEndTimestamp,
+  };
+
+  const secondBase: TranscriptSegment = {
+    ...original,
+    id: idGenerator(),
+    text: after,
+    source: secondSpeaker.source ?? original.source,
+    timestamp: splitTimestamp,
+    endTimestamp: original.endTimestamp,
+    speaker: secondSpeaker.speakerId ?? original.speaker,
+  };
+
+  const secondSegment = lockTranscriptSpeaker(secondBase, {
+    speaker: secondSpeaker.speakerId ?? original.speaker,
+    speakerName: secondSpeaker.speakerName,
+    speakerIsPlaceholder: false,
+    suggestedName: undefined,
+    suggestedProfileId: undefined,
+  });
+
+  return [
+    ...segments.slice(0, targetIdx),
+    firstSegment,
+    secondSegment,
+    ...segments.slice(targetIdx + 1),
+  ];
+}
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function buildWordBoundaryPattern(label: string): RegExp {
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(label)}(?![\\p{L}\\p{N}_])`, "gu");
+}
+
+function isProtectedSummaryToken(part: string): boolean {
+  return (
+    (part.startsWith("<") && part.endsWith(">")) ||
+    (part.startsWith("](") && part.endsWith(")")) ||
+    part.startsWith("[@")
+  );
+}
+
+// Keep HTML tags and Markdown link targets untouched when scanning or replacing prose.
+function splitSummaryProseSegments(content: string): string[] {
+  return content.split(/(<[^>]+>|\[@[^\]]+\]\(mention:[^)\s]+\)|\]\([^)\s]+\))/g);
+}
+
+export function summaryMentionsSpeaker(summary: string, oldLabel: string): boolean {
+  const trimmed = oldLabel.trim();
+  if (!summary || !trimmed) return false;
+  const regex = buildWordBoundaryPattern(trimmed);
+  for (const part of summary.split(/(<[^>]+>|\]\([^)\s]+\))/g)) {
+    if (
+      (part.startsWith("<") && part.endsWith(">")) ||
+      (part.startsWith("](") && part.endsWith(")"))
+    ) {
+      continue;
+    }
+    regex.lastIndex = 0;
+    if (regex.test(part)) return true;
+  }
+  return false;
+}
+
+export function replaceSpeakerNameInSummary(
+  summary: string,
+  replacements: SpeakerRenameRecord[]
+): { content: string; replacedCount: number } {
+  if (!summary || replacements.length === 0) {
+    return { content: summary, replacedCount: 0 };
+  }
+
+  const active = replacements
+    .map((r) => ({ from: r.from.trim(), to: r.to.trim() }))
+    .filter((r) => r.from && r.to && r.from.toLowerCase() !== r.to.toLowerCase());
+
+  if (active.length === 0) {
+    return { content: summary, replacedCount: 0 };
+  }
+
+  // Deduplicate by lowercase `from`, keeping latest `to`, then sort longest-first
+  // so e.g. "Speaker 10" is matched before "Speaker 1".
+  const byFrom = new Map<string, SpeakerRenameRecord>();
+  for (const r of active) {
+    byFrom.set(r.from.toLowerCase(), r);
+  }
+  const ordered = Array.from(byFrom.values()).sort((a, b) => b.from.length - a.from.length);
+
+  let replacedCount = 0;
+  const withUpdatedMentions = summary.replace(
+    /\[@([^\]]+)\]\((mention:[^)\s]+)\)/g,
+    (full, label: string, href: string) => {
+      const match = byFrom.get(label.trim().toLowerCase());
+      if (!match || !href.startsWith(MENTION_HREF_PREFIX)) return full;
+      replacedCount += 1;
+      return buildMentionMarkdown({ name: match.to, email: parseMentionEmail(href) });
+    }
+  );
+
+  const parts = splitSummaryProseSegments(withUpdatedMentions).map((part) => {
+    if (isProtectedSummaryToken(part)) return part;
+    let next = part;
+    for (const { from, to } of ordered) {
+      const regex = buildWordBoundaryPattern(from);
+      next = next.replace(regex, () => {
+        replacedCount += 1;
+        return to;
+      });
+    }
+    return next;
+  });
+
+  return { content: parts.join(""), replacedCount };
+}
+
+export function queueSpeakerRename(
+  existing: SpeakerRenameRecord[],
+  from: string,
+  to: string
+): SpeakerRenameRecord[] {
+  const cleanFrom = from.trim();
+  const cleanTo = to.trim();
+  if (!cleanFrom || !cleanTo || cleanFrom.toLowerCase() === cleanTo.toLowerCase()) {
+    return existing;
+  }
+
+  let chained = false;
+  const updated: SpeakerRenameRecord[] = [];
+  for (const entry of existing) {
+    if (entry.to.toLowerCase() === cleanFrom.toLowerCase()) {
+      chained = true;
+      if (entry.from.toLowerCase() !== cleanTo.toLowerCase()) {
+        updated.push({ from: entry.from, to: cleanTo });
+      }
+    } else if (entry.from.toLowerCase() === cleanFrom.toLowerCase()) {
+      chained = true;
+      updated.push({ from: entry.from, to: cleanTo });
+    } else {
+      updated.push(entry);
+    }
+  }
+
+  if (!chained) {
+    updated.push({ from: cleanFrom, to: cleanTo });
+  }
+  return updated;
+}

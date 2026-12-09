@@ -7,10 +7,15 @@ const {
   buildGeminiLiveUrl,
   isAllowedGeminiGatewayUrl,
   GEMINI_GATEWAY_PROTOCOL,
+  MAX_MEETING_COMPLETED_SEGMENTS,
   MAX_WARM_SOCKET_AGE_MS,
   SESSION_ROTATE_AGE_MS,
   SESSION_FORCE_ROTATE_AGE_MS,
+  GATEWAY_MEETING_PREEMPT_MS,
 } = require("../../src/helpers/geminiLiveStreaming");
+const { computePcm16Rms } = require("../../src/utils/audioUtils");
+const { PcmResampler } = require("../../src/helpers/pcmResampler");
+const { sendMeetingStreamingAudio } = require("../../src/helpers/meetingStreamingProviders");
 
 const FRAME = Buffer.alloc(1600); // one 50ms worklet frame at 16kHz s16le (silence)
 const LOUD_FRAME = Buffer.alloc(1600, 0x20); // same frame at speech level (~0.25 RMS)
@@ -1230,6 +1235,316 @@ test("in-flight rotation awaits token refresh on stop, preserves buffered audio,
     await new Promise((resolve) => setTimeout(resolve, 70));
     assert.equal(connections, beforeCancelConns, "cancelled rotation must not open a new socket");
     assert.equal(cancelStream.isConnected, false);
+  } finally {
+    streaming.cleanup();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+function makeSinePcm16(sampleRate, freqHz, durationMs, amplitude = 16000) {
+  const sampleCount = Math.round((sampleRate * durationMs) / 1000);
+  const samples = new Int16Array(sampleCount);
+  for (let i = 0; i < sampleCount; i++) {
+    samples[i] = Math.round(amplitude * Math.sin((2 * Math.PI * freqHz * i) / sampleRate));
+  }
+  return Buffer.from(samples.buffer);
+}
+
+test("PcmResampler 24k->16k passes speech frequencies and attenuates aliasing frequencies", () => {
+  const resampleAll = (pcm24k, chunkBytes = pcm24k.length) => {
+    const resampler = new PcmResampler({ inputRate: 24000, outputRate: 16000 });
+    const chunks = [];
+    for (let offset = 0; offset < pcm24k.length; offset += chunkBytes) {
+      chunks.push(resampler.process(pcm24k.subarray(offset, offset + chunkBytes)));
+    }
+    chunks.push(resampler.flush());
+    return Buffer.concat(chunks);
+  };
+
+  const speech24k = makeSinePcm16(24000, 1000, 100);
+  const speech16k = resampleAll(speech24k, 1600);
+  assert.equal(speech16k.length, (speech24k.length / 2) * (16000 / 24000) * 2);
+  const speechGain =
+    computePcm16Rms(speech16k.subarray(64, speech16k.length - 64)) / computePcm16Rms(speech24k);
+  assert.ok(
+    speechGain > 0.95 && speechGain < 1.05,
+    `expected ~1.0 gain at 1kHz, got ${speechGain}`
+  );
+
+  // 10 kHz sits above 16 kHz's 8 kHz Nyquist and must be attenuated instead of folding to 6 kHz.
+  const alias24k = makeSinePcm16(24000, 10000, 100);
+  const alias16k = resampleAll(alias24k);
+  const aliasGain =
+    computePcm16Rms(alias16k.subarray(64, alias16k.length - 64)) / computePcm16Rms(alias24k);
+  assert.ok(aliasGain < 0.02, `expected strong attenuation at 10kHz, got gain=${aliasGain}`);
+});
+
+test("meeting mode: downsamples 24k->16k, flushes tail on stop without double-emitting, strips restated suffixes, and keeps gateway open past 8.5 min", async () => {
+  let clock = 10_000_000;
+  const server = new WebSocketServer({
+    host: "127.0.0.1",
+    port: 0,
+    handleProtocols: (protocols) =>
+      protocols.has(GEMINI_GATEWAY_PROTOCOL) ? GEMINI_GATEWAY_PROTOCOL : false,
+  });
+  await new Promise((resolve) => server.once("listening", resolve));
+  let connections = 0;
+  const received = [];
+  server.on("connection", (socket) => {
+    connections++;
+    socket.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      received.push(msg);
+      if (msg.setup) {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      if (msg.realtimeInput?.audio && received.filter((m) => m.realtimeInput?.audio).length === 1) {
+        socket.send(
+          JSON.stringify({
+            serverContent: {
+              inputTranscription: { text: "First turn.", speechStartOffsetMs: 1250 },
+            },
+          })
+        );
+        socket.send(
+          JSON.stringify({
+            serverContent: {
+              inputTranscription: { text: "Second turn.", speechStartOffsetMs: 4500 },
+            },
+          })
+        );
+        socket.send(
+          JSON.stringify({
+            serverContent: {
+              inputTranscription: {
+                text: "Third line one.\nThird line two.",
+                speechStartOffsetMs: 7000,
+              },
+            },
+          })
+        );
+        // Full-session restatement on turn 4 AND post-rotation suffix restatement both strip cleanly.
+        socket.send(
+          JSON.stringify({
+            serverContent: {
+              interimInputTranscription: {
+                text: "First turn.Second turn.Third line one.\nThird line two.Fourth partial",
+              },
+            },
+          })
+        );
+        socket.send(
+          JSON.stringify({
+            serverContent: {
+              interimInputTranscription: {
+                text: "Third line one.\nThird line two.Rotated partial",
+              },
+            },
+          })
+        );
+        socket.send(
+          JSON.stringify({
+            serverContent: {
+              inputTranscription: { text: "Fourth turn.", speechStartOffsetMs: 9100 },
+            },
+          })
+        );
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+      }
+      if (msg.realtimeInput?.audioStreamEnd) {
+        socket.send(
+          JSON.stringify({
+            serverContent: {
+              inputTranscription: { text: "Final flushed words.", speechStartOffsetMs: 12_000 },
+            },
+          })
+        );
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+      }
+    });
+  });
+
+  const gatewayUrl = `ws://127.0.0.1:${server.address().port}/v1/gemini/live`;
+  const streaming = new GeminiLiveStreaming({ now: () => clock });
+  const finals = [];
+  const partials = [];
+  let expiredCalls = 0;
+  streaming.onFinalTranscript = (text, ts) => finals.push({ text, ts });
+  streaming.onPartialTranscript = (text) => partials.push(text);
+  streaming.onSessionExpired = () => expiredCalls++;
+
+  try {
+    await streaming.connect({
+      mode: "openwhispr",
+      token: "gw_meeting_session_token_123456",
+      gatewayUrl,
+      meetingMode: true,
+      inputSampleRate: 24000,
+      streamLabel: "mic",
+      keyterms: ["OpenWhispr", "Priya Nair"],
+      omitLanguage: true,
+    });
+
+    assert.deepEqual(received[0].setup.inputAudioTranscription, {
+      mode: "VERBATIM",
+      customVocabulary: ["OpenWhispr", "Priya Nair"],
+    });
+
+    // Even a tiny sub-lookahead first chunk (< 32 samples) anchors sessionStartedAt and increments caller audioBytesSent.
+    const tinyFirst = Buffer.alloc(20, 1);
+    assert.equal(sendMeetingStreamingAudio(streaming, tinyFirst, 500_000), true);
+    assert.equal(streaming.sessionStartedAt, 500_000);
+    assert.equal(streaming.audioBytesSent, 20);
+
+    const pcm24k = makeSinePcm16(24000, 1000, 50); // 2400 bytes at 24 kHz
+    assert.equal(sendMeetingStreamingAudio(streaming, pcm24k, 500_020), true);
+    assert.equal(
+      streaming.sessionStartedAt,
+      500_000,
+      "second chunk must not overwrite sessionStartedAt"
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    assert.deepEqual(finals, [
+      { text: "First turn.", ts: 501_250 },
+      { text: "Second turn.", ts: 504_500 },
+      { text: "Third line one.\nThird line two.", ts: 507_000 },
+      { text: "Fourth turn.", ts: 509_100 },
+    ]);
+    assert.deepEqual(partials, ["Fourth partial", "Rotated partial"]);
+
+    // Gateway session disables client-side rotation and 8.5-min proactive expiry,
+    // then proactively requests Cloud Run socket renewal at 55 minutes (before 60-min LB cap).
+    clock += SESSION_ROTATE_AGE_MS + 60_000;
+    const tailSpeech = makeSinePcm16(24000, 900, 50, 12000);
+    assert.equal(sendMeetingStreamingAudio(streaming, tailSpeech, 500_000 + 600_000), true);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(connections, 1, "gateway session must not self-rotate client-side");
+    assert.equal(expiredCalls, 0, "gateway session must not fire onSessionExpired at 8.5 min");
+
+    clock += GATEWAY_MEETING_PREEMPT_MS;
+    const preEmptSilence = Buffer.alloc(0);
+    assert.equal(sendMeetingStreamingAudio(streaming, preEmptSilence, 500_000 + 3_400_000), true);
+    assert.equal(expiredCalls, 0, "zero-byte flush alone does not fire pre-empt");
+    const tinyCheck = Buffer.alloc(2, 0);
+    assert.equal(sendMeetingStreamingAudio(streaming, tinyCheck, 500_000 + 3_400_050), true);
+    assert.equal(expiredCalls, 1, "gateway session fires proactive onSessionExpired at 55 min");
+
+    // Stop flushes PcmResampler lookahead so total wire samples equal exact 2/3 of 24 kHz input,
+    // awaits the final turn, and never double-emits the final segment.
+    await streaming.disconnect({ commit: true });
+    const totalInputSamples =
+      (tinyFirst.length + pcm24k.length + tailSpeech.length + tinyCheck.length) / 2;
+    const totalWireBytes = audioFrames(received).reduce(
+      (sum, f) => sum + Buffer.from(f.realtimeInput.audio.data, "base64").length,
+      0
+    );
+    assert.equal(totalWireBytes, Math.ceil((totalInputSamples * 2) / 3) * 2);
+    assert.equal(finals.length, 5);
+    assert.deepEqual(finals[4], { text: "Final flushed words.", ts: 512_000 });
+
+    // Memory bound check: completedSegments never grows past MAX_MEETING_COMPLETED_SEGMENTS.
+    const capCheck = new GeminiLiveStreaming();
+    capCheck.meetingMode = true;
+    for (let i = 0; i < MAX_MEETING_COMPLETED_SEGMENTS + 15; i++) {
+      capCheck.handleMessage(
+        Buffer.from(JSON.stringify({ serverContent: { inputTranscription: { text: `Seg ${i}` } } }))
+      );
+    }
+    assert.equal(capCheck.completedSegments.length, MAX_MEETING_COMPLETED_SEGMENTS);
+  } finally {
+    streaming.cleanup();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("meeting mode direct BYOK: speech-onset timestamps on quiet system audio, proactive expiry, and 24k takeUnsentAudio replay without double-resampling", async () => {
+  let clock = 2_000_000;
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await new Promise((resolve) => server.once("listening", resolve));
+  let connections = 0;
+  const wireFrames = [];
+  server.on("connection", (socket) => {
+    connections++;
+    let audioCount = 0;
+    socket.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.setup) {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      if (msg.realtimeInput?.audio) {
+        wireFrames.push(Buffer.from(msg.realtimeInput.audio.data, "base64"));
+        audioCount++;
+        if (audioCount === 1) {
+          setTimeout(() => {
+            socket.send(
+              JSON.stringify({
+                serverContent: { inputTranscription: { text: "Direct spoken turn." } },
+              })
+            );
+            socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+          }, 20);
+        }
+      }
+    });
+  });
+
+  const aborted = new GeminiLiveStreaming({ now: () => clock });
+  aborted.beginConnecting({ inputSampleRate: 24000 });
+  const chunk24k = makeSinePcm16(24000, 600, 100, 200); // 4800 bytes at 24 kHz, quiet system speech (~0.004 RMS)
+  for (let i = 0; i < 35; i++) aborted.sendAudio(chunk24k, { capturedAt: 1000 + i * 100 });
+  assert.equal(aborted.coldStartBufferSize, 3 * 24000 * 2);
+  const unsent = aborted.takeUnsentAudio();
+  assert.equal(unsent.length, 30);
+  assert.equal(
+    unsent[0].buffer.length,
+    4800,
+    "cold-start buffer stores raw 24 kHz pre-resampled PCM"
+  );
+  assert.equal(unsent[0].capturedAt, 1000);
+  assert.deepEqual(aborted.takeUnsentAudio(), []);
+
+  const streaming = new GeminiLiveStreaming({ now: () => clock });
+  streaming.buildWebSocketUrl = ({ token }) =>
+    `ws://127.0.0.1:${server.address().port}/?key=${token}`;
+  const finals = [];
+  const expired = [];
+  streaming.onFinalTranscript = (text, ts) => finals.push({ text, ts });
+  streaming.onSessionExpired = (info) => expired.push(info);
+
+  try {
+    await streaming.connect({
+      mode: "byok",
+      token: "AI-BYOK-KEY",
+      meetingMode: true,
+      streamLabel: "system",
+      inputSampleRate: 24000,
+    });
+
+    // Replay the first unsent 24 kHz chunk into the replacement session: must resample 24k->16k ONCE (3200 bytes total after flush),
+    // and quiet system-loopback audio (~0.004 RMS < 0.012 mic threshold) still stamps _turnSpeechStartAt!
+    assert.equal(
+      sendMeetingStreamingAudio(streaming, unsent[0].buffer, unsent[0].capturedAt),
+      true
+    );
+    clock = 2_005_000;
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    assert.deepEqual(finals, [{ text: "Direct spoken turn.", ts: 1000 }]);
+
+    clock = 2_000_000 + SESSION_ROTATE_AGE_MS + 1000;
+    assert.equal(sendMeetingStreamingAudio(streaming, Buffer.alloc(2400), clock), true);
+    assert.equal(sendMeetingStreamingAudio(streaming, Buffer.alloc(2400), clock + 50), true);
+    assert.deepEqual(expired, [{ proactive: true }]);
+    assert.equal(connections, 1, "direct BYOK meeting must delegate reconnect to ipcHandlers");
+
+    await streaming.disconnect({ commit: true });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const totalWireBytes = wireFrames.reduce((sum, b) => sum + b.length, 0);
+    // 4800 + 2400 + 2400 = 9600 bytes at 24 kHz -> exact 6400 bytes at 16 kHz (never 4266 double-resampled bytes).
+    assert.equal(totalWireBytes, 6400);
   } finally {
     streaming.cleanup();
     await new Promise((resolve) => server.close(resolve));

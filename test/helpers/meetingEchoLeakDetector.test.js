@@ -186,3 +186,123 @@ test("PCM (limitation): a bleed copy below MIN_RMS is returned unanalyzed as cle
   assert.equal(analysis.correlation, 0);
   assert.equal(analysis.shouldMute, false);
 });
+
+// Speech-like amplitude-modulated signal (syllable envelope over carrier noise)
+// that reflects real voice dynamics across 5 ms RMS envelope frames.
+function makeSpeechLike({ durationMs, amplitude = 0.25, seed = 1, envelopeFreqHz = 6, phase = 0 }) {
+  const noise = fx.makeSeededNoise({ durationMs, amplitude, seed });
+  const out = new Float32Array(noise.length);
+  for (let i = 0; i < noise.length; i += 1) {
+    const t = i / 24000;
+    const syllable = Math.max(0, Math.sin(2 * Math.PI * envelopeFreqHz * t + phase));
+    const modulation = 0.05 + 0.95 * syllable * syllable;
+    out[i] = noise[i] * modulation;
+  }
+  return out;
+}
+
+function feedMicSpeechSeries(detector, reference, { delayMs, gain, startMs = REF_MS, chunks = 8 }) {
+  const delaySamples = Math.round((delayMs / 1000) * 24000);
+  const seriesStart = reference.length - delaySamples - chunks * CHUNK;
+  let lastAnalysis = null;
+  for (let i = 0; i < chunks; i += 1) {
+    const start = seriesStart + i * CHUNK;
+    const slice = fx.scale(reference.subarray(start, start + CHUNK), gain);
+    lastAnalysis = detector.analyzeMicChunk(
+      fx.toInt16Buffer(slice),
+      startMs + Math.round((i * CHUNK * 1000) / 24000)
+    );
+  }
+  return lastAnalysis;
+}
+
+test("Envelope: off-grid 102.5 ms delayed speech bleed is detected via RMS energy envelopes", () => {
+  const detector = new MeetingEchoLeakDetector();
+  const reference = makeSpeechLike({ durationMs: 1800, seed: 101, envelopeFreqHz: 5 });
+  feedReference(detector, reference);
+
+  const analysis = feedMicSpeechSeries(detector, reference, {
+    delayMs: 102.5,
+    gain: fx.dbToGain(-12),
+    startMs: 1800,
+    chunks: 9,
+  });
+
+  assert.equal(analysis.state, "suspected_render_bleed");
+  assert.ok(
+    analysis.correlation > 0.85,
+    `expected high envelope corr, got ${analysis.correlation}`
+  );
+  assert.equal(detector.hasRecentBleed(1800 + 300), true);
+  assert.equal(detector.hasProbedSystemAudio(1000), true);
+});
+
+test("Envelope: phase-inverted off-grid speech bleed is still detected", () => {
+  const detector = new MeetingEchoLeakDetector();
+  const reference = makeSpeechLike({ durationMs: 1800, seed: 103, envelopeFreqHz: 4.5 });
+  feedReference(detector, reference);
+
+  const analysis = feedMicSpeechSeries(detector, reference, {
+    delayMs: 137.5,
+    gain: -fx.dbToGain(-10),
+    startMs: 1800,
+    chunks: 9,
+  });
+
+  assert.equal(analysis.state, "suspected_render_bleed");
+  assert.ok(analysis.correlation > 0.85, `corr ${analysis.correlation}`);
+});
+
+test("Envelope: uncorrelated speech reads clean_local and does not set bleedObserved", () => {
+  const detector = new MeetingEchoLeakDetector();
+  const reference = makeSpeechLike({ durationMs: 1800, seed: 201, envelopeFreqHz: 5 });
+  const local = makeSpeechLike({ durationMs: 400, seed: 303, envelopeFreqHz: 8.3, phase: 1.7 });
+  feedReference(detector, reference);
+
+  const chunks = fx.chunkBuffer(fx.toInt16Buffer(local), CHUNK);
+  let lastAnalysis = null;
+  chunks.forEach((chunk, i) => {
+    lastAnalysis = detector.analyzeMicChunk(chunk, 1800 + Math.round((i * CHUNK * 1000) / 24000));
+  });
+
+  assert.equal(lastAnalysis.state, "clean_local");
+  assert.equal(detector.hasRecentBleed(2200), false);
+});
+
+test("hasRecentBleed decays after 15 s of clean system speech (switching from speakers to headphones)", () => {
+  const detector = new MeetingEchoLeakDetector();
+  const reference = makeSpeechLike({ durationMs: 1800, seed: 501, envelopeFreqHz: 5 });
+  feedReference(detector, reference);
+  feedMicSpeechSeries(detector, reference, { delayMs: 100, gain: 0.4, startMs: 1800, chunks: 9 });
+  assert.equal(detector.hasRecentBleed(2200), true);
+
+  // User puts on headphones at t=2200 ms; remote keeps speaking cleanly for 16 seconds.
+  const cleanRemote = makeSpeechLike({ durationMs: 16_000, seed: 502, envelopeFreqHz: 5 });
+  feedReference(detector, cleanRemote, 2200);
+  assert.equal(detector.hasRecentBleed(18_300), false);
+});
+
+test("stale system ring buffer is cleared after system audio stops so later mic speech never false-matches", () => {
+  const detector = new MeetingEchoLeakDetector();
+  const reference = makeSpeechLike({ durationMs: 1800, seed: 601, envelopeFreqHz: 5 });
+  feedReference(detector, reference);
+
+  // 10 seconds later with no further system chunks, even an identical waveform is awaiting_reference.
+  const copy = delayedReferenceSlice(reference, 100, fx.dbToGain(-12));
+  const analysis = detector.analyzeMicChunk(fx.toInt16Buffer(copy), 12_000);
+  assert.equal(analysis.state, "awaiting_reference");
+  assert.equal(analysis.shouldMute, false);
+});
+
+test("reset clears ring buffers and session bleed tracking", () => {
+  const detector = new MeetingEchoLeakDetector();
+  const reference = makeSpeechLike({ durationMs: 1800, seed: 401, envelopeFreqHz: 5 });
+  feedReference(detector, reference);
+  feedMicSpeechSeries(detector, reference, { delayMs: 100, gain: 0.4, startMs: 1800, chunks: 9 });
+  assert.equal(detector.hasRecentBleed(2100), true);
+  assert.equal(detector.hasProbedSystemAudio(1000), true);
+
+  detector.reset();
+  assert.equal(detector.hasRecentBleed(2200), false);
+  assert.equal(detector.hasProbedSystemAudio(100), false);
+});

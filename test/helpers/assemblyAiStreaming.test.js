@@ -578,3 +578,107 @@ test("server-side warm close preserves the original idle deadline and default ti
     }
   });
 });
+
+test("format_turns emits onFinalTranscript only once per turn when raw end_of_turn is followed by formatted turn", async () => {
+  const streaming = new AssemblyAiStreaming();
+  const finals = [];
+  const partials = [];
+  streaming.onFinalTranscript = (text, startedAt) => finals.push({ text, startedAt });
+  streaming.onPartialTranscript = (text) => partials.push(text);
+
+  streaming.speechStartedAt = 12345;
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      turn_order: 0,
+      end_of_turn: true,
+      turn_is_formatted: false,
+      transcript: "hello world",
+    })
+  );
+  assert.equal(finals.length, 0, "unformatted end_of_turn must wait briefly for formatted variant");
+  assert.deepEqual(partials, ["hello world"]);
+
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      turn_order: 0,
+      end_of_turn: true,
+      turn_is_formatted: true,
+      transcript: "Hello, world.",
+    })
+  );
+  assert.equal(finals.length, 1);
+  assert.deepEqual(finals[0], { text: "Hello, world.", startedAt: 12345 });
+  assert.deepEqual(streaming.completedSegments, ["Hello, world."]);
+  streaming.cleanupAll();
+});
+
+test("an unformatted end_of_turn flushes cleanly when the next turn starts or Termination arrives", () => {
+  const streaming = new AssemblyAiStreaming();
+  const finals = [];
+  streaming.onFinalTranscript = (text) => finals.push(text);
+
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      turn_order: 0,
+      end_of_turn: true,
+      turn_is_formatted: false,
+      transcript: "first turn",
+    })
+  );
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      turn_order: 1,
+      end_of_turn: false,
+      transcript: "second",
+    })
+  );
+  assert.deepEqual(finals, ["first turn"]);
+
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      turn_order: 1,
+      end_of_turn: true,
+      turn_is_formatted: false,
+      transcript: "second turn",
+    })
+  );
+  streaming.handleMessage(JSON.stringify({ type: "Termination", audio_duration_seconds: 2 }));
+  assert.deepEqual(finals, ["first turn", "first turn second turn"]);
+  streaming.cleanupAll();
+});
+
+test("cold-start buffer scales to 3 seconds at 24 kHz meeting sample rate", () => {
+  const streaming = new AssemblyAiStreaming();
+  streaming.sessionSampleRate = 24000;
+  streaming.beginConnecting();
+
+  // 3 seconds at 24 kHz 16-bit PCM = 144,000 bytes = 60 frames of 2400 bytes (50 ms).
+  const held = Array.from({ length: 70 }, () => streaming.sendAudio(Buffer.alloc(2400)));
+  assert.deepEqual(held, [...Array(60).fill(true), ...Array(10).fill(false)]);
+});
+
+test("disconnect({ commit: false }) discards a held unformatted turn without emitting onFinalTranscript", async () => {
+  const streaming = new AssemblyAiStreaming();
+  const finals = [];
+  streaming.onFinalTranscript = (text) => finals.push(text);
+  streaming.ws = { readyState: 1, close() {} };
+  streaming.isConnected = true;
+
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      turn_order: 0,
+      end_of_turn: true,
+      turn_is_formatted: false,
+      transcript: "revoked turn",
+    })
+  );
+  await streaming.disconnect({ commit: false });
+  assert.deepEqual(finals, []);
+  streaming.cleanupAll();
+});

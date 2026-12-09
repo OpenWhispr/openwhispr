@@ -60,6 +60,28 @@
         "description": "L’ingresso dell’interfaccia audio a cui è collegato il microfono. Scegli Ingresso 2 se Registrazione note non sente nulla da un microfono sul secondo ingresso.",
         "input1": "Ingresso 1",
         "input2": "Ingresso 2"
+      },
+      "voiceProfiles": {
+        "title": "Voci riconosciute",
+        "description": "Voci apprese quando etichetti i partecipanti. Nessun audio viene salvato.",
+        "loading": "Caricamento voci riconosciute…",
+        "loadError": "Impossibile caricare le voci riconosciute.",
+        "actionError": "Impossibile aggiornare il profilo vocale.",
+        "retry": "Riprova",
+        "empty": "Nessuna voce riconosciuta ancora. Etichetta i partecipanti in una trascrizione per riconoscerli automaticamente.",
+        "namePlaceholder": "Nome visualizzato",
+        "emailPlaceholder": "Email (facoltativa)",
+        "samples_one": "{{count}} riunione",
+        "samples_other": "{{count}} riunioni",
+        "updated": "Aggiornato {{date}}",
+        "confirmDelete": "Elimina",
+        "editAria": "Modifica {{name}}",
+        "editTooltip": "Modifica nome o email",
+        "mergeAria": "Unisci {{name}} con un’altra voce",
+        "mergeTooltip": "Unisci con un’altra voce",
+        "mergeInto": "Unisci {{name}} in…",
+        "deleteAria": "Elimina {{name}}",
+        "deleteTooltip": "Elimina profilo vocale"
       }
     }
   },
@@ -4649,7 +4671,31 @@
         "incAria": "Aumenta il numero di partecipanti previsti",
         "decAria": "Diminuisci il numero di partecipanti previsti"
       },
-      "consentNotice": "Ottieni sempre il consenso quando registri altre persone"
+      "consentNotice": "Ottieni sempre il consenso quando registri altre persone",
+      "rosterTitle": "Partecipanti",
+      "unmappedCount": "{{count}} senza nome",
+      "turnCount_one": "{{count}} intervento",
+      "turnCount_other": "{{count}} interventi",
+      "firstAt": "prima volta a {{time}}",
+      "confirmSuggestion": "Conferma {{name}}",
+      "dismissSuggestion": "Ignora suggerimento",
+      "scopeAria": "Applica etichetta partecipante a",
+      "scopeAllTurns": "Tutti i {{count}} interventi",
+      "scopeThisTurn": "Solo questo intervento",
+      "mergeWith": "Unisci con…",
+      "splitTurnAction": "Dividi questo intervento…",
+      "splitShort": "Dividi",
+      "splitTurnTitle": "Dividi intervento",
+      "splitPointLabel": "Dividi dopo",
+      "splitSecondSpeaker": "Secondo partecipante",
+      "splitAssignSecondTo": "Assegna seconda parte a",
+      "splitOtherSpeaker": "Altro…",
+      "splitConfirm": "Dividi",
+      "waitingForSpeakersBeforeSummary": "In attesa delle etichette dei partecipanti prima di generare il riepilogo…",
+      "generateNow": "Genera ora",
+      "summaryOutOfSyncBanner": "Nomi dei partecipanti aggiornati",
+      "updateSummaryAction": "Aggiorna riepilogo",
+      "regenerateSummaryAction": "Rigenera"
     },
     "overview": {
       "subtitle": {

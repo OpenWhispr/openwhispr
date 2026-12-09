@@ -121,7 +121,7 @@ DEFINE_GUID(HELPER_IID_IAudioMeterInformation,
 #define ENDPOINT_AUDIBLE_PEAK 0.01f
 /* Consecutive one-second checks with a playing endpoint and a silent capture
  * before we call process loopback broken. */
-#define CAPTURE_SILENT_CONFIRM_TICKS 5
+#define CAPTURE_SILENT_CONFIRM_TICKS 3
 
 static volatile LONG g_running = TRUE;
 

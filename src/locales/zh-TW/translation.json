@@ -60,6 +60,28 @@
         "description": "麥克風在音訊介面上插入的輸入孔。如果筆記錄音聽不到接在第二個輸入孔的麥克風，請選擇輸入 2。",
         "input1": "輸入 1",
         "input2": "輸入 2"
+      },
+      "voiceProfiles": {
+        "title": "已辨識的聲音",
+        "description": "標註發言者時自動學習聲音特徵，不會儲存任何音訊檔。",
+        "loading": "正在載入已辨識的聲音…",
+        "loadError": "無法載入已辨識的聲音。",
+        "actionError": "無法更新聲音檔案。",
+        "retry": "重試",
+        "empty": "尚無已辨識的聲音。在會議逐字稿中標註發言者即可自動辨識。",
+        "namePlaceholder": "顯示名稱",
+        "emailPlaceholder": "電子郵件（選填）",
+        "samples_one": "{{count}} 場會議",
+        "samples_other": "{{count}} 場會議",
+        "updated": "更新於 {{date}}",
+        "confirmDelete": "刪除",
+        "editAria": "編輯 {{name}}",
+        "editTooltip": "編輯名稱或電子郵件",
+        "mergeAria": "將 {{name}} 與其他聲音合併",
+        "mergeTooltip": "與其他聲音合併",
+        "mergeInto": "將 {{name}} 合併至…",
+        "deleteAria": "刪除 {{name}}",
+        "deleteTooltip": "刪除聲音檔案"
       }
     }
   },
@@ -4647,7 +4669,31 @@
         "incAria": "增加預期發言人數",
         "decAria": "減少預期發言人數"
       },
-      "consentNotice": "錄製他人時請務必徵得同意"
+      "consentNotice": "錄製他人時請務必徵得同意",
+      "rosterTitle": "發言者",
+      "unmappedCount": "{{count}} 位未命名",
+      "turnCount_one": "{{count}} 則發言",
+      "turnCount_other": "{{count}} 則發言",
+      "firstAt": "首次出現於 {{time}}",
+      "confirmSuggestion": "確認 {{name}}",
+      "dismissSuggestion": "略過建議",
+      "scopeAria": "套用發言者標籤範圍",
+      "scopeAllTurns": "全部 {{count}} 則發言",
+      "scopeThisTurn": "僅此則發言",
+      "mergeWith": "合併至…",
+      "splitTurnAction": "拆分此則發言…",
+      "splitShort": "拆分",
+      "splitTurnTitle": "拆分發言",
+      "splitPointLabel": "拆分位置",
+      "splitSecondSpeaker": "第二位發言者",
+      "splitAssignSecondTo": "將後半段指派給",
+      "splitOtherSpeaker": "其他…",
+      "splitConfirm": "確認拆分",
+      "waitingForSpeakersBeforeSummary": "正在等待發言者辨識完成後產生摘要…",
+      "generateNow": "立即產生",
+      "summaryOutOfSyncBanner": "發言者名稱已更新",
+      "updateSummaryAction": "更新摘要",
+      "regenerateSummaryAction": "重新產生"
     },
     "overview": {
       "subtitle": {

@@ -241,9 +241,35 @@ test("isRiskyMicDuplicateProfile: warmup alone is risky, even with no suppressio
   assert.equal(isRiskyMicDuplicateProfile({ suppression: null, inStartupWarmup: true }), true);
 });
 
-test("characterization: isRiskyMicDuplicateProfile treats systemSpeaking alone as risky (D4b changes this)", () => {
+test("isRiskyMicDuplicateProfile: bare systemSpeaking without bleed evidence is not risky (headphone calls)", () => {
   assert.equal(
-    isRiskyMicDuplicateProfile({ suppression: { systemSpeaking: true, reason: "clean" } }),
+    isRiskyMicDuplicateProfile({ suppression: { systemSpeaking: true, reason: "clean_local" } }),
+    false
+  );
+  assert.equal(
+    isRiskyMicDuplicateProfile({
+      suppression: { systemSpeaking: true, reason: "clean_local" },
+      recentBleedObserved: true,
+    }),
+    true
+  );
+});
+
+test("isRiskyMicDuplicateProfile: active AEC skips holdback unless residual bleed exists", () => {
+  assert.equal(
+    isRiskyMicDuplicateProfile({
+      suppression: { systemSpeaking: true, reason: "clean_local" },
+      inStartupWarmup: true,
+      aecEnabled: true,
+      recentBleedObserved: true,
+    }),
+    false
+  );
+  assert.equal(
+    isRiskyMicDuplicateProfile({
+      suppression: { hasBleedEvidence: true, reason: "render_bleed" },
+      aecEnabled: true,
+    }),
     true
   );
 });

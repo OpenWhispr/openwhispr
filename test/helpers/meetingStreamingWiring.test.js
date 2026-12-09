@@ -337,6 +337,118 @@ test("reconnects that keep failing right after they succeed run out; ones that h
   assert.equal(await dropAndReconnect(), true);
 });
 
+test("single-track drop reconnects only the dropped track and preserves the healthy sibling socket", async () => {
+  let connectCount = 0;
+  let tokenStreamRequests = [];
+  class Streaming {
+    constructor() {
+      this.isConnected = true;
+      this.disconnected = false;
+    }
+    async connect() {
+      connectCount += 1;
+      this.isConnected = true;
+    }
+    async disconnect() {
+      this.disconnected = true;
+      this.isConnected = false;
+    }
+  }
+
+  const { target, reconnect } = reconnectHarness(
+    Streaming,
+    { provider: "deepgram-realtime", mode: "byok" },
+    {
+      fetchRealtimeToken: async (_event, _options, opts) => {
+        tokenStreamRequests.push(opts?.streams ?? 1);
+        return opts?.streams === 2 ? ["k1", "k2"] : "k1";
+      },
+    }
+  );
+  const healthySystem = target._meetingSystemStreaming;
+  const droppedMic = target._meetingMicStreaming;
+  droppedMic.isConnected = false;
+
+  assert.equal(await reconnect({ failedSource: "mic" }), true);
+  assert.equal(connectCount, 1, "only the dropped mic track should connect");
+  assert.deepEqual(tokenStreamRequests, [1], "only 1 token should be requested");
+  assert.equal(target._meetingSystemStreaming, healthySystem, "healthy system socket stays intact");
+  assert.equal(healthySystem.disconnected, false);
+  assert.notEqual(target._meetingMicStreaming, droppedMic, "dropped mic socket is replaced");
+});
+
+test("staggered dual-track drop reconnects sibling track if it drops while the first track reconnect is in flight", async () => {
+  let releaseMicToken;
+  const micTokenGate = new Promise((resolve) => {
+    releaseMicToken = resolve;
+  });
+  let tokenCalls = 0;
+  const resetCalls = [];
+  const replayedSources = [];
+
+  class Streaming {
+    constructor() {
+      this.isConnected = true;
+    }
+    async connect() {
+      this.isConnected = true;
+    }
+    async disconnect() {
+      this.isConnected = false;
+    }
+  }
+
+  const { target, reconnect, context } = reconnectHarness(
+    Streaming,
+    { provider: "deepgram-realtime", mode: "byok" },
+    {
+      fetchRealtimeToken: async () => {
+        tokenCalls += 1;
+        if (tokenCalls === 1) await micTokenGate;
+        return `k${tokenCalls}`;
+      },
+      replayMeetingReconnectAudio: (source) => {
+        replayedSources.push(source);
+        return true;
+      },
+      resetMeetingReconnectAudio: (source = null) => {
+        resetCalls.push(source);
+        if (source) {
+          context.meetingReconnectReplaySources.delete(source);
+        } else {
+          context.meetingReconnectReplaySources.clear();
+        }
+      },
+    }
+  );
+
+  const oldMic = target._meetingMicStreaming;
+  const oldSystem = target._meetingSystemStreaming;
+  oldMic.isConnected = false;
+
+  // 1. Mic drops first and begins reconnecting in flight.
+  const micRecovery = reconnect({ failedSource: "mic" });
+  await Promise.resolve();
+
+  // 2. While mic token fetch is in flight, system ALSO drops.
+  oldSystem.isConnected = false;
+  const systemRecovery = reconnect({ failedSource: "system" });
+  assert.equal(context.meetingReconnectReplaySources.has("system"), true);
+
+  // 3. Unblock mic reconnect: mic recovers WITHOUT wiping system's replay state, then system recovers.
+  releaseMicToken();
+  const [micOk, sysOk] = await Promise.all([micRecovery, systemRecovery]);
+  assert.equal(micOk, true);
+  assert.equal(sysOk, true);
+  assert.notEqual(target._meetingMicStreaming, oldMic);
+  assert.notEqual(target._meetingSystemStreaming, oldSystem);
+  assert.equal(target._meetingMicStreaming.isConnected, true);
+  assert.equal(target._meetingSystemStreaming.isConnected, true);
+  assert.deepEqual(replayedSources, ["mic", "system"]);
+  assert.equal(resetCalls[0], "mic", "first pass clears only mic so system replay audio survives");
+  assert.equal(context.meetingReconnectCount, 1, "same outage does not double-count attempts");
+});
+
 test("a user stop reports an interrupted Sarvam final and keeps the accepted words", async () => {
   const { EventEmitter } = require("node:events");
   const { SarvamMeetingStreaming } = require("../../src/helpers/sarvamRealtimeStreaming");
@@ -796,4 +908,57 @@ test("a reconnect refused under org policy ends the meeting instead of restoring
     source,
     /this\._stopMeetingForPolicy = \(reason = "policyRestricted", expectedSessionId, auditReason\) => \{[\s\S]{0,900}?meetingConnectionOptions = null;[\s\S]{0,900}?broadcastToWindows\("meeting-transcription-error", reason\)/
   );
+});
+
+test("meeting connect and reconnect unpack gateway credential objects and pass meetingMode + 24k inputSampleRate", async () => {
+  const connectedArgs = [];
+  class Client {
+    async connect(opts) {
+      connectedArgs.push(opts);
+      this.isConnected = true;
+    }
+    async disconnect() {}
+  }
+
+  const gatewayUrl = "wss://openwhispr-gemini-stt-us-123.us-east4.run.app/v1/gemini/live";
+  const { reconnect } = reconnectHarness(
+    Client,
+    {
+      provider: "gemini-realtime",
+      model: "gemini-3.5-transcribe-live",
+      mode: "openwhispr",
+      language: "en",
+      keyterms: ["OpenWhispr", "Alice Chen"],
+    },
+    {
+      fetchRealtimeToken: async () => [
+        {
+          token: "gw_mic_token_1234567890",
+          gatewayUrl,
+          model: "gemini-3.5-transcribe-live",
+          targetLanguage: "en",
+          omitLanguage: false,
+        },
+        {
+          token: "gw_sys_token_1234567890",
+          gatewayUrl,
+          model: "gemini-3.5-transcribe-live",
+          targetLanguage: "en",
+          omitLanguage: false,
+        },
+      ],
+    }
+  );
+
+  assert.equal(await reconnect(), true);
+  assert.equal(connectedArgs.length, 2);
+  assert.equal(connectedArgs[0].token, "gw_mic_token_1234567890");
+  assert.equal(connectedArgs[1].token, "gw_sys_token_1234567890");
+  for (const opts of connectedArgs) {
+    assert.equal(opts.gatewayUrl, gatewayUrl);
+    assert.equal(opts.websocketUrl, gatewayUrl);
+    assert.equal(opts.meetingMode, true);
+    assert.equal(opts.inputSampleRate, 24000);
+    assert.deepEqual(opts.keyterms, ["OpenWhispr", "Alice Chen"]);
+  }
 });

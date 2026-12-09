@@ -480,7 +480,6 @@ export default function PersonalNotesView({
 
   const isTranscribing = useMeetingRecordingStore((s) => s.isRecording);
   const isStoppingRecording = useMeetingRecordingStore((s) => Boolean(s.isStopping));
-  const diarizationSessionId = useMeetingRecordingStore((s) => s.diarizationSessionId);
   const recordingNoteId = useMeetingRecordingStore((s) => s.recordingNoteId);
   const sessionDiarizationEnabled = useMeetingRecordingStore((s) => s.sessionDiarizationEnabled);
   const sessionExpectedCount = useMeetingRecordingStore((s) => s.sessionExpectedCount);
@@ -1028,9 +1027,11 @@ export default function PersonalNotesView({
       transcript: liveTranscript,
       isTranscribing: liveIsTranscribing,
     } = useMeetingRecordingStore.getState();
+    const latestStoredTranscript =
+      getNoteFromStore(editorNote.id)?.transcript || activeNoteRawTranscript;
     const rawTranscript =
       (liveIsTranscribing && liveNoteId === activeNote?.id ? liveTranscript : "") ||
-      activeNoteRawTranscript;
+      latestStoredTranscript;
     const noteContent = editorNote.content;
     const hasNotes = !!noteContent.trim();
     if (!hasNotes && !rawTranscript) return;
@@ -1202,7 +1203,6 @@ export default function PersonalNotesView({
                     }
                   : undefined
               }
-              diarizationSessionId={diarizationSessionId}
               onLiveSpeakerLock={lockSpeaker}
               sessionDiarizationEnabled={sessionDiarizationEnabled}
               sessionExpectedCount={sessionExpectedCount}

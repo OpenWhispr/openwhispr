@@ -1,0 +1,219 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+async function loadRosterUtils() {
+  return import("../../src/utils/speakerRoster.ts");
+}
+
+test("extractMeetingSpeakerRoster returns empty when transcript has no remote or diarized speakers", async () => {
+  const { extractMeetingSpeakerRoster } = await loadRosterUtils();
+  const result = extractMeetingSpeakerRoster({
+    segments: [
+      { id: "1", text: "Just me dictating a memo.", source: "mic", timestamp: 1 },
+      { id: "2", text: "Second line from mic.", source: "mic", timestamp: 5, speaker: "you" },
+    ],
+    youLabel: "You",
+    recorderLabel: "You",
+    formatSpeakerNumber: (n) => `Speaker ${n}`,
+  });
+
+  assert.equal(result.hasRemoteOrDiarizedSpeakers, false);
+  assert.deepEqual(result.entries, []);
+});
+
+test("extractMeetingSpeakerRoster selects representative quote, counts turns, and formats timestamps", async () => {
+  const { extractMeetingSpeakerRoster } = await loadRosterUtils();
+  const result = extractMeetingSpeakerRoster({
+    segments: [
+      {
+        id: "m1",
+        text: "Hey everyone, thanks for joining.",
+        source: "mic",
+        timestamp: 5,
+        speaker: "you",
+      },
+      { id: "s1", text: "Yeah.", source: "system", timestamp: 12, speaker: "speaker_0" },
+      {
+        id: "s2",
+        text: "We should finalize the Q3 launch milestones before Friday afternoon.",
+        source: "system",
+        timestamp: 45,
+        speaker: "speaker_0",
+      },
+      { id: "s3", text: "Sounds good.", source: "system", timestamp: 70, speaker: "speaker_0" },
+      {
+        id: "s4",
+        text: "I can take ownership of the API migration checklist.",
+        source: "system",
+        timestamp: 95,
+        speaker: "speaker_1",
+        suggestedName: "Marcus",
+        suggestedProfileId: 12,
+      },
+    ],
+    speakerMappings: { speaker_0: "Sarah" },
+    youLabel: "You",
+    recorderLabel: "You",
+    formatSpeakerNumber: (n) => `Speaker ${n}`,
+  });
+
+  assert.equal(result.hasRemoteOrDiarizedSpeakers, true);
+  assert.equal(result.entries.length, 3);
+
+  const [selfEntry, sarah, marcus] = result.entries;
+  assert.equal(selfEntry.isSelf, true);
+  assert.equal(selfEntry.displayName, "You");
+  assert.equal(selfEntry.turnCount, 1);
+
+  assert.equal(sarah.displayName, "Sarah");
+  assert.equal(sarah.isMapped, true);
+  assert.equal(sarah.turnCount, 3);
+  assert.equal(
+    sarah.representativeQuote,
+    "We should finalize the Q3 launch milestones before Friday afternoon."
+  );
+  assert.equal(sarah.formattedFirstTimestamp, "0:12");
+
+  assert.equal(marcus.displayName, "Marcus");
+  assert.equal(marcus.isSuggested, true);
+  assert.equal(marcus.suggestedProfileId, 12);
+  assert.equal(marcus.formattedFirstTimestamp, "1:35");
+  assert.equal(result.turnCountBySpeakerId.get("speaker_0"), 3);
+});
+
+test("formatSpeakerTimestamp handles epoch milliseconds relative to meeting start", async () => {
+  const { formatSpeakerTimestamp } = await loadRosterUtils();
+  const start = 1760000000000;
+  assert.equal(formatSpeakerTimestamp(start + 125_000, start), "2:05");
+  assert.equal(formatSpeakerTimestamp(3665, undefined), "1:01:05");
+  assert.equal(formatSpeakerTimestamp(start + 5000, undefined), null);
+});
+
+test("mergeSpeakerSegments merges over-split cluster into mapped or unmapped target", async () => {
+  const { mergeSpeakerSegments } = await loadRosterUtils();
+  const segments = [
+    { id: "1", text: "Hello", source: "system", speaker: "speaker_0", speakerName: "Sarah" },
+    { id: "2", text: "Wait a second", source: "system", speaker: "speaker_3" },
+    { id: "3", text: "Another line", source: "system", speaker: "speaker_1" },
+  ];
+
+  const mergedNamed = mergeSpeakerSegments(segments, "speaker_3", {
+    speakerId: "speaker_0",
+    displayName: "Sarah",
+    isMapped: true,
+  });
+  assert.equal(mergedNamed[1].speaker, "speaker_0");
+  assert.equal(mergedNamed[1].speakerName, "Sarah");
+  assert.equal(mergedNamed[1].speakerLocked, true);
+  assert.equal(mergedNamed[2].speaker, "speaker_1");
+
+  const mergedUnmapped = mergeSpeakerSegments(segments, "speaker_3", {
+    speakerId: "speaker_1",
+    displayName: "Speaker 2",
+    isMapped: false,
+  });
+  assert.equal(mergedUnmapped[1].speaker, "speaker_1");
+  assert.equal(mergedUnmapped[1].speakerName, undefined);
+  assert.equal(mergedUnmapped[1].speakerLocked, false);
+});
+
+test("findSentenceSplitPoints skips abbreviations and finds natural sentence boundaries", async () => {
+  const { findSentenceSplitPoints } = await loadRosterUtils();
+
+  const withAbbr = findSentenceSplitPoints(
+    "Dr. Smith sent the e.g. draft yesterday. Can you review it today? Yes, I will!"
+  );
+  assert.equal(withAbbr.length, 2);
+  assert.equal(withAbbr[0].before, "Dr. Smith sent the e.g. draft yesterday.");
+  assert.equal(withAbbr[0].after, "Can you review it today? Yes, I will!");
+  assert.equal(
+    withAbbr[1].before,
+    "Dr. Smith sent the e.g. draft yesterday. Can you review it today?"
+  );
+  assert.equal(withAbbr[1].after, "Yes, I will!");
+
+  assert.deepEqual(findSentenceSplitPoints("Just one single sentence."), []);
+
+  const cjk = findSentenceSplitPoints("最初の文です。次の人の発言です。");
+  assert.equal(cjk.length, 1);
+  assert.equal(cjk[0].before, "最初の文です。");
+  assert.equal(cjk[0].after, "次の人の発言です。");
+});
+
+test("splitTranscriptSegment splits a multi-sentence turn and interpolates timestamps", async () => {
+  const { findSentenceSplitPoints, splitTranscriptSegment } = await loadRosterUtils();
+  const segments = [
+    {
+      id: "seg-1",
+      text: "First speaker finishes here. Second speaker starts right away.",
+      source: "system",
+      timestamp: 10,
+      endTimestamp: 20,
+      speaker: "speaker_0",
+      speakerName: "Sarah",
+    },
+    { id: "seg-2", text: "Later turn.", source: "mic", timestamp: 25, speaker: "you" },
+  ];
+
+  const [point] = findSentenceSplitPoints(segments[0].text);
+  const split = splitTranscriptSegment(
+    segments,
+    "seg-1",
+    point.index,
+    { speakerId: "speaker_1", speakerName: "Alex" },
+    () => "seg-1-part2"
+  );
+
+  assert.equal(split.length, 3);
+  assert.equal(split[0].id, "seg-1");
+  assert.equal(split[0].text, "First speaker finishes here.");
+  assert.equal(split[0].speakerName, "Sarah");
+  assert.ok(split[0].endTimestamp > 10 && split[0].endTimestamp < 20);
+
+  assert.equal(split[1].id, "seg-1-part2");
+  assert.equal(split[1].text, "Second speaker starts right away.");
+  assert.equal(split[1].speaker, "speaker_1");
+  assert.equal(split[1].speakerName, "Alex");
+  assert.equal(split[1].speakerLocked, true);
+  assert.equal(split[1].timestamp, split[0].endTimestamp);
+  assert.equal(split[1].endTimestamp, 20);
+  assert.equal(split[2].id, "seg-2");
+});
+
+test("summary speaker replacement preserves HTML tags, Markdown URLs, and updates @mention chips", async () => {
+  const { isLikelyEmail, summaryMentionsSpeaker, replaceSpeakerNameInSummary, queueSpeakerRename } =
+    await loadRosterUtils();
+
+  assert.equal(isLikelyEmail("sarah@acme.com"), true);
+  assert.equal(isLikelyEmail("Sarah @ Acme Inc."), false);
+
+  const summary =
+    '<p data-speaker="Speaker 1"><strong>Speaker 1</strong> agreed with Speaker 10, and Speaker 1\'s proposal passed.</p>';
+
+  assert.equal(summaryMentionsSpeaker(summary, "Speaker 1"), true);
+  assert.equal(summaryMentionsSpeaker(summary, "Speaker 2"), false);
+  assert.equal(summaryMentionsSpeaker("Speaker 10 spoke.", "Speaker 1"), false);
+
+  const { content, replacedCount } = replaceSpeakerNameInSummary(summary, [
+    { from: "Speaker 1", to: "Sarah" },
+  ]);
+  assert.equal(replacedCount, 2);
+  assert.equal(
+    content,
+    '<p data-speaker="Speaker 1"><strong>Sarah</strong> agreed with Speaker 10, and Sarah\'s proposal passed.</p>'
+  );
+
+  const mdSummary = "- [ ] Ship API — [@Sar](mention:Sar), [Docs](https://acme.com/Sar)";
+  assert.equal(summaryMentionsSpeaker(mdSummary, "Sar"), true);
+  const mdReplaced = replaceSpeakerNameInSummary(mdSummary, [{ from: "Sar", to: "Sarah Chen" }]);
+  assert.equal(
+    mdReplaced.content,
+    "- [ ] Ship API — [@Sarah Chen](mention:Sarah%20Chen), [Docs](https://acme.com/Sar)"
+  );
+
+  let queue = queueSpeakerRename([], "Speaker 1", "Sar");
+  queue = queueSpeakerRename(queue, "Sar", "Sarah");
+  assert.deepEqual(queue, [{ from: "Speaker 1", to: "Sarah" }]);
+  queue = queueSpeakerRename(queue, "Sarah", "Speaker 1");
+  assert.deepEqual(queue, []);
+});

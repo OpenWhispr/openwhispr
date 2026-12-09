@@ -69,3 +69,17 @@ test("Sarvam dates AEC output from buffered mic input across a capture gap", asy
     assert.deepEqual(times, [1000, 61000, 61100]);
   });
 });
+
+test("when AEC is enabled, meetingEchoLeakDetector analyzes post-AEC audio instead of raw pre-AEC audio", async () => {
+  const analyzed = [];
+  await startMeetingAec({ aecEnabled: true }, (context, output) => {
+    context.meetingEchoLeakDetector = {
+      analyzeMicChunk: (buf) => analyzed.push(String(buf)),
+    };
+    context.dispatchMeetingAudioBuffer = () => {};
+    context.mic(Buffer.from("raw-pre-aec"), 1000);
+    assert.deepEqual(analyzed, [], "raw pre-AEC audio must not be fed to echo detector");
+    output(Buffer.from("cleaned-post-aec"));
+    assert.deepEqual(analyzed, ["cleaned-post-aec"]);
+  });
+});

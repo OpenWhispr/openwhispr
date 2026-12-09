@@ -19,6 +19,7 @@ import type { InferenceModeOption } from "../ui/SettingsSection";
 import { Toggle } from "../ui/toggle";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import TranscriptionModelPicker from "../TranscriptionModelPicker";
+import { VoiceProfilesSection } from "./VoiceProfilesSection";
 import type { InferenceMode } from "../../types/electron";
 import {
   getMeetingStreamingTranscriptionProviders,
@@ -309,6 +310,7 @@ export function MeetingTranscriptionPanel() {
         effectiveTranscriptionMode === "local" &&
         renderTranscriptionPicker("local")}
       <MeetingSpeakerDetectionRow />
+      <VoiceProfilesSection />
       <MeetingMicChannelRow />
       <MeetingEchoCancellationRow />
     </div>

@@ -34,6 +34,9 @@ const ECHO_DUPLICATE_MERGE_LIMIT = 3;
 // speech runs near 2.5 words a second).
 const SECONDS_PER_SPOKEN_WORD = 0.4;
 const MIN_ROW_SECONDS = 1;
+// Maximum distance (seconds) for nearest-speaker fallback when a transcript row
+// falls in a gap between diarization clusters; prevents snapping across long silences.
+const MAX_NEAREST_SPEAKER_DISTANCE_SECONDS = 5.0;
 const wordSegmenter = new Intl.Segmenter("und", { granularity: "word" });
 
 function spokenSeconds(text) {
@@ -568,8 +571,11 @@ class DiarizationManager {
         }
 
         // Tracked separately so the between-clusters fallback compares every
-        // distance instead of latching onto the first cluster it sees.
-        const bestSpeaker = overlapSpeaker ?? nearestSpeaker;
+        // distance instead of latching onto the first cluster it sees, capped
+        // so silent-gap segments don't snap to speakers minutes away.
+        const bestSpeaker =
+          overlapSpeaker ??
+          (bestDistance <= MAX_NEAREST_SPEAKER_DISTANCE_SECONDS ? nearestSpeaker : null);
 
         if (bestSpeaker) {
           applyConfirmedSpeaker(enriched, {

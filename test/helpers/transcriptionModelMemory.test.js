@@ -275,9 +275,10 @@ test("explicit model click commits the clicked model, not the remembered one", a
   );
 });
 
-// The rule goes by capability, not by provider: Groq is not a Note Recording provider at
-// all, and Gemini's one streaming model is dictation-only. ElevenLabs is covered above.
-for (const batchOnly of ["groq", "gemini"]) {
+// The rule goes by capability, not by provider: Groq and Mistral have no streaming
+// Note Recording models, so switching dictation to them preserves Note Recording's
+// inherited provider. ElevenLabs is covered above.
+for (const batchOnly of ["groq", "mistral"]) {
   test(`dictation moving to ${batchOnly} leaves Note Recording on the provider it inherited`, async (t) => {
     installBrowserGlobals(t, {
       initialStorage: {

@@ -28,7 +28,15 @@ function computeChunkStats(buffer) {
   return { rms: Math.sqrt(sumSq / samples.length), peak, sampleCount: samples.length };
 }
 
-function resolveMicChunkAction({ mode, source, rms, peak, sampleCount, isSystemSpeaking }) {
+function resolveMicChunkAction({
+  mode,
+  source,
+  rms,
+  peak,
+  sampleCount,
+  isSystemSpeaking,
+  bleedObserved = true,
+}) {
   if (!sampleCount) return SEND;
 
   const isMic = source === "mic";
@@ -37,13 +45,17 @@ function resolveMicChunkAction({ mode, source, rms, peak, sampleCount, isSystemS
 
   if (mode === "local") {
     if (silent) return { action: "skip", reason: "silence" };
-    if (isMic && quiet && isSystemSpeaking()) return { action: "skip", reason: "system_dominant" };
+    if (isMic && bleedObserved && quiet && isSystemSpeaking()) {
+      return { action: "skip", reason: "system_dominant" };
+    }
     return SEND;
   }
 
   if (!isMic) return SEND;
   if (silent) return { action: "zero", reason: "silence" };
-  if (quiet && isSystemSpeaking()) return { action: "zero", reason: "bleed_floor" };
+  if (bleedObserved && quiet && isSystemSpeaking()) {
+    return { action: "zero", reason: "bleed_floor" };
+  }
   return SEND;
 }
 

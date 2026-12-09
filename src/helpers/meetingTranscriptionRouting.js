@@ -4,14 +4,13 @@ import { getProviderLanguageHint } from "../utils/languageSupport.ts";
 // Note recording only offers providers the main process will actually run:
 // meeting prepare/start check ALLOWED_MEETING_PROVIDERS (derived from the
 // streaming client table in meetingStreamingProviders.js) and reject anything
-// else with no user-visible message. Without this intersection, every registry
-// model marked `streaming: true` reaches the notes picker — including
-// dictation-only ones like Gemini Live — and fails silently there. The closure
-// is pinned by test/helpers/meetingStreamingProviders.test.js.
+// else with no user-visible message. The closure is pinned by
+// test/helpers/meetingStreamingProviders.test.js.
 export const MEETING_STREAMING_PROVIDER_IDS = [
   "openai",
   "assemblyai",
   "deepgram",
+  "gemini",
   "corti",
   "tinfoil",
   "zoom",
@@ -28,10 +27,33 @@ const DEFAULT_MANAGED_PROVIDER = {
   models: [{ id: "gpt-4o-mini-transcribe", default: true }],
 };
 
-const resolveModel = (provider, selectedModel) =>
-  provider.models.find((model) => model.id === selectedModel)?.id ??
-  provider.models.find((model) => model.default || model.id === provider.defaultModel)?.id ??
-  provider.models[0]?.id;
+export function mergeMeetingKeyterms(keyterms, attendeeNames) {
+  const seen = new Set();
+  const merged = [];
+  for (const list of [keyterms, attendeeNames]) {
+    if (!Array.isArray(list)) continue;
+    for (const raw of list) {
+      const term = typeof raw === "string" ? raw.trim() : "";
+      if (!term) continue;
+      const key = term.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(term);
+    }
+  }
+  return merged;
+}
+
+const resolveModel = (provider, selectedModel) => {
+  const models = Array.isArray(provider.models) ? provider.models : [];
+  return (
+    models.find((model) => model.id === selectedModel)?.id ??
+    models.find((model) => model.default || model.id === provider.defaultModel)?.id ??
+    models[0]?.id ??
+    provider.model ??
+    provider.defaultModel
+  );
+};
 
 export function resolveMeetingLocalModel({
   localProvider,
@@ -43,6 +65,8 @@ export function resolveMeetingLocalModel({
   if (localProvider === "cohere") return cohereModel || "cohere-transcribe-03-2026";
   return whisperModel || "base";
 }
+
+const BYOK_KEYTERM_PROVIDER_IDS = new Set(["deepgram", "assemblyai", "zoom"]);
 
 export function resolveMeetingTranscriptionOptions({
   transcriptionMode,
@@ -59,7 +83,12 @@ export function resolveMeetingTranscriptionOptions({
   cortiEnvironment,
   cortiTenant,
   keyterms,
+  attendeeNames = undefined,
 }) {
+  const mergedKeyterms = attendeeNames?.length
+    ? mergeMeetingKeyterms(keyterms, attendeeNames)
+    : keyterms;
+
   if (transcriptionMode === "local") {
     return {
       provider: "local",
@@ -76,11 +105,19 @@ export function resolveMeetingTranscriptionOptions({
 
   if (transcriptionMode === "openwhispr") {
     const provider = managedProviders?.[0] ?? DEFAULT_MANAGED_PROVIDER;
+    const model = resolveModel(provider, selectedModel);
+    const managedKeyterms =
+      provider.id === "sarvam"
+        ? model === "saaras:v4"
+          ? sarvamKeyterms(mergedKeyterms)
+          : undefined
+        : mergedKeyterms;
     return {
       provider: `${provider.id}-realtime`,
-      model: resolveModel(provider, selectedModel),
+      model,
       mode: "openwhispr",
       language: getProviderLanguageHint(provider.id, language),
+      ...(managedKeyterms?.length ? { keyterms: managedKeyterms } : {}),
     };
   }
 
@@ -115,7 +152,7 @@ export function resolveMeetingTranscriptionOptions({
       ...options,
       environment: cortiEnvironment,
       tenant: cortiTenant,
-      keyterms,
+      keyterms: mergedKeyterms,
     };
   }
 
@@ -123,10 +160,17 @@ export function resolveMeetingTranscriptionOptions({
     return {
       ...options,
       sarvamMode: resolveSarvamMode(sarvamMode),
-      ...(options.model === "saaras:v4" && { keyterms: sarvamKeyterms(keyterms) }),
+      ...(options.model === "saaras:v4" && { keyterms: sarvamKeyterms(mergedKeyterms) }),
     };
   // ElevenLabs takes the dictionary as keyterms on the socket it opens.
-  if (provider.id === "elevenlabs") return { ...options, keyterms };
+  if (provider.id === "elevenlabs") return { ...options, keyterms: mergedKeyterms };
+  if (provider.id === "gemini") {
+    return mergedKeyterms?.length ? { ...options, keyterms: mergedKeyterms } : options;
+  }
+
+  if (BYOK_KEYTERM_PROVIDER_IDS.has(provider.id) && mergedKeyterms?.length) {
+    return { ...options, keyterms: mergedKeyterms };
+  }
 
   return options;
 }
