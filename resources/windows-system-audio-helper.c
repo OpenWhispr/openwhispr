@@ -400,6 +400,7 @@ static void mix_packet(Endpoint *ep, Mix *mix, const BYTE *data, UINT32 frames,
     UINT32 i;
     UINT32 sourceRate = ep->format->nSamplesPerSec;
     LONGLONG tolerance = mix->rate / 50; /* Bluetooth packet timestamps can jitter at startup */
+    LONGLONG driftStep = 0;
     BOOL discontinuity = (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0;
     if (!frames) return;
     if (!ep->anchored || discontinuity || packetFrame > ep->nextFrame + tolerance ||
@@ -414,26 +415,31 @@ static void mix_packet(Endpoint *ep, Mix *mix, const BYTE *data, UINT32 frames,
          * Nudge the resampling phase by an eighth of an output frame per packet
          * so drift is absorbed smoothly instead of by a 20 ms re-anchor. */
         LONGLONG deadband = (LONGLONG)mix->rate * DRIFT_DEADBAND_MS / 1000;
-        LONGLONG step = sourceRate / 8;
-        if (packetFrame > ep->nextFrame + deadband) ep->phase -= step;
-        else if (packetFrame < ep->nextFrame - deadband) ep->phase += step;
+        LONGLONG step = (LONGLONG)(sourceRate / 8);
+        if (packetFrame > ep->nextFrame + deadband) driftStep = -step;
+        else if (packetFrame < ep->nextFrame - deadband) driftStep = step;
     }
 
     for (i = 0; i < frames; ++i) {
         float sample = data ? mono_sample(ep, data + (size_t)i * ep->format->nBlockAlign) : 0.0f;
         if (sourceRate > mix->rate) sample = lowpass_sample(ep, sample);
         /* Carry both phase and the preceding input sample across packet boundaries. */
-        while (ep->phase <= mix->rate) {
+        while (ep->phase <= (LONGLONG)mix->rate) {
             LONGLONG frame = ep->nextFrame++;
-            if (frame >= mix->first && frame - mix->first < mix->capacity &&
+            if (frame >= mix->first && frame - mix->first < (LONGLONG)mix->capacity &&
                 frame >= ep->writtenUntil) {
                 float fraction = (float)ep->phase / (float)mix->rate;
                 mix->samples[frame % mix->capacity] +=
                     ep->previous + fraction * (sample - ep->previous);
             }
-            ep->phase += sourceRate;
+            ep->phase += (LONGLONG)sourceRate + driftStep;
+            driftStep = 0;
         }
-        ep->phase -= mix->rate;
+        if (driftStep && ep->phase + driftStep >= (LONGLONG)mix->rate) {
+            ep->phase += driftStep;
+            driftStep = 0;
+        }
+        ep->phase -= (LONGLONG)mix->rate;
         ep->previous = sample;
     }
     if (ep->nextFrame > ep->writtenUntil) ep->writtenUntil = ep->nextFrame;
@@ -472,11 +478,17 @@ static void mix_unstamped(Endpoint *ep, Mix *mix, UnstampedPacket *packet,
     }
 }
 
-static HRESULT drain_endpoint(Endpoint *ep, Mix *mix, LONGLONG now)
+static HRESULT drain_endpoint(Endpoint *ep, Mix *mix)
 {
     UnstampedPacket *pending = NULL;
     UnstampedPacket **tail = &pending;
     UINT64 pendingFrames = 0;
+    LONGLONG pollNow = wall_frame(mix);
+    /* Shared-mode render loopback mixes slightly ahead of wall QPC; accept up to
+     * one endpoint buffer of lookahead while staying inside mix->samples. */
+    LONGLONG maxLookahead = (LONGLONG)mix->rate * BUFFER_DURATION_HNS / HNS_PER_SECOND;
+    LONGLONG minFrame = mix->first - (LONGLONG)mix->capacity;
+    LONGLONG maxFrame = min(pollNow + maxLookahead, mix->first + (LONGLONG)mix->capacity);
     HRESULT hr;
     for (;;) {
         BYTE *data;
@@ -488,7 +500,8 @@ static HRESULT drain_endpoint(Endpoint *ep, Mix *mix, LONGLONG now)
         if (hr == AUDCLNT_S_BUFFER_EMPTY || FAILED(hr)) break;
         frame = (LONGLONG)((stamp / HNS_PER_SECOND) * mix->rate +
                           (stamp % HNS_PER_SECOND) * mix->rate / HNS_PER_SECOND);
-        if ((flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) || !stamp || frame > now) {
+        if ((flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) || !stamp ||
+            frame < minFrame || frame > maxFrame) {
             size_t bytes = (flags & AUDCLNT_BUFFERFLAGS_SILENT) ? 0 : (size_t)frames * ep->format->nBlockAlign;
             UnstampedPacket *packet = (UnstampedPacket *)malloc(sizeof(*packet) + bytes);
             if (!packet) {
@@ -516,7 +529,8 @@ static HRESULT drain_endpoint(Endpoint *ep, Mix *mix, LONGLONG now)
         hr = IAudioCaptureClient_ReleaseBuffer(ep->capture, frames);
         if (FAILED(hr)) break;
     }
-    mix_unstamped(ep, mix, pending, pendingFrames, now, TRUE);
+    mix_unstamped(ep, mix, pending, pendingFrames,
+                  min(pollNow, mix->first + (LONGLONG)mix->capacity), TRUE);
     return hr;
 }
 
@@ -606,6 +620,7 @@ static int run_capture(IMMDeviceEnumerator *enumerator, UINT32 rate)
         goto cleanup;
     }
     lastRefresh = GetTickCount64();
+    if (FAILED(endpointResult)) retryUntil = lastRefresh + CHANGE_RETRY_WINDOW_MS;
     fputs("{\"type\":\"start\"}\n", stderr);
     for (;;) {
         Endpoint **link;
@@ -645,7 +660,7 @@ static int run_capture(IMMDeviceEnumerator *enumerator, UINT32 rate)
         if (error) break;
         link = &head;
         while (*link) {
-            HRESULT hr = drain_endpoint(*link, &mix, now);
+            HRESULT hr = drain_endpoint(*link, &mix);
             if (FAILED(hr)) {
                 remove_endpoint(link);
                 endpointResult = hr;
@@ -771,10 +786,11 @@ int main(int argc, char *argv[])
         hr = CoCreateInstance(&clsidEnumerator, NULL, CLSCTX_ALL, &iidEnumerator, (void **)&enumerator);
         if (SUCCEEDED(hr)) {
             if (probe) {
+                /* S_FALSE means no output device is connected yet: start waits
+                 * for hotplug, so only fail probe when active devices all fail. */
                 Endpoint *head = NULL;
                 error = "no_loopback_endpoint";
                 hr = refresh_endpoints(enumerator, &head, TRUE);
-                if (hr == S_FALSE) hr = HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
                 if (head) remove_endpoint(&head);
             } else {
                 result = start(enumerator, rate);

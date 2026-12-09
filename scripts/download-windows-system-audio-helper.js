@@ -45,6 +45,19 @@ function readPinnedVersion() {
   return match[1];
 }
 
+function resolveReleaseTarget({
+  pinnedVersion = readPinnedVersion(),
+  versionOverride = VERSION_OVERRIDE,
+} = {}) {
+  const tag = versionOverride || `${TAG_PREFIX}${pinnedVersion}`;
+  const expectedVersion = tag.startsWith(TAG_PREFIX) ? tag.slice(TAG_PREFIX.length) : null;
+  return { tag, expectedVersion };
+}
+
+function shouldSkipInstalledBinary({ installedVersion, expectedVersion, forceDownload = false }) {
+  return !forceDownload && Boolean(expectedVersion) && installedVersion === expectedVersion;
+}
+
 // Helpers before 1.3.0 have no `version` command and exit non-zero.
 function readInstalledVersion(binaryPath) {
   try {
@@ -82,12 +95,11 @@ async function main() {
 
   const forceDownload = process.argv.includes("--force");
   const outputPath = path.join(BIN_DIR, BINARY_NAME);
-  const pinnedVersion = readPinnedVersion();
-  const tag = VERSION_OVERRIDE || `${TAG_PREFIX}${pinnedVersion}`;
+  const { tag, expectedVersion } = resolveReleaseTarget();
 
   if (fs.existsSync(outputPath) && !forceDownload) {
-    const installedVersion = VERSION_OVERRIDE ? null : readInstalledVersion(outputPath);
-    if (VERSION_OVERRIDE || installedVersion === pinnedVersion) {
+    const installedVersion = readInstalledVersion(outputPath);
+    if (shouldSkipInstalledBinary({ installedVersion, expectedVersion })) {
       console.log("[windows-system-audio-helper] Already installed (use --force to re-download)");
       return;
     }
@@ -119,48 +131,47 @@ async function main() {
   fs.mkdirSync(BIN_DIR, { recursive: true });
 
   const zipPath = path.join(BIN_DIR, ZIP_NAME);
+  const extractDir = path.join(BIN_DIR, "temp-windows-system-audio-helper");
   console.log(`  Downloading from: ${zipAsset.url}`);
 
   try {
     await downloadFile(zipAsset.url, zipPath);
 
-    // Extract zip
-    const extractDir = path.join(BIN_DIR, "temp-windows-system-audio-helper");
     fs.mkdirSync(extractDir, { recursive: true });
-
     console.log("  Extracting...");
     await extractZip(zipPath, extractDir);
 
-    // Find and copy the binary
     const binaryPath = path.join(extractDir, BINARY_NAME);
-    if (fs.existsSync(binaryPath)) {
-      fs.copyFileSync(binaryPath, outputPath);
-      setExecutable(outputPath);
-      console.log(`  Extracted to: ${BINARY_NAME}`);
-    } else {
+    if (!fs.existsSync(binaryPath)) {
       throw new Error(`Binary not found in archive: ${BINARY_NAME}`);
     }
-
-    // Cleanup
-    fs.rmSync(extractDir, { recursive: true, force: true });
-    if (fs.existsSync(zipPath)) {
-      fs.unlinkSync(zipPath);
-    }
+    fs.copyFileSync(binaryPath, outputPath);
+    setExecutable(outputPath);
+    console.log(`  Extracted to: ${BINARY_NAME}`);
 
     const stats = fs.statSync(outputPath);
     console.log(
       `\n[windows-system-audio-helper] Successfully downloaded ${release.tag} (${Math.round(stats.size / 1024)}KB)`
     );
   } catch (error) {
-    // Cleanup on failure
+    failDownload(`Download failed: ${error.message}`);
+  } finally {
+    fs.rmSync(extractDir, { recursive: true, force: true });
     if (fs.existsSync(zipPath)) {
       fs.unlinkSync(zipPath);
     }
-
-    failDownload(`Download failed: ${error.message}`);
   }
 }
 
-main().catch((error) => {
-  failDownload(`Unexpected error: ${error.message}`);
-});
+if (require.main === module) {
+  main().catch((error) => {
+    failDownload(`Unexpected error: ${error.message}`);
+  });
+}
+
+module.exports = {
+  TAG_PREFIX,
+  readPinnedVersion,
+  resolveReleaseTarget,
+  shouldSkipInstalledBinary,
+};

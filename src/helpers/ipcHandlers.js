@@ -12947,13 +12947,13 @@ class IPCHandlers {
         // recorded at that time. The detector still correlates it against the
         // latest system audio it holds, not the audio of its own moment.
         const capturedAt = next.capturedAt ?? null;
-        if (holdMs && now - (capturedAt ?? next.queuedAt) < holdMs) {
+        if (holdMs && now - (next.holdAt ?? next.queuedAt) < holdMs) {
           break;
         }
 
         meetingPendingMicChunks.shift();
         const analysis = meetingEchoLeakDetector.analyzeMicChunk(next.buffer, capturedAt ?? now);
-        if (next.viaAec && feedMeetingAecMic(next.buffer, next.aecCapturedAt)) {
+        if (next.viaAec && feedMeetingAecMic(next.buffer, capturedAt)) {
           continue;
         }
         if (analysis?.shouldMute && !meetingAecEnabled) {
@@ -12996,17 +12996,16 @@ class IPCHandlers {
       return true;
     };
 
-    const processMeetingMicWithAec = (buffer, capturedAt) => {
+    const processMeetingMicWithAec = (buffer, capturedAt = null, holdAt = capturedAt) => {
       if (!meetingAecEnabled) {
         return false;
       }
 
-      const sarvam = meetingConnectionOptions?.provider === "sarvam-realtime";
       meetingPendingMicChunks.push({
         buffer,
         queuedAt: Date.now(),
-        capturedAt: sarvam ? capturedAt : null,
-        aecCapturedAt: capturedAt,
+        capturedAt,
+        holdAt,
         viaAec: true,
       });
       flushPendingMeetingMicChunks();
@@ -14369,6 +14368,7 @@ class IPCHandlers {
       )
         return;
       const outboundBuffer = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer);
+      const holdAt = capturedAt;
       const sarvam = meetingConnectionOptions?.provider === "sarvam-realtime";
       if (sarvam) capturedAt ??= captureStartFromDelivery(outboundBuffer, Date.now());
       // Auto-end judges "is anyone audible" from the raw chunk of either
@@ -14441,7 +14441,7 @@ class IPCHandlers {
           writeMeetingPcm(meetingMicDiarizationStream, outboundBuffer, capturedAt, sarvam);
         }
 
-        if (processMeetingMicWithAec(outboundBuffer, capturedAt)) {
+        if (processMeetingMicWithAec(outboundBuffer, capturedAt, holdAt)) {
           return;
         }
 
@@ -14449,6 +14449,7 @@ class IPCHandlers {
           buffer: outboundBuffer,
           queuedAt: Date.now(),
           capturedAt,
+          holdAt,
         });
         flushPendingMeetingMicChunks();
         return;

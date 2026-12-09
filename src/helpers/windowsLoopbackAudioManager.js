@@ -68,7 +68,7 @@ class WindowsLoopbackAudioManager {
     }
 
     // Definitive probe results are cached for the session. Transient failures
-    // (no usable output device, an activation timeout, or a helper launch failure)
+    // (busy/reconfiguring output devices, an activation timeout, or a launch failure)
     // are cached only briefly so a momentary audio-stack hiccup can't pin the
     // native path "unavailable" until restart, while still bounding how often
     // IPC capability checks can respawn the probe.

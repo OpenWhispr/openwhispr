@@ -16,14 +16,18 @@ const sliceBetween = (startMarker, endMarker) => {
   return source.slice(start, end);
 };
 
-function harness({ aec } = {}) {
+function harness({ aec, options = null } = {}) {
   let now = 1_000_000;
   const dispatched = [];
+  const dispatchedCapturedAt = [];
+  const analyzed = [];
   const context = {
     effectivePolicyManager: { getCurrent: () => ({ success: true, managed: false }) },
     app: { getVersion: () => "1.11.1" },
     productOperationAllowed: require("../../src/helpers/productPolicy").productOperationAllowed,
-    meetingConnectionOptions: null,
+    meetingConnectionOptions: options,
+    meetingClockByPcm: new WeakMap(),
+    ...require("../../src/helpers/meetingCaptureClock"),
     Buffer,
     _audioFeaturePolicy: { activeFailure: () => null },
     Date: { now: () => now },
@@ -40,10 +44,16 @@ function harness({ aec } = {}) {
     meetingSystemAudioWatchdog: { recordChunk() {} },
     meetingEchoLeakDetector: {
       recordSystemChunk() {},
-      analyzeMicChunk: () => ({ shouldMute: false }),
+      analyzeMicChunk: (_buffer, at) => {
+        analyzed.push(at);
+        return { shouldMute: false };
+      },
     },
-    dispatchMeetingAudioBuffer: (buffer, source) => {
-      if (source === "mic") dispatched.push(String(buffer));
+    dispatchMeetingAudioBuffer: (buffer, source, _synthetic, capturedAt) => {
+      if (source === "mic") {
+        dispatched.push(String(buffer));
+        dispatchedCapturedAt.push(capturedAt);
+      }
     },
   };
   vm.createContext(context);
@@ -55,7 +65,8 @@ function harness({ aec } = {}) {
     globalThis.api = {
       setStrategy: setMeetingSystemAudioStrategy,
       system: () => sendMeetingAudio(Buffer.alloc(4), "system"),
-      mic: (text) => sendMeetingAudio(Buffer.from(text), "mic"),
+      mic: (text, capturedAt = null) =>
+        sendMeetingAudio(Buffer.isBuffer(text) ? text : Buffer.from(text), "mic", false, capturedAt),
     };
     `,
     context
@@ -63,10 +74,13 @@ function harness({ aec } = {}) {
   return {
     api: context.api,
     context,
+    analyzed,
     dispatched,
+    dispatchedCapturedAt,
     advance: (ms) => {
       now += ms;
     },
+    now: () => now,
   };
 }
 
@@ -165,4 +179,53 @@ test("a mic chunk the AEC helper can't take goes out unprocessed", () => {
 
   assert.deepEqual(dispatched, ["a"]);
   assert.equal(context.meetingAecEnabled, false);
+});
+
+test("buffered startup mic audio releases at once under AEC and preserves capture time", () => {
+  const fed = [];
+  const { api, analyzed, dispatched, now } = harness({
+    aec: {
+      processSystemBuffer: () => true,
+      processMicBuffer: (buffer) => fed.push(String(buffer)) > 0,
+    },
+  });
+  api.setStrategy("wasapi-loopback");
+  api.system();
+
+  const startupCapturedAt = now() - 3000;
+  api.mic("startup", startupCapturedAt);
+  assert.deepEqual(fed, ["startup"]);
+  assert.deepEqual(analyzed, [startupCapturedAt]);
+  assert.deepEqual(dispatched, []);
+
+  // If the AEC helper refuses a buffered startup chunk, fallback keeps capturedAt.
+  const fallback = harness({
+    aec: { processSystemBuffer: () => true, processMicBuffer: () => false },
+  });
+  fallback.api.setStrategy("wasapi-loopback");
+  fallback.api.system();
+  fallback.api.mic("fallback", startupCapturedAt);
+  assert.deepEqual(fallback.dispatched, ["fallback"]);
+  assert.deepEqual(fallback.dispatchedCapturedAt, [startupCapturedAt]);
+});
+
+test("Sarvam live mic chunks wait the full reference hold despite first-sample backdating", () => {
+  const { api, dispatched, dispatchedCapturedAt, advance, now } = harness({
+    options: { provider: "sarvam-realtime" },
+  });
+  api.setStrategy("wasapi-loopback");
+  api.system();
+
+  // 4800 bytes = 100 ms of 24 kHz mono PCM16; Sarvam stamps first-sample at now - 100 ms.
+  const expectedFirstSampleAt = now() - 100;
+  api.mic(Buffer.alloc(4800));
+
+  advance(159);
+  api.system();
+  assert.deepEqual(dispatched, []);
+
+  advance(1);
+  api.system();
+  assert.equal(dispatched.length, 1);
+  assert.deepEqual(dispatchedCapturedAt, [expectedFirstSampleAt]);
 });

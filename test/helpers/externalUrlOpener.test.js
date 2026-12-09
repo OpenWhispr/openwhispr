@@ -64,3 +64,14 @@ for (const platform of ["win32", "darwin", "linux"]) {
     assert.equal(spawnCalls.length, 0);
   });
 }
+
+test("invalid URLs reject without launching anything", async () => {
+  const { openExternalUrl, spawnCalls, openExternalCalls } = loadOpener();
+
+  for (const invalid of ["not a url", "\\\\attacker.example\\share\\payload.exe", ""]) {
+    await assert.rejects(openExternalUrl(invalid), TypeError);
+  }
+
+  assert.equal(spawnCalls.length, 0);
+  assert.equal(openExternalCalls.length, 0);
+});

@@ -40,7 +40,7 @@ async function startMeetingAec(meetingConnectionOptions, exercise) {
   const flush = `globalThis.flushPendingMeetingMicChunks = () => {
     while (meetingPendingMicChunks.length) {
       const next = meetingPendingMicChunks.shift();
-      if (next.viaAec) feedMeetingAecMic(next.buffer, next.aecCapturedAt);
+      if (next.viaAec) feedMeetingAecMic(next.buffer, next.capturedAt);
     }
   };`;
   vm.runInContext(
