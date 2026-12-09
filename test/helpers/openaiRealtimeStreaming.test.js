@@ -1747,3 +1747,155 @@ test("an earlier final cannot finish stop before the trailing commit is acknowle
     await stopping;
   }
 });
+
+test("pipelined turns resolve item_id audio_start_ms and audio_end_ms across capture gaps without clobbering timestamps", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  const streaming = new OpenAIRealtimeStreaming();
+  const socket = makeFakeSocket(WS.CONNECTING);
+  await connectByok(streaming, socket, { model: "gpt-4o-mini-transcribe" });
+
+  const finals = [];
+  streaming.onFinalTranscript = (text, startTs, endTs) => finals.push({ text, startTs, endTs });
+
+  // 2 seconds of audio at t = 10_000 (96_000 bytes at 24 kHz PCM16), then a 60 s WASAPI silence gap,
+  // then 4 seconds of audio resumed at t = 72_000.
+  streaming.sendAudio(Buffer.alloc(96000, 1), 10000);
+  streaming.sendAudio(Buffer.alloc(192000, 1), 72000);
+
+  const emit = (event) => socket.emit("message", JSON.stringify(event));
+  // Turn A: 500..1800 ms (before the gap -> 10_500..11_800).
+  emit({ type: "input_audio_buffer.speech_started", item_id: "turn_a", audio_start_ms: 500 });
+  emit({ type: "input_audio_buffer.speech_stopped", item_id: "turn_a", audio_end_ms: 1800 });
+  emit({ type: "input_audio_buffer.committed", item_id: "turn_a" });
+
+  // Turn B starts after the 60 s gap (audio offset 2500..4200 ms -> wall clock 72_500..74_200)
+  // BEFORE Turn A's transcription completes!
+  emit({ type: "input_audio_buffer.speech_started", item_id: "turn_b", audio_start_ms: 2500 });
+  emit({ type: "input_audio_buffer.speech_stopped", item_id: "turn_b", audio_end_ms: 4200 });
+  emit({ type: "input_audio_buffer.committed", item_id: "turn_b" });
+
+  emit({
+    type: "conversation.item.input_audio_transcription.completed",
+    item_id: "turn_a",
+    transcript: "Before gap.",
+  });
+  emit({
+    type: "conversation.item.input_audio_transcription.completed",
+    item_id: "turn_b",
+    transcript: "After gap.",
+  });
+
+  assert.deepEqual(finals, [
+    { text: "Before gap.", startTs: 10500, endTs: 11800 },
+    { text: "Before gap. After gap.", startTs: 72500, endTs: 74200 },
+  ]);
+  streaming.cleanup();
+});
+
+test("disconnect skips manual commit on pure trailing silence while still awaiting pending VAD turns", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+
+  // Case 1: Whole session only streamed silent/muted PCM -> zero manual commits.
+  const silentSession = new OpenAIRealtimeStreaming();
+  const silentSocket = makeFakeSocket(WS.CONNECTING);
+  await connectByok(silentSession, silentSocket, { model: "gpt-4o-mini-transcribe" });
+  silentSession.sendAudio(Buffer.alloc(9600, 0));
+  await silentSession.disconnect();
+  assert.equal(sentEvents(silentSocket, "input_audio_buffer.commit").length, 0);
+
+  // Case 2: VAD committed a real turn (still transcribing), followed only by silent PCM before stop.
+  const streaming = new OpenAIRealtimeStreaming();
+  const socket = makeFakeSocket(WS.CONNECTING);
+  await connectByok(streaming, socket, { model: "gpt-4o-mini-transcribe" });
+  const emit = (event) => socket.emit("message", JSON.stringify(event));
+
+  streaming.sendAudio(Buffer.alloc(4800, 1));
+  emit({ type: "input_audio_buffer.speech_started", item_id: "turn_1", audio_start_ms: 0 });
+  emit({ type: "input_audio_buffer.speech_stopped", item_id: "turn_1", audio_end_ms: 100 });
+  emit({ type: "input_audio_buffer.committed", item_id: "turn_1" });
+
+  // Trailing muted/silent audio arrives after the VAD commit.
+  streaming.sendAudio(Buffer.alloc(9600, 0));
+
+  const stopping = streaming.disconnect();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(
+    sentEvents(socket, "input_audio_buffer.commit").length,
+    0,
+    "must not force-commit pure trailing silence"
+  );
+  assert.equal(socket.readyState, WS.OPEN, "still waits for the pending VAD transcription");
+
+  emit({
+    type: "conversation.item.input_audio_transcription.completed",
+    item_id: "turn_1",
+    transcript: "Clean speech.",
+  });
+  assert.equal((await stopping).text, "Clean speech.");
+});
+
+test("disconnect commits a word sent after the server's cut but before its committed event", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  const streaming = new OpenAIRealtimeStreaming();
+  const socket = makeFakeSocket(WS.CONNECTING);
+  await connectByok(streaming, socket, { model: "gpt-4o-mini-transcribe" });
+  const emit = (event) => socket.emit("message", JSON.stringify(event));
+
+  // 100 ms of speech, then a word that leaves before the first turn's events come back.
+  streaming.sendAudio(Buffer.alloc(4800, 1));
+  streaming.sendAudio(Buffer.alloc(9600, 0));
+  streaming.sendAudio(Buffer.alloc(4800, 1));
+  emit({ type: "input_audio_buffer.speech_started", item_id: "turn_1", audio_start_ms: 0 });
+  emit({ type: "input_audio_buffer.speech_stopped", item_id: "turn_1", audio_end_ms: 100 });
+  emit({ type: "input_audio_buffer.committed", item_id: "turn_1" });
+
+  const stopping = streaming.disconnect();
+  await new Promise((resolve) => setImmediate(resolve));
+  try {
+    assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 1);
+  } finally {
+    streaming.cleanup();
+    await stopping;
+  }
+});
+
+test("disconnect does not settle early on an in-flight server-VAD committed event before its own stop commit is acked", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  const streaming = new OpenAIRealtimeStreaming();
+  const socket = makeFakeSocket(WS.CONNECTING);
+  await connectByok(streaming, socket, { model: "gpt-4o-mini-transcribe" });
+  const emit = (event) => socket.emit("message", JSON.stringify(event));
+
+  // Turn 1 stopped by VAD, plus a trailing word still uncommitted; server-VAD committed is still in flight.
+  streaming.sendAudio(Buffer.alloc(4800, 1));
+  streaming.sendAudio(Buffer.alloc(9600, 0));
+  streaming.sendAudio(Buffer.alloc(4800, 1));
+  emit({ type: "input_audio_buffer.speech_started", item_id: "turn_1", audio_start_ms: 0 });
+  emit({ type: "input_audio_buffer.speech_stopped", item_id: "turn_1", audio_end_ms: 100 });
+
+  let settled = false;
+  const stopping = streaming.disconnect().then((res) => {
+    settled = true;
+    return res;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 1);
+
+  // In-flight VAD turn_1 commits and completes before our manual stop commit is acknowledged.
+  emit({ type: "input_audio_buffer.committed", item_id: "turn_1" });
+  emit({
+    type: "conversation.item.input_audio_transcription.completed",
+    item_id: "turn_1",
+    transcript: "First.",
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, false, "disconnect must still wait for the manual stop commit");
+
+  emit({ type: "input_audio_buffer.committed", item_id: "turn_2" });
+  emit({
+    type: "conversation.item.input_audio_transcription.completed",
+    item_id: "turn_2",
+    transcript: "Trailing.",
+  });
+  assert.equal((await stopping).text, "First. Trailing.");
+});

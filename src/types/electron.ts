@@ -4308,6 +4308,7 @@ declare global {
           type: "partial" | "final" | "retract";
           timestamp?: number;
           endTimestamp?: number;
+          replaceText?: string;
         }) => void
       ) => () => void;
       onMeetingSpeakerIdentified?: (

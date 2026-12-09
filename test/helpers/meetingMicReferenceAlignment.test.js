@@ -24,6 +24,8 @@ function harness() {
     app: { getVersion: () => "1.11.1" },
     productOperationAllowed: require("../../src/helpers/productPolicy").productOperationAllowed,
     meetingConnectionOptions: null,
+    meetingClockByPcm: new WeakMap(),
+    ...require("../../src/helpers/meetingCaptureClock"),
     Buffer,
     _audioFeaturePolicy: { activeFailure: () => null },
     Date: { now: () => now },

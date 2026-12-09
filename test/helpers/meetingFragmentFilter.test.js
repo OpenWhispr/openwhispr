@@ -17,6 +17,7 @@ const {
 } = require("../../src/helpers/meetingFragmentFilter");
 const { pickIdentificationForPoint } = require("../../src/helpers/speakerRangeMatch");
 const { localBufferEntry, describeLocalChunk } = require("../../src/helpers/meetingLocalChunk");
+const { isSystemEchoCandidate } = require("../../src/helpers/meetingMicHoldback");
 const { createMeetingUsageMeter } = require("../../src/helpers/meetingUsageMeter");
 
 test("a short fragment in a script the meeting language doesn't use is dropped", () => {
@@ -125,6 +126,7 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
     isWrongScriptFragment,
     debugLogger: { debug() {} },
     meetingEchoLeakDetector: { isMicProbablyRenderBleed: () => false },
+    isSystemEchoCandidate,
     shouldSuppressMicTranscriptSegment: () => noSuppression,
     shouldSkipDuplicateMicSegment: () => false,
     hasRiskyMicDuplicateProfile: () => false,
@@ -187,6 +189,7 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
     finishOnStop(source, text) {
       const streaming = streams[source];
       streaming.audioBytesSent = 1;
+      streaming._audibleThroughBytes = 1;
       streaming.ws = {
         readyState: 1,
         send() {
@@ -320,6 +323,7 @@ function localHarness({ language, text }) {
       mic: [localBufferEntry(Buffer.alloc(4800), { capturedAt: 0 })],
       system: [localBufferEntry(Buffer.alloc(4800), { capturedAt: 0 })],
     },
+    isSystemEchoCandidate,
     shouldSuppressMicTranscriptSegment: () => ({ suppress: false }),
     shouldSkipDuplicateMicSegment: () => false,
     hasRiskyMicDuplicateProfile: () => false,

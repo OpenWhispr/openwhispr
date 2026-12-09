@@ -68,6 +68,20 @@ async function speakerLoad({ modelPath }) {
   return { ok: true };
 }
 
+function l2Normalize(vec) {
+  let sumSq = 0;
+  for (let i = 0; i < vec.length; i++) {
+    sumSq += vec[i] * vec[i];
+  }
+  const norm = Math.sqrt(sumSq);
+  if (norm > 0 && Number.isFinite(norm)) {
+    for (let i = 0; i < vec.length; i++) {
+      vec[i] /= norm;
+    }
+  }
+  return vec;
+}
+
 async function speakerExtract({ samplesBuffer }) {
   if (!speakerSession) throw new Error("speaker session not loaded");
 
@@ -89,7 +103,7 @@ async function speakerExtract({ samplesBuffer }) {
   };
   const results = await speakerSession.run(feeds);
   const output = results[Object.keys(results)[0]];
-  const data = new Float32Array(output.data);
+  const data = l2Normalize(new Float32Array(output.data));
   return { embeddingBuffer: data.buffer };
 }
 
