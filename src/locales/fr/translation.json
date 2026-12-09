@@ -5274,6 +5274,8 @@
       "confirmSuggestion": "Confirmer {{name}}",
       "dismissSuggestion": "Ignorer la suggestion",
       "scopeAria": "Appliquer le nom d’intervenant à",
+      "scopeAllTurns_one": "Cette {{count}} intervention",
+      "scopeAllTurns_other": "Toutes les {{count}} interventions",
       "scopeAllTurns": "Toutes les {{count}} interventions",
       "scopeThisTurn": "Uniquement ce passage",
       "mergeWith": "Fusionner avec…",

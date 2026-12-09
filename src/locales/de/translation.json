@@ -5266,6 +5266,8 @@
       "confirmSuggestion": "{{name}} bestätigen",
       "dismissSuggestion": "Vorschlag verwerfen",
       "scopeAria": "Sprecherlabel anwenden auf",
+      "scopeAllTurns_one": "Dieser {{count}} Beitrag",
+      "scopeAllTurns_other": "Alle {{count}} Beiträge",
       "scopeAllTurns": "Alle {{count}} Beiträge",
       "scopeThisTurn": "Nur diesen Beitrag",
       "mergeWith": "Zusammenführen mit…",

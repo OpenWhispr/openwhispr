@@ -14795,20 +14795,23 @@ class IPCHandlers {
 
       const { mode: systemAudioMode } = await getMeetingSystemAudioPlan();
       const requestedConnectionKey = getMeetingConnectionKey(options);
+      const explicitSessionId =
+        typeof options.sessionId === "string" && options.sessionId.length > 0
+          ? options.sessionId
+          : null;
+      const prepareSessionId =
+        explicitSessionId || (isCloudMeteredMeeting(options) ? crypto.randomUUID() : null);
       assertMeetingCredential(options, startingKey);
 
       if (
         isMeetingStreamingConnected(systemAudioMode) &&
         meetingConnectionKey === requestedConnectionKey &&
         (!isCloudMeteredMeeting(options) ||
-          (Boolean(meetingPreparedSessionId) && meetingPreparedSessionId === options.sessionId))
+          (Boolean(meetingPreparedSessionId) &&
+            (!explicitSessionId || meetingPreparedSessionId === explicitSessionId)))
       ) {
         debugLogger.debug("Meeting transcription already prepared (warm connections)");
-        return {
-          success: true,
-          alreadyPrepared: true,
-          sessionId: meetingPreparedSessionId,
-        };
+        return { success: true, alreadyPrepared: true };
       }
 
       meetingTranscriptionPrepareInProgress = true;
@@ -14823,13 +14826,13 @@ class IPCHandlers {
         try {
           await connectRealtimeStreaming(
             event,
-            options,
+            prepareSessionId ? { ...options, sessionId: prepareSessionId } : options,
             AbortSignal.any(
               [signal, timeoutController.signal, cancelController.signal].filter(Boolean)
             ),
             startingKey
           );
-          meetingPreparedSessionId = options.sessionId || null;
+          meetingPreparedSessionId = prepareSessionId;
           clearMeetingPreparedIdleTimer();
           meetingPreparedIdleTimer = setTimeout(() => {
             meetingPreparedIdleTimer = null;
@@ -14844,7 +14847,7 @@ class IPCHandlers {
           }, MEETING_PREPARED_IDLE_TIMEOUT_MS);
           meetingPreparedIdleTimer.unref?.();
           debugLogger.debug("Meeting transcription prepared (meeting streams warm)");
-          return { success: true, sessionId: meetingPreparedSessionId };
+          return { success: true };
         } catch (error) {
           debugLogger.error("Meeting transcription prepare error", { error: error.message });
           return toPolicyFailure(error);
@@ -15875,7 +15878,9 @@ class IPCHandlers {
         const sessionId =
           typeof options.sessionId === "string" && options.sessionId.length > 0
             ? options.sessionId
-            : crypto.randomUUID();
+            : isCloudMeteredMeeting(options) && meetingPreparedSessionId
+              ? meetingPreparedSessionId
+              : crypto.randomUUID();
         // A refused start must not replace the owner's current recording in the lifecycle queue.
         if (requiresMeetingAdmission(this._audioFeaturePolicy.activeMeetingPolicy())) {
           const admission = this._meetingAdmission.checkStart(event.sender, {

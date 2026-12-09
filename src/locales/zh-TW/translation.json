@@ -4682,6 +4682,8 @@
       "confirmSuggestion": "確認 {{name}}",
       "dismissSuggestion": "略過建議",
       "scopeAria": "套用發言者標籤範圍",
+      "scopeAllTurns_one": "全部 {{count}} 則發言",
+      "scopeAllTurns_other": "全部 {{count}} 則發言",
       "scopeAllTurns": "全部 {{count}} 則發言",
       "scopeThisTurn": "僅此則發言",
       "mergeWith": "合併至…",

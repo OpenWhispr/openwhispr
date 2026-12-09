@@ -4610,6 +4610,8 @@
       "confirmSuggestion": "{{name}} を確定",
       "dismissSuggestion": "候補を閉じる",
       "scopeAria": "話者ラベルの適用範囲",
+      "scopeAllTurns_one": "全 {{count}} 件の発言",
+      "scopeAllTurns_other": "全 {{count}} 件の発言",
       "scopeAllTurns": "全 {{count}} 件の発言",
       "scopeThisTurn": "この発言のみ",
       "mergeWith": "統合先…",

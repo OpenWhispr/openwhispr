@@ -4684,6 +4684,8 @@
       "confirmSuggestion": "Conferma {{name}}",
       "dismissSuggestion": "Ignora suggerimento",
       "scopeAria": "Applica etichetta partecipante a",
+      "scopeAllTurns_one": "Questo {{count}} intervento",
+      "scopeAllTurns_other": "Tutti i {{count}} interventi",
       "scopeAllTurns": "Tutti i {{count}} interventi",
       "scopeThisTurn": "Solo questo intervento",
       "mergeWith": "Unisci con…",

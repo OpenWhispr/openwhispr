@@ -4736,6 +4736,8 @@
       "confirmSuggestion": "Confirmar {{name}}",
       "dismissSuggestion": "Descartar sugerencia",
       "scopeAria": "Aplicar etiqueta de interlocutor a",
+      "scopeAllTurns_one": "La {{count}} intervención",
+      "scopeAllTurns_other": "Las {{count}} intervenciones",
       "scopeAllTurns": "Las {{count}} intervenciones",
       "scopeThisTurn": "Solo esta intervención",
       "mergeWith": "Combinar con…",

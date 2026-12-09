@@ -4682,6 +4682,8 @@
       "confirmSuggestion": "确认 {{name}}",
       "dismissSuggestion": "忽略建议",
       "scopeAria": "应用发言人标签范围",
+      "scopeAllTurns_one": "全部 {{count}} 条发言",
+      "scopeAllTurns_other": "全部 {{count}} 条发言",
       "scopeAllTurns": "全部 {{count}} 条发言",
       "scopeThisTurn": "仅此条发言",
       "mergeWith": "合并到…",
