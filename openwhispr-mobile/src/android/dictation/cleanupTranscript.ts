@@ -40,11 +40,18 @@ import { failureFields, routeFields } from '@/android/dictation/dictationLog';
 type DictationCleanupContext = 'keyboard' | 'recording';
 type CleanupContext = DictationCleanupContext | 'notes' | 'meeting';
 
+export type CleanupSkip = 'setup' | 'failed';
+
 interface CleanupOptions
   extends Pick<TextInferenceSnapshot, 'cleanupRoute' | 'cleanupUnavailable'> {
   inferenceRoute?: ReasoningRequest['inferenceRoute'];
   requireProvider?: boolean;
-  onSkipped?: (reason: string) => void;
+  /**
+   * Cleanup didn't change the words. `setup` means it never ran because nothing is saved for it
+   * under a key Default, or Cloud cleanup needs a signed-in account; `failed` means it ran, tried
+   * to, or its saved choice can't run (a removed key, a model that isn't on the phone).
+   */
+  onSkipped?: (reason: string, kind: CleanupSkip) => void;
   signal?: AbortSignal;
   tone?: KeyboardTone;
   // Sent only with a tone; on its own it says nothing.
@@ -151,7 +158,8 @@ export async function cleanupTranscript(
   const snapshottedRoute = options.inferenceRoute ?? options.cleanupRoute;
   if (options.cleanupUnavailable) {
     skipped('policy');
-    options.onSkipped?.(options.cleanupUnavailable);
+    // Nothing saved for cleanup is a setup choice; a saved provider that can't run has failed.
+    options.onSkipped?.(options.cleanupUnavailable, cfg?.inference?.cleanup ? 'failed' : 'setup');
     return rawText;
   }
   const configuredRoute = snapshottedRoute ?? cfg?.inference?.cleanup;
@@ -159,7 +167,10 @@ export async function cleanupTranscript(
     options.requireProvider || (!configuredRoute && activeMode === 'providers');
   if (requireProvider && !snapshottedRoute && configuredRoute?.mode !== 'providers') {
     skipped('no_provider');
-    options.onSkipped?.('Choose a cleanup provider in AI Models. Your raw transcript is saved.');
+    options.onSkipped?.(
+      'Choose a cleanup provider in AI Models. Your raw transcript is saved.',
+      'setup',
+    );
     return rawText;
   }
   if (
@@ -167,7 +178,10 @@ export async function cleanupTranscript(
     requiresRealAccount(useAuthStore.getState().user)
   ) {
     skipped('guest');
-    options.onSkipped?.('Sign in to use OpenWhispr cleanup. Your raw transcript is saved.');
+    options.onSkipped?.(
+      'Sign in to use OpenWhispr cleanup. Your raw transcript is saved.',
+      'setup',
+    );
     return rawText;
   }
   const resolved = resolveMobileInferenceRoute({
@@ -178,7 +192,11 @@ export async function cleanupTranscript(
   });
   if (!resolved.ok) {
     skipped('no_route');
-    options.onSkipped?.('The cleanup route is unavailable. Your raw transcript is saved.');
+    // Only a saved route can fail to resolve.
+    options.onSkipped?.(
+      'The cleanup route is unavailable. Your raw transcript is saved.',
+      'failed',
+    );
     return rawText;
   }
   const inferenceRoute = resolved.route;
@@ -221,7 +239,7 @@ export async function cleanupTranscript(
     const localRun = await prepareLocalRun(rawText);
     if ('skipReason' in localRun) {
       skipped('no_model');
-      options.onSkipped?.(`${localRun.skipReason} Your raw transcript is saved.`);
+      options.onSkipped?.(`${localRun.skipReason} Your raw transcript is saved.`, 'failed');
       return rawText;
     }
     if (Platform.OS === 'ios' && localRun.tokens !== undefined) {
@@ -300,7 +318,7 @@ export async function cleanupTranscript(
         why: 'rejected_empty',
         ms: Date.now() - startedAt,
       });
-      options.onSkipped?.('Cleanup returned no text. Your raw transcript is saved.');
+      options.onSkipped?.('Cleanup returned no text. Your raw transcript is saved.', 'failed');
       return rawText;
     }
     try {
@@ -332,7 +350,7 @@ export async function cleanupTranscript(
       why: (err as { name?: unknown } | null)?.name === 'AbortError' ? 'timeout' : 'error',
       ...failureFields(err),
     });
-    options.onSkipped?.(`${cleanupFailureReason(err)} Your raw transcript is saved.`);
+    options.onSkipped?.(`${cleanupFailureReason(err)} Your raw transcript is saved.`, 'failed');
     if (configuredRoute?.mode !== 'providers')
       console.warn('Reasoning failed after retries, using original transcription:', err);
     return rawText;

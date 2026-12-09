@@ -65,7 +65,11 @@ import { meetingModelRows } from '../settings/modelCatalog';
 export type Place = 'cloud' | 'device' | 'key';
 /** A key's source: one of the providers, or the one custom server this phone knows. */
 export type Source = KeyProviderId | 'custom';
-export type Placement = { place: Place; source?: Source; modelId?: string };
+/**
+ * `skipped`: the task runs nowhere yet. Its chip stays in the Cloud card, which is what saving it
+ * there would pick, tagged Skipped and left out of that card's count.
+ */
+export type Placement = { place: Place; source?: Source; modelId?: string; skipped?: true };
 
 export const TASK_TITLE = {
   dictation: 'dictation',
@@ -124,6 +128,8 @@ export function placementOf(
     return { place: config?.inference?.meeting?.mode === 'local' ? 'device' : 'cloud' };
   }
   const selection = effectiveSelection(config, task, activeMode, cloudAccess);
+  if (cleanupSkipped(config, task, activeMode, cloudAccess))
+    return { place: 'cloud', skipped: true };
   if (selection.mode === 'local') return { place: 'device' };
   if (selection.mode === 'providers' && selection.providerId)
     return {
@@ -132,6 +138,23 @@ export function placementOf(
       modelId: selection.modelId,
     };
   return { place: 'cloud' };
+}
+
+/**
+ * Text cleanup with nothing saved under a key Default waits for a provider: words transcribed
+ * with a key or a custom server aren't cleaned (inferenceRoutingCore). Under any other Default it
+ * runs on OpenWhispr Cloud, as its chip shows (I-65-5, Josh 8 Dec).
+ */
+function cleanupSkipped(
+  config: UserConfig | null,
+  task: SheetTask,
+  activeMode: ProcessingMode,
+  cloudAccess: CloudAccess,
+): boolean {
+  if (task !== 'cleanup' || activeMode !== 'providers' || config?.inference?.cleanup) return false;
+  return (['dictation', 'upload'] as const).some(
+    (speech) => effectiveSelection(config, speech, activeMode, cloudAccess).mode === 'providers',
+  );
 }
 
 /**
@@ -146,7 +169,9 @@ export function processingSummary(
 ): { label: string; icon: LucideIconName } {
   const placements = SHEET_TASKS.filter(
     (task) => task !== 'cleanup' || (config?.cleanupEnabled ?? true),
-  ).map((task) => placementOf(config, task, activeMode, cloudAccess));
+  )
+    .map((task) => placementOf(config, task, activeMode, cloudAccess))
+    .filter(({ skipped }) => !skipped);
   const [first] = placements;
   if (placements.some(({ place }) => place !== first.place))
     return { label: t('mixed'), icon: 'Split' };

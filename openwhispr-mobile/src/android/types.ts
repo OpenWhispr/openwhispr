@@ -250,6 +250,11 @@ export interface TranscriptionRequest extends CleanupInferenceSnapshot {
 
 export interface TranscriptionResponse extends CleanupInferenceSnapshot {
   cleanupWarning?: string;
+  /**
+   * Set with cleanupWarning when cleanup never ran because of how processing is set up, rather than
+   * failing: there is nothing to recover, so the raw transcript is the result.
+   */
+  cleanupNotRun?: true;
   inferenceRoute?: Extract<InferenceRoute, { mode: 'providers' }>;
   text: string;
   originalText?: string;

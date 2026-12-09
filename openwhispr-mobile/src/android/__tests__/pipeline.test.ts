@@ -114,6 +114,18 @@ it('does not report cleanup failure as a successful practice result', async () =
   await expect(run()).rejects.toMatchObject({ transcript: 'original words' });
   expect(history.addTranscript).not.toHaveBeenCalled();
 });
+it('returns the raw words when cleanup never ran because of the setup (I-65-5)', async () => {
+  jest.mocked(transcribeAndCleanup).mockResolvedValue({
+    ...result,
+    text: 'original words',
+    cleanupApplied: false,
+    transcription: {
+      cleanupWarning: 'Choose a cleanup provider in AI Models. Your raw transcript is saved.',
+      cleanupNotRun: true,
+    },
+  } as never);
+  await expect(run()).resolves.toBe('original words');
+});
 it('discards cancellation before history and any translation call', async () => {
   const controller = new AbortController();
   jest.mocked(transcribeAndCleanup).mockImplementation(async () => {

@@ -279,6 +279,7 @@ async function runSerialTranscribeAndCleanup(
   }
 
   let cleanupWarning: string | undefined;
+  let cleanupNotRun: true | undefined;
   lifecycle.onStage?.('cleaning', { fusedCleanup: false });
   // Tone applies only to keyboard dictation; snippet triggers to dictation
   // contexts (recording/keyboard) — never to file uploads.
@@ -287,8 +288,9 @@ async function runSerialTranscribeAndCleanup(
     inferenceRoute: request.cleanupRoute,
     cleanupUnavailable: request.cleanupUnavailable,
     requireProvider: transcription.provider === 'byok',
-    onSkipped: (message) => {
+    onSkipped: (message, kind) => {
       cleanupWarning = message;
+      cleanupNotRun = kind === 'setup' || undefined;
     },
     tone: cleanupToneForRequest(request),
     appCategory: request.keyboardAppCategory,
@@ -300,6 +302,7 @@ async function runSerialTranscribeAndCleanup(
   const cleanedTranscription: TranscriptionResponse = {
     ...transcription,
     cleanupWarning,
+    cleanupNotRun,
     text: finalText,
     originalText,
     cleanupApplied,
@@ -353,10 +356,12 @@ async function runTranscribeAndCleanup(
 
       lifecycle.onStage?.('cleaning', { fusedCleanup: false });
       let cleanupWarning: string | undefined;
+      let cleanupNotRun: true | undefined;
       const finalText = await cleanupTranscript(originalText, {
         ...transcriptionLifecycle.signalOptions(lifecycle),
-        onSkipped: (reason): void => {
+        onSkipped: (reason, kind): void => {
           cleanupWarning = reason;
+          cleanupNotRun = kind === 'setup' || undefined;
         },
         inferenceRoute: request.cleanupRoute,
         tone: cleanupToneForRequest(request),
@@ -368,6 +373,7 @@ async function runTranscribeAndCleanup(
       const cleanedTranscription: TranscriptionResponse = {
         ...transcription,
         cleanupWarning,
+        cleanupNotRun,
         text: finalText,
         originalText,
         cleanupApplied: finalText !== originalText,

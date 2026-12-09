@@ -297,8 +297,14 @@ export function TaskSheet({
       leading={<Tile kind="sel" icon={TASK_ICON[task]} />}
     >
       <SlideIn pageKey="main" back>
-        {cleanupOff && (
+        {cleanupOff ? (
           <Text style={[settings.subtitle, { paddingHorizontal: 4 }]}>{t('cleanupIsOff')}</Text>
+        ) : (
+          placement.skipped && (
+            <Text style={[settings.subtitle, { paddingHorizontal: 4 }]}>
+              {t('cleanupSkippedKey')}
+            </Text>
+          )
         )}
         <View style={{ gap: 8 }}>
           <SectionLabel>{t('runsOn')}</SectionLabel>
@@ -310,7 +316,7 @@ export function TaskSheet({
               subtitle={t(
                 meeting ? 'wordsAsPeopleTalk' : signedIn ? 'cloudSignedIn' : 'cloudSignedOut',
               )}
-              selected={placement.place === 'cloud' && !waiting}
+              selected={placement.place === 'cloud' && !placement.skipped && !waiting}
               onPress={() => pick(() => setTask(task, { mode: 'openwhispr' }))}
             />
             <RadioRow

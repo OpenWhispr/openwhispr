@@ -126,6 +126,24 @@ describe('Processing · Fable’s take', () => {
     });
   });
 
+  // I-65-5: unsaved Text cleanup runs on Cloud unless a key Default skips it for key dictation.
+  it('shows an unsaved Text cleanup Skipped only under a key Default with key dictation', () => {
+    const custom = { mode: 'providers' as const, providerId: 'custom', modelId: 'whisper-1' };
+    const at = (inference: UserConfig['inference'], mode: 'cloud' | 'providers') =>
+      places.placementOf(config(inference), 'cleanup', mode, 'account');
+    expect(at({ dictation: custom }, 'cloud')).toEqual({ place: 'cloud' });
+    expect(at({ dictation: custom }, 'providers')).toEqual({ place: 'cloud', skipped: true });
+    expect(at({ dictation: custom, cleanup: { mode: 'openwhispr' } }, 'providers')).toEqual({
+      place: 'cloud',
+    });
+    expect(at({ dictation: { mode: 'openwhispr' } }, 'providers')).toEqual({ place: 'cloud' });
+    // Uploads on a key are skipped the same way.
+    expect(at({ dictation: { mode: 'openwhispr' }, upload: custom }, 'providers')).toEqual({
+      place: 'cloud',
+      skipped: true,
+    });
+  });
+
   it('splits a custom server’s models into speech and text', () => {
     expect(
       places.splitModels(['whisper-large-v3', 'llama-3.3-70b', 'parakeet-tdt', 'nomic-embed-text']),

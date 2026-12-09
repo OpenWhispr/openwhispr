@@ -406,6 +406,58 @@ describe('Android Local Mode keeps the existing privacy boundary', () => {
   });
 });
 
+// I-65-5 (Josh, 8 Dec): an unsaved Text cleanup runs where Processing shows it, whoever
+// transcribed: OpenWhispr Cloud under a Cloud Default, skipped under a key Default.
+describe('Android: unsaved Text cleanup with a key dictation', () => {
+  const originalOS = Platform.OS;
+  // A custom server takes the same route as any key (provider 'byok').
+  const GROQ_SPEECH = {
+    mode: 'providers' as const,
+    providerId: 'groq',
+    modelId: 'whisper-large-v3-turbo',
+    credentialRef: 'provider.groq',
+  };
+  beforeEach(() => {
+    Platform.OS = 'android';
+    mockUser = { id: 'signed-in', isAnonymous: false };
+  });
+  afterEach(() => {
+    Platform.OS = originalOS;
+    mockProcessing.activeMode = 'cloud';
+  });
+
+  it('cleans on Cloud under the Cloud Default', () => {
+    mockProcessing.activeMode = 'cloud';
+    mockState.config = { defaultMode: 'cloud', inference: { dictation: GROQ_SPEECH } };
+    const snapshot = snapshotTranscriptionJob('dictation');
+    expect(snapshot.provider).toBe('byok');
+    expect(snapshot.cleanupRoute).toEqual({ mode: 'openwhispr', scope: 'cleanup' });
+    expect(snapshot.cleanupUnavailable).toBeUndefined();
+  });
+
+  it('skips it under a key Default', () => {
+    mockProcessing.activeMode = 'providers';
+    mockState.config = { defaultMode: 'providers', inference: { dictation: GROQ_SPEECH } };
+    const snapshot = snapshotTranscriptionJob('dictation');
+    expect(snapshot.cleanupRoute).toBeUndefined();
+    expect(snapshot.cleanupUnavailable).toBe(
+      'Choose a cleanup provider in AI Models. Your raw transcript is saved.',
+    );
+  });
+
+  it('keeps a saved cleanup choice under a key Default', () => {
+    mockProcessing.activeMode = 'providers';
+    mockState.config = {
+      defaultMode: 'providers',
+      inference: { dictation: GROQ_SPEECH, cleanup: { mode: 'openwhispr' } },
+    };
+    expect(snapshotTranscriptionJob('dictation').cleanupRoute).toEqual({
+      mode: 'openwhispr',
+      scope: 'cleanup',
+    });
+  });
+});
+
 describe('a workspace that turned the assistant off (features.agentEnabled: false)', () => {
   const managed = (agentEnabled: boolean) => ({
     status: 'managed',

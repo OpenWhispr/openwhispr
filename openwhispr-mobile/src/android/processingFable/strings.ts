@@ -45,6 +45,8 @@ export const fableEnglish = {
   taskModel: '{{task}} model',
   onlyThisTask: 'Only {{task}} changes. Other tasks keep their own model.',
   cleanupIsOff: 'Text cleanup is off. Turn it on in Settings → Dictation.',
+  skipped: 'Skipped',
+  cleanupSkippedKey: 'Words from your own key aren’t cleaned up until you pick where this runs.',
   chooseProvider: 'Choose a provider',
   capOpenai: 'All 6 tasks',
   capGroq: 'Everything but meetings',
