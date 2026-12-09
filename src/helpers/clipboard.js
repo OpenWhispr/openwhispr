@@ -11,6 +11,7 @@ const { getLinuxSessionInfo } = require("./linuxSession");
 const { getCosmicActiveAppId } = require("./cosmicToplevel");
 const { PRIVACY_SETTINGS_URL, usesAppControlPicker } = require("./macAppControl");
 const { queryPostEventAccess } = require("./settingsWindowState");
+const { windowsPowerShellEnv } = require("./windowsPowerShell");
 
 const CACHE_TTL_MS = 30000;
 
@@ -1650,7 +1651,7 @@ class ClipboardManager {
             "-Command",
             "[void][System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms');[System.Windows.Forms.SendKeys]::SendWait('^v')",
           ],
-          { windowsHide: true }
+          { windowsHide: true, env: windowsPowerShellEnv() }
         );
 
         let errorOutput = "";

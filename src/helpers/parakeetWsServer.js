@@ -10,6 +10,7 @@ const path = require("path");
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
 const { lowerWindowsInferencePriority } = require("./windowsInferencePriority");
+const { windowsPowerShellEnv } = require("./windowsPowerShell");
 const {
   findAvailablePort,
   resolveBinaryPath,
@@ -130,7 +131,7 @@ function writeWindowsHotwordsFile(file, content) {
         "-EncodedCommand",
         Buffer.from(WINDOWS_HOTWORDS_SCRIPT, "utf16le").toString("base64"),
       ],
-      { windowsHide: true, timeout: 10000, env: { ...process.env, OW_HOTWORDS_FILE: file } },
+      { windowsHide: true, timeout: 10000, env: windowsPowerShellEnv({ OW_HOTWORDS_FILE: file }) },
       (error) =>
         error ? reject(new Error("Could not create private Windows hotwords file")) : resolve()
     );

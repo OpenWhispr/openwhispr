@@ -3,6 +3,7 @@ const path = require("path");
 const fs = require("fs");
 const debugLogger = require("./debugLogger");
 const { killProcess } = require("../utils/process");
+const { windowsPowerShellEnv } = require("./windowsPowerShell");
 
 // spawnSync capped a child's output at 1 MB and killed anything past it. Keep
 // that bound: these helpers emit a few KB, and an unbounded buffer would let a
@@ -20,11 +21,15 @@ const MAX_OUTPUT_BYTES = 1024 * 1024;
 // spawn parks the Electron main thread in a nested libuv loop until the
 // child's stdio pipes close, which froze hotkeys, IPC and the dictation
 // window mid-recording (#2073).
-function spawnAsync(cmd, args, { timeout = 3000 } = {}) {
+function spawnAsync(cmd, args, { timeout = 3000, env } = {}) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      child = spawn(cmd, args, {
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+        ...(env ? { env } : {}),
+      });
     } catch (err) {
       resolve({ status: null, stdout: "", stderr: String(err?.message || err), timedOut: false });
       return;
@@ -672,7 +677,7 @@ try {
         "-Command",
         "Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class KB { [DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, int dwFlags, int dwExtraInfo); }'; [KB]::keybd_event(0xB3, 0, 1, 0); [KB]::keybd_event(0xB3, 0, 3, 0)",
       ],
-      { timeout: 5000 }
+      { timeout: 5000, env: windowsPowerShellEnv() }
     );
     return result.status === 0;
   }
@@ -685,7 +690,7 @@ try {
     const result = await spawnAsync(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-Command", this._gsmtcPauseScript()],
-      { timeout: 5000 }
+      { timeout: 5000, env: windowsPowerShellEnv() }
     );
 
     if (result.status === 0) {
@@ -734,7 +739,7 @@ try {
       const result = await spawnAsync(
         "powershell.exe",
         ["-NoProfile", "-NonInteractive", "-Command", this._gsmtcResumeScript(apps)],
-        { timeout: 5000 }
+        { timeout: 5000, env: windowsPowerShellEnv() }
       );
 
       if (result.status === 0) {

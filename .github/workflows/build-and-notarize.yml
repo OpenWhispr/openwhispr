@@ -301,8 +301,8 @@ jobs:
           test/helpers/parakeetWsStartup.test.js
 
       - name: Verify the PowerShell zip extraction fallback
-        # Windows PowerShell, so powershell.exe inherits a 5.1 module path, as for the user.
-        shell: powershell
+        # PowerShell 7 sets a 7.x PSModulePath, proving extractZipWindows isolates 5.1 from it.
+        shell: pwsh
         run: >-
           node --import tsx --test --test-name-pattern="PowerShell fallback (extracts|rejects)"
           test/helpers/extractArchive.test.js
