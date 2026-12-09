@@ -605,6 +605,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "meeting-diarization-complete",
     (callback) => (_event, data) => callback(data)
   ),
+  onMeetingDiarizationProgress: registerListener(
+    "meeting-diarization-progress",
+    (callback) => (_event, data) => callback(data)
+  ),
+  getPendingDiarizationJobs: () => ipcRenderer.invoke("get-pending-diarization-jobs"),
 
   // Speaker name mapping
   getSpeakerMappings: (noteId) => ipcRenderer.invoke("get-speaker-mappings", noteId),

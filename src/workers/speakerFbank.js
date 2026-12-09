@@ -41,21 +41,28 @@ function getMelFilterbank() {
     binMel[k] = hzToMel((k * FBANK_SAMPLE_RATE) / FBANK_FFT_SIZE);
   }
 
+  // Store only the non-zero contiguous support [start, end) for each triangular filter.
+  // Mathematically identical to multiplying across all 257 bins, ~50x fewer flops.
   _melFilterbank = new Array(FBANK_NUM_MELS);
   for (let m = 0; m < FBANK_NUM_MELS; m++) {
     const leftMel = melLow + m * melDelta;
     const centerMel = melLow + (m + 1) * melDelta;
     const rightMel = melLow + (m + 2) * melDelta;
-    const filter = new Float32Array(numBins);
+    let start = numBins;
+    let end = 0;
+    const dense = new Float32Array(numBins);
     for (let k = 0; k < numBins; k++) {
       const mel = binMel[k];
       if (mel <= leftMel || mel >= rightMel) continue;
-      filter[k] =
+      dense[k] =
         mel <= centerMel
           ? (mel - leftMel) / (centerMel - leftMel)
           : (rightMel - mel) / (rightMel - centerMel);
+      if (k < start) start = k;
+      if (k + 1 > end) end = k + 1;
     }
-    _melFilterbank[m] = filter;
+    const weights = start < end ? dense.slice(start, end) : new Float32Array(0);
+    _melFilterbank[m] = { start: start < end ? start : 0, end, weights };
   }
 
   return _melFilterbank;
@@ -72,53 +79,82 @@ function getPoveyWindow() {
   return _poveyWindow;
 }
 
-function realFFT(frame) {
+let _fftTables = null;
+function getFftTables() {
+  if (_fftTables) return _fftTables;
   const n = FBANK_FFT_SIZE;
-  const re = new Float64Array(n);
-  const im = new Float64Array(n);
-  for (let i = 0; i < frame.length && i < n; i++) re[i] = frame[i];
-
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    while (j & bit) {
-      j ^= bit;
-      bit >>= 1;
+  const bitRev = new Uint16Array(n);
+  for (let i = 0; i < n; i++) {
+    let x = i;
+    let rev = 0;
+    for (let b = 1; b < n; b <<= 1) {
+      rev = (rev << 1) | (x & 1);
+      x >>= 1;
     }
-    j ^= bit;
-    if (i < j) {
-      [re[i], re[j]] = [re[j], re[i]];
-    }
+    bitRev[i] = rev;
   }
 
+  const stages = [];
   for (let len = 2; len <= n; len <<= 1) {
+    const half = len >> 1;
+    const twRe = new Float64Array(half);
+    const twIm = new Float64Array(half);
     const angle = (-2 * Math.PI) / len;
-    const wRe = Math.cos(angle);
-    const wIm = Math.sin(angle);
+    for (let j = 0; j < half; j++) {
+      twRe[j] = Math.cos(angle * j);
+      twIm[j] = Math.sin(angle * j);
+    }
+    stages.push({ len, half, twRe, twIm });
+  }
+
+  _fftTables = {
+    bitRev,
+    stages,
+    re: new Float64Array(n),
+    im: new Float64Array(n),
+    power: new Float32Array(n / 2 + 1),
+  };
+  return _fftTables;
+}
+
+function realFFTInto(frame, tables) {
+  const n = FBANK_FFT_SIZE;
+  const { bitRev, stages, re, im, power } = tables;
+  const frameLen = frame.length < n ? frame.length : n;
+
+  re.fill(0);
+  im.fill(0);
+  for (let i = 0; i < frameLen; i++) {
+    re[bitRev[i]] = frame[i];
+  }
+
+  for (let s = 0; s < stages.length; s++) {
+    const { len, half, twRe, twIm } = stages[s];
     for (let i = 0; i < n; i += len) {
-      let curRe = 1;
-      let curIm = 0;
-      for (let j = 0; j < len / 2; j++) {
-        const uRe = re[i + j];
-        const uIm = im[i + j];
-        const vRe = re[i + j + len / 2] * curRe - im[i + j + len / 2] * curIm;
-        const vIm = re[i + j + len / 2] * curIm + im[i + j + len / 2] * curRe;
-        re[i + j] = uRe + vRe;
-        im[i + j] = uIm + vIm;
-        re[i + j + len / 2] = uRe - vRe;
-        im[i + j + len / 2] = uIm - vIm;
-        const tmpRe = curRe * wRe - curIm * wIm;
-        curIm = curRe * wIm + curIm * wRe;
-        curRe = tmpRe;
+      for (let j = 0; j < half; j++) {
+        const idx1 = i + j;
+        const idx2 = idx1 + half;
+        const curRe = twRe[j];
+        const curIm = twIm[j];
+        const r2 = re[idx2];
+        const i2 = im[idx2];
+        const vRe = r2 * curRe - i2 * curIm;
+        const vIm = r2 * curIm + i2 * curRe;
+        const uRe = re[idx1];
+        const uIm = im[idx1];
+        re[idx1] = uRe + vRe;
+        im[idx1] = uIm + vIm;
+        re[idx2] = uRe - vRe;
+        im[idx2] = uIm - vIm;
       }
     }
   }
 
   const numBins = n / 2 + 1;
-  const powerSpectrum = new Float32Array(numBins);
   for (let i = 0; i < numBins; i++) {
-    powerSpectrum[i] = re[i] * re[i] + im[i] * im[i];
+    power[i] = re[i] * re[i] + im[i] * im[i];
   }
-  return powerSpectrum;
+  return power;
 }
 
 function computeFbank(samples) {
@@ -130,6 +166,7 @@ function computeFbank(samples) {
 
   const window = getPoveyWindow();
   const melBank = getMelFilterbank();
+  const fftTables = getFftTables();
   const features = new Float32Array(numFrames * FBANK_NUM_MELS);
   const frame = new Float32Array(FBANK_FRAME_LENGTH);
 
@@ -152,14 +189,15 @@ function computeFbank(samples) {
 
     for (let i = 0; i < FBANK_FRAME_LENGTH; i++) frame[i] *= window[i];
 
-    const power = realFFT(frame);
+    const power = realFFTInto(frame, fftTables);
+    const frameOffset = f * FBANK_NUM_MELS;
     for (let m = 0; m < FBANK_NUM_MELS; m++) {
+      const { start: kStart, end: kEnd, weights } = melBank[m];
       let energy = 0;
-      const filter = melBank[m];
-      for (let k = 0; k < power.length; k++) {
-        energy += filter[k] * power[k];
+      for (let k = kStart, wi = 0; k < kEnd; k++, wi++) {
+        energy += weights[wi] * power[k];
       }
-      features[f * FBANK_NUM_MELS + m] = Math.log(Math.max(energy, FBANK_ENERGY_FLOOR));
+      features[frameOffset + m] = Math.log(Math.max(energy, FBANK_ENERGY_FLOOR));
     }
   }
 

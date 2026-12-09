@@ -1,9 +1,11 @@
 const fs = require("fs");
 const fsPromises = require("fs").promises;
+const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
 const { pipeline } = require("node:stream/promises");
 const debugLogger = require("./debugLogger");
+const onnxOfflineDiarizer = require("./onnxOfflineDiarizer");
 const { runSystemTar } = require("./systemTar");
 const { removeExtractDir, resetExtractDir } = require("./extractDirReset");
 const { downloadFile, createDownloadSignal, checkDiskSpace } = require("./downloadUtils");
@@ -117,6 +119,14 @@ class DiarizationManager {
     const segPath = this._resolveModelPath(SEGMENTATION_ONNX);
     const embPath = this._resolveModelPath(EMBEDDING_ONNX);
     return fs.existsSync(segPath) && fs.existsSync(embPath);
+  }
+
+  getSegmentationModelPath() {
+    return this._resolveModelPath(SEGMENTATION_ONNX);
+  }
+
+  isSegmentationModelDownloaded() {
+    return fs.existsSync(this.getSegmentationModelPath());
   }
 
   getVadModelPath() {
@@ -305,16 +315,20 @@ class DiarizationManager {
     return { success: false, error: "No active download to cancel" };
   }
 
+  getOptimalThreadCount() {
+    const cpus = os.cpus()?.length || 4;
+    return Math.min(4, Math.max(2, Math.floor(cpus / 2)));
+  }
+
   async diarize(wavPath, options = {}) {
-    const { threshold = DEFAULT_CLUSTER_THRESHOLD, signal = null } = options;
+    const {
+      threshold = DEFAULT_CLUSTER_THRESHOLD,
+      signal = null,
+      onProgress = null,
+      preferOnnx = true,
+    } = options;
 
     if (signal?.aborted) return [];
-
-    const binaryPath = this.getBinaryPath();
-    if (!binaryPath) {
-      debugLogger.warn("Diarization binary not found");
-      return [];
-    }
 
     if (!this.isModelDownloaded()) {
       debugLogger.warn("Diarization models not downloaded");
@@ -329,9 +343,50 @@ class DiarizationManager {
     const segPath = this._resolveModelPath(SEGMENTATION_ONNX);
     const embPath = this._resolveModelPath(EMBEDDING_ONNX);
 
+    // Prefer GPU-accelerated (or batched CPU) ONNX offline diarizer when available.
+    if (preferOnnx && onnxOfflineDiarizer.isAvailable()) {
+      try {
+        const result = await onnxOfflineDiarizer.diarizeWavWithOnnx(wavPath, {
+          threshold,
+          segModelPath: segPath,
+          signal,
+          onProgress,
+        });
+        if (signal?.aborted) return [];
+        if (Array.isArray(result?.segments) && result.segments.length > 0) {
+          Object.defineProperty(result.segments, "centroids", {
+            value: result.centroids || new Map(),
+            enumerable: false,
+          });
+          Object.defineProperty(result.segments, "cannotLinkPairs", {
+            value: result.cannotLinkPairs || new Set(),
+            enumerable: false,
+          });
+          Object.defineProperty(result.segments, "provider", {
+            value: result.provider || "cpu",
+            enumerable: false,
+          });
+          return result.segments;
+        }
+      } catch (error) {
+        debugLogger.warn("ONNX offline diarizer failed — falling back to sherpa-onnx-diarize", {
+          error: error.message,
+        });
+      }
+    }
+
+    const binaryPath = this.getBinaryPath();
+    if (!binaryPath) {
+      debugLogger.warn("Diarization binary not found");
+      return [];
+    }
+
+    const numThreads = this.getOptimalThreadCount();
     const args = [
       `--segmentation.pyannote-model=${segPath}`,
+      `--segmentation.num-threads=${numThreads}`,
       `--embedding.model=${embPath}`,
+      `--embedding.num-threads=${numThreads}`,
       // Clustering always picks the count: a forced one splits short utterances
       // from long ones instead of one voice from another (#2021).
       "--clustering.num-clusters=-1",
@@ -341,11 +396,13 @@ class DiarizationManager {
       wavPath,
     ];
 
-    debugLogger.info("Starting diarization", {
+    debugLogger.info("Starting diarization (sherpa-onnx fallback)", {
       binaryPath,
+      numThreads,
       threshold,
       wavPath,
     });
+    onProgress?.({ stage: "segmenting", percent: 5 });
 
     // Scale with the recording length, but never below the 60-minute floor.
     let timeoutMs = DIARIZATION_TIMEOUT_MS;
@@ -418,6 +475,7 @@ class DiarizationManager {
         }
 
         const segments = this._parseOutput(stdout);
+        onProgress?.({ stage: "clustering", percent: 100 });
         debugLogger.info("Diarization complete", { segmentCount: segments.length });
         resolve(segments);
       });

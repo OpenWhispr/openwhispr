@@ -356,6 +356,7 @@ const {
   isTransientMeetingConnectionError,
 } = require("./meetingConnectionStartup");
 const liveSpeakerIdentifier = require("./liveSpeakerIdentifier");
+const { DiarizationJobStore, DiarizationJobQueue } = require("./diarizationJobStore");
 const { supportsLiveSpeakerIdentification } = require("./liveSpeakerIdPolicy");
 const { resolveLiveSpeakerLimit, autoDisplayCount } = require("./liveSpeakerLimit");
 const {
@@ -379,7 +380,20 @@ const {
   partitionOverlappingPendingMicFinals,
 } = require("./meetingMicHoldback");
 const { fragmentFilterLanguages, isWrongScriptFragment } = require("./meetingFragmentFilter");
-const { localBufferEntry, describeLocalChunk } = require("./meetingLocalChunk");
+const {
+  MIN_BOUNDARY_CHUNK_MS,
+  MIN_SPEAKER_CHANGE_CHUNK_MS,
+  MAX_LOCAL_CHUNK_MS,
+  HARD_MAX_LOCAL_CHUNK_MS,
+  LOCAL_CHUNK_POLL_MS,
+  bufferedDurationMs,
+  entriesHaveAudibleAudio,
+  localBufferEntry,
+  describeLocalChunk,
+  splitLocalBuffersAtTime,
+  findQuietSplitPointMs,
+  coalesceLocalChunkQueue,
+} = require("./meetingLocalChunk");
 const {
   computeChunkStats,
   resolveMicChunkAction,
@@ -6788,6 +6802,17 @@ class IPCHandlers {
       return this.diarizationManager.cancelDownload();
     });
 
+    ipcMain.handle("get-pending-diarization-jobs", async () => {
+      try {
+        return {
+          success: true,
+          jobs: this._getDiarizationJobQueue().getPendingSnapshots(),
+        };
+      } catch (error) {
+        return { success: false, jobs: [], error: error.message };
+      }
+    });
+
     // Under `npm run dev` the Vite server dies with Electron, so a relaunched dev
     // instance would have no renderer: just quit there.
     ipcMain.handle("relaunch-app", async (_event, expectedGeneration) => {
@@ -12903,6 +12928,9 @@ class IPCHandlers {
 
     let meetingLocalMode = false;
     let meetingLocalBuffers = { mic: [], system: [] };
+    let meetingLocalChunkQueue = [];
+    let meetingLocalBufferAgeMs = { mic: 0, system: 0 };
+    let meetingLiveLastSpeakerId = null;
     let meetingLocalTimer = null;
     let meetingLocalWin = null;
     let meetingLocalTranscript = "";
@@ -13358,10 +13386,31 @@ class IPCHandlers {
 
             win.webContents.send("meeting-speaker-identified", enrichedIdentification);
 
+            meetingLiveLastSpeakerId = identification.speakerId || meetingLiveLastSpeakerId;
             applyLiveIdentificationToRows(enrichedIdentification);
             this._syncAutoSpeakerDisplayCount();
           },
           {
+            onSpeakerBoundary: (boundary) => {
+              if (!meetingLocalMode || meetingLiveSpeakerStartedAt == null) return;
+              if (!boundary || !Number.isFinite(boundary.boundarySec)) return;
+              const clock = meetingClockByPcm.get(meetingDiarizationStream);
+              const captureStart = clock?.firstSampleAt ?? meetingLiveSpeakerStartedAt;
+              const boundaryMs = boundary.boundarySec * 1000;
+              const boundaryTimeMs = Math.max(
+                captureStart,
+                captureStart + (clock?.elapsedMs(boundaryMs) ?? boundaryMs)
+              );
+              const prevSpeakerId = boundary.prevSpeakerId ?? meetingLiveLastSpeakerId;
+              if (boundary.reason === "speaker_change") {
+                meetingLiveLastSpeakerId = boundary.speakerId || null;
+              } else if (boundary.speakerId) {
+                meetingLiveLastSpeakerId = boundary.speakerId;
+              }
+              sliceAndEnqueueSystemBuffer(boundaryTimeMs, prevSpeakerId, {
+                boundarySplit: boundary.reason === "speaker_change",
+              });
+            },
             getSpeakerProfiles: getLiveSpeakerProfiles,
             ...resolveSessionSpeakerLimit(),
             enabled: true,
@@ -13400,16 +13449,24 @@ class IPCHandlers {
       return started;
     };
 
-    const transcribeLocalMeetingChunk = async (source) => {
+    const transcribeLocalMeetingChunk = async (
+      source,
+      prebuiltChunk = null,
+      prebuiltEntries = null
+    ) => {
       if (this._meetingAdmission?.activeRefusal()) return;
-      const entries = meetingLocalBuffers[source];
-      const chunk = describeLocalChunk(entries);
+      const entries = prebuiltEntries || meetingLocalBuffers[source];
+      const chunk = prebuiltChunk || describeLocalChunk(entries);
       if (!chunk) return;
+      const retryEntries =
+        entries && entries.length > 0 ? entries : [{ buffer: chunk.pcm, startAt: chunk.startAt }];
       const lease = this._activeLocalMeetingLease;
       const selfHosted = meetingLocalProvider === "self-hosted" ? meetingSelfHostedConfig : null;
 
       const pcm24k = chunk.pcm;
-      meetingLocalBuffers[source] = [];
+      if (!prebuiltChunk) {
+        meetingLocalBuffers[source] = [];
+      }
 
       const pcm16k = downsample24kTo16k(pcm24k);
 
@@ -13435,6 +13492,21 @@ class IPCHandlers {
           }
         );
         return;
+      }
+
+      // Pre-ASR mic bleed gate: drop confirmed render-bleed chunks before invoking
+      // local/self-hosted ASR, cutting decode load when system audio bleeds into mic.
+      let micSuppression = null;
+      if (source === "mic") {
+        micSuppression = shouldSuppressMicTranscriptSegment(chunk.startAt, chunk.endAt);
+        if (micSuppression?.suppress) {
+          debugLogger.debug("Pre-ASR skipping contaminated local mic chunk", {
+            reason: micSuppression.reason,
+            averageCorrelation: micSuppression.averageCorrelation?.toFixed(3),
+            averageResidual: micSuppression.averageResidual?.toFixed(3),
+          });
+          return;
+        }
       }
 
       const transcribeChunk = async () => {
@@ -13500,34 +13572,23 @@ class IPCHandlers {
             debugLogger.debug("Dropping wrong-script local meeting fragment", { source });
             return;
           }
-          let micSuppression = null;
           if (source === "mic") {
-            micSuppression = shouldSuppressMicTranscriptSegment(chunk.startAt, chunk.endAt);
             debugLogger.debug("Local meeting transcription candidate", {
               source,
               text: text.slice(0, 80),
-              suppress: micSuppression.suppress,
-              reason: micSuppression.reason,
-              hasBleedEvidence: micSuppression.hasBleedEvidence,
-              likelyRenderBleed: micSuppression.likelyRenderBleed,
-              averageCorrelation: micSuppression.averageCorrelation?.toFixed(3),
-              averageResidual: micSuppression.averageResidual?.toFixed(3),
+              suppress: micSuppression?.suppress,
+              reason: micSuppression?.reason,
+              hasBleedEvidence: micSuppression?.hasBleedEvidence,
+              likelyRenderBleed: micSuppression?.likelyRenderBleed,
+              averageCorrelation: micSuppression?.averageCorrelation?.toFixed(3),
+              averageResidual: micSuppression?.averageResidual?.toFixed(3),
             });
-            if (micSuppression.suppress) {
-              debugLogger.debug("Suppressing contaminated local mic segment", {
-                reason: micSuppression.reason,
-                averageCorrelation: micSuppression.averageCorrelation?.toFixed(3),
-                averageResidual: micSuppression.averageResidual?.toFixed(3),
-                text: text.slice(0, 80),
-              });
-              return;
-            }
 
             if (shouldSkipDuplicateMicSegment(text, chunk.speechStartAt, micSuppression)) {
               debugLogger.debug("Skipping duplicate local mic segment that matches system audio", {
                 text: text.slice(0, 80),
-                averageCorrelation: micSuppression.averageCorrelation?.toFixed(3),
-                averageResidual: micSuppression.averageResidual?.toFixed(3),
+                averageCorrelation: micSuppression?.averageCorrelation?.toFixed(3),
+                averageResidual: micSuppression?.averageResidual?.toFixed(3),
               });
               return;
             }
@@ -13627,7 +13688,7 @@ class IPCHandlers {
           // A server that stalls or restarts gets this audio once more, with the next chunk.
           if (isTransientSelfHostedMeetingError(error) && selfHosted === meetingSelfHostedConfig) {
             meetingLocalBuffers[source] = requeueSelfHostedEntries(
-              entries,
+              retryEntries,
               meetingLocalBuffers[source],
               selfHosted.retried
             );
@@ -13646,25 +13707,253 @@ class IPCHandlers {
       }
     };
 
-    const oldestPendingLocalSystemAudio = () =>
-      decodingSystemAudioStart ?? meetingLocalBuffers.system[0]?.startAt;
+    const oldestPendingLocalSystemAudio = () => {
+      let oldest = decodingSystemAudioStart;
+      for (const item of meetingLocalChunkQueue) {
+        const itemStart = item.chunk?.startAt ?? item.startAt ?? null;
+        if (item.source === "system" && itemStart != null) {
+          oldest = oldest == null ? itemStart : Math.min(oldest, itemStart);
+        }
+      }
+      const bufferedStart = meetingLocalBuffers.system[0]?.startAt ?? null;
+      if (bufferedStart != null) {
+        oldest = oldest == null ? bufferedStart : Math.min(oldest, bufferedStart);
+      }
+      return oldest;
+    };
 
-    const transcribeAllLocalBuffers = () => {
+    const drainLocalChunkQueue = () => {
       if (this._audioFeaturePolicy.activeFailure("meeting")) return Promise.resolve();
       if (meetingLocalTranscribePromise) return meetingLocalTranscribePromise;
       meetingLocalTranscribePromise = (async () => {
         try {
-          decodingSystemAudioStart = meetingLocalBuffers.system[0]?.startAt ?? null;
-          await transcribeLocalMeetingChunk("system");
-          decodingSystemAudioStart = null;
-          if (!this._audioFeaturePolicy.activeFailure("meeting"))
-            await transcribeLocalMeetingChunk("mic");
+          while (
+            meetingLocalChunkQueue.length > 0 &&
+            !this._audioFeaturePolicy.activeFailure("meeting") &&
+            !this._meetingAdmission?.activeRefusal()
+          ) {
+            const next = meetingLocalChunkQueue.shift();
+            if (!next) continue;
+            decodingSystemAudioStart =
+              next.source === "system" ? (next.chunk?.startAt ?? next.startAt ?? null) : null;
+            await transcribeLocalMeetingChunk(
+              next.source,
+              next.chunk ?? null,
+              next.entries ?? null
+            );
+            decodingSystemAudioStart = null;
+          }
         } finally {
           decodingSystemAudioStart = null;
           meetingLocalTranscribePromise = null;
         }
       })();
       return meetingLocalTranscribePromise;
+    };
+
+    const enqueueLocalChunk = (
+      source,
+      chunk,
+      { speakerId = null, boundarySplit = false, entries = null } = {}
+    ) => {
+      if (!chunk) return;
+      meetingLocalChunkQueue.push({
+        source,
+        chunk,
+        speakerId,
+        boundarySplit,
+        ...(entries ? { entries } : {}),
+      });
+      meetingLocalChunkQueue = coalesceLocalChunkQueue(meetingLocalChunkQueue, { maxDepth: 4 });
+      void drainLocalChunkQueue();
+    };
+
+    const getLiveSettledHorizonMs = () => {
+      if (
+        !meetingLiveSpeakerActive ||
+        typeof meetingLiveSpeakerStartedAt === "undefined" ||
+        meetingLiveSpeakerStartedAt == null ||
+        typeof liveSpeakerIdentifier === "undefined"
+      ) {
+        return null;
+      }
+      const settledSec = liveSpeakerIdentifier?.getSettledTimeSec?.();
+      if (!Number.isFinite(settledSec) || settledSec <= 0) return null;
+      const clock =
+        typeof meetingClockByPcm !== "undefined" && typeof meetingDiarizationStream !== "undefined"
+          ? meetingClockByPcm.get(meetingDiarizationStream)
+          : null;
+      const captureStart = clock?.firstSampleAt ?? meetingLiveSpeakerStartedAt;
+      const settledMs = settledSec * 1000;
+      return Math.max(captureStart, captureStart + (clock?.elapsedMs(settledMs) ?? settledMs));
+    };
+
+    const sliceAndEnqueueSystemBuffer = (
+      splitAtMs,
+      speakerId = null,
+      { boundarySplit = false } = {}
+    ) => {
+      if (!meetingLocalBuffers.system.length) return false;
+      const { before, after } = splitLocalBuffersAtTime(meetingLocalBuffers.system, splitAtMs);
+      const beforeMs = bufferedDurationMs(before);
+      const minChunkMs = boundarySplit ? MIN_SPEAKER_CHANGE_CHUNK_MS : MIN_BOUNDARY_CHUNK_MS;
+      if (beforeMs < minChunkMs) {
+        // Trim leading silence ahead of a speaker change so the new speaker's
+        // chunk starts cleanly at the boundary without dragging dead air.
+        if (boundarySplit && before.length > 0 && !entriesHaveAudibleAudio(before)) {
+          meetingLocalBuffers.system = after;
+          meetingLocalBufferAgeMs.system = Math.round(bufferedDurationMs(after));
+        }
+        return false;
+      }
+      meetingLocalBuffers.system = after;
+      meetingLocalBufferAgeMs.system = Math.round(bufferedDurationMs(after));
+      const chunk = describeLocalChunk(before);
+      enqueueLocalChunk("system", chunk, { speakerId, boundarySplit, entries: before });
+      return true;
+    };
+
+    const pollLocalMeetingBuffers = () => {
+      if (this._audioFeaturePolicy.activeFailure("meeting")) return;
+
+      if (meetingLocalBuffers.system.length > 0) {
+        meetingLocalBufferAgeMs.system += LOCAL_CHUNK_POLL_MS;
+        const systemDurationMs = bufferedDurationMs(meetingLocalBuffers.system);
+        const settledHorizonMs = getLiveSettledHorizonMs();
+
+        if (settledHorizonMs != null) {
+          // Only flush audio Pyannote has already settled so a new speaker's opening
+          // sentence in the unsettled tail is never swallowed into the previous bubble.
+          const { before: settledBefore } = splitLocalBuffersAtTime(
+            meetingLocalBuffers.system,
+            settledHorizonMs
+          );
+          const settledDurationMs = bufferedDurationMs(settledBefore);
+          if (settledDurationMs >= LOCAL_MEETING_CHUNK_INTERVAL_MS) {
+            const splitAtMs =
+              findQuietSplitPointMs(meetingLocalBuffers.system, {
+                minChunkMs: MIN_BOUNDARY_CHUNK_MS,
+                maxSplitMs: settledHorizonMs,
+              }) ?? settledHorizonMs;
+            if (sliceAndEnqueueSystemBuffer(splitAtMs, meetingLiveLastSpeakerId)) {
+              // Sliced cleanly inside Pyannote-settled audio; unsettled tail stays buffered.
+            } else {
+              sliceAndEnqueueSystemBuffer(settledHorizonMs, meetingLiveLastSpeakerId);
+            }
+          } else if (
+            systemDurationMs >= HARD_MAX_LOCAL_CHUNK_MS ||
+            meetingLocalBufferAgeMs.system >= HARD_MAX_LOCAL_CHUNK_MS
+          ) {
+            const splitAtMs =
+              systemDurationMs >= MIN_BOUNDARY_CHUNK_MS + 1000
+                ? findQuietSplitPointMs(meetingLocalBuffers.system, {
+                    minChunkMs: MIN_BOUNDARY_CHUNK_MS,
+                  })
+                : null;
+            if (
+              splitAtMs != null &&
+              sliceAndEnqueueSystemBuffer(splitAtMs, meetingLiveLastSpeakerId)
+            ) {
+              // Hard safety cap slice.
+            } else {
+              const entries = meetingLocalBuffers.system;
+              const chunk = describeLocalChunk(entries);
+              meetingLocalBuffers.system = [];
+              meetingLocalBufferAgeMs.system = 0;
+              enqueueLocalChunk("system", chunk, {
+                speakerId: meetingLiveLastSpeakerId,
+                entries,
+              });
+            }
+          }
+        } else {
+          const systemCapMs = meetingLiveSpeakerActive
+            ? MAX_LOCAL_CHUNK_MS
+            : LOCAL_MEETING_CHUNK_INTERVAL_MS;
+          if (systemDurationMs >= systemCapMs || meetingLocalBufferAgeMs.system >= systemCapMs) {
+            const splitAtMs =
+              meetingLiveSpeakerActive && systemDurationMs >= MIN_BOUNDARY_CHUNK_MS + 1000
+                ? findQuietSplitPointMs(meetingLocalBuffers.system, {
+                    minChunkMs: MIN_BOUNDARY_CHUNK_MS,
+                  })
+                : null;
+            if (
+              splitAtMs != null &&
+              sliceAndEnqueueSystemBuffer(splitAtMs, meetingLiveLastSpeakerId)
+            ) {
+              // Sliced cleanly at quietest trailing frame.
+            } else {
+              const entries = meetingLocalBuffers.system;
+              const chunk = describeLocalChunk(entries);
+              meetingLocalBuffers.system = [];
+              meetingLocalBufferAgeMs.system = 0;
+              enqueueLocalChunk("system", chunk, {
+                speakerId: meetingLiveLastSpeakerId,
+                entries,
+              });
+            }
+          }
+        }
+      } else {
+        meetingLocalBufferAgeMs.system = 0;
+      }
+
+      if (meetingLocalBuffers.mic.length > 0) {
+        meetingLocalBufferAgeMs.mic += LOCAL_CHUNK_POLL_MS;
+        const micDurationMs = bufferedDurationMs(meetingLocalBuffers.mic);
+        if (
+          micDurationMs >= LOCAL_MEETING_CHUNK_INTERVAL_MS ||
+          meetingLocalBufferAgeMs.mic >= LOCAL_MEETING_CHUNK_INTERVAL_MS
+        ) {
+          const entries = meetingLocalBuffers.mic;
+          const chunk = describeLocalChunk(entries);
+          meetingLocalBuffers.mic = [];
+          meetingLocalBufferAgeMs.mic = 0;
+          enqueueLocalChunk("mic", chunk, { speakerId: null, entries });
+        }
+      } else {
+        meetingLocalBufferAgeMs.mic = 0;
+      }
+    };
+
+    const transcribeAllLocalBuffers = () => {
+      if (this._audioFeaturePolicy.activeFailure("meeting")) return Promise.resolve();
+      const systemEntries = meetingLocalBuffers.system;
+      const systemStartAt = systemEntries[0]?.startAt ?? null;
+      const systemChunk =
+        systemEntries.length > 0 && systemEntries[0]?.buffer
+          ? describeLocalChunk(systemEntries)
+          : null;
+      if (systemChunk) {
+        meetingLocalBuffers.system = [];
+      }
+      meetingLocalBufferAgeMs.system = 0;
+      meetingLocalChunkQueue.push({
+        source: "system",
+        chunk: systemChunk,
+        entries: systemChunk ? systemEntries : null,
+        startAt: systemChunk?.startAt ?? systemStartAt,
+        speakerId: meetingLiveLastSpeakerId,
+        boundarySplit: false,
+      });
+
+      const micEntries = meetingLocalBuffers.mic;
+      const micChunk =
+        micEntries.length > 0 && micEntries[0]?.buffer ? describeLocalChunk(micEntries) : null;
+      if (micChunk) {
+        meetingLocalBuffers.mic = [];
+      }
+      meetingLocalBufferAgeMs.mic = 0;
+      meetingLocalChunkQueue.push({
+        source: "mic",
+        chunk: micChunk,
+        entries: micChunk ? micEntries : null,
+        startAt: micChunk?.startAt ?? null,
+        speakerId: null,
+        boundarySplit: false,
+      });
+
+      return drainLocalChunkQueue();
     };
 
     const settleLocalMeetingTranscription = async () => {
@@ -13708,6 +13997,9 @@ class IPCHandlers {
       this._activeMeetingNoteId = null;
       meetingLocalMode = false;
       meetingLocalBuffers = { mic: [], system: [] };
+      meetingLocalChunkQueue = [];
+      meetingLocalBufferAgeMs = { mic: 0, system: 0 };
+      meetingLiveLastSpeakerId = null;
       if (meetingDiarizationStream) {
         void discardMeetingPcm(meetingDiarizationStream);
         meetingDiarizationStream = null;
@@ -14638,9 +14930,12 @@ class IPCHandlers {
           await startMeetingAec(systemAudioMode);
           if (isSelfHostedMeeting) assertMeetingProductAllowed(options);
 
+          meetingLocalChunkQueue = [];
+          meetingLocalBufferAgeMs = { mic: 0, system: 0 };
+          meetingLiveLastSpeakerId = null;
           meetingLocalTimer = setInterval(() => {
-            transcribeAllLocalBuffers();
-          }, LOCAL_MEETING_CHUNK_INTERVAL_MS);
+            pollLocalMeetingBuffers();
+          }, LOCAL_CHUNK_POLL_MS);
 
           ({ systemAudioMode, systemAudioStrategy } = await startMeetingSystemAudio(
             event,
@@ -19804,7 +20099,8 @@ class IPCHandlers {
     diarizedSource = "system",
     speakerIndexBase = 0,
     retractedSegments = [],
-    captureClock = null
+    captureClock = null,
+    resumedJob = null
   ) {
     const startMs =
       (Number.isFinite(audioStartedAt) && audioStartedAt) ||
@@ -19833,22 +20129,30 @@ class IPCHandlers {
       ...transcriptSegments.filter((_, index) => isEchoDuplicate(index)),
     ].map(({ text, source, timestamp }) => ({ text, source, timestamp }));
     const send = (payload) => {
-      if (win && !win.isDestroyed()) {
-        win.webContents.send("meeting-diarization-complete", {
-          sessionId,
-          noteId,
-          ...payload,
-          segments: payload.segments.map(
-            ({
-              timestampIsSpeechStart: _timestampIsSpeechStart,
-              endTimestamp: _endTimestamp,
-              systemSpeaking: _systemSpeaking,
-              ...segment
-            }) => segment
-          ),
-          removedSegments,
-        });
+      const eventPayload = {
+        sessionId,
+        noteId,
+        ...payload,
+        segments: payload.segments.map(
+          ({
+            timestampIsSpeechStart: _timestampIsSpeechStart,
+            endTimestamp: _endTimestamp,
+            systemSpeaking: _systemSpeaking,
+            ...segment
+          }) => segment
+        ),
+        removedSegments,
+      };
+      const deliveredToPrimary = Boolean(win && !win.isDestroyed());
+      if (deliveredToPrimary) {
+        win.webContents.send("meeting-diarization-complete", eventPayload);
       }
+      for (const bw of BrowserWindow.getAllWindows()) {
+        if (!bw.isDestroyed() && bw !== win) {
+          bw.webContents.send("meeting-diarization-complete", eventPayload);
+        }
+      }
+      return deliveredToPrimary;
     };
     // Raw rows, sent when there is no diarization to merge.
     const sendUndiarized = () =>
@@ -19882,11 +20186,21 @@ class IPCHandlers {
       });
     }
 
-    (async () => {
+    const jobStore = this._getDiarizationJobStore();
+    const jobQueue = this._getDiarizationJobQueue();
+
+    const executeJob = async (persistedJob, { reportProgress }) => {
       let tmpWav = null;
+      const activePcmPath = persistedJob?.pcmPath || rawPcmPath;
       try {
-        tmpWav = await this.diarizationManager.convertRawPcmToWav(rawPcmPath, 24000);
+        if (persistedJob?.jobId) {
+          await jobStore.markAttempt(persistedJob.jobId).catch(() => {});
+        }
+        reportProgress({ stage: "preparing", percent: 2 });
+        tmpWav = await this.diarizationManager.convertRawPcmToWav(activePcmPath, 24000);
         const {
+          VOICE_MERGE_SIMILARITY,
+          ONNX_VOICE_MERGE_SIMILARITY,
           resolveClusterThreshold,
           mergeClustersByVoice,
           dropNegligibleClusters,
@@ -19904,15 +20218,23 @@ class IPCHandlers {
         const durationSeconds = fs.statSync(tmpWav).size / PCM16_MONO_16K_BYTES_PER_SECOND;
         let diarizationSegments = await this.diarizationManager.diarize(tmpWav, {
           threshold: resolveClusterThreshold(durationSeconds),
+          onProgress: ({ stage, percent }) => reportProgress({ stage, percent }),
         });
-        let centroids = new Map();
-        try {
-          centroids = await speakerEmb.extractClusterCentroids(tmpWav, diarizationSegments);
-        } catch (error) {
-          debugLogger.warn("Speaker voices unavailable; clusters are not merged by voice", {
-            error: error.message,
-          });
+
+        // Reuse precomputed ONNX cluster centroids when available to avoid a redundant pass.
+        const usedOnnxOffline =
+          diarizationSegments?.centroids instanceof Map && diarizationSegments.centroids.size > 0;
+        let centroids = usedOnnxOffline ? new Map(diarizationSegments.centroids) : new Map();
+        if (centroids.size === 0) {
+          try {
+            centroids = await speakerEmb.extractClusterCentroids(tmpWav, diarizationSegments);
+          } catch (error) {
+            debugLogger.warn("Speaker voices unavailable; clusters are not merged by voice", {
+              error: error.message,
+            });
+          }
         }
+
         // Voices were only measured on the remote side (#2641). On the mic track a
         // merge could fold the other person into the user, and one cluster there
         // labels every line "you".
@@ -19925,7 +20247,13 @@ class IPCHandlers {
             diarizationSegments,
             centroids,
             similarity,
-            countedVoices
+            countedVoices,
+            diarizationSegments?.cannotLinkPairs,
+            {
+              minMergeSimilarity: usedOnnxOffline
+                ? ONNX_VOICE_MERGE_SIMILARITY
+                : VOICE_MERGE_SIMILARITY,
+            }
           );
         }
         // The count is what tells a quiet participant from a phantom. With none,
@@ -19992,7 +20320,10 @@ class IPCHandlers {
         let speakerEmbeddingsMap = null;
         try {
           if (!micSingleClusterSoftened && speakerEmb.isAvailable() && tmpWav) {
-            const voices = await speakerEmb.extractClusterCentroids(tmpWav, diarizationSegments);
+            const allHavePrecomputed = [...speakerSet].every((spk) => centroids.has(spk));
+            const voices = allHavePrecomputed
+              ? new Map([...speakerSet].map((spk) => [spk, centroids.get(spk)]))
+              : await speakerEmb.extractClusterCentroids(tmpWav, diarizationSegments);
             speakerEmbeddingsMap = {};
             for (const [spk, centroid] of voices) {
               speakerEmbeddingsMap[speakerRenumber.get(spk) || spk] = Array.from(centroid);
@@ -20078,7 +20409,7 @@ class IPCHandlers {
           }
         }
 
-        send({
+        const payload = {
           segments: enrichedSegments,
           speakerEmbeddings: speakerEmbeddingsMap,
           splitLiveSpeakers,
@@ -20089,18 +20420,191 @@ class IPCHandlers {
                 Array.from(namedVoices, ([liveId, match]) => [liveId, match.speaker])
               ),
             }),
-        });
+        };
+
+        const deliveredToPrimary = send(payload);
+        // When the job resumed after app restart or the original note window closed,
+        // persist updated transcript_segments and speaker embeddings straight to SQLite.
+        if (noteId != null && (persistedJob?.resumed || !deliveredToPrimary)) {
+          this._persistBackgroundDiarizationToDb(noteId, payload.segments, speakerEmbeddingsMap);
+        }
+
+        if (persistedJob?.jobId) {
+          await jobStore.removeJob(persistedJob.jobId).catch(() => {});
+        } else {
+          void removeTemporaryAudio(rawPcmPath);
+        }
       } catch (err) {
         debugLogger.warn("Background diarization failed", { error: err.message });
         this._diarizationSpeakerReservations.delete(sessionId);
         // The renderer only applies removedSegments alongside segments, so a
         // failed run falls back to the skip result rather than an empty one.
         sendUndiarized();
+        if (!persistedJob?.jobId) {
+          void removeTemporaryAudio(rawPcmPath);
+        }
       } finally {
-        void removeTemporaryAudio(rawPcmPath);
         if (tmpWav) void removeTemporaryAudio(tmpWav);
       }
+    };
+
+    void (async () => {
+      let persistedJob = resumedJob ? { ...resumedJob, resumed: true } : null;
+      if (!persistedJob && fs.existsSync(rawPcmPath)) {
+        try {
+          persistedJob = await jobStore.createJob(
+            {
+              jobId: sessionId,
+              sessionId,
+              noteId,
+              audioStartedAt,
+              transcriptSegments,
+              liveSpeakerState,
+              sessionConfig,
+              diarizedSource,
+              speakerIndexBase,
+              retractedSegments,
+            },
+            rawPcmPath
+          );
+        } catch (err) {
+          debugLogger.warn("Could not persist pending diarization job; running in-memory", {
+            sessionId,
+            error: err.message,
+          });
+        }
+      }
+
+      const jobDescriptor = persistedJob || {
+        jobId: sessionId,
+        sessionId,
+        noteId,
+        pcmPath: rawPcmPath,
+      };
+      await jobQueue.enqueue(jobDescriptor, (ctx) => executeJob(persistedJob, ctx));
     })();
+  }
+
+  _getDiarizationJobStore() {
+    if (!this._diarizationJobStore) {
+      const baseDir = path.join(app.getPath("userData"), "pending-diarization");
+      this._diarizationJobStore = new DiarizationJobStore(baseDir);
+    }
+    return this._diarizationJobStore;
+  }
+
+  _getDiarizationJobQueue() {
+    if (!this._diarizationJobQueue) {
+      this._diarizationJobQueue = new DiarizationJobQueue({
+        onProgress: (progress) => {
+          for (const bw of BrowserWindow.getAllWindows()) {
+            if (!bw.isDestroyed()) {
+              bw.webContents.send("meeting-diarization-progress", progress);
+            }
+          }
+        },
+      });
+    }
+    return this._diarizationJobQueue;
+  }
+
+  _persistBackgroundDiarizationToDb(noteId, enrichedSegments, speakerEmbeddingsMap) {
+    try {
+      if (!this.databaseManager?.getNote) return;
+      const note = this.databaseManager.getNote(noteId);
+      if (!note || note.deleted_at) return;
+
+      const existingMappings = this.databaseManager.getSpeakerMappings?.(noteId) || [];
+      const mappingBySpeaker = new Map(existingMappings.map((m) => [m.speaker_id, m.display_name]));
+
+      let storedSegments = [];
+      try {
+        storedSegments = note.transcript_segments ? JSON.parse(note.transcript_segments) : [];
+      } catch {
+        storedSegments = [];
+      }
+
+      const enrichedById = new Map();
+      for (const seg of enrichedSegments || []) {
+        if (seg.id) enrichedById.set(seg.id, seg);
+      }
+
+      const updatedSegments = (
+        storedSegments.length > 0 ? storedSegments : enrichedSegments || []
+      ).map((seg, idx) => {
+        const matched = (seg.id && enrichedById.get(seg.id)) || enrichedSegments?.[idx] || null;
+        if (!matched) return seg;
+        const nextSpeaker = matched.speaker ?? seg.speaker;
+        const mappedName = nextSpeaker ? mappingBySpeaker.get(nextSpeaker) : null;
+        return {
+          ...seg,
+          speaker: nextSpeaker,
+          speakerName: mappedName || matched.speakerName || seg.speakerName || undefined,
+          speakerIsPlaceholder: false,
+          ...(matched.suggestedName ? { suggestedName: matched.suggestedName } : {}),
+          ...(matched.suggestedProfileId != null
+            ? { suggestedProfileId: matched.suggestedProfileId }
+            : {}),
+        };
+      });
+
+      this.databaseManager.updateNote(noteId, {
+        transcript_segments: JSON.stringify(updatedSegments),
+      });
+
+      if (speakerEmbeddingsMap && Object.keys(speakerEmbeddingsMap).length > 0) {
+        const buffers = {};
+        for (const [speakerId, values] of Object.entries(speakerEmbeddingsMap)) {
+          if (Array.isArray(values) && values.length > 0) {
+            buffers[speakerId] = Buffer.from(new Float32Array(values).buffer);
+          }
+        }
+        if (Object.keys(buffers).length > 0) {
+          this.databaseManager.saveNoteSpeakerEmbeddings?.(noteId, buffers);
+        }
+      }
+      debugLogger.info("Persisted resumed/background diarization result to SQLite", {
+        noteId,
+        segments: updatedSegments.length,
+      });
+    } catch (error) {
+      debugLogger.warn("Failed to persist background diarization result to SQLite", {
+        noteId,
+        error: error.message,
+      });
+    }
+  }
+
+  async resumePendingDiarizationJobs() {
+    if (!this.diarizationManager?.isAvailable()) return { resumed: 0, pruned: 0 };
+    const jobStore = this._getDiarizationJobStore();
+    const { removed, kept } = await jobStore.pruneStaleJobs();
+    if (kept.length === 0) return { resumed: 0, pruned: removed.length };
+
+    debugLogger.info("Resuming interrupted offline diarization jobs", {
+      count: kept.length,
+      pruned: removed.length,
+    });
+
+    const targetWin = this.windowManager?.controlPanelWindow || null;
+    for (const job of kept) {
+      this._startOrSkipDiarization(
+        job.sessionId,
+        job.pcmPath,
+        job.audioStartedAt,
+        job.transcriptSegments || [],
+        targetWin,
+        job.liveSpeakerState || null,
+        job.sessionConfig || null,
+        job.noteId ?? null,
+        job.diarizedSource || "system",
+        job.speakerIndexBase || 0,
+        job.retractedSegments || [],
+        null,
+        job
+      );
+    }
+    return { resumed: kept.length, pruned: removed.length };
   }
 
   deleteTranscriptionInternal(id) {

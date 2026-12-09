@@ -7,6 +7,7 @@ const {
   THRESHOLD_RAMP_START_SECONDS,
   THRESHOLD_RAMP_END_SECONDS,
   MIN_CLUSTER_TOTAL_SECONDS,
+  ONNX_VOICE_MERGE_SIMILARITY,
   clusterThresholdForDuration,
   resolveClusterThreshold,
   dropNegligibleClusters,
@@ -516,4 +517,69 @@ test("a profile at 0.55 is suggested, and one at 0.45 is not", () => {
 test("two profiles within 0.03 of each other only suggest the closer one", () => {
   assert.deepEqual(matchOf(profileVoice(1, 0.8), profileVoice(2, 0.78)), [1, false]);
   assert.deepEqual(matchOf(profileVoice(1, 0.8), profileVoice(2, 0.76)), [1, true]);
+});
+
+test("co-occurring cannot-link speakers stay separate in Auto mode unless near identical", () => {
+  const segments = [...cluster("speaker_0", 10, 10), ...cluster("speaker_1", 8, 10)];
+  const alike = new Map([
+    ["speaker_0", [1, 0]],
+    ["speaker_1", [0.55, 0.835]],
+  ]);
+  const cannotLink = new Set(["speaker_0|speaker_1"]);
+  // Without cannot-link, Auto mode (countedVoices=0) merges 0.55 >= 0.50.
+  assert.deepEqual(speakersOf(mergeClustersByVoice(segments, alike, dot, 0)), ["speaker_0"]);
+  // With Pyannote cannot-link evidence, 0.55 < 0.70 stays two distinct speakers.
+  assert.equal(mergeClustersByVoice(segments, alike, dot, 0, cannotLink), segments);
+
+  // Near-identical voices (>= 0.70, genuine self-split) still merge even with cannot-link.
+  const sameVoice = new Map([
+    ["speaker_0", [1, 0]],
+    ["speaker_1", [0.8, 0.6]],
+  ]);
+  assert.deepEqual(speakersOf(mergeClustersByVoice(segments, sameVoice, dot, 0, cannotLink)), [
+    "speaker_0",
+  ]);
+});
+
+test("sequential guests on a shared-channel recording stay separate when cannot-link floor is elevated", () => {
+  // Broadcast/podcast scenario: host talks with each guest in separate 10 s windows
+  // (so host-guest pairs are in cannotLinkPairs at cos ~0.56), while sequential
+  // guests never share a 10 s window (not in cannotLinkPairs, cos ~0.62).
+  // A genuine self-split of guest 1 (cos ~0.82) must still merge.
+  const segments = [
+    ...cluster("host", 20, 10),
+    ...cluster("guest_1", 10, 10),
+    ...cluster("guest_1_split", 4, 10),
+    ...cluster("guest_2", 10, 10),
+    ...cluster("guest_3", 10, 10),
+  ];
+  const vecMap = new Map([
+    ["host", [1, 0, 0, 0]],
+    ["guest_1", [0.56, 0.8285, 0, 0]],
+    ["guest_1_split", [0.56, 0.8, 0.215, 0]],
+    ["guest_2", [0.56, 0.36, 0.746, 0]],
+    ["guest_3", [0.56, 0.36, 0.22, 0.713]],
+  ]);
+  const cosine = (a, b) => {
+    let d = 0,
+      na = 0,
+      nb = 0;
+    for (let i = 0; i < a.length; i += 1) {
+      d += a[i] * b[i];
+      na += a[i] * a[i];
+      nb += b[i] * b[i];
+    }
+    return d / (Math.sqrt(na) * Math.sqrt(nb));
+  };
+  const cannotLink = new Set(["guest_1|host", "guest_2|host", "guest_3|host"]);
+
+  assert.ok(cosine(vecMap.get("host"), vecMap.get("guest_1")) > 0.55);
+  assert.ok(cosine(vecMap.get("guest_1"), vecMap.get("guest_2")) > 0.6);
+  assert.ok(cosine(vecMap.get("guest_2"), vecMap.get("guest_3")) > 0.6);
+  assert.ok(cosine(vecMap.get("guest_1"), vecMap.get("guest_1_split")) > 0.95);
+
+  const merged = mergeClustersByVoice(segments, vecMap, cosine, 0, cannotLink, {
+    minMergeSimilarity: ONNX_VOICE_MERGE_SIMILARITY,
+  });
+  assert.deepEqual(speakersOf(merged), ["guest_1", "guest_2", "guest_3", "host"]);
 });

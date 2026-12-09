@@ -8,6 +8,7 @@ import { Toggle } from "../ui/toggle";
 import { cn } from "../lib/utils";
 import { MAX_SPEAKER_COUNT } from "../../constants/speakerDetection.json";
 import type { TranscriptSegment } from "../../stores/meetingRecordingStore";
+import type { MeetingDiarizationProgress } from "../../types/electron";
 import {
   isSelfSideSegment,
   isTranscriptSpeakerLocked,
@@ -16,6 +17,26 @@ import {
   resolveSegmentSpeakerName,
   type TranscriptSpeakerStatus,
 } from "../../utils/transcriptSpeakerState";
+
+export const REPEAT_SPEAKER_LABEL_INTERVAL = 5;
+export const REPEAT_SPEAKER_LABEL_ELAPSED_SEC = 45;
+
+function elapsedSecondsBetween(prevTs?: number, currTs?: number): number {
+  if (typeof prevTs !== "number" || typeof currTs !== "number") return 0;
+  const delta = currTs - prevTs;
+  if (!Number.isFinite(delta) || delta <= 0) return 0;
+  return prevTs > 1e9 && currTs > 1e9 ? delta / 1000 : delta;
+}
+
+const DIARIZATION_STAGE_KEYS: Record<string, string> = {
+  queued: "notes.speaker.pill.stageQueued",
+  preparing: "notes.speaker.pill.stagePreparing",
+  segmenting: "notes.speaker.pill.stageSegmenting",
+  embedding: "notes.speaker.pill.stageEmbedding",
+  clustering: "notes.speaker.pill.stageClustering",
+  matching: "notes.speaker.pill.stageMatching",
+  finalizing: "notes.speaker.pill.finalizing",
+};
 
 const BUBBLE_STYLES = {
   mic: {
@@ -677,6 +698,7 @@ interface SegmentRowProps {
   selfSide: boolean;
   recorderLabel: string;
   sameSpeaker: boolean;
+  repeatLabel: boolean;
   isFirst: boolean;
   isNewest: boolean;
   colorIdx: number;
@@ -715,6 +737,7 @@ const SegmentRow = memo(function SegmentRow({
   selfSide,
   recorderLabel,
   sameSpeaker,
+  repeatLabel,
   isFirst,
   isNewest,
   colorIdx,
@@ -789,12 +812,13 @@ const SegmentRow = memo(function SegmentRow({
         "group flex flex-col",
         selfSide ? "items-start" : "items-end",
         !sameSpeaker && !isFirst && "mt-2",
+        sameSpeaker && repeatLabel && "mt-1.5",
         selectable && (selfSide ? "ps-6" : "pe-6")
       )}
       style={isNewest ? { animation: "agent-message-in 200ms ease-out both" } : undefined}
     >
-      {labelElement && !sameSpeaker && labelElement}
-      {labelElement && sameSpeaker && (
+      {labelElement && (!sameSpeaker || repeatLabel) && labelElement}
+      {labelElement && sameSpeaker && !repeatLabel && (
         <div
           className={cn(
             "grid grid-rows-[0fr] opacity-0 pointer-events-none transition-[grid-template-rows,opacity] duration-150 ease-out",
@@ -848,6 +872,7 @@ interface MeetingTranscriptChatProps {
   selectedSegmentIds?: Set<string>;
   isRecording?: boolean;
   isDiarizing?: boolean;
+  diarizationProgress?: MeetingDiarizationProgress | null;
   sessionDiarizationEnabled?: boolean;
   sessionExpectedCount?: number;
   userTouchedStepper?: boolean;
@@ -889,10 +914,11 @@ export function MeetingTranscriptChat({
   selectedSegmentIds,
   isRecording,
   isDiarizing,
+  diarizationProgress = null,
   sessionDiarizationEnabled = true,
   sessionExpectedCount = 2,
   userTouchedStepper = false,
-  liveSpeakerDetectionActive = false,
+  liveSpeakerDetectionActive: _liveSpeakerDetectionActive = false,
   onSetSessionDiarizationEnabled,
   onSetSessionExpectedCount,
   onMapSpeaker,
@@ -958,6 +984,46 @@ export function MeetingTranscriptChat({
     [segments, speakerMappings, youLabel]
   );
 
+  const rowPresentation = useMemo(() => {
+    const result: Array<{ sameSpeaker: boolean; repeatLabel: boolean }> = [];
+    let bubblesSinceLabel = 0;
+    let lastLabelTimestamp: number | undefined;
+
+    for (let i = 0; i < segments.length; i++) {
+      const segment = segments[i];
+      const { key, activeName, isNameFromMapping, selfSide } = rowMeta[i];
+      const sameSpeaker =
+        i > 0 &&
+        rowMeta[i - 1].key === key &&
+        rowMeta[i - 1].selfSide === selfSide &&
+        (rowMeta[i - 1].isNameFromMapping === isNameFromMapping ||
+          !isYouSpeakerName(activeName ?? "", youLabel) ||
+          (segment.recorderName || recorderLabel) === youLabel);
+
+      if (!sameSpeaker) {
+        bubblesSinceLabel = 0;
+        lastLabelTimestamp = segment.timestamp;
+        result.push({ sameSpeaker: false, repeatLabel: false });
+        continue;
+      }
+
+      bubblesSinceLabel += 1;
+      const elapsedSec = elapsedSecondsBetween(lastLabelTimestamp, segment.timestamp);
+      const repeatLabel =
+        bubblesSinceLabel >= REPEAT_SPEAKER_LABEL_INTERVAL ||
+        elapsedSec >= REPEAT_SPEAKER_LABEL_ELAPSED_SEC;
+
+      if (repeatLabel) {
+        bubblesSinceLabel = 0;
+        lastLabelTimestamp = segment.timestamp;
+      }
+
+      result.push({ sameSpeaker: true, repeatLabel });
+    }
+
+    return result;
+  }, [segments, rowMeta, youLabel, recorderLabel]);
+
   const colorByKey = useMemo(() => {
     const map = new Map<string, number>();
     let nextIdx = 0;
@@ -1008,12 +1074,21 @@ export function MeetingTranscriptChat({
     );
   }
 
-  const showAssumedHint =
-    !isDiarizing &&
-    sessionDiarizationEnabled &&
-    sessionExpectedCount === 2 &&
-    !(participants && participants.length > 0) &&
-    !userTouchedStepper;
+  const isAutoSpeakerCount = !userTouchedStepper && !(participants && participants.length > 0);
+
+  const diarizationPercent =
+    isDiarizing && typeof diarizationProgress?.percent === "number"
+      ? Math.max(0, Math.min(100, Math.round(diarizationProgress.percent)))
+      : null;
+
+  const diarizationStageLabel = isDiarizing
+    ? diarizationProgress?.resumed && diarizationProgress.stage === "queued"
+      ? t("notes.speaker.pill.stageResuming")
+      : t(
+          (diarizationProgress?.stage && DIARIZATION_STAGE_KEYS[diarizationProgress.stage]) ||
+            "notes.speaker.pill.finalizing"
+        )
+    : null;
 
   return (
     <div className="h-full flex flex-col">
@@ -1034,25 +1109,32 @@ export function MeetingTranscriptChat({
               )}
               <span className="truncate">
                 {isDiarizing
-                  ? t("notes.speaker.pill.finalizing")
+                  ? diarizationStageLabel
                   : sessionDiarizationEnabled
                     ? t("notes.speaker.pill.identifying")
                     : t("notes.speaker.pill.notLabeled")}
               </span>
-              {showAssumedHint && (
-                <span className="text-secondary truncate">
-                  {/* The capture device can be active while the room is silent or
-                      the identification model is unavailable. */}
-                  {t(
-                    liveSpeakerDetectionActive
-                      ? "notes.speaker.pill.assumedHintAuto"
-                      : "notes.speaker.pill.assumedHint"
-                  )}
-                </span>
+              {diarizationPercent !== null && (
+                <span className="text-secondary tabular-nums shrink-0">{diarizationPercent}%</span>
               )}
             </div>
             {micMutedStatus}
             <div className="flex-1" />
+            {diarizationPercent !== null && (
+              <div
+                role="progressbar"
+                aria-valuenow={diarizationPercent}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label={diarizationStageLabel ?? undefined}
+                className="h-1.5 w-20 sm:w-28 rounded-full bg-surface-tertiary overflow-hidden shrink-0"
+              >
+                <div
+                  className="h-full rounded-full bg-brand-solid transition-[width] duration-200 ease-out"
+                  style={{ width: `${diarizationPercent}%` }}
+                />
+              </div>
+            )}
             {!isDiarizing && sessionDiarizationEnabled && (
               <div className="flex items-center gap-1.5">
                 <span className="text-secondary">{t("notes.speaker.pill.speakersLabel")}</span>
@@ -1066,9 +1148,11 @@ export function MeetingTranscriptChat({
                     −
                   </button>
                   <span className="px-1.5 tabular-nums" aria-live="polite">
-                    {sessionExpectedCount === 1
-                      ? t("notes.speaker.pill.justYou")
-                      : sessionExpectedCount}
+                    {isAutoSpeakerCount
+                      ? t("notes.speaker.pill.autoCount")
+                      : sessionExpectedCount === 1
+                        ? t("notes.speaker.pill.justYou")
+                        : sessionExpectedCount}
                   </span>
                   <button
                     onClick={() => onSetSessionExpectedCount?.(sessionExpectedCount + 1)}
@@ -1135,14 +1219,8 @@ export function MeetingTranscriptChat({
                     segment={segment}
                     selfSide={selfSide}
                     recorderLabel={recorderLabel}
-                    sameSpeaker={
-                      i > 0 &&
-                      rowMeta[i - 1].key === key &&
-                      rowMeta[i - 1].selfSide === selfSide &&
-                      (rowMeta[i - 1].isNameFromMapping === isNameFromMapping ||
-                        !isYouSpeakerName(activeName ?? "", youLabel) ||
-                        (segment.recorderName || recorderLabel) === youLabel)
-                    }
+                    sameSpeaker={rowPresentation[i].sameSpeaker}
+                    repeatLabel={rowPresentation[i].repeatLabel}
                     isFirst={i === 0}
                     isNewest={i === segments.length - 1}
                     colorIdx={isSystemSpeaker ? (colorByKey.get(key) ?? 0) : 0}

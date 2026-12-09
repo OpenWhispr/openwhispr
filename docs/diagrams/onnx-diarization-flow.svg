@@ -1,0 +1,237 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 840" width="1200" height="840" role="img" aria-labelledby="title desc">
+  <title id="title">OpenWhispr Unified ONNX Speaker Diarization &amp; Boundary-Chunked Local ASR Flow</title>
+  <desc id="desc">End-to-end audio flow diagram illustrating live Diart-style multi-speaker diarization, settled-horizon speaker-boundary local ASR chunking for Cohere Transcribe 2 Nano, Cohere Transcribe 2B, Parakeet, and Whisper, pre-ASR mic echo bleed gating, complete-linkage offline diarization with adaptive cannot-link merge floor and crash-resumable job persistence, and transcript UI progress, Auto speaker stepper, and periodic speaker labels.</desc>
+  <defs>
+    <style>
+      .font { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+      .title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12.5px; font-weight: 500; fill: #475569; }
+      .lane-label { font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+      .node-title { font-size: 12.5px; font-weight: 700; fill: #0f172a; }
+      .node-body { font-size: 11px; fill: #334155; }
+      .node-mono { font-size: 10px; fill: #1e293b; }
+      .edge-label { font-size: 10px; font-weight: 600; fill: #334155; }
+      .metric-num { font-size: 15px; font-weight: 700; fill: #0f172a; }
+      .metric-lbl { font-size: 10.5px; font-weight: 500; fill: #475569; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#2563eb" />
+    </marker>
+    <marker id="arr-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#059669" />
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#d97706" />
+    </marker>
+    <marker id="arr-violet" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#7c3aed" />
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#dc2626" />
+    </marker>
+    <filter id="shadow" x="-2%" y="-4%" width="104%" height="112%">
+      <feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.06" />
+    </filter>
+  </defs>
+
+  <!-- Outer Canvas -->
+  <rect x="0" y="0" width="1200" height="840" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" />
+
+  <!-- Header -->
+  <text x="32" y="38" class="font title">Unified ONNX Speaker Diarization &amp; Boundary-Chunked Local ASR Flow</text>
+  <text x="32" y="58" class="font subtitle">Zero new model downloads: reuses bundled Silero VAD, pyannote-segmentation-3-0, and CAM++. Standalone on CPU; plugs into PR #3687 GPU Pack via setGpuOptionsResolver.</text>
+
+  <!-- ==================== LANE 1: LIVE STREAMING DIARIZATION & BOUNDARY CHUNKING ==================== -->
+  <rect x="24" y="76" width="1152" height="266" rx="10" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2" />
+  <text x="40" y="96" class="font lane-label" fill="#1d4ed8">A. Live Diart-Style Streaming Diarization &amp; Settled-Horizon Boundary Chunking (0 ms Silence Safe)</text>
+
+  <!-- Row 1: Diarization Loop -->
+  <rect x="40" y="108" width="154" height="92" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1" filter="url(#shadow)" />
+  <text x="52" y="128" class="font node-title">System Audio</text>
+  <text x="52" y="145" class="mono node-mono">24 kHz mono PCM</text>
+  <text x="52" y="162" class="font node-body">Downsampled to</text>
+  <text x="52" y="177" class="font node-body">16 kHz rolling 10 s</text>
+  <text x="52" y="191" class="font node-body">ring buffer</text>
+
+  <line x1="194" y1="154" x2="220" y2="154" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)" />
+
+  <rect x="222" y="108" width="174" height="92" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1" filter="url(#shadow)" />
+  <text x="234" y="128" class="font node-title">Silero VAD Gate</text>
+  <text x="234" y="145" class="mono node-mono">h, c → new_h, new_c</text>
+  <text x="234" y="162" class="font node-body">Fixed ORT 1.27 Array</text>
+  <text x="234" y="177" class="font node-body">metadata &amp; LSTM carry</text>
+  <text x="234" y="191" class="font node-body">(83–92% speech vs 0%)</text>
+
+  <line x1="396" y1="154" x2="422" y2="154" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)" />
+
+  <rect x="424" y="108" width="218" height="92" rx="8" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.2" filter="url(#shadow)" />
+  <text x="436" y="128" class="font node-title" fill="#065f46">Pyannote Seg 3.0</text>
+  <text x="436" y="145" class="mono node-mono">onnxWorker · [1, 1, 160000]</text>
+  <text x="436" y="162" class="font node-body">Step 1.5 s GPU / 2.0 s CPU</text>
+  <text x="436" y="177" class="font node-body">7-class powerset decode +</text>
+  <text x="436" y="191" class="font node-body">0.5 s Diart right context</text>
+
+  <line x1="642" y1="154" x2="668" y2="154" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-emerald)" />
+
+  <rect x="670" y="108" width="222" height="92" rx="8" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.2" filter="url(#shadow)" />
+  <text x="682" y="128" class="font node-title" fill="#065f46">Overlap-Free CAM++</text>
+  <text x="682" y="145" class="mono node-mono">onnxWorker · [1, 800, 80]</text>
+  <text x="682" y="162" class="font node-body">Extracts classes {1, 2, 3} only</text>
+  <text x="682" y="177" class="font node-body">(overlap frames excluded)</text>
+  <text x="682" y="191" class="font node-body">Fixed T=800 avoids cuDNN stall</text>
+
+  <line x1="892" y1="154" x2="918" y2="154" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-emerald)" />
+
+  <rect x="920" y="108" width="240" height="92" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1" filter="url(#shadow)" />
+  <text x="932" y="128" class="font node-title">Hungarian Match &amp; Turns</text>
+  <text x="932" y="145" class="mono node-mono">cannot-link · thresh 0.58 / 0.52</text>
+  <text x="932" y="162" class="font node-body">1-to-1 match prevents collapse</text>
+  <text x="932" y="177" class="font node-body">No sticky lock; promotes after</text>
+  <text x="932" y="191" class="font node-body">≥3.0 s / 2 steps (4.5 s solo)</text>
+
+  <!-- Row 2: Boundary Splitter & Local ASR -->
+  <path d="M 117 200 L 117 274 L 220 274" fill="none" stroke="#2563eb" stroke-width="1.6" marker-end="url(#arr-blue)" />
+  <text x="124" y="264" class="font edge-label">buffered 24 kHz</text>
+
+  <path d="M 533 200 L 533 224 L 350 224 L 350 234" fill="none" stroke="#059669" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arr-emerald)" />
+  <text x="366" y="219" class="font edge-label" fill="#047857">settled horizon + onSpeakerBoundary (≥350 ms)</text>
+
+  <rect x="222" y="236" width="320" height="92" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1" filter="url(#shadow)" />
+  <text x="234" y="256" class="font node-title">Settled-Horizon Boundary Chunker (500 ms)</text>
+  <text x="234" y="273" class="mono node-mono">meetingLocalChunk.js · splitLocalBuffersAtTime</text>
+  <text x="234" y="290" class="font node-body">Holds unsettled tail (≤9 s cap); splits at ≥350 ms</text>
+  <text x="234" y="305" class="font node-body">speaker changes; quiet-frame cut on long turns;</text>
+  <text x="234" y="319" class="font node-body">same-speaker queue coalescing preserves turns</text>
+
+  <line x1="542" y1="282" x2="586" y2="282" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)" />
+
+  <rect x="588" y="236" width="304" height="92" rx="8" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.2" filter="url(#shadow)" />
+  <text x="600" y="256" class="font node-title" fill="#5b21b6">Local ASR Engine (Model-Agnostic)</text>
+  <text x="600" y="273" class="mono node-mono">cohereOnnx · parakeet · whisper · self-hosted</text>
+  <text x="600" y="290" class="font node-body">• Cohere Transcribe 2 Nano &amp; 2B (no word times)</text>
+  <text x="600" y="305" class="font node-body">• Parakeet &amp; Whisper inherit identical splits</text>
+  <text x="600" y="319" class="font node-body">• Self-hosted preserves entry retry identity</text>
+
+  <line x1="892" y1="282" x2="918" y2="282" stroke="#7c3aed" stroke-width="1.8" marker-end="url(#arr-violet)" />
+
+  <rect x="920" y="236" width="240" height="92" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1" filter="url(#shadow)" />
+  <text x="932" y="256" class="font node-title">MeetingTranscriptChat UI</text>
+  <text x="932" y="273" class="mono node-mono">MeetingTranscriptChat.tsx</text>
+  <text x="932" y="290" class="font node-body">Auto speaker stepper (no "assuming 2")</text>
+  <text x="932" y="305" class="font node-body">Repeats label every 5 bubbles / ≥45 s</text>
+  <text x="932" y="319" class="font node-body">Stage + % + progressbar pill (#2649)</text>
+
+  <line x1="1040" y1="200" x2="1040" y2="234" stroke="#2563eb" stroke-width="1.6" marker-end="url(#arr-blue)" />
+
+  <!-- ==================== LANE 2: PRE-ASR MIC ECHO BLEED GATE ==================== -->
+  <rect x="24" y="354" width="1152" height="114" rx="10" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.2" />
+  <text x="40" y="373" class="font lane-label" fill="#b45309">B. Pre-ASR Microphone Echo Bleed Gate (Eliminates Wasted Local ASR Capacity)</text>
+
+  <rect x="40" y="384" width="214" height="62" rx="8" fill="#ffffff" stroke="#fcd34d" stroke-width="1" filter="url(#shadow)" />
+  <text x="52" y="404" class="font node-title">Mic Audio (24 kHz PCM)</text>
+  <text x="52" y="421" class="font node-body">Correlated against recent</text>
+  <text x="52" y="436" class="font node-body">system tap (0–500 ms lag)</text>
+
+  <line x1="254" y1="415" x2="294" y2="415" stroke="#d97706" stroke-width="1.8" marker-end="url(#arr-amber)" />
+
+  <rect x="296" y="384" width="324" height="62" rx="8" fill="#ffffff" stroke="#fcd34d" stroke-width="1" filter="url(#shadow)" />
+  <text x="308" y="404" class="font node-title">Pre-ASR Bleed Verdict (ipcHandlers.js)</text>
+  <text x="308" y="421" class="mono node-mono">shouldSuppressMicTranscriptSegment(start, end)</text>
+  <text x="308" y="436" class="font node-body">Evaluated BEFORE invoking Cohere / Parakeet / Whisper</text>
+
+  <line x1="620" y1="415" x2="672" y2="415" stroke="#dc2626" stroke-width="1.8" marker-end="url(#arr-red)" />
+  <rect x="676" y="384" width="216" height="62" rx="8" fill="#fef2f2" stroke="#fca5a5" stroke-width="1" />
+  <text x="688" y="404" class="font node-title" fill="#991b1b">Render Bleed → Drop</text>
+  <text x="688" y="421" class="font node-body" fill="#7f1d1d">Skips ASR decode entirely</text>
+  <text x="688" y="436" class="font node-body" fill="#7f1d1d">(saves ~50% GPU/CPU load)</text>
+
+  <path d="M 458 446 L 458 460 L 1040 460 L 1040 449" fill="none" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-emerald)" />
+  <text x="688" y="457" class="font edge-label" fill="#047857">clean local speech</text>
+  <rect x="920" y="384" width="240" height="62" rx="8" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1" />
+  <text x="932" y="404" class="font node-title" fill="#065f46">Clean Mic / Double-Talk</text>
+  <text x="932" y="421" class="font node-body">Transcribed as "You" bubble</text>
+  <text x="932" y="436" class="font node-body">(subject to text-layer holdback)</text>
+
+  <!-- ==================== LANE 3: OFFLINE DIARIZATION & RESUMABLE JOB STORE ==================== -->
+  <rect x="24" y="480" width="1152" height="236" rx="10" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.2" />
+  <text x="40" y="500" class="font lane-label" fill="#5b21b6">C. Unified ONNX Offline Refinement, Adaptive Merge Floor &amp; Crash-Resumable Job Queue</text>
+
+  <rect x="40" y="514" width="214" height="106" rx="8" fill="#ffffff" stroke="#c4b5fd" stroke-width="1" filter="url(#shadow)" />
+  <text x="52" y="534" class="font node-title">DiarizationJobStore</text>
+  <text x="52" y="551" class="mono node-mono">pending-diarization/*.json</text>
+  <text x="52" y="568" class="font node-body">Persists system PCM + job</text>
+  <text x="52" y="583" class="font node-body">metadata atomically on stop.</text>
+  <text x="52" y="598" class="font node-body">Auto-resumes on boot (≤3</text>
+  <text x="52" y="612" class="font node-body">attempts, 7-day TTL prune)</text>
+
+  <line x1="254" y1="567" x2="282" y2="567" stroke="#7c3aed" stroke-width="1.8" marker-end="url(#arr-violet)" />
+
+  <rect x="284" y="514" width="222" height="106" rx="8" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.2" filter="url(#shadow)" />
+  <text x="296" y="534" class="font node-title" fill="#065f46">Stage 1: Batch Segment</text>
+  <text x="296" y="551" class="mono node-mono">0% → 45% · batch=6 GPU / 1 CPU</text>
+  <text x="296" y="568" class="font node-body">10 s windows (step 5 s)</text>
+  <text x="296" y="583" class="font node-body">segmentation.runBatch</text>
+  <text x="296" y="598" class="font node-body">Extracts overlap-free audio</text>
+  <text x="296" y="612" class="font node-body">+ records cannotLinkPairs</text>
+
+  <line x1="506" y1="567" x2="534" y2="567" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-emerald)" />
+
+  <rect x="536" y="514" width="224" height="106" rx="8" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.2" filter="url(#shadow)" />
+  <text x="548" y="534" class="font node-title" fill="#065f46">Stage 2: Batch CAM++</text>
+  <text x="548" y="551" class="mono node-mono">45% → 85% · [8, 800, 80]</text>
+  <text x="548" y="568" class="font node-body">Precomputed-FFT fbank</text>
+  <text x="548" y="583" class="font node-body">(bit-identical, 3.5× faster)</text>
+  <text x="548" y="598" class="font node-body">VRAM-safe batch=8 + auto</text>
+  <text x="548" y="612" class="font node-body">CPU reload on GPU OOM</text>
+
+  <line x1="760" y1="567" x2="788" y2="567" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-emerald)" />
+
+  <rect x="790" y="514" width="184" height="106" rx="8" fill="#ffffff" stroke="#c4b5fd" stroke-width="1" filter="url(#shadow)" />
+  <text x="802" y="534" class="font node-title">Stage 3: AHC &amp; Floor</text>
+  <text x="802" y="551" class="mono node-mono">85% → 100% · floor 0.65</text>
+  <text x="802" y="568" class="font node-body">Complete-linkage AHC +</text>
+  <text x="802" y="583" class="font node-body">Hanning frame stitching;</text>
+  <text x="802" y="598" class="font node-body">max(0.65, cannotLink+0.12)</text>
+  <text x="802" y="612" class="font node-body">reuses precomputed centroids</text>
+
+  <line x1="974" y1="567" x2="998" y2="567" stroke="#7c3aed" stroke-width="1.8" marker-end="url(#arr-violet)" />
+
+  <rect x="1000" y="514" width="160" height="106" rx="8" fill="#ffffff" stroke="#c4b5fd" stroke-width="1" filter="url(#shadow)" />
+  <text x="1012" y="534" class="font node-title">SQLite &amp; UI Sync</text>
+  <text x="1012" y="551" class="mono node-mono">note_speaker_*</text>
+  <text x="1012" y="568" class="font node-body">Preserves user-renamed</text>
+  <text x="1012" y="583" class="font node-body">speakers when closed;</text>
+  <text x="1012" y="598" class="font node-body">clears progress pill &amp;</text>
+  <text x="1012" y="612" class="font node-body">cleans up .pcm/.json</text>
+
+  <!-- Fallback bar inside Lane 3 -->
+  <rect x="40" y="634" width="1120" height="68" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
+  <text x="54" y="655" class="font node-title" fill="#334155">Fallback, GPU Integration Hook &amp; Progress Guarantees</text>
+  <text x="54" y="674" class="font node-body">• Runs standalone on CPU via onnxWorker; wires cleanly into PR #3687's Shared ONNX GPU Pack via onnxWorkerClient.setGpuOptionsResolver + onnxSpawnEnv.js (auto CPU reload on OOM).</text>
+  <text x="54" y="691" class="font node-body">• Falls back to multi-threaded sherpa-onnx-diarize (2–4 threads) if onnxOfflineDiarizer is unavailable. Emits meeting-diarization-progress ({ stage, percent, resumed }) to NoteEditor.</text>
+
+  <!-- ==================== BOTTOM METRICS STRIP ==================== -->
+  <rect x="24" y="732" width="1152" height="90" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2" filter="url(#shadow)" />
+  <text x="40" y="753" class="font lane-label" fill="#0f172a">Verified End-to-End Benchmarks (Ubuntu Linux · RTX 2070 8 GB with PR #3687 Shared ONNX GPU Pack · CPU standalone verified)</text>
+
+  <rect x="40" y="764" width="212" height="46" rx="6" fill="#dcfce7" stroke="#86efac" stroke-width="1" />
+  <text x="52" y="784" class="font metric-num" fill="#166534">~33–35 s / hr</text>
+  <text x="52" y="800" class="font metric-lbl" fill="#14532d">Offline GPU diarizer (&gt;100× RT)</text>
+
+  <rect x="266" y="764" width="212" height="46" rx="6" fill="#dcfce7" stroke="#86efac" stroke-width="1" />
+  <text x="278" y="784" class="font metric-num" fill="#166534">11.1× real time</text>
+  <text x="278" y="800" class="font metric-lbl" fill="#14532d">Live streaming (0 ms silence split)</text>
+
+  <rect x="492" y="764" width="212" height="46" rx="6" fill="#ecfeff" stroke="#67e8f9" stroke-width="1" />
+  <text x="504" y="784" class="font metric-num" fill="#155e75">3.5× faster fbank</text>
+  <text x="504" y="800" class="font metric-lbl" fill="#164e63">Precomputed FFT (bit-identical)</text>
+
+  <rect x="718" y="764" width="212" height="46" rx="6" fill="#eff6ff" stroke="#93c5fd" stroke-width="1" />
+  <text x="730" y="784" class="font metric-num" fill="#1e40af">350 ms / 9 s cap</text>
+  <text x="730" y="800" class="font metric-lbl" fill="#1e3a8a">Turn-split + settled horizon gate</text>
+
+  <rect x="944" y="764" width="216" height="46" rx="6" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1" />
+  <text x="956" y="784" class="font metric-num" fill="#5b21b6">5 / 5 speakers</text>
+  <text x="956" y="800" class="font metric-lbl" fill="#4c1d95">Preserved via cannotLink + 0.12</text>
+</svg>

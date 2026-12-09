@@ -1,6 +1,7 @@
 const path = require("path");
 const { app, utilityProcess, MessageChannelMain } = require("electron");
 const debugLogger = require("./debugLogger");
+const { normalizeOnnxProvider, buildOnnxWorkerSpawnEnv } = require("./onnxSpawnEnv");
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_PENDING_REQUESTS = 1000;
@@ -26,6 +27,10 @@ class WorkerOverloadedError extends Error {
   }
 }
 
+function gpuKeyFor({ provider = "cpu", cudaLibDir = null, gpuUuid = null } = {}) {
+  return `${normalizeOnnxProvider(provider)}|${cudaLibDir || ""}|${gpuUuid || ""}`;
+}
+
 class OnnxWorkerClient {
   constructor() {
     this.child = null;
@@ -39,6 +44,58 @@ class OnnxWorkerClient {
     this.backoffTimer = null;
     this.generation = 0;
     this.killedForTimeout = false;
+    this._resolveGpuOptions = () => ({ provider: "cpu", cudaLibDir: null, gpuUuid: null });
+    this._workerGpuKey = gpuKeyFor();
+    this._activeProvider = "cpu";
+  }
+
+  setGpuOptionsResolver(resolver) {
+    this._resolveGpuOptions =
+      typeof resolver === "function"
+        ? resolver
+        : () => ({ provider: "cpu", cudaLibDir: null, gpuUuid: null });
+  }
+
+  getGpuOptions() {
+    try {
+      const opts = this._resolveGpuOptions() || {};
+      return {
+        provider: normalizeOnnxProvider(opts.provider),
+        cudaLibDir: opts.cudaLibDir || null,
+        gpuUuid: opts.gpuUuid || null,
+      };
+    } catch {
+      return { provider: "cpu", cudaLibDir: null, gpuUuid: null };
+    }
+  }
+
+  getActiveProvider() {
+    return this._activeProvider;
+  }
+
+  async syncGpuPreference() {
+    if (!this.child || this.shuttingDown) return false;
+    const nextKey = gpuKeyFor(this.getGpuOptions());
+    if (nextKey === this._workerGpuKey) return false;
+    // Wait until no requests are in flight; if idle, recycle immediately so the
+    // next request spawns with the updated LD_LIBRARY_PATH / GPU provider.
+    if (this.pending.size === 0) {
+      const child = this.child;
+      this.child = null;
+      this._closePort();
+      this.generation += 1;
+      try {
+        child.kill();
+      } catch {
+        // already dead
+      }
+      debugLogger.info("onnx worker recycled for GPU preference change", {
+        previous: this._workerGpuKey,
+        next: nextKey,
+      });
+      return true;
+    }
+    return false;
   }
 
   _logPath() {
@@ -54,7 +111,12 @@ class OnnxWorkerClient {
     if (this.spawnPromise) return this.spawnPromise;
 
     this.spawnPromise = (async () => {
-      const env = { ...process.env };
+      const gpuOptions = this.getGpuOptions();
+      const env = buildOnnxWorkerSpawnEnv({
+        cudaLibDir: gpuOptions.provider === "cuda" ? gpuOptions.cudaLibDir : null,
+        gpuUuid: gpuOptions.provider === "cuda" ? gpuOptions.gpuUuid : null,
+      });
+      env.OPENWHISPR_ONNX_PROVIDER = gpuOptions.provider;
       const logPath = this._logPath();
       if (logPath) env.OPENWHISPR_ONNX_WORKER_LOG = logPath;
 
@@ -97,7 +159,12 @@ class OnnxWorkerClient {
 
       this.child = child;
       this.port = port1;
-      debugLogger.info("onnx worker spawned", { pid: child.pid });
+      this._workerGpuKey = gpuKeyFor(gpuOptions);
+      this._activeProvider = gpuOptions.provider;
+      debugLogger.info("onnx worker spawned", {
+        pid: child.pid,
+        provider: gpuOptions.provider,
+      });
     })();
 
     try {
@@ -116,6 +183,9 @@ class OnnxWorkerClient {
       entry.reject(new Error(reply.error.message));
     } else {
       this.crashCount = 0;
+      if (reply.result?.provider && typeof reply.result.provider === "string") {
+        this._activeProvider = normalizeOnnxProvider(reply.result.provider);
+      }
       entry.resolve(reply.result);
     }
   }
@@ -190,7 +260,15 @@ class OnnxWorkerClient {
       debugLogger.debug("onnx worker release probe failed", { error: err?.message });
       return false;
     }
-    if (!this.child || sessions.speaker || sessions.text || this.pending.size) return false;
+    if (
+      !this.child ||
+      sessions.speaker ||
+      sessions.segmentation ||
+      sessions.text ||
+      this.pending.size
+    ) {
+      return false;
+    }
     const child = this.child;
     this.child = null;
     this._closePort();
@@ -203,7 +281,7 @@ class OnnxWorkerClient {
     return true;
   }
 
-  async request(method, payload, transferList) {
+  async request(method, payload, transferList, options = {}) {
     // An unload must never start a worker just to free an absent session; a
     // worker that is shutting down takes its sessions with it.
     if (method.endsWith(".unload") && (!this.child || this.shuttingDown)) return { ok: true };
@@ -231,6 +309,11 @@ class OnnxWorkerClient {
 
     await this._spawn();
 
+    const timeoutMs =
+      Number.isFinite(options?.timeoutMs) && options.timeoutMs > 0
+        ? options.timeoutMs
+        : REQUEST_TIMEOUT_MS;
+
     const id = this.nextRequestId++;
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
@@ -244,7 +327,7 @@ class OnnxWorkerClient {
         } catch {
           // already dead
         }
-      }, REQUEST_TIMEOUT_MS);
+      }, timeoutMs);
       this.pending.set(id, { resolve, reject, timeout });
       try {
         this.port.postMessage({ id, method, payload }, transferList || []);
@@ -270,13 +353,14 @@ class OnnxWorkerClient {
     } catch {
       // worker may already be gone
     }
+    this._closePort();
 
     await new Promise((resolve) => {
       const timer = setTimeout(() => {
         try {
           child.kill();
         } catch {
-          // already dead
+          // already exited
         }
         resolve();
       }, SHUTDOWN_TIMEOUT_MS);
@@ -285,11 +369,12 @@ class OnnxWorkerClient {
         resolve();
       });
     });
+    this.child = null;
   }
 }
 
 const instance = new OnnxWorkerClient();
+instance.OnnxWorkerClient = OnnxWorkerClient;
+instance.WorkerCrashedError = WorkerCrashedError;
+instance.WorkerOverloadedError = WorkerOverloadedError;
 module.exports = instance;
-module.exports.OnnxWorkerClient = OnnxWorkerClient;
-module.exports.WorkerCrashedError = WorkerCrashedError;
-module.exports.WorkerOverloadedError = WorkerOverloadedError;

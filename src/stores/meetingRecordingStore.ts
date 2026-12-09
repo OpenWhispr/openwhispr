@@ -25,6 +25,7 @@ import {
   resolveParticipantSpeakerCountSync,
 } from "../utils/participants";
 import type {
+  MeetingDiarizationProgress,
   MeetingStartSource,
   MeetingStopReason,
   MeetingSystemAudioInterruption,
@@ -161,6 +162,8 @@ interface MeetingRecordingState {
   diarizationSessionId: string | null;
   /** Latest diarization result published for UI mirroring; consumed (nulled) by the editor that applies it. */
   completedDiarization: { noteId: number; segments: TranscriptSegment[] } | null;
+  /** Active or resumed background offline diarization progress keyed by noteId. */
+  diarizationProgressByNote: Record<number, MeetingDiarizationProgress>;
   sessionDiarizationEnabled: boolean;
   sessionExpectedCount: number;
   userTouchedStepper: boolean;
@@ -663,6 +666,7 @@ export const useMeetingRecordingStore = create<MeetingRecordingState>()(() => ({
   systemPartialSpeakerName: null,
   diarizationSessionId: null,
   completedDiarization: null,
+  diarizationProgressByNote: {},
   sessionDiarizationEnabled:
     (getSettings() as { speakerDiarizationEnabled?: boolean }).speakerDiarizationEnabled ?? true,
   sessionExpectedCount: DEFAULT_EXPECTED_SPEAKER_COUNT,
@@ -3252,10 +3256,64 @@ export function cancelPreparedTranscription(): void {
   window.electronAPI?.meetingTranscriptionCancel?.();
 }
 
+function clearDiarizationProgressForNotes(noteIds: Array<number | null | undefined>): void {
+  const validIds = noteIds.filter((id): id is number => typeof id === "number");
+  if (validIds.length === 0) return;
+  const current = useMeetingRecordingStore.getState().diarizationProgressByNote;
+  if (!validIds.some((id) => Object.prototype.hasOwnProperty.call(current, id))) return;
+  const next = { ...current };
+  for (const id of validIds) {
+    delete next[id];
+  }
+  useMeetingRecordingStore.setState({ diarizationProgressByNote: next });
+}
+
+export async function hydratePendingDiarizationJobs(): Promise<void> {
+  if (typeof window === "undefined") return;
+  const getter = window.electronAPI?.getPendingDiarizationJobs;
+  if (!getter) return;
+  try {
+    const res = await getter();
+    if (!res?.success || !Array.isArray(res.jobs)) return;
+    const next: Record<number, MeetingDiarizationProgress> = {};
+    for (const job of res.jobs) {
+      if (typeof job.noteId === "number") {
+        next[job.noteId] = {
+          jobId: job.jobId,
+          sessionId: job.sessionId,
+          noteId: job.noteId,
+          stage: job.stage,
+          percent: job.percent,
+          resumed: job.resumed,
+        };
+      }
+    }
+    useMeetingRecordingStore.setState({ diarizationProgressByNote: next });
+  } catch (error) {
+    logger.warn(
+      "Could not hydrate pending diarization jobs",
+      { error: (error as Error).message },
+      "meeting"
+    );
+  }
+}
+
 // Persists delayed diarization results to the note that owns the recording
 // session (#1495). Registered once at module load so results survive the
 // notes view unmounting; NoteEditor only mirrors `completedDiarization`.
 if (typeof window !== "undefined") {
+  window.electronAPI?.onMeetingDiarizationProgress?.((data) => {
+    if (typeof data?.noteId !== "number") return;
+    useMeetingRecordingStore.setState((state) => ({
+      diarizationProgressByNote: {
+        ...state.diarizationProgressByNote,
+        [data.noteId as number]: data,
+      },
+    }));
+  });
+
+  void hydratePendingDiarizationJobs();
+
   // Serialized so rapid re-record completions can't interleave around the
   // getNote await and overwrite each other's speaker labels — the later
   // result merges on top of the earlier one's persisted transcript.
@@ -3273,11 +3331,20 @@ if (typeof window !== "undefined") {
       // painting an overlay; anything non-empty is already persisted.
       const publish = (segments: TranscriptSegment[], completedSequence?: number): void => {
         const latest = useMeetingRecordingStore.getState();
+        const hadActiveProgress =
+          (targetNoteId != null &&
+            Object.prototype.hasOwnProperty.call(latest.diarizationProgressByNote, targetNoteId)) ||
+          (payloadNoteId != null &&
+            Object.prototype.hasOwnProperty.call(latest.diarizationProgressByNote, payloadNoteId));
+        clearDiarizationProgressForNotes([payloadNoteId, targetNoteId]);
+        const activeRecordingNoteId = latest.isRecording ? latest.recordingNoteId : null;
+        const supersededByLiveRecording =
+          targetNoteId != null && activeRecordingNoteId === targetNoteId;
         const { isCurrentSession } = resolveDiarizationTarget({
           payloadNoteId: targetNoteId,
           payloadSessionId: data?.sessionId,
           currentSessionId: latest.diarizationSessionId,
-          activeRecordingNoteId: latest.isRecording ? latest.recordingNoteId : null,
+          activeRecordingNoteId,
         });
         // Refresh the newer session's overlay if it has already published.
         const latestAlreadyCompleted =
@@ -3287,7 +3354,11 @@ if (typeof window !== "undefined") {
           !latest.isRecording &&
           latest.diarizationSessionId &&
           !seedByDiarizationSession.has(latest.diarizationSessionId);
-        if (isCurrentSession || latestAlreadyCompleted) {
+        if (
+          isCurrentSession ||
+          latestAlreadyCompleted ||
+          (hadActiveProgress && !supersededByLiveRecording)
+        ) {
           useMeetingRecordingStore.setState({
             completedDiarization: { noteId: targetNoteId, segments },
           });

@@ -283,21 +283,101 @@ test("original unnumbered mic rows show the resolved recorder and preserve named
   assert.ok(!corrected.includes("Alice Recorder"));
 });
 
-// Live speaker detection reads only the system stream, so an in-person recording
-// (no system audio) still relies on the stepper and keeps the "adjust" hint.
-test("the assumed-count hint says more are detected only while the session hears system audio", async () => {
-  const withSystemAudio = await renderChat({ isRecording: true, liveSpeakerDetectionActive: true });
-  assert.ok(withSystemAudio.includes("more are detected automatically"));
-  assert.ok(!withSystemAudio.includes("adjust if more"));
-
-  const micOnly = await renderChat({ isRecording: true, liveSpeakerDetectionActive: false });
-  assert.ok(micOnly.includes("adjust if more"));
-  assert.ok(!micOnly.includes("more are detected automatically"));
+test("speaker stepper displays Auto until touched and omits the assuming-2 hint", async () => {
+  const autoHtml = await renderChat({ isRecording: true, liveSpeakerDetectionActive: false });
+  assert.ok(autoHtml.includes(">Auto<"));
+  assert.ok(!autoHtml.includes("assuming 2"));
+  assert.ok(!autoHtml.includes("adjust if more"));
 
   const touched = await renderChat({
     isRecording: true,
-    liveSpeakerDetectionActive: true,
+    sessionExpectedCount: 3,
     userTouchedStepper: true,
   });
-  assert.ok(!touched.includes("assuming 2"));
+  assert.ok(!touched.includes(">Auto<"));
+  assert.ok(touched.includes(">3<"));
+
+  const withParticipants = await renderChat({
+    isRecording: true,
+    sessionExpectedCount: 4,
+    participants: [{ email: "alex@example.com", displayName: "Alex" }],
+  });
+  assert.ok(!withParticipants.includes(">Auto<"));
+  assert.ok(withParticipants.includes(">4<"));
+});
+
+test("periodic speaker labels re-appear every 5 consecutive bubbles on long same-speaker runs", async () => {
+  const longRun = Array.from({ length: 7 }, (_, i) => ({
+    id: `run-${i}`,
+    text: `sentence ${i}`,
+    source: "system",
+    timestamp: i * 4,
+    speaker: "speaker_0",
+  }));
+  const html = await renderChat({ segments: longRun });
+  // Bubble 0 shows the label, bubbles 1..4 collapse (4 hidden), bubble 5 re-shows, bubble 6 collapses (1 hidden) => 5 hidden total.
+  assert.equal(
+    html.split("grid-rows-[0fr]").length - 1,
+    5,
+    "expected 5 collapsed rows and 2 visible speaker labels across 7 consecutive bubbles"
+  );
+});
+
+test("periodic speaker labels re-appear after 45s elapsed within a same-speaker run", async () => {
+  const baseMs = 1_750_000_000_000;
+  const spacedRun = [
+    { id: "t0", text: "opening", source: "system", timestamp: baseMs, speaker: "speaker_0" },
+    {
+      id: "t1",
+      text: "short follow-up",
+      source: "system",
+      timestamp: baseMs + 20_000,
+      speaker: "speaker_0",
+    },
+    {
+      id: "t2",
+      text: "after 50s",
+      source: "system",
+      timestamp: baseMs + 50_000,
+      speaker: "speaker_0",
+    },
+    {
+      id: "t3",
+      text: "shortly after repeat",
+      source: "system",
+      timestamp: baseMs + 60_000,
+      speaker: "speaker_0",
+    },
+  ];
+  const html = await renderChat({ segments: spacedRun });
+  // t0 visible, t1 collapsed, t2 visible (>= 45s from t0), t3 collapsed (10s from t2) => 2 collapsed total.
+  assert.equal(html.split("grid-rows-[0fr]").length - 1, 2);
+});
+
+test("diarization progress pill shows stage text, percentage, and progress bar", async () => {
+  const html = await renderChat({
+    isDiarizing: true,
+    diarizationProgress: {
+      noteId: 67,
+      stage: "segmenting",
+      percent: 42,
+      resumed: false,
+    },
+  });
+  assert.ok(html.includes("Detecting speaker turns…"));
+  assert.ok(html.includes("42%"));
+  assert.ok(html.includes('role="progressbar"'));
+  assert.ok(html.includes('aria-valuenow="42"'));
+
+  const resumedHtml = await renderChat({
+    isDiarizing: true,
+    diarizationProgress: {
+      noteId: 67,
+      stage: "queued",
+      percent: 0,
+      resumed: true,
+    },
+  });
+  assert.ok(resumedHtml.includes("Resuming speaker refinement…"));
+  assert.ok(resumedHtml.includes("0%"));
 });

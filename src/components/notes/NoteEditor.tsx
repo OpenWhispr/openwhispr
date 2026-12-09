@@ -52,6 +52,7 @@ import type { Editor } from "@tiptap/react";
 import { MeetingTranscriptChat, SelectionBar } from "./MeetingTranscriptChat";
 import {
   dismissConnectionStartFailure,
+  hydratePendingDiarizationJobs,
   useMeetingRecordingStore,
   watchConnectionStartStatus,
   type TranscriptSegment,
@@ -719,6 +720,17 @@ export default function NoteEditor({
       titleRef.current.textContent = note.title || "";
     }
   }, [note.title]);
+
+  const diarizationProgress = useMeetingRecordingStore(
+    (s) => s.diarizationProgressByNote[note.id] ?? null
+  );
+  const effectiveIsDiarizing = isDiarizing || Boolean(diarizationProgress);
+
+  useEffect(() => {
+    if (!isRecording) {
+      void hydratePendingDiarizationJobs();
+    }
+  }, [note.id, isRecording]);
 
   const prevRecordingForDiarizationRef = useRef(false);
   useEffect(() => {
@@ -1595,7 +1607,8 @@ export default function NoteEditor({
                   speakerMappings={speakerMappings}
                   speakerProfiles={speakerProfiles}
                   participants={parsedParticipants}
-                  isDiarizing={isDiarizing}
+                  isDiarizing={effectiveIsDiarizing}
+                  diarizationProgress={diarizationProgress}
                   sessionDiarizationEnabled={sessionDiarizationEnabled}
                   sessionExpectedCount={sessionExpectedCount}
                   userTouchedStepper={userTouchedStepper}
@@ -1615,7 +1628,8 @@ export default function NoteEditor({
                   speakerMappings={speakerMappings}
                   speakerProfiles={knownSpeakers}
                   participants={parsedParticipants}
-                  isDiarizing={isDiarizing}
+                  isDiarizing={effectiveIsDiarizing}
+                  diarizationProgress={diarizationProgress}
                   sessionDiarizationEnabled={sessionDiarizationEnabled}
                   sessionExpectedCount={sessionExpectedCount}
                   userTouchedStepper={userTouchedStepper}

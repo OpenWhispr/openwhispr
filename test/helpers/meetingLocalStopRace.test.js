@@ -71,6 +71,7 @@ function harness({
     ...require("../../src/helpers/parakeetModelInfo"),
     ...require("../../src/helpers/policyResponseError"),
     ...require("../../src/helpers/meetingTranscriptionRouting"),
+    ...require("../../src/helpers/meetingLocalChunk"),
     _audioFeaturePolicy: { failure: () => null, activeFailure: () => null },
     _activeLocalMeetingLease: null,
     whisperManager: { isModelDownloaded: () => true },
@@ -105,6 +106,10 @@ function harness({
     let meetingLocalTimer = null;
     let meetingLocalWin = null;
     let meetingLocalBuffers = { mic: [], system: [] };
+    let meetingLocalChunkQueue = [];
+    let meetingLocalBufferAgeMs = { mic: 0, system: 0 };
+    let meetingLiveLastSpeakerId = null;
+    let meetingLiveSpeakerActive = false;
     let meetingLocalTranscript = "";
     let meetingLocalProvider = null;
     let meetingLocalModel = null;
@@ -128,6 +133,7 @@ function harness({
     let meetingSendCounts = { mic: 0, system: 0 };
     let meetingMicStatsLogCount = 0;
     let meetingLiveSpeakerStartedAt = null;
+    let liveSpeakerIdentifier = { getSettledTimeSec: () => null };
     let meetingPendingMicChunks = [];
     let meetingSystemChunkReceivedAt = null;
     let meetingAecEnabled = false;
@@ -208,6 +214,9 @@ function harness({
       meetingLocalTimer = null;
       meetingLocalMode = false;
       meetingLocalWin = null;
+      meetingLocalChunkQueue = [];
+      meetingLocalBufferAgeMs = { mic: 0, system: 0 };
+      meetingLiveLastSpeakerId = null;
       meetingDiarizationSegments = [];
       meetingLocalTranscript = "";
     };
@@ -226,6 +235,28 @@ function harness({
         meetingLocalWin = win;
       },
       timerTick: () => transcribeAllLocalBuffers(),
+      pollBuffers: () => pollLocalMeetingBuffers(),
+      sliceSystem: (splitAtMs, speakerId, opts) =>
+        sliceAndEnqueueSystemBuffer(splitAtMs, speakerId, opts),
+      setLiveSpeakerState({ active, startedAt, settledTimeSec, lastSpeakerId }) {
+        meetingLiveSpeakerActive = Boolean(active);
+        meetingLiveSpeakerStartedAt = startedAt ?? null;
+        meetingLiveLastSpeakerId = lastSpeakerId ?? null;
+        liveSpeakerIdentifier = { getSettledTimeSec: () => settledTimeSec ?? null };
+      },
+      pushSystemPcm(buffer, startAt) {
+        meetingLocalBuffers.system.push({ buffer, startAt });
+      },
+      getBufferedSystemMs: () => bufferedDurationMs(meetingLocalBuffers.system),
+      getBufferedSystemStartAt: () => meetingLocalBuffers.system[0]?.startAt ?? null,
+      getEnqueuedChunks: () =>
+        meetingLocalChunkQueue.map((item) => ({
+          source: item.source,
+          speakerId: item.speakerId,
+          boundarySplit: item.boundarySplit,
+          startAt: item.chunk.startAt,
+          endAt: item.chunk.endAt,
+        })),
       oldestPendingLocalSystemAudio,
       queueSystemAudio(startAt) { meetingLocalBuffers.system.push({ startAt }); },
       stop: (sessionId) => stopMeetingTranscription(sessionId),
@@ -808,4 +839,64 @@ test("speaker evidence follows the oldest decoding or queued system audio", asyn
   mic.resolve();
   await decoding;
   assert.equal(api.oldestPendingLocalSystemAudio(), T + 5000);
+});
+
+test("pollLocalMeetingBuffers holds unsettled tail behind Pyannote horizon and slices short speaker-change tails cleanly", () => {
+  const { api } = harness();
+  api.beginLocalSession();
+  // Keep drainLocalChunkQueue idle so we inspect the exact queued chunks before decode.
+  const pcmMs = (ms, amp = 0.2) =>
+    toInt16Buffer(makeSine({ frequencyHz: 220, durationMs: ms, amplitude: amp }));
+
+  // Capture started at T. Speaker 0 speaks T..T+5800ms, then Speaker 1 starts at T+5800..T+6600ms.
+  // Pyannote has settled up to T+5100ms (0.5s right context + step lag).
+  api.setLiveSpeakerState({
+    active: true,
+    startedAt: T,
+    settledTimeSec: 5.1,
+    lastSpeakerId: "speaker_0",
+  });
+  api.pushSystemPcm(pcmMs(4200, 0.25), T);
+  api.pushSystemPcm(pcmMs(200, 0.001), T + 4200); // quiet dip inside settled audio
+  api.pushSystemPcm(pcmMs(1400, 0.25), T + 4400); // Speaker 0 continues until T+5800
+  api.pushSystemPcm(pcmMs(800, 0.25), T + 5800); // Speaker 1 opening words (unsettled!)
+
+  // Settle a pending chunk so enqueueLocalChunk keeps subsequent items observable in queue.
+  const blocker = api.getEnqueuedChunks();
+  assert.equal(blocker.length, 0);
+
+  // Trigger pollLocalMeetingBuffers — it MUST slice inside [T .. T+5100] and leave Speaker 1's
+  // opening words (T+5800..T+6600) buffered for Pyannote's speaker-change split!
+  api.pollBuffers();
+  assert.ok(
+    api.getBufferedSystemStartAt() <= T + 5100,
+    `buffer start ${api.getBufferedSystemStartAt() - T}ms must stay at or before settled horizon 5100ms`
+  );
+  assert.ok(
+    api.getBufferedSystemMs() >= 1500,
+    "Speaker 0 tail + unsettled Speaker 1 opening must remain buffered"
+  );
+
+  // Now Pyannote settles up to T+6300 and detects Speaker 1 starting at T+5800.
+  // Suppose only 800ms of Speaker 0 remained after the previous quiet split (~T+4300..T+5800 is 1500ms,
+  // test an even shorter 600ms tail explicitly too!).
+  const sliced = api.sliceSystem(T + 5800, "speaker_0", { boundarySplit: true });
+  assert.equal(sliced, true, "speaker-change boundary must slice Speaker 0 tail cleanly");
+  assert.equal(
+    api.getBufferedSystemStartAt(),
+    T + 5800,
+    "Speaker 1's chunk must begin at the exact speaker boundary (T+5800)"
+  );
+  assert.equal(api.getBufferedSystemMs(), 800);
+
+  // Verify a short 500ms tail (well below 1500ms MIN_BOUNDARY_CHUNK_MS, above 350ms MIN_SPEAKER_CHANGE_CHUNK_MS)
+  // still slices cleanly on speaker_change instead of being clubbed into the next speaker.
+  api.pushSystemPcm(pcmMs(500, 0.25), T + 6600);
+  const shortSplit = api.sliceSystem(T + 6300, "speaker_1", { boundarySplit: true });
+  assert.equal(
+    shortSplit,
+    true,
+    "500ms speaker_change tail must split rather than club into next speaker"
+  );
+  assert.equal(api.getBufferedSystemStartAt(), T + 6300);
 });
