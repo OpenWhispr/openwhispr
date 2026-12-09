@@ -32,6 +32,42 @@ class InsertionPlanTest {
     assertTrue(InsertionPlan.landed("", "One two.com", "One two"))
   }
 
+  @Test fun aPasteThatFillsTheNotePageAndRunsOnCounts() {
+    // Samsung Notes (build 65, I-65-3): the box holds page 1 only; the rest of the letter went onto page 2.
+    val before = "\n\n\nNotes so far.\nThe launch station is safe."
+    val letter = "Hi Priya,\n\nThe review is on Monday and the slides are done.\n\nBest,\nJosh"
+    val after = "$before\nHi Priya,"
+    assertFalse(InsertionPlan.landed(before, after, letter))
+    assertTrue(InsertionPlan.ranOnPastPage(before, before.length, after, letter))
+    // A caret mid-page: the words fill the rest of the page and the old text after the caret moves on with them.
+    val mid = "First line.\nSecond line."
+    assertTrue(InsertionPlan.ranOnPastPage(mid, 11, "First line. Hi Priya, The review", letter))
+    // An edit over a selection that runs onto the next page.
+    assertTrue(InsertionPlan.ranOnPastPage("Old words here.", 4, "Old Hi Priya,", letter))
+  }
+
+  @Test fun anythingButTheStartOfTheWordsAtTheCaretIsNotAPageEnd() {
+    val letter = "Hi Priya, the review is on Monday."
+    // Nothing went in, or only whitespace.
+    assertFalse(InsertionPlan.ranOnPastPage("Notes.", 6, "Notes.", letter))
+    assertFalse(InsertionPlan.ranOnPastPage("Notes.", 6, "Notes.\n\n", letter))
+    // Words from the middle of the answer, or other words.
+    assertFalse(InsertionPlan.ranOnPastPage("Notes.", 6, "Notes. the review", letter))
+    assertFalse(InsertionPlan.ranOnPastPage("Notes.", 6, "Notes. Hello there", letter))
+    // The text before the caret changed.
+    assertFalse(InsertionPlan.ranOnPastPage("Notes.", 6, "Note Hi Priya,", letter))
+    // The whole answer is there: that's landed's case, not a page end.
+    assertFalse(InsertionPlan.ranOnPastPage("Notes.", 6, "Notes. $letter", letter))
+    // An edit over a selection the answer starts with, where the paste did nothing.
+    val selected = "Notes. Hi Priya, the review"
+    assertFalse(InsertionPlan.ranOnPastPage(selected, 7, selected, "Hi Priya, the review is on Monday."))
+    // Cut off mid-word: a page ends between lines, so that's a paste that stopped short.
+    assertFalse(InsertionPlan.ranOnPastPage("Notes.", 6, "Notes. H", letter))
+    assertFalse(InsertionPlan.ranOnPastPage("Notes.", 6, "Notes. Hi Pri", letter))
+    // A caret outside the text.
+    assertFalse(InsertionPlan.ranOnPastPage("Notes.", 9, "Notes. Hi", letter))
+  }
+
   @Test fun wordsAlreadyThereOrMissingDoNotCountAsLanded() {
     assertFalse(InsertionPlan.landed("Hello", "Hello", "Hello"))
     assertFalse(InsertionPlan.landed("Hi ", "Hi ", "there"))
