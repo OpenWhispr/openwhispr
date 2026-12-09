@@ -147,8 +147,7 @@ class WindowManager {
       await this._reanchorMainWindow();
       this.agentWindow?.refit();
     });
-    const cursorPos = screen.getCursorScreenPoint();
-    const display = plasmaWorkAreas.resolve(screen.getDisplayNearestPoint(cursorPos));
+    const display = this._getCursorDisplay();
     const position = WindowPositionUtil.getMainWindowPosition(
       display,
       null,
@@ -386,7 +385,7 @@ class WindowManager {
       return { success: false, code: "INVALID_REQUEST" };
     }
     const win = owner.window;
-    const display = screen.getDisplayMatching(win.getBounds());
+    const display = plasmaWorkAreas.resolve(screen.getDisplayMatching(win.getBounds()));
     const bounds = fitMeetingNotificationWindow(
       state.contentHeight,
       display.workArea || display.bounds
@@ -508,6 +507,10 @@ class WindowManager {
     // once more at the native boundary so setBounds calls cannot interleave.
     this._mainWindowResizeQueue = (this._mainWindowResizeQueue || Promise.resolve()).then(run, run);
     return this._mainWindowResizeQueue;
+  }
+
+  _getCursorDisplay() {
+    return plasmaWorkAreas.resolve(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()));
   }
 
   // The pill is bottom-anchored, so the display that owns its bottom-center
@@ -1591,11 +1594,9 @@ class WindowManager {
       }
     }
     const bounds = pid ? await this.textEditMonitor.getTargetWindowBounds(pid) : null;
-    return plasmaWorkAreas.resolve(
-      bounds
-        ? screen.getDisplayMatching(bounds)
-        : screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-    );
+    return bounds
+      ? plasmaWorkAreas.resolve(screen.getDisplayMatching(bounds))
+      : this._getCursorDisplay();
   }
 
   _repositionToActiveDisplay(targetPidPromise) {
@@ -2115,11 +2116,8 @@ class WindowManager {
       this._notificationReadyFallback = null;
     }
 
-    // The card opens on the display under the cursor: on a multi-monitor desk
-    // the primary display is often not the one in use, and a prompt there goes
-    // unseen. Later resizes keep it on whichever display it opened on.
-    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-    const position = WindowPositionUtil.getNotificationPosition(display);
+    void plasmaWorkAreas.refresh();
+    const position = WindowPositionUtil.getNotificationPosition(this._getCursorDisplay());
 
     const win = new BrowserWindow({
       ...NOTIFICATION_WINDOW_CONFIG,

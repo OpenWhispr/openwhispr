@@ -18,10 +18,10 @@ let devServerWaitPromise = Promise.resolve();
 let tokenState = { token: null, generation: 0 };
 let bindingScope = null;
 let workArea = { x: 0, y: 0, width: 1200, height: 900 };
-// A second display beside the primary one, and where the cursor rests.
 let secondaryDisplay = null;
 let cursorPoint = { x: -10000, y: -10000 };
-let notificationPositionDisplay = null;
+const plasmaCorrections = new Map();
+let plasmaRefreshes = 0;
 
 const containsPoint = (area, { x, y }) =>
   x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height;
@@ -30,6 +30,12 @@ class FakeBrowserWindow extends EventEmitter {
   constructor(options) {
     super();
     this.options = options;
+    this.bounds = {
+      x: options.x ?? 608,
+      y: options.y ?? 16,
+      width: options.width ?? 416,
+      height: options.height ?? 84,
+    };
     this.destroyed = false;
     this.loadDeferred = createDeferred();
     this.messages = [];
@@ -46,7 +52,7 @@ class FakeBrowserWindow extends EventEmitter {
     this.protected = value;
   }
   getBounds() {
-    return this.bounds || { x: 608, y: 16, width: 416, height: 84 };
+    return this.bounds;
   }
   setBounds(bounds) {
     this.bounds = bounds;
@@ -120,12 +126,14 @@ Module._load = function loadWindowManagerWithStubs(request, parent, isMain) {
     return {
       app: { on: () => undefined },
       screen: {
-        getPrimaryDisplay: () => ({ workArea }),
-        getDisplayMatching: () => ({ workArea }),
+        getDisplayMatching: (rect) =>
+          secondaryDisplay && containsPoint(secondaryDisplay.workArea, rect)
+            ? secondaryDisplay
+            : { id: 1, workArea },
         getDisplayNearestPoint: (point) =>
           secondaryDisplay && containsPoint(secondaryDisplay.workArea, point)
             ? secondaryDisplay
-            : { workArea },
+            : { id: 1, workArea },
         getCursorScreenPoint: () => cursorPoint,
         on: () => undefined,
         removeListener: () => undefined,
@@ -156,20 +164,26 @@ Module._load = function loadWindowManagerWithStubs(request, parent, isMain) {
   }
   if (request === "./dockManager") return {};
   if (request === "./i18nMain") return { i18nMain: { t: (key) => key } };
-  if (request === "./windowConfig") {
-    const notificationSize = { width: 416, height: 84 };
+  if (request === "./plasmaWorkAreas") {
     return {
-      ...originalLoad.call(this, request, parent, isMain),
-      MAIN_WINDOW_CONFIG: {},
-      CONTROL_PANEL_CONFIG: {},
-      NOTIFICATION_WINDOW_CONFIG: { ...notificationSize, acceptFirstMouse: true },
-      WINDOW_SIZES: {},
-      WindowPositionUtil: {
-        getNotificationPosition: (display) => {
-          notificationPositionDisplay = display;
-          return { ...notificationSize, x: 1000 - notificationSize.width, y: 16 };
+      plasmaWorkAreas: {
+        start: async () => undefined,
+        refresh: async () => {
+          plasmaRefreshes += 1;
         },
-        setupAlwaysOnTop: () => undefined,
+        resolve: (display) =>
+          plasmaCorrections.has(display.id)
+            ? { ...display, workArea: plasmaCorrections.get(display.id) }
+            : display,
+      },
+    };
+  }
+  if (request === "./windowConfig") {
+    const windowConfig = originalLoad.call(this, request, parent, isMain);
+    return {
+      ...windowConfig,
+      WindowPositionUtil: class extends windowConfig.WindowPositionUtil {
+        static setupAlwaysOnTop() {}
       },
     };
   }
@@ -231,7 +245,8 @@ test.beforeEach(() => {
   workArea = { x: 0, y: 0, width: 1200, height: 900 };
   secondaryDisplay = null;
   cursorPoint = { x: -10000, y: -10000 };
-  notificationPositionDisplay = null;
+  plasmaCorrections.clear();
+  plasmaRefreshes = 0;
 });
 
 test("native push-to-talk force-stops after the safety timeout", () => {
@@ -357,7 +372,7 @@ test("window creation uses the notification dimensions and position", async () =
         x: notificationWindow.options.x,
         y: notificationWindow.options.y,
       },
-      { acceptFirstMouse: true, width: 416, height: 84, x: 584, y: 16 }
+      { acceptFirstMouse: true, width: 416, height: 84, x: 768, y: 16 }
     );
     // The payload the overlay fetches is stored verbatim.
     assert.deepEqual(manager._pendingNotificationData, notification);
@@ -369,20 +384,19 @@ test("window creation uses the notification dimensions and position", async () =
   }
 });
 
-test("the card opens on the display under the cursor, not the primary one", async () => {
+test("the card opens and resizes on the display under the cursor, honoring per-display work areas", async () => {
   secondaryDisplay = { id: 2, workArea: { x: 1200, y: 0, width: 1920, height: 1080 } };
+  plasmaCorrections.set(2, { x: 1200, y: 44, width: 1920, height: 1036 });
   cursorPoint = { x: 2000, y: 500 };
   const manager = createNormalWindowManager();
 
   try {
-    const showPromise = manager.showMeetingNotification(
-      { detectionId: "audio:sustained-audio", source: "audio" },
-      { autoDismiss: false }
-    );
-    assert.equal(notificationPositionDisplay, secondaryDisplay);
+    const { win, owner } = await showOwned(manager, "audio:sustained-audio");
+    assert.equal(plasmaRefreshes, 1);
+    assert.deepEqual(win.getBounds(), { x: 2688, y: 60, width: 416, height: 84 });
 
-    createdWindows[0].loadDeferred.resolve();
-    await showPromise;
+    assert.equal(manager.setMeetingNotificationSurface(owner, surface(1, "list")).success, true);
+    assert.deepEqual(win.getBounds(), { x: 2688, y: 60, width: 416, height: 260 });
   } finally {
     manager.dismissMeetingNotification();
   }
