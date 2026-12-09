@@ -221,8 +221,8 @@ final class DirectDictation {
   /// app right away, then retries later on a fresh WKWebView without needing a process restart.
   static let captureRefusalWindowMs: Int64 = 5 * 60 * 1000
   /// How long a built-in/wired mic confirm tap during `.starting` is treated as a quick
-  /// accidental double-tap rather than a wedged capture session.
-  static let quickStartConfirmWindowMs: Int64 = 400
+  /// accidental double-tap rather than a wedged capture session (covers cold WKWebView startup).
+  static let quickStartConfirmWindowMs: Int64 = 700
 
   private let deps: DirectDependencies
   private var job: Job?

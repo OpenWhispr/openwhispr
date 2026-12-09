@@ -138,6 +138,10 @@ final class DirectDictationRuntime {
     guard hasContainer, readDocumentID?() != nil, eligible(), AVAudioApplication.shared.recordPermission == .granted else {
       return false
     }
+    // Touch-down prewarm already verified no other audio was playing before starting WebKit's
+    // AudioContext in WebKit's GPU process; re-checking isOtherAudioPlaying while prewarming can
+    // see our own warming session and drop touchUpInside.
+    if capture.isPrewarming { return true }
     return !DirectAudioRoute.blocksDirectCapture(
       otherAudioPlaying: AVAudioSession.sharedInstance().isOtherAudioPlaying
     )

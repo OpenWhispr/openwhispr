@@ -1567,6 +1567,24 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
   checks.check("direct: cancelled press gesture drops prewarmed capture",
     direct.cancelPreparedCaptures == cancelsBeforePress + 2)
 
+  // Flipping the pill off the .direct route mid-touch cancels any active prewarm immediately.
+  let cancelsBeforeRouteFlip = direct.cancelPreparedCaptures
+  keyboard.touchTestTouchDownDirectPill()
+  direct.canRecordHere = false
+  keyboard.touchTestRefreshPill()
+  checks.check("direct: flipping pill off direct route cancels prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforeRouteFlip + 1)
+  direct.canRecordHere = true
+  keyboard.touchTestRefreshPill()
+  checks.check("direct: staying on direct route does not cancel prewarm",
+    direct.cancelPreparedCaptures == cancelsBeforeRouteFlip + 1)
+  direct.hasHeldDictation = true
+  keyboard.touchTestRefreshPill()
+  checks.check("direct: switching pill to held dictation cancels prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforeRouteFlip + 2)
+  direct.hasHeldDictation = false
+  keyboard.touchTestRefreshPill()
+
   // Built-in/wired mic skips the "Starting" pill flash and opens the canvas immediately.
   direct.isStartingOverBluetooth = false
   direct.push(.starting)

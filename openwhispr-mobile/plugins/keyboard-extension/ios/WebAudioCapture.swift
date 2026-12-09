@@ -40,7 +40,7 @@ final class WebAudioCapture: NSObject {
   private var webView: WKWebView?
   private var isReady = false
   private var isCapturing = false
-  private var isPrewarming = false
+  private(set) var isPrewarming = false
   private var prewarmStarted = false
   private var prewarmAudio: [(Data, Float)] = []
   private var prewarmTimer: Timer?
@@ -86,8 +86,7 @@ final class WebAudioCapture: NSObject {
 
   func cancelPrewarm() {
     guard isPrewarming else { return }
-    webView?.evaluateJavaScript("if (window.stopCapture) stopCapture(); 0", completionHandler: nil)
-    finish(reason: "stopped", resetWebView: false)
+    stop()
   }
 
   func start() {
@@ -287,7 +286,7 @@ final class WebAudioCapture: NSObject {
       const id = options.id ?? 0;
       const processing = options.processing === true;
       const bluetooth = options.bluetooth === true;
-      let stopping = false, started = false, lastLiveAudio = 0, lastAudioCallback = 0, graphStartedAt = 0, stream, track, context, source, processor, sink, watchdog;
+      let stopping = false, started = false, lastLiveAudio = 0, lastAudioCallback = 0, graphStartedAt = 0, mutedSince = 0, stream, track, context, source, processor, sink, watchdog;
       const mutedLimitMs = 1500;
       const stallLimitMs = 1500;
       // Built-in/wired raw ADC always produces thermal floor noise; Bluetooth HFP/DTX headsets
@@ -354,10 +353,15 @@ final class WebAudioCapture: NSObject {
         // wedged/muted built-in session before started, and catches mid-take mutes or stalls.
         watchdog = setInterval(() => {
           const now = performance.now();
+          if (track.muted) {
+            if (mutedSince === 0) mutedSince = now;
+          } else {
+            mutedSince = 0;
+          }
           if (now - lastHeartbeat > 3000) {
             interrupted('native-heartbeat-expired');
           } else if (started) {
-            if (track.muted && now - lastLiveAudio > mutedLimitMs) {
+            if (track.muted && (now - mutedSince >= mutedLimitMs || now - lastAudioCallback > stallLimitMs)) {
               interrupted('track-muted');
             } else if (now - lastAudioCallback > stallLimitMs) {
               interrupted('audio-stalled');
@@ -376,6 +380,11 @@ final class WebAudioCapture: NSObject {
           lastAudioCallback = now;
           const input = event.inputBuffer.getChannelData(0);
           const muted = Boolean(track.muted);
+          if (muted) {
+            if (mutedSince === 0) mutedSince = now;
+          } else {
+            mutedSince = 0;
+          }
           let rawEnergy = 0;
           if (!muted) {
             for (let i = 0; i < input.length; i++) rawEnergy += input[i] * input[i];

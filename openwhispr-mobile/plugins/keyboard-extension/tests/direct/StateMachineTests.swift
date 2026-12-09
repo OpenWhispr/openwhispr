@@ -1194,7 +1194,7 @@ extension DirectDictationTests {
     expect(h.dictation.isEligible, true, "quick confirm during starting: path stays eligible")
     expect(h.files(), [], "quick confirm during starting: cleans up record")
 
-    // Confirming after waiting >= 400 ms while still stuck in .starting (wedged WebKit) resets and falls back.
+    // Confirming after waiting >= 700 ms while still stuck in .starting (wedged WebKit) resets and falls back.
     do {
       let wedged = Harness()
       defer { wedged.cleanup() }
@@ -1209,6 +1209,26 @@ extension DirectDictationTests {
       expect(wedged.dictation.isEligible, false, "stuck starting confirm: path off for fallback")
       expect(wedged.files(), [], "stuck starting confirm: cleans up record")
       expect(logs.first?.contains("stuck starting"), true, "stuck starting confirm: logged")
+    }
+
+    // Assistant turns in .starting follow the same quick (<700 ms -> .noSpeech) vs stuck (>=700 ms -> .captureUnavailable) rule.
+    do {
+      let quickAssistant = Harness()
+      defer { quickAssistant.cleanup() }
+      quickAssistant.configJSON = assistantConfig
+      expect(quickAssistant.dictation.startAssistant(field: .empty, followUpOf: nil), nil, "quick assistant starting: started")
+      quickAssistant.dictation.confirm()
+      expect(quickAssistant.state, .failed(.noSpeech), "quick assistant starting: noSpeech")
+      expect(quickAssistant.capture.resetCount, 0, "quick assistant starting: keeps healthy web view")
+
+      let stuckAssistant = Harness()
+      defer { stuckAssistant.cleanup() }
+      stuckAssistant.configJSON = assistantConfig
+      expect(stuckAssistant.dictation.startAssistant(field: .empty, followUpOf: nil), nil, "stuck assistant starting: started")
+      stuckAssistant.scheduler.advance(seconds: 1.2)
+      stuckAssistant.dictation.confirm()
+      expect(stuckAssistant.state, .failed(.captureUnavailable), "stuck assistant starting: captureUnavailable")
+      expect(stuckAssistant.capture.resetCount, 1, "stuck assistant starting: resets wedged web view")
     }
 
     // Synchronous prewarm handoff (onStarted + buffered audio inside capture.start) enters .recording cleanly.

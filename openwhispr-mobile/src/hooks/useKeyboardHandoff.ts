@@ -1274,8 +1274,8 @@ export function useKeyboardHandoff(
       if (__DEV__) {
         console.warn('[keyboard-handoff] onRecordingError:', message);
       }
-      // Native already stamped the structured error status/detail and posted Darwin;
-      // only clean up JS session state and any pending agent job here.
+      // Native already stamped the terminal keyboard status (error or idle on pre-speech cancel)
+      // and posted Darwin; only clean up JS session state and any pending agent job here.
       const activeJobId = readActiveJobId();
       if (activeJobId && readKeyboardAgentJob(activeJobId)) {
         clearKeyboardAgentJob();

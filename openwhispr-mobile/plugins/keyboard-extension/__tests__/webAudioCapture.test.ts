@@ -388,4 +388,44 @@ describe('WebAudioCapture embedded script', () => {
     expect(latest?.rms).toBeCloseTo(0.04 / Math.SQRT2, 3);
     expect(decodePcm(latest?.data ?? '').length).toBe(1024);
   });
+
+  it('tolerates a brief (<1.5s) mute glitch after a >1.5s Bluetooth DTX silence pause', async () => {
+    const h = createCaptureHarness({ sampleRate: 16_000 });
+    await h.startCapture(10, { bluetooth: true });
+    h.pushSamples(0.04);
+
+    // 2 seconds of Bluetooth DTX digital zeros (> 1.5s mutedLimitMs, < 8s zeroAudioLimitMs).
+    for (let step = 0; step < 8; step++) {
+      h.pushSamples(0);
+      h.advanceMs(250);
+      h.heartbeat();
+    }
+
+    // Brief 500ms mute glitch after the silence pause must measure mute duration, not silence duration.
+    h.track.muted = true;
+    for (let step = 0; step < 2; step++) {
+      h.pushSamples(0);
+      h.advanceMs(250);
+      h.heartbeat();
+    }
+    h.track.muted = false;
+    h.pushSamples(0.04);
+
+    expect(h.messages.some((m) => m.type === 'interrupted' || m.type === 'failed')).toBe(false);
+    expect(h.track.stopped).toBe(false);
+
+    // A sustained (>=1.5s) mute after a DTX pause still interrupts cleanly with track-muted.
+    h.track.muted = true;
+    for (let step = 0; step < 6; step++) {
+      h.pushSamples(0);
+      h.advanceMs(250);
+      h.heartbeat();
+    }
+    expect(h.messages.find((m) => m.type === 'interrupted')).toEqual({
+      type: 'interrupted',
+      id: 10,
+      reason: 'track-muted',
+    });
+    expect(h.track.stopped).toBe(true);
+  });
 });

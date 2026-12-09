@@ -5096,6 +5096,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // detection, not the App Group, so it can be true here and would otherwise
     // offer "Tap to speak" into a dead recorder.
     guard hasFullAccess else {
+      directDictation?.cancelPreparedCapture()
       dictationLinkHosting?.view.isUserInteractionEnabled = false
       applyRecordButtonStyle(
         title: "Turn on Full Access",
@@ -5139,6 +5140,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // (iOS gave the field a new ID and the text before the cursor changed): the pill offers it,
     // and the X discards it.
     if Self.directOwner === self, let direct = directDictation, direct.hasHeldDictation {
+      direct.cancelPreparedCapture()
       dictationLinkHosting?.view.isUserInteractionEnabled = false
       recordButton.addTarget(self, action: #selector(handleInsertHeldTapped), for: .touchUpInside)
       applyRecordButtonStyle(title: "Insert dictation", systemImage: "text.insert", solidBackground: Palette.accent)
@@ -5172,6 +5174,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       meetingRecording: meetingRecording, recordsInPlace: recordsInPlace, recordsDirect: recordsDirect
     )
     dictationLinkHosting?.view.isUserInteractionEnabled = route == .handoff
+    if route != .direct {
+      directDictation?.cancelPreparedCapture()
+    }
 
     switch route {
     case .meetingRecording:
