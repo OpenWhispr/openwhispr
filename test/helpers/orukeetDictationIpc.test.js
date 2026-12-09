@@ -518,6 +518,29 @@ test("the language fallback upload carries the fallback reason and detection, an
   assert.doesNotMatch(body, /name="language"/);
 });
 
+test("a cloud upload that never reaches the server comes back worded, not as net::ERR_*", async (t) => {
+  const original = backendResponse;
+  t.after(() => {
+    backendResponse = original;
+  });
+  backendResponse = async () => {
+    throw new Error("net::ERR_NAME_NOT_RESOLVED");
+  };
+  const unreachable = await handlers.get("cloud-transcribe")(event, new Uint8Array(64).buffer, {});
+  assert.equal(unreachable.success, false);
+  assert.equal(unreachable.code, "PROVIDER_UNREACHABLE");
+  assert.equal(unreachable.messageKey, "providerErrors.unreachable");
+  assert.deepEqual(unreachable.messageParams, { provider: "OpenWhispr" });
+
+  // An answer from the server keeps its own message and status.
+  backendResponse = async () =>
+    Response.json({ error: "Upstream getaddrinfo ENOTFOUND stt.test" }, { status: 502 });
+  const answered = await handlers.get("cloud-transcribe")(event, new Uint8Array(64).buffer, {});
+  assert.equal(answered.success, false);
+  assert.equal(answered.messageKey, undefined);
+  assert.equal(answered.status, 502);
+});
+
 test("warmups landing together mint one session and share its unused socket", async () => {
   await handlers.get("dictation-realtime-stop")();
   let mints = 0;

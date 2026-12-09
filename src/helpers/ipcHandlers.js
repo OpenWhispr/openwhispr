@@ -98,6 +98,7 @@ const {
   providerHttpError,
   providerError,
   asProviderError,
+  asCloudNetworkError,
   redactProviderBody,
 } = require("./providerHttpErrors");
 const { getLlmRequestTimeoutSeconds, llmRequestTimeoutError } = require("./llmRequestTimeout");
@@ -776,6 +777,7 @@ async function chunkedCloudTranscribe({
     const url = new URL(`${apiUrl}/api/transcribe`);
     const results = new Array(totalChunks).fill(null);
     let fatalError = null;
+    const chunkFailures = [];
     let completedCount = 0;
 
     const transcribeChunk = async (index) => {
@@ -873,6 +875,7 @@ async function chunkedCloudTranscribe({
             abortJob();
             return;
           }
+          chunkFailures.push(err);
           debugLogger.warn(`Chunk ${index} failed`, { error: err.message, code: err.code });
         })
       )
@@ -889,6 +892,12 @@ async function chunkedCloudTranscribe({
         throw Object.assign(new Error("No speech detected in audio"), {
           code: "NO_SPEECH_DETECTED",
         });
+      }
+      // No piece reached OpenWhispr (no connection): worded as a short
+      // recording's failure is, not as a lost-chunks error.
+      const networkFailures = chunkFailures.map(asCloudNetworkError);
+      if (networkFailures.length && networkFailures.every((err, i) => err !== chunkFailures[i])) {
+        throw networkFailures.at(-1);
       }
       throw new Error("All chunks failed to transcribe");
     }
@@ -10857,7 +10866,10 @@ class IPCHandlers {
           return { success: false, error: "Cancelled", code: "TRANSCRIPTION_CANCELLED" };
         }
         debugLogger.error("Cloud transcription error", { error: error.message }, "cloud-api");
-        return toPolicyFailure(error);
+        const networkFailure = asCloudNetworkError(error);
+        return networkFailure !== error
+          ? { success: false, ...ipcErrorFields(networkFailure) }
+          : toPolicyFailure(error);
       } finally {
         sender.removeListener("destroyed", cancelSenderRequests);
         this._cloudTranscriptionRequests.complete(senderId, requestId, controller);
@@ -10927,6 +10939,7 @@ class IPCHandlers {
       const buffer = this.audioStorageManager.getAudioBuffer(id);
       if (!buffer) return { success: false, error: "Audio file not found" };
       let providerErrorContext = null;
+      let retriesOnCloud = false;
       try {
         let result;
         const preferredLanguage =
@@ -11058,6 +11071,7 @@ class IPCHandlers {
             );
           }
         } else if (usesCloud) {
+          retriesOnCloud = true;
           const win = BrowserWindow.fromWebContents(event.sender);
           if (win) {
             const authHeader = await getAuthHeaderFromWindow(win);
@@ -11387,7 +11401,9 @@ class IPCHandlers {
       } catch (rawError) {
         const error = providerErrorContext
           ? asProviderError(rawError, providerErrorContext)
-          : rawError;
+          : retriesOnCloud
+            ? asCloudNetworkError(rawError)
+            : rawError;
         debugLogger.error(
           "Retry transcription failed",
           { id, error: error.message, code: error.code },
