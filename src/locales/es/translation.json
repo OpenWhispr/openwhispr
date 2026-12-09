@@ -4443,8 +4443,35 @@
       "externalAttendeesBlocked": "En esta reunión participan personas ajenas a tu organización. Tu organización no permite transcribirla.",
       "externalAttendeesUnverifiable": "OpenWhispr no pudo verificar a todas las personas invitadas. Tu organización solo permite transcribir reuniones internas.",
       "externalAttendeesStopped": "La grabación se detuvo porque se ha invitado a una persona ajena a tu organización. Puedes seguir tomando notas.",
+      "participantNoticeRequired": "Avisa a todos antes de grabar",
+      "participantNoticeRefused": "Tu organización exige avisar a todos antes de grabar. Vuelve a iniciar la grabación para confirmarlo.",
+      "participantNotice": "Estoy usando OpenWhispr para transcribir esta reunión.",
+      "participantNoticeInstructions": "Lee el aviso en voz alta o envíalo al chat de la reunión. La grabación empezará cuando hayas avisado a todos.",
+      "copyParticipantNotice": "Copiar aviso",
+      "confirmParticipantNotice": "Ya he avisado a todos",
+      "participantNoticeCopied": "Aviso copiado. Pégalo en el chat de la reunión y envíalo, o léelo en voz alta. La grabación empezará cuando hayas avisado a todos.",
+      "participantNoticeCopiedLimited": "Aviso copiado, pero es posible que algunas apps no puedan pegarlo. Si no se pega, léelo en voz alta. La grabación empezará cuando hayas avisado a todos.",
+      "participantNoticeCopyFailed": "No se pudo copiar el aviso. Léelo en voz alta. La grabación empezará cuando hayas avisado a todos.",
+      "participantNoticeCopiedLabel": "Copiado",
+      "retryParticipantNotice": "Intentar publicar de nuevo",
+      "participantNoticePosted": "Aviso a los participantes publicado en el chat de la reunión",
+      "participantNoticePostedInClient": "Aviso a los participantes publicado en el chat de {{client}}",
+      "participantNoticeReasons": {
+        "permissionDenied": "OpenWhispr no pudo publicar automáticamente porque no tiene acceso de Accesibilidad. Concede acceso en Ajustes del Sistema o avisa a todos tú mismo.",
+        "unsupportedPlatform": "Los avisos automáticos por chat aún no están disponibles en este dispositivo. Avisa a todos antes de grabar.",
+        "unsupportedClient": "Los avisos automáticos por chat aún no están disponibles para esta aplicación de reuniones. Avisa a todos antes de grabar.",
+        "noActiveMeeting": "No se encontró ninguna reunión activa de Zoom o Microsoft Teams. Si te reúnes en persona o en otra aplicación, avisa a todos antes de grabar.",
+        "lobbyWaiting": "Parece que todavía estás en la sala de espera. Únete primero a la reunión o avisa a todos cuando entres.",
+        "ambiguousMeeting": "Hay más de una ventana de reunión activa abierta, por lo que OpenWhispr no publicó automáticamente.",
+        "chatDisabled": "El chat de la reunión parece estar desactivado, por lo que OpenWhispr no pudo publicar el aviso.",
+        "privateChatOnly": "El chat de la reunión no está configurado para Todos, por lo que OpenWhispr no pudo publicar el aviso.",
+        "draftPresent": "Tienes un mensaje sin enviar en el chat de la reunión, por lo que OpenWhispr no lo sobrescribió.",
+        "deliveryUncertain": "OpenWhispr no pudo confirmar si el aviso se envió en el chat. Revisa el chat antes de volver a enviarlo.",
+        "chatUnavailable": "OpenWhispr no pudo publicar el aviso automáticamente en el chat de la reunión."
+      },
       "internalAttendeesQuestion": "¿Todas las personas de esta reunión pertenecen a tu organización?",
       "internalAttendeesConfirm": "Sí, empezar",
+      "internalAttendeesContinue": "Sí, continuar",
       "recordingDisabledByOrg": "Tu organización ha desactivado la grabación de reuniones.",
       "stoppedSarvamKeyChanged": "La grabación se detuvo porque cambió la clave de API de Sarvam.",
       "recordingInAnotherNote": "Hay una grabación en curso en otra nota. Detén esa grabación antes de iniciar una aquí.",
@@ -5830,6 +5857,51 @@
         "label": "Nube",
         "description": "Sincroniza entre dispositivos con tu clave API.",
         "proRequired": "Actualiza a un plan de pago para usar la CLI en modo nube."
+      },
+      "pathStatus": {
+        "found": "En PATH",
+        "notFound": "No está en PATH",
+        "refresh": "Actualizar estado de CLI y skill"
+      },
+      "nodeRequirement": "Requiere Node.js 20 o superior. Si no se encuentra openwhispr tras instalarlo, añade tu carpeta bin global de npm a PATH.",
+      "agentSkill": {
+        "label": "Skill para agentes",
+        "skillToggleLabel": "Elegir skill para instalar",
+        "skills": {
+          "cli": "Skill CLI",
+          "api": "Skill API"
+        },
+        "cliDescription": "Instala la skill CLI de OpenWhispr para que tu agente de código sepa leer y gestionar tus notas en local o en la nube.",
+        "apiDescription": "Instala la skill API de OpenWhispr para agentes que llaman directamente a la API REST HTTP o al servidor MCP remoto.",
+        "status": {
+          "installed": "Instalada",
+          "updateAvailable": "Actualización disponible",
+          "notInstalled": "No instalada",
+          "symlink": "Gestionada por enlace simbólico",
+          "invalid": "Ruta no compatible"
+        },
+        "install": "Instalar",
+        "update": "Actualizar",
+        "remove": "Quitar",
+        "installAria": "Instalar skill para {{agent}}",
+        "updateAria": "Actualizar skill para {{agent}}",
+        "removeAria": "Quitar skill de {{agent}}",
+        "loadError": "No se pudo comprobar el estado de las skills del agente.",
+        "retry": "Reintentar",
+        "installedToast": "Skill instalada para {{agent}}",
+        "updatedToast": "Skill actualizada para {{agent}}",
+        "removedToast": "Skill quitada de {{agent}}",
+        "overwriteTitle": "¿Reemplazar la skill existente de {{agent}}?",
+        "overwriteDescription": "Se encontró un archivo SKILL.md en {{path}} que difiere de la versión incluida. ¿Reemplazarlo?",
+        "overwriteConfirm": "Reemplazar",
+        "errors": {
+          "permission": "No se pudo escribir en la carpeta de skills del agente (permiso denegado).",
+          "noSpace": "No se pudo instalar la skill porque el disco está lleno.",
+          "symlink": "Se rechazó modificar un archivo o carpeta de skill con enlace simbólico.",
+          "invalidTarget": "No se pudo modificar la skill porque existe una entrada que no es un archivo en esa ruta.",
+          "unavailable": "El archivo de skill incluido no está disponible en esta compilación.",
+          "unknown": "No se pudo completar el cambio en la skill del agente. Inténtalo de nuevo."
+        }
       }
     },
     "plan": {

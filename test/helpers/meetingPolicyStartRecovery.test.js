@@ -72,6 +72,28 @@ test("a request refused for another note's recording keeps that recording's layo
   }
 });
 
+test("policy refusals release the note session and hotkey cancellations restore layout", async () => {
+  const { handleMeetingRecordingRequest } =
+    await import("../../src/helpers/meetingRecordingRequest.ts");
+  for (const [trigger, result, expected] of [
+    [undefined, false, ["handled", "restore", "note-only"]],
+    ["hotkey", false, ["handled", "restore", "note-only"]],
+    ["hotkey", "cancelled", ["handled", "restore", "note-only"]],
+    ["calendar-join", "cancelled", ["handled", "note-only"]],
+  ]) {
+    const calls = [];
+    await handleMeetingRecordingRequest({
+      args: { noteId: 3, noteTitle: "Meeting", folderId: null, autoEndEligible: true },
+      trigger,
+      startRecording: async () => result,
+      restoreFromMeetingMode: () => calls.push("restore"),
+      onSuppressed: () => calls.push("note-only"),
+      onHandled: () => calls.push("handled"),
+    });
+    assert.deepEqual(calls, expected, `${String(trigger)}:${String(result)}`);
+  }
+});
+
 function loadMeetingDetectionEngine() {
   const originalLoad = Module._load;
   Module._load = function loadWithMeetingMocks(request, parent, isMain) {
