@@ -2498,6 +2498,18 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     showFullAccessPanel(animated: true)
   }
 
+  /// The canvas opens while a direct take is still starting; until the mic is live it says so,
+  /// since nothing spoken before then is recorded.
+  private func refreshRecordingCaption() {
+    if directDictation?.state == .starting {
+      recordingCaptionLabel.text = "Starting…"
+    } else if isAgentRecordingActive {
+      recordingCaptionLabel.text = agentRecordingHint.map { "\u{201C}\($0)\u{201D}" } ?? "Listening"
+    } else {
+      recordingCaptionLabel.text = "Listening"
+    }
+  }
+
   private func showRecordingCanvas() {
     hideEmojiPanel()
     setCanvasActionButtonsEnabled(true)
@@ -2509,16 +2521,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       if agentRecordingHint == nil {
         agentRecordingHint = agentHint(from: Self.agentComposeHints)
       }
-      recordingCaptionLabel.text = agentRecordingHint.map { "\u{201C}\($0)\u{201D}" } ?? "Listening"
       recordingHeaderLabel.text = agentRecordingHeaderText
         ?? "Tell \(KeyboardHandoffProvider.shared.agentName()) What to Write"
       recordingHeaderLabel.isHidden = false
       setRecordingWaveformColor(Palette.cleanupAccent)
     } else {
-      recordingCaptionLabel.text = "Listening"
       recordingHeaderLabel.isHidden = true
       setRecordingWaveformColor(Palette.accent)
     }
+    refreshRecordingCaption()
 
     UIView.animate(withDuration: 0.18, delay: 0, options: .curveEaseOut, animations: {
       self.recordingCanvas.alpha = 1
@@ -6064,7 +6075,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     switch state {
     case .starting:
       // Built-in/wired mics spin up within ~150-250 ms, so enter the recording canvas immediately
-      // with no "Starting…" flash; Bluetooth routes take ~1.5-2 s to bring up HFP and keep the
+      // (captioned "Starting…" until the mic is live) with no "Starting" pill flash; Bluetooth routes take ~1.5-2 s to bring up HFP and keep the
       // indicator so users don't speak before the headset link is live.
       if directDictation?.isStartingOverBluetooth == true {
         clearRecordButtonTargets()
@@ -6076,7 +6087,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         enterRecordingMode()
       }
     case .recording:
-      if !recordingCanvas.isUserInteractionEnabled {
+      if recordingCanvas.isUserInteractionEnabled {
+        refreshRecordingCaption()
+      } else {
         enterRecordingMode()
       }
     case .transcribing:

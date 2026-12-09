@@ -1078,7 +1078,8 @@ public class AppGroupStorageModule: Module {
       writtenFrames: writtenFrames,
       capturedAudioMs: capturedAudioMs,
       durationMs: durationMs,
-      minSpeechDurationMs: Self.minSpeechDurationMs
+      minSpeechDurationMs: Self.minSpeechDurationMs,
+      engineAgeMs: Int64(Date().timeIntervalSince1970 * 1000) - engineStartedAtMs
     )
     let shouldReleaseWarmMic: Bool
     switch stopOutcome {
@@ -1411,7 +1412,7 @@ public class AppGroupStorageModule: Module {
     let lastBufferAtMs = lastInputBufferAtMs
     audioStateLock.unlock()
     let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-    if nowMs - engineStartedAtMs <= 2_500 {
+    if nowMs - engineStartedAtMs <= RecordingStopPolicy.freshEngineMs {
       return true
     }
     return nowMs - lastBufferAtMs <= 2_500

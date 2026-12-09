@@ -41,6 +41,21 @@ enum DirectGain {
   /// so the bars use the typical shortfall of a capture without voice processing (25 dB).
   static let displayBoost: Float = 17.8
 
+  /// Where the limiter starts to bend: above the target, so speech at its measured peak passes
+  /// unchanged.
+  private static let limiterKnee: Float = 0.8 * 32_767
+
+  /// A boosted sample held inside Int16. The peak a take is measured at leaves out its
+  /// transients (a tap, a plosive, a burst of laughter), which then overshoot: they are rounded
+  /// off toward full scale rather than cut flat.
+  static func limited(_ boosted: Float) -> Float {
+    let magnitude = abs(boosted)
+    guard magnitude > limiterKnee else { return boosted }
+    let room = 32_767 - limiterKnee
+    let bent = limiterKnee + room * tanh((magnitude - limiterKnee) / room)
+    return boosted < 0 ? -bent : bent
+  }
+
   /// clamp(targetPeak / peakSample, 1, maximum); 1 when peakSample is 0.
   static func factor(peakSample: Int) -> Float {
     guard peakSample > 0 else { return 1 }
@@ -65,6 +80,10 @@ struct SpeechActivityMeter {
   /// the record or confirm button next to the mic lasts up to ~40 ms, so it reaches at most 3 of
   /// any 7 frames wherever it falls in the take and can't set that level.
   private static let sustainedPeakWindowFrames = 7
+  /// The record and confirm taps land at the take's ends, where a harder press or a double tap
+  /// can fill a whole window; speech can't sit only there, since each tap takes longer than this.
+  /// So a take long enough to have a middle takes its sustained level from the middle alone.
+  private static let edgeFrames = 8
   /// How far above the sustained level a frame may stand and still count as speech (9.5 dB). The
   /// peak of a word of 110 ms and up stays inside it; a shorter one reads as its next-loudest
   /// frame. A full-scale tap on quiet raw capture stands 20 dB and more above the speech around
@@ -113,10 +132,12 @@ struct SpeechActivityMeter {
       peaks.append(trailingPeak)
     }
     guard !peaks.isEmpty else { return 0 }
-    let window = min(Self.sustainedPeakWindowFrames, peaks.count)
+    let hasMiddle = peaks.count >= 2 * Self.edgeFrames + Self.sustainedPeakWindowFrames
+    let core = hasMiddle ? peaks[Self.edgeFrames..<(peaks.count - Self.edgeFrames)] : peaks[...]
+    let window = min(Self.sustainedPeakWindowFrames, core.count)
     var sustained = 0
-    for start in 0...(peaks.count - window) {
-      let median = peaks[start..<(start + window)].sorted()[window / 2]
+    for start in core.startIndex...(core.endIndex - window) {
+      let median = core[start..<(start + window)].sorted()[window / 2]
       sustained = max(sustained, median)
     }
     let ceiling = Int(Double(sustained) * Self.transientPeakRatio)

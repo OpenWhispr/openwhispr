@@ -392,6 +392,7 @@ private extension KeyboardViewController {
       + (recordButton.actions(forTarget: self, forControlEvent: .touchDragExit) ?? [])
   }
   var touchTestCanvasShown: Bool { recordingCanvas.isUserInteractionEnabled }
+  var touchTestCanvasCaption: String? { recordingCaptionLabel.text }
   func touchTestTapDirectPill() { handleDirectRecordTapped() }
   func touchTestTouchDownDirectPill() { handleDirectRecordTouchDown() }
   func touchTestTouchCancelDirectPill() { handleDirectRecordTouchCancel() }
@@ -1626,6 +1627,8 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
   direct.isStartingOverBluetooth = false
   direct.push(.starting)
   checks.check("direct: non-Bluetooth starting opens the canvas immediately", keyboard.touchTestCanvasShown)
+  checks.check("direct: canvas says Starting until the mic is live",
+    keyboard.touchTestCanvasCaption == "Starting…")
   let attachesWhileStarting = direct.attaches
   keyboard.viewWillAppear(false)
   checks.check("direct: viewWillAppear skips re-attach while direct take is active",
@@ -1650,6 +1653,8 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
   direct.push(.starting)
   direct.push(.recording)
   checks.check("direct: starting -> recording keeps the canvas open", keyboard.touchTestCanvasShown)
+  checks.check("direct: canvas says Listening once the mic is live",
+    keyboard.touchTestCanvasCaption == "Listening")
   direct.push(.idle)
 
   // Bluetooth routes keep "Starting" until the headset HFP link is live.

@@ -84,68 +84,89 @@ struct KeyboardRecordingStartupGateTests {
     precondition(
       RecordingStopPolicy.evaluate(
         isAudioInterruption: false, cancelRequested: false, writtenFrames: 16_000,
-        capturedAudioMs: 1_000, durationMs: 1_000, minSpeechDurationMs: 250
+        capturedAudioMs: 1_000, durationMs: 1_000, minSpeechDurationMs: 250, engineAgeMs: 60_000
       ) == .transcribe)
     precondition(
       RecordingStopPolicy.evaluate(
         isAudioInterruption: false, cancelRequested: false, writtenFrames: 0,
-        capturedAudioMs: 0, durationMs: 120, minSpeechDurationMs: 250
+        capturedAudioMs: 0, durationMs: 120, minSpeechDurationMs: 250, engineAgeMs: 60_000
       ) == .transcribe, "brief <250ms stop keeps healthy warm mic")
     precondition(
       RecordingStopPolicy.evaluate(
         isAudioInterruption: false, cancelRequested: false, writtenFrames: 0,
-        capturedAudioMs: 0, durationMs: 250, minSpeechDurationMs: 250
+        capturedAudioMs: 0, durationMs: 250, minSpeechDurationMs: 250, engineAgeMs: 60_000
       ) == .stalledZeroFrames, "0-frame clip past 250ms tears down stalled warm mic")
     precondition(
       RecordingStopPolicy.evaluate(
         isAudioInterruption: false, cancelRequested: true, writtenFrames: 0,
-        capturedAudioMs: 0, durationMs: 800, minSpeechDurationMs: 250
+        capturedAudioMs: 0, durationMs: 800, minSpeechDurationMs: 250, engineAgeMs: 60_000
       ) == .cancelledBeforeSpeech(releaseWarmMic: true), "user cancel on stalled clip tears down mic without error")
     precondition(
       RecordingStopPolicy.evaluate(
         isAudioInterruption: true, cancelRequested: true, writtenFrames: 0,
-        capturedAudioMs: 0, durationMs: 500, minSpeechDurationMs: 250
+        capturedAudioMs: 0, durationMs: 500, minSpeechDurationMs: 250, engineAgeMs: 60_000
       ) == .cancelledBeforeSpeech(releaseWarmMic: false), "user cancel during interruption avoids spurious error")
     precondition(
       RecordingStopPolicy.evaluate(
         isAudioInterruption: false, cancelRequested: true, writtenFrames: 8_000,
-        capturedAudioMs: 500, durationMs: 500, minSpeechDurationMs: 250
+        capturedAudioMs: 500, durationMs: 500, minSpeechDurationMs: 250, engineAgeMs: 60_000
       ) == .transcribe, "normal user cancel with frames stays on JS cancel path")
     precondition(
       RecordingStopPolicy.evaluate(
         isAudioInterruption: true, cancelRequested: false, writtenFrames: 1_600,
-        capturedAudioMs: 100, durationMs: 100, minSpeechDurationMs: 250
+        capturedAudioMs: 100, durationMs: 100, minSpeechDurationMs: 250, engineAgeMs: 60_000
       ) == .interruptedBeforeSpeech)
     precondition(
       RecordingStopPolicy.evaluate(
         isAudioInterruption: true, cancelRequested: false, writtenFrames: 8_000,
-        capturedAudioMs: 500, durationMs: 500, minSpeechDurationMs: 250
+        capturedAudioMs: 500, durationMs: 500, minSpeechDurationMs: 250, engineAgeMs: 60_000
       ) == .transcribe)
     precondition(
       RecordingStopPolicy.evaluate(
         isAudioInterruption: false, cancelRequested: false, writtenFrames: 0,
-        capturedAudioMs: 0, durationMs: 249, minSpeechDurationMs: 250
+        capturedAudioMs: 0, durationMs: 249, minSpeechDurationMs: 250, engineAgeMs: 60_000
       ) == .transcribe, "0-frame clip one ms short of 250ms is not stalled")
     precondition(
       RecordingStopPolicy.evaluate(
         isAudioInterruption: false, cancelRequested: true, writtenFrames: 0,
-        capturedAudioMs: 0, durationMs: 120, minSpeechDurationMs: 250
+        capturedAudioMs: 0, durationMs: 120, minSpeechDurationMs: 250, engineAgeMs: 60_000
       ) == .transcribe, "quick user cancel with no frames stays on JS cancel path")
     precondition(
       RecordingStopPolicy.evaluate(
         isAudioInterruption: true, cancelRequested: false, writtenFrames: 0,
-        capturedAudioMs: 0, durationMs: 800, minSpeechDurationMs: 250
+        capturedAudioMs: 0, durationMs: 800, minSpeechDurationMs: 250, engineAgeMs: 60_000
       ) == .interruptedBeforeSpeech, "interruption with no frames is an interruption, not a stall")
     precondition(
       RecordingStopPolicy.evaluate(
         isAudioInterruption: true, cancelRequested: false, writtenFrames: 4_000,
-        capturedAudioMs: 250, durationMs: 250, minSpeechDurationMs: 250
+        capturedAudioMs: 250, durationMs: 250, minSpeechDurationMs: 250, engineAgeMs: 60_000
       ) == .transcribe, "interruption with exactly 250ms captured transcribes")
     precondition(
       RecordingStopPolicy.evaluate(
         isAudioInterruption: true, cancelRequested: true, writtenFrames: 8_000,
-        capturedAudioMs: 500, durationMs: 500, minSpeechDurationMs: 250
+        capturedAudioMs: 500, durationMs: 500, minSpeechDurationMs: 250, engineAgeMs: 60_000
       ) == .transcribe, "user cancel during interruption with speech stays on JS cancel path")
+    // An engine started moments ago may not have delivered its first buffer: a quick stop isn't a stall.
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: false, cancelRequested: false, writtenFrames: 0,
+        capturedAudioMs: 0, durationMs: 600, minSpeechDurationMs: 250, engineAgeMs: 600
+      ) == .transcribe, "fresh engine, 600ms with no frames is not yet a stall")
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: false, cancelRequested: true, writtenFrames: 0,
+        capturedAudioMs: 0, durationMs: 600, minSpeechDurationMs: 250, engineAgeMs: 600
+      ) == .transcribe, "fresh engine, quick cancel with no frames keeps the warm mic")
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: false, cancelRequested: false, writtenFrames: 0,
+        capturedAudioMs: 0, durationMs: 1_000, minSpeechDurationMs: 250, engineAgeMs: 1_000
+      ) == .stalledZeroFrames, "fresh engine, 1s with no frames is a stall")
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: false, cancelRequested: false, writtenFrames: 0,
+        capturedAudioMs: 0, durationMs: 600, minSpeechDurationMs: 250, engineAgeMs: 2_501
+      ) == .stalledZeroFrames, "engine past its grace, 600ms with no frames is a stall")
     print("Keyboard recording startup gate tests passed")
   }
 }
