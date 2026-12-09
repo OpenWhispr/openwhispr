@@ -731,6 +731,7 @@ export default function TranscriptionModelPicker({
   const localModelsLoadQueueRef = useRef<Promise<void>>(Promise.resolve());
   const parakeetModelsLoadQueueRef = useRef<Promise<void>>(Promise.resolve());
   const loadLocalModelsRef = useRef<(() => Promise<void>) | null>(null);
+  const selectParakeetModelRef = useRef<((modelId: string) => void) | null>(null);
   const loadParakeetModelsRef = useRef<(() => Promise<void>) | null>(null);
   const selectedLocalModelRef = useRef(selectedLocalModel);
   const onLocalModelSelectRef = useRef(onLocalModelSelect);
@@ -853,11 +854,37 @@ export default function TranscriptionModelPicker({
     return queuedLoad;
   }, [transcriptionContext, validateAndSelectModel]);
 
+  // The sherpa list's counterpart of validateAndSelectModel: when the committed
+  // model's files are gone (deleted here or in another picker), dictation moves
+  // to another installed sherpa model instead of failing as "not downloaded".
+  // With nothing installed to move to, the selection stays as the user left it.
+  const validateAndSelectParakeetModel = useCallback((loadedModels: LocalModel[]) => {
+    const current = selectedLocalModelRef.current;
+    if (
+      !current ||
+      !isLocalModelAllowedByPolicy(usePolicyStore.getState(), "transcription", current)
+    )
+      return;
+
+    // Only replace ids this list owns: the committed selection can be a Whisper model.
+    const currentEntry = loadedModels.find((m) => m.model === current);
+    if (!currentEntry || currentEntry.success === false || hasModelFiles(currentEntry)) return;
+
+    const replacement = loadedModels.find(
+      (m) =>
+        m.downloaded &&
+        isLocalModelAllowedByPolicy(usePolicyStore.getState(), "transcription", m.model)
+    );
+    if (replacement) selectParakeetModelRef.current?.(replacement.model);
+  }, []);
+
   const loadParakeetModels = useCallback(() => {
     const load = async () => {
       try {
         const result = await window.electronAPI?.listParakeetModels();
         setParakeetModels(result?.success ? result.models : []);
+        if (result?.success && transcriptionContext !== "meeting")
+          validateAndSelectParakeetModel(result.models);
       } catch (error) {
         logger.error("Failed to load Parakeet models", { error }, "models");
         setParakeetModels([]);
@@ -867,7 +894,7 @@ export default function TranscriptionModelPicker({
     const queuedLoad = parakeetModelsLoadQueueRef.current.then(load);
     parakeetModelsLoadQueueRef.current = queuedLoad;
     return queuedLoad;
-  }, []);
+  }, [transcriptionContext, validateAndSelectParakeetModel]);
 
   // What runs for this tab: a blank Note Recording or Upload provider runs on the dictation
   // one, and a managed policy runs an allowed provider in place of one it refuses.
@@ -1367,6 +1394,9 @@ export default function TranscriptionModelPicker({
     },
     [onLocalModelSelect, onLocalProviderSelect, parakeetCapability]
   );
+  useEffect(() => {
+    selectParakeetModelRef.current = handleParakeetModelSelect;
+  }, [handleParakeetModelSelect]);
 
   const handleBaseUrlBlur = useCallback(() => {
     if (!setCloudTranscriptionBaseUrl || selectedCloudProvider !== "custom") return;
