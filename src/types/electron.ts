@@ -4446,6 +4446,40 @@ declare global {
           sample_count: number;
         };
       }>;
+      deleteSpeakerProfile?: (
+        profileId: number
+      ) => Promise<{ success: boolean; deleted?: boolean; error?: string }>;
+      renameSpeakerProfile?: (
+        profileId: number,
+        displayName: string,
+        email?: string | null
+      ) => Promise<{
+        success: boolean;
+        error?: string;
+        profile?: {
+          id: number;
+          display_name: string;
+          email: string | null;
+          sample_count: number;
+          created_at: string;
+          updated_at: string;
+        };
+      }>;
+      mergeSpeakerProfiles?: (
+        targetProfileId: number,
+        sourceProfileId: number
+      ) => Promise<{
+        success: boolean;
+        error?: string;
+        profile?: {
+          id: number;
+          display_name: string;
+          email: string | null;
+          sample_count: number;
+          created_at: string;
+          updated_at: string;
+        };
+      }>;
       saveNoteSpeakerEmbeddings?: (
         noteId: number,
         embeddings: Record<string, number[]>

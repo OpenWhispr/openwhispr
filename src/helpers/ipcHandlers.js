@@ -19239,25 +19239,62 @@ class IPCHandlers {
       return this.databaseManager.getSpeakerProfiles();
     });
 
+    const serializeSpeakerProfile = (profile) => ({
+      id: profile.id,
+      display_name: profile.display_name,
+      email: profile.email,
+      sample_count: profile.sample_count,
+      created_at: profile.created_at,
+      updated_at: profile.updated_at,
+    });
+
     ipcMain.handle("attach-speaker-email", async (_event, profileId, email) => {
       try {
         const profile = this.databaseManager.attachEmailToProfile(profileId, email);
         this._retroactiveMapping(profile);
-        return {
-          success: true,
-          profile: {
-            id: profile.id,
-            display_name: profile.display_name,
-            email: profile.email,
-            sample_count: profile.sample_count,
-          },
-        };
+        return { success: true, profile: serializeSpeakerProfile(profile) };
       } catch (error) {
         debugLogger.error(
           "Failed to attach email to speaker profile",
           { error: error.message },
           "speaker"
         );
+        return { success: false, error: error.message };
+      }
+    });
+
+    ipcMain.handle("delete-speaker-profile", async (_event, profileId) => {
+      try {
+        return this.databaseManager.deleteSpeakerProfile(profileId);
+      } catch (error) {
+        debugLogger.error("Failed to delete speaker profile", { error: error.message }, "speaker");
+        return { success: false, error: error.message };
+      }
+    });
+
+    ipcMain.handle("rename-speaker-profile", async (_event, profileId, displayName, email) => {
+      try {
+        const profile = this.databaseManager.renameSpeakerProfile(profileId, displayName, email);
+        if (email !== undefined) {
+          this._retroactiveMapping(profile);
+        }
+        return { success: true, profile: serializeSpeakerProfile(profile) };
+      } catch (error) {
+        debugLogger.error("Failed to rename speaker profile", { error: error.message }, "speaker");
+        return { success: false, error: error.message };
+      }
+    });
+
+    ipcMain.handle("merge-speaker-profiles", async (_event, targetProfileId, sourceProfileId) => {
+      try {
+        const profile = this.databaseManager.mergeSpeakerProfilesById(
+          targetProfileId,
+          sourceProfileId
+        );
+        this._retroactiveMapping(profile);
+        return { success: true, profile: serializeSpeakerProfile(profile) };
+      } catch (error) {
+        debugLogger.error("Failed to merge speaker profiles", { error: error.message }, "speaker");
         return { success: false, error: error.message };
       }
     });

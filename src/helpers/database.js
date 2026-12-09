@@ -11190,6 +11190,29 @@ class DatabaseManager {
     }
   }
 
+  _bufferToFloat32(buf) {
+    const floatCount = Math.floor(buf.byteLength / 4);
+    if (buf.byteOffset % 4 === 0) {
+      return new Float32Array(buf.buffer, buf.byteOffset, floatCount);
+    }
+    const byteLen = floatCount * 4;
+    const aligned = new Uint8Array(byteLen);
+    aligned.set(new Uint8Array(buf.buffer, buf.byteOffset, byteLen));
+    return new Float32Array(aligned.buffer);
+  }
+
+  _updateProfileMappingNames(profileId, displayName) {
+    const accountScope = this._accountScopeCondition("notes");
+    this.db
+      .prepare(
+        `UPDATE speaker_mappings
+         SET display_name = ?
+         WHERE profile_id = ?
+           AND note_id IN (SELECT notes.id FROM notes WHERE ${accountScope.sql})`
+      )
+      .run(displayName, profileId, ...accountScope.params);
+  }
+
   upsertSpeakerProfile(name, email, embeddingBuffer, profileId = null) {
     try {
       if (!this.db) throw new Error("Database not initialized");
@@ -11293,12 +11316,11 @@ class DatabaseManager {
     }
   }
 
-  mergeSpeakerProfiles(a, b) {
+  mergeSpeakerProfiles(a, b, options = {}) {
     const winner = (a.sample_count || 0) >= (b.sample_count || 0) ? a : b;
     const loser = winner === a ? b : a;
 
-    const toF32 = (p) =>
-      new Float32Array(p.embedding.buffer, p.embedding.byteOffset, p.embedding.byteLength / 4);
+    const toF32 = (p) => this._bufferToFloat32(p.embedding);
     const f32ToBuf = (v) => Buffer.from(v.buffer, v.byteOffset, v.byteLength);
 
     const wSamples = winner.sample_count || 1;
@@ -11317,11 +11339,15 @@ class DatabaseManager {
     if (winnerCurrent && loserCurrent) {
       const winnerEmb = toF32(winner);
       const loserEmb = toF32(loser);
-      const blended = new Float32Array(winnerEmb.length);
-      for (let i = 0; i < winnerEmb.length; i++) {
-        blended[i] = (winnerEmb[i] * wSamples + loserEmb[i] * lSamples) / total;
+      if (winnerEmb.length === loserEmb.length && winnerEmb.length > 0) {
+        const blended = new Float32Array(winnerEmb.length);
+        for (let i = 0; i < winnerEmb.length; i++) {
+          blended[i] = (winnerEmb[i] * wSamples + loserEmb[i] * lSamples) / total;
+        }
+        finalEmbeddingBuf = Buffer.from(blended.buffer);
+      } else {
+        finalEmbeddingBuf = f32ToBuf(winnerEmb);
       }
-      finalEmbeddingBuf = Buffer.from(blended.buffer);
       finalVersion = EMBEDDING_VERSION;
       finalSampleCount = total;
     } else if (winnerCurrent || loserCurrent) {
@@ -11336,8 +11362,11 @@ class DatabaseManager {
       finalSampleCount = total;
     }
 
-    const finalEmail = winner.email || loser.email || null;
-    const finalName = winner.display_name || loser.display_name;
+    const finalEmail =
+      options.preferredEmail !== undefined
+        ? options.preferredEmail
+        : winner.email || loser.email || null;
+    const finalName = options.preferredName || winner.display_name || loser.display_name;
 
     const tx = this.db.transaction(() => {
       this.db
@@ -11346,15 +11375,103 @@ class DatabaseManager {
         )
         .run(finalName, finalEmail, finalEmbeddingBuf, finalVersion, finalSampleCount, winner.id);
       this.db
-        .prepare(
-          "UPDATE speaker_mappings SET profile_id = ?, display_name = ? WHERE profile_id = ?"
-        )
-        .run(winner.id, finalName, loser.id);
+        .prepare("UPDATE speaker_mappings SET profile_id = ? WHERE profile_id = ?")
+        .run(winner.id, loser.id);
+      this._updateProfileMappingNames(winner.id, finalName);
       this.db.prepare("DELETE FROM speaker_profiles WHERE id = ?").run(loser.id);
     });
     tx();
 
     return this.db.prepare("SELECT * FROM speaker_profiles WHERE id = ?").get(winner.id);
+  }
+
+  mergeSpeakerProfilesById(targetProfileId, sourceProfileId) {
+    try {
+      if (!this.db) throw new Error("Database not initialized");
+      if (targetProfileId === sourceProfileId) {
+        throw new Error("Cannot merge a speaker profile with itself");
+      }
+      const target = this.db
+        .prepare("SELECT * FROM speaker_profiles WHERE id = ?")
+        .get(targetProfileId);
+      const source = this.db
+        .prepare("SELECT * FROM speaker_profiles WHERE id = ?")
+        .get(sourceProfileId);
+      if (!target) throw new Error(`Speaker profile ${targetProfileId} not found`);
+      if (!source) throw new Error(`Speaker profile ${sourceProfileId} not found`);
+      return this.mergeSpeakerProfiles(target, source, {
+        preferredName: target.display_name,
+        preferredEmail: target.email || source.email || null,
+      });
+    } catch (error) {
+      debugLogger.error("Error merging speaker profiles", { error: error.message }, "database");
+      throw error;
+    }
+  }
+
+  renameSpeakerProfile(profileId, displayName, email = undefined) {
+    try {
+      if (!this.db) throw new Error("Database not initialized");
+      const trimmedName = typeof displayName === "string" ? displayName.trim() : "";
+      if (!trimmedName) throw new Error("Display name is required");
+      const profile = this.db.prepare("SELECT * FROM speaker_profiles WHERE id = ?").get(profileId);
+      if (!profile) throw new Error(`Speaker profile ${profileId} not found`);
+
+      const normalizedEmail = email !== undefined ? this._normalizeEmail(email) : undefined;
+      if (normalizedEmail) {
+        const collision = this._findProfileByEmail(normalizedEmail);
+        if (collision && collision.id !== profileId) {
+          return this.mergeSpeakerProfiles(profile, collision, {
+            preferredName: trimmedName,
+            preferredEmail: normalizedEmail,
+          });
+        }
+      }
+
+      const tx = this.db.transaction(() => {
+        if (normalizedEmail !== undefined) {
+          this.db
+            .prepare(
+              "UPDATE speaker_profiles SET display_name = ?, email = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+            )
+            .run(trimmedName, normalizedEmail, profileId);
+        } else {
+          this.db
+            .prepare(
+              "UPDATE speaker_profiles SET display_name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+            )
+            .run(trimmedName, profileId);
+        }
+        if (trimmedName !== profile.display_name) {
+          this._updateProfileMappingNames(profileId, trimmedName);
+        }
+      });
+      tx();
+
+      return this.db.prepare("SELECT * FROM speaker_profiles WHERE id = ?").get(profileId);
+    } catch (error) {
+      debugLogger.error("Error renaming speaker profile", { error: error.message }, "database");
+      throw error;
+    }
+  }
+
+  deleteSpeakerProfile(profileId) {
+    try {
+      if (!this.db) throw new Error("Database not initialized");
+      let changes = 0;
+      const tx = this.db.transaction(() => {
+        this.db
+          .prepare("UPDATE speaker_mappings SET profile_id = NULL WHERE profile_id = ?")
+          .run(profileId);
+        const info = this.db.prepare("DELETE FROM speaker_profiles WHERE id = ?").run(profileId);
+        changes = info.changes;
+      });
+      tx();
+      return { success: true, deleted: changes > 0 };
+    } catch (error) {
+      debugLogger.error("Error deleting speaker profile", { error: error.message }, "database");
+      throw error;
+    }
   }
 
   getSpeakerProfiles(includeEmbedding = false) {
