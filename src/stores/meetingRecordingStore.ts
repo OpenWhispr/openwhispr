@@ -1497,56 +1497,64 @@ async function startRecordingAttempt(
     // Avoid prematurely posting a public chat notice when a local model is already
     // missing on initial start (skip preflight if externalAttendees is blocked so
     // main-process attendee refusal still runs before any model chooser).
-    if (
-      !previousIssue &&
-      requiresParticipantNotification(meetingsPolicy()) &&
-      !blocksExternalAttendees(meetingsPolicy())
-    ) {
-      const initialOptions = getMeetingTranscriptionOptions(false);
+    try {
       if (
-        initialOptions.mode === "local" &&
-        "localProvider" in initialOptions &&
-        initialOptions.model
+        !previousIssue &&
+        requiresParticipantNotification(meetingsPolicy()) &&
+        !blocksExternalAttendees(meetingsPolicy())
       ) {
-        const missingIssue = await checkMeetingModel(
-          initialOptions.localProvider,
-          initialOptions.model
+        const initialOptions = getMeetingTranscriptionOptions(false);
+        if (initialOptions.provider === "local" && "localProvider" in initialOptions) {
+          const removed = getSettings().meetingRemovedLocalModel;
+          const modelId = removed || initialOptions.localModel;
+          const modelProvider = removed ? undefined : initialOptions.localProvider;
+          if (modelId) {
+            const missingIssue = await checkMeetingModel(modelProvider, modelId);
+            if (missingIssue) {
+              previousIssue = missingIssue;
+            } else if (removed) {
+              previousIssue = { modelId, inventoryError: false, modelAvailable: true };
+            }
+          }
+        }
+      }
+      while (previousIssue && startOperation.isCurrent()) {
+        const requested = pending.args;
+        if (requested.canAutoStart?.() === false) {
+          automaticStartSuppressed = true;
+          return;
+        }
+        if (requested !== policyCheckedRequest && refuseBlockedMeeting()) return;
+        pending.choosingModel = false;
+        const isCurrent = (): boolean => startOperation.isCurrent() && pending.args === requested;
+        const recovered = await resolveReadyMeetingStart(
+          { ...startOperation, isCurrent },
+          pending,
+          previousIssue
         );
-        if (missingIssue) previousIssue = missingIssue;
-      }
-    }
-    while (previousIssue && startOperation.isCurrent()) {
-      const requested = pending.args;
-      if (requested.canAutoStart?.() === false) {
-        automaticStartSuppressed = true;
-        return;
-      }
-      if (requested !== policyCheckedRequest && refuseBlockedMeeting()) return;
-      pending.choosingModel = false;
-      const isCurrent = (): boolean => startOperation.isCurrent() && pending.args === requested;
-      const recovered = await resolveReadyMeetingStart(
-        { ...startOperation, isCurrent },
-        pending,
-        previousIssue
-      );
-      if (!isCurrent()) {
+        if (!isCurrent()) {
+          previousIssue = undefined;
+          break;
+        }
+        if (requested.canAutoStart?.() === false) {
+          automaticStartSuppressed = true;
+          return;
+        }
+        if (!recovered) {
+          automaticStartCancelled = true;
+          return;
+        }
+        recoveredCloud =
+          recovered.options.mode === "openwhispr" &&
+          getSettings().meetingTranscriptionMode === "local";
+        pending.args = recovered.args;
+        args = recovered.args;
         previousIssue = undefined;
-        break;
       }
-      if (requested.canAutoStart?.() === false) {
-        automaticStartSuppressed = true;
-        return;
-      }
-      if (!recovered) {
-        automaticStartCancelled = true;
-        return;
-      }
-      recoveredCloud =
-        recovered.options.mode === "openwhispr" &&
-        getSettings().meetingTranscriptionMode === "local";
-      pending.args = recovered.args;
-      args = recovered.args;
-      previousIssue = undefined;
+    } catch (error) {
+      reportMeetingError(describeMeetingSetupError(error));
+      releaseNoteAfterStart = true;
+      return;
     }
     if (!startOperation.isCurrent()) {
       automaticStartCancelled = true;

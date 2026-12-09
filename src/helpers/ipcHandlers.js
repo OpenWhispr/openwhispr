@@ -9991,7 +9991,10 @@ class IPCHandlers {
     this._audioFeaturePolicy = createAudioFeaturePolicy({
       getPolicy: (event, options) => this.refreshEffectivePolicy(event, options),
       onBlocked: (purpose, code) => {
-        if (purpose === "meeting") this._stopMeetingForPolicy?.(code);
+        if (purpose === "meeting") {
+          this._meetingAdmission?.denyPendingFeature?.(code);
+          this._stopMeetingForPolicy?.(code);
+        }
       },
       onChange: () => this._syncMeetingDetectorPolicy?.(),
       logger: debugLogger,
@@ -10148,6 +10151,7 @@ class IPCHandlers {
               noticeText: notice,
               signal,
               onStatus: sendStatus,
+              beforePost: context.checkBeforePost,
             });
           } catch (error) {
             debugLogger.warn(
@@ -10156,6 +10160,10 @@ class IPCHandlers {
               "meeting"
             );
             auto = { status: "fallback", reason: "chat_unavailable", client: null };
+          }
+          if (auto.status === "not_required") {
+            sendDismiss();
+            return "not-required";
           }
           if (signal.aborted || auto.status === "cancelled") {
             sendDismiss();
@@ -15252,8 +15260,7 @@ class IPCHandlers {
     // clamped to the connect window so a renderer can't move the timeline.
     ipcMain.on("meeting-transcription-send", (event, audioBuffer, source, capturedAt) => {
       const sender = event?.sender ?? null;
-      if (!sender) return;
-      if (this._meetingAdmission && !this._meetingAdmission.hasActive(sender)) return;
+      if (this._meetingAdmission && (!sender || !this._meetingAdmission.hasActive(sender))) return;
       const buffer = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer);
       if (source === "system") {
         const route = meetingSystemAudioHandover.acceptRendererChunk(buffer);
@@ -15514,6 +15521,7 @@ class IPCHandlers {
           if (!result?.success) this._meetingAdmission.end(sessionId);
         }
         if (result?.success) {
+          this._meetingAdmission.clearRecentNotice();
           this.meetingAuditLog?.recordingStarted({
             sessionId,
             noteId: transcriptionOptions.noteId,

@@ -64,9 +64,12 @@ async function main() {
       : "\n[windows-meeting-chat] Fetching latest release..."
   );
 
-  const release = await fetchLatestRelease(REPO, { tagPrefix: tagToFind });
+  const release = await fetchLatestRelease(
+    REPO,
+    VERSION_OVERRIDE ? { tag: VERSION_OVERRIDE } : { tagPrefix: TAG_PREFIX }
+  );
   if (!release) {
-    console.error("[windows-meeting-chat] Could not find a release matching prefix:", TAG_PREFIX);
+    console.error("[windows-meeting-chat] Could not find a release matching:", tagToFind);
     console.log("[windows-meeting-chat] Automatic chat notices will fall back to manual prompt");
     if (forceDownload) {
       try {

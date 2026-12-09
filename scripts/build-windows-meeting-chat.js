@@ -30,8 +30,24 @@ function ensureDir(dirPath) {
   }
 }
 
+function supportsMeetingChatV1(binaryPath) {
+  try {
+    const result = spawnSync(binaryPath, ["--capabilities"], {
+      stdio: "pipe",
+      windowsHide: true,
+    });
+    return result.status === 0 && result.stdout.toString().includes("meeting-chat-v1");
+  } catch {
+    return false;
+  }
+}
+
 function isBinaryUpToDate() {
   if (!fs.existsSync(outputBinary)) {
+    return false;
+  }
+
+  if (!supportsMeetingChatV1(outputBinary)) {
     return false;
   }
 
@@ -71,10 +87,6 @@ async function tryDownload() {
   return false;
 }
 
-function quotePath(p) {
-  return `"${p.replace(/"/g, '\\"')}"`;
-}
-
 function tryCompile() {
   if (!fs.existsSync(cSource)) {
     log("C source not found, cannot compile locally");
@@ -83,25 +95,33 @@ function tryCompile() {
 
   log("Attempting local compilation...");
 
+  const objPath = path.join(outputDir, "windows-meeting-chat.obj");
   const compilers = [
     {
       name: "MSVC",
-      check: { command: "cl", args: [] },
-      useShell: true,
-      getCommand: () =>
-        `cl /O2 /nologo ${quotePath(cSource)} /Fe:${quotePath(outputBinary)} ole32.lib oleaut32.lib user32.lib uuid.lib`,
+      check: { command: "where", args: ["cl"] },
+      command: "cl",
+      args: [
+        "/O2",
+        "/nologo",
+        cSource,
+        `/Fo:${objPath}`,
+        `/Fe:${outputBinary}`,
+        "ole32.lib",
+        "oleaut32.lib",
+        "user32.lib",
+        "uuid.lib",
+      ],
     },
     {
       name: "MinGW-w64",
       check: { command: "gcc", args: ["--version"] },
-      useShell: false,
       command: "gcc",
       args: ["-O2", cSource, "-o", outputBinary, "-lole32", "-loleaut32", "-luser32", "-luuid"],
     },
     {
       name: "Clang",
       check: { command: "clang", args: ["--version"] },
-      useShell: false,
       command: "clang",
       args: ["-O2", cSource, "-o", outputBinary, "-lole32", "-loleaut32", "-luser32", "-luuid"],
     },
@@ -112,7 +132,7 @@ function tryCompile() {
 
     const checkResult = spawnSync(compiler.check.command, compiler.check.args, {
       stdio: "pipe",
-      shell: true,
+      windowsHide: true,
     });
 
     if (checkResult.status !== 0 || checkResult.error) {
@@ -123,22 +143,28 @@ function tryCompile() {
     ensureDir(outputDir);
 
     let compileResult;
-    if (compiler.useShell) {
-      compileResult = spawnSync(compiler.getCommand(), {
-        stdio: "inherit",
-        shell: true,
-        cwd: projectRoot,
-      });
-    } else {
+    try {
       compileResult = spawnSync(compiler.command, compiler.args, {
         stdio: "inherit",
         cwd: projectRoot,
+        windowsHide: true,
       });
+    } finally {
+      try {
+        if (fs.existsSync(objPath)) fs.unlinkSync(objPath);
+      } catch {}
     }
 
     if (compileResult.status === 0 && fs.existsSync(outputBinary)) {
-      log(`Successfully compiled with ${compiler.name}`);
-      return true;
+      if (supportsMeetingChatV1(outputBinary)) {
+        log(`Successfully compiled with ${compiler.name}`);
+        return true;
+      }
+      try {
+        fs.rmSync(outputBinary, { force: true });
+      } catch {}
+      log(`${compiler.name} binary failed meeting-chat-v1 verification; trying next...`);
+      continue;
     }
 
     log(`${compiler.name} compilation failed, trying next...`);

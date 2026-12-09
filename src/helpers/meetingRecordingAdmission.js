@@ -56,6 +56,7 @@ function createMeetingRecordingAdmission({
       // Pin the original event even if blocking is turned on later in the call.
       eventId: readInvite(noteId)?.eventId ?? null,
       confirmed: false,
+      pastInternalConfirm: false,
       notificationMethod: null,
       approved: false,
       refusal: null,
@@ -159,8 +160,10 @@ function createMeetingRecordingAdmission({
       }
       const code = refusal(attempt);
       if (code) return { success: false, code };
+      attempt.pastInternalConfirm = true;
+      let reusedMethod = null;
       if (requiresParticipantNotification(getPolicy())) {
-        const reusedMethod = options.reuseRecentNotice ? consumeRecentNotice(attempt) : null;
+        reusedMethod = options.reuseRecentNotice ? consumeRecentNotice(attempt) : null;
         if (reusedMethod) {
           attempt.notificationMethod = reusedMethod;
         } else {
@@ -223,7 +226,7 @@ function createMeetingRecordingAdmission({
         }
       }
       attempt.approved = true;
-      rememberRecentNotice(attempt);
+      if (!reusedMethod) rememberRecentNotice(attempt);
       return attempt.notificationMethod
         ? { success: true, notificationMethod: attempt.notificationMethod }
         : { success: true };
@@ -275,8 +278,17 @@ function createMeetingRecordingAdmission({
       if (noteId !== undefined && noteId !== attempt.noteId) continue;
       if (!attempt.approved && attempt !== active) {
         // Abort an in-flight lobby wait or open notice prompt immediately if the
-        // meeting is now policy-blocked (e.g., an external guest joined the invite).
-        const pendingCode = refusal(attempt);
+        // meeting is now policy-blocked (e.g., an external guest joined the invite),
+        // without aborting an in-person start that is still at confirmInternal().
+        const decision = verdict(attempt);
+        const pendingCode =
+          decision === "allow"
+            ? null
+            : decision === "confirm"
+              ? attempt.pastInternalConfirm && !attempt.confirmed
+                ? unverifiable
+                : null
+              : (meetingAttendeeRefusalCode(decision) ?? unverifiable);
         if (!pendingCode) continue;
         attempt.refusal = pendingCode;
         release(attempt.owner, attempt.sessionId);
@@ -309,6 +321,17 @@ function createMeetingRecordingAdmission({
         if (attempt.approved && requiresMeetingAdmission(getPolicy()))
           onRevoked(attempt, cancelled.code, false);
       }
+    },
+    denyPendingFeature(code) {
+      recentNotice = null;
+      for (const attempt of [...pending.values()]) {
+        if (attempt.approved) continue;
+        attempt.featureDenial = { success: false, code };
+        release(attempt.owner, attempt.sessionId);
+      }
+    },
+    clearRecentNotice() {
+      recentNotice = null;
     },
     activeRefusal: () => active?.refusal ?? null,
     hasActive: (owner) => Boolean(active && !active.refusal && (!owner || active.owner === owner)),

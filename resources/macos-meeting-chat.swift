@@ -54,7 +54,33 @@ var touchedFocus = false
 func restoreFocusIfNeeded() {
     guard touchedFocus, let prev = focusRestoreApp, !prev.isTerminated else { return }
     touchedFocus = false
-    prev.activate(options: [])
+    prev.activate(options: [.activateIgnoringOtherApps])
+}
+
+func isWindowMinimized(_ window: AXUIElement) -> Bool {
+    var value: CFTypeRef?
+    let err = AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &value)
+    if err == .success, let flag = value as? Bool {
+        return flag
+    }
+    return false
+}
+
+func activateAndVerifyForeground(app: NSRunningApplication, window: AXUIElement) -> Bool {
+    if isWindowMinimized(window) {
+        AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+    }
+    touchedFocus = true
+    app.activate(options: [.activateIgnoringOtherApps])
+    AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+    let deadline = Date().addingTimeInterval(0.35)
+    while Date() < deadline {
+        if app.isActive && !isWindowMinimized(window) {
+            return true
+        }
+        usleep(25_000)
+    }
+    return app.isActive && !isWindowMinimized(window)
 }
 
 func emitJson(_ payload: [String: Any]) -> Never {
@@ -822,6 +848,7 @@ func findZoomEveryoneTab(in nodes: [AXNode]) -> AXNode? {
 
 func ensureZoomPublicDestination(
     root: AXUIElement,
+    axApp: AXUIElement,
     nodes: [AXNode],
     composer: AXNode
 ) -> (ok: Bool, reason: String?) {
@@ -837,7 +864,7 @@ func ensureZoomPublicDestination(
         if everyoneTab.enabled {
             AXUIElementPerformAction(everyoneTab.element, kAXPressAction as CFString)
             usleep(250_000)
-            let updatedNodes = collectNodes(from: root, maxNodes: 2000, maxDepth: 16)
+            let updatedNodes = collectNodes(from: root, maxNodes: 3500, maxDepth: 28)
             if let refreshedComposer = findChatComposer(in: updatedNodes, client: .zoom) {
                 let refreshedHint = normalizeText(refreshedComposer.label + " " + refreshedComposer.placeholder)
                 if isPublicEveryoneLabel(refreshedHint) {
@@ -871,13 +898,23 @@ func ensureZoomPublicDestination(
     AXUIElementPerformAction(selector.element, kAXPressAction as CFString)
     usleep(250_000)
 
-    let menuNodes = collectNodes(from: root, maxNodes: 1500, maxDepth: 14)
-    let everyoneItem = menuNodes.first { node in
-        guard ["AXMenuItem", "AXButton", "AXCell", "AXRow"].contains(node.role), node.enabled else {
-            return false
+    var scanRoots: [AXUIElement] = [selector.element, root]
+    if let appWindows = axCopyValue(axApp, kAXWindowsAttribute) as? [AXUIElement] {
+        scanRoots.append(contentsOf: appWindows)
+    }
+    var everyoneItem: AXNode?
+    for scanRoot in scanRoots {
+        let menuNodes = collectNodes(from: scanRoot, maxNodes: 3500, maxDepth: 28)
+        if let found = menuNodes.first(where: { node in
+            guard ["AXMenuItem", "AXButton", "AXCell", "AXRow"].contains(node.role), node.enabled else {
+                return false
+            }
+            let text = normalizeText(node.label + " " + node.value)
+            return isPublicEveryoneLabel(text)
+        }) {
+            everyoneItem = found
+            break
         }
-        let text = normalizeText(node.label + " " + node.value)
-        return isPublicEveryoneLabel(text)
     }
 
     guard let item = everyoneItem else {
@@ -892,7 +929,7 @@ func ensureZoomPublicDestination(
     usleep(250_000)
 
     // Re-verify selector now reads public Everyone.
-    let updatedNodes = collectNodes(from: root, maxNodes: 2000, maxDepth: 16)
+    let updatedNodes = collectNodes(from: root, maxNodes: 3500, maxDepth: 28)
     if let refreshed = findZoomRecipientSelector(in: updatedNodes) {
         let refreshedText = normalizeText(refreshed.label + " " + refreshed.value)
         if isPublicEveryoneLabel(refreshedText) {
@@ -990,14 +1027,31 @@ func countNoticeOccurrences(
 }
 
 func findSendButton(in nodes: [AXNode]) -> AXNode? {
-    return nodes.first { node in
-        guard isInteractiveButton(node), node.enabled else { return false }
+    let candidates = nodes.filter { node in
+        guard node.role == "AXButton", node.enabled else { return false }
         let label = node.label
-        if containsAny(label, ["file", "emoji", "reaction", "gif", "sticker", "attachment", "feedback"]) {
+        if containsAny(label, [
+            "send to",
+            "send chat",
+            "send invitation",
+            "send report",
+            "file",
+            "emoji",
+            "reaction",
+            "gif",
+            "sticker",
+            "attachment",
+            "feedback",
+        ]) {
             return false
         }
-        return label == "send" || label == "send message" || label.hasPrefix("send ")
+        return label == "send"
+            || label == "send message"
+            || label == "send now"
+            || label.hasPrefix("send (")
+            || label.hasPrefix("send,")
     }
+    return candidates.first(where: { $0.inChatSubtree }) ?? candidates.first
 }
 
 // MARK: - Input & Clipboard Preservation
@@ -1089,13 +1143,16 @@ func insertNoticeIntoComposer(
         restorePasteboard(savedClipboard)
     }
 
-    touchedFocus = true
-    targetApp.activate(options: [.activateIgnoringOtherApps])
-    AXUIElementPerformAction(chatRoot, kAXRaiseAction as CFString)
-    usleep(150_000)
+    guard activateAndVerifyForeground(app: targetApp, window: chatRoot) else {
+        return false
+    }
     AXUIElementSetAttributeValue(composer, kAXFocusedAttribute as CFString, kCFBooleanTrue)
     clickCenter(of: composer)
     usleep(100_000)
+
+    guard targetApp.isActive else {
+        return false
+    }
 
     // Re-check right before pasting so we never overwrite a draft that appeared.
     if !composerDraftText(composer).isEmpty {
@@ -1213,10 +1270,11 @@ if composer == nil {
             AXUIElementPerformAction(button.element, kAXPressAction as CFString)
         } else if client == .zoom && CGPreflightPostEventAccess() {
             // Zoom's bottom toolbar can stay auto-hidden when inactive; Shift+Cmd+H opens chat.
-            touchedFocus = true
-            meeting.target.app.activate(options: [.activateIgnoringOtherApps])
-            usleep(150_000)
-            sendKey(keyCode: CGKeyCode(kVK_ANSI_H), flags: [.maskCommand, .maskShift])
+            if activateAndVerifyForeground(app: meeting.target.app, window: meeting.window) {
+                sendKey(keyCode: CGKeyCode(kVK_ANSI_H), flags: [.maskCommand, .maskShift])
+            } else {
+                emitFallback(client: client, reason: "chat_unavailable", detail: "window_activation_failed")
+            }
         } else {
             emitFallback(client: client, reason: "chat_unavailable", detail: "chat_button_not_found")
         }
@@ -1224,7 +1282,12 @@ if composer == nil {
         let openDeadline = Date().addingTimeInterval(2.0)
         while Date() < openDeadline {
             usleep(180_000)
-            chatNodes = collectNodes(from: meeting.window)
+            chatNodes = wakeEmbeddedWebViewsIfNeeded(
+                meeting.target,
+                window: meeting.window,
+                nodes: collectNodes(from: meeting.window),
+                client: client
+            )
             if let found = findChatComposer(in: chatNodes, client: client) {
                 chatRoot = meeting.window
                 composer = found
@@ -1260,7 +1323,12 @@ if !resolvedComposer.enabled || detectChatDisabled(in: chatNodes) {
 
 // Verify Zoom public "Everyone" target before touching the composer.
 if client == .zoom {
-    let destCheck = ensureZoomPublicDestination(root: chatRoot, nodes: chatNodes, composer: resolvedComposer)
+    let destCheck = ensureZoomPublicDestination(
+        root: chatRoot,
+        axApp: meeting.target.axApp,
+        nodes: chatNodes,
+        composer: resolvedComposer
+    )
     if !destCheck.ok {
         emitFallback(client: client, reason: destCheck.reason ?? "private_chat_only")
     }
@@ -1299,16 +1367,18 @@ if !inserted {
 
 // Submit the message via Send button or Return key.
 let preSendNodes = collectNodes(from: chatRoot)
+var submitted = false
 if let sendBtn = findSendButton(in: preSendNodes) {
-    AXUIElementPerformAction(sendBtn.element, kAXPressAction as CFString)
-} else if CGPreflightPostEventAccess() {
-    touchedFocus = true
-    meeting.target.app.activate(options: [.activateIgnoringOtherApps])
-    AXUIElementPerformAction(chatRoot, kAXRaiseAction as CFString)
-    usleep(80_000)
-    AXUIElementSetAttributeValue(resolvedComposer.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-    sendKey(keyCode: CGKeyCode(kVK_Return), flags: [])
-} else {
+    submitted = AXUIElementPerformAction(sendBtn.element, kAXPressAction as CFString) == .success
+}
+if !submitted && CGPreflightPostEventAccess() {
+    if activateAndVerifyForeground(app: meeting.target.app, window: chatRoot) {
+        AXUIElementSetAttributeValue(resolvedComposer.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        sendKey(keyCode: CGKeyCode(kVK_Return), flags: [])
+        submitted = true
+    }
+}
+if !submitted {
     // Clean up inserted text since we couldn't submit.
     AXUIElementSetAttributeValue(resolvedComposer.element, kAXValueAttribute as CFString, "" as CFTypeRef)
     emitFallback(client: client, reason: "chat_unavailable", detail: "send_unavailable")

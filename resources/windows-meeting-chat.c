@@ -180,65 +180,135 @@ static int hex_val(char c) {
     return -1;
 }
 
-static int extract_json_string(const char *json, const char *key, wchar_t *dst, size_t dstCap) {
-    dst[0] = L'\0';
-    if (!json || !key) return 0;
-    char pattern[64];
-    _snprintf(pattern, sizeof(pattern), "\"%s\"", key);
-    pattern[sizeof(pattern) - 1] = '\0';
+static size_t append_utf8_codepoint(char *buf, size_t out, size_t cap, unsigned int cp) {
+    if (cp < 0x80) {
+        if (out + 1 < cap) buf[out++] = (char)cp;
+    } else if (cp < 0x800) {
+        if (out + 2 < cap) {
+            buf[out++] = (char)(0xC0 | (cp >> 6));
+            buf[out++] = (char)(0x80 | (cp & 0x3F));
+        }
+    } else if (cp < 0x10000) {
+        if (out + 3 < cap) {
+            buf[out++] = (char)(0xE0 | (cp >> 12));
+            buf[out++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+            buf[out++] = (char)(0x80 | (cp & 0x3F));
+        }
+    } else if (cp <= 0x10FFFF) {
+        if (out + 4 < cap) {
+            buf[out++] = (char)(0xF0 | (cp >> 18));
+            buf[out++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+            buf[out++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+            buf[out++] = (char)(0x80 | (cp & 0x3F));
+        }
+    }
+    return out;
+}
 
-    const char *p = strstr(json, pattern);
-    if (!p) return 0;
-    p += strlen(pattern);
-    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
-    if (*p != ':') return 0;
+static const char *parse_json_string_token(const char *p, char *utf8Out, size_t cap) {
+    if (!p || *p != '"') return NULL;
     p++;
-    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
-    if (*p != '"') return 0;
-    p++;
-
-    char utf8Out[MAX_NOTICE_BYTES];
     size_t out = 0;
-    while (*p && *p != '"' && out + 4 < sizeof(utf8Out)) {
-        if (*p == '\\' && p[1]) {
+    while (*p && *p != '"') {
+        if (*p == '\\') {
+            if (!p[1]) return NULL;
             p++;
             switch (*p) {
-                case '"': utf8Out[out++] = '"'; break;
-                case '\\': utf8Out[out++] = '\\'; break;
-                case '/': utf8Out[out++] = '/'; break;
-                case 'n': utf8Out[out++] = '\n'; break;
-                case 'r': utf8Out[out++] = '\r'; break;
-                case 't': utf8Out[out++] = '\t'; break;
+                case '"': if (utf8Out && out + 1 < cap) utf8Out[out++] = '"'; p++; break;
+                case '\\': if (utf8Out && out + 1 < cap) utf8Out[out++] = '\\'; p++; break;
+                case '/': if (utf8Out && out + 1 < cap) utf8Out[out++] = '/'; p++; break;
+                case 'b': if (utf8Out && out + 1 < cap) utf8Out[out++] = '\b'; p++; break;
+                case 'f': if (utf8Out && out + 1 < cap) utf8Out[out++] = '\f'; p++; break;
+                case 'n': if (utf8Out && out + 1 < cap) utf8Out[out++] = '\n'; p++; break;
+                case 'r': if (utf8Out && out + 1 < cap) utf8Out[out++] = '\r'; p++; break;
+                case 't': if (utf8Out && out + 1 < cap) utf8Out[out++] = '\t'; p++; break;
                 case 'u': {
+                    if (!p[1] || !p[2] || !p[3] || !p[4]) return NULL;
                     int h0 = hex_val(p[1]), h1 = hex_val(p[2]), h2 = hex_val(p[3]), h3 = hex_val(p[4]);
-                    if (h0 >= 0 && h1 >= 0 && h2 >= 0 && h3 >= 0) {
-                        unsigned int cp = (unsigned int)((h0 << 12) | (h1 << 8) | (h2 << 4) | h3);
-                        p += 4;
-                        if (cp < 0x80) {
-                            utf8Out[out++] = (char)cp;
-                        } else if (cp < 0x800) {
-                            utf8Out[out++] = (char)(0xC0 | (cp >> 6));
-                            utf8Out[out++] = (char)(0x80 | (cp & 0x3F));
-                        } else {
-                            utf8Out[out++] = (char)(0xE0 | (cp >> 12));
-                            utf8Out[out++] = (char)(0x80 | ((cp >> 6) & 0x3F));
-                            utf8Out[out++] = (char)(0x80 | (cp & 0x3F));
+                    if (h0 < 0 || h1 < 0 || h2 < 0 || h3 < 0) return NULL;
+                    unsigned int cp = (unsigned int)((h0 << 12) | (h1 << 8) | (h2 << 4) | h3);
+                    p += 5;
+                    if (cp >= 0xD800 && cp <= 0xDBFF &&
+                        p[0] == '\\' && p[1] == 'u' && p[2] && p[3] && p[4] && p[5]) {
+                        int l0 = hex_val(p[2]), l1 = hex_val(p[3]), l2 = hex_val(p[4]), l3 = hex_val(p[5]);
+                        if (l0 >= 0 && l1 >= 0 && l2 >= 0 && l3 >= 0) {
+                            unsigned int low = (unsigned int)((l0 << 12) | (l1 << 8) | (l2 << 4) | l3);
+                            if (low >= 0xDC00 && low <= 0xDFFF) {
+                                cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
+                                p += 6;
+                            }
                         }
                     }
+                    if (utf8Out) out = append_utf8_codepoint(utf8Out, out, cap, cp);
                     break;
                 }
                 default:
-                    utf8Out[out++] = *p;
+                    if (utf8Out && out + 1 < cap) utf8Out[out++] = *p;
+                    p++;
                     break;
             }
-            p++;
         } else {
-            utf8Out[out++] = *p++;
+            if (utf8Out && out + 1 < cap) utf8Out[out++] = *p;
+            p++;
         }
     }
-    utf8Out[out] = '\0';
-    utf8_to_wide(utf8Out, dst, (int)dstCap);
-    return dst[0] != L'\0';
+    if (*p != '"') return NULL;
+    if (utf8Out && cap > 0) utf8Out[out < cap ? out : cap - 1] = '\0';
+    return p + 1;
+}
+
+static int extract_json_string(const char *json, const char *key, wchar_t *dst, size_t dstCap) {
+    dst[0] = L'\0';
+    if (!json || !key) return 0;
+    const char *p = json;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != '{') return 0;
+    p++;
+
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == ',') p++;
+        if (*p == '}' || !*p) break;
+        if (*p != '"') return 0;
+
+        char foundKey[128] = {0};
+        p = parse_json_string_token(p, foundKey, sizeof(foundKey));
+        if (!p) return 0;
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        if (*p != ':') return 0;
+        p++;
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+
+        if (*p == '"') {
+            if (strcmp(foundKey, key) == 0) {
+                char utf8Out[MAX_NOTICE_BYTES];
+                utf8Out[0] = '\0';
+                p = parse_json_string_token(p, utf8Out, sizeof(utf8Out));
+                if (!p) return 0;
+                utf8_to_wide(utf8Out, dst, (int)dstCap);
+                return dst[0] != L'\0';
+            }
+            p = parse_json_string_token(p, NULL, 0);
+            if (!p) return 0;
+        } else {
+            int depth = 0;
+            while (*p) {
+                if (*p == '"') {
+                    p = parse_json_string_token(p, NULL, 0);
+                    if (!p) return 0;
+                    continue;
+                }
+                if (*p == '{' || *p == '[') depth++;
+                else if (*p == '}' || *p == ']') {
+                    if (depth == 0) break;
+                    depth--;
+                } else if (*p == ',' && depth == 0) {
+                    break;
+                }
+                p++;
+            }
+        }
+    }
+    return 0;
 }
 
 static int read_element_text_value(IUIAutomationElement *el, wchar_t *dst, size_t dstCap) {
@@ -792,33 +862,69 @@ static UiaNode *find_zoom_recipient_selector(const NodeList *nodes) {
     return NULL;
 }
 
-static void invoke_element(IUIAutomationElement *el) {
+static int invoke_element(IUIAutomationElement *el) {
     IUIAutomationInvokePattern *inv = NULL;
     if (SUCCEEDED(IUIAutomationElement_GetCurrentPatternAs(
             el, UIA_InvokePatternId, &IID_IUIAutomationInvokePattern, (void **)&inv)) && inv) {
-        IUIAutomationInvokePattern_Invoke(inv);
+        HRESULT hr = IUIAutomationInvokePattern_Invoke(inv);
         IUIAutomationInvokePattern_Release(inv);
-        return;
+        if (SUCCEEDED(hr)) return 1;
+    }
+    IUIAutomationSelectionItemPattern *sel = NULL;
+    if (SUCCEEDED(IUIAutomationElement_GetCurrentPatternAs(
+            el, UIA_SelectionItemPatternId, &IID_IUIAutomationSelectionItemPattern, (void **)&sel)) && sel) {
+        HRESULT hr = IUIAutomationSelectionItemPattern_Select(sel);
+        IUIAutomationSelectionItemPattern_Release(sel);
+        if (SUCCEEDED(hr)) return 1;
     }
     IUIAutomationTogglePattern *tog = NULL;
     if (SUCCEEDED(IUIAutomationElement_GetCurrentPatternAs(
             el, UIA_TogglePatternId, &IID_IUIAutomationTogglePattern, (void **)&tog)) && tog) {
-        IUIAutomationTogglePattern_Toggle(tog);
+        HRESULT hr = IUIAutomationTogglePattern_Toggle(tog);
         IUIAutomationTogglePattern_Release(tog);
-        return;
+        if (SUCCEEDED(hr)) return 1;
     }
     IUIAutomationExpandCollapsePattern *exp = NULL;
     if (SUCCEEDED(IUIAutomationElement_GetCurrentPatternAs(
             el, UIA_ExpandCollapsePatternId, &IID_IUIAutomationExpandCollapsePattern, (void **)&exp)) && exp) {
-        IUIAutomationExpandCollapsePattern_Expand(exp);
+        HRESULT hr = IUIAutomationExpandCollapsePattern_Expand(exp);
         IUIAutomationExpandCollapsePattern_Release(exp);
+        if (SUCCEEDED(hr)) return 1;
     }
+    return 0;
+}
+
+static int try_select_everyone_in_root(
+    IUIAutomation *uia,
+    IUIAutomationTreeWalker *walker,
+    IUIAutomationElement *scanRoot
+) {
+    int switched = 0;
+    NodeList menuNodes;
+    node_list_init(&menuNodes);
+    collect_uia_bfs(uia, walker, scanRoot, NULL, &menuNodes);
+    for (int i = 0; i < menuNodes.count; i++) {
+        UiaNode *m = &menuNodes.items[i];
+        if (!m->enabled) continue;
+        if (m->controlType != UIA_MenuItemControlTypeId &&
+            m->controlType != UIA_ListItemControlTypeId &&
+            m->controlType != UIA_ButtonControlTypeId) continue;
+        if (is_public_everyone(m->normLabel)) {
+            if (invoke_element(m->el)) {
+                switched = 1;
+                break;
+            }
+        }
+    }
+    node_list_free(&menuNodes);
+    return switched;
 }
 
 static int ensure_zoom_public_destination(
     IUIAutomation *uia,
     IUIAutomationTreeWalker *walker,
     IUIAutomationElement *chatRoot,
+    DWORD targetPid,
     const NodeList *nodes,
     const UiaNode *composer
 ) {
@@ -828,8 +934,7 @@ static int ensure_zoom_public_destination(
         if (wcsstr(everyoneTab->normLabel, L"selected") != NULL && is_public_everyone(composer->normLabel)) {
             return 1;
         }
-        if (everyoneTab->enabled) {
-            invoke_element(everyoneTab->el);
+        if (everyoneTab->enabled && invoke_element(everyoneTab->el)) {
             Sleep(250);
             NodeList refreshed;
             node_list_init(&refreshed);
@@ -857,35 +962,32 @@ static int ensure_zoom_public_destination(
         return 1;
     }
 
-    if (!selector->enabled) return 0;
-    invoke_element(selector->el);
+    if (!selector->enabled || !invoke_element(selector->el)) return 0;
     Sleep(250);
 
-    /* Scan both chatRoot and top-level Desktop popup menus for the Everyone item. */
-    int switched = 0;
-    IUIAutomationElement *scanRoots[2] = { chatRoot, NULL };
-    IUIAutomation_GetRootElement(uia, &scanRoots[1]);
-
-    for (int r = 0; r < 2 && !switched; r++) {
-        if (!scanRoots[r]) continue;
-        NodeList menuNodes;
-        node_list_init(&menuNodes);
-        collect_uia_bfs(uia, walker, scanRoots[r], NULL, &menuNodes);
-        for (int i = 0; i < menuNodes.count; i++) {
-            UiaNode *m = &menuNodes.items[i];
-            if (!m->enabled) continue;
-            if (m->controlType != UIA_MenuItemControlTypeId &&
-                m->controlType != UIA_ListItemControlTypeId &&
-                m->controlType != UIA_ButtonControlTypeId) continue;
-            if (is_public_everyone(m->normLabel)) {
-                invoke_element(m->el);
-                switched = 1;
-                break;
+    /* Scan chatRoot first, then only top-level Desktop popup windows belonging to Zoom's PID. */
+    int switched = try_select_everyone_in_root(uia, walker, chatRoot);
+    if (!switched && targetPid != 0) {
+        IUIAutomationElement *desktopRoot = NULL;
+        if (SUCCEEDED(IUIAutomation_GetRootElement(uia, &desktopRoot)) && desktopRoot) {
+            IUIAutomationElement *child = NULL;
+            if (SUCCEEDED(IUIAutomationTreeWalker_GetFirstChildElement(walker, desktopRoot, &child))) {
+                while (child && !switched) {
+                    int childPid = 0;
+                    if (SUCCEEDED(IUIAutomationElement_get_CurrentProcessId(child, &childPid)) &&
+                        (DWORD)childPid == targetPid) {
+                        switched = try_select_everyone_in_root(uia, walker, child);
+                    }
+                    IUIAutomationElement *next = NULL;
+                    IUIAutomationTreeWalker_GetNextSiblingElement(walker, child, &next);
+                    IUIAutomationElement_Release(child);
+                    child = next;
+                }
+                if (child) IUIAutomationElement_Release(child);
             }
+            IUIAutomationElement_Release(desktopRoot);
         }
-        node_list_free(&menuNodes);
     }
-    if (scanRoots[1]) IUIAutomationElement_Release(scanRoots[1]);
 
     if (!switched) {
         send_vk(VK_ESCAPE, FALSE);
@@ -985,19 +1087,24 @@ static void count_notice_messages(
 
 static UiaNode *find_send_button(const NodeList *nodes) {
     static const wchar_t *const SKIP[] = {
+        L"send to", L"send chat", L"send invitation", L"send report",
         L"file", L"emoji", L"reaction", L"gif", L"sticker", L"attachment", L"feedback"
     };
+    UiaNode *fallback = NULL;
     for (int i = 0; i < nodes->count; i++) {
         UiaNode *n = &nodes->items[i];
-        if (!n->enabled || !is_button_type(n->controlType)) continue;
-        if (contains_any(n->normLabel, SKIP, 7)) continue;
+        if (!n->enabled || n->controlType != UIA_ButtonControlTypeId) continue;
+        if (contains_any(n->normLabel, SKIP, 11)) continue;
         if (wcscmp(n->normLabel, L"send") == 0 ||
             wcscmp(n->normLabel, L"send message") == 0 ||
-            wcsncmp(n->normLabel, L"send ", 5) == 0) {
-            return n;
+            wcscmp(n->normLabel, L"send now") == 0 ||
+            wcsncmp(n->normLabel, L"send (", 6) == 0 ||
+            wcsncmp(n->normLabel, L"send,", 5) == 0) {
+            if (n->inChatSubtree) return n;
+            if (!fallback) fallback = n;
         }
     }
-    return NULL;
+    return fallback;
 }
 
 /* Clipboard preservation: refuse to clobber non-global handles (images/files). */
@@ -1066,27 +1173,44 @@ static int insert_notice_into_composer(
     UINT fmt = 0;
     while ((fmt = EnumClipboardFormats(fmt)) != 0) {
         if (fmt == CF_BITMAP || fmt == CF_ENHMETAFILE || fmt == CF_METAFILEPICT ||
-            fmt == CF_PALETTE || fmt == CF_HDROP || fmt == CF_DIB || fmt == CF_DIBV5) {
+            fmt == CF_PALETTE || fmt == CF_HDROP || fmt == CF_DIB || fmt == CF_DIBV5 ||
+            fmt == CF_OWNERDISPLAY || fmt == CF_DSPBITMAP || fmt == CF_DSPENHMETAFILE ||
+            fmt == CF_DSPMETAFILEPICT || fmt == CF_DSPTEXT ||
+            (fmt >= CF_GDIOBJFIRST && fmt <= CF_GDIOBJLAST)) {
             canOverwriteClipboard = 0;
             break;
         }
-        if (savedCount >= 16) continue;
-        HANDLE hData = GetClipboardData(fmt);
-        if (!hData) continue;
-        SIZE_T sz = GlobalSize(hData);
-        if (sz == 0 || sz > 2 * 1024 * 1024) continue;
-        void *src = GlobalLock(hData);
-        if (src) {
-            void *copy = malloc(sz);
-            if (copy) {
-                memcpy(copy, src, sz);
-                saved[savedCount].format = fmt;
-                saved[savedCount].data = copy;
-                saved[savedCount].size = sz;
-                savedCount++;
-            }
-            GlobalUnlock(hData);
+        if (savedCount >= 16) {
+            canOverwriteClipboard = 0;
+            break;
         }
+        HANDLE hData = GetClipboardData(fmt);
+        if (!hData) {
+            canOverwriteClipboard = 0;
+            break;
+        }
+        SIZE_T sz = GlobalSize(hData);
+        if (sz == 0 || sz > 2 * 1024 * 1024) {
+            canOverwriteClipboard = 0;
+            break;
+        }
+        void *src = GlobalLock(hData);
+        if (!src) {
+            canOverwriteClipboard = 0;
+            break;
+        }
+        void *copy = malloc(sz);
+        if (!copy) {
+            GlobalUnlock(hData);
+            canOverwriteClipboard = 0;
+            break;
+        }
+        memcpy(copy, src, sz);
+        saved[savedCount].format = fmt;
+        saved[savedCount].data = copy;
+        saved[savedCount].size = sz;
+        savedCount++;
+        GlobalUnlock(hData);
     }
 
     if (!canOverwriteClipboard) {
@@ -1121,8 +1245,16 @@ static int insert_notice_into_composer(
         Sleep(200);
     }
 
-    /* Restore all saved clipboard formats. */
-    if (OpenClipboard(NULL)) {
+    /* Restore all saved clipboard formats (retry briefly in case paste briefly holds clipboard). */
+    int restoredOpen = 0;
+    for (int attempt = 0; attempt < 6; attempt++) {
+        if (OpenClipboard(NULL)) {
+            restoredOpen = 1;
+            break;
+        }
+        Sleep(25);
+    }
+    if (restoredOpen) {
         EmptyClipboard();
         for (int i = 0; i < savedCount; i++) {
             HGLOBAL hRes = GlobalAlloc(GMEM_MOVEABLE, saved[i].size);
@@ -1468,7 +1600,9 @@ int main(int argc, char **argv) {
     IUIAutomationElement_AddRef(composerEl);
 
     if (client == CLIENT_ZOOM) {
-        if (!ensure_zoom_public_destination(uia, walker, chatRoot, &chatNodes, composerNode)) {
+        DWORD chatPid = 0;
+        GetWindowThreadProcessId(chatHwnd, &chatPid);
+        if (!ensure_zoom_public_destination(uia, walker, chatRoot, chatPid, &chatNodes, composerNode)) {
             emit_json_fallback(clientStr, "private_chat_only");
             IUIAutomationElement_Release(composerEl);
             node_list_free(&chatNodes);
@@ -1514,9 +1648,9 @@ int main(int argc, char **argv) {
     UiaNode *sendBtn = find_send_button(&chatNodes);
     int submitted = 0;
     if (sendBtn) {
-        invoke_element(sendBtn->el);
-        submitted = 1;
-    } else {
+        submitted = invoke_element(sendBtn->el);
+    }
+    if (!submitted) {
         touchedFocus = 1;
         if (focus_window_verified(chatHwnd)) {
             IUIAutomationElement_SetFocus(composerEl);
@@ -1529,6 +1663,16 @@ int main(int argc, char **argv) {
     node_list_free(&chatNodes);
 
     if (!submitted) {
+        IUIAutomationValuePattern *vp = NULL;
+        if (SUCCEEDED(IUIAutomationElement_GetCurrentPatternAs(
+                composerEl, UIA_ValuePatternId, &IID_IUIAutomationValuePattern, (void **)&vp)) && vp) {
+            BSTR bEmpty = SysAllocString(L"");
+            if (bEmpty) {
+                IUIAutomationValuePattern_SetValue(vp, bEmpty);
+                SysFreeString(bEmpty);
+            }
+            IUIAutomationValuePattern_Release(vp);
+        }
         emit_json_fallback(clientStr, "chat_unavailable");
         IUIAutomationElement_Release(composerEl);
         goto cleanup_roots;

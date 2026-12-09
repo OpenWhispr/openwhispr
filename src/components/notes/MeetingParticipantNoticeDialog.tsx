@@ -67,13 +67,13 @@ export function MeetingParticipantNoticeDialog({
         if (!result?.success) {
           setCopiedFlash(false);
           setCopyWarning("failed");
-          setSrAnnouncement(t("notes.meeting.participantNoticeCopyFailed"));
+          setSrAnnouncement("");
           return;
         }
         setCopiedFlash(true);
         if (result.xwaylandOnly) {
           setCopyWarning("copiedLimited");
-          setSrAnnouncement(t("notes.meeting.participantNoticeCopiedLimited"));
+          setSrAnnouncement("");
         } else {
           setCopyWarning("none");
           setSrAnnouncement(t("notes.meeting.participantNoticeCopied"));
@@ -86,7 +86,7 @@ export function MeetingParticipantNoticeDialog({
       } else {
         setCopiedFlash(false);
         setCopyWarning("failed");
-        setSrAnnouncement(t("notes.meeting.participantNoticeCopyFailed"));
+        setSrAnnouncement("");
         return;
       }
       resetTimerRef.current = setTimeout(() => {
@@ -96,7 +96,7 @@ export function MeetingParticipantNoticeDialog({
     } catch {
       setCopiedFlash(false);
       setCopyWarning("failed");
-      setSrAnnouncement(t("notes.meeting.participantNoticeCopyFailed"));
+      setSrAnnouncement("");
     }
   };
 
@@ -183,7 +183,7 @@ export function MeetingParticipantNoticeDialog({
               </p>
             )}
             {copyWarning === "failed" && (
-              <p role="alert" className="mt-2 text-xs text-red-solid">
+              <p role="alert" className="mt-2 text-xs text-red">
                 {t("notes.meeting.participantNoticeCopyFailed")}
               </p>
             )}

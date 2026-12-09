@@ -275,7 +275,13 @@ function createMeetingParticipantNotifier({
     return { status: "fallback", reason: "lobby_waiting", client };
   }
 
-  async function attemptAutomaticNotice({ event = null, noticeText, signal, onStatus } = {}) {
+  async function attemptAutomaticNotice({
+    event = null,
+    noticeText,
+    signal,
+    onStatus,
+    beforePost,
+  } = {}) {
     if (signal?.aborted) return { status: "cancelled" };
 
     const trimmedNotice = typeof noticeText === "string" ? noticeText.trim() : "";
@@ -385,6 +391,13 @@ function createMeetingParticipantNotifier({
     }
 
     if (signal?.aborted) return { status: "cancelled" };
+
+    if (beforePost) {
+      const check = await beforePost();
+      if (!check?.ok) {
+        return check?.notRequired ? { status: "not_required" } : { status: "cancelled" };
+      }
+    }
 
     onStatus?.({ phase: "posting", client: targetClient });
 

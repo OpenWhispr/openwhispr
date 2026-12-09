@@ -364,6 +364,41 @@ test("returns cancelled immediately when AbortSignal aborts during lobby wait", 
   assert.deepEqual(res, { status: "cancelled" });
 });
 
+test("re-checks beforePost after lobby admission and skips --post when policy changes", async () => {
+  for (const [checkResult, expected] of [
+    [{ ok: false }, { status: "cancelled" }],
+    [{ ok: false, notRequired: true }, { status: "not_required" }],
+  ]) {
+    let probes = 0;
+    let postCalls = 0;
+    const notifier = createMeetingParticipantNotifier({
+      platform: "darwin",
+      resolveBinaryPath: () => "/fake/macos-meeting-chat",
+      sleep: async () => true,
+      runHelper: async ({ args }) => {
+        if (args.includes("--probe")) {
+          probes += 1;
+          return {
+            aborted: false,
+            parsed: { status: "probe", client: "zoom", state: probes === 1 ? "lobby" : "joined" },
+          };
+        }
+        postCalls += 1;
+        return { aborted: false, parsed: { status: "posted", client: "zoom" } };
+      },
+      logger: null,
+    });
+
+    const res = await notifier.attemptAutomaticNotice({
+      event: { hangout_link: "https://zoom.us/j/123456789" },
+      noticeText: "Notice",
+      beforePost: async () => checkResult,
+    });
+    assert.deepEqual(res, expected);
+    assert.equal(postCalls, 0);
+  }
+});
+
 test("returns unsupported_platform when native helper binary is unavailable", async () => {
   const notifier = createMeetingParticipantNotifier({
     platform: "linux",

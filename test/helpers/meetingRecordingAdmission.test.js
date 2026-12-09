@@ -336,8 +336,29 @@ test("checkBeforePost surfaces feature refusal on retry and reuseRecentNotice av
   assert.deepEqual(retry, { success: true, notificationMethod: "posted-by-openwhispr" });
   assert.equal(noticeCalls, 2, "must not re-post into chat on immediate recovery retry");
 
-  // Direct start attempting to spoof posted-by-openwhispr without admission is refused.
+  // Reuse is strictly single-use and cannot be chained without a fresh notice.
   gate.release(owner, "recovery-session");
+  const chained = await gate.prepare(owner, {
+    ...args,
+    sessionId: "chained-session",
+    reuseRecentNotice: true,
+  });
+  assert.deepEqual(chained, { success: true, notificationMethod: "posted-by-openwhispr" });
+  assert.equal(noticeCalls, 3, "reused notice must not refresh recentNotice TTL");
+
+  // Clearing recentNotice after a started recording prevents cross-recording reuse.
+  gate.clearRecentNotice();
+  gate.release(owner, "chained-session");
+  const afterClear = await gate.prepare(owner, {
+    ...args,
+    sessionId: "after-clear-session",
+    reuseRecentNotice: true,
+  });
+  assert.deepEqual(afterClear, { success: true, notificationMethod: "posted-by-openwhispr" });
+  assert.equal(noticeCalls, 4, "clearRecentNotice must require a fresh notice");
+
+  // Direct start attempting to spoof posted-by-openwhispr without admission is refused.
+  gate.release(owner, "after-clear-session");
   assert.equal(
     gate.start(owner, {
       noteId: 99,
@@ -346,4 +367,68 @@ test("checkBeforePost surfaces feature refusal on retry and reuseRecentNotice av
     }).success,
     false
   );
+});
+
+test("recheck during resolveFeature or confirmInternal does not abort an in-person start", async () => {
+  const owner = new EventEmitter();
+  let confirmCalls = 0;
+  let gate;
+  gate = createMeetingRecordingAdmission({
+    getPolicy: () => ({
+      externalAttendees: "blocked",
+      internalDomains: ["acme.com"],
+      participantNotification: "off",
+    }),
+    resolveFeature: async () => {
+      // Simulate policy refresh broadcasting recheck() before confirmInternal opens.
+      gate.recheck();
+      return null;
+    },
+    getNote: () => ({ calendar_event_id: null }),
+    getEvent: () => null,
+    generation: () => 1,
+    confirmInternal: async (_owner, signal) => {
+      confirmCalls += 1;
+      // Simulate calendar sync calling recheck() while the native sheet is open.
+      gate.recheck();
+      assert.equal(signal.aborted, false);
+      return true;
+    },
+    confirmNotification: async () => true,
+    onRevoked: () => {},
+  });
+
+  const res = await gate.prepare(owner, { noteId: 7, sessionId: "in-person-recheck" });
+  assert.deepEqual(res, { success: true });
+  assert.equal(confirmCalls, 1);
+});
+
+test("denyPendingFeature aborts an in-flight participant notice wait with the feature code", async () => {
+  const owner = new EventEmitter();
+  let aborted = false;
+  let gate;
+  gate = createMeetingRecordingAdmission({
+    getPolicy: () => ({
+      externalAttendees: "allowed",
+      internalDomains: [],
+      participantNotification: "required",
+    }),
+    resolveFeature: async () => null,
+    getNote: () => null,
+    getEvent: () => null,
+    generation: () => 1,
+    confirmInternal: async () => true,
+    confirmNotification: async (_owner, signal) => {
+      signal.addEventListener("abort", () => {
+        aborted = true;
+      });
+      gate.denyPendingFeature("POLICY_MEETING_RECORDING_DISABLED");
+      return false;
+    },
+    onRevoked: () => {},
+  });
+
+  const res = await gate.prepare(owner, { noteId: null, sessionId: "feature-denied" });
+  assert.equal(aborted, true);
+  assert.deepEqual(res, { success: false, code: "POLICY_MEETING_RECORDING_DISABLED" });
 });
