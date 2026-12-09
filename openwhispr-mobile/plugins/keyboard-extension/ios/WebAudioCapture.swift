@@ -292,6 +292,15 @@ final class WebAudioCapture: NSObject {
       // Built-in/wired raw ADC always produces thermal floor noise; Bluetooth HFP/DTX headsets
       // and voiceProcessing can legitimately emit digital zeros during natural speech pauses.
       const zeroAudioLimitMs = (bluetooth || processing) ? 8000 : 1500;
+      // A mute has its own limit, so the time it lasted doesn't count against the zero-audio one.
+      const trackMute = (muted, now) => {
+        if (muted) {
+          if (mutedSince === 0) mutedSince = now;
+        } else if (mutedSince !== 0) {
+          lastLiveAudio += now - mutedSince;
+          mutedSince = 0;
+        }
+      };
       const audioSession = navigator.audioSession;
       const previousType = audioSession?.type ?? 'auto';
       const cleanup = () => {
@@ -353,11 +362,7 @@ final class WebAudioCapture: NSObject {
         // wedged/muted built-in session before started, and catches mid-take mutes or stalls.
         watchdog = setInterval(() => {
           const now = performance.now();
-          if (track.muted) {
-            if (mutedSince === 0) mutedSince = now;
-          } else {
-            mutedSince = 0;
-          }
+          trackMute(track.muted, now);
           if (now - lastHeartbeat > 3000) {
             interrupted('native-heartbeat-expired');
           } else if (started) {
@@ -380,11 +385,7 @@ final class WebAudioCapture: NSObject {
           lastAudioCallback = now;
           const input = event.inputBuffer.getChannelData(0);
           const muted = Boolean(track.muted);
-          if (muted) {
-            if (mutedSince === 0) mutedSince = now;
-          } else {
-            mutedSince = 0;
-          }
+          trackMute(muted, now);
           let rawEnergy = 0;
           if (!muted) {
             for (let i = 0; i < input.length; i++) rawEnergy += input[i] * input[i];

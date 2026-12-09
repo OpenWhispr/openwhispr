@@ -428,4 +428,34 @@ describe('WebAudioCapture embedded script', () => {
     });
     expect(h.track.stopped).toBe(true);
   });
+  it('counts a tolerated mute and the digital zeros around it separately on a built-in mic', async () => {
+    const h = createCaptureHarness();
+    await h.startCapture(13, { bluetooth: false });
+    h.pushSamples(0.02);
+
+    const run = (steps: number, muted: boolean) => {
+      h.track.muted = muted;
+      for (let step = 0; step < steps; step++) {
+        h.pushSamples(0);
+        h.advanceMs(250);
+        h.heartbeat();
+      }
+    };
+
+    // 0.5s of zeros, a 1.25s mute, then 0.75s of zeros: each is under its own 1.5s limit.
+    run(2, false);
+    run(5, true);
+    run(3, false);
+    expect(h.messages.some((m) => m.type === 'interrupted' || m.type === 'failed')).toBe(false);
+    expect(h.track.stopped).toBe(false);
+
+    // The zeros either side of the mute still add up: 0.5s more of them passes 1.5s.
+    run(2, false);
+    expect(h.messages.find((m) => m.type === 'interrupted')).toEqual({
+      type: 'interrupted',
+      id: 13,
+      reason: 'zero-audio',
+    });
+    expect(h.track.stopped).toBe(true);
+  });
 });

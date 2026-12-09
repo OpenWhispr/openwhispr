@@ -1183,7 +1183,7 @@ extension DirectDictationTests {
     expect(h.capture.cancelPrewarmCount, 3, "declined start: cancels unclaimed prewarm")
     h.cookie = "session=secret"
 
-    // Built-in mic vs Bluetooth flag, and quick confirm during .starting (<400 ms tap) closes cleanly as .noSpeech.
+    // Built-in mic vs Bluetooth flag, and quick confirm during .starting (<700 ms tap) closes cleanly as .noSpeech.
     h.dictation.start()
     expect(h.state, .starting, "built-in: enters starting")
     expect(h.dictation.isStartingOverBluetooth, false, "built-in: not Bluetooth")
@@ -1194,7 +1194,8 @@ extension DirectDictationTests {
     expect(h.dictation.isEligible, true, "quick confirm during starting: path stays eligible")
     expect(h.files(), [], "quick confirm during starting: cleans up record")
 
-    // Confirming after waiting >= 700 ms while still stuck in .starting (wedged WebKit) resets and falls back.
+    // Confirming after >= 700 ms still in .starting rebuilds the web view in case it is wedged, but a
+    // cold start can take that long, so the direct path stays on and the pill reads "No speech".
     do {
       let wedged = Harness()
       defer { wedged.cleanup() }
@@ -1204,14 +1205,14 @@ extension DirectDictationTests {
       expect(wedged.state, .starting, "wedged starting: enters starting")
       wedged.scheduler.advance(seconds: 1.2)
       wedged.dictation.confirm()
-      expect(wedged.state, .failed(.captureUnavailable), "stuck starting confirm: trips captureUnavailable")
+      expect(wedged.state, .failed(.noSpeech), "stuck starting confirm: no speech, not capture unavailable")
       expect(wedged.capture.resetCount, 1, "stuck starting confirm: resets wedged web view")
-      expect(wedged.dictation.isEligible, false, "stuck starting confirm: path off for fallback")
+      expect(wedged.dictation.isEligible, true, "stuck starting confirm: path stays on")
       expect(wedged.files(), [], "stuck starting confirm: cleans up record")
       expect(logs.first?.contains("stuck starting"), true, "stuck starting confirm: logged")
     }
 
-    // Assistant turns in .starting follow the same quick (<700 ms -> .noSpeech) vs stuck (>=700 ms -> .captureUnavailable) rule.
+    // Assistant turns in .starting follow the same rule: .noSpeech either way, with a reset from 700 ms.
     do {
       let quickAssistant = Harness()
       defer { quickAssistant.cleanup() }
@@ -1227,7 +1228,7 @@ extension DirectDictationTests {
       expect(stuckAssistant.dictation.startAssistant(field: .empty, followUpOf: nil), nil, "stuck assistant starting: started")
       stuckAssistant.scheduler.advance(seconds: 1.2)
       stuckAssistant.dictation.confirm()
-      expect(stuckAssistant.state, .failed(.captureUnavailable), "stuck assistant starting: captureUnavailable")
+      expect(stuckAssistant.state, .failed(.noSpeech), "stuck assistant starting: noSpeech")
       expect(stuckAssistant.capture.resetCount, 1, "stuck assistant starting: resets wedged web view")
     }
 

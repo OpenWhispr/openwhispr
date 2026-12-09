@@ -221,7 +221,9 @@ final class DirectDictation {
   /// app right away, then retries later on a fresh WKWebView without needing a process restart.
   static let captureRefusalWindowMs: Int64 = 5 * 60 * 1000
   /// How long a built-in/wired mic confirm tap during `.starting` is treated as a quick
-  /// accidental double-tap rather than a wedged capture session (covers cold WKWebView startup).
+  /// accidental double-tap. Past it the web view is rebuilt in case the session is wedged, but
+  /// the path stays on: a cold WKWebView can take this long, and only the start timer and the
+  /// page's own watchdog know capture is unavailable.
   static let quickStartConfirmWindowMs: Int64 = 700
 
   private let deps: DirectDependencies
@@ -411,13 +413,9 @@ final class DirectDictation {
 
   func confirm() {
     if state == .starting, let current = job {
-      let elapsedMs = max(0, deps.store.now() - current.startedAtMs)
-      if !isStartingOverBluetooth && elapsedMs >= Self.quickStartConfirmWindowMs {
-        onCaptureLog?("confirm while stuck starting ms=\(elapsedMs)")
-        captureUnavailable()
-        return
-      }
-      discardCaptureJob(current, resetCapture: false)
+      let isStuck = isStuckStarting(current)
+      if isStuck { onCaptureLog?("confirm while stuck starting") }
+      discardCaptureJob(current, resetCapture: isStuck)
       if current.assistant != nil, case let .cloud(context) = current.engine {
         rememberHiddenAssistantFailure(.noSpeech, context: context)
       }
@@ -425,6 +423,11 @@ final class DirectDictation {
       return
     }
     finishRecording(upload: true)
+  }
+
+  private func isStuckStarting(_ current: Job) -> Bool {
+    !isStartingOverBluetooth
+      && max(0, deps.store.now() - current.startedAtMs) >= Self.quickStartConfirmWindowMs
   }
 
   func cancel() {
@@ -461,10 +464,7 @@ final class DirectDictation {
     if job == nil { deps.capture.cancelPrewarm() }
     switch state {
     case .starting:
-      let stuckStarting = job.map {
-        !isStartingOverBluetooth && max(0, deps.store.now() - $0.startedAtMs) >= Self.quickStartConfirmWindowMs
-      } ?? false
-      cancelInternal(resetCapture: stuckStarting)
+      cancelInternal(resetCapture: job.map(isStuckStarting) ?? false)
     case .recording:
       if job?.assistant != nil {
         let isDead = (job?.writer?.durationMs ?? 0) == 0 || !(job?.hasLiveSignal ?? false)

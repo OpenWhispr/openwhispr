@@ -61,11 +61,10 @@ struct SpeechActivity: Equatable {
 /// instead of read back from a file: the same 20 ms frames, thresholds and reasons, so the
 /// keyboard and the app agree on what counts as no speech.
 struct SpeechActivityMeter {
-  /// Boundary frames trimmed at start and end (~60 ms each) so record/confirm finger-tap clicks
-  /// next to the mic don't collapse speech gain, while preserving short spoken words (~100 ms)
-  /// inside the take.
-  private static let edgeTransientFrames = 3
-  private static let minFramesForEdgeTrim = 12
+  /// The sustained peak is the median frame peak of the loudest 140 ms stretch. A finger tap on
+  /// the record or confirm button next to the mic lasts up to ~40 ms, so it reaches at most 3 of
+  /// any 7 frames wherever it falls in the take; a spoken word (~100 ms and up) fills at least 4.
+  private static let sustainedPeakWindowFrames = 7
 
   private let sampleRate: Int
   private let frameLength: Int
@@ -95,9 +94,9 @@ struct SpeechActivityMeter {
     if start > 0 { pending.removeFirst(start) }
   }
 
-  /// Sustained peak sample (0...32768) across 20 ms frames, ignoring isolated transient spikes
-  /// (such as tapping the record/confirm button next to the bottom mic) while still tracking
-  /// even a single short spoken word inside a long pause.
+  /// Sustained peak sample (0...32768) across 20 ms frames, ignoring transient spikes (such as
+  /// tapping the record/confirm button next to the bottom mic) while still tracking even a
+  /// single short spoken word inside a long pause.
   func representativePeakSample() -> Int {
     var peaks = framePeakSamples
     if !pending.isEmpty {
@@ -108,17 +107,13 @@ struct SpeechActivityMeter {
       peaks.append(trailingPeak)
     }
     guard !peaks.isEmpty else { return 0 }
-    let core: ArraySlice<Int>
-    let interiorSkip: Int
-    if peaks.count >= Self.minFramesForEdgeTrim {
-      core = peaks[Self.edgeTransientFrames..<(peaks.count - Self.edgeTransientFrames)]
-      interiorSkip = 1
-    } else {
-      core = peaks[...]
-      interiorSkip = min(1, core.count / 3)
+    let window = min(Self.sustainedPeakWindowFrames, peaks.count)
+    var sustained = 0
+    for start in 0...(peaks.count - window) {
+      let median = peaks[start..<(start + window)].sorted()[window / 2]
+      sustained = max(sustained, median)
     }
-    let sorted = core.sorted()
-    return sorted[max(0, sorted.count - 1 - interiorSkip)]
+    return sustained
   }
 
   /// `gain`: the factor the take will be amplified by before it is sent. The check judges the

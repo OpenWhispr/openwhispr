@@ -144,6 +144,26 @@ extension DirectDictationTests {
     let midBumpPeak = midBump.representativePeakSample()
     expect(midBumpPeak > 400 && midBumpPeak < 600, true, "20 ms mid-take bump ignored")
 
+    // Taps don't land on 20 ms frame boundaries or flush with the take's ends: a 40 ms tap is
+    // ignored wherever it falls, including after a lead-in and ahead of the stop.
+    for offsetMs in [0, 5, 10, 15] {
+      var shifted = SpeechActivityMeter()
+      shifted.add(pcm(seconds: 0.5 + Double(offsetMs) / 1000, amplitude: 0.015, hz: 220))
+      shifted.add(pcm(seconds: 0.04, amplitude: 1.0, hz: 400))
+      shifted.add(pcm(seconds: 0.5, amplitude: 0.015, hz: 220))
+      let peak = shifted.representativePeakSample()
+      expect(peak > 400 && peak < 600, true, "40 ms mid-take tap ignored at +\(offsetMs) ms")
+    }
+    var insetTaps = SpeechActivityMeter()
+    insetTaps.add(pcm(seconds: 0.07, amplitude: 0.015, hz: 220))   // prewarmed audio ahead of the start tap
+    insetTaps.add(pcm(seconds: 0.04, amplitude: 1.0, hz: 400))
+    insetTaps.add(pcm(seconds: 1.0, amplitude: 0.015, hz: 220))
+    insetTaps.add(pcm(seconds: 0.04, amplitude: 0.95, hz: 400))    // touch-down on Confirm
+    insetTaps.add(pcm(seconds: 0.13, amplitude: 0.015, hz: 220))   // finger still down until touch-up
+    let insetPeak = insetTaps.representativePeakSample()
+    expect(insetPeak > 400 && insetPeak < 600, true, "taps inset from the take's ends ignored")
+    expect(DirectGain.factor(peakSample: insetPeak) > 30, true, "inset taps keep the speech boost")
+
     // PcmFileScan recovers the sustained speech peak from disk even when bounded by full-scale tap clicks.
     let tappedFile = try! PcmFileWriter(url: pcmURL)
     try! tappedFile.append(pcm(seconds: 0.04, amplitude: 1.0, hz: 400))
