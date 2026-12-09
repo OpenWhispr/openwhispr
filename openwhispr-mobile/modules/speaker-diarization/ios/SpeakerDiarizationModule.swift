@@ -3,14 +3,14 @@ import FluidAudio
 
 // On-device speaker diarization over FluidAudio's OFFLINE pipeline (OfflineDiarizerManager).
 //
-// Why offline (not DiarizerManager): only the offline pipeline honors a speaker-COUNT hint
-// (KMeans/VBx via `config.withSpeakers(exactly:)`). The streaming DiarizerManager is threshold-only
-// and ignores the count, so it under-splits similar voices.
+// Why offline (not DiarizerManager): the offline pipeline clusters the whole recording at once
+// (VBx), while the streaming DiarizerManager is threshold-only and under-splits similar voices.
+// The speaker count is always auto-detected; JS caps it by merging clusters.
 //
 // Audio is fed via `process(_ url:)` — FluidAudio's memory-mapped/streaming disk source — so a long
 // meeting recording is NOT loaded into a full [Float] buffer (avoids OOM on real-length audio).
 //
-// Verified against FluidAudio 0.18.5: OfflineDiarizerConfig.default, .withSpeakers(exactly:),
+// Verified against FluidAudio 0.18.5: OfflineDiarizerConfig.default,
 // OfflineDiarizerManager(config:)/initialize(models:)/process(_:) async -> DiarizationResult,
 // OfflineDiarizerModels.load() (auto-downloads the offline-variant models) + .defaultModelsDirectory().
 public class SpeakerDiarizationModule: Module {
@@ -57,6 +57,8 @@ public class SpeakerDiarizationModule: Module {
       }
     }
 
+    // `numberOfSpeakers` is ignored. It stays in the signature because JS delivered over the air
+    // to this binary, or to one built before, must call with the same argument count.
     AsyncFunction("diarize") { (wavUri: String, numberOfSpeakers: Int, promise: Promise) in
       Task {
         do {
@@ -64,11 +66,10 @@ public class SpeakerDiarizationModule: Module {
           // load() below loads the offline models from disk, downloading them only if still missing.
           let path = wavUri.hasPrefix("file://") ? String(wavUri.dropFirst(7)) : wavUri
 
-          // Exact-or-auto count hint: >0 forces exactly N speakers; 0 leaves auto-detection.
-          var config = OfflineDiarizerConfig.default
-          if numberOfSpeakers > 0 {
-            config = config.withSpeakers(exactly: numberOfSpeakers)
-          }
+          // Always auto-cluster: forcing `withSpeakers(exactly:)` when fewer invitees actually
+          // speak shatters single voices into short/long fragments. JS caps the count instead,
+          // merging surplus clusters by embedding similarity.
+          let config = OfflineDiarizerConfig.default
 
           let manager = OfflineDiarizerManager(config: config)
           let models = try await Self.loadModels()

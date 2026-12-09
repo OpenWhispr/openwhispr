@@ -55,6 +55,34 @@ function fft512(re, im) {
   }
 }
 
+const melSpansCache = new WeakMap();
+
+// Each triangular Mel filter is ~98.5% zeros across the 257 FFT bins; caching
+// [startBin, endBin) per filter avoids 65x redundant multiply-adds per frame.
+function getMelSpans(frontendFloat32, winSize, nMels, nBins) {
+  const cached = melSpansCache.get(frontendFloat32);
+  if (cached && cached.winSize === winSize && cached.nMels === nMels && cached.nBins === nBins) {
+    return cached.spans;
+  }
+  const melMatrix = frontendFloat32.subarray(winSize, winSize + nMels * nBins);
+  const spans = new Uint16Array(nMels * 2);
+  for (let m = 0; m < nMels; m++) {
+    const row = m * nBins;
+    let start = nBins;
+    let end = 0;
+    for (let k = 0; k < nBins; k++) {
+      if (melMatrix[row + k] !== 0) {
+        if (k < start) start = k;
+        end = k + 1;
+      }
+    }
+    spans[m * 2] = start < end ? start : 0;
+    spans[m * 2 + 1] = start < end ? end : 0;
+  }
+  melSpansCache.set(frontendFloat32, { winSize, nMels, nBins, spans });
+  return spans;
+}
+
 // Computes log-Mel spectrogram features per Cohere Transcribe 2 ONNX spec:
 // pre-emphasis -> centered Hann window -> symmetric 512-pt FFT -> 128-bin mel
 // -> log(E + 2^-24) -> per-bin valid-frame mean/std normalization + 1 zero pad frame.
@@ -66,6 +94,7 @@ function computeFeatures(samples, frontendFloat32, manifest) {
   const preemph = manifest.preemphasis ?? 0.97;
   const window = frontendFloat32.subarray(0, winSize);
   const melMatrix = frontendFloat32.subarray(winSize, winSize + nMels * nBins);
+  const spans = getMelSpans(frontendFloat32, winSize, nMels, nBins);
 
   const sampleCount = samples.length;
   const emphasized = new Float32Array(sampleCount);
@@ -82,11 +111,60 @@ function computeFeatures(samples, frontendFloat32, manifest) {
   const mask = new Uint8Array(totalFrames);
   const re = new Float32Array(FFT_SIZE);
   const im = new Float32Array(FFT_SIZE);
-  const power = new Float32Array(nBins);
+  const power0 = new Float32Array(nBins);
+  const power1 = new Float32Array(nBins);
   const padLeft = (FFT_SIZE - winSize) >> 1;
   const halfWin = winSize >> 1;
+  const halfFft = FFT_SIZE >> 1;
 
-  for (let f = 0; f < validFrames; f++) {
+  const projectMel = (power, frameOffset) => {
+    for (let m = 0; m < nMels; m++) {
+      const rowOffset = m * nBins;
+      const kStart = spans[m * 2];
+      const kEnd = spans[m * 2 + 1];
+      let sum = 0;
+      for (let k = kStart; k < kEnd; k++) {
+        sum += melMatrix[rowOffset + k] * power[k];
+      }
+      features[frameOffset + m] = Math.log(sum + LOG_GUARD);
+    }
+  };
+
+  // Pack two real-valued frames into one complex 512-pt FFT: z[n] = x0[n] + i * x1[n].
+  let f = 0;
+  for (; f + 1 < validFrames; f += 2) {
+    mask[f] = 1;
+    mask[f + 1] = 1;
+    const start0 = f * hopSize - halfWin;
+    const start1 = start0 + hopSize;
+    re.fill(0);
+    im.fill(0);
+    for (let i = 0; i < winSize; i++) {
+      const idx0 = start0 + i;
+      const idx1 = start1 + i;
+      const w = window[i];
+      if (idx0 >= 0 && idx0 < sampleCount) re[padLeft + i] = emphasized[idx0] * w;
+      if (idx1 >= 0 && idx1 < sampleCount) im[padLeft + i] = emphasized[idx1] * w;
+    }
+    fft512(re, im);
+    power0[0] = re[0] * re[0];
+    power1[0] = im[0] * im[0];
+    power0[halfFft] = re[halfFft] * re[halfFft];
+    power1[halfFft] = im[halfFft] * im[halfFft];
+    for (let k = 1; k < halfFft; k++) {
+      const nk = FFT_SIZE - k;
+      const r0 = 0.5 * (re[k] + re[nk]);
+      const i0 = 0.5 * (im[k] - im[nk]);
+      const r1 = 0.5 * (im[k] + im[nk]);
+      const i1 = 0.5 * (re[nk] - re[k]);
+      power0[k] = r0 * r0 + i0 * i0;
+      power1[k] = r1 * r1 + i1 * i1;
+    }
+    projectMel(power0, f * nMels);
+    projectMel(power1, (f + 1) * nMels);
+  }
+
+  if (f < validFrames) {
     mask[f] = 1;
     const start = f * hopSize - halfWin;
     re.fill(0);
@@ -99,33 +177,35 @@ function computeFeatures(samples, frontendFloat32, manifest) {
     }
     fft512(re, im);
     for (let k = 0; k < nBins; k++) {
-      power[k] = re[k] * re[k] + im[k] * im[k];
+      power0[k] = re[k] * re[k] + im[k] * im[k];
     }
-    const frameOffset = f * nMels;
-    for (let m = 0; m < nMels; m++) {
-      const rowOffset = m * nBins;
-      let sum = 0;
-      for (let k = 0; k < nBins; k++) {
-        sum += melMatrix[rowOffset + k] * power[k];
-      }
-      features[frameOffset + m] = Math.log(sum + LOG_GUARD);
-    }
+    projectMel(power0, f * nMels);
   }
 
   if (validFrames > 0) {
-    for (let m = 0; m < nMels; m++) {
-      let mean = 0;
-      for (let f = 0; f < validFrames; f++) mean += features[f * nMels + m];
-      mean /= validFrames;
-      let varSum = 0;
-      for (let f = 0; f < validFrames; f++) {
-        const diff = features[f * nMels + m] - mean;
-        varSum += diff * diff;
+    const means = new Float64Array(nMels);
+    for (let fIdx = 0; fIdx < validFrames; fIdx++) {
+      const off = fIdx * nMels;
+      for (let m = 0; m < nMels; m++) means[m] += features[off + m];
+    }
+    for (let m = 0; m < nMels; m++) means[m] /= validFrames;
+
+    const invDenoms = new Float64Array(nMels);
+    for (let fIdx = 0; fIdx < validFrames; fIdx++) {
+      const off = fIdx * nMels;
+      for (let m = 0; m < nMels; m++) {
+        const diff = features[off + m] - means[m];
+        invDenoms[m] += diff * diff;
       }
-      const std = validFrames > 1 ? Math.sqrt(varSum / (validFrames - 1)) : 0;
-      const denom = std + STD_EPSILON;
-      for (let f = 0; f < validFrames; f++) {
-        features[f * nMels + m] = (features[f * nMels + m] - mean) / denom;
+    }
+    for (let m = 0; m < nMels; m++) {
+      const std = validFrames > 1 ? Math.sqrt(invDenoms[m] / (validFrames - 1)) : 0;
+      invDenoms[m] = 1 / (std + STD_EPSILON);
+    }
+    for (let fIdx = 0; fIdx < validFrames; fIdx++) {
+      const off = fIdx * nMels;
+      for (let m = 0; m < nMels; m++) {
+        features[off + m] = (features[off + m] - means[m]) * invDenoms[m];
       }
     }
   }

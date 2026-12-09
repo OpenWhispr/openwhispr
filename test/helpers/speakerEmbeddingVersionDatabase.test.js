@@ -94,7 +94,24 @@ test("labeling a stale profile replaces its voice in place, then blends as befor
   const blended = db.upsertSpeakerProfile("Alice", null, voice(EMBEDDING_DIM, 0));
   assert.equal(blended.sample_count, 2);
   assert.equal(valuesOf(blended).length, EMBEDDING_DIM);
-  assert.ok(Math.abs(valuesOf(blended)[0] - 0.7) < 1e-6);
+  assert.ok(Math.abs(valuesOf(blended)[0] - 0.7 / Math.sqrt(EMBEDDING_DIM)) < 1e-6);
+});
+
+// Embeddings became unit length without a new version, so older profiles hold much longer
+// vectors in the same space.
+test("a voice stored before embeddings were unit length still takes its share of a new sample", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  insertProfile(db, "Alice", { version: EMBEDDING_VERSION, value: 8 });
+
+  // Unit length and at a right angle to the stored voice.
+  const sample = new Float32Array(EMBEDDING_DIM).map(
+    (_, index) => (index < EMBEDDING_DIM / 2 ? 1 : -1) / Math.sqrt(EMBEDDING_DIM)
+  );
+  const blended = valuesOf(db.upsertSpeakerProfile("Alice", null, Buffer.from(sample.buffer)));
+
+  // 0.7 stored + 0.3 sample by direction: (0.7 - 0.3) / (0.7 + 0.3).
+  assert.ok(Math.abs(blended.at(-1) / blended[0] - 0.4) < 1e-5);
 });
 
 // attachEmailToProfile merges the two profiles when the email belongs to another.
@@ -126,7 +143,7 @@ test("merging profiles keeps the current voice and never blends across versions"
   const second = insertProfile(db, "Second", { version: EMBEDDING_VERSION, samples: 3, value: 0 });
   merged = db.attachEmailToProfile(second, "c@example.com");
   assert.equal(merged.sample_count, 4);
-  assert.ok(Math.abs(valuesOf(merged)[0] - 0.25) < 1e-6);
+  assert.ok(Math.abs(valuesOf(merged)[0] - 0.25 / Math.sqrt(EMBEDDING_DIM)) < 1e-6);
   assert.equal(profileRow(db, first), undefined);
 });
 

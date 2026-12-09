@@ -8,6 +8,13 @@ function normalizeAuthPrefix(basePath) {
   return trimmed.startsWith("/") && trimmed.length > 1 ? `${trimmed}/` : null;
 }
 
+function desktopSignInTokenPath(basePath) {
+  if (typeof basePath !== "string") return "/api/desktop-signin/token";
+  const trimmed = basePath.replace(/\/+$/, "").replace(/\/api\/auth$/, "");
+  if (!trimmed.startsWith("/") || trimmed.length <= 1) return "/api/desktop-signin/token";
+  return `${trimmed}/api/desktop-signin/token`;
+}
+
 function devicePolicyNetworkAllowed(snapshot, target, controlOrigins = [], authBasePath = null) {
   let url;
   try {
@@ -23,10 +30,13 @@ function devicePolicyNetworkAllowed(snapshot, target, controlOrigins = [], authB
   // product gates' to apply, and a verdict still loading stops nothing.
   if (snapshot.status === "error" && snapshot.deviceManaged) {
     const configuredAuthPrefix = normalizeAuthPrefix(authBasePath);
+    const signInTokenPath = desktopSignInTokenPath(authBasePath);
     return (
       controlOrigins.includes(url.origin) &&
       (url.pathname.startsWith("/api/auth/") ||
         (configuredAuthPrefix !== null && url.pathname.startsWith(configuredAuthPrefix)) ||
+        url.pathname === "/api/desktop-signin/token" ||
+        url.pathname === signInTokenPath ||
         url.pathname === "/api/check-user" ||
         url.pathname === "/api/workspace-policy")
     );

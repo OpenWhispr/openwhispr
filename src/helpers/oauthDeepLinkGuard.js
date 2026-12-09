@@ -1,10 +1,22 @@
 const crypto = require("crypto");
+const { getDesktopSignInTokenUrl } = require("./authSessionUrl");
 
-const PENDING_SIGN_IN_TTL_MS = 10 * 60 * 1000;
+const PENDING_SIGN_IN_TTL_MS = 15 * 60 * 1000;
+const MAX_PENDING_ATTEMPTS = 5;
+const MAX_EXCHANGE_FAILURES = 6;
+const MAX_CONCURRENT_EXCHANGES_PER_ATTEMPT = 4;
+const EXCHANGE_TIMEOUT_MS = 15000;
+const STATE_PATTERN = /^[A-Za-z0-9_-]{22,128}$/;
+const CODE_PATTERN = /^[A-Za-z0-9_-]{16,256}$/;
+const TOKEN_PARAMS = ["bearer_token", "token"];
 const TRUSTED_WEB_ORIGINS = new Set(["https://openwhispr.com", "https://www.openwhispr.com"]);
 
-function defaultRandomState() {
-  return crypto.randomBytes(16).toString("base64url");
+function base64url(bytes) {
+  return Buffer.from(bytes).toString("base64url");
+}
+
+function challengeForVerifier(codeVerifier) {
+  return crypto.createHash("sha256").update(codeVerifier).digest("base64url");
 }
 
 function timingSafeEqualString(a, b) {
@@ -22,23 +34,33 @@ function validateCallbackDeepLink(deepLinkUrl, protocol = "openwhispr") {
       return { kind: "ignored", reason: "wrong_protocol" };
     }
 
-    const hasCredentials =
-      Boolean(parsed.searchParams.get("bearer_token")) || Boolean(parsed.searchParams.get("token"));
-    const state =
-      parsed.searchParams.get("desktop_state") || parsed.searchParams.get("state") || null;
-
-    if (!hasCredentials) {
-      return { kind: "noop" };
-    }
-
     const isCallbackPath =
       parsed.hostname === "auth" &&
       (parsed.pathname === "/callback" || parsed.pathname === "/callback/");
+    const hasToken = TOKEN_PARAMS.some((name) => parsed.searchParams.has(name));
+    const hasCode = parsed.searchParams.has("code");
+
     if (!isCallbackPath) {
-      return { kind: "rejected", reason: "invalid_path" };
+      if (hasToken || hasCode) {
+        return { kind: "rejected", reason: "invalid_path" };
+      }
+      return { kind: "noop" };
     }
 
-    return { kind: "callback", state };
+    if (hasToken) {
+      return { kind: "rejected", reason: "token_in_link" };
+    }
+    if (!hasCode) {
+      return { kind: "noop" };
+    }
+
+    const code = parsed.searchParams.get("code");
+    const state = parsed.searchParams.get("state");
+    if (!CODE_PATTERN.test(code)) {
+      return { kind: "rejected", reason: "malformed_code" };
+    }
+
+    return { kind: "callback", code, state };
   } catch {
     return { kind: "rejected", reason: "invalid_url" };
   }
@@ -81,69 +103,158 @@ function validateAuthBridgeRequest({ origin, secFetchSite, authUrl } = {}) {
 
 function createOAuthSignInGate({
   ttlMs = PENDING_SIGN_IN_TTL_MS,
+  maxPending = MAX_PENDING_ATTEMPTS,
+  maxFailures = MAX_EXCHANGE_FAILURES,
   now = () => Date.now(),
-  randomState = defaultRandomState,
+  randomBytes = crypto.randomBytes,
 } = {}) {
-  let pending = null;
+  // state -> { codeVerifier, expiresAt, failures, consumed, inFlightCodes }, oldest first.
+  const pending = new Map();
+
+  function prune() {
+    const time = now();
+    for (const [state, attempt] of pending) {
+      if (attempt.expiresAt <= time) {
+        attempt.consumed = true;
+        pending.delete(state);
+      }
+    }
+  }
 
   function beginSignIn() {
-    const startedAt = now();
-    pending = {
-      state: randomState(),
-      startedAt,
-      expiresAt: startedAt + ttlMs,
+    prune();
+    const state = base64url(randomBytes(32));
+    const codeVerifier = base64url(randomBytes(32));
+    const expiresAt = now() + ttlMs;
+    pending.set(state, {
+      codeVerifier,
+      expiresAt,
+      failures: 0,
+      consumed: false,
+      inFlightCodes: new Set(),
+    });
+    while (pending.size > maxPending) {
+      const oldestKey = pending.keys().next().value;
+      const oldest = pending.get(oldestKey);
+      if (oldest) oldest.consumed = true;
+      pending.delete(oldestKey);
+    }
+    return {
+      state,
+      codeChallenge: challengeForVerifier(codeVerifier),
+      expiresAt,
     };
-    return { state: pending.state, expiresAt: pending.expiresAt };
   }
 
   function clearPendingSignIn() {
-    pending = null;
+    for (const attempt of pending.values()) {
+      attempt.consumed = true;
+    }
+    pending.clear();
   }
 
   function hasPendingSignIn() {
-    if (!pending) return false;
-    if (now() >= pending.expiresAt) {
-      pending = null;
-      return false;
-    }
-    return true;
+    prune();
+    return pending.size > 0;
   }
 
-  function validateCallback({ state } = {}) {
-    if (!pending) {
-      return { ok: false, reason: "no_pending_signin" };
-    }
-    if (now() >= pending.expiresAt) {
-      pending = null;
-      return { ok: false, reason: "expired" };
-    }
-    if (state) {
-      if (!timingSafeEqualString(state, pending.state)) {
-        return { ok: false, reason: "state_mismatch" };
+  function pendingCount() {
+    prune();
+    return pending.size;
+  }
+
+  function findAttempt(state) {
+    prune();
+    if (typeof state !== "string" || !STATE_PATTERN.test(state)) return null;
+    let match = null;
+    for (const [key, attempt] of pending) {
+      if (timingSafeEqualString(state, key)) {
+        match = { key, attempt };
       }
     }
-    return { ok: true, id: pending.state };
+    return match;
   }
 
-  function consume(id) {
-    if (!pending) return false;
-    if (now() >= pending.expiresAt) {
-      pending = null;
-      return false;
+  async function redeemCallback({ code, state, authUrl, fetch, onExchangeStart } = {}) {
+    if (typeof code !== "string" || !CODE_PATTERN.test(code)) {
+      return { ok: false, reason: "malformed_code" };
     }
-    if (id && !timingSafeEqualString(id, pending.state)) {
-      return false;
+
+    const found = findAttempt(state);
+    if (!found || found.attempt.consumed) {
+      return { ok: false, reason: "unknown_state" };
     }
-    pending = null;
-    return true;
+
+    const { key, attempt } = found;
+    if (attempt.inFlightCodes.has(code)) {
+      return { ok: false, reason: "already_in_progress" };
+    }
+    if (attempt.inFlightCodes.size >= MAX_CONCURRENT_EXCHANGES_PER_ATTEMPT) {
+      return { ok: false, reason: "too_many_attempts" };
+    }
+
+    attempt.inFlightCodes.add(code);
+    if (typeof onExchangeStart === "function") {
+      try {
+        onExchangeStart();
+      } catch {}
+    }
+    let res = null;
+    let err = null;
+    let token = null;
+    try {
+      const tokenUrl = getDesktopSignInTokenUrl(authUrl);
+      res = await fetch(tokenUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, code_verifier: attempt.codeVerifier }),
+        signal: AbortSignal.timeout(EXCHANGE_TIMEOUT_MS),
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        if (typeof data?.token === "string" && data.token) {
+          token = data.token;
+        }
+      }
+    } catch (caught) {
+      err = caught;
+    } finally {
+      attempt.inFlightCodes.delete(code);
+    }
+
+    if (!token) {
+      if (!attempt.consumed) {
+        attempt.failures += 1;
+        if (attempt.failures >= maxFailures) {
+          attempt.consumed = true;
+          pending.delete(key);
+        }
+      }
+      return {
+        ok: false,
+        reason: "not_redeemed",
+        status: res?.status ?? null,
+        error: err?.message ?? null,
+      };
+    }
+
+    if (attempt.consumed || attempt.expiresAt <= now()) {
+      attempt.consumed = true;
+      pending.delete(key);
+      return { ok: false, reason: "already_consumed" };
+    }
+
+    attempt.consumed = true;
+    pending.delete(key);
+    return { ok: true, token };
   }
 
   return {
     beginSignIn,
     clearPendingSignIn,
     hasPendingSignIn,
-    validateCallback,
-    consume,
+    pendingCount,
+    redeemCallback,
   };
 }
 
@@ -183,6 +294,10 @@ const defaultGate = createOAuthSignInGate();
 
 module.exports = {
   PENDING_SIGN_IN_TTL_MS,
+  MAX_PENDING_ATTEMPTS,
+  MAX_EXCHANGE_FAILURES,
+  EXCHANGE_TIMEOUT_MS,
+  challengeForVerifier,
   validateCallbackDeepLink,
   isTrustedAuthBridgeOrigin,
   validateAuthBridgeRequest,

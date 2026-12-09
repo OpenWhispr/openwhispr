@@ -157,6 +157,7 @@ export interface DictationRealtimeSessionOptions {
   sampleRate?: number;
   sarvamMode?: SarvamMode;
   sarvamCaptureId?: string;
+  liveCaptureId?: string;
   keyterms?: string[];
   environment?: string;
   tenant?: string;
@@ -1517,6 +1518,7 @@ export interface LocalModelDownloadStatus {
 
 export interface ParakeetCheckResult {
   runtimes?: { offline: boolean; online: boolean };
+  cohereOnnxSupported?: boolean;
   installed: boolean;
   working: boolean;
   supported?: boolean;
@@ -3031,7 +3033,11 @@ declare global {
       getPostMigrationState: () => Promise<{ justMigrated: boolean }>;
       getOAuthProtocolRegistered: () => Promise<boolean>;
       getOAuthProtocol: () => Promise<string>;
-      beginDesktopOAuthSignIn?: () => Promise<{ state: string; expiresAt: number }>;
+      beginDesktopOAuthSignIn?: () => Promise<{
+        state: string;
+        codeChallenge: string;
+        expiresAt: number;
+      }>;
       markBundleMigrated: () => Promise<void>;
       markBundleMigrationDismissed: () => Promise<void>;
       getUpdateStatus: () => Promise<UpdateStatusResult>;
@@ -3483,6 +3489,12 @@ declare global {
       ) => Promise<AuthTokenMutationResult>;
       onAuthTokenStateChanged?: (
         callback: (state: { generation: number; hasToken: boolean }) => void
+      ) => () => void;
+      onBrowserSignInStatus?: (
+        callback: (status: {
+          status: "exchanging" | "failed" | "cancelled";
+          reason?: string;
+        }) => void
       ) => () => void;
 
       // OpenWhispr Cloud API
@@ -4200,6 +4212,8 @@ declare global {
           "accountId" | "workspaceId" | "authGeneration"
         >;
         provider?: string;
+        mode?: string;
+        baseUrl?: string;
         model?: string;
         sarvamMode?: SarvamMode;
         language?: string;
@@ -4211,6 +4225,8 @@ declare global {
           "accountId" | "workspaceId" | "authGeneration"
         >;
         provider?: string;
+        mode?: string;
+        baseUrl?: string;
         model?: string;
         sarvamMode?: SarvamMode;
         language?: string;
@@ -4292,6 +4308,7 @@ declare global {
           type: "partial" | "final" | "retract";
           timestamp?: number;
           endTimestamp?: number;
+          replaceText?: string;
         }) => void
       ) => () => void;
       onMeetingSpeakerIdentified?: (
@@ -4451,7 +4468,13 @@ declare global {
           text?: string;
         } & Partial<DictationLanguageMetadata & IpcErrorFields>
       >;
-      dictationRealtimeStop?: (captureId?: string) => Promise<{ success: boolean; text: string }>;
+      dictationRealtimeStop?: (captureId?: string) => Promise<{
+        success: boolean;
+        text: string;
+        model?: string;
+        finalStatus?: "completed" | "failed" | "aborted";
+      }>;
+      dictationRealtimeAbort?: (captureId: string) => Promise<{ success: boolean }>;
       onDictationRealtimePartial?: (callback: (text: string) => void) => () => void;
       onDictationRealtimeFinal?: (callback: (text: string) => void) => () => void;
       onDictationRealtimeLanguage?: (

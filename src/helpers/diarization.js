@@ -18,6 +18,8 @@ const {
   transcriptsOverlap,
   transcriptsLooselyOverlap,
   buildMergedCandidates,
+  hasMultiWordEchoPhrase,
+  transcriptEchoesSystem,
 } = require("./transcriptText");
 const {
   computeTranscriptionTimeoutMs,
@@ -460,17 +462,25 @@ class DiarizationManager {
     const kept = [];
     const removed = [];
     for (const seg of segments) {
+      const hasSystemSpeakingEchoRisk = !!seg.systemSpeaking && hasMultiWordEchoPhrase(seg.text);
       if (
         seg.source !== "mic" ||
         !seg.text ||
-        (!seg.likelyRenderBleed && !seg.hasBleedEvidence && seg.suppressionReason !== "double_talk")
+        (!seg.likelyRenderBleed &&
+          !seg.hasBleedEvidence &&
+          !hasSystemSpeakingEchoRisk &&
+          seg.suppressionReason !== "double_talk")
       ) {
         kept.push(seg);
         continue;
       }
 
       const matcher =
-        seg.suppressionReason === "double_talk" ? transcriptsLooselyOverlap : transcriptsOverlap;
+        seg.suppressionReason === "double_talk"
+          ? transcriptsLooselyOverlap
+          : seg.likelyRenderBleed || seg.hasBleedEvidence
+            ? transcriptsOverlap
+            : transcriptEchoesSystem;
       const candidates = buildMergedCandidates({
         segments: systemSegments,
         timestamp: seg.timestamp,
