@@ -60,28 +60,6 @@
         "description": "Der Eingang des Audio-Interfaces, an dem Ihr Mikrofon angeschlossen ist. Wählen Sie Eingang 2, wenn die Notizaufnahme von einem Mikrofon am zweiten Eingang nichts hört.",
         "input1": "Eingang 1",
         "input2": "Eingang 2"
-      },
-      "voiceProfiles": {
-        "title": "Erkannte Stimmen",
-        "description": "Stimmen, die beim Benennen von Sprechern gelernt werden. Es wird kein Audio gespeichert.",
-        "loading": "Erkannte Stimmen werden geladen…",
-        "loadError": "Erkannte Stimmen konnten nicht geladen werden.",
-        "actionError": "Stimmprofil konnte nicht aktualisiert werden.",
-        "retry": "Erneut versuchen",
-        "empty": "Noch keine erkannten Stimmen. Benenne Sprecher in einem Meeting-Transkript, um sie automatisch wiederzuerkennen.",
-        "namePlaceholder": "Anzeigename",
-        "emailPlaceholder": "E-Mail (optional)",
-        "samples_one": "{{count}} Meeting",
-        "samples_other": "{{count}} Meetings",
-        "updated": "Aktualisiert {{date}}",
-        "confirmDelete": "Löschen",
-        "editAria": "{{name}} bearbeiten",
-        "editTooltip": "Name oder E-Mail bearbeiten",
-        "mergeAria": "{{name}} mit anderer Stimme zusammenführen",
-        "mergeTooltip": "Mit anderer Stimme zusammenführen",
-        "mergeInto": "{{name}} zusammenführen mit…",
-        "deleteAria": "{{name}} löschen",
-        "deleteTooltip": "Stimmprofil löschen"
       }
     }
   },
@@ -4966,7 +4944,6 @@
       "description": "Transkriptionen und strukturierte Zusammenfassungen",
       "back": "Zurück",
       "restrictedByOrg": "Die Transkription von Besprechungen ist durch Ihre Organisation eingeschränkt.",
-      "unsupportedSelfHosted": "Die Notizaufnahme kann noch keinen selbst gehosteten Endpunkt verwenden. Öffne die Einstellungen und wähle Lokal oder einen Streaming-Anbieter.",
       "unsupportedProvider": "Die Notizaufnahme kann {{provider}} nicht für die Live-Transkription verwenden. Öffne die Einstellungen und wähle Lokal oder einen Streaming-Anbieter.",
       "noProviderSelected": "Für die Notizaufnahme ist kein Anbieter ausgewählt. Öffne die Einstellungen und wähle Lokal oder einen Streaming-Anbieter.",
       "signInRequired": "Für die Notizaufnahme musst du angemeldet sein. Bitte melde dich an.",

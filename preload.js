@@ -615,11 +615,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getSpeakerProfiles: () => ipcRenderer.invoke("get-speaker-profiles"),
   attachSpeakerEmail: (profileId, email) =>
     ipcRenderer.invoke("attach-speaker-email", profileId, email),
-  deleteSpeakerProfile: (profileId) => ipcRenderer.invoke("delete-speaker-profile", profileId),
-  renameSpeakerProfile: (profileId, displayName, email) =>
-    ipcRenderer.invoke("rename-speaker-profile", profileId, displayName, email),
-  mergeSpeakerProfiles: (targetProfileId, sourceProfileId) =>
-    ipcRenderer.invoke("merge-speaker-profiles", targetProfileId, sourceProfileId),
   mergeNoteSpeakers: (
     noteId,
     sourceSpeakerId,
@@ -941,6 +936,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   onAuthTokenStateChanged: registerListener(
     "auth-token-state-changed",
     (callback) => (_event, state) => callback(state)
+  ),
+  onBrowserSignInStatus: registerListener(
+    "auth-browser-sign-in-status",
+    (callback) => (_event, status) => callback(status)
   ),
 
   // OpenWhispr Cloud API

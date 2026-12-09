@@ -3035,7 +3035,11 @@ declare global {
       getPostMigrationState: () => Promise<{ justMigrated: boolean }>;
       getOAuthProtocolRegistered: () => Promise<boolean>;
       getOAuthProtocol: () => Promise<string>;
-      beginDesktopOAuthSignIn?: () => Promise<{ state: string; expiresAt: number }>;
+      beginDesktopOAuthSignIn?: () => Promise<{
+        state: string;
+        codeChallenge: string;
+        expiresAt: number;
+      }>;
       markBundleMigrated: () => Promise<void>;
       markBundleMigrationDismissed: () => Promise<void>;
       getUpdateStatus: () => Promise<UpdateStatusResult>;
@@ -3487,6 +3491,12 @@ declare global {
       ) => Promise<AuthTokenMutationResult>;
       onAuthTokenStateChanged?: (
         callback: (state: { generation: number; hasToken: boolean }) => void
+      ) => () => void;
+      onBrowserSignInStatus?: (
+        callback: (status: {
+          status: "exchanging" | "failed" | "cancelled";
+          reason?: string;
+        }) => void
       ) => () => void;
 
       // OpenWhispr Cloud API
@@ -4204,6 +4214,8 @@ declare global {
           "accountId" | "workspaceId" | "authGeneration"
         >;
         provider?: string;
+        mode?: string;
+        baseUrl?: string;
         model?: string;
         sarvamMode?: SarvamMode;
         language?: string;
@@ -4216,6 +4228,8 @@ declare global {
           "accountId" | "workspaceId" | "authGeneration"
         >;
         provider?: string;
+        mode?: string;
+        baseUrl?: string;
         model?: string;
         sarvamMode?: SarvamMode;
         language?: string;
@@ -4298,6 +4312,7 @@ declare global {
           type: "partial" | "final" | "retract";
           timestamp?: number;
           endTimestamp?: number;
+          replaceText?: string;
         }) => void
       ) => () => void;
       onMeetingSpeakerIdentified?: (
@@ -4434,40 +4449,6 @@ declare global {
           display_name: string;
           email: string | null;
           sample_count: number;
-        };
-      }>;
-      deleteSpeakerProfile?: (
-        profileId: number
-      ) => Promise<{ success: boolean; deleted?: boolean; error?: string }>;
-      renameSpeakerProfile?: (
-        profileId: number,
-        displayName: string,
-        email?: string | null
-      ) => Promise<{
-        success: boolean;
-        error?: string;
-        profile?: {
-          id: number;
-          display_name: string;
-          email: string | null;
-          sample_count: number;
-          created_at: string;
-          updated_at: string;
-        };
-      }>;
-      mergeSpeakerProfiles?: (
-        targetProfileId: number,
-        sourceProfileId: number
-      ) => Promise<{
-        success: boolean;
-        error?: string;
-        profile?: {
-          id: number;
-          display_name: string;
-          email: string | null;
-          sample_count: number;
-          created_at: string;
-          updated_at: string;
         };
       }>;
       mergeNoteSpeakers?: (

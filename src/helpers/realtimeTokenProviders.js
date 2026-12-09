@@ -115,6 +115,7 @@ const REALTIME_TOKEN_PROVIDERS = {
       const fields = {
         gatewayVersion: options.gatewayVersion ?? 1,
         streams: streams || 1,
+        ...(options.channel ? { channel: options.channel } : {}),
         ...(options.language && options.language !== "auto" ? { language: options.language } : {}),
       };
       const buildMeetingSession = (data, streamToken) => {
@@ -261,6 +262,10 @@ const REALTIME_TOKEN_PROVIDERS = {
           options.language
         ),
         streams: streams || 1,
+        ...(options.channel ? { channel: options.channel } : {}),
+        ...(Array.isArray(options.keyterms) && options.keyterms.length > 0
+          ? { keyterms: options.keyterms.slice(0, 100) }
+          : {}),
       }),
       { signal }
     );

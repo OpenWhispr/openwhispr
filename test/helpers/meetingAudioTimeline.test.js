@@ -8,6 +8,7 @@ const { Writable } = require("node:stream");
 const createWatchdog = require("../../src/helpers/meetingSystemAudioWatchdog");
 const createMeetingSystemAudioHandover = require("../../src/helpers/meetingSystemAudioHandover");
 const micGate = require("../../src/helpers/meetingMicGate");
+const { createSustainedSystemAudioDetector } = require("../../src/helpers/meetingDiarizationInput");
 const { sendMeetingStreamingAudio } = require("../../src/helpers/meetingStreamingProviders");
 const { localBufferEntry } = require("../../src/helpers/meetingLocalChunk");
 
@@ -86,10 +87,6 @@ function harness({ native = true, local = false } = {}) {
     liveSpeakerIdentifier: { feedAudio: (buffer) => live.push(buffer) },
     meetingDiarizationStream: null,
     meetingDiarizationStartedAt: null,
-    meetingMicDiarizationStream: null,
-    meetingMicDiarizationStartedAt: null,
-    meetingSystemAudibleMs: 0,
-    MEETING_SYSTEM_AUDIO_HEARD_MIN_MS: 2000,
     getUserTempDir: () => privateTemp,
     fs: {
       createWriteStream: (spoolPath, options) => {
@@ -106,6 +103,15 @@ function harness({ native = true, local = false } = {}) {
       },
     },
     meetingSystemAudioHeard: false,
+    meetingAnySystemAudioHeard: false,
+    meetingMicDiarizationStream: null,
+    meetingMicDiarizationStartedAt: null,
+    meetingSustainedSystemAudio: createSustainedSystemAudioDetector(),
+    MEETING_PCM_BYTES_PER_MS: 48,
+    silenceWarningsCancelled: 0,
+    clearMeetingSystemAudioSilenceTimer() {
+      context.silenceWarningsCancelled += 1;
+    },
     dropMeetingMicDiarizationCapture() {},
     ...micGate,
     sendMeetingStreamingAudio,
@@ -398,6 +404,8 @@ test("macOS dates the first Sarvam system sample alongside renderer audio, inclu
   run.watchdog.start({ systemAudioStrategy: "native", watchesDelivery: true });
   run.at(101000);
   run.chunk(1000);
+  // Already a confirmed call, so only the system track is spooled.
+  run.context.meetingSystemAudioHeard = true;
   run.rendererSend(Buffer.alloc(48000, 1), "mic", 101000);
   system.emitFinal("remote first", 0.1);
   mic.emitFinal("then the microphone", 0.4);
@@ -771,6 +779,19 @@ test("real watchdog recovery preserves the missing seconds for diarization, live
   assert.equal(run.aec.length, 2);
   assert.equal(run.context.meetingSendCounts.system, 2);
   run.watchdog.stop();
+});
+
+test("any system sound answers the silence warning, but only sustained sound makes it a call", async () => {
+  const run = harness();
+  await run.start();
+  run.chunk(500, true);
+  assert.equal(run.context.silenceWarningsCancelled, 0);
+  run.chunk(500);
+  assert.equal(run.context.silenceWarningsCancelled, 1);
+  assert.equal(run.context.meetingSystemAudioHeard, false);
+  run.at(500);
+  run.chunk(1500);
+  assert.equal(run.context.meetingSystemAudioHeard, true);
 });
 
 test("normal jitter, buffered bursts and actual silence never insert synthetic audio", async () => {

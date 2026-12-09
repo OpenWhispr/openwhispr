@@ -60,28 +60,6 @@
         "description": "L’ingresso dell’interfaccia audio a cui è collegato il microfono. Scegli Ingresso 2 se Registrazione note non sente nulla da un microfono sul secondo ingresso.",
         "input1": "Ingresso 1",
         "input2": "Ingresso 2"
-      },
-      "voiceProfiles": {
-        "title": "Voci riconosciute",
-        "description": "Voci apprese quando etichetti i partecipanti. Nessun audio viene salvato.",
-        "loading": "Caricamento voci riconosciute…",
-        "loadError": "Impossibile caricare le voci riconosciute.",
-        "actionError": "Impossibile aggiornare il profilo vocale.",
-        "retry": "Riprova",
-        "empty": "Nessuna voce riconosciuta ancora. Etichetta i partecipanti in una trascrizione per riconoscerli automaticamente.",
-        "namePlaceholder": "Nome visualizzato",
-        "emailPlaceholder": "Email (facoltativa)",
-        "samples_one": "{{count}} riunione",
-        "samples_other": "{{count}} riunioni",
-        "updated": "Aggiornato {{date}}",
-        "confirmDelete": "Elimina",
-        "editAria": "Modifica {{name}}",
-        "editTooltip": "Modifica nome o email",
-        "mergeAria": "Unisci {{name}} con un’altra voce",
-        "mergeTooltip": "Unisci con un’altra voce",
-        "mergeInto": "Unisci {{name}} in…",
-        "deleteAria": "Elimina {{name}}",
-        "deleteTooltip": "Elimina profilo vocale"
       }
     }
   },
@@ -4384,7 +4362,6 @@
       "description": "Trascrizioni e riassunti strutturati",
       "back": "Indietro",
       "restrictedByOrg": "La trascrizione delle riunioni è limitata dalla tua organizzazione.",
-      "unsupportedSelfHosted": "La registrazione delle note non può ancora usare un endpoint self-hosted. Apri le Impostazioni e scegli Locale o un provider in streaming.",
       "unsupportedProvider": "La registrazione delle note non può usare {{provider}} per la trascrizione dal vivo. Apri le Impostazioni e scegli Locale o un provider in streaming.",
       "noProviderSelected": "Nessun provider selezionato per la registrazione delle note. Apri le Impostazioni e scegli Locale o un provider in streaming.",
       "signInRequired": "La registrazione delle note richiede l'accesso. Accedi, per favore.",

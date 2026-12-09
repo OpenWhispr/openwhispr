@@ -209,13 +209,14 @@ test("user-authored names and previews detect direction at their display boundar
       /<span\s+dir="auto"[^>]*>\s*\{speakerLabel\}/,
     ],
     ["src/components/notes/MeetingTranscriptChat.tsx", /<span\s+dir="auto"[^>]*>\s*\{text\}/],
+    ["src/components/notes/MeetingTranscriptChat.tsx", /<span\s+dir="auto"[^>]*>\s*\{suggestedLabel\}/],
     [
-      "src/components/notes/MeetingTranscriptChat.tsx",
-      /<span\s+dir="auto"[^>]*>\s*\{isYouSpeakerName\(segment\.suggestedName![^}]*\?\s*recorderLabel\s*:\s*segment\.suggestedName\}/,
+      "src/components/notes/MeetingSpeakerControls.tsx",
+      /<span\s+dir="auto"[^>]*>\s*\{p\.displayName \|\| p\.email\}/,
     ],
     [
-      "src/components/notes/MeetingTranscriptChat.tsx",
-      /<span\s+dir="auto"[^>]*>\s*\{displayLabel\}/,
+      "src/components/notes/MeetingSpeakerControls.tsx",
+      /<span\s+dir="auto"[^>]*>\s*\{p\.display_name\}/,
     ],
     ["src/components/notes/CreateSpaceDialog.tsx", /<span\s+dir="auto"[^>]*>\s*\{item\.name\}/],
     ["src/components/notes/CreateSpaceDialog.tsx", /<p\s+dir="auto"[^>]*>\s*\{workspace\.name\}/],

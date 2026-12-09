@@ -634,7 +634,7 @@ class ReasoningService extends BaseReasoningService {
       config.inferenceScope === "dictationCleanup" &&
       !config.systemPrompt &&
       !config.requiresAgent &&
-      !settings.customPrompts.cleanup;
+      !(config.cleanupPrompt ?? settings.customPrompts.cleanup);
     const isImplicitCleanup =
       config.provider === undefined && config.baseUrl === undefined && config.lanUrl === undefined;
     const implicitProvider =

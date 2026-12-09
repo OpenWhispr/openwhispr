@@ -338,6 +338,8 @@ const getMeetingTranscriptionOptions = (
       cohereModel: resolved.cohereModel,
       selectedProvider: resolved.cloudTranscriptionProvider,
       selectedModel: resolved.cloudTranscriptionModel,
+      remoteTranscriptionUrl: resolved.remoteTranscriptionUrl,
+      remoteTranscriptionModel: resolved.remoteTranscriptionModel,
       byokProviders: getMeetingStreamingTranscriptionProviders(),
       managedProviders: useStreamingProvidersStore.getState().providers,
       sarvamMode: state.meetingSarvamMode,
@@ -663,7 +665,8 @@ let awaitingMeetingAdmission: {
 } | null = null;
 let ipcCleanups: Array<() => void> = [];
 let speakerIdentifications: SpeakerIdentification[] = [];
-// Local-model rows arrive after the identifications that heard them, so each one
+// Ranged rows (local-model rows, and cloud rows whose provider times the end of
+// speech) can arrive after the identifications that heard them, so each one
 // keeps the end of its audio range (it starts at the row's timestamp) and is picked
 // again from the kept identifications whenever a new one hears part of it.
 const segmentRangeEnds = new Map<string, number>();
@@ -1141,7 +1144,7 @@ function applySpeakerIdentification(
 // A system row this session hasn't confirmed was only carried onto its speaker,
 // so it shows the user's name for them but stays movable until an identification
 // confirms it. So does a row given a tentative label or heard through padding alone, until
-// its speaker is heard in the row's own audio. A local-model row is never locked either, even once confirmed: it
+// its speaker is heard in the row's own audio. A ranged row is never locked either, even once confirmed: it
 // is picked from whichever identifications overlap it so far, and a new voice
 // answering inside the previous speaker's window is picked for them until its own
 // (retroactive) window arrives; the re-pick keeps or drops the name. Other
@@ -2359,6 +2362,16 @@ async function startRecordingAttempt(
 
           const seg = reduction.inserted;
           segmentsRefValue = reduction.state.segments;
+          if (reduction.replaced) {
+            if (data.endTimestamp != null && seg.source === "system") {
+              segmentRangeEnds.set(seg.id, data.endTimestamp);
+            }
+            useMeetingRecordingStore.setState({
+              segments: reduction.state.segments,
+              transcript: buildTranscriptText(reduction.state.segments),
+            });
+            return;
+          }
           // Only the cleared partial goes in the payload (spreading both partial fields would add a
           // key the pre-reducer code never wrote), so derive it from the inserted segment's source.
           const partialPatch = seg.source === "mic" ? { micPartial: "" } : { systemPartial: "" };

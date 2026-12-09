@@ -60,28 +60,6 @@
         "description": "La entrada de la interfaz de audio a la que está conectado tu micrófono. Elige Entrada 2 si la grabación de notas no oye nada de un micrófono conectado a la segunda entrada.",
         "input1": "Entrada 1",
         "input2": "Entrada 2"
-      },
-      "voiceProfiles": {
-        "title": "Voces reconocidas",
-        "description": "Voces aprendidas al etiquetar interlocutores. No se guarda ningún audio.",
-        "loading": "Cargando voces reconocidas…",
-        "loadError": "No se pudieron cargar las voces reconocidas.",
-        "actionError": "No se pudo actualizar el perfil de voz.",
-        "retry": "Reintentar",
-        "empty": "Aún no hay voces reconocidas. Etiqueta a los interlocutores en una transcripción para reconocerlos automáticamente.",
-        "namePlaceholder": "Nombre visible",
-        "emailPlaceholder": "Correo electrónico (opcional)",
-        "samples_one": "{{count}} reunión",
-        "samples_other": "{{count}} reuniones",
-        "updated": "Actualizado {{date}}",
-        "confirmDelete": "Eliminar",
-        "editAria": "Editar {{name}}",
-        "editTooltip": "Editar nombre o correo",
-        "mergeAria": "Combinar {{name}} con otra voz",
-        "mergeTooltip": "Combinar con otra voz",
-        "mergeInto": "Combinar {{name}} con…",
-        "deleteAria": "Eliminar {{name}}",
-        "deleteTooltip": "Eliminar perfil de voz"
       }
     }
   },
@@ -4436,7 +4414,6 @@
       "description": "Transcripciones y resúmenes estructurados",
       "back": "Atrás",
       "restrictedByOrg": "La transcripción de reuniones está restringida por tu organización.",
-      "unsupportedSelfHosted": "La grabación de notas aún no puede usar un servidor propio. Abre Ajustes y elige Local o un proveedor de streaming.",
       "unsupportedProvider": "La grabación de notas no puede usar {{provider}} para transcripción en vivo. Abre Ajustes y elige Local o un proveedor de streaming.",
       "noProviderSelected": "No hay ningún proveedor seleccionado para la grabación de notas. Abre Ajustes y elige Local o un proveedor de streaming.",
       "signInRequired": "La grabación de notas requiere iniciar sesión. Por favor, inicia sesión.",

@@ -60,28 +60,6 @@
         "description": "麦克风在音频接口上插入的输入口。如果笔记录音听不到接在第二个输入口的麦克风，请选择输入 2。",
         "input1": "输入 1",
         "input2": "输入 2"
-      },
-      "voiceProfiles": {
-        "title": "已识别的声音",
-        "description": "在标注发言人时自动学习声音特征，不存储任何录音文件。",
-        "loading": "正在加载已识别的声音…",
-        "loadError": "无法加载已识别的声音。",
-        "actionError": "无法更新声音档案。",
-        "retry": "重试",
-        "empty": "暂无已识别的声音。在会议记录中标注发言人后，系统会自动识别他们。",
-        "namePlaceholder": "显示名称",
-        "emailPlaceholder": "邮箱（可选）",
-        "samples_one": "{{count}} 场会议",
-        "samples_other": "{{count}} 场会议",
-        "updated": "更新于 {{date}}",
-        "confirmDelete": "删除",
-        "editAria": "编辑 {{name}}",
-        "editTooltip": "编辑名称或邮箱",
-        "mergeAria": "将 {{name}} 与其他声音合并",
-        "mergeTooltip": "与其他声音合并",
-        "mergeInto": "将 {{name}} 合并到…",
-        "deleteAria": "删除 {{name}}",
-        "deleteTooltip": "删除声音档案"
       }
     }
   },
@@ -4382,7 +4360,6 @@
       "description": "转录与结构化摘要",
       "back": "返回",
       "restrictedByOrg": "会议转录已被您的组织限制。",
-      "unsupportedSelfHosted": "笔记录音暂不支持自托管端点。请打开设置，选择本地或支持流式传输的服务商。",
       "unsupportedProvider": "笔记录音无法使用 {{provider}} 进行实时转录。请打开设置，选择本地或支持流式传输的服务商。",
       "noProviderSelected": "尚未为笔记录音选择服务商。请打开设置，选择本地或支持流式传输的服务商。",
       "signInRequired": "笔记录音需要登录，请先登录。",

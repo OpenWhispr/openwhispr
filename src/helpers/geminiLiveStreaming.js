@@ -514,20 +514,30 @@ class GeminiLiveStreaming {
         this._reopenedWithoutPartial = false;
         this._reopenedLoudFrames = 0;
         const speechStartOffsetMs = serverContent.inputTranscription?.speechStartOffsetMs;
+        const speechEndOffsetMs = serverContent.inputTranscription?.speechEndOffsetMs;
+        const mapOffsetToEpoch = (offsetMs) => {
+          if (
+            typeof offsetMs !== "number" ||
+            !Number.isFinite(offsetMs) ||
+            offsetMs < 0 ||
+            this.sessionStartedAt === null
+          ) {
+            return null;
+          }
+          return Math.round(this.sessionStartedAt + offsetMs);
+        };
+        const mappedStart = this.meetingMode ? mapOffsetToEpoch(speechStartOffsetMs) : null;
+        const mappedEnd = this.meetingMode ? mapOffsetToEpoch(speechEndOffsetMs) : null;
         let finalTimestamp;
-        if (
-          this.meetingMode &&
-          typeof speechStartOffsetMs === "number" &&
-          Number.isFinite(speechStartOffsetMs) &&
-          speechStartOffsetMs >= 0 &&
-          this.sessionStartedAt !== null
-        ) {
-          finalTimestamp = Math.round(this.sessionStartedAt + speechStartOffsetMs);
+        if (mappedStart !== null) {
+          finalTimestamp = mappedStart;
         } else if (this.meetingMode && this._turnSpeechStartAt !== null) {
           finalTimestamp = this._turnSpeechStartAt;
         } else {
           finalTimestamp = this._now();
         }
+        const finalEndTimestamp =
+          mappedEnd !== null && mappedEnd > finalTimestamp ? mappedEnd : null;
         this._turnSpeechStartAt = null;
         this.completedSegments.push(final);
         if (this.meetingMode && this.completedSegments.length > MAX_MEETING_COMPLETED_SEGMENTS) {
@@ -537,7 +547,7 @@ class GeminiLiveStreaming {
         this._partialWaitResolve?.(true);
         this._partialWaitResolve = null;
         if (this.meetingMode) {
-          this.onFinalTranscript?.(final, finalTimestamp);
+          this.onFinalTranscript?.(final, finalTimestamp, finalEndTimestamp);
           debugLogger.debug(
             "Gemini Live turn completed",
             this._logContext({

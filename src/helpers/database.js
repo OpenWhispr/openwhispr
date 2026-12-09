@@ -46,6 +46,15 @@ const {
 const { EMBEDDING_VERSION } = require("../constants/speakerDetection.json");
 const { app } = require("electron");
 
+// Voiceprints saved before embeddings were unit length carry a norm several times larger,
+// so a blend of raw vectors would all but ignore the newer sample.
+const toUnitVector = (vector) => {
+  let sumSquares = 0;
+  for (const value of vector) sumSquares += value * value;
+  const norm = Math.sqrt(sumSquares);
+  return norm > 0 && Number.isFinite(norm) ? vector.map((value) => value / norm) : vector;
+};
+
 // Server-enforced trigger cap (openwhispr-api); enforced here so one oversized
 // trigger can't 400 the whole sync batch.
 const MAX_SNIPPET_TRIGGER_LENGTH = 100;
@@ -11234,14 +11243,16 @@ class DatabaseManager {
           updatedBuf = Buffer.from(incoming.buffer, incoming.byteOffset, incoming.byteLength);
           sampleCountExpr = "1";
         } else {
+          const unitStored = toUnitVector(stored);
+          const unitIncoming = toUnitVector(incoming);
           const sampleCount = Math.max(1, Number(existing.sample_count) || 1);
           let dot = 0;
           let normStored = 0;
           let normIncoming = 0;
-          for (let i = 0; i < stored.length; i += 1) {
-            dot += stored[i] * incoming[i];
-            normStored += stored[i] * stored[i];
-            normIncoming += incoming[i] * incoming[i];
+          for (let i = 0; i < unitStored.length; i += 1) {
+            dot += unitStored[i] * unitIncoming[i];
+            normStored += unitStored[i] * unitStored[i];
+            normIncoming += unitIncoming[i] * unitIncoming[i];
           }
           const denom = Math.sqrt(normStored * normIncoming);
           const similarity = denom > 0 ? dot / denom : 0;
@@ -11256,20 +11267,16 @@ class DatabaseManager {
             sampleCountExpr = "sample_count";
           } else {
             const alpha = Math.max(0.08, 1 / (sampleCount + 1));
-            const updated = new Float32Array(stored.length);
-            let normSq = 0;
-            for (let i = 0; i < stored.length; i += 1) {
-              const value = alpha * incoming[i] + (1 - alpha) * stored[i];
-              updated[i] = value;
-              normSq += value * value;
+            const updated = new Float32Array(unitStored.length);
+            for (let i = 0; i < unitStored.length; i += 1) {
+              updated[i] = alpha * unitIncoming[i] + (1 - alpha) * unitStored[i];
             }
-            const norm = Math.sqrt(normSq);
-            if (norm > 0) {
-              for (let i = 0; i < updated.length; i += 1) {
-                updated[i] /= norm;
-              }
-            }
-            updatedBuf = Buffer.from(updated.buffer, updated.byteOffset, updated.byteLength);
+            const normalized = toUnitVector(updated);
+            updatedBuf = Buffer.from(
+              normalized.buffer,
+              normalized.byteOffset,
+              normalized.byteLength
+            );
             sampleCountExpr = "sample_count + 1";
           }
         }
@@ -11364,8 +11371,8 @@ class DatabaseManager {
     let finalVersion;
     let finalSampleCount;
     if (winnerCurrent && loserCurrent) {
-      const winnerEmb = toF32(winner);
-      const loserEmb = toF32(loser);
+      const winnerEmb = toUnitVector(toF32(winner));
+      const loserEmb = toUnitVector(toF32(loser));
       const blended = new Float32Array(winnerEmb.length);
       for (let i = 0; i < winnerEmb.length; i++) {
         blended[i] = (winnerEmb[i] * wSamples + loserEmb[i] * lSamples) / total;
@@ -11428,71 +11435,6 @@ class DatabaseManager {
       });
     } catch (error) {
       debugLogger.error("Error merging speaker profiles", { error: error.message }, "database");
-      throw error;
-    }
-  }
-
-  renameSpeakerProfile(profileId, displayName, email = undefined) {
-    try {
-      if (!this.db) throw new Error("Database not initialized");
-      const trimmedName = typeof displayName === "string" ? displayName.trim() : "";
-      if (!trimmedName) throw new Error("Display name is required");
-      const profile = this.db.prepare("SELECT * FROM speaker_profiles WHERE id = ?").get(profileId);
-      if (!profile) throw new Error(`Speaker profile ${profileId} not found`);
-
-      const normalizedEmail = email !== undefined ? this._normalizeEmail(email) : undefined;
-      if (normalizedEmail) {
-        const collision = this._findProfileByEmail(normalizedEmail);
-        if (collision && collision.id !== profileId) {
-          return this.mergeSpeakerProfiles(profile, collision, {
-            preferredName: trimmedName,
-            preferredEmail: normalizedEmail,
-          });
-        }
-      }
-
-      const tx = this.db.transaction(() => {
-        if (normalizedEmail !== undefined) {
-          this.db
-            .prepare(
-              "UPDATE speaker_profiles SET display_name = ?, email = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
-            )
-            .run(trimmedName, normalizedEmail, profileId);
-        } else {
-          this.db
-            .prepare(
-              "UPDATE speaker_profiles SET display_name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
-            )
-            .run(trimmedName, profileId);
-        }
-        if (trimmedName !== profile.display_name) {
-          this._updateProfileMappingNames(profileId, trimmedName);
-        }
-      });
-      tx();
-
-      return this.db.prepare("SELECT * FROM speaker_profiles WHERE id = ?").get(profileId);
-    } catch (error) {
-      debugLogger.error("Error renaming speaker profile", { error: error.message }, "database");
-      throw error;
-    }
-  }
-
-  deleteSpeakerProfile(profileId) {
-    try {
-      if (!this.db) throw new Error("Database not initialized");
-      let changes = 0;
-      const tx = this.db.transaction(() => {
-        this.db
-          .prepare("UPDATE speaker_mappings SET profile_id = NULL WHERE profile_id = ?")
-          .run(profileId);
-        const info = this.db.prepare("DELETE FROM speaker_profiles WHERE id = ?").run(profileId);
-        changes = info.changes;
-      });
-      tx();
-      return { success: true, deleted: changes > 0 };
-    } catch (error) {
-      debugLogger.error("Error deleting speaker profile", { error: error.message }, "database");
       throw error;
     }
   }

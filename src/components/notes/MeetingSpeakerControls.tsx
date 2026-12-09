@@ -715,16 +715,22 @@ function RosterChip({
               ? {
                   label: entry.displayName,
                   onConfirm: () => {
-                    onConfirmSuggestion?.(
-                      entry.speakerId,
-                      entry.suggestedName!,
-                      entry.suggestedProfileId!,
-                      entry.recorderName
-                    );
+                    const ids = entry.speakerIds.length > 0 ? entry.speakerIds : [entry.speakerId];
+                    for (const id of ids) {
+                      onConfirmSuggestion?.(
+                        id,
+                        entry.suggestedName!,
+                        entry.suggestedProfileId!,
+                        entry.recorderName
+                      );
+                    }
                     setOpen(false);
                   },
                   onDismiss: () => {
-                    onDismissSuggestion?.(entry.speakerId);
+                    const ids = entry.speakerIds.length > 0 ? entry.speakerIds : [entry.speakerId];
+                    for (const id of ids) {
+                      onDismissSuggestion?.(id);
+                    }
                     setOpen(false);
                   },
                 }
@@ -734,7 +740,12 @@ function RosterChip({
           onMergeWith={
             onMergeSpeakers
               ? (target) => {
-                  onMergeSpeakers(entry.speakerId, target);
+                  const ids = entry.speakerIds.length > 0 ? entry.speakerIds : [entry.speakerId];
+                  for (const id of ids) {
+                    if (id !== target.speakerId) {
+                      onMergeSpeakers(id, target);
+                    }
+                  }
                   setOpen(false);
                 }
               : undefined

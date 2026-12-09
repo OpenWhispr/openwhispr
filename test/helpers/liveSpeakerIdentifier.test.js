@@ -370,7 +370,7 @@ test("the VAD session caps ORT to a single sequential thread", async (t) => {
 // force must bypass only the interval gate, never the minimum-samples check.
 const LIVE_ID_MIN_SAMPLES = Math.round(16000 * 1.6);
 const LIVE_ID_INTERVAL_SAMPLES = 16000;
-const MAX_EMBEDDING_SAMPLES = 16000 * 8; // MAX_EMBEDDING_SECONDS stubbed to 8
+const LIVE_ID_WINDOW_SAMPLES = 16000 * 3;
 
 function loadIdentifierCapturingEmbeddings() {
   const embeddingInputs = [];
@@ -424,9 +424,129 @@ test("identification embeds the exact tail of the concatenated speech chunks", a
   chunks.forEach((chunk, i) => flat.set(chunk, i * 40000));
   assert.deepEqual(
     embeddingInputs[0],
-    flat.subarray(flat.length - MAX_EMBEDDING_SAMPLES),
-    "the embedding window must stay byte-identical to the pre-fix concat + slice"
+    flat.subarray(flat.length - LIVE_ID_WINDOW_SAMPLES),
+    "live identification embeds the trailing 3 s window so mid-turn speaker changes are not diluted"
   );
+});
+
+// Speaker A (amplitude 0.1) talks for `aSeconds`, then B (0.2) takes over with no VAD pause.
+async function runContinuousTwoSpeakerTurn(aSeconds, bSeconds) {
+  const { LiveSpeakerIdentifier } = loadIdentifier({
+    extractEmbeddingFromSamples: async (samples) => {
+      let sum = 0;
+      for (let i = 0; i < samples.length; i++) sum += samples[i];
+      return sum / samples.length < 0.15 ? voiceA : voiceB;
+    },
+  });
+  const identifier = new LiveSpeakerIdentifier();
+  identifier.setSpeakerLimit({ maxSpeakers: 4, gated: true });
+  // Pre-confirm two speakers so both are known in-meeting voices.
+  identifier._resolveSpeakerForEmbedding(voiceA, {
+    updateCentroid: true,
+    segment: { seconds: 4, startTime: 0, endTime: 4 },
+  });
+  identifier._resolveSpeakerForEmbedding(voiceB, {
+    updateCentroid: true,
+    segment: { seconds: 12, startTime: 5, endTime: 17 },
+  });
+
+  identifier._getVadProbability = async () => 1;
+  const emitted = [];
+  identifier.onSpeakerIdentified = (event) => emitted.push(event);
+
+  const turnStart = 20;
+  let cursor = 16000 * turnStart;
+  for (const [seconds, amplitude] of [
+    [aSeconds, 0.1],
+    [bSeconds, 0.2],
+  ]) {
+    for (let i = 0; i < Math.ceil((16000 * seconds) / 512); i++) {
+      identifier.sampleCursor = cursor + 512;
+      await identifier._processWindow(new Float32Array(512).fill(amplitude), cursor, cursor + 512);
+      cursor += 512;
+    }
+  }
+  return { emitted, turnStart, changeAt: turnStart + aSeconds };
+}
+
+for (const aSeconds of [4, 40]) {
+  test(`a ${aSeconds} s turn splits at the speaker change without a VAD pause`, async () => {
+    const { emitted, turnStart, changeAt } = await runContinuousTwoSpeakerTurn(aSeconds, 5);
+
+    const finalA = emitted.find((e) => e.speakerId === "speaker_0" && !e.tentative);
+    const speakerBEvents = emitted.filter((e) => e.speakerId === "speaker_1");
+    assert.ok(finalA, "Speaker A's prefix is finalized at the mid-stream split");
+    assert.ok(speakerBEvents.length >= 1, "Speaker B is identified mid-turn without a silence gap");
+
+    assert.equal(finalA.speechStartTime, turnStart);
+    assert.ok(
+      Math.abs(finalA.speechEndTime - changeAt) <= 1,
+      `the split (${finalA.speechEndTime}) lands at the change (${changeAt}), however long A spoke`
+    );
+    for (const event of speakerBEvents) {
+      assert.equal(event.speechStartTime, finalA.speechEndTime, "B starts where A's prefix ended");
+    }
+    assert.ok(
+      emitted.every((e) => e.speakerId === "speaker_0" || e.speakerId === "speaker_1"),
+      "no third speaker is minted from the tail"
+    );
+  });
+}
+
+test("gated mode does not split a turn on two consecutive unrelated unrecognized live windows", async () => {
+  const voiceA = new Float32Array([1, 0, 0, 0]);
+  const noise1 = new Float32Array([0, 1, 0, 0]);
+  const noise2 = new Float32Array([0, 0, 1, 0]);
+  let probe = 0;
+  const { LiveSpeakerIdentifier } = loadIdentifier({
+    extractEmbeddingFromSamples: async () => {
+      probe += 1;
+      if (probe <= 2) return voiceA;
+      if (probe === 3) return noise1;
+      if (probe === 4) return noise2;
+      return voiceA;
+    },
+  });
+  const identifier = new LiveSpeakerIdentifier();
+  identifier.enabled = true;
+  identifier.gated = true;
+  identifier.maxSpeakers = 4;
+  identifier._getVadProbability = async () => 1.0;
+
+  const emitted = [];
+  identifier.onSpeakerIdentified = (event) => emitted.push(event);
+
+  let cursor = 16000 * 10;
+  for (let i = 0; i < Math.ceil((16000 * 6) / 512); i++) {
+    identifier.sampleCursor = cursor + 512;
+    await identifier._processWindow(new Float32Array(512).fill(0.1), cursor, cursor + 512);
+    cursor += 512;
+  }
+
+  assert.equal(
+    emitted.filter((e) => e.finalized).length,
+    0,
+    "orthogonal unrecognized probes must not split Speaker A's turn"
+  );
+});
+
+test("a short-prefix split advances segmentStartSample past Speaker A instead of stealing their range", async () => {
+  const { LiveSpeakerIdentifier } = loadIdentifier();
+  const identifier = new LiveSpeakerIdentifier();
+  identifier.enabled = true;
+  identifier.speechActive = true;
+  identifier.currentSegmentSpeakerId = "speaker_0";
+  identifier.segmentStartSample = 0;
+  identifier.segmentEndSample = 16000 * 4;
+  identifier.firstDivergentSample = 16000 * 1; // 1.0 s < MIN_SEGMENT_SAMPLES (1.5 s)
+  const allSamples = new Float32Array(16000 * 4).fill(0.2);
+
+  await identifier._splitActiveSpeechSegment(allSamples);
+
+  assert.equal(identifier.segmentStartSample, 16000 * 1);
+  assert.equal(identifier.segmentEndSample, 16000 * 4);
+  assert.equal(identifier.speechChunks[0].length, 16000 * 3);
+  assert.equal(identifier.currentSegmentSpeakerId, null);
 });
 
 test("distinct voices are folded into one cluster when the session cap is 1", () => {

@@ -24,6 +24,8 @@ function harness() {
     app: { getVersion: () => "1.11.1" },
     productOperationAllowed: require("../../src/helpers/productPolicy").productOperationAllowed,
     meetingConnectionOptions: null,
+    meetingClockByPcm: new WeakMap(),
+    ...require("../../src/helpers/meetingCaptureClock"),
     Buffer,
     _audioFeaturePolicy: { activeFailure: () => null },
     Date: { now: () => now },
@@ -36,6 +38,9 @@ function harness() {
     meetingLiveSpeakerActive: false,
     meetingDiarizationStream: { write() {} },
     meetingSystemAudioHeard: true,
+    clearMeetingSystemAudioSilenceTimer() {},
+    meetingSustainedSystemAudio: { recordChunk: () => false },
+    MEETING_PCM_BYTES_PER_MS: 48,
     meetingSystemAudioWatchdog: { recordChunk() {} },
     meetingEchoLeakDetector: {
       recordSystemChunk() {},
@@ -147,7 +152,13 @@ test("AEC enabled skips the mic reference alignment delay immediately", () => {
     meetingLocalMode: false,
     meetingLiveSpeakerActive: false,
     meetingDiarizationStream: { write() {} },
+    meetingClockByPcm: new WeakMap(),
+    createMeetingCaptureClock: require("../../src/helpers/meetingCaptureClock")
+      .createMeetingCaptureClock,
     meetingSystemAudioHeard: true,
+    clearMeetingSystemAudioSilenceTimer() {},
+    meetingSustainedSystemAudio: { recordChunk: () => false },
+    MEETING_PCM_BYTES_PER_MS: 48,
     meetingSystemAudioWatchdog: { recordChunk() {} },
     meetingEchoLeakDetector: {
       recordSystemChunk() {},
@@ -193,7 +204,13 @@ test("headphone auto-detection skips alignment once system audio is probed with 
     meetingLocalMode: false,
     meetingLiveSpeakerActive: false,
     meetingDiarizationStream: { write() {} },
+    meetingClockByPcm: new WeakMap(),
+    createMeetingCaptureClock: require("../../src/helpers/meetingCaptureClock")
+      .createMeetingCaptureClock,
     meetingSystemAudioHeard: true,
+    clearMeetingSystemAudioSilenceTimer() {},
+    meetingSustainedSystemAudio: { recordChunk: () => false },
+    MEETING_PCM_BYTES_PER_MS: 48,
     meetingSystemAudioWatchdog: { recordChunk() {} },
     meetingEchoLeakDetector: {
       recordSystemChunk() {},

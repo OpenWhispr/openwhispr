@@ -60,28 +60,6 @@
         "description": "麥克風在音訊介面上插入的輸入孔。如果筆記錄音聽不到接在第二個輸入孔的麥克風，請選擇輸入 2。",
         "input1": "輸入 1",
         "input2": "輸入 2"
-      },
-      "voiceProfiles": {
-        "title": "已辨識的聲音",
-        "description": "標註發言者時自動學習聲音特徵，不會儲存任何音訊檔。",
-        "loading": "正在載入已辨識的聲音…",
-        "loadError": "無法載入已辨識的聲音。",
-        "actionError": "無法更新聲音檔案。",
-        "retry": "重試",
-        "empty": "尚無已辨識的聲音。在會議逐字稿中標註發言者即可自動辨識。",
-        "namePlaceholder": "顯示名稱",
-        "emailPlaceholder": "電子郵件（選填）",
-        "samples_one": "{{count}} 場會議",
-        "samples_other": "{{count}} 場會議",
-        "updated": "更新於 {{date}}",
-        "confirmDelete": "刪除",
-        "editAria": "編輯 {{name}}",
-        "editTooltip": "編輯名稱或電子郵件",
-        "mergeAria": "將 {{name}} 與其他聲音合併",
-        "mergeTooltip": "與其他聲音合併",
-        "mergeInto": "將 {{name}} 合併至…",
-        "deleteAria": "刪除 {{name}}",
-        "deleteTooltip": "刪除聲音檔案"
       }
     }
   },
@@ -4382,7 +4360,6 @@
       "description": "轉錄與結構化摘要",
       "back": "返回",
       "restrictedByOrg": "會議轉錄已被您的組織限制。",
-      "unsupportedSelfHosted": "筆記錄音尚不支援自架端點。請開啟設定，選擇本機或支援串流的服務商。",
       "unsupportedProvider": "筆記錄音無法使用 {{provider}} 進行即時轉錄。請開啟設定，選擇本機或支援串流的服務商。",
       "noProviderSelected": "尚未為筆記錄音選擇服務商。請開啟設定，選擇本機或支援串流的服務商。",
       "signInRequired": "筆記錄音需要登入，請先登入。",

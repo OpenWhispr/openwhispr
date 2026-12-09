@@ -322,6 +322,102 @@ test("required sign-in permits email discovery only on configured control origin
   }
 });
 
+test("required sign-in permits desktop sign-in token exchange on control origins only", () => {
+  const pending = {
+    deviceReady: true,
+    deviceManaged: true,
+    success: false,
+    status: "error",
+    code: "POLICY_SIGN_IN_REQUIRED",
+  };
+  const origins = ["https://auth.example"];
+
+  for (const basePath of [null, "/", "/api/auth"]) {
+    assert.equal(
+      devicePolicyNetworkAllowed(
+        pending,
+        "https://auth.example/api/desktop-signin/token",
+        origins,
+        basePath
+      ),
+      true
+    );
+    assert.equal(
+      devicePolicyNetworkAllowed(
+        pending,
+        "https://auth.example/api/desktop-signin/google",
+        origins,
+        basePath
+      ),
+      false
+    );
+    assert.equal(
+      devicePolicyNetworkAllowed(
+        pending,
+        "https://auth.example/api/desktop-signin/token/extra",
+        origins,
+        basePath
+      ),
+      false
+    );
+  }
+
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      pending,
+      "https://auth.example/tenant/api/desktop-signin/token",
+      origins,
+      "/tenant/api/auth"
+    ),
+    true
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      pending,
+      "https://auth.example/api/desktop-signin/token",
+      origins,
+      "/tenant/api/auth"
+    ),
+    true
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      pending,
+      "https://auth.example/tenant/api/desktop-signin/google",
+      origins,
+      "/tenant/api/auth"
+    ),
+    false
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      pending,
+      "https://auth.example/tenant/api/desktop-signin/token",
+      origins,
+      "/tenant"
+    ),
+    true
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      pending,
+      "https://other.example/api/desktop-signin/token",
+      origins,
+      "/api/auth"
+    ),
+    false
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      pending,
+      "https://other.example/tenant/api/desktop-signin/token",
+      origins,
+      "/tenant/api/auth"
+    ),
+    false
+  );
+});
+
 test("the network guard enforces only a device policy, and not while a verdict loads", () => {
   const provider = "https://api.openai.com/v1/audio/transcriptions";
   const failed = resolveEffectivePolicy(absentDevice, { success: false, code: "X" }, member);

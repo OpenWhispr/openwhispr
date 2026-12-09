@@ -216,4 +216,38 @@ test("summary speaker replacement preserves HTML tags, Markdown URLs, and update
   assert.deepEqual(queue, [{ from: "Speaker 1", to: "Sarah" }]);
   queue = queueSpeakerRename(queue, "Sarah", "Speaker 1");
   assert.deepEqual(queue, []);
+
+  // Swapping two names simultaneously must not double-replace either speaker.
+  const swapped = replaceSpeakerNameInSummary("Alice handed off to Bob.", [
+    { from: "Alice", to: "Bob" },
+    { from: "Bob", to: "Alice" },
+  ]);
+  assert.equal(swapped.content, "Bob handed off to Alice.");
+  assert.equal(swapped.replacedCount, 2);
+});
+
+test("splitTranscriptSegment assigns a distinct speaker id when splitting to a custom speaker name", async () => {
+  const { findSentenceSplitPoints, splitTranscriptSegment } = await loadRosterUtils();
+  const segments = [
+    {
+      id: "seg-1",
+      text: "First speaker finishes here. Second speaker starts right away.",
+      source: "system",
+      timestamp: 10,
+      endTimestamp: 20,
+      speaker: "speaker_0",
+      speakerName: "Sarah",
+    },
+  ];
+  const [point] = findSentenceSplitPoints(segments[0].text);
+  const split = splitTranscriptSegment(
+    segments,
+    "seg-1",
+    point.index,
+    { speakerName: "Guest" },
+    () => "seg-1-custom"
+  );
+  assert.equal(split[0].speaker, "speaker_0");
+  assert.equal(split[1].speaker, "split_seg-1-custom");
+  assert.equal(split[1].speakerName, "Guest");
 });

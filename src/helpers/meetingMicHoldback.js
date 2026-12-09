@@ -1,3 +1,7 @@
+const { hasMultiWordEchoPhrase } = require("./transcriptText");
+
+const MAX_SYSTEM_ECHO_MIC_RATIO = 1.35;
+
 /**
  * Partitions buffered ("risky") meeting mic finals into entries still inside
  * their holdback window, confirmed system-audio duplicates, and entries to
@@ -92,9 +96,20 @@ const isRiskyMicDuplicateProfile = ({
 };
 
 /**
+ * Whether the system tap was speaking over a mic final that was not clearly louder than it.
+ * The ratio is only measured over bleed-like chunks, so none (`null`) says nothing either way.
+ */
+const isSystemEchoCandidate = (suppression) =>
+  !!suppression?.systemSpeaking &&
+  (suppression.averageMicToSystemRatio == null ||
+    suppression.averageMicToSystemRatio <= MAX_SYSTEM_ECHO_MIC_RATIO);
+
+/**
  * Text-layer duplicate check for a mic final: strict overlap when bleed
- * evidence exists, relaxed overlap for double-talk. `hasNearbyTranscriptMatch`
- * is ipcHandlers' closure over the committed system segments.
+ * evidence exists, relaxed overlap for double-talk, and a near-verbatim match
+ * (`unflaggedEcho`) for a multi-word line with no audio evidence that was spoken
+ * over system audio. `hasNearbyTranscriptMatch` is ipcHandlers' closure over
+ * the committed system segments.
  */
 const isDuplicateMicSegment = ({
   text,
@@ -110,6 +125,12 @@ const isDuplicateMicSegment = ({
     if (hasNearbyTranscriptMatch("system", text, timestamp)) {
       return true;
     }
+  } else if (
+    isSystemEchoCandidate(suppression) &&
+    hasMultiWordEchoPhrase(text) &&
+    hasNearbyTranscriptMatch("system", text, timestamp, { unflaggedEcho: true })
+  ) {
+    return true;
   }
 
   if (suppression?.reason === "double_talk") {
@@ -121,10 +142,8 @@ const isDuplicateMicSegment = ({
 
 /**
  * Indices (descending) of committed mic segments that an arriving system final
- * proves to be echo. Scans newest→oldest and stops early once a candidate is
- * older than the largest window (today's `break`; the array is committedAt-
- * ordered, so this is an optimisation that is only unsound under mixed
- * per-candidate windows — see the characterization test).
+ * proves to be echo. Every row is checked against its own window: the windows
+ * differ per candidate, so an out-of-window row says nothing about older ones.
  */
 const selectRacingMicEntryIndices = ({
   segments,
@@ -138,27 +157,28 @@ const selectRacingMicEntryIndices = ({
   for (let i = segments.length - 1; i >= 0; i -= 1) {
     const candidate = segments[i];
     if (candidate.source !== "mic" || candidate.timestamp == null) continue;
+    const hasBleedFlags =
+      candidate.hasBleedEvidence ||
+      candidate.likelyRenderBleed ||
+      candidate.suppressionReason === "render_bleed";
+    const isDoubleTalk = candidate.suppressionReason === "double_talk";
+    const hasSystemSpeakingEchoRisk =
+      !!candidate.systemSpeaking && hasMultiWordEchoPhrase(candidate.text);
     if (systemTimestamp != null) {
       const windowMs =
-        candidate.hasBleedEvidence || candidate.likelyRenderBleed
-          ? duplicateWindowMs
-          : retractWindowMs;
+        hasBleedFlags || hasSystemSpeakingEchoRisk ? duplicateWindowMs : retractWindowMs;
       if (!isWithinRetractWindow({ candidate, systemTimestamp, windowMs })) {
-        if (candidate.timestamp < systemTimestamp - duplicateWindowMs) break;
         continue;
       }
     }
-    const hasMicDuplicateRisk =
-      candidate.likelyRenderBleed ||
-      candidate.hasBleedEvidence ||
-      candidate.suppressionReason === "render_bleed" ||
-      candidate.suppressionReason === "double_talk";
+    const hasMicDuplicateRisk = hasBleedFlags || hasSystemSpeakingEchoRisk || isDoubleTalk;
     const overlapsSystem = hasNearbyTranscriptMatch("system", candidate.text, candidate.timestamp, {
       extraSegment: {
         text: systemText,
         timestamp: systemTimestamp,
       },
-      relaxed: candidate.suppressionReason === "double_talk",
+      relaxed: isDoubleTalk,
+      unflaggedEcho: !isDoubleTalk && !hasBleedFlags,
     });
     if (hasMicDuplicateRisk && overlapsSystem) {
       removedIndices.push(i);
@@ -182,12 +202,25 @@ const partitionOverlappingPendingMicFinals = ({
   const kept = [];
   const removed = [];
   for (const candidate of pending) {
+    const suppression = candidate.micSuppression || null;
+    const hasBleedFlags = !!(suppression?.likelyRenderBleed || suppression?.hasBleedEvidence);
+    const isDoubleTalk = suppression?.reason === "double_talk";
+    const isUnflaggedSystemHoldback =
+      !hasBleedFlags && !isDoubleTalk && !!suppression?.systemSpeaking;
+    if (
+      isUnflaggedSystemHoldback &&
+      (!isSystemEchoCandidate(suppression) || !hasMultiWordEchoPhrase(candidate.text))
+    ) {
+      kept.push(candidate);
+      continue;
+    }
     const overlapsSystem = hasNearbyTranscriptMatch("system", candidate.text, candidate.timestamp, {
       extraSegment: {
         text: systemText,
         timestamp: systemTimestamp,
       },
-      relaxed: candidate.micSuppression?.reason === "double_talk",
+      relaxed: isDoubleTalk,
+      ...(isUnflaggedSystemHoldback ? { unflaggedEcho: true } : {}),
     });
     (overlapsSystem ? removed : kept).push(candidate);
   }
@@ -198,6 +231,7 @@ module.exports = {
   partitionPendingMicFinals,
   isWithinRetractWindow,
   isRiskyMicDuplicateProfile,
+  isSystemEchoCandidate,
   isDuplicateMicSegment,
   selectRacingMicEntryIndices,
   partitionOverlappingPendingMicFinals,

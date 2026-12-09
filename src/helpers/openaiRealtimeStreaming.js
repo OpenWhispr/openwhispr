@@ -10,6 +10,8 @@ const {
   DEFAULT_OPENAI_REALTIME_MODEL,
   getHostedTranscriptionLanguageHint,
 } = require("../utils/languageSupport.ts");
+const { createMeetingCaptureClock } = require("./meetingCaptureClock");
+const { computeChunkStats } = require("./meetingMicGate");
 const {
   isOpenAiLiveTranscribeModel: isLiveTranscribe,
 } = require("../models/appTranscriptionProviders.js");
@@ -29,6 +31,16 @@ const SESSION_PREEMPT_MS = 55 * 60 * 1000;
 // Raised from 0.3 to keep mic ambient noise from opening turns (#630); callers
 // on a cleaner channel pass their own vadThreshold.
 const DEFAULT_VAD_THRESHOLD = 0.6;
+const AUDIBLE_COMMIT_RMS_FLOOR = 0.002;
+const AUDIBLE_COMMIT_PEAK_FLOOR = 0.006;
+
+// Below both floors a chunk is digital silence (a muted or zero-filled mic), which a manual
+// commit would only turn into a hallucinated line. Room noise sits above them on purpose: a
+// quiet speaker's last words must still be committed.
+function hasAudiblePcm(pcmBuffer) {
+  const { rms, peak } = computeChunkStats(pcmBuffer);
+  return rms >= AUDIBLE_COMMIT_RMS_FLOOR || peak >= AUDIBLE_COMMIT_PEAK_FLOOR;
+}
 
 // gpt-live-transcribe rejects every turn_detection config ("Turn detection is
 // not supported for this transcription model"), so it never emits
@@ -109,10 +121,16 @@ class OpenAIRealtimeStreaming {
     this.inputRate = SAMPLE_RATE;
     this.captureRate = SAMPLE_RATE;
     this.coldStartBuffer = [];
+    this.coldStartTimestamps = [];
     this.coldStartBufferSize = 0;
     this.speechStartedAt = null;
-    this._speechStartQueue = [];
-    this._speechStartByItemId = new Map();
+    this.itemTimings = new Map();
+    this.openSpeechItems = new Set();
+    this._unkeyedSpeechStarts = [];
+    this.captureClock = createMeetingCaptureClock((SAMPLE_RATE * 2) / 1000);
+    this._audibleThroughBytes = 0;
+    this._committedThroughBytes = 0;
+    this._speechStoppedAtBytes = null;
     this.bufferingAudio = false;
     this.keepAliveInterval = null;
     this._onTurnSettled = null;
@@ -128,6 +146,7 @@ class OpenAIRealtimeStreaming {
   beginConnecting() {
     this.bufferingAudio = true;
     this.coldStartBuffer = [];
+    this.coldStartTimestamps = [];
     this.coldStartBufferSize = 0;
   }
 
@@ -178,8 +197,13 @@ class OpenAIRealtimeStreaming {
     this.currentPartial = "";
     this.audioBytesSent = 0;
     this.speechStartedAt = null;
-    this._speechStartQueue = [];
-    this._speechStartByItemId = new Map();
+    this.itemTimings = new Map();
+    this.openSpeechItems = new Set();
+    this._unkeyedSpeechStarts = [];
+    this.captureClock = createMeetingCaptureClock((this.inputRate * 2) / 1000);
+    this._audibleThroughBytes = 0;
+    this._committedThroughBytes = 0;
+    this._speechStoppedAtBytes = null;
     this.speechStartedCount = 0;
     this._vadEventCount = 0;
     this._sessionExpired = false;
@@ -393,19 +417,26 @@ class OpenAIRealtimeStreaming {
             this.completedSegments.push(transcript);
           }
           this.currentPartial = "";
-          let speechTimestamp;
-          if (event.item_id && this._speechStartByItemId.has(event.item_id)) {
-            speechTimestamp = this._speechStartByItemId.get(event.item_id);
-            this._speechStartByItemId.delete(event.item_id);
-          } else if (this._speechStartQueue.length > 0) {
-            speechTimestamp = this._speechStartQueue.shift();
-          } else {
-            speechTimestamp = this.speechStartedAt || Date.now();
+          const itemTiming = event.item_id ? this.itemTimings.get(event.item_id) : null;
+          if (event.item_id) {
+            this.itemTimings.delete(event.item_id);
+            this.openSpeechItems.delete(event.item_id);
           }
-          this.speechStartedAt = this._speechStartQueue[0] ?? null;
+          const speechTimestamp =
+            itemTiming?.startTime ??
+            this._unkeyedSpeechStarts.shift() ??
+            this.speechStartedAt ??
+            Date.now();
+          const speechEndTimestamp =
+            itemTiming?.endTime != null && itemTiming.endTime > speechTimestamp
+              ? itemTiming.endTime
+              : null;
+          if (!this.openSpeechItems.size && !this._unkeyedSpeechStarts.length) {
+            this.speechStartedAt = null;
+          }
           if (transcript) {
             const fullText = this.getFullTranscript();
-            this.onFinalTranscript?.(fullText, speechTimestamp);
+            this.onFinalTranscript?.(fullText, speechTimestamp, speechEndTimestamp);
             debugLogger.debug(
               `${this.providerLabel} turn completed`,
               this._logContext({
@@ -446,9 +477,10 @@ class OpenAIRealtimeStreaming {
             })
           );
           if (event.item_id) {
-            this._speechStartByItemId.delete(event.item_id);
-          } else if (this._speechStartQueue.length > 0) {
-            this._speechStartQueue.shift();
+            this.itemTimings.delete(event.item_id);
+            this.openSpeechItems.delete(event.item_id);
+          } else if (this._unkeyedSpeechStarts.length > 0) {
+            this._unkeyedSpeechStarts.shift();
           }
           this.pendingTranscriptions.delete(event.item_id);
           this._onTurnSettled?.();
@@ -456,16 +488,21 @@ class OpenAIRealtimeStreaming {
         }
 
         case "input_audio_buffer.speech_started": {
-          const startedAt = Date.now();
+          const startedAt = this._audioOffsetToEpochMs(event.audio_start_ms) ?? Date.now();
           this.speechStartedAt = startedAt;
           if (event.item_id) {
-            if (this._speechStartByItemId.size >= 64) {
-              this._speechStartByItemId.delete(this._speechStartByItemId.keys().next().value);
+            if (!this.itemTimings.has(event.item_id) && this.itemTimings.size >= 64) {
+              this.itemTimings.delete(this.itemTimings.keys().next().value);
             }
-            this._speechStartByItemId.set(event.item_id, startedAt);
+            const existing = this.itemTimings.get(event.item_id);
+            this.itemTimings.set(event.item_id, {
+              startTime: startedAt,
+              endTime: existing?.endTime ?? null,
+            });
+            this.openSpeechItems.add(event.item_id);
           } else {
-            if (this._speechStartQueue.length >= 64) this._speechStartQueue.shift();
-            this._speechStartQueue.push(startedAt);
+            if (this._unkeyedSpeechStarts.length >= 64) this._unkeyedSpeechStarts.shift();
+            this._unkeyedSpeechStarts.push(startedAt);
           }
           this.speechStartedCount++;
           this._logVadEvent(event.type);
@@ -479,22 +516,51 @@ class OpenAIRealtimeStreaming {
           this.serverAcksCommits = true;
           if (event.item_id) {
             this.pendingTranscriptions.add(event.item_id);
-            if (
-              !this._speechStartByItemId.has(event.item_id) &&
-              this._speechStartQueue.length > 0
-            ) {
-              if (this._speechStartByItemId.size >= 64) {
-                this._speechStartByItemId.delete(this._speechStartByItemId.keys().next().value);
+            if (!this.itemTimings.has(event.item_id) && this._unkeyedSpeechStarts.length > 0) {
+              if (this.itemTimings.size >= 64) {
+                this.itemTimings.delete(this.itemTimings.keys().next().value);
               }
-              this._speechStartByItemId.set(event.item_id, this._speechStartQueue.shift());
+              this.itemTimings.set(event.item_id, {
+                startTime: this._unkeyedSpeechStarts.shift(),
+                endTime: null,
+              });
             }
+            this.openSpeechItems.delete(event.item_id);
+          } else {
+            this.openSpeechItems.clear();
           }
-          this._onTurnSettled?.("committed");
+          // A server-VAD commit covers audio up to its turn's end, not up to what had been
+          // sent when this event arrived: a word sent in between is still uncommitted. A
+          // commit with no known end moves nothing, so stop still sends its own.
+          const isServerVadCommit = this._speechStoppedAtBytes !== null;
+          if (isServerVadCommit) {
+            this._committedThroughBytes = this._speechStoppedAtBytes;
+            this._speechStoppedAtBytes = null;
+          }
+          this._onTurnSettled?.(isServerVadCommit ? "vad_committed" : "committed");
           this._logVadEvent(event.type);
           break;
-        case "input_audio_buffer.speech_stopped":
+        case "input_audio_buffer.speech_stopped": {
+          const stoppedAt = this._audioOffsetToEpochMs(event.audio_end_ms, true);
+          if (Number.isFinite(event.audio_end_ms)) {
+            this._speechStoppedAtBytes = Math.round(
+              (event.audio_end_ms * this.inputRate * 2) / 1000
+            );
+          }
+          if (event.item_id) {
+            this.openSpeechItems.delete(event.item_id);
+            const existing = this.itemTimings.get(event.item_id);
+            if (existing) {
+              existing.endTime = stoppedAt;
+            } else if (stoppedAt !== null) {
+              this.itemTimings.set(event.item_id, { startTime: null, endTime: stoppedAt });
+            }
+          } else {
+            this.openSpeechItems.clear();
+          }
           this._logVadEvent(event.type);
           break;
+        }
 
         case "error": {
           const errCode = event.error?.code;
@@ -707,7 +773,23 @@ class OpenAIRealtimeStreaming {
     return Buffer.from(out.buffer);
   }
 
-  sendAudio(pcmBuffer) {
+  _audioOffsetToEpochMs(audioOffsetMs, endExclusive = false) {
+    if (!Number.isFinite(audioOffsetMs) || this.captureClock.firstSampleAt === null) {
+      return null;
+    }
+    return Math.round(
+      this.captureClock.firstSampleAt + this.captureClock.elapsedMs(audioOffsetMs, endExclusive)
+    );
+  }
+
+  _recordSentAudio(audioBuffer, capturedAt = null) {
+    const at = Number.isFinite(capturedAt) ? capturedAt : Date.now();
+    this.captureClock.append(audioBuffer, at);
+    this.audioBytesSent += audioBuffer.length;
+    if (hasAudiblePcm(audioBuffer)) this._audibleThroughBytes = this.audioBytesSent;
+  }
+
+  sendAudio(pcmBuffer, capturedAt = null) {
     if (isLiveTranscribe(this.model) && this.isDisconnecting) return false;
     const isOpen =
       this.ws?.readyState === WebSocket.OPEN && (!isLiveTranscribe(this.model) || this.isConnected);
@@ -716,13 +798,14 @@ class OpenAIRealtimeStreaming {
       if (this.bufferingAudio && this.coldStartBufferSize < COLD_START_BUFFER_MAX) {
         const copy = Buffer.from(pcmBuffer);
         this.coldStartBuffer.push(copy);
+        this.coldStartTimestamps.push(capturedAt);
         this.coldStartBufferSize += copy.length;
       }
       return false;
     }
 
     this._flushColdStartBuffer();
-    this._appendAudio(pcmBuffer);
+    this._appendAudio(pcmBuffer, capturedAt);
     return true;
   }
 
@@ -735,17 +818,20 @@ class OpenAIRealtimeStreaming {
         bytes: this.coldStartBufferSize,
       })
     );
-    for (const buffer of this.coldStartBuffer) this._appendAudio(buffer);
+    for (let i = 0; i < this.coldStartBuffer.length; i++) {
+      this._appendAudio(this.coldStartBuffer[i], this.coldStartTimestamps[i]);
+    }
     this.coldStartBuffer = [];
+    this.coldStartTimestamps = [];
     this.coldStartBufferSize = 0;
   }
 
-  _appendAudio(pcmBuffer) {
+  _appendAudio(pcmBuffer, capturedAt = null) {
     const audio = this._resampleToInputRate(Buffer.from(pcmBuffer));
     this.ws.send(
       JSON.stringify({ type: "input_audio_buffer.append", audio: audio.toString("base64") })
     );
-    this.audioBytesSent += audio.length;
+    this._recordSentAudio(audio, capturedAt);
   }
 
   async disconnect({ commit = true } = {}) {
@@ -794,7 +880,12 @@ class OpenAIRealtimeStreaming {
     }
 
     if (this.ws.readyState === WebSocket.OPEN) {
-      if (commit && this.audioBytesSent > 0) {
+      const hasUncommittedSpeech =
+        this._audibleThroughBytes > this._committedThroughBytes || this.openSpeechItems.size > 0;
+      const shouldSendCommit = commit && hasUncommittedSpeech;
+      const shouldAwaitPending =
+        commit && (shouldSendCommit || this.pendingTranscriptions.size > 0);
+      if (shouldAwaitPending) {
         const prevOnError = this.onError;
         await new Promise((resolve) => {
           const done = () => {
@@ -817,7 +908,7 @@ class OpenAIRealtimeStreaming {
           // since an earlier turn can finish before our commit lands, after
           // the server acks that commit. Servers that never send `committed`
           // (Tinfoil) settle on the terminal event alone.
-          let commitAcknowledged = false;
+          let commitAcknowledged = !shouldSendCommit;
           this._onTurnSettled = (reason) => {
             if (reason === "committed") commitAcknowledged = true;
             const acknowledged = commitAcknowledged || !this.serverAcksCommits;
@@ -837,10 +928,20 @@ class OpenAIRealtimeStreaming {
             }
           };
 
-          try {
-            this.ws.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
-          } catch {
-            done();
+          if (shouldSendCommit) {
+            try {
+              this.ws.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
+            } catch {
+              done();
+            }
+          } else {
+            debugLogger.debug(
+              `${this.providerLabel} skipping manual commit on silent trailing buffer`,
+              this._logContext({
+                bytesSinceLastCommit: this.audioBytesSent - this._committedThroughBytes,
+                pendingTranscriptions: this.pendingTranscriptions.size,
+              })
+            );
           }
         });
       }
@@ -935,10 +1036,12 @@ class OpenAIRealtimeStreaming {
     this.isConnecting = false;
     this.bufferingAudio = false;
     this.speechStartedAt = null;
-    this._speechStartQueue = [];
-    this._speechStartByItemId.clear();
+    this.itemTimings.clear();
+    this.openSpeechItems.clear();
+    this._unkeyedSpeechStarts = [];
   }
 }
 
 module.exports = OpenAIRealtimeStreaming;
 module.exports.normalizeLanguage = normalizeLanguage;
+module.exports.hasAudiblePcm = hasAudiblePcm;

@@ -21,6 +21,7 @@ require.cache[require.resolve("electron")] = {
 const DiarizationManager = require("../../src/helpers/diarization.js");
 const DeepgramStreaming = require("../../src/helpers/deepgramStreaming.js");
 const { localBufferEntry, describeLocalChunk } = require("../../src/helpers/meetingLocalChunk.js");
+const { isSystemEchoCandidate } = require("../../src/helpers/meetingMicHoldback");
 const {
   fragmentFilterLanguages,
   isWrongScriptFragment,
@@ -322,6 +323,7 @@ function meetingRowsHarness({ holdMic = false } = {}) {
     isLocalModelPolicyRefusal: () => false,
     assertMeetingAllowed() {},
     debugLogger: { debug() {}, error() {} },
+    isSystemEchoCandidate,
     shouldSuppressMicTranscriptSegment: () => ({ suppress: false }),
     shouldSkipDuplicateMicSegment: () => false,
     hasRiskyMicDuplicateProfile: () => holdMic,
@@ -360,7 +362,7 @@ function meetingRowsHarness({ holdMic = false } = {}) {
     attach: (streaming, source) => context.attachStreaming(streaming, win, source),
     release: () => {
       now = MEETING_START_MS + 20000;
-      for (const entry of pending.splice(0)) entry.emit();
+      for (const entry of pending.splice(0)) entry.emit(entry);
     },
   };
 }

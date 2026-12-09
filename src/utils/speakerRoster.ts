@@ -489,18 +489,23 @@ export function splitTranscriptSegment(
     endTimestamp: firstEndTimestamp,
   };
 
+  const secondId = idGenerator();
+  const secondSpeakerId =
+    secondSpeaker.speakerId ??
+    (secondSpeaker.speakerName !== original.speakerName ? `split_${secondId}` : original.speaker);
+
   const secondBase: TranscriptSegment = {
     ...original,
-    id: idGenerator(),
+    id: secondId,
     text: after,
     source: secondSpeaker.source ?? original.source,
     timestamp: splitTimestamp,
     endTimestamp: original.endTimestamp,
-    speaker: secondSpeaker.speakerId ?? original.speaker,
+    speaker: secondSpeakerId,
   };
 
   const secondSegment = lockTranscriptSpeaker(secondBase, {
-    speaker: secondSpeaker.speakerId ?? original.speaker,
+    speaker: secondSpeakerId,
     speakerName: secondSpeaker.speakerName,
     speakerIsPlaceholder: false,
     suggestedName: undefined,
@@ -586,17 +591,23 @@ export function replaceSpeakerNameInSummary(
     }
   );
 
+  const byExact = new Map<string, string>();
+  for (const { from, to } of ordered) {
+    byExact.set(from, to);
+  }
+  const combinedRegex = new RegExp(
+    `(?<![\\p{L}\\p{N}_])(?:${ordered.map((r) => escapeRegExp(r.from)).join("|")})(?![\\p{L}\\p{N}_])`,
+    "gu"
+  );
+
   const parts = splitSummaryProseSegments(withUpdatedMentions).map((part) => {
     if (isProtectedSummaryToken(part)) return part;
-    let next = part;
-    for (const { from, to } of ordered) {
-      const regex = buildWordBoundaryPattern(from);
-      next = next.replace(regex, () => {
-        replacedCount += 1;
-        return to;
-      });
-    }
-    return next;
+    return part.replace(combinedRegex, (matched) => {
+      const replacement = byExact.get(matched);
+      if (replacement == null) return matched;
+      replacedCount += 1;
+      return replacement;
+    });
   });
 
   return { content: parts.join(""), replacedCount };

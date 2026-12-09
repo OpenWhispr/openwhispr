@@ -32,7 +32,10 @@ Module._load = function patchedLoad(request, parent, isMain) {
   if (request === "electron") return { session, net: {}, app: { getPath: () => "" } };
   return originalLoad.call(this, request, parent, isMain);
 };
-const { installManagedNetworkGuard } = require("../../src/helpers/devicePolicyNetwork");
+const {
+  devicePolicyNetworkAllowed,
+  installManagedNetworkGuard,
+} = require("../../src/helpers/devicePolicyNetwork");
 // The guard asks it for the asset session when installed.
 require("../../src/helpers/downloadUtils");
 Module._load = originalLoad;
@@ -64,4 +67,58 @@ test("the guard covers the default session and later ones, but not asset or upda
   assert.equal(later.handlers.headers, null);
   app.emit("session-created", fakeSession("after"));
   assert.equal(app.listenerCount("session-created"), 0);
+});
+
+test("the guard permits /api/desktop-signin/token on control origins during required sign-in", async () => {
+  const app = new EventEmitter();
+  const snapshot = {
+    deviceReady: true,
+    deviceManaged: true,
+    success: false,
+    status: "error",
+    code: "POLICY_WORKSPACE_MISMATCH",
+  };
+  const origins = ["https://auth.example"];
+  const remove = installManagedNetworkGuard({
+    app,
+    session,
+    isAllowed: (url) => devicePolicyNetworkAllowed(snapshot, url, origins, "/tenant/api/auth"),
+  });
+
+  try {
+    assert.equal(
+      await decide(
+        session.defaultSession,
+        "request",
+        "https://auth.example/api/desktop-signin/token"
+      ),
+      false
+    );
+    assert.equal(
+      await decide(
+        session.defaultSession,
+        "request",
+        "https://auth.example/tenant/api/desktop-signin/token"
+      ),
+      false
+    );
+    assert.equal(
+      await decide(
+        session.defaultSession,
+        "request",
+        "https://auth.example/tenant/api/desktop-signin/google"
+      ),
+      true
+    );
+    assert.equal(
+      await decide(
+        session.defaultSession,
+        "request",
+        "https://other.example/api/desktop-signin/token"
+      ),
+      true
+    );
+  } finally {
+    remove();
+  }
 });

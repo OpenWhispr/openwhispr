@@ -229,6 +229,7 @@ test("auto-labeling a finished one-on-one leaves the live speaker unnamed", asyn
         { speaker_id: "speaker_0", embedding: Buffer.from(new Float32Array(embedding).buffer) },
       ],
       getSpeakerMappings: () => [],
+      getSpeakerProfiles: () => [],
       upsertSpeakerProfile: (name) => ({ id: 7, display_name: name }),
       setSpeakerMapping: (...args) => mappings.push(args),
       updateNote: () => {},
@@ -280,6 +281,7 @@ test("auto-labeling skips voiceprint enrollment for brief <10s clusters or multi
         getGoogleAccounts: () => [],
         getNoteSpeakerEmbeddings: () => embeddings,
         getSpeakerMappings: () => [],
+        getSpeakerProfiles: () => [],
         upsertSpeakerProfile: (...args) => {
           upserts.push(args);
           return { id: 7, display_name: "Ann" };
@@ -307,6 +309,129 @@ test("auto-labeling skips voiceprint enrollment for brief <10s clusters or multi
       { speaker_id: "speaker_1", embedding: Buffer.from(new Float32Array(embedding).buffer) },
     ]
   )._tryAutoLabelOneOnOne(NOTE_ID);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(upserts, []);
+  assert.deepEqual(mappings, []);
+});
+
+test("a resumed one-on-one maps the new session's speaker beside the one already mapped", async () => {
+  const { IPCHandlers } = loadHandlers();
+  const upserts = [];
+  const mappings = [];
+  const note = {
+    participants: JSON.stringify([{ displayName: "Ann", email: "ann@example.com" }]),
+    transcript: JSON.stringify([
+      { source: "system", speaker: "speaker_0", text: "first session" },
+      { source: "system", speaker: "speaker_1", text: "second session" },
+    ]),
+  };
+  const fake = Object.assign(Object.create(IPCHandlers.prototype), {
+    databaseManager: {
+      getNote: () => note,
+      getGoogleAccounts: () => [],
+      getNoteSpeakerEmbeddings: () => [
+        { speaker_id: "speaker_0", embedding: Buffer.alloc(16, 1) },
+        { speaker_id: "speaker_1", embedding: Buffer.alloc(16, 2) },
+      ],
+      getSpeakerMappings: () => [{ speaker_id: "speaker_0", profile_id: 7, display_name: "Ann" }],
+      upsertSpeakerProfile: (...args) => {
+        upserts.push(args);
+        return { id: 7, display_name: "Ann" };
+      },
+      setSpeakerMapping: (...args) => mappings.push(args),
+      updateNote: () => {},
+    },
+    _retroactiveMapping: () => {},
+  });
+
+  fake._tryAutoLabelOneOnOne(NOTE_ID);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(upserts.length, 1);
+  assert.deepEqual(mappings, [[NOTE_ID, "speaker_1", 7, "Ann"]]);
+});
+
+test("a one-on-one speaker beside one mapped to somebody else is not given to the attendee", async () => {
+  const { IPCHandlers } = loadHandlers();
+  const mappings = [];
+  const note = {
+    participants: JSON.stringify([{ displayName: "Ann", email: "ann@example.com" }]),
+    transcript: JSON.stringify([
+      { source: "system", speaker: "speaker_0", text: "a guest the user named" },
+      { source: "system", speaker: "speaker_1", text: "somebody" },
+    ]),
+  };
+  const fake = Object.assign(Object.create(IPCHandlers.prototype), {
+    databaseManager: {
+      getNote: () => note,
+      getGoogleAccounts: () => [],
+      getNoteSpeakerEmbeddings: () => [{ speaker_id: "speaker_1", embedding: Buffer.alloc(16, 2) }],
+      getSpeakerMappings: () => [{ speaker_id: "speaker_0", profile_id: 9, display_name: "Bo" }],
+      upsertSpeakerProfile: () => ({ id: 7, display_name: "Ann" }),
+      setSpeakerMapping: (...args) => mappings.push(args),
+    },
+  });
+
+  fake._tryAutoLabelOneOnOne(NOTE_ID);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(mappings, []);
+});
+
+test("post-stop one-on-one auto-labeling names an enrolled invitee without touching their voiceprint, and leaves a speaker confirmed as someone else", async () => {
+  const { IPCHandlers } = loadHandlers();
+  const mappings = [];
+  const upserts = [];
+
+  // Case 1: Invitee already has an enrolled voiceprint and this note has no prior mapping to
+  // them: the speaker is named after them, and the unmatched voice is not blended in.
+  const enrolledMappings = [];
+  const retroactive = [];
+  const enrolledFake = Object.assign(Object.create(IPCHandlers.prototype), {
+    databaseManager: {
+      getNote: () => ({
+        participants: JSON.stringify([{ displayName: "Ann", email: "ann@example.com" }]),
+        transcript: JSON.stringify([{ source: "system", speaker: "speaker_0", text: "hi" }]),
+      }),
+      getGoogleAccounts: () => [],
+      getNoteSpeakerEmbeddings: () => [{ speaker_id: "speaker_0", embedding: Buffer.alloc(16, 3) }],
+      getSpeakerMappings: () => [],
+      getSpeakerProfiles: () => [{ id: 7, display_name: "Ann", email: "ann@example.com" }],
+      upsertSpeakerProfile: (...args) => (upserts.push(args), { id: 7, display_name: "Ann" }),
+      setSpeakerMapping: (...args) => enrolledMappings.push(args),
+      updateNote: () => {},
+    },
+    _retroactiveMapping: (profile) => retroactive.push(profile),
+  });
+  enrolledFake._tryAutoLabelOneOnOne(NOTE_ID);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(enrolledMappings, [[NOTE_ID, "speaker_0", 7, "Ann"]]);
+  assert.deepEqual(retroactive, []);
+
+  // Case 2: Post-call voice matching already confirmed another person ("Bo") on speaker_0.
+  const confirmedOtherFake = Object.assign(Object.create(IPCHandlers.prototype), {
+    databaseManager: {
+      getNote: () => ({
+        participants: JSON.stringify([{ displayName: "Ann", email: "ann@example.com" }]),
+        transcript: JSON.stringify([
+          {
+            source: "system",
+            speaker: "speaker_0",
+            speakerName: "Bo",
+            speakerIsPlaceholder: false,
+            text: "hi",
+          },
+        ]),
+      }),
+      getGoogleAccounts: () => [],
+      getNoteSpeakerEmbeddings: () => [{ speaker_id: "speaker_0", embedding: Buffer.alloc(16, 4) }],
+      getSpeakerMappings: () => [],
+      getSpeakerProfiles: () => [],
+      upsertSpeakerProfile: (...args) => (upserts.push(args), { id: 7, display_name: "Ann" }),
+      setSpeakerMapping: (...args) => mappings.push(args),
+    },
+  });
+  confirmedOtherFake._tryAutoLabelOneOnOne(NOTE_ID);
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.deepEqual(upserts, []);
@@ -883,4 +1008,40 @@ test("retroactive labeling names only the speakers its profile matches best", as
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.deepEqual(mappings, [[11, "speaker_0", 1, "Alice"]]);
+});
+
+test("auto-labeling a 1-on-1 calendar invite skips profile enrollment when multiple remote speakers actually spoke", async () => {
+  const { IPCHandlers } = loadHandlers();
+  const upserts = [];
+  const mappings = [];
+  const note = {
+    participants: JSON.stringify([{ displayName: "Ann", email: "ann@example.com" }]),
+    transcript: JSON.stringify([
+      { source: "system", speaker: "speaker_0", text: "hi from Ann" },
+      { source: "system", speaker: "speaker_1", text: "hi from uninvited guest" },
+    ]),
+  };
+  const fake = Object.assign(Object.create(IPCHandlers.prototype), {
+    databaseManager: {
+      getNote: () => note,
+      getGoogleAccounts: () => [],
+      getNoteSpeakerEmbeddings: () => [
+        { speaker_id: "speaker_0", embedding: Buffer.alloc(16, 1) },
+        { speaker_id: "speaker_1", embedding: Buffer.alloc(16, 2) },
+      ],
+      getSpeakerMappings: () => [],
+      upsertSpeakerProfile: (...args) => {
+        upserts.push(args);
+        return { id: 7, display_name: "Ann" };
+      },
+      setSpeakerMapping: (...args) => mappings.push(args),
+      updateNote: () => {},
+    },
+  });
+
+  fake._tryAutoLabelOneOnOne(NOTE_ID);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(upserts, [], "must never fold multiple remote speakers into Ann's voiceprint");
+  assert.deepEqual(mappings, []);
 });

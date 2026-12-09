@@ -275,6 +275,8 @@ test("startLiveSpeakerIdentification maps speechStartTime and speechEndTime thro
     meetingLiveSpeakerState: null,
     meetingLiveSpeakerStartedAt: 100_000,
     meetingOneOnOneAttendee: null,
+    isOneOnOneSession: () => false,
+    bindOneOnOneAttendeeToSpeaker: () => {},
     meetingSpeakerIndexBase: 0,
     meetingReclusterTimer: null,
     stopLiveSpeakerIdentification: async () => {},
