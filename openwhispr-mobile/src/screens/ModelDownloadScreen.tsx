@@ -1,5 +1,5 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { View, ScrollView, Pressable, ActivityIndicator, Alert } from 'react-native';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { View, ScrollView, Pressable, ActivityIndicator, Alert, Platform } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { useRouter } from 'expo-router';
 import { LocalWhisperService } from '@/services/transcription/LocalWhisperService';
@@ -30,10 +30,24 @@ import { confirmDestructive } from '@/lib/alerts';
 import { safeHaptics } from '@/lib/utils';
 import { ModelLanguagesButton } from '@/components/settings/ModelLanguagesButton';
 
+const GIB = 1024 * 1024 * 1024;
+const RIBBON_1_ZIP_BYTES = 556_001_729;
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function partialDownloadMessage(key: DownloadableModelKey, staged: number): string {
+  const reused =
+    key === 'parakeet-v2' ||
+    key === 'parakeet-v3' ||
+    key === 'cohere-transcribe-2.0-nano' ||
+    (key === 'openwhispr-ribbon-1' && staged >= RIBBON_1_ZIP_BYTES);
+  return reused
+    ? `${formatBytes(staged)} saved from an earlier attempt will be reused.`
+    : `${formatBytes(staged)} left from an interrupted download.`;
 }
 
 interface RenderableModelRow {
@@ -45,6 +59,7 @@ interface RenderableModelRow {
   recommended: boolean;
   downloaded: boolean;
   speechModelKey?: LocalModelKey;
+  minMemoryGb?: number;
 }
 
 export default function ModelDownloadScreen() {
@@ -53,7 +68,9 @@ export default function ModelDownloadScreen() {
   const [cleanupCatalog, setCleanupCatalog] = useState<LocalCleanupCatalogEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isAvailable, setIsAvailable] = useState(false);
+  const [deviceMemoryBytes, setDeviceMemoryBytes] = useState<number | null>(null);
   const [stagedBytes, setStagedBytes] = useState<Partial<Record<DownloadableModelKey, number>>>({});
+  const hasLoadedRef = useRef(false);
   const downloads = useModelDownloadStore((state) => state.downloads);
   const completedCount = useModelDownloadStore((state) => state.completedCount);
   const startDownload = useModelDownloadStore((state) => state.startDownload);
@@ -64,7 +81,9 @@ export default function ModelDownloadScreen() {
 
   const loadCatalog = useCallback(async () => {
     try {
-      setIsLoading(true);
+      if (!hasLoadedRef.current) {
+        setIsLoading(true);
+      }
       const speechAvailable = LocalTranscriptionService.isAvailable();
       const cleanupAvailable = LocalCleanupModelService.isAvailable();
       setIsAvailable(speechAvailable || cleanupAvailable);
@@ -80,6 +99,8 @@ export default function ModelDownloadScreen() {
             }),
         cleanupAvailable ? getDeviceTotalMemoryBytes() : Promise.resolve(null),
       ]);
+
+      setDeviceMemoryBytes(totalMemoryBytes);
 
       if (speechAvailability) {
         setSpeechCatalog(
@@ -100,6 +121,7 @@ export default function ModelDownloadScreen() {
     } catch {
       Alert.alert('Error', 'Failed to load models');
     } finally {
+      hasLoadedRef.current = true;
       setIsLoading(false);
     }
   }, []);
@@ -138,11 +160,33 @@ export default function ModelDownloadScreen() {
   }, [downloads, anyBusy]);
 
   const handleDownload = useCallback(
-    async (key: DownloadableModelKey) => {
+    async (row: RenderableModelRow) => {
+      if (
+        row.minMemoryGb !== undefined &&
+        deviceMemoryBytes !== null &&
+        deviceMemoryBytes < row.minMemoryGb * 0.9 * GIB
+      ) {
+        const deviceGb = Math.round(deviceMemoryBytes / GIB);
+        Alert.alert(
+          'Low Device Memory',
+          `${row.title} recommends ${row.minMemoryGb} GB+ RAM (this device has about ${deviceGb} GB). It may run slowly or close unexpectedly under memory pressure.`,
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Download Anyway',
+              onPress: () => {
+                safeHaptics('light');
+                startDownload(row.key);
+              },
+            },
+          ],
+        );
+        return;
+      }
       safeHaptics('light');
-      await startDownload(key);
+      await startDownload(row.key);
     },
-    [startDownload],
+    [deviceMemoryBytes, startDownload],
   );
 
   const handleDelete = useCallback(
@@ -162,6 +206,7 @@ export default function ModelDownloadScreen() {
               const version = parakeetVersionForLocalModelKey(row.key);
               if (version) await LocalParakeetService.deleteModel(version);
             }
+            useModelDownloadStore.getState().reset(row.key);
             safeHaptics('warning');
             await loadCatalog();
           } catch {
@@ -260,7 +305,7 @@ export default function ModelDownloadScreen() {
             {canClearPartial ? (
               <>
                 <Text className="mt-2 text-xs text-secondaryLabel">
-                  {`${formatBytes(staged)} saved from an earlier attempt will be reused.`}
+                  {partialDownloadMessage(model.key, staged)}
                 </Text>
                 <Pressable
                   onPress={() => handleClearPartial(model, staged)}
@@ -288,9 +333,26 @@ export default function ModelDownloadScreen() {
             >
               <SystemIcon name="trash" mdName="Trash2" size={17} color="systemRed" />
             </Pressable>
+          ) : isDownloading || isPreparing ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Cancel ${model.title} download`}
+              onPress={() => {
+                safeHaptics('light');
+                cancelDownload(model.key);
+              }}
+              style={({ pressed }) => ({
+                opacity: pressed ? 0.85 : 1,
+                transform: [{ scale: pressed ? 0.97 : 1 }],
+                borderCurve: 'continuous',
+              })}
+              className="h-9 items-center justify-center rounded-lg bg-tertiarySystemFill px-2.5"
+            >
+              <Text className="text-xs font-semibold text-systemRed">Cancel</Text>
+            </Pressable>
           ) : (
             <Pressable
-              onPress={() => handleDownload(model.key)}
+              onPress={() => handleDownload(model)}
               disabled={anyBusy}
               style={({ pressed }) => ({
                 opacity: anyBusy ? 0.5 : pressed ? 0.85 : 1,
@@ -377,6 +439,7 @@ export default function ModelDownloadScreen() {
                   sizeBytes: model.sizeBytes,
                   recommended: model.recommended,
                   downloaded: model.downloaded,
+                  minMemoryGb: model.minMemoryGb,
                 }),
               )}
             </View>
@@ -390,11 +453,9 @@ export default function ModelDownloadScreen() {
       >
         <Text className="mb-1.5 text-sm font-semibold text-label">Which model do I need?</Text>
         <Text className="text-xs leading-[18px] text-secondaryLabel">
-          One speech model is enough — Local Mode picks the right engine from your dictation
-          language. Ribbon 1 is OpenWhispr’s fastest and most accurate CoreML model for English and
-          24 European languages. Cohere Transcribe 2 Nano covers Chinese, Japanese, Korean, Arabic,
-          Vietnamese, and 9 European languages. Whisper base covers everything else. Download an
-          OpenWhispr Text Edit model for higher-accuracy on-device cleanup.
+          {Platform.OS === 'ios'
+            ? 'One speech model is enough — Local Mode picks the right engine from your dictation language. Ribbon 1 is OpenWhispr’s fastest and most accurate CoreML model for English and 24 European languages. Cohere Transcribe 2 Nano covers Chinese, Japanese, Korean, Arabic, Vietnamese, and 9 European languages. Whisper base covers everything else. Download an OpenWhispr Text Edit model for higher-accuracy on-device cleanup.'
+            : 'Whisper base runs offline speech recognition across ~99 languages. Download an OpenWhispr Text Edit model for higher-accuracy on-device cleanup.'}
         </Text>
         <Pressable
           onPress={() => {

@@ -216,8 +216,19 @@ export default function HomeScreen() {
         console.warn('[home] local model warm-up failed', error);
       }
     });
-    prewarmLocalCleanup({ context: 'recording' }).catch(() => undefined);
   }, [activeMode, localModelStatus]);
+
+  useEffect(() => {
+    if (
+      activeMode !== 'private' ||
+      localModelStatus !== 'ready' ||
+      isKeyboardHandoffSession ||
+      !dictatesInApp
+    ) {
+      return;
+    }
+    prewarmLocalCleanup({ context: 'recording' }).catch(() => undefined);
+  }, [activeMode, localModelStatus, isKeyboardHandoffSession, dictatesInApp]);
 
   const handleCancelHandoffRecording = () => {
     if (handoffTranscribing) return;

@@ -1,6 +1,6 @@
 {
-  "platforms": ["apple"],
-  "apple": {
+  "platforms": ["ios"],
+  "ios": {
     "modules": ["CohereASRModule"]
   }
 }

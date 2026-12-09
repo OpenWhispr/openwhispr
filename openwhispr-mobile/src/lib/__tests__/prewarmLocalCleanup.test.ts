@@ -92,4 +92,20 @@ describe('prewarmLocalCleanup', () => {
     expect(await prewarmLocalCleanup({ context: 'keyboard' })).toBe(false);
     expect(LocalCleanupModelService.prewarm).not.toHaveBeenCalled();
   });
+
+  it('includes auto-detect LANGUAGE CONTEXT when preferredLanguage is auto or unset', async () => {
+    useConfigStore.setState({
+      config: {
+        cleanupEnabled: true,
+        preferredLanguage: 'auto',
+        inference: { cleanup: { mode: 'local', modelId: 'openwhispr-text-edit-2b-v1-q4_k_m' } },
+      } as never,
+    });
+
+    await prewarmLocalCleanup({ context: 'recording' });
+    const passedPrompt = (LocalCleanupModelService.prewarm as jest.Mock).mock.calls[0][1] as string;
+    expect(passedPrompt).toContain(
+      'LANGUAGE CONTEXT: The language preference is set to auto-detect.',
+    );
+  });
 });

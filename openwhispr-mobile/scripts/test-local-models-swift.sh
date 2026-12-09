@@ -3,7 +3,9 @@
 # CohereAudioPipeline directly on macOS without requiring an iOS simulator build.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="$(mktemp -d)/local-models-swift-tests"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+OUT="$TMP_DIR/local-models-swift-tests"
 swiftc -swift-version 5 -parse-as-library -lz \
   "$ROOT/modules/parakeet-asr/ios/ZipArchiveExtractor.swift" \
   "$ROOT/modules/cohere-asr/ios/CohereBsgzUnpacker.swift" \

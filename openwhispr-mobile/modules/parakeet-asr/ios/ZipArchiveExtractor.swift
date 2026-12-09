@@ -36,6 +36,7 @@ enum ZipArchiveExtractor {
   private struct CentralEntry {
     let name: String
     let compressionMethod: UInt16
+    let crc32: UInt32
     let compressedSize: UInt64
     let uncompressedSize: UInt64
     let localHeaderOffset: UInt64
@@ -48,6 +49,8 @@ enum ZipArchiveExtractor {
   private static let zip64LocatorSignature: UInt32 = 0x0706_4b50
   private static let zip64EocdSignature: UInt32 = 0x0606_4b50
   private static let chunkSize = 64 * 1024
+  private static let maxCentralDirectoryBytes: UInt64 = 16 * 1024 * 1024
+  private static let maxTotalExtractedBytes: UInt64 = 2 * 1024 * 1024 * 1024
 
   /// Computes lowercase hex SHA-256 of `fileURL` in streaming 1 MiB chunks.
   static func sha256Hex(of fileURL: URL) throws -> String {
@@ -94,7 +97,13 @@ enum ZipArchiveExtractor {
       return trimmed.isEmpty ? nil : trimmed + "/"
     }
 
+    var totalExtractedBytes: UInt64 = 0
+
     for entry in entries {
+      if entry.name.contains("\0") {
+        throw ExtractionError.unsafeEntryPath(entry.name)
+      }
+
       // Skip macOS AppleDouble / Finder metadata entries.
       if entry.name.hasPrefix("__MACOSX/") || entry.name == "__MACOSX" {
         continue
@@ -138,7 +147,13 @@ enum ZipArchiveExtractor {
         at: targetURL.deletingLastPathComponent(),
         withIntermediateDirectories: true
       )
-      try extractFileEntry(entry, handle: handle, to: targetURL)
+      try extractFileEntry(
+        entry,
+        handle: handle,
+        fileSize: fileSize,
+        to: targetURL,
+        totalExtractedBytes: &totalExtractedBytes
+      )
     }
   }
 
@@ -188,6 +203,10 @@ enum ZipArchiveExtractor {
         throw ExtractionError.corruptArchive("invalid ZIP64 locator")
       }
       let zip64EocdOffset = readUInt64(locator, at: 8)
+      let (z64End, z64Overflow) = zip64EocdOffset.addingReportingOverflow(56)
+      guard !z64Overflow, z64End <= fileSize else {
+        throw ExtractionError.corruptArchive("ZIP64 EOCD exceeds file size")
+      }
       try handle.seek(toOffset: zip64EocdOffset)
       guard let z64 = try handle.read(upToCount: 56), z64.count == 56,
         readUInt32(z64, at: 0) == zip64EocdSignature
@@ -199,7 +218,11 @@ enum ZipArchiveExtractor {
       cdOffset = readUInt64(z64, at: 48)
     }
 
-    guard cdOffset + cdSize <= fileSize else {
+    guard cdSize <= maxCentralDirectoryBytes else {
+      throw ExtractionError.corruptArchive("central directory exceeds maximum allowed size")
+    }
+    let (cdEnd, cdOverflow) = cdOffset.addingReportingOverflow(cdSize)
+    guard !cdOverflow, cdEnd <= fileSize else {
       throw ExtractionError.corruptArchive("central directory exceeds file size")
     }
 
@@ -217,6 +240,7 @@ enum ZipArchiveExtractor {
         throw ExtractionError.corruptArchive("invalid central directory entry header")
       }
       let compressionMethod = readUInt16(cdData, at: cursor + 10)
+      let entryCrc32 = readUInt32(cdData, at: cursor + 16)
       var compressedSize = UInt64(readUInt32(cdData, at: cursor + 20))
       var uncompressedSize = UInt64(readUInt32(cdData, at: cursor + 24))
       let nameLen = Int(readUInt16(cdData, at: cursor + 28))
@@ -235,6 +259,9 @@ enum ZipArchiveExtractor {
       let nameData = cdData.subdata(in: nameStart..<extraStart)
       guard let name = String(data: nameData, encoding: .utf8) else {
         throw ExtractionError.corruptArchive("non-UTF8 entry name")
+      }
+      if name.contains("\0") {
+        throw ExtractionError.unsafeEntryPath(name)
       }
 
       // Parse ZIP64 extra field (header ID 0x0001) when any 32-bit field is saturated.
@@ -275,6 +302,7 @@ enum ZipArchiveExtractor {
         CentralEntry(
           name: name,
           compressionMethod: compressionMethod,
+          crc32: entryCrc32,
           compressedSize: compressedSize,
           uncompressedSize: uncompressedSize,
           localHeaderOffset: localOffset,
@@ -292,8 +320,14 @@ enum ZipArchiveExtractor {
   private static func extractFileEntry(
     _ entry: CentralEntry,
     handle: FileHandle,
-    to destinationURL: URL
+    fileSize: UInt64,
+    to destinationURL: URL,
+    totalExtractedBytes: inout UInt64
   ) throws {
+    let (headerEnd, headerOverflow) = entry.localHeaderOffset.addingReportingOverflow(30)
+    guard !headerOverflow, headerEnd <= fileSize else {
+      throw ExtractionError.corruptArchive("local file header exceeds archive size for \(entry.name)")
+    }
     try handle.seek(toOffset: entry.localHeaderOffset)
     guard let localHeader = try handle.read(upToCount: 30), localHeader.count == 30,
       readUInt32(localHeader, at: 0) == localSignature
@@ -302,22 +336,56 @@ enum ZipArchiveExtractor {
     }
     let localNameLen = UInt64(readUInt16(localHeader, at: 26))
     let localExtraLen = UInt64(readUInt16(localHeader, at: 28))
-    let dataOffset = entry.localHeaderOffset + 30 + localNameLen + localExtraLen
+    let (afterName, nameOverflow) = headerEnd.addingReportingOverflow(localNameLen)
+    let (dataOffset, extraOverflow) = afterName.addingReportingOverflow(localExtraLen)
+    let (dataEnd, dataOverflow) = dataOffset.addingReportingOverflow(entry.compressedSize)
+    guard !nameOverflow, !extraOverflow, !dataOverflow, dataEnd <= fileSize else {
+      throw ExtractionError.corruptArchive("local file data exceeds archive bounds for \(entry.name)")
+    }
     try handle.seek(toOffset: dataOffset)
 
     FileManager.default.createFile(atPath: destinationURL.path, contents: nil)
     let outHandle = try FileHandle(forWritingTo: destinationURL)
     defer { try? outHandle.close() }
 
+    var totalWritten: UInt64 = 0
+    var runningCrc: uLong = zlib.crc32(0, nil, 0)
+
+    func writeVerified(_ data: Data) throws {
+      let count = UInt64(data.count)
+      guard count > 0 else { return }
+      let (nextEntryWritten, entryOverflow) = totalWritten.addingReportingOverflow(count)
+      guard !entryOverflow, nextEntryWritten <= entry.uncompressedSize else {
+        throw ExtractionError.corruptArchive(
+          "entry \(entry.name) exceeds declared uncompressed size"
+        )
+      }
+      let (nextTotal, totalOverflow) = totalExtractedBytes.addingReportingOverflow(count)
+      guard !totalOverflow, nextTotal <= maxTotalExtractedBytes else {
+        throw ExtractionError.corruptArchive("archive exceeds maximum extracted size")
+      }
+      try outHandle.write(contentsOf: data)
+      data.withUnsafeBytes { raw in
+        if let base = raw.bindMemory(to: Bytef.self).baseAddress {
+          runningCrc = zlib.crc32(runningCrc, base, uInt(data.count))
+        }
+      }
+      totalWritten = nextEntryWritten
+      totalExtractedBytes = nextTotal
+    }
+
     switch entry.compressionMethod {
     case 0:  // Stored (uncompressed)
+      guard entry.compressedSize == entry.uncompressedSize else {
+        throw ExtractionError.corruptArchive("stored entry size mismatch for \(entry.name)")
+      }
       var remaining = entry.compressedSize
       while remaining > 0 {
         let toRead = Int(min(remaining, UInt64(chunkSize)))
         guard let chunk = try handle.read(upToCount: toRead), !chunk.isEmpty else {
           throw ExtractionError.corruptArchive("unexpected EOF reading \(entry.name)")
         }
-        try outHandle.write(contentsOf: chunk)
+        try writeVerified(chunk)
         remaining -= UInt64(chunk.count)
       }
 
@@ -350,7 +418,7 @@ enum ZipArchiveExtractor {
           stream.next_in = UnsafeMutablePointer(mutating: baseIn)
           stream.avail_in = uInt(chunk.count)
 
-          while stream.avail_in > 0 && !finished {
+          repeat {
             let status: Int32 = outBuffer.withUnsafeMutableBytes { rawOut in
               let baseOut = rawOut.bindMemory(to: Bytef.self).baseAddress!
               stream.next_out = baseOut
@@ -360,20 +428,68 @@ enum ZipArchiveExtractor {
 
             let produced = chunkSize - Int(stream.avail_out)
             if produced > 0 {
-              try outHandle.write(contentsOf: Data(bytes: outBuffer, count: produced))
+              try writeVerified(Data(bytes: outBuffer, count: produced))
             }
 
             if status == Z_STREAM_END {
               finished = true
+              break
+            } else if status == Z_BUF_ERROR && produced == 0 {
+              break
             } else if status != Z_OK && status != Z_BUF_ERROR {
               throw ExtractionError.inflateFailed(status, entry.name)
             }
+          } while !finished && (stream.avail_in > 0 || stream.avail_out == 0)
+        }
+      }
+
+      if !finished {
+        stream.next_in = nil
+        stream.avail_in = 0
+        while !finished {
+          let status: Int32 = outBuffer.withUnsafeMutableBytes { rawOut in
+            let baseOut = rawOut.bindMemory(to: Bytef.self).baseAddress!
+            stream.next_out = baseOut
+            stream.avail_out = uInt(chunkSize)
+            return inflate(&stream, Z_FINISH)
+          }
+
+          let produced = chunkSize - Int(stream.avail_out)
+          if produced > 0 {
+            try writeVerified(Data(bytes: outBuffer, count: produced))
+          }
+
+          if status == Z_STREAM_END {
+            finished = true
+          } else if status == Z_OK || (status == Z_BUF_ERROR && produced > 0) {
+            continue
+          } else {
+            throw ExtractionError.inflateFailed(status, entry.name)
           }
         }
       }
 
+      guard finished else {
+        throw ExtractionError.corruptArchive("incomplete deflate stream for \(entry.name)")
+      }
+
     default:
       throw ExtractionError.unsupportedCompression(entry.compressionMethod, entry.name)
+    }
+
+    guard totalWritten == entry.uncompressedSize else {
+      throw ExtractionError.corruptArchive(
+        "uncompressed size mismatch for \(entry.name) (expected \(entry.uncompressedSize), got \(totalWritten))"
+      )
+    }
+    let actualCrc = UInt32(truncatingIfNeeded: runningCrc)
+    guard actualCrc == entry.crc32 else {
+      throw ExtractionError.corruptArchive(
+        String(
+          format: "CRC-32 mismatch for %@ (expected %08x, got %08x)",
+          entry.name, entry.crc32, actualCrc
+        )
+      )
     }
   }
 

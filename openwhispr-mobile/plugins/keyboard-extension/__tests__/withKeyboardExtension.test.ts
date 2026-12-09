@@ -711,6 +711,89 @@ describe('withKeyboardExtension mods', () => {
     expect(keyboardLinkedProducts(twice, keyboardTargetUuid(twice)!)).toEqual(['FluidAudio']);
   });
 
+  it('replaces a legacy remote FluidAudio reference on incremental prebuild', async () => {
+    const project = parseProject(FIXTURE);
+    const objects = project.hash.project.objects;
+    const remotePkgUuid = 'C10000000000000000000001';
+    const remoteProductUuid = 'C20000000000000000000001';
+    const remoteBuildFileUuid = 'C30000000000000000000001';
+    const frameworksPhaseUuid = 'C40000000000000000000001';
+
+    objects.XCRemoteSwiftPackageReference = {
+      [remotePkgUuid]: {
+        isa: 'XCRemoteSwiftPackageReference',
+        repositoryURL: '"https://github.com/FluidInference/FluidAudio.git"',
+        requirement: { kind: 'exactVersion', version: '0.15.4' },
+      },
+      [`${remotePkgUuid}_comment`]: 'XCRemoteSwiftPackageReference "FluidAudio"',
+    };
+    objects.PBXProject.B60000000000000000000001.packageReferences = [
+      { value: remotePkgUuid, comment: 'XCRemoteSwiftPackageReference "FluidAudio"' },
+    ];
+    objects.XCSwiftPackageProductDependency = {
+      [remoteProductUuid]: {
+        isa: 'XCSwiftPackageProductDependency',
+        package: remotePkgUuid,
+        package_comment: 'XCRemoteSwiftPackageReference "FluidAudio"',
+        productName: 'FluidAudio',
+      },
+      [`${remoteProductUuid}_comment`]: 'FluidAudio',
+    };
+    objects.PBXNativeTarget[KEYBOARD_TARGET].packageProductDependencies = [
+      { value: remoteProductUuid, comment: 'FluidAudio' },
+    ];
+    objects.PBXBuildFile[remoteBuildFileUuid] = {
+      isa: 'PBXBuildFile',
+      productRef: remoteProductUuid,
+      productRef_comment: 'FluidAudio',
+    };
+    objects.PBXBuildFile[`${remoteBuildFileUuid}_comment`] = 'FluidAudio in Frameworks';
+    objects.PBXFrameworksBuildPhase = {
+      [frameworksPhaseUuid]: {
+        isa: 'PBXFrameworksBuildPhase',
+        buildActionMask: 2147483647,
+        files: [{ value: remoteBuildFileUuid, comment: 'FluidAudio in Frameworks' }],
+        runOnlyForDeploymentPostprocessing: 0,
+      },
+      [`${frameworksPhaseUuid}_comment`]: 'Frameworks',
+    };
+    objects.PBXNativeTarget[KEYBOARD_TARGET].buildPhases.push({
+      value: frameworksPhaseUuid,
+      comment: 'Frameworks',
+    });
+    const kbSettings = objects.XCBuildConfiguration.B80000000000000000000002.buildSettings;
+    kbSettings.PROJECT_DERIVED_DATA_DIR =
+      '"${BUILD_ROOT}/../..${BUILD_ROOT_TO_DERIVED_DATA_SUFFIX_${ACTION}}"';
+    kbSettings.BUILD_ROOT_TO_DERIVED_DATA_SUFFIX_archive = '"/../../.."';
+    kbSettings.BUILD_ROOT_TO_DERIVED_DATA_SUFFIX_install = '"/../../.."';
+    kbSettings.SWIFT_INCLUDE_PATHS =
+      '"${PROJECT_DERIVED_DATA_DIR}/SourcePackages/checkouts/FluidAudio/Sources"';
+    kbSettings.OTHER_SWIFT_FLAGS =
+      '"$(inherited) -Xcc -fmodule-map-file=${PROJECT_DERIVED_DATA_DIR}/SourcePackages/checkouts/FluidAudio/Sources/FastClusterWrapper/include/module.modulemap"';
+
+    const upgraded = await runXcodeprojModRoundTrip(tempDir('kb-plugin-upgrade-'), project);
+
+    expect(entries(upgraded, 'XCRemoteSwiftPackageReference')).toEqual([]);
+    expect(entries(upgraded, 'XCLocalSwiftPackageReference')).toHaveLength(1);
+    expect(unquote(entries(upgraded, 'XCLocalSwiftPackageReference')[0].relativePath)).toBe(
+      '.vendor/FluidAudio',
+    );
+    expect(entries(upgraded, 'XCSwiftPackageProductDependency')).toHaveLength(1);
+    expect(upgraded.hash.project.objects.PBXBuildFile[remoteBuildFileUuid]).toBeUndefined();
+    expect(keyboardLinkedProducts(upgraded, KEYBOARD_TARGET)).toEqual(['FluidAudio']);
+
+    for (const settings of buildSettingsOf(upgraded, KEYBOARD_TARGET)) {
+      expect(settings.PROJECT_DERIVED_DATA_DIR).toBeUndefined();
+      expect(settings.BUILD_ROOT_TO_DERIVED_DATA_SUFFIX_archive).toBeUndefined();
+      expect(settings.BUILD_ROOT_TO_DERIVED_DATA_SUFFIX_install).toBeUndefined();
+      expect(settings.SWIFT_INCLUDE_PATHS).toBeUndefined();
+      expect(String(settings.OTHER_SWIFT_FLAGS)).not.toContain(
+        'SourcePackages/checkouts/FluidAudio',
+      );
+      expect(String(settings.OTHER_SWIFT_FLAGS)).toContain('${PROJECT_DIR}/.vendor/FluidAudio');
+    }
+  });
+
   it('leaves a project without the keyboard target to the xcodeproj mod', async () => {
     const root = tempDir('kb-plugin-app-only-');
     const appOnly = appOnlyProject().writeSync();

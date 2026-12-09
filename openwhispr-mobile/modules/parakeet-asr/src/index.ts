@@ -94,6 +94,12 @@ interface NativeParakeetASR {
     expectedSha256: string | null,
     archiveRoot: string | null,
   ): Promise<void>;
+  verifyFileSha256(
+    filePath: string,
+    expectedSha256: string,
+    expectedBytes: number | null,
+  ): Promise<void>;
+  cleanupModelsDirectory(): Promise<string>;
   deleteModel(version: ParakeetVersion): Promise<void>;
   modelSizeBytes(version: ParakeetVersion): Promise<number>;
   deviceInfo(): Promise<DeviceInfo>;
@@ -153,6 +159,20 @@ export const ParakeetASR = {
       expectedSha256 ?? null,
       archiveRoot ?? null,
     );
+  },
+
+  /** Verify a file's optional exact byte count and streaming SHA-256 natively. */
+  async verifyFileSha256(
+    filePath: string,
+    expectedSha256: string,
+    expectedBytes?: number,
+  ): Promise<void> {
+    await requireNative().verifyFileSha256(filePath, expectedSha256, expectedBytes ?? null);
+  },
+
+  /** Application Support/CleanupModels directory (excluded from iCloud backup), or null off-iOS. */
+  async cleanupModelsDirectory(): Promise<string | null> {
+    return NativeModule ? NativeModule.cleanupModelsDirectory() : null;
   },
 
   async deleteModel(version: ParakeetVersion): Promise<void> {

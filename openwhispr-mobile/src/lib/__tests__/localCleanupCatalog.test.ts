@@ -1,15 +1,13 @@
 import {
+  capDictionaryForLocalGguf,
   getLocalCleanupCatalog,
+  MAX_GGUF_DICTIONARY_CHARS,
+  MAX_GGUF_PERSONAL_WORDS,
+  MAX_GGUF_SHARED_WORDS,
   recommendedCleanupModelKey,
   selectLocalCleanupEngine,
   type LocalCleanupAvailability,
 } from '../localCleanupCatalog';
-
-const {
-  patchAsrManagerSource,
-  ASR_MANAGER_UNPATCHED,
-  ASR_MANAGER_PATCHED,
-} = require('../../../scripts/ensure-patched-fluidaudio');
 
 const GIB = 1024 * 1024 * 1024;
 
@@ -28,16 +26,16 @@ const makeAvailability = (
 });
 
 describe('recommendedCleanupModelKey', () => {
-  it('recommends OpenWhispr Text Edit 2B on 8 GB+ devices and when RAM is unknown', () => {
+  it('recommends OpenWhispr Text Edit 2B on 8 GB+ devices', () => {
     expect(recommendedCleanupModelKey(8 * GIB)).toBe('openwhispr-text-edit-2b-v1-q4_k_m');
     expect(recommendedCleanupModelKey(12 * GIB)).toBe('openwhispr-text-edit-2b-v1-q4_k_m');
-    expect(recommendedCleanupModelKey(null)).toBe('openwhispr-text-edit-2b-v1-q4_k_m');
-    expect(recommendedCleanupModelKey(undefined)).toBe('openwhispr-text-edit-2b-v1-q4_k_m');
   });
 
-  it('recommends OpenWhispr Text Edit 0.8B on < 8 GB iPhones to stay under iOS Jetsam limits', () => {
+  it('recommends OpenWhispr Text Edit 0.8B on < 8 GB devices and when RAM is unknown', () => {
     expect(recommendedCleanupModelKey(6 * GIB)).toBe('openwhispr-text-edit-0.8b-v1-q8_0');
     expect(recommendedCleanupModelKey(4 * GIB)).toBe('openwhispr-text-edit-0.8b-v1-q8_0');
+    expect(recommendedCleanupModelKey(null)).toBe('openwhispr-text-edit-0.8b-v1-q8_0');
+    expect(recommendedCleanupModelKey(undefined)).toBe('openwhispr-text-edit-0.8b-v1-q8_0');
   });
 });
 
@@ -114,6 +112,12 @@ describe('selectLocalCleanupEngine', () => {
       engine: 'none',
       preferred: 'openwhispr-text-edit-0.8b-v1-q8_0',
     });
+    expect(
+      selectLocalCleanupEngine(makeAvailability({ appleFmReady: false, totalMemoryBytes: null })),
+    ).toEqual({
+      engine: 'none',
+      preferred: 'openwhispr-text-edit-0.8b-v1-q8_0',
+    });
   });
 });
 
@@ -134,11 +138,20 @@ describe('getLocalCleanupCatalog', () => {
   });
 });
 
-describe('ensure-patched-fluidaudio', () => {
-  it('patches FluidAudio AsrManager.swift idempotently for 8,198-token Ribbon 1 vocabularies', () => {
-    const sample = `func decode() {\n${ASR_MANAGER_UNPATCHED}\n}\n`;
-    const once = patchAsrManagerSource(sample);
-    expect(once).toContain(ASR_MANAGER_PATCHED);
-    expect(patchAsrManagerSource(once)).toBe(once);
+describe('capDictionaryForLocalGguf', () => {
+  it('preserves small personal and shared dictionaries unchanged', () => {
+    expect(
+      capDictionaryForLocalGguf({ personal: ['OpenWhispr', 'Piha'], shared: ['Acme'] }),
+    ).toEqual({ personal: ['OpenWhispr', 'Piha'], shared: ['Acme'] });
+  });
+
+  it('caps large dictionaries to fit within the GGUF context budget', () => {
+    const personal = Array.from({ length: 150 }, (_, i) => `PersonalTerm${i}`);
+    const shared = Array.from({ length: 100 }, (_, i) => `SharedTerm${i}`);
+    const capped = capDictionaryForLocalGguf({ personal, shared });
+    expect(capped.personal.length).toBeLessThanOrEqual(MAX_GGUF_PERSONAL_WORDS);
+    expect(capped.shared.length).toBeLessThanOrEqual(MAX_GGUF_SHARED_WORDS);
+    const totalChars = capped.personal.join(', ').length + JSON.stringify(capped.shared).length;
+    expect(totalChars).toBeLessThanOrEqual(MAX_GGUF_DICTIONARY_CHARS + 10);
   });
 });

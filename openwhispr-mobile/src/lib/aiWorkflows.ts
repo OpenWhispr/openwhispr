@@ -3,7 +3,11 @@ import { isDictationAgentEnabled, isNoteChatEnabled } from '@/lib/dictationAgent
 import type { InferenceSelection } from '@/lib/mobileProviders';
 import { localModeDefault, MODE_LABELS, type CloudAccess } from '@/lib/inferenceModes';
 import { isLocalModelKey, LOCAL_MODEL_TITLES } from '@/lib/localModelCatalog';
-import { isLocalCleanupOptionKey, LOCAL_CLEANUP_MODEL_TITLES } from '@/lib/localCleanupCatalog';
+import {
+  isLocalCleanupOptionKey,
+  LOCAL_CLEANUP_MODEL_TITLES,
+  type LocalCleanupChoice,
+} from '@/lib/localCleanupCatalog';
 import { providerDisplayName, type MobileInferenceScope } from '@/lib/mobileProviders';
 import type { ProcessingMode, UserConfig } from '@/types';
 
@@ -147,21 +151,37 @@ export function workflowSummary(
   {
     keyMissing = false,
     onDeviceUnavailable,
+    localCleanupChoice,
     cloudAccess = 'none',
   }: {
     keyMissing?: boolean;
     // Why Apple Intelligence can't run right now, when it can't.
     onDeviceUnavailable?: string;
+    // Resolved on-device cleanup engine when checked asynchronously by the UI.
+    localCleanupChoice?: LocalCleanupChoice | null;
     cloudAccess?: CloudAccess;
   } = {},
 ): string {
   if (workflowSwitchedOff(config, scope)) return 'Off';
+  const selection = workflowSelection(config, scope, activeMode, cloudAccess);
   if (scope === 'cleanup') {
-    if (cleanupRunsOnDevice(config, activeMode, cloudAccess) && onDeviceUnavailable)
-      return `Skipped · ${onDeviceUnavailable}`;
+    if (cleanupRunsOnDevice(config, activeMode, cloudAccess)) {
+      if (localCleanupChoice) {
+        if (localCleanupChoice.engine === 'openwhispr-gguf') {
+          return LOCAL_CLEANUP_MODEL_TITLES[localCleanupChoice.modelId];
+        }
+        if (localCleanupChoice.engine === 'apple-fm') {
+          return isLocalCleanupOptionKey(selection.modelId)
+            ? LOCAL_CLEANUP_MODEL_TITLES['apple-fm']
+            : MODE_LABELS.local;
+        }
+        if (onDeviceUnavailable) return `Skipped · ${onDeviceUnavailable}`;
+        return MODE_LABELS.local;
+      }
+      if (onDeviceUnavailable) return `Skipped · ${onDeviceUnavailable}`;
+    }
     if (cloudCleanupNeedsAccount(config, activeMode, cloudAccess)) return 'Skipped · Sign in';
   }
-  const selection = workflowSelection(config, scope, activeMode, cloudAccess);
   // Local Mode runs dictation and provider note chat on this phone first, whatever is saved; note
   // chat set to OpenWhispr, or not set, goes straight to Cloud. The other workflows run what is
   // saved for them.

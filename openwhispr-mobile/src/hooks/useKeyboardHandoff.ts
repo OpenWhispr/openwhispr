@@ -291,16 +291,26 @@ export function useKeyboardHandoff(
       }
     };
 
-    const prepareLocalModelIfNeeded = () => {
+    const prepareLocalModelIfNeeded = (options?: { prewarmCleanup?: boolean }) => {
       const { activeMode } = useProcessingModeStore.getState();
+      const shouldPrewarmCleanup =
+        options?.prewarmCleanup === true && AppState.currentState === 'active';
+      const runCleanupPrewarm = () => {
+        if (shouldPrewarmCleanup && AppState.currentState === 'active') {
+          prewarmLocalCleanup({ context: 'keyboard' }).catch(() => undefined);
+        }
+      };
       if (activeMode === 'private') {
-        TranscriptionService.prepareLocal(getPreferredTranscriptionLanguage()).catch((error) => {
-          if (__DEV__) {
-            console.warn('[keyboard-handoff] local model warm-up failed', error);
-          }
-        });
+        TranscriptionService.prepareLocal(getPreferredTranscriptionLanguage())
+          .catch((error) => {
+            if (__DEV__) {
+              console.warn('[keyboard-handoff] local model warm-up failed', error);
+            }
+          })
+          .finally(runCleanupPrewarm);
+        return;
       }
-      prewarmLocalCleanup({ context: 'keyboard' }).catch(() => undefined);
+      runCleanupPrewarm();
     };
 
     const markTiming = (name: string) => {
@@ -742,7 +752,9 @@ export function useKeyboardHandoff(
       }
       clearPendingTranscriptState();
       setKeyboardStatus('recording');
-      prepareLocalModelIfNeeded();
+      prepareLocalModelIfNeeded({
+        prewarmCleanup: selfHosted && intent !== 'agent-recording' && !agentJob,
+      });
 
       const trimmedReturn = returnScheme?.trim();
       if (trimmedReturn) AppGroupStorage.setItem('keyboard_return_url', trimmedReturn);
@@ -1289,13 +1301,14 @@ export function useKeyboardHandoff(
     const bgStartedSub = addBackgroundRecordingStartedListener(() => {
       const bgJobId = readActiveJobId();
       begin(bgJobId);
+      let bgAgentJob: KeyboardAgentJob | null = null;
       if (bgJobId) {
         captureDictationForJob(bgJobId);
         snapshotKeyboardTone(bgJobId);
         snapshotKeyboardTranslation(bgJobId, accountForJob());
         // Mirror the tone snapshot: capture a pending agent request for this
         // job. No-op (null) when none is pending; idempotent per jobId.
-        snapshotKeyboardAgentRequest(bgJobId);
+        bgAgentJob = snapshotKeyboardAgentRequest(bgJobId);
         try {
           if (!readKeyboardInferenceRoute(bgJobId)) snapshotKeyboardInferenceRoute(bgJobId);
         } catch {
@@ -1317,7 +1330,9 @@ export function useKeyboardHandoff(
       if (AppState.currentState === 'active') {
         LiveActivity.startSession();
       }
-      prepareLocalModelIfNeeded();
+      prepareLocalModelIfNeeded({
+        prewarmCleanup: AppState.currentState === 'active' && !bgAgentJob,
+      });
     });
 
     const statusSub = addKeyboardStatusChangedListener((event) => {

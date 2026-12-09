@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from 'react';
+import { Platform } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { SettingsRow, SettingsSection } from '@/components/ui/SettingsSection';
 import {
@@ -18,7 +19,11 @@ type Props = {
   picked: LocalCleanupOptionKey | undefined;
 };
 
-const automaticDescription = 'Uses OpenWhispr Text Edit when downloaded, else Apple Intelligence.';
+function automaticDescription(): string {
+  return Platform.OS === 'ios'
+    ? 'Uses OpenWhispr Text Edit when downloaded, else Apple Intelligence.'
+    : 'Uses the best downloaded OpenWhispr Text Edit model for this device.';
+}
 
 function radio(selected: boolean): { icon: string; mdIcon: 'CircleCheck' | 'Circle' } {
   return selected
@@ -31,10 +36,12 @@ function cleanupModelInUse(availability: LocalCleanupAvailability): string {
   if (choice.engine === 'openwhispr-gguf') {
     return `Using ${LOCAL_CLEANUP_MODEL_TITLES[choice.modelId]}.`;
   }
-  if (choice.engine === 'apple-fm') {
+  if (Platform.OS === 'ios' && choice.engine === 'apple-fm') {
     return 'Using Apple Intelligence.';
   }
-  return 'Download a model or enable Apple Intelligence.';
+  return Platform.OS === 'ios'
+    ? 'Download a model or enable Apple Intelligence.'
+    : 'Download a model to enable on-device cleanup.';
 }
 
 export function OnDeviceCleanupModelSection({ picked }: Props): React.JSX.Element | null {
@@ -61,12 +68,14 @@ export function OnDeviceCleanupModelSection({ picked }: Props): React.JSX.Elemen
   );
 
   if (!availability) return null;
+  const isIOS = Platform.OS === 'ios';
   const catalog = getLocalCleanupCatalog(availability);
   const usable = (key: LocalCleanupOptionKey): boolean =>
     key === 'apple-fm'
-      ? availability.appleFmReady
+      ? isIOS && availability.appleFmReady
       : availability.llamaSupported && !!availability.downloaded[key];
   const effectivePick = picked && usable(picked) ? picked : undefined;
+  const autoDesc = automaticDescription();
 
   return (
     <SettingsSection title="On-Device Cleanup Model">
@@ -74,11 +83,7 @@ export function OnDeviceCleanupModelSection({ picked }: Props): React.JSX.Elemen
         {...radio(!effectivePick)}
         iconStyle="line"
         title="Automatic"
-        description={
-          effectivePick
-            ? automaticDescription
-            : `${automaticDescription} ${cleanupModelInUse(availability)}`
-        }
+        description={effectivePick ? autoDesc : `${autoDesc} ${cleanupModelInUse(availability)}`}
         selected={!effectivePick}
         showChevron={false}
         onPress={() => pickLocalModel('cleanup', undefined)}
@@ -112,21 +117,23 @@ export function OnDeviceCleanupModelSection({ picked }: Props): React.JSX.Elemen
           />
         ),
       )}
-      <SettingsRow
-        {...radio(effectivePick === 'apple-fm')}
-        iconStyle="line"
-        title="Apple Intelligence"
-        description={
-          availability.appleFmReady
-            ? 'Built into iOS · No download required'
-            : getLocalReasoningUnavailableMessage(appleReadiness ?? undefined)
-        }
-        selected={effectivePick === 'apple-fm'}
-        showChevron={false}
-        onPress={
-          availability.appleFmReady ? () => pickLocalModel('cleanup', 'apple-fm') : undefined
-        }
-      />
+      {isIOS ? (
+        <SettingsRow
+          {...radio(effectivePick === 'apple-fm')}
+          iconStyle="line"
+          title="Apple Intelligence"
+          description={
+            availability.appleFmReady
+              ? 'Built into iOS · No download required'
+              : getLocalReasoningUnavailableMessage(appleReadiness ?? undefined)
+          }
+          selected={effectivePick === 'apple-fm'}
+          showChevron={false}
+          onPress={
+            availability.appleFmReady ? () => pickLocalModel('cleanup', 'apple-fm') : undefined
+          }
+        />
+      ) : null}
       {availability.llamaSupported ? (
         <SettingsRow
           icon="externaldrive"

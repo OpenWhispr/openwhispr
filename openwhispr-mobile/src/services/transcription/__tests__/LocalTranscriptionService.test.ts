@@ -243,6 +243,47 @@ describe('LocalTranscriptionService', () => {
       engine: 'whisper',
       label: 'Whisper base',
     });
+
+    mockParakeet.isAvailable.mockReturnValue(false);
+    mockCohere.isAvailable.mockReturnValue(false);
+    setLanguages(['en']);
+    expect(LocalTranscriptionService.preferredEngineDescriptor()).toEqual({
+      engine: 'whisper',
+      label: 'Whisper base',
+    });
+    setLanguages(['ja']);
+    expect(LocalTranscriptionService.preferredEngineDescriptor()).toEqual({
+      engine: 'whisper',
+      label: 'Whisper base',
+    });
+  });
+
+  it('routes wordTimestamps transcription away from Cohere to Whisper', async () => {
+    setLanguages(['ja']);
+    const response = await LocalTranscriptionService.transcribe('file://meeting.wav', {
+      language: 'ja',
+      wordTimestamps: true,
+    });
+    expect(mockCohere.transcribe).not.toHaveBeenCalled();
+    expect(mockWhisper.transcribe).toHaveBeenCalledWith('file://meeting.wav', {
+      modelName: 'base',
+      language: 'ja',
+      wordTimestamps: true,
+      prompt: undefined,
+    });
+    expect(response.endpoint).toBe('whisper-base');
+  });
+
+  it('reports not ready for meetings when only Cohere is downloaded', async () => {
+    setLanguages(['ja']);
+    mockParakeet.isModelDownloaded.mockResolvedValue(false);
+    mockWhisper.getAvailableModels.mockResolvedValue([]);
+    mockCohere.isModelDownloaded.mockResolvedValue(true);
+
+    await expect(LocalTranscriptionService.isReadyForLanguage()).resolves.toBe(true);
+    await expect(
+      LocalTranscriptionService.isReadyForLanguage({ requireWordTimestamps: true }),
+    ).resolves.toBe(false);
   });
 
   it('cancelTranscription fans out to all local engines', async () => {

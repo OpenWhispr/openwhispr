@@ -76,8 +76,15 @@ const BUILD_PHASE_ISA = {
 // so this local package reference points to the same `.vendor/FluidAudio` path in ios/.
 const FLUIDAUDIO = {
   relativePath: VENDOR_RELATIVE_PATH,
+  legacyRepositoryUrlPattern: /FluidInference\/FluidAudio(?:\.git)?$/i,
   product: 'FluidAudio',
 };
+const LEGACY_DERIVED_DATA_SETTING_KEYS = [
+  'PROJECT_DERIVED_DATA_DIR',
+  'BUILD_ROOT_TO_DERIVED_DATA_SUFFIX_archive',
+  'BUILD_ROOT_TO_DERIVED_DATA_SUFFIX_install',
+];
+const LEGACY_FLUIDAUDIO_CHECKOUT_FRAGMENT = 'SourcePackages/checkouts/FluidAudio';
 const FLUIDAUDIO_SOURCES = `\${PROJECT_DIR}/${VENDOR_RELATIVE_PATH}/Sources`;
 // FluidAudio's module built for the app sits in the same products folder, but its two C
 // helper modules aren't on the keyboard's search path without these maps.
@@ -453,9 +460,100 @@ function addReference(list, value, comment) {
   }
 }
 
+function removeLegacyFluidAudio(xcodeProject, targetUuid) {
+  const objects = xcodeProject.hash.project.objects;
+  const remotePackages = objects.XCRemoteSwiftPackageReference || {};
+  const remotePackageUuids = new Set(
+    Object.keys(remotePackages).filter(
+      (key) =>
+        !key.endsWith('_comment') &&
+        FLUIDAUDIO.legacyRepositoryUrlPattern.test(
+          String(unquote(remotePackages[key]?.repositoryURL) || ''),
+        ),
+    ),
+  );
+
+  if (remotePackageUuids.size > 0) {
+    for (const uuid of remotePackageUuids) {
+      delete remotePackages[uuid];
+      delete remotePackages[`${uuid}_comment`];
+    }
+
+    const project = xcodeProject.getFirstProject().firstProject;
+    if (Array.isArray(project.packageReferences)) {
+      project.packageReferences = project.packageReferences.filter(
+        (entry) => !remotePackageUuids.has(entry?.value),
+      );
+    }
+
+    const products = objects.XCSwiftPackageProductDependency || {};
+    const legacyProductUuids = new Set(
+      Object.keys(products).filter(
+        (key) => !key.endsWith('_comment') && remotePackageUuids.has(products[key]?.package),
+      ),
+    );
+
+    if (legacyProductUuids.size > 0) {
+      for (const uuid of legacyProductUuids) {
+        delete products[uuid];
+        delete products[`${uuid}_comment`];
+      }
+
+      const target = xcodeProject.pbxNativeTargetSection()?.[targetUuid];
+      if (Array.isArray(target?.packageProductDependencies)) {
+        target.packageProductDependencies = target.packageProductDependencies.filter(
+          (entry) => !legacyProductUuids.has(entry?.value),
+        );
+      }
+
+      const buildFiles = objects.PBXBuildFile || {};
+      const legacyBuildFileUuids = new Set(
+        Object.keys(buildFiles).filter(
+          (key) => !key.endsWith('_comment') && legacyProductUuids.has(buildFiles[key]?.productRef),
+        ),
+      );
+
+      if (legacyBuildFileUuids.size > 0) {
+        for (const uuid of legacyBuildFileUuids) {
+          delete buildFiles[uuid];
+          delete buildFiles[`${uuid}_comment`];
+        }
+
+        const frameworksPhases = objects.PBXFrameworksBuildPhase || {};
+        for (const [phaseUuid, phase] of Object.entries(frameworksPhases)) {
+          if (phaseUuid.endsWith('_comment') || !Array.isArray(phase?.files)) {
+            continue;
+          }
+          phase.files = phase.files.filter((entry) => !legacyBuildFileUuids.has(entry?.value));
+        }
+      }
+    }
+  }
+
+  const configurations = xcodeProject.pbxXCBuildConfigurationSection();
+  for (const configId of getBuildConfigurationIdsForTarget(xcodeProject, targetUuid)) {
+    const settings = configurations?.[configId]?.buildSettings;
+    if (!settings) {
+      continue;
+    }
+    for (const key of LEGACY_DERIVED_DATA_SETTING_KEYS) {
+      delete settings[key];
+    }
+    for (const key of ['SWIFT_INCLUDE_PATHS', 'OTHER_SWIFT_FLAGS']) {
+      if (
+        typeof settings[key] === 'string' &&
+        settings[key].includes(LEGACY_FLUIDAUDIO_CHECKOUT_FRAGMENT)
+      ) {
+        delete settings[key];
+      }
+    }
+  }
+}
+
 // One local package reference on the project, one product dependency on the keyboard target and
 // one Frameworks build file for it, reused on every later prebuild.
 function linkFluidAudio(xcodeProject, targetUuid) {
+  removeLegacyFluidAudio(xcodeProject, targetUuid);
   const project = xcodeProject.getFirstProject().firstProject;
   const packageUuid =
     findObjectUuid(

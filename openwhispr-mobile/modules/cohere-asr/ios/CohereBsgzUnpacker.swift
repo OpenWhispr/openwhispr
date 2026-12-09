@@ -64,6 +64,10 @@ enum CohereBsgzUnpacker {
 
   /// Reverses the 4-plane byte shuffle used by `byte-shuffle-gzip-v1` on one block.
   static func unshuffle4Bytes(_ input: UnsafeBufferPointer<UInt8>, into output: inout [UInt8]) {
+    guard !input.isEmpty else {
+      output = []
+      return
+    }
     let length = input.count
     if output.count != length {
       output = [UInt8](repeating: 0, count: length)
@@ -114,7 +118,7 @@ enum CohereBsgzUnpacker {
       withIntermediateDirectories: true
     )
 
-    let tmpURL = destURL.appendingPathExtension("unpacking")
+    let tmpURL = destURL.appendingPathExtension("unpacking-\(UUID().uuidString)")
     if fm.fileExists(atPath: tmpURL.path) {
       try fm.removeItem(at: tmpURL)
     }
@@ -154,6 +158,13 @@ enum CohereBsgzUnpacker {
     func flushBlock() throws {
       guard blockFill > 0 else { return }
       let count = blockFill
+      let count64 = UInt64(count)
+      if count64 > expectedRestoredBytes || totalRestored > expectedRestoredBytes - count64 {
+        throw UnpackError.sizeMismatch(
+          expected: expectedRestoredBytes,
+          actual: totalRestored.addingReportingOverflow(count64).partialValue
+        )
+      }
       blockBuffer.withUnsafeBufferPointer { raw in
         let slice = UnsafeBufferPointer(start: raw.baseAddress, count: count)
         unshuffle4Bytes(slice, into: &unshuffled)
@@ -161,8 +172,31 @@ enum CohereBsgzUnpacker {
       let data = Data(bytes: unshuffled, count: count)
       try outHandle.write(contentsOf: data)
       restoredHasher.update(data: data)
-      totalRestored += UInt64(count)
+      totalRestored += count64
       blockFill = 0
+    }
+
+    func consumeProduced(_ produced: Int) throws {
+      let pending = UInt64(blockFill) + UInt64(produced)
+      if pending > expectedRestoredBytes || totalRestored > expectedRestoredBytes - pending {
+        throw UnpackError.sizeMismatch(
+          expected: expectedRestoredBytes,
+          actual: totalRestored.addingReportingOverflow(pending).partialValue
+        )
+      }
+      var offset = 0
+      while offset < produced {
+        let take = min(produced - offset, storageBlockBytes - blockFill)
+        blockBuffer.replaceSubrange(
+          blockFill..<(blockFill + take),
+          with: inflateOut[offset..<(offset + take)]
+        )
+        blockFill += take
+        offset += take
+        if blockFill == storageBlockBytes {
+          try flushBlock()
+        }
+      }
     }
 
     var streamDone = false
@@ -175,7 +209,7 @@ enum CohereBsgzUnpacker {
         stream.next_in = UnsafeMutablePointer(mutating: baseIn)
         stream.avail_in = uInt(chunk.count)
 
-        while stream.avail_in > 0 && !streamDone {
+        while !streamDone && (stream.avail_in > 0 || stream.avail_out == 0) {
           let status: Int32 = inflateOut.withUnsafeMutableBytes { rawOut in
             let baseOut = rawOut.bindMemory(to: Bytef.self).baseAddress!
             stream.next_out = baseOut
@@ -185,27 +219,41 @@ enum CohereBsgzUnpacker {
 
           let produced = ioChunkSize - Int(stream.avail_out)
           if produced > 0 {
-            var offset = 0
-            while offset < produced {
-              let take = min(produced - offset, storageBlockBytes - blockFill)
-              blockBuffer.replaceSubrange(
-                blockFill..<(blockFill + take),
-                with: inflateOut[offset..<(offset + take)]
-              )
-              blockFill += take
-              offset += take
-              if blockFill == storageBlockBytes {
-                try flushBlock()
-              }
-            }
+            try consumeProduced(produced)
           }
 
           if status == Z_STREAM_END {
             streamDone = true
+          } else if status == Z_BUF_ERROR && produced == 0 {
+            break
           } else if status != Z_OK && status != Z_BUF_ERROR {
             throw UnpackError.inflateFailed(status)
           }
         }
+      }
+    }
+
+    while !streamDone {
+      stream.next_in = nil
+      stream.avail_in = 0
+      let status: Int32 = inflateOut.withUnsafeMutableBytes { rawOut in
+        let baseOut = rawOut.bindMemory(to: Bytef.self).baseAddress!
+        stream.next_out = baseOut
+        stream.avail_out = uInt(ioChunkSize)
+        return inflate(&stream, Z_FINISH)
+      }
+
+      let produced = ioChunkSize - Int(stream.avail_out)
+      if produced > 0 {
+        try consumeProduced(produced)
+      }
+
+      if status == Z_STREAM_END {
+        streamDone = true
+      } else if status == Z_BUF_ERROR && produced == 0 {
+        break
+      } else if status != Z_OK && status != Z_BUF_ERROR {
+        throw UnpackError.inflateFailed(status)
       }
     }
 

@@ -17,7 +17,7 @@ export type KeyboardDirectDisabledReason =
   | 'custom_prompt'
   | 'policy'
   | 'word_limit'
-  // Local Mode resolves to Whisper, which the keyboard can't run.
+  // Local Mode resolves to Whisper or Cohere, which the keyboard can't run.
   | 'local_engine_unsupported'
   // Local Mode with no model installed.
   | 'local_model_missing';
@@ -75,7 +75,7 @@ export interface KeyboardDirectInputs {
   snippets: { trigger: string; replacement: string }[];
   /** The on-device engine a Local Mode dictation resolves to; null until it has been read. */
   localEngine: LocalEngineChoice | null;
-  /** The single selected language for Parakeet's decoder hint; null for none or several. */
+  /** The single selected language for Ribbon 1 / Parakeet's decoder hint; null for none or several. */
   localLanguageHint: string | null;
   /** `isTranslationApplicable` for the dictation route, as the keyboard's Translate menu sees it. */
   translationApplies: boolean;
@@ -156,7 +156,7 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
     local:
       enabled && local && engine?.engine === 'parakeet'
         ? {
-            model: localModelKeyForParakeetVersion(engine.version) as KeyboardLocalModel,
+            model: localModelKeyForParakeetVersion(engine.version),
             languageHint: inputs.localLanguageHint,
           }
         : null,
@@ -165,7 +165,7 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
     apiBaseUrl: inputs.apiBaseUrl,
     appVersion: inputs.appVersion,
     language: inputs.language,
-    // The keyboard keeps a local take's raw Parakeet text: it never runs cleanup there.
+    // The keyboard keeps a local take's raw on-device transcript: it never runs cleanup there.
     cleanup: {
       enabled: local ? false : inputs.cleanupEnabled,
       language: inputs.language,

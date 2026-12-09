@@ -96,6 +96,22 @@ enum SharedSpeechModels {
     }
   }
 
+  static func cleanupModelsDirectory() throws -> URL {
+    let fm = FileManager.default
+    let appSupport = try fm.url(
+      for: .applicationSupportDirectory,
+      in: .userDomainMask,
+      appropriateFor: nil,
+      create: true
+    )
+    var dir = appSupport.appendingPathComponent("CleanupModels", isDirectory: true)
+    if !fm.fileExists(atPath: dir.path) {
+      try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+    excludeFromBackup(&dir)
+    return dir
+  }
+
   // MARK: - Helpers
 
   private static func staging(of directory: URL) -> URL {

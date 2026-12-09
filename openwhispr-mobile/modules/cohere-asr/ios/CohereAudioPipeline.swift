@@ -65,22 +65,32 @@ enum CohereAudioPipeline {
       )
     }
 
+    let readChunkFrames: AVAudioFrameCount = 16_384
+
     // Fast path: already 16 kHz mono Float32.
     if inputFormat.sampleRate == targetSampleRate && inputFormat.channelCount == 1
       && inputFormat.commonFormat == .pcmFormatFloat32
     {
-      let frameCount = AVAudioFrameCount(file.length)
-      guard frameCount > 0 else { return ([], durationSeconds) }
-      guard let buffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: frameCount) else {
+      guard file.length > 0 else { return ([], durationSeconds) }
+      guard let buffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: readChunkFrames)
+      else {
         throw NSError(
           domain: "CohereASR", code: 11,
           userInfo: [NSLocalizedDescriptionKey: "Failed to allocate audio buffer"]
         )
       }
-      try file.read(into: buffer)
-      let count = Int(buffer.frameLength)
-      let ptr = buffer.floatChannelData![0]
-      return (Array(UnsafeBufferPointer(start: ptr, count: count)), durationSeconds)
+      var samples: [Float] = []
+      samples.reserveCapacity(Int(file.length))
+      while file.framePosition < file.length {
+        buffer.frameLength = 0
+        try file.read(into: buffer)
+        let count = Int(buffer.frameLength)
+        if count == 0 { break }
+        if let ptr = buffer.floatChannelData?[0] {
+          samples.append(contentsOf: UnsafeBufferPointer(start: ptr, count: count))
+        }
+      }
+      return (samples, durationSeconds)
     }
 
     guard let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
@@ -90,7 +100,6 @@ enum CohereAudioPipeline {
       )
     }
 
-    let readChunkFrames: AVAudioFrameCount = 16_384
     guard let inputBuffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: readChunkFrames)
     else {
       throw NSError(
@@ -110,17 +119,21 @@ enum CohereAudioPipeline {
     }
 
     var samples: [Float] = []
-    samples.reserveCapacity(Int(ceil(Double(file.length) * ratio)))
+    samples.reserveCapacity(max(0, Int(ceil(Double(file.length) * ratio))))
     var eof = false
+    var readError: Error?
 
     while true {
+      outputBuffer.frameLength = outputBuffer.frameCapacity
       var convertError: NSError?
       let status = converter.convert(to: outputBuffer, error: &convertError) { _, outStatus in
-        if eof {
+        if eof || file.framePosition >= file.length {
+          eof = true
           outStatus.pointee = .endOfStream
           return nil
         }
         do {
+          inputBuffer.frameLength = 0
           try file.read(into: inputBuffer)
           if inputBuffer.frameLength == 0 {
             eof = true
@@ -130,20 +143,30 @@ enum CohereAudioPipeline {
           outStatus.pointee = .haveData
           return inputBuffer
         } catch {
+          readError = error
           eof = true
           outStatus.pointee = .endOfStream
           return nil
         }
       }
 
+      if let readError {
+        throw readError
+      }
       if let convertError {
         throw convertError
+      }
+      if status == .error {
+        throw NSError(
+          domain: "CohereASR", code: 14,
+          userInfo: [NSLocalizedDescriptionKey: "Audio resampling failed"]
+        )
       }
       let produced = Int(outputBuffer.frameLength)
       if produced > 0, let channel = outputBuffer.floatChannelData?[0] {
         samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: produced))
       }
-      if status == .endOfStream || status == .error {
+      if status == .endOfStream || (status == .inputRanDry && eof && produced == 0) {
         break
       }
     }
@@ -158,21 +181,22 @@ enum CohereAudioPipeline {
     searchSamples: Int = 80_000,
     windowSamples: Int = 1_600
   ) -> [ArraySlice<Float>] {
-    if samples.count <= maxChunk {
+    let safeMaxChunk = max(1, maxChunk)
+    if samples.count <= safeMaxChunk {
       return [samples[...]]
     }
 
-    let clampedSearch = min(searchSamples, maxChunk - 1)
+    let clampedSearch = max(0, min(searchSamples, safeMaxChunk - 1))
     let clampedWindow = max(1, windowSamples)
     var chunks: [ArraySlice<Float>] = []
     var offset = 0
 
     while offset < samples.count {
-      if samples.count - offset <= maxChunk {
+      if samples.count - offset <= safeMaxChunk {
         chunks.append(samples[offset..<samples.count])
         break
       }
-      let limit = offset + maxChunk
+      let limit = offset + safeMaxChunk
       let searchStart = max(offset + clampedWindow, limit - clampedSearch)
       var bestCut = limit
       var bestEnergy = Float.infinity
@@ -211,6 +235,12 @@ enum CohereAudioPipeline {
     let nBins = fftBins
     let preemph = config.preemphasisValue
 
+    guard winSize > 0, hopSize > 0, nMels > 0 else {
+      return FeaturesResult(
+        features: [], mask: [], totalFrames: 0, validFrames: 0, nMels: max(0, nMels)
+      )
+    }
+
     let sampleCount = samples.count
     let validFrames = sampleCount / hopSize
     let totalFrames = validFrames + 1
@@ -219,7 +249,7 @@ enum CohereAudioPipeline {
 
     guard validFrames > 0, frontendFloat32.count >= winSize + nMels * nBins else {
       return FeaturesResult(
-        features: features, mask: mask, totalFrames: totalFrames, validFrames: validFrames, nMels: nMels
+        features: features, mask: mask, totalFrames: totalFrames, validFrames: 0, nMels: nMels
       )
     }
 
@@ -308,23 +338,24 @@ enum CohereAudioPipeline {
       }
     }
 
-    // Per-bin sample mean/std normalization across valid frames.
+    // Per-bin sample mean/std normalization across valid frames (Double accumulation for parity).
+    let invValidFrames = 1.0 / Double(validFrames)
     for m in 0..<nMels {
-      var mean: Float = 0
+      var mean = 0.0
       for f in 0..<validFrames {
-        mean += features[f * nMels + m]
+        mean += Double(features[f * nMels + m])
       }
-      mean /= Float(validFrames)
+      mean *= invValidFrames
 
-      var varSum: Float = 0
+      var varSum = 0.0
       for f in 0..<validFrames {
-        let diff = features[f * nMels + m] - mean
+        let diff = Double(features[f * nMels + m]) - mean
         varSum += diff * diff
       }
-      let std: Float = validFrames > 1 ? sqrtf(varSum / Float(validFrames - 1)) : 0
-      let denom = std + stdEpsilon
+      let std = validFrames > 1 ? sqrt(varSum / Double(validFrames - 1)) : 0.0
+      let denom = std + Double(stdEpsilon)
       for f in 0..<validFrames {
-        features[f * nMels + m] = (features[f * nMels + m] - mean) / denom
+        features[f * nMels + m] = Float((Double(features[f * nMels + m]) - mean) / denom)
       }
     }
 
@@ -439,7 +470,9 @@ enum CohereAudioPipeline {
       guard piece.count == 6, piece.hasPrefix("<0x"), piece.hasSuffix(">") else { return nil }
       let start = piece.index(piece.startIndex, offsetBy: 3)
       let end = piece.index(piece.endIndex, offsetBy: -1)
-      return UInt8(piece[start..<end], radix: 16)
+      let hex = piece[start..<end]
+      guard hex.allSatisfy(\.isHexDigit) else { return nil }
+      return UInt8(hex, radix: 16)
     }
   }
 }

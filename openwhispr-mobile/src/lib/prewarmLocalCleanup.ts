@@ -1,6 +1,6 @@
 import { cloudAccessFor, workflowSelection } from '@/lib/aiWorkflows';
 import { getDictationAgentName } from '@/lib/dictationAgent';
-import { isLocalCleanupOptionKey } from '@/lib/localCleanupCatalog';
+import { capDictionaryForLocalGguf, isLocalCleanupOptionKey } from '@/lib/localCleanupCatalog';
 import type { InferenceRoute, InferenceSelection } from '@/lib/mobileProviders';
 import { splitLlmDictionary } from '@/lib/snippets';
 import { buildTunedCleanupPrompt } from '@/services/reasoning/buildProviderPrompt';
@@ -57,10 +57,9 @@ export async function prewarmLocalCleanup(
     require('@/store/useCustomPromptsStore') as typeof import('@/store/useCustomPromptsStore');
 
   const isDictation = options.context === 'keyboard' || options.context === 'recording';
-  const preferred = cfg?.preferredLanguage;
-  const lang = preferred && preferred !== 'auto' ? preferred : undefined;
+  const lang = cfg?.preferredLanguage || 'auto';
   const hintTiers = buildDictationHintTiers(options.includeSnippetTriggers ?? isDictation);
-  const { personal, shared } = splitLlmDictionary(hintTiers);
+  const { personal, shared } = capDictionaryForLocalGguf(splitLlmDictionary(hintTiers));
   const agentName = isDictation
     ? getDictationAgentName(cfg ?? { defaultMode: activeMode })
     : undefined;

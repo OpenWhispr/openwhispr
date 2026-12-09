@@ -63,6 +63,7 @@ import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
 import { type ModeSwitchResult, switchWorkflowMode } from '@/lib/workflowModeSwitch';
 import { getPrivateModeReadiness } from '@/lib/privateMode';
 import {
+  canRunLocalReasoning,
   getLocalReasoningLanguageNote,
   getLocalReasoningReadiness,
   getLocalReasoningUnavailableMessage,
@@ -354,19 +355,22 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
     };
   }, [speechScope]);
   const cleanupHasLocalGguf = scope === 'cleanup' && LocalCleanupModelService.isAvailable();
+  const appleIntelligenceEligible = canRunLocalReasoning(appleIntelligence);
+  const pollAppleIntelligence = !speechScope && (!cleanupHasLocalGguf || appleIntelligenceEligible);
   const onDeviceUnsupported =
     !cleanupHasLocalGguf && isLocalReasoningUnsupported(appleIntelligence)
       ? getLocalReasoningUnavailableMessage(appleIntelligence ?? undefined)
       : null;
-  const onDeviceStatus =
-    appleIntelligence?.status === 'unsupportedLanguage'
+  const onDeviceStatus = cleanupHasLocalGguf
+    ? undefined
+    : appleIntelligence?.status === 'unsupportedLanguage'
       ? getLocalReasoningLanguageNote(appleIntelligence)
       : appleIntelligence && APPLE_INTELLIGENCE_STATUSES[appleIntelligence.status];
   // Nothing is shown as picked when the On-Device text workflow can never run on this iPhone.
   const pickedMode =
     !speechScope && onDeviceUnsupported && selection.mode === 'local' ? null : selection.mode;
   const modeNote =
-    (onDeviceWanted && !speechScope
+    (onDeviceWanted && !speechScope && !cleanupHasLocalGguf
       ? 'Switches to On-Device once Apple Intelligence is ready, while this page stays open.'
       : undefined) ??
     (scope === 'cleanup' && selection.mode === 'local' && onDeviceUnsupported
@@ -481,12 +485,16 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
         if (speechScope) {
           ready = (await getPrivateModeReadiness()).status === 'ready';
         } else if (cleanupHasLocalGguf) {
-          const [downloaded, readiness] = await Promise.all([
-            LocalCleanupModelService.getDownloadedMap(),
-            getLocalReasoningReadiness({ refresh: true }),
-          ]);
-          if (!cancelled) setAppleIntelligence(readiness);
-          ready = Object.values(downloaded).some(Boolean) || readiness.status === 'ready';
+          const downloaded = await LocalCleanupModelService.getDownloadedMap();
+          if (Object.values(downloaded).some(Boolean)) {
+            ready = true;
+          } else if (pollAppleIntelligence) {
+            const readiness = await getLocalReasoningReadiness({ refresh: true });
+            if (!cancelled) setAppleIntelligence(readiness);
+            ready = readiness.status === 'ready';
+          } else {
+            ready = false;
+          }
         } else {
           const readiness = await getLocalReasoningReadiness({ refresh: true });
           if (!cancelled) setAppleIntelligence(readiness);
@@ -510,7 +518,7 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
         finishWhenReady().catch(() => undefined);
       };
       check();
-      if (speechScope) {
+      if (!pollAppleIntelligence) {
         return (): void => {
           cancelled = true;
         };
@@ -524,7 +532,7 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
         appStateSubscription.remove();
         clearInterval(poll);
       };
-    }, [onDeviceWanted, scope, speechScope, showToast]),
+    }, [cleanupHasLocalGguf, onDeviceWanted, pollAppleIntelligence, scope, speechScope, showToast]),
   );
 
   async function chooseMode(mode: InferenceMode): Promise<void> {

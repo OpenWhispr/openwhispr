@@ -1,6 +1,7 @@
 import { resolveMobileInferenceRoute } from '@/lib/mobileProviders';
 import { ReasoningService } from '@/services/reasoning/ReasoningService';
 import {
+  capDictionaryForLocalGguf,
   isLocalCleanupOptionKey,
   LOCAL_CLEANUP_MODEL_SPECS,
   type LocalCleanupOptionKey,
@@ -24,12 +25,12 @@ import { getDictationAgentName } from './dictationAgent';
 import { buildDictationHintTiers } from './dictationHints';
 import { splitLlmDictionary, type LlmDictionary } from './snippets';
 import { fitDictionaryOnDevice } from './onDeviceDictionary';
+import { CleanupOutputInvalidError } from './cleanupOutput';
 import { buildProviderPrompt } from '@/services/reasoning/buildProviderPrompt';
 import {
   LOCAL_CLEANUP_MAX_TRANSCRIPT_TOKENS,
   countLocalReasoningTokens,
   estimateLocalTokens,
-  getLocalReasoningReadiness,
   getLocalReasoningUnavailableMessage,
   LocalReasoningError,
   UNSUPPORTED_LANGUAGE_MESSAGE,
@@ -117,9 +118,12 @@ async function prepareLocalRun(
 
   if (choice.engine === 'openwhispr-gguf') {
     // OpenWhispr Text Edit chunks long transcripts in 600-word parts; scale timeout generously
-    // so both Metal GPU and background CPU fallback complete without false timeouts.
-    const words = text.trim().split(/\s+/u).filter(Boolean).length;
-    const timeoutMs = Math.max(CLEANUP_TIMEOUT_MS, 10_000 + (words / 10) * 1000);
+    // using both word count and character length so unspaced CJK/Thai dictations and background
+    // CPU fallback complete without false timeouts.
+    const trimmed = text.trim();
+    const words = trimmed.split(/\s+/u).filter(Boolean).length;
+    const effectiveUnits = Math.max(words, Math.ceil(trimmed.length / 4));
+    const timeoutMs = Math.max(CLEANUP_TIMEOUT_MS, 10_000 + (effectiveUnits / 10) * 1000);
     return { engine: 'openwhispr-gguf', timeoutMs };
   }
 
@@ -139,9 +143,9 @@ async function prepareLocalRun(
   return { skipReason: getLocalReasoningUnavailableMessage(appleReadiness) };
 }
 
-// Apple Intelligence's common failures say what happened. The only signal a cleanup run gets is
-// its timeout, so a cancelled one took too long.
-function cleanupFailureReason(error: unknown): string {
+// Apple Intelligence and local cleanup failures say what happened. The only signal a cleanup run
+// gets is its timeout, so a cancelled one took too long.
+function cleanupFailureReason(error: unknown, isLocal: boolean): string {
   if (error instanceof LocalReasoningError) {
     if (error.code === 'APPLE_LLM_CANCELLED') return 'Apple Intelligence took too long.';
     if (error.code === 'APPLE_LLM_RATE_LIMITED') return 'Apple Intelligence was busy.';
@@ -149,6 +153,21 @@ function cleanupFailureReason(error: unknown): string {
     if (error.code === 'LOCAL_CONTEXT_LIMIT' || error.code === 'APPLE_LLM_CONTEXT_LIMIT') {
       return TOO_LONG_FOR_ON_DEVICE;
     }
+  }
+  if (error instanceof CleanupOutputInvalidError) {
+    if (error.reason === 'empty_output') return 'Cleanup returned no text.';
+    if (error.reason === 'duplicated_transcript') return 'AI cleanup repeated the transcript.';
+    return 'AI cleanup returned far more text than was dictated.';
+  }
+  if (isLocal && error instanceof Error && error.name === 'AbortError') {
+    return 'On-device cleanup took too long.';
+  }
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? (error as { code?: unknown }).code
+      : undefined;
+  if (code === 'OUTPUT_TRUNCATED') {
+    return 'On-device cleanup output was truncated.';
   }
   return 'Cleanup failed.';
 }
@@ -257,6 +276,7 @@ export async function cleanupTranscript(
     }
     if (localRun.engine === 'openwhispr-gguf') {
       timeoutMs = localRun.timeoutMs;
+      dictionary = capDictionaryForLocalGguf(dictionary);
     } else {
       timeoutMs = localCleanupTimeoutMs(localRun.tokens);
       // Built as ReasoningService builds the on-device cleanup prompt.
@@ -275,6 +295,7 @@ export async function cleanupTranscript(
   try {
     const startedAt = Date.now();
     let retryCount = 0;
+    const retryStrategy = createApiRetryStrategy();
     const result = await withRetry(
       async () => {
         const { signal, cancel } = createTimeoutSignal(timeoutMs);
@@ -285,9 +306,22 @@ export async function cleanupTranscript(
         }
       },
       {
-        ...createApiRetryStrategy(),
+        ...retryStrategy,
         maxRetries: CLEANUP_MAX_RETRIES,
         initialDelay: CLEANUP_INITIAL_RETRY_DELAY_MS,
+        shouldRetry: (error) => {
+          if (error instanceof CleanupOutputInvalidError) return false;
+          if (error instanceof Error && error.name === 'AbortError') return false;
+          if (
+            typeof error === 'object' &&
+            error !== null &&
+            'code' in error &&
+            (error as { code?: unknown }).code === 'OUTPUT_TRUNCATED'
+          ) {
+            return false;
+          }
+          return retryStrategy.shouldRetry?.(error) ?? true;
+        },
         onRetry: (attempt, error, delayMs) => {
           retryCount = attempt;
           if (__DEV__) {
@@ -315,7 +349,9 @@ export async function cleanupTranscript(
     }
     return result.text;
   } catch (err) {
-    options.onSkipped?.(`${cleanupFailureReason(err)} Your raw transcript is saved.`);
+    options.onSkipped?.(
+      `${cleanupFailureReason(err, inferenceRoute.mode === 'local')} Your raw transcript is saved.`,
+    );
     if (configuredRoute?.mode !== 'providers')
       console.warn('Reasoning failed after retries, using original transcription:', err);
     return rawText;

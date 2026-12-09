@@ -83,14 +83,10 @@ export function isLocalCleanupOptionKey(value: unknown): value is LocalCleanupOp
 }
 
 export function recommendedCleanupModelKey(totalMemoryBytes?: number | null): LocalCleanupModelKey {
-  if (
-    typeof totalMemoryBytes === 'number' &&
-    totalMemoryBytes > 0 &&
-    totalMemoryBytes < EIGHT_GB_DEVICE_THRESHOLD_BYTES
-  ) {
-    return 'openwhispr-text-edit-0.8b-v1-q8_0';
+  if (typeof totalMemoryBytes === 'number' && totalMemoryBytes >= EIGHT_GB_DEVICE_THRESHOLD_BYTES) {
+    return 'openwhispr-text-edit-2b-v1-q4_k_m';
   }
-  return 'openwhispr-text-edit-2b-v1-q4_k_m';
+  return 'openwhispr-text-edit-0.8b-v1-q8_0';
 }
 
 export interface LocalCleanupAvailability {
@@ -153,6 +149,44 @@ export function selectLocalCleanupEngine(
 export interface LocalCleanupCatalogEntry extends LocalCleanupModelSpec {
   recommended: boolean;
   downloaded: boolean;
+}
+
+export const MAX_GGUF_PERSONAL_WORDS = 100;
+export const MAX_GGUF_SHARED_WORDS = 50;
+export const MAX_GGUF_DICTIONARY_CHARS = 1600;
+
+/**
+ * Caps personal and shared dictionary hints for OpenWhispr Text Edit GGUF models so the system
+ * prompt, chunked transcript, and output budget stay comfortably within the 4,096-token context.
+ */
+export function capDictionaryForLocalGguf<T extends { personal: string[]; shared: string[] }>(
+  dictionary: T,
+): { personal: string[]; shared: string[] } {
+  const personal: string[] = [];
+  let chars = 0;
+  for (const word of dictionary.personal) {
+    const trimmed = word.trim();
+    if (!trimmed) continue;
+    const added = personal.length > 0 ? trimmed.length + 2 : trimmed.length;
+    if (personal.length >= MAX_GGUF_PERSONAL_WORDS || chars + added > MAX_GGUF_DICTIONARY_CHARS) {
+      break;
+    }
+    personal.push(word);
+    chars += added;
+  }
+
+  const shared: string[] = [];
+  for (const word of dictionary.shared) {
+    const trimmed = word.trim();
+    if (!trimmed) continue;
+    const added = trimmed.length + 3;
+    if (shared.length >= MAX_GGUF_SHARED_WORDS || chars + added > MAX_GGUF_DICTIONARY_CHARS) {
+      break;
+    }
+    shared.push(word);
+    chars += added;
+  }
+  return { personal, shared };
 }
 
 export function getLocalCleanupCatalog(

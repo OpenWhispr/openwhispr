@@ -1,10 +1,16 @@
+import { Platform } from 'react-native';
 import { create } from 'zustand';
 import * as FileSystem from 'expo-file-system/legacy';
-import { LocalWhisperService } from '../services/transcription/LocalWhisperService';
 import { LocalParakeetService } from '../services/transcription/LocalParakeetService';
 import { LocalCohereService } from '../services/transcription/LocalCohereService';
 import { LocalCleanupModelService } from '../services/reasoning/LocalCleanupModelService';
 import { LOCAL_MODEL_SIZE_BYTES, type LocalModelKey } from '../lib/localModelCatalog';
+
+function getLocalWhisperService(): typeof import('../services/transcription/LocalWhisperService').LocalWhisperService {
+  return (
+    require('../services/transcription/LocalWhisperService') as typeof import('../services/transcription/LocalWhisperService')
+  ).LocalWhisperService;
+}
 import {
   isLocalCleanupModelKey,
   LOCAL_CLEANUP_MODEL_SPECS,
@@ -56,6 +62,28 @@ const idleDownloads = (): Record<DownloadableModelKey, ModelDownloadEntry> => ({
 // Downloads leave ~20% of the model size as headroom so finishing one doesn't wedge the device
 // at 0 bytes free.
 const FREE_SPACE_HEADROOM = 0.2;
+// Ribbon 1 stages archive.zip before streaming extraction into its unpacked CoreML folder.
+const RIBBON_1_ZIP_BYTES = 556_001_729;
+// Cohere stages packed transfers alongside unpacked files until each asset finishes decompressing.
+const COHERE_UNPACK_HEADROOM_RATIO = 0.35;
+
+function requiredFreeBytes(
+  key: DownloadableModelKey,
+  nominalBytes: number,
+  stagedBytes: number,
+): number {
+  if (key === 'openwhispr-ribbon-1') {
+    return Math.max(RIBBON_1_ZIP_BYTES - stagedBytes, 0) + nominalBytes * (1 + FREE_SPACE_HEADROOM);
+  }
+  if (key === 'cohere-transcribe-2.0-nano') {
+    return Math.max(nominalBytes - stagedBytes, 0) + nominalBytes * COHERE_UNPACK_HEADROOM_RATIO;
+  }
+  return Math.max(nominalBytes - stagedBytes, 0) + nominalBytes * FREE_SPACE_HEADROOM;
+}
+
+function nativeRebuildCommand(): string {
+  return Platform.OS === 'ios' ? 'npx expo run:ios' : 'npx expo run:android';
+}
 
 export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
   const requestIds: Record<DownloadableModelKey, number> = {
@@ -118,8 +146,7 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
     stagedBytes: number,
     requestId: number,
   ): Promise<boolean> => {
-    const requiredBytes =
-      Math.max(nominalBytes - stagedBytes, 0) + nominalBytes * FREE_SPACE_HEADROOM;
+    const requiredBytes = requiredFreeBytes(key, nominalBytes, stagedBytes);
     const freeBytes = await FileSystem.getFreeDiskStorageAsync().catch(() => null);
     if (!isCurrentRequest(key, requestId)) return false;
     if (freeBytes !== null && freeBytes < requiredBytes) {
@@ -138,13 +165,13 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
   };
 
   const downloadWhisper = async (key: LocalModelKey, requestId: number): Promise<void> => {
+    const LocalWhisperService = getLocalWhisperService();
     if (!LocalWhisperService.isAvailable()) {
       patchEntry(
         key,
         {
           status: 'error',
-          error:
-            'Local Whisper is not available. Build the app with `npx expo run:ios` to enable Local Mode.',
+          error: `Local Whisper is not available. Build the app with \`${nativeRebuildCommand()}\` to enable Local Mode.`,
         },
         requestId,
       );
@@ -186,8 +213,10 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
       await LocalParakeetService.downloadModel(version, (progress) =>
         patchEntry(key, { progress }, requestId),
       );
+      if (!isCurrentRequest(key, requestId)) return;
       patchEntry(key, { status: 'preparing', progress: 1 }, requestId);
       await LocalParakeetService.prepare(version);
+      if (!isCurrentRequest(key, requestId)) return;
       markCompleted(key, requestId);
     } catch (error) {
       patchEntry(key, { status: 'error', error: (error as Error).message }, requestId);
@@ -217,8 +246,10 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
       await LocalCohereService.downloadModel((progress) =>
         patchEntry(key, { progress }, requestId),
       );
+      if (!isCurrentRequest(key, requestId)) return;
       patchEntry(key, { status: 'preparing', progress: 1 }, requestId);
       await LocalCohereService.prepare();
+      if (!isCurrentRequest(key, requestId)) return;
       markCompleted(key, requestId);
     } catch (error) {
       patchEntry(key, { status: 'error', error: (error as Error).message }, requestId);
@@ -231,8 +262,7 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
         key,
         {
           status: 'error',
-          error:
-            'On-device cleanup models need a native build. Run the app with `npx expo run:ios`.',
+          error: `On-device cleanup models need a native build. Run the app with \`${nativeRebuildCommand()}\`.`,
         },
         requestId,
       );
@@ -287,7 +317,7 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
         if (isLocalCleanupModelKey(key)) {
           await LocalCleanupModelService.cancelModelDownload(key);
         } else if (key === 'whisper-base') {
-          await LocalWhisperService.cancelModelDownload('base');
+          await getLocalWhisperService().cancelModelDownload('base');
         } else if (key === 'cohere-transcribe-2.0-nano') {
           await LocalCohereService.cancelModelDownload();
           if (status === 'preparing') {

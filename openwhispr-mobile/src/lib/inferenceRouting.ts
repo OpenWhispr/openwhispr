@@ -165,7 +165,15 @@ export function snapshotTextInference(
         result[errorKey] =
           `Complete ${scope} provider setup in AI Models. Your raw transcript is saved.`;
     } else {
-      result[routeKey] = { mode: selection?.mode ?? 'openwhispr', scope };
+      result[routeKey] = {
+        mode: selection?.mode ?? 'openwhispr',
+        scope,
+        ...(scope === 'cleanup' &&
+        selection?.mode === 'local' &&
+        isLocalCleanupOptionKey(selection.modelId)
+          ? { modelId: selection.modelId }
+          : {}),
+      };
     }
   }
   return result;

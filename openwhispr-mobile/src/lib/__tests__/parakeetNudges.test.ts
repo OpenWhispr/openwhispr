@@ -91,4 +91,66 @@ describe('getParakeetNudge', () => {
       getParakeetNudge(input({ languages: ['en', 'he'], deviceLanguages: ['en', 'he'] })),
     ).toEqual({ kind: 'pick-language' });
   });
+
+  it('recognizes regional English combinations when Parakeet v2 is installed', () => {
+    expect(
+      getParakeetNudge(
+        input({
+          languages: ['en-US', 'en-GB'],
+          availability: availability({ parakeetV2Downloaded: true }),
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it('still nudges for Cohere when Ribbon 1 is installed and user switches to CJK/Arabic/Vietnamese without Whisper', () => {
+    for (const code of ['ja', 'zh', 'ko', 'ar', 'vi']) {
+      expect(
+        getParakeetNudge(
+          input({
+            languages: [code],
+            availability: availability({
+              ribbon1Downloaded: true,
+              cohereSupported: true,
+              cohereNanoDownloaded: false,
+              whisperDownloaded: false,
+            }),
+            config: { parakeetUpgradeNudgeDismissedAt: '2026-01-01' },
+          }),
+        ),
+      ).toEqual({ kind: 'faster-model', suggestedLanguageCode: code });
+    }
+  });
+
+  it('honors dismissal for Cohere when Whisper already covers the selected language', () => {
+    expect(
+      getParakeetNudge(
+        input({
+          languages: ['ja'],
+          availability: availability({
+            ribbon1Downloaded: true,
+            cohereSupported: true,
+            cohereNanoDownloaded: false,
+            whisperDownloaded: true,
+          }),
+          config: { parakeetUpgradeNudgeDismissedAt: '2026-01-01' },
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it('still nudges for Ribbon 1 when only Parakeet v2 is installed and user switches to German without Whisper', () => {
+    expect(
+      getParakeetNudge(
+        input({
+          languages: ['de'],
+          availability: availability({
+            parakeetV2Downloaded: true,
+            whisperDownloaded: false,
+          }),
+          config: { parakeetUpgradeNudgeDismissedAt: '2026-01-01' },
+        }),
+      ),
+    ).toEqual({ kind: 'faster-model', suggestedLanguageCode: 'de' });
+  });
 });

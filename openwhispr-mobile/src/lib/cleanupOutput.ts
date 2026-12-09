@@ -4,10 +4,23 @@
 const cleanupLabel =
   /^(?:Cleaned transcript:|\*\*Cleaned transcript:\*\*|\*\*Cleaned transcript\*\*:)$/i;
 
-const wordSegmenter: Intl.Segmenter | null =
-  typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
-    ? new Intl.Segmenter('und', { granularity: 'word' })
-    : null;
+// CJK (Han, Hiragana, Katakana, Hangul) and Thai scripts where words are not reliably
+// space-delimited; tokenize per character when Intl.Segmenter is unavailable (Hermes).
+const UNSPACED_SCRIPT_CHAR_RE =
+  /[\u3040-\u30FF\u31F0-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\u0E00-\u0E7F]/u;
+
+let cachedSegmenterCtor: typeof Intl.Segmenter | undefined;
+let cachedWordSegmenter: Intl.Segmenter | null = null;
+
+function getWordSegmenter(): Intl.Segmenter | null {
+  const ctor = typeof Intl !== 'undefined' ? Intl.Segmenter : undefined;
+  if (typeof ctor !== 'function') return null;
+  if (ctor !== cachedSegmenterCtor) {
+    cachedSegmenterCtor = ctor;
+    cachedWordSegmenter = new ctor('und', { granularity: 'word' });
+  }
+  return cachedWordSegmenter;
+}
 
 function comparisonTokens(text: string): string[] {
   const normalized = text
@@ -15,16 +28,35 @@ function comparisonTokens(text: string): string[] {
     .toLowerCase()
     .replace(/['’]/gu, '')
     .replace(/\p{P}/gu, ' ');
-  if (wordSegmenter) {
-    return Array.from(wordSegmenter.segment(normalized))
+  const segmenter = getWordSegmenter();
+  if (segmenter) {
+    return Array.from(segmenter.segment(normalized))
       .filter((segment) => segment.isWordLike)
       .map((segment) => segment.segment);
   }
-  return normalized.split(/\s+/u).filter(Boolean);
+  const tokens: string[] = [];
+  for (const part of normalized.split(/\s+/u)) {
+    if (!part) continue;
+    let run = '';
+    for (const char of Array.from(part)) {
+      if (UNSPACED_SCRIPT_CHAR_RE.test(char)) {
+        if (run) {
+          tokens.push(run);
+          run = '';
+        }
+        tokens.push(char);
+      } else {
+        run += char;
+      }
+    }
+    if (run) tokens.push(run);
+  }
+  return tokens;
 }
 
 export class CleanupOutputInvalidError extends Error {
   readonly code = 'CLEANUP_OUTPUT_INVALID';
+  readonly retryable = false;
   readonly reason: 'duplicated_transcript' | 'empty_output' | 'runaway_output';
 
   constructor(
@@ -75,6 +107,10 @@ const FILLER_WORDS = new Set(
 const MIN_SPOKEN_WORDS_FOR_EMPTY_CHECK = 4;
 const RUNAWAY_WORD_RATIO = 1.5;
 const RUNAWAY_MIN_WORDS = 8;
+
+export function hasSpokenContent(text: string): boolean {
+  return comparisonTokens(text).some((token) => !FILLER_WORDS.has(token));
+}
 
 export function assertPlausibleCleanupOutput(rawText: string, output: string): void {
   const rawTokens = comparisonTokens(rawText);

@@ -18,6 +18,11 @@ export interface LocalEngineAvailability {
   whisperDownloaded: boolean;
 }
 
+export interface LocalEngineSelectionOptions {
+  /** Exclude engines that cannot produce word-level timestamps (e.g. meeting diarization). */
+  requireWordTimestamps?: boolean;
+}
+
 export type LocalEngineChoice =
   | { engine: 'parakeet'; version: ParakeetVersion }
   | { engine: 'cohere' }
@@ -171,6 +176,10 @@ export function localModelTakesPick(model: LocalModelKey, languages: readonly st
   );
 }
 
+function supportsWordTimestamps(model: LocalModelKey): boolean {
+  return model !== 'cohere-transcribe-2.0-nano';
+}
+
 function isInstalled(model: LocalModelKey, availability: LocalEngineAvailability): boolean {
   if (model === 'whisper-base') return availability.whisperDownloaded;
   if (model === 'cohere-transcribe-2.0-nano') {
@@ -220,8 +229,13 @@ export function selectLocalEngine(
   languages: readonly string[],
   availability: LocalEngineAvailability,
   picked?: LocalModelKey,
+  options?: LocalEngineSelectionOptions,
 ): LocalEngineChoice {
-  const installed = (model: LocalModelKey): boolean => isInstalled(model, availability);
+  const requireWordTimestamps = !!options?.requireWordTimestamps;
+  const eligible = (model: LocalModelKey): boolean =>
+    !requireWordTimestamps || supportsWordTimestamps(model);
+  const installed = (model: LocalModelKey): boolean =>
+    eligible(model) && isInstalled(model, availability);
   const usable = (model: LocalModelKey): boolean =>
     installed(model) && localModelCoversLanguages(model, languages);
 
@@ -235,7 +249,7 @@ export function selectLocalEngine(
   if (preferred.engine === 'parakeet' && availability.parakeetSupported) {
     return { engine: 'none', preferred: localModelKeyForParakeetVersion(preferred.version) };
   }
-  if (preferred.engine === 'cohere' && availability.cohereSupported) {
+  if (preferred.engine === 'cohere' && availability.cohereSupported && !requireWordTimestamps) {
     return { engine: 'none', preferred: 'cohere-transcribe-2.0-nano' };
   }
   return { engine: 'none', preferred: 'whisper' };

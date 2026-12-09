@@ -8,11 +8,16 @@ import {
   type LocalCleanupAvailability,
   type LocalCleanupChoice,
   type LocalCleanupModelKey,
+  type LocalCleanupModelSpec,
   type LocalCleanupOptionKey,
 } from '@/lib/localCleanupCatalog';
 import { getLocalReasoningReadiness } from '@/lib/localReasoning';
-import { assertPlausibleCleanupOutput, assertValidCleanupOutput } from '@/lib/cleanupOutput';
-import { splitAtSentenceEnds } from '@/lib/splitAtSentenceEnds';
+import {
+  assertPlausibleCleanupOutput,
+  assertValidCleanupOutput,
+  hasSpokenContent,
+} from '@/lib/cleanupOutput';
+import { joinTextSegments, splitAtSentenceEnds } from '@/lib/splitAtSentenceEnds';
 import {
   DownloadCancelledError,
   downloadResumableFile,
@@ -34,6 +39,17 @@ type LlamaRnModule = {
   initLlama: (params: Record<string, unknown>) => Promise<LlamaContextLike>;
 };
 
+type ParakeetASRModuleLike = {
+  isAvailable: () => boolean;
+  deviceInfo: () => Promise<{ totalMemoryBytes?: number }>;
+  verifyFileSha256?: (
+    filePath: string,
+    expectedSha256: string,
+    expectedBytes?: number,
+  ) => Promise<void>;
+  cleanupModelsDirectory?: () => Promise<string | null>;
+};
+
 let llamaModule: LlamaRnModule | null | undefined;
 
 function getLlamaModule(): LlamaRnModule | null {
@@ -47,7 +63,17 @@ function getLlamaModule(): LlamaRnModule | null {
   return llamaModule;
 }
 
-const CLEANUP_MODELS_DIR = `${FileSystem.documentDirectory ?? ''}cleanup-models`;
+function getParakeetModule(): ParakeetASRModuleLike | null {
+  try {
+    const mod = require('../../../modules/parakeet-asr/src') as {
+      ParakeetASR?: ParakeetASRModuleLike;
+    };
+    return mod.ParakeetASR ?? null;
+  } catch {
+    return null;
+  }
+}
+
 const MAX_CHUNK_WORDS = 600;
 const IDLE_UNLOAD_MS = 5 * 60 * 1000;
 const CONTEXT_SIZE = 4096;
@@ -59,12 +85,87 @@ function calculateMaxTokens(textLength: number): number {
   return Math.max(512, Math.min(textLength * 2, 2048));
 }
 
-function modelFileUri(key: LocalCleanupModelKey): string {
-  return `${CLEANUP_MODELS_DIR}/${LOCAL_CLEANUP_MODEL_SPECS[key].fileName}`;
+function createAbortError(): Error {
+  const err = new Error('Cleanup cancelled.');
+  err.name = 'AbortError';
+  return Object.assign(err, { retryable: false });
 }
 
-function stagingFileUri(key: LocalCleanupModelKey): string {
-  return `${modelFileUri(key)}.downloading`;
+function legacyCleanupModelsDir(): string | null {
+  const docDir = FileSystem.documentDirectory;
+  if (!docDir) return null;
+  return `${docDir.replace(/\/$/, '')}/cleanup-models`;
+}
+
+async function getCleanupModelsDir(): Promise<string | null> {
+  if (Platform.OS === 'ios') {
+    const parakeet = getParakeetModule();
+    if (parakeet?.isAvailable() && typeof parakeet.cleanupModelsDirectory === 'function') {
+      try {
+        const nativeDir = await parakeet.cleanupModelsDirectory();
+        if (typeof nativeDir === 'string' && nativeDir.length > 0) {
+          const trimmed = nativeDir.replace(/\/$/, '');
+          return trimmed.startsWith('file://') ? trimmed : `file://${trimmed}`;
+        }
+      } catch {
+        // Fall through to documentDirectory fallback.
+      }
+    }
+  }
+  return legacyCleanupModelsDir();
+}
+
+function modelFileUri(dir: string, key: LocalCleanupModelKey): string {
+  return `${dir}/${LOCAL_CLEANUP_MODEL_SPECS[key].fileName}`;
+}
+
+function stagingFileUri(dir: string, key: LocalCleanupModelKey): string {
+  return `${modelFileUri(dir, key)}.downloading`;
+}
+
+async function migrateLegacyModelIfNeeded(
+  key: LocalCleanupModelKey,
+  targetDir: string,
+): Promise<boolean> {
+  const legacyDir = legacyCleanupModelsDir();
+  if (!legacyDir || legacyDir === targetDir) return false;
+  const legacyUri = modelFileUri(legacyDir, key);
+  try {
+    const legacyInfo = await FileSystem.getInfoAsync(legacyUri);
+    if (!legacyInfo.exists || legacyInfo.size !== LOCAL_CLEANUP_MODEL_SPECS[key].sizeBytes) {
+      return false;
+    }
+    await FileSystem.makeDirectoryAsync(targetDir, { intermediates: true });
+    await FileSystem.moveAsync({ from: legacyUri, to: modelFileUri(targetDir, key) });
+    return true;
+  } catch {
+    try {
+      const migratedInfo = await FileSystem.getInfoAsync(modelFileUri(targetDir, key));
+      return migratedInfo.exists && migratedInfo.size === LOCAL_CLEANUP_MODEL_SPECS[key].sizeBytes;
+    } catch {
+      return false;
+    }
+  }
+}
+
+async function verifyStagedFileIntegrity(
+  stagedUri: string,
+  spec: LocalCleanupModelSpec,
+): Promise<void> {
+  const parakeet = getParakeetModule();
+  if (!parakeet?.isAvailable() || typeof parakeet.verifyFileSha256 !== 'function') {
+    return;
+  }
+  try {
+    await parakeet.verifyFileSha256(stagedUri, spec.sha256, spec.sizeBytes);
+  } catch (error) {
+    await FileSystem.deleteAsync(stagedUri, { idempotent: true }).catch(() => undefined);
+    const detail = error instanceof Error && error.message ? `: ${error.message}` : '';
+    throw Object.assign(
+      new Error(`Downloaded model "${spec.title}" failed integrity verification${detail}.`),
+      { code: 'MODEL_INTEGRITY_ERROR', retryable: false },
+    );
+  }
 }
 
 let cachedDeviceMemoryBytes: number | null | undefined;
@@ -72,13 +173,12 @@ let cachedDeviceMemoryBytes: number | null | undefined;
 export async function getDeviceTotalMemoryBytes(): Promise<number | null> {
   if (cachedDeviceMemoryBytes !== undefined) return cachedDeviceMemoryBytes;
   try {
-    const { ParakeetASR } =
-      require('../../../modules/parakeet-asr/src') as typeof import('../../../modules/parakeet-asr/src');
-    if (!ParakeetASR.isAvailable()) {
+    const parakeet = getParakeetModule();
+    if (!parakeet?.isAvailable()) {
       cachedDeviceMemoryBytes = null;
       return null;
     }
-    const info = await ParakeetASR.deviceInfo();
+    const info = await parakeet.deviceInfo();
     cachedDeviceMemoryBytes =
       typeof info.totalMemoryBytes === 'number' && info.totalMemoryBytes > 0
         ? info.totalMemoryBytes
@@ -122,13 +222,17 @@ export class LocalCleanupModelService {
   private static context: LlamaContextLike | null = null;
   private static loadedModelId: LocalCleanupModelKey | null = null;
   private static loadedWithGpu = false;
+  private static initializingGpu = false;
+  private static completionInFlight = false;
+  private static gpuBackgroundAborted = false;
   private static warmedPromptKey: string | null = null;
-  private static prewarmCancelled = false;
+  private static prewarmEpoch = 0;
   private static prewarmInFlight = false;
   private static activeCleanups = 0;
   private static operationChain: Promise<unknown> = Promise.resolve();
   private static idleTimer: ReturnType<typeof setTimeout> | null = null;
   private static appStateSub: { remove: () => void } | null = null;
+  private static memoryWarningSub: { remove: () => void } | null = null;
 
   private static runExclusive<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.operationChain.then(operation, operation);
@@ -146,11 +250,14 @@ export class LocalCleanupModelService {
   }
 
   static async isModelDownloaded(key: LocalCleanupModelKey): Promise<boolean> {
-    if (!FileSystem.documentDirectory) return false;
+    const dir = await getCleanupModelsDir();
+    if (!dir) return false;
     try {
-      const info = await FileSystem.getInfoAsync(modelFileUri(key));
-      if (!info.exists) return false;
-      return info.size === LOCAL_CLEANUP_MODEL_SPECS[key].sizeBytes;
+      const info = await FileSystem.getInfoAsync(modelFileUri(dir, key));
+      if (info.exists) {
+        return info.size === LOCAL_CLEANUP_MODEL_SPECS[key].sizeBytes;
+      }
+      return await migrateLegacyModelIfNeeded(key, dir);
     } catch {
       return false;
     }
@@ -166,9 +273,10 @@ export class LocalCleanupModelService {
   }
 
   static async stagedDownloadBytes(key: LocalCleanupModelKey): Promise<number> {
-    if (!FileSystem.documentDirectory) return 0;
+    const dir = await getCleanupModelsDir();
+    if (!dir) return 0;
     try {
-      const info = await FileSystem.getInfoAsync(stagingFileUri(key));
+      const info = await FileSystem.getInfoAsync(stagingFileUri(dir, key));
       return info.exists ? info.size : 0;
     } catch {
       return 0;
@@ -189,16 +297,38 @@ export class LocalCleanupModelService {
     activeDownloadRuns.set(key, run);
 
     try {
-      await FileSystem.makeDirectoryAsync(CLEANUP_MODELS_DIR, { intermediates: true });
-      const dest = modelFileUri(key);
-      const staged = stagingFileUri(key);
+      const dir = await getCleanupModelsDir();
+      if (!dir) {
+        throw Object.assign(new Error('Local model storage directory is unavailable.'), {
+          retryable: false,
+        });
+      }
+
+      await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+      const dest = modelFileUri(dir, key);
+      const staged = stagingFileUri(dir, key);
 
       if (await this.isModelDownloaded(key)) {
         onProgress?.(1);
         return;
       }
 
-      await FileSystem.deleteAsync(staged, { idempotent: true });
+      const stagedInfo = await FileSystem.getInfoAsync(staged).catch(() => null);
+      if (stagedInfo?.exists) {
+        if (stagedInfo.size === spec.sizeBytes) {
+          try {
+            await verifyStagedFileIntegrity(staged, spec);
+            await FileSystem.deleteAsync(dest, { idempotent: true });
+            await FileSystem.moveAsync({ from: staged, to: dest });
+            onProgress?.(1);
+            return;
+          } catch {
+            // Corrupt staged file was deleted by verifyStagedFileIntegrity; re-download cleanly.
+          }
+        } else {
+          await FileSystem.deleteAsync(staged, { idempotent: true });
+        }
+      }
 
       await downloadResumableFile({
         run,
@@ -215,6 +345,8 @@ export class LocalCleanupModelService {
 
       if (run.cancelled) throw new DownloadCancelledError();
 
+      await verifyStagedFileIntegrity(staged, spec);
+      if (run.cancelled) throw new DownloadCancelledError();
       await FileSystem.deleteAsync(dest, { idempotent: true });
       await FileSystem.moveAsync({ from: staged, to: dest });
       onProgress?.(1);
@@ -233,8 +365,15 @@ export class LocalCleanupModelService {
         await run.resumable.cancelAsync().catch(() => undefined);
       }
     }
-    if (FileSystem.documentDirectory) {
-      await FileSystem.deleteAsync(stagingFileUri(key), { idempotent: true }).catch(
+    const dir = await getCleanupModelsDir();
+    if (dir) {
+      await FileSystem.deleteAsync(stagingFileUri(dir, key), { idempotent: true }).catch(
+        () => undefined,
+      );
+    }
+    const legacyDir = legacyCleanupModelsDir();
+    if (legacyDir && legacyDir !== dir) {
+      await FileSystem.deleteAsync(stagingFileUri(legacyDir, key), { idempotent: true }).catch(
         () => undefined,
       );
     }
@@ -246,9 +385,15 @@ export class LocalCleanupModelService {
       if (this.loadedModelId === key) {
         await this.releaseContext();
       }
-      if (FileSystem.documentDirectory) {
-        await FileSystem.deleteAsync(modelFileUri(key), { idempotent: true });
-        await FileSystem.deleteAsync(stagingFileUri(key), { idempotent: true });
+      const dir = await getCleanupModelsDir();
+      if (dir) {
+        await FileSystem.deleteAsync(modelFileUri(dir, key), { idempotent: true });
+        await FileSystem.deleteAsync(stagingFileUri(dir, key), { idempotent: true });
+      }
+      const legacyDir = legacyCleanupModelsDir();
+      if (legacyDir && legacyDir !== dir) {
+        await FileSystem.deleteAsync(modelFileUri(legacyDir, key), { idempotent: true });
+        await FileSystem.deleteAsync(stagingFileUri(legacyDir, key), { idempotent: true });
       }
     });
   }
@@ -259,7 +404,7 @@ export class LocalCleanupModelService {
   }
 
   static cancelPrewarm(): void {
-    this.prewarmCancelled = true;
+    this.prewarmEpoch += 1;
     if (this.prewarmInFlight && this.context) {
       this.context.stopCompletion().catch(() => undefined);
     }
@@ -276,6 +421,8 @@ export class LocalCleanupModelService {
       return false;
     }
 
+    const epoch = this.prewarmEpoch;
+
     const totalMemoryBytes =
       options?.totalMemoryBytes !== undefined
         ? options.totalMemoryBytes
@@ -285,6 +432,10 @@ export class LocalCleanupModelService {
       totalMemoryBytes > 0 &&
       totalMemoryBytes < EIGHT_GB_DEVICE_THRESHOLD_BYTES
     ) {
+      return false;
+    }
+
+    if (epoch !== this.prewarmEpoch || !this.shouldUseMetalGpu() || this.activeCleanups > 0) {
       return false;
     }
 
@@ -303,14 +454,18 @@ export class LocalCleanupModelService {
       return true;
     }
 
-    this.prewarmCancelled = false;
     return this.runExclusive(async () => {
-      if (this.prewarmCancelled || !this.shouldUseMetalGpu() || this.activeCleanups > 0) {
+      if (epoch !== this.prewarmEpoch || !this.shouldUseMetalGpu() || this.activeCleanups > 0) {
         return false;
       }
 
-      const ctx = await this.ensureLoaded(modelId);
-      if (this.prewarmCancelled || !this.shouldUseMetalGpu()) {
+      const ctx = await this.ensureLoaded(modelId, { allowCpuFallback: false });
+      if (
+        !ctx ||
+        epoch !== this.prewarmEpoch ||
+        !this.shouldUseMetalGpu() ||
+        this.activeCleanups > 0
+      ) {
         return false;
       }
 
@@ -333,7 +488,7 @@ export class LocalCleanupModelService {
           enable_thinking: false,
           chat_template_kwargs: { enable_thinking: false },
         });
-        if (!this.prewarmCancelled && this.loadedModelId === modelId) {
+        if (epoch === this.prewarmEpoch && this.loadedModelId === modelId) {
           this.warmedPromptKey = promptKey;
           return true;
         }
@@ -342,7 +497,9 @@ export class LocalCleanupModelService {
         return false;
       } finally {
         this.prewarmInFlight = false;
-        this.scheduleIdleUnload();
+        if (this.context) {
+          this.scheduleIdleUnload();
+        }
       }
     });
   }
@@ -352,26 +509,37 @@ export class LocalCleanupModelService {
     request: ReasoningRequest,
   ): Promise<ReasoningResponse> {
     if (!this.isAvailable()) {
-      throw new Error('On-device cleanup models require a native iOS or Android build.');
-    }
-    this.cancelPrewarm();
-    if (!(await this.isModelDownloaded(modelId))) {
-      throw new Error(
-        `Model "${LOCAL_CLEANUP_MODEL_SPECS[modelId].title}" is not available. Please download it first from Settings.`,
+      throw Object.assign(
+        new Error('On-device cleanup models require a native iOS or Android build.'),
+        { retryable: false },
       );
     }
 
+    // Increment synchronously before any await so concurrent prewarm() bails out immediately.
     this.activeCleanups += 1;
+    this.cancelPrewarm();
 
     try {
+      if (!(await this.isModelDownloaded(modelId))) {
+        throw Object.assign(
+          new Error(
+            `Model "${LOCAL_CLEANUP_MODEL_SPECS[modelId].title}" is not available. Please download it first from Settings → On-Device Models.`,
+          ),
+          { code: 'LOCAL_MODEL_MISSING', retryable: false },
+        );
+      }
+
       return await this.runExclusive(async () => {
         if (request.signal?.aborted) {
-          const err = new Error('Cleanup cancelled.');
-          err.name = 'AbortError';
-          throw err;
+          throw createAbortError();
         }
 
-        const ctx = await this.ensureLoaded(modelId);
+        let ctx = await this.ensureLoaded(modelId);
+        if (!ctx) {
+          throw Object.assign(new Error('Failed to load on-device cleanup model.'), {
+            retryable: false,
+          });
+        }
         this.clearIdleTimer();
 
         const profile = buildTunedCleanupPrompt(request);
@@ -379,42 +547,96 @@ export class LocalCleanupModelService {
         const cleanedParts: string[] = [];
 
         const onAbort = (): void => {
-          ctx.stopCompletion().catch(() => undefined);
+          this.context?.stopCompletion?.().catch(() => undefined);
         };
         request.signal?.addEventListener('abort', onAbort, { once: true });
 
         try {
           for (const part of chunks) {
             if (request.signal?.aborted) {
-              const err = new Error('Cleanup cancelled.');
-              err.name = 'AbortError';
-              throw err;
+              throw createAbortError();
+            }
+
+            if (this.loadedWithGpu && !this.shouldUseMetalGpu()) {
+              this.gpuBackgroundAborted = false;
+              const cpuCtx = await this.ensureLoaded(modelId, { forceCpu: true });
+              if (!cpuCtx) {
+                throw Object.assign(new Error('Failed to load on-device cleanup model.'), {
+                  retryable: false,
+                });
+              }
+              ctx = cpuCtx;
             }
 
             const userContent = profile.buildUserContent(part);
             const maxTokens = request.maxTokens ?? calculateMaxTokens(part.length);
 
-            const result = await ctx.completion({
-              messages: [
-                { role: 'system', content: profile.systemPrompt },
-                { role: 'user', content: userContent },
-              ],
-              temperature: request.temperature ?? 0,
-              n_predict: maxTokens,
-              jinja: true,
-              enable_thinking: false,
-              chat_template_kwargs: { enable_thinking: false },
-            });
+            let result: { text: string; stopped_limit?: boolean };
+            let retriedOnCpu = false;
+            while (true) {
+              const runningOnGpu = this.loadedWithGpu;
+              this.gpuBackgroundAborted = false;
+              this.completionInFlight = true;
+              try {
+                result = await ctx.completion({
+                  messages: [
+                    { role: 'system', content: profile.systemPrompt },
+                    { role: 'user', content: userContent },
+                  ],
+                  temperature: request.temperature ?? 0,
+                  n_predict: maxTokens,
+                  jinja: true,
+                  enable_thinking: false,
+                  chat_template_kwargs: { enable_thinking: false },
+                });
+              } catch (err) {
+                if (
+                  runningOnGpu &&
+                  !retriedOnCpu &&
+                  !request.signal?.aborted &&
+                  (this.gpuBackgroundAborted || !this.shouldUseMetalGpu())
+                ) {
+                  retriedOnCpu = true;
+                  this.gpuBackgroundAborted = false;
+                  await this.releaseContext();
+                  const cpuCtx = await this.ensureLoaded(modelId, { forceCpu: true });
+                  if (!cpuCtx) throw err;
+                  ctx = cpuCtx;
+                  continue;
+                }
+                throw err;
+              } finally {
+                this.completionInFlight = false;
+              }
 
-            if (request.signal?.aborted) {
-              const err = new Error('Cleanup cancelled.');
-              err.name = 'AbortError';
-              throw err;
+              if (request.signal?.aborted) {
+                throw createAbortError();
+              }
+
+              if (
+                runningOnGpu &&
+                !retriedOnCpu &&
+                (this.gpuBackgroundAborted || !this.shouldUseMetalGpu())
+              ) {
+                retriedOnCpu = true;
+                this.gpuBackgroundAborted = false;
+                await this.releaseContext();
+                const cpuCtx = await this.ensureLoaded(modelId, { forceCpu: true });
+                if (!cpuCtx) {
+                  throw Object.assign(new Error('Failed to reload on-device cleanup model.'), {
+                    retryable: false,
+                  });
+                }
+                ctx = cpuCtx;
+                continue;
+              }
+              break;
             }
 
             if (result.stopped_limit) {
               throw Object.assign(new Error('On-device cleanup output was truncated.'), {
                 code: 'OUTPUT_TRUNCATED',
+                retryable: false,
               });
             }
 
@@ -422,10 +644,14 @@ export class LocalCleanupModelService {
             if (profile.isDefaultProfile) {
               assertPlausibleCleanupOutput(part, cleaned);
             }
-            if (cleaned) cleanedParts.push(cleaned);
+            if (cleaned) {
+              cleanedParts.push(cleaned);
+            } else if (chunks.length > 1 && hasSpokenContent(part)) {
+              cleanedParts.push(part.trim());
+            }
           }
 
-          const joined = cleanedParts.join(' ');
+          const joined = joinTextSegments(cleanedParts);
           if (profile.isDefaultProfile && joined) {
             assertValidCleanupOutput(request.text, joined);
           }
@@ -437,7 +663,11 @@ export class LocalCleanupModelService {
           };
         } finally {
           request.signal?.removeEventListener('abort', onAbort);
-          this.scheduleIdleUnload();
+          if (!this.loadedWithGpu && AppState.currentState !== 'active') {
+            await this.releaseContext();
+          } else {
+            this.scheduleIdleUnload();
+          }
         }
       });
     } finally {
@@ -452,8 +682,11 @@ export class LocalCleanupModelService {
     return AppState.currentState === 'active';
   }
 
-  private static async ensureLoaded(modelId: LocalCleanupModelKey): Promise<LlamaContextLike> {
-    const wantGpu = this.shouldUseMetalGpu();
+  private static async ensureLoaded(
+    modelId: LocalCleanupModelKey,
+    options?: { forceCpu?: boolean; allowCpuFallback?: boolean },
+  ): Promise<LlamaContextLike | null> {
+    const wantGpu = !options?.forceCpu && this.shouldUseMetalGpu();
     if (this.context && this.loadedModelId === modelId && this.loadedWithGpu === wantGpu) {
       return this.context;
     }
@@ -461,23 +694,53 @@ export class LocalCleanupModelService {
     await this.releaseContext();
     const llama = getLlamaModule();
     if (!llama) {
-      throw new Error('llama.rn native module is unavailable.');
+      throw Object.assign(new Error('llama.rn native module is unavailable.'), {
+        retryable: false,
+      });
+    }
+
+    const dir = await getCleanupModelsDir();
+    if (!dir) {
+      throw Object.assign(new Error('Local model storage directory is unavailable.'), {
+        retryable: false,
+      });
     }
 
     this.ensureAppStateListener();
-    const ctx = await llama.initLlama({
-      model: modelFileUri(modelId),
-      n_ctx: CONTEXT_SIZE,
-      n_batch: BATCH_SIZE,
-      n_ubatch: BATCH_SIZE,
-      n_parallel: 1,
-      n_gpu_layers: wantGpu ? 99 : 0,
-      use_mmap: true,
-      use_mlock: false,
-      flash_attn_type: wantGpu ? 'auto' : 'off',
-      cache_type_k: 'q8_0',
-      cache_type_v: 'q8_0',
-    });
+    this.gpuBackgroundAborted = false;
+    if (wantGpu) {
+      this.initializingGpu = true;
+    }
+
+    let ctx: LlamaContextLike;
+    try {
+      ctx = await llama.initLlama({
+        model: modelFileUri(dir, modelId),
+        n_ctx: CONTEXT_SIZE,
+        n_batch: BATCH_SIZE,
+        n_ubatch: BATCH_SIZE,
+        n_parallel: 1,
+        n_gpu_layers: wantGpu ? 99 : 0,
+        use_mmap: true,
+        use_mlock: false,
+        flash_attn_type: wantGpu ? 'auto' : 'off',
+        cache_type_k: wantGpu ? 'q8_0' : 'f16',
+        cache_type_v: wantGpu ? 'q8_0' : 'f16',
+      });
+    } finally {
+      if (wantGpu) {
+        this.initializingGpu = false;
+      }
+    }
+
+    if (wantGpu && (!this.shouldUseMetalGpu() || this.gpuBackgroundAborted)) {
+      await ctx.release().catch(() => undefined);
+      this.gpuBackgroundAborted = false;
+      if (options?.allowCpuFallback === false) {
+        return null;
+      }
+      return this.ensureLoaded(modelId, { forceCpu: true });
+    }
 
     this.context = ctx;
     this.loadedModelId = modelId;
@@ -487,12 +750,34 @@ export class LocalCleanupModelService {
   }
 
   private static ensureAppStateListener(): void {
-    if (this.appStateSub) return;
-    this.appStateSub = AppState.addEventListener('change', (state) => {
-      if (state === 'background' && this.context && this.loadedWithGpu) {
+    if (!this.appStateSub) {
+      this.appStateSub = AppState.addEventListener('change', (state) => {
+        if (state !== 'active' && (this.loadedWithGpu || this.initializingGpu)) {
+          this.gpuBackgroundAborted = true;
+          this.prewarmEpoch += 1;
+          if (this.context && (this.prewarmInFlight || this.completionInFlight)) {
+            this.context.stopCompletion?.().catch(() => undefined);
+          }
+          this.cleanup().catch(() => undefined);
+        }
+      });
+    }
+    if (!this.memoryWarningSub) {
+      this.memoryWarningSub = AppState.addEventListener('memoryWarning', () => {
         this.cleanup().catch(() => undefined);
-      }
-    });
+      });
+    }
+  }
+
+  private static removeAppStateListeners(): void {
+    if (this.appStateSub) {
+      this.appStateSub.remove();
+      this.appStateSub = null;
+    }
+    if (this.memoryWarningSub) {
+      this.memoryWarningSub.remove();
+      this.memoryWarningSub = null;
+    }
   }
 
   private static clearIdleTimer(): void {
@@ -511,6 +796,9 @@ export class LocalCleanupModelService {
 
   private static async releaseContext(): Promise<void> {
     this.clearIdleTimer();
+    if (!this.initializingGpu) {
+      this.removeAppStateListeners();
+    }
     const ctx = this.context;
     this.context = null;
     this.loadedModelId = null;

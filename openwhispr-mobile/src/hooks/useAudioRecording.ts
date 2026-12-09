@@ -239,7 +239,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       if (cleanup && !allowsBackgroundRecording) {
         prewarmLocalCleanup({
           cleanupRoute: jobRouteRef.current?.cleanupRoute,
-          context: options.recordsDictation ? 'recording' : undefined,
+          context: 'recording',
         }).catch(() => undefined);
       }
 

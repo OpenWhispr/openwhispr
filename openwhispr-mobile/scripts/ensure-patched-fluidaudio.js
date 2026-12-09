@@ -5,7 +5,8 @@
  * Why: OpenWhispr Ribbon 1 expands Parakeet TDT v3's 8,192-token vocabulary to 8,198 tokens
  * (blankId = 8198). Upstream FluidAudio 0.18.5 hardcodes `AsrModelVersion.v3.blankId` to 8192
  * and overwrites `config.tdtConfig.blankId` in `AsrManager.swift`, causing token 8192 to be
- * decoded as blank. Mirrors desktop's `scripts/build-macos-parakeet-coreml.js` patch.
+ * decoded as blank. Patching `AsrManager.swift` derives `modelBlankId` dynamically from the
+ * loaded vocabulary so both Parakeet v3 and Ribbon 1 decode cleanly.
  */
 
 const { spawnSync } = require('child_process');
@@ -35,8 +36,25 @@ const ASR_MANAGER_PATCHED = `        let modelBlankId = max(models.version.blank
                 blankId: modelBlankId,`;
 
 function getGitRevision(dir) {
-  const res = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' });
+  const gitDir = path.join(dir, '.git');
+  if (!fs.existsSync(gitDir)) {
+    return '';
+  }
+  const res = spawnSync('git', ['--git-dir', gitDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
   return res.status === 0 ? res.stdout.trim() : '';
+}
+
+function asrManagerFilePath(rootDir) {
+  return path.join(
+    rootDir,
+    'Sources',
+    'FluidAudio',
+    'ASR',
+    'Parakeet',
+    'SlidingWindow',
+    'TDT',
+    'AsrManager.swift',
+  );
 }
 
 function patchAsrManagerSource(src) {
@@ -49,30 +67,40 @@ function patchAsrManagerSource(src) {
   return src.replace(ASR_MANAGER_UNPATCHED, ASR_MANAGER_PATCHED);
 }
 
+function applyPatchAt(rootDir) {
+  const asrManagerPath = asrManagerFilePath(rootDir);
+  const src = fs.readFileSync(asrManagerPath, 'utf8');
+  const patched = patchAsrManagerSource(src);
+  if (patched !== src) {
+    fs.chmodSync(asrManagerPath, 0o644);
+    fs.writeFileSync(asrManagerPath, patched, 'utf8');
+  }
+}
+
 function ensurePatchedFluidAudio(iosRoot) {
   const vendorDir = path.join(iosRoot, '.vendor', 'FluidAudio');
-  const asrManagerPath = path.join(
-    vendorDir,
-    'Sources',
-    'FluidAudio',
-    'ASR',
-    'Parakeet',
-    'SlidingWindow',
-    'TDT',
-    'AsrManager.swift',
-  );
+  const asrManagerPath = asrManagerFilePath(vendorDir);
 
-  if (!fs.existsSync(asrManagerPath) || getGitRevision(vendorDir) !== FLUIDAUDIO_REVISION) {
-    fs.rmSync(vendorDir, { recursive: true, force: true });
-    fs.mkdirSync(vendorDir, { recursive: true });
+  if (fs.existsSync(asrManagerPath) && getGitRevision(vendorDir) === FLUIDAUDIO_REVISION) {
+    applyPatchAt(vendorDir);
+    return vendorDir;
+  }
 
+  fs.mkdirSync(path.dirname(vendorDir), { recursive: true });
+  const tmpDir = `${vendorDir}.tmp-${process.pid}`;
+  const backupDir = `${vendorDir}.bak-${process.pid}`;
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+  fs.rmSync(backupDir, { recursive: true, force: true });
+  fs.mkdirSync(tmpDir, { recursive: true });
+
+  try {
     for (const args of [
       ['init', '-q'],
       ['remote', 'add', 'origin', FLUIDAUDIO_REPO],
       ['fetch', '--depth', '1', 'origin', FLUIDAUDIO_REVISION],
       ['checkout', '-q', 'FETCH_HEAD'],
     ]) {
-      const step = spawnSync('git', args, { cwd: vendorDir, stdio: 'inherit' });
+      const step = spawnSync('git', args, { cwd: tmpDir, stdio: 'inherit' });
       if (step.status !== 0) {
         throw new Error(
           `[fluidaudio] Failed to fetch FluidAudio ${FLUIDAUDIO_TAG} (${args.join(' ')})`,
@@ -80,20 +108,35 @@ function ensurePatchedFluidAudio(iosRoot) {
       }
     }
 
-    const fetchedRev = getGitRevision(vendorDir);
+    const fetchedRev = getGitRevision(tmpDir);
     if (fetchedRev !== FLUIDAUDIO_REVISION) {
       throw new Error(
         `[fluidaudio] FluidAudio ${FLUIDAUDIO_TAG} resolved to unexpected commit ${fetchedRev} (expected ${FLUIDAUDIO_REVISION})`,
       );
     }
+
+    applyPatchAt(tmpDir);
+
+    const hadExisting = fs.existsSync(vendorDir);
+    if (hadExisting) {
+      fs.renameSync(vendorDir, backupDir);
+    }
+    try {
+      fs.renameSync(tmpDir, vendorDir);
+    } catch (swapErr) {
+      if (hadExisting && fs.existsSync(backupDir) && !fs.existsSync(vendorDir)) {
+        fs.renameSync(backupDir, vendorDir);
+      }
+      throw swapErr;
+    }
+    if (hadExisting) {
+      fs.rmSync(backupDir, { recursive: true, force: true });
+    }
+  } catch (err) {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    throw err;
   }
 
-  const src = fs.readFileSync(asrManagerPath, 'utf8');
-  const patched = patchAsrManagerSource(src);
-  if (patched !== src) {
-    fs.chmodSync(asrManagerPath, 0o644);
-    fs.writeFileSync(asrManagerPath, patched, 'utf8');
-  }
   return vendorDir;
 }
 

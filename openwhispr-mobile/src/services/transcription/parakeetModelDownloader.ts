@@ -186,8 +186,16 @@ export async function downloadParakeetModel(
 
       if (run.cancelled) throw new DownloadCancelledError();
       options.onProgress?.(0.95);
-      await ParakeetASR.installZipArchive(archiveFile, version, spec.sha256, spec.archiveRoot);
-      if (run.cancelled) throw new DownloadCancelledError();
+      try {
+        await ParakeetASR.installZipArchive(archiveFile, version, spec.sha256, spec.archiveRoot);
+      } catch (error) {
+        await FileSystem.deleteAsync(archiveFile, { idempotent: true });
+        throw error;
+      }
+      if (run.cancelled) {
+        await ParakeetASR.deleteModel(version).catch(() => undefined);
+        throw new DownloadCancelledError();
+      }
       options.onProgress?.(1);
       return;
     }

@@ -11,6 +11,7 @@ import {
   selectLocalEngine,
   type LocalEngineAvailability,
   type LocalEngineChoice,
+  type LocalEngineSelectionOptions,
 } from './localEngine';
 
 export interface LocalEngineDescriptor {
@@ -98,20 +99,25 @@ export class LocalTranscriptionService {
     };
   }
 
-  private static async resolveEngine(model?: LocalModelKey): Promise<{
+  private static async resolveEngine(
+    model?: LocalModelKey,
+    options?: LocalEngineSelectionOptions,
+  ): Promise<{
     languages: string[];
     choice: LocalEngineChoice;
   }> {
     const languages = getPreferredTranscriptionLanguages();
     const availability = await this.getAvailability();
-    return { languages, choice: selectLocalEngine(languages, availability, model) };
+    return { languages, choice: selectLocalEngine(languages, availability, model, options) };
   }
 
   static async transcribe(
     audioUri: string,
     options: LocalTranscribeOptions = {},
   ): Promise<TranscriptionResponse> {
-    const { languages, choice } = await this.resolveEngine(options.model);
+    const { languages, choice } = await this.resolveEngine(options.model, {
+      requireWordTimestamps: Boolean(options.wordTimestamps),
+    });
 
     if (choice.engine === 'parakeet') {
       // Release idle runtimes before loading weights to keep iOS memory headroom comfortable.
@@ -164,13 +170,20 @@ export class LocalTranscriptionService {
     }
   }
 
-  static async isReadyForLanguage(): Promise<boolean> {
-    const { choice } = await this.resolveEngine();
+  static async isReadyForLanguage(options?: LocalEngineSelectionOptions): Promise<boolean> {
+    const { choice } = await this.resolveEngine(undefined, options);
     return choice.engine !== 'none';
   }
 
   static preferredEngineDescriptor(): LocalEngineDescriptor {
-    return descriptorFor(preferredEngineForLanguages(getPreferredTranscriptionLanguages()));
+    const preferred = preferredEngineForLanguages(getPreferredTranscriptionLanguages());
+    if (preferred.engine === 'parakeet' && !LocalParakeetService.isAvailable()) {
+      return descriptorFor({ engine: 'whisper' });
+    }
+    if (preferred.engine === 'cohere' && !LocalCohereService.isAvailable()) {
+      return descriptorFor({ engine: 'whisper' });
+    }
+    return descriptorFor(preferred);
   }
 
   static async cancelTranscription(): Promise<void> {

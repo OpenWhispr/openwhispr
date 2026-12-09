@@ -9,20 +9,35 @@ import {
   type DownloadRun,
 } from './resumableModelDownloader';
 
-export interface CohereManifestFile {
-  path: string;
-  asset_path?: string;
-  encoding?: 'raw' | 'byte-shuffle-gzip-v1';
+export type CohereAssetEncoding = 'raw' | 'byte-shuffle-gzip-v1';
+
+export interface CohereManifestFileEntry {
+  asset: string;
+  encoding: CohereAssetEncoding;
   bytes: number;
   sha256: string;
-  asset_bytes?: number;
-  asset_sha256?: string;
+  asset_bytes: number;
+  asset_sha256: string;
 }
 
 export interface CohereManifest {
-  schema_version: number;
-  storage_block_bytes?: number;
-  files: CohereManifestFile[];
+  schema_version: 1;
+  architecture: 'encoder-cached-decoder';
+  storage_block_bytes: 1_048_576;
+  files: Record<string, CohereManifestFileEntry>;
+  prompts: Record<string, Record<string, number[]>>;
+  eos_token_id: number;
+  max_length: number;
+}
+
+export interface CohereManifestEntry {
+  name: string;
+  asset: string;
+  encoding: CohereAssetEncoding;
+  bytes: number;
+  sha256: string;
+  assetBytes: number;
+  assetSha256: string;
 }
 
 export interface DownloadCohereModelOptions {
@@ -32,9 +47,104 @@ export interface DownloadCohereModelOptions {
 
 const REVISION_MARKER = '.revision';
 const ALREADY_RUNNING_MESSAGE = 'This model is already downloading.';
-const DEFAULT_STORAGE_BLOCK_BYTES = 1_048_576;
+const EXPECTED_STORAGE_BLOCK_BYTES = 1_048_576;
+const SUPPORTED_ENCODINGS = new Set<string>(['raw', 'byte-shuffle-gzip-v1']);
+const SHA256_RE = /^[a-f0-9]{64}$/;
+const TRANSFER_PROGRESS_WEIGHT = 0.95;
+const RESTORE_PROGRESS_WEIGHT = 0.05;
 
 let activeRun: DownloadRun | null = null;
+
+function isSafeRelativePath(value: unknown): value is string {
+  if (typeof value !== 'string' || !value || value.startsWith('/') || value.includes('\\')) {
+    return false;
+  }
+  const parts = value.split('/');
+  return parts.every((part) => part !== '' && part !== '.' && part !== '..');
+}
+
+export function parseCohereManifest(
+  text: string,
+  requiredFiles: readonly string[],
+): { manifest: CohereManifest; entries: CohereManifestEntry[] } {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error('Invalid Cohere ONNX bundle manifest JSON');
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('Invalid Cohere ONNX bundle manifest');
+  }
+  const manifest = raw as Record<string, unknown>;
+  if (
+    manifest.schema_version !== 1 ||
+    manifest.architecture !== 'encoder-cached-decoder' ||
+    manifest.storage_block_bytes !== EXPECTED_STORAGE_BLOCK_BYTES
+  ) {
+    throw new Error('Unsupported Cohere ONNX bundle manifest version or layout');
+  }
+
+  const files = manifest.files;
+  const prompts = manifest.prompts as Record<string, Record<string, unknown>> | undefined;
+  if (
+    !files ||
+    typeof files !== 'object' ||
+    Array.isArray(files) ||
+    !prompts ||
+    typeof prompts !== 'object' ||
+    Array.isArray(prompts) ||
+    !Array.isArray(prompts.auto?.clean) ||
+    !Number.isSafeInteger(manifest.eos_token_id) ||
+    !Number.isSafeInteger(manifest.max_length) ||
+    (manifest.max_length as number) <= 0
+  ) {
+    throw new Error('Incomplete Cohere ONNX bundle manifest');
+  }
+
+  const remaining = new Set(requiredFiles.filter((file) => file !== 'manifest.json'));
+  const entries: CohereManifestEntry[] = [];
+  for (const [name, rawEntry] of Object.entries(files as Record<string, unknown>)) {
+    if (!isSafeRelativePath(name) || !remaining.delete(name)) {
+      throw new Error('Invalid Cohere ONNX bundle manifest entry');
+    }
+    if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
+      throw new Error('Invalid Cohere ONNX bundle manifest entry');
+    }
+    const entry = rawEntry as Record<string, unknown>;
+    if (
+      !isSafeRelativePath(entry.asset) ||
+      typeof entry.encoding !== 'string' ||
+      !SUPPORTED_ENCODINGS.has(entry.encoding) ||
+      typeof entry.sha256 !== 'string' ||
+      !SHA256_RE.test(entry.sha256) ||
+      typeof entry.asset_sha256 !== 'string' ||
+      !SHA256_RE.test(entry.asset_sha256) ||
+      !Number.isSafeInteger(entry.bytes) ||
+      (entry.bytes as number) <= 0 ||
+      !Number.isSafeInteger(entry.asset_bytes) ||
+      (entry.asset_bytes as number) <= 0
+    ) {
+      throw new Error('Invalid Cohere ONNX bundle manifest entry');
+    }
+
+    entries.push({
+      name,
+      asset: entry.asset,
+      encoding: entry.encoding as CohereAssetEncoding,
+      bytes: entry.bytes as number,
+      sha256: entry.sha256,
+      assetBytes: entry.asset_bytes as number,
+      assetSha256: entry.asset_sha256,
+    });
+  }
+
+  if (remaining.size > 0 || entries.length === 0) {
+    throw new Error('Incomplete Cohere ONNX bundle manifest');
+  }
+
+  return { manifest: raw as CohereManifest, entries };
+}
 
 function resolveAssetUrl(manifestUrl: string, assetPath: string): string {
   const base = manifestUrl.slice(0, manifestUrl.lastIndexOf('/') + 1);
@@ -73,6 +183,9 @@ export async function downloadCohereModel(options: DownloadCohereModelOptions = 
       throw new Error(`Couldn't fetch Cohere manifest (HTTP ${manifestResp.status}).`);
     }
     const manifestText = await manifestResp.text();
+    if (manifestText.trimStart().startsWith('<')) {
+      throw new Error(RATE_LIMIT_MESSAGE);
+    }
     if (run.cancelled) throw new DownloadCancelledError();
 
     await prepareStaging(stagingDirectory, spec.manifestSha256);
@@ -81,37 +194,40 @@ export async function downloadCohereModel(options: DownloadCohereModelOptions = 
     await FileSystem.writeAsStringAsync(manifestDest, manifestText);
     await CohereASR.verifyFileSha256(manifestDest, spec.manifestSha256);
 
-    const manifest = JSON.parse(manifestText) as CohereManifest;
-    if (!Array.isArray(manifest.files) || manifest.files.length === 0) {
-      throw new Error('Cohere model manifest is missing its file list.');
-    }
+    const { manifest, entries } = parseCohereManifest(manifestText, spec.requiredFiles);
+    const storageBlockBytes = manifest.storage_block_bytes;
+    const totalTransferBytes = entries.reduce((sum, entry) => sum + entry.assetBytes, 0);
+    const totalRestoredBytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);
+    let completedTransferBytes = 0;
+    let completedRestoredBytes = 0;
 
-    const storageBlockBytes = manifest.storage_block_bytes ?? DEFAULT_STORAGE_BLOCK_BYTES;
-    const totalTransferBytes = manifest.files.reduce(
-      (sum, file) => sum + (file.asset_bytes ?? file.bytes),
-      0,
-    );
-    let completedBytes = 0;
-    const report = (activeBytes: number): void => {
-      if (totalTransferBytes > 0) {
-        options.onProgress?.(Math.min((completedBytes + activeBytes) / totalTransferBytes, 1));
-      }
+    const report = (activeTransferBytes: number): void => {
+      const transferFraction =
+        totalTransferBytes > 0
+          ? Math.min((completedTransferBytes + activeTransferBytes) / totalTransferBytes, 1)
+          : 1;
+      const restoreFraction =
+        totalRestoredBytes > 0 ? Math.min(completedRestoredBytes / totalRestoredBytes, 1) : 1;
+      options.onProgress?.(
+        Math.min(
+          transferFraction * TRANSFER_PROGRESS_WEIGHT + restoreFraction * RESTORE_PROGRESS_WEIGHT,
+          1,
+        ),
+      );
     };
 
-    for (const file of manifest.files) {
+    for (const entry of entries) {
       if (run.cancelled) throw new DownloadCancelledError();
 
-      const restoredDest = `${stagingDirectory}/${file.path}`;
-      const assetPath = file.asset_path ?? file.path;
-      const transferBytes = file.asset_bytes ?? file.bytes;
-      const encoding = file.encoding ?? 'raw';
+      const restoredDest = `${stagingDirectory}/${entry.name}`;
 
       // Reuse already-restored verified files from a previous interrupted attempt.
       const existingRestored = await FileSystem.getInfoAsync(restoredDest);
-      if (existingRestored.exists && existingRestored.size === file.bytes) {
+      if (existingRestored.exists && existingRestored.size === entry.bytes) {
         try {
-          await CohereASR.verifyFileSha256(restoredDest, file.sha256, file.bytes);
-          completedBytes += transferBytes;
+          await CohereASR.verifyFileSha256(restoredDest, entry.sha256, entry.bytes);
+          completedTransferBytes += entry.assetBytes;
+          completedRestoredBytes += entry.bytes;
           report(0);
           continue;
         } catch {
@@ -121,48 +237,64 @@ export async function downloadCohereModel(options: DownloadCohereModelOptions = 
 
       await FileSystem.makeDirectoryAsync(parentDirectoryOf(restoredDest), { intermediates: true });
 
-      if (encoding === 'byte-shuffle-gzip-v1') {
-        const packedDest = `${stagingDirectory}/${assetPath}`;
+      if (entry.encoding === 'byte-shuffle-gzip-v1') {
+        const packedDest = `${stagingDirectory}/${entry.asset}`;
         await FileSystem.makeDirectoryAsync(parentDirectoryOf(packedDest), { intermediates: true });
         const existingPacked = await FileSystem.getInfoAsync(packedDest);
-        const packedAlreadyThere = existingPacked.exists && existingPacked.size === transferBytes;
+        const packedAlreadyThere =
+          existingPacked.exists && existingPacked.size === entry.assetBytes;
 
         if (!packedAlreadyThere) {
           await downloadResumableFile({
             run,
-            remotePath: assetPath,
-            url: resolveAssetUrl(spec.manifestUrl, assetPath),
+            remotePath: entry.asset,
+            url: resolveAssetUrl(spec.manifestUrl, entry.asset),
             destination: packedDest,
-            expectedSize: transferBytes,
+            expectedSize: entry.assetBytes,
             onBytes: (written) => report(written),
           });
         }
 
+        completedTransferBytes += entry.assetBytes;
+        report(0);
+
         if (run.cancelled) throw new DownloadCancelledError();
-        await CohereASR.unpackBsgzFile(
-          packedDest,
-          restoredDest,
-          file.asset_sha256 ?? file.sha256,
-          file.sha256,
-          file.bytes,
-          storageBlockBytes,
-        );
-        // Reclaim the packed .bsgz right after restoring to minimize peak storage usage.
-        await FileSystem.deleteAsync(packedDest, { idempotent: true });
+        try {
+          await CohereASR.unpackBsgzFile(
+            packedDest,
+            restoredDest,
+            entry.assetSha256,
+            entry.sha256,
+            entry.bytes,
+            storageBlockBytes,
+          );
+        } finally {
+          // Reclaim packed .bsgz right after restoring or failing so a corrupted
+          // archive never traps retries in an infinite verification loop.
+          await FileSystem.deleteAsync(packedDest, { idempotent: true });
+        }
       } else {
         await downloadResumableFile({
           run,
-          remotePath: assetPath,
-          url: resolveAssetUrl(spec.manifestUrl, assetPath),
+          remotePath: entry.asset,
+          url: resolveAssetUrl(spec.manifestUrl, entry.asset),
           destination: restoredDest,
-          expectedSize: file.bytes,
+          expectedSize: entry.bytes,
           onBytes: (written) => report(written),
         });
+        completedTransferBytes += entry.assetBytes;
+        report(0);
+
         if (run.cancelled) throw new DownloadCancelledError();
-        await CohereASR.verifyFileSha256(restoredDest, file.sha256, file.bytes);
+        try {
+          await CohereASR.verifyFileSha256(restoredDest, entry.sha256, entry.bytes);
+        } catch (error) {
+          await FileSystem.deleteAsync(restoredDest, { idempotent: true });
+          throw error;
+        }
       }
 
-      completedBytes += transferBytes;
+      completedRestoredBytes += entry.bytes;
       report(0);
     }
 

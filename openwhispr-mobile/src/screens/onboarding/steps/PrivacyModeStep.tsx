@@ -12,6 +12,7 @@ import {
   getLocalReasoningReadiness,
 } from '@/lib/localReasoning';
 import { chooseOnboardingMode } from '@/lib/onboardingMode';
+import { LocalCleanupModelService } from '@/services/reasoning/LocalCleanupModelService';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useModelDownloadStore } from '@/store/useModelDownloadStore';
 import { useOnboardingStore } from '@/store/useOnboardingStore';
@@ -35,7 +36,15 @@ function privateCleanupLine(
       hint: 'Your transcription is sent to the provider you chose in AI Models.',
     };
   }
+  const canDownloadTextEdit = LocalCleanupModelService.isAvailable();
   if (Platform.OS !== 'ios') {
+    if (canDownloadTextEdit) {
+      return {
+        included: true,
+        text: 'Optional on-device cleanup',
+        hint: 'Download OpenWhispr Text Edit in Settings → On-Device Models, or use raw transcription.',
+      };
+    }
     return {
       included: false,
       text: 'No automatic cleanup',
@@ -48,13 +57,24 @@ function privateCleanupLine(
       text: 'Cleanup with Apple Intelligence',
       hint:
         readiness?.status === 'appleIntelligenceOff'
-          ? 'Starts once it’s on in Settings → Apple Intelligence & Siri.'
+          ? canDownloadTextEdit
+            ? 'Starts once it’s on in Settings → Apple Intelligence & Siri, or download OpenWhispr Text Edit in Settings.'
+            : 'Starts once it’s on in Settings → Apple Intelligence & Siri.'
           : readiness?.status === 'unsupportedLanguage'
-            ? `${getLocalReasoningLanguageNote(readiness)} Starts once that's changed in Settings.`
+            ? canDownloadTextEdit
+              ? `${getLocalReasoningLanguageNote(readiness)} Or download OpenWhispr Text Edit in Settings.`
+              : `${getLocalReasoningLanguageNote(readiness)} Starts once that's changed in Settings.`
             : undefined,
     };
   }
   if (readiness?.status === 'unsupportedDevice') {
+    if (canDownloadTextEdit) {
+      return {
+        included: true,
+        text: 'Optional on-device cleanup',
+        hint: 'Download OpenWhispr Text Edit in Settings → On-Device Models. Until then, you’ll get the raw transcription.',
+      };
+    }
     return {
       included: false,
       text: 'No cleanup on this iPhone',
@@ -62,6 +82,13 @@ function privateCleanupLine(
     };
   }
   if (readiness?.status === 'unsupportedOS') {
+    if (canDownloadTextEdit) {
+      return {
+        included: true,
+        text: 'Optional on-device cleanup',
+        hint: 'Download OpenWhispr Text Edit in Settings → On-Device Models, or update to iOS 26 for Apple Intelligence.',
+      };
+    }
     return {
       included: false,
       text: 'No cleanup on this iPhone yet',
@@ -141,7 +168,7 @@ export function PrivacyModeStep(): ReactElement {
           <Bullet text="Dictation works offline" />
           {cleanupLine ? <Bullet {...cleanupLine} /> : null}
           <Text className="mt-2 text-[12px] text-tertiaryLabel">
-            One-time ~140–461 MB download, depending on language
+            One-time ~140–606 MB download, depending on language
           </Text>
         </ModeCard>
       </ScrollView>

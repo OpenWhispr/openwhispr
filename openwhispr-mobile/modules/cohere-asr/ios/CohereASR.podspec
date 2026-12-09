@@ -18,7 +18,7 @@ Pod::Spec.new do |s|
   s.static_framework = true
 
   s.dependency 'ExpoModulesCore'
-  # ONNX Runtime 1.24+ includes MatMulNBits ARM64/KleidiAI kernels and CoreML Execution Provider.
+  # ONNX Runtime 1.24+ includes MatMulNBits ARM64/KleidiAI kernels.
   s.dependency 'onnxruntime-objc', '~> 1.24.0'
 
   s.frameworks     = 'Accelerate', 'AVFoundation', 'CoreML'

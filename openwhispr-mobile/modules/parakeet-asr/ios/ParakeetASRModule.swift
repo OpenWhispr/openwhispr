@@ -97,13 +97,29 @@ public class ParakeetASRModule: Module {
     AsyncFunction("installZipArchive") {
       (zipUri: String, version: String, expectedSha256: String?, archiveRoot: String?, promise: Promise) in
       Task.detached(priority: .userInitiated) {
+        let fm = FileManager.default
+        var extractDirToClean: URL?
         do {
           let slot = try Self.parseSlot(version)
+          let enforcedSha256: String?
+          if slot == .ribbon1 {
+            if let provided = expectedSha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !provided.isEmpty, provided != Self.ribbon1ZipSha256
+            {
+              throw ZipArchiveExtractor.ExtractionError.sha256Mismatch(
+                expected: Self.ribbon1ZipSha256, actual: provided
+              )
+            }
+            enforcedSha256 = Self.ribbon1ZipSha256
+          } else {
+            enforcedSha256 = expectedSha256
+          }
+
           let zipURL = Self.fileURL(from: zipUri)
           let installDir = Self.modelDirectory(for: slot)
           let stagingDir = Self.stagingDirectory(for: slot)
           let extractDir = stagingDir.appendingPathComponent("extracted", isDirectory: true)
-          let fm = FileManager.default
+          extractDirToClean = extractDir
 
           if fm.fileExists(atPath: extractDir.path) {
             try fm.removeItem(at: extractDir)
@@ -112,12 +128,11 @@ public class ParakeetASRModule: Module {
           try ZipArchiveExtractor.extract(
             zipURL: zipURL,
             to: extractDir,
-            expectedSha256: expectedSha256,
+            expectedSha256: enforcedSha256,
             archiveRoot: archiveRoot
           )
 
           guard Self.modelsExist(at: extractDir, slot: slot) else {
-            try? fm.removeItem(at: extractDir)
             throw NSError(
               domain: "ParakeetASR", code: 4,
               userInfo: [
@@ -132,21 +147,78 @@ public class ParakeetASRModule: Module {
             withIntermediateDirectories: true
           )
           if fm.fileExists(atPath: installDir.path) {
-            try fm.removeItem(at: installDir)
+            _ = try fm.replaceItemAt(installDir, withItemAt: extractDir)
+          } else {
+            try fm.moveItem(at: extractDir, to: installDir)
           }
-          try fm.moveItem(at: extractDir, to: installDir)
+          extractDirToClean = nil
           try? fm.removeItem(at: stagingDir)
           promise.resolve(nil)
         } catch {
+          if let extractDir = extractDirToClean {
+            try? fm.removeItem(at: extractDir)
+          }
           promise.reject("ARCHIVE_INSTALL_ERROR", error.localizedDescription)
         }
       }
+    }
+
+    AsyncFunction("verifyFileSha256") {
+      (filePath: String, expectedSha256: String, expectedBytes: Double?, promise: Promise) in
+      Task.detached(priority: .userInitiated) {
+        do {
+          let url = Self.fileURL(from: filePath)
+          let normalizedSha = expectedSha256
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+          guard !normalizedSha.isEmpty else {
+            throw NSError(
+              domain: "ParakeetASR", code: 5,
+              userInfo: [NSLocalizedDescriptionKey: "Expected SHA-256 must not be empty."]
+            )
+          }
+          if let expectedBytes {
+            guard expectedBytes.isFinite, expectedBytes >= 0, expectedBytes <= Double(Int64.max) else {
+              throw NSError(
+                domain: "ParakeetASR", code: 6,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid expected byte count: \(expectedBytes)."]
+              )
+            }
+            let expectedSize = UInt64(expectedBytes)
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+            let actualSize = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+            guard actualSize == expectedSize else {
+              throw NSError(
+                domain: "ParakeetASR", code: 7,
+                userInfo: [
+                  NSLocalizedDescriptionKey:
+                    "File size mismatch for \(url.lastPathComponent) (expected \(expectedSize) bytes, got \(actualSize))."
+                ]
+              )
+            }
+          }
+          let actualSha = try ZipArchiveExtractor.sha256Hex(of: url)
+          guard actualSha == normalizedSha else {
+            throw ZipArchiveExtractor.ExtractionError.sha256Mismatch(
+              expected: normalizedSha, actual: actualSha
+            )
+          }
+          promise.resolve(nil)
+        } catch {
+          promise.reject("VERIFY_ERROR", error.localizedDescription)
+        }
+      }
+    }
+
+    AsyncFunction("cleanupModelsDirectory") { () -> String in
+      return try SharedSpeechModels.cleanupModelsDirectory().path
     }
 
     AsyncFunction("deleteModel") { (version: String, promise: Promise) in
       Task {
         do {
           let slot = try Self.parseSlot(version)
+          if self.loadedSlot == slot { await self.releaseManager() }
           let dir = Self.modelDirectory(for: slot)
           if FileManager.default.fileExists(atPath: dir.path) {
             try FileManager.default.removeItem(at: dir)
@@ -156,7 +228,6 @@ public class ParakeetASRModule: Module {
             try FileManager.default.removeItem(at: staging)
           }
           SharedSpeechModels.removeLegacy(slot: slot)
-          if self.loadedSlot == slot { await self.releaseManager() }
           promise.resolve(nil)
         } catch {
           promise.reject("MODEL_DELETE_ERROR", error.localizedDescription)
@@ -196,6 +267,9 @@ public class ParakeetASRModule: Module {
                   "Model \(version) is not downloaded. Please download it first."
               ])
           }
+          if self.loadedSlot != nil {
+            await self.releaseManager()
+          }
           let t0 = CFAbsoluteTimeGetCurrent()
           let models = try await Task.detached(priority: .userInitiated) {
             try Self.loadModelsOffline(from: dir, slot: slot)
@@ -205,7 +279,6 @@ public class ParakeetASRModule: Module {
           try await manager.loadModels(models)
           let loadMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000
 
-          await self.releaseManager()
           self.asr = manager
           self.loadedSlot = slot
 

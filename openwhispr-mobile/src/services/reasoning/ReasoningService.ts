@@ -212,7 +212,7 @@ export class ReasoningService {
         | undefined;
       let skipAppleFm = false;
 
-      if (scope === 'cleanup') {
+      if (scope === 'cleanup' && purpose !== 'translation' && !systemPrompt) {
         const pickedCleanupModel =
           selection?.mode === 'local' && isLocalCleanupOptionKey(selection.modelId)
             ? selection.modelId

@@ -279,3 +279,64 @@ describe('selectLocalEngine with a picked model', () => {
     });
   });
 });
+
+describe('selectLocalEngine with requireWordTimestamps', () => {
+  it('excludes Cohere for CJK/Arabic/Vietnamese and falls back to Whisper when installed', () => {
+    for (const code of ['ja', 'zh', 'ko', 'ar', 'vi']) {
+      expect(selectLocalEngine([code], all(), undefined, { requireWordTimestamps: true })).toEqual({
+        engine: 'whisper',
+      });
+    }
+  });
+
+  it('ignores an explicit Cohere pick and falls back to Ribbon/Parakeet or Whisper', () => {
+    expect(
+      selectLocalEngine(['en'], all(), 'cohere-transcribe-2.0-nano', {
+        requireWordTimestamps: true,
+      }),
+    ).toEqual({ engine: 'parakeet', version: 'ribbon-1' });
+
+    expect(
+      selectLocalEngine(
+        ['en'],
+        all({
+          ribbon1Downloaded: false,
+          parakeetV2Downloaded: false,
+          parakeetV3Downloaded: false,
+        }),
+        'cohere-transcribe-2.0-nano',
+        { requireWordTimestamps: true },
+      ),
+    ).toEqual({ engine: 'whisper' });
+  });
+
+  it('never falls back to Cohere via uncovered fallback and recommends Whisper when Cohere-only', () => {
+    const cohereOnly = all({
+      ribbon1Downloaded: false,
+      parakeetV2Downloaded: false,
+      parakeetV3Downloaded: false,
+      whisperDownloaded: false,
+      cohereNanoDownloaded: true,
+    });
+    expect(
+      selectLocalEngine(['ja'], cohereOnly, undefined, { requireWordTimestamps: true }),
+    ).toEqual({
+      engine: 'none',
+      preferred: 'whisper',
+    });
+    expect(
+      selectLocalEngine(['en'], cohereOnly, undefined, { requireWordTimestamps: true }),
+    ).toEqual({
+      engine: 'none',
+      preferred: 'openwhispr-ribbon-1',
+    });
+  });
+
+  it('falls back to installed Ribbon/Parakeet when Whisper is missing for uncovered languages', () => {
+    expect(
+      selectLocalEngine(['ja'], all({ whisperDownloaded: false }), undefined, {
+        requireWordTimestamps: true,
+      }),
+    ).toEqual({ engine: 'parakeet', version: 'ribbon-1' });
+  });
+});

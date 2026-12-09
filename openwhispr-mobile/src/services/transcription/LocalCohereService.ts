@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import { CohereASR } from '../../../modules/cohere-asr/src';
 import type { TranscriptionResponse } from '../../types';
 import {
@@ -7,6 +8,8 @@ import {
 } from './cohereModelDownloader';
 import { refreshKeyboardEngine } from './keyboardEngineRefresh';
 
+const IDLE_UNLOAD_MS = 5 * 60 * 1000;
+
 export interface CohereTranscribeServiceOptions {
   language?: string;
   transcriptMode?: 'clean' | 'verbatim';
@@ -14,7 +17,10 @@ export interface CohereTranscribeServiceOptions {
 
 export class LocalCohereService {
   private static prepared = false;
+  private static activeTranscriptions = 0;
   private static operationChain: Promise<unknown> = Promise.resolve();
+  private static idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private static memoryWarningSub: { remove: () => void } | null = null;
 
   private static runExclusive<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.operationChain.then(operation, operation);
@@ -52,20 +58,21 @@ export class LocalCohereService {
 
   static async deleteModel(): Promise<void> {
     await this.runExclusive(async () => {
-      if (this.prepared) {
-        await CohereASR.release();
-        this.prepared = false;
-      }
+      await this.releaseEngine();
       await CohereASR.deleteModel();
     });
     refreshKeyboardEngine();
   }
 
   static async prepare(): Promise<void> {
-    await this.runExclusive(() => this.ensurePrepared());
+    await this.runExclusive(async () => {
+      await this.ensurePrepared();
+      this.scheduleIdleUnload();
+    });
   }
 
   private static async ensurePrepared(): Promise<void> {
+    this.ensureMemoryWarningListener();
     if (this.prepared) return;
     await CohereASR.prepare();
     this.prepared = true;
@@ -86,22 +93,34 @@ export class LocalCohereService {
       );
     }
 
-    return this.runExclusive(async () => {
-      await this.ensurePrepared();
+    this.activeTranscriptions += 1;
+    try {
+      return await this.runExclusive(async () => {
+        this.clearIdleTimer();
+        await this.ensurePrepared();
 
-      const startTime = Date.now();
-      const result = await CohereASR.transcribe(audioUri, {
-        language: options.language,
-        transcriptMode: options.transcriptMode ?? 'clean',
+        const startTime = Date.now();
+        try {
+          const result = await CohereASR.transcribe(audioUri, {
+            language: options.language,
+            transcriptMode: options.transcriptMode ?? 'clean',
+          });
+
+          return {
+            text: result.text.trim(),
+            duration: result.audioSeconds,
+            provider: 'local' as const,
+            processingMs: Date.now() - startTime,
+          };
+        } finally {
+          if (this.prepared) {
+            this.scheduleIdleUnload();
+          }
+        }
       });
-
-      return {
-        text: result.text.trim(),
-        duration: result.audioSeconds,
-        provider: 'local' as const,
-        processingMs: Date.now() - startTime,
-      };
-    });
+    } finally {
+      this.activeTranscriptions = Math.max(0, this.activeTranscriptions - 1);
+    }
   }
 
   static async cancelTranscription(): Promise<void> {
@@ -112,7 +131,33 @@ export class LocalCohereService {
     await this.runExclusive(() => this.releaseEngine());
   }
 
+  private static ensureMemoryWarningListener(): void {
+    if (this.memoryWarningSub) return;
+    this.memoryWarningSub = AppState.addEventListener('memoryWarning', () => {
+      if (this.prepared && this.activeTranscriptions === 0) {
+        this.cleanup().catch(() => undefined);
+      }
+    });
+  }
+
+  private static clearIdleTimer(): void {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  private static scheduleIdleUnload(): void {
+    this.clearIdleTimer();
+    this.idleTimer = setTimeout(() => {
+      if (this.activeTranscriptions === 0) {
+        this.cleanup().catch(() => undefined);
+      }
+    }, IDLE_UNLOAD_MS);
+  }
+
   private static async releaseEngine(): Promise<void> {
+    this.clearIdleTimer();
     if (!this.prepared) return;
     await CohereASR.release();
     this.prepared = false;

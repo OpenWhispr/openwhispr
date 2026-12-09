@@ -115,7 +115,7 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
         if rise >= Self.neuralRiseThreshold {
           outcome = .success((asr, true, String(format: "neural +%.0f MB", Self.mb(rise))))
         } else {
-          let share = await Task.detached(priority: .utility) { await Self.encoderNeuralShare(in: directory) }.value
+          let share = await Task.detached(priority: .utility) { await Self.encoderNeuralShare(in: directory, model: model) }.value
           // A plan that can't be read says nothing about where the model runs: treat it as a
           // failed load (retried later), never as proof that the model is off the Neural Engine.
           guard let share else {
@@ -356,10 +356,10 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
 
   /// The share of the encoder's estimated cost Core ML plans on the Neural Engine; nil when the
   /// plan can't be read or carries no costs.
-  nonisolated private static func encoderNeuralShare(in directory: URL) async -> Double? {
+  nonisolated private static func encoderNeuralShare(in directory: URL, model: DirectLocalModel) async -> Double? {
     let configuration = AsrModels.defaultConfiguration()
     configuration.computeUnits = .cpuAndNeuralEngine
-    let encoder = directory.appendingPathComponent(ModelNames.ASR.encoderFile)
+    let encoder = directory.appendingPathComponent(fileNames(for: model).encoder)
     guard let plan = try? await MLComputePlan.load(contentsOf: encoder, configuration: configuration),
       case let .program(program) = plan.modelStructure
     else { return nil }
