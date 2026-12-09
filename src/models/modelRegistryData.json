@@ -395,6 +395,7 @@
       ],
       "downloadUrl": "https://huggingface.co/OpenWhispr/ribbon-1/resolve/ba14e13d579ab6c5966abcd178a82bf4487cad90/onnx/sherpa-onnx-ribbon-1-int8.tar.bz2",
       "extractDir": "sherpa-onnx-ribbon-1-int8",
+      "manifestUrl": "https://huggingface.co/OpenWhispr/ribbon-1/resolve/a3feadd1ca72ec8b2224ee3968f44c861aaef714/config.json",
       "runtime": "offline",
       "sherpaModelType": "nemo_transducer",
       "recommended": true,
