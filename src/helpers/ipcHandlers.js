@@ -13547,6 +13547,8 @@ class IPCHandlers {
       meetingLiveIdentifications = [];
       meetingRetractedMicSegments = [];
       meetingLocalWin = null;
+      meetingConnectionOptions = null;
+      meetingConnectionWin = null;
       meetingLocalTranscript = "";
       meetingLocalProvider = null;
       meetingLocalModel = null;
@@ -14173,6 +14175,14 @@ class IPCHandlers {
       }
     };
 
+    const authorizeSelfHostedMeeting = async (options) => {
+      assertMeetingProductAllowed(options);
+      const { resolveTranscriptionRoute } = await import("./transcriptionRoute.ts");
+      const route = resolveSelfHostedMeetingRoute(resolveTranscriptionRoute, options);
+      selfHostedRequest("meeting", route);
+      return route;
+    };
+
     // Pre-warm: fetch tokens + connect WebSockets before user hits record
     const prepareMeetingTranscription = async (event, options = {}, signal) => {
       const startingKey = getMeetingConnectionKey(options);
@@ -14194,10 +14204,7 @@ class IPCHandlers {
 
       if (options.provider === "self-hosted") {
         try {
-          assertMeetingProductAllowed(options);
-          const { resolveTranscriptionRoute } = await import("./transcriptionRoute.ts");
-          const route = resolveSelfHostedMeetingRoute(resolveTranscriptionRoute, options);
-          selfHostedRequest("meeting", route);
+          await authorizeSelfHostedMeeting(options);
         } catch (error) {
           return toPolicyFailure(error);
         }
@@ -14305,9 +14312,14 @@ class IPCHandlers {
       }
 
       meetingTranscriptionStartInProgress = true;
-      if (options.provider === "local") {
+      let selfHostedRoute = null;
+      if (options.provider === "local" || options.provider === "self-hosted") {
         try {
-          this._activeLocalMeetingLease = await acquireLocalMeetingLease(options);
+          if (options.provider === "local") {
+            this._activeLocalMeetingLease = await acquireLocalMeetingLease(options);
+          } else {
+            selfHostedRoute = await authorizeSelfHostedMeeting(options);
+          }
         } catch (error) {
           meetingTranscriptionStartInProgress = false;
           return toPolicyFailure(error);
@@ -14419,13 +14431,7 @@ class IPCHandlers {
 
         if (options.provider === "local" || options.provider === "self-hosted") {
           const isSelfHostedMeeting = options.provider === "self-hosted";
-          let selfHostedRoute = null;
-          if (isSelfHostedMeeting) {
-            assertMeetingProductAllowed(options);
-            const { resolveTranscriptionRoute } = await import("./transcriptionRoute.ts");
-            selfHostedRoute = resolveSelfHostedMeetingRoute(resolveTranscriptionRoute, options);
-            selfHostedRequest("meeting", selfHostedRoute);
-          }
+          if (isSelfHostedMeeting) assertMeetingProductAllowed(options);
           await disconnectMeetingStreaming();
           // The reset clears the options and window this start already chose.
           meetingConnectionOptions = options;

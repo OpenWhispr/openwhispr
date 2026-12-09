@@ -1,5 +1,7 @@
+import { normalizeBaseUrl } from "../config/constants.ts";
 import { resolveSarvamMode, sarvamKeyterms } from "../utils/sarvam.js";
 import { getProviderLanguageHint } from "../utils/languageSupport.ts";
+import { isSecureHttpEndpoint } from "../utils/urlUtils.ts";
 
 // Note recording only offers providers the main process will actually run:
 // meeting prepare/start check ALLOWED_MEETING_PROVIDERS (derived from the
@@ -90,6 +92,10 @@ export function resolveMeetingTranscriptionOptions({
     const baseUrl = typeof remoteTranscriptionUrl === "string" ? remoteTranscriptionUrl.trim() : "";
     if (!baseUrl) {
       throw new Error("missingSelfHostedUrl");
+    }
+    const normalized = normalizeBaseUrl(baseUrl);
+    if (!normalized || !isSecureHttpEndpoint(normalized)) {
+      throw new Error("invalidSelfHostedUrl");
     }
     const model =
       typeof remoteTranscriptionModel === "string" ? remoteTranscriptionModel.trim() : "";

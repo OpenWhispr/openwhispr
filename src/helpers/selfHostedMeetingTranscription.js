@@ -14,16 +14,15 @@ import {
   providerError,
   providerHttpError,
 } from "./providerHttpErrors.js";
+import { SCRIBE_SILENCE_MARKER } from "../utils/scribeSilence.js";
 
 // A chunk is ~5 s of audio, so a server that needs longer than this is hung or
 // far slower than real time. Bounds how long a stop waits on the last chunk.
-export const SELF_HOSTED_MEETING_TIMEOUT_MS = 30_000;
-export const SELF_HOSTED_MEETING_MAX_CHUNK_SECONDS = 30;
+const DEFAULT_TIMEOUT_MS = 30_000;
+const MAX_CHUNK_SECONDS = 30;
 const PCM16_16K_BYTES_PER_SECOND = 16_000 * 2;
-export const SELF_HOSTED_MEETING_MAX_PCM16K_BYTES =
-  SELF_HOSTED_MEETING_MAX_CHUNK_SECONDS * PCM16_16K_BYTES_PER_SECOND;
-export const SELF_HOSTED_MEETING_MAX_REQUEUE_BYTES =
-  SELF_HOSTED_MEETING_MAX_CHUNK_SECONDS * 24_000 * 2;
+export const SELF_HOSTED_MEETING_MAX_PCM16K_BYTES = MAX_CHUNK_SECONDS * PCM16_16K_BYTES_PER_SECOND;
+const MAX_REQUEUE_BYTES = MAX_CHUNK_SECONDS * 24_000 * 2;
 
 export const SELF_HOSTED_MEETING_URL_MISSING = "SELF_HOSTED_MEETING_URL_MISSING";
 export const SELF_HOSTED_MEETING_URL_INVALID = "SELF_HOSTED_MEETING_URL_INVALID";
@@ -40,30 +39,17 @@ const TRANSIENT_CODES = new Set([
   PROVIDER_ERROR_CODES.NO_RESPONSE,
 ]);
 
+const SILENCE_MARKERS = new Set([SCRIBE_SILENCE_MARKER, "[blank_audio]", "[ blank_audio ]"]);
+
 const ERROR_CONTEXT = { provider: SELF_HOSTED_NAME, selfHosted: true, surface: "transcription" };
 
 /**
- * Input for resolveTranscriptionRoute that names only the meeting's own server.
- * No cloud provider rides along, so the route never takes the custom key (only
- * Orukeet's route does) and can never fall through to a hosted provider.
- * @param {{ baseUrl?: string, model?: string, language?: string | null }} [options]
- */
-export function selfHostedMeetingRouteInput({ baseUrl, model, language } = {}) {
-  return {
-    settings: {
-      transcriptionMode: "self-hosted",
-      remoteTranscriptionUrl: typeof baseUrl === "string" ? baseUrl : "",
-      remoteTranscriptionModel: typeof model === "string" ? model : "",
-    },
-    request: { effectiveLanguage: language || "auto" },
-  };
-}
-
-/**
  * Resolves the batch route for a self-hosted meeting, or throws a coded error
- * with a message key the meeting start failure can show.
+ * with a message key the meeting start failure can show. Passes only the
+ * meeting's own server settings so the route never takes the custom key (only
+ * Orukeet's route does) and never falls through to a hosted provider.
  * @param {(input: object) => any} resolveTranscriptionRoute transcriptionRoute.ts's resolver
- * @param {{ baseUrl?: string, model?: string, language?: string | null }} options
+ * @param {{ baseUrl?: string, model?: string, language?: string | null }} [options]
  */
 export function resolveSelfHostedMeetingRoute(resolveTranscriptionRoute, options = {}) {
   if (typeof options.baseUrl !== "string" || !options.baseUrl.trim()) {
@@ -72,7 +58,14 @@ export function resolveSelfHostedMeetingRoute(resolveTranscriptionRoute, options
       messageKey: URL_MISSING_MESSAGE_KEY,
     });
   }
-  const route = resolveTranscriptionRoute(selfHostedMeetingRouteInput(options));
+  const route = resolveTranscriptionRoute({
+    settings: {
+      transcriptionMode: "self-hosted",
+      remoteTranscriptionUrl: options.baseUrl,
+      remoteTranscriptionModel: typeof options.model === "string" ? options.model : "",
+    },
+    request: { effectiveLanguage: options.language || "auto" },
+  });
   if (route?.transport !== "http-batch" || route.provider !== "self-hosted") {
     throw Object.assign(new Error("Self-hosted transcription URL is invalid or unsupported"), {
       code: SELF_HOSTED_MEETING_URL_INVALID,
@@ -112,12 +105,7 @@ export function slicePcm16kBuffers(pcm16k, maxBytes = SELF_HOSTED_MEETING_MAX_PC
  * @param {number} [maxBytes]
  * @returns {T[]}
  */
-export function requeueSelfHostedEntries(
-  entries,
-  pending,
-  retried,
-  maxBytes = SELF_HOSTED_MEETING_MAX_REQUEUE_BYTES
-) {
+export function requeueSelfHostedEntries(entries, pending, retried, maxBytes = MAX_REQUEUE_BYTES) {
   let pendingBytes = 0;
   for (const entry of pending) pendingBytes += entry.buffer.length;
   const budget = Math.max(0, maxBytes - pendingBytes);
@@ -138,10 +126,11 @@ export function requeueSelfHostedEntries(
   return [...kept, ...pending];
 }
 
-// Keeps only meaningful text: a server answering silence with "." or "..." would
-// otherwise add a line to the transcript.
+// Keeps only meaningful text: servers answering silence with ".", "...",
+// "[BLANK_AUDIO]" (whisper.cpp) or "[pause]" (Scribe) would otherwise add lines.
 function transcriptText(value) {
   const text = typeof value === "string" ? value.trim() : "";
+  if (!text || SILENCE_MARKERS.has(text.toLowerCase())) return "";
   return /[\p{L}\p{N}]/u.test(text) ? text : "";
 }
 
@@ -174,7 +163,7 @@ export async function transcribeSelfHostedMeetingChunk({
   request,
   fetchImpl = fetch,
   signal,
-  timeoutMs = SELF_HOSTED_MEETING_TIMEOUT_MS,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
 }) {
   const formData = new FormData();
   formData.append("file", new Blob([wavBuffer], { type: "audio/wav" }), "audio.wav");

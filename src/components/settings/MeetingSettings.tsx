@@ -124,7 +124,7 @@ export function MeetingTranscriptionPanel() {
     setMeetingRemoteTranscriptionUrl,
     meetingRemoteTranscriptionModel,
     setMeetingRemoteTranscriptionModel,
-    selfHostedSttHeaders,
+    selfHostedHeaders,
     setSelfHostedSttHeaders,
     enterpriseTranscriptionSetupMode,
   } = useSettingsStore(
@@ -143,6 +143,12 @@ export function MeetingTranscriptionPanel() {
       meetingCloudTranscriptionBaseUrl: s.meetingCloudTranscriptionBaseUrl,
       setMeetingCloudTranscriptionBaseUrl: s.setMeetingCloudTranscriptionBaseUrl,
       setMeetingCloudTranscriptionMode: s.setMeetingCloudTranscriptionMode,
+      meetingRemoteTranscriptionUrl: s.meetingRemoteTranscriptionUrl,
+      setMeetingRemoteTranscriptionUrl: s.setMeetingRemoteTranscriptionUrl,
+      meetingRemoteTranscriptionModel: s.meetingRemoteTranscriptionModel,
+      setMeetingRemoteTranscriptionModel: s.setMeetingRemoteTranscriptionModel,
+      selfHostedHeaders: s.selfHostedSttHeaders?.meeting,
+      setSelfHostedSttHeaders: s.setSelfHostedSttHeaders,
       enterpriseTranscriptionSetupMode: s.enterpriseTranscriptionSetupMode,
     }))
   );
@@ -180,6 +186,12 @@ export function MeetingTranscriptionPanel() {
         description: t("settingsPage.transcription.modes.localDesc"),
         icon: <Cpu className="w-4 h-4" />,
       },
+      {
+        id: "self-hosted",
+        label: t("settingsPage.transcription.modes.selfHosted"),
+        description: t("settingsPage.transcription.modes.selfHostedDesc"),
+        icon: <Network className="w-4 h-4" />,
+      },
       ...(enterpriseAvailable
         ? [
             {
@@ -190,12 +202,6 @@ export function MeetingTranscriptionPanel() {
             },
           ]
         : []),
-      {
-        id: "self-hosted",
-        label: t("settingsPage.transcription.modes.selfHosted"),
-        description: t("settingsPage.transcription.modes.selfHostedDesc"),
-        icon: <Network className="w-4 h-4" />,
-      },
     ],
     "transcription",
     meetingTranscriptionMode,
@@ -319,7 +325,7 @@ export function MeetingTranscriptionPanel() {
           onUrlChange={setMeetingRemoteTranscriptionUrl}
           model={meetingRemoteTranscriptionModel}
           onModelChange={setMeetingRemoteTranscriptionModel}
-          headers={selfHostedSttHeaders.meeting}
+          headers={selfHostedHeaders}
           onHeadersChange={(rows) => setSelfHostedSttHeaders("meeting", rows)}
         />
       )}

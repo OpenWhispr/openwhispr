@@ -12,6 +12,7 @@ const { transcriptionModelsForContext } = require("../../src/models/appTranscrip
 // any of them, so an untranslated one would show a bare sentinel in the toast.
 const SENTINEL_KEYS = {
   missingSelfHostedUrl: "notes.actions.errors.noEndpoint",
+  invalidSelfHostedUrl: "hooks.audioRecording.errorDescriptions.customEndpointInvalid",
   unsupportedProvider: "notes.meeting.unsupportedProvider",
   noProviderSelected: "notes.meeting.noProviderSelected",
 };
@@ -134,7 +135,7 @@ test("self-hosted mode routes to configured self-hosted server and ignores stale
   );
 
   // Never falls back to cloudTranscriptionBaseUrl (which defaults to OpenAI) when
-  // remoteTranscriptionUrl is empty.
+  // remoteTranscriptionUrl is empty, and rejects cleartext public HTTP up front.
   assert.throws(
     () =>
       resolveMeetingTranscriptionOptions({
@@ -145,6 +146,18 @@ test("self-hosted mode routes to configured self-hosted server and ignores stale
       }),
     { message: "missingSelfHostedUrl" }
   );
+  for (const invalidUrl of ["http://stt.example.com/v1", "not-a-url"]) {
+    assert.throws(
+      () =>
+        resolveMeetingTranscriptionOptions({
+          ...baseOptions,
+          transcriptionMode: "self-hosted",
+          remoteTranscriptionUrl: invalidUrl,
+        }),
+      { message: "invalidSelfHostedUrl" },
+      invalidUrl
+    );
+  }
 });
 
 test("local mode wins over stale cloud provider state", async () => {

@@ -104,4 +104,38 @@ test("note recording has its own self-hosted server and never falls back to dict
       );
     }
   );
+
+  await t.test(
+    "onboarding fan-out mirrors a key-less self-hosted server to Note Recording and Upload, but preserves Note Recording on a keyed custom endpoint",
+    async () => {
+      const { mod, store } = await load({});
+      store.getState().setRemoteTranscriptionUrl(MEETING_URL);
+      store.getState().setRemoteTranscriptionModel(MEETING_MODEL);
+      store.getState().setCloudTranscriptionForAllScopes({
+        useLocalWhisper: false,
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "custom",
+      });
+      assert.equal(store.getState().meetingTranscriptionMode, "self-hosted");
+      assert.equal(resolved(mod, store).remoteTranscriptionUrl, MEETING_URL);
+      assert.equal(resolved(mod, store).remoteTranscriptionModel, MEETING_MODEL);
+      assert.equal(store.getState().uploadRemoteTranscriptionUrl, MEETING_URL);
+      assert.equal(store.getState().uploadRemoteTranscriptionModel, MEETING_MODEL);
+
+      // A keyed Custom endpoint clears remoteTranscriptionUrl; Note Recording keeps its working mode.
+      const keyed = await load({
+        meetingTranscriptionMode: "openwhispr",
+        meetingFollowsTranscription: "false",
+      });
+      keyed.store.getState().setCloudTranscriptionBaseUrl("https://proxy.example.com/v1");
+      keyed.store.getState().setRemoteTranscriptionUrl("");
+      keyed.store.getState().setCloudTranscriptionForAllScopes({
+        useLocalWhisper: false,
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "custom",
+        cloudTranscriptionModel: "proxy-whisper",
+      });
+      assert.equal(keyed.store.getState().meetingTranscriptionMode, "openwhispr");
+    }
+  );
 });

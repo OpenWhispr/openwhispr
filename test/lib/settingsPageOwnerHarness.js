@@ -59,7 +59,7 @@ const SPEECH_MOCKS = {
       },
       transcriptionMode: "local", localTranscriptionProvider: "whisper", whisperModel: "base",
       useLocalWhisper: true, showTranscriptionPreview: false,
-      selfHostedSttHeaders: { dictation: [], upload: [] },
+      selfHostedSttHeaders: { dictation: [], upload: [], meeting: [] },
       meetingTranscriptionMode: "local", meetingLocalTranscriptionProvider: "whisper", meetingWhisperModel: "base",
       meetingParakeetModel: "", meetingCohereModel: "",
       uploadTranscriptionMode: "local", uploadLocalTranscriptionProvider: "whisper", uploadWhisperModel: "base",

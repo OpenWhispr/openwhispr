@@ -229,8 +229,8 @@ test("transcribeSelfHostedMeetingChunk handles plain text, malformed JSON, and p
   });
   assert.deepEqual(brokenJson, { success: true, text: "" });
 
-  // Punctuation-only artifacts from silence are dropped.
-  for (const filler of [".", "...", " , ! ? "]) {
+  // Punctuation-only and engine silence markers from quiet audio are dropped.
+  for (const filler of [".", "...", " , ! ? ", "[BLANK_AUDIO]", " [ blank_audio ] ", "[pause]"]) {
     const res = await transcribeSelfHostedMeetingChunk({
       wavBuffer: wav,
       route,
@@ -721,6 +721,7 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
       state: () => ({
         meetingLocalMode,
         meetingLocalModel,
+        meetingConnectionOptions,
         pendingSystem: meetingLocalBuffers.system.length,
         pendingMic: meetingLocalBuffers.mic.length,
       }),
@@ -790,13 +791,15 @@ test("live self-hosted meeting loop attributes dual channels, skips silence, ded
     ]
   );
 
-  // User stop flushes buffered audio before resetting state.
+  // User stop flushes buffered audio and clears connection options so later policy
+  // updates never mistake the finished session for an active recording.
   h.api.pushAudio("system", audible);
   const stopResult = await h.api.stop("user");
   assert.equal(stopResult.success, true);
   assert.equal(fetchCalls, 3);
   assert.equal(h.finalSegments[2].text, "Final sentence");
   assert.equal(h.api.state().meetingLocalMode, false);
+  assert.equal(h.api.state().meetingConnectionOptions, null);
 
   // Transient 503 requeues once and deduplicates repeated error toasts; 401 drops without retry.
   fetchCalls = 0;

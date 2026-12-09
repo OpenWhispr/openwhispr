@@ -62,6 +62,7 @@ const MEETING_ERROR_KEYS: Record<string, string> = {
   // An enterprise recording ended because the active workspace changed.
   workspaceChanged: "notes.meeting.stoppedWorkspaceChanged",
   missingSelfHostedUrl: "notes.actions.errors.noEndpoint",
+  invalidSelfHostedUrl: "hooks.audioRecording.errorDescriptions.customEndpointInvalid",
   unsupportedProvider: "notes.meeting.unsupportedProvider",
   noProviderSelected: "notes.meeting.noProviderSelected",
   // The connection retries ran out while the note wasn't open to say so in place.
