@@ -7,6 +7,7 @@ const { execFile } = require("child_process");
 const { pipeline } = require("stream");
 const debugLogger = require("./debugLogger");
 const { runSystemTar } = require("./systemTar");
+const { TIMEOUTS } = require("../utils/process");
 const { windowsPowerShellEnv } = require("./windowsPowerShell");
 
 const USER_AGENT = "OpenWhispr/1.0";
@@ -489,8 +490,8 @@ async function extractZipWindows(zipPath, destDir) {
   return new Promise((resolve, reject) => {
     execFile(
       "powershell",
-      ["-NoProfile", "-Command", command],
-      { env: windowsPowerShellEnv() },
+      ["-NoProfile", "-NonInteractive", "-Command", command],
+      { windowsHide: true, timeout: TIMEOUTS.INSTALL, env: windowsPowerShellEnv() },
       (psError) => {
         if (psError) reject(new Error(`Zip extraction failed: ${psError.message}`));
         else resolve();

@@ -5,6 +5,7 @@ const path = require("path");
 const os = require("os");
 const Module = require("node:module");
 const cp = require("child_process");
+const { TIMEOUTS } = require("../../src/utils/process");
 
 // Minimal valid zip: single file "test-file.txt" containing "hello from test\n"
 const ZIP_FIXTURE_B64 =
@@ -160,7 +161,7 @@ test("extractArchive falls back to PowerShell when Windows tar rejects a zip arc
 
   Object.defineProperty(process, "platform", { value: "win32" });
   cp.execFile = (command, args, options, callback) => {
-    execCalls.push({ command, args, env: options.env });
+    execCalls.push({ command, args, options });
     callback(null);
   };
 
@@ -176,17 +177,43 @@ test("extractArchive falls back to PowerShell when Windows tar rejects a zip arc
   try {
     await extractArchive(archivePath, destDir);
     assert.deepEqual(systemTarCalls, [[archivePath, destDir]]);
-    assert.deepEqual(execCalls, [
-      {
-        command: "powershell",
-        args: [
-          "-NoProfile",
-          "-Command",
-          "Expand-Archive -Force -LiteralPath 'C:\\cache\\binary.zip' -DestinationPath 'C:\\cache\\extract' -ErrorAction Stop",
-        ],
-        env: execCalls[0].env,
-      },
+    assert.equal(execCalls.length, 1);
+    assert.equal(execCalls[0].command, "powershell");
+    assert.deepEqual(execCalls[0].args, [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "Expand-Archive -Force -LiteralPath 'C:\\cache\\binary.zip' -DestinationPath 'C:\\cache\\extract' -ErrorAction Stop",
     ]);
+    assert.equal(execCalls[0].options.windowsHide, true);
+    assert.equal(execCalls[0].options.timeout, TIMEOUTS.INSTALL);
+    assert.equal(typeof execCalls[0].options.env, "object");
+  } finally {
+    cp.execFile = originalExecFile;
+    Object.defineProperty(process, "platform", originalPlatform);
+    delete require.cache[downloadUtilsPath];
+  }
+});
+
+test("extractArchive PowerShell fallback rejects with extraction error when PowerShell fails", async () => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+  const originalExecFile = cp.execFile;
+
+  Object.defineProperty(process, "platform", { value: "win32" });
+  cp.execFile = (_command, _args, _options, callback) => {
+    callback(new Error("Expand-Archive failed"));
+  };
+
+  const { extractArchive } = freshRequire({
+    runSystemTar: async () => {
+      throw new Error("tar extraction timed out");
+    },
+  });
+
+  try {
+    await assert.rejects(() => extractArchive("C:\\cache\\corrupt.zip", "C:\\cache\\extract"), {
+      message: "Zip extraction failed: Expand-Archive failed",
+    });
   } finally {
     cp.execFile = originalExecFile;
     Object.defineProperty(process, "platform", originalPlatform);
@@ -197,12 +224,21 @@ test("extractArchive falls back to PowerShell when Windows tar rejects a zip arc
 test("extractArchive PowerShell fallback runs without the inherited PSModulePath", async () => {
   const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
   const originalExecFile = cp.execFile;
-  const originalModulePath = process.env.PSModulePath;
+  const targets = new Set(["psmodulepath", "psexecutionpolicypreference", "openwhispr_test_keep"]);
+  const savedEnv = [];
+  for (const key of Object.keys(process.env)) {
+    if (targets.has(key.toLowerCase())) {
+      savedEnv.push([key, process.env[key]]);
+      delete process.env[key];
+    }
+  }
   let env = null;
 
   Object.defineProperty(process, "platform", { value: "win32" });
-  process.env.PSModulePath = "C:\Program Files\PowerShell\7\Modules";
-  cp.execFile = (command, args, options, callback) => {
+  process.env.PSModulePath = "C:\\Program Files\\PowerShell\\7\\Modules";
+  process.env.PSExecutionPolicyPreference = "AllSigned";
+  process.env.OPENWHISPR_TEST_KEEP = "1";
+  cp.execFile = (_command, _args, options, callback) => {
     env = options.env;
     callback(null);
   };
@@ -214,17 +250,23 @@ test("extractArchive PowerShell fallback runs without the inherited PSModulePath
   });
 
   try {
-    await extractArchive("C:\cache\binary.zip", "C:\cache\extract");
-    assert.ok(env.PATH || env.Path);
+    await extractArchive("C:\\cache\\binary.zip", "C:\\cache\\extract");
+    assert.equal(env.OPENWHISPR_TEST_KEEP, "1");
     assert.equal(
       Object.keys(env).some((key) => key.toLowerCase() === "psmodulepath"),
+      false
+    );
+    assert.equal(
+      Object.keys(env).some((key) => key.toLowerCase() === "psexecutionpolicypreference"),
       false
     );
   } finally {
     cp.execFile = originalExecFile;
     Object.defineProperty(process, "platform", originalPlatform);
-    if (originalModulePath === undefined) delete process.env.PSModulePath;
-    else process.env.PSModulePath = originalModulePath;
+    for (const key of Object.keys(process.env)) {
+      if (targets.has(key.toLowerCase())) delete process.env[key];
+    }
+    for (const [key, value] of savedEnv) process.env[key] = value;
     delete require.cache[downloadUtilsPath];
   }
 });
@@ -235,8 +277,8 @@ test("extractArchive PowerShell fallback quotes apostrophe paths safely", async 
   const execCalls = [];
 
   Object.defineProperty(process, "platform", { value: "win32" });
-  cp.execFile = (command, args, options, callback) => {
-    execCalls.push({ command, args, env: options.env });
+  cp.execFile = (command, args, _options, callback) => {
+    execCalls.push({ command, args });
     callback(null);
   };
 
@@ -254,6 +296,7 @@ test("extractArchive PowerShell fallback quotes apostrophe paths safely", async 
     assert.equal(execCalls[0].command, "powershell");
     assert.deepEqual(execCalls[0].args, [
       "-NoProfile",
+      "-NonInteractive",
       "-Command",
       "Expand-Archive -Force -LiteralPath 'C:\\Users\\O''Brien\\cache\\binary.zip' -DestinationPath 'C:\\Users\\O''Brien\\cache\\extract' -ErrorAction Stop",
     ]);
@@ -299,15 +342,10 @@ test(
     const dest = path.join(tmp, "out");
     fs.mkdirSync(dest);
 
-    // A PowerShell 7 PSModulePath makes Windows PowerShell 5.1 load the wrong
-    // Archive module, which fails for a different reason. That failure would make the
-    // old code reject too, so clear it: 5.1 then runs its inbox Expand-Archive, whose
-    // corrupt-zip error only fails the process with -ErrorAction Stop.
-    const originalPSModulePath = process.env.PSModulePath;
-
+    // Do not clear process.env.PSModulePath here: CI runs this test under pwsh so
+    // extractZipWindows itself must strip PowerShell 7's PSModulePath before spawning
+    // Windows PowerShell 5.1, letting 5.1 load its inbox Expand-Archive.
     try {
-      delete process.env.PSModulePath;
-
       const { extractArchive } = freshRequire({
         runSystemTar: async () => {
           throw new Error("tar extraction timed out");
@@ -331,7 +369,6 @@ test(
         }
       );
     } finally {
-      if (originalPSModulePath !== undefined) process.env.PSModulePath = originalPSModulePath;
       delete require.cache[downloadUtilsPath];
       fs.rmSync(tmp, { recursive: true, force: true });
     }
