@@ -172,7 +172,7 @@ export function PrivateDownloadStep() {
         subtitle={`Local Mode transcribes on your device. It needs a one-time ${
           modelSize || 'model'
         } download, matched to your languages.`}
-        ctaLabel={done ? 'Continue with Local Mode' : 'Continue · available when ready'}
+        ctaLabel={done ? 'Continue with Local Mode' : 'Continue after the download finishes'}
         ctaDisabled={!done}
         onCta={() => chooseOnboardingMode('private', 'private-download')}
         secondaryCtaLabel={done ? 'Use Cloud instead' : "Don't use Local Mode — switch to Cloud"}
