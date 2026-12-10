@@ -4,6 +4,10 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 // nativewind's cssInterop breaks jest's transform; same stub the other screen suites use.
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
+jest.mock('expo-image', () => ({ Image: () => null }));
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
 jest.mock('../SlowDownloadSheet', () => {
   const { Pressable, Text } = require('react-native');
   return {
@@ -220,9 +224,31 @@ describe('PrivateDownloadStep — switching to Cloud', () => {
   });
 });
 
+describe('PrivateDownloadStep — Continue before the model is ready', () => {
+  it('says the model is still downloading instead of continuing', async () => {
+    setDownload('openwhispr-ribbon-1', { status: 'downloading', progress: 0.4 });
+    render(<PrivateDownloadStep />);
+
+    fireEvent.press(await screen.findByText('Continue'));
+
+    expect(await screen.findByText('Model is still downloading')).toBeTruthy();
+    expect(mockChooseMode).not.toHaveBeenCalled();
+  });
+
+  it('points at the retry when the download failed', async () => {
+    setDownload('openwhispr-ribbon-1', { status: 'error', progress: 0.4, error: 'Network lost' });
+    render(<PrivateDownloadStep />);
+
+    fireEvent.press(await screen.findByText('Continue'));
+
+    expect(await screen.findByText('The download didn’t finish. Try again.')).toBeTruthy();
+    expect(mockChooseMode).not.toHaveBeenCalled();
+  });
+});
+
 describe('PrivateDownloadStep — retrying after an error', () => {
   // The auto-start effect only fires once, from idle, so a failed download would otherwise
-  // strand the user with a disabled Continue and no way forward but Cloud.
+  // strand the user with a Continue that never proceeds and no way forward but Cloud.
   it('restarts the download from the Try again link', async () => {
     setDownload('openwhispr-ribbon-1', { status: 'error', progress: 0.4, error: 'Network lost' });
     render(<PrivateDownloadStep />);

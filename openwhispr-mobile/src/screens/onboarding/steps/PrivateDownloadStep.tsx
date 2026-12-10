@@ -1,9 +1,12 @@
 import { useOnboardingStep } from '@/hooks/useOnboardingStep';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, ActivityIndicator, Pressable } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { Toast } from '@/components/ui/Toast';
+import { useToast } from '@/hooks/useToast';
 import { chooseOnboardingMode } from '@/lib/onboardingMode';
 import { useModelDownloadStore, type LocalModelKey } from '@/store/useModelDownloadStore';
 import { LocalTranscriptionService } from '@/services/transcription/LocalTranscriptionService';
@@ -24,6 +27,8 @@ function formatModelSize(bytes: number): string {
 
 export function PrivateDownloadStep() {
   const { progress: stepProgress, goBack } = useOnboardingStep('private-download');
+  const { toast, showToast } = useToast();
+  const insets = useSafeAreaInsets();
   const downloads = useModelDownloadStore((s) => s.downloads);
   const startDownload = useModelDownloadStore((s) => s.startDownload);
   const cancelDownload = useModelDownloadStore((s) => s.cancelDownload);
@@ -158,6 +163,13 @@ export function PrivateDownloadStep() {
 
   const done = recommended?.downloaded === true || status === 'completed';
   const preparing = status === 'preparing';
+  const continueWithLocal = (): Promise<void> | void => {
+    if (done) return chooseOnboardingMode('private', 'private-download');
+    showToast(
+      status === 'error' ? 'The download didn’t finish. Try again.' : 'Model is still downloading',
+      status === 'error' ? 'error' : 'info',
+    );
+  };
   const percent = done ? 100 : Math.round(progress * 100);
   const modelTitle = recommended?.title ?? 'On-device model';
   const modelSize = recommended ? formatModelSize(recommended.sizeBytes) : '';
@@ -172,9 +184,8 @@ export function PrivateDownloadStep() {
         subtitle={`Local Mode transcribes on your device. It needs a one-time ${
           modelSize || 'model'
         } download, matched to your languages.`}
-        ctaLabel={done ? 'Continue with Local Mode' : 'Continue after the download finishes'}
-        ctaDisabled={!done}
-        onCta={() => chooseOnboardingMode('private', 'private-download')}
+        ctaLabel={done ? 'Continue with Local Mode' : 'Continue'}
+        onCta={continueWithLocal}
         secondaryCtaLabel={done ? 'Use Cloud instead' : "Don't use Local Mode — switch to Cloud"}
         onSecondaryCta={switchToCloudStop}
       >
@@ -245,6 +256,7 @@ export function PrivateDownloadStep() {
         </View>
       </OnboardingShell>
 
+      <Toast {...toast} topOffset={insets.top + 8} />
       <SlowDownloadSheet
         visible={sheetVisible}
         onContinueCloud={continueCloudKeepDownloading}
