@@ -595,6 +595,7 @@ export default function NoteEditor({
         template: defaultTemplate ? getActionName(defaultTemplate, t) : "",
       });
   const isActionRunning = actionProcessingState === "processing";
+  const isWaitingForSummaryDiarization = Boolean(activePendingSummary && isDiarizing);
   const hasNoteMaterial = !!note.content.trim() || hasMeetingTranscript;
   const canRunTemplate =
     !!onRunNoteAction && !!noteTemplate && canEditNote && !isLiveTranscript && hasNoteMaterial;
@@ -617,7 +618,8 @@ export default function NoteEditor({
       hasTranscriptSegments: hasNoteMaterial,
       hasSummary: !!enhancement,
       canEdit: canEditNote,
-      isProcessingAction: isProcessing || actionProcessingState === "processing",
+      isProcessingAction:
+        isProcessing || actionProcessingState === "processing" || isWaitingForSummaryDiarization,
     });
 
   const knownSpeakers = useMemo(
@@ -1804,7 +1806,9 @@ export default function NoteEditor({
   // for the reply the chat is still writing.
   const canRunAction = (action: ActionItem) =>
     hasNoteMaterial &&
-    (action.output === "summary" ? !isActionRunning : embeddedChat.agentState === "idle");
+    (action.kind === "template" || action.output === "summary"
+      ? !isActionRunning && !isWaitingForSummaryDiarization
+      : embeddedChat.agentState === "idle");
   const actionCommands: SlashCommand[] | undefined = offersActions
     ? noteActions.map((action) => ({
         id: action.client_id,
@@ -2341,39 +2345,6 @@ export default function NoteEditor({
             </div>
           )}
 
-        {activePendingSummary && isDiarizing && (
-          <div className="h-8 mt-2 shrink-0 border-y border-default/60 bg-surface-secondary/45">
-            <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex h-full items-center gap-2 px-5")}>
-              <Loader2
-                aria-hidden="true"
-                className="w-3 h-3 shrink-0 animate-spin text-brand-solid"
-              />
-              <p role="status" className="text-[11px] text-primary/75 flex-1 truncate">
-                {t("notes.speaker.waitingForSpeakersBeforeSummary")}
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  const actionToRun = activePendingSummary;
-                  clearPendingSummaryForNote(note.id);
-                  onRunNoteAction?.(actionToRun);
-                }}
-                className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium text-brand hover:bg-brand-solid/10 active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
-              >
-                {t("notes.speaker.generateNow")}
-              </button>
-              <button
-                type="button"
-                onClick={() => clearPendingSummaryForNote(note.id)}
-                aria-label={t("common.dismiss")}
-                className="shrink-0 rounded-sm p-0.5 text-secondary hover:text-primary hover:bg-text-primary/5 active:scale-95 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
-              >
-                <X aria-hidden="true" className="w-3 h-3" />
-              </button>
-            </div>
-          </div>
-        )}
-
         {canEditNote &&
           enhancement &&
           !isActionRunning &&
@@ -2546,16 +2517,30 @@ export default function NoteEditor({
                 onChange={handleContentChange}
                 editorRef={editorRef}
                 placeholder={t("notes.editor.startWriting")}
-                disabled={!canEditNote || actionProcessingState === "processing"}
+                disabled={
+                  !canEditNote ||
+                  actionProcessingState === "processing" ||
+                  isWaitingForSummaryDiarization
+                }
                 mentionPeople={mentionPeople}
               />
             )}
           </div>
           <ActionProcessingOverlay
-            state={actionProcessingState ?? "idle"}
-            actionName={actionName ?? null}
+            state={
+              isWaitingForSummaryDiarization ? "processing" : (actionProcessingState ?? "idle")
+            }
+            actionName={
+              isWaitingForSummaryDiarization && activePendingSummary
+                ? (getActionName(activePendingSummary, t) ?? actionName ?? null)
+                : (actionName ?? null)
+            }
             progress={actionProgress ?? null}
-            onCancel={onCancelAction}
+            onCancel={
+              isWaitingForSummaryDiarization
+                ? () => clearPendingSummaryForNote(note.id)
+                : onCancelAction
+            }
           />
           <div
             className="absolute bottom-0 left-0 right-0 h-20 pointer-events-none"
