@@ -54,7 +54,7 @@ test("every shipping registry model resolves to itself or a compatible batch mod
   }
 });
 
-test("GPT-Live-Transcribe is selectable for BYOK dictation and uses GPT Transcribe for batch retry", async () => {
+test("GPT-Live-Transcribe is selectable for BYOK dictation and Note Recording and uses GPT-Transcribe for batch retry", async () => {
   const { resolveByokModel } = await load();
   const { buildStreamingSessionOptions, isOpenAiRealtimeSelection, resolveStreamingProviderName } =
     await import("../../src/helpers/dictationStreamingRouting.js");
@@ -67,6 +67,30 @@ test("GPT-Live-Transcribe is selectable for BYOK dictation and uses GPT Transcri
   assert.equal(inContext("dictation")?.streaming, true);
   assert.equal(inContext("meeting")?.streaming, true);
   assert.equal(inContext("upload"), undefined);
+
+  const legacyOrder = [
+    { id: "gpt-transcribe", name: "GPT Transcribe" },
+    { id: "gpt-live-transcribe", name: "GPT-Live-Transcribe", streaming: true },
+    { id: "gpt-4o-mini-transcribe", name: "GPT-4o Mini Transcribe", streaming: true },
+  ];
+  const dictationLegacy = transcriptionModelsForContext("openai", legacyOrder, "dictation");
+  assert.deepEqual(
+    dictationLegacy.map((m) => [m.id, m.name]),
+    [
+      ["gpt-live-transcribe", "GPT-Live-Transcribe"],
+      ["gpt-transcribe", "GPT-Transcribe"],
+      ["gpt-4o-mini-transcribe", "GPT-4o Mini Transcribe"],
+    ]
+  );
+  assert.equal(
+    transcriptionModelsForContext("openai", legacyOrder, "upload")[0].name,
+    "GPT-Transcribe"
+  );
+  assert.equal(
+    transcriptionModelsForContext("openai", legacyOrder, "meeting")[0].id,
+    "gpt-4o-mini-transcribe"
+  );
+
   const settings = {
     cloudTranscriptionMode: "byok",
     cloudTranscriptionProvider: "openai",

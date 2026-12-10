@@ -48,7 +48,8 @@ class OpenAILiveMeetingTurns {
 
   commit() {
     if (!this.hasAudio) return;
-    const padding = MIN_COMMIT_MS * this.bytesPerMs - (this.endBytes - this.startBytes);
+    const rawPadding = MIN_COMMIT_MS * this.bytesPerMs - (this.endBytes - this.startBytes);
+    const padding = rawPadding > 0 ? Math.ceil(rawPadding / 2) * 2 : 0;
     const turn = {
       eventId: randomUUID(),
       start: this.audioTime(this.startBytes / this.bytesPerMs),
@@ -56,6 +57,7 @@ class OpenAILiveMeetingTurns {
       itemId: null,
       settled: false,
       text: "",
+      terminal: null,
     };
     this.startBytes = null;
     this.turns.push(turn);
@@ -67,6 +69,7 @@ class OpenAILiveMeetingTurns {
       // With a missing ACK the next item cannot be correlated safely on this socket.
       this.onStall();
     }, COMMIT_TIMEOUT_MS);
+    turn.timer.unref?.();
     try {
       if (padding > 0) {
         this.send({
@@ -137,14 +140,16 @@ class OpenAILiveMeetingTurns {
       turn,
       event.type === COMPLETED && typeof event.transcript === "string"
         ? event.transcript.trim()
-        : null
+        : null,
+      event
     );
   }
 
-  settle(turn, text) {
+  settle(turn, text, terminal = null) {
     clearTimeout(turn.timer);
     turn.settled = true;
     turn.text = text;
+    turn.terminal = terminal;
     if (text === null) this.incomplete = true;
     this.emitSettled();
   }
@@ -158,10 +163,14 @@ class OpenAILiveMeetingTurns {
       changed = true;
       if (!turn.text) continue;
       try {
-        this.onFinal(turn.text, turn.start, turn.end);
+        this.onFinal(turn.text, turn.start, turn.end, turn.terminal);
       } catch {
         this.incomplete = true;
       }
+    }
+    if (!this.turns.length && !this.hasAudio && this.items.size > 0) {
+      this.items.clear();
+      changed = true;
     }
     if (changed) this.publishPartial();
     if (!this.turns.length) {

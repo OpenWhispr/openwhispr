@@ -1848,13 +1848,7 @@ export default function TranscriptionModelPicker({
         const { icon, invertInDark } = vendorIcon?.icon ? vendorIcon : providerIcon;
         return {
           value: m.id,
-          // An older signed catalog can still carry the unhyphenated display name.
-          label:
-            displayedCloudProvider === "openai" &&
-            m.id === "gpt-transcribe" &&
-            m.name === "GPT Transcribe"
-              ? "GPT-Transcribe"
-              : m.name,
+          label: m.name,
           description: m.descriptionKey
             ? t(m.descriptionKey, { defaultValue: m.description })
             : m.description,

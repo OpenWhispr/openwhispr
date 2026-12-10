@@ -158,8 +158,17 @@ export function isOpenAiLiveTranscribeSelection(providerId, modelId) {
  * @returns {Model[]}
  */
 export function transcriptionModelsForContext(providerId, models, context) {
+  const normalized =
+    providerId === "openai"
+      ? models.map((model) =>
+          model.id === "gpt-transcribe" && model.name === "GPT Transcribe"
+            ? { ...model, name: "GPT-Transcribe" }
+            : model
+        )
+      : models;
+
   if (context === "meeting") {
-    const streaming = models.filter((model) => model.streaming);
+    const streaming = normalized.filter((model) => model.streaming);
     if (providerId !== "openai") return streaming;
     // Keep the existing fallback for users who have not selected GPT-Live-Transcribe.
     return streaming.sort(
@@ -167,13 +176,20 @@ export function transcriptionModelsForContext(providerId, models, context) {
         Number(isOpenAiLiveTranscribeModel(a.id)) - Number(isOpenAiLiveTranscribeModel(b.id))
     );
   }
-  const dictationAndUploadModels = models.filter(
+  const dictationAndUploadModels = normalized.filter(
     (model) => !isNoteRecordingOnlyTranscriptionModel(providerId, model.id)
   );
-  if (context === "dictation")
-    return dictationAndUploadModels.filter(
+  if (context === "dictation") {
+    const dictation = dictationAndUploadModels.filter(
       (model) => !isUploadOnlyTranscriptionModel(providerId, model.id)
     );
+    return providerId === "openai"
+      ? dictation.sort(
+          (a, b) =>
+            Number(isOpenAiLiveTranscribeModel(b.id)) - Number(isOpenAiLiveTranscribeModel(a.id))
+        )
+      : dictation;
+  }
   return dictationAndUploadModels.filter(
     (model) => !isOpenAiLiveTranscribeSelection(providerId, model.id)
   );

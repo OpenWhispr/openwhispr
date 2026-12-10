@@ -1590,7 +1590,7 @@ test("gpt-live-transcribe drains audio captured before configuration even if no 
 const START_CAPTURE_MS = 1_795_000_000_000;
 const FRAME_MS = 100;
 
-async function connectLiveMeeting(t) {
+async function connectLiveMeeting(t, extraOptions = {}) {
   const Streaming = (await load()).default;
   const streaming = new Streaming();
   const socket = makeFakeSocket(WS.CONNECTING);
@@ -1598,6 +1598,7 @@ async function connectLiveMeeting(t) {
   await connectByok(streaming, socket, {
     model: "gpt-live-transcribe",
     manualMeetingTurns: true,
+    ...extraOptions,
   });
   return { streaming, socket };
 }
@@ -1815,18 +1816,394 @@ test(
   }
 );
 
-test("GPT Live meeting stops accepting audio as soon as its session expires", async (t) => {
-  const { streaming, socket } = await connectLiveMeeting(t);
-  const expirations = [];
-  streaming.onSessionExpired = (event) => expirations.push(event);
-  sendMeetingFrames(streaming, 2);
-  const appendCount = sentEvents(socket, "input_audio_buffer.append").length;
+test(
+  "GPT Live meeting stops accepting audio and drains immediately when its session expires",
+  { timeout: 1000 },
+  async (t) => {
+    const { streaming, socket } = await connectLiveMeeting(t);
+    const expirations = [];
+    streaming.onSessionExpired = (event) => expirations.push(event);
+    sendMeetingFrames(streaming, 2);
+    const appendCount = sentEvents(socket, "input_audio_buffer.append").length;
 
-  socket.emit("message", JSON.stringify({ type: "error", error: { code: "session_expired" } }));
+    socket.emit("message", JSON.stringify({ type: "error", error: { code: "session_expired" } }));
 
-  assert.deepEqual(expirations, [{ proactive: false }]);
-  assert.equal(streaming.sendAudio(Buffer.alloc(4800, 1), START_CAPTURE_MS + 2 * FRAME_MS), false);
-  assert.equal(sentEvents(socket, "input_audio_buffer.append").length, appendCount);
+    assert.deepEqual(expirations, [{ proactive: false }]);
+    assert.equal(
+      streaming.sendAudio(Buffer.alloc(4800, 1), START_CAPTURE_MS + 2 * FRAME_MS),
+      false
+    );
+    assert.equal(sentEvents(socket, "input_audio_buffer.append").length, appendCount);
+
+    const drained = await streaming.disconnect();
+    assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 0);
+    assert.equal(drained.finalStatus, "failed");
+    assert.equal(drained.partialTranscript, true);
+
+    const idle = await connectLiveMeeting(t);
+    idle.streaming.onSessionExpired = () => {};
+    idle.socket.emit(
+      "message",
+      JSON.stringify({ type: "error", error: { code: "session_expired" } })
+    );
+    const idleDrained = await idle.streaming.disconnect();
+    assert.equal(sentEvents(idle.socket, "input_audio_buffer.commit").length, 0);
+    assert.equal(idleDrained.finalStatus, "completed");
+    assert.equal(idleDrained.partialTranscript, false);
+  }
+);
+
+test("GPT Live meeting mic channel gates ambient room noise while preserving 200 ms onset pre-roll", async (t) => {
+  const { streaming, socket } = await connectLiveMeeting(t, { streamLabel: "mic" });
+  const finals = [];
+  streaming.onFinalTranscript = (text, start, end) => finals.push({ text, start, end });
+
+  // Ambient mic room noise (~0.004 RMS): above the 0.002 digital floor, below 0.006 mic speech.
+  const roomNoise = Buffer.alloc(4800);
+  for (let offset = 0; offset < roomNoise.length; offset += 2) {
+    roomNoise.writeInt16LE(offset % 4 === 0 ? 130 : -130, offset);
+  }
+  for (let frame = 0; frame < 5; frame++) {
+    assert.equal(streaming.sendAudio(roomNoise, START_CAPTURE_MS + frame * FRAME_MS), true);
+  }
+  assert.equal(sentEvents(socket, "input_audio_buffer.append").length, 0);
+  assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 0);
+
+  // 300 ms of speech starting at +500 ms flushes 200 ms of pre-roll (+300..+500 ms) ahead of it.
+  sendMeetingFrames(streaming, 3, 5);
+  assert.equal(sentEvents(socket, "input_audio_buffer.append").length, 5);
+  assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 0);
+
+  // 800 ms of ambient room noise closes the turn via END_SILENCE_MS instead of waiting 10 s.
+  for (let frame = 8; frame < 16; frame++) {
+    assert.equal(streaming.sendAudio(roomNoise, START_CAPTURE_MS + frame * FRAME_MS), true);
+  }
+  const appendAfterCommit = sentEvents(socket, "input_audio_buffer.append").length;
+  assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 1);
+  emitCommit(socket, "mic_1");
+  emitMeetingFinal(socket, "mic_1", "Clear mic speech.");
+
+  assert.equal(finals.length, 1);
+  assert.equal(finals[0].start, START_CAPTURE_MS + 5 * FRAME_MS);
+  assert.equal(finals[0].end, START_CAPTURE_MS + 8 * FRAME_MS);
+
+  // Subsequent idle room noise stays gated with zero wire traffic.
+  for (let frame = 16; frame < 30; frame++) {
+    assert.equal(streaming.sendAudio(roomNoise, START_CAPTURE_MS + frame * FRAME_MS), true);
+  }
+  assert.equal(sentEvents(socket, "input_audio_buffer.append").length, appendAfterCommit);
+  assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 1);
+});
+
+test("GPT Live meeting forwards logprobs, reports commit errors, and exposes unsent cold-start audio", async (t) => {
+  const Streaming = (await load()).default;
+  const cold = new Streaming();
+  cold.beginConnecting();
+  const sample = Buffer.from([1, 2, 3, 4]);
+  assert.equal(cold.sendAudio(sample, START_CAPTURE_MS), false);
+  assert.deepEqual(cold.takeUnsentAudio(), [{ buffer: sample, capturedAt: START_CAPTURE_MS }]);
+  assert.deepEqual(cold.takeUnsentAudio(), []);
+
+  const { streaming, socket } = await connectLiveMeeting(t, { streamLabel: "system" });
+  const finals = [];
+  const losses = [];
+  streaming.onFinalTranscript = (text, start, end, meta) => finals.push({ text, start, end, meta });
+  streaming.onConnectionLost = (err) => losses.push(err.message);
+
+  sendMeetingFrames(streaming, 105);
+  const [firstCommit] = sentEvents(socket, "input_audio_buffer.commit");
+  emitCommit(socket, "sys_1");
+  socket.emit(
+    "message",
+    JSON.stringify({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: "sys_1",
+      content_index: 0,
+      transcript: "Measured turn.",
+      logprobs: [{ logprob: -0.2 }, { logprob: -0.4 }],
+    })
+  );
+  assert.equal(finals.length, 1);
+  assert.ok(Math.abs(finals[0].meta.avgLogprob - -0.3) < 1e-6);
+
+  sendMeetingFrames(streaming, 105, 105);
+  const commits = sentEvents(socket, "input_audio_buffer.commit");
+  assert.equal(commits.length, 2);
+  assert.notEqual(commits[1].event_id, firstCommit.event_id);
+  socket.emit(
+    "message",
+    JSON.stringify({
+      type: "error",
+      error: { code: "commit_failed", message: "Commit rejected", event_id: commits[1].event_id },
+    })
+  );
+  assert.deepEqual(losses, ["Meeting transcription commit stalled"]);
+  assert.equal(socket.readyState, WS.CLOSED);
+});
+
+test("GPT Live meeting 10 s ranged system turn splits across speakers during diarization merge", async (t) => {
+  const DiarizationManager = require("../../src/helpers/diarization");
+  const { streaming, socket } = await connectLiveMeeting(t, { streamLabel: "system" });
+  const finals = [];
+  streaming.onFinalTranscript = (text, start, end) => finals.push({ text, start, end });
+
+  sendMeetingFrames(streaming, 100);
+  assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 1);
+  emitCommit(socket, "multi_1");
+  emitMeetingFinal(
+    socket,
+    "multi_1",
+    "Alice opens the design review. Bob takes the follow-up action item."
+  );
+
+  assert.equal(finals.length, 1);
+  const origin = streaming.captureClock.firstSampleAt;
+  const transcriptSegments = [
+    {
+      id: "seg-1",
+      source: "system",
+      text: finals[0].text,
+      timestamp: (finals[0].start - origin) / 1000,
+      endTimestamp: (finals[0].end - origin) / 1000,
+    },
+  ];
+  const diarizationSegments = [
+    { start: 0, end: 4.8, speaker: "speaker_00" },
+    { start: 4.8, end: 10.0, speaker: "speaker_01" },
+  ];
+
+  const merged = DiarizationManager.prototype.mergeWithTranscript(
+    transcriptSegments,
+    diarizationSegments,
+    { diarizedSource: "system" }
+  );
+  assert.equal(merged.length, 2);
+  assert.deepEqual(
+    merged.map((part) => ({ speaker: part.speaker, text: part.text })),
+    [
+      { speaker: "speaker_0", text: "Alice opens the design review." },
+      { speaker: "speaker_1", text: "Bob takes the follow-up action item." },
+    ]
+  );
+});
+
+test("GPT Live meeting end-to-end over loopback WebSocket streams mic and system into live Markdown and drains on Stop", async (t) => {
+  const Streaming = (await load()).default;
+  const { resolveMeetingTranscriptionOptions } =
+    await import("../../src/helpers/meetingTranscriptionRouting.js");
+  const { sendMeetingStreamingAudio } = require("../../src/helpers/meetingStreamingProviders.js");
+  const { transcriptionModelsForContext } =
+    await import("../../src/models/appTranscriptionProviders.js");
+  const { reduceMeetingSegmentEvent } = await import("../../src/stores/meetingSegmentReducer.ts");
+  const { formatMd } = require("../../src/helpers/transcriptFormatter.js");
+  const { registryData } = require("../../src/models/registryData.js");
+
+  const sessionUpdates = [];
+  const transcriptScripts = [
+    ["Remote speaker ", "starts the meeting."],
+    ["User wraps up ", "before stopping."],
+  ];
+  let scriptIndex = 0;
+
+  const wss = new WS.WebSocketServer({ host: "127.0.0.1", port: 0 });
+  t.after(() => new Promise((resolve) => wss.close(() => resolve())));
+  await new Promise((resolve) => wss.once("listening", resolve));
+  const { port } = wss.address();
+
+  wss.on("connection", (serverSocket, req) => {
+    assert.equal(req.headers.authorization, "Bearer sk-live-e2e");
+    let previousItemId = null;
+    let commitSeq = 0;
+    let activeScript = null;
+    let activeItemId = null;
+    let appendedForTurn = 0;
+
+    serverSocket.send(JSON.stringify({ type: "session.created", session: {} }));
+    serverSocket.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.type === "session.update") {
+        sessionUpdates.push(msg.session);
+        serverSocket.send(JSON.stringify({ type: "session.updated", session: msg.session }));
+        return;
+      }
+      if (msg.type === "input_audio_buffer.append") {
+        const bytes = Buffer.from(msg.audio, "base64").length;
+        assert.equal(bytes % 2, 0);
+        if (!activeItemId) {
+          commitSeq += 1;
+          activeItemId = `srv_item_${scriptIndex}_${commitSeq}`;
+          activeScript = transcriptScripts[scriptIndex++] ?? ["Extra turn."];
+          appendedForTurn = 0;
+        }
+        appendedForTurn += bytes;
+        if (appendedForTurn === bytes && activeScript[0]) {
+          serverSocket.send(
+            JSON.stringify({
+              type: "conversation.item.input_audio_transcription.delta",
+              item_id: activeItemId,
+              content_index: 0,
+              delta: activeScript[0],
+            })
+          );
+        }
+        return;
+      }
+      if (msg.type === "input_audio_buffer.commit") {
+        const itemId = activeItemId ?? `srv_empty_${++commitSeq}`;
+        const fullTranscript = activeScript ? activeScript.join("") : "";
+        serverSocket.send(
+          JSON.stringify({
+            type: "input_audio_buffer.committed",
+            item_id: itemId,
+            previous_item_id: previousItemId,
+          })
+        );
+        previousItemId = itemId;
+        activeItemId = null;
+        activeScript = null;
+        setImmediate(() => {
+          serverSocket.send(
+            JSON.stringify({
+              type: "conversation.item.input_audio_transcription.completed",
+              item_id: itemId,
+              content_index: 0,
+              transcript: fullTranscript,
+            })
+          );
+        });
+      }
+    });
+  });
+
+  const byokProviders = registryData.transcriptionProviders
+    .map((p) => ({ ...p, models: transcriptionModelsForContext(p.id, p.models, "meeting") }))
+    .filter((p) => p.models.length > 0);
+  const route = resolveMeetingTranscriptionOptions({
+    transcriptionMode: "providers",
+    selectedProvider: "openai",
+    selectedModel: "gpt-live-transcribe",
+    language: "en",
+    byokProviders,
+    keyterms: ["OpenWhispr"],
+  });
+  assert.equal(route.provider, "openai-realtime");
+  assert.equal(route.model, "gpt-live-transcribe");
+
+  let segCounter = 0;
+  let state = { segments: [], micPartial: "", systemPartial: "" };
+  const deps = {
+    mintSegmentId: () => `seg-${++segCounter}`,
+    decorateFinal: (seg) => ({
+      ...seg,
+      speaker: seg.source === "mic" ? "you" : "speaker_0",
+    }),
+  };
+
+  const mic = new Streaming();
+  const system = new Streaming();
+  t.after(() => {
+    mic.cleanup();
+    system.cleanup();
+  });
+
+  for (const [source, client] of [
+    ["mic", mic],
+    ["system", system],
+  ]) {
+    client.onPartialTranscript = (text) => {
+      state = reduceMeetingSegmentEvent(state, { text, source, type: "partial" }, deps).state;
+    };
+    client.onFinalTranscript = (_fullText, start, end) => {
+      const latest = client.completedSegments.at(-1);
+      state = reduceMeetingSegmentEvent(
+        state,
+        {
+          text: latest,
+          source,
+          type: "final",
+          timestamp: (start - START_CAPTURE_MS) / 1000,
+          endTimestamp: (end - START_CAPTURE_MS) / 1000,
+        },
+        deps
+      ).state;
+    };
+  }
+
+  await Promise.all(
+    [
+      ["mic", mic],
+      ["system", system],
+    ].map(([source, client]) =>
+      client.connect({
+        model: route.model,
+        language: route.language,
+        mode: route.mode,
+        streamLabel: source,
+        manualMeetingTurns: true,
+        createSocket: async () =>
+          new WS(`ws://127.0.0.1:${port}`, { headers: { Authorization: "Bearer sk-live-e2e" } }),
+      })
+    )
+  );
+
+  assert.equal(sessionUpdates.length, 2);
+  for (const update of sessionUpdates) {
+    assert.equal(update.audio.input.transcription.model, "gpt-live-transcribe");
+    assert.deepEqual(update.audio.input.transcription.languages, ["en"]);
+    assert.equal(update.audio.input.turn_detection, null);
+  }
+
+  // System speaks for 400 ms, then pauses 800 ms -> mid-meeting rolling commit & Markdown export.
+  const speechPcm = Buffer.alloc(4800);
+  for (let offset = 0; offset < speechPcm.length; offset += 2) {
+    speechPcm.writeInt16LE(Math.round(Math.sin(((offset / 2) * Math.PI) / 40) * 2400), offset);
+  }
+  const silentPcm = Buffer.alloc(4800);
+
+  sendMeetingStreamingAudio(system, speechPcm, START_CAPTURE_MS);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(state.systemPartial, "Remote speaker ");
+
+  for (let f = 1; f < 4; f++) {
+    sendMeetingStreamingAudio(system, speechPcm, START_CAPTURE_MS + f * FRAME_MS);
+  }
+  for (let f = 4; f < 12; f++) {
+    sendMeetingStreamingAudio(system, silentPcm, START_CAPTURE_MS + f * FRAME_MS);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 30));
+
+  assert.equal(state.segments.length, 1);
+  assert.equal(state.systemPartial, "");
+  const noteMeta = {
+    id: 42,
+    title: "Weekly Sync",
+    created_at: "2026-12-10T15:00:00.000Z",
+  };
+  const midMeetingMd = formatMd(noteMeta, state.segments, { speaker_0: "Alex" });
+  assert.match(midMeetingMd, /Alex/);
+  assert.match(midMeetingMd, /Remote speaker starts the meeting\./);
+
+  // Mic speaks right before Stop -> Stop commits & drains the final turn before closing.
+  for (let f = 12; f < 16; f++) {
+    sendMeetingStreamingAudio(mic, speechPcm, START_CAPTURE_MS + f * FRAME_MS);
+  }
+  const [micResult, systemResult] = await Promise.all([mic.disconnect(), system.disconnect()]);
+  assert.equal(micResult.finalStatus, "completed");
+  assert.equal(systemResult.finalStatus, "completed");
+  assert.equal(micResult.partialTranscript, false);
+  assert.equal(systemResult.partialTranscript, false);
+
+  assert.equal(state.segments.length, 2);
+  assert.deepEqual(
+    state.segments.map((s) => ({ source: s.source, text: s.text })),
+    [
+      { source: "system", text: "Remote speaker starts the meeting." },
+      { source: "mic", text: "User wraps up before stopping." },
+    ]
+  );
+  const finalMd = formatMd(noteMeta, state.segments, { speaker_0: "Alex" });
+  assert.match(finalMd, /Remote speaker starts the meeting\./);
+  assert.match(finalMd, /User wraps up before stopping\./);
 });
 
 test("preconfigured sessions adopt the model the server minted (session.created echo) and never send session.update", async (t) => {
