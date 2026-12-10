@@ -289,9 +289,16 @@ function SpeakerLabel({
   t: (key: string, opts?: Record<string, unknown>) => string;
 }) {
   const [open, setOpen] = useState(false);
+  const closingForSplitRef = useRef(false);
   const handleOpenChange = (next: boolean) => {
+    if (next) closingForSplitRef.current = false;
     setOpen(next);
     onOpenChange?.(next);
+  };
+  const handlePopoverCloseAutoFocus = (event: Event) => {
+    if (!closingForSplitRef.current) return;
+    event.preventDefault();
+    closingForSplitRef.current = false;
   };
   const speakerState =
     segment.speakerLocked || isTranscriptSpeakerLocked(segment)
@@ -396,7 +403,7 @@ function SpeakerLabel({
               </span>
             </button>
           </PopoverTrigger>
-          <PopoverContent className="w-72 p-0">
+          <PopoverContent className="w-72 p-0" onCloseAutoFocus={handlePopoverCloseAutoFocus}>
             <SpeakerPicker
               speakerProfiles={speakerProfiles}
               participants={participants}
@@ -425,6 +432,7 @@ function SpeakerLabel({
               onRequestSplit={
                 canSplit && onOpenSplit
                   ? () => {
+                      closingForSplitRef.current = true;
                       handleOpenChange(false);
                       onOpenSplit();
                     }
@@ -496,7 +504,7 @@ function SpeakerLabel({
           <span dir="auto">{displayLabel}</span>
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-72 p-0">
+      <PopoverContent className="w-72 p-0" onCloseAutoFocus={handlePopoverCloseAutoFocus}>
         <SpeakerPicker
           speakerProfiles={speakerProfiles}
           participants={participants}
@@ -509,6 +517,7 @@ function SpeakerLabel({
           onRequestSplit={
             canSplit && onOpenSplit
               ? () => {
+                  closingForSplitRef.current = true;
                   handleOpenChange(false);
                   onOpenSplit();
                 }
@@ -780,11 +789,27 @@ const SegmentRow = memo(function SegmentRow({
     !!onAttachSpeakerEmail;
 
   const isSplitOpen = canSplit && splitOpen;
+  const rowRef = useRef<HTMLDivElement>(null);
   const splitTriggerRef = useRef<HTMLButtonElement>(null);
-  // The editor's focused control unmounts with it: hand focus back to the toggle.
+  // The editor's focused control unmounts with it: hand focus back to the
+  // toggle (or to the row if splitting a 2-sentence turn removed the toggle).
   const closeSplit = () => {
     setSplitOpen(false);
     splitTriggerRef.current?.focus();
+  };
+  const confirmSplit = (
+    splitIndex: number,
+    secondSpeaker: Parameters<NonNullable<SegmentRowProps["onSplitSegment"]>>[2]
+  ) => {
+    onSplitSegment?.(segment.id, splitIndex, secondSpeaker);
+    setSplitOpen(false);
+    requestAnimationFrame(() => {
+      if (splitTriggerRef.current?.isConnected) {
+        splitTriggerRef.current.focus();
+      } else {
+        rowRef.current?.focus();
+      }
+    });
   };
   const isContactOpen = canAddContact && contactOpen;
   const keepLabelVisible = isSplitOpen || speakerMenuOpen || isContactOpen;
@@ -809,7 +834,7 @@ const SegmentRow = memo(function SegmentRow({
       aria-pressed={isSplitOpen}
       className={cn(
         "inline-flex items-center gap-0.5 mb-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-medium outline-none cursor-pointer",
-        "transition-opacity duration-150 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-focus active:scale-[0.98]",
+        "transition-[color,background-color,opacity] duration-150 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-focus active:scale-[0.98]",
         isSplitOpen
           ? "bg-brand-solid/15 text-brand opacity-100"
           : "text-secondary/75 hover:text-primary hover:bg-text-primary/5",
@@ -819,7 +844,7 @@ const SegmentRow = memo(function SegmentRow({
       )}
       title={t("notes.speaker.splitTurnAction")}
     >
-      <GitFork size={10} />
+      <GitFork size={10} aria-hidden="true" />
       <span>{t("notes.speaker.splitShort")}</span>
     </button>
   );
@@ -888,8 +913,10 @@ const SegmentRow = memo(function SegmentRow({
 
   return (
     <div
+      ref={rowRef}
+      tabIndex={-1}
       className={cn(
-        "group flex flex-col",
+        "group flex flex-col outline-none",
         selfSide ? "items-start" : "items-end",
         !sameSpeaker && !isFirst && "mt-2",
         selectable && (selfSide ? "ps-6" : "pe-6")
@@ -918,10 +945,7 @@ const SegmentRow = memo(function SegmentRow({
             splitPoints={splitPoints}
             rosterEntries={rosterEntries ?? []}
             currentSpeakerId={segment.speaker}
-            onConfirmSplit={(splitIndex, secondSpeaker) => {
-              onSplitSegment?.(segment.id, splitIndex, secondSpeaker);
-              closeSplit();
-            }}
+            onConfirmSplit={confirmSplit}
             onCancel={closeSplit}
             t={t}
           />

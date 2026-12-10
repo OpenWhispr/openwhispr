@@ -116,7 +116,8 @@ const mergeSpeakerFields = (
   existing: TranscriptSegment,
   incoming: TranscriptSegment,
   splitLiveSpeakers?: SplitLiveSpeakers,
-  reconciledLiveSpeakerIds?: Record<string, string>
+  reconciledLiveSpeakerIds?: Record<string, string>,
+  splitUserNameSpeaker?: string | null
 ) => {
   const merged = {
     ...incoming,
@@ -154,19 +155,33 @@ const mergeSpeakerFields = (
   }
 
   if (existing.speakerNameFromUser && existing.speaker && mergedFields.speaker !== null) {
-    // Offline IDs can be reordered, and the selected self name can differ from
-    // its profile name ("You" vs the recorder's name). Follow the matched voice.
-    // A speaker that matched no voice keeps its name on its lines, as a lock
-    // would; with no voices to match, the name follows the ID, as the note's
-    // speaker mapping does.
-    let matchedSpeaker: string | undefined = existing.speaker;
-    if (splitLiveSpeakers) matchedSpeaker = split?.speaker;
-    else if (reconciledLiveSpeakerIds) matchedSpeaker = reconciledLiveSpeakerIds[existing.speaker];
-    if (matchedSpeaker === undefined || matchedSpeaker === merged.speaker) {
-      merged.speakerName = existing.speakerName;
-      merged.speakerNameFromUser = true;
-    } else if (incoming.speakerName === undefined) {
-      delete merged.speakerName;
+    if (splitUserNameSpeaker !== undefined) {
+      if (
+        splitUserNameSpeaker !== null &&
+        splitUserNameSpeaker === merged.speaker &&
+        (!incoming.speakerName || incoming.speakerName === existing.speakerName)
+      ) {
+        merged.speakerName = existing.speakerName;
+        merged.speakerNameFromUser = true;
+      } else if (splitUserNameSpeaker !== merged.speaker && incoming.speakerName === undefined) {
+        delete merged.speakerName;
+      }
+    } else {
+      // Offline IDs can be reordered, and the selected self name can differ from
+      // its profile name ("You" vs the recorder's name). Follow the matched voice.
+      // A speaker that matched no voice keeps its name on its lines, as a lock
+      // would; with no voices to match, the name follows the ID, as the note's
+      // speaker mapping does.
+      let matchedSpeaker: string | undefined = existing.speaker;
+      if (splitLiveSpeakers) matchedSpeaker = split?.speaker;
+      else if (reconciledLiveSpeakerIds)
+        matchedSpeaker = reconciledLiveSpeakerIds[existing.speaker];
+      if (matchedSpeaker === undefined || matchedSpeaker === merged.speaker) {
+        merged.speakerName = existing.speakerName;
+        merged.speakerNameFromUser = true;
+      } else if (incoming.speakerName === undefined) {
+        delete merged.speakerName;
+      }
     }
   }
 
@@ -195,6 +210,27 @@ const withoutSplitFields = ({
   ...segment
 }: IncomingDiarizedSegment): TranscriptSegment => segment;
 
+const dominantSplitPart = (parts: TranscriptSegment[]): TranscriptSegment | undefined => {
+  if (parts.length === 0) return undefined;
+  const charsBySpeaker = new Map<string, number>();
+  for (const part of parts) {
+    if (!part.speaker) continue;
+    charsBySpeaker.set(part.speaker, (charsBySpeaker.get(part.speaker) ?? 0) + part.text.length);
+  }
+  let dominantSpeaker: string | undefined;
+  let bestChars = -1;
+  for (const [speaker, chars] of charsBySpeaker) {
+    if (chars > bestChars) {
+      bestChars = chars;
+      dominantSpeaker = speaker;
+    }
+  }
+  return (
+    (dominantSpeaker ? parts.find((part) => part.speaker === dominantSpeaker) : undefined) ??
+    parts.reduce((best, part) => (part.text.length > best.text.length ? part : best))
+  );
+};
+
 export const mergeTranscriptSegments = (
   existingSegments: TranscriptSegment[],
   incomingSegments: IncomingDiarizedSegment[],
@@ -219,8 +255,18 @@ export const mergeTranscriptSegments = (
   const enrichedByIndex = new Map<number, TranscriptSegment[]>();
   const unmatchedIncoming: TranscriptSegment[] = [];
 
-  const mergeInto = (existing: TranscriptSegment, incoming: TranscriptSegment) =>
-    mergeSpeakerFields(existing, incoming, splitLiveSpeakers, reconciledLiveSpeakerIds);
+  const mergeInto = (
+    existing: TranscriptSegment,
+    incoming: TranscriptSegment,
+    splitUserNameSpeaker?: string | null
+  ) =>
+    mergeSpeakerFields(
+      existing,
+      incoming,
+      splitLiveSpeakers,
+      reconciledLiveSpeakerIds,
+      splitUserNameSpeaker
+    );
 
   const findUnusedByText = (source: TranscriptSegment["source"], text: string) => {
     const normalized = normalizeText(text);
@@ -283,20 +329,41 @@ export const mergeTranscriptSegments = (
     const existing = existingSegments[parentIndex];
     const liveSplit = existing.speaker ? splitLiveSpeakers?.[existing.speaker] : undefined;
     const lockFollowsVoice = !!liveSplit && existing.speakerName === liveSplit.name;
+    const dominant = dominantSplitPart(parts)!;
     if (isTranscriptSpeakerLocked(existing) && !lockFollowsVoice) {
       // A line the user locked stays one line; like an unsplit one, it takes the
       // voice heard for most of it.
-      const longest = parts.reduce((best, part) =>
-        part.text.length > best.text.length ? part : best
-      );
       enrichedByIndex.set(parentIndex, [
-        mergeInto(existing, { ...longest, text: splitParentText, timestamp: parts[0].timestamp }),
+        mergeInto(existing, { ...dominant, text: splitParentText, timestamp: parts[0].timestamp }),
       ]);
     } else {
+      // An unlocked live name belongs to at most one speaker in a split turn —
+      // never stamp it onto every voice or clobber a voiceprint match.
+      let splitUserNameSpeaker: string | null | undefined;
+      if (existing.speakerNameFromUser) {
+        if (splitLiveSpeakers) {
+          splitUserNameSpeaker = liveSplit?.speaker ?? null;
+        } else if (reconciledLiveSpeakerIds) {
+          splitUserNameSpeaker = existing.speaker
+            ? (reconciledLiveSpeakerIds[existing.speaker] ?? null)
+            : null;
+        } else {
+          const mainNamed = parts.find((p) => p.speakerName === existing.speakerName)?.speaker;
+          splitUserNameSpeaker =
+            mainNamed ??
+            (existing.speaker && parts.some((p) => p.speaker === existing.speaker)
+              ? existing.speaker
+              : (dominant.speaker ?? null));
+        }
+        if (splitUserNameSpeaker === null) {
+          splitUserNameSpeaker =
+            dominantSplitPart(parts.filter((p) => !p.speakerName))?.speaker ?? null;
+        }
+      }
       enrichedByIndex.set(
         parentIndex,
         parts.map((part, partIndex) => {
-          const row = mergeInto(existing, part);
+          const row = mergeInto(existing, part, splitUserNameSpeaker);
           return partIndex === 0 ? row : { ...row, id: crypto.randomUUID() };
         })
       );
@@ -318,11 +385,13 @@ export const mergeTranscriptSegments = (
       merged.push(normalizeTranscriptSegment(existing));
       continue;
     }
-    const firstTimestamp = enrichedList[0].timestamp ?? -Infinity;
-    while (next < late.length && (late[next].timestamp ?? Infinity) < firstTimestamp) {
-      merged.push(late[next++]);
+    for (const enriched of enrichedList) {
+      const timestamp = enriched.timestamp ?? -Infinity;
+      while (next < late.length && (late[next].timestamp ?? Infinity) < timestamp) {
+        merged.push(late[next++]);
+      }
+      merged.push(enriched);
     }
-    merged.push(...enrichedList);
     if (--remainingMatches === 0) {
       merged.push(...late.slice(next));
       next = late.length;

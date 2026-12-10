@@ -27,10 +27,11 @@ const ABBREVIATIONS = new Set([
 
 // Spaced scripts end a sentence at punctuation followed by whitespace; CJK
 // punctuation, and ASCII punctuation written straight before CJK text, needs none.
+// Negative lookbehinds keep repeated punctuation linear instead of quadratic.
 const BOUNDARY_RE =
-  /([.!?؟।…]+["'”’)\]]*)(?=\s+\S)|([。！？]+["'”’）」』】]*)(?=\s*\S)|([.!?]+)(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])/gu;
+  /(?<![.!?؟।…])([.!?؟।…]+["'”’)\]]*)(?=\s+\S)|(?<![。！？])([。！？]+["'”’）」』】]*)(?=\s*\S)|(?<![.!?])([.!?]+)(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])/gu;
 const SENTENCE_END_RE = /[.!?؟।…。！？]["'”’)\]）」』】]*$/u;
-const WORD_BEFORE_PERIOD_RE = /([A-Za-z]+(?:\.[A-Za-z]+)*)$/;
+const WORD_BEFORE_PERIOD_RE = /(?<![\p{L}\p{N}'’])([A-Za-z]+(?:\.[A-Za-z]+)*)$/u;
 const ABBREVIATION_LOOKBACK = 16;
 
 // "Dr." and single-letter initials like "J." don't end a sentence.
@@ -40,18 +41,26 @@ function followsAbbreviation(text, periodIndex) {
   return word !== undefined && (word.length === 1 || ABBREVIATIONS.has(word));
 }
 
-/** End offset of every sentence but the last, for text without outer whitespace. */
+/**
+ * End offset of every sentence but the last, for text without outer whitespace.
+ * @param {string} text
+ * @returns {number[]}
+ */
 export function findSentenceBoundaries(text) {
   const boundaries = [];
   for (const match of text.matchAll(BOUNDARY_RE)) {
     const token = match[1] || match[2] || match[3];
-    if (token.startsWith(".") && followsAbbreviation(text, match.index)) continue;
+    if (token[0] === "." && token[1] !== "." && followsAbbreviation(text, match.index)) continue;
     boundaries.push(match.index + token.length);
   }
   return boundaries;
 }
 
-/** Whether text stops at sentence-ending punctuation. */
+/**
+ * Whether text stops at sentence-ending punctuation.
+ * @param {string} text
+ * @returns {boolean}
+ */
 export function endsWithSentence(text) {
   const match = text.match(SENTENCE_END_RE);
   return !!match && !(text[match.index] === "." && followsAbbreviation(text, match.index));

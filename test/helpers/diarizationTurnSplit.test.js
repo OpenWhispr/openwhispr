@@ -135,16 +135,52 @@ test("a turn shorter than 8 s is never split", () => {
   assert.equal(split(systemRow(FOUR, 0, 8), halves(8)).length, 2);
 });
 
+test("sentences handle contractions, possessives, ordinals, accented words, ellipses, and repeated dots", () => {
+  const { endsWithSentence } = require("../../src/helpers/sentenceBoundaries.js");
+  assert.deepEqual(
+    splitIntoSentenceSpans("No, I don't. Actually I think we should ship it.").map((s) => s.text),
+    ["No, I don't.", "Actually I think we should ship it."]
+  );
+  assert.deepEqual(
+    splitIntoSentenceSpans("That is Bob's. We launch on the 21st. Then we monitor.").map(
+      (s) => s.text
+    ),
+    ["That is Bob's.", "We launch on the 21st.", "Then we monitor."]
+  );
+  assert.deepEqual(
+    splitIntoSentenceSpans(
+      "No tengo información. Das ist schön. Não, então. Nous sommes allés. Ok."
+    ).map((s) => s.text),
+    ["No tengo información.", "Das ist schön.", "Não, então.", "Nous sommes allés.", "Ok."]
+  );
+  assert.deepEqual(
+    splitIntoSentenceSpans("Plan A... Next step.").map((s) => s.text),
+    ["Plan A...", "Next step."]
+  );
+  assert.equal(endsWithSentence("Meet Dr."), false);
+  assert.equal(endsWithSentence("Plan A..."), true);
+  assert.equal(endsWithSentence("No, I don't."), true);
+
+  // Repeated punctuation must stay linear (not quadratic backtracking).
+  const start = performance.now();
+  assert.deepEqual(splitIntoSentenceSpans(`${".".repeat(20_000)}a`), [
+    { text: `${".".repeat(20_000)}a`, start: 0, end: 20_001 },
+  ]);
+  assert.ok(performance.now() - start < 250, "repeated punctuation stayed linear");
+});
+
 test("a second speaker needs 1.5 s in the turn to split it", () => {
+  const firstEnd = "Alpha alpha alpha alpha alpha alpha alpha.".length;
+  const text = "Alpha alpha alpha alpha alpha alpha alpha. Bravo ok.";
   const withSecondSpeakerFor = (seconds) => [
     { start: 0, end: 20 - seconds, speaker: "speaker_00" },
     { start: 20 - seconds, end: 20, speaker: "speaker_01" },
   ];
-  assert.equal(split(systemRow(FOUR, 0, 20), withSecondSpeakerFor(1.4)), null);
-  // Only the last sentence (15-20 s) can go to a speaker heard for its last 5 s.
-  const parts = split(systemRow(FOUR, 0, 20), withSecondSpeakerFor(5));
+  const row = systemRow(text, 0, 20, { sentenceTimings: [{ charEnd: firstEnd, at: 18.5 }] });
+  assert.equal(split(row, withSecondSpeakerFor(1.4)), null);
+  const atThreshold = split(row, withSecondSpeakerFor(1.5));
   assert.deepEqual(
-    parts.map((part) => part.speaker),
+    atThreshold.map((part) => part.speaker),
     ["speaker_0", "speaker_1"]
   );
 });
@@ -187,11 +223,28 @@ test("an isolated flip under 0.8 s stays with the speaker around it", () => {
     ["speaker_0", "speaker_1", "speaker_0", "speaker_1"],
     "a flip only the other speaker was heard in is theirs"
   );
+
+  // A flip >= 0.8 s (1.2 s) is a real interjection, not chatter, even when speaker_00 overlaps it.
+  const longerText = "Alpha alpha alpha alpha. Wait one sec. Bravo bravo bravo bravo. Delta delta.";
+  const [, wait] = splitIntoSentenceSpans(longerText);
+  const waitStart = (wait.start / longerText.length) * 20;
+  const waitEnd = (wait.end / longerText.length) * 20;
+  assert.ok(waitEnd - waitStart >= 0.8, "fixture flip must be >= 0.8 s");
+  assert.deepEqual(
+    split(systemRow(longerText, 0, 20), [
+      { start: 0, end: waitStart + 0.5, speaker: "speaker_00" },
+      { start: waitStart, end: waitEnd, speaker: "speaker_01" },
+      { start: waitEnd, end: 15, speaker: "speaker_00" },
+      { start: 15, end: 20, speaker: "speaker_01" },
+    ]).map((part) => part.speaker),
+    ["speaker_0", "speaker_1", "speaker_0", "speaker_1"],
+    "a flip >= 0.8 s stays with the interjecting speaker"
+  );
 });
 
-test("a sentence no speaker is near takes the previous sentence's speaker", () => {
-  // Nothing is heard in the third sentence (10-15 s) or within reach of it.
-  const parts = splitMultiSpeakerTurn(
+test("gap sentences use nearest speaker within reach, or forward/backward neighbor beyond reach", () => {
+  // Nothing is heard in the third sentence (10-15 s) or within reach of it -> backward neighbor.
+  const backward = splitMultiSpeakerTurn(
     systemRow(FOUR, 0, 20),
     [
       { start: 0, end: 5, speaker: "speaker_00" },
@@ -201,8 +254,41 @@ test("a sentence no speaker is near takes the previous sentence's speaker", () =
     { segStart: 0, segEnd: 20, speakerMap: SPEAKER_MAP, maxNearestDistance: 1 }
   );
   assert.deepEqual(
-    parts.map((part) => part.text),
+    backward.map((part) => part.text),
     ["Alpha one two.", "Bravo one two. Delta one two.", "Gamma one two."]
+  );
+
+  // Within maxNearestDistance (5 s): midpoint of sentence 3 (12.5 s) is closer to speaker_00 (13.5 s)
+  // than to speaker_01 (9.5 s), so nearest-speaker picks speaker_00 instead of backward neighbor.
+  const nearest = splitMultiSpeakerTurn(
+    systemRow(FOUR, 0, 20),
+    [
+      { start: 0, end: 5, speaker: "speaker_00" },
+      { start: 5, end: 9.5, speaker: "speaker_01" },
+      { start: 13.5, end: 20, speaker: "speaker_00" },
+    ],
+    { segStart: 0, segEnd: 20, speakerMap: SPEAKER_MAP, maxNearestDistance: 5 }
+  );
+  assert.deepEqual(
+    nearest.map((part) => part.text),
+    ["Alpha one two.", "Bravo one two.", "Delta one two. Gamma one two."]
+  );
+
+  // Leading silent sentence (0-5 s) beyond reach takes the forward neighbor (speaker_01).
+  const forward = splitMultiSpeakerTurn(
+    systemRow(FOUR, 0, 20),
+    [
+      { start: 7, end: 12, speaker: "speaker_01" },
+      { start: 15, end: 20, speaker: "speaker_00" },
+    ],
+    { segStart: 0, segEnd: 20, speakerMap: SPEAKER_MAP, maxNearestDistance: 1 }
+  );
+  assert.deepEqual(
+    forward.map((part) => [part.speaker, part.text]),
+    [
+      ["speaker_1", "Alpha one two. Bravo one two. Delta one two."],
+      ["speaker_0", "Gamma one two."],
+    ]
   );
 });
 
@@ -257,25 +343,36 @@ test("sentences that arrived together share the time before the batch, not just 
   assert.equal(ranges[1].end, 15);
 });
 
-test("the row's name stays with the voice heard longest and is cleared on the others", () => {
-  const parts = split(
-    systemRow(FOUR, 0, 20, {
-      speaker: "speaker_0",
-      speakerName: "Alice",
-      suggestedName: "Al",
-      suggestedProfileId: 7,
-    }),
-    [
-      { start: 0, end: 15, speaker: "speaker_00" },
-      { start: 15, end: 20, speaker: "speaker_01" },
-    ]
-  );
-  assert.equal(parts[0].speakerName, "Alice");
-  assert.equal(parts[0].suggestedName, "Al");
+test("the row's name stays with the voice heard longest (even if not first) and is cleared on the others", () => {
+  const row = systemRow(FOUR, 0, 20, {
+    speaker: "speaker_0",
+    speakerName: "Alice",
+    suggestedName: "Al",
+    suggestedProfileId: 7,
+  });
+
+  const firstLongest = split(row, [
+    { start: 0, end: 15, speaker: "speaker_00" },
+    { start: 15, end: 20, speaker: "speaker_01" },
+  ]);
+  assert.equal(firstLongest[0].speakerName, "Alice");
+  assert.equal(firstLongest[0].suggestedName, "Al");
+  assert.equal(firstLongest[0].suggestedProfileId, 7);
   // null, which the renderer reads as cleared; undefined would keep the old name.
-  assert.equal(parts[1].speakerName, null);
-  assert.equal(parts[1].suggestedName, null);
-  assert.equal(parts[1].suggestedProfileId, null);
+  assert.equal(firstLongest[1].speakerName, null);
+  assert.equal(firstLongest[1].suggestedName, null);
+  assert.equal(firstLongest[1].suggestedProfileId, null);
+
+  const secondLongest = split(row, [
+    { start: 0, end: 5, speaker: "speaker_00" },
+    { start: 5, end: 20, speaker: "speaker_01" },
+  ]);
+  assert.equal(secondLongest[0].speakerName, null);
+  assert.equal(secondLongest[0].suggestedName, null);
+  assert.equal(secondLongest[0].suggestedProfileId, null);
+  assert.equal(secondLongest[1].speakerName, "Alice");
+  assert.equal(secondLongest[1].suggestedName, "Al");
+  assert.equal(secondLongest[1].suggestedProfileId, 7);
 });
 
 test("a locked row, one sentence, or one speaker is left whole", () => {

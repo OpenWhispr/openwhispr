@@ -303,10 +303,20 @@ test("H15 & L14: suggested speakers render ? in merge/split pickers, split prese
     "split point previews never contain unpaired surrogate halves"
   );
 
-  // The first point is preselected; the "|" before the last sentence picks the second.
-  const laterPoints = [...editor.querySelectorAll("button[aria-label]")];
-  assert.equal(laterPoints.length, 1, "one button per split point that isn't selected");
-  await act(() => laterPoints[0].click());
+  // Every split point stays a button with aria-pressed so clicking a point keeps focus in the editor.
+  const splitPointButtons = [...editor.querySelectorAll("button[aria-label]")];
+  assert.equal(splitPointButtons.length, 2, "one button per split point");
+  assert.equal(splitPointButtons[0].getAttribute("aria-pressed"), "true");
+  assert.equal(splitPointButtons[1].getAttribute("aria-pressed"), "false");
+  await act(() => {
+    splitPointButtons[1].focus();
+    splitPointButtons[1].click();
+  });
+  assert.equal(splitPointButtons[1].getAttribute("aria-pressed"), "true");
+  assert.ok(
+    editor.contains(happyWindow.document.activeElement),
+    "activating a split point keeps focus inside the editor"
+  );
 
   const confirmSplitBtn = buttons().find(
     (b) => b.textContent.trim() === "notes.speaker.splitConfirm"
@@ -325,28 +335,58 @@ test("H15 & L14: suggested speakers render ? in merge/split pickers, split prese
   assert.equal(splitCalls[0][2].suggestedProfileId, 12);
 });
 
-test("split editor takes focus when opened, and Escape cancels it and returns focus to Split", async (t) => {
+test("split editor manages focus from Split and SpeakerPicker, ignores IME Escape, and recovers from candidate changes", async (t) => {
   const splitCalls = [];
-  const { act } = await mountChat(t, {
+  const baseProps = {
     segments: [
       {
         id: "seg-1",
-        text: "I will take the backend. And I will take the frontend.",
+        text: "I will take the backend. And I will take the frontend. Then we verify.",
         source: "system",
         timestamp: 10,
         speaker: "speaker_0",
       },
       { id: "seg-2", text: "Sounds good.", source: "system", timestamp: 20, speaker: "speaker_1" },
     ],
-    speakerMappings: {},
+    speakerMappings: { speaker_1: "Bob" },
+    onMapSpeaker: () => {},
     onSplitSegment: (...args) => splitCalls.push(args),
-  });
+  };
+  const { act, rerender } = await mountChat(t, baseProps);
 
   const splitBtn = buttons().find((b) => b.textContent.includes("notes.speaker.splitShort"));
   await act(() => splitBtn.click());
 
   const editor = happyWindow.document.querySelector(SPLIT_EDITOR);
   assert.ok(editor.contains(happyWindow.document.activeElement), "focus moves into the editor");
+
+  // IME composition Escape must not cancel the editor.
+  await act(() => {
+    const ev = new happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true });
+    Object.defineProperty(ev, "isComposing", { value: true });
+    happyWindow.document.activeElement.dispatchEvent(ev);
+  });
+  assert.ok(happyWindow.document.querySelector(SPLIT_EDITOR), "composing Escape keeps editor open");
+
+  // Clicking another "|" split point keeps focus inside the editor so Escape still cancels.
+  const pointButtons = [...editor.querySelectorAll("button[aria-label]")];
+  await act(() => {
+    pointButtons[1].focus();
+    pointButtons[1].click();
+  });
+  assert.ok(editor.contains(happyWindow.document.activeElement));
+
+  // If the selected candidate speaker ("Bob") is renamed while open, the editor falls back cleanly instead of disabling Confirm.
+  await rerender({ ...baseProps, speakerMappings: { speaker_1: "Maya" } });
+  const mayaPill = [...editor.querySelectorAll("button[aria-pressed]")].find(
+    (b) => !b.hasAttribute("aria-label") && b.textContent.includes("Maya")
+  );
+  assert.ok(mayaPill, "renamed candidate pill renders");
+  assert.equal(mayaPill.getAttribute("aria-pressed"), "true");
+  const confirmBtn = [...editor.querySelectorAll("button")].find(
+    (b) => b.textContent.trim() === "notes.speaker.splitConfirm"
+  );
+  assert.equal(confirmBtn.disabled, false, "Confirm stays enabled after candidate key changes");
 
   await act(() =>
     happyWindow.document.activeElement.dispatchEvent(
@@ -355,6 +395,22 @@ test("split editor takes focus when opened, and Escape cancels it and returns fo
   );
   assert.equal(happyWindow.document.querySelector(SPLIT_EDITOR), null, "Escape closes the editor");
   assert.equal(happyWindow.document.activeElement, splitBtn, "focus returns to the Split toggle");
+
+  // Opening via SpeakerPicker -> "Split this turn..." keeps focus in the editor after Radix popover close cleanup.
+  const speakerChip = buttons().find((b) => b.textContent.trim() === "notes.speaker.label");
+  assert.ok(speakerChip);
+  await act(() => speakerChip.click());
+  const splitMenuItem = buttons().find((b) =>
+    b.textContent.includes("notes.speaker.splitTurnAction")
+  );
+  assert.ok(splitMenuItem);
+  await act(() => splitMenuItem.click());
+  const editorFromMenu = happyWindow.document.querySelector(SPLIT_EDITOR);
+  assert.ok(editorFromMenu, "editor opens from speaker menu");
+  assert.ok(
+    editorFromMenu.contains(happyWindow.document.activeElement),
+    "focus stays in split editor after Radix popover unmount"
+  );
   assert.equal(splitCalls.length, 0);
 });
 

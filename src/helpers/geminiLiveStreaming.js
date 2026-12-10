@@ -463,17 +463,21 @@ class GeminiLiveStreaming {
     this._turnAnchoredText = anchored.slice(0, this._turnSentenceAnchors.at(-1)?.charEnd ?? 0);
   }
 
-  // Stamps each sentence of the open turn with the audio time at which a partial
-  // first ended at it, or first ran past it.
+  // Stamps the latest completed sentence with the audio time at which a partial
+  // first ended at it or just ran past it. When a prefix revision or delayed
+  // burst leaves a long continuation after the boundary, advance past it
+  // without stamping an old sentence with a much later audio time.
   _recordPartialSentenceAnchors(openText) {
     this._keepSentenceAnchorsWithin(openText);
     const stamped = this._turnAnchoredText.length;
     const ends = findSentenceBoundaries(openText.slice(stamped)).map((end) => stamped + end);
     if (openText.length > stamped && endsWithSentence(openText)) ends.push(openText.length);
     if (ends.length === 0) return;
+    const lastEnd = ends.at(-1);
+    this._turnAnchoredText = openText.slice(0, lastEnd);
+    if (openText.length - lastEnd > 32) return;
     const atMs = this._turnSpeechEndAt ?? this._now();
-    for (const charEnd of ends) this._turnSentenceAnchors.push({ charEnd, atMs });
-    this._turnAnchoredText = openText.slice(0, ends.at(-1));
+    this._turnSentenceAnchors.push({ charEnd: lastEnd, atMs });
   }
 
   _resetTurnSentenceAnchors() {
@@ -893,6 +897,7 @@ class GeminiLiveStreaming {
           this.completedSegments.push(openTail);
           this.openTurnPartial = "";
         }
+        this._resetTurnSentenceAnchors();
         this.cleanup();
         if (this.isDisconnecting) return;
         this.bufferingAudio = true;
@@ -1287,6 +1292,7 @@ class GeminiLiveStreaming {
     const text = snapshot?.text ?? this.getFullTranscript();
     this.completedSegments = [];
     this.openTurnPartial = "";
+    this._resetTurnSentenceAnchors();
     this._finalizedSnapshot = null;
     this._gatewayCleanupResult = null;
     return { text };

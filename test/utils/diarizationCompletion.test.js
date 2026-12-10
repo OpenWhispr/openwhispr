@@ -415,7 +415,7 @@ test("split parts replace their live line in place, the first keeping its id", (
   }
 });
 
-test("a line the user locked stays whole and is merged like an unsplit line", () => {
+test("a line the user locked stays whole, picks the dominant speaker across alternating parts, and keeps mid-turn late rows ordered", () => {
   const lateMic = { id: "segment-9", text: "Late mic line.", source: "mic", timestamp: 12 };
   const locked = liveRow({
     speakerName: "Alice",
@@ -432,9 +432,64 @@ test("a line the user locked stays whole and is merged like an unsplit line", ()
   assert.equal(merged[0].timestamp, 5, "seconds, like every other merged row");
   assert.equal(merged[0].speaker, "speaker_1", "the voice heard for most of the line");
   assert.equal(merged[1].text, "Late mic line.", "a later line stays after it");
+
+  // 3-part alternating turn: speaker_0 speaks 40 chars total vs speaker_1's 25 chars.
+  const alternatingParent =
+    "Speaker A starts here. Speaker B replies briefly. Speaker A finishes up.";
+  const alternatingParts = [
+    {
+      id: "seg-a0",
+      text: "Speaker A starts here.",
+      source: "system",
+      timestamp: 5,
+      speaker: "speaker_0",
+      splitGroupId: "segment-1",
+      splitParentText: alternatingParent,
+    },
+    {
+      id: "seg-a1",
+      text: "Speaker B replies briefly.",
+      source: "system",
+      timestamp: 10,
+      speaker: "speaker_1",
+      splitGroupId: "segment-1",
+      splitParentText: alternatingParent,
+    },
+    {
+      id: "seg-a2",
+      text: "Speaker A finishes up.",
+      source: "system",
+      timestamp: 15,
+      speaker: "speaker_0",
+      splitGroupId: "segment-1",
+      splitParentText: alternatingParent,
+    },
+  ];
+  const alternatingLocked = mergeTranscriptSegments(
+    [liveRow({ text: alternatingParent, speakerName: "Alice", speakerLocked: true })],
+    alternatingParts
+  );
+  assert.equal(alternatingLocked[0].speaker, "speaker_0");
+
+  // A late unmatched row spoken between two parts of an unlocked split lands between them.
+  const midTurnMic = { id: "segment-mid", text: "Uh-huh.", source: "mic", timestamp: 8 };
+  const closing = micRow("seg-3", "Closing line.", 20);
+  const chronological = mergeTranscriptSegments(
+    [liveRow(), closing.live],
+    [...splitParts(), midTurnMic, closing.diarized]
+  );
+  assert.deepEqual(
+    chronological.map((row) => [row.text, row.timestamp]),
+    [
+      ["Speaker A starts here.", 5],
+      ["Uh-huh.", 8],
+      ["Speaker B answers right away.", 11],
+      ["Closing line.", 20],
+    ]
+  );
 });
 
-test("a lock from naming a live speaker follows the voice the name went to", () => {
+test("a lock from naming a live speaker follows the voice the name went to, while a per-turn lock to another name stays whole", () => {
   const locked = liveRow({
     speakerName: "Alice",
     speakerLocked: true,
@@ -454,21 +509,65 @@ test("a lock from naming a live speaker follows the voice the name went to", () 
   assert.equal(merged[1].speaker, "speaker_1");
   assert.equal(merged[1].speakerName, undefined);
   assert.equal(merged[1].speakerLocked, false);
+
+  // Per-turn lock to "Carol" does not match splitLiveSpeakers' "Alice", so the row stays whole.
+  const customLocked = liveRow({
+    speakerName: "Carol",
+    speakerLocked: true,
+    speakerLockSource: "user",
+  });
+  const keptWhole = mergeTranscriptSegments(
+    [customLocked],
+    splitParts([{ speakerName: null }, { speakerName: null }]),
+    { speaker_0: { speaker: "speaker_0", name: "Alice" } }
+  );
+  assert.equal(keptWhole.length, 1);
+  assert.equal(keptWhole[0].text, SPLIT_PARENT);
+  assert.equal(keptWhole[0].speakerName, "Carol");
+  assert.equal(keptWhole[0].speakerLocked, true);
 });
 
-test("a name the user gave stays on the part that kept the voice, not the others", () => {
+test("an unlocked user live name stays on at most one voice and never clobbers another voice's profile match", () => {
   const named = liveRow({ speakerName: "Dana", speakerNameFromUser: true, suggestedName: "Dan" });
 
-  const merged = mergeTranscriptSegments(
-    [named],
-    splitParts([{}, { speakerName: null, suggestedName: null }])
-  );
+  // Renderer-only rename (main sends speakerName: undefined on both parts): only speaker_0 keeps Dana.
+  const rendererOnly = mergeTranscriptSegments([named], splitParts([{}, { suggestedName: null }]));
+  assert.equal(rendererOnly[0].speakerName, "Dana");
+  assert.equal(rendererOnly[0].speakerNameFromUser, true);
+  assert.equal(rendererOnly[1].speakerName, undefined);
+  assert.equal(rendererOnly[1].speakerNameFromUser, undefined);
+  assert.equal(rendererOnly[1].suggestedName, undefined);
 
-  assert.equal(merged[0].speakerName, "Dana");
-  assert.equal(merged[0].speakerNameFromUser, true);
-  assert.equal(merged[0].suggestedName, "Dan");
-  assert.equal(merged[1].speakerName, undefined);
-  assert.equal(merged[1].suggestedName, undefined);
+  // Unmatched live speaker under splitLiveSpeakers: Dana stays off Bob's profile match.
+  const unmatchedWithProfile = mergeTranscriptSegments(
+    [named],
+    splitParts([{ speakerName: null }, { speakerName: "Bob" }]),
+    {}
+  );
+  assert.equal(unmatchedWithProfile[0].speakerName, "Dana");
+  assert.equal(unmatchedWithProfile[0].speakerNameFromUser, true);
+  assert.equal(unmatchedWithProfile[1].speakerName, "Bob");
+  assert.equal(unmatchedWithProfile[1].speakerNameFromUser, undefined);
+
+  // Unmatched live speaker with both parts unnamed: only the dominant speaker keeps Dana, not both.
+  const unmatchedUnnamed = mergeTranscriptSegments(
+    [named],
+    splitParts([{ speakerName: null }, { speakerName: null }]),
+    undefined,
+    {}
+  );
+  assert.equal(unmatchedUnnamed[0].speakerName, undefined);
+  assert.equal(unmatchedUnnamed[1].speakerName, "Dana");
+  assert.equal(unmatchedUnnamed[1].speakerNameFromUser, true);
+
+  // Main already placed Dana on the longest voice (speaker_1) and nulled speaker_0: no duplication.
+  const mainPlacedOnSecond = mergeTranscriptSegments(
+    [named],
+    splitParts([{ speakerName: null }, { speakerName: "Dana" }])
+  );
+  assert.equal(mainPlacedOnSecond[0].speakerName, undefined);
+  assert.equal(mainPlacedOnSecond[1].speakerName, "Dana");
+  assert.equal(mainPlacedOnSecond[1].speakerNameFromUser, true);
 });
 
 test("applying the same split result again changes nothing", () => {

@@ -561,10 +561,16 @@ export function InlineSplitTurnEditor({
     if (root && !root.contains(document.activeElement)) root.focus();
   }, []);
 
-  // The text can shrink under an open editor (a sync pull): stay on a real point.
+  // The text or roster can change under an open editor (a sync pull or live rename).
   const pointIdx = Math.min(selectedPointIdx, splitPoints.length - 1);
   const activePoint = splitPoints[pointIdx];
-  const chosenEntry = candidateSpeakers.find((e) => e.key === selectedSpeakerKey);
+  const effectiveSpeakerKey =
+    selectedSpeakerKey === "__custom__"
+      ? "__custom__"
+      : candidateSpeakers.some((e) => e.key === selectedSpeakerKey)
+        ? selectedSpeakerKey
+        : (candidateSpeakers[0]?.key ?? "__custom__");
+  const chosenEntry = candidateSpeakers.find((e) => e.key === effectiveSpeakerKey);
   const resolvedSecondName = chosenEntry ? chosenEntry.displayName : customName.trim();
   const canConfirm = Boolean(activePoint && resolvedSecondName);
 
@@ -606,6 +612,7 @@ export function InlineSplitTurnEditor({
       tabIndex={-1}
       className="space-y-2 outline-none"
       onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
         if (e.key === "Escape") {
           e.stopPropagation();
           onCancel();
@@ -625,42 +632,50 @@ export function InlineSplitTurnEditor({
             const isSecondHalf = idx > pointIdx;
             const isActiveCut = idx === pointIdx + 1;
             const clickableSplitIdx = sentence.splitIdx;
+            const hasGap =
+              idx > 0 && /\s/.test(trimmed[splitPoints[idx - 1]?.index ?? trimmed.length] ?? "");
             return (
               <span key={idx}>
                 {idx > 0 && clickableSplitIdx !== null && (
                   <>
-                    {" "}
-                    {isActiveCut ? (
-                      <span
-                        className={cn(
-                          "inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium align-middle",
-                          selfSide
-                            ? "bg-surface-primary text-primary shadow-xs"
-                            : "bg-brand-solid text-on-solid"
-                        )}
-                      >
-                        <GitFork size={9} aria-hidden="true" />
-                        <span dir="auto">
-                          {resolvedSecondName || t("notes.speaker.splitSecondSpeaker")}
-                        </span>
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedPointIdx(clickableSplitIdx)}
-                        aria-label={t("notes.speaker.splitPointLabel", {
-                          sentence: sentences[idx - 1].text,
-                        })}
-                        className={cn(
-                          "inline-flex items-center justify-center align-middle w-3.5 h-4 mx-0.5 rounded-sm text-[10px] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus",
-                          selfSide
-                            ? "text-on-solid/45 hover:text-on-solid hover:bg-surface-primary/20"
-                            : "text-secondary/50 hover:text-brand-solid hover:bg-brand-solid/15"
-                        )}
-                      >
-                        |
-                      </button>
-                    )}{" "}
+                    {hasGap && " "}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPointIdx(clickableSplitIdx)}
+                      aria-pressed={isActiveCut}
+                      aria-label={t("notes.speaker.splitPointLabel", {
+                        sentence: sentences[idx - 1].text,
+                      })}
+                      className={cn(
+                        "inline-flex items-center justify-center align-middle mx-0.5 transition-colors cursor-pointer outline-none focus-visible:ring-1",
+                        selfSide ? "focus-visible:ring-text-on-solid" : "focus-visible:ring-focus",
+                        isActiveCut
+                          ? cn(
+                              "gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium",
+                              selfSide
+                                ? "bg-surface-primary text-primary shadow-xs"
+                                : "bg-brand-solid text-on-solid"
+                            )
+                          : cn(
+                              "w-3.5 h-4 rounded-sm text-[10px]",
+                              selfSide
+                                ? "text-on-solid/60 hover:text-on-solid hover:bg-state-scrim/20"
+                                : "text-secondary/50 hover:text-brand-solid hover:bg-brand-solid/15"
+                            )
+                      )}
+                    >
+                      {isActiveCut ? (
+                        <>
+                          <GitFork size={9} aria-hidden="true" />
+                          <span dir="auto">
+                            {resolvedSecondName || t("notes.speaker.splitSecondSpeaker")}
+                          </span>
+                        </>
+                      ) : (
+                        "|"
+                      )}
+                    </button>
+                    {hasGap && " "}
                   </>
                 )}
                 {clickableSplitIdx !== null ? (
@@ -671,10 +686,10 @@ export function InlineSplitTurnEditor({
                       "rounded-sm px-0.5 -mx-0.5 cursor-pointer transition-colors",
                       isSecondHalf
                         ? selfSide
-                          ? "bg-surface-primary/20 text-on-solid"
+                          ? "bg-state-scrim/25 text-on-solid"
                           : "bg-brand-solid/12 text-primary"
                         : selfSide
-                          ? "hover:bg-surface-primary/10"
+                          ? "hover:bg-state-scrim/15"
                           : "hover:bg-text-primary/5"
                     )}
                   >
@@ -700,10 +715,11 @@ export function InlineSplitTurnEditor({
             <button
               type="button"
               key={entry.key}
+              aria-pressed={effectiveSpeakerKey === entry.key}
               onClick={() => setSelectedSpeakerKey(entry.key)}
               className={cn(
                 "inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] transition-colors cursor-pointer outline-none active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-focus",
-                selectedSpeakerKey === entry.key
+                effectiveSpeakerKey === entry.key
                   ? "border-brand-solid/60 bg-brand-solid/10 text-primary font-medium"
                   : "border-default/70 bg-surface-primary/60 text-secondary hover:text-primary hover:border-hover"
               )}
@@ -725,10 +741,11 @@ export function InlineSplitTurnEditor({
           ))}
           <button
             type="button"
+            aria-pressed={effectiveSpeakerKey === "__custom__"}
             onClick={() => setSelectedSpeakerKey("__custom__")}
             className={cn(
               "px-2 py-0.5 rounded-md border text-[11px] transition-colors cursor-pointer outline-none active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-focus",
-              selectedSpeakerKey === "__custom__"
+              effectiveSpeakerKey === "__custom__"
                 ? "border-brand-solid/60 bg-brand-solid/10 text-primary font-medium"
                 : "border-default/70 bg-surface-primary/60 text-secondary hover:text-primary hover:border-hover"
             )}
@@ -737,12 +754,13 @@ export function InlineSplitTurnEditor({
           </button>
         </div>
 
-        {(selectedSpeakerKey === "__custom__" || candidateSpeakers.length === 0) && (
+        {effectiveSpeakerKey === "__custom__" && (
           <input
             dir="auto"
             value={customName}
             onChange={(e) => setCustomName(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
               if (e.key === "Enter" && canConfirm) {
                 e.preventDefault();
                 handleConfirm();
