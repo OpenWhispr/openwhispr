@@ -358,6 +358,12 @@ jobs:
           if not exist resources\bin mkdir resources\bin
           cl /O2 /nologo resources\windows-mic-listener.c /Fe:resources\bin\windows-mic-listener.exe ole32.lib oleaut32.lib
 
+      - name: Compile windows-system-audio-helper.exe
+        shell: cmd
+        run: |
+          if not exist resources\bin mkdir resources\bin
+          cl /O2 /nologo resources\windows-system-audio-helper.c /Fe:resources\bin\windows-system-audio-helper.exe ole32.lib
+
       - name: Cache Electron & electron-builder
         uses: actions/cache@v4
         with:

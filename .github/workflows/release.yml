@@ -392,10 +392,11 @@ jobs:
           if not exist resources\bin mkdir resources\bin
           cl /O2 /nologo resources\windows-mic-listener.c /Fe:resources\bin\windows-mic-listener.exe ole32.lib oleaut32.lib
 
-      - name: Download windows-system-audio-helper.exe
-        run: node scripts/download-windows-system-audio-helper.js
-        env:
-          GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
+      - name: Compile windows-system-audio-helper.exe
+        shell: cmd
+        run: |
+          if not exist resources\bin mkdir resources\bin
+          cl /O2 /nologo resources\windows-system-audio-helper.c /Fe:resources\bin\windows-system-audio-helper.exe ole32.lib
 
       - name: Verify windows-system-audio-helper.exe
         shell: bash

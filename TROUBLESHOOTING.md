@@ -186,10 +186,11 @@ Until then, release the main key first: for Ctrl+Shift+D, lift D while Ctrl and 
 
 **Windows:**
 
-1. System audio is captured by `windows-system-audio-helper.exe` (WASAPI process loopback), which hears every app on every output device — no permission prompt is needed
-2. If the helper is missing or fails (requires Windows 10 2004+), OpenWhispr automatically falls back to Chromium loopback, which only hears the _default_ output device — make sure your meeting app plays through the default device in that case
-3. On some machines the helper starts successfully but captures only digital silence — and Microsoft Teams call audio appears to be hidden from it regardless of configuration. OpenWhispr detects this a few seconds in (its capture is silent while an output device is still metering audio), starts Chromium loopback alongside, and switches the recording to it once it hears audio the helper is missing; the debug log shows `Windows system audio helper captured only silence, starting renderer loopback beside it`, then `Renderer loopback took over system audio capture`. The check runs for the whole meeting, so a call that goes missing after some other sound was captured still switches over — though audio playing continuously alongside the meeting (music in a browser tab, say) can mask it, since our capture never falls silent
-4. If transcription shows "Continuing with microphone only", system audio capture failed entirely; check debug logs for `windows-system-audio-helper` entries
+1. `windows-system-audio-helper.exe` captures media and call audio directly from each active Windows output device using WASAPI loopback. It follows devices as they connect or disconnect and needs no permission prompt
+2. If the helper is unavailable, OpenWhispr falls back to Chromium loopback. Set your meeting app to play through the default Windows output device so Chromium can hear it
+3. If no output device can be captured for a few seconds mid-meeting, OpenWhispr starts Chromium loopback beside the helper and switches to it once it hears audio the helper is missing; the debug log shows `Windows system audio helper captured only silence, starting renderer loopback beside it`
+4. Everything played on your output devices is recorded, including OpenWhispr's own sounds: answers you have the assistant read aloud during a meeting appear in its transcript
+5. If transcription shows "Continuing with microphone only", check the debug logs for `windows-system-audio-helper` errors
 
 **All Platforms:**
 
