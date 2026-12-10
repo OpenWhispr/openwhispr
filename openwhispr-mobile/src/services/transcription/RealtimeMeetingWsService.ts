@@ -61,8 +61,6 @@ const GEMINI_DEFAULT_MODEL = 'gemini-3.5-transcribe-live';
 const GEMINI_SAMPLE_RATE = 16000;
 // Exceeds the gateway's 4 s settle ceiling (Vertex + Azure MAI) so stop drains complete cleanly.
 const GEMINI_STOP_FLUSH_TIMEOUT_MS = 5500;
-// Grace window when an earlier turn's generationComplete arrives while newer audible audio is still draining.
-const GEMINI_POST_GEN_GRACE_MS = 1200;
 const GEMINI_UNCOMMITTED_AUDIBLE_THRESHOLD_MS = 500;
 const MAX_GEMINI_COMPLETED_SEGMENTS = 16;
 // bufferedAmount is undefined on RN, so batching sends at this cadence is the only
@@ -235,12 +233,19 @@ function stripGeminiConfirmedPrefix(
     let rest = text;
     let matched = true;
     for (let i = start; i < completedSegments.length; i++) {
+      const seg = completedSegments[i];
       const trimmed = rest.trimStart();
-      if (!trimmed.startsWith(completedSegments[i])) {
+      if (!trimmed.startsWith(seg)) {
         matched = false;
         break;
       }
-      rest = trimmed.slice(completedSegments[i].length);
+      const after = trimmed.slice(seg.length);
+      // Avoid mid-word stripping when a prior segment has no trailing punctuation (e.g. "Yes" in "Yesterday").
+      if (after.length > 0 && /[\p{L}\p{N}_]$/u.test(seg) && /^[\p{L}\p{N}_]/u.test(after)) {
+        matched = false;
+        break;
+      }
+      rest = after;
     }
     if (matched) {
       const remainder = rest.trim();
@@ -258,13 +263,14 @@ function isPermanentGeminiUnavailableError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
   const err = error as { status?: unknown; code?: unknown; permanentGeminiUnavailable?: unknown };
   if (err.permanentGeminiUnavailable === true) return true;
-  if (err.code === 'MEETING_GEMINI_DISABLED') return true;
+  if (err.code === 'MEETING_GEMINI_DISABLED' || err.code === 'MEETING_GEMINI_UNAVAILABLE') {
+    return true;
+  }
   if (typeof err.status === 'number') {
     return (
       err.status === 403 ||
       err.status === 404 ||
       err.status === 501 ||
-      err.status === 503 ||
       (err.status >= 400 &&
         err.status < 500 &&
         err.status !== 401 &&
@@ -540,7 +546,6 @@ export async function startRealtimeMeetingWs(
     geminiSpeechEndMs: number | null;
     geminiCompletedSegments: string[];
     geminiStreamEndSent: boolean;
-    geminiPostGenGraceTimer: ReturnType<typeof setTimeout> | null;
   }
   const legMeta = new WeakMap<WebSocketLike, LegMeta>();
 
@@ -835,10 +840,6 @@ export async function startRealtimeMeetingWs(
         finish: (clean: boolean): void => {
           if (!drains.delete(drain)) return;
           if (timer) clearTimeout(timer);
-          if (commitMeta?.geminiPostGenGraceTimer) {
-            clearTimeout(commitMeta.geminiPostGenGraceTimer);
-            commitMeta.geminiPostGenGraceTimer = null;
-          }
           if (clean) markLegDrained(ws);
           else recordLegLoss(ws);
           closeWs(ws);
@@ -1005,10 +1006,6 @@ export async function startRealtimeMeetingWs(
       );
       if (interim) {
         meta.geminiOpenTurn = true;
-        if (meta.geminiPostGenGraceTimer) {
-          clearTimeout(meta.geminiPostGenGraceTimer);
-          meta.geminiPostGenGraceTimer = null;
-        }
         callbacks.onPartial?.(
           interim,
           namespaceItemId(meta.legIndex, `g${meta.geminiTurnSeq + 1}`),
@@ -1057,27 +1054,20 @@ export async function startRealtimeMeetingWs(
         meta.geminiOpenTurn = false;
       }
       callbacks.onPartial?.('', '');
-      if (meta.geminiStreamEndSent && drains.size > 0) {
+      const hasDrainForWs = Array.from(drains).some((drain) => drain.ws === ws);
+      if (meta.geminiStreamEndSent && hasDrainForWs) {
         const uncommittedGraceBytes = Math.round(
           (GEMINI_UNCOMMITTED_AUDIBLE_THRESHOLD_MS * sampleRate * 2) / 1000,
         );
         const hasSubstantialUncommittedAudible =
           meta.audibleThroughBytes > meta.committedThroughBytes + uncommittedGraceBytes;
+        // When substantial newer audible speech (>500 ms) is still uncommitted (e.g., an earlier
+        // turn or retiring cutover socket emitted generationComplete first), let the 5.5 s
+        // GEMINI_STOP_FLUSH_TIMEOUT_MS wait for the gateway's follow-up final + generationComplete;
+        // if it never arrives, timeout closes uncleanly so droppedWindows recovers the tail.
         if (!hasSubstantialUncommittedAudible) {
-          if (meta.geminiPostGenGraceTimer) {
-            clearTimeout(meta.geminiPostGenGraceTimer);
-            meta.geminiPostGenGraceTimer = null;
-          }
           markDrainReply(ws);
           settleDrains();
-        } else if (!meta.geminiPostGenGraceTimer) {
-          // An earlier turn or retiring cutover socket may have emitted generationComplete while
-          // newer audible speech is still draining; wait briefly for any follow-up final before closing.
-          meta.geminiPostGenGraceTimer = setTimeout(() => {
-            meta.geminiPostGenGraceTimer = null;
-            markDrainReply(ws);
-            settleDrains();
-          }, GEMINI_POST_GEN_GRACE_MS);
         }
       }
     }
@@ -1205,7 +1195,7 @@ export async function startRealtimeMeetingWs(
               ? effectiveKeyterms
                   .map((term) => String(term).trim())
                   .filter(Boolean)
-                  .slice(0, 100)
+                  .slice(-100)
               : [];
             const effectiveLanguage = creds.omitLanguage
               ? null
@@ -1325,7 +1315,6 @@ export async function startRealtimeMeetingWs(
       geminiSpeechEndMs: null,
       geminiCompletedSegments: [],
       geminiStreamEndSent: false,
-      geminiPostGenGraceTimer: null,
     });
 
     try {

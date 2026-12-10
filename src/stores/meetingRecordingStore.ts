@@ -1428,7 +1428,7 @@ export async function prepareTranscription(attendeeNames?: readonly string[]): P
 
       if (generation !== prepareGeneration) {
         if (result?.success && !isRecordingFlag && !isStartingFlag && !awaitingMeetingAdmission) {
-          void window.electronAPI?.meetingTranscriptionCancel?.();
+          await window.electronAPI?.meetingTranscriptionCancel?.();
         }
         return;
       }

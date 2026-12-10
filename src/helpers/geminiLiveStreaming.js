@@ -553,12 +553,7 @@ class GeminiLiveStreaming {
         const speechEndOffsetMs = serverContent.inputTranscription?.speechEndOffsetMs;
         const totalSentAudioMs = (this.audioBytesSent / (this.inputSampleRate * 2)) * 1000;
         const mapOffsetToEpoch = (offsetMs, endExclusive = false) => {
-          if (
-            typeof offsetMs !== "number" ||
-            !Number.isFinite(offsetMs) ||
-            offsetMs < 0 ||
-            this.sessionStartedAt === null
-          ) {
+          if (typeof offsetMs !== "number" || !Number.isFinite(offsetMs) || offsetMs < 0) {
             return null;
           }
           const useClock = Boolean(

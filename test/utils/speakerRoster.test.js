@@ -330,7 +330,8 @@ test("summary sync matches proper names case-sensitively and numbered placeholde
     summaryMentionsSpeaker,
   } = await loadRosterUtils();
 
-  // Proper names ("Will", "May") stay case-sensitive in both detector and replacer.
+  // Proper names ("Will", "May") stay case-sensitive in both detector and replacer,
+  // and a longer proper name ("Will May") never swallows a lowercase prefix to skip "May".
   assert.equal(summaryMentionsSpeaker("We will review in may.", "Will"), false);
   assert.equal(summaryMentionsSpeaker("Will will review in May.", "Will"), true);
   const properResult = replaceSpeakerNameInSummary("Will will review with May in may.", [
@@ -340,12 +341,23 @@ test("summary sync matches proper names case-sensitively and numbered placeholde
   assert.equal(properResult.content, "William will review with Maya in may.");
   assert.equal(properResult.replacedCount, 2);
 
-  // Numbered placeholders match case-insensitively in both detector and replacer.
-  assert.equal(summaryMentionsSpeaker("Action item for speaker 1.", "Speaker 1"), true);
-  const placeholderResult = replaceSpeakerNameInSummary("Action item for speaker 1.", [
-    { from: "Speaker 1", to: "Alice" },
+  const overlapResult = replaceSpeakerNameInSummary("will May attend? Will May confirmed.", [
+    { from: "Will May", to: "W.M." },
+    { from: "May", to: "Maya" },
   ]);
-  assert.equal(placeholderResult.content, "Action item for Alice.");
+  assert.equal(overlapResult.content, "will Maya attend? W.M. confirmed.");
+
+  // Numbered placeholders (English and localized) match case-insensitively in both detector and replacer.
+  assert.equal(summaryMentionsSpeaker("Action item for speaker 1.", "Speaker 1"), true);
+  assert.equal(summaryMentionsSpeaker("Aufgabe für sprecher 1.", "Sprecher 1"), true);
+  const placeholderResult = replaceSpeakerNameInSummary(
+    "Action item for speaker 1 and sprecher 2.",
+    [
+      { from: "Speaker 1", to: "Alice" },
+      { from: "Sprecher 2", to: "Anna" },
+    ]
+  );
+  assert.equal(placeholderResult.content, "Action item for Alice and Anna.");
 
   // Chained renames using canonical speakerId collapse cleanly to the original label.
   let chained = queueSpeakerRename([], "Speaker 1", "Alice", null, "speaker_0");

@@ -550,9 +550,24 @@ export function splitTranscriptSegment(
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// Generic numbered placeholders ("Speaker 1") match case-insensitively across prose,
-// while proper names ("Will", "May") stay case-sensitive so common lowercase words are untouched.
-const isCaseInsensitiveSpeakerLabel = (label: string) => /^speaker\s+\d+$/i.test(label.trim());
+// Generic numbered placeholders ("Speaker 1" and all localized equivalents) match
+// case-insensitively across prose, while proper names ("Will", "May") stay case-sensitive
+// so common lowercase words are untouched.
+const LOCALIZED_SPEAKER_PLACEHOLDER_RE =
+  /^(?:speaker|sprecher|intervenant|participante|partecipante|участник|спикер|发言者|發言者|話者|المتحدث)\s+\d+$/iu;
+
+const isCaseInsensitiveSpeakerLabel = (label: string) =>
+  LOCALIZED_SPEAKER_PLACEHOLDER_RE.test(label.trim());
+
+function toCaseInsensitiveRegExpPattern(label: string): string {
+  let out = "";
+  for (const ch of label) {
+    const lower = ch.toLowerCase();
+    const upper = ch.toUpperCase();
+    out += lower !== upper ? `[${escapeRegExp(lower)}${escapeRegExp(upper)}]` : escapeRegExp(ch);
+  }
+  return out;
+}
 
 function buildWordBoundaryPattern(label: string): RegExp {
   const flags = isCaseInsensitiveSpeakerLabel(label) ? "giu" : "gu";
@@ -673,22 +688,27 @@ export function replaceSpeakerNameInSummary(
 
   const exactMap = new Map<string, string>();
   const caseInsensitiveMap = new Map<string, string>();
+  const patternParts: string[] = [];
   for (const { from, to } of proseReplacements) {
     if (isCaseInsensitiveSpeakerLabel(from)) {
       caseInsensitiveMap.set(from.toLowerCase(), to);
+      patternParts.push(toCaseInsensitiveRegExpPattern(from));
     } else {
       exactMap.set(from, to);
+      patternParts.push(escapeRegExp(from));
     }
   }
+  // Compile with "gu" (no global "i" flag) so a longer proper name ("Will May") never
+  // greedily consumes a lowercase prefix ("will May") and skips a shorter exact match ("May").
   const combinedRegex = new RegExp(
-    `(?<![\\p{L}\\p{N}_])(?:${proseReplacements.map((r) => escapeRegExp(r.from)).join("|")})(?![\\p{L}\\p{N}_])`,
-    "giu"
+    `(?<![\\p{L}\\p{N}_])(?:${patternParts.join("|")})(?![\\p{L}\\p{N}_])`,
+    "gu"
   );
 
   const parts = splitSummaryProseSegments(afterPronounPrefixes).map((part) => {
     if (isProtectedSummaryToken(part)) return part;
     return part.replace(combinedRegex, (matched) => {
-      const replacement = caseInsensitiveMap.get(matched.toLowerCase()) ?? exactMap.get(matched);
+      const replacement = exactMap.get(matched) ?? caseInsensitiveMap.get(matched.toLowerCase());
       if (replacement == null) return matched;
       replacedCount += 1;
       return replacement;

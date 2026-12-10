@@ -767,7 +767,20 @@ export default function NoteEditor({
     const prev = prevExternalTranscriptRef.current;
     const currentTranscript = note.transcript ?? null;
     prevExternalTranscriptRef.current = { noteId: note.id, transcript: currentTranscript };
-    if (isLiveTranscript || prev.noteId !== note.id || prev.transcript === currentTranscript) {
+    if (prev.noteId !== note.id) {
+      lastSelfPersistedTranscriptRef.current = null;
+      return;
+    }
+    if (isLiveTranscript) {
+      return;
+    }
+    if (prev.transcript === currentTranscript) {
+      if (
+        currentTranscript !== null &&
+        currentTranscript === lastSelfPersistedTranscriptRef.current
+      ) {
+        lastSelfPersistedTranscriptRef.current = null;
+      }
       return;
     }
     if (
@@ -1193,15 +1206,36 @@ export default function NoteEditor({
       }
       if (entry.segmentIds.length === 0) return;
       const targetIds = new Set(entry.segmentIds);
+      const hasOtherRecorders = displaySegments.some((segment) => segment.recorderName);
+      const resolvedDisplayName = resolveSpeakerAssignmentName(
+        displayName,
+        user,
+        recordedByUser && !hasOtherRecorders,
+        t
+      );
       await assignSegmentsSpeaker(targetIds, displayName, email, profileId, {
         recordSummaryRename: false,
       });
       const canonicalSpeakerKey =
         entry.speakerIds.find((id) => !isSyntheticSpeakerId(id)) ??
         (!isSyntheticSpeakerId(entry.speakerId) ? entry.speakerId : entry.key);
-      recordSummarySpeakerRename(entry.displayName, displayName, email, canonicalSpeakerKey);
+      recordSummarySpeakerRename(
+        entry.displayName,
+        resolvedDisplayName,
+        email,
+        canonicalSpeakerKey
+      );
     },
-    [assignSegmentsSpeaker, handleMapSpeaker, isLiveTranscript, recordSummarySpeakerRename]
+    [
+      assignSegmentsSpeaker,
+      displaySegments,
+      handleMapSpeaker,
+      isLiveTranscript,
+      recordSummarySpeakerRename,
+      recordedByUser,
+      t,
+      user,
+    ]
   );
 
   const handleMergeRosterEntry = useCallback(
@@ -1273,7 +1307,15 @@ export default function NoteEditor({
           targetProfile?.id ?? null
         );
       }
-      recordSummarySpeakerRename(entry.displayName, target.displayName, targetProfile?.email);
+      const mergeSpeakerKey =
+        entry.speakerIds.find((id) => !isSyntheticSpeakerId(id)) ??
+        (!isSyntheticSpeakerId(entry.speakerId) ? entry.speakerId : entry.key);
+      recordSummarySpeakerRename(
+        entry.displayName,
+        target.displayName,
+        targetProfile?.email,
+        mergeSpeakerKey
+      );
       if (fullySelectedSourceIds.length > 0) {
         refreshSpeakerMappings();
         refreshSpeakerProfiles();
@@ -1344,7 +1386,12 @@ export default function NoteEditor({
         target.isMapped && !scopeTargetSelf ? target.displayName : null,
         targetProfile?.id ?? null
       );
-      recordSummarySpeakerRename(previousLabel, target.displayName, targetProfile?.email);
+      recordSummarySpeakerRename(
+        previousLabel,
+        target.displayName,
+        targetProfile?.email,
+        sourceSpeakerId
+      );
       refreshSpeakerMappings();
       refreshSpeakerProfiles();
     },

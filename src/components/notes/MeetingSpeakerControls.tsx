@@ -734,7 +734,9 @@ function RosterChip({
               ? {
                   label: entry.displayName,
                   onConfirm: () => {
-                    const ids = entry.speakerIds.length > 0 ? entry.speakerIds : [entry.speakerId];
+                    const ids = (
+                      entry.speakerIds.length > 0 ? entry.speakerIds : [entry.speakerId]
+                    ).filter((id) => Boolean(id) && !isSyntheticSpeakerId(id));
                     for (const id of ids) {
                       onConfirmSuggestion?.(
                         id,
@@ -746,7 +748,9 @@ function RosterChip({
                     setOpen(false);
                   },
                   onDismiss: () => {
-                    const ids = entry.speakerIds.length > 0 ? entry.speakerIds : [entry.speakerId];
+                    const ids = (
+                      entry.speakerIds.length > 0 ? entry.speakerIds : [entry.speakerId]
+                    ).filter((id) => Boolean(id) && !isSyntheticSpeakerId(id));
                     for (const id of ids) {
                       onDismissSuggestion?.(id);
                     }
@@ -762,9 +766,11 @@ function RosterChip({
                   if (onMergeRosterEntry) {
                     onMergeRosterEntry(entry, target);
                   } else if (onMergeSpeakers) {
-                    const ids = entry.speakerIds.length > 0 ? entry.speakerIds : [entry.speakerId];
+                    const ids = (
+                      entry.speakerIds.length > 0 ? entry.speakerIds : [entry.speakerId]
+                    ).filter((id) => Boolean(id) && !isSyntheticSpeakerId(id));
                     for (const id of ids) {
-                      if (id && id !== target.speakerId) {
+                      if (id !== target.speakerId) {
                         onMergeSpeakers(id, target);
                       }
                     }
@@ -777,9 +783,10 @@ function RosterChip({
             if (onRenameRosterEntry) {
               onRenameRosterEntry(entry, name, email, profileId);
             } else {
-              const idsToMap = entry.speakerIds.length > 0 ? entry.speakerIds : [entry.speakerId];
+              const idsToMap = (
+                entry.speakerIds.length > 0 ? entry.speakerIds : [entry.speakerId]
+              ).filter((id) => Boolean(id) && !isSyntheticSpeakerId(id));
               for (const id of idsToMap) {
-                if (!id) continue;
                 if (entry.recorderName) {
                   onMapSpeaker?.(id, name, email, profileId, entry.recorderName);
                 } else {

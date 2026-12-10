@@ -1011,9 +1011,7 @@ class DeepgramStreaming {
       this.replayBufferSize += copy.length;
     }
 
-    if (timestamp !== null) {
-      this.captureClock?.append(pcmBuffer, timestamp);
-    }
+    this.captureClock?.append(pcmBuffer, timestamp ?? Date.now());
     this.audioBytesSent += pcmBuffer.length;
     this.lastAudioSentAt = Date.now();
     this.ws.send(pcmBuffer);
