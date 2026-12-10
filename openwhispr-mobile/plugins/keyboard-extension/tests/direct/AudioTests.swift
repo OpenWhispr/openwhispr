@@ -145,8 +145,9 @@ extension DirectDictationTests {
     let envPeak = envelopedWord.representativePeakSample()
     expect(envPeak > 3_500 && envPeak < 5_000, true, "Hann-enveloped 160 ms word measures near vowel peak")
 
-    // A 100 ms word is measured within its 3 dB of headroom (here its second-loudest frame), not
-    // at the level it sustains: that reading over-boosts the word into clipping.
+    // A 100 ms word is measured at its second-loudest frame, under 1 dB below its true peak, so
+    // the gain target's 3 dB of headroom keeps it from clipping. Measuring it at the level it
+    // sustains would over-boost it into clipping.
     var peakyWord = SpeechActivityMeter()
     peakyWord.add(pcm(seconds: 0.5, amplitude: 0))
     let peakySamples = Int(0.1 * 16_000)

@@ -46,8 +46,8 @@ enum DirectGain {
   private static let limiterKnee: Float = 0.8 * 32_767
 
   /// A boosted sample held inside Int16. The peak a take is measured at leaves out its
-  /// transients (a tap, a plosive, a burst of laughter), which then overshoot: up to about
-  /// twice full scale they are rounded off rather than cut flat.
+  /// transients (a tap, a plosive, a burst of laughter), which then overshoot: above 0.8 of full
+  /// scale they are rounded off rather than cut flat, levelling out by about 1.4 times full scale.
   static func limited(_ boosted: Float) -> Float {
     let magnitude = abs(boosted)
     guard magnitude > limiterKnee else { return boosted }
