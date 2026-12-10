@@ -13350,11 +13350,8 @@ class IPCHandlers {
 
       // The helper emits cleaned samples asynchronously and can reframe input
       // blocks. Map its output sample cursor to the original mic capture.
-      const captureClock =
-        meetingConnectionOptions.provider === "sarvam-realtime"
-          ? createMeetingCaptureClock()
-          : null;
-      if (captureClock) meetingClockByPcm.set(this.meetingAecManager, captureClock);
+      const captureClock = createMeetingCaptureClock();
+      meetingClockByPcm.set(this.meetingAecManager, captureClock);
       let outputBytes = 0;
       const started = await this.meetingAecManager
         .start({
@@ -13408,7 +13405,7 @@ class IPCHandlers {
 
         meetingPendingMicChunks.shift();
         const analysis = meetingEchoLeakDetector.analyzeMicChunk(next.buffer, capturedAt ?? now);
-        if (next.viaAec && feedMeetingAecMic(next.buffer, capturedAt)) {
+        if (next.viaAec && feedMeetingAecMic(next.buffer, capturedAt, next.queuedAt)) {
           continue;
         }
         if (analysis?.shouldMute && !meetingAecEnabled) {
@@ -13439,15 +13436,15 @@ class IPCHandlers {
     // The mic reaches AEC3 only after the same hold as echo analysis: AEC3 can
     // only cancel echo whose system reference it has already been given, and
     // a helper's reference lags the mic by up to that hold.
-    const feedMeetingAecMic = (buffer, capturedAt) => {
+    const feedMeetingAecMic = (buffer, capturedAt, queuedAt = Date.now()) => {
       if (!meetingAecEnabled) return false;
       if (!this.meetingAecManager?.processMicBuffer(buffer)) {
         meetingAecEnabled = false;
         return false;
       }
-      if (meetingConnectionOptions?.provider === "sarvam-realtime") {
-        meetingClockByPcm.get(this.meetingAecManager)?.append(buffer, capturedAt);
-      }
+      meetingClockByPcm
+        .get(this.meetingAecManager)
+        ?.append(buffer, capturedAt ?? captureStartFromDelivery(buffer, queuedAt));
       return true;
     };
 

@@ -40,7 +40,7 @@ async function startMeetingAec(meetingConnectionOptions, exercise) {
   const flush = `globalThis.flushPendingMeetingMicChunks = () => {
     while (meetingPendingMicChunks.length) {
       const next = meetingPendingMicChunks.shift();
-      if (next.viaAec) feedMeetingAecMic(next.buffer, next.capturedAt);
+      if (next.viaAec) feedMeetingAecMic(next.buffer, next.capturedAt, next.queuedAt);
     }
   };`;
   vm.runInContext(
@@ -73,5 +73,15 @@ test("Sarvam dates AEC output from buffered mic input across a capture gap", asy
     output(Buffer.alloc(4800));
     output(Buffer.alloc(4800));
     assert.deepEqual(times, [1000, 61000, 61100]);
+  });
+});
+
+test("non-Sarvam AEC preserves pre-hold capture timestamps across local and cloud modes", async () => {
+  await startMeetingAec({ aecEnabled: true }, (context, output) => {
+    const times = [];
+    context.dispatchMeetingAudioBuffer = (_chunk, _source, _synthetic, at) => times.push(at);
+    context.mic(Buffer.alloc(4800), 5000);
+    output(Buffer.alloc(4800));
+    assert.deepEqual(times, [5000]);
   });
 });

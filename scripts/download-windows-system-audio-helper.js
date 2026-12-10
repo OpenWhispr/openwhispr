@@ -87,7 +87,6 @@ function failDownload(message) {
 }
 
 async function main() {
-  // Only needed on Windows
   if (process.platform !== "win32") {
     console.log("[windows-system-audio-helper] Skipping download (not Windows)");
     return;
@@ -116,7 +115,6 @@ async function main() {
     return;
   }
 
-  // Find the zip asset
   const zipAsset = release.assets.find((a) => a.name === ZIP_NAME);
   if (!zipAsset) {
     failDownload(
@@ -157,9 +155,7 @@ async function main() {
     failDownload(`Download failed: ${error.message}`);
   } finally {
     fs.rmSync(extractDir, { recursive: true, force: true });
-    if (fs.existsSync(zipPath)) {
-      fs.unlinkSync(zipPath);
-    }
+    fs.rmSync(zipPath, { force: true });
   }
 }
 

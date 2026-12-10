@@ -232,10 +232,10 @@ static float mono_sample(const Endpoint *ep, const BYTE *frame)
         } else {
             /* PCM valid bits are left-aligned in the little-endian container
              * (including 24 valid bits in 32). Sign-extend without signed shifts. */
-            int value = (int)frame[bytes - 1] - ((frame[bytes - 1] & 0x80) ? 256 : 0);
+            LONGLONG value = (LONGLONG)frame[bytes - 1] - ((frame[bytes - 1] & 0x80) ? 256 : 0);
             UINT i = bytes - 1;
             while (i > 0) value = value * 256 + frame[--i];
-            sum += ep->weights[ch] * ((double)value / (double)(1u << (bytes * 8 - 1)));
+            sum += ep->weights[ch] * ((double)value / (double)((ULONGLONG)1 << (bytes * 8 - 1)));
         }
     }
     if (sum > 1.0) return 1.0f;
@@ -326,12 +326,18 @@ static HRESULT refresh_endpoints(IMMDeviceEnumerator *enumerator, Endpoint **hea
     UINT count, i;
     BOOL complete = TRUE;
     BOOL reclaimDefault = !probe && InterlockedExchange(&defaultChanged, FALSE);
+    BOOL holdCollection = FALSE;
+    BOOL retryDefault = FALSE;
     HRESULT lastError = S_OK;
     HRESULT hr = IMMDeviceEnumerator_EnumAudioEndpoints(enumerator, eRender, DEVICE_STATE_ACTIVE,
                                                          &collection);
-    if (FAILED(hr)) return hr;
+    if (FAILED(hr)) {
+        if (reclaimDefault) InterlockedExchange(&defaultChanged, TRUE);
+        return hr;
+    }
     hr = IMMDeviceCollection_GetCount(collection, &count);
     if (FAILED(hr)) {
+        if (reclaimDefault) InterlockedExchange(&defaultChanged, TRUE);
         IMMDeviceCollection_Release(collection);
         return hr;
     }
@@ -342,19 +348,33 @@ static HRESULT refresh_endpoints(IMMDeviceEnumerator *enumerator, Endpoint **hea
     for (i = 0; count > 0 && i < sizeof(priorityRoles) / sizeof(priorityRoles[0]); ++i) {
         IMMDevice *device = NULL;
         BOOL identified;
-        if (FAILED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender,
-                                                               priorityRoles[i], &device))) {
+        hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender,
+                                                         priorityRoles[i], &device);
+        if (FAILED(hr)) {
+            if (reclaimDefault && hr != HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) retryDefault = TRUE;
             continue;
         }
         hr = sync_device(device, head, &identified);
         if (hr == AUDCLNT_E_DEVICE_IN_USE && reclaimDefault) {
-            reclaimDefault = FALSE;
+            BOOL evicted = FALSE;
             link = head;
             while (*link) {
-                if ((*link)->seen) link = &(*link)->next;
-                else remove_endpoint(link);
+                if ((*link)->seen) {
+                    link = &(*link)->next;
+                } else {
+                    remove_endpoint(link);
+                    evicted = TRUE;
+                }
             }
-            hr = sync_device(device, head, &identified);
+            if (evicted) {
+                hr = sync_device(device, head, &identified);
+                if (FAILED(hr)) {
+                    holdCollection = TRUE;
+                    retryDefault = TRUE;
+                }
+            }
+        } else if (FAILED(hr) && reclaimDefault) {
+            retryDefault = TRUE;
         }
         IMMDevice_Release(device);
         if (FAILED(hr)) lastError = hr;
@@ -363,7 +383,8 @@ static HRESULT refresh_endpoints(IMMDeviceEnumerator *enumerator, Endpoint **hea
             return S_OK;
         }
     }
-    for (i = 0; i < count; ++i) {
+    if (retryDefault) InterlockedExchange(&defaultChanged, TRUE);
+    for (i = 0; !holdCollection && i < count; ++i) {
         IMMDevice *device = NULL;
         BOOL identified = FALSE;
         hr = IMMDeviceCollection_Item(collection, i, &device);
@@ -379,7 +400,7 @@ static HRESULT refresh_endpoints(IMMDeviceEnumerator *enumerator, Endpoint **hea
     IMMDeviceCollection_Release(collection);
 
     /* A partial snapshot cannot establish that an existing device disappeared. */
-    if (complete) {
+    if (complete && !holdCollection) {
         link = head;
         while (*link) {
             if ((*link)->seen) link = &(*link)->next;
@@ -400,10 +421,9 @@ typedef struct {
 static LONGLONG wall_frame(const Mix *mix)
 {
     LARGE_INTEGER now;
+    LONGLONG freq = mix->frequency.QuadPart;
     QueryPerformanceCounter(&now);
-    /* Convert before multiplying: a 64-bit tick count times the sample rate
-     * can overflow on long-running systems. */
-    return (LONGLONG)((double)now.QuadPart / (double)mix->frequency.QuadPart * mix->rate);
+    return (now.QuadPart / freq) * mix->rate + (now.QuadPart % freq) * mix->rate / freq;
 }
 
 /* Two second-order Butterworth sections, with cutoff at 0.42 * output rate.
@@ -747,14 +767,15 @@ static void request_stop(void)
 {
     HANDLE thread;
     if (InterlockedExchange(&stopping, TRUE)) return;
-    /* Give the audio thread time to flush its tail. A parent can close stdin
-     * while keeping a full stdout pipe open, leaving WriteFile blocked. */
+    /* Give the audio thread up to 2 s to flush its tail before forcing exit. */
     thread = OpenThread(SYNCHRONIZE | THREAD_TERMINATE, FALSE, captureThreadId);
     if (thread) {
-        while (WaitForSingleObject(thread, 100) == WAIT_TIMEOUT) {
+        int tries;
+        for (tries = 0; tries < 20 && WaitForSingleObject(thread, 100) == WAIT_TIMEOUT; ++tries) {
             if (InterlockedCompareExchange(&writing, 0, 0)) CancelSynchronousIo(thread);
         }
         CloseHandle(thread);
+        if (tries == 20) TerminateProcess(GetCurrentProcess(), 0);
     }
 }
 
