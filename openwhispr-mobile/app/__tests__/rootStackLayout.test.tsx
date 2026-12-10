@@ -78,7 +78,7 @@ jest.mock('@/lib/keyboardDirectOutbox', () => ({
 jest.mock('@/lib/keyboardFullAccessProbe', () => ({
   startKeyboardFullAccessProbe: () => () => undefined,
 }));
-jest.mock('@/lib/appResume', () => ({ resolveResumeAction: () => ({}) }));
+jest.mock('@/lib/appResume', () => ({ resolveResumeAction: () => ({ refreshUsage: false }) }));
 jest.mock('@/lib/navigateHome', () => ({ navigateHome: () => undefined }));
 jest.mock('@/db/migrate', () => ({ runMigrations: () => undefined }));
 jest.mock('@/sync/syncEngine', () => ({ initSyncTriggers: () => undefined }));

@@ -10,7 +10,7 @@ import {
   type LocalCleanupOptionKey,
 } from '@/lib/localCleanupCatalog';
 import { getLocalReasoningUnavailableMessage } from '@/lib/localReasoning';
-import { modelDownloadHref } from '@/lib/modelDownloadLink';
+import { modelDownloadHref, modelDownloadRowState } from '@/lib/modelDownloadLink';
 import { pickLocalModel } from '@/lib/workflowModeSwitch';
 import { resolveLocalCleanupChoice } from '@/services/reasoning/LocalCleanupModelService';
 import { useModelDownloadStore } from '@/store/useModelDownloadStore';
@@ -49,6 +49,7 @@ export function OnDeviceCleanupModelSection({ picked }: Props): React.JSX.Elemen
   const [availability, setAvailability] = useState<LocalCleanupAvailability | null>(null);
   const [appleReadiness, setAppleReadiness] = useState<LocalReasoningReadiness | null>(null);
   const completedCount = useModelDownloadStore((state) => state.completedCount);
+  const downloads = useModelDownloadStore((state) => state.downloads);
 
   useFocusEffect(
     useCallback(() => {
@@ -89,35 +90,39 @@ export function OnDeviceCleanupModelSection({ picked }: Props): React.JSX.Elemen
         showChevron={false}
         onPress={() => pickLocalModel('cleanup', undefined)}
       />
-      {catalog.map((entry) =>
-        entry.downloaded ? (
+      {catalog.map((entry) => {
+        if (entry.downloaded) {
+          return (
+            <SettingsRow
+              key={entry.key}
+              {...radio(effectivePick === entry.key)}
+              iconStyle="line"
+              title={entry.title}
+              description={
+                entry.recommended ? 'Recommended · Trained for dictation' : entry.description
+              }
+              selected={effectivePick === entry.key}
+              showChevron={false}
+              onPress={() => pickLocalModel('cleanup', entry.key)}
+            />
+          );
+        }
+        const rowState = modelDownloadRowState(downloads[entry.key]);
+        return (
           <SettingsRow
             key={entry.key}
-            {...radio(effectivePick === entry.key)}
+            icon={rowState.icon}
+            mdIcon={rowState.mdIcon}
             iconStyle="line"
             title={entry.title}
             description={
               entry.recommended ? 'Recommended · Trained for dictation' : entry.description
             }
-            selected={effectivePick === entry.key}
-            showChevron={false}
-            onPress={() => pickLocalModel('cleanup', entry.key)}
-          />
-        ) : (
-          <SettingsRow
-            key={entry.key}
-            icon="arrow.down.circle"
-            mdIcon="Download"
-            iconStyle="line"
-            title={entry.title}
-            description={
-              entry.recommended ? 'Recommended · Trained for dictation' : entry.description
-            }
-            subtitle="Download"
+            subtitle={rowState.subtitle}
             onPress={() => router.push(modelDownloadHref('cleanup', entry.key))}
           />
-        ),
-      )}
+        );
+      })}
       {isIOS ? (
         <SettingsRow
           {...radio(effectivePick === 'apple-fm')}

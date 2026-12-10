@@ -32,7 +32,6 @@ import {
   translationFailureReason,
   withTranslationWarning,
 } from '@/lib/keyboardTranslation';
-import { KEYBOARD_SETTINGS_ROUTE, markKeyboardSettingsLink } from '@/lib/keyboardSettingsLink';
 import { translateTranscript } from '@/lib/translateTranscript';
 import {
   snapshotKeyboardAgentRequest,
@@ -72,8 +71,8 @@ const NO_SPEECH_DISPLAY_MS = 2200;
 
 const KEYBOARD_DICTATION_ROUTE = 'keyboard-dictation';
 // Opened by the keyboard's "Turn on Full Access" pill. Navigation is expo-router's
-// (app/keyboard-full-access.tsx); this handler only stamps the recovery store so a
-// concurrent warm resume can't bounce the screen, and must never start a job.
+// (app/keyboard-full-access.tsx); this handler only records the deep link in case
+// AuthScreen is currently mounted, and must never start a job.
 const KEYBOARD_FULL_ACCESS_ROUTE = 'keyboard-full-access';
 const HANDOFF_THROTTLE_MS = 45_000;
 // How long an Activate tap recorded by the keyboard stays actionable. Covers a
@@ -661,17 +660,11 @@ export function useKeyboardHandoff(
         return;
       }
       // expo-router navigates to the recovery screen on its own, so there is no
-      // recording and no handoff state to set up. The stamp is the one thing that
-      // must happen here rather than in the screen: the warm-resume reset runs off
-      // `didBecomeActive` and would otherwise replace the screen with Home before
-      // its mount effect could claim it.
+      // recording and no handoff state to set up. Record the link in case
+      // AuthScreen is currently rendered instead of the navigator, so the
+      // post-auth effect can route there once sign-in finishes.
       if (route === KEYBOARD_FULL_ACCESS_ROUTE) {
         useKeyboardRecoveryStore.getState().markRecoveryDeepLink();
-        return;
-      }
-      // Navigation is expo-router's too; the stamp keeps the warm resume from bouncing it to Home.
-      if (route === KEYBOARD_SETTINGS_ROUTE) {
-        markKeyboardSettingsLink();
         return;
       }
       if (route !== KEYBOARD_DICTATION_ROUTE) return;

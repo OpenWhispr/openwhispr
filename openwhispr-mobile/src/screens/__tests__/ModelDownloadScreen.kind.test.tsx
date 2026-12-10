@@ -1,5 +1,5 @@
 import React from 'react';
-import { renderAsync, screen } from '@testing-library/react-native';
+import { fireEventAsync, renderAsync, screen } from '@testing-library/react-native';
 
 let mockParams: { kind?: string; download?: string } = {};
 const mockScreenOptions = jest.fn();
@@ -109,5 +109,71 @@ it('says which unlisted model is downloading instead of starting another', async
       'OpenWhispr Ribbon 1 is downloading. You can download another model when it finishes.',
     ),
   ).toBeTruthy();
+  expect(mockStartDownload).not.toHaveBeenCalled();
+});
+
+it('keeps an errored download visible instead of auto-restarting when opened from Settings, and lets the user retry', async () => {
+  useModelDownloadStore.setState((state) => ({
+    downloads: {
+      ...state.downloads,
+      'openwhispr-ribbon-1': {
+        status: 'error',
+        progress: 0.95,
+        error: 'Corrupt ZIP archive: missing end-of-central-directory record',
+      },
+    },
+  }));
+  mockParams = { kind: 'speech', download: 'openwhispr-ribbon-1' };
+  await renderAsync(<ModelDownloadScreen />);
+
+  expect(
+    screen.getByText('Corrupt ZIP archive: missing end-of-central-directory record'),
+  ).toBeTruthy();
+  expect(mockStartDownload).not.toHaveBeenCalled();
+
+  await fireEventAsync.press(screen.getByLabelText('Download OpenWhispr Ribbon 1'));
+  expect(mockStartDownload).toHaveBeenCalledTimes(1);
+  expect(mockStartDownload).toHaveBeenCalledWith('openwhispr-ribbon-1');
+});
+
+it('shows a fallback error message when an errored download has an empty error string', async () => {
+  useModelDownloadStore.setState((state) => ({
+    downloads: {
+      ...state.downloads,
+      'openwhispr-ribbon-1': { status: 'error', progress: 0, error: '' },
+    },
+  }));
+  mockParams = { kind: 'speech', download: 'openwhispr-ribbon-1' };
+  await renderAsync(<ModelDownloadScreen />);
+
+  expect(screen.getByText('Download failed. Please try again.')).toBeTruthy();
+  expect(mockStartDownload).not.toHaveBeenCalled();
+});
+
+it('auto-starts a non-downloaded model even if its store status is stale completed', async () => {
+  useModelDownloadStore.setState((state) => ({
+    downloads: {
+      ...state.downloads,
+      'parakeet-v2': { status: 'completed', progress: 1 },
+    },
+  }));
+  mockParams = { kind: 'speech', download: 'parakeet-v2' };
+  await renderAsync(<ModelDownloadScreen />);
+
+  expect(mockStartDownload).toHaveBeenCalledTimes(1);
+  expect(mockStartDownload).toHaveBeenCalledWith('parakeet-v2');
+});
+
+it('does not restart a model that is already downloading when opened from Settings', async () => {
+  useModelDownloadStore.setState((state) => ({
+    downloads: {
+      ...state.downloads,
+      'openwhispr-ribbon-1': { status: 'downloading', progress: 0.35 },
+    },
+  }));
+  mockParams = { kind: 'speech', download: 'openwhispr-ribbon-1' };
+  await renderAsync(<ModelDownloadScreen />);
+
+  expect(screen.getByText('35%')).toBeTruthy();
   expect(mockStartDownload).not.toHaveBeenCalled();
 });

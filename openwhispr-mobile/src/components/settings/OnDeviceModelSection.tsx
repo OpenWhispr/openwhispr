@@ -8,7 +8,7 @@ import {
   type LocalModelKey,
 } from '@/lib/localModelCatalog';
 import { getPreferredTranscriptionLanguages } from '@/lib/transcriptionLanguage';
-import { modelDownloadHref } from '@/lib/modelDownloadLink';
+import { modelDownloadHref, modelDownloadRowState } from '@/lib/modelDownloadLink';
 import { pickLocalModel } from '@/lib/workflowModeSwitch';
 import { LocalTranscriptionService } from '@/services/transcription/LocalTranscriptionService';
 import {
@@ -62,6 +62,7 @@ export function OnDeviceModelSection({
 }: Props): React.JSX.Element | null {
   const [availability, setAvailability] = useState<LocalEngineAvailability | null>(null);
   const completedCount = useModelDownloadStore((state) => state.completedCount);
+  const downloads = useModelDownloadStore((state) => state.downloads);
 
   // Refresh on return from the download screen, where models are added or deleted.
   useFocusEffect(
@@ -105,37 +106,41 @@ export function OnDeviceModelSection({
         showChevron={false}
         onPress={lockedChoice ? undefined : () => pickLocalModel(scope, undefined)}
       />
-      {catalog.map((entry) =>
-        entry.downloaded ? (
+      {catalog.map((entry) => {
+        if (entry.downloaded) {
+          return (
+            <SettingsRow
+              key={entry.key}
+              {...radio(effectivePick === entry.key)}
+              iconStyle="line"
+              title={entry.title}
+              description={
+                usable(entry.key)
+                  ? (autoDetectNote(entry.key, languages) ?? entry.languagesNote)
+                  : `${entry.languagesNote} · Doesn't cover your languages`
+              }
+              descriptionAccessory={<ModelLanguagesButton model={entry.key} />}
+              selected={effectivePick === entry.key}
+              showChevron={false}
+              onPress={usable(entry.key) ? () => pickLocalModel(scope, entry.key) : undefined}
+            />
+          );
+        }
+        const rowState = modelDownloadRowState(downloads[entry.key]);
+        return (
           <SettingsRow
             key={entry.key}
-            {...radio(effectivePick === entry.key)}
-            iconStyle="line"
-            title={entry.title}
-            description={
-              usable(entry.key)
-                ? (autoDetectNote(entry.key, languages) ?? entry.languagesNote)
-                : `${entry.languagesNote} · Doesn't cover your languages`
-            }
-            descriptionAccessory={<ModelLanguagesButton model={entry.key} />}
-            selected={effectivePick === entry.key}
-            showChevron={false}
-            onPress={usable(entry.key) ? () => pickLocalModel(scope, entry.key) : undefined}
-          />
-        ) : (
-          <SettingsRow
-            key={entry.key}
-            icon="arrow.down.circle"
-            mdIcon="Download"
+            icon={rowState.icon}
+            mdIcon={rowState.mdIcon}
             iconStyle="line"
             title={entry.title}
             description={entry.languagesNote}
             descriptionAccessory={<ModelLanguagesButton model={entry.key} />}
-            subtitle="Download"
+            subtitle={rowState.subtitle}
             onPress={() => router.push(modelDownloadHref('speech', entry.key))}
           />
-        ),
-      )}
+        );
+      })}
       <SettingsRow
         icon="externaldrive"
         mdIcon="HardDrive"
