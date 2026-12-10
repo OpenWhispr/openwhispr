@@ -411,7 +411,70 @@ test("split editor manages focus from Split and SpeakerPicker, ignores IME Escap
     editorFromMenu.contains(happyWindow.document.activeElement),
     "focus stays in split editor after Radix popover unmount"
   );
-  assert.equal(splitCalls.length, 0);
+
+  // While already in split mode, the speaker menu must not offer a redundant "Split this turn..." item.
+  await act(() => speakerChip.click());
+  const redundantSplitItem = buttons().find((b) =>
+    b.textContent.includes("notes.speaker.splitTurnAction")
+  );
+  assert.equal(redundantSplitItem, undefined, "Split menu item hidden while split editor is open");
+
+  // Confirming a 2-sentence split unmounts the Split trigger and hands focus to the outer row wrapper
+  // (outside .group), without making plain bubble text focusable on click.
+  const twoSentenceProps = {
+    segments: [
+      {
+        id: "seg-1",
+        text: "First part. Second part.",
+        source: "system",
+        timestamp: 10,
+        speaker: "speaker_0",
+      },
+      { id: "seg-2", text: "Reply.", source: "system", timestamp: 20, speaker: "speaker_1" },
+    ],
+    speakerMappings: { speaker_1: "Maya" },
+    onMapSpeaker: () => {},
+    onSplitSegment: (...args) => splitCalls.push(args),
+  };
+  await rerender(twoSentenceProps);
+  const confirmTwoBtn = [...happyWindow.document.querySelectorAll("button")].find(
+    (b) => b.textContent.trim() === "notes.speaker.splitConfirm"
+  );
+  assert.ok(confirmTwoBtn);
+  await act(async () => {
+    confirmTwoBtn.click();
+    await rerender({
+      ...twoSentenceProps,
+      segments: [
+        { id: "seg-1", text: "First part.", source: "system", timestamp: 10, speaker: "speaker_0" },
+        {
+          id: "seg-1b",
+          text: "Second part.",
+          source: "system",
+          timestamp: 15,
+          speaker: "speaker_1",
+        },
+        twoSentenceProps.segments[1],
+      ],
+    });
+    await new Promise((resolve) => happyWindow.requestAnimationFrame(resolve));
+  });
+  assert.equal(splitCalls.length, 1);
+  assert.notEqual(
+    happyWindow.document.activeElement,
+    happyWindow.document.body,
+    "focus does not drop to body when 2-sentence split unmounts Split trigger"
+  );
+  assert.equal(
+    happyWindow.document.activeElement.classList.contains("group"),
+    false,
+    "focus target stays outside .group so group-focus-within never sticks headers open"
+  );
+  assert.equal(
+    happyWindow.document.querySelector(".group")?.hasAttribute("tabindex"),
+    false,
+    ".group itself is never pointer-focusable"
+  );
 });
 
 test("H16, M12a & L14: sameSpeaker row stays expanded while popover is open, multi-cluster label routes to onRenameRosterEntry, radiogroup supports Arrow keys, and synthetic recording badge is non-interactive", async (t) => {

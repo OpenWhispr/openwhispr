@@ -12101,6 +12101,7 @@ class IPCHandlers {
       rawText = null,
       timestamp,
       endTimestamp = null,
+      sentenceTimings = null,
       micSuppression,
       holdbackMs,
       emit,
@@ -12111,6 +12112,7 @@ class IPCHandlers {
         ...(rawText && rawText !== text ? { rawText } : {}),
         timestamp,
         endTimestamp,
+        sentenceTimings,
         micSuppression,
         holdbackMs,
         queuedAt: now,
@@ -12428,6 +12430,7 @@ class IPCHandlers {
             rawText: rawSegment,
             timestamp,
             endTimestamp,
+            sentenceTimings,
             micSuppression,
             holdbackMs: STREAMING_RISKY_MIC_SEGMENT_HOLDBACK_MS,
             emit: (entry) =>
@@ -12437,7 +12440,7 @@ class IPCHandlers {
                 source,
                 timestamp: entry.timestamp,
                 endTimestamp: entry.endTimestamp ?? null,
-                sentenceTimings: entry.text === latestSegment ? sentenceTimings : null,
+                sentenceTimings: entry.sentenceTimings ?? null,
                 timestampIsSpeechStart,
                 micSuppression,
                 send,
@@ -21301,6 +21304,37 @@ class IPCHandlers {
           speakerEmbeddingsMap,
           enrichedSegments
         );
+        // When liveSpeakersSplit is false and a named live speaker missed
+        // voice reconciliation, keep its split parts consistent with its
+        // unambiguously named unsplit rows before profile matching runs.
+        if (!liveSpeakersSplit && hasOfflineVoices) {
+          const namesBySpeaker = new Map();
+          for (const seg of enrichedSegments) {
+            if (seg.source !== diarizedSource || !seg.speaker || !seg.speakerName) continue;
+            const names = namesBySpeaker.get(seg.speaker) ?? new Set();
+            names.add(seg.speakerName);
+            namesBySpeaker.set(seg.speaker, names);
+          }
+          for (const seg of enrichedSegments) {
+            if (
+              seg.source !== diarizedSource ||
+              !seg.splitGroupId ||
+              !seg.speaker ||
+              seg.speakerName != null
+            ) {
+              continue;
+            }
+            const names = namesBySpeaker.get(seg.speaker);
+            if (names?.size === 1) {
+              applyConfirmedSpeaker(seg, {
+                speakerName: [...names][0],
+                speakerIsPlaceholder: false,
+                suggestedName: null,
+                suggestedProfileId: null,
+              });
+            }
+          }
+        }
         // A name the user gave a live speaker is locked, in the renderer, onto
         // the lines that speaker was heard in (not ones only carried onto them,
         // or local-model lines). After a split the renderer keeps that lock only

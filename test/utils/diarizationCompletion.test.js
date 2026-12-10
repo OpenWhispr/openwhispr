@@ -568,6 +568,39 @@ test("an unlocked user live name stays on at most one voice and never clobbers a
   assert.equal(mainPlacedOnSecond[0].speakerName, undefined);
   assert.equal(mainPlacedOnSecond[1].speakerName, "Dana");
   assert.equal(mainPlacedOnSecond[1].speakerNameFromUser, true);
+
+  // Explicit splitLiveSpeakers / reconciledLiveSpeakerIds map beats dominantSplitPart (speaker_0 is shorter)
+  // and preserves the renderer's chosen display name even when main applied a profile name ("Chad" vs "You").
+  const selfNamed = liveRow({ speakerName: "You", speakerNameFromUser: true });
+  const mappedSplit = mergeTranscriptSegments(
+    [selfNamed],
+    splitParts([{ speakerName: "Chad" }, { speakerName: null }]),
+    { speaker_0: { speaker: "speaker_0", name: "Chad" } }
+  );
+  assert.equal(mappedSplit[0].speakerName, "You");
+  assert.equal(mappedSplit[0].speakerNameFromUser, true);
+  assert.equal(mappedSplit[1].speakerName, undefined);
+
+  const mappedReconciled = mergeTranscriptSegments(
+    [selfNamed],
+    splitParts([{ speakerName: "Chad" }, { speakerName: null }]),
+    undefined,
+    { speaker_0: "speaker_0" }
+  );
+  assert.equal(mappedReconciled[0].speakerName, "You");
+  assert.equal(mappedReconciled[0].speakerNameFromUser, true);
+  assert.equal(mappedReconciled[1].speakerName, undefined);
+
+  // Speakerless live row with speakerNameFromUser still places the user name on only the dominant part.
+  const speakerless = liveRow({
+    speaker: undefined,
+    speakerName: "Dana",
+    speakerNameFromUser: true,
+  });
+  const mergedSpeakerless = mergeTranscriptSegments([speakerless], splitParts());
+  assert.equal(mergedSpeakerless[0].speakerName, undefined);
+  assert.equal(mergedSpeakerless[1].speakerName, "Dana");
+  assert.equal(mergedSpeakerless[1].speakerNameFromUser, true);
 });
 
 test("applying the same split result again changes nothing", () => {

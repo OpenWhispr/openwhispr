@@ -1902,16 +1902,18 @@ test("a revised partial drops moved anchors without re-stamping buried sentences
   );
   assert.equal(finals[2].sentenceTimings, null);
 
-  // Final text that diverges before an earlier anchor drops that stale anchor.
+  // Final text that diverges while keeping the exact same sentence-end offset (10)
+  // drops the stale anchor via _keepSentenceAnchorsWithin(finalText).
   clock = 131_000;
   partial("Alpha one.");
   clock = 135_000;
-  partial("Alpha one. Bravo two");
-  final("Actually alpha one. Bravo two.");
+  partial("Alpha one. Delta two");
+  final("Bravo two. Charlie three.");
   assert.equal(finals[3].sentenceTimings, null);
 
   // generationComplete clears anchors even when the next turn starts with the exact same sentence.
   clock = 140_000;
+  partial("Yes.");
   partial("Yes. First turn.");
   streaming.handleMessage(JSON.stringify({ serverContent: { generationComplete: true } }));
   clock = 150_000;

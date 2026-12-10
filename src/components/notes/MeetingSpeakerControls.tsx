@@ -510,10 +510,10 @@ export function SpeakerPicker({
 
 export interface InlineSplitTurnProps {
   text: string;
-  currentSpeakerLabel: string;
   selfSide: boolean;
   splitPoints: SentenceSplitPoint[];
   rosterEntries: MeetingSpeakerRosterEntry[];
+  currentRosterKey?: string;
   currentSpeakerId?: string;
   onConfirmSplit: (
     splitIndex: number,
@@ -533,10 +533,10 @@ export interface InlineSplitTurnProps {
 
 export function InlineSplitTurnEditor({
   text,
-  currentSpeakerLabel,
   selfSide,
   splitPoints,
   rosterEntries,
+  currentRosterKey,
   currentSpeakerId,
   onConfirmSplit,
   onCancel,
@@ -546,8 +546,9 @@ export function InlineSplitTurnEditor({
   const candidateSpeakers = rosterEntries.filter(
     (entry) =>
       !isSyntheticSpeakerId(entry.speakerId) &&
-      entry.speakerId !== currentSpeakerId &&
-      entry.displayName !== currentSpeakerLabel
+      entry.key !== currentRosterKey &&
+      (!currentSpeakerId ||
+        (entry.speakerId !== currentSpeakerId && !entry.speakerIds.includes(currentSpeakerId)))
   );
   const [selectedSpeakerKey, setSelectedSpeakerKey] = useState<string>(
     candidateSpeakers[0]?.key ?? "__custom__"
@@ -659,15 +660,15 @@ export function InlineSplitTurnEditor({
                           : cn(
                               "w-3.5 h-4 rounded-sm text-[10px]",
                               selfSide
-                                ? "text-on-solid/60 hover:text-on-solid hover:bg-state-scrim/20"
-                                : "text-secondary/50 hover:text-brand-solid hover:bg-brand-solid/15"
+                                ? "text-on-solid/75 hover:text-on-solid hover:bg-state-scrim/30"
+                                : "text-secondary/70 hover:text-brand-solid hover:bg-brand-solid/15"
                             )
                       )}
                     >
                       {isActiveCut ? (
                         <>
                           <GitFork size={9} aria-hidden="true" />
-                          <span dir="auto">
+                          <span dir="auto" className="truncate max-w-28">
                             {resolvedSecondName || t("notes.speaker.splitSecondSpeaker")}
                           </span>
                         </>
@@ -686,11 +687,11 @@ export function InlineSplitTurnEditor({
                       "rounded-sm px-0.5 -mx-0.5 cursor-pointer transition-colors",
                       isSecondHalf
                         ? selfSide
-                          ? "bg-state-scrim/25 text-on-solid"
+                          ? "bg-state-scrim/40 text-on-solid"
                           : "bg-brand-solid/12 text-primary"
                         : selfSide
-                          ? "hover:bg-state-scrim/15"
-                          : "hover:bg-text-primary/5"
+                          ? "opacity-90 hover:bg-state-scrim/25"
+                          : "text-primary/85 hover:bg-text-primary/5"
                     )}
                   >
                     {sentence.text}
@@ -758,7 +759,10 @@ export function InlineSplitTurnEditor({
           <input
             dir="auto"
             value={customName}
-            onChange={(e) => setCustomName(e.target.value)}
+            onChange={(e) => {
+              setSelectedSpeakerKey("__custom__");
+              setCustomName(e.target.value);
+            }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;
               if (e.key === "Enter" && canConfirm) {

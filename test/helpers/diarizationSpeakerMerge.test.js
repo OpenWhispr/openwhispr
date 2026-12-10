@@ -771,3 +771,30 @@ test("a row without its own speech range is never split", () => {
   );
   assert.equal(onsetTimed.length, 1);
 });
+
+test("streaming finals store sentenceTimings only for unmodified text, update on replaceText, and omit them from renderer events", () => {
+  const harness = meetingRowsHarness();
+  const streaming = { completedSegments: ["Alpha one. Bravo two."] };
+  harness.attach(streaming, "system");
+
+  const timings = [{ charEnd: 10, atMs: MEETING_START_MS + 4000 }];
+  streaming.onFinalTranscript("Alpha one. Bravo two.", MEETING_START_MS, MEETING_START_MS + 10000, {
+    sentenceTimings: timings,
+  });
+  assert.deepEqual(harness.segments[0].sentenceTimings, timings);
+  const finalEvent = harness.sent.find((e) => e.payload?.type === "final")?.payload;
+  assert.ok(finalEvent, "final renderer event sent");
+  assert.equal(
+    "sentenceTimings" in finalEvent,
+    false,
+    "renderer final event never carries internal sentenceTimings"
+  );
+
+  // replaceText without sentenceTimings clears stale offsets on the stored segment.
+  streaming.completedSegments.push("Alpha one, bravo two.");
+  streaming.onFinalTranscript("Alpha one, bravo two.", MEETING_START_MS, MEETING_START_MS + 10000, {
+    replaceText: "Alpha one. Bravo two.",
+  });
+  assert.equal(harness.segments[0].text, "Alpha one, bravo two.");
+  assert.equal(harness.segments[0].sentenceTimings, undefined);
+});

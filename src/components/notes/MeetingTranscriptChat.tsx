@@ -771,14 +771,6 @@ const SegmentRow = memo(function SegmentRow({
     [isRecording, onSplitSegment, segment.text]
   );
   const canSplit = splitPoints.length > 0 && !!onSplitSegment && !isRecording;
-  const currentDisplayLabel =
-    activeName ||
-    segment.speakerName ||
-    (isOriginallyYou || selfSide
-      ? segment.recorderName || recorderLabel
-      : segment.speaker
-        ? t("notes.speaker.label", { n: getSpeakerNumber(segment.speaker) })
-        : recorderLabel);
 
   // The user's own voice profile isn't a contact.
   const canAddContact =
@@ -806,8 +798,11 @@ const SegmentRow = memo(function SegmentRow({
     requestAnimationFrame(() => {
       if (splitTriggerRef.current?.isConnected) {
         splitTriggerRef.current.focus();
-      } else {
-        rowRef.current?.focus();
+      } else if (rowRef.current?.isConnected) {
+        const host = rowRef.current;
+        host.tabIndex = -1;
+        host.focus();
+        host.addEventListener("blur", () => host.removeAttribute("tabindex"), { once: true });
       }
     });
   };
@@ -875,7 +870,7 @@ const SegmentRow = memo(function SegmentRow({
           rosterEntry={rosterEntry}
           rosterEntries={rosterEntries}
           isRecording={isRecording}
-          canSplit={canSplit}
+          canSplit={canSplit && !isSplitOpen}
           onOpenSplit={() => setSplitOpen(true)}
           onOpenChange={setSpeakerMenuOpen}
           onMap={onMapSpeaker}
@@ -912,71 +907,71 @@ const SegmentRow = memo(function SegmentRow({
     ) : null;
 
   return (
-    <div
-      ref={rowRef}
-      tabIndex={-1}
-      className={cn(
-        "group flex flex-col outline-none",
-        selfSide ? "items-start" : "items-end",
-        !sameSpeaker && !isFirst && "mt-2",
-        selectable && (selfSide ? "ps-6" : "pe-6")
-      )}
-      style={isNewest ? { animation: "agent-message-in 200ms ease-out both" } : undefined}
-    >
-      {labelElement && !sameSpeaker && labelElement}
-      {labelElement && sameSpeaker && (
-        <div
-          className={cn(
-            "grid transition-[grid-template-rows,opacity] duration-150 ease-out",
-            keepLabelVisible
-              ? "grid-rows-[1fr] opacity-100 pointer-events-auto"
-              : "grid-rows-[0fr] opacity-0 pointer-events-none group-hover:grid-rows-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-rows-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto"
-          )}
-        >
-          <div className="overflow-hidden">{labelElement}</div>
-        </div>
-      )}
-      <div className="relative max-w-[80%]">
-        {isSplitOpen ? (
-          <InlineSplitTurnEditor
-            text={segment.text}
-            currentSpeakerLabel={currentDisplayLabel}
-            selfSide={selfSide}
-            splitPoints={splitPoints}
-            rosterEntries={rosterEntries ?? []}
-            currentSpeakerId={segment.speaker}
-            onConfirmSplit={confirmSplit}
-            onCancel={closeSplit}
-            t={t}
-          />
-        ) : (
+    <div ref={rowRef} className="outline-none">
+      <div
+        className={cn(
+          "group flex flex-col",
+          selfSide ? "items-start" : "items-end",
+          !sameSpeaker && !isFirst && "mt-2",
+          selectable && (selfSide ? "ps-6" : "pe-6")
+        )}
+        style={isNewest ? { animation: "agent-message-in 200ms ease-out both" } : undefined}
+      >
+        {labelElement && !sameSpeaker && labelElement}
+        {labelElement && sameSpeaker && (
           <div
             className={cn(
-              "px-3 py-1.5 cursor-default transition-colors",
-              "text-[13px] leading-relaxed",
-              selfSide
-                ? cn(
-                    "bg-brand-solid/90 text-on-solid",
-                    sameSpeaker ? "rounded-lg rounded-ss-sm" : "rounded-lg rounded-es-sm"
-                  )
-                : cn(
-                    "bg-surface-primary border border-default/70 text-primary",
-                    sameSpeaker ? "rounded-lg rounded-se-sm" : "rounded-lg rounded-ee-sm",
-                    isSystemSpeaker && cn("border-s-2", SPEAKER_BORDER_COLORS[colorIdx])
-                  ),
-              isSelected && "ring-2 ring-brand-solid/60"
+              "grid transition-[grid-template-rows,opacity] duration-150 ease-out",
+              keepLabelVisible
+                ? "grid-rows-[1fr] opacity-100 pointer-events-auto"
+                : "grid-rows-[0fr] opacity-0 pointer-events-none group-hover:grid-rows-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-rows-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto"
             )}
           >
-            <span dir="auto">{segment.text}</span>
+            <div className="overflow-hidden">{labelElement}</div>
           </div>
         )}
-        {selectable && !isSplitOpen && (
-          <SelectCheckbox
-            isSelected={isSelected}
-            onToggle={() => onToggleSelect?.(segment.id)}
-            className={cn("absolute top-1.5", selfSide ? "-start-6" : "-end-6")}
-          />
-        )}
+        <div className="relative max-w-[80%]">
+          {isSplitOpen ? (
+            <InlineSplitTurnEditor
+              text={segment.text}
+              selfSide={selfSide}
+              splitPoints={splitPoints}
+              rosterEntries={rosterEntries ?? []}
+              currentRosterKey={rosterEntry?.key}
+              currentSpeakerId={segment.speaker}
+              onConfirmSplit={confirmSplit}
+              onCancel={closeSplit}
+              t={t}
+            />
+          ) : (
+            <div
+              className={cn(
+                "px-3 py-1.5 cursor-default transition-colors",
+                "text-[13px] leading-relaxed",
+                selfSide
+                  ? cn(
+                      "bg-brand-solid/90 text-on-solid",
+                      sameSpeaker ? "rounded-lg rounded-ss-sm" : "rounded-lg rounded-es-sm"
+                    )
+                  : cn(
+                      "bg-surface-primary border border-default/70 text-primary",
+                      sameSpeaker ? "rounded-lg rounded-se-sm" : "rounded-lg rounded-ee-sm",
+                      isSystemSpeaker && cn("border-s-2", SPEAKER_BORDER_COLORS[colorIdx])
+                    ),
+                isSelected && "ring-2 ring-brand-solid/60"
+              )}
+            >
+              <span dir="auto">{segment.text}</span>
+            </div>
+          )}
+          {selectable && !isSplitOpen && (
+            <SelectCheckbox
+              isSelected={isSelected}
+              onToggle={() => onToggleSelect?.(segment.id)}
+              className={cn("absolute top-1.5", selfSide ? "-start-6" : "-end-6")}
+            />
+          )}
+        </div>
       </div>
     </div>
   );

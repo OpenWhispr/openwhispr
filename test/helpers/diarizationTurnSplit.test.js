@@ -138,8 +138,10 @@ test("a turn shorter than 8 s is never split", () => {
 test("sentences handle contractions, possessives, ordinals, accented words, ellipses, and repeated dots", () => {
   const { endsWithSentence } = require("../../src/helpers/sentenceBoundaries.js");
   assert.deepEqual(
-    splitIntoSentenceSpans("No, I don't. Actually I think we should ship it.").map((s) => s.text),
-    ["No, I don't.", "Actually I think we should ship it."]
+    splitIntoSentenceSpans("No, I don't. No, I don’t. Actually I think we should ship it.").map(
+      (s) => s.text
+    ),
+    ["No, I don't.", "No, I don’t.", "Actually I think we should ship it."]
   );
   assert.deepEqual(
     splitIntoSentenceSpans("That is Bob's. We launch on the 21st. Then we monitor.").map(
@@ -149,24 +151,45 @@ test("sentences handle contractions, possessives, ordinals, accented words, elli
   );
   assert.deepEqual(
     splitIntoSentenceSpans(
-      "No tengo información. Das ist schön. Não, então. Nous sommes allés. Ok."
+      "No tengo información. Das ist schön. Não, então. Nous sommes allés. Nous sommes alle\u0301s. Ok."
     ).map((s) => s.text),
-    ["No tengo información.", "Das ist schön.", "Não, então.", "Nous sommes allés.", "Ok."]
+    [
+      "No tengo información.",
+      "Das ist schön.",
+      "Não, então.",
+      "Nous sommes allés.",
+      "Nous sommes alle\u0301s.",
+      "Ok.",
+    ]
   );
   assert.deepEqual(
-    splitIntoSentenceSpans("Plan A... Next step.").map((s) => s.text),
-    ["Plan A...", "Next step."]
+    splitIntoSentenceSpans(
+      "Plan A... Next step. Are we meeting at 9 a.m.? Yes. Are you in the U.S.?! Yep."
+    ).map((s) => s.text),
+    [
+      "Plan A...",
+      "Next step.",
+      "Are we meeting at 9 a.m.?",
+      "Yes.",
+      "Are you in the U.S.?!",
+      "Yep.",
+    ]
   );
   assert.equal(endsWithSentence("Meet Dr."), false);
   assert.equal(endsWithSentence("Plan A..."), true);
+  assert.equal(endsWithSentence("Are we meeting at 9 a.m.?"), true);
   assert.equal(endsWithSentence("No, I don't."), true);
 
-  // Repeated punctuation must stay linear (not quadratic backtracking).
+  // Repeated punctuation must stay linear (not quadratic backtracking) across ASCII & CJK.
+  splitIntoSentenceSpans("Warmup. Run.");
   const start = performance.now();
-  assert.deepEqual(splitIntoSentenceSpans(`${".".repeat(20_000)}a`), [
-    { text: `${".".repeat(20_000)}a`, start: 0, end: 20_001 },
+  assert.deepEqual(splitIntoSentenceSpans(`${".".repeat(50_000)}a`), [
+    { text: `${".".repeat(50_000)}a`, start: 0, end: 50_001 },
   ]);
-  assert.ok(performance.now() - start < 250, "repeated punctuation stayed linear");
+  assert.deepEqual(splitIntoSentenceSpans(`${"。".repeat(50_000)}`), [
+    { text: `${"。".repeat(50_000)}`, start: 0, end: 50_000 },
+  ]);
+  assert.ok(performance.now() - start < 1500, "repeated punctuation stayed linear");
 });
 
 test("a second speaker needs 1.5 s in the turn to split it", () => {
@@ -224,15 +247,17 @@ test("an isolated flip under 0.8 s stays with the speaker around it", () => {
     "a flip only the other speaker was heard in is theirs"
   );
 
-  // A flip >= 0.8 s (1.2 s) is a real interjection, not chatter, even when speaker_00 overlaps it.
+  // A flip >= 0.8 s is a real interjection, not chatter, even when speaker_00
+  // overlaps > 35% of it (45% here, so deleting SHORT_FLIP_MAX_SECONDS fails).
   const longerText = "Alpha alpha alpha alpha. Wait one sec. Bravo bravo bravo bravo. Delta delta.";
   const [, wait] = splitIntoSentenceSpans(longerText);
   const waitStart = (wait.start / longerText.length) * 20;
   const waitEnd = (wait.end / longerText.length) * 20;
-  assert.ok(waitEnd - waitStart >= 0.8, "fixture flip must be >= 0.8 s");
+  const waitDuration = waitEnd - waitStart;
+  assert.ok(waitDuration >= 0.8, "fixture flip must be >= 0.8 s");
   assert.deepEqual(
     split(systemRow(longerText, 0, 20), [
-      { start: 0, end: waitStart + 0.5, speaker: "speaker_00" },
+      { start: 0, end: waitStart + waitDuration * 0.45, speaker: "speaker_00" },
       { start: waitStart, end: waitEnd, speaker: "speaker_01" },
       { start: waitEnd, end: 15, speaker: "speaker_00" },
       { start: 15, end: 20, speaker: "speaker_01" },

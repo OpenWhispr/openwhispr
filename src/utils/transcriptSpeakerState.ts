@@ -154,19 +154,15 @@ const mergeSpeakerFields = (
     }
   }
 
-  if (existing.speakerNameFromUser && existing.speaker && mergedFields.speaker !== null) {
+  if (existing.speakerNameFromUser && mergedFields.speaker !== null) {
     if (splitUserNameSpeaker !== undefined) {
-      if (
-        splitUserNameSpeaker !== null &&
-        splitUserNameSpeaker === merged.speaker &&
-        (!incoming.speakerName || incoming.speakerName === existing.speakerName)
-      ) {
+      if (splitUserNameSpeaker !== null && splitUserNameSpeaker === merged.speaker) {
         merged.speakerName = existing.speakerName;
         merged.speakerNameFromUser = true;
       } else if (splitUserNameSpeaker !== merged.speaker && incoming.speakerName === undefined) {
         delete merged.speakerName;
       }
-    } else {
+    } else if (existing.speaker) {
       // Offline IDs can be reordered, and the selected self name can differ from
       // its profile name ("You" vs the recorder's name). Follow the matched voice.
       // A speaker that matched no voice keeps its name on its lines, as a lock
