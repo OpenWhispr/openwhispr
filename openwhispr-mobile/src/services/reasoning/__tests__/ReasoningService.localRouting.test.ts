@@ -34,6 +34,18 @@ jest.mock('@/services/reasoning/LocalReasoningService', () => ({
   },
 }));
 
+const mockResolveLocalCleanupChoice = jest.fn();
+const mockLocalCleanupCleanText = jest.fn();
+const mockLocalCleanupIsAvailable = jest.fn(() => false);
+
+jest.mock('@/services/reasoning/LocalCleanupModelService', () => ({
+  LocalCleanupModelService: {
+    isAvailable: () => mockLocalCleanupIsAvailable(),
+    cleanText: (...args: unknown[]) => mockLocalCleanupCleanText(...args),
+  },
+  resolveLocalCleanupChoice: (...args: unknown[]) => mockResolveLocalCleanupChoice(...args),
+}));
+
 import { ReasoningService } from '../ReasoningService';
 import { api } from '@/lib/apiClient';
 import {
@@ -62,6 +74,31 @@ beforeEach(() => {
   mockFitsBudget.mockResolvedValue(true);
   mockFitsCleanupOutput.mockResolvedValue(true);
   mockLocalProcessText.mockResolvedValue({ text: 'local result', model: 'apple-fm' });
+  mockLocalCleanupIsAvailable.mockReturnValue(false);
+  mockResolveLocalCleanupChoice.mockImplementation(async () => {
+    const appleReadiness = await getLocalReasoningReadiness();
+    return {
+      choice:
+        appleReadiness.status === 'ready'
+          ? { engine: 'apple-fm' }
+          : { engine: 'none', preferred: 'openwhispr-text-edit-0.8b-v1-q8_0' },
+      availability: {
+        llamaSupported: false,
+        downloaded: {
+          'openwhispr-text-edit-0.8b-v1-q8_0': false,
+          'openwhispr-text-edit-2b-v1-q4_k_m': false,
+          'openwhispr-text-edit-4b-v1-q4_k_m': false,
+        },
+        appleFmReady: appleReadiness.status === 'ready',
+        totalMemoryBytes: null,
+      },
+      appleReadiness,
+    };
+  });
+  mockLocalCleanupCleanText.mockResolvedValue({
+    text: 'gguf cleaned',
+    model: 'openwhispr-text-edit-2b-v1-q4_k_m',
+  });
 });
 
 describe('ReasoningService local routing', () => {
@@ -231,6 +268,59 @@ describe('On-Device cleanup output cap', () => {
     });
 
     expect(mockFitsCleanupOutput).not.toHaveBeenCalled();
+    expect(mockLocalProcessText).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('OpenWhispr Text Edit GGUF scoping', () => {
+  beforeEach(() => {
+    mockLocalCleanupIsAvailable.mockReturnValue(true);
+    mockResolveLocalCleanupChoice.mockResolvedValue({
+      choice: { engine: 'openwhispr-gguf', modelId: 'openwhispr-text-edit-2b-v1-q4_k_m' },
+      appleReadiness: { status: 'ready', contextSize: 4096, tokenCounting: true },
+    });
+  });
+
+  it('routes normal local dictation cleanup to OpenWhispr Text Edit when downloaded', async () => {
+    await expect(
+      ReasoningService.processText({
+        text: 'um hello world',
+        inferenceScope: 'cleanup',
+        inferenceRoute: { mode: 'local', scope: 'cleanup' },
+      }),
+    ).resolves.toEqual({ text: 'gguf cleaned', model: 'openwhispr-text-edit-2b-v1-q4_k_m' });
+
+    expect(mockLocalCleanupCleanText).toHaveBeenCalledTimes(1);
+    expect(mockLocalProcessText).not.toHaveBeenCalled();
+  });
+
+  it('routes keyboard translation (purpose: translation) to Apple Intelligence instead of GGUF cleanup', async () => {
+    await expect(
+      ReasoningService.processText({
+        text: 'Hello world.',
+        systemPrompt: 'Translate into Spanish.',
+        purpose: 'translation',
+        inferenceScope: 'cleanup',
+        inferenceRoute: { mode: 'local', scope: 'cleanup' },
+      }),
+    ).resolves.toEqual({ text: 'local result', model: 'apple-fm' });
+
+    expect(mockLocalCleanupCleanText).not.toHaveBeenCalled();
+    expect(mockResolveLocalCleanupChoice).not.toHaveBeenCalled();
+    expect(mockLocalProcessText).toHaveBeenCalledTimes(1);
+  });
+
+  it('routes caller-provided systemPrompt requests to Apple Intelligence instead of GGUF cleanup', async () => {
+    await expect(
+      ReasoningService.processText({
+        text: 'Hello world.',
+        systemPrompt: 'Summarize in one sentence.',
+        inferenceScope: 'cleanup',
+        inferenceRoute: { mode: 'local', scope: 'cleanup' },
+      }),
+    ).resolves.toEqual({ text: 'local result', model: 'apple-fm' });
+
+    expect(mockLocalCleanupCleanText).not.toHaveBeenCalled();
     expect(mockLocalProcessText).toHaveBeenCalledTimes(1);
   });
 });

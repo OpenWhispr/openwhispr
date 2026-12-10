@@ -336,6 +336,26 @@ describe('buildKeyboardDirectConfig in Local Mode', () => {
     expect(config.local).toEqual({ model: 'parakeet-v3', languageHint: 'de' });
   });
 
+  it('local route with Ribbon 1 maps to openwhispr-ribbon-1', () => {
+    const config = buildKeyboardDirectConfig(
+      inputs({
+        route: localRoute,
+        language: 'fr',
+        localEngine: { engine: 'parakeet', version: 'ribbon-1' },
+        localLanguageHint: 'fr',
+        hasSessionCookie: false,
+      }),
+    );
+    expect(config).toMatchObject({
+      version: 2,
+      enabled: true,
+      disabledReason: null,
+      engine: 'local',
+      local: { model: 'openwhispr-ribbon-1', languageHint: 'fr' },
+      userId: 'u1',
+    });
+  });
+
   it('never asks the keyboard to clean up a local take', () => {
     const config = buildKeyboardDirectConfig(
       inputs({ route: localRoute, localEngine: { engine: 'parakeet', version: 'v2' } }),
@@ -366,9 +386,8 @@ describe('buildKeyboardDirectConfig in Local Mode', () => {
   });
 
   it('Local mode with Whisper keeps the handoff', () => {
-    const config = buildKeyboardDirectConfig(
-      inputs({ route: localRoute, localEngine: { engine: 'whisper' } }),
-    );
+    const localEngine: KeyboardDirectInputs['localEngine'] = { engine: 'whisper' };
+    const config = buildKeyboardDirectConfig(inputs({ route: localRoute, localEngine }));
     expect(config).toMatchObject({
       enabled: false,
       disabledReason: 'local_engine_unsupported',

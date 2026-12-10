@@ -77,6 +77,11 @@ extension DirectDictationTests {
     let v2 = localConfig.replacingOccurrences(of: "parakeet-v3", with: "parakeet-v2")
       .replacingOccurrences(of: #""languageHint":"de""#, with: #""languageHint":null"#)
     expect(DirectDictationConfig.decode(v2)?.engine, .local(model: .parakeetV2, languageHint: nil), "local: v2, no hint")
+    let ribbon1 = localConfig.replacingOccurrences(of: "parakeet-v3", with: "openwhispr-ribbon-1")
+    expect(DirectDictationConfig.decode(ribbon1)?.engine, .local(model: .ribbon1, languageHint: "de"), "local: ribbon-1, hint")
+    let ribbon1Auto = ribbon1.replacingOccurrences(of: #""languageHint":"de""#, with: #""languageHint":null"#)
+    expect(DirectDictationConfig.decode(ribbon1Auto)?.engine, .local(model: .ribbon1, languageHint: nil), "local: ribbon-1, no hint")
+    expect(DirectLocalModel.ribbon1.folderName, "openwhispr-ribbon-1", "ribbon-1 folder")
     expect(DirectLocalModel.parakeetV2.folderName, "parakeet-tdt-0.6b-v2", "v2 folder")
     expect(DirectLocalModel.parakeetV3.folderName, "parakeet-tdt-0.6b-v3", "v3 folder")
   }
