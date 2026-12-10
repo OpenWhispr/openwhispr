@@ -13643,7 +13643,6 @@ class IPCHandlers {
       )
         ? MEETING_MIC_REFERENCE_ALIGNMENT_MS[meetingSystemAudioStrategy]
         : 0;
-      const recentReference = hasRecentDelayedSystemReference();
       const needsAlignment = meetingMicNeedsReferenceAlignment();
       while (meetingPendingMicChunks.length > 0) {
         const next = meetingPendingMicChunks[0];
@@ -13652,15 +13651,7 @@ class IPCHandlers {
         // recorded at that time. The detector still correlates it against the
         // latest system audio it holds, not the audio of its own moment.
         const capturedAt = next.capturedAt ?? null;
-        const holdMs = force
-          ? 0
-          : next.analysisOnly
-            ? recentReference
-              ? strategyHoldMs
-              : 0
-            : needsAlignment
-              ? strategyHoldMs
-              : 0;
+        const holdMs = force ? 0 : next.analysisOnly || needsAlignment ? strategyHoldMs : 0;
         if (holdMs && now - (next.holdAt ?? next.queuedAt) < holdMs) {
           break;
         }
@@ -13684,13 +13675,10 @@ class IPCHandlers {
       }
     };
 
-    const hasRecentDelayedSystemReference = () =>
+    const meetingMicNeedsReferenceAlignment = () =>
       Object.hasOwn(MEETING_MIC_REFERENCE_ALIGNMENT_MS, meetingSystemAudioStrategy) &&
       meetingSystemChunkReceivedAt !== null &&
-      Date.now() - meetingSystemChunkReceivedAt < MEETING_MIC_REFERENCE_RECENT_MS;
-
-    const meetingMicNeedsReferenceAlignment = () =>
-      hasRecentDelayedSystemReference() &&
+      Date.now() - meetingSystemChunkReceivedAt < MEETING_MIC_REFERENCE_RECENT_MS &&
       (meetingAecEnabled ||
         !meetingEchoLeakDetector.hasProbedSystemAudio?.() ||
         !!meetingEchoLeakDetector.hasRecentBleed?.());
@@ -15442,7 +15430,12 @@ class IPCHandlers {
         if (!meetingMicNeedsReferenceAlignment()) {
           flushPendingMeetingMicChunks();
           const now = Date.now();
-          if (hasRecentDelayedSystemReference()) {
+          if (
+            Object.hasOwn(MEETING_MIC_REFERENCE_ALIGNMENT_MS, meetingSystemAudioStrategy) &&
+            typeof meetingSystemChunkReceivedAt !== "undefined" &&
+            meetingSystemChunkReceivedAt !== null &&
+            now - meetingSystemChunkReceivedAt < MEETING_MIC_REFERENCE_RECENT_MS
+          ) {
             dispatchMeetingAudioBuffer(outboundBuffer, "mic", false, capturedAt, now);
             meetingPendingMicChunks.push({
               buffer: outboundBuffer,
