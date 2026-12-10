@@ -508,3 +508,65 @@ test("background upgrade defers on POLICY_UNRESOLVABLE and resumes once policy s
   );
   assert.equal(catalog.readInstalledCoreMlSha256(ribbonId, modelDir), fakeSha);
 });
+
+test("fresh ONNX install on Windows/Linux downloads 508 MB Clean Mode hybrid archive and saves provenance", async (t) => {
+  const ribbonId = "openwhispr-ribbon-1";
+  const upgradeSpec = catalog.DESKTOP_ONNX_MODEL_UPGRADES[ribbonId];
+  const onnxFiles = ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"];
+  const downloadedUrls = [];
+  const ribbonManifest = {
+    model_id: "OpenWhispr/ribbon-1",
+    artifacts: {
+      onnx: {
+        [upgradeSpec.manifestArtifact]: {
+          archive: path.posix.basename(new URL(upgradeSpec.downloadUrl).pathname),
+          extract_dir: upgradeSpec.extractDir,
+          archive_bytes: upgradeSpec.expectedSizeBytes,
+          archive_sha256: upgradeSpec.sha256,
+        },
+      },
+    },
+  };
+
+  const { manager, root } = loadUpgradeHarness(t, {
+    appleSilicon: false,
+    downloadFileImpl: async (url, destPath) => {
+      downloadedUrls.push(url);
+      fs.writeFileSync(destPath, "clean-hybrid-onnx-archive");
+      return destPath;
+    },
+    fetchImpl: async () => Response.json(ribbonManifest),
+  });
+
+  manager._runTarExtract = async (_archive, dest) => {
+    const sub = path.join(dest, upgradeSpec.extractDir);
+    fs.mkdirSync(sub, { recursive: true });
+    for (const file of onnxFiles) {
+      fs.writeFileSync(path.join(sub, file), "clean-hybrid-onnx");
+    }
+  };
+  manager.serverManager.wsServer.isAvailable = () => true;
+  manager.serverManager.wsServer.start = async () => {};
+
+  let manifestTask;
+  const realSaveManifest = manager._saveModelManifest.bind(manager);
+  manager._saveModelManifest = (...args) => {
+    manifestTask = realSaveManifest(...args);
+    return manifestTask;
+  };
+
+  const result = await manager.downloadParakeetModel(ribbonId);
+  await manifestTask;
+
+  assert.equal(result.success, true);
+  assert.deepEqual(downloadedUrls, [upgradeSpec.downloadUrl]);
+  const modelDir = path.join(root, ribbonId);
+  assert.equal(
+    catalog.readInstalledOnnxSha256(modelDir, upgradeSpec.manifestArtifact),
+    upgradeSpec.sha256
+  );
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(path.join(modelDir, "download-manifest.json"), "utf8")),
+    ribbonManifest
+  );
+});
