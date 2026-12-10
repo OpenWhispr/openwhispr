@@ -116,6 +116,11 @@ export function getUnsupportedSpeechLanguages(
   return unsupported;
 }
 
+const DISPLAY_NAME_TAG_ALIASES: Record<string, string> = {
+  "zh-cn": "zh-Hans",
+  "zh-tw": "zh-Hant",
+};
+
 export function formatLanguageList(languageTags: readonly string[], uiLanguage = "en"): string {
   let names: Intl.DisplayNames | null = null;
   try {
@@ -125,9 +130,10 @@ export function formatLanguageList(languageTags: readonly string[], uiLanguage =
   }
   const labels = languageTags.map((tag) => {
     const bcp47 = tag.trim().replace(/_/g, "-");
-    if (names && bcp47) {
+    const displayTag = DISPLAY_NAME_TAG_ALIASES[bcp47.toLowerCase()] ?? bcp47;
+    if (names && displayTag) {
       try {
-        const named = names.of(bcp47);
+        const named = names.of(displayTag);
         if (named) return named;
       } catch {
         // Fall through to registry lookup for non-BCP-47 inputs.

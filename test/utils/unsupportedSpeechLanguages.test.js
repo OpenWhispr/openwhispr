@@ -84,9 +84,10 @@ test("formatLanguageList localizes language names and list separators", async ()
   const { formatLanguageList } = await import("../../src/utils/languageSupport.ts");
 
   assert.equal(formatLanguageList(["hi", "or"], "en"), "Hindi and Odia");
-  assert.equal(formatLanguageList(["zh_CN"], "en"), "Chinese (China)");
+  assert.equal(formatLanguageList(["zh_CN"], "en"), "Simplified Chinese");
+  assert.equal(formatLanguageList(["zh-TW"], "en"), "Traditional Chinese");
   assert.equal(formatLanguageList(["hi", "ja"], "ja"), "ヒンディー語、日本語");
-  assert.equal(formatLanguageList(["zh-CN"], "zh-CN"), "中文（中国）");
-  assert.equal(formatLanguageList(["zh-CN"], "ar"), "الصينية (الصين)");
+  assert.equal(formatLanguageList(["zh-CN"], "zh-CN"), "简体中文");
+  assert.equal(formatLanguageList(["zh-CN"], "ar"), "الصينية المبسطة");
   assert.equal(formatLanguageList(["unknown-code"], "en"), "unknown-code");
 });

@@ -6995,6 +6995,9 @@
     "customProvider": "مخصص",
     "providerUnavailable": "لا يمكن استخدام {{provider}} هنا. اختر نموذجًا للتبديل إلى مزود آخر.",
     "languageUnsupported": "لا يدعم {{languages}}",
+    "providerLanguageUnsupported": "نماذج {{provider}} لا تدعم {{languages}}.",
+    "noLocalLanguageSupport": "لا توجد نماذج محلية تدعم {{languages}}.",
+    "tryProvider": "جرّب {{provider}}",
     "fallback": {
       "whisperModelDescription": "النموذج",
       "parakeetModelDescription": "نموذج NVIDIA Parakeet"

@@ -995,6 +995,9 @@
     "customProvider": "Personnalisé",
     "providerUnavailable": "{{provider}} ne peut pas être utilisé ici. Choisissez un modèle pour changer de fournisseur.",
     "languageUnsupported": "Ne prend pas en charge {{languages}}",
+    "providerLanguageUnsupported": "Les modèles {{provider}} ne prennent pas en charge {{languages}}.",
+    "noLocalLanguageSupport": "Aucun modèle local ne prend en charge {{languages}}.",
+    "tryProvider": "Essayer {{provider}}",
     "fallback": {
       "whisperModelDescription": "Modèle",
       "parakeetModelDescription": "Modèle NVIDIA Parakeet"

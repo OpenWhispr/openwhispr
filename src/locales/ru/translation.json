@@ -995,6 +995,9 @@
     "customProvider": "Пользовательский",
     "providerUnavailable": "{{provider}} здесь использовать нельзя. Выберите модель, чтобы сменить провайдера.",
     "languageUnsupported": "Не поддерживает {{languages}}",
+    "providerLanguageUnsupported": "Модели {{provider}} не поддерживают {{languages}}.",
+    "noLocalLanguageSupport": "Ни одна локальная модель не поддерживает {{languages}}.",
+    "tryProvider": "Попробовать {{provider}}",
     "fallback": {
       "whisperModelDescription": "Модель",
       "parakeetModelDescription": "Модель NVIDIA Parakeet"
