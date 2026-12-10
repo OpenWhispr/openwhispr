@@ -1550,3 +1550,31 @@ test("meeting mode direct BYOK: speech-onset timestamps on quiet system audio, p
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("GeminiLiveStreaming anchors gateway speech offsets to captureClock.firstSampleAt rather than stale sessionStartedAt", () => {
+  const streaming = new GeminiLiveStreaming({ now: () => 500_000 });
+  const finals = [];
+  streaming.meetingMode = true;
+  streaming.inputSampleRate = 16000;
+  streaming.onFinalTranscript = (text, startTs, endTs) => finals.push({ text, startTs, endTs });
+  streaming.sessionStartedAt = 100_000; // earlier than captureClock.firstSampleAt
+  streaming.captureClock = {
+    firstSampleAt: 105_000,
+    elapsedMs: (offsetMs) => offsetMs,
+  };
+  streaming.audioBytesSent = 16000 * 2 * 5; // 5000ms sent
+
+  streaming.handleMessage(
+    JSON.stringify({
+      serverContent: {
+        inputTranscription: {
+          text: "Anchored turn.",
+          speechStartOffsetMs: 1000,
+          speechEndOffsetMs: 2500,
+        },
+      },
+    })
+  );
+
+  assert.deepEqual(finals, [{ text: "Anchored turn.", startTs: 106_000, endTs: 107_500 }]);
+});

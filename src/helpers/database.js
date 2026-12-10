@@ -11250,7 +11250,9 @@ class DatabaseManager {
       const allowedOldNames = new Set(previousNames.filter(Boolean));
       for (const [noteId, speakerIds] of byNote) {
         const note = this.db.prepare("SELECT * FROM notes WHERE id = ?").get(noteId);
-        if (!note || typeof note.transcript !== "string" || !note.transcript) continue;
+        if (!note || note.deleted_at || typeof note.transcript !== "string" || !note.transcript) {
+          continue;
+        }
         try {
           const segments = JSON.parse(note.transcript);
           if (!Array.isArray(segments)) continue;
@@ -11264,15 +11266,16 @@ class DatabaseManager {
           }
           if (changed) {
             const nextJson = JSON.stringify(segments);
-            if (Object.hasOwn(note, "updated_at")) {
-              this.db
-                .prepare(
-                  "UPDATE notes SET transcript = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
-                )
-                .run(nextJson, noteId);
-            } else {
-              this.db.prepare("UPDATE notes SET transcript = ? WHERE id = ?").run(nextJson, noteId);
+            const setClauses = ["transcript = ?"];
+            if (Object.hasOwn(note, "sync_status")) {
+              setClauses.push("sync_status = 'pending'");
             }
+            if (Object.hasOwn(note, "updated_at")) {
+              setClauses.push("updated_at = CURRENT_TIMESTAMP");
+            }
+            this.db
+              .prepare(`UPDATE notes SET ${setClauses.join(", ")} WHERE id = ?`)
+              .run(nextJson, noteId);
             updatedNoteIds.push(noteId);
           }
         } catch (_) {}

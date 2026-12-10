@@ -1377,7 +1377,7 @@ let preparedSessionIdValue: string | null = null;
 let preparedExpiresAt = 0;
 
 export async function prepareTranscription(attendeeNames?: readonly string[]): Promise<void> {
-  if (isRecordingFlag || isStartingFlag || isStoppingFlag) return;
+  if (isRecordingFlag || isStartingFlag || isStoppingFlag || awaitingMeetingAdmission) return;
   if (!isMeetingAllowedByPolicy(usePolicyStore.getState())) return;
   if (
     getSettings().meetingTranscriptionMode === "local" &&
@@ -1386,44 +1386,48 @@ export async function prepareTranscription(attendeeNames?: readonly string[]): P
   )
     return;
 
-  await ensureCloudMeetingProvidersLoaded(false);
-  if (isRecordingFlag || isStartingFlag || isStoppingFlag) return;
-
-  const options = getMeetingTranscriptionOptions(false, attendeeNames);
-  const optionsKey = JSON.stringify(options);
+  const initialOptionsKey = JSON.stringify(getMeetingTranscriptionOptions(false, attendeeNames));
   if (
     isPrepared &&
-    preparedOptionsKey === optionsKey &&
+    preparedOptionsKey === initialOptionsKey &&
     preparedSessionIdValue &&
     Date.now() < preparedExpiresAt
   ) {
     return;
   }
-  if (preparePromise && preparedOptionsKey === optionsKey) {
+  if (preparePromise && preparedOptionsKey === initialOptionsKey) {
     return preparePromise;
   }
-  if (preparePromise) {
-    prepareGeneration += 1;
-    await preparePromise.catch(() => {});
-    if (isRecordingFlag || isStartingFlag || isStoppingFlag) return;
-  }
 
+  const prevPromise = preparePromise;
+  const generation = ++prepareGeneration;
   isPrepared = false;
-  preparedOptionsKey = optionsKey;
+  preparedOptionsKey = initialOptionsKey;
   const sessionId = createMeetingRecordingSessionId();
   preparedSessionIdValue = sessionId;
-  logger.info("Meeting transcription preparing (pre-warming WebSockets)...", {}, "meeting");
-  const generation = ++prepareGeneration;
 
   const promise = (async () => {
     try {
+      if (prevPromise) {
+        await prevPromise.catch(() => {});
+        if (generation !== prepareGeneration) return;
+        if (isRecordingFlag || isStoppingFlag) return;
+      }
+
+      await ensureCloudMeetingProvidersLoaded(false);
+      if (generation !== prepareGeneration) return;
+      if (isRecordingFlag || isStoppingFlag) return;
+
+      const options = getMeetingTranscriptionOptions(false, attendeeNames);
+      preparedOptionsKey = JSON.stringify(options);
+      logger.info("Meeting transcription preparing (pre-warming WebSockets)...", {}, "meeting");
       const result = await window.electronAPI?.meetingTranscriptionPrepare?.({
         ...options,
         sessionId,
       });
 
       if (generation !== prepareGeneration) {
-        if (result?.success && !isRecordingFlag && !isStartingFlag) {
+        if (result?.success && !isRecordingFlag && !isStartingFlag && !awaitingMeetingAdmission) {
           void window.electronAPI?.meetingTranscriptionCancel?.();
         }
         return;

@@ -561,11 +561,15 @@ class GeminiLiveStreaming {
           ) {
             return null;
           }
-          const elapsed =
-            this.captureClock && offsetMs <= totalSentAudioMs + 250
-              ? this.captureClock.elapsedMs(offsetMs, endExclusive)
-              : offsetMs;
-          return Math.round(this.sessionStartedAt + elapsed);
+          const useClock = Boolean(
+            this.captureClock &&
+            this.captureClock.firstSampleAt !== null &&
+            offsetMs <= totalSentAudioMs + 250
+          );
+          const origin = useClock ? this.captureClock.firstSampleAt : this.sessionStartedAt;
+          if (origin === null) return null;
+          const elapsed = useClock ? this.captureClock.elapsedMs(offsetMs, endExclusive) : offsetMs;
+          return Math.round(origin + elapsed);
         };
         const mappedStart = this.meetingMode ? mapOffsetToEpoch(speechStartOffsetMs, false) : null;
         const mappedEnd = this.meetingMode ? mapOffsetToEpoch(speechEndOffsetMs, true) : null;

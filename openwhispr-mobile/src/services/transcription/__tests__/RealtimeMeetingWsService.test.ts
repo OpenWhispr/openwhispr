@@ -262,14 +262,17 @@ describe('startRealtimeMeetingWs — token purpose', () => {
 
     const bodies = (api.post as jest.Mock).mock.calls.map(([, body]) => body);
     expect(bodies.length).toBeGreaterThanOrEqual(2);
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     for (const body of bodies) {
       expect(body).toEqual({
         purpose: 'meeting',
         streams: 1,
         includeLogprobs: true,
+        meetingSessionId: expect.stringMatching(uuidRe),
         language: 'de',
       });
     }
+    expect(bodies[0].meetingSessionId).toBe(bodies[1].meetingSessionId);
   });
 });
 
@@ -2252,11 +2255,15 @@ describe('startRealtimeMeetingWs — Gemini Live 3.5 gateway & automatic fallbac
         },
       ],
     });
-    apiWithGet.post.mockImplementation(async (path: string) => {
+    apiWithGet.post.mockImplementation(async (path: string, body: Record<string, unknown>) => {
       if (path === '/api/gemini-live-token') {
+        expect(body.meetingSessionId).toMatch(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+        );
         return {
           gatewayUrl: 'wss://gateway.openwhispr.test/v1/gemini/live',
-          gatewayToken: 'gw_tok_123',
+          token: 'gw_tok_123',
+          clientSecret: 'gw_tok_123',
           model: 'gemini-3.5-transcribe-live',
         };
       }
@@ -2282,18 +2289,24 @@ describe('startRealtimeMeetingWs — Gemini Live 3.5 gateway & automatic fallbac
     leg1.open();
     expect(JSON.parse(leg1.sent[0])).toEqual({
       setup: {
-        model: 'gemini-3.5-transcribe-live',
-        transcriptionMode: 'VERBATIM',
-        languageCodes: ['en'],
-        customVocabulary: ['OpenWhispr', 'FluidAudio'],
+        model: 'models/gemini-3.5-transcribe-live',
+        generationConfig: { responseModalities: ['TEXT'] },
+        inputAudioTranscription: {
+          mode: 'VERBATIM',
+          languageCodes: ['en'],
+          customVocabulary: ['OpenWhispr', 'FluidAudio'],
+        },
       },
     });
     leg1.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
     const session = await startPromise;
 
-    // Emit 100 ms of audible 24 kHz PCM16 mono (2400 samples = 4800 bytes -> 1600 samples = 3200 bytes at 16 kHz).
+    // Emit 100 ms of audible 24 kHz PCM16 mono with a linear ramp on the first 6 samples
+    // (0, 100, 200, 300, 400, 500) to verify exact t=0.0 and t=1.5 3:2 resampling.
     const frame24k = Buffer.alloc(4800);
-    for (let i = 0; i < 2400; i++) frame24k.writeInt16LE(1200, i * 2);
+    for (let i = 0; i < 2400; i++) {
+      frame24k.writeInt16LE(i < 6 ? i * 100 : 1200, i * 2);
+    }
     emitFrame([...frame24k]);
     await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
 
@@ -2301,7 +2314,14 @@ describe('startRealtimeMeetingWs — Gemini Live 3.5 gateway & automatic fallbac
       realtimeInput?: { audio?: { data: string; mimeType: string } };
     };
     expect(audioMsg.realtimeInput?.audio?.mimeType).toBe('audio/pcm;rate=16000');
-    expect(Buffer.from(audioMsg.realtimeInput?.audio?.data ?? '', 'base64').length).toBe(3200);
+    const pcm16k = Buffer.from(audioMsg.realtimeInput?.audio?.data ?? '', 'base64');
+    expect(pcm16k.length).toBe(3200);
+    expect([
+      pcm16k.readInt16LE(0),
+      pcm16k.readInt16LE(2),
+      pcm16k.readInt16LE(4),
+      pcm16k.readInt16LE(6),
+    ]).toEqual([0, 150, 300, 450]);
 
     leg1.onmessage?.({
       data: JSON.stringify({
@@ -2310,12 +2330,12 @@ describe('startRealtimeMeetingWs — Gemini Live 3.5 gateway & automatic fallbac
     });
     expect(partials).toContain('Hello from');
 
+    // Gateway emits finalized inputTranscription WITHOUT a `finished` flag.
     leg1.onmessage?.({
       data: JSON.stringify({
         serverContent: {
           inputTranscription: {
             text: 'Hello from Gemini Live.',
-            finished: true,
             speechStartOffsetMs: 10,
             speechEndOffsetMs: 95,
           },
@@ -2324,15 +2344,20 @@ describe('startRealtimeMeetingWs — Gemini Live 3.5 gateway & automatic fallbac
     });
     expect(utterances).toEqual([{ text: 'Hello from Gemini Live.', startMs: 10, endMs: 95 }]);
 
+    // Cumulative partial prefix restatement is stripped; single-segment exact repeat is kept.
+    leg1.onmessage?.({
+      data: JSON.stringify({
+        serverContent: {
+          interimInputTranscription: { text: 'Hello from Gemini Live.Closing words' },
+        },
+      }),
+    });
+    expect(partials[partials.length - 1]).toBe('Closing words');
+
     // Open speech turn right before stop sends audioStreamEnd and drains on generationComplete.
     const secondFrame = Buffer.alloc(4800, 8);
     emitFrame([...secondFrame]);
     await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
-    leg1.onmessage?.({
-      data: JSON.stringify({
-        serverContent: { interimInputTranscription: { text: 'Closing words' } },
-      }),
-    });
 
     const stopping = session.stop();
     await flushMicro();
@@ -2344,7 +2369,6 @@ describe('startRealtimeMeetingWs — Gemini Live 3.5 gateway & automatic fallbac
         serverContent: {
           inputTranscription: {
             text: 'Closing words.',
-            finished: true,
             speechStartOffsetMs: 110,
             speechEndOffsetMs: 190,
           },
@@ -2359,6 +2383,122 @@ describe('startRealtimeMeetingWs — Gemini Live 3.5 gateway & automatic fallbac
       'Closing words.',
     ]);
     delete apiWithGet.get;
+  });
+
+  it('waits past an earlier generationComplete when substantial newer audible speech is still draining on Stop', async () => {
+    const apiWithGet = api as unknown as { get?: jest.Mock; post: jest.Mock };
+    apiWithGet.get = jest.fn().mockResolvedValue({
+      providers: [{ id: 'gemini', default: true }],
+    });
+    apiWithGet.post.mockResolvedValue({
+      gatewayUrl: 'wss://gateway.openwhispr.test/v1/gemini/live',
+      token: 'gw_tok_drain',
+      model: 'gemini-3.5-transcribe-live',
+    });
+
+    try {
+      const startPromise = startRealtimeMeetingWs({ sampleRate: 24000 }, {}, { wsFactory });
+      await flushMicro();
+      const leg1 = lastLeg();
+      leg1.open();
+      leg1.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+      const session = await startPromise;
+
+      // Send 2000ms of audible audio (turn 1: 0-500ms, turn 2: 500-2000ms)
+      const oneSecAudible = Buffer.alloc(48000);
+      for (let i = 0; i < 24000; i++) oneSecAudible.writeInt16LE(1500, i * 2);
+      emitFrame([...oneSecAudible]);
+      emitFrame([...oneSecAudible]);
+      await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+
+      const stopping = session.stop();
+      await flushMicro();
+
+      // Turn 1 completes with generationComplete while 1500ms of audible speech (turn 2) is still draining.
+      leg1.onmessage?.({
+        data: JSON.stringify({
+          serverContent: {
+            inputTranscription: {
+              text: 'First turn',
+              speechStartOffsetMs: 0,
+              speechEndOffsetMs: 500,
+            },
+            generationComplete: true,
+          },
+        }),
+      });
+      await flushMicro();
+      expect(leg1.closed).toBe(false);
+
+      // Turn 2 arrives 200ms later and finishes the drain cleanly.
+      await jest.advanceTimersByTimeAsync(200);
+      leg1.onmessage?.({
+        data: JSON.stringify({
+          serverContent: {
+            inputTranscription: {
+              text: 'Second turn',
+              speechStartOffsetMs: 600,
+              speechEndOffsetMs: 1950,
+            },
+            generationComplete: true,
+          },
+        }),
+      });
+      await stopping;
+      expect(leg1.closed).toBe(true);
+      expect(session.utterances().map((u) => u.text)).toEqual(['First turn', 'Second turn']);
+    } finally {
+      delete apiWithGet.get;
+    }
+  });
+
+  it('does not permanently latch OpenAI fallback on transient Gemini token errors and does not open fallback sockets after stop()', async () => {
+    const apiWithGet = api as unknown as { get?: jest.Mock; post: jest.Mock };
+    apiWithGet.get = jest.fn().mockResolvedValue({
+      providers: [{ id: 'gemini', default: true }],
+    });
+    let geminiCalls = 0;
+    apiWithGet.post.mockImplementation(async (path: string) => {
+      if (path === '/api/gemini-live-token') {
+        geminiCalls += 1;
+        if (geminiCalls === 1) {
+          throw new Error('Network request failed'); // status-less transient failure
+        }
+        return {
+          gatewayUrl: 'wss://gateway.openwhispr.test/v1/gemini/live',
+          token: 'gw_tok_recovered',
+          model: 'gemini-3.5-transcribe-live',
+        };
+      }
+      return { clientSecret: 'ek_temp_fallback', model: 'gpt-4o-mini-transcribe' };
+    });
+
+    try {
+      const startPromise = startRealtimeMeetingWs({}, {}, { wsFactory });
+      await flushMicro();
+      // First leg fell back temporarily to OpenAI due to transient Gemini token error
+      const leg1 = lastLeg();
+      expect(leg1.url).toContain('api.openai.com/v1/realtime');
+      leg1.open();
+      const session = await startPromise;
+
+      // When leg1 drops later, reconnect must retry Gemini instead of staying permanently latched on OpenAI
+      ageLeg();
+      leg1.serverClose(1006);
+      await flushMicro();
+      const leg2 = lastLeg();
+      expect(leg2.url).toBe('wss://gateway.openwhispr.test/v1/gemini/live');
+      expect(geminiCalls).toBe(2);
+
+      // Stopping while leg2 (Gemini) is still connecting must NOT fall back to OpenAI after stop()
+      const stopping = session.stop();
+      leg2.serverClose(1006);
+      await flushMicro();
+      await stopping;
+      expect(FakeWebSocket.instances).toHaveLength(2);
+    } finally {
+      delete apiWithGet.get;
+    }
   });
 
   it('falls back automatically to OpenAI Realtime when /api/gemini-live-token rejects with 403 or gateway fails setup', async () => {

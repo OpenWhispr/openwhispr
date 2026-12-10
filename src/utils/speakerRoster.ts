@@ -116,6 +116,9 @@ const ABBREVIATIONS = new Set([
   "u.k",
 ]);
 
+export const isSyntheticSpeakerId = (speakerId?: string | null): boolean =>
+  Boolean(speakerId && speakerId.startsWith("unassigned_"));
+
 export const getSpeakerNumber = (speakerId: string): number => {
   const match = speakerId.match(/speaker_(\d+)/);
   return match ? Number(match[1]) + 1 : 1;
@@ -367,6 +370,7 @@ export function getSpeakerMergeTargets(
   return entries
     .filter(
       (other) =>
+        !isSyntheticSpeakerId(other.speakerId) &&
         (options?.sourceKey ? other.key !== options.sourceKey : true) &&
         other.speakerId !== sourceSpeakerId &&
         !(sourceChannel === "system" && other.isSelf)
@@ -546,8 +550,13 @@ export function splitTranscriptSegment(
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+// Generic numbered placeholders ("Speaker 1") match case-insensitively across prose,
+// while proper names ("Will", "May") stay case-sensitive so common lowercase words are untouched.
+const isCaseInsensitiveSpeakerLabel = (label: string) => /^speaker\s+\d+$/i.test(label.trim());
+
 function buildWordBoundaryPattern(label: string): RegExp {
-  return new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(label)}(?![\\p{L}\\p{N}_])`, "gu");
+  const flags = isCaseInsensitiveSpeakerLabel(label) ? "giu" : "gu";
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(label)}(?![\\p{L}\\p{N}_])`, flags);
 }
 
 function isProtectedSummaryToken(part: string): boolean {
@@ -662,9 +671,14 @@ export function replaceSpeakerNameInSummary(
     return { content: afterPronounPrefixes, replacedCount };
   }
 
-  const byLower = new Map<string, string>();
+  const exactMap = new Map<string, string>();
+  const caseInsensitiveMap = new Map<string, string>();
   for (const { from, to } of proseReplacements) {
-    byLower.set(from.toLowerCase(), to);
+    if (isCaseInsensitiveSpeakerLabel(from)) {
+      caseInsensitiveMap.set(from.toLowerCase(), to);
+    } else {
+      exactMap.set(from, to);
+    }
   }
   const combinedRegex = new RegExp(
     `(?<![\\p{L}\\p{N}_])(?:${proseReplacements.map((r) => escapeRegExp(r.from)).join("|")})(?![\\p{L}\\p{N}_])`,
@@ -674,7 +688,7 @@ export function replaceSpeakerNameInSummary(
   const parts = splitSummaryProseSegments(afterPronounPrefixes).map((part) => {
     if (isProtectedSummaryToken(part)) return part;
     return part.replace(combinedRegex, (matched) => {
-      const replacement = byLower.get(matched.toLowerCase());
+      const replacement = caseInsensitiveMap.get(matched.toLowerCase()) ?? exactMap.get(matched);
       if (replacement == null) return matched;
       replacedCount += 1;
       return replacement;

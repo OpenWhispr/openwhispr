@@ -298,3 +298,44 @@ test("upsertSpeakerProfile does not collide two same-named people with distinct 
   assert.equal(updatedTranscript[0].speakerName, "Alex Alpha");
   assert.equal(updatedTranscript[1].speakerName, "Guest");
 });
+
+test("profile rename marks modified notes sync_status='pending' and skips soft-deleted notes", (t) => {
+  const { raw, mgr } = createSpeakerDb(t);
+  raw.exec("ALTER TABLE notes ADD COLUMN transcript TEXT");
+  raw.exec("ALTER TABLE notes ADD COLUMN sync_status TEXT DEFAULT 'synced'");
+  raw.exec("ALTER TABLE notes ADD COLUMN deleted_at TEXT");
+
+  const profile = mgr.upsertSpeakerProfile("Dana", "dana@acme.com", voice(1));
+  const activeId = insertNote(raw, "Active", { accountId: "acct-a", spaceId: 1 });
+  const deletedId = insertNote(raw, "Deleted", { accountId: "acct-a", spaceId: 1 });
+
+  const transcriptJson = JSON.stringify([
+    { id: "1", source: "system", speaker: "speaker_0", speakerName: "Dana", text: "Hello" },
+  ]);
+  raw
+    .prepare("UPDATE notes SET transcript = ?, sync_status = 'synced' WHERE id = ?")
+    .run(transcriptJson, activeId);
+  raw
+    .prepare(
+      "UPDATE notes SET transcript = ?, sync_status = 'synced', deleted_at = '2026-01-01T00:00:00Z' WHERE id = ?"
+    )
+    .run(transcriptJson, deletedId);
+
+  mgr.setSpeakerMapping(activeId, "speaker_0", profile.id, "Dana");
+  mgr.setSpeakerMapping(deletedId, "speaker_0", profile.id, "Dana");
+
+  mgr.renameSpeakerProfile(profile.id, "Dana Smith");
+  assert.deepEqual(mgr._lastUpdatedProfileNoteIds, [activeId]);
+
+  const activeRow = raw
+    .prepare("SELECT transcript, sync_status FROM notes WHERE id = ?")
+    .get(activeId);
+  assert.equal(JSON.parse(activeRow.transcript)[0].speakerName, "Dana Smith");
+  assert.equal(activeRow.sync_status, "pending");
+
+  const deletedRow = raw
+    .prepare("SELECT transcript, sync_status FROM notes WHERE id = ?")
+    .get(deletedId);
+  assert.equal(JSON.parse(deletedRow.transcript)[0].speakerName, "Dana");
+  assert.equal(deletedRow.sync_status, "synced");
+});

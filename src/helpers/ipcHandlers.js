@@ -13408,7 +13408,6 @@ class IPCHandlers {
       if (!isOneOnOneSession() || meetingOneOnOneProfileBound || !speakerId) return;
       if (!resolveDiarizationEnabled()) return;
       if (!identification?.finalized) return;
-      if (liveSpeakerIdentifier.maxSpeakers <= 1) return;
       if (liveSpeakerIdentifier.getConfirmedSpeakerCount() !== 1) return;
       const attendeeEmail = (meetingOneOnOneAttendee.email || "").toLowerCase().trim();
       if (
@@ -20050,6 +20049,15 @@ class IPCHandlers {
       return this.databaseManager.getSpeakerMappings(noteId);
     });
 
+    const broadcastUpdatedProfileNotes = () => {
+      const updatedIds = this.databaseManager._lastUpdatedProfileNoteIds || [];
+      this.databaseManager._lastUpdatedProfileNoteIds = [];
+      for (const noteId of updatedIds) {
+        const updated = this.databaseManager.getNote?.(noteId);
+        if (updated) broadcastToWindows("note-updated", updated);
+      }
+    };
+
     ipcMain.handle(
       "set-speaker-mapping",
       async (_event, noteId, speakerId, displayName, email, profileId) => {
@@ -20075,6 +20083,7 @@ class IPCHandlers {
             { allowOutlierOverride: true }
           );
           resolvedProfileId = profile.id;
+          broadcastUpdatedProfileNotes();
           this._retroactiveMapping(profile);
         } else {
           const profile = this.databaseManager.linkSpeakerProfile(
@@ -20082,7 +20091,10 @@ class IPCHandlers {
             email || null,
             resolvedProfileId
           );
-          if (profile) resolvedProfileId = profile.id;
+          if (profile) {
+            resolvedProfileId = profile.id;
+            broadcastUpdatedProfileNotes();
+          }
         }
 
         this.databaseManager.setSpeakerMapping(noteId, speakerId, resolvedProfileId, displayName);
@@ -20114,6 +20126,7 @@ class IPCHandlers {
     ipcMain.handle("attach-speaker-email", async (_event, profileId, email) => {
       try {
         const profile = this.databaseManager.attachEmailToProfile(profileId, email);
+        broadcastUpdatedProfileNotes();
         this._retroactiveMapping(profile);
         return { success: true, profile: serializeSpeakerProfile(profile) };
       } catch (error) {
@@ -20144,6 +20157,7 @@ class IPCHandlers {
             targetDisplayName,
             targetProfileId
           );
+          broadcastUpdatedProfileNotes();
           if (result.profile) {
             this._retroactiveMapping(result.profile);
           }
@@ -20167,15 +20181,6 @@ class IPCHandlers {
         return { success: false, error: error.message };
       }
     });
-
-    const broadcastUpdatedProfileNotes = () => {
-      const updatedIds = this.databaseManager._lastUpdatedProfileNoteIds || [];
-      this.databaseManager._lastUpdatedProfileNoteIds = [];
-      for (const noteId of updatedIds) {
-        const updated = this.databaseManager.getNote?.(noteId);
-        if (updated) broadcastToWindows("note-updated", updated);
-      }
-    };
 
     ipcMain.handle("rename-speaker-profile", async (_event, profileId, displayName, email) => {
       try {

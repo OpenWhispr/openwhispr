@@ -569,3 +569,44 @@ test("Deepgram cold-start buffer scales to 3 seconds at 24 kHz meeting sample ra
   assert.equal(streaming.coldStartBuffer.length, 3);
   assert.equal(streaming.coldStartBufferSize, 144000);
 });
+
+test("DeepgramStreaming preserves replayTimestamps across reconnect and anchors Results to captureClock.firstSampleAt", async () => {
+  await withMetadataServer(async (url) => {
+    const streaming = new DeepgramStreaming();
+    dialLoopback(streaming, url);
+    const finals = [];
+    streaming.onFinalTranscript = (text, startedAt) => finals.push({ text, startedAt });
+
+    try {
+      const replayChunks = [Buffer.alloc(32000), Buffer.alloc(32000)]; // 2 x 1s at 16 kHz
+      const replayTimestamps = [200_000, 205_000]; // 4s silence gap between chunks
+      await streaming.connect({
+        token: "byok-key",
+        mode: "byok",
+        sampleRate: 16000,
+        replayBuffer: replayChunks,
+        replayTimestamps,
+        forceNew: true,
+      });
+
+      // Trigger flush of coldStartBuffer with a live chunk at 206_000
+      streaming.sendAudio(Buffer.alloc(32000), 206_000);
+      // Force a drifted sessionStartedAt to confirm handleMessage anchors to captureClock.firstSampleAt (200_000)
+      streaming.sessionStartedAt = 190_000;
+      streaming.handleMessage(
+        JSON.stringify({
+          type: "Results",
+          is_final: true,
+          start: 1.5, // 500ms into second chunk (captured at 205_000 -> 205_500)
+          channel: { alternatives: [{ transcript: "After gap" }] },
+        })
+      );
+
+      assert.equal(finals.length, 1);
+      assert.equal(finals[0].text, "After gap");
+      assert.equal(finals[0].startedAt, 205_500);
+    } finally {
+      streaming.cleanupAll();
+    }
+  });
+});

@@ -6,6 +6,7 @@ import { isYouSpeakerName } from "../../utils/transcriptSpeakerState";
 import {
   getSpeakerMergeTargets,
   isLikelyEmail,
+  isSyntheticSpeakerId,
   nameFromEmail,
   SPEAKER_COLORS,
   SPEAKER_DOT_COLORS,
@@ -445,7 +446,10 @@ export function SplitTurnPopoverContent({
 }: SplitTurnPopoverProps) {
   const [selectedPointIdx, setSelectedPointIdx] = useState(0);
   const candidateSpeakers = rosterEntries.filter(
-    (entry) => entry.speakerId !== currentSpeakerId && entry.displayName !== currentSpeakerLabel
+    (entry) =>
+      !isSyntheticSpeakerId(entry.speakerId) &&
+      entry.speakerId !== currentSpeakerId &&
+      entry.displayName !== currentSpeakerLabel
   );
   const [selectedSpeakerKey, setSelectedSpeakerKey] = useState<string>(
     candidateSpeakers[0]?.key ?? "__custom__"

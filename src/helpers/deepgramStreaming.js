@@ -161,6 +161,7 @@ class DeepgramStreaming {
     this.resultsReceived = 0;
     this.livenessTimer = null;
     this.replayBuffer = [];
+    this.replayTimestamps = [];
     this.replayBufferSize = 0;
     this.connectionOptions = null;
   }
@@ -669,6 +670,7 @@ class DeepgramStreaming {
 
     const gen = this._generation;
     const savedReplay = this.replayBuffer;
+    const savedReplayTimestamps = this.replayTimestamps;
 
     debugLogger.warn("Deepgram warm connection unresponsive, reconnecting", {
       audioBytesSent: this.audioBytesSent,
@@ -698,6 +700,7 @@ class DeepgramStreaming {
         ...this.connectionOptions,
         token,
         replayBuffer: savedReplay,
+        replayTimestamps: savedReplayTimestamps,
         forceNew: true,
       });
       debugLogger.debug("Deepgram liveness reconnect succeeded");
@@ -707,7 +710,7 @@ class DeepgramStreaming {
   }
 
   async connect(options = {}) {
-    const { token, replayBuffer, forceNew } = options;
+    const { token, replayBuffer, replayTimestamps, forceNew } = options;
     if (!token) {
       throw new Error("Streaming token is required");
     }
@@ -740,7 +743,10 @@ class DeepgramStreaming {
 
     if (replayBuffer && replayBuffer.length > 0) {
       this.coldStartBuffer = replayBuffer;
-      this.coldStartTimestamps = new Array(replayBuffer.length).fill(null);
+      this.coldStartTimestamps =
+        Array.isArray(replayTimestamps) && replayTimestamps.length === replayBuffer.length
+          ? [...replayTimestamps]
+          : new Array(replayBuffer.length).fill(null);
       this.coldStartBufferSize = replayBuffer.reduce((sum, b) => sum + b.length, 0);
       debugLogger.debug("Deepgram replaying buffered audio", {
         chunks: replayBuffer.length,
@@ -884,6 +890,7 @@ class DeepgramStreaming {
             clearTimeout(this.livenessTimer);
             this.livenessTimer = null;
             this.replayBuffer = [];
+            this.replayTimestamps = [];
             this.replayBufferSize = 0;
           }
           const transcript = message.channel?.alternatives?.[0]?.transcript;
@@ -898,13 +905,15 @@ class DeepgramStreaming {
                 typeof message.start === "number" && Number.isFinite(message.start)
                   ? message.start * 1000
                   : null;
+              const useClock = Boolean(
+                this.captureClock && this.captureClock.firstSampleAt != null
+              );
+              const origin = useClock ? this.captureClock.firstSampleAt : this.sessionStartedAt;
               const startedAt =
-                this.sessionStartedAt != null && offsetStartMs !== null
+                origin != null && offsetStartMs !== null
                   ? Math.round(
-                      this.sessionStartedAt +
-                        (this.captureClock?.firstSampleAt != null
-                          ? this.captureClock.elapsedMs(offsetStartMs)
-                          : offsetStartMs)
+                      origin +
+                        (useClock ? this.captureClock.elapsedMs(offsetStartMs) : offsetStartMs)
                     )
                   : Date.now();
               this.onFinalTranscript?.(this.accumulatedText, startedAt);
@@ -977,12 +986,11 @@ class DeepgramStreaming {
       for (let i = 0; i < this.coldStartBuffer.length; i++) {
         const buf = this.coldStartBuffer[i];
         const bufferedAt = this.coldStartTimestamps[i];
+        const effectiveBufferedAt = bufferedAt ?? Date.now();
         if (this.audioBytesSent === 0) {
-          this.sessionStartedAt = bufferedAt ?? Date.now();
+          this.sessionStartedAt = effectiveBufferedAt;
         }
-        if (bufferedAt !== null) {
-          this.captureClock?.append(buf, bufferedAt);
-        }
+        this.captureClock?.append(buf, effectiveBufferedAt);
         this.audioBytesSent += buf.length;
         this.ws.send(buf);
       }
@@ -999,6 +1007,7 @@ class DeepgramStreaming {
     if (this.livenessTimer) {
       const copy = Buffer.from(pcmBuffer);
       this.replayBuffer.push(copy);
+      this.replayTimestamps.push(timestamp ?? Date.now());
       this.replayBufferSize += copy.length;
     }
 
@@ -1090,6 +1099,7 @@ class DeepgramStreaming {
     clearTimeout(this.livenessTimer);
     this.livenessTimer = null;
     this.replayBuffer = [];
+    this.replayTimestamps = [];
     this.replayBufferSize = 0;
 
     if (this.ws) {

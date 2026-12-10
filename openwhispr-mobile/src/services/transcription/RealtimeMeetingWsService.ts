@@ -20,6 +20,7 @@ import * as Network from 'expo-network';
 import { api } from '@/lib/apiClient';
 import { acquireCaptureLease, releaseCaptureLease } from '@/lib/captureLease';
 import { withRetry, createApiRetryStrategy } from '@/lib/retry';
+import { randomUUID } from '@/lib/uuid';
 import {
   LivePCMStreaming,
   addPcmFrameListener,
@@ -58,6 +59,12 @@ const OPENAI_REALTIME_WS_URL = 'wss://api.openai.com/v1/realtime?intent=transcri
 const GEMINI_GATEWAY_SUBPROTOCOL = 'openwhispr.gemini.v1';
 const GEMINI_DEFAULT_MODEL = 'gemini-3.5-transcribe-live';
 const GEMINI_SAMPLE_RATE = 16000;
+// Exceeds the gateway's 4 s settle ceiling (Vertex + Azure MAI) so stop drains complete cleanly.
+const GEMINI_STOP_FLUSH_TIMEOUT_MS = 5500;
+// Grace window when an earlier turn's generationComplete arrives while newer audible audio is still draining.
+const GEMINI_POST_GEN_GRACE_MS = 1200;
+const GEMINI_UNCOMMITTED_AUDIBLE_THRESHOLD_MS = 500;
+const MAX_GEMINI_COMPLETED_SEGMENTS = 16;
 // bufferedAmount is undefined on RN, so batching sends at this cadence is the only
 // backpressure control available.
 const FLUSH_INTERVAL_MS = 150;
@@ -121,6 +128,7 @@ function resamplePcm16To16k(
     state.remainder.length > 0 ? Buffer.concat([state.remainder, pcmBuffer]) : pcmBuffer;
   if (inputSampleRate === 24000) {
     // 24 kHz -> 16 kHz is an exact 3:2 ratio (6 input bytes -> 4 output bytes).
+    // Place out[0] at t=0.0 (symmetric low-pass around s0) and out[1] at t=1.5 ((s1 + s2) / 2).
     const usableBytes = combined.length - (combined.length % 6);
     state.remainder = Buffer.from(combined.subarray(usableBytes));
     if (usableBytes === 0) return Buffer.alloc(0);
@@ -132,8 +140,11 @@ function resamplePcm16To16k(
       const s1 = combined.readInt16LE(inPos + 2);
       const s2 = combined.readInt16LE(inPos + 4);
       const outPos = g * 4;
-      out.writeInt16LE(s0, outPos);
-      out.writeInt16LE(clampPcm16((s0 + 2 * s1 + s2) / 4), outPos + 2);
+      const out0 =
+        state.prevSample === null ? s0 : clampPcm16((state.prevSample + 2 * s0 + s1) / 4);
+      const out1 = clampPcm16((s1 + s2) / 2);
+      out.writeInt16LE(out0, outPos);
+      out.writeInt16LE(out1, outPos + 2);
       state.prevSample = s2;
     }
     return out;
@@ -168,8 +179,13 @@ interface TokenResponse {
 
 interface GeminiTokenResponse {
   gatewayUrl?: string;
+  websocketUrl?: string;
+  token?: string;
+  clientSecret?: string;
   gatewayToken?: string;
   model?: string;
+  targetLanguage?: string | null;
+  omitLanguage?: boolean;
 }
 
 interface NoteRecordingConfigResponse {
@@ -182,7 +198,14 @@ interface NoteRecordingConfigResponse {
 
 type LegCredentials =
   | { transport: 'openai'; clientSecret: string }
-  | { transport: 'gemini'; gatewayUrl: string; gatewayToken: string; model: string };
+  | {
+      transport: 'gemini';
+      gatewayUrl: string;
+      gatewayToken: string;
+      model: string;
+      targetLanguage?: string | null;
+      omitLanguage?: boolean;
+    };
 
 /** Minimal WebSocket surface the leg-swap plumbing depends on (injectable for tests). */
 export interface WebSocketLike {
@@ -202,11 +225,58 @@ export interface RealtimeMeetingDeps {
 const defaultWsFactory = (url: string, protocols: string[]): WebSocketLike =>
   new WebSocket(url, protocols) as unknown as WebSocketLike;
 
-let nextMeetingSessionSeq = 0;
+function stripGeminiConfirmedPrefix(
+  rawPartial: string,
+  completedSegments: readonly string[],
+): string {
+  const text = rawPartial.trim();
+  if (!text || completedSegments.length === 0) return text;
+  for (let start = 0; start < completedSegments.length; start++) {
+    let rest = text;
+    let matched = true;
+    for (let i = start; i < completedSegments.length; i++) {
+      const trimmed = rest.trimStart();
+      if (!trimmed.startsWith(completedSegments[i])) {
+        matched = false;
+        break;
+      }
+      rest = trimmed.slice(completedSegments[i].length);
+    }
+    if (matched) {
+      const remainder = rest.trim();
+      // Preserve a single-segment exact repeat (e.g. a second "Yeah." turn).
+      if (!remainder && start === completedSegments.length - 1) {
+        return text;
+      }
+      return remainder;
+    }
+  }
+  return text;
+}
+
+function isPermanentGeminiUnavailableError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { status?: unknown; code?: unknown; permanentGeminiUnavailable?: unknown };
+  if (err.permanentGeminiUnavailable === true) return true;
+  if (err.code === 'MEETING_GEMINI_DISABLED') return true;
+  if (typeof err.status === 'number') {
+    return (
+      err.status === 403 ||
+      err.status === 404 ||
+      err.status === 501 ||
+      err.status === 503 ||
+      (err.status >= 400 &&
+        err.status < 500 &&
+        err.status !== 401 &&
+        err.status !== 408 &&
+        err.status !== 429)
+    );
+  }
+  return false;
+}
 
 function createMeetingSessionId(): string {
-  nextMeetingSessionSeq = (nextMeetingSessionSeq + 1) % 1_000_000_000;
-  return `mobile-${Date.now().toString(36)}-${nextMeetingSessionSeq.toString(36)}`;
+  return randomUUID();
 }
 
 export async function startRealtimeMeetingWs(
@@ -246,6 +316,7 @@ export async function startRealtimeMeetingWs(
     purpose: 'meeting',
     streams: 1,
     includeLogprobs: true,
+    meetingSessionId,
     ...(opts.model && opts.provider !== 'gemini' ? { model: opts.model } : {}),
     ...(opts.language ? { language: opts.language } : {}),
     ...(Array.isArray(effectiveKeyterms) && effectiveKeyterms.length > 0
@@ -290,9 +361,13 @@ export async function startRealtimeMeetingWs(
             resolvedConfig = { useGemini: false };
             geminiFallbackActive = true;
           }
-        } catch {
-          resolvedConfig = { useGemini: false };
-          geminiFallbackActive = true;
+        } catch (error) {
+          if (isPermanentGeminiUnavailableError(error)) {
+            resolvedConfig = { useGemini: false };
+            geminiFallbackActive = true;
+          }
+          // Transient config fetch failures fall back for this attempt without permanently
+          // latching Gemini off for later reconnects/rotations.
         }
       }
 
@@ -306,12 +381,17 @@ export async function startRealtimeMeetingWs(
             model: resolvedConfig.model || GEMINI_DEFAULT_MODEL,
             ...(opts.language && opts.language !== 'auto' ? { language: opts.language } : {}),
           });
-          if (geminiToken?.gatewayUrl && geminiToken?.gatewayToken) {
+          const gatewayUrl = geminiToken?.gatewayUrl ?? geminiToken?.websocketUrl;
+          const gatewayToken =
+            geminiToken?.token ?? geminiToken?.clientSecret ?? geminiToken?.gatewayToken;
+          if (gatewayUrl && gatewayToken) {
             return {
               transport: 'gemini',
-              gatewayUrl: geminiToken.gatewayUrl,
-              gatewayToken: geminiToken.gatewayToken,
+              gatewayUrl,
+              gatewayToken,
               model: geminiToken.model || resolvedConfig.model || GEMINI_DEFAULT_MODEL,
+              targetLanguage: geminiToken.targetLanguage ?? null,
+              omitLanguage: Boolean(geminiToken.omitLanguage),
             };
           }
           if (opts.provider === 'gemini') {
@@ -322,7 +402,9 @@ export async function startRealtimeMeetingWs(
           if (shouldPropagateGeminiTokenError(error)) {
             throw transcriptionPolicyErrorFromApiError(error) ?? error;
           }
-          geminiFallbackActive = true;
+          if (isPermanentGeminiUnavailableError(error)) {
+            geminiFallbackActive = true;
+          }
         }
       }
     }
@@ -456,6 +538,9 @@ export async function startRealtimeMeetingWs(
     geminiTurnText: string;
     geminiSpeechStartMs: number | null;
     geminiSpeechEndMs: number | null;
+    geminiCompletedSegments: string[];
+    geminiStreamEndSent: boolean;
+    geminiPostGenGraceTimer: ReturnType<typeof setTimeout> | null;
   }
   const legMeta = new WeakMap<WebSocketLike, LegMeta>();
 
@@ -699,7 +784,7 @@ export async function startRealtimeMeetingWs(
       commitMeta
         ? commitMeta.transport === 'gemini'
           ? commitMeta.geminiOpenTurn
-            ? [namespaceItemId(commitMeta.legIndex, `g${commitMeta.geminiTurnSeq}`)]
+            ? [namespaceItemId(commitMeta.legIndex, `g${commitMeta.geminiTurnSeq + 1}`)]
             : []
           : reducer.openSpeechItemIds(legItemPrefix(commitMeta.legIndex))
         : [],
@@ -726,6 +811,7 @@ export async function startRealtimeMeetingWs(
     } else {
       try {
         if (commitMeta?.transport === 'gemini') {
+          commitMeta.geminiStreamEndSent = true;
           ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
         } else {
           ws.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
@@ -737,6 +823,8 @@ export async function startRealtimeMeetingWs(
         return Promise.resolve();
       }
     }
+    const flushTimeoutMs =
+      commitMeta?.transport === 'gemini' ? GEMINI_STOP_FLUSH_TIMEOUT_MS : STOP_FLUSH_TIMEOUT_MS;
     const promise = new Promise<void>((resolve) => {
       let timer: ReturnType<typeof setTimeout> | null = null;
       const drain = {
@@ -747,6 +835,10 @@ export async function startRealtimeMeetingWs(
         finish: (clean: boolean): void => {
           if (!drains.delete(drain)) return;
           if (timer) clearTimeout(timer);
+          if (commitMeta?.geminiPostGenGraceTimer) {
+            clearTimeout(commitMeta.geminiPostGenGraceTimer);
+            commitMeta.geminiPostGenGraceTimer = null;
+          }
           if (clean) markLegDrained(ws);
           else recordLegLoss(ws);
           closeWs(ws);
@@ -756,7 +848,7 @@ export async function startRealtimeMeetingWs(
         },
       };
       drains.add(drain);
-      timer = setTimeout(() => drain.finish(drainIsClean(drain)), STOP_FLUSH_TIMEOUT_MS);
+      timer = setTimeout(() => drain.finish(drainIsClean(drain)), flushTimeoutMs);
     });
     drainPromises.add(promise);
     void promise.then(() => drainPromises.delete(promise));
@@ -832,6 +924,10 @@ export async function startRealtimeMeetingWs(
     if (!trimmed) return;
 
     meta.geminiTurnSeq += 1;
+    meta.geminiCompletedSegments.push(trimmed);
+    if (meta.geminiCompletedSegments.length > MAX_GEMINI_COMPLETED_SEGMENTS) {
+      meta.geminiCompletedSegments.shift();
+    }
     const itemId = namespaceItemId(meta.legIndex, `g${meta.geminiTurnSeq}`);
     const fallbackEndOffset = pcmBytesToMs(meta.sentBytes, sampleRate);
     const resolvedEndOffset =
@@ -903,9 +999,16 @@ export async function startRealtimeMeetingWs(
     if (!sc) return;
 
     if (typeof sc.interimInputTranscription?.text === 'string') {
-      const interim = sc.interimInputTranscription.text.trim();
+      const interim = stripGeminiConfirmedPrefix(
+        sc.interimInputTranscription.text,
+        meta.geminiCompletedSegments,
+      );
       if (interim) {
         meta.geminiOpenTurn = true;
+        if (meta.geminiPostGenGraceTimer) {
+          clearTimeout(meta.geminiPostGenGraceTimer);
+          meta.geminiPostGenGraceTimer = null;
+        }
         callbacks.onPartial?.(
           interim,
           namespaceItemId(meta.legIndex, `g${meta.geminiTurnSeq + 1}`),
@@ -929,15 +1032,17 @@ export async function startRealtimeMeetingWs(
       }
       if (typeof text === 'string' && text) {
         meta.geminiOpenTurn = true;
-        if (finished) {
-          emitGeminiFinalTurn(ws, meta, text);
-          callbacks.onPartial?.('', '');
-        } else {
+        if (finished === false) {
           meta.geminiTurnText += text;
           callbacks.onPartial?.(
             meta.geminiTurnText.trim(),
             namespaceItemId(meta.legIndex, `g${meta.geminiTurnSeq + 1}`),
           );
+        } else {
+          // Gateway emits finalized inputTranscription segments without a `finished` flag.
+          const finalText = meta.geminiTurnText ? `${meta.geminiTurnText}${text}` : text;
+          emitGeminiFinalTurn(ws, meta, finalText);
+          callbacks.onPartial?.('', '');
         }
       } else if (finished && meta.geminiTurnText.trim()) {
         emitGeminiFinalTurn(ws, meta, meta.geminiTurnText);
@@ -952,8 +1057,29 @@ export async function startRealtimeMeetingWs(
         meta.geminiOpenTurn = false;
       }
       callbacks.onPartial?.('', '');
-      markDrainReply(ws);
-      if (drains.size > 0) settleDrains();
+      if (meta.geminiStreamEndSent && drains.size > 0) {
+        const uncommittedGraceBytes = Math.round(
+          (GEMINI_UNCOMMITTED_AUDIBLE_THRESHOLD_MS * sampleRate * 2) / 1000,
+        );
+        const hasSubstantialUncommittedAudible =
+          meta.audibleThroughBytes > meta.committedThroughBytes + uncommittedGraceBytes;
+        if (!hasSubstantialUncommittedAudible) {
+          if (meta.geminiPostGenGraceTimer) {
+            clearTimeout(meta.geminiPostGenGraceTimer);
+            meta.geminiPostGenGraceTimer = null;
+          }
+          markDrainReply(ws);
+          settleDrains();
+        } else if (!meta.geminiPostGenGraceTimer) {
+          // An earlier turn or retiring cutover socket may have emitted generationComplete while
+          // newer audible speech is still draining; wait briefly for any follow-up final before closing.
+          meta.geminiPostGenGraceTimer = setTimeout(() => {
+            meta.geminiPostGenGraceTimer = null;
+            markDrainReply(ws);
+            settleDrains();
+          }, GEMINI_POST_GEN_GRACE_MS);
+        }
+      }
     }
   };
 
@@ -1075,17 +1201,30 @@ export async function startRealtimeMeetingWs(
         if (settled) return;
         if (creds.transport === 'gemini') {
           try {
+            const customVocabulary = Array.isArray(effectiveKeyterms)
+              ? effectiveKeyterms
+                  .map((term) => String(term).trim())
+                  .filter(Boolean)
+                  .slice(0, 100)
+              : [];
+            const effectiveLanguage = creds.omitLanguage
+              ? null
+              : creds.targetLanguage ||
+                (opts.language && opts.language !== 'auto' ? opts.language : null);
+            const inputAudioTranscription: Record<string, unknown> = { mode: 'VERBATIM' };
+            if (effectiveLanguage) inputAudioTranscription.languageCodes = [effectiveLanguage];
+            if (customVocabulary.length > 0) {
+              inputAudioTranscription.customVocabulary = customVocabulary;
+            }
+            const modelName = creds.model.startsWith('models/')
+              ? creds.model
+              : `models/${creds.model}`;
             ws.send(
               JSON.stringify({
                 setup: {
-                  model: creds.model,
-                  transcriptionMode: 'VERBATIM',
-                  ...(opts.language && opts.language !== 'auto'
-                    ? { languageCodes: [opts.language] }
-                    : {}),
-                  ...(Array.isArray(effectiveKeyterms) && effectiveKeyterms.length > 0
-                    ? { customVocabulary: effectiveKeyterms.slice(0, 100) }
-                    : {}),
+                  model: modelName,
+                  generationConfig: { responseModalities: ['TEXT'] },
+                  inputAudioTranscription,
                 },
               }),
             );
@@ -1109,7 +1248,11 @@ export async function startRealtimeMeetingWs(
             if (msg.error) {
               settle();
               closeWs(ws);
-              reject(new Error(msg.error.message || 'Gemini gateway setup error'));
+              reject(
+                Object.assign(new Error(msg.error.message || 'Gemini gateway setup error'), {
+                  permanentGeminiUnavailable: true,
+                }),
+              );
               return;
             }
             if (msg.setupComplete !== undefined) {
@@ -1180,14 +1323,21 @@ export async function startRealtimeMeetingWs(
       geminiTurnText: '',
       geminiSpeechStartMs: null,
       geminiSpeechEndMs: null,
+      geminiCompletedSegments: [],
+      geminiStreamEndSent: false,
+      geminiPostGenGraceTimer: null,
     });
 
     try {
       return await connectLeg(creds, createMeta(creds.transport, legIndex));
     } catch (error) {
+      if (terminated) throw error;
       if (creds.transport === 'gemini' && opts.provider !== 'gemini' && !geminiFallbackActive) {
-        geminiFallbackActive = true;
+        if (isPermanentGeminiUnavailableError(error)) {
+          geminiFallbackActive = true;
+        }
         const fallbackCreds = await fetchOpenAiCredentials();
+        if (terminated) throw error;
         legIndex += 1;
         return connectLeg(fallbackCreds, createMeta('openai', legIndex));
       }

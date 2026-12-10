@@ -328,6 +328,60 @@ test("startLiveSpeakerIdentification maps speechStartTime and speechEndTime thro
   assert.ok(payload.speechEndTime > payload.speechStartTime);
 });
 
+test("bindOneOnOneAttendeeToSpeaker enrolls an unenrolled 1-on-1 attendee even when maxSpeakers === 1", () => {
+  const source = fs.readFileSync(path.join(__dirname, "../../src/helpers/ipcHandlers.js"), "utf8");
+  const start = source.indexOf("const ONE_ON_ONE_BIND_MIN_TURNS =");
+  const end = source.indexOf("const startLiveSpeakerIdentification =", start);
+  assert.ok(start >= 0 && end > start);
+
+  const upserted = [];
+  const mapped = [];
+  const embedding = new Float32Array([0.5, 0.5, 0.5, 0.5]);
+  const context = {
+    meetingOneOnOneAttendee: { displayName: "Jordan", email: "jordan@acme.com" },
+    meetingOneOnOneProfileBound: false,
+    meetingOneOnOneConfirmedTurns: 0,
+    meetingOneOnOneConfirmedSeconds: 0,
+    activeMeetingSpeakerConfig: { expectedCount: 2, enabled: true },
+    resolveDiarizationEnabled: () => true,
+    getLiveSpeakerProfiles: () => [],
+    liveSpeakerIdentifier: {
+      // 1-on-1 meetings resolve maxSpeakers = Math.max(1, expectedCount - 1) = 1.
+      maxSpeakers: 1,
+      getConfirmedSpeakerCount: () => 1,
+      getSpeakerEmbedding: () => embedding,
+      mapSpeaker: (speakerId, profileId, name, noteId) =>
+        mapped.push({ speakerId, profileId, name, noteId }),
+    },
+    databaseManager: {
+      upsertSpeakerProfile: (name, email, buf) => {
+        upserted.push({ name, email, byteLength: buf.byteLength });
+        return { id: 42, display_name: name, email };
+      },
+    },
+    debugLogger: { warn() {} },
+    Buffer,
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    `${source.slice(start, end)}; globalThis.bindOneOnOne = bindOneOnOneAttendeeToSpeaker;`,
+    context
+  );
+
+  // Turn 1 (5s): below min turns / min seconds threshold -> not yet enrolled
+  context.bindOneOnOne("speaker_0", { finalized: true, speechStartTime: 0, speechEndTime: 5 });
+  assert.equal(upserted.length, 0);
+
+  // Turn 2 (5s, cumulative 10s >= 8s and 2 turns >= 2) -> enrolls and maps speaker_0 to Jordan
+  context.bindOneOnOne("speaker_0", { finalized: true, speechStartTime: 6, speechEndTime: 11 });
+  assert.equal(upserted.length, 1);
+  assert.equal(upserted[0].name, "Jordan");
+  assert.equal(upserted[0].email, "jordan@acme.com");
+  assert.equal(mapped.length, 1);
+  assert.equal(mapped[0].profileId, 42);
+  assert.equal(context.meetingOneOnOneProfileBound, true);
+});
+
 test("_retroactiveMapping broadcasts note-updated when updating a note transcript", async () => {
   const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
   const originalLoad = Module._load;

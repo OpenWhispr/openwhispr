@@ -125,6 +125,7 @@ import {
   getSpeakerNumber,
   mergeSpeakerSegments,
   queueSpeakerRename,
+  isSyntheticSpeakerId,
   replaceSpeakerNameInSummary,
   splitTranscriptSegment,
   summaryMentionsSpeaker,
@@ -749,10 +750,37 @@ export default function NoteEditor({
     });
   }, [note.id]);
 
+  const lastSelfPersistedTranscriptRef = useRef<string | null>(null);
+  const prevExternalTranscriptRef = useRef<{ noteId: number; transcript: string | null }>({
+    noteId: note.id,
+    transcript: note.transcript ?? null,
+  });
+
   useEffect(() => {
     refreshSpeakerMappings();
     refreshSpeakerProfiles();
   }, [refreshSpeakerMappings, refreshSpeakerProfiles]);
+
+  // Sync open editor state when note.transcript changes externally (e.g., speaker profile
+  // rename/merge in Settings or cloud sync) without clobbering in-editor saves.
+  useEffect(() => {
+    const prev = prevExternalTranscriptRef.current;
+    const currentTranscript = note.transcript ?? null;
+    prevExternalTranscriptRef.current = { noteId: note.id, transcript: currentTranscript };
+    if (isLiveTranscript || prev.noteId !== note.id || prev.transcript === currentTranscript) {
+      return;
+    }
+    if (
+      currentTranscript !== null &&
+      currentTranscript === lastSelfPersistedTranscriptRef.current
+    ) {
+      lastSelfPersistedTranscriptRef.current = null;
+      return;
+    }
+    setDiarizedSegments(null);
+    refreshSpeakerMappings();
+    refreshSpeakerProfiles();
+  }, [isLiveTranscript, note.id, note.transcript, refreshSpeakerMappings, refreshSpeakerProfiles]);
 
   useEffect(() => {
     if (titleRef.current && titleRef.current.textContent !== note.title) {
@@ -771,8 +799,10 @@ export default function NoteEditor({
 
     const enriched = completedDiarization.segments;
     if (enriched.length === 0) return;
+    const serialized = serializeTranscriptSegments(enriched);
+    lastSelfPersistedTranscriptRef.current = serialized;
     setDiarizedSegments(enriched);
-    updateNoteInStore({ ...note, transcript: serializeTranscriptSegments(enriched) });
+    updateNoteInStore({ ...note, transcript: serialized });
     // Diarization moves a live speaker's name to the voice it matched, whose id
     // can differ from the one the name was given to.
     refreshSpeakerMappings();
@@ -880,6 +910,7 @@ export default function NoteEditor({
         setDiarizedSegments(nextSegments);
       }
       const serialized = serializeTranscriptSegments(nextSegments);
+      lastSelfPersistedTranscriptRef.current = serialized;
       const result = await window.electronAPI?.updateNote(note.id, {
         transcript: serialized,
       });
@@ -1038,8 +1069,10 @@ export default function NoteEditor({
       targetSegmentIds: Set<string>,
       rawDisplayName: string,
       email?: string | null,
-      profileId?: number
+      profileId?: number,
+      options?: { recordSummaryRename?: boolean }
     ) => {
+      const shouldRecordSummaryRename = options?.recordSummaryRename !== false;
       if (!targetSegmentIds.size || isLiveTranscript) return;
       markNoteEdited(note.id);
       const hasOtherRecorders = displaySegments.some((segment) => segment.recorderName);
@@ -1080,7 +1113,9 @@ export default function NoteEditor({
           email,
           profileId
         );
-        recordSummarySpeakerRename(previousLabel, displayName, email, speakerId);
+        if (shouldRecordSummaryRename) {
+          recordSummarySpeakerRename(previousLabel, displayName, email, speakerId);
+        }
       }
 
       const fullySelectedSet = new Set(fullySelectedClusters);
@@ -1150,17 +1185,21 @@ export default function NoteEditor({
       profileId?: number
     ) => {
       if (isLiveTranscript) {
-        const ids = entry.speakerIds.length > 0 ? entry.speakerIds : [entry.speakerId];
+        const ids = entry.speakerIds.filter((id) => Boolean(id) && !isSyntheticSpeakerId(id));
         for (const id of ids) {
-          if (!id) continue;
           await handleMapSpeaker(id, displayName, email, profileId, entry.recorderName);
         }
         return;
       }
       if (entry.segmentIds.length === 0) return;
       const targetIds = new Set(entry.segmentIds);
-      await assignSegmentsSpeaker(targetIds, displayName, email, profileId);
-      recordSummarySpeakerRename(entry.displayName, displayName, email, entry.key);
+      await assignSegmentsSpeaker(targetIds, displayName, email, profileId, {
+        recordSummaryRename: false,
+      });
+      const canonicalSpeakerKey =
+        entry.speakerIds.find((id) => !isSyntheticSpeakerId(id)) ??
+        (!isSyntheticSpeakerId(entry.speakerId) ? entry.speakerId : entry.key);
+      recordSummarySpeakerRename(entry.displayName, displayName, email, canonicalSpeakerKey);
     },
     [assignSegmentsSpeaker, handleMapSpeaker, isLiveTranscript, recordSummarySpeakerRename]
   );

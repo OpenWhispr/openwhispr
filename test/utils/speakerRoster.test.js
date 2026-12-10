@@ -319,3 +319,66 @@ test("queueSpeakerRename preserves two-speaker swaps when speakerKey differs and
   assert.equal(unlabeled.entries[0].speakerId, "unassigned_system");
   assert.deepEqual(unlabeled.entries[0].segmentIds, ["u1"]);
 });
+
+test("summary sync matches proper names case-sensitively and numbered placeholders case-insensitively, and excludes synthetic merge targets", async () => {
+  const {
+    extractMeetingSpeakerRoster,
+    getSpeakerMergeTargets,
+    isSyntheticSpeakerId,
+    queueSpeakerRename,
+    replaceSpeakerNameInSummary,
+    summaryMentionsSpeaker,
+  } = await loadRosterUtils();
+
+  // Proper names ("Will", "May") stay case-sensitive in both detector and replacer.
+  assert.equal(summaryMentionsSpeaker("We will review in may.", "Will"), false);
+  assert.equal(summaryMentionsSpeaker("Will will review in May.", "Will"), true);
+  const properResult = replaceSpeakerNameInSummary("Will will review with May in may.", [
+    { from: "Will", to: "William" },
+    { from: "May", to: "Maya" },
+  ]);
+  assert.equal(properResult.content, "William will review with Maya in may.");
+  assert.equal(properResult.replacedCount, 2);
+
+  // Numbered placeholders match case-insensitively in both detector and replacer.
+  assert.equal(summaryMentionsSpeaker("Action item for speaker 1.", "Speaker 1"), true);
+  const placeholderResult = replaceSpeakerNameInSummary("Action item for speaker 1.", [
+    { from: "Speaker 1", to: "Alice" },
+  ]);
+  assert.equal(placeholderResult.content, "Action item for Alice.");
+
+  // Chained renames using canonical speakerId collapse cleanly to the original label.
+  let chained = queueSpeakerRename([], "Speaker 1", "Alice", null, "speaker_0");
+  chained = queueSpeakerRename(chained, "Alice", "Alice Smith", "alice@acme.com", "speaker_0");
+  assert.equal(chained.length, 1);
+  assert.deepEqual(chained[0], {
+    from: "Speaker 1",
+    to: "Alice Smith",
+    email: "alice@acme.com",
+    speakerKey: "speaker_0",
+  });
+
+  // Synthetic unassigned_* buckets must never appear as merge targets.
+  assert.equal(isSyntheticSpeakerId("unassigned_system"), true);
+  assert.equal(isSyntheticSpeakerId("speaker_0"), false);
+  const roster = extractMeetingSpeakerRoster({
+    segments: [
+      { id: "s1", text: "Hello", source: "system", speaker: "speaker_0", timestamp: 1 },
+      { id: "s2", text: "Late line", source: "system", timestamp: 2 },
+    ],
+    youLabel: "You",
+    recorderLabel: "You",
+    formatSpeakerNumber: (n) => `Speaker ${n}`,
+  });
+  const targetsForSpeaker0 = getSpeakerMergeTargets(roster.entries, "speaker_0", "system");
+  assert.deepEqual(targetsForSpeaker0, []);
+  const targetsForUnassigned = getSpeakerMergeTargets(
+    roster.entries,
+    "unassigned_system",
+    "system"
+  );
+  assert.deepEqual(
+    targetsForUnassigned.map((t) => t.speakerId),
+    ["speaker_0"]
+  );
+});
