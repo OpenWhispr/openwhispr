@@ -10,7 +10,7 @@ const final = {
 };
 
 test("shadow retains the current policy while comparing both supported-score cutoffs", async () => {
-  const { evaluateOrukeetLanguageRouting: run } = await load();
+  const { evaluateHostedSttLanguageRouting: run } = await load();
   const result = run({ language: "auto", final, mode: "shadow" });
   assert.equal(result.fallback, false);
   assert.equal(result.comparison.legacyFallback, false);
@@ -20,7 +20,7 @@ test("shadow retains the current policy while comparing both supported-score cut
 });
 
 test("only explicit modes enable group-score fallback", async () => {
-  const { evaluateOrukeetLanguageRouting: run } = await load();
+  const { evaluateHostedSttLanguageRouting: run } = await load();
   for (const mode of [undefined, null, "off", "", "enabled", true, { mode: "supported-0.30" }]) {
     assert.deepEqual(run({ language: "auto", final, mode }), { fallback: false, comparison: null });
   }
@@ -29,7 +29,7 @@ test("only explicit modes enable group-score fallback", async () => {
 });
 
 test("exact boundaries, zero, one and separate cutoffs retain their meaning", async () => {
-  const { evaluateOrukeetLanguageRouting: run } = await load();
+  const { evaluateHostedSttLanguageRouting: run } = await load();
   for (const [score, a, b] of [
     [0, true, true],
     [0.1, true, true],
@@ -50,7 +50,7 @@ test("exact boundaries, zero, one and separate cutoffs retain their meaning", as
 });
 
 test("group evidence can override an uncertain supported top label or absent top label", async () => {
-  const { evaluateOrukeetLanguageRouting: run } = await load();
+  const { evaluateHostedSttLanguageRouting: run } = await load();
   for (const language of ["en", null])
     assert.equal(
       run({
@@ -62,7 +62,7 @@ test("group evidence can override an uncertain supported top label or absent top
 });
 
 test("explicit user languages always preserve existing routing", async () => {
-  const { evaluateOrukeetLanguageRouting: run } = await load();
+  const { evaluateHostedSttLanguageRouting: run } = await load();
   for (const language of ["en", "en-US", "hi"]) {
     const r = run({ language, final, mode: "supported-0.30" });
     assert.equal(r.fallback, false);
@@ -71,7 +71,7 @@ test("explicit user languages always preserve existing routing", async () => {
 });
 
 test("short, invalid or absent evidence retains the old decision", async () => {
-  const { evaluateOrukeetLanguageRouting: run, shouldRetranscribeOrukeetLanguage: legacy } =
+  const { evaluateHostedSttLanguageRouting: run, shouldRetranscribeHostedSttLanguage: legacy } =
     await load();
   const cases = [null, undefined, { ...final, success: false }];
   for (const languageAudioSeconds of [undefined, null, NaN, Infinity, -1, 0, 3, 5.999])
@@ -86,13 +86,13 @@ test("short, invalid or absent evidence retains the old decision", async () => {
 });
 
 test("rolling back to off immediately restores the current decision", async () => {
-  const { evaluateOrukeetLanguageRouting: run } = await load();
+  const { evaluateHostedSttLanguageRouting: run } = await load();
   assert.equal(run({ final, mode: "supported-0.30" }).fallback, true);
   assert.deepEqual(run({ final, mode: "off" }), { fallback: false, comparison: null });
 });
 
 test("comparison logs contain only the allowlisted metadata, including on malformed input", async () => {
-  const { evaluateOrukeetLanguageRouting: run } = await load();
+  const { evaluateHostedSttLanguageRouting: run } = await load();
   const r = run({
     language: "auto",
     mode: "shadow",
@@ -141,7 +141,7 @@ test("comparison logs contain only the allowlisted metadata, including on malfor
 });
 
 test("supported-score modes never remove a legacy unsupported-language fallback", async () => {
-  const { evaluateOrukeetLanguageRouting: run } = await load();
+  const { evaluateHostedSttLanguageRouting: run } = await load();
   for (const mode of ["supported-0.30", "supported-0.10", "shadow"]) {
     const result = run({
       language: "auto",
@@ -155,7 +155,7 @@ test("supported-score modes never remove a legacy unsupported-language fallback"
 });
 
 test("top-score comparator never labels a supported top language unsupported", async () => {
-  const { evaluateOrukeetLanguageRouting: run } = await load();
+  const { evaluateHostedSttLanguageRouting: run } = await load();
   const result = run({
     final: { ...final, language: "en", languageConfidence: 0.9 },
     mode: "shadow",

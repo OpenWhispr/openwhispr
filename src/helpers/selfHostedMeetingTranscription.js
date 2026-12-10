@@ -47,7 +47,7 @@ const ERROR_CONTEXT = { provider: SELF_HOSTED_NAME, selfHosted: true, surface: "
  * Resolves the batch route for a self-hosted meeting, or throws a coded error
  * with a message key the meeting start failure can show. Passes only the
  * meeting's own server settings so the route never takes the custom key (only
- * Orukeet's route does) and never falls through to a hosted provider.
+ * Hosted STT's route does) and never falls through to a hosted provider.
  * @param {(input: object) => any} resolveTranscriptionRoute transcriptionRoute.ts's resolver
  * @param {{ baseUrl?: string, model?: string, language?: string | null }} [options]
  */

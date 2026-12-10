@@ -1,6 +1,6 @@
-# Orukeet streaming language metadata
+# Hosted STT streaming language metadata
 
-Orukeet's optional audio-language detector runs independently while audio is arriving. It emits advisory `language` events after the first three seconds of audio and updates the estimate after six seconds. A `final` message carries the latest completed estimate:
+Hosted STT's optional audio-language detector runs independently while audio is arriving. It emits advisory `language` events after the first three seconds of audio and updates the estimate after six seconds. A `final` message carries the latest completed estimate:
 
 ```json
 {
@@ -21,7 +21,7 @@ The gateway does not wait for language detection before returning a transcript. 
 
 The desktop adapter preserves the optional final metadata as `language`, `languageConfidence`, `languageSupportedScore`, and `languageAudioSeconds` in `dictationRealtimeFinalize()`. The renderer can subscribe to `onDictationRealtimeLanguage(callback)`; like other preload subscriptions, it returns an unsubscribe function. Hints never trigger a transcript or paste. The final estimate is authoritative for that recording. Routing policy remains with the caller; receiving metadata does not itself switch providers.
 
-Orukeet supports these 25 language codes:
+Hosted STT supports these 25 language codes:
 
 `bg cs da de el en es et fi fr hr hu it lt lv mt nl pl pt ro ru sk sl sv uk`
 
@@ -67,7 +67,7 @@ For the expanded panel's three-second windows (325 unsupported and 625 supported
 
 The six-second group cutoffs produce too many false fallbacks at three seconds. The implementation leaves that window on the existing rule.
 
-The new routing policy is off by default. The authenticated `/api/stt-config` response can set `orukeetLanguageRouting` for a test cohort:
+The new routing policy is off by default. The authenticated `/api/stt-config` response can set `hostedSttLanguageRouting` (wire alias `orukeetLanguageRouting`) for a test cohort:
 
 | Value                            | Behavior                                             |
 | -------------------------------- | ---------------------------------------------------- |
@@ -76,13 +76,13 @@ The new routing policy is off by default. The authenticated `/api/stt-config` re
 | `"supported-0.30"`               | Existing rule OR supported total ≤0.30 when eligible |
 | `"supported-0.10"`               | Existing rule OR supported total ≤0.10 when eligible |
 
-Eligibility requires Auto language, a valid final supported score, and `languageAudioSeconds >= 6`. Explicit language choices and BYOK behavior stay unchanged. Missing scores or shorter analyzed windows use the existing rule. The retained recording and existing Cloud fallback handle the actual re-transcription; failure never pastes the rejected Orukeet transcript or performs cleanup twice.
+Eligibility requires Auto language, a valid final supported score, and `languageAudioSeconds >= 6`. Explicit language choices and BYOK behavior stay unchanged. Missing scores or shorter analyzed windows use the existing rule. The retained recording and existing Cloud fallback handle the actual re-transcription; failure never pastes the rejected Hosted STT transcript or performs cleanup twice.
 
 A recording lasting six seconds does not guarantee a completed six-second detector pass. For example, a paced 6.1-second recording finalized with the three-second estimate during validation. Never substitute recording duration for `languageAudioSeconds`, or wait for detection to complete before finalizing.
 
 ### Session compatibility
 
-The desktop declares the `orukeet-language-routing` capability. The backend only returns a preview URL or language-routing flag to clients carrying that capability; older clients keep their production URL and normal streaming behavior. The adapter accepts only exact approved HTTPS/WSS URL pairs, including `/preview/language-routing` on `https://orukeet.gizmovoice.ai` or `https://orukeet.openwhispr.com`; lookalike hosts, arbitrary paths and query parameters are rejected. Session credentials stay in the main process. Operator setup and direct replay instructions are in the private deployment handoff.
+The desktop declares the `orukeet-language-routing` capability. The backend only returns a preview URL or language-routing flag to clients carrying that capability; older clients keep their production URL and normal streaming behavior. The adapter accepts only exact approved HTTPS/WSS URL pairs, including `/preview/language-routing` on `https://orukeet.gizmovoice.ai`, `https://orukeet.openwhispr.com` or `https://inference.gizmovoice.ai`; lookalike hosts, arbitrary paths and query parameters are rejected. Session credentials stay in the main process. Operator setup and direct replay instructions are in the private deployment handoff.
 
 ### Comparison logs and validation
 
@@ -91,15 +91,15 @@ Opt-in managed dictations carry `orukeetLanguageRouting` on the existing authent
 Export comparison events as JSONL and run:
 
 ```sh
-node scripts/summarize-orukeet-language-routing.cjs comparison-events.jsonl
+node scripts/summarize-hosted-stt-language-routing.cjs comparison-events.jsonl
 ```
 
-The script accepts exported server records with `metadata.orukeetLanguageRouting`, records with `meta`, or the comparison object itself. It reports eligible counts and disagreements. Accuracy needs a reference: a reviewer may add `expectedSupported: true` or `false` to the outer JSON object after checking the actual recording/language. Without reference labels, the script does not calculate a false-fallback rate or recall from the detector's own guess. Do not include recordings or transcripts in the exported comparison file.
+The script accepts exported server records with `metadata.hostedSttLanguageRouting` (or legacy `metadata.orukeetLanguageRouting`), records with `meta`, or the comparison object itself. It reports eligible counts and disagreements. Accuracy needs a reference: a reviewer may add `expectedSupported: true` or `false` to the outer JSON object after checking the actual recording/language. Without reference labels, the script does not calculate a false-fallback rate or recall from the detector's own guess. Do not include recordings or transcripts in the exported comparison file.
 
 Start with `shadow` for internal testers and collect real dictation, including the reported failure, noise, short recordings and language switching. Review cases where the rules disagree, and supported-language examples even when they agree. Then choose a cutoff and enable it for the test cohort before expanding it.
 
 ### Rollback
 
-Set `orukeetLanguageRouting` to `"off"` or remove it from `/api/stt-config`, and restore the production URL pair in the session endpoint. While an experiment is enabled, config expires after 30 seconds and refreshes at the next normal config check; restarting the app refreshes it immediately. Normal config retains its existing 15-minute TTL. No client rebuild is needed to roll back this flag.
+Set `hostedSttLanguageRouting` / `orukeetLanguageRouting` to `"off"` or remove it from `/api/stt-config`, and restore the production URL pair in the session endpoint. While an experiment is enabled, config expires after 30 seconds and refreshes at the next normal config check; restarting the app refreshes it immediately. Normal config retains its existing 15-minute TTL. No client rebuild is needed to roll back this flag.
 
 Provider, routing mode and cleanup options are captured at recording start, so a config refresh or rollback never switches an in-progress recording to a different provider. Operator admission and deployment commands live in the private handoff.

@@ -11,7 +11,7 @@ async function issueSession({
   fetchImpl = globalThis.fetch,
 } = {}) {
   if (typeof serviceKey !== "string" || !serviceKey.trim()) {
-    throw new Error("ORUKEET_SERVICE_KEY is required on the backend");
+    throw new Error("HOSTED_STT_SERVICE_KEY is required on the backend");
   }
   // Derive this opaque ID from the authenticated backend user, never desktop input.
   if (
@@ -36,17 +36,17 @@ async function issueSession({
       cache: "no-store",
     });
   } catch {
-    throw new Error("Orukeet session service is unavailable");
+    throw new Error("Hosted STT session service is unavailable");
   }
   if (!response.ok) {
     // Do not propagate upstream response bodies, request headers or tokens.
-    throw new Error(`Orukeet session request failed (HTTP ${response.status})`);
+    throw new Error(`Hosted STT session request failed (HTTP ${response.status})`);
   }
   let data;
   try {
     data = await response.json();
   } catch {
-    throw new Error("Invalid Orukeet session response");
+    throw new Error("Invalid Hosted STT session response");
   }
   if (
     typeof data?.token !== "string" ||
@@ -56,7 +56,7 @@ async function issueSession({
     data.protocol !== "orukeet.pcm.v1" ||
     (accountId !== undefined && data.account_limits !== true)
   ) {
-    throw new Error("Invalid Orukeet session response");
+    throw new Error("Invalid Hosted STT session response");
   }
   return {
     baseUrl: BASE_URL,

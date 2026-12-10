@@ -42,9 +42,9 @@ export function isTranscriptionPolicyRefusal(error) {
   return typeof error?.code === "string" && /^(DEVICE_)?POLICY_/.test(error.code);
 }
 
-// Orukeet over OpenWhispr Cloud sessions, as opposed to a self-hosted server.
-export function isManagedOrukeetStream({ providerName, cloudTranscriptionMode }) {
-  return providerName === "orukeet" && cloudTranscriptionMode === "openwhispr";
+// Hosted STT over OpenWhispr Cloud sessions, as opposed to a self-hosted server.
+export function isManagedHostedSttStream({ providerName, cloudTranscriptionMode }) {
+  return providerName === "hosted-stt" && cloudTranscriptionMode === "openwhispr";
 }
 
 // AssemblyAI with the user's own key, whose opening audio waits in the renderer.
@@ -74,7 +74,7 @@ export function holdsAudioUntilConnected({
 }) {
   return (
     providerName === "sarvam" ||
-    isManagedOrukeetStream({ providerName, cloudTranscriptionMode }) ||
+    isManagedHostedSttStream({ providerName, cloudTranscriptionMode }) ||
     isByokOpenAiLiveStream({ providerName, cloudTranscriptionMode, cloudTranscriptionModel })
   );
 }
@@ -89,7 +89,7 @@ export function resolveStreamingStartFallback({ providerName, cloudTranscription
     // A missing or refused key, or a spent budget, would fail the batch upload too.
     return isSarvamAccountFailure(result) ? null : "session_unavailable";
   }
-  if (!isManagedOrukeetStream({ providerName, cloudTranscriptionMode })) return null;
+  if (!isManagedHostedSttStream({ providerName, cloudTranscriptionMode })) return null;
   if (result.code === "FEATURE_NOT_ENABLED") return "feature_disabled";
   if (result.code === "RATE_LIMITED") return "rate_limited";
   return "session_unavailable";

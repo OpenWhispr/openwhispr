@@ -2,16 +2,16 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { once } = require("node:events");
 const { WebSocket, WebSocketServer } = require("ws");
-const { OrukeetStreaming } = require("../../src/helpers/orukeetStreaming");
+const { HostedSttStreaming } = require("../../src/helpers/hostedSttStreaming");
 const {
-  connectManagedOrukeet,
-  ORUKEET_BASE_URL,
+  connectHostedSttSession,
+  HOSTED_STT_BASE_URL,
   validateSession,
-} = require("../../src/helpers/orukeetCloudSession");
+} = require("../../src/helpers/hostedSttSession");
 const { withPolicyRequestHeaders } = require("../../src/helpers/policyRequestHeaders");
 
 const session = () => ({
-  baseUrl: ORUKEET_BASE_URL,
+  baseUrl: HOSTED_STT_BASE_URL,
   websocketUrl: "wss://orukeet.gizmovoice.ai/v1/audio/transcriptions/stream",
   clientToken: "test.single-use.token",
   protocol: "orukeet.pcm.v1",
@@ -64,7 +64,7 @@ async function fixture(t, fetchImpl) {
         socket.send(JSON.stringify({ type: "final", text: "Full recording." }));
     });
   });
-  const streaming = new OrukeetStreaming({
+  const streaming = new HostedSttStreaming({
     timeoutMs: 500,
     createSocket(url, options, protocols) {
       sockets.push(url);
@@ -107,7 +107,7 @@ async function fixture(t, fetchImpl) {
 test("managed auth and token handshake preserve PCM captured during session setup", async (t) => {
   const f = await fixture(t);
   f.streaming.sendAudio(Buffer.from([1, 0]));
-  await connectManagedOrukeet(f.options);
+  await connectHostedSttSession(f.options);
   f.streaming.sendAudio(Buffer.from([2, 0]));
   assert.equal((await f.streaming.finalize()).text, "Full recording.");
   assert.deepEqual(f.seen, [Buffer.from([1, 0]), Buffer.from([2, 0]), { type: "commit" }]);
@@ -119,7 +119,7 @@ test("signed out users never request a session or open a socket", async (t) => {
     calls++;
   });
   f.tokenStore.change(null);
-  await assert.rejects(connectManagedOrukeet(f.options), { code: "AUTH_CONTEXT_UNVALIDATED" });
+  await assert.rejects(connectHostedSttSession(f.options), { code: "AUTH_CONTEXT_UNVALIDATED" });
   assert.equal(calls, 0);
   assert.equal(f.sockets.length, 0);
 });
@@ -135,7 +135,7 @@ for (const [status, code] of [
     const f = await fixture(t, async () =>
       Response.json({ error: "Denied", code, data: { minAppVersion: "2.0.0" } }, { status })
     );
-    await assert.rejects(connectManagedOrukeet(f.options), { code, status });
+    await assert.rejects(connectHostedSttSession(f.options), { code, status });
     assert.equal(f.sockets.length, 0);
   });
 }
@@ -151,7 +151,7 @@ test("a language exclusion keeps FEATURE_NOT_ENABLED for the batch fallback", as
       { status: 403 }
     )
   );
-  await assert.rejects(connectManagedOrukeet(f.options), {
+  await assert.rejects(connectHostedSttSession(f.options), {
     code: "FEATURE_NOT_ENABLED",
     status: 403,
   });
@@ -165,7 +165,7 @@ test("the weekly word quota surfaces as LIMIT_REACHED with its usage, not the mi
       { status: 429 }
     )
   );
-  await assert.rejects(connectManagedOrukeet(f.options), {
+  await assert.rejects(connectHostedSttSession(f.options), {
     code: "LIMIT_REACHED",
     status: 429,
     message: "Weekly word limit reached",
@@ -184,7 +184,7 @@ for (const cancellation of ["logout", "cancel"]) {
           release = resolve;
         })
     );
-    const pending = connectManagedOrukeet(f.options);
+    const pending = connectHostedSttSession(f.options);
     const rejected = assert.rejects(pending, /context changed|cancelled/i);
     if (cancellation === "logout") f.tokenStore.change(null);
     else await f.streaming.disconnect();
@@ -196,7 +196,7 @@ for (const cancellation of ["logout", "cancel"]) {
 
 test("account switch closes an established managed socket without commit", async (t) => {
   const f = await fixture(t);
-  await connectManagedOrukeet(f.options);
+  await connectHostedSttSession(f.options);
   f.streaming.sendAudio(Buffer.alloc(640));
   f.tokenStore.change("account-b");
   await assert.rejects(f.streaming.finalize(), { code: "AUTH_CONTEXT_CHANGED" });
@@ -220,7 +220,7 @@ test("session schema pins destination and rejects malformed or reusable credenti
   ])
     assert.throws(() => validateSession({ ...session(), ...update }), /Invalid/);
   assert.deepEqual(validateSession(session()), {
-    baseUrl: ORUKEET_BASE_URL,
+    baseUrl: HOSTED_STT_BASE_URL,
     clientToken: session().clientToken,
   });
 });
@@ -229,12 +229,12 @@ test("invalid backend destination is rejected before any WebSocket is constructe
   const f = await fixture(t, async () =>
     Response.json({ ...session(), baseUrl: "https://attacker.test" })
   );
-  await assert.rejects(connectManagedOrukeet(f.options), /Invalid Orukeet cloud session/);
+  await assert.rejects(connectHostedSttSession(f.options), /Invalid Hosted STT cloud session/);
   assert.equal(f.sockets.length, 0);
 });
 
 test("only the exact authenticated language-preview route can opt into preview sessions", () => {
-  const baseUrl = ORUKEET_BASE_URL + "/preview/language-routing";
+  const baseUrl = HOSTED_STT_BASE_URL + "/preview/language-routing";
   const candidate = {
     ...session(),
     baseUrl,
@@ -246,14 +246,14 @@ test("only the exact authenticated language-preview route can opt into preview s
     { ...session(), websocketUrl: candidate.websocketUrl },
     { ...candidate, baseUrl: baseUrl + "/" },
     { ...candidate, baseUrl: baseUrl + "?token=secret" },
-    { ...candidate, baseUrl: ORUKEET_BASE_URL + "/preview/other" },
+    { ...candidate, baseUrl: HOSTED_STT_BASE_URL + "/preview/other" },
     { ...candidate, websocketUrl: candidate.websocketUrl + "?token=secret" },
     {
       ...candidate,
       baseUrl: "https://orukeet.gizmovoice.ai.attacker.test/preview/language-routing",
     },
   ])
-    assert.throws(() => validateSession(altered), /Invalid Orukeet cloud session/);
+    assert.throws(() => validateSession(altered), /Invalid Hosted STT cloud session/);
 });
 
 test("consistent language preview lookalike is rejected", () => {
@@ -265,6 +265,6 @@ test("consistent language preview lookalike is rejected", () => {
         baseUrl,
         websocketUrl: `${baseUrl.replace("https:", "wss:")}/v1/audio/transcriptions/stream`,
       }),
-    /Invalid Orukeet cloud session/
+    /Invalid Hosted STT cloud session/
   );
 });

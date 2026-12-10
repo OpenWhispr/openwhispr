@@ -13,7 +13,7 @@ const originalLoad = Module._load;
 // Only Electron, account state and the remote authorization response are stubbed.
 const handlers = new Map();
 const broadcasts = [];
-const userDataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "orukeet-dictation-ipc-"));
+const userDataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "hosted-stt-dictation-ipc-"));
 let tokenState = { token: "account-a", generation: 1 };
 const tokenListeners = new Set();
 let backendResponse = async () => Response.json(cloudSession);
@@ -28,8 +28,8 @@ const cloudSession = {
 };
 const { once, EventEmitter } = require("node:events");
 const { WebSocket, WebSocketServer } = require("ws");
-const orukeetStreamingModule = require("../../src/helpers/orukeetStreaming");
-const { OrukeetStreaming, MANAGED_STREAM_OPTIONS } = orukeetStreamingModule;
+const hostedSttStreamingModule = require("../../src/helpers/hostedSttStreaming");
+const { HostedSttStreaming, MANAGED_STREAM_OPTIONS } = hostedSttStreamingModule;
 const AgentStreamRequestRegistry = require("../../src/helpers/agentStreamRequestRegistry");
 let server,
   target,
@@ -47,6 +47,7 @@ const backendFetch = async (url, options) => {
     [
       "https://api.openwhispr.test/api/stt/orukeet/session",
       "https://api.openwhispr.test/api/stt/orukeet/pipeline-session",
+      "https://api.openwhispr.test/api/stt-config",
       "https://api.openwhispr.test/api/reason",
       "https://api.openwhispr.test/api/streaming-usage",
       "https://api.openwhispr.test/api/transcribe",
@@ -56,7 +57,7 @@ const backendFetch = async (url, options) => {
   return backendResponse(url, options);
 };
 const managedOptions = {
-  provider: "orukeet",
+  provider: "hosted-stt",
   mode: "openwhispr",
   model: "orukeet-v0.1.0",
   baseUrl: "https://untrusted-renderer.test",
@@ -106,10 +107,10 @@ const electronStub = {
 Module._load = function loadWithMocks(request, parent, isMain) {
   if (request === "electron") return electronStub;
   if (parent?.filename === handlersModulePath) {
-    if (request === "./orukeetStreaming")
+    if (request === "./hostedSttStreaming")
       return {
-        ...orukeetStreamingModule,
-        OrukeetStreaming: class extends OrukeetStreaming {
+        ...hostedSttStreamingModule,
+        HostedSttStreaming: class extends HostedSttStreaming {
           constructor(options) {
             super({
               ...options,
@@ -282,12 +283,12 @@ test(
     handlers.get("dictation-realtime-send")(event, Buffer.alloc(640));
     const final = await handlers.get("dictation-realtime-finalize")();
 
-    assert.deepEqual(final, { success: false, error: "Orukeet transcription failed: capacity" });
+    assert.deepEqual(final, { success: false, error: "Hosted STT transcription failed: capacity" });
     assert.equal(streaming.intentionalClose, true, "the refused attempt is closed before fallback");
     assert.equal(streaming.retryTimer, undefined, "no delayed commit can outlive fallback");
     assert.equal(streaming.finalResolve, null);
     assert.deepEqual(messages.slice(messagesBefore), [
-      ["dictation-realtime-error", "Orukeet transcription failed: capacity"],
+      ["dictation-realtime-error", "Hosted STT transcription failed: capacity"],
     ]);
     await closed;
     assert.equal(commitCount - before, 1);
@@ -455,10 +456,15 @@ test("cloud cleanup forwards the detected language to its combined log request",
   };
   await handlers.get("cloud-reason")(event, "raw", {
     purpose: "cleanup",
-    sttProvider: "orukeet",
+    sttProvider: "hosted-stt",
     ...DETECTED,
   });
-  await handlers.get("cloud-reason")(event, "raw", { purpose: "cleanup", sttProvider: "orukeet" });
+  await handlers.get("cloud-reason")(event, "raw", {
+    purpose: "cleanup",
+    sttProvider: "hosted-stt",
+  });
+  assert.equal(requests[0].sttProvider, "orukeet");
+  assert.equal(requests[1].sttProvider, "orukeet");
   assert.deepEqual(
     Object.fromEntries(Object.keys(DETECTED).map((key) => [key, requests[0][key]])),
     DETECTED
@@ -482,13 +488,15 @@ test("streaming usage forwards the detected language", async () => {
     });
   };
   await handlers.get("cloud-streaming-usage")(event, "hello", 4, {
-    sttProvider: "orukeet",
+    sttProvider: "hosted-stt",
     ...DETECTED,
   });
   await handlers.get("cloud-streaming-usage")(event, "hello", 4, {
-    sttProvider: "orukeet",
+    sttProvider: "hosted-stt",
     sttDetectedLanguageStatus: "unknown",
   });
+  assert.equal(requests[0].sttProvider, "orukeet");
+  assert.equal(requests[1].sttProvider, "orukeet");
   assert.deepEqual(
     Object.fromEntries(Object.keys(DETECTED).map((key) => [key, requests[0][key]])),
     DETECTED
@@ -612,7 +620,7 @@ test("after a renderer reload, a warmup never reuses a socket that has already c
   await handlers.get("dictation-realtime-stop")();
 });
 
-test("an idle Orukeet warm socket closes after 60 seconds and start cancels expiry", async () => {
+test("an idle Hosted STT warm socket closes after 60 seconds and start cancels expiry", async () => {
   await handlers.get("dictation-realtime-stop")();
   backendResponse = async () => Response.json(cloudSession);
   await handlers.get("dictation-realtime-warmup")(event, managedOptions);
@@ -687,15 +695,34 @@ test("pipeline options reach minting through IPC warmup and changed options repl
   await handlers.get("dictation-realtime-stop")();
 });
 
+test("get-stt-config normalizes wire provider and experiment keys to hostedStt fields", async () => {
+  backendResponse = async () =>
+    Response.json({
+      success: true,
+      dictation: { mode: "streaming" },
+      streamingProvider: "orukeet",
+      orukeetPipeline: "gemma12",
+      orukeetLanguageRouting: "shadow",
+    });
+  const config = await handlers.get("get-stt-config")(event);
+  assert.deepEqual(config, {
+    success: true,
+    dictation: { mode: "streaming" },
+    streamingProvider: "hosted-stt",
+    hostedSttPipeline: "gemma12",
+    hostedSttLanguageRouting: "shadow",
+  });
+});
+
 test("server telemetry survives streaming usage, fallback upload and cloud cleanup IPC", async () => {
   const metadata = {
-    orukeetLanguageRouting: {
+    hostedSttLanguageRouting: {
       version: 1,
       mode: "shadow",
       supportedScore: 0.02,
       selectedFallback: false,
     },
-    orukeetCleanup: {
+    hostedSttCleanup: {
       status: "complete",
       model: "gemma-4-12b",
       inputTokens: 40,
@@ -716,12 +743,12 @@ test("server telemetry survives streaming usage, fallback upload and cloud clean
   });
   for (const [, body] of bodies.slice(0, 2)) {
     const parsed = JSON.parse(body);
-    assert.deepEqual(parsed.orukeetLanguageRouting, metadata.orukeetLanguageRouting);
-    assert.deepEqual(parsed.orukeetCleanup, metadata.orukeetCleanup);
+    assert.deepEqual(parsed.orukeetLanguageRouting, metadata.hostedSttLanguageRouting);
+    assert.deepEqual(parsed.orukeetCleanup, metadata.hostedSttCleanup);
   }
   const multipart = Buffer.from(bodies[2][1]).toString("latin1");
-  assert.ok(multipart.includes(JSON.stringify(metadata.orukeetLanguageRouting)));
-  assert.ok(multipart.includes(JSON.stringify(metadata.orukeetCleanup)));
+  assert.ok(multipart.includes(JSON.stringify(metadata.hostedSttLanguageRouting)));
+  assert.ok(multipart.includes(JSON.stringify(metadata.hostedSttCleanup)));
   assert.match(multipart, /language_supported_score_low/);
   assert.doesNotMatch(multipart, /\[object Object\]/);
 });

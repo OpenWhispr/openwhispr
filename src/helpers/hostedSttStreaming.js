@@ -1,12 +1,12 @@
 const WebSocket = require("ws");
 const {
-  ORUKEET_MODEL,
-  ORUKEET_PCM_PROTOCOL,
-  ORUKEET_PIPELINE_PROTOCOL,
-  ORUKEET_CLEANUP_MODEL,
-  ORUKEET_CLEANUP_RUNTIME_MODELS,
-  isOrukeetClientToken,
-} = require("./orukeetProtocol");
+  HOSTED_STT_MODEL,
+  HOSTED_STT_PCM_PROTOCOL,
+  HOSTED_STT_PIPELINE_PROTOCOL,
+  HOSTED_STT_CLEANUP_MODEL,
+  HOSTED_STT_CLEANUP_RUNTIME_MODELS,
+  isHostedSttClientToken,
+} = require("./hostedSttProtocol");
 
 const MAX_PENDING_BYTES = 2 * 1024 * 1024;
 // Mono 16 kHz PCM16.
@@ -71,13 +71,13 @@ function streamingUrl(baseUrl) {
   const url = new URL(baseUrl);
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (url.username || url.password || url.search || url.hash) {
-    throw new Error("Use an Orukeet server URL without credentials or query parameters");
+    throw new Error("Use a Hosted STT server URL without credentials or query parameters");
   }
   if (
     !["https:", "wss:"].includes(url.protocol) &&
     !(local && ["http:", "ws:"].includes(url.protocol))
   ) {
-    throw new Error("Orukeet streaming requires HTTPS");
+    throw new Error("Hosted STT streaming requires HTTPS");
   }
   url.protocol = ["https:", "wss:"].includes(url.protocol) ? "wss:" : "ws:";
   url.pathname =
@@ -88,7 +88,7 @@ function streamingUrl(baseUrl) {
 
 // Upload PCM while recording; commit has an explicit final acknowledgement.
 // Credentials stay in the main process and are sent only to the selected host.
-class OrukeetStreaming {
+class HostedSttStreaming {
   constructor({
     createSocket = (url, options, protocols) => new WebSocket(url, protocols, options),
     timeoutMs = 30000,
@@ -106,7 +106,7 @@ class OrukeetStreaming {
     this.pendingAudio = [];
     this.pendingBytes = 0;
     this.audioBytesSent = 0;
-    this.currentModel = ORUKEET_MODEL;
+    this.currentModel = HOSTED_STT_MODEL;
     this.result = null;
     this.finalPromise = null;
     this.intentionalClose = false;
@@ -121,20 +121,20 @@ class OrukeetStreaming {
     apiKey,
     clientToken,
     headers = {},
-    protocol = ORUKEET_PCM_PROTOCOL,
+    protocol = HOSTED_STT_PCM_PROTOCOL,
     requireAccountLimits = false,
   }) {
     if (this.intentionalClose || this.failure || this.ws) {
-      throw new Error("Create a new Orukeet adapter for each recording");
+      throw new Error("Create a new Hosted STT adapter for each recording");
     }
     if (Boolean(apiKey) === Boolean(clientToken)) {
-      throw new Error("Supply exactly one Orukeet service key or client token");
+      throw new Error("Supply exactly one Hosted STT service key or client token");
     }
-    const pipeline = protocol === ORUKEET_PIPELINE_PROTOCOL;
-    if (![ORUKEET_PCM_PROTOCOL, ORUKEET_PIPELINE_PROTOCOL].includes(protocol))
+    const pipeline = protocol === HOSTED_STT_PIPELINE_PROTOCOL;
+    if (![HOSTED_STT_PCM_PROTOCOL, HOSTED_STT_PIPELINE_PROTOCOL].includes(protocol))
       throw new Error("Invalid protocol");
-    if (clientToken && !isOrukeetClientToken(clientToken, pipeline)) {
-      throw new Error("Invalid Orukeet client token");
+    if (clientToken && !isHostedSttClientToken(clientToken, pipeline)) {
+      throw new Error("Invalid Hosted STT client token");
     }
     this.pipeline = pipeline;
     this.requireAccountLimits = requireAccountLimits || pipeline;
@@ -156,7 +156,7 @@ class OrukeetStreaming {
     );
     return new Promise((resolve, reject) => {
       const timer = setTimeout(
-        () => this.fail(new Error("Orukeet connection timed out")),
+        () => this.fail(new Error("Hosted STT connection timed out")),
         this.timeoutMs
       );
       this.connectResolve = () => {
@@ -177,7 +177,7 @@ class OrukeetStreaming {
       this.ws.on("error", (error) => this.fail(error));
       this.ws.on("close", () => {
         if (!this.intentionalClose)
-          this.fail(new Error("Orukeet connection closed before completion"));
+          this.fail(new Error("Hosted STT connection closed before completion"));
         this.isConnected = false;
       });
     });
@@ -186,7 +186,7 @@ class OrukeetStreaming {
   handleMessage(message) {
     if (this.intentionalClose || this.failure) return;
     if (message.type === "ready") {
-      if (this.isConnected) throw new Error("Duplicate Orukeet ready message");
+      if (this.isConnected) throw new Error("Duplicate Hosted STT ready message");
       if (
         message.sample_rate !== 16000 ||
         message.encoding !== "pcm_s16le" ||
@@ -195,10 +195,10 @@ class OrukeetStreaming {
         message.max_seconds <= 0 ||
         message.max_seconds > 600
       ) {
-        throw new Error("Orukeet server does not support mono 16 kHz PCM");
+        throw new Error("Hosted STT server does not support mono 16 kHz PCM");
       }
       if (this.requireAccountLimits && message.account_limits !== true)
-        throw new Error("Orukeet account limits missing");
+        throw new Error("Hosted STT account limits missing");
       if (this.pipeline && (message.pipeline_protocol !== 2 || message.cleanup !== true))
         throw new Error("Invalid pipeline handshake");
       this.maxAudioBytes = message.max_seconds * BYTES_PER_SECOND;
@@ -232,7 +232,7 @@ class OrukeetStreaming {
       // A duplicate or unsolicited final must never result in a second paste.
       if (this.result) return;
       if (!this.finalResolve || typeof message.text !== "string") {
-        throw new Error("Unexpected Orukeet final transcript");
+        throw new Error("Unexpected Hosted STT final transcript");
       }
       if (
         this.pipeline &&
@@ -258,8 +258,8 @@ class OrukeetStreaming {
                 status: message.cleanup_status,
                 ...(message.cleanup_status === "complete" &&
                 message.cleanup_method === "model" &&
-                ORUKEET_CLEANUP_RUNTIME_MODELS.includes(message.cleanup_model)
-                  ? { model: ORUKEET_CLEANUP_MODEL }
+                HOSTED_STT_CLEANUP_RUNTIME_MODELS.includes(message.cleanup_model)
+                  ? { model: HOSTED_STT_CLEANUP_MODEL }
                   : {}),
                 processingMs: finiteMetric(message.cleanup_ms),
                 queueMs: finiteMetric(message.cleanup_queue_ms),
@@ -287,7 +287,7 @@ class OrukeetStreaming {
           if (this.finalResolve) this.sendControl({ type: "commit" });
         }, capacityRetryDelay(message.retry_after_ms));
       } else {
-        this.fail(new Error(message.message || `Orukeet transcription failed: ${message.code}`));
+        this.fail(new Error(message.message || `Hosted STT transcription failed: ${message.code}`));
       }
     }
   }
@@ -318,7 +318,7 @@ class OrukeetStreaming {
         // App Nap), not the server, so the next ping gets a full window.
         if (late) lastHeardAt = now;
         else if (now - lastHeardAt > this.livenessMs) {
-          return this.fail(new Error("Orukeet server stopped responding"));
+          return this.fail(new Error("Hosted STT server stopped responding"));
         }
       }
       this.ws.ping();
@@ -333,7 +333,8 @@ class OrukeetStreaming {
   sendAudio(data) {
     if (this.intentionalClose || this.failure || this.finalPromise) return;
     const buffer = Buffer.from(data);
-    if (buffer.length % 2) return this.fail(new Error("Orukeet requires complete PCM16 samples"));
+    if (buffer.length % 2)
+      return this.fail(new Error("Hosted STT requires complete PCM16 samples"));
     if (this.isConnected) {
       try {
         this.writeAudio(buffer);
@@ -343,7 +344,7 @@ class OrukeetStreaming {
     } else if (this.connecting && this.pendingBytes + buffer.length <= MAX_PENDING_BYTES) {
       this.pendingAudio.push(buffer);
       this.pendingBytes += buffer.length;
-    } else this.fail(new Error("Orukeet audio upload could not keep up"));
+    } else this.fail(new Error("Hosted STT audio upload could not keep up"));
   }
 
   writeAudio(buffer) {
@@ -352,7 +353,7 @@ class OrukeetStreaming {
       this.ws.bufferedAmount + buffer.length > MAX_PENDING_BYTES ||
       this.audioBytesSent + buffer.length > this.maxAudioBytes
     ) {
-      throw new Error("Orukeet recording exceeds the server or upload capacity");
+      throw new Error("Hosted STT recording exceeds the server or upload capacity");
     }
     this.ws.send(buffer);
     this.audioBytesSent += buffer.length;
@@ -361,7 +362,7 @@ class OrukeetStreaming {
   sendControl(message, onSent) {
     try {
       if (!this.isConnected || this.ws.readyState !== WebSocket.OPEN) {
-        throw new Error("Orukeet connection closed before completion");
+        throw new Error("Hosted STT connection closed before completion");
       }
       this.ws.send(JSON.stringify(message), onSent);
     } catch (error) {
@@ -373,14 +374,14 @@ class OrukeetStreaming {
     if (this.failure) return Promise.reject(this.failure);
     if (this.result) return Promise.resolve(this.result);
     if (this.finalPromise) return this.finalPromise;
-    if (!this.isConnected) return Promise.reject(new Error("Orukeet connection is not ready"));
+    if (!this.isConnected) return Promise.reject(new Error("Hosted STT connection is not ready"));
     if (!this.audioBytesSent)
       return Promise.resolve({ text: "", model: this.currentModel, audioBytesSent: 0 });
     this.finalStartedAt = performance.now();
     this.finalPromise = new Promise((resolve, reject) => {
       this.finalResolve = resolve;
       this.finalReject = reject;
-      const timedOut = () => this.fail(new Error("Orukeet final transcript timed out"));
+      const timedOut = () => this.fail(new Error("Hosted STT final transcript timed out"));
       const audioSeconds = this.audioBytesSent / BYTES_PER_SECOND;
       // The commit queues behind audio still uploading, so the scaled deadline
       // starts once it is written; the cap bounds a slow upload.
@@ -418,7 +419,7 @@ class OrukeetStreaming {
 
   fail(error) {
     if (this.failure) return;
-    // The final already completed this recording. Orukeet closes a finished
+    // The final already completed this recording. Hosted STT closes a finished
     // socket when the account holds another warm one, so a later close or
     // error only ends the connection.
     if (this.result) return this.close();
@@ -475,17 +476,17 @@ class OrukeetStreaming {
       model: this.currentModel,
       audioBytesSent: this.audioBytesSent,
     };
-    this.connectReject?.(new Error("Orukeet connection cancelled"));
+    this.connectReject?.(new Error("Hosted STT connection cancelled"));
     this.connectResolve = this.connectReject = null;
     this.close();
-    if (this.finalReject) this.finalReject(new Error("Orukeet recording cancelled"));
+    if (this.finalReject) this.finalReject(new Error("Hosted STT recording cancelled"));
     this.clearFinal();
     return result;
   }
 }
 
 module.exports = {
-  OrukeetStreaming,
+  HostedSttStreaming,
   streamingUrl,
   MANAGED_STREAM_OPTIONS,
   MAX_FINAL_WAIT_MS,

@@ -4,10 +4,10 @@ const { EventEmitter, once } = require("node:events");
 const { Worker } = require("node:worker_threads");
 const { WebSocket, WebSocketServer } = require("ws");
 const {
-  OrukeetStreaming,
+  HostedSttStreaming,
   streamingUrl,
   MANAGED_STREAM_OPTIONS,
-} = require("../../src/helpers/orukeetStreaming");
+} = require("../../src/helpers/hostedSttStreaming");
 
 async function fixture(t, onMessage, { serverOptions, adapterOptions, onConnection } = {}) {
   const server = new WebSocketServer({ port: 0, host: "127.0.0.1", ...serverOptions });
@@ -32,7 +32,7 @@ async function fixture(t, onMessage, { serverOptions, adapterOptions, onConnecti
       onMessage?.(socket, event, seen);
     });
   });
-  const adapter = new OrukeetStreaming({ timeoutMs: 300, ...adapterOptions });
+  const adapter = new HostedSttStreaming({ timeoutMs: 300, ...adapterOptions });
   t.after(async () => {
     await adapter.disconnect();
     for (const socket of server.clients) socket.terminate();
@@ -286,7 +286,7 @@ test("cancelled adapters cannot reconnect", async (t) => {
   const { adapter, options } = await fixture(t);
   adapter.beginConnecting();
   await adapter.disconnect();
-  await assert.rejects(adapter.connect(options), /new Orukeet adapter/);
+  await assert.rejects(adapter.connect(options), /new HostedStt adapter|new Hosted STT adapter/);
 });
 
 test("early finalization cannot discard queued startup audio", async (t) => {
@@ -334,7 +334,7 @@ test("a socket refused before ready rejects connect without raising a stream err
   });
 
   for (const { baseUrl } of [refusedUpgrade, refusedSession]) {
-    const adapter = new OrukeetStreaming({ timeoutMs: 300 });
+    const adapter = new HostedSttStreaming({ timeoutMs: 300 });
     const errors = [];
     adapter.onError = (error) => errors.push(error);
     await assert.rejects(adapter.connect({ baseUrl, apiKey: "test-key" }));
@@ -377,7 +377,7 @@ test("a server closing a completed socket raises no stream error", async (t) => 
 test("a failure while the session token is minted raises no stream error", async () => {
   // Main creates the adapter before minting the managed token, so it is
   // connecting before connect() runs; the failed start reports this failure.
-  const adapter = new OrukeetStreaming({ timeoutMs: 300 });
+  const adapter = new HostedSttStreaming({ timeoutMs: 300 });
   const errors = [];
   adapter.onError = (error) => errors.push(error);
   adapter.beginConnecting();
@@ -385,7 +385,7 @@ test("a failure while the session token is minted raises no stream error", async
 
   await assert.rejects(
     adapter.connect({ baseUrl: "http://127.0.0.1:9", apiKey: "test-key" }),
-    /new Orukeet adapter/
+    /new HostedStt adapter|new Hosted STT adapter/
   );
   assert.deepEqual(errors, []);
 });
@@ -504,7 +504,7 @@ test(
   async (t) => {
     const { worker, options } = await threadedServer(t, 20);
     const livenessMs = 1000;
-    const adapter = new OrukeetStreaming({ timeoutMs: 1000, livenessMs });
+    const adapter = new HostedSttStreaming({ timeoutMs: 1000, livenessMs });
     t.after(() => adapter.disconnect());
     const errors = [];
     adapter.onError = (error) => errors.push(error);
@@ -608,7 +608,7 @@ async function heldSocketAdapter(t, adapterOptions) {
     close: () => {},
     terminate: () => {},
   });
-  const adapter = new OrukeetStreaming({ createSocket: () => socket, ...adapterOptions });
+  const adapter = new HostedSttStreaming({ createSocket: () => socket, ...adapterOptions });
   t.after(() => adapter.disconnect());
   const connected = adapter.connect({ baseUrl: "https://orukeet.test", apiKey: "test-key" });
   socket.emit(

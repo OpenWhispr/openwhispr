@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { issueSession, BASE_URL } = require("../../docs/integrations/orukeet/issue-session.cjs");
+const { issueSession, BASE_URL } = require("../../docs/integrations/hosted-stt/issue-session.cjs");
 const token = "us-west1.test-one-use-token.signature";
 const payload = { token, expires_in: 60, single_use: true, protocol: "orukeet.pcm.v1" };
 
@@ -48,7 +48,7 @@ test("backend binds an opaque account and requires gateway acknowledgement", asy
       accountId: "opaque-user-1234",
       fetchImpl: async () => ({ ok: true, json: async () => payload }),
     }),
-    /Invalid Orukeet session response/
+    /Invalid Hosted STT session response/
   );
 });
 
@@ -73,7 +73,7 @@ test("upstream errors do not disclose credentials or response bodies", async () 
         throw new Error("private request");
       },
     }),
-    /^Error: Orukeet session service is unavailable$/
+    /^Error: Hosted STT session service is unavailable$/
   );
   await assert.rejects(
     issueSession({
@@ -104,7 +104,7 @@ for (const invalid of [
           json: async () => invalid,
         }),
       }),
-      /Invalid Orukeet session response/
+      /Invalid Hosted STT session response/
     );
   });
 }

@@ -20,6 +20,7 @@ const RENDERER_STREAMING_PROVIDERS = [
   "deepgram",
   "assemblyai",
   "openai-realtime",
+  "hosted-stt",
   "gemini",
   "sarvam",
   "corti",
@@ -283,9 +284,9 @@ const METERING_MATRIX = [
     false,
   ],
   [
-    "managed orukeet",
-    { sttConfig: { dictation: { mode: "streaming" }, streamingProvider: "orukeet" } },
-    "orukeet",
+    "managed hosted-stt",
+    { sttConfig: { dictation: { mode: "streaming" }, streamingProvider: "hosted-stt" } },
+    "hosted-stt",
     true,
   ],
   [
@@ -295,7 +296,7 @@ const METERING_MATRIX = [
     true,
   ],
   [
-    "self-hosted orukeet",
+    "self-hosted hosted-stt",
     {
       settings: settingsWith({
         cloudTranscriptionMode: "byok",
@@ -304,7 +305,7 @@ const METERING_MATRIX = [
         cloudTranscriptionBaseUrl: "http://localhost:9000",
       }),
     },
-    "orukeet",
+    "hosted-stt",
     false,
   ],
 ];
@@ -458,7 +459,7 @@ test("closure: every personal meeting provider has a token entry", async () => {
   }
 });
 
-test("Orukeet options mark only a configured Self-Hosted route for custom headers", async () => {
+test("Hosted STT options mark only a configured Self-Hosted route for custom headers", async () => {
   const { buildStreamingSessionOptions } = await loadRouting();
   const settings = {
     cloudTranscriptionMode: "byok",
@@ -468,7 +469,7 @@ test("Orukeet options mark only a configured Self-Hosted route for custom header
   };
   for (const transcriptionMode of ["providers", "self-hosted"]) {
     const options = buildStreamingSessionOptions({
-      providerName: "orukeet",
+      providerName: "hosted-stt",
       settings: { ...settings, transcriptionMode },
       language: "auto",
     });
@@ -479,7 +480,7 @@ test("Orukeet options mark only a configured Self-Hosted route for custom header
     );
   }
   const options = buildStreamingSessionOptions({
-    providerName: "orukeet",
+    providerName: "hosted-stt",
     settings: {
       ...settings,
       transcriptionMode: "self-hosted",
