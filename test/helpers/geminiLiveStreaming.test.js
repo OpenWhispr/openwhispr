@@ -7,6 +7,7 @@ const {
   buildGeminiLiveUrl,
   closeFrameError,
   isAllowedGeminiGatewayUrl,
+  resolveGeminiLiveModel,
   GEMINI_GATEWAY_PROTOCOL,
   MAX_MEETING_COMPLETED_SEGMENTS,
   MAX_WARM_SOCKET_AGE_MS,
@@ -231,6 +232,44 @@ test("setup: a non-Gemini model id never reaches the wire", async () => {
     streaming.buildSetupMessage({ model: "gemini-3.5-transcribe-live" }).setup.model,
     "models/gemini-3.5-transcribe-live"
   );
+  assert.equal(
+    streaming.buildSetupMessage({ mode: "openwhispr", model: "gemini-transcribe-live-1" }).setup
+      .model,
+    "models/gemini-transcribe-live-1"
+  );
+  // Direct ephemeral-token fallback: server-returned resolvedModel overrides stale client model.
+  assert.equal(
+    streaming.buildSetupMessage({
+      mode: "openwhispr",
+      model: "gemini-3.5-transcribe-live",
+      resolvedModel: "gemini-transcribe-live-1",
+    }).setup.model,
+    "models/gemini-transcribe-live-1"
+  );
+  // Batch Gemini IDs and non-Gemini gateway backend IDs never leak into Live setup.model.
+  for (const invalidLiveId of [
+    "gemini-3.5-transcribe",
+    "gemini-transcribe-1",
+    "MAI-Transcribe-2-Streaming",
+  ]) {
+    assert.equal(
+      resolveGeminiLiveModel({ mode: "openwhispr", resolvedModel: invalidLiveId }),
+      "gemini-3.5-transcribe-live"
+    );
+  }
+});
+
+test("managed direct ephemeral token connect sends server-returned gemini-transcribe-live-1 in setup", async () => {
+  await withServer(async ({ streaming, received }) => {
+    await streaming.connect({
+      token: "auth_tokens/ephemeral-live1",
+      mode: "openwhispr",
+      model: "gemini-3.5-transcribe-live",
+      resolvedModel: "gemini-transcribe-live-1",
+    });
+    assert.equal(received[0].setup.model, "models/gemini-transcribe-live-1");
+    assert.equal(streaming.currentModel, "gemini-transcribe-live-1");
+  });
 });
 
 test("audio: cold-start buffering is bounded at three seconds of PCM", async () => {
