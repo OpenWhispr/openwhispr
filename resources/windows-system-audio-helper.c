@@ -59,6 +59,7 @@ static const GUID iidCaptureClient =
 
 static volatile LONG stopping;
 static volatile LONG devicesChanged;
+static volatile LONG defaultChanged;
 static DWORD captureThreadId;
 static volatile LONG writing;
 
@@ -118,7 +119,10 @@ static HRESULT STDMETHODCALLTYPE default_changed(IMMNotificationClient *self, ED
                                                  ERole role, LPCWSTR id)
 {
     (void)role;
-    if (flow == eRender) return device_changed(self, id);
+    if (flow == eRender) {
+        InterlockedExchange(&defaultChanged, TRUE);
+        return device_changed(self, id);
+    }
     return S_OK;
 }
 
@@ -291,13 +295,37 @@ static void remove_endpoint(Endpoint **link)
     close_endpoint(ep);
 }
 
+static HRESULT sync_device(IMMDevice *device, Endpoint **head, BOOL *identified)
+{
+    Endpoint *ep;
+    WCHAR *id = NULL;
+    HRESULT hr = IMMDevice_GetId(device, &id);
+    if (FAILED(hr)) {
+        *identified = FALSE;
+        return hr;
+    }
+    *identified = TRUE;
+    for (ep = *head; ep && wcscmp(ep->id, id) != 0; ep = ep->next) {}
+    if (ep) {
+        ep->seen = TRUE;
+        hr = S_OK;
+    } else {
+        hr = open_endpoint(device, id, head);
+        if (SUCCEEDED(hr)) id = NULL;
+    }
+    CoTaskMemFree(id);
+    return hr;
+}
+
 static HRESULT refresh_endpoints(IMMDeviceEnumerator *enumerator, Endpoint **head, BOOL probe)
 {
+    static const ERole priorityRoles[] = {eCommunications, eConsole, eMultimedia};
     IMMDeviceCollection *collection = NULL;
     Endpoint *ep;
     Endpoint **link;
     UINT count, i;
     BOOL complete = TRUE;
+    BOOL reclaimDefault = !probe && InterlockedExchange(&defaultChanged, FALSE);
     HRESULT lastError = S_OK;
     HRESULT hr = IMMDeviceEnumerator_EnumAudioEndpoints(enumerator, eRender, DEVICE_STATE_ACTIVE,
                                                          &collection);
@@ -309,23 +337,38 @@ static HRESULT refresh_endpoints(IMMDeviceEnumerator *enumerator, Endpoint **hea
     }
 
     for (ep = *head; ep; ep = ep->next) ep->seen = FALSE;
+    /* Open default roles first: multi-pin drivers return AUDCLNT_E_DEVICE_IN_USE
+     * on sibling pins once one pin is open, and collection order is GUID-sorted. */
+    for (i = 0; count > 0 && i < sizeof(priorityRoles) / sizeof(priorityRoles[0]); ++i) {
+        IMMDevice *device = NULL;
+        BOOL identified;
+        if (FAILED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender,
+                                                               priorityRoles[i], &device))) {
+            continue;
+        }
+        hr = sync_device(device, head, &identified);
+        if (hr == AUDCLNT_E_DEVICE_IN_USE && reclaimDefault) {
+            reclaimDefault = FALSE;
+            link = head;
+            while (*link) {
+                if ((*link)->seen) link = &(*link)->next;
+                else remove_endpoint(link);
+            }
+            hr = sync_device(device, head, &identified);
+        }
+        IMMDevice_Release(device);
+        if (FAILED(hr)) lastError = hr;
+        if (probe && *head) {
+            IMMDeviceCollection_Release(collection);
+            return S_OK;
+        }
+    }
     for (i = 0; i < count; ++i) {
         IMMDevice *device = NULL;
-        WCHAR *id = NULL;
+        BOOL identified = FALSE;
         hr = IMMDeviceCollection_Item(collection, i, &device);
-        if (SUCCEEDED(hr)) hr = IMMDevice_GetId(device, &id);
-        if (FAILED(hr)) {
-            complete = FALSE;
-        } else {
-            for (ep = *head; ep && wcscmp(ep->id, id) != 0; ep = ep->next) {}
-            if (ep) {
-                ep->seen = TRUE;
-            } else {
-                hr = open_endpoint(device, id, head);
-                if (SUCCEEDED(hr)) id = NULL;
-            }
-        }
-        CoTaskMemFree(id);
+        if (SUCCEEDED(hr)) hr = sync_device(device, head, &identified);
+        if (!identified) complete = FALSE;
         if (device) IMMDevice_Release(device);
         if (FAILED(hr)) lastError = hr;
         if (probe && *head) {
