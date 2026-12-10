@@ -4974,8 +4974,35 @@
       "externalAttendeesBlocked": "An diesem Meeting nehmen Personen außerhalb Ihrer Organisation teil. Ihre Organisation erlaubt dafür keine Transkription.",
       "externalAttendeesUnverifiable": "OpenWhispr konnte nicht alle Personen auf der Einladung überprüfen. Ihre Organisation erlaubt nur die Transkription interner Meetings.",
       "externalAttendeesStopped": "Die Aufnahme wurde beendet, weil eine Person außerhalb Ihrer Organisation eingeladen ist. Sie können weiter Notizen machen.",
+      "participantNoticeRequired": "Informieren Sie alle, bevor Sie die Aufnahme starten",
+      "participantNoticeRefused": "Ihre Organisation verlangt, dass alle vor der Aufnahme informiert werden. Starten Sie die Aufnahme erneut, um dies zu bestätigen.",
+      "participantNotice": "Ich verwende OpenWhispr, um dieses Meeting zu transkribieren.",
+      "participantNoticeInstructions": "Lesen Sie den Hinweis vor oder senden Sie ihn im Meetingchat. Die Aufnahme startet, sobald Sie alle informiert haben.",
+      "copyParticipantNotice": "Hinweis kopieren",
+      "confirmParticipantNotice": "Ich habe alle informiert",
+      "participantNoticeCopied": "Hinweis kopiert. Fügen Sie ihn in den Meetingchat ein und senden Sie ihn, oder lesen Sie ihn vor. Die Aufnahme startet, sobald Sie alle informiert haben.",
+      "participantNoticeCopiedLimited": "Hinweis kopiert, aber manche Apps können ihn möglicherweise nicht einfügen. Falls das Einfügen nicht klappt, lesen Sie ihn vor. Die Aufnahme startet, sobald Sie alle informiert haben.",
+      "participantNoticeCopyFailed": "Der Hinweis konnte nicht kopiert werden. Lesen Sie ihn stattdessen vor. Die Aufnahme startet, sobald Sie alle informiert haben.",
+      "participantNoticeCopiedLabel": "Kopiert",
+      "retryParticipantNotice": "Erneut versuchen",
+      "participantNoticePosted": "Teilnehmerhinweis im Besprechungschat gepostet",
+      "participantNoticePostedInClient": "Teilnehmerhinweis im {{client}}-Chat gepostet",
+      "participantNoticeReasons": {
+        "permissionDenied": "OpenWhispr konnte nicht automatisch posten, da der Bedienungshilfen-Zugriff nicht erteilt wurde. Erteilen Sie den Zugriff in den Systemeinstellungen oder informieren Sie alle selbst.",
+        "unsupportedPlatform": "Automatische Chat-Hinweise sind auf diesem Gerät noch nicht verfügbar. Informieren Sie alle vor der Aufnahme.",
+        "unsupportedClient": "Automatische Chat-Hinweise sind für diese Besprechungs-App noch nicht verfügbar. Informieren Sie alle vor der Aufnahme.",
+        "noActiveMeeting": "Es wurde kein aktives Zoom- oder Microsoft Teams-Meeting gefunden. Wenn Sie sich persönlich oder in einer anderen App treffen, informieren Sie alle vor der Aufnahme.",
+        "lobbyWaiting": "Sie scheinen sich noch im Wartebereich zu befinden. Treten Sie zuerst dem Meeting bei oder informieren Sie alle, sobald Sie beigetreten sind.",
+        "ambiguousMeeting": "Es ist mehr als ein aktives Besprechungsfenster geöffnet, daher hat OpenWhispr nicht automatisch gepostet.",
+        "chatDisabled": "Der Besprechungschat scheint deaktiviert zu sein, daher konnte OpenWhispr den Hinweis nicht posten.",
+        "privateChatOnly": "Der Besprechungschat ist nicht auf „Alle“ eingestellt, daher hat OpenWhispr den Hinweis nicht gepostet.",
+        "draftPresent": "Sie haben eine ungesendete Nachricht im Besprechungschat, daher hat OpenWhispr sie nicht überschrieben.",
+        "deliveryUncertain": "OpenWhispr konnte nicht bestätigen, ob der Hinweis im Chat gesendet wurde. Prüfen Sie den Chat, bevor Sie ihn erneut senden.",
+        "chatUnavailable": "OpenWhispr konnte den Hinweis nicht automatisch im Besprechungschat posten."
+      },
       "internalAttendeesQuestion": "Gehören alle Personen in diesem Meeting zu Ihrer Organisation?",
       "internalAttendeesConfirm": "Ja, starten",
+      "internalAttendeesContinue": "Ja, weiter",
       "recordingDisabledByOrg": "Die Aufzeichnung von Besprechungen wurde von Ihrer Organisation deaktiviert.",
       "stoppedSarvamKeyChanged": "Die Aufnahme wurde beendet, weil sich der Sarvam-API-Schlüssel geändert hat.",
       "recordingInAnotherNote": "In einer anderen Notiz läuft eine Aufnahme. Beenden Sie sie, bevor Sie hier eine Aufnahme starten.",
@@ -6099,6 +6126,51 @@
         "label": "Cloud",
         "description": "Synchronisiere geräteübergreifend mit deinem API-Key.",
         "proRequired": "Upgrade auf einen kostenpflichtigen Plan, um die CLI im Cloud-Modus zu nutzen."
+      },
+      "pathStatus": {
+        "found": "Im PATH",
+        "notFound": "Nicht im PATH",
+        "refresh": "CLI- und Skill-Status aktualisieren"
+      },
+      "nodeRequirement": "Erfordert Node.js 20 oder neuer. Falls openwhispr nach der Installation nicht gefunden wird, füge deinen globalen npm-bin-Ordner zu PATH hinzu.",
+      "agentSkill": {
+        "label": "Agent-Skill",
+        "skillToggleLabel": "Skill zum Installieren wählen",
+        "skills": {
+          "cli": "CLI-Skill",
+          "api": "API-Skill"
+        },
+        "cliDescription": "Installiere den OpenWhispr-CLI-Skill, damit dein Coding-Agent deine Notizen lokal oder in der Cloud lesen und verwalten kann.",
+        "apiDescription": "Installiere den OpenWhispr-API-Skill für Agents, die die HTTP-REST-API oder den Remote-MCP-Server direkt aufrufen.",
+        "status": {
+          "installed": "Installiert",
+          "updateAvailable": "Update verfügbar",
+          "notInstalled": "Nicht installiert",
+          "symlink": "Über Symlink verwaltet",
+          "invalid": "Nicht unterstützter Pfad"
+        },
+        "install": "Installieren",
+        "update": "Aktualisieren",
+        "remove": "Entfernen",
+        "installAria": "Skill für {{agent}} installieren",
+        "updateAria": "Skill für {{agent}} aktualisieren",
+        "removeAria": "Skill aus {{agent}} entfernen",
+        "loadError": "Agent-Skill-Status konnte nicht geprüft werden.",
+        "retry": "Erneut versuchen",
+        "installedToast": "Skill für {{agent}} installiert",
+        "updatedToast": "Skill für {{agent}} aktualisiert",
+        "removedToast": "Skill aus {{agent}} entfernt",
+        "overwriteTitle": "Vorhandenen Skill für {{agent}} ersetzen?",
+        "overwriteDescription": "In {{path}} wurde eine vorhandene SKILL.md gefunden, die sich von der mitgelieferten Version unterscheidet. Ersetzen?",
+        "overwriteConfirm": "Ersetzen",
+        "errors": {
+          "permission": "Schreiben in den Agent-Skill-Ordner fehlgeschlagen (Zugriff verweigert).",
+          "noSpace": "Skill konnte nicht installiert werden, da die Festplatte voll ist.",
+          "symlink": "Ändern einer symbolisch verknüpften Skill-Datei oder eines Ordners abgelehnt.",
+          "invalidTarget": "Skill konnte nicht geändert werden, da an diesem Pfad keine reguläre Datei liegt.",
+          "unavailable": "Die mitgelieferte Skill-Datei ist in diesem Build nicht verfügbar.",
+          "unknown": "Änderung am Agent-Skill fehlgeschlagen. Bitte erneut versuchen."
+        }
       }
     },
     "plan": {

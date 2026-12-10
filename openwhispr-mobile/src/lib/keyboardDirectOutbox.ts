@@ -44,7 +44,7 @@ interface DirectDictationRecord {
   text?: string | null;
   originalText?: string | null;
   cleanupApplied?: boolean | null;
-  /** "cloud", "parakeet-v2" or "parakeet-v3"; none on records from before Local existed. */
+  /** "cloud", "openwhispr-ribbon-1", "parakeet-v2" or "parakeet-v3"; none on records from before Local existed. */
   engine?: string;
   /** The keyboard's target when the dictation started. */
   translationTarget?: string | null;

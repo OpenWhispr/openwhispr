@@ -4974,8 +4974,35 @@
       "externalAttendeesBlocked": "This meeting includes people outside your organization. Your organization doesn't allow transcribing it.",
       "externalAttendeesUnverifiable": "OpenWhispr couldn’t verify everyone on this invite. Your organization only allows transcription of internal meetings.",
       "externalAttendeesStopped": "Recording stopped because the invite includes someone outside your organization. You can keep taking notes.",
+      "participantNoticeRequired": "Tell everyone before recording",
+      "participantNoticeRefused": "Your organization requires telling everyone before recording. Start recording again to confirm.",
+      "participantNotice": "I’m using OpenWhispr to transcribe this meeting.",
+      "participantNoticeInstructions": "Read this notice aloud or send it in the meeting chat. Recording starts once you’ve told everyone.",
+      "copyParticipantNotice": "Copy notice",
+      "confirmParticipantNotice": "I’ve told everyone",
+      "participantNoticeCopied": "Notice copied. Paste it into the meeting chat and send it, or read it aloud. Recording starts once you’ve told everyone.",
+      "participantNoticeCopiedLimited": "Notice copied, but some apps may not be able to paste it. If pasting doesn’t work, read it aloud. Recording starts once you’ve told everyone.",
+      "participantNoticeCopyFailed": "Couldn’t copy the notice. Read it aloud instead. Recording starts once you’ve told everyone.",
+      "participantNoticeCopiedLabel": "Copied",
+      "retryParticipantNotice": "Try posting again",
+      "participantNoticePosted": "Participant notice posted in meeting chat",
+      "participantNoticePostedInClient": "Participant notice posted in {{client}} chat",
+      "participantNoticeReasons": {
+        "permissionDenied": "OpenWhispr couldn’t post automatically because Accessibility access isn’t granted. Grant Accessibility access in System Settings, or tell everyone yourself.",
+        "unsupportedPlatform": "Automatic chat notices aren’t available on this device yet. Tell everyone before recording.",
+        "unsupportedClient": "Automatic chat notices aren’t available for this meeting app yet. Tell everyone before recording.",
+        "noActiveMeeting": "No active Zoom or Microsoft Teams meeting was found. If you’re meeting in person or in another app, tell everyone before recording.",
+        "lobbyWaiting": "You still appear to be in the meeting lobby. Join the meeting first, or tell everyone once you’re in.",
+        "ambiguousMeeting": "More than one active meeting window is open, so OpenWhispr didn’t post automatically.",
+        "chatDisabled": "Meeting chat appears to be disabled, so OpenWhispr couldn’t post the notice.",
+        "privateChatOnly": "Meeting chat isn’t set to Everyone, so OpenWhispr didn’t post the notice.",
+        "draftPresent": "You have an unsent message in the meeting chat, so OpenWhispr didn’t overwrite it.",
+        "deliveryUncertain": "OpenWhispr couldn’t confirm whether the notice was sent in chat. Check the meeting chat before sending it again.",
+        "chatUnavailable": "OpenWhispr couldn’t post the notice in the meeting chat automatically."
+      },
       "internalAttendeesQuestion": "Is everyone in this meeting from your organization?",
       "internalAttendeesConfirm": "Yes, start",
+      "internalAttendeesContinue": "Yes, continue",
       "recordingDisabledByOrg": "Meeting recording is disabled by your organization.",
       "stoppedSarvamKeyChanged": "Recording stopped because the Sarvam API key changed.",
       "recordingInAnotherNote": "Another note is recording. Stop that recording before starting one here.",
@@ -6099,6 +6126,51 @@
         "label": "Cloud",
         "description": "Sync across machines using your API key.",
         "proRequired": "Upgrade to a paid plan to use the CLI in cloud mode."
+      },
+      "pathStatus": {
+        "found": "On PATH",
+        "notFound": "Not on PATH",
+        "refresh": "Refresh CLI and skill status"
+      },
+      "nodeRequirement": "Requires Node.js 20 or later. If openwhispr is not found after installing, add your npm global bin folder to PATH.",
+      "agentSkill": {
+        "label": "Agent skill",
+        "skillToggleLabel": "Choose skill to install",
+        "skills": {
+          "cli": "CLI skill",
+          "api": "API skill"
+        },
+        "cliDescription": "Install the OpenWhispr CLI skill so your coding agent knows how to read and manage your notes locally or in the cloud.",
+        "apiDescription": "Install the OpenWhispr API skill for agents that call the HTTP REST API or remote MCP server directly.",
+        "status": {
+          "installed": "Installed",
+          "updateAvailable": "Update available",
+          "notInstalled": "Not installed",
+          "symlink": "Managed via symlink",
+          "invalid": "Unsupported path"
+        },
+        "install": "Install",
+        "update": "Update",
+        "remove": "Remove",
+        "installAria": "Install skill for {{agent}}",
+        "updateAria": "Update skill for {{agent}}",
+        "removeAria": "Remove skill from {{agent}}",
+        "loadError": "Couldn't check agent skill status.",
+        "retry": "Retry",
+        "installedToast": "Installed skill for {{agent}}",
+        "updatedToast": "Updated skill for {{agent}}",
+        "removedToast": "Removed skill from {{agent}}",
+        "overwriteTitle": "Replace existing skill for {{agent}}?",
+        "overwriteDescription": "An existing SKILL.md was found in {{path}} that differs from the bundled version. Replace it?",
+        "overwriteConfirm": "Replace",
+        "errors": {
+          "permission": "Couldn't write to the agent skill folder (permission denied).",
+          "noSpace": "Couldn't install the skill because the disk is full.",
+          "symlink": "Refused to modify a symlinked skill file or folder.",
+          "invalidTarget": "Couldn't modify the skill because a non-file entry exists at that path.",
+          "unavailable": "The bundled skill file isn't available in this build.",
+          "unknown": "Couldn't complete the agent skill change. Try again."
+        }
       }
     },
     "plan": {

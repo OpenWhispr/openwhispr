@@ -72,6 +72,52 @@ import type { ChineseScriptTarget } from "../utils/chineseScript";
 
 export type { SharedDictionarySnapshot } from "./sharedDictionary";
 
+export type AgentSkillId = "openwhispr-cli" | "openwhispr-api";
+
+export type AgentSkillAgentId = "claude-code" | "codex" | "opencode" | "pi";
+
+export type AgentSkillInstallState =
+  "not_installed" | "installed" | "outdated" | "symlink" | "invalid";
+
+export interface AgentSkillTargetStatus {
+  state: AgentSkillInstallState;
+  displayPath: string;
+}
+
+export interface AgentSkillAgentStatus {
+  id: AgentSkillAgentId;
+  name: string;
+  statuses: Record<AgentSkillId, AgentSkillTargetStatus>;
+}
+
+export interface AgentSkillsStatusResult {
+  cli: {
+    onPath: boolean;
+    resolvedPath: string | null;
+  };
+  skills: Record<AgentSkillId, { available: boolean }>;
+  agents: AgentSkillAgentStatus[];
+}
+
+export type AgentSkillActionError =
+  | "invalid"
+  | "unauthorized"
+  | "unavailable"
+  | "exists"
+  | "symlink"
+  | "invalidTarget"
+  | "permission"
+  | "noSpace"
+  | "unknown";
+
+export type AgentSkillInstallResult =
+  | { ok: true; status: AgentSkillTargetStatus }
+  | { ok: false; error: AgentSkillActionError; displayPath?: string };
+
+export type AgentSkillRemoveResult =
+  | { ok: true; removed: boolean; status: AgentSkillTargetStatus }
+  | { ok: false; error: AgentSkillActionError };
+
 export type LocalTranscriptionProvider = "whisper" | "nvidia" | "cohere";
 
 export interface MainWindowInputRegion {
@@ -206,6 +252,45 @@ export type TranscriptionErrorCode =
   | null;
 
 export type MeetingPromptVariant = "detected" | "starting" | "underway";
+
+export type ParticipantNoticeMethod = "posted-by-openwhispr" | "told-by-member";
+
+export type ParticipantNoticeFallbackReason =
+  | "permission_denied"
+  | "unsupported_platform"
+  | "unsupported_client"
+  | "no_active_meeting"
+  | "lobby_waiting"
+  | "ambiguous_meeting"
+  | "chat_disabled"
+  | "private_chat_only"
+  | "draft_present"
+  | "delivery_uncertain"
+  | "chat_unavailable";
+
+export type ParticipantNoticePromptAction = "confirm" | "retry" | "cancel";
+
+export interface MeetingParticipantNoticePrompt {
+  sessionId: string;
+  reason: ParticipantNoticeFallbackReason;
+  client: string | null;
+  notice: string;
+}
+
+export interface MeetingParticipantNoticePosted {
+  sessionId: string;
+  client: string | null;
+}
+
+export interface MeetingParticipantNoticeStatus {
+  sessionId: string;
+  phase: "waiting-lobby" | "posting";
+  client: string | null;
+}
+
+export type MeetingRecordingAdmissionResult =
+  | { success: true; notificationMethod?: ParticipantNoticeMethod }
+  | { success: false; code: string };
 
 /** An app holding the microphone, as meeting detection names it. */
 export interface MeetingDetectionApp {
@@ -2243,6 +2328,18 @@ declare global {
         versionId: string
       ) => Promise<{ ok: true } | { ok: false; error: SkillWriteError } | SkillInvalidRequest>;
       onSkillsChanged?: (callback: () => void) => () => void;
+      agentSkillsStatus?: (options?: {
+        refresh?: boolean;
+      }) => Promise<AgentSkillsStatusResult | null>;
+      agentSkillsInstall?: (
+        agentId: AgentSkillAgentId,
+        skillId: AgentSkillId,
+        options?: { overwrite?: boolean }
+      ) => Promise<AgentSkillInstallResult>;
+      agentSkillsRemove?: (
+        agentId: AgentSkillAgentId,
+        skillId: AgentSkillId
+      ) => Promise<AgentSkillRemoveResult>;
       setAutoLearnEnabled?: (enabled: boolean) => void;
       onCorrectionsLearned?: (callback: (words: string[]) => void) => () => void;
       undoLearnedCorrections?: (words: string[]) => Promise<{ success: boolean }>;
@@ -3033,7 +3130,11 @@ declare global {
       getPostMigrationState: () => Promise<{ justMigrated: boolean }>;
       getOAuthProtocolRegistered: () => Promise<boolean>;
       getOAuthProtocol: () => Promise<string>;
-      beginDesktopOAuthSignIn?: () => Promise<{ state: string; expiresAt: number }>;
+      beginDesktopOAuthSignIn?: () => Promise<{
+        state: string;
+        codeChallenge: string;
+        expiresAt: number;
+      }>;
       markBundleMigrated: () => Promise<void>;
       markBundleMigrationDismissed: () => Promise<void>;
       getUpdateStatus: () => Promise<UpdateStatusResult>;
@@ -3485,6 +3586,12 @@ declare global {
       ) => Promise<AuthTokenMutationResult>;
       onAuthTokenStateChanged?: (
         callback: (state: { generation: number; hasToken: boolean }) => void
+      ) => () => void;
+      onBrowserSignInStatus?: (
+        callback: (status: {
+          status: "exchanging" | "failed" | "cancelled";
+          reason?: string;
+        }) => void
       ) => () => void;
 
       // OpenWhispr Cloud API
@@ -4244,7 +4351,8 @@ declare global {
       checkMeetingRecordingStart?: (options: {
         noteId: number | null;
         sessionId: string;
-      }) => Promise<{ success: true } | { success: false; code: string }>;
+        reuseRecentNotice?: boolean;
+      }) => Promise<MeetingRecordingAdmissionResult>;
       releaseMeetingRecordingStart?: (sessionId: string) => void;
       onMeetingRecordingAdmissionRevoked?: (
         callback: (data: {
@@ -4252,9 +4360,26 @@ declare global {
           code:
             | "POLICY_EXTERNAL_ATTENDEES"
             | "POLICY_ATTENDEES_UNVERIFIABLE"
+            | "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED"
             | "AUDIO_OPERATION_CANCELLED";
         }) => void
       ) => () => void;
+      onMeetingParticipantNoticePrompt?: (
+        callback: (prompt: MeetingParticipantNoticePrompt) => void
+      ) => () => void;
+      onMeetingParticipantNoticeDismiss?: (
+        callback: (data: { sessionId: string }) => void
+      ) => () => void;
+      onMeetingParticipantNoticePosted?: (
+        callback: (data: MeetingParticipantNoticePosted) => void
+      ) => () => void;
+      onMeetingParticipantNoticeStatus?: (
+        callback: (data: MeetingParticipantNoticeStatus) => void
+      ) => () => void;
+      answerMeetingParticipantNotice?: (
+        sessionId: string,
+        action: ParticipantNoticePromptAction
+      ) => void;
       /** An OpenWhispr Cloud meeting that just stopped used up the month's meeting hours. */
       onMeetingLimitReached?: (callback: () => void) => () => void;
       isMeetingRecordingDisabled?: () => Promise<boolean>;
@@ -4298,6 +4423,7 @@ declare global {
           type: "partial" | "final" | "retract";
           timestamp?: number;
           endTimestamp?: number;
+          replaceText?: string;
         }) => void
       ) => () => void;
       onMeetingSpeakerIdentified?: (

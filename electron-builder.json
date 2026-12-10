@@ -127,6 +127,7 @@
         "macos-managed-policy",
         "macos-calendar-listener",
         "macos-text-monitor",
+        "macos-meeting-chat",
         "macos-window-bounds",
         "macos-media-remote",
         "MediaRemoteAdapter.framework/**",
@@ -139,6 +140,7 @@
         "windows-mic-listener*",
         "windows-system-audio-helper*",
         "windows-text-monitor*",
+        "windows-meeting-chat*",
         "windows-fast-paste*",
         "all-MiniLM-L6-v2/**/*",
         "diarization-models/**/*",
@@ -155,6 +157,11 @@
     {
       "from": "resources/mediaremote-adapter/LICENSE",
       "to": "bin/mediaremote-adapter.LICENSE"
+    },
+    {
+      "from": "agent-skills",
+      "to": "agent-skills",
+      "filter": ["*/SKILL.md"]
     }
   ],
   "mac": {

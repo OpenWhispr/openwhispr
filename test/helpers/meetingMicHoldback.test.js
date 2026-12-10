@@ -310,7 +310,7 @@ test("isDuplicateMicSegment: bleed evidence without a strict match falls through
   );
 });
 
-test("isDuplicateMicSegment: systemSpeaking-only or no suppression never calls the matcher", () => {
+test("isDuplicateMicSegment: short backchannels with systemSpeaking-only never call the matcher, while multi-word echoed sentences do", () => {
   let calls = 0;
   const matcher = () => ((calls += 1), true);
   assert.equal(
@@ -324,10 +324,49 @@ test("isDuplicateMicSegment: systemSpeaking-only or no suppression never calls t
   );
   assert.equal(
     isDuplicateMicSegment({
+      text: "sounds good",
+      timestamp: 10,
+      suppression: { systemSpeaking: true },
+      hasNearbyTranscriptMatch: matcher,
+    }),
+    false
+  );
+  assert.equal(
+    isDuplicateMicSegment({
       text: "hi",
       timestamp: 10,
       suppression: null,
       hasNearbyTranscriptMatch: matcher,
+    }),
+    false
+  );
+  assert.equal(calls, 0);
+
+  let options = null;
+  assert.equal(
+    isDuplicateMicSegment({
+      text: "we should ship the pricing page on friday",
+      timestamp: 10,
+      suppression: { systemSpeaking: true },
+      hasNearbyTranscriptMatch: (source, text, timestamp, matchOptions) => {
+        options = matchOptions;
+        return matcher();
+      },
+    }),
+    true
+  );
+  assert.equal(calls, 1);
+  assert.deepEqual(options, { unflaggedEcho: true }, "no audio evidence: near-verbatim match only");
+});
+
+test("isDuplicateMicSegment: a mic line clearly louder than the system audio is never matched on text alone", () => {
+  let calls = 0;
+  assert.equal(
+    isDuplicateMicSegment({
+      text: "we should ship the pricing page on friday",
+      timestamp: 10,
+      suppression: { systemSpeaking: true, averageMicToSystemRatio: 1.36 },
+      hasNearbyTranscriptMatch: () => ((calls += 1), true),
     }),
     false
   );
@@ -415,10 +454,10 @@ test("selectRacingMicEntryIndices without a system timestamp evaluates every ris
   assert.deepEqual(indices, [0]);
 });
 
-test("characterization: the backward-scan break stops before an older bleed-flagged entry whose commit time still races (Phase 1 flips break→continue)", () => {
-  // From the 2026-08-17 verification: array is committedAt-ordered, windows are per-candidate.
+test("regression: backward scan continues past a non-bleed entry to retract an older bleed-flagged entry whose commit time still races", () => {
+  // Array is committedAt-ordered, windows are per-candidate.
   const E = micSeg({ hasBleedEvidence: true, timestamp: NOW - 8300, committedAt: NOW - 5300 }); // commit race passes the 6 s window
-  const C = micSeg({ timestamp: NOW - 7500, committedAt: NOW - 4500 }); // non-bleed: fails 4 s on both races, ts < NOW-6000 → break
+  const C = micSeg({ timestamp: NOW - 7500, committedAt: NOW - 4500 }); // non-bleed: fails 4 s on both races
   const indices = selectRacingMicEntryIndices({
     segments: [E, C],
     systemText: "x",
@@ -427,7 +466,41 @@ test("characterization: the backward-scan break stops before an older bleed-flag
     duplicateWindowMs: DUPLICATE_WINDOW,
     retractWindowMs: RETRACT_WINDOW,
   });
-  assert.deepEqual(indices, [], "TODAY: E is never scanned. Phase 1 expects [0].");
+  assert.deepEqual(indices, [0]);
+});
+
+test("selectRacingMicEntryIndices retracts multi-word systemSpeaking mic entries even when raw waveform bleed missed", () => {
+  const echoed = micSeg({
+    text: "we should ship the pricing page on friday",
+    systemSpeaking: true,
+    hasBleedEvidence: false,
+    timestamp: NOW - 2000,
+    committedAt: NOW - 1000,
+  });
+  const shortBackchannel = micSeg({
+    text: "yes totally",
+    systemSpeaking: true,
+    hasBleedEvidence: false,
+    timestamp: NOW - 1500,
+    committedAt: NOW - 900,
+  });
+  const indices = selectRacingMicEntryIndices({
+    segments: [echoed, shortBackchannel],
+    systemText: "we should ship the pricing page on friday",
+    systemTimestamp: NOW,
+    hasNearbyTranscriptMatch: (source, text, timestamp, options) => {
+      assert.equal(options.unflaggedEcho, true);
+      assert.equal(options.relaxed, false);
+      return true;
+    },
+    duplicateWindowMs: DUPLICATE_WINDOW,
+    retractWindowMs: RETRACT_WINDOW,
+  });
+  assert.deepEqual(
+    indices,
+    [0],
+    "retracts the 8-word echoed sentence while keeping the 2-word backchannel"
+  );
 });
 
 test("partitionOverlappingPendingMicFinals splits pending finals by system overlap, preserving order and using relaxed matching for double_talk", () => {
@@ -459,6 +532,41 @@ test("partitionOverlappingPendingMicFinals splits pending finals by system overl
     { text: "a", relaxed: true },
     { text: "b", relaxed: false },
     { text: "c", relaxed: false },
+  ]);
+});
+
+test("partitionOverlappingPendingMicFinals keeps short or loud unflagged systemSpeaking entries and requires unflaggedEcho for multi-word ones", () => {
+  const pending = [
+    entry({ text: "Yeah right", micSuppression: { systemSpeaking: true } }),
+    entry({
+      text: "we should ship the pricing page on friday",
+      micSuppression: { systemSpeaking: true, averageMicToSystemRatio: 1.5 },
+    }),
+    entry({
+      text: "we should ship the pricing page on friday",
+      micSuppression: { systemSpeaking: true },
+    }),
+  ];
+  const seen = [];
+  const { kept, removed } = partitionOverlappingPendingMicFinals({
+    pending,
+    systemText: "we should ship the pricing page on friday",
+    systemTimestamp: NOW,
+    hasNearbyTranscriptMatch: (_source, text, _ts, options) => {
+      seen.push({ text, unflaggedEcho: !!options?.unflaggedEcho });
+      return true;
+    },
+  });
+  assert.deepEqual(
+    kept.map((p) => p.text),
+    ["Yeah right", "we should ship the pricing page on friday"]
+  );
+  assert.deepEqual(
+    removed.map((p) => p.text),
+    ["we should ship the pricing page on friday"]
+  );
+  assert.deepEqual(seen, [
+    { text: "we should ship the pricing page on friday", unflaggedEcho: true },
   ]);
 });
 

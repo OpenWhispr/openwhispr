@@ -14,8 +14,6 @@ function loadEngine() {
     if (request === "electron") {
       return { shell: { openExternal: async (url) => openedUrls.push(url) } };
     }
-    // On Windows the real opener hands web links to explorer.exe, which would
-    // open them in the test machine's browser.
     if (request === "./externalUrlOpener") {
       return { openExternalUrl: async (url) => openedUrls.push(url) };
     }

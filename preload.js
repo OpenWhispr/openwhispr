@@ -272,6 +272,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   clearSkillCloudId: (name) => ipcRenderer.invoke("skills-clear-cloud-id", name),
   broadcastSkillsUpdated: () => ipcRenderer.invoke("skills-broadcast-updated"),
   onSkillsChanged: registerListener("skills-changed", (callback) => () => callback()),
+  agentSkillsStatus: (options) => ipcRenderer.invoke("agent-skills-status", options),
+  agentSkillsInstall: (agentId, skillId, options) =>
+    ipcRenderer.invoke("agent-skills-install", agentId, skillId, options),
+  agentSkillsRemove: (agentId, skillId) =>
+    ipcRenderer.invoke("agent-skills-remove", agentId, skillId),
   setAutoLearnEnabled: (enabled) => ipcRenderer.send("auto-learn-changed", enabled),
   onCorrectionsLearned: registerListener(
     "corrections-learned",
@@ -922,6 +927,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "auth-token-state-changed",
     (callback) => (_event, state) => callback(state)
   ),
+  onBrowserSignInStatus: registerListener(
+    "auth-browser-sign-in-status",
+    (callback) => (_event, status) => callback(status)
+  ),
 
   // OpenWhispr Cloud API
   cloudHealthCheck: () => ipcRenderer.invoke("cloud-health-check"),
@@ -1072,6 +1081,24 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "meeting-recording-admission-revoked",
     (callback) => (_event, data) => callback(data)
   ),
+  onMeetingParticipantNoticePrompt: registerListener(
+    "meeting-participant-notice-prompt",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onMeetingParticipantNoticeDismiss: registerListener(
+    "meeting-participant-notice-dismiss",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onMeetingParticipantNoticePosted: registerListener(
+    "meeting-participant-notice-posted",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onMeetingParticipantNoticeStatus: registerListener(
+    "meeting-participant-notice-status",
+    (callback) => (_event, data) => callback(data)
+  ),
+  answerMeetingParticipantNotice: (sessionId, action) =>
+    ipcRenderer.send("answer-meeting-participant-notice", { sessionId, action }),
   onMeetingLimitReached: registerListener("meeting-limit-reached", (callback) => () => callback()),
   isMeetingRecordingDisabled: () => ipcRenderer.invoke("is-meeting-recording-disabled"),
   meetingRecordingRefused: (details) => ipcRenderer.invoke("meeting-recording-refused", details),

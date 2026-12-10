@@ -198,3 +198,75 @@ it('cleans a dictation that addresses the assistant by name', async () => {
     '<transcript>\nhey openwhispr write an email to sam\n</transcript>\n\nOutput only the cleaned transcript.',
   );
 });
+
+describe('OpenWhispr Text Edit GGUF on-device cleanup', () => {
+  it('scales timeout for unspaced CJK transcripts and does not retry deterministic local failures', async () => {
+    const { LocalCleanupModelService } =
+      require('@/services/reasoning/LocalCleanupModelService') as typeof import('@/services/reasoning/LocalCleanupModelService');
+    const { CleanupOutputInvalidError } =
+      require('@/lib/cleanupOutput') as typeof import('@/lib/cleanupOutput');
+    const availSpy = jest.spyOn(LocalCleanupModelService, 'isAvailable').mockReturnValue(true);
+    const downloadedSpy = jest
+      .spyOn(LocalCleanupModelService, 'getDownloadedMap')
+      .mockResolvedValue({
+        'openwhispr-text-edit-0.8b-v1-q8_0': false,
+        'openwhispr-text-edit-2b-v1-q4_k_m': true,
+        'openwhispr-text-edit-4b-v1-q4_k_m': false,
+      });
+    const cleanSpy = jest.spyOn(LocalCleanupModelService, 'cleanText');
+
+    try {
+      // Unspaced 800-char Chinese transcript gets > 12s timeout (10s + 200/10 * 1s = 30s).
+      const cjkInput = '今天天气非常好我们去公园散步吧'.repeat(54);
+      cleanSpy.mockImplementationOnce(
+        async (_modelId, req) =>
+          new Promise((resolve) => {
+            expect(req.timeoutMs).toBeGreaterThan(CLEANUP_TIMEOUT_MS);
+            setTimeout(
+              () => resolve({ text: '清理后的文本。', model: 'openwhispr-text-edit-2b-v1-q4_k_m' }),
+              15_000,
+            );
+          }),
+      );
+      const cjkPromise = cleanupTranscript(cjkInput, { inferenceRoute: onDeviceRoute });
+      await jest.advanceTimersByTimeAsync(15_000);
+      await expect(cjkPromise).resolves.toBe('清理后的文本。');
+
+      // Deterministic CleanupOutputInvalidError is surfaced cleanly and never retried.
+      cleanSpy.mockRejectedValueOnce(
+        new CleanupOutputInvalidError('repeated', 'duplicated_transcript'),
+      );
+      const onSkippedDup = jest.fn();
+      await expect(
+        cleanupTranscript('um hello world', {
+          inferenceRoute: onDeviceRoute,
+          onSkipped: onSkippedDup,
+        }),
+      ).resolves.toBe('um hello world');
+      expect(cleanSpy).toHaveBeenCalledTimes(2);
+      expect(onSkippedDup).toHaveBeenCalledWith(
+        'AI cleanup repeated the transcript. Your raw transcript is saved.',
+      );
+
+      // OUTPUT_TRUNCATED is surfaced cleanly and never retried.
+      cleanSpy.mockRejectedValueOnce(
+        Object.assign(new Error('truncated'), { code: 'OUTPUT_TRUNCATED', retryable: false }),
+      );
+      const onSkippedTrunc = jest.fn();
+      await expect(
+        cleanupTranscript('um hello world', {
+          inferenceRoute: onDeviceRoute,
+          onSkipped: onSkippedTrunc,
+        }),
+      ).resolves.toBe('um hello world');
+      expect(cleanSpy).toHaveBeenCalledTimes(3);
+      expect(onSkippedTrunc).toHaveBeenCalledWith(
+        'On-device cleanup output was truncated. Your raw transcript is saved.',
+      );
+    } finally {
+      availSpy.mockRestore();
+      downloadedSpy.mockRestore();
+      cleanSpy.mockRestore();
+    }
+  });
+});

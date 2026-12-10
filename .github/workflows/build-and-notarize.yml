@@ -301,8 +301,8 @@ jobs:
           test/helpers/parakeetWsStartup.test.js
 
       - name: Verify the PowerShell zip extraction fallback
-        # Windows PowerShell, so powershell.exe inherits a 5.1 module path, as for the user.
-        shell: powershell
+        # PowerShell 7 sets a 7.x PSModulePath, proving extractZipWindows isolates 5.1 from it.
+        shell: pwsh
         run: >-
           node --import tsx --test --test-name-pattern="PowerShell fallback (extracts|rejects)"
           test/helpers/extractArchive.test.js
@@ -316,7 +316,7 @@ jobs:
           path: resources/bin
           # Native helper sources are in the key so source changes cannot
           # restore stale helper binaries from the cache.
-          key: windows-x64-bin-${{ hashFiles('scripts/download-*.js', 'scripts/lib/download-utils.js', 'src/helpers/*CppRelease.js', 'resources/windows-system-audio-helper.c', 'resources/windows-mic-listener.c') }}
+          key: windows-x64-bin-${{ hashFiles('scripts/download-*.js', 'scripts/lib/download-utils.js', 'src/helpers/*CppRelease.js', 'resources/windows-system-audio-helper.c', 'resources/windows-mic-listener.c', 'resources/windows-meeting-chat.c') }}
           restore-keys: windows-x64-bin-
 
       - name: Download whisper.cpp binaries
@@ -357,6 +357,12 @@ jobs:
         run: |
           if not exist resources\bin mkdir resources\bin
           cl /O2 /nologo resources\windows-mic-listener.c /Fe:resources\bin\windows-mic-listener.exe ole32.lib oleaut32.lib
+
+      - name: Compile windows-system-audio-helper.exe
+        shell: cmd
+        run: |
+          if not exist resources\bin mkdir resources\bin
+          cl /O2 /nologo resources\windows-system-audio-helper.c /Fe:resources\bin\windows-system-audio-helper.exe ole32.lib
 
       - name: Cache Electron & electron-builder
         uses: actions/cache@v4
@@ -447,7 +453,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: resources/bin
-          key: macos-${{ matrix.arch }}-bin-${{ hashFiles('scripts/download-*.js', 'scripts/lib/download-utils.js', 'src/helpers/*CppRelease.js', 'scripts/build-globe-listener.js', 'resources/macos-globe-listener.swift', 'scripts/build-macos-fast-paste.js', 'resources/macos-fast-paste.swift', 'scripts/build-media-remote.js', 'resources/macos-media-remote.swift', 'scripts/build-macos-audio-tap.js', 'resources/macos-audio-tap.swift') }}
+          key: macos-${{ matrix.arch }}-bin-${{ hashFiles('scripts/download-*.js', 'scripts/lib/download-utils.js', 'src/helpers/*CppRelease.js', 'scripts/build-globe-listener.js', 'resources/macos-globe-listener.swift', 'scripts/build-macos-fast-paste.js', 'resources/macos-fast-paste.swift', 'scripts/build-media-remote.js', 'resources/macos-media-remote.swift', 'scripts/build-macos-audio-tap.js', 'resources/macos-audio-tap.swift', 'scripts/build-macos-meeting-chat.js', 'resources/macos-meeting-chat.swift') }}
           restore-keys: macos-${{ matrix.arch }}-bin-
 
       - name: Cache parakeet-coreml binary & Swift build
@@ -572,7 +578,7 @@ jobs:
       - name: Verify packaged macOS native binaries
         run: |
           APP_PATH=$(ls -d dist/mac*/OpenWhispr.app | head -n1)
-          for bin in macos-audio-tap macos-globe-listener macos-fast-paste macos-mic-listener macos-calendar-listener macos-text-monitor macos-window-bounds macos-media-remote macos-managed-policy; do
+          for bin in macos-audio-tap macos-globe-listener macos-fast-paste macos-mic-listener macos-calendar-listener macos-text-monitor macos-meeting-chat macos-window-bounds macos-media-remote macos-managed-policy; do
             test -x "$APP_PATH/Contents/Resources/bin/$bin" || { echo "Missing in bundle: $bin"; exit 1; }
           done
           if [ "${{ matrix.arch }}" = "arm64" ]; then

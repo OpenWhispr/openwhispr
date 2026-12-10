@@ -105,7 +105,7 @@ import {
   confirmDestructive,
 } from '@/lib/alerts';
 import { randomUUID } from '@/lib/uuid';
-import { buildMeetingNotesInput } from '@/lib/notes/meetingNotesInput';
+import { buildMeetingNotesInput, transcriptHasSpeakerLabels } from '@/lib/notes/meetingNotesInput';
 import { isDefaultGenerateNotesAction } from '@/lib/notes/generateNotesPrompt';
 import { isRegenerableNoteTitle } from '@/lib/notes/regenerableNoteTitle';
 import {
@@ -542,15 +542,16 @@ export default function NoteEditorScreen({
   const recordMeeting = useCallback((): void => {
     router.push(`/(tabs)/(notes)/meeting-record?noteId=${noteId}` as Href);
   }, [noteId, router]);
+  const hasSpeakerLabels = transcriptHasSpeakerLabels(transcriptSegments);
   const meetingNotesContext = useMemo(
     () =>
       note?.calendarEventId
         ? {
             eventTitle: title,
-            participants: calendarParticipants,
+            participants: hasSpeakerLabels ? calendarParticipants : [],
           }
         : undefined,
-    [calendarParticipants, note?.calendarEventId, title],
+    [calendarParticipants, hasSpeakerLabels, note?.calendarEventId, title],
   );
   const actionInputText = usesSegmentTranscript
     ? buildMeetingNotesInput({ rawNotes: content, transcript: transcriptText })
@@ -579,6 +580,8 @@ export default function NoteEditorScreen({
   const lastEnhancementInputHashRef = useRef('');
   const usesSegmentTranscriptRef = useRef(usesSegmentTranscript);
   usesSegmentTranscriptRef.current = usesSegmentTranscript;
+  const hasSpeakerLabelsRef = useRef(hasSpeakerLabels);
+  hasSpeakerLabelsRef.current = hasSpeakerLabels;
   // Desktop used to store an uploaded file's flat transcript as the note body. It now
   // stores it as the transcript, leaving the body for the user's own notes.
   const contentIsTranscript = note?.noteType === 'upload' && !hasTranscriptSegments;
@@ -1030,6 +1033,7 @@ export default function NoteEditorScreen({
       lastEnhancementInputHashRef.current = makeContentHash(inputText);
       runAction(action, inputText, {
         inputKind: usesSegmentTranscriptRef.current ? 'meeting-transcript' : 'plain-note',
+        hasSpeakerLabels: hasSpeakerLabelsRef.current,
         dictionaryTiers: buildDictationHintTiers(false),
         routing: {
           isPrivateNote: note?.isPrivate === 1,
