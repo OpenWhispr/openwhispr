@@ -19,6 +19,7 @@ swiftc -swift-version 5 -parse-as-library \
   "$IOS/DirectAudioRoute.swift" \
   "$IOS/KeyboardCredentialStore.swift" \
   "$IOS/MeetingCaptureLease.swift" \
+  "$IOS/KeyboardBackgroundSession.swift" \
   "$TESTS"/direct/*.swift \
   -o "$OUT"
 "$OUT" "$TESTS/fixtures"

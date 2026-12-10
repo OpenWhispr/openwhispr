@@ -28,6 +28,7 @@ enum DirectDictationTests {
     testLocal()
     testHeld()
     testLease()
+    testBackgroundSession()
     testAssistant()
     await testOpenAssistantStream()
     print(failures == 0 ? "PASS" : "\(failures) failure(s)")

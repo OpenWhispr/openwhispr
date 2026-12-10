@@ -5166,28 +5166,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       return
     }
 
-    // Inside OpenWhispr itself, tapping records in place (the app's URL handler
-    // detects the self-hosted case and starts recording without switching apps),
-    // so show "Tap to speak" with a mic. Elsewhere, a tap hands off to the app,
-    // which the pill does through its link (opensApp).
-    let backgroundReady = KeyboardHandoffProvider.shared.isBackgroundSessionReady()
-    // Bundle-id detection (hostIsOwnApp) misses often; the app's foreground
-    // heartbeat is the reliable "we're inside OpenWhispr" signal. Either one
-    // means a tap records in place instead of bouncing to the handoff screen.
-    let containingAppForeground = KeyboardHandoffProvider.shared.isContainingAppForeground()
-    let selfHosted = hostIsOwnApp || containingAppForeground
-    let recordsInPlace = backgroundReady || selfHosted
-    // With the app gone, the keyboard can still record and transcribe itself for Cloud users.
-    // An alive app keeps its own path, which runs the full pipeline.
-    let recordsDirect = !recordsInPlace && (directDictation?.canRecordHere ?? false)
-    // A meeting the app is recording holds the microphone: every route below would take it (the
-    // warm mic's start, a take of the keyboard's own, the app opened to record), so the tap
-    // starts nothing and says why. The link stays off, since it opens the app with no callback.
-    let meetingRecording = KeyboardHandoffProvider.shared.isMeetingRecording()
-    micDrawnForMeeting = meetingRecording
-    let route = MeetingCaptureLease.micTapRoute(
-      meetingRecording: meetingRecording, recordsInPlace: recordsInPlace, recordsDirect: recordsDirect
-    )
+    let inputs = currentMicTapRoute()
+    let route = inputs.route
+    micDrawnForMeeting = inputs.meetingRecording
     dictationLinkHosting?.view.isUserInteractionEnabled = route == .handoff
     if route != .direct {
       directDictation?.cancelPreparedCapture()
@@ -5217,8 +5198,39 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     logRecordMarker(
       "refreshRecordButton",
       extra:
-        "backgroundReady=\(backgroundReady) hostIsOwnApp=\(hostIsOwnApp) containingAppForeground=\(containingAppForeground) selfHosted=\(selfHosted) direct=\(recordsDirect) meeting=\(meetingRecording)"
+        "backgroundReady=\(inputs.backgroundReady) hostIsOwnApp=\(hostIsOwnApp) containingAppForeground=\(inputs.containingAppForeground) selfHosted=\(inputs.selfHosted) direct=\(inputs.recordsDirect) meeting=\(inputs.meetingRecording)"
     )
+  }
+
+  /// Where a tap on the resting pill goes right now. Read when the pill is drawn and again when
+  /// an in-place tap lands, since the app may have been closed in between.
+  private func currentMicTapRoute() -> (
+    route: KeyboardMicTapRoute, backgroundReady: Bool, containingAppForeground: Bool,
+    selfHosted: Bool, recordsDirect: Bool, meetingRecording: Bool
+  ) {
+    let provider = KeyboardHandoffProvider.shared
+    // Inside OpenWhispr itself, tapping records in place (the app's URL handler
+    // detects the self-hosted case and starts recording without switching apps),
+    // so show "Tap to speak" with a mic. Elsewhere, a tap hands off to the app,
+    // which the pill does through its link (opensApp).
+    let backgroundReady = provider.isBackgroundSessionReady()
+    // Bundle-id detection (hostIsOwnApp) misses often; the app's foreground
+    // heartbeat is the reliable "we're inside OpenWhispr" signal. Either one
+    // means a tap records in place instead of bouncing to the handoff screen.
+    let containingAppForeground = provider.isContainingAppForeground()
+    let selfHosted = hostIsOwnApp || containingAppForeground
+    let recordsInPlace = backgroundReady || selfHosted
+    // With the app gone, the keyboard can still record and transcribe itself for Cloud users.
+    // An alive app keeps its own path, which runs the full pipeline.
+    let recordsDirect = !recordsInPlace && (directDictation?.canRecordHere ?? false)
+    // A meeting the app is recording holds the microphone: every route below would take it (the
+    // warm mic's start, a take of the keyboard's own, the app opened to record), so the tap
+    // starts nothing and says why. The link stays off, since it opens the app with no callback.
+    let meetingRecording = provider.isMeetingRecording()
+    let route = MeetingCaptureLease.micTapRoute(
+      meetingRecording: meetingRecording, recordsInPlace: recordsInPlace, recordsDirect: recordsDirect
+    )
+    return (route, backgroundReady, containingAppForeground, selfHosted, recordsDirect, meetingRecording)
   }
 
   /// The resting pill's tap while the app records a meeting. The meeting may have ended since
@@ -5726,7 +5738,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // the user on "Starting" for the full timeout.
       if darwinStartPendingTicks >= 4, !provider.isBackgroundSessionReady() {
         logRecordMarker("poll.pendingAbortNotReady", extra: "ticks=\(darwinStartPendingTicks)")
-        handleDarwinStartFallback()
+        handleDarwinStartFallback(appGone: true)
         return
       }
       if darwinStartPendingTicks >= 20 {
@@ -6308,6 +6320,20 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       logRecordMarker("handleDarwinRecordTapped.meetingRecording")
       return
     }
+    // The pill was drawn while the app's heartbeat was still fresh. A swiped-away app leaves its
+    // ready flag set and stops beating, so a pill drawn in the seconds after reads it as alive:
+    // check again now, and take the route that is open instead of asking a dead app to record.
+    let routeNow = currentMicTapRoute().route
+    if routeNow != .inPlace {
+      logRecordMarker("handleDarwinRecordTapped.rerouted", extra: "route=\(routeNow)")
+      refreshRecordButton()
+      if routeNow == .direct {
+        handleDirectRecordTapped()
+      } else {
+        showIssueState(title: "Tap to open app")
+      }
+      return
+    }
 
     clearRecordButtonTargets()
 
@@ -6331,7 +6357,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     )
   }
 
-  private func handleDarwinStartFallback() {
+  /// `appGone`: the app's heartbeat went stale while the start waited (it was closed, or crashed),
+  /// rather than the start timing out with the app alive.
+  private func handleDarwinStartFallback(appGone: Bool = false) {
+    let wasAgentRecording = isAgentRecordingActive
     isDarwinStartPending = false
     darwinStartPendingTicks = 0
     darwinStartActiveTicks = 0
@@ -6354,6 +6383,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     isAgentActionInFlight = false
     agentReviewVersions = []
     refreshRecordButton()
+    // The app went away under the start (its ready flag outlived it): when the keyboard can record
+    // the take itself, this tap does, instead of a second one.
+    let routeNow = currentMicTapRoute().route
+    if KeyboardBackgroundSession.recordsDirectAfterUnansweredStart(
+      appGone: appGone, agentRecording: wasAgentRecording, routeNow: routeNow
+    ) {
+      logRecordMarker("handleDarwinStartFallback.recordDirect")
+      handleDirectRecordTapped()
+      return
+    }
     showIssueState(title: hostIsOwnApp ? "Try again" : "Tap to open app")
     logRecordMarker("handleDarwinStartFallback")
   }
@@ -6985,9 +7024,9 @@ private struct KeyboardHandoffProvider {
   private let shownAtMsKey = "keyboard_shown_at_ms"
   private let shownAtVersionKey = "keyboard_shown_version"
   private let handoffIntentAtMsKey = "keyboard_handoff_intent_at_ms"
-  private let backgroundSessionReadyKey = "background_session_ready"
+  private let backgroundSessionReadyKey = KeyboardBackgroundSession.readyKey
   private let backgroundSessionWarmMicKey = "background_session_warm_mic"
-  private let backgroundSessionHeartbeatKey = "background_session_heartbeat"
+  private let backgroundSessionHeartbeatKey = KeyboardBackgroundSession.heartbeatKey
   private let transcriptionStatusKey = "keyboard_transcription_status"
   private let transcriptionErrorKey = "keyboard_transcription_error"
   private let transcriptionStatusUpdatedAtMsKey = "keyboard_transcription_status_updated_at_ms"
@@ -7557,19 +7596,18 @@ private struct KeyboardHandoffProvider {
 
   func isBackgroundSessionReady() -> Bool {
     guard let defaults = UserDefaults(suiteName: appGroupId) else { return false }
-    guard defaults.string(forKey: backgroundSessionReadyKey) == "1" else { return false }
-
-    guard let rawHeartbeat = defaults.string(forKey: backgroundSessionHeartbeatKey),
-          let heartbeatMs = Double(rawHeartbeat) else {
-      KeyboardLog.echo("MARKER provider.backgroundReady.noHeartbeat appAssumedDead")
-      return false
-    }
-
-    let ageMs = Date().timeIntervalSince1970 * 1000 - heartbeatMs
-    if ageMs <= 5_000 {
+    let readyFlag = defaults.string(forKey: backgroundSessionReadyKey)
+    guard readyFlag == "1" else { return false }
+    let rawHeartbeat = defaults.string(forKey: backgroundSessionHeartbeatKey)
+    let nowMs = Date().timeIntervalSince1970 * 1000
+    if KeyboardBackgroundSession.isReady(readyFlag: readyFlag, heartbeat: rawHeartbeat, nowMs: nowMs) {
       return true
     }
-    KeyboardLog.echo("MARKER provider.backgroundReady.heartbeatStale ageMs=\(Int(ageMs))")
+    if let heartbeatMs = rawHeartbeat.flatMap({ Double($0) }) {
+      KeyboardLog.echo("MARKER provider.backgroundReady.heartbeatStale ageMs=\(Int(nowMs - heartbeatMs))")
+    } else {
+      KeyboardLog.echo("MARKER provider.backgroundReady.noHeartbeat appAssumedDead")
+    }
     return false
   }
 

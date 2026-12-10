@@ -356,6 +356,7 @@ const KEYBOARD_SOURCES = [
   'EmojiPanelView.swift',
   'HitTargetModel.swift',
   'KeyGeometry.swift',
+  'KeyboardBackgroundSession.swift',
   'KeyboardCapitalization.swift',
   'KeyboardCredentialStore.swift',
   'KeyboardInteractions.swift',

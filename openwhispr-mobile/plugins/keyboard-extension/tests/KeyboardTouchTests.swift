@@ -516,6 +516,7 @@ private enum KeyboardTouchTests {
     checkDirectLocalModelReadiness(&checks)
     checkDirectHeldDictation(&checks)
     checkMeetingHoldsMicrophone(&checks)
+    checkClosedAppRecordsDirect(&checks)
     checkMeetingHoldsAssistantMicrophone(&checks)
     KeyboardViewController.checkDirectAssistant(&checks)
     checkOptionsButton(&checks)
@@ -1725,6 +1726,95 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
   checks.check("direct: the keyboard that owns the take going away does", direct.disappears == disappearsBefore + 1)
 }
 
+
+/// A swiped-away app is killed without running any code, so its background session's ready flag
+/// stays set and only its heartbeat stops. A pill drawn in the seconds after reads the app as
+/// alive; the first tap must still record (in the keyboard, iOS 26+) rather than ask the dead app
+/// and end on "Tap to open app". A device log showed exactly that (heartbeat 7.4 s old at the abort).
+@MainActor
+private func checkClosedAppRecordsDirect(_ checks: inout TouchChecks) {
+  TestEnvironment.reset()
+  defer { TestEnvironment.reset() }
+  guard let defaults = KeyboardHandoffProvider.shared.sharedDefaults() else {
+    checks.check("closed app: the App Group suite opens", false)
+    return
+  }
+  let keys = [
+    KeyboardBackgroundSession.readyKey, KeyboardBackgroundSession.heartbeatKey, MeetingCaptureLease.heartbeatKey,
+    "containing_app_foreground_at_ms", "keyboard_recording_job_id", "keyboard_recording_active",
+    "keyboard_start_requested_at_ms", "keyboard_cancel_requested", "keyboard_stop_requested",
+    "keyboard_transcription_status", "keyboard_transcription_status_updated_at_ms",
+  ]
+  let saved = keys.map { defaults.object(forKey: $0) }
+  defer {
+    for (key, value) in zip(keys, saved) {
+      if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+    }
+  }
+  func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+  func beat(ageMs: Int64) {
+    defaults.set("1", forKey: KeyboardBackgroundSession.readyKey)
+    defaults.set(String(nowMs() - ageMs), forKey: KeyboardBackgroundSession.heartbeatKey)
+  }
+  for key in [MeetingCaptureLease.heartbeatKey, "containing_app_foreground_at_ms", "keyboard_recording_active"] {
+    defaults.removeObject(forKey: key)
+  }
+
+  let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: 402)
+  let direct = FakeDirectDictation()
+  keyboard.touchTestUseDirect(direct)
+
+  // Drawn 4.3 s after the last heartbeat, tapped 3 s later: the tap checks again.
+  beat(ageMs: 4_300)
+  keyboard.touchTestRefreshPill()
+  checks.check(
+    "closed app: a pill drawn on a fresh heartbeat records in place (got \(keyboard.touchTestPillActions))",
+    keyboard.touchTestPillActions == ["handleDarwinRecordTapped"]
+  )
+  defaults.set("before-tap", forKey: "keyboard_recording_job_id")
+  beat(ageMs: 6_900)
+  keyboard.touchTestTapDarwinPill()
+  checks.check("closed app: the first tap records in the keyboard", direct.starts == 1)
+  checks.check(
+    "closed app: and asks nothing of the dead app",
+    !keyboard.touchTestDarwinStartPending && defaults.string(forKey: "keyboard_recording_job_id") == "before-tap"
+  )
+  checks.check("closed app: no Tap to open app", keyboard.touchTestPillTitle != "Tap to open app")
+
+  // Closed after the tap: the start goes unanswered, the heartbeat goes stale while the keyboard
+  // waits, and the same tap records in the keyboard.
+  beat(ageMs: 0)
+  keyboard.touchTestRefreshPill()
+  keyboard.touchTestTapDarwinPill()
+  checks.check("closed app: a fresh heartbeat sends the start to the app", keyboard.touchTestDarwinStartPending)
+  checks.check("closed app: and starts no take of the keyboard's own", direct.starts == 1)
+  beat(ageMs: 6_000)
+  for _ in 0..<4 { keyboard.touchTestPoll() }
+  checks.check("closed app: an unanswered start records in the keyboard", direct.starts == 2 && !keyboard.touchTestDarwinStartPending)
+  checks.check("closed app: and the app's start is cancelled", defaults.string(forKey: "keyboard_cancel_requested") == "1")
+
+  // An alive app keeps the in-place route: a fresh heartbeat at the tap and while waiting.
+  beat(ageMs: 0)
+  keyboard.touchTestRefreshPill()
+  keyboard.touchTestTapDarwinPill()
+  for _ in 0..<4 {
+    beat(ageMs: 0)
+    keyboard.touchTestPoll()
+  }
+  checks.check("closed app: an alive app's start keeps waiting", keyboard.touchTestDarwinStartPending && direct.starts == 2)
+  keyboard.touchTestRefreshPill()
+
+  // Closed, and the keyboard can't record here either: the tap says to open the app, as before.
+  beat(ageMs: 4_300)
+  keyboard.touchTestRefreshPill()
+  direct.canRecordHere = false
+  beat(ageMs: 6_900)
+  keyboard.touchTestTapDarwinPill()
+  checks.check(
+    "closed app: without a route of its own, the tap says to open the app (got \(keyboard.touchTestPillTitle ?? "nil"))",
+    keyboard.touchTestPillTitle == "Tap to open app" && direct.starts == 2 && !keyboard.touchTestDarwinStartPending
+  )
+}
 
 /// While the app records a meeting it writes a capture-lease heartbeat to the App Group; the
 /// keyboard must start no audio: no take of its own, no start notification to the app's warm mic,
