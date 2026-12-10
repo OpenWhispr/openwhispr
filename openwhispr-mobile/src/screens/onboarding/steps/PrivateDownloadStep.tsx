@@ -163,8 +163,7 @@ export function PrivateDownloadStep() {
 
   const done = recommended?.downloaded === true || status === 'completed';
   const preparing = status === 'preparing';
-  const continueWithLocal = (): Promise<void> | void => {
-    if (done) return chooseOnboardingMode('private', 'private-download');
+  const explainDisabledContinue = (): void => {
     showToast(
       status === 'error' ? 'The download didn’t finish. Try again.' : 'Model is still downloading',
       status === 'error' ? 'error' : 'info',
@@ -185,7 +184,9 @@ export function PrivateDownloadStep() {
           modelSize || 'model'
         } download, matched to your languages.`}
         ctaLabel={done ? 'Continue with Local Mode' : 'Continue'}
-        onCta={continueWithLocal}
+        ctaDisabled={!done}
+        onDisabledCtaPress={explainDisabledContinue}
+        onCta={() => chooseOnboardingMode('private', 'private-download')}
         secondaryCtaLabel={done ? 'Use Cloud instead' : "Don't use Local Mode — switch to Cloud"}
         onSecondaryCta={switchToCloudStop}
       >

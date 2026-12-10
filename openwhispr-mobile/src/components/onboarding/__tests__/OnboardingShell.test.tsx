@@ -134,3 +134,23 @@ it('offers a help button only on steps that provide help', () => {
 
   expect(onHelp).toHaveBeenCalledTimes(1);
 });
+
+it('tells the step when its disabled button is tapped, without running it', () => {
+  const onCta = jest.fn();
+  const onDisabledCtaPress = jest.fn();
+  render(
+    <OnboardingShell
+      title="Set up Local Mode"
+      ctaLabel="Continue"
+      ctaDisabled
+      onCta={onCta}
+      onDisabledCtaPress={onDisabledCtaPress}
+    />,
+  );
+
+  fireEvent.press(screen.getByText('Continue'));
+
+  expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  expect(onDisabledCtaPress).toHaveBeenCalledTimes(1);
+  expect(onCta).not.toHaveBeenCalled();
+});
