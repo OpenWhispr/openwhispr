@@ -1,6 +1,8 @@
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "./ToolRegistry";
+import { activePrivateSpaceId } from "./privateSpace";
 import {
   guardApprovedDestination,
+  namesPrivate,
   planFolder,
   resolveApprovedFolder,
   resolveFolderId,
@@ -9,9 +11,6 @@ import {
 } from "./utils";
 import { syncService } from "../SyncService.js";
 import { readActiveWorkspaceId } from "../../stores/workspaceStore";
-import { listedDefaultWorkspaceId } from "../../lib/assistantNoteScope";
-import { knownDefaultWorkspaceId } from "../../lib/workspaceSelection";
-import i18n from "../../i18n";
 import { captureNoteWriteGuard, type NoteScope } from "./noteScope";
 import { requestNoteApproval, type NoteCommitResult } from "../../stores/noteApprovalStore";
 import {
@@ -23,48 +22,6 @@ import {
   noteCardResult,
 } from "./noteApproval";
 import type { NoteItem, NoteWriteGuard, SpaceItem } from "../../types/electron";
-
-// "Personal" (the name older builds gave it), "Private" or the UI language's name for it.
-function namesPrivate(spaceName: string): boolean {
-  const name = spaceName.trim().toLowerCase();
-  return (
-    name === "personal" ||
-    name === "private" ||
-    name === i18n.t("meetingNotification.folders.private").toLowerCase()
-  );
-}
-
-/**
- * The active workspace's Private: its own row when it has one. Without one, main makes it only when
- * the workspace is known not to be the default; otherwise main's unnamed Private is used, which,
- * while main's workspace scope lags, is the bound default or the pending row. A row is never made
- * for a workspace main can't yet tell is the default (D37): the bind would later merge the
- * pending row into it.
- */
-async function activePrivateSpaceId(
-  activeWorkspaceId: string | null,
-  scopeSpaceIds: ReadonlySet<number>,
-  privateCreationAllowed?: boolean
-): Promise<number | null> {
-  const api = window.electronAPI;
-  if (activeWorkspaceId == null) {
-    const privateId = (await api.getPrivateSpaceId?.()) ?? null;
-    return privateId != null && scopeSpaceIds.has(privateId) ? privateId : null;
-  }
-  const spaces = (await api.getSpaces?.()) ?? [];
-  const knownDefault = knownDefaultWorkspaceId(listedDefaultWorkspaceId(), spaces);
-  const notTheDefault =
-    privateCreationAllowed ?? (knownDefault != null && knownDefault !== activeWorkspaceId);
-  const own = spaces.find(
-    (space) => space.kind === "private" && space.workspace_id === activeWorkspaceId
-  );
-  if (own) return scopeSpaceIds.has(own.id) || notTheDefault ? own.id : null;
-  const privateId =
-    (await (notTheDefault
-      ? api.getPrivateSpaceId?.(activeWorkspaceId)
-      : api.getPrivateSpaceId?.())) ?? null;
-  return privateId != null && (notTheDefault || scopeSpaceIds.has(privateId)) ? privateId : null;
-}
 
 /**
  * create_note, filing only where the turn's other note tools can read: the teamspaces in `scope`

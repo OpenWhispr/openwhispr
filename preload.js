@@ -442,6 +442,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
   onNoteUpdated: registerListener("note-updated", (callback) => (_event, note) => callback(note)),
   onNoteDeleted: registerListener("note-deleted", (callback) => (_event, data) => callback(data)),
   onNoteSynced: registerListener("note-synced", (callback) => (_event, note) => callback(note)),
+  onFolderCreated: registerListener(
+    "folder-created",
+    (callback) => (_event, folder) => callback(folder)
+  ),
+  onFolderRenamed: registerListener(
+    "folder-renamed",
+    (callback) => (_event, folder) => callback(folder)
+  ),
   onFolderSynced: registerListener(
     "folder-synced",
     (callback) => (_event, folder) => callback(folder)

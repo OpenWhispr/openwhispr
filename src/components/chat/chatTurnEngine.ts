@@ -877,6 +877,7 @@ export function createChatTurnEngine(
           skills: skillsEnabled
             ? {
                 usable: offeredSkills,
+                all: () => useSkillsStore.getState().skills,
                 activeNames: () => carriedSkillNames,
                 read: (ref) =>
                   window.electronAPI?.skillsReadForModel?.(ref) ?? Promise.resolve(null),

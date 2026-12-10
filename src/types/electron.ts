@@ -2734,6 +2734,8 @@ declare global {
       onNoteUpdated?: (callback: (note: NoteItem) => void) => () => void;
       onNoteDeleted?: (callback: (payload: { id: number }) => void) => () => void;
       onNoteSynced?: (callback: (note: NoteItem) => void) => () => void;
+      onFolderCreated?: (callback: (folder: FolderItem) => void) => () => void;
+      onFolderRenamed?: (callback: (folder: FolderItem) => void) => () => void;
       onFolderSynced?: (callback: (folder: FolderItem) => void) => () => void;
       // noteIds: the notes the delete took with the folder (main's own delete and pulled ones).
       onFolderDeleted?: (

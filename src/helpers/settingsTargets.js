@@ -5,9 +5,13 @@ export const SETTINGS_TARGETS = Object.freeze(
   /** @type {const} */ ([
     "llms",
     "speechToText",
+    "hotkeys",
     "privacyData",
+    "dictionary",
+    "snippets",
     "integrations.connectors",
     "integrations.calendars",
+    "integrations.skills",
   ])
 );
 
