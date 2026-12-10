@@ -3678,6 +3678,8 @@
         "sarvam_v4": "22 idiomas de la India, inglés global y términos del diccionario",
         "sarvam_v3": "22 idiomas de la India e inglés de la India",
         "mistral_voxtral_mini_latest": "Transcripción multilingüe rápida",
+        "gemini_transcribe_1": "Voz a texto más precisa de Google, 88 idiomas",
+        "gemini_transcribe_live_1": "Voz a texto en streaming en tiempo real de baja latencia, 88 idiomas",
         "gemini_3_5_transcribe": "Voz a texto con Gemini de Google",
         "elevenlabs_scribe_v3": "La transcripción multilingüe más precisa",
         "elevenlabs_scribe_v2": "Transcripción multilingüe precisa",

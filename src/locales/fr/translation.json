@@ -3730,6 +3730,8 @@
         "sarvam_v4": "22 langues indiennes, anglais international et termes du dictionnaire",
         "sarvam_v3": "22 langues indiennes et anglais indien",
         "mistral_voxtral_mini_latest": "Transcription multilingue rapide",
+        "gemini_transcribe_1": "Reconnaissance vocale la plus précise de Google, 88 langues",
+        "gemini_transcribe_live_1": "Reconnaissance vocale en streaming temps réel à faible latence, 88 langues",
         "gemini_3_5_transcribe": "Reconnaissance vocale Gemini de Google",
         "elevenlabs_scribe_v3": "La transcription multilingue la plus précise",
         "elevenlabs_scribe_v2": "Transcription multilingue précise",

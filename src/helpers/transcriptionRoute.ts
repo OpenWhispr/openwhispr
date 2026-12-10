@@ -353,7 +353,9 @@ export function resolveByokModel(provider: string, configuredModel?: string): st
       acceptsUnlistedTranscriptionModel(provider, trimmed) ||
       (provider === "mistral" && trimmed.startsWith("voxtral-")) ||
       (provider === "corti" && trimmed.startsWith("corti-")) ||
-      (provider === "gemini" && trimmed.startsWith("gemini-")) ||
+      (provider === "gemini" &&
+        trimmed.startsWith("gemini-") &&
+        !/-live(?:-\d+)?$/i.test(trimmed)) ||
       (provider === "elevenlabs" && trimmed.startsWith("scribe_")) ||
       (provider === "cohere" && trimmed.startsWith("transcribe-")) ||
       (provider === "deepgram" && (trimmed.startsWith("nova-") || trimmed.startsWith("flux-"))) ||
@@ -369,7 +371,7 @@ export function resolveByokModel(provider: string, configuredModel?: string): st
   if (provider === "sarvam") return "saaras:v4";
   if (provider === "mistral") return "voxtral-mini-latest";
   if (provider === "corti") return "corti-transcribe";
-  if (provider === "gemini") return "gemini-3.5-transcribe";
+  if (provider === "gemini") return "gemini-transcribe-1";
   if (provider === "elevenlabs") return "scribe_v3";
   if (provider === "cohere") return "transcribe-2.0";
   if (provider === "deepgram") return "nova-3";

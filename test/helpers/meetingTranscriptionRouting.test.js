@@ -393,17 +393,43 @@ test("managed and BYOK Gemini route to gemini-realtime and merge dictionary + at
     }
   );
 
-  // BYOK Gemini routes to gemini-realtime with keyterms + attendee names.
+  // BYOK Gemini routes to gemini-realtime with keyterms + attendee names,
+  // offering both gemini-transcribe-live-1 (default first streaming entry) and gemini-3.5-transcribe-live.
+  const { getMeetingStreamingTranscriptionProviders } =
+    await import("../../src/models/ModelRegistry.ts");
+  const realByokProviders = getMeetingStreamingTranscriptionProviders();
+  const realGeminiProvider = realByokProviders.find((p) => p.id === "gemini");
+  assert.deepEqual(
+    realGeminiProvider.models.map((m) => m.id),
+    ["gemini-transcribe-live-1", "gemini-3.5-transcribe-live"]
+  );
+
+  assert.deepEqual(
+    resolveMeetingTranscriptionOptions({
+      ...baseOptions,
+      transcriptionMode: "providers",
+      selectedProvider: "gemini",
+      selectedModel: "",
+      byokProviders: realByokProviders,
+      keyterms: ["OpenWhispr"],
+      attendeeNames: ["Mei Lin"],
+    }),
+    {
+      provider: "gemini-realtime",
+      model: "gemini-transcribe-live-1",
+      mode: "byok",
+      language: "en",
+      keyterms: ["OpenWhispr", "Mei Lin"],
+    }
+  );
+
   assert.deepEqual(
     resolveMeetingTranscriptionOptions({
       ...baseOptions,
       transcriptionMode: "providers",
       selectedProvider: "gemini",
       selectedModel: "gemini-3.5-transcribe-live",
-      byokProviders: [
-        ...byokProviders,
-        { id: "gemini", models: [{ id: "gemini-3.5-transcribe-live", default: true }] },
-      ],
+      byokProviders: realByokProviders,
       keyterms: ["OpenWhispr"],
       attendeeNames: ["Mei Lin"],
     }),

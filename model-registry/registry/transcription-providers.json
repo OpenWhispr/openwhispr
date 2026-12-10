@@ -108,6 +108,19 @@
     "batchModel": "gemini-3.5-transcribe",
     "models": [
       {
+        "id": "gemini-transcribe-1",
+        "name": "Gemini Transcribe 1",
+        "description": "Google's most accurate speech-to-text, 88 languages",
+        "descriptionKey": "models.descriptions.transcription.gemini_transcribe_1"
+      },
+      {
+        "id": "gemini-transcribe-live-1",
+        "name": "Gemini Transcribe Live 1",
+        "description": "Low-latency realtime streaming speech-to-text, 88 languages",
+        "descriptionKey": "models.descriptions.transcription.gemini_transcribe_live_1",
+        "streaming": true
+      },
+      {
         "id": "gemini-3.5-transcribe",
         "name": "Gemini 3.5 Transcribe",
         "description": "Google's Gemini speech-to-text",
@@ -121,7 +134,7 @@
         "streaming": true
       }
     ],
-    "defaultModel": "gemini-3.5-transcribe"
+    "defaultModel": "gemini-transcribe-1"
   },
   {
     "id": "corti",

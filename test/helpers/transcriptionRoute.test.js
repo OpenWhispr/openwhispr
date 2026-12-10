@@ -128,21 +128,28 @@ test("proxied providers carry their quirks as route data", async () => {
 
   const gemini = await resolve({ cloudTranscriptionProvider: "gemini" });
   assert.equal(gemini.transport, "proxied");
-  assert.equal(gemini.model, "gemini-3.5-transcribe");
+  assert.equal(gemini.model, "gemini-transcribe-1");
   assert.equal(
     gemini.sizeCapBytes,
     14 * 1024 * 1024,
     "inline base64 audio must fit Gemini's 20 MB request cap"
   );
-  const geminiLive = await resolve({
+  const geminiExplicit35 = await resolve({
     cloudTranscriptionProvider: "gemini",
-    cloudTranscriptionModel: "gemini-3.5-transcribe-live",
+    cloudTranscriptionModel: "gemini-3.5-transcribe",
   });
-  assert.equal(
-    geminiLive.model,
-    "gemini-3.5-transcribe",
-    "the Live model streams only; a batch request takes the batch model"
-  );
+  assert.equal(geminiExplicit35.model, "gemini-3.5-transcribe");
+  for (const liveModel of ["gemini-transcribe-live-1", "gemini-3.5-transcribe-live"]) {
+    const geminiLive = await resolve({
+      cloudTranscriptionProvider: "gemini",
+      cloudTranscriptionModel: liveModel,
+    });
+    assert.equal(
+      geminiLive.model,
+      "gemini-3.5-transcribe",
+      `${liveModel} streams only; a batch request takes the batch model`
+    );
+  }
 
   const elevenlabs = await resolve({ cloudTranscriptionProvider: "elevenlabs" });
   assert.equal(elevenlabs.transport, "proxied");
