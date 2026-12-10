@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Dimensions } from 'react-native';
+import { useWindowDimensions } from 'react-native';
 import { Gesture } from 'react-native-gesture-handler';
 import {
   runOnJS,
@@ -12,7 +12,6 @@ import {
 // Drag distance / fling velocity past which a downward pull dismisses the sheet.
 const DISMISS_DISTANCE = 110;
 const DISMISS_VELOCITY = 800;
-const SCREEN_HEIGHT = Dimensions.get('window').height;
 
 export function shouldDismissSheetDrag(translationY: number, velocityY: number): boolean {
   'worklet';
@@ -32,6 +31,8 @@ export function useSheetDragToDismiss(
   sheetStyle: ReturnType<typeof useAnimatedStyle>;
 } {
   const translateY = useSharedValue(0);
+  // Read live: the window resizes when an iPhone Duo folds or unfolds, and in iPad multitasking.
+  const { height: windowHeight } = useWindowDimensions();
 
   useEffect(() => {
     if (visible) translateY.value = 0;
@@ -44,7 +45,7 @@ export function useSheetDragToDismiss(
     })
     .onEnd((event) => {
       if (shouldDismissSheetDrag(event.translationY, event.velocityY)) {
-        translateY.value = withTiming(SCREEN_HEIGHT, { duration: 200 }, () => {
+        translateY.value = withTiming(windowHeight, { duration: 200 }, () => {
           runOnJS(onClose)();
         });
       } else {

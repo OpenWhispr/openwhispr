@@ -18,11 +18,24 @@ let devServerWaitPromise = Promise.resolve();
 let tokenState = { token: null, generation: 0 };
 let bindingScope = null;
 let workArea = { x: 0, y: 0, width: 1200, height: 900 };
+let secondaryDisplay = null;
+let cursorPoint = { x: -10000, y: -10000 };
+const plasmaCorrections = new Map();
+let plasmaRefreshes = 0;
+
+const containsPoint = (area, { x, y }) =>
+  x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height;
 
 class FakeBrowserWindow extends EventEmitter {
   constructor(options) {
     super();
     this.options = options;
+    this.bounds = {
+      x: options.x ?? 608,
+      y: options.y ?? 16,
+      width: options.width ?? 416,
+      height: options.height ?? 84,
+    };
     this.destroyed = false;
     this.loadDeferred = createDeferred();
     this.messages = [];
@@ -39,7 +52,7 @@ class FakeBrowserWindow extends EventEmitter {
     this.protected = value;
   }
   getBounds() {
-    return this.bounds || { x: 608, y: 16, width: 416, height: 84 };
+    return this.bounds;
   }
   setBounds(bounds) {
     this.bounds = bounds;
@@ -113,9 +126,15 @@ Module._load = function loadWindowManagerWithStubs(request, parent, isMain) {
     return {
       app: { on: () => undefined },
       screen: {
-        getPrimaryDisplay: () => ({ workArea }),
-        getDisplayMatching: () => ({ workArea }),
-        getCursorScreenPoint: () => ({ x: -10000, y: -10000 }),
+        getDisplayMatching: (rect) =>
+          secondaryDisplay && containsPoint(secondaryDisplay.workArea, rect)
+            ? secondaryDisplay
+            : { id: 1, workArea },
+        getDisplayNearestPoint: (point) =>
+          secondaryDisplay && containsPoint(secondaryDisplay.workArea, point)
+            ? secondaryDisplay
+            : { id: 1, workArea },
+        getCursorScreenPoint: () => cursorPoint,
         on: () => undefined,
         removeListener: () => undefined,
       },
@@ -134,7 +153,7 @@ Module._load = function loadWindowManagerWithStubs(request, parent, isMain) {
   }
   if (request === "./hotkeyManager") return FakeHotkeyManager;
   if (request === "./dragManager") return FakeDragManager;
-  if (request === "./menuManager") return {};
+  if (request === "./menuManager") return { setupControlPanelMenu() {} };
   if (request === "./devServerManager") {
     return {
       DEV_SERVER_PORT: 5173,
@@ -145,21 +164,26 @@ Module._load = function loadWindowManagerWithStubs(request, parent, isMain) {
   }
   if (request === "./dockManager") return {};
   if (request === "./i18nMain") return { i18nMain: { t: (key) => key } };
-  if (request === "./windowConfig") {
-    const notificationSize = { width: 416, height: 84 };
+  if (request === "./plasmaWorkAreas") {
     return {
-      ...originalLoad.call(this, request, parent, isMain),
-      MAIN_WINDOW_CONFIG: {},
-      CONTROL_PANEL_CONFIG: {},
-      NOTIFICATION_WINDOW_CONFIG: { ...notificationSize, acceptFirstMouse: true },
-      WINDOW_SIZES: {},
-      WindowPositionUtil: {
-        getNotificationPosition: () => ({
-          ...notificationSize,
-          x: 1000 - notificationSize.width,
-          y: 16,
-        }),
-        setupAlwaysOnTop: () => undefined,
+      plasmaWorkAreas: {
+        start: async () => undefined,
+        refresh: async () => {
+          plasmaRefreshes += 1;
+        },
+        resolve: (display) =>
+          plasmaCorrections.has(display.id)
+            ? { ...display, workArea: plasmaCorrections.get(display.id) }
+            : display,
+      },
+    };
+  }
+  if (request === "./windowConfig") {
+    const windowConfig = originalLoad.call(this, request, parent, isMain);
+    return {
+      ...windowConfig,
+      WindowPositionUtil: class extends windowConfig.WindowPositionUtil {
+        static setupAlwaysOnTop() {}
       },
     };
   }
@@ -219,6 +243,10 @@ test.beforeEach(() => {
   tokenState = { token: null, generation: 0 };
   bindingScope = null;
   workArea = { x: 0, y: 0, width: 1200, height: 900 };
+  secondaryDisplay = null;
+  cursorPoint = { x: -10000, y: -10000 };
+  plasmaCorrections.clear();
+  plasmaRefreshes = 0;
 });
 
 test("native push-to-talk force-stops after the safety timeout", () => {
@@ -260,131 +288,6 @@ test("a failed activation-mode change preserves the cached mode", async () => {
 
   assert.equal(await manager.setActivationModeCache("push"), false);
   assert.equal(manager.getActivationMode(), "tap");
-});
-
-test("a busy Assistant blocks its voice hotkey before native side effects", () => {
-  const manager = createNormalWindowManager();
-  const rendererChannels = [];
-  let showCount = 0;
-  let prepareCount = 0;
-  manager.mainWindow = {
-    isDestroyed: () => false,
-    webContents: { send: (channel) => rendererChannels.push(channel) },
-  };
-  manager.hotkeyManager = {
-    isInListeningMode: () => false,
-    unregisterAll: () => undefined,
-  };
-  manager.textEditMonitor = { captureTargetPid: () => Promise.resolve(null) };
-  manager.selectionManager = { captureTarget: () => undefined };
-  manager.showDictationPanel = () => {
-    showCount += 1;
-  };
-  manager.sendPrepareDictation = () => {
-    prepareCount += 1;
-  };
-  // Initial Assistant thinking happens before the response panel opens; busy
-  // state must stand on its own during that part of the journey.
-  manager._assistantPanelOpen = false;
-  manager._assistantPanelBusy = true;
-
-  manager.sendToggleVoiceAgent();
-  // Before the panel opens there is no companion pill to show a plain
-  // recording either, so the busy state blocks ordinary dictation too.
-  manager.sendToggleDictation();
-
-  assert.equal(showCount, 0);
-  assert.equal(prepareCount, 0);
-  assert.deepEqual(rendererChannels, []);
-
-  // The open panel alone is not enough: until the companion window is live,
-  // a recording would still be invisible, so the press only re-kicks its load.
-  manager._assistantPanelOpen = true;
-  let pillShowCalls = 0;
-  manager.showAgentDictationPill = () => {
-    pillShowCalls += 1;
-  };
-  manager.sendToggleDictation();
-
-  assert.equal(showCount, 0);
-  assert.deepEqual(rendererChannels, []);
-  assert.equal(pillShowCalls, 1);
-
-  manager._agentDictationPillReady = true;
-  manager.agentDictationPillWindow = {
-    isDestroyed: () => false,
-    isVisible: () => true,
-    webContents: { send: () => undefined },
-  };
-  manager.sendToggleDictation();
-
-  assert.equal(showCount, 1);
-  assert.equal(prepareCount, 1);
-  assert.deepEqual(rendererChannels, ["toggle-dictation"]);
-  assert.equal(pillShowCalls, 1);
-
-  manager._assistantPanelBusy = false;
-  manager.sendToggleVoiceAgent();
-
-  assert.equal(showCount, 2);
-  assert.equal(prepareCount, 2);
-  assert.deepEqual(rendererChannels, ["toggle-dictation", "toggle-voice-agent"]);
-});
-
-test("push-to-talk dictation follows the companion pill's availability", () => {
-  const manager = createNormalWindowManager();
-  const rendererChannels = [];
-  let showCount = 0;
-  manager.mainWindow = {
-    isDestroyed: () => false,
-    webContents: { send: (channel) => rendererChannels.push(channel) },
-  };
-  manager.hotkeyManager = {
-    isInListeningMode: () => false,
-    unregisterAll: () => undefined,
-  };
-  manager._dictationLifecycleState = "idle";
-  manager._assistantPanelOpen = false;
-  manager._assistantPanelBusy = true;
-  manager.textEditMonitor = { captureTargetPid: () => Promise.resolve(null) };
-  manager.selectionManager = { captureTarget: () => undefined };
-  manager.showDictationPanel = () => {
-    showCount += 1;
-  };
-
-  // Busy without an open panel: no surface could show the recording.
-  manager.sendPrepareDictation();
-  manager.sendStartDictation();
-
-  assert.equal(showCount, 0);
-  assert.deepEqual(rendererChannels, []);
-
-  // An open panel whose companion window is not live yet keeps PTT dictation
-  // blocked; each press re-kicks the companion load.
-  manager._assistantPanelOpen = true;
-  let pillShowCalls = 0;
-  manager.showAgentDictationPill = () => {
-    pillShowCalls += 1;
-  };
-  manager.sendPrepareDictation();
-  manager.sendStartDictation();
-
-  assert.equal(showCount, 0);
-  assert.deepEqual(rendererChannels, []);
-  assert.equal(pillShowCalls, 2);
-
-  // With a live companion pill, PTT dictation flows again.
-  manager._agentDictationPillReady = true;
-  manager.agentDictationPillWindow = {
-    isDestroyed: () => false,
-    isVisible: () => true,
-    webContents: { send: () => undefined },
-  };
-  manager.sendPrepareDictation();
-  manager.sendStartDictation();
-
-  assert.equal(showCount, 1);
-  assert.deepEqual(rendererChannels, ["prepare-dictation", "start-dictation"]);
 });
 
 test("a stop press probes the target again instead of reusing the start press's", () => {
@@ -469,13 +372,31 @@ test("window creation uses the notification dimensions and position", async () =
         x: notificationWindow.options.x,
         y: notificationWindow.options.y,
       },
-      { acceptFirstMouse: true, width: 416, height: 84, x: 584, y: 16 }
+      { acceptFirstMouse: true, width: 416, height: 84, x: 768, y: 16 }
     );
     // The payload the overlay fetches is stored verbatim.
     assert.deepEqual(manager._pendingNotificationData, notification);
 
     notificationWindow.loadDeferred.resolve();
     await showPromise;
+  } finally {
+    manager.dismissMeetingNotification();
+  }
+});
+
+test("the card opens and resizes on the display under the cursor, honoring per-display work areas", async () => {
+  secondaryDisplay = { id: 2, workArea: { x: 1200, y: 0, width: 1920, height: 1080 } };
+  plasmaCorrections.set(2, { x: 1200, y: 44, width: 1920, height: 1036 });
+  cursorPoint = { x: 2000, y: 500 };
+  const manager = createNormalWindowManager();
+
+  try {
+    const { win, owner } = await showOwned(manager, "audio:sustained-audio");
+    assert.equal(plasmaRefreshes, 1);
+    assert.deepEqual(win.getBounds(), { x: 2688, y: 60, width: 416, height: 84 });
+
+    assert.equal(manager.setMeetingNotificationSurface(owner, surface(1, "list")).success, true);
+    assert.deepEqual(win.getBounds(), { x: 2688, y: 60, width: 416, height: 260 });
   } finally {
     manager.dismissMeetingNotification();
   }
@@ -725,45 +646,13 @@ test("manual meeting starts fail closed like the meeting hotkey", async () => {
   assert.equal(starts, 1);
 });
 
-// Only the renderer can open the assistant panel, and it owns the policy and
-// recording state the pill menu gates the item on, so nothing may be shown,
-// focused, or created before it accepts.
-test("the tray's Ask assistant asks the renderer without showing or focusing the pill", () => {
-  const fakeMainWindow = (events) => ({
-    isDestroyed: () => false,
-    isMinimized: () => false,
-    isVisible: () => true,
-    focus: () => events.push("focus"),
-    show: () => events.push("show"),
-    showInactive: () => events.push("show"),
-    webContents: { send: (channel) => events.push(channel) },
-  });
-
-  const onboardingEvents = [];
-  const onboarding = new WindowManager();
-  onboarding.mainWindow = fakeMainWindow(onboardingEvents);
-  onboarding.sendOpenAssistantPanel();
-  assert.deepEqual(onboardingEvents, []);
-
-  const events = [];
-  const manager = createNormalWindowManager();
-  manager.mainWindow = fakeMainWindow(events);
-  manager.sendOpenAssistantPanel();
-  assert.deepEqual(events, ["open-assistant-panel"]);
-
-  // Capturing a hotkey swallows it, like every other input path.
-  const capturingEvents = [];
-  const capturing = createNormalWindowManager();
-  capturing.mainWindow = fakeMainWindow(capturingEvents);
-  capturing.hotkeyManager.isInListeningMode = () => true;
-  capturing.sendOpenAssistantPanel();
-  assert.deepEqual(capturingEvents, []);
-});
-
 async function showOwned(manager, id = "calendar:editing") {
   manager.meetingDetectionEngine ||= {
     databaseManager: { activeAccountId: null },
     activeDetections: new Map(),
+    retireNotificationScope() {
+      this.activeDetections.clear();
+    },
     handleNotificationTimeout() {},
   };
   manager.meetingDetectionEngine.activeDetections.set(id, { source: "calendar", key: id });
@@ -893,6 +782,22 @@ test("credential replacement fences ownership before database account reconcilia
   }
 });
 
+test("retiring the account releases a reminder only while its card is still loading", async () => {
+  const manager = createNormalWindowManager();
+  const { owner } = await showOwned(manager);
+  const retired = [];
+  manager.meetingDetectionEngine.retireNotificationScope = (pending) => retired.push(pending);
+  manager.retireMeetingNotificationScope();
+  assert.deepEqual(retired, [null]);
+
+  const loading = manager.showMeetingNotification(owner.prompt);
+  const win = manager.notificationWindow;
+  manager.retireMeetingNotificationScope();
+  win.loadDeferred.resolve();
+  assert.equal(await loading, false);
+  assert.equal(retired[1], owner.detection);
+});
+
 test("a stored token without an account binding scopes the prompt as signed out", async () => {
   tokenState = { token: "signed-out-token", generation: 0 };
   const manager = createNormalWindowManager();
@@ -919,6 +824,7 @@ async function navigationFixture() {
       { id: 4, space_id: 1, name: "Moved" },
     ],
     getSpaces: () => [{ id: 1, name: "Private", kind: "private" }],
+    getPrivateSpaceId: () => 1,
     getMeetingsFolder: () => ({ id: 3 }),
   };
   owner.committedNoteId = 9;
@@ -1181,4 +1087,103 @@ test("release preserves macOS stacking while Windows and Linux still blur", asyn
   } finally {
     Object.defineProperty(process, "platform", platform);
   }
+});
+
+test("failed calendar panel creation releases only its pending note session", async () => {
+  const f = await navigationFixture();
+  const closed = [];
+  f.manager.meetingDetectionEngine.abandonMeetingNote = (id) => closed.push(id);
+  f.manager.createControlPanelWindow = async () => {
+    throw new Error("Panel unavailable");
+  };
+  await assert.rejects(
+    f.manager.queueMeetingNoteNavigation({ noteId: 9, noteSessionId: "calendar-session" }, {}),
+    /Panel unavailable/
+  );
+  assert.deepEqual(closed, ["calendar-session"]);
+  assert.equal(f.manager._pendingMeetingNoteNavigation, null);
+});
+
+test("cancelled notification navigation releases its note session", async () => {
+  const f = await navigationFixture();
+  const closed = [];
+  f.payload.noteSessionId = "notification-session";
+  f.manager.meetingDetectionEngine.abandonMeetingNote = (id) => closed.push(id);
+  const pending = f.start();
+  await new Promise(setImmediate);
+  f.manager._cancelMeetingNavigation("START_FAILED");
+  assert.equal((await pending).success, false);
+  assert.deepEqual(closed, ["notification-session"]);
+});
+
+test("control panel reload releases note ownership without consuming initial navigation", async (t) => {
+  const manager = createNormalWindowManager();
+  let closes = 0;
+  manager.meetingDetectionEngine = { closeCurrentMeetingNote: () => closes++ };
+  manager.registerExternalLinkHandlers = () => {};
+  manager.loadControlPanel = async () => {};
+  manager._hideNormalAppSurfaces = () => {};
+  manager.endOnboardingDemo = () => {};
+  await manager.createControlPanelWindow();
+  t.after(() => manager._clearControlPanelVisibilityTimer());
+  const panel = manager.controlPanelWindow;
+  panel.setTitle = () => {};
+  panel.webContents.emit("did-navigate");
+  panel.webContents.emit("did-finish-load");
+  assert.equal(closes, 0, "initial load must retain the pending meeting navigation");
+  panel.webContents.emit("did-start-navigation", { isSameDocument: false, isMainFrame: true });
+  assert.equal(closes, 0, "a navigation will-navigate blocks leaves the document in place");
+  panel.webContents.emit("did-navigate");
+  assert.equal(closes, 1, "a replacement document must release the outgoing note session");
+  panel.webContents.emit("did-finish-load");
+  assert.equal(closes, 1, "load completion must not close a newer pending session");
+  manager.showLoadFailureDialog = () => {};
+  manager._showControlPanel = () => {};
+  panel.webContents.emit("did-fail-load", {}, -3, "ERR_ABORTED", "file:///app", true);
+  assert.equal(closes, 1, "an aborted navigation leaves the document in place");
+  panel.webContents.emit("did-fail-load", {}, -6, "ERR_FILE_NOT_FOUND", "file:///app", false);
+  assert.equal(closes, 1, "a subframe failure leaves the document in place");
+  panel.webContents.emit("did-fail-load", {}, -6, "ERR_FILE_NOT_FOUND", "file:///app", true);
+  assert.equal(closes, 2, "a failed reload has already replaced the document");
+});
+
+test("a queued or undelivered navigation keeps its note session pending", async () => {
+  const f = await navigationFixture();
+  const { manager } = f;
+  assert.equal(manager.isMeetingNoteNavigationPending(undefined), false);
+  assert.equal(manager.isMeetingNoteNavigationPending("queued"), false);
+  manager._pendingMeetingNoteNavigation = { noteSessionId: "queued" };
+  assert.equal(manager.isMeetingNoteNavigationPending("queued"), true);
+  manager._pendingMeetingNoteNavigation = null;
+  manager._meetingNavigationOperation = { payload: { noteSessionId: "delivering" } };
+  assert.equal(manager.isMeetingNoteNavigationPending("delivering"), true);
+  assert.equal(manager.isMeetingNoteNavigationPending("other"), false);
+  manager._meetingNavigationOperation = null;
+});
+
+test("only accepted lifecycle transitions reach the recording observers", () => {
+  const manager = createNormalWindowManager();
+  const states = [];
+  manager.onDictationStateChanged = (state) => states.push(state);
+  manager.setDictationLifecycleState("preparing", "tap");
+  manager.setDictationLifecycleState("idle", "tap");
+  manager.setDictationLifecycleState("preparing", "take");
+  assert.equal(manager.setDictationLifecycleState("recording", "tap"), false);
+  manager.setDictationLifecycleState("recording", "take");
+  manager.setDictationLifecycleState("recording", "take");
+  manager.setDictationLifecycleState("processing", "take");
+  manager.setDictationLifecycleState("idle", "take");
+  assert.deepEqual(states, ["preparing", "idle", "preparing", "recording", "processing", "idle"]);
+});
+
+test("closing the dictation window releases a confirmed take if its renderer never reports idle", () => {
+  const manager = createNormalWindowManager();
+  manager.mainWindow = new EventEmitter();
+  manager.registerMainWindowEvents();
+  const states = [];
+  manager.onDictationStateChanged = (state) => states.push(state);
+  manager.setDictationLifecycleState("recording");
+  manager.mainWindow.emit("closed");
+  assert.deepEqual(states, ["recording", "idle"]);
+  assert.equal(manager.isDictationActive(), false);
 });

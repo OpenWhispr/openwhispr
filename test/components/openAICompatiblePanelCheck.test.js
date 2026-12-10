@@ -27,8 +27,7 @@ const respond =
     text: async () => "",
   });
 const modelList = respond(200, { data: [{ id: "llama-test" }] });
-const listError = (panel) =>
-  panel.find((node) => node.props?.className === "text-xs text-destructive")[0];
+const listError = (panel) => panel.find((node) => node.props?.className === "text-xs text-red")[0];
 const mount = (t, { overrides, ...options } = {}) =>
   mountSettingsPanel(t, { module: PANEL, props: props(overrides), fetch: modelList, ...options });
 // The key setter saves straight into the panel's props, as the store does for its parent.
@@ -101,6 +100,24 @@ test("a server that refuses a keyless check says it wants a key", async (t) => {
   await panel.wait(0);
   await panel.answer(REJECTED);
   assert.equal(panel.field(ENDPOINT).props.failureReason, undefined, "with a key, a rejection");
+});
+
+test("an empty endpoint draft can be applied while the old catalog request is pending", async (t) => {
+  const applied = [];
+  const panel = await mount(t, {
+    fetch: (_url, { signal }) =>
+      new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })
+      ),
+    overrides: { setBaseUrl: (value) => applied.push(value) },
+  });
+  await panel.type(ENDPOINT, "");
+  await panel.blur(ENDPOINT);
+  const label = "reasoning.custom.applyAndRefresh";
+  const apply = panel.find((node) => node.props?.children === label)[0];
+  assert.ok(apply && !apply.props.disabled, "clearing a saved endpoint enables Apply");
+  await panel.click(label);
+  assert.deepEqual(applied, [""]);
 });
 
 test("the list's error line gives way to the check's reason", async (t) => {
@@ -188,7 +205,7 @@ test("a parent's new setter on each render never reloads a failed list", async (
   assert.equal(globalThis.fetch.mock.calls.length, 1, "the list never sees a half-typed key");
 });
 
-test("a key typed while the list is still loading retries once the load settles", async (t) => {
+test("an accepted key supersedes an obsolete in-flight catalog without waiting for it", async (t) => {
   // The first list load answers only when the test says so; later loads answer at once.
   let settle;
   const slow = new Promise((resolve) => {
@@ -204,7 +221,8 @@ test("a key typed while the list is still loading retries once the load settles"
   await panel.wait(500);
   assert.equal(panel.requests().at(-1).apiKey, "sk-late");
   await panel.answer({ success: true });
-  assert.equal(globalThis.fetch.mock.calls.length, 1, "the retry waits for the loading list");
+  assert.equal(globalThis.fetch.mock.calls.length, 2, "the accepted key starts its own catalog");
+  assert.equal(globalThis.fetch.mock.calls[0].arguments[1].signal.aborted, true);
   settle(await respond(401)());
   await panel.wait(0);
   assert.equal(globalThis.fetch.mock.calls.length, 2, "the settled list retries with the key");
@@ -217,11 +235,15 @@ test("a key typed while the list is still loading retries once the load settles"
 test("a hidden panel's failed list stays quiet when its key changes elsewhere", async (t) => {
   const panel = await mount(t, { fetch: respond(401), visible: false });
   await panel.wait(0);
-  assert.equal(globalThis.fetch.mock.calls.length, 1, "the list loads once at mount");
+  assert.equal(globalThis.fetch.mock.calls.length, 0, "a hidden mount performs no discovery");
   await panel.setProps({ apiKey: "sk-elsewhere" });
   await panel.wait(5000);
-  assert.equal(globalThis.fetch.mock.calls.length, 1);
+  assert.equal(globalThis.fetch.mock.calls.length, 0);
   assert.equal(panel.requests().length, 0);
+  await panel.setVisible(true);
+  await panel.wait(0);
+  assert.equal(globalThis.fetch.mock.calls.length, 1);
+  assert.equal(panel.requests().length, 1, "revealing restores checks and discovery");
 });
 
 test("a server key saves trimmed once its field is left, and the address is checked again", async (t) => {
@@ -271,4 +293,168 @@ test("a key OpenRouter refuses is never saved", async (t) => {
   await panel.answer(REJECTED);
   await panel.unmount();
   assert.deepEqual(saved, []);
+});
+
+// Shaped like OpenRouter's /models entries.
+const HAIKU = "anthropic/claude-haiku-5.5";
+const MISTRAL = "mistralai/mistral-small-24b-instruct-2501";
+const openRouterCatalog = respond(200, {
+  data: [
+    { id: HAIKU, supported_parameters: ["tools"] },
+    { id: `${HAIKU}:batch`, supported_parameters: ["tools"] },
+    { id: MISTRAL, supported_parameters: [] },
+  ],
+});
+const openRouterListProps = async (t, modelNeeds, model = "", fetch = openRouterCatalog) => {
+  const panel = await mount(t, {
+    fetch,
+    overrides: {
+      provider: "openrouter",
+      baseUrl: "https://openrouter.ai/api/v1",
+      lockedBaseUrl: true,
+      apiKeyRequired: true,
+      apiKey: "sk-or-saved",
+      model,
+      modelNeeds,
+    },
+  });
+  await panel.wait(0);
+  return panel.find((node) => Array.isArray(node.props?.models))[0].props;
+};
+const openRouterList = async (...args) =>
+  (await openRouterListProps(...args)).models.map((option) => option.value);
+
+test("OpenRouter removes a saved model without tools after another model is selected", async (t) => {
+  const incompatibleModel = "openai/gpt-4.1";
+  const catalog = t.mock.fn(
+    respond(200, {
+      data: [
+        { id: incompatibleModel, supported_parameters: [] },
+        { id: HAIKU, supported_parameters: ["tools"] },
+      ],
+    })
+  );
+  const panel = await mount(t, {
+    fetch: catalog,
+    overrides: {
+      provider: "openrouter",
+      baseUrl: "https://openrouter.ai/api/v1",
+      lockedBaseUrl: true,
+      model: incompatibleModel,
+      modelNeeds: ["tools"],
+    },
+  });
+  await panel.wait(0);
+  const choices = () =>
+    panel
+      .find((node) => Array.isArray(node.props?.models))[0]
+      .props.models.map((option) => option.value);
+  assert.deepEqual(choices(), [incompatibleModel, HAIKU], "the saved pick stays visible");
+
+  await panel.setProps({ model: HAIKU });
+  assert.deepEqual(choices(), [HAIKU], "the former saved pick is no longer selectable");
+  assert.equal(catalog.mock.callCount(), 1, "selection changes reuse the loaded catalog");
+});
+
+test("OpenRouter lists only the tested models the scope's requests can use", async (t) => {
+  await t.test("text features skip batch variants and untested models", async (t) => {
+    const list = await openRouterListProps(t);
+    assert.deepEqual(
+      list.models.map((option) => option.value),
+      [HAIKU]
+    );
+    assert.ok(list.modelRanking.includes(HAIKU), "short lists keep provider grouping too");
+  });
+  await t.test("a saved pick stays listed, first, even when the scope can't use it", async (t) => {
+    assert.deepEqual(await openRouterList(t, ["tools"], MISTRAL), [MISTRAL, HAIKU]);
+  });
+  const { OPENROUTER_TEXT_MODELS, OPENROUTER_VISION_MODELS } =
+    await import("../../src/utils/openRouterModels.ts");
+  for (const [scope, needs, tested] of [
+    ["chat", ["tools"], OPENROUTER_TEXT_MODELS],
+    ["the vision model", ["tools", "image"], OPENROUTER_VISION_MODELS],
+  ]) {
+    await t.test(`${scope} gets its tested list, in its order`, async (t) => {
+      const reversedCatalog = respond(200, {
+        data: [...tested].reverse().map((id) => ({ id, supported_parameters: ["tools"] })),
+      });
+      const list = await openRouterListProps(t, needs, "", reversedCatalog);
+      assert.deepEqual(
+        list.models.map((option) => option.value),
+        tested
+      );
+      assert.deepEqual(list.modelRanking, tested, "the searchable list ranks provider groups too");
+    });
+  }
+});
+
+test("typing, clearing, or holding a refused OpenRouter key never blanks the loaded catalog", async (t) => {
+  const saved = [];
+  const live = Object.assign(savingKey(saved), {
+    provider: "openrouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    lockedBaseUrl: true,
+    apiKeyRequired: true,
+    apiKey: "sk-or-saved",
+  });
+  const panel = await mount(t, { props: live, fetch: openRouterCatalog });
+  await panel.wait(0);
+  await panel.answer({ success: true });
+
+  const listedIds = () =>
+    panel
+      .find((node) => Array.isArray(node.props?.models))[0]
+      .props.models.map((option) => option.value);
+  const hasNoModelsBanner = () =>
+    panel.find((node) => node.props?.children === "reasoning.custom.noModels").length > 0;
+
+  assert.deepEqual(listedIds(), [HAIKU]);
+  assert.equal(hasNoModelsBanner(), false);
+
+  await panel.type("common.apiKey", "sk-or-typing");
+  assert.deepEqual(listedIds(), [HAIKU], "typing a draft key keeps loaded models visible");
+  assert.equal(hasNoModelsBanner(), false, "typing a draft key must not flash No models found");
+
+  await panel.blur("common.apiKey");
+  await panel.wait(0);
+  await panel.answer(REJECTED);
+  assert.deepEqual(saved, [], "refused key is not saved");
+  assert.deepEqual(listedIds(), [HAIKU], "holding a refused key keeps loaded models visible");
+  assert.equal(hasNoModelsBanner(), false, "holding a refused key must not show No models found");
+
+  await panel.type("common.apiKey", "");
+  assert.deepEqual(listedIds(), [HAIKU], "clearing draft input keeps loaded models visible");
+  assert.equal(hasNoModelsBanner(), false);
+});
+
+test("a key saved for a server keeps its loaded list on screen while the list reloads", async (t) => {
+  const saved = [];
+  let fetches = 0;
+  let finishReload;
+  const fetch = (...args) => {
+    if (++fetches === 1) return modelList(...args);
+    return new Promise((resolve) => {
+      finishReload = () => resolve(respond(200, { data: [{ id: "llama-new" }] })());
+    });
+  };
+  const panel = await mount(t, { props: savingKey(saved), fetch });
+  await panel.wait(0);
+  await panel.answer({ success: true });
+  const listedIds = () =>
+    panel
+      .find((node) => Array.isArray(node.props?.models))[0]
+      .props.models.map((option) => option.value);
+  assert.deepEqual(listedIds(), ["llama-test"]);
+
+  await panel.type(OPTIONAL_KEY, "sk-server");
+  await panel.blur(OPTIONAL_KEY);
+  await panel.wait(0);
+  await panel.answer({ success: true });
+  assert.deepEqual(saved, ["sk-server"]);
+  assert.equal(fetches, 2, "the list is asked for again with the saved key");
+  assert.deepEqual(listedIds(), ["llama-test"], "the loaded list stays until the reload answers");
+
+  finishReload();
+  await panel.wait(0);
+  assert.deepEqual(listedIds(), ["llama-new"]);
 });

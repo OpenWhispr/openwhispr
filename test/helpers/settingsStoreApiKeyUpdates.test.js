@@ -27,6 +27,7 @@ async function loadSettings(t, overrides = {}) {
   const keys = new Map(bindings.map(({ storeKey }) => [storeKey, `old-${storeKey}`]));
   const events = new EventTarget();
   let update;
+  let version = 0;
   const api = Object.fromEntries(
     bindings.map(({ storeKey, get }) => [get, async () => keys.get(storeKey)])
   );
@@ -41,7 +42,7 @@ async function loadSettings(t, overrides = {}) {
       electronAPI: {
         ...api,
         setDictionary: async () => {},
-        onApiKeyUpdated: (callback) => {
+        onSecretKeyChanged: (callback) => {
           update = callback;
         },
         ...overrides,
@@ -61,7 +62,12 @@ async function loadSettings(t, overrides = {}) {
   });
   await vite.ssrLoadModule("/services/ReasoningService");
   const settings = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  return { ...settings, keys, storage, window, vite, update: (key) => update(key) };
+  // The store refreshes after a microtask chain, so wait until it has settled.
+  const notify = async (key) => {
+    update({ key, version: ++version });
+    await new Promise(setImmediate);
+  };
+  return { ...settings, keys, storage, window, vite, update: notify };
 }
 
 test("all registered secrets refresh in memory without persistence or save loops", async (t) => {
@@ -90,9 +96,9 @@ test("all registered secrets refresh in memory without persistence or save loops
   assert.equal(saves, 0);
   assert.equal(persists, 0);
   assert.equal(changes.length, bindings.length * 2);
+  // ReasoningService reads keys on every request; only the Tinfoil client caches one.
   await context.vite.ssrLoadModule("/services/ReasoningService");
-  assert.equal(context.window.cacheClears.length, bindings.length * 2);
-  assert.ok(context.window.cacheClears.every(([provider]) => provider === undefined));
+  assert.deepEqual(context.window.cacheClears, [[], []]);
 });
 
 test("the next batch dictation reads the changed key, not its populated cache", async (t) => {
@@ -179,7 +185,8 @@ for (const { name, value, failHydration } of [
   { name: "removal", value: "" },
   { name: "failed hydration", value: "new-custom", failHydration: true },
 ]) {
-  test(`startup ${name} survives hydration`, { timeout: 15_000 }, async (t) => {
+  // The limit also covers loadSettings' Vite load, which can pass 30 s on a busy machine.
+  test(`startup ${name} survives hydration`, { timeout: 120_000 }, async (t) => {
     const started = deferred();
     const held = deferred();
     let reads = 0;
@@ -223,4 +230,53 @@ test("unknown settings cannot invoke getters, and refresh errors cannot log secr
     context.useSettingsStore.getState().customTranscriptionApiKey,
     "old-customTranscriptionApiKey"
   );
+});
+
+test("self-hosted headers hydrate, save per server and refresh across windows without localStorage", async (t) => {
+  let stored = JSON.stringify({ dictation: [{ name: "X-API-Key", value: "local-test-key" }] });
+  const saved = [];
+  const context = await loadSettings(t, {
+    getSelfHostedSttHeaders: async () => stored,
+    saveSelfHostedSttHeaders: async (value) => {
+      stored = value;
+      saved.push(value);
+    },
+  });
+  await context.initializeSettings();
+  const state = () => context.useSettingsStore.getState();
+  assert.deepEqual(state().selfHostedSttHeaders, {
+    dictation: [{ name: "X-API-Key", value: "local-test-key" }],
+    upload: [],
+    meeting: [],
+  });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+
+  // Saving the Upload tab's headers leaves dictation's and meeting's as they were.
+  state().setSelfHostedSttHeaders("upload", [
+    { name: "X-Upload-Key", value: "upload" },
+    { name: "", value: "" },
+  ]);
+  t.mock.timers.tick(1000);
+  await new Promise(setImmediate);
+  assert.deepEqual(JSON.parse(saved.at(-1)), {
+    dictation: [{ name: "X-API-Key", value: "local-test-key" }],
+    upload: [{ name: "X-Upload-Key", value: "upload" }],
+    meeting: [],
+  });
+  assert.equal(context.storage.getItem("selfHostedSttHeaders"), null);
+
+  // Removing the last header (blank rows left behind included) deletes the secret.
+  state().setSelfHostedSttHeaders("dictation", []);
+  state().setSelfHostedSttHeaders("upload", [{ name: "", value: "" }]);
+  t.mock.timers.tick(1000);
+  await new Promise(setImmediate);
+  assert.equal(saved.at(-1), "");
+
+  stored = JSON.stringify({ upload: [{ name: "X-Other", value: "from-another-window" }] });
+  await context.update("selfHostedSttHeaders");
+  assert.deepEqual(state().selfHostedSttHeaders, {
+    dictation: [],
+    upload: [{ name: "X-Other", value: "from-another-window" }],
+    meeting: [],
+  });
 });

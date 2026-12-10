@@ -4,6 +4,7 @@ import { Text } from '@/components/ui/Text';
 import * as Clipboard from 'expo-clipboard';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { Button } from '@/components/ui/Button';
+import { readableColumn } from '@/components/ui/readableColumn';
 import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
 import { useAuthStore } from '@/store/useAuthStore';
 import {
@@ -87,7 +88,7 @@ function GuestReferralEmptyState() {
     <View className="flex-1 bg-systemBackground">
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{ paddingBottom: 40 }}
+        contentContainerStyle={[readableColumn, { paddingBottom: 40 }]}
       >
         <View className="items-center px-6 pt-7">
           <View
@@ -270,7 +271,7 @@ export default function ReferralScreen() {
     <View className="flex-1 bg-systemBackground">
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{ paddingBottom: 40 }}
+        contentContainerStyle={[readableColumn, { paddingBottom: 40 }]}
       >
         <View className="mt-2 px-4">
           <View

@@ -40,7 +40,7 @@ async function withBeginServer(run, { onAudioFrame, beginDelayMs = 0 } = {}) {
   });
 
   try {
-    await run(`ws://127.0.0.1:${server.address().port}`, connections);
+    await run(`ws://127.0.0.1:${server.address().port}`, connections, server);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -417,4 +417,304 @@ test("a warm connection opened at another sample rate is not reused", async () =
       streaming.cleanupAll();
     }
   });
+});
+
+test("warm connection closes automatically after idle timeout and does not re-warm", async () => {
+  await withBeginServer(async (url, connections) => {
+    const streaming = new AssemblyAiStreaming();
+    dialLoopback(streaming, url);
+
+    try {
+      await streaming.warmup({ token: "test-token", idleTimeoutMs: 50 });
+      assert.equal(streaming.hasWarmConnection(), true);
+      assert.notEqual(streaming.keepAliveInterval, null);
+
+      // Wait past the idle timeout
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      assert.equal(streaming.hasWarmConnection(), false);
+      assert.equal(streaming.warmConnection, null);
+      assert.equal(streaming.rewarmTimer, null);
+      assert.equal(streaming.keepAliveInterval, null);
+      // Sockets opened should remain 1 (no re-warm opened a 2nd socket)
+      assert.equal(connections.length, 1);
+    } finally {
+      streaming.cleanupAll();
+    }
+  });
+});
+
+test("using warm connection cancels the idle timeout", async () => {
+  await withBeginServer(async (url) => {
+    const streaming = new AssemblyAiStreaming();
+    dialLoopback(streaming, url);
+
+    try {
+      await streaming.warmup({ token: "test-token", idleTimeoutMs: 60 });
+      assert.equal(streaming.hasWarmConnection(), true);
+
+      // Connect (uses the warm connection)
+      await streaming.connect({ token: "test-token" });
+      assert.equal(streaming.isConnected, true);
+      assert.equal(streaming.warmIdleTimer, null);
+
+      // Wait past what would have been the warm idle timeout
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      // Active dictation session remains alive
+      assert.equal(streaming.isConnected, true);
+      assert.notEqual(streaming.ws, null);
+    } finally {
+      streaming.cleanupAll();
+    }
+  });
+});
+
+test("warmup refreshes the idle timeout when connection is already warm", async () => {
+  await withBeginServer(async (url) => {
+    const streaming = new AssemblyAiStreaming();
+    dialLoopback(streaming, url);
+
+    try {
+      await streaming.warmup({ token: "test-token", idleTimeoutMs: 80 });
+      assert.equal(streaming.hasWarmConnection(), true);
+
+      // Wait 40ms, then call warmup again to refresh the timer
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      await streaming.warmup({ token: "test-token", idleTimeoutMs: 80 });
+      assert.equal(streaming.hasWarmConnection(), true);
+
+      // At 60ms after refresh (100ms total from start, past original 80ms), still warm
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      assert.equal(streaming.hasWarmConnection(), true);
+
+      // At 50ms more (110ms after refresh), should have idled out
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(streaming.hasWarmConnection(), false);
+    } finally {
+      streaming.cleanupAll();
+    }
+  });
+});
+
+test("connect cold-starts cleanly after warm connection idles out", async () => {
+  await withBeginServer(async (url, connections) => {
+    const streaming = new AssemblyAiStreaming();
+    dialLoopback(streaming, url);
+
+    try {
+      await streaming.warmup({ token: "test-token", idleTimeoutMs: 50 });
+      assert.equal(streaming.hasWarmConnection(), true);
+
+      // Wait for idle timeout to close the warm connection
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.equal(streaming.hasWarmConnection(), false);
+
+      // Connect now performs a cold start
+      await streaming.connect({ token: "test-token" });
+      assert.equal(streaming.isConnected, true);
+      assert.equal(connections.length, 2, "second socket opened for cold start");
+    } finally {
+      streaming.cleanupAll();
+    }
+  });
+});
+
+test("resetWarmIdleTimer resets the idle timer expiration", async () => {
+  await withBeginServer(async (url) => {
+    const streaming = new AssemblyAiStreaming();
+    dialLoopback(streaming, url);
+
+    try {
+      await streaming.warmup({ token: "test-token", idleTimeoutMs: 80 });
+      assert.equal(streaming.hasWarmConnection(), true);
+
+      // At 40ms, explicitly reset timer with 80ms
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      streaming.resetWarmIdleTimer(80);
+
+      // At 60ms after reset (100ms total, past original 80ms), still warm
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      assert.equal(streaming.hasWarmConnection(), true);
+
+      // At 50ms more, idle timeout fires
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(streaming.hasWarmConnection(), false);
+    } finally {
+      streaming.cleanupAll();
+    }
+  });
+});
+
+test("server-side warm close preserves the original idle deadline and default timeout", async () => {
+  await withBeginServer(async (url, _connections, server) => {
+    const streaming = new AssemblyAiStreaming({ warmIdleTimeoutMs: 5000 });
+    dialLoopback(streaming, url);
+
+    try {
+      await streaming.warmup({ token: "test-token", idleTimeoutMs: 120 });
+      const originalDeadline = streaming._warmIdle.expiresAt;
+      assert.ok(originalDeadline > Date.now());
+
+      // Simulate server dropping the warm socket partway through the idle window.
+      const closed = new Promise((resolve) => streaming.warmConnection.once("close", resolve));
+      const [serverSocket] = server.clients;
+      serverSocket.close(1001);
+      await closed;
+
+      // Saved options carry the original deadline so a scheduled re-warm cannot reset the window.
+      assert.equal(streaming.warmConnectionOptions._warmIdleDeadline, originalDeadline);
+      assert.equal(streaming.warmIdleTimeoutMs, 5000);
+      assert.notEqual(streaming.rewarmTimer, null);
+
+      // Once the original deadline passes, a direct re-warm attempt is suppressed.
+      await new Promise((resolve) => setTimeout(resolve, 140));
+      clearTimeout(streaming.rewarmTimer);
+      streaming.rewarmTimer = null;
+      streaming.scheduleRewarm();
+      assert.equal(streaming.rewarmTimer, null);
+    } finally {
+      streaming.cleanupAll();
+    }
+  });
+});
+
+test("formatted Turn updates signal in-place replacement with capture-clock word timings instead of duplicating turns", () => {
+  const streaming = new AssemblyAiStreaming();
+  streaming.sessionSampleRate = 24000;
+  streaming.beginConnecting();
+  streaming.ws = { readyState: 1, send() {} };
+  streaming.isConnected = true;
+
+  // 2 s of audio at t = 5_000, then a 30 s gap, then 3 s resumed at t = 37_000.
+  streaming.sendAudio(Buffer.alloc(96000, 1), 5000);
+  streaming.sendAudio(Buffer.alloc(144000, 1), 37000);
+
+  const finals = [];
+  streaming.onFinalTranscript = (text, startTs, endTs, opts) =>
+    finals.push({ text, startTs, endTs, opts: opts ?? null });
+
+  // Unformatted end_of_turn after the gap (audio offset 2200..3400 ms -> wall clock 37_200..38_400).
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      turn_order: 0,
+      end_of_turn: true,
+      turn_is_formatted: false,
+      transcript: "we shipped twenty three items",
+      words: [
+        { text: "we", start: 2200, end: 2400 },
+        { text: "items", start: 3100, end: 3400 },
+      ],
+    })
+  );
+
+  // Formatted variant changes words ("twenty three" -> "23") and adds punctuation on the same turn_order.
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      turn_order: 0,
+      end_of_turn: true,
+      turn_is_formatted: true,
+      transcript: "We shipped 23 items.",
+      words: [
+        { text: "We", start: 2200, end: 2400 },
+        { text: "items.", start: 3100, end: 3400 },
+      ],
+    })
+  );
+
+  assert.deepEqual(streaming.completedSegments, ["We shipped 23 items."]);
+  assert.deepEqual(finals, [
+    {
+      text: "we shipped twenty three items",
+      startTs: 37200,
+      endTs: 38400,
+      opts: null,
+    },
+    {
+      text: "We shipped 23 items.",
+      startTs: 37200,
+      endTs: 38400,
+      opts: { replaceText: "we shipped twenty three items" },
+    },
+  ]);
+});
+
+test("distinct turn_order keeps consecutive identical phrases and empty turns drain SpeechStarted", () => {
+  const streaming = new AssemblyAiStreaming();
+  streaming.sessionSampleRate = MEETING_SAMPLE_RATE;
+  streaming.captureClock.append(Buffer.alloc(48000), 10_000);
+
+  const finals = [];
+  streaming.onFinalTranscript = (_full, startTs, endTs, opts = null) => {
+    finals.push({
+      text: streaming.completedSegments[streaming.completedSegments.length - 1],
+      startTs,
+      endTs,
+      opts,
+    });
+  };
+
+  // Empty end_of_turn consumes its SpeechStarted so the next real turn gets its own timestamp.
+  streaming.handleMessage(JSON.stringify({ type: "SpeechStarted", timestamp: 100 }));
+  streaming.handleMessage(
+    JSON.stringify({ type: "Turn", turn_order: 0, end_of_turn: true, transcript: "   " })
+  );
+
+  streaming.handleMessage(JSON.stringify({ type: "SpeechStarted", timestamp: 500 }));
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      turn_order: 1,
+      end_of_turn: true,
+      turn_is_formatted: true,
+      transcript: "Okay.",
+    })
+  );
+
+  streaming.handleMessage(JSON.stringify({ type: "SpeechStarted", timestamp: 900 }));
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      turn_order: 2,
+      end_of_turn: true,
+      turn_is_formatted: true,
+      transcript: "Okay.",
+    })
+  );
+
+  assert.deepEqual(streaming.completedSegments, ["Okay.", "Okay."]);
+  assert.deepEqual(finals, [
+    { text: "Okay.", startTs: 10_500, endTs: null, opts: null },
+    { text: "Okay.", startTs: 10_900, endTs: null, opts: null },
+  ]);
+});
+
+test("without turn_order, a repeated phrase is a new turn and only its formatted copy replaces it", () => {
+  const streaming = new AssemblyAiStreaming();
+  const finals = [];
+  streaming.onFinalTranscript = (_full, _startTs, _endTs, opts = null) => {
+    finals.push({
+      text: streaming.completedSegments[streaming.completedSegments.length - 1],
+      opts,
+    });
+  };
+  const turn = (transcript, formatted) =>
+    streaming.handleMessage(
+      JSON.stringify({ type: "Turn", end_of_turn: true, turn_is_formatted: formatted, transcript })
+    );
+
+  turn("okay", false);
+  turn("Okay.", true);
+  turn("okay", false);
+  turn("Okay.", true);
+
+  assert.deepEqual(streaming.completedSegments, ["Okay.", "Okay."]);
+  assert.deepEqual(finals, [
+    { text: "okay", opts: null },
+    { text: "Okay.", opts: { replaceText: "okay" } },
+    { text: "okay", opts: null },
+    { text: "Okay.", opts: { replaceText: "okay" } },
+  ]);
 });

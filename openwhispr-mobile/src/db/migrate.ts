@@ -256,6 +256,8 @@ export function runMigrations(): void {
     CREATE TABLE IF NOT EXISTS google_calendar_accounts (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       google_subject TEXT NOT NULL,
+      owner_user_id TEXT,
+      credential_ref TEXT,
       email TEXT,
       display_name TEXT,
       granted_scopes TEXT,
@@ -306,6 +308,8 @@ export function runMigrations(): void {
       attendees_json TEXT,
       updated TEXT,
       html_link TEXT,
+      event_type TEXT,
+      transparency TEXT,
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
     );
@@ -356,6 +360,8 @@ export function runMigrations(): void {
   addColumnIfMissing('folders', 'sort_order', 'INTEGER DEFAULT 0');
 
   // Cloud sync additive migrations
+  const needsPrivateFolderPlacement = !columnExists('folders', 'private_workspace_id');
+  addColumnIfMissing('folders', 'private_workspace_id', 'TEXT');
   addColumnIfMissing('folders', 'client_folder_id', 'TEXT');
   addColumnIfMissing('folders', 'remote_id', 'TEXT');
   addColumnIfMissing('folders', 'deleted_at', 'TEXT');
@@ -365,6 +371,8 @@ export function runMigrations(): void {
   // rows, our repository writes updated_at explicitly on every insert/update.
   addColumnIfMissing('folders', 'updated_at', 'TEXT');
 
+  const needsPrivateNotePlacement = !columnExists('notes', 'private_workspace_id');
+  addColumnIfMissing('notes', 'private_workspace_id', 'TEXT');
   addColumnIfMissing('notes', 'client_note_id', 'TEXT');
   addColumnIfMissing('notes', 'remote_id', 'TEXT');
   addColumnIfMissing('notes', 'deleted_at', 'TEXT');
@@ -388,6 +396,15 @@ export function runMigrations(): void {
   addColumnIfMissing('notes', 'cloud_updated_at', 'TEXT');
   addColumnIfMissing('notes', 'conflict_server_note', 'TEXT');
   addColumnIfMissing('notes', 'left_team', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing('dictionary_entries', 'shared_at', 'TEXT');
+  addColumnIfMissing('dictionary_entries', 'shared_at_cleared', 'INTEGER NOT NULL DEFAULT 0');
+  // Coming up leaves out Focus time, Out of office and free blocks. Rows synced before these were
+  // kept stay NULL and count as meetings until the next event sync rewrites them.
+  // Legacy connections have no trustworthy owner. Only Google reauthorization claims them.
+  addColumnIfMissing('google_calendar_accounts', 'owner_user_id', 'TEXT');
+  addColumnIfMissing('google_calendar_accounts', 'credential_ref', 'TEXT');
+  addColumnIfMissing('google_calendar_events', 'event_type', 'TEXT');
+  addColumnIfMissing('google_calendar_events', 'transparency', 'TEXT');
 
   tryAlter(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_folders_client_id ON folders(client_folder_id) WHERE client_folder_id IS NOT NULL',
@@ -427,9 +444,11 @@ export function runMigrations(): void {
   tryAlter(
     'CREATE INDEX IF NOT EXISTS idx_speaker_profiles_email ON speaker_profiles(email) WHERE email IS NOT NULL',
   );
-  tryAlter(
-    'CREATE UNIQUE INDEX IF NOT EXISTS idx_google_calendar_accounts_subject ON google_calendar_accounts(google_subject)',
-  );
+  rawDb.execSync(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_google_calendar_accounts_owner_subject
+      ON google_calendar_accounts(owner_user_id, google_subject);
+    DROP INDEX IF EXISTS idx_google_calendar_accounts_subject;
+  `);
   tryAlter(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_google_calendars_account_calendar ON google_calendars(account_id, google_calendar_id)',
   );
@@ -446,6 +465,15 @@ export function runMigrations(): void {
     'CREATE INDEX IF NOT EXISTS idx_google_calendar_events_calendar_window ON google_calendar_events(calendar_local_id, start_at, end_at)',
   );
   tryAlter('CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT)');
+  // Refresh metadata before any default-folder name adoption on the next consented sync.
+  if (needsPrivateFolderPlacement)
+    rawDb.runSync("DELETE FROM sync_state WHERE key = 'folders.last_sync_at'");
+  // This build asks the API for every workspace's Private (private-workspace-placement). Rows
+  // an older build's cursors passed while the API hid them come back on the next personal pull.
+  if (needsPrivateNotePlacement)
+    rawDb.runSync(
+      "DELETE FROM sync_state WHERE key IN ('folders.last_sync_at', 'notes.last_sync_at')",
+    );
   tryAlter(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_spaces_client_space_id ON spaces(client_space_id)',
   );

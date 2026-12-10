@@ -1,4 +1,8 @@
 import {
+  singleLineOutgoingText,
+  withoutHiddenCharacters,
+} from "../../../helpers/connectors/outgoingText";
+import {
   characterCount,
   MAX_ISSUE_BODY_LENGTH,
   MAX_ISSUE_QUERY_LENGTH,
@@ -83,7 +87,7 @@ function searchArgs(args: Record<string, unknown>): Checked {
 }
 
 function createArgs(args: Record<string, unknown>): Checked {
-  const title = typeof args.title === "string" ? args.title.replace(/[\r\n]+/g, " ").trim() : "";
+  const title = typeof args.title === "string" ? singleLineOutgoingText(args.title).trim() : "";
   if (!title) return needsClarificationResult("Ask the user what the issue should be called.");
   if (characterCount(title) > MAX_ISSUE_TITLE_LENGTH) {
     return tooLong(`Keep the title to ${MAX_ISSUE_TITLE_LENGTH} characters or fewer.`);
@@ -91,7 +95,8 @@ function createArgs(args: Record<string, unknown>): Checked {
   if (!isAbsent(args.description) && typeof args.description !== "string") {
     return invalid("description is Markdown text.");
   }
-  const description = typeof args.description === "string" ? args.description : "";
+  const description =
+    typeof args.description === "string" ? withoutHiddenCharacters(args.description) : "";
   if (characterCount(description) > MAX_ISSUE_BODY_LENGTH) {
     return tooLong(`Keep the description to ${MAX_ISSUE_BODY_LENGTH} characters or fewer.`);
   }
@@ -123,7 +128,7 @@ function commentArgs(args: Record<string, unknown>): Checked {
       "Ask the user which Linear issue to comment on, or search for it first."
     );
   }
-  const body = typeof args.body === "string" ? args.body : "";
+  const body = typeof args.body === "string" ? withoutHiddenCharacters(args.body) : "";
   if (!body.trim()) return failedResult("missing_body", "The comment is empty.", "linear");
   if (characterCount(body) > MAX_ISSUE_BODY_LENGTH) {
     return tooLong(`Keep the comment to ${MAX_ISSUE_BODY_LENGTH} characters or fewer.`);
@@ -159,10 +164,6 @@ export const linearSearchIssuesTool: ToolDefinition = {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<ToolResult> {
-    // A search is usually followed by a question for the user ("which team?",
-    // "which of these?"), and its answer is built from other people's text, so
-    // it stays in the panel whatever it finds, like find_contact.
-    context?.onHoldDelivery();
     const checked = searchArgs(args);
     if (isToolResult(checked)) return checked;
     if (needsReconnectNow("linear")) return linearReconnectResult();
@@ -203,9 +204,6 @@ export const linearCreateIssueTool: ToolDefinition = {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<ToolResult> {
-    // Every outcome keeps the turn off the caret: a card, a question back and
-    // a receipt all belong in the panel, never in the user's document.
-    context?.onHoldDelivery();
     const checked = createArgs(args);
     if (isToolResult(checked)) return checked;
     if (needsReconnectNow("linear")) return linearReconnectResult();
@@ -239,7 +237,6 @@ export const linearCommentTool: ToolDefinition = {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<ToolResult> {
-    context?.onHoldDelivery();
     const checked = commentArgs(args);
     if (isToolResult(checked)) return checked;
     if (needsReconnectNow("linear")) return linearReconnectResult();

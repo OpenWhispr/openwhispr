@@ -32,8 +32,10 @@ function extractText(data) {
     .join(" ");
 }
 
+const MAX_CUSTOM_VOCABULARY = 100;
+
 async function transcribeWithGemini(
-  { audioBuffer, model, contentType, language, keyterms, apiKey },
+  { audioBuffer, model, contentType, language, keyterms, apiKey, signal },
   fetchImpl
 ) {
   if (!apiKey?.trim()) {
@@ -48,8 +50,12 @@ async function transcribeWithGemini(
   if (language && language !== "auto") {
     transcriptionConfig.language_codes = [language];
   }
-  if (keyterms && keyterms.length > 0) {
-    transcriptionConfig.custom_vocabulary = keyterms;
+  const customVocabulary = (keyterms || [])
+    .map((term) => String(term).trim())
+    .filter(Boolean)
+    .slice(-MAX_CUSTOM_VOCABULARY);
+  if (customVocabulary.length > 0) {
+    transcriptionConfig.custom_vocabulary = customVocabulary;
   }
   const requestBody = {
     model: resolvedModel,
@@ -78,6 +84,7 @@ async function transcribeWithGemini(
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
     body: JSON.stringify(requestBody),
+    ...(signal ? { signal } : {}),
   });
 
   if (!response.ok) {

@@ -12,6 +12,65 @@ const ACCOUNT = "account-a";
 const ALLOWED = { policyState: "allowed", accountId: ACCOUNT };
 const SIGNED_OUT = { policyState: "signed_out", accountId: null };
 
+test("Salesforce field previews retain before/after metadata without exposing payload fields", async () => {
+  const metadata = [
+    { key: "value0", name: "Summary__c", label: "Summary", before: "Old", maxLength: 500 },
+  ];
+  const { manager } = await setup({
+    actions: { post: { kind: "approval", editable: { value0: "text", include0: "line" } } },
+    async prepare() {
+      return {
+        status: "ready",
+        payload: { secret: "main-only" },
+        preview: {
+          verbKey: "salesforceFields",
+          destinationLabel: "Acme",
+          accountLabel: "Chad",
+          body: "",
+          fields: { value0: "New", include0: "yes" },
+          salesforceFields: metadata,
+          secret: "never render",
+        },
+      };
+    },
+  });
+  const prepared = await manager.prepare("fake", "post", {}, ALLOWED);
+  assert.equal(prepared.status, "ready");
+  assert.deepEqual(prepared.preview.salesforceFields, metadata);
+  assert.equal(prepared.preview.secret, undefined);
+  assert.equal(prepared.payload, undefined);
+});
+
+test("Salesforce field previews fail closed without matching editable values and field metadata", async () => {
+  for (const metadata of [
+    undefined,
+    [],
+    [{ key: "value0", name: "Summary__c", label: "Summary", before: "Old", maxLength: -1 }],
+  ]) {
+    const { manager, log } = await setup({
+      actions: { post: { kind: "approval", editable: { value0: "text", include0: "line" } } },
+      async prepare() {
+        return {
+          status: "ready",
+          payload: {},
+          preview: {
+            verbKey: "salesforceFields",
+            destinationLabel: "Acme",
+            accountLabel: "Chad",
+            body: "",
+            fields: { value0: "New", include0: "yes" },
+            salesforceFields: metadata,
+          },
+        };
+      },
+    });
+    const result = await manager.prepare("fake", "post", {}, ALLOWED);
+    assert.equal(result.status, "failed");
+    assert.equal(result.errorCode, "invalid_result");
+    assert.equal(log.rows.size, 0);
+  }
+});
+
 function deferred() {
   let resolve;
   const promise = new Promise((r) => {
@@ -128,6 +187,16 @@ async function setup(connectorOverrides, logOptions, managerOptions = {}) {
   });
   return { manager, fake, log };
 }
+
+test("prepare hands the connector the Slack window title only when there is one", async () => {
+  const { manager, fake } = await setup();
+  const title = "eng (Channel) - Acme - Slack";
+  await manager.prepare("fake", "post", { text: "hi" }, { ...ALLOWED, slackWindowTitle: title });
+  await manager.prepare("fake", "post", { text: "hi" }, { ...ALLOWED, slackWindowTitle: null });
+
+  assert.equal(fake.calls.prepare[0].context.slackWindowTitle, title);
+  assert.equal("slackWindowTitle" in fake.calls.prepare[1].context, false);
+});
 
 test("creating the manager reconciles interrupted rows", async () => {
   const { log } = await setup();
@@ -409,6 +478,39 @@ test("prepare passes on only the fields each connector result defines", async ()
         body: "secret text",
       },
       { status: "needs_clarification", message: "Which #eng?", candidates: ["#eng-web"] },
+    ],
+    [
+      {
+        status: "needs_clarification",
+        message: "Which #eng?",
+        candidates: ["#eng-web"],
+        choices: [
+          { label: "#eng-web", destination: "#eng-web", extra: "secret text" },
+          { label: 7, destination: "#eng-ios" },
+          null,
+        ],
+      },
+      {
+        status: "needs_clarification",
+        message: "Which #eng?",
+        candidates: ["#eng-web"],
+        choices: [{ label: "#eng-web", destination: "#eng-web" }],
+      },
+    ],
+    [
+      {
+        status: "needs_clarification",
+        message: "Which one?",
+        candidates: [],
+        choices: Array.from({ length: 8 }, (_, i) => ({ label: `#c${i}`, destination: `#c${i}` })),
+      },
+      {
+        status: "needs_clarification",
+        message: "Which one?",
+        candidates: [],
+        // No more than a connector offers to pick from.
+        choices: Array.from({ length: 5 }, (_, i) => ({ label: `#c${i}`, destination: `#c${i}` })),
+      },
     ],
     [
       {
@@ -1166,6 +1268,41 @@ test("connect saves under the account that started it, cancels old approvals and
   assert.equal(announced.length, 1);
 });
 
+test("a sign-in domain that isn't Salesforce's keeps its own error", async () => {
+  const { manager } = await setup(
+    connectable({
+      async authorize() {
+        throw Object.assign(new Error("bad domain"), { code: "invalid_login_domain" });
+      },
+    }),
+    undefined,
+    { credentials: memoryCredentials(null, { connectorId: "fake" }) }
+  );
+  const result = await manager.connect("fake", "allowed");
+  assert.equal(result.status, "failed");
+  assert.equal(result.errorCode, "invalid_login_domain");
+});
+
+test("a sign-in domain reaches only a connector that takes one", async () => {
+  for (const takesLoginDomain of [false, true]) {
+    const seen = [];
+    const credentials = memoryCredentials(null, { connectorId: "fake" });
+    const { manager } = await setup(
+      connectable({
+        takesLoginDomain,
+        async authorize(options) {
+          seen.push(Object.keys(options).sort());
+          return { accessToken: "new" };
+        },
+      }),
+      undefined,
+      { credentials }
+    );
+    await manager.connect("fake", "allowed", { loginDomain: "test.salesforce.com" });
+    assert.deepEqual(seen, [takesLoginDomain ? ["loginDomain", "signal"] : ["signal"]]);
+  }
+});
+
 test("connecting another account revokes the login it replaced; the same account keeps it", async () => {
   for (const [previous, revokesOld] of [
     [{ accessToken: "old", user: "someone-else" }, true],
@@ -1701,6 +1838,34 @@ test("disconnectAll disconnects every connector that can revoke, as removing all
   );
   await manager.disconnectAll({ erasingDevice: false });
   assert.deepEqual(options.at(-1), { erasingDevice: false, removingAll: true });
+});
+
+test("account deletion clears only the departing account's connectors after the session ends", async () => {
+  const credentials = memoryCredentials({ accessToken: "mine" }, { connectorId: "fake" });
+  credentials.replace("acct-2", "fake", { accessToken: "theirs" }, 0);
+  credentials.switchAccount(null);
+  const revoked = [];
+  const { manager } = await setup(
+    connectable({
+      async revoke(credential, options) {
+        revoked.push([credential.accessToken, options]);
+      },
+    }),
+    undefined,
+    { credentials, getAccountId: () => null }
+  );
+
+  assert.deepEqual(await manager.disconnect("fake"), {
+    status: "unavailable",
+    reason: "signed_out",
+  });
+  await manager.disconnectAll();
+  assert.deepEqual(revoked, []);
+  await manager.disconnectAll({ erasingDevice: false }, "acct-1");
+
+  assert.deepEqual(revoked, [["mine", { erasingDevice: false, removingAll: true }]]);
+  assert.equal(credentials.read("acct-1", "fake"), null);
+  assert.equal(credentials.read("acct-2", "fake").credential.accessToken, "theirs");
 });
 
 test("revokeAllStored (Reset app data) revokes every account's login with no one signed in", async () => {

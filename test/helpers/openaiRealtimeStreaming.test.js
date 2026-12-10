@@ -21,6 +21,10 @@ function makeFakeSocket(readyState) {
   return socket;
 }
 
+function emitCommit(socket, itemId = "item_1") {
+  socket.emit("message", JSON.stringify({ type: "input_audio_buffer.committed", item_id: itemId }));
+}
+
 async function connectPreconfigured(streaming, socket) {
   const connected = streaming.connect({
     apiKey: "key",
@@ -35,6 +39,199 @@ async function connectPreconfigured(streaming, socket) {
 
 const sentEvents = (socket, type) =>
   socket.sent.map((raw) => JSON.parse(raw)).filter((e) => e.type === type);
+
+test("a silent handshake times out with a retryable transport code", async () => {
+  const Streaming = (await load()).default;
+  const socket = makeFakeSocket(WS.OPEN);
+  const pending = new Streaming().connect({
+    apiKey: "test",
+    createSocket: async () => socket,
+    connectTimeoutMs: 10,
+  });
+  const error = await pending.catch((rejection) => rejection);
+  assert.equal(error.networkCode, "ETIMEDOUT");
+  // `code` stays unset, so dictation's provider-error copy is unchanged.
+  assert.equal(error.code, undefined);
+  assert.equal(socket.readyState, WS.CLOSED);
+});
+
+test("a connection that drops before ready is marked as a transport failure", async () => {
+  const Streaming = (await load()).default;
+  const socket = makeFakeSocket(WS.OPEN);
+  const pending = new Streaming().connect({ apiKey: "test", createSocket: async () => socket });
+  await new Promise((resolve) => setImmediate(resolve));
+  socket.emit("close", 1006, Buffer.from(""));
+  await assert.rejects(pending, { networkCode: "ECONNRESET" });
+});
+
+for (const [message, expected] of [
+  // The enterprise transport ends a dial that outlasts its connect timeout this way.
+  ["WebSocket was closed before the connection was established", { networkCode: "ECONNRESET" }],
+  ["Opening handshake has timed out", { networkCode: "ETIMEDOUT" }],
+  ["Unexpected server response: 503", { networkCode: "UPSTREAM_UNAVAILABLE" }],
+  ["Unexpected server response: 401", { code: "MANAGED_AUTH_REJECTED", transient: false }],
+]) {
+  test(`an enterprise session's hidden handshake failure keeps its kind: ${message}`, async () => {
+    const Streaming = (await load()).default;
+    const { isTransientMeetingConnectionError } =
+      await import("../../src/helpers/meetingConnectionStartup.js");
+    const socket = makeFakeSocket(WS.CONNECTING);
+    const pending = new Streaming().connect({
+      mode: "enterprise",
+      createSocket: async () => socket,
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    socket.emit("error", new Error(message));
+    const error = await pending.catch((rejection) => rejection);
+    assert.notEqual(error.message, message, "the enterprise message stays hidden");
+    if (expected.networkCode) assert.equal(error.networkCode, expected.networkCode);
+    if (expected.code) assert.equal(error.code, expected.code);
+    assert.equal(isTransientMeetingConnectionError(error), expected.transient ?? true);
+  });
+}
+
+test("a preconfigured session's refusal before ready is reported immediately", async () => {
+  const Streaming = (await load()).default;
+  const socket = makeFakeSocket(WS.OPEN);
+  const pending = new Streaming().connect({
+    apiKey: "test",
+    preconfigured: true,
+    createSocket: async () => socket,
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  socket.emit("message", JSON.stringify({ type: "error", error: { message: "Invalid model" } }));
+  await assert.rejects(pending, (error) => {
+    assert.equal(error.message, "Invalid model");
+    assert.equal(error.networkCode, undefined);
+    return true;
+  });
+  assert.equal(socket.readyState, WS.CLOSED);
+});
+
+test("an OpenAI-compatible server that refuses one session field can still become ready without firing onError", async (t) => {
+  const Streaming = (await load()).default;
+  const socket = makeFakeSocket(WS.OPEN);
+  const streaming = new Streaming();
+  t.after(() => streaming.cleanup());
+  const errors = [];
+  streaming.onError = (error) => errors.push(error.message);
+  const pending = streaming.connect({ apiKey: "test", createSocket: async () => socket });
+  await new Promise((resolve) => setImmediate(resolve));
+  socket.emit("message", JSON.stringify({ type: "session.created" }));
+  socket.emit(
+    "message",
+    JSON.stringify({ type: "error", error: { message: "Unknown parameter: noise_reduction" } })
+  );
+  socket.emit("message", JSON.stringify({ type: "session.updated" }));
+  await pending;
+  assert.equal(streaming.isConnected, true);
+  assert.deepEqual(
+    errors,
+    [],
+    "pre-ready server error must not fire onError and auto-stop dictation"
+  );
+});
+
+test("enterprise socket setup failures preserve transient classification through redaction", async () => {
+  const Streaming = (await load()).default;
+  const { isTransientMeetingConnectionError } =
+    await import("../../src/helpers/meetingConnectionStartup.js");
+  for (const raw of [
+    Object.assign(new TypeError("fetch failed"), {
+      cause: Object.assign(new Error("reset"), { code: "ECONNRESET" }),
+    }),
+    Object.assign(new Error("Enterprise proxy connection failed"), {
+      code: "PROXY_FAILED",
+      cause: Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }),
+    }),
+    new DOMException("signal timed out", "TimeoutError"),
+    new Error("net::ERR_CONNECTION_RESET"),
+    Object.assign(new Error("Upstream bad gateway"), { status: 503 }),
+  ]) {
+    const error = await new Streaming()
+      .connect({
+        mode: "enterprise",
+        createSocket: async () => {
+          throw raw;
+        },
+      })
+      .catch((rejection) => rejection);
+    assert.notEqual(error.message, raw.message, "enterprise error message stays redacted");
+    assert.equal(isTransientMeetingConnectionError(error), true, raw.message);
+  }
+});
+
+test("createSocketWithTimeout tags socket setup timeouts as transient ETIMEDOUT", async () => {
+  const Streaming = (await load()).default;
+  let aborted = false;
+  const error = await new Streaming()
+    .connect({
+      apiKey: "test",
+      connectTimeoutMs: 10,
+      createSocket: (signal) =>
+        new Promise(() => {
+          signal.addEventListener("abort", () => {
+            aborted = true;
+          });
+        }),
+    })
+    .catch((rejection) => rejection);
+  assert.equal(aborted, true);
+  assert.equal(error.networkCode, "ETIMEDOUT");
+  assert.equal(error.code, undefined);
+});
+
+test("a socket let go of during its handshake ignores late messages too", async () => {
+  const Streaming = (await load()).default;
+  const socket = makeFakeSocket(WS.OPEN);
+  const streaming = new Streaming();
+  const reported = [];
+  streaming.onError = (error) => reported.push(error.message);
+  const pending = streaming.connect({ apiKey: "test", createSocket: async () => socket });
+  await new Promise((resolve) => setImmediate(resolve));
+  await streaming.disconnect({ commit: false });
+  await assert.rejects(pending, { message: "Realtime connection cancelled" });
+  socket.emit("message", JSON.stringify({ type: "session.updated" }));
+  socket.emit("message", JSON.stringify({ type: "error", error: { message: "late error" } }));
+  assert.equal(streaming.isConnected, false);
+  assert.deepEqual(reported, []);
+});
+
+test("a refused session configuration that never becomes ready reports the refusal", async () => {
+  const Streaming = (await load()).default;
+  const socket = makeFakeSocket(WS.OPEN);
+  const pending = new Streaming().connect({
+    apiKey: "test",
+    createSocket: async () => socket,
+    connectTimeoutMs: 20,
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  socket.emit("message", JSON.stringify({ type: "session.created" }));
+  socket.emit("message", JSON.stringify({ type: "error", error: { message: "Invalid model" } }));
+  await assert.rejects(pending, (error) => {
+    assert.equal(error.message, "Invalid model");
+    // Not a timeout, so the meeting start surfaces it instead of retrying.
+    assert.equal(error.networkCode, undefined);
+    return true;
+  });
+});
+
+test("a socket let go of during its handshake reports nothing afterwards", async () => {
+  const Streaming = (await load()).default;
+  const socket = makeFakeSocket(WS.CONNECTING);
+  const streaming = new Streaming();
+  const reported = [];
+  streaming.onError = (error) => reported.push(error.message);
+  streaming.onConnectionLost = (error) => reported.push(error.message);
+  const pending = streaming.connect({ apiKey: "test", createSocket: async () => socket });
+  await new Promise((resolve) => setImmediate(resolve));
+  await streaming.disconnect({ commit: false });
+  await assert.rejects(pending, { message: "Realtime connection cancelled" });
+  // ws reports a socket closed mid-handshake on the next tick.
+  socket.emit("error", new Error("WebSocket was closed before the connection was established"));
+  socket.emit("close", 1006, Buffer.from(""));
+  assert.deepEqual(reported, []);
+});
 
 async function connectByok(streaming, socket, options) {
   const connected = streaming.connect({
@@ -61,6 +258,120 @@ function captureLogs(t) {
   }
   return entries;
 }
+
+test("managed realtime diagnostics are private while personal diagnostics remain available", async (t) => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  const entries = captureLogs(t);
+  const marker = "injected-sensitive-realtime-diagnostic";
+  for (const mode of ["enterprise", "byok"]) {
+    entries.length = 0;
+    const streaming = new OpenAIRealtimeStreaming();
+    const socket = makeFakeSocket(WS.CONNECTING);
+    const errors = [];
+    const expired = [];
+    streaming.onError = (error) => errors.push(error.message);
+    streaming.onConnectionLost = (error) => errors.push(error.message);
+    streaming.onSessionExpired = (event) => expired.push(event);
+    await connectByok(streaming, socket, { mode });
+    socket.emit(
+      "message",
+      JSON.stringify({ type: "error", error: { code: marker, message: marker } })
+    );
+    socket.emit(
+      "message",
+      JSON.stringify({
+        type: "conversation.item.input_audio_transcription.failed",
+        error: { message: marker },
+      })
+    );
+    socket.emit("message", marker);
+    socket.emit(
+      "message",
+      JSON.stringify({ type: "error", error: { code: "session_expired", message: marker } })
+    );
+    assert.deepEqual(expired, [{ proactive: false }]);
+    socket.emit("error", new Error(marker));
+    socket.emit("close", 1000, Buffer.from(marker));
+    assert.equal(errors.length, 2);
+    assert.equal(JSON.stringify({ entries, errors }).includes(marker), mode === "byok");
+    if (mode === "enterprise") assert.ok(errors.every((message) => !message.includes(marker)));
+    await streaming.disconnect();
+  }
+});
+
+test(
+  "managed empty commits still settle stop without exposing the provider message",
+  { timeout: 1000 },
+  async (t) => {
+    const OpenAIRealtimeStreaming = (await load()).default;
+    const entries = captureLogs(t);
+    const streaming = new OpenAIRealtimeStreaming();
+    const socket = makeFakeSocket(WS.CONNECTING);
+    await connectByok(streaming, socket, { mode: "enterprise" });
+    streaming.sendAudio(Buffer.from([1, 2]));
+    const errors = [];
+    streaming.onError = (error) => errors.push(error);
+    const send = socket.send;
+    socket.send = (data) => {
+      send(data);
+      if (JSON.parse(data).type === "input_audio_buffer.commit")
+        socket.emit(
+          "message",
+          JSON.stringify({
+            type: "error",
+            error: {
+              code: "input_audio_buffer_commit_empty",
+              message: "sensitive-empty-commit-diagnostic",
+            },
+          })
+        );
+    };
+    await streaming.disconnect();
+    assert.deepEqual(errors, []);
+    assert.equal(JSON.stringify(entries).includes("sensitive-empty-commit-diagnostic"), false);
+  }
+);
+
+test("managed socket setup redacts raw failures and retains keyed application refusals", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  for (const keyed of [false, true]) {
+    const streaming = new OpenAIRealtimeStreaming();
+    const failure = Object.assign(
+      new Error(keyed ? "Configuration changed" : "sensitive-setup-diagnostic"),
+      keyed ? { code: "MANAGED_CONFIG_CHANGED", messageKey: "common.managedConfigUnavailable" } : {}
+    );
+    await assert.rejects(
+      streaming.connect({
+        mode: "enterprise",
+        createSocket: async () => {
+          throw failure;
+        },
+      }),
+      (error) => {
+        if (keyed) assert.equal(error, failure);
+        else assert.equal(error.message.includes("sensitive-setup-diagnostic"), false);
+        return true;
+      }
+    );
+  }
+});
+
+test("managed handshake authentication failures retain the safe setup classification", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  const { safeCheckCode } = require("../../src/helpers/enterpriseAudioSetup");
+  for (const status of [401, 403]) {
+    const streaming = new OpenAIRealtimeStreaming();
+    const socket = makeFakeSocket(WS.CONNECTING);
+    const pending = streaming.connect({ mode: "enterprise", createSocket: async () => socket });
+    await new Promise(setImmediate);
+    socket.emit("error", new Error(`Unexpected server response: ${status}`));
+    await assert.rejects(pending, (error) => {
+      assert.equal(error.code, "MANAGED_AUTH_REJECTED");
+      assert.equal(safeCheckCode(error), "AUTH_REJECTED");
+      return true;
+    });
+  }
+});
 
 test("sendAudio buffers frames arriving before the socket exists (token-fetch window)", async () => {
   const OpenAIRealtimeStreaming = (await load()).default;
@@ -614,6 +925,7 @@ test("BYOK session.update sends the base ISO-639-1 code and omits language for a
   const cases = [
     ["zh-TW", "zh"],
     [" PT ", "pt"],
+    ["brx-IN", undefined],
     ["auto", undefined],
     ["", undefined],
     [undefined, undefined],
@@ -958,16 +1270,34 @@ const completedEvent = (transcript) =>
     transcript,
   });
 
-test("gpt-live-transcribe session.update sends turn_detection: null (any VAD config is rejected); the rest is the legacy payload", async () => {
+test("gpt-live-transcribe session.update disables server VAD and omits the auto language hint", async () => {
   const OpenAIRealtimeStreaming = (await load()).default;
   const streaming = new OpenAIRealtimeStreaming();
   const socket = makeFakeSocket(WS.CONNECTING);
-  await connectByok(streaming, socket, { model: "gpt-live-transcribe", vadThreshold: 0.3 });
+  await connectByok(streaming, socket, {
+    model: "gpt-live-transcribe",
+    language: "auto",
+    vadThreshold: 0.3,
+  });
 
   const updates = sentEvents(socket, "session.update");
   assert.equal(updates.length, 1);
   assert.deepEqual(updates[0], LIVE_UPDATE_BODY);
   assert.ok(socket.sent[0].includes('"turn_detection":null'), "null is on the wire, not dropped");
+  streaming.cleanup();
+});
+
+test("gpt-live-transcribe session.update sends the selected language as an array", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  const streaming = new OpenAIRealtimeStreaming();
+  const socket = makeFakeSocket(WS.CONNECTING);
+  await connectByok(streaming, socket, { model: "gpt-live-transcribe", language: "de" });
+
+  const [update] = sentEvents(socket, "session.update");
+  assert.deepEqual(update.session.audio.input.transcription, {
+    model: "gpt-live-transcribe",
+    languages: ["de"],
+  });
   streaming.cleanup();
 });
 
@@ -1021,7 +1351,11 @@ test("gpt-live-transcribe stop: disconnect() commits once, then consumes the .co
   const result = await disconnecting;
 
   assert.deepEqual(partials, ["Hello", "Hello world"]);
-  assert.equal(result.text, "Hello world.");
+  assert.deepEqual(result, {
+    text: "Hello world.",
+    model: "gpt-live-transcribe",
+    finalStatus: "completed",
+  });
   assert.deepEqual(
     finals.map((f) => f.text),
     ["Hello world."]
@@ -1046,6 +1380,7 @@ test("gpt-live-transcribe stop with no audio sent never commits (an empty commit
 
   assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 0);
   assert.equal(result.text, "");
+  assert.equal(result.finalStatus, "failed");
   assert.equal(socket.readyState, WS.CLOSED);
 });
 
@@ -1068,6 +1403,7 @@ test("gpt-live-transcribe stop outlives the legacy 3 s commit budget; legacy kee
     t.mock.timers.tick(3000);
     await settle();
     assert.equal(liveSettled, false, "a long dictation's final trails stop by more than 3 s");
+    emitCommit(liveSocket);
     liveSocket.emit("message", completedEvent("late tail"));
     assert.equal((await liveDisconnect).text, "late tail");
 
@@ -1076,12 +1412,13 @@ test("gpt-live-transcribe stop outlives the legacy 3 s commit budget; legacy kee
     await connectByok(legacy, legacySocket, { model: "gpt-4o-mini-transcribe" });
     legacy.sendAudio(Buffer.alloc(4800, 1));
     let legacySettled = false;
-    const legacyDisconnect = legacy.disconnect().then(() => {
+    const legacyDisconnect = legacy.disconnect().then((result) => {
       legacySettled = true;
+      return result;
     });
     await settle();
     t.mock.timers.tick(3000);
-    await legacyDisconnect;
+    assert.deepEqual(await legacyDisconnect, { text: "", model: "gpt-4o-mini-transcribe" });
     assert.equal(legacySettled, true);
   })();
 });
@@ -1096,7 +1433,7 @@ test("an empty or failed committed turn ends the stop wait at once instead of st
       error: { code: "audio_unintelligible", message: "audio too noisy" },
     }),
   ];
-  for (const terminal of terminalEvents) {
+  for (const [index, terminal] of terminalEvents.entries()) {
     const streaming = new OpenAIRealtimeStreaming();
     const socket = makeFakeSocket(WS.CONNECTING);
     await connectByok(streaming, socket, { model: "gpt-live-transcribe" });
@@ -1108,6 +1445,7 @@ test("an empty or failed committed turn ends the stop wait at once instead of st
 
     const disconnecting = streaming.disconnect();
     await new Promise((resolve) => setImmediate(resolve));
+    emitCommit(socket);
     socket.emit("message", terminal);
     const result = await Promise.race([
       disconnecting,
@@ -1115,17 +1453,22 @@ test("an empty or failed committed turn ends the stop wait at once instead of st
     ]);
 
     assert.equal(result.text, "");
+    assert.equal(result.finalStatus, index === 0 ? "completed" : "failed");
     assert.equal(finalCalled, false);
     assert.equal(streaming._onTurnSettled, null, "hook is released once the wait ends");
   }
 });
 
-test("a socket that closes during the commit wait ends the stop at once with the accumulated text", async () => {
+test("a socket that closes during the live commit wait fails rather than returning its partial", async () => {
   const OpenAIRealtimeStreaming = (await load()).default;
   const streaming = new OpenAIRealtimeStreaming();
   const socket = makeFakeSocket(WS.CONNECTING);
   await connectByok(streaming, socket, { model: "gpt-live-transcribe" });
   streaming.sendAudio(Buffer.alloc(4800, 1));
+  socket.emit(
+    "message",
+    JSON.stringify({ type: "conversation.item.input_audio_transcription.delta", delta: "preview" })
+  );
 
   const disconnecting = streaming.disconnect();
   await new Promise((resolve) => setImmediate(resolve));
@@ -1137,7 +1480,102 @@ test("a socket that closes during the commit wait ends the stop at once with the
   ]);
 
   assert.equal(result.text, "");
+  assert.equal(result.finalStatus, "failed");
   assert.equal(streaming.ws, null);
+});
+
+test("gpt-live-transcribe pairs the terminal with the committed item even if acknowledgment is late", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  const streaming = new OpenAIRealtimeStreaming();
+  const socket = makeFakeSocket(WS.CONNECTING);
+  await connectByok(streaming, socket, { model: "gpt-live-transcribe" });
+  streaming.sendAudio(Buffer.alloc(4800, 1));
+
+  socket.emit("message", completedEvent("outside this stop"));
+  const stopping = streaming.disconnect();
+  socket.emit("message", completedEvent("matched final"));
+  socket.emit(
+    "message",
+    JSON.stringify({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: "other",
+      transcript: "unrelated final",
+    })
+  );
+  assert.equal(socket.readyState, WS.OPEN);
+  emitCommit(socket);
+  assert.deepEqual(await stopping, {
+    text: "matched final",
+    model: "gpt-live-transcribe",
+    finalStatus: "completed",
+  });
+});
+
+test("gpt-live-transcribe rejects a commit timeout or server error with no final", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const OpenAIRealtimeStreaming = (await load()).default;
+  for (const rejectsCommit of [false, true]) {
+    const streaming = new OpenAIRealtimeStreaming();
+    const socket = makeFakeSocket(WS.CONNECTING);
+    await connectByok(streaming, socket, { model: "gpt-live-transcribe" });
+    streaming.sendAudio(Buffer.alloc(4800, 1));
+
+    const stopping = streaming.disconnect();
+    if (rejectsCommit) {
+      socket.emit(
+        "message",
+        JSON.stringify({ type: "error", error: { code: "input_audio_buffer_commit_empty" } })
+      );
+    } else {
+      emitCommit(socket);
+      t.mock.timers.tick(30000);
+    }
+    assert.deepEqual(await stopping, {
+      text: "",
+      model: "gpt-live-transcribe",
+      finalStatus: "failed",
+    });
+    assert.equal(socket.readyState, WS.CLOSED);
+  }
+});
+
+test("gpt-live-transcribe cancels before or during stop without issuing another commit", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  for (const stoppedFirst of [false, true]) {
+    const streaming = new OpenAIRealtimeStreaming();
+    const socket = makeFakeSocket(WS.CONNECTING);
+    await connectByok(streaming, socket, { model: "gpt-live-transcribe" });
+    streaming.sendAudio(Buffer.alloc(4800, 1));
+
+    const pending = stoppedFirst ? [streaming.disconnect(), streaming.disconnect()] : [];
+    const aborted = await streaming.disconnect({ commit: false });
+    assert.deepEqual(aborted, { text: "", model: "gpt-live-transcribe", finalStatus: "aborted" });
+    for (const stopping of pending) assert.deepEqual(await stopping, aborted);
+    assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, stoppedFirst ? 1 : 0);
+    assert.equal(socket.readyState, WS.CLOSED);
+  }
+});
+
+test("gpt-live-transcribe drains audio captured before configuration even if no more frames arrive", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  const streaming = new OpenAIRealtimeStreaming();
+  const socket = makeFakeSocket(WS.OPEN);
+  const connecting = streaming.connect({
+    model: "gpt-live-transcribe",
+    createSocket: async () => socket,
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(streaming.sendAudio(Buffer.alloc(4800, 1)), false);
+  assert.equal(sentEvents(socket, "input_audio_buffer.append").length, 0);
+  socket.emit("message", JSON.stringify({ type: "session.created" }));
+  assert.equal(sentEvents(socket, "input_audio_buffer.append").length, 0);
+  socket.emit("message", JSON.stringify({ type: "session.updated" }));
+  await connecting;
+  assert.equal(sentEvents(socket, "input_audio_buffer.append").length, 1);
+  const stopping = streaming.disconnect();
+  emitCommit(socket);
+  socket.emit("message", completedEvent("buffered speech"));
+  assert.equal((await stopping).text, "buffered speech");
 });
 
 test("preconfigured sessions adopt the model the server minted (session.created echo) and never send session.update", async (t) => {
@@ -1308,4 +1746,156 @@ test("an earlier final cannot finish stop before the trailing commit is acknowle
     streaming.cleanup();
     await stopping;
   }
+});
+
+test("pipelined turns resolve item_id audio_start_ms and audio_end_ms across capture gaps without clobbering timestamps", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  const streaming = new OpenAIRealtimeStreaming();
+  const socket = makeFakeSocket(WS.CONNECTING);
+  await connectByok(streaming, socket, { model: "gpt-4o-mini-transcribe" });
+
+  const finals = [];
+  streaming.onFinalTranscript = (text, startTs, endTs) => finals.push({ text, startTs, endTs });
+
+  // 2 seconds of audio at t = 10_000 (96_000 bytes at 24 kHz PCM16), then a 60 s WASAPI silence gap,
+  // then 4 seconds of audio resumed at t = 72_000.
+  streaming.sendAudio(Buffer.alloc(96000, 1), 10000);
+  streaming.sendAudio(Buffer.alloc(192000, 1), 72000);
+
+  const emit = (event) => socket.emit("message", JSON.stringify(event));
+  // Turn A: 500..1800 ms (before the gap -> 10_500..11_800).
+  emit({ type: "input_audio_buffer.speech_started", item_id: "turn_a", audio_start_ms: 500 });
+  emit({ type: "input_audio_buffer.speech_stopped", item_id: "turn_a", audio_end_ms: 1800 });
+  emit({ type: "input_audio_buffer.committed", item_id: "turn_a" });
+
+  // Turn B starts after the 60 s gap (audio offset 2500..4200 ms -> wall clock 72_500..74_200)
+  // BEFORE Turn A's transcription completes!
+  emit({ type: "input_audio_buffer.speech_started", item_id: "turn_b", audio_start_ms: 2500 });
+  emit({ type: "input_audio_buffer.speech_stopped", item_id: "turn_b", audio_end_ms: 4200 });
+  emit({ type: "input_audio_buffer.committed", item_id: "turn_b" });
+
+  emit({
+    type: "conversation.item.input_audio_transcription.completed",
+    item_id: "turn_a",
+    transcript: "Before gap.",
+  });
+  emit({
+    type: "conversation.item.input_audio_transcription.completed",
+    item_id: "turn_b",
+    transcript: "After gap.",
+  });
+
+  assert.deepEqual(finals, [
+    { text: "Before gap.", startTs: 10500, endTs: 11800 },
+    { text: "Before gap. After gap.", startTs: 72500, endTs: 74200 },
+  ]);
+  streaming.cleanup();
+});
+
+test("disconnect skips manual commit on pure trailing silence while still awaiting pending VAD turns", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+
+  // Case 1: Whole session only streamed silent/muted PCM -> zero manual commits.
+  const silentSession = new OpenAIRealtimeStreaming();
+  const silentSocket = makeFakeSocket(WS.CONNECTING);
+  await connectByok(silentSession, silentSocket, { model: "gpt-4o-mini-transcribe" });
+  silentSession.sendAudio(Buffer.alloc(9600, 0));
+  await silentSession.disconnect();
+  assert.equal(sentEvents(silentSocket, "input_audio_buffer.commit").length, 0);
+
+  // Case 2: VAD committed a real turn (still transcribing), followed only by silent PCM before stop.
+  const streaming = new OpenAIRealtimeStreaming();
+  const socket = makeFakeSocket(WS.CONNECTING);
+  await connectByok(streaming, socket, { model: "gpt-4o-mini-transcribe" });
+  const emit = (event) => socket.emit("message", JSON.stringify(event));
+
+  streaming.sendAudio(Buffer.alloc(4800, 1));
+  emit({ type: "input_audio_buffer.speech_started", item_id: "turn_1", audio_start_ms: 0 });
+  emit({ type: "input_audio_buffer.speech_stopped", item_id: "turn_1", audio_end_ms: 100 });
+  emit({ type: "input_audio_buffer.committed", item_id: "turn_1" });
+
+  // Trailing muted/silent audio arrives after the VAD commit.
+  streaming.sendAudio(Buffer.alloc(9600, 0));
+
+  const stopping = streaming.disconnect();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(
+    sentEvents(socket, "input_audio_buffer.commit").length,
+    0,
+    "must not force-commit pure trailing silence"
+  );
+  assert.equal(socket.readyState, WS.OPEN, "still waits for the pending VAD transcription");
+
+  emit({
+    type: "conversation.item.input_audio_transcription.completed",
+    item_id: "turn_1",
+    transcript: "Clean speech.",
+  });
+  assert.equal((await stopping).text, "Clean speech.");
+});
+
+test("disconnect commits a word sent after the server's cut but before its committed event", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  const streaming = new OpenAIRealtimeStreaming();
+  const socket = makeFakeSocket(WS.CONNECTING);
+  await connectByok(streaming, socket, { model: "gpt-4o-mini-transcribe" });
+  const emit = (event) => socket.emit("message", JSON.stringify(event));
+
+  // 100 ms of speech, then a word that leaves before the first turn's events come back.
+  streaming.sendAudio(Buffer.alloc(4800, 1));
+  streaming.sendAudio(Buffer.alloc(9600, 0));
+  streaming.sendAudio(Buffer.alloc(4800, 1));
+  emit({ type: "input_audio_buffer.speech_started", item_id: "turn_1", audio_start_ms: 0 });
+  emit({ type: "input_audio_buffer.speech_stopped", item_id: "turn_1", audio_end_ms: 100 });
+  emit({ type: "input_audio_buffer.committed", item_id: "turn_1" });
+
+  const stopping = streaming.disconnect();
+  await new Promise((resolve) => setImmediate(resolve));
+  try {
+    assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 1);
+  } finally {
+    streaming.cleanup();
+    await stopping;
+  }
+});
+
+test("disconnect does not settle early on an in-flight server-VAD committed event before its own stop commit is acked", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  const streaming = new OpenAIRealtimeStreaming();
+  const socket = makeFakeSocket(WS.CONNECTING);
+  await connectByok(streaming, socket, { model: "gpt-4o-mini-transcribe" });
+  const emit = (event) => socket.emit("message", JSON.stringify(event));
+
+  // Turn 1 stopped by VAD, plus a trailing word still uncommitted; server-VAD committed is still in flight.
+  streaming.sendAudio(Buffer.alloc(4800, 1));
+  streaming.sendAudio(Buffer.alloc(9600, 0));
+  streaming.sendAudio(Buffer.alloc(4800, 1));
+  emit({ type: "input_audio_buffer.speech_started", item_id: "turn_1", audio_start_ms: 0 });
+  emit({ type: "input_audio_buffer.speech_stopped", item_id: "turn_1", audio_end_ms: 100 });
+
+  let settled = false;
+  const stopping = streaming.disconnect().then((res) => {
+    settled = true;
+    return res;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sentEvents(socket, "input_audio_buffer.commit").length, 1);
+
+  // In-flight VAD turn_1 commits and completes before our manual stop commit is acknowledged.
+  emit({ type: "input_audio_buffer.committed", item_id: "turn_1" });
+  emit({
+    type: "conversation.item.input_audio_transcription.completed",
+    item_id: "turn_1",
+    transcript: "First.",
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, false, "disconnect must still wait for the manual stop commit");
+
+  emit({ type: "input_audio_buffer.committed", item_id: "turn_2" });
+  emit({
+    type: "conversation.item.input_audio_transcription.completed",
+    item_id: "turn_2",
+    transcript: "Trailing.",
+  });
+  assert.equal((await stopping).text, "First. Trailing.");
 });

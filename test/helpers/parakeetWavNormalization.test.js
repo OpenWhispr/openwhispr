@@ -77,9 +77,9 @@ test("transcribes audible mono 16 kHz WAV input", async (t) => {
       return {
         ...ffmpegUtils,
         getFFmpegPath: () => "/mock/ffmpeg",
-        convertToWav: async (_inputPath, outputPath) => {
+        convertBufferToWav: async () => {
           conversions += 1;
-          fs.writeFileSync(outputPath, createPcm16Wav(0.5));
+          return createPcm16Wav(0.5);
         },
       };
     }
@@ -103,13 +103,16 @@ test("transcribes audible mono 16 kHz WAV input", async (t) => {
 
     let receivedSamples;
     const manager = new ParakeetServerManager();
-    manager.wsServer = {
+    // Keep the fixture model out of getCacheRoot(), which would migrate it into a
+    // host-redirected cache root (#3244).
+    manager.getModelsDir = () => path.dirname(modelDir);
+    Object.assign(manager.wsServer, {
       start: async () => {},
       transcribe: async (samples) => {
         receivedSamples = Buffer.from(samples);
         return { text: "audible", elapsed: 0 };
       },
-    };
+    });
     // Subtests share the manager, so each starts from a clean slate.
     t.beforeEach(() => {
       conversions = 0;

@@ -137,8 +137,27 @@ function getModelsDirForService(service) {
   return path.join(getCacheRoot(), `${service}-models`);
 }
 
+// Only missing paths mean the model was removed. Permission and I/O failures
+// must reach callers that can retry checking storage.
+function isModelFileReadable(filePath) {
+  try {
+    // A Windows ACL can permit reading attributes while denying file data.
+    // Nonblocking open also avoids waiting on a pipe at a model-file path.
+    const fd = fs.openSync(filePath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+    try {
+      return fs.fstatSync(fd).isFile();
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
+    throw error;
+  }
+}
+
 module.exports = {
   getCacheRoot,
   getModelsDirForService,
+  isModelFileReadable,
   pathHasProblematicChars,
 };

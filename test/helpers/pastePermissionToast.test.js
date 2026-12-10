@@ -88,10 +88,22 @@ test("permission toasts persist through actions and compose close with provider 
   await React.act(async () =>
     context.toast({ title: "Short", presentation: "dictation-error", actions: [] })
   );
-  assert.equal(globalThis.__recoveryCardProps.onDismiss, undefined);
+  assert.equal(typeof globalThis.__recoveryCardProps.onDismiss, "function");
   await React.act(async () => t.mock.timers.tick(3001));
   await React.act(async () => t.mock.timers.tick(201));
   assert.equal(context.toastCount, 0, "generic timer unchanged");
+  await React.act(async () =>
+    context.toast({
+      title: "Locked",
+      presentation: "dictation-error",
+      dismissible: false,
+      actions: [],
+    })
+  );
+  assert.equal(globalThis.__recoveryCardProps.onDismiss, undefined);
+  await React.act(async () => t.mock.timers.tick(3001));
+  await React.act(async () => t.mock.timers.tick(201));
+  assert.equal(context.toastCount, 0);
   await React.act(async () =>
     context.toast({
       title: "Transcript",
@@ -183,6 +195,8 @@ test("real card keeps copy local, guards pending clicks, resets feedback and ren
   );
   const closeButton = findElement(h.container, (e) => e.getAttribute("aria-label") === "Close");
   assert.ok(closeButton);
+  assert.match(closeButton.getAttribute("class") ?? "", /(?:^|\s)-start-2\b/);
+  assert.match(closeButton.getAttribute("class") ?? "", /(?:^|\s)-top-2\b/);
   await React.act(async () => click(closeButton));
   assert.equal(closed, 1);
   await React.act(async () => click(getCopy()));
@@ -218,6 +232,45 @@ test("an icon-only action follows the labelled ones in the same row", async (t) 
     ["Retry", "Open Settings", "Copy details"]
   );
   assert.equal(button("Copy details").getAttribute("title"), "Copy details");
+});
+
+test("onSettled runs once when a toast goes, however it goes", async (t) => {
+  const h = await setup(t);
+  const { ToastProvider } = await h.vite.ssrLoadModule("/components/ui/Toast.tsx");
+  const { useToast } = await h.vite.ssrLoadModule("/components/ui/useToast.ts");
+  let context;
+  function Probe() {
+    context = useToast();
+    return null;
+  }
+  await h.render(React.createElement(ToastProvider, null, React.createElement(Probe)));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+
+  const settled = [];
+  let timed;
+  let dismissed;
+  await React.act(async () => {
+    timed = context.toast({
+      title: "Timed",
+      duration: 1000,
+      onSettled: () => settled.push("timed"),
+    });
+    dismissed = context.toast({
+      title: "Dismissed",
+      duration: 0,
+      onSettled: () => settled.push("dismissed"),
+    });
+  });
+  assert.deepEqual(settled, []);
+
+  await React.act(async () => context.dismiss(dismissed));
+  assert.deepEqual(settled, ["dismissed"]);
+  await React.act(async () => context.dismiss(dismissed));
+  assert.deepEqual(settled, ["dismissed"], "a second dismiss during the exit changes nothing");
+
+  await React.act(async () => t.mock.timers.tick(1000));
+  assert.deepEqual(settled, ["dismissed", "timed"]);
+  assert.ok(timed);
 });
 
 test("a standard toast with structured actions shows its description as text and the actions under it", async (t) => {
@@ -283,4 +336,84 @@ test("a standard toast with structured actions shows its description as text and
   assert.deepEqual(clicks, ["copy", "settings"]);
   await React.act(() => new Promise((resolve) => setTimeout(resolve, 250)));
   assert.equal(context.toastCount, 0, "Open Settings dismisses the toast");
+});
+
+test("the real clipboard fallback card keeps Settings open and dismisses on Don't show again", async (t) => {
+  const h = await setup(t);
+  const previousObserver = globalThis.ResizeObserver;
+  globalThis.window.screen = { availWidth: 1000, availHeight: 1000 };
+  globalThis.window.HTMLElement.prototype.getBoundingClientRect = () => ({ width: 0 });
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  t.after(() => {
+    if (previousObserver) globalThis.ResizeObserver = previousObserver;
+    else delete globalThis.ResizeObserver;
+  });
+  const { ToastProvider } = await h.vite.ssrLoadModule("/components/ui/Toast.tsx");
+  const { useToast } = await h.vite.ssrLoadModule("/components/ui/useToast.ts");
+  const { dismissPastePermissionNotice, isPastePermissionNoticeDismissed } =
+    await h.vite.ssrLoadModule("/utils/permissions.ts");
+  let context,
+    settings = 0;
+  function Probe() {
+    context = useToast();
+    return null;
+  }
+  await h.render(React.createElement(ToastProvider, null, React.createElement(Probe)));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const copy = translations.hooks.audioRecording.pastePermission;
+  await React.act(async () =>
+    context.toast({
+      title: copy.copiedTitle,
+      description: copy.copiedDescription.replace("{{shortcut}}", "Cmd+V"),
+      descriptionHotkey: "Cmd+V",
+      presentation: "dictation-error",
+      duration: 0,
+      dismissible: true,
+      actions: [
+        {
+          label: copy.openSettings,
+          dismissOnClick: false,
+          onClick: () => {
+            settings += 1;
+          },
+        },
+        { label: copy.dontShowAgain, onClick: dismissPastePermissionNotice },
+      ],
+    })
+  );
+  const button = (label) =>
+    findElement(h.container, (e) => e.tagName === "BUTTON" && e.textContent.trim() === label);
+  const card = findElement(h.container, (e) => e.tagName === "SECTION");
+  assert.equal(card.getAttribute("role"), "status");
+  assert.equal(card.getAttribute("aria-live"), "polite");
+  const errorIcon = (root) =>
+    findElement(root, (e) => /\btext-red-solid\b/.test(e.getAttribute("class") ?? ""));
+  assert.equal(errorIcon(card), null, "a notice carries no error icon");
+  assert.ok(findElement(h.container, (e) => e.getAttribute("data-toast-stack") !== null));
+  assert.match(card.getAttribute("class"), /\bbg-surface-primary\b/);
+  assert.ok(h.container.textContent.includes("Copied, not pasted"));
+  assert.ok(button(copy.openSettings));
+  await React.act(async () => click(button(copy.openSettings)));
+  assert.equal(settings, 1);
+  assert.equal(context.toastCount, 1);
+  await React.act(async () => click(button(copy.dontShowAgain)));
+  await React.act(async () => t.mock.timers.tick(201));
+  assert.equal(context.toastCount, 0);
+  assert.equal(isPastePermissionNoticeDismissed(), true);
+
+  await React.act(async () =>
+    context.toast({
+      title: "Allow automatic pasting",
+      variant: "destructive",
+      presentation: "dictation-error",
+      duration: 0,
+      actions: [],
+    })
+  );
+  const errorCard = findElement(h.container, (e) => e.tagName === "SECTION");
+  assert.equal(errorCard.getAttribute("role"), "alert");
+  assert.ok(errorIcon(errorCard));
 });

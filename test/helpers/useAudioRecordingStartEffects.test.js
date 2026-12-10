@@ -1,0 +1,531 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const React = require("react");
+const { createRoot } = require("react-dom/client");
+const {
+  createRendererServer,
+  installBrowserGlobals,
+  installHookDom,
+} = require("../lib/rendererTestHarness");
+
+// startStreamingRecording() reports recording as soon as frames flow, then
+// stays pending on the provider connect. A test releases it with finishStart().
+const FAKE_AUDIO_MANAGER_SOURCE = `
+export default class FakeAudioManager {
+  constructor() {
+    this.voiceAgentRequested = false;
+    this.translationRequested = false;
+    this.sttConfig = { success: true };
+    this.callbacks = {};
+    this.state = {};
+  }
+  getState() {
+    return this.state;
+  }
+  setCallbacks(callbacks) {
+    this.callbacks = callbacks;
+  }
+  setVoiceAgentRequested(value) {
+    this.voiceAgentRequested = value;
+  }
+  setAssistantSelectionContext() {}
+  setTranslationRequested(value) {
+    this.translationRequested = value;
+  }
+  shouldUseStreaming() {
+    return globalThis.__startRoute.streaming;
+  }
+  getStreamingProviderName() {
+    return globalThis.__startRoute.provider;
+  }
+  getActiveStreamingProviderName() {
+    return this.getStreamingProviderName();
+  }
+  isSttConfigStale() {
+    return false;
+  }
+  prepareMicCapture() {}
+  cancelPreparedMicCapture() {}
+  cleanup() {}
+  warmupStreamingConnection() {}
+  getRecordingAudioLevel() {
+    return null;
+  }
+  report(state) {
+    this.state = state;
+    this.callbacks.onStateChange?.(state);
+  }
+  startStreamingRecording() {
+    return new Promise((resolve) => {
+      this.finishStart = resolve;
+      globalThis.__startOnStart?.(this);
+    });
+  }
+  startRecording() {
+    return new Promise((resolve) => {
+      this.finishStart = resolve;
+      globalThis.__startOnStart?.(this);
+    });
+  }
+  stopStreamingCaptureDuringStart() {
+    const isGptLive =
+      globalThis.__startRoute.provider === "openai-realtime" &&
+      globalThis.__startRoute.mode === "byok" &&
+      globalThis.__startRoute.model === "gpt-live-transcribe";
+    if (
+      (globalThis.__startRoute.provider !== "assemblyai" && !isGptLive) ||
+      !this.state.isRecording
+    )
+      return false;
+    globalThis.__startEvents.push("mic-stopped");
+    this.report({ isRecording: false, isProcessing: true, isStreaming: false });
+    return true;
+  }
+  stopStreamingRecording() {
+    this.report({ isRecording: false, isProcessing: false, isStreaming: false });
+    return Promise.resolve(true);
+  }
+  cancelStreamingRecording() {
+    this.report({ isRecording: false, isProcessing: true, isStreaming: false });
+    return Promise.resolve(true);
+  }
+  // As the real one with no batch recording to stop.
+  cancelRecording() {
+    return false;
+  }
+}
+`;
+
+const FAKE_CUES_SOURCE = `
+export const playStartCue = async () => {
+  globalThis.__startEvents.push("start");
+};
+export const playStopCue = async () => {
+  globalThis.__startEvents.push("stop");
+};
+export const resumeContextIfNeeded = async () => null;
+`;
+
+const RECORDING = { isRecording: true, isProcessing: false, isStreaming: true };
+const IDLE = { isRecording: false, isProcessing: false, isStreaming: false };
+
+const MANAGED_ORUKEET = { streaming: true, provider: "orukeet", mode: "openwhispr" };
+const SARVAM = { streaming: true, provider: "sarvam", mode: "byok" };
+const BYOK_GPT_LIVE = {
+  streaming: true,
+  provider: "openai-realtime",
+  mode: "byok",
+  model: "gpt-live-transcribe",
+};
+
+async function mountHook(t, route = MANAGED_ORUKEET, options) {
+  let root = null;
+  t.after(async () => {
+    if (root) await React.act(async () => root.unmount());
+  });
+  const noopDispose = () => () => {};
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        onToggleDictation: noopDispose,
+        onToggleVoiceAgent: noopDispose,
+        onToggleTranslation: noopDispose,
+        onStartDictation: noopDispose,
+        onPrepareDictation: noopDispose,
+        onCancelDictationPreparation: noopDispose,
+        onStopDictation: noopDispose,
+        // Main grants the microphone, as it does when nothing else holds it.
+        dictationLifecycleStateChanged: async () => true,
+        pauseMediaPlayback: () => globalThis.__startEvents.push("pause"),
+        resumeMediaPlayback: () => globalThis.__startEvents.push("resume"),
+        registerCancelHotkey: () => globalThis.__startEvents.push("register"),
+        unregisterCancelHotkey: () => globalThis.__startEvents.push("unregister"),
+      },
+    },
+  });
+  const container = installHookDom(t);
+  globalThis.requestAnimationFrame = (callback) => {
+    callback();
+    return 1;
+  };
+  globalThis.__startEvents = [];
+  globalThis.__startOnStart = null;
+  globalThis.__startRoute = route;
+  t.after(() => {
+    delete globalThis.__startEvents;
+    delete globalThis.__startOnStart;
+    delete globalThis.__startRoute;
+  });
+
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-audio-recording-start-effects-",
+    mockModules: {
+      "/helpers/audioManager": FAKE_AUDIO_MANAGER_SOURCE,
+      "/utils/dictationCues": FAKE_CUES_SOURCE,
+    },
+  });
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    pauseMediaOnDictation: true,
+    cloudTranscriptionMode: route.mode,
+    ...(route.model ? { cloudTranscriptionModel: route.model } : {}),
+  });
+  const { useAudioRecording } = await vite.ssrLoadModule("/hooks/useAudioRecording.js");
+
+  const hook = { setEscapeCancelsDictation: useSettingsStore.getState().setEscapeCancelsDictation };
+  function Harness() {
+    // A stable identity: the hook rebuilds its AudioManager when the toast changes.
+    const [toast, setToast] = React.useState(() => () => {});
+    hook.rebuildManager = () => setToast(() => () => {});
+    hook.api = useAudioRecording(toast, options);
+    return null;
+  }
+  root = createRoot(container);
+  await React.act(async () => {
+    root.render(React.createElement(Harness));
+  });
+  return hook;
+}
+
+async function settle() {
+  await React.act(async () => {
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+  });
+}
+
+const STARTED = ["pause", "register", "start"];
+
+for (const [name, route] of [
+  ["managed Orukeet", MANAGED_ORUKEET],
+  ["Sarvam", SARVAM],
+  ["BYOK GPT-Live-Transcribe", BYOK_GPT_LIVE],
+]) {
+  test(`${name}: cue, media pause and Escape act when recording begins, not when the connect finishes`, async (t) => {
+    const hook = await mountHook(t, route);
+    let activeManager;
+    globalThis.__startOnStart = (manager) => {
+      activeManager = manager;
+      manager.report(RECORDING);
+      // Mic status reports repeat the recording state while the connect is pending.
+      manager.report({ ...RECORDING, micCaptureStatus: "active" });
+    };
+
+    let started;
+    await React.act(async () => {
+      started = hook.api.startRecording();
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    await settle();
+    assert.deepEqual(globalThis.__startEvents, STARTED, "must not wait for the connect");
+
+    await React.act(async () => {
+      activeManager.finishStart(true);
+      await started;
+    });
+    assert.deepEqual(globalThis.__startEvents, STARTED, "must act once");
+  });
+}
+
+for (const [name, route] of [
+  ["streaming recording", MANAGED_ORUKEET],
+  ["batch recording", { streaming: false, provider: "deepgram", mode: "openwhispr" }],
+]) {
+  test(`${name} does not register Escape when cancellation is disabled`, async (t) => {
+    const hook = await mountHook(t, route);
+    hook.setEscapeCancelsDictation(false);
+    globalThis.__startOnStart = (manager) => {
+      manager.report({ ...RECORDING, isStreaming: route.streaming });
+      manager.finishStart(true);
+    };
+
+    await React.act(async () => {
+      assert.equal(await hook.api.startRecording(), true);
+    });
+    assert.deepEqual(globalThis.__startEvents, ["pause", "start"]);
+  });
+}
+
+test("AssemblyAI cues once when capture begins while the provider is connecting", async (t) => {
+  const hook = await mountHook(t, { streaming: true, provider: "assemblyai", mode: "byok" });
+  let activeManager;
+  globalThis.__startOnStart = (manager) => {
+    activeManager = manager;
+    manager.report(RECORDING);
+    manager.report({ ...RECORDING, micCaptureStatus: "active" });
+  };
+
+  let started;
+  await React.act(async () => {
+    started = hook.api.startRecording();
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+  await settle();
+  const eventsBeforeConnect = [...globalThis.__startEvents];
+
+  await React.act(async () => {
+    activeManager.finishStart(true);
+    await started;
+  });
+  assert.deepEqual(eventsBeforeConnect, STARTED);
+  assert.deepEqual(globalThis.__startEvents, STARTED);
+});
+
+test("AssemblyAI stops capture and releases the start effects before connecting", async (t) => {
+  const hook = await mountHook(t, { streaming: true, provider: "assemblyai", mode: "byok" });
+  let activeManager;
+  globalThis.__startOnStart = (manager) => {
+    activeManager = manager;
+    manager.report(RECORDING);
+  };
+
+  let started;
+  await React.act(async () => {
+    started = hook.api.startRecording();
+  });
+  await settle();
+  await React.act(async () => {
+    await hook.api.stopRecording();
+  });
+  const beforeConnect = [...globalThis.__startEvents];
+  await React.act(async () => {
+    activeManager.report(IDLE);
+    activeManager.finishStart(true);
+    await started;
+  });
+
+  assert.equal(beforeConnect.includes("mic-stopped"), true);
+  assert.equal(beforeConnect.includes("unregister"), true);
+  assert.equal(beforeConnect.includes("resume"), true);
+  assert.equal(beforeConnect.includes("stop"), true);
+  assert.equal(globalThis.__startEvents.filter((event) => event === "stop").length, 1);
+});
+
+test("a dictation that a stop during the AssemblyAI connect finishes keeps its result pill", async (t) => {
+  const pills = [];
+  const hook = await mountHook(
+    t,
+    { streaming: true, provider: "assemblyai", mode: "byok" },
+    {
+      onDictationError: () => pills.push("pill"),
+      dismissDictationError: () => pills.push("dismiss"),
+    }
+  );
+  let activeManager;
+  globalThis.__startOnStart = (manager) => {
+    activeManager = manager;
+    manager.report(RECORDING);
+  };
+
+  let started;
+  await React.act(async () => {
+    started = hook.api.startRecording();
+  });
+  await settle();
+  await React.act(async () => {
+    await hook.api.stopRecording();
+  });
+  // The start finalizes the stopped capture, with no speech, before it resolves.
+  await React.act(async () => {
+    await activeManager.callbacks.onTranscriptionComplete({ success: true, text: "" });
+    activeManager.report(IDLE);
+    activeManager.finishStart(true);
+    await started;
+  });
+
+  assert.deepEqual(pills, ["dismiss", "pill"]);
+});
+
+test("a streaming start that falls back to batch cues once and stays paused with Escape held", async (t) => {
+  const hook = await mountHook(t);
+  globalThis.__startOnStart = (manager) => {
+    manager.report(RECORDING);
+    manager.report(IDLE);
+    manager.report({ isRecording: true, isProcessing: false, isStreaming: false });
+    manager.finishStart(true);
+  };
+
+  await React.act(async () => {
+    await hook.api.startRecording();
+  });
+  assert.deepEqual(globalThis.__startEvents, [
+    ...STARTED,
+    "unregister",
+    "resume",
+    "pause",
+    "register",
+  ]);
+});
+
+test("a start that never begins recording touches nothing", async (t) => {
+  const hook = await mountHook(t);
+  globalThis.__startOnStart = (manager) => manager.finishStart(false);
+
+  await React.act(async () => {
+    await hook.api.startRecording();
+  });
+  assert.deepEqual(globalThis.__startEvents, []);
+});
+
+test("a connect that fails after recording began resumes media and releases Escape", async (t) => {
+  const hook = await mountHook(t);
+  globalThis.__startOnStart = (manager) => {
+    manager.report(RECORDING);
+    manager.report(IDLE);
+    manager.finishStart(false);
+  };
+
+  await React.act(async () => {
+    await hook.api.startRecording();
+  });
+  assert.deepEqual(globalThis.__startEvents, [...STARTED, "unregister", "resume"]);
+});
+
+test("a stop pressed before recording begins never pauses media or holds Escape", async (t) => {
+  const hook = await mountHook(t);
+  globalThis.__startOnStart = (manager) => {
+    hook.api.stopRecording();
+    manager.report(RECORDING);
+    manager.finishStart(true);
+  };
+
+  await React.act(async () => {
+    await hook.api.startRecording();
+  });
+  await settle();
+  const events = globalThis.__startEvents;
+  for (const unwanted of STARTED) assert.equal(events.includes(unwanted), false, unwanted);
+  assert.equal(events.includes("stop"), true);
+});
+
+test("a stop during the connect resumes media and releases Escape", async (t) => {
+  const hook = await mountHook(t);
+  globalThis.__startOnStart = (manager) => {
+    manager.report(RECORDING);
+    hook.api.stopRecording();
+    manager.finishStart(true);
+  };
+
+  await React.act(async () => {
+    await hook.api.startRecording();
+  });
+  await settle();
+  const events = globalThis.__startEvents;
+  assert.deepEqual(events.slice(0, 3), STARTED);
+  assert.equal(events.includes("stop"), true);
+  assert.equal(events.at(-1), "resume");
+  assert.equal(events.at(-2), "unregister");
+});
+
+test("Sarvam push-to-talk release reaches capture before the handshake completes", async (t) => {
+  const hook = await mountHook(t, SARVAM);
+  let released;
+  globalThis.__startOnStart = (manager) => {
+    manager.report({ ...RECORDING, isStreamingStartInProgress: true });
+    void hook.api.stopRecording();
+    released = !manager.getState().isRecording;
+    manager.finishStart(true);
+  };
+  await React.act(async () => {
+    await hook.api.startRecording();
+  });
+  assert.equal(released, true);
+  assert.equal(globalThis.__startEvents.filter((event) => event === "stop").length, 1);
+});
+
+test("Escape during the connect cancels, resumes media and releases the hotkey", async (t) => {
+  const hook = await mountHook(t);
+  let activeManager;
+  globalThis.__startOnStart = (manager) => {
+    activeManager = manager;
+    manager.report(RECORDING);
+  };
+
+  let started;
+  await React.act(async () => {
+    started = hook.api.startRecording();
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+  await settle();
+  await React.act(async () => {
+    await hook.api.cancelRecording();
+    activeManager.finishStart(false);
+    await started;
+  });
+  const events = globalThis.__startEvents;
+  assert.deepEqual(events.slice(0, 3), STARTED);
+  assert.equal(events.includes("unregister"), true);
+  assert.equal(events.at(-1), "resume");
+  assert.equal(events.filter((event) => event === "register").length, 1);
+});
+
+test("recording state outside a start, such as mic recovery, changes nothing", async (t) => {
+  const hook = await mountHook(t);
+  let activeManager;
+  globalThis.__startOnStart = (manager) => {
+    activeManager = manager;
+    manager.report(RECORDING);
+    manager.finishStart(true);
+  };
+  await React.act(async () => {
+    await hook.api.startRecording();
+  });
+  globalThis.__startEvents.length = 0;
+
+  await React.act(async () => {
+    activeManager.report(RECORDING);
+    activeManager.report(IDLE);
+    activeManager.report(RECORDING);
+  });
+  assert.deepEqual(globalThis.__startEvents, ["unregister", "resume"]);
+});
+
+for (const [name, route] of [
+  ["another streaming provider", { streaming: true, provider: "deepgram", mode: "openwhispr" }],
+  ["Orukeet with the user's own key", { streaming: true, provider: "orukeet", mode: "byok" }],
+  ["batch recording", { streaming: false, provider: "deepgram", mode: "openwhispr" }],
+]) {
+  test(`${name} keeps acting when the start resolves`, async (t) => {
+    const hook = await mountHook(t, route);
+    let activeManager;
+    globalThis.__startOnStart = (manager) => {
+      activeManager = manager;
+      manager.report({ ...RECORDING, isStreaming: route.streaming });
+    };
+
+    let started;
+    await React.act(async () => {
+      started = hook.api.startRecording();
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    await settle();
+    assert.deepEqual(globalThis.__startEvents, [], "must still wait for the start");
+
+    await React.act(async () => {
+      activeManager.finishStart(true);
+      await started;
+    });
+    assert.deepEqual(globalThis.__startEvents, STARTED);
+  });
+}
+
+test("a manager rebuilt mid-recording releases Escape and media, and the next start acts again", async (t) => {
+  const hook = await mountHook(t);
+  globalThis.__startOnStart = (manager) => {
+    manager.report(RECORDING);
+    manager.finishStart(true);
+  };
+  await React.act(async () => {
+    await hook.api.startRecording();
+  });
+  globalThis.__startEvents.length = 0;
+
+  // cleanup() ends the recording without a report, as a language change does.
+  await React.act(async () => hook.rebuildManager());
+  assert.deepEqual(globalThis.__startEvents, ["unregister", "resume"]);
+  globalThis.__startEvents.length = 0;
+
+  await React.act(async () => {
+    await hook.api.startRecording();
+  });
+  assert.deepEqual(globalThis.__startEvents, STARTED);
+});

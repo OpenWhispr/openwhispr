@@ -11,14 +11,20 @@ const startMeetingAecSource = source.slice(
   source.indexOf("const flushPendingMeetingMicChunks =")
 );
 
-async function startMeetingAec(meetingConnectionOptions) {
+async function startMeetingAec(meetingConnectionOptions, exercise) {
   let helperStarts = 0;
+  let onMicChunk;
   const context = {
     meetingAecEnabled: false,
     meetingConnectionOptions,
+    meetingClockByPcm: new WeakMap(),
+    ...require("../../src/helpers/meetingCaptureClock"),
+    meetingPendingMicChunks: [],
     meetingAecManager: {
       isAvailable: () => true,
-      start: async () => {
+      processMicBuffer: () => true,
+      start: async (callbacks) => {
+        onMicChunk = callbacks.onMicChunk;
         helperStarts += 1;
         return true;
       },
@@ -26,8 +32,23 @@ async function startMeetingAec(meetingConnectionOptions) {
     debugLogger: { info() {}, warn() {}, debug() {} },
   };
   vm.createContext(context);
-  vm.runInContext(`${startMeetingAecSource}; globalThis.run = startMeetingAec;`, context);
+  const mic = source.slice(
+    source.indexOf("const feedMeetingAecMic ="),
+    source.indexOf("const stopLiveSpeakerIdentification =")
+  );
+  // Release held chunks at once; meetingMicReferenceAlignment covers the hold.
+  const flush = `globalThis.flushPendingMeetingMicChunks = () => {
+    while (meetingPendingMicChunks.length) {
+      const next = meetingPendingMicChunks.shift();
+      if (next.viaAec) feedMeetingAecMic(next.buffer, next.capturedAt, next.queuedAt);
+    }
+  };`;
+  vm.runInContext(
+    `${startMeetingAecSource}; ${mic}; ${flush} globalThis.run = startMeetingAec; globalThis.mic = processMeetingMicWithAec;`,
+    context
+  );
   const started = await context.run("loopback");
+  exercise?.(context, onMicChunk);
   return { started, helperStarts };
 }
 
@@ -39,4 +60,28 @@ test("the AEC helper stays off unless the meeting asked for echo cancellation", 
 
 test("the AEC helper starts when the meeting asked for echo cancellation", async () => {
   assert.deepEqual(await startMeetingAec({ aecEnabled: true }), { started: true, helperStarts: 1 });
+});
+
+test("Sarvam dates AEC output from buffered mic input across a capture gap", async () => {
+  await startMeetingAec({ aecEnabled: true, provider: "sarvam-realtime" }, (context, output) => {
+    const times = [];
+    context.dispatchMeetingAudioBuffer = (_chunk, _source, _synthetic, at) => times.push(at);
+    context.mic(Buffer.alloc(4800), 1000);
+    context.mic(Buffer.alloc(9600), 61000);
+    // The helper reframes the original capture and drains its stdout later.
+    output(Buffer.alloc(4800));
+    output(Buffer.alloc(4800));
+    output(Buffer.alloc(4800));
+    assert.deepEqual(times, [1000, 61000, 61100]);
+  });
+});
+
+test("non-Sarvam AEC preserves pre-hold capture timestamps across local and cloud modes", async () => {
+  await startMeetingAec({ aecEnabled: true }, (context, output) => {
+    const times = [];
+    context.dispatchMeetingAudioBuffer = (_chunk, _source, _synthetic, at) => times.push(at);
+    context.mic(Buffer.alloc(4800), 5000);
+    output(Buffer.alloc(4800));
+    assert.deepEqual(times, [5000]);
+  });
 });

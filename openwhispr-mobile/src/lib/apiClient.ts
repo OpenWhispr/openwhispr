@@ -23,10 +23,17 @@ export function getAuthHeaders(): Record<string, string> {
 const POLICY_VERSION_HEADER = 'x-openwhispr-policy-version';
 const POLICY_VERSION = '1';
 
+// Features this client handles that the API holds back from clients that don't say so.
+// private-workspace-placement: every workspace's Private, not just the default's, since the
+// notes screens keep each workspace's Private folders apart (see lib/privateWorkspaces.ts).
+const CAPABILITIES_HEADER = 'x-openwhispr-capabilities';
+const CAPABILITIES = ['private-workspace-placement'];
+
 /**
  * Returns the client identification headers sent on every request: the app
- * version (omitted when unknown), mobile platform, and policy-awareness opt-in.
- * The platform keeps mobile releases out of the desktop minimum-version gate.
+ * version (omitted when unknown), mobile platform, policy-awareness opt-in, and
+ * the capabilities this build supports. The platform keeps mobile releases out
+ * of the desktop minimum-version gate.
  */
 export function getClientVersionHeader(): Record<string, string> {
   const version = Constants.expoConfig?.version;
@@ -34,6 +41,7 @@ export function getClientVersionHeader(): Record<string, string> {
     ...(version ? { 'x-openwhispr-version': version } : {}),
     'x-openwhispr-platform': 'mobile',
     [POLICY_VERSION_HEADER]: POLICY_VERSION,
+    [CAPABILITIES_HEADER]: CAPABILITIES.join(','),
   };
 }
 
@@ -52,14 +60,36 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
   readonly data?: unknown;
+  /** Seconds the server asked to wait before trying again (a 429's Retry-After), when it said. */
+  readonly retryAfterSeconds?: number;
 
-  constructor(message: string, status: number, code?: string, data?: unknown) {
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    data?: unknown,
+    retryAfterSeconds?: number,
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.data = data;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
+}
+
+/** A Retry-After header in seconds, else a numeric `retryAfter` in the body. */
+function readRetryAfterSeconds(
+  headers: { get?: (name: string) => string | null } | undefined,
+  body: unknown,
+): number | undefined {
+  const header = headers?.get?.('retry-after')?.trim();
+  if (header && /^\d+$/.test(header)) return Number(header);
+  const fromBody = (body as { retryAfter?: unknown } | null)?.retryAfter;
+  return typeof fromBody === 'number' && Number.isFinite(fromBody) && fromBody >= 0
+    ? fromBody
+    : undefined;
 }
 
 export const POLICY_MODE_BLOCKED_CODE = 'POLICY_MODE_BLOCKED';
@@ -103,12 +133,14 @@ export async function apiRequest<T>(path: string, options: FetchOptions = {}): P
   });
 
   if (!res.ok) {
-    const { message, code, data } = parseApiErrorBody(await res.json().catch(() => ({})));
+    const body: unknown = await res.json().catch(() => ({}));
+    const { message, code, data } = parseApiErrorBody(body);
     throw new ApiError(
       res.status === 426 ? UPGRADE_REQUIRED_MESSAGE : message || `HTTP ${res.status}`,
       res.status,
       code,
       data,
+      readRetryAfterSeconds(res.headers, body),
     );
   }
 

@@ -18,7 +18,7 @@ test("every allowed realtime provider has a streaming client (no silent OpenAI f
   const { STREAMING_CLIENT_BY_PROVIDER, ALLOWED_MEETING_PROVIDERS } = await load();
 
   for (const provider of ALLOWED_MEETING_PROVIDERS) {
-    if (provider === "local") continue;
+    if (provider === "local" || provider === "self-hosted") continue;
     assert.equal(
       typeof STREAMING_CLIENT_BY_PROVIDER[provider],
       "function",
@@ -27,11 +27,12 @@ test("every allowed realtime provider has a streaming client (no silent OpenAI f
   }
 });
 
-test("allow-list accepts tinfoil-realtime and local", async () => {
+test("allow-list accepts tinfoil-realtime, local, and self-hosted", async () => {
   const { ALLOWED_MEETING_PROVIDERS } = await load();
 
   assert.equal(ALLOWED_MEETING_PROVIDERS.has("tinfoil-realtime"), true);
   assert.equal(ALLOWED_MEETING_PROVIDERS.has("local"), true);
+  assert.equal(ALLOWED_MEETING_PROVIDERS.has("self-hosted"), true);
 });
 
 test("every provider note recording offers is one the main process accepts", async () => {
@@ -60,6 +61,85 @@ test("a dictation-only streaming provider is not offered for note recording", as
 
   assert.ok(streamingIds.includes("gemini"), "gemini ships a streaming dictation model");
   assert.equal(meetingIds.includes("gemini"), false);
+});
+
+test("note recording sends a language only Sarvam transcribes to Sarvam alone", async () => {
+  const { getMeetingStreamingTranscriptionProviders } =
+    await import("../../src/models/ModelRegistry.ts");
+  const { resolveMeetingTranscriptionOptions } =
+    await import("../../src/helpers/meetingTranscriptionRouting.js");
+  const byokProviders = getMeetingStreamingTranscriptionProviders();
+  for (const selectedProvider of ["deepgram", "assemblyai", "elevenlabs", "sarvam"]) {
+    const route = resolveMeetingTranscriptionOptions({
+      transcriptionMode: "providers",
+      byokProviders,
+      selectedProvider,
+      language: "or",
+    });
+    assert.equal(route.language, selectedProvider === "sarvam" ? "or" : undefined);
+  }
+  const cloud = resolveMeetingTranscriptionOptions({
+    transcriptionMode: "openwhispr",
+    language: "or",
+  });
+  assert.equal(cloud.language, undefined);
+  const local = resolveMeetingTranscriptionOptions({
+    transcriptionMode: "local",
+    localProvider: "whisper",
+    language: "or",
+  });
+  // Local engines fall back on their own (Whisper detects, Cohere uses English).
+  assert.equal(local.language, "or");
+});
+
+test("note recording routes both Saaras models through the personal Sarvam account", async () => {
+  const { getMeetingStreamingTranscriptionProviders } =
+    await import("../../src/models/ModelRegistry.ts");
+  const { resolveMeetingTranscriptionOptions } =
+    await import("../../src/helpers/meetingTranscriptionRouting.js");
+  const { fetchRealtimeTokenForProvider } =
+    await import("../../src/helpers/realtimeTokenProviders.js");
+  const { getMeetingStreamingClient, getMeetingConnectionKey } = await load();
+  const { SarvamMeetingStreaming } = require("../../src/helpers/sarvamRealtimeStreaming");
+  const providers = getMeetingStreamingTranscriptionProviders();
+  const sarvam = providers.find((provider) => provider.id === "sarvam");
+  assert.deepEqual(
+    sarvam.models.map(({ id }) => id),
+    ["saaras:v4", "saaras:v3"]
+  );
+  for (const selectedModel of [undefined, "saaras:v3"]) {
+    const route = resolveMeetingTranscriptionOptions({
+      transcriptionMode: "providers",
+      byokProviders: providers,
+      selectedProvider: "sarvam",
+      selectedModel,
+      sarvamMode: "verbatim",
+      language: "hi",
+      keyterms: ["OpenWhispr"],
+    });
+    assert.equal(route.model, selectedModel ?? "saaras:v4");
+    assert.equal(route.language, "hi");
+    assert.notEqual(
+      getMeetingConnectionKey(route),
+      getMeetingConnectionKey({ ...route, sarvamMode: "translate" })
+    );
+    assert.equal(route.sarvamMode, "verbatim");
+    assert.deepEqual(route.keyterms, selectedModel ? undefined : ["OpenWhispr"]);
+    assert.equal(getMeetingStreamingClient(route.provider), SarvamMeetingStreaming);
+    const credentials = { environmentManager: { getSarvamKey: () => "personal" } };
+    assert.deepEqual(
+      await fetchRealtimeTokenForProvider(route.provider, credentials, route, { streams: 2 }),
+      ["personal", "personal"]
+    );
+    await assert.rejects(
+      fetchRealtimeTokenForProvider(
+        route.provider,
+        { environmentManager: { getSarvamKey: () => "" } },
+        route
+      ),
+      { code: "NO_API" }
+    );
+  }
 });
 
 // The intersection is an allow-list, so a new streaming provider is silently
@@ -147,15 +227,17 @@ test("connection identity follows key saves exactly when the token comes from a 
   const { fetchRealtimeTokenForProvider } =
     await import("../../src/helpers/realtimeTokenProviders.js");
 
-  for (const provider of Object.keys(STREAMING_CLIENT_BY_PROVIDER)) {
+  for (const provider of Object.keys(STREAMING_CLIENT_BY_PROVIDER).filter(
+    (id) => id !== "enterprise-realtime"
+  )) {
     for (const mode of ["byok", "openwhispr"]) {
       let readsSavedKey = false;
       const savedKey = () => {
         readsSavedKey = true;
         return "key";
       };
-      const options = { provider, mode };
-      await fetchRealtimeTokenForProvider(
+      const options = { provider, mode, purpose: "meeting" };
+      const token = fetchRealtimeTokenForProvider(
         provider,
         {
           environmentManager: new Proxy({}, { get: () => savedKey }),
@@ -165,6 +247,11 @@ test("connection identity follows key saves exactly when the token comes from a 
         },
         options
       );
+      if (provider === "sarvam-realtime" && mode !== "byok") {
+        await assert.rejects(token, /personal API key/);
+      } else {
+        await token;
+      }
       assert.equal(
         getMeetingConnectionKey(options, 1) !== getMeetingConnectionKey(options, 2),
         readsSavedKey,
@@ -172,4 +259,105 @@ test("connection identity follows key saves exactly when the token comes from a 
       );
     }
   }
+});
+
+test("elevenlabs-realtime resolves to the ElevenLabs client and Note Recording offers it", async () => {
+  const { STREAMING_CLIENT_BY_PROVIDER, ALLOWED_MEETING_PROVIDERS, getMeetingConnectionKey } =
+    await load();
+  const { default: ElevenLabsStreaming } = await import("../../src/helpers/elevenLabsStreaming.js");
+  const {
+    getMeetingStreamingTranscriptionProviders,
+    getDictationTranscriptionProviders,
+    getUploadTranscriptionProviders,
+  } = await import("../../src/models/ModelRegistry.ts");
+
+  assert.equal(STREAMING_CLIENT_BY_PROVIDER["elevenlabs-realtime"], ElevenLabsStreaming);
+  assert.equal(ALLOWED_MEETING_PROVIDERS.has("elevenlabs-realtime"), true);
+  assert.equal(ALLOWED_MEETING_PROVIDERS.has("elevenlabs"), false);
+
+  const meeting = getMeetingStreamingTranscriptionProviders().find((p) => p.id === "elevenlabs");
+  assert.deepEqual(
+    meeting?.models.map((m) => m.id),
+    ["scribe_v3_live"]
+  );
+  const dictation = getDictationTranscriptionProviders().find((p) => p.id === "elevenlabs");
+  assert.deepEqual(
+    dictation?.models.map((m) => m.id),
+    ["scribe_v3", "scribe_v2"],
+    "the realtime model has nothing to run outside Note Recording"
+  );
+  const upload = getUploadTranscriptionProviders().find((p) => p.id === "elevenlabs");
+  assert.deepEqual(
+    upload?.models.map((m) => m.id),
+    ["scribe_v3", "scribe_v2"]
+  );
+
+  // The saved key is the socket's credential, so a key save makes a new connection.
+  const options = { provider: "elevenlabs-realtime", mode: "byok", keyterms: ["A"] };
+  assert.notEqual(getMeetingConnectionKey(options, 1), getMeetingConnectionKey(options, 2));
+  assert.notEqual(
+    getMeetingConnectionKey(options, 1),
+    getMeetingConnectionKey({ ...options, keyterms: ["B"] }, 1),
+    "a dictionary change makes a new connection"
+  );
+});
+
+test("enterprise meeting reuse is scoped to workspace, profile and credential generation", async () => {
+  const { getMeetingConnectionKey } = await load();
+  const options = {
+    provider: "enterprise-realtime",
+    mode: "enterprise",
+    managedContext: { workspaceId: "workspace-a", generation: 1 },
+    enterpriseConnection: {
+      endpoint: "wss://gateway.test/realtime",
+      protocol: "openai-transcription-ga",
+    },
+  };
+  const original = getMeetingConnectionKey(options, 1);
+  assert.notEqual(original, getMeetingConnectionKey(options, 2));
+  assert.notEqual(
+    original,
+    getMeetingConnectionKey(
+      { ...options, managedContext: { workspaceId: "workspace-b", generation: 1 } },
+      1
+    )
+  );
+  assert.notEqual(
+    original,
+    getMeetingConnectionKey(
+      { ...options, managedContext: { workspaceId: "workspace-a", generation: 2 } },
+      1
+    )
+  );
+});
+
+test("zoom-realtime resolves to the Zoom Scribe client and is offered for note recording", async () => {
+  const { STREAMING_CLIENT_BY_PROVIDER, ALLOWED_MEETING_PROVIDERS, getMeetingStreamingClient } =
+    await load();
+  const { ZoomScribeStreaming } = await import("../../src/helpers/zoomScribeStreaming.js");
+
+  assert.equal(STREAMING_CLIENT_BY_PROVIDER["zoom-realtime"], ZoomScribeStreaming);
+  assert.equal(getMeetingStreamingClient("zoom-realtime"), ZoomScribeStreaming);
+  assert.equal(ALLOWED_MEETING_PROVIDERS.has("zoom-realtime"), true);
+});
+
+test("the Zoom key is saved in every mode, so a key save always reconnects Zoom meetings", async () => {
+  const { getMeetingConnectionKey } = await load();
+  for (const mode of ["byok", "openwhispr"]) {
+    const options = { provider: "zoom-realtime", model: "zoom-scribe-en", mode };
+    assert.notEqual(
+      getMeetingConnectionKey(options, 1),
+      getMeetingConnectionKey(options, 2),
+      `zoom-realtime (${mode}) must follow credential saves`
+    );
+  }
+});
+
+test("meeting audio clock anchors on the first chunk and replays through the Zoom client", async () => {
+  const { sendMeetingStreamingAudio } = await load();
+  const { ZoomScribeStreaming } = await import("../../src/helpers/zoomScribeStreaming.js");
+  const client = new ZoomScribeStreaming({ createSocket: () => assert.fail("no socket") });
+  // Not connected, so nothing is sent and the clock is not moved.
+  assert.equal(sendMeetingStreamingAudio(client, Buffer.alloc(4), 1000), false);
+  assert.equal(client.audioBytesSent, 0);
 });

@@ -20,6 +20,7 @@ import { Sentry } from '@/lib/sentry';
 import { useUsageStore } from '@/store/useUsageStore';
 import { clearAllSessions as clearAgentSessions } from '@/services/agent/AgentComposerService';
 import { claimNoteShareTokens, clearNoteShareTokens } from '@/lib/notes/noteShareTokens';
+import { stopActiveMeeting } from '@/lib/notes/activeMeeting';
 import { withChatHistory } from '@/lib/chat/withChatHistory';
 
 const GUEST_SESSION_KEY = 'openwhispr_guest_session';
@@ -184,6 +185,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
     // later sign-up to claim (see initSyncTriggers), so it keeps its chats too.
     const { user } = useAuthStore.getState();
     const realAccount = user !== null && !user.isAnonymous;
+    await settleMeetingBeforeCredentialsGo();
     await signOutApi();
     await SecureStore.deleteItemAsync(GUEST_SESSION_KEY);
     useUsageStore.getState().reset();
@@ -196,8 +198,9 @@ export const useAuthStore = create<AuthStore>((set) => ({
     set({ isLoading: true, error: null });
     await anonymousSignInInFlight?.catch(() => undefined);
     try {
-      await deleteAccountApi();
+      await settleMeetingBeforeCredentialsGo();
       const deletedUserId = useAuthStore.getState().user?.id;
+      await deleteAccountApi();
       if (deletedUserId) await tolerateCacheFailure('clear', clearNoteShareTokens(deletedUserId));
       // Keys survive sign-out by design, but not account deletion. They are erased only
       // once the account is gone, so a failed delete keeps them. A failed erase leaves
@@ -207,6 +210,19 @@ export const useAuthStore = create<AuthStore>((set) => ({
       await clearProviderCredentials().catch((error: unknown) => {
         console.warn('[auth] account deleted but provider keys were not erased:', error);
       });
+      try {
+        // Invalidate any in-flight calendar connect before wiping the deleted user's rows/tokens.
+        const { resetCalendarRepository } =
+          require('@/data/calendarRepository') as typeof import('@/data/calendarRepository');
+        resetCalendarRepository();
+        const { clearOwnedGoogleCalendars } =
+          require('@/services/calendar/GoogleCalendarService') as typeof import('@/services/calendar/GoogleCalendarService');
+        if (deletedUserId) await clearOwnedGoogleCalendars(deletedUserId);
+      } catch (error) {
+        Sentry.captureException(error, {
+          tags: { feature: 'google-calendar', operation: 'delete_account' },
+        });
+      }
       await clearSession();
       await SecureStore.deleteItemAsync(GUEST_SESSION_KEY);
       useUsageStore.getState().reset();
@@ -221,6 +237,18 @@ export const useAuthStore = create<AuthStore>((set) => ({
 
   clearError: () => set({ error: null }),
 }));
+
+// A running meeting's cloud finalise needs the session, so it settles first. A failure to stop must
+// not trap the user in the account they are leaving.
+async function settleMeetingBeforeCredentialsGo(): Promise<void> {
+  try {
+    await stopActiveMeeting();
+  } catch (error) {
+    Sentry.captureException(error, {
+      tags: { feature: 'meeting-session', operation: 'stop_on_sign_out' },
+    });
+  }
+}
 
 type SetState = StoreApi<AuthStore>['setState'];
 

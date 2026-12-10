@@ -2,19 +2,19 @@ import { useEffect, useMemo, useState } from 'react';
 import { View, Pressable, ScrollView, StyleSheet } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
-import { TabScreenHeader } from '@/components/ui/TabScreenHeader';
+import { SearchableHeader } from '@/components/ui/SearchableHeader';
 import { SwipeableCard } from '@/components/ui/SwipeableCard';
-import { SearchField } from '@/components/ui/SearchField';
 import { Fab, FAB_BOTTOM_PADDING } from '@/components/ui/Fab';
 import { AddWordsSheet } from '@/components/features/AddWordsSheet';
-import { SnippetsView } from '@/components/features/SnippetsView';
 import { SyncStatusLabel } from '@/components/notes/SyncStatusLabel';
 import { useDictionaryStore, type DictionaryEntry } from '@/store/useDictionaryStore';
 import { safeHaptics, formatRelativeTime } from '@/lib/utils';
+import { useSharedDictionaryStore } from '@/store/useSharedDictionaryStore';
+import { isMovedToSharedList, sharedWordKey } from '@/lib/sharedDictionaryHints';
 import { iosColor } from '@/config/colors';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 type Filter = 'all' | 'manual' | 'learned';
-type Mode = 'words' | 'snippets';
 
 const PURPLE = iosColor('systemPurple');
 const LINK = iosColor('link');
@@ -42,6 +42,11 @@ function alphabetize(entries: DictionaryEntry[]): { title: string; data: Diction
 
 function DictionaryRow({ entry, onDelete }: { entry: DictionaryEntry; onDelete: () => void }) {
   const dotColor = entry.source === 'manual' ? LINK : PURPLE;
+  // A word moved into a shared list whose only copy the member hid: it shows here, but doesn't
+  // apply (dictationHints leaves it out), so say so.
+  const hiddenForYou = useSharedDictionaryStore(
+    (s) => !!entry.sharedAt && s.hiddenOnlyKeys.has(sharedWordKey(entry.word)),
+  );
   return (
     <SwipeableCard onDelete={onDelete} inset>
       <View className="flex-row items-center gap-3 bg-secondarySystemGroupedBackground px-4 py-2.5">
@@ -51,7 +56,7 @@ function DictionaryRow({ entry, onDelete }: { entry: DictionaryEntry; onDelete: 
             {entry.word}
           </Text>
           <Text className="text-[12px] text-tertiaryLabel" numberOfLines={1}>
-            {sourceLabel(entry)}
+            {hiddenForYou ? `${sourceLabel(entry)} · Hidden for you` : sourceLabel(entry)}
           </Text>
         </View>
       </View>
@@ -147,7 +152,39 @@ function EntryList({
   );
 }
 
-function EmptyState({ onAdd }: { onAdd: () => void }) {
+const MAX_NAMED_MOVED_WORDS = 3;
+
+// Its own sentence, so one moved word reads as naturally as several.
+function movedWordsSentence(moved: string[], count: number): string {
+  if (moved.length === 0) return '';
+  if (moved.length > MAX_NAMED_MOVED_WORDS) {
+    const subject = moved.length === count ? `All ${count}` : `${moved.length} of them`;
+    return ` ${subject} were moved from your list.`;
+  }
+  if (moved.length === 1) return ` ${moved[0]} was moved there from your list.`;
+  const names = `${moved.slice(0, -1).join(', ')} and ${moved[moved.length - 1]}`;
+  return ` ${names} were moved there from your list.`;
+}
+
+// Shared words apply to dictation but are managed on desktop, so this is
+// read-only. It names the personal words moved into a shared list, which the
+// Personal list leaves out; adding one again takes it back.
+function SharedDictionaryLine({ moved, className }: { moved: string[]; className?: string }) {
+  const summary = useSharedDictionaryStore((s) => s.summary);
+  if (!summary) return null;
+  const { count } = summary;
+  // A workspace without a name reads as desktop's locked panel does.
+  const workspace = summary.workspaceName.trim() || 'your workspace';
+  const subject =
+    count === 1
+      ? `1 team word from ${workspace} also applies.`
+      : `${count} team words from ${workspace} also apply.`;
+  const manage = count === 1 ? 'Manage it on desktop.' : 'Manage them on desktop.';
+  const text = `${subject}${movedWordsSentence(moved, count)} ${manage}`;
+  return <Text className={`text-[12px] text-tertiaryLabel ${className ?? ''}`}>{text}</Text>;
+}
+
+function EmptyState({ onAdd, moved }: { onAdd: () => void; moved: string[] }) {
   return (
     <View className="flex-1 items-center px-8 pt-12">
       <View
@@ -176,52 +213,19 @@ function EmptyState({ onAdd }: { onAdd: () => void }) {
         <SystemIcon name="plus" mdName="Plus" size={15} color="#fff" />
         <Text className="text-[15px] font-semibold text-white">Add your first word</Text>
       </Pressable>
-    </View>
-  );
-}
-
-function ModeToggle({ mode, onChange }: { mode: Mode; onChange: (mode: Mode) => void }) {
-  const segments: { key: Mode; label: string }[] = [
-    { key: 'words', label: 'Words' },
-    { key: 'snippets', label: 'Snippets' },
-  ];
-  return (
-    <View
-      style={{ borderCurve: 'continuous' }}
-      className="mx-4 mb-1 mt-3 flex-row rounded-[10px] bg-tertiarySystemFill p-0.5"
-    >
-      {segments.map((segment) => {
-        const active = mode === segment.key;
-        return (
-          <Pressable
-            key={segment.key}
-            onPress={() => onChange(segment.key)}
-            accessibilityRole="button"
-            accessibilityState={{ selected: active }}
-            style={({ pressed }) => ({ borderCurve: 'continuous', opacity: pressed ? 0.8 : 1 })}
-            className={`flex-1 items-center rounded-lg py-1.5 ${
-              active ? 'bg-secondarySystemGroupedBackground' : ''
-            }`}
-          >
-            <Text
-              className={`text-[14px] font-medium ${active ? 'text-label' : 'text-secondaryLabel'}`}
-            >
-              {segment.label}
-            </Text>
-          </Pressable>
-        );
-      })}
+      <SharedDictionaryLine moved={moved} className="mt-6 text-center" />
     </View>
   );
 }
 
 export default function DictionaryScreen() {
-  const entries = useDictionaryStore((s) => s.entries);
+  const allEntries = useDictionaryStore((s) => s.entries);
+  const sharedWordsLower = useSharedDictionaryStore((s) => s.sharedWordsLower);
   const isLoaded = useDictionaryStore((s) => s.isLoaded);
   const load = useDictionaryStore((s) => s.load);
   const addWords = useDictionaryStore((s) => s.addWords);
   const removeWord = useDictionaryStore((s) => s.removeWord);
-  const [mode, setMode] = useState<Mode>('words');
+  const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -229,6 +233,19 @@ export default function DictionaryScreen() {
   useEffect(() => {
     if (!isLoaded) load();
   }, [isLoaded, load]);
+
+  // A word moved into a shared list stays a personal row, but applies as a
+  // team word until its shared copy is gone, so it leaves the Personal list and
+  // the shared line names it instead.
+  const { entries, movedWords } = useMemo(() => {
+    const kept: DictionaryEntry[] = [];
+    const moved: string[] = [];
+    for (const e of allEntries) {
+      if (isMovedToSharedList(e, sharedWordsLower)) moved.push(e.word);
+      else kept.push(e);
+    }
+    return { entries: kept, movedWords: moved };
+  }, [allEntries, sharedWordsLower]);
 
   const counts = useMemo(() => {
     let manual = 0;
@@ -278,112 +295,105 @@ export default function DictionaryScreen() {
 
   return (
     <View className="flex-1 bg-systemBackground">
-      <TabScreenHeader title="Dictionary" />
+      <SearchableHeader
+        title="Dictionary"
+        fallbackRoute="/(tabs)/(dictionary)"
+        searching={searching}
+        onSearchingChange={setSearching}
+        query={query}
+        onQueryChange={setQuery}
+        searchPlaceholder="Search dictionary"
+        canSearch={!isEmpty}
+      />
 
-      <ModeToggle mode={mode} onChange={setMode} />
-
-      {mode === 'snippets' ? (
-        <SnippetsView />
+      {isEmpty ? (
+        <EmptyState onAdd={() => setSheetOpen(true)} moved={movedWords} />
       ) : (
-        <>
-          {isEmpty ? (
-            <EmptyState onAdd={() => setSheetOpen(true)} />
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
+          contentContainerStyle={[readableColumn, { paddingBottom: FAB_BOTTOM_PADDING }]}
+          showsVerticalScrollIndicator={false}
+        >
+          <Text className="mx-5 mb-3 mt-2 text-[14px] leading-5 text-secondaryLabel">
+            Words OpenWhispr should always spell right. It also learns them from your corrections.
+          </Text>
+
+          <View className="mx-4">
+            <SyncStatusLabel />
+            <SharedDictionaryLine moved={movedWords} />
+          </View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}
+            className="mb-1"
+          >
+            <FilterChip
+              label="All"
+              count={counts.all}
+              active={filter === 'all'}
+              onPress={() => setFilter('all')}
+            />
+            <FilterChip
+              label="Manual"
+              count={counts.manual}
+              active={filter === 'manual'}
+              onPress={() => setFilter('manual')}
+            />
+            <FilterChip
+              label="Learned"
+              count={counts.learned}
+              active={filter === 'learned'}
+              onPress={() => setFilter('learned')}
+            />
+          </ScrollView>
+
+          {hasNoResults ? (
+            <View className="items-center px-8 pt-12">
+              <Text className="text-[14px] text-tertiaryLabel">
+                {query ? `No words match "${query.trim()}".` : 'No words in this filter.'}
+              </Text>
+            </View>
+          ) : query ? (
+            <View className="mt-2">
+              <SectionCard>
+                <EntryList entries={filteredEntries} onDelete={handleDelete} />
+              </SectionCard>
+            </View>
           ) : (
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode="interactive"
-              contentContainerStyle={{ paddingBottom: FAB_BOTTOM_PADDING }}
-              showsVerticalScrollIndicator={false}
-            >
-              <View className="mx-4 mb-3 mt-3 flex-row">
-                <SearchField
-                  value={query}
-                  onChangeText={setQuery}
-                  placeholder="Search dictionary"
-                  accessibilityLabel="Search dictionary"
-                />
-              </View>
-
-              <View className="mx-4">
-                <SyncStatusLabel />
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}
-                className="mb-1"
-              >
-                <FilterChip
-                  label="All"
-                  count={counts.all}
-                  active={filter === 'all'}
-                  onPress={() => setFilter('all')}
-                />
-                <FilterChip
-                  label="Manual"
-                  count={counts.manual}
-                  active={filter === 'manual'}
-                  onPress={() => setFilter('manual')}
-                />
-                <FilterChip
-                  label="Learned"
-                  count={counts.learned}
-                  active={filter === 'learned'}
-                  onPress={() => setFilter('learned')}
-                />
-              </ScrollView>
-
-              {hasNoResults ? (
-                <View className="items-center px-8 pt-12">
-                  <Text className="text-[14px] text-tertiaryLabel">
-                    {query ? `No words match "${query.trim()}".` : 'No words in this filter.'}
-                  </Text>
-                </View>
-              ) : query ? (
-                <View className="mt-2">
-                  <SectionCard>
-                    <EntryList entries={filteredEntries} onDelete={handleDelete} />
-                  </SectionCard>
-                </View>
-              ) : (
+            <>
+              {recentEntries.length > 0 && (
                 <>
-                  {recentEntries.length > 0 && (
-                    <>
-                      <SectionHeader title="Recently Added" count={recentEntries.length} />
-                      <SectionCard>
-                        <EntryList entries={recentEntries} onDelete={handleDelete} />
-                      </SectionCard>
-                    </>
-                  )}
-                  {alphabetical.map((section) => (
-                    <View key={section.title}>
-                      <SectionHeader title={section.title} count={section.data.length} />
-                      <SectionCard>
-                        <EntryList entries={section.data} onDelete={handleDelete} />
-                      </SectionCard>
-                    </View>
-                  ))}
+                  <SectionHeader title="Recently Added" count={recentEntries.length} />
+                  <SectionCard>
+                    <EntryList entries={recentEntries} onDelete={handleDelete} />
+                  </SectionCard>
                 </>
               )}
-            </ScrollView>
+              {alphabetical.map((section) => (
+                <View key={section.title}>
+                  <SectionHeader title={section.title} count={section.data.length} />
+                  <SectionCard>
+                    <EntryList entries={section.data} onDelete={handleDelete} />
+                  </SectionCard>
+                </View>
+              ))}
+            </>
           )}
-
-          <Fab
-            icon="plus"
-            mdIcon="Plus"
-            onPress={() => setSheetOpen(true)}
-            accessibilityLabel="Add words"
-          />
-
-          <AddWordsSheet
-            visible={sheetOpen}
-            onClose={() => setSheetOpen(false)}
-            onSubmit={addWords}
-          />
-        </>
+        </ScrollView>
       )}
+
+      <Fab
+        icon="plus"
+        mdIcon="Plus"
+        onPress={() => setSheetOpen(true)}
+        accessibilityLabel="Add words"
+      />
+
+      <AddWordsSheet visible={sheetOpen} onClose={() => setSheetOpen(false)} onSubmit={addWords} />
     </View>
   );
 }

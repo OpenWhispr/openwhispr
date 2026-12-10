@@ -1,14 +1,16 @@
 const crypto = require("crypto");
 const fs = require("fs");
 const {
+  CONFIG_REFRESH_MS,
+  ENTERPRISE_TRANSCRIPTION_SCOPE,
   resolveManagedEnterpriseScope,
   validateManagedEnterpriseEnvelope,
   managedScopesForConfig,
 } = require("./enterpriseManagedConfig.mjs");
 const { AuthContextError } = require("./cloudApiRequest");
+const { CLIENT_CAPABILITIES } = require("./policyRequestHeaders");
 
 const CONFIG_CACHE_VERSION = 1;
-const CONFIG_REFRESH_MS = 5 * 60 * 1000;
 const CREDENTIAL_REFRESH_WINDOW_MS = 60 * 1000;
 const AZURE_SCOPE = "https://cognitiveservices.azure.com/.default";
 
@@ -42,9 +44,30 @@ function readCache(cachePath) {
   }
 }
 
+function credentialPrefix(cacheKey) {
+  return cacheKey.split("\n", 2).join("\n");
+}
+
+function scopeKey(accountId, workspaceId) {
+  return `${accountId}\n${workspaceId}`;
+}
+
+// Cache, config, relay and credential keys all start with the identity's cache
+// key: API origin, credential hash, account, workspace.
+function keyScope(key) {
+  return typeof key === "string" ? key.split("\n", 4).slice(2).join("\n") : null;
+}
+
 function writeCache(cachePath, identity, config) {
   const envelope = readCache(cachePath);
-  const entries = envelope.entries.filter((entry) => entry?.key !== identity.cacheKey);
+  // A rotated or replaced credential never matches its old entries again.
+  const prefix = credentialPrefix(identity.cacheKey);
+  const entries = envelope.entries.filter((entry) => {
+    if (typeof entry?.key !== "string" || entry.key === identity.cacheKey) return false;
+    return (
+      !entry.key.startsWith(`${identity.apiOrigin}\n`) || credentialPrefix(entry.key) === prefix
+    );
+  });
   entries.push({ key: identity.cacheKey, workspaceId: identity.workspaceId, config });
   fs.writeFileSync(cachePath, JSON.stringify({ version: CONFIG_CACHE_VERSION, entries }), {
     mode: 0o600,
@@ -58,9 +81,10 @@ function cachedConfig(cachePath, identity) {
   return validateManagedEnterpriseEnvelope(entry?.config, identity.workspaceId);
 }
 
-function removeCachedConfig(cachePath, identity) {
+function removeCachedEntries(cachePath, remove) {
   const envelope = readCache(cachePath);
-  const entries = envelope.entries.filter((entry) => entry?.key !== identity.cacheKey);
+  const entries = envelope.entries.filter((entry) => !remove(entry));
+  if (entries.length === envelope.entries.length) return;
   try {
     fs.writeFileSync(cachePath, JSON.stringify({ version: CONFIG_CACHE_VERSION, entries }), {
       mode: 0o600,
@@ -93,6 +117,12 @@ function isAuthorizationError(error) {
   );
 }
 
+function anthropicVersion(config) {
+  return config.providers.find(
+    (record) => record.provider === "anthropic" && record.mode !== "disabled"
+  )?.version;
+}
+
 function requiresEnforcedManagedAccess(config) {
   return Boolean(
     config?.providers?.some(
@@ -103,7 +133,24 @@ function requiresEnforcedManagedAccess(config) {
   );
 }
 
-function responseError(code, error, identity = null, enforcementRequired, enforcedScopes) {
+// Enforcement the evicted config carried, so callers keep failing closed per
+// scope and audio operation; an Enterprise-plan downgrade clears it.
+function recordPriorEnforcement(error, prior) {
+  const downgraded = error?.code === "ENTERPRISE_REQUIRED";
+  const summary = managedScopesForConfig(prior);
+  error.enforcementRequired = downgraded ? false : requiresEnforcedManagedAccess(prior);
+  error.enforcedScopes = downgraded ? [] : summary.enforced;
+  error.enforcedAudioOperations = downgraded ? [] : summary.enforcedAudioOperations;
+}
+
+function responseError(
+  code,
+  error,
+  identity = null,
+  enforcementRequired,
+  enforcedScopes,
+  enforcedAudioOperations
+) {
   return {
     success: false,
     status: "error",
@@ -114,6 +161,7 @@ function responseError(code, error, identity = null, enforcementRequired, enforc
     error,
     ...(typeof enforcementRequired === "boolean" ? { enforcementRequired } : {}),
     ...(Array.isArray(enforcedScopes) ? { enforcedScopes } : {}),
+    ...(Array.isArray(enforcedAudioOperations) ? { enforcedAudioOperations } : {}),
   };
 }
 
@@ -122,6 +170,7 @@ function createEnterpriseIdentityManager({
   getApiUrl,
   getAppVersion,
   proxyFetch,
+  enterpriseFetch,
   tokenStore,
   logger,
   broadcast,
@@ -134,9 +183,28 @@ function createEnterpriseIdentityManager({
   const configRequests = new Map();
   const cloudCredentials = new Map();
   const cloudCredentialRequests = new Map();
+  const relayControllers = new Map();
+  // Keyed by account and workspace, so clearing one window's identity leaves
+  // every other identity's requests running.
+  const sessionControllers = new Map();
   let credentialEpoch = 0;
 
-  function clearIdentityCredentials(identity) {
+  function sessionSignalFor(scope) {
+    let controller = sessionControllers.get(scope);
+    if (!controller) {
+      controller = new AbortController();
+      sessionControllers.set(scope, controller);
+    }
+    return controller.signal;
+  }
+
+  function abortRelay(identity) {
+    const scope = scopeKey(identity.accountId, identity.workspaceId);
+    relayControllers.get(scope)?.abort();
+    relayControllers.delete(scope);
+  }
+
+  function clearCloudCredentials(identity) {
     credentialEpoch += 1;
     const prefix = `${identity.cacheKey}\n`;
     for (const key of cloudCredentials.keys()) {
@@ -147,11 +215,18 @@ function createEnterpriseIdentityManager({
     }
   }
 
-  function evictIdentity(identity, code, enforcementRequired = false, enforcedScopes = []) {
+  function evictIdentity(
+    identity,
+    code,
+    enforcementRequired = false,
+    enforcedScopes = [],
+    enforcedAudioOperations = []
+  ) {
     configs.delete(identity.cacheKey);
     configRequests.delete(identity.cacheKey);
-    clearIdentityCredentials(identity);
-    removeCachedConfig(cachePath, identity);
+    abortRelay(identity);
+    clearCloudCredentials(identity);
+    removeCachedEntries(cachePath, (entry) => entry?.key === identity.cacheKey);
     broadcast?.({
       accountId: identity.accountId,
       workspaceId: identity.workspaceId,
@@ -160,6 +235,7 @@ function createEnterpriseIdentityManager({
       code,
       enforcementRequired,
       enforcedScopes,
+      enforcedAudioOperations,
     });
   }
 
@@ -188,13 +264,16 @@ function createEnterpriseIdentityManager({
     }
     const credentialHash = crypto
       .createHash("sha256")
-      .update(JSON.stringify(Object.entries(authHeaders).sort(([a], [b]) => a.localeCompare(b))))
+      .update(
+        JSON.stringify(Object.entries(authHeaders).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      )
       .digest("hex");
     const apiOrigin = new URL(apiUrl).origin;
     const cacheKey = `${apiOrigin}\n${credentialHash}\n${accountId}\n${workspaceId}`;
     return {
       accountId,
       workspaceId,
+      sessionSignal: sessionSignalFor(scopeKey(accountId, workspaceId)),
       apiUrl,
       apiOrigin,
       authHeaders,
@@ -205,6 +284,7 @@ function createEnterpriseIdentityManager({
   }
 
   function assertIdentityCurrent(identity) {
+    identity.sessionSignal.throwIfAborted();
     const current = tokenStore.getState();
     if (
       current.generation !== identity.authGeneration ||
@@ -218,6 +298,8 @@ function createEnterpriseIdentityManager({
     return {
       ...identity.authHeaders,
       "x-openwhispr-version": getAppVersion(),
+      // The server serves gateway and realtime records only to builds that advertise the audio client.
+      "x-openwhispr-capabilities": CLIENT_CAPABILITIES,
       ...(json ? { "Content-Type": "application/json" } : {}),
     };
   }
@@ -225,7 +307,7 @@ function createEnterpriseIdentityManager({
   // The deadline covers the body as well as the headers: a server that sends
   // headers and then stalls would otherwise hang the shared config and
   // credential requests that every later caller joins.
-  async function fetchWithTimeout(url, init, read) {
+  async function fetchWithTimeout(url, init, read, network, certificateBundles, identity) {
     const controller = new AbortController();
     const aborted = new Promise((_, reject) => {
       controller.signal.addEventListener("abort", () => reject(controller.signal.reason), {
@@ -235,7 +317,16 @@ function createEnterpriseIdentityManager({
     const timeout = setTimeout(() => controller.abort(), requestTimeoutMs);
     try {
       return await Promise.race([
-        proxyFetch(url, { ...init, signal: controller.signal }).then(read),
+        (network && enterpriseFetch
+          ? enterpriseFetch(
+              url,
+              { ...init, signal: controller.signal },
+              network,
+              certificateBundles,
+              { accountId: identity.accountId, workspaceId: identity.workspaceId }
+            )
+          : proxyFetch(url, { ...init, signal: controller.signal })
+        ).then(read),
         aborted,
       ]);
     } finally {
@@ -297,9 +388,11 @@ function createEnterpriseIdentityManager({
       throw error;
     }
     const previous = configs.get(identity.cacheKey)?.config;
-    if (previous && previous.generation !== config.generation) {
-      clearIdentityCredentials(identity);
-    }
+    if (previous && previous.generation !== config.generation) clearCloudCredentials(identity);
+    // Only disabling or removing Anthropic stops open relay streams; adding a
+    // model or updating defaults lets already-accepted streams finish. Check
+    // unconditionally so streams preserved across a routine token rotation stop too.
+    if (anthropicVersion(config) == null) abortRelay(identity);
     configs.set(identity.cacheKey, { config, refreshedAt: now() });
     try {
       writeCache(cachePath, identity, config);
@@ -328,17 +421,16 @@ function createEnterpriseIdentityManager({
     }
     const pending = fetchConfig(identity)
       .catch((error) => {
+        assertIdentityCurrent(identity);
         if (isAuthorizationError(error) || error?.code === "MANAGED_CONFIG_INVALID") {
           const prior = configs.get(identity.cacheKey)?.config || cachedConfig(cachePath, identity);
-          error.enforcementRequired =
-            error?.code === "ENTERPRISE_REQUIRED" ? false : requiresEnforcedManagedAccess(prior);
-          error.enforcedScopes =
-            error?.code === "ENTERPRISE_REQUIRED" ? [] : managedScopesForConfig(prior).enforced;
+          recordPriorEnforcement(error, prior);
           evictIdentity(
             identity,
             error.code || "MANAGED_CONFIG_FAILED",
             error.enforcementRequired,
-            error.enforcedScopes
+            error.enforcedScopes,
+            error.enforcedAudioOperations
           );
           throw error;
         }
@@ -379,7 +471,8 @@ function createEnterpriseIdentityManager({
         error.message,
         identity,
         error.enforcementRequired,
-        error.enforcedScopes
+        error.enforcedScopes,
+        error.enforcedAudioOperations
       );
     }
   }
@@ -417,11 +510,14 @@ function createEnterpriseIdentityManager({
       const error = responseError || cause;
       if (isAuthorizationError(error)) {
         const prior = configs.get(identity.cacheKey)?.config || cachedConfig(cachePath, identity);
-        error.enforcementRequired =
-          error.code === "ENTERPRISE_REQUIRED" ? false : requiresEnforcedManagedAccess(prior);
-        error.enforcedScopes =
-          error.code === "ENTERPRISE_REQUIRED" ? [] : managedScopesForConfig(prior).enforced;
-        evictIdentity(identity, error.code, error.enforcementRequired, error.enforcedScopes);
+        recordPriorEnforcement(error, prior);
+        evictIdentity(
+          identity,
+          error.code,
+          error.enforcementRequired,
+          error.enforcedScopes,
+          error.enforcedAudioOperations
+        );
       }
       throw error;
     });
@@ -464,9 +560,101 @@ function createEnterpriseIdentityManager({
     return pending;
   }
 
+  // The relay refused the Anthropic record as stale, removed or no longer
+  // allowed. Removed/disallowed records stop open streams immediately, while a
+  // version bump (e.g., an admin adding a model) refetches without cutting
+  // already-accepted streams. The envelope is never emptied here: other
+  // providers stay authorized, and a confirmed access loss evicts with prior
+  // enforcement intact.
+  function refreshChangedConfig(identity, { abortOpenStreams = true } = {}) {
+    if (abortOpenStreams) abortRelay(identity);
+    const current = configs.get(identity.cacheKey);
+    if (current) current.refreshedAt = 0;
+    resolveConfig(identity, true).catch(() => {});
+  }
+
+  function createAnthropicRelay(identity, resolution) {
+    const baseURL = `${identity.apiUrl}/api/workspaces/${encodeURIComponent(identity.workspaceId)}/enterprise-providers/anthropic`;
+    const scope = scopeKey(identity.accountId, identity.workspaceId);
+    let controller = relayControllers.get(scope);
+    if (!controller) {
+      controller = new AbortController();
+      relayControllers.set(scope, controller);
+    }
+    const identitySignal = AbortSignal.any([controller.signal, identity.sessionSignal]);
+    return {
+      baseURL,
+      signal: identitySignal,
+      send: async (body, requestSignal) => {
+        assertIdentityCurrent(identity);
+        // Single replies carry their scope deadline. Streams reset their idle timer on progress.
+        const signal = requestSignal
+          ? AbortSignal.any([identitySignal, requestSignal])
+          : identitySignal;
+        signal.throwIfAborted();
+        const live = configs.get(identity.cacheKey)?.config;
+        if (live && anthropicVersion(live) !== resolution.record.version)
+          throw Object.assign(
+            new Error("Managed enterprise configuration changed. Retry the request."),
+            { code: "MANAGED_CONFIG_CHANGED" }
+          );
+        if (!resolution.record.config.allowedModels.includes(body.model))
+          throw Object.assign(new Error("Model is not allowed by workspace policy"), {
+            code: "MODEL_NOT_ALLOWED",
+          });
+        const response = await proxyFetch(`${baseURL}/messages`, {
+          method: "POST",
+          redirect: "error",
+          headers: requestHeaders(identity, true),
+          body: JSON.stringify({
+            ...body,
+            configVersion: resolution.record.version,
+            inferenceScope: resolution.inferenceScope,
+          }),
+          signal,
+        });
+        signal.throwIfAborted();
+        if (response.ok) return response;
+        // A record the workspace changed, removed or no longer allows refetches
+        // the envelope; concurrent refusals share that one request. Any other
+        // refusal affects this call only.
+        const refusal = await response.json().catch(() => null);
+        signal.throwIfAborted();
+        const code = refusal?.code ?? refusal?.error?.type;
+        if (
+          (response.status === 404 && code === "PROVIDER_NOT_CONFIGURED") ||
+          (response.status === 403 && code === "PROVIDER_NOT_ALLOWED")
+        ) {
+          refreshChangedConfig(identity, { abortOpenStreams: true });
+        } else if (response.status === 409 && code === "MANAGED_CONFIG_CHANGED") {
+          refreshChangedConfig(identity, { abortOpenStreams: false });
+        }
+        throw Object.assign(new Error("The workspace Anthropic request was declined."), {
+          status: response.status,
+          code,
+        });
+      },
+    };
+  }
+
   function managedProviderFunctions(identity, resolution) {
     const record = resolution.record;
-    const key = credentialKey(identity, resolution.generation, record.provider, record.version);
+    if (record.provider === "anthropic")
+      return { anthropicRelay: createAnthropicRelay(identity, resolution) };
+    const tokenScope =
+      resolution.operation === "realtime"
+        ? (record.config.realtime?.tokenScope ??
+          (record.config.realtime?.protocol === "openai-transcription-ga"
+            ? "https://ai.azure.com/.default"
+            : AZURE_SCOPE))
+        : AZURE_SCOPE;
+    // The audio network profile governs transcription traffic only; text scopes keep the default path.
+    const audioNetwork =
+      resolution.inferenceScope === ENTERPRISE_TRANSCRIPTION_SCOPE
+        ? record.config.network
+        : undefined;
+    const key = `${credentialKey(identity, resolution.generation, record.provider, record.version)}\n${tokenScope}${audioNetwork ? "\naudio-network" : ""}`;
+    if (record.provider === "openai-compatible") return {};
     if (record.provider === "bedrock") {
       return {
         credentialProvider: () =>
@@ -513,7 +701,7 @@ function createEnterpriseIdentityManager({
           const body = new URLSearchParams({
             client_id: record.config.clientId,
             grant_type: "client_credentials",
-            scope: AZURE_SCOPE,
+            scope: tokenScope,
             client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
             client_assertion: assertion,
           });
@@ -535,7 +723,10 @@ function createEnterpriseIdentityManager({
                 });
               }
               return response.json();
-            }
+            },
+            audioNetwork,
+            resolution.certificateBundles,
+            identity
           );
           assertIdentityCurrent(identity);
           if (typeof token?.access_token !== "string" || !Number.isFinite(token?.expires_in)) {
@@ -554,37 +745,71 @@ function createEnterpriseIdentityManager({
   async function resolveProvider(request) {
     const identity = captureIdentity(request);
     const { config } = await resolveConfig(identity);
+    assertIdentityCurrent(identity);
     const resolution = resolveManagedEnterpriseScope(
       config,
       request.inferenceScope,
-      request.setupMode
+      request.setupMode,
+      request.operation
     );
     if (resolution.kind === "error") {
-      throw Object.assign(new Error(resolution.message), { code: resolution.code });
+      throw Object.assign(new Error(resolution.message), {
+        code: resolution.code,
+        messageKey: resolution.messageKey,
+      });
     }
     if (resolution.kind === "manual") return { managed: false, identity, config };
     return {
       managed: true,
       identity,
       provider: resolution.provider,
+      mode: resolution.mode,
+      allowManualSetup: resolution.allowManualSetup,
       model: resolution.model,
       config: resolution.record.config,
+      certificateBundles: config.certificateBundles,
       version: resolution.record.version,
       generation: config.generation,
       ...managedProviderFunctions(identity, {
         ...resolution,
         generation: config.generation,
         inferenceScope: request.inferenceScope,
+        operation: request.operation,
+        certificateBundles: config.certificateBundles,
       }),
     };
   }
 
-  function clear() {
+  // Without `keep` everything goes (sign-out, reset). On a routine token
+  // rotation (`preserveActiveStreams: true`), cached configs/credentials clear
+  // so subsequent requests re-fetch, while already-running relay streams stay
+  // alive. With `keep`, a window moving to `keep` ends every other identity and
+  // leaves that one's requests and cache in place.
+  function clear({ keep, preserveActiveStreams = false } = {}) {
+    const keepAccountId = normalizeId(keep?.accountId);
+    const keepWorkspaceId = normalizeId(keep?.workspaceId);
+    const kept = keepAccountId && keepWorkspaceId ? scopeKey(keepAccountId, keepWorkspaceId) : null;
+    const leaving = (key) => !kept || keyScope(key) !== kept;
+    if (!preserveActiveStreams) {
+      for (const [scope, controller] of sessionControllers) {
+        if (scope === kept) continue;
+        controller.abort();
+        sessionControllers.delete(scope);
+      }
+      for (const [scope, controller] of relayControllers) {
+        if (scope === kept) continue;
+        controller.abort();
+        relayControllers.delete(scope);
+      }
+    }
+    for (const entries of [configs, configRequests, cloudCredentials, cloudCredentialRequests]) {
+      for (const key of entries.keys()) if (leaving(key)) entries.delete(key);
+    }
+    if (kept) {
+      removeCachedEntries(cachePath, (entry) => leaving(entry?.key));
+      return;
+    }
     credentialEpoch += 1;
-    configs.clear();
-    configRequests.clear();
-    cloudCredentials.clear();
-    cloudCredentialRequests.clear();
     try {
       fs.unlinkSync(cachePath);
     } catch (error) {
@@ -595,4 +820,4 @@ function createEnterpriseIdentityManager({
   return { getConfig, resolveProvider, clear };
 }
 
-module.exports = { createEnterpriseIdentityManager };
+module.exports = { createEnterpriseIdentityManager, CONFIG_REFRESH_MS };

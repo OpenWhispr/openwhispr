@@ -1,25 +1,31 @@
-import { useState, type ReactElement } from "react";
+import { Fragment, useState, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { recipientLabel } from "../../helpers/connectors/emailCompose";
 import {
+  isValidEmailAddress,
+  recipientLabel,
+  RIGHT_TO_LEFT,
+} from "../../helpers/connectors/emailCompose";
+import { useApprovalText } from "./useApprovalText";
+import { singleLineOutgoingText } from "../../helpers/connectors/outgoingText";
+import {
+  addressEditorText,
   parseAddressList,
   type EmailFieldProblems,
   type EmailFields,
 } from "../../utils/emailApprovalFields";
-
-// A subject is one header line. A pasted line break becomes a space here,
-// so the card never shows a subject main would refuse to send.
-function singleLine(value: string): string {
-  return value.replace(/[\r\n]+/g, " ");
-}
-
-const FIELD_CLASS = "w-full rounded-md border border-border/70 bg-background px-2 py-1";
-const LABEL_CLASS = "w-14 shrink-0 text-xs text-muted-foreground";
+import { cn } from "../lib/utils";
+import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "../ui/BidiInterpolatedText";
+import { INLINE_FIELD } from "./interactions/cardStyles";
+import { HeaderRow } from "./interactions/HeaderRow";
 
 interface EmailApprovalFieldsProps {
   fields: EmailFields;
-  /** Edit mode. The card sets it only while pending, so the inputs need no disabled state. */
+  /** Inline editing. The card allows it only while the email can still be sent. */
   editing: boolean;
+  /** Cc shows when it has addresses (or had them when the card opened). */
+  showCc: boolean;
+  /** The sending Gmail address, read only. */
+  accountLabel: string;
   /** What blocks Send, and the id of the text that says why. */
   problems: EmailFieldProblems | null;
   problemsId: string;
@@ -30,7 +36,7 @@ interface EmailApprovalFieldsProps {
 function invalidFields(
   fields: EmailFields,
   problems: EmailFieldProblems | null
-): { to: boolean; cc: boolean; subject: boolean; body: boolean } {
+): { to: boolean; cc: boolean; subject: boolean } {
   const hasInvalid = (list: string[]): boolean =>
     Boolean(problems && list.some((address) => problems.invalid.includes(address)));
   const tooMany = Boolean(problems?.tooManyRecipients);
@@ -38,8 +44,16 @@ function invalidFields(
     to: hasInvalid(fields.to) || Boolean(problems?.missingTo) || tooMany,
     cc: hasInvalid(fields.cc) || tooMany,
     subject: Boolean(problems?.subjectTooLong),
-    body: Boolean(problems?.bodyTooLong),
   };
+}
+
+function RecipientList({ addresses }: { addresses: string[] }) {
+  return addresses.map((address, index) => (
+    <Fragment key={index}>
+      {index > 0 && ", "}
+      <bdi dir="ltr">{recipientLabel(address)}</bdi>
+    </Fragment>
+  ));
 }
 
 // A pasted "Name <address>" (Outlook's "Last, First <address>" too) sends to
@@ -49,137 +63,244 @@ function ResolvedAddresses({ addresses }: { addresses: string[] }): ReactElement
   const { t } = useTranslation();
   if (addresses.length === 0) return null;
   return (
-    <p className="pl-16 text-xs text-muted-foreground" dir="auto">
-      {t("connectors.approval.email.sendsTo", {
-        addresses: addresses.map(recipientLabel).join(", "),
-      })}
+    <p
+      className="break-words ps-18 text-xs text-secondary agent:ps-16 agent:text-[13px]"
+      dir="auto"
+    >
+      <BidiInterpolatedText
+        text={t("connectors.approval.email.sendsTo", { addresses: BIDI_VALUE_TOKEN })}
+        value={<RecipientList addresses={addresses} />}
+      />
     </p>
+  );
+}
+
+// Chromium's native beforeinput covers both keyboard input and paste.
+// Inserting the line breaks in that edit keeps Undo and Redo intact.
+function attachAddressInput(editor: HTMLTextAreaElement | null) {
+  if (!editor) return;
+  // Chromium otherwise selects the entire list on Undo of a reformatted edit.
+  const history: { from: string; to: string; undo: () => void; redo: () => void }[] = [];
+  let position = 0;
+  let previous = editor.value;
+  const replaceList = (formatted: string, caret?: number) => {
+    const { value, selectionStart, selectionEnd, selectionDirection } = editor;
+    const restore = () =>
+      editor.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+    const advance = () =>
+      caret === undefined ? restore() : editor.setSelectionRange(caret, caret);
+    editor.select();
+    if (!editor.ownerDocument.execCommand("insertText", false, formatted)) {
+      restore();
+      return false;
+    }
+    advance();
+    history.push({ from: value, to: formatted, undo: restore, redo: advance });
+    position = history.length;
+    return true;
+  };
+  const beforeInput = (event: InputEvent) => {
+    if (!event.cancelable || event.isComposing || event.data == null) return;
+    const { value, selectionStart, selectionEnd } = editor;
+    const inserted = event.data.replace(/\r\n?/g, "\n");
+    const prefix = value.slice(0, selectionStart);
+    const suffix = value.slice(selectionEnd);
+    const next = prefix + inserted + suffix;
+    const formatted = addressEditorText(next);
+    if (formatted === next) return;
+
+    // The first RTL letter can also change separators outside the selection.
+    const caret = prefix.length + inserted.length;
+    const insertedText =
+      formatted.startsWith(prefix) && formatted.endsWith(suffix)
+        ? editor.ownerDocument.execCommand(
+            "insertText",
+            false,
+            formatted.slice(prefix.length, caret)
+          )
+        : replaceList(formatted, caret);
+    if (insertedText) event.preventDefault();
+  };
+  // IME edits are not cancellable. Wait for the composition to finish,
+  // then give any new separators their own undoable edit.
+  const compositionEnd = () => {
+    const formatted = addressEditorText(editor.value);
+    if (formatted !== editor.value) replaceList(formatted);
+  };
+  // Only full-list replacements need help with selection. Match both sides
+  // of the edit so unrelated native Undo/Redo steps keep their own caret.
+  const input = (event: Event) => {
+    const { inputType } = event as InputEvent;
+    const current = editor.value;
+    if (inputType === "historyUndo") {
+      const edit = history[position - 1];
+      if (edit?.to === previous && edit.from === current) {
+        position--;
+        edit.undo();
+      }
+    } else if (inputType === "historyRedo") {
+      const edit = history[position];
+      if (edit?.from === previous && edit.to === current) {
+        position++;
+        edit.redo();
+      }
+    } else {
+      history.length = position;
+    }
+    previous = current;
+  };
+  editor.addEventListener("input", input);
+  editor.addEventListener("beforeinput", beforeInput);
+  editor.addEventListener("compositionend", compositionEnd);
+  return () => {
+    editor.removeEventListener("input", input);
+    editor.removeEventListener("beforeinput", beforeInput);
+    editor.removeEventListener("compositionend", compositionEnd);
+  };
+}
+
+// Keep the unparsed text while editing, including a newly typed separator
+// and any pasted display names. Only the parsed addresses reach Send.
+function RecipientEditor({
+  addresses,
+  label,
+  onChange,
+  ...validity
+}: {
+  addresses: string[];
+  label: string;
+  onChange: (addresses: string[]) => void;
+  "aria-invalid"?: true;
+  "aria-describedby"?: string;
+}) {
+  const { t } = useTranslation();
+  const [text, setText] = useState(() =>
+    addresses.join(addresses.some((address) => RIGHT_TO_LEFT.test(address)) ? "\n" : ", ")
+  );
+  const sendable = addresses.filter(isValidEmailAddress);
+  return (
+    <>
+      <HeaderRow label={label}>
+        <textarea
+          ref={attachAddressInput}
+          aria-label={label}
+          title={t("connectors.approval.email.addressHint")}
+          {...validity}
+          rows={1}
+          className={cn(INLINE_FIELD, "field-sizing-content max-h-36 resize-none")}
+          dir="ltr"
+          value={text}
+          onChange={({ target }) => {
+            setText(target.value);
+            onChange(parseAddressList(target.value));
+          }}
+        />
+      </HeaderRow>
+      {sendable.length > 0 &&
+        (text.includes("<") ||
+          RIGHT_TO_LEFT.test(text) ||
+          sendable.some((address) => recipientLabel(address) !== address)) && (
+          <ResolvedAddresses addresses={sendable} />
+        )}
+    </>
   );
 }
 
 // Mounted only while editing, so every edit session starts from the draft.
 function EmailFieldsEditor({
   fields,
+  showCc,
   problems,
   problemsId,
   onChange,
-}: Omit<EmailApprovalFieldsProps, "editing">): ReactElement {
+}: Omit<EmailApprovalFieldsProps, "editing" | "accountLabel">): ReactElement {
   const { t } = useTranslation();
+  const subject = useApprovalText(
+    fields.subject,
+    (subject) => onChange({ subject }),
+    singleLineOutgoingText
+  );
   const invalid = invalidFields(fields, problems);
   const validity = (isInvalid: boolean): { "aria-invalid"?: true; "aria-describedby"?: string } =>
     isInvalid ? { "aria-invalid": true, "aria-describedby": problemsId } : {};
-  // To and Cc are edited as text: re-joining the parsed list on every
-  // keystroke would swallow the comma the user just typed.
-  const [toText, setToText] = useState(() => fields.to.join(", "));
-  const [ccText, setCcText] = useState(() => fields.cc.join(", "));
-
   return (
-    <div className="space-y-2">
-      <label className="flex items-center gap-2">
-        <span className={LABEL_CLASS}>{t("connectors.approval.email.toLabel")}</span>
-        <input
-          aria-label={t("connectors.approval.email.toLabel")}
-          {...validity(invalid.to)}
-          type="text"
-          className={FIELD_CLASS}
-          dir="auto"
-          value={toText}
-          onChange={(event) => {
-            setToText(event.target.value);
-            onChange({ to: parseAddressList(event.target.value) });
-          }}
-        />
-      </label>
-      {toText.includes("<") && <ResolvedAddresses addresses={fields.to} />}
-      <label className="flex items-center gap-2">
-        <span className={LABEL_CLASS}>{t("connectors.approval.email.ccLabel")}</span>
-        <input
-          aria-label={t("connectors.approval.email.ccLabel")}
+    <>
+      <RecipientEditor
+        label={t("connectors.approval.email.toLabel")}
+        addresses={fields.to}
+        {...validity(invalid.to)}
+        onChange={(to) => onChange({ to })}
+      />
+      {showCc && (
+        <RecipientEditor
+          label={t("connectors.approval.email.ccLabel")}
+          addresses={fields.cc}
           {...validity(invalid.cc)}
-          type="text"
-          className={FIELD_CLASS}
-          dir="auto"
-          value={ccText}
-          onChange={(event) => {
-            setCcText(event.target.value);
-            onChange({ cc: parseAddressList(event.target.value) });
-          }}
+          onChange={(cc) => onChange({ cc })}
         />
-      </label>
-      {ccText.includes("<") && <ResolvedAddresses addresses={fields.cc} />}
-      <p className="text-xs text-muted-foreground">{t("connectors.approval.email.addressHint")}</p>
-      <label className="flex items-center gap-2">
-        <span className={LABEL_CLASS}>{t("connectors.approval.email.subjectLabel")}</span>
+      )}
+      <HeaderRow label={t("connectors.approval.email.subjectLabel")}>
         <input
           aria-label={t("connectors.approval.email.subjectLabel")}
+          data-approval-field="subject"
           {...validity(invalid.subject)}
           type="text"
-          className={FIELD_CLASS}
+          className={cn(INLINE_FIELD, "font-medium")}
           dir="auto"
-          value={fields.subject}
-          onChange={(event) => onChange({ subject: singleLine(event.target.value) })}
+          {...subject}
         />
-      </label>
-      <textarea
-        aria-label={t("connectors.approval.email.bodyLabel")}
-        {...validity(invalid.body)}
-        className={`min-h-24 ${FIELD_CLASS}`}
-        dir="auto"
-        value={fields.body}
-        onChange={(event) => onChange({ body: event.target.value })}
-      />
-    </div>
+      </HeaderRow>
+    </>
   );
 }
 
-function EmailFieldsView({ fields }: { fields: EmailFields }): ReactElement {
+// Display only: a non-ASCII domain also shows the punycode form it routes to
+// (recipientLabel), same as destinationLabel and the tool step, so a
+// single-script look-alike domain doesn't pass as the real one. Editing
+// still reads and writes the raw address.
+function EmailFieldsView({ fields, showCc }: { fields: EmailFields; showCc: boolean }) {
   const { t } = useTranslation();
-  // Display only: a non-ASCII domain also shows the punycode form it
-  // routes to (recipientLabel), same as destinationLabel and the tool
-  // step, so a single-script look-alike domain doesn't pass as the real
-  // one. Editing still reads and writes the raw address.
-  const rows: Array<[string, string]> = [
-    ["toLabel", fields.to.map(recipientLabel).join(", ")],
-    ...(fields.cc.length > 0
-      ? [["ccLabel", fields.cc.map(recipientLabel).join(", ")] as [string, string]]
-      : []),
-    ["subjectLabel", fields.subject],
-  ];
+  const value = (text: ReactNode, className = "") => (
+    <span className={`min-w-0 flex-1 break-words text-primary ${className}`} dir="auto">
+      {text}
+    </span>
+  );
   return (
-    <div>
-      <dl className="space-y-0.5">
-        {rows.map(([labelKey, value]) => (
-          <div key={labelKey} className="flex gap-2">
-            <dt className={LABEL_CLASS}>{t(`connectors.approval.email.${labelKey}`)}</dt>
-            <dd className="min-w-0 break-words" dir="auto">
-              {value}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      <p className="mt-2 whitespace-pre-wrap" dir="auto">
-        {fields.body}
-      </p>
-    </div>
+    <>
+      <HeaderRow label={t("connectors.approval.email.toLabel")}>
+        {value(<RecipientList addresses={fields.to} />)}
+      </HeaderRow>
+      {showCc && fields.cc.length > 0 && (
+        <HeaderRow label={t("connectors.approval.email.ccLabel")}>
+          {value(<RecipientList addresses={fields.cc} />)}
+        </HeaderRow>
+      )}
+      <HeaderRow label={t("connectors.approval.email.subjectLabel")}>
+        {value(fields.subject, "whitespace-pre-wrap font-medium")}
+      </HeaderRow>
+    </>
   );
 }
 
-/** The email card's To, Cc, Subject and Body, shown or edited. */
+/** The email card's To, Cc and Subject, shown or edited inline, and who it is from. */
 export function EmailApprovalFields({
-  fields,
   editing,
-  problems,
-  problemsId,
-  onChange,
+  accountLabel,
+  ...props
 }: EmailApprovalFieldsProps): ReactElement {
-  return editing ? (
-    <EmailFieldsEditor
-      fields={fields}
-      problems={problems}
-      problemsId={problemsId}
-      onChange={onChange}
-    />
-  ) : (
-    <EmailFieldsView fields={fields} />
+  const { t } = useTranslation();
+  return (
+    <>
+      {editing ? (
+        <EmailFieldsEditor {...props} />
+      ) : (
+        <EmailFieldsView fields={props.fields} showCc={props.showCc} />
+      )}
+      <HeaderRow label={t("connectors.approval.email.fromLabel")}>
+        <span className="min-w-0 flex-1 truncate text-secondary" dir="auto">
+          {accountLabel}
+        </span>
+      </HeaderRow>
+    </>
   );
 }

@@ -1,13 +1,16 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const registry = require("../../src/models/modelRegistryData.json");
+const { registryData: registry } = require("../../src/models/registryData.js");
+const {
+  isDictationOnlyTranscriptionModel,
+  isNoteRecordingOnlyTranscriptionModel,
+  transcriptionModelsForContext,
+} = require("../../src/models/appTranscriptionProviders.js");
 const load = () => import("../../src/helpers/transcriptionRoute.ts");
 
-// resolveByokModel validates by prefix so it can run in the packaged main process
-// without the registry, which means the two can silently drift apart. Every model
-// the picker can write must survive a round trip through the resolver, or a user
-// who picks it has their choice replaced by the provider default at request time.
+// Every model the picker can write must resolve to itself, or a streaming one to its provider's
+// batch model; otherwise a user who picks it has their choice reset at request time.
 //
 // Tinfoil is excluded: its batch model comes from the registry directly
 // (getBatchTranscriptionModel) and the route sends none.
@@ -16,27 +19,68 @@ const PREFIX_VALIDATED_PROVIDERS = [
   "groq",
   "xai",
   "mistral",
+  "sarvam",
   "corti",
   "gemini",
   "deepgram",
   "assemblyai",
+  "elevenlabs",
+  "cohere",
+  "openrouter",
+  "zoom",
 ];
 
-test("every shipping registry model survives resolveByokModel", async () => {
+test("every shipping registry model resolves to itself or a compatible batch model", async () => {
   const { resolveByokModel } = await load();
 
   for (const providerId of PREFIX_VALIDATED_PROVIDERS) {
     const provider = registry.transcriptionProviders.find((p) => p.id === providerId);
     assert.ok(provider, `registry is missing provider ${providerId}`);
 
-    for (const model of provider.models) {
+    // A Note Recording-only model never reaches a batch request. Gemini answers 400 for
+    // gemini-3.5-transcribe-live in a batch request (#3369).
+    for (const model of provider.models.filter(
+      (m) => !isNoteRecordingOnlyTranscriptionModel(providerId, m.id)
+    )) {
+      const expected = isDictationOnlyTranscriptionModel(providerId, model.id)
+        ? "gpt-transcribe"
+        : (model.streaming && provider.batchModel) || model.id;
       assert.equal(
         resolveByokModel(providerId, model.id),
-        model.id,
-        `${providerId}/${model.id} is offered by the picker but rewritten by the resolver`
+        expected,
+        `${providerId}/${model.id} is offered by the picker but resolved to another model`
       );
     }
   }
+});
+
+test("GPT-Live-Transcribe is selectable for BYOK dictation and uses GPT Transcribe for batch retry", async () => {
+  const { resolveByokModel } = await load();
+  const { buildStreamingSessionOptions, isOpenAiRealtimeSelection, resolveStreamingProviderName } =
+    await import("../../src/helpers/dictationStreamingRouting.js");
+  const model = "gpt-live-transcribe";
+  const provider = registry.transcriptionProviders.find((p) => p.id === "openai");
+  const inContext = (context) =>
+    transcriptionModelsForContext(provider.id, provider.models, context).find(
+      (m) => m.id === model
+    );
+  assert.equal(inContext("dictation")?.streaming, true);
+  assert.equal(inContext("meeting"), undefined);
+  assert.equal(inContext("upload"), undefined);
+  const settings = {
+    cloudTranscriptionMode: "byok",
+    cloudTranscriptionProvider: "openai",
+    cloudTranscriptionModel: model,
+  };
+  const providerName = resolveStreamingProviderName({ settings, context: "dictation" });
+  assert.equal(providerName, "openai-realtime");
+  assert.equal(buildStreamingSessionOptions({ providerName, settings }).model, model);
+  assert.equal(
+    isOpenAiRealtimeSelection({ ...settings, cloudTranscriptionMode: "openwhispr" }),
+    false
+  );
+  assert.equal(resolveByokModel("openai", model), "gpt-transcribe");
+  assert.equal(resolveByokModel("openai", "gpt-live-transcribe-2026-08-21"), "gpt-transcribe");
 });
 
 test("each provider's fallback default is a model that provider actually offers", async () => {
@@ -83,5 +127,54 @@ test("a model belonging to another provider degrades to the provider default", a
   assert.equal(resolveByokModel("corti", "whisper-1"), "corti-transcribe");
   assert.equal(resolveByokModel("gemini", "whisper-1"), "gemini-3.5-transcribe");
   assert.equal(resolveByokModel("deepgram", "whisper-1"), "nova-3");
-  assert.equal(resolveByokModel("assemblyai", "nova-3"), "universal-3-5-pro");
+  assert.equal(resolveByokModel("assemblyai", "nova-3"), "universal-3-6-pro");
+  assert.equal(resolveByokModel("elevenlabs", "whisper-1"), "scribe_v3");
+  assert.equal(resolveByokModel("cohere", "whisper-1"), "transcribe-2.0");
+  assert.equal(resolveByokModel("cohere", "transcribe-2.0-nano"), "transcribe-2.0-nano");
+  assert.equal(
+    resolveByokModel("elevenlabs", "scribe_v2"),
+    "scribe_v2",
+    "a saved v2 selection keeps working"
+  );
+  for (const realtime of ["scribe_v3_live", "scribe_v2_realtime"]) {
+    assert.equal(
+      resolveByokModel("elevenlabs", realtime),
+      "scribe_v3",
+      "a realtime model has no batch endpoint"
+    );
+  }
+});
+
+// The catalog sends an offered model as is and moves a retired one to its replacement,
+// and a publication can do both with a realtime model this build has never named.
+test("a realtime model a publication lists degrades to the provider default", async (t) => {
+  const store = require("../../src/models/registryData.js");
+  const { resolveByokModel } = await load();
+  const old = store.getRegistrySnapshot();
+  t.after(() =>
+    store.replaceRegistryData({ data: old.data, manifestVersion: old.manifestVersion + 2 })
+  );
+  const published = structuredClone(old.data);
+  const { models } = published.transcriptionProviders.find((p) => p.id === "elevenlabs");
+  const live = models.find((m) => m.id === "scribe_v3_live");
+  models.push({ ...live, id: "scribe_v4_live" });
+  Object.assign(live, { retired: true, replacement: "scribe_v4_live" });
+  assert.ok(
+    store.replaceRegistryData({ data: published, manifestVersion: old.manifestVersion + 1 })
+  );
+
+  for (const realtime of ["scribe_v4_live", "scribe_v3_live"]) {
+    assert.equal(resolveByokModel("elevenlabs", realtime), "scribe_v3", realtime);
+  }
+});
+
+// OpenRouter brokers batch HTTP transcription only — it has no realtime socket.
+// A `streaming: true` slipped onto one of its models would put the meeting and
+// Note Recording scopes on a WebSocket that does not exist.
+test("no OpenRouter model advertises streaming", () => {
+  const provider = registry.transcriptionProviders.find((p) => p.id === "openrouter");
+  assert.ok(provider, "registry is missing the openrouter provider");
+  for (const model of provider.models) {
+    assert.equal(model.streaming, undefined, `${model.id} must stay batch-only`);
+  }
 });

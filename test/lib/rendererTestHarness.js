@@ -4,6 +4,13 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
+// Capture real timers before tests can enable `t.mock.timers`; otherwise
+// teardown's idle-close timer gets registered on a mock clock that is discarded
+// when the test exits, leaving Vite's esbuild child process alive forever.
+const nativeSetTimeout = globalThis.setTimeout.bind(globalThis);
+const nativeClearTimeout = globalThis.clearTimeout.bind(globalThis);
+const nativeSetImmediate = globalThis.setImmediate.bind(globalThis);
+
 // t.after for teardowns that close over a test's modules. node:test keeps every
 // finished test and hook reachable for the life of the file (its testResources
 // map is only pruned when they are garbage-collected, which the map prevents),
@@ -18,18 +25,27 @@ function addTeardown(t, teardown) {
   });
 }
 
-function installBrowserGlobals(t, { initialStorage = {}, window: windowProps = {} } = {}) {
-  const originalWindow = globalThis.window;
-  const originalLocalStorage = globalThis.localStorage;
+function installBrowserGlobals(
+  t,
+  { initialStorage = {}, window: windowProps = {}, windowInstance = null, globals = {} } = {}
+) {
+  const saved = [];
+  const install = (name, value) => {
+    saved.push([name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  };
   const values = new Map(Object.entries(initialStorage));
   const storage = {
     getItem: (key) => (values.has(key) ? values.get(key) : null),
     setItem: (key, value) => values.set(key, String(value)),
     removeItem: (key) => values.delete(key),
     clear: () => values.clear(),
+    key: (index) => [...values.keys()][index] ?? null,
+    get length() {
+      return values.size;
+    },
   };
-  globalThis.localStorage = storage;
-  globalThis.window = {
+  const browserWindow = windowInstance ?? {
     innerWidth: 1200,
     localStorage: storage,
     addEventListener() {},
@@ -40,13 +56,24 @@ function installBrowserGlobals(t, { initialStorage = {}, window: windowProps = {
     electronAPI: {},
     ...windowProps,
   };
-  t.after(() => {
-    if (originalWindow === undefined) delete globalThis.window;
-    else globalThis.window = originalWindow;
-    if (originalLocalStorage === undefined) delete globalThis.localStorage;
-    else globalThis.localStorage = originalLocalStorage;
+  if (windowInstance) {
+    Object.assign(browserWindow, windowProps);
+    if (browserWindow.localStorage) {
+      for (const [key, value] of Object.entries(initialStorage)) {
+        browserWindow.localStorage.setItem(key, String(value));
+      }
+    }
+  }
+  install("window", browserWindow);
+  install("localStorage", browserWindow.localStorage ?? storage);
+  for (const [name, value] of Object.entries(globals)) install(name, value);
+  addTeardown(t, () => {
+    for (const [name, descriptor] of saved.reverse()) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
   });
-  return { window: globalThis.window, storage };
+  return { window: globalThis.window, storage: browserWindow.localStorage ?? storage };
 }
 
 // Minimal fake DOM for mounting hook harnesses with react-dom's createRoot:
@@ -175,6 +202,13 @@ function installHostDom(t) {
       return child;
     }
 
+    contains(candidate) {
+      for (let current = candidate; current; current = current.parentNode) {
+        if (current === this) return true;
+      }
+      return false;
+    }
+
     setAttribute(name, value) {
       this.attributes[name] = String(value);
     }
@@ -195,6 +229,28 @@ function installHostDom(t) {
     removeEventListener() {}
     focus() {}
     blur() {}
+
+    matches(selector) {
+      return parseSelector(selector).some((chain) => matchesChain(this, chain));
+    }
+
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] ?? null;
+    }
+
+    querySelectorAll(selector) {
+      const results = [];
+      const visit = (node) => {
+        for (const child of node.childNodes) {
+          if (child.nodeType === 1) {
+            if (child.matches(selector)) results.push(child);
+            visit(child);
+          }
+        }
+      };
+      visit(this);
+      return results;
+    }
 
     get textContent() {
       if (this.nodeType === 3) return this.nodeValue;
@@ -218,7 +274,125 @@ function installHostDom(t) {
   document.body = document.createElement("body");
   const container = document.createElement("div");
   document.documentElement = container;
+  document.querySelector = (selector) => document.body.querySelector(selector);
+  document.querySelectorAll = (selector) => document.body.querySelectorAll(selector);
   return container;
+}
+
+// Minimal selector support for HostNode audit lookups: tag/#id/.class/[attr] with descendant and comma alternatives.
+const SELECTOR_TOKEN =
+  /^(\*|[a-zA-Z][\w-]*)?(?:#([\w-]+))?(?:\.([\w-]+))?(?:\[([\w-]+)(?:([*$^]?=)([^\]]*))?\])?$/;
+
+function parseSelector(selector) {
+  return selector
+    .split(",")
+    .map((part) => part.trim().split(/\s+/).filter(Boolean))
+    .filter((chain) => chain.length > 0);
+}
+
+function matchesSimple(node, simple) {
+  const token = SELECTOR_TOKEN.exec(simple);
+  if (!token) return false;
+  const [, tag, id, className, attr, operator, rawValue] = token;
+  if (tag && tag !== "*" && node.localName !== tag.toLowerCase()) return false;
+  if (id && node.getAttribute("id") !== id) return false;
+  if (className && !(node.getAttribute("class") ?? "").split(/\s+/).includes(className))
+    return false;
+  if (attr === undefined) return true;
+  const value = node.getAttribute(attr);
+  if (operator === undefined) return value !== null;
+  const expected = rawValue.replace(/^"(.*)"$/, "$1");
+  if (value === null) return false;
+  return operator === "^=" ? value.startsWith(expected) : value === expected;
+}
+
+function matchesChain(node, chain) {
+  if (!matchesSimple(node, chain[chain.length - 1])) return false;
+  let ancestor = node.parentNode;
+  for (let index = chain.length - 2; index >= 0; index--) {
+    while (ancestor && ancestor.nodeType === 1 && !matchesSimple(ancestor, chain[index]))
+      ancestor = ancestor.parentNode;
+    if (!ancestor || ancestor.nodeType !== 1) return false;
+    ancestor = ancestor.parentNode;
+  }
+  return true;
+}
+
+// Per-process pool of Vite SSR servers keyed by structural config (resolveAlias,
+// noExternal, and the sorted mock suffix keys). Reusing a server keeps compiled
+// SSR transformResult caches warm across tests while resetting evaluated module
+// state so every test still executes fresh module instances.
+const pooledServers = new Map();
+let idleCloseTimer = null;
+
+function cancelIdleClose() {
+  if (idleCloseTimer !== null) {
+    nativeClearTimeout(idleCloseTimer);
+    idleCloseTimer = null;
+  }
+}
+
+function hasActiveServers() {
+  for (const list of pooledServers.values()) {
+    if (list.some((entry) => entry.inUse)) return true;
+  }
+  return false;
+}
+
+function scheduleIdleClose() {
+  cancelIdleClose();
+  if (pooledServers.size === 0 || hasActiveServers()) return;
+  idleCloseTimer = nativeSetTimeout(() => {
+    idleCloseTimer = null;
+    if (!hasActiveServers()) {
+      void closeAllPooledServers();
+    }
+  }, 250);
+}
+
+async function closeAllPooledServers() {
+  cancelIdleClose();
+  const entries = [];
+  for (const list of pooledServers.values()) entries.push(...list);
+  pooledServers.clear();
+  await Promise.all(
+    entries.map(async (entry) => {
+      try {
+        await entry.vite.close();
+      } catch {
+        // ignore shutdown errors on process exit
+      } finally {
+        for (const environment of Object.values(entry.vite.environments ?? {})) {
+          for (const value of Object.values(environment.moduleGraph ?? {})) {
+            if (value instanceof Map || value instanceof Set) value.clear();
+          }
+        }
+        fs.rmSync(entry.cacheDir, { recursive: true, force: true });
+      }
+    })
+  );
+}
+
+function resetEvaluatedModules(vite) {
+  const ssrEnv = vite.environments?.ssr;
+  if (ssrEnv?.moduleGraph?.idToModuleMap) {
+    for (const mod of ssrEnv.moduleGraph.idToModuleMap.values()) {
+      mod.ssrModule = null;
+      mod.ssrError = null;
+    }
+  }
+  vite._ssrCompatModuleRunner?.evaluatedModules?.clear();
+}
+
+function invalidateChangedMocks(entry, nextMocks) {
+  const ssrGraph = entry.vite.environments?.ssr?.moduleGraph;
+  if (!ssrGraph) return;
+  for (const [suffix, source] of Object.entries(nextMocks)) {
+    if (entry.activeMocks[suffix] === source) continue;
+    const mockId = `\0mock:${suffix}`;
+    const mod = ssrGraph.getModuleById(mockId);
+    if (mod) ssrGraph.invalidateModule(mod);
+  }
 }
 
 // mockModules maps an import-path suffix (e.g. "/utils/logger") to the ESM
@@ -229,56 +403,95 @@ async function createRendererServer(
     cachePrefix = "openwhispr-renderer-test-",
     mockModules = {},
     noExternal = false,
-    resolveAlias = {},
+    resolveAlias = { "@": path.resolve(__dirname, "../../src") },
   } = {}
 ) {
-  const { createServer } = await import("vite");
-  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), cachePrefix));
-  const suffixes = Object.keys(mockModules);
-  const vite = await createServer({
-    root: path.resolve(__dirname, "../../src"),
-    cacheDir,
-    configFile: false,
-    resolve: { alias: resolveAlias },
-    appType: "custom",
-    logLevel: "silent",
-    optimizeDeps: { noDiscovery: true },
-    ssr: noExternal ? { noExternal } : undefined,
-    plugins: [
-      {
-        name: "renderer-test-module-mocks",
-        enforce: "pre",
-        resolveId(source) {
-          const suffix = suffixes.find((candidate) => source.endsWith(candidate));
-          if (suffix) return `\0mock:${suffix}`;
-          return null;
-        },
-        load(id) {
-          if (!id.startsWith("\0mock:")) return null;
-          return mockModules[id.slice("\0mock:".length)];
-        },
-      },
-    ],
-    server: { middlewareMode: true },
+  const suffixes = Object.keys(mockModules).sort();
+  // Vite snapshots `VITE_*` env vars into `import.meta.env` at server creation
+  // and bakes them into SSR transforms, so distinct `VITE_*` values need their
+  // own pool bucket.
+  const viteEnv = Object.keys(process.env)
+    .filter((key) => key.startsWith("VITE_"))
+    .sort()
+    .map((key) => [key, process.env[key]]);
+  const poolKey = JSON.stringify({
+    suffixes,
+    noExternal,
+    resolveAlias,
+    viteEnv,
   });
+
+  let pool = pooledServers.get(poolKey);
+  if (!pool) {
+    pool = [];
+    pooledServers.set(poolKey, pool);
+  }
+
+  let entry = pool.find((candidate) => !candidate.inUse);
+  cancelIdleClose();
+
+  if (entry) {
+    entry.inUse = true;
+    invalidateChangedMocks(entry, mockModules);
+    entry.activeMocks = { ...mockModules };
+    resetEvaluatedModules(entry.vite);
+  } else {
+    const { createServer } = await import("vite");
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), cachePrefix));
+    const state = {
+      inUse: true,
+      cacheDir,
+      activeMocks: { ...mockModules },
+      vite: null,
+    };
+    const vite = await createServer({
+      root: path.resolve(__dirname, "../../src"),
+      cacheDir,
+      configFile: false,
+      resolve: { alias: resolveAlias },
+      appType: "custom",
+      logLevel: "silent",
+      optimizeDeps: { noDiscovery: true },
+      ssr: noExternal ? { noExternal } : undefined,
+      plugins: [
+        {
+          name: "renderer-test-module-mocks",
+          enforce: "pre",
+          resolveId(source) {
+            const suffix = suffixes.find((candidate) => source.endsWith(candidate));
+            if (suffix) return `\0mock:${suffix}`;
+            return null;
+          },
+          load(id) {
+            if (!id.startsWith("\0mock:")) return null;
+            return state.activeMocks[id.slice("\0mock:".length)];
+          },
+        },
+      ],
+      server: { middlewareMode: true, watch: null, hmr: false },
+    });
+    state.vite = vite;
+    entry = state;
+    pool.push(entry);
+  }
+
+  const leased = entry;
   addTeardown(t, async () => {
-    try {
-      await vite.close();
-    } finally {
-      // A closed server is never freed: Vite 8's native resolve plugin
-      // (rolldown) holds its JS callbacks through V8 global handles, and they
-      // reach the server. Emptying its module graphs drops the module nodes,
-      // which on Vite 8.1.4 frees ~50 MB per server, so a file can still
-      // create one per test.
-      for (const environment of Object.values(vite.environments)) {
-        for (const value of Object.values(environment.moduleGraph ?? {})) {
-          if (value instanceof Map || value instanceof Set) value.clear();
-        }
-      }
-      fs.rmSync(cacheDir, { recursive: true, force: true });
-    }
+    await new Promise((resolve) => nativeSetImmediate(resolve));
+    resetEvaluatedModules(leased.vite);
+    leased.inUse = false;
+    scheduleIdleClose();
   });
-  return vite;
+
+  // Expose a lightweight facade whose invalidateAll() clears evaluated module
+  // state while preserving compiled SSR transforms (source files never change
+  // mid-test), avoiding redundant TS/JSX re-transpilation on reload loops.
+  return {
+    ssrLoadModule: (...args) => leased.vite.ssrLoadModule(...args),
+    moduleGraph: {
+      invalidateAll: () => resetEvaluatedModules(leased.vite),
+    },
+  };
 }
 
 // Minimal Web Audio + capture stubs so the mic pipeline can run under Node.
@@ -349,18 +562,68 @@ function installMicCaptureGlobals(t) {
   });
 }
 
+// A real DOM (happy-dom) on the globals React DOM and the components read,
+// for tests that click, type and press keys. Restored after the test.
+async function installHappyDom(t) {
+  const { Window } = await import("happy-dom");
+  const happyWindow = new Window();
+  const fromWindow = [
+    "document",
+    "Node",
+    "Element",
+    "HTMLElement",
+    "Event",
+    "KeyboardEvent",
+    "ResizeObserver",
+    "requestAnimationFrame",
+    "cancelAnimationFrame",
+  ];
+  const names = ["window", ...fromWindow, "localStorage", "IS_REACT_ACT_ENVIRONMENT"];
+  const originals = names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  const define = (name, value) =>
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  define("window", happyWindow);
+  for (const name of fromWindow) {
+    const value = happyWindow[name];
+    define(
+      name,
+      typeof value === "function" && name.endsWith("AnimationFrame")
+        ? value.bind(happyWindow)
+        : value
+    );
+  }
+  define("localStorage", happyWindow.localStorage);
+  define("IS_REACT_ACT_ENVIRONMENT", true);
+  addTeardown(t, async () => {
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+    await happyWindow.happyDOM.close();
+  });
+  return happyWindow;
+}
+
 // The real useAuth loads the auth client, whose session work outlives a test's
 // browser globals; hooks that only read the user get a signed-out stand-in.
 const SIGNED_OUT_AUTH_MOCK = {
   "/hooks/useAuth": `export const useAuth = () => ({ isLoaded: true, isSignedIn: false, user: null });`,
 };
 
+// The chat adds the app's context (the time, matching library notes) to the
+// end of the user's message; this is what the user wrote.
+function userTextOf(content) {
+  return content.split("\n\nContext from the app for this message")[0];
+}
+
 module.exports = {
   SIGNED_OUT_AUTH_MOCK,
   addTeardown,
   createRendererServer,
   installBrowserGlobals,
+  installHappyDom,
   installHookDom,
   installHostDom,
   installMicCaptureGlobals,
+  userTextOf,
 };

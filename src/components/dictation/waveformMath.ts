@@ -1,20 +1,104 @@
-export const WAVEFORM_BAR_COUNT = 11;
-export const WAVEFORM_BAR_MIN_PX = 4;
+// 19 visible 2px bars with 2px gaps (4px integer pitch prevents flexbox
+// subpixel snap wobble across conveyor wrap frames) inside a 74px lane,
+// gliding continuously left at 30px/s with one offscreen right-edge buffer bar.
+export const WAVEFORM_BAR_COUNT = 19;
+export const WAVEFORM_TRACK_BAR_COUNT = WAVEFORM_BAR_COUNT + 1;
+const WAVEFORM_BAR_WIDTH_PX = 2;
+export const WAVEFORM_BAR_GAP_PX = 2;
+export const WAVEFORM_BAR_PITCH_PX = WAVEFORM_BAR_WIDTH_PX + WAVEFORM_BAR_GAP_PX;
+export const WAVEFORM_LANE_WIDTH_PX =
+  WAVEFORM_BAR_COUNT * WAVEFORM_BAR_WIDTH_PX + (WAVEFORM_BAR_COUNT - 1) * WAVEFORM_BAR_GAP_PX;
+export const WAVEFORM_BAR_MIN_PX = 2;
 export const WAVEFORM_BAR_MAX_PX = 22;
+export const WAVEFORM_PLACEHOLDER_OPACITY = 0.24;
+export const WAVEFORM_QUIET_OPACITY = 0.42;
+const WAVEFORM_ACTIVE_OPACITY = 0.9;
+export const WAVEFORM_SCROLL_SPEED_PX_PER_SEC = 30;
+export const WAVEFORM_EDGE_FADE_LEFT_PX = 8;
+export const WAVEFORM_EDGE_FADE_RIGHT_PX = 6;
 
-// A pronounced eleven-bar rhythm keeps rounded short bars readable while tall
-// peaks use nearly the full lane. Only the resting wave draws this shape —
-// the live wave renders the measured signal, never a decorative profile.
-export const RESTING_WAVE_SILHOUETTE = [6, 12, 5, 9, 7, 22, 18, 5, 20, 12, 17];
+export const RESTING_WAVE_SILHOUETTE = [
+  2, 4, 8, 13, 6, 3, 9, 16, 11, 5, 19, 22, 14, 7, 16, 12, 6, 4, 2,
+];
 
-// Conversational speech RMS sits around 0.02–0.15. The gain puts loud voicing
-// at the top of the lane; the 0.75 exponent keeps quiet speech visible while
-// preserving contrast between neighboring samples — a square-root curve
-// compressed them into a fluid ridge with little bar-to-bar variance.
-const LEVEL_GAIN = 8;
-const LEVEL_EXPONENT = 0.75;
-const toBarLevel = (rms: number) =>
-  Math.min(1, Math.pow(Math.max(0, rms) * LEVEL_GAIN, LEVEL_EXPONENT));
+// Bluetooth HFP headsets (AirPods) often sit around 0.005-0.022 RMS with AGC
+// disabled, while built-in mics sit around 0.03-0.16. A decaying peak above a
+// rolling noise floor gives quiet headsets full vertical travel without letting
+// hot desktop mics clip or room hiss lift off the dotted floor.
+const NOISE_FLOOR_MIN = 0.0018;
+const NOISE_FLOOR_MAX = 0.007;
+const PEAK_FLOOR = 0.012;
+const DEFAULT_REFERENCE_PEAK = 0.055;
+const DEFAULT_SAMPLE_DT_SEC = WAVEFORM_BAR_PITCH_PX / WAVEFORM_SCROLL_SPEED_PX_PER_SEC;
+const PEAK_DECAY_TAU_SEC = 3.2;
+const FLOOR_DROP_TAU_SEC = 0.18;
+const FLOOR_RISE_TAU_SEC = 2.2;
+const LEVEL_EXPONENT = 0.68;
 
-export const resolveWaveformBarHeight = (rms: number) =>
-  WAVEFORM_BAR_MIN_PX + toBarLevel(rms) * (WAVEFORM_BAR_MAX_PX - WAVEFORM_BAR_MIN_PX);
+const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
+
+const normalizeWaveformLevel = (
+  rms: number,
+  referencePeak = DEFAULT_REFERENCE_PEAK,
+  noiseFloor = NOISE_FLOOR_MIN
+): number => {
+  const signal = Math.max(0, rms - noiseFloor);
+  if (signal <= 0) return 0;
+  return Math.pow(clamp01(signal / Math.max(PEAK_FLOOR, referencePeak)), LEVEL_EXPONENT);
+};
+
+export const resolveWaveformBarHeight = (
+  rms: number,
+  maxPx = WAVEFORM_BAR_MAX_PX,
+  referencePeak = DEFAULT_REFERENCE_PEAK,
+  noiseFloor = NOISE_FLOOR_MIN
+): number =>
+  WAVEFORM_BAR_MIN_PX +
+  normalizeWaveformLevel(rms, referencePeak, noiseFloor) * (maxPx - WAVEFORM_BAR_MIN_PX);
+
+const resolveWaveformBarOpacity = (normalizedLevel: number): number => {
+  if (normalizedLevel <= 0.01) return WAVEFORM_QUIET_OPACITY;
+  return (
+    WAVEFORM_QUIET_OPACITY +
+    clamp01(normalizedLevel * 1.5) * (WAVEFORM_ACTIVE_OPACITY - WAVEFORM_QUIET_OPACITY)
+  );
+};
+
+export interface WaveformBarSample {
+  normalized: number;
+  heightPx: number;
+  opacity: number;
+}
+
+export function createWaveformLevelTracker(maxPx = WAVEFORM_BAR_MAX_PX) {
+  let noiseFloor = NOISE_FLOOR_MIN;
+  let peak = PEAK_FLOOR;
+
+  return {
+    next(rms: number | null, dtSec = DEFAULT_SAMPLE_DT_SEC): WaveformBarSample {
+      const safeDt = Number.isFinite(dtSec) && dtSec > 0 ? dtSec : DEFAULT_SAMPLE_DT_SEC;
+      const peakDecay = Math.exp(-safeDt / PEAK_DECAY_TAU_SEC);
+
+      if (rms === null || !Number.isFinite(rms) || rms <= 0) {
+        peak = Math.max(PEAK_FLOOR, peak * peakDecay);
+        return { normalized: 0, heightPx: WAVEFORM_BAR_MIN_PX, opacity: WAVEFORM_QUIET_OPACITY };
+      }
+
+      if (rms < noiseFloor) {
+        const dropRate = 1 - Math.exp(-safeDt / FLOOR_DROP_TAU_SEC);
+        noiseFloor = Math.max(NOISE_FLOOR_MIN, noiseFloor + (rms - noiseFloor) * dropRate);
+      } else if (rms < Math.min(NOISE_FLOOR_MAX, noiseFloor * 2.2)) {
+        const riseRate = 1 - Math.exp(-safeDt / FLOOR_RISE_TAU_SEC);
+        noiseFloor = Math.min(NOISE_FLOOR_MAX, noiseFloor + (rms - noiseFloor) * riseRate);
+      }
+
+      peak = Math.max(PEAK_FLOOR, peak * peakDecay, rms - noiseFloor);
+      const normalized = normalizeWaveformLevel(rms, peak, noiseFloor);
+      return {
+        normalized,
+        heightPx: WAVEFORM_BAR_MIN_PX + normalized * (maxPx - WAVEFORM_BAR_MIN_PX),
+        opacity: resolveWaveformBarOpacity(normalized),
+      };
+    },
+  };
+}

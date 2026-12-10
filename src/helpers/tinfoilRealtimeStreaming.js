@@ -3,6 +3,8 @@ const OpenAIRealtimeStreaming = require("./openaiRealtimeStreaming");
 const { createTinfoilRealtimeSocket } = require("./tinfoilSecureClient");
 const debugLogger = require("./debugLogger");
 
+const { hasAudiblePcm } = OpenAIRealtimeStreaming;
+
 const TINFOIL_REALTIME_MODEL = "voxtral-mini-4b-realtime";
 const COMMIT_POLL_MS = 250;
 const COMMIT_IDLE_MS = 600;
@@ -50,6 +52,7 @@ class TinfoilRealtimeStreaming extends OpenAIRealtimeStreaming {
     this._lastSpeechAt = 0;
     this._turnSpeechStartedAt = 0;
     this._turnHasAudio = false;
+    this._turnHasAudibleAudio = false;
     this._recoveryRequested = false;
   }
 
@@ -62,21 +65,26 @@ class TinfoilRealtimeStreaming extends OpenAIRealtimeStreaming {
       // auto-detection like dictation does.
       language: undefined,
       model,
-      createSocket: () => this._createSocketImpl({ model, apiKey }),
+      createSocket: (signal) => this._createSocketImpl({ model, apiKey, signal }),
     });
   }
 
-  sendAudio(pcmBuffer) {
+  sendAudio(pcmBuffer, capturedAt = null) {
     const buffer = Buffer.isBuffer(pcmBuffer) ? pcmBuffer : Buffer.from(pcmBuffer);
-    const accepted = super.sendAudio(buffer);
+    const accepted = super.sendAudio(buffer, capturedAt);
     if ((!accepted && !this.bufferingAudio) || !buffer.length) return accepted;
 
+    // The commit timer compares these against the wall clock; only the row's start time
+    // takes the capture time.
     const now = Date.now();
     this._turnHasAudio = true;
     if (!this._turnStartedAt) this._turnStartedAt = now;
+    if (hasAudiblePcm(buffer)) this._turnHasAudibleAudio = true;
     if (hasSpeechEnergy(buffer)) {
       this._lastSpeechAt = now;
-      if (!this._turnSpeechStartedAt) this._turnSpeechStartedAt = now;
+      if (!this._turnSpeechStartedAt) {
+        this._turnSpeechStartedAt = Number.isFinite(capturedAt) ? capturedAt : now;
+      }
       if (!this._commitInFlight && !this.speechStartedAt) {
         this.speechStartedAt = this._turnSpeechStartedAt;
       }
@@ -198,6 +206,7 @@ class TinfoilRealtimeStreaming extends OpenAIRealtimeStreaming {
     this._lastSpeechAt = 0;
     this._turnSpeechStartedAt = 0;
     this._turnHasAudio = false;
+    this._turnHasAudibleAudio = false;
   }
 
   _settleCommit() {
@@ -208,13 +217,19 @@ class TinfoilRealtimeStreaming extends OpenAIRealtimeStreaming {
     this._commitDrain = null;
   }
 
-  async disconnect() {
+  async disconnect({ commit = true } = {}) {
     this._stopCommitTimer();
+    if (!commit) {
+      this._settleCommit();
+      return super.disconnect({ commit: false });
+    }
     const deadline = Date.now() + COMMIT_DRAIN_TIMEOUT_MS;
     if (!(await this._waitForCommitDrain(deadline))) {
       return super.disconnect({ commit: false });
     }
-    if (!this._commitInFlight) this._sendCommit();
+    // A turn of digital silence would only come back as a hallucinated line. The floor is
+    // far under the speech thresholds, so a quiet speaker's last words are still committed.
+    if (!this._commitInFlight && this._turnHasAudibleAudio) this._sendCommit();
     await this._waitForCommitDrain(deadline);
     return super.disconnect({ commit: false });
   }

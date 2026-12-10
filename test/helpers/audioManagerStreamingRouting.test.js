@@ -78,10 +78,7 @@ test("Gemini's live model routes onto the gemini-streaming-* channels", async (t
 
   assert.equal(manager.getStreamingProviderName(), "gemini");
   const provider = manager.getStreamingProvider("gemini");
-  assert.equal(provider.awaitsFinalTranscript, true);
-  // Pinned to geminiLiveStreaming.js's DISCONNECT_TIMEOUT_MS: both sides
-  // measure the same 3s from audioStreamEnd.
-  assert.equal(provider.finalCeilingMs, 3000);
+  assert.equal(provider.finalizeAcknowledged, true);
   assert.equal(provider.preferStopTranscript, true);
 
   const options = { provider: "gemini", model: "gemini-3.5-transcribe-live", mode: "byok" };
@@ -156,6 +153,65 @@ test("managed OpenWhispr Cloud still respects its batch configuration", async (t
   });
 
   assert.equal(manager.shouldUseStreaming(), false);
+});
+
+test("after Cloud onboarding, dictation follows the server's streaming configuration", async (t) => {
+  const manager = await loadManager(t);
+  setSettings({
+    transcriptionMode: "openwhispr",
+    cloudTranscriptionMode: "openwhispr",
+    cloudTranscriptionProvider: "openwhispr",
+    cloudTranscriptionModel: "gpt-4o-mini-transcribe",
+  });
+
+  for (const streamingProvider of ["deepgram", "openai-realtime"]) {
+    manager.sttConfig = { dictation: { mode: "streaming" }, streamingProvider };
+    assert.equal(manager.shouldUseStreaming(), true, streamingProvider);
+    assert.equal(manager.getStreamingProviderName(), streamingProvider);
+  }
+
+  manager.sttConfig = { dictation: { mode: "batch" }, streamingProvider: "deepgram" };
+  assert.equal(manager.shouldUseStreaming(), false);
+});
+
+test("new BYOK streaming models never override managed cloud routing", async (t) => {
+  const { createManager, vite } = await loadAudioManager(t, {
+    cachePrefix: "registry-streaming-boundary-",
+    settingsKey: "__streamingRoutingSettings",
+  });
+  const manager = createManager();
+  manager.sttConfig = { dictation: { mode: "batch" }, streamingProvider: "openai-realtime" };
+  const store = await vite.ssrLoadModule("/models/registryData.js");
+  const data = structuredClone(store.getRegistryData());
+  for (const provider of ["openai", "gemini"]) {
+    data.transcriptionProviders
+      .find((p) => p.id === provider)
+      .models.push({
+        id: `${provider}-future-live`,
+        name: "Future",
+        description: "Fixture",
+        streaming: true,
+      });
+  }
+  store.replaceRegistryData({ data, manifestVersion: store.getRegistryVersion() + 1 });
+  for (const provider of ["openai", "gemini"]) {
+    setSettings({
+      cloudTranscriptionProvider: provider,
+      cloudTranscriptionModel: `${provider}-future-live`,
+      geminiApiKey: "test",
+    });
+    assert.equal(manager.shouldUseStreaming(), true, `${provider} BYOK`);
+    assert.equal(
+      manager.getStreamingProviderName(),
+      provider === "openai" ? "openai-realtime" : "gemini"
+    );
+    setSettings({
+      cloudTranscriptionMode: "openwhispr",
+      cloudTranscriptionProvider: provider,
+      cloudTranscriptionModel: `${provider}-future-live`,
+    });
+    assert.equal(manager.shouldUseStreaming(), false, `${provider} managed batch`);
+  }
 });
 
 test("explicit Orukeet custom endpoint uses PCM streaming without cloud login", async (t) => {
@@ -326,9 +382,14 @@ test("the STT config goes stale after fifteen minutes and immediately when inval
   assert.equal(manager.isSttConfigStale(fetchedAt + 14 * 60 * 1000), false);
   assert.equal(manager.isSttConfigStale(fetchedAt + 15 * 60 * 1000 + 1), true);
 
+  const generation = manager.sttConfigGeneration;
   manager.invalidateSttConfig();
   assert.equal(manager.sttConfig, null);
   assert.equal(manager.isSttConfigStale(fetchedAt), true);
+  // Invalidating also bumps the generation a fetch compares against.
+  assert.equal(manager.sttConfigGeneration, generation + 1);
+  manager.setSttConfig({ success: true, optionalBatchModels: [{ id: "oruk-fourier-2b" }] });
+  assert.equal(manager.isSttConfigStale(manager.sttConfigFetchedAt + 31_000), true);
 });
 
 test("a cloud upload reports why it was batch instead of the managed Orukeet stream", async (t) => {
@@ -636,4 +697,80 @@ test("combined-pipeline config expires after 30 seconds even when language routi
   const at = manager.sttConfigFetchedAt;
   assert.equal(manager.isSttConfigStale(at + 30000), false);
   assert.equal(manager.isSttConfigStale(at + 30001), true);
+
+  manager.setSttConfig({ geminiPipeline: "gemma31" });
+  const geminiAt = manager.sttConfigFetchedAt;
+  assert.equal(manager.isSttConfigStale(geminiAt + 30000), false);
+  assert.equal(manager.isSttConfigStale(geminiAt + 30001), true);
+});
+
+test("managed Gemini rollout overrides stale personal provider and model without a key", async (t) => {
+  const manager = await loadManager(t);
+  manager.sttConfig = { dictation: { mode: "streaming" }, streamingProvider: "gemini" };
+  setSettings({
+    cloudTranscriptionMode: "openwhispr",
+    cloudTranscriptionProvider: "openai",
+    cloudTranscriptionModel: "gpt-4o-mini-transcribe",
+    openaiApiKey: "",
+    geminiApiKey: "",
+  });
+  assert.equal(manager.shouldUseStreaming(), true);
+  assert.equal(manager.getStreamingProviderName(), "gemini");
+  const calls = [];
+  globalThis.window.electronAPI.geminiStreamingWarmup = async (options) => {
+    calls.push(options);
+    return { success: true };
+  };
+  await manager.warmupStreamingConnection();
+  assert.equal(calls[0].mode, "openwhispr");
+  assert.equal(calls[0].provider, "gemini");
+  setSettings({ cloudTranscriptionMode: "openwhispr", isSignedIn: false });
+  assert.equal(manager.shouldUseStreaming(), false);
+});
+
+test("an enrolled English dictation leaves the managed stream and requests Fourier on the normal cloud upload", async (t) => {
+  const { manager, window } = await loadCloudPipeline(t, {
+    preferredLanguage: "en",
+    cloudTranscriptionMode: "openwhispr",
+    isSignedIn: true,
+    useCleanupModel: false,
+  });
+  manager.setSttConfig({
+    success: true,
+    dictation: { mode: "streaming" },
+    streamingProvider: "orukeet",
+    optionalBatchModelAccount: "a",
+    optionalBatchModels: [{ id: "oruk-fourier-2b", languages: ["en"] }],
+  });
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const storage = { getItem: (key) => (key === "openwhispr:fourier-english:a" ? "1" : null) };
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else delete globalThis.localStorage;
+  });
+  manager.getEffectiveSttLanguage = () => "en";
+  manager.getWhisperPrompt = () => "";
+  assert.equal(manager.shouldUseStreaming(true), false);
+  const received = [];
+  window.electronAPI.cloudTranscribe = async (_buffer, opts) => {
+    received.push(opts);
+    return { success: true, text: "Hello", sttProvider: "fourier" };
+  };
+  await manager.processWithOpenWhisprCloud(new Blob([new Uint8Array(32)]));
+  assert.equal(received[0].fourierAccount, "a");
+  manager.getWhisperPrompt = () => "Kisfeld";
+  await manager.processWithOpenWhisprCloud(new Blob([new Uint8Array(32)]));
+  assert.equal(received[1].fourierAccount, undefined);
+  assert.equal(received[1].prompt, "Kisfeld");
+
+  // A shared word that doesn't fit the prompt still counts, as on retry.
+  manager.getWhisperPrompt = () => "";
+  globalThis.__fallbackCleanupSettings.sharedDictionaryHints = {
+    space: [],
+    workspace: ["Kisfeld"],
+  };
+  t.after(() => delete globalThis.__fallbackCleanupSettings?.sharedDictionaryHints);
+  await manager.processWithOpenWhisprCloud(new Blob([new Uint8Array(32)]));
+  assert.equal(received[2].fourierAccount, undefined);
 });

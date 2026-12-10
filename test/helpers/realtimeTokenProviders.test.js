@@ -16,6 +16,7 @@ const deps = (overrides = {}) => ({
     getDeepgramKey: () => "dg-key",
     getAssemblyAIKey: () => "aai-key",
     getGeminiKey: () => "gm-key",
+    getElevenlabsKey: () => "xi-key",
     ...overrides.environmentManager,
   },
   proxyFetch: overrides.proxyFetch || (async () => jsonResponse(200, { token: "aai-token" })),
@@ -59,7 +60,12 @@ test("openai cloud mints per-stream client secrets and validates the dual pair",
       return { clientSecret: "cs-single", clientSecrets: ["cs-a", "cs-b"] };
     },
   });
-  const options = { mode: "openwhispr", model: "gpt-4o-mini-transcribe", language: "en" };
+  const options = {
+    mode: "openwhispr",
+    model: "gpt-4o-mini-transcribe",
+    language: "en",
+    purpose: "dictation",
+  };
 
   assert.equal(
     await fetchRealtimeTokenForProvider("openai-realtime", cloudDeps, options),
@@ -71,7 +77,7 @@ test("openai cloud mints per-stream client secrets and validates the dual pair",
   );
   assert.deepEqual(calls[0], {
     path: "/api/openai-realtime-token",
-    body: { model: "gpt-4o-mini-transcribe", language: "en", streams: 1 },
+    body: { model: "gpt-4o-mini-transcribe", language: "en", streams: 1, purpose: "dictation" },
   });
   assert.equal(calls[1].body.streams, 2);
 
@@ -129,7 +135,7 @@ test("deepgram byok duplicates the key; cloud mints per stream", async () => {
     await fetchRealtimeTokenForProvider(
       "deepgram-realtime",
       cloudDeps,
-      { mode: "openwhispr" },
+      { mode: "openwhispr", purpose: "meeting" },
       { streams: 2 }
     ),
     ["dg-1", "dg-2"]
@@ -157,7 +163,7 @@ test("gemini byok duplicates the raw key; cloud mints one token per stream", asy
     await fetchRealtimeTokenForProvider(
       "gemini-realtime",
       cloudDeps,
-      { mode: "openwhispr" },
+      { mode: "openwhispr", purpose: "dictation" },
       { streams: 2 }
     ),
     ["gm-1", "gm-2"]
@@ -165,9 +171,48 @@ test("gemini byok duplicates the raw key; cloud mints one token per stream", asy
   await assert.rejects(
     fetchRealtimeTokenForProvider("gemini-realtime", deps({ postServerToken: async () => ({}) }), {
       mode: "openwhispr",
+      purpose: "dictation",
     }),
     /No Gemini token received/
   );
+
+  // Regional gateway v1 mint forwards language + cleanupOptions and returns routed model info.
+  const gwBodies = [];
+  const gwDeps = deps({
+    postServerToken: async (_path, body) => {
+      gwBodies.push(body);
+      return {
+        token: "gw-jwt",
+        model: "gpt-transcribe",
+        routedBackend: "openai-gpt-transcribe",
+        websocketUrl: "wss://openwhispr-gemini-stt-eu-123.europe-west1.run.app/v1/gemini/live",
+        cleanup: true,
+        cleanupModel: "gemma-4-31b",
+      };
+    },
+  });
+  const gwSession = await fetchRealtimeTokenForProvider("gemini-realtime", gwDeps, {
+    mode: "openwhispr",
+    purpose: "dictation",
+    gatewayVersion: 1,
+    language: "nl",
+    cleanupOptions: { language: "nl", customDictionary: ["OpenWhispr"] },
+  });
+  assert.deepEqual(gwSession, {
+    token: "gw-jwt",
+    model: "gpt-transcribe",
+    routedBackend: "openai-gpt-transcribe",
+    websocketUrl: "wss://openwhispr-gemini-stt-eu-123.europe-west1.run.app/v1/gemini/live",
+    cleanup: true,
+    cleanupModel: "gemma-4-31b",
+  });
+  assert.deepEqual(gwBodies[0], {
+    purpose: "dictation",
+    gatewayVersion: 1,
+    language: "nl",
+    cleanup: true,
+    cleanupOptions: { language: "nl", customDictionary: ["OpenWhispr"] },
+  });
 });
 
 test("corti mints one token and shares it across both streams", async () => {
@@ -204,7 +249,7 @@ test("missing byok keys throw configuration errors, not token errors", async () 
   }
 });
 
-test("wire bodies: dictation posts language+streams; meetings post model+language+streams", async () => {
+test("wire bodies identify dictation and meetings explicitly, including single-stream meetings", async () => {
   const { fetchRealtimeTokenForProvider } = await load();
   const wire = [];
   const cloudDeps = deps({
@@ -222,16 +267,23 @@ test("wire bodies: dictation posts language+streams; meetings post model+languag
   await fetchRealtimeTokenForProvider("openai-realtime", cloudDeps, {
     mode: "openwhispr",
     language: "de",
+    purpose: "dictation",
   });
   await fetchRealtimeTokenForProvider("openai-realtime", cloudDeps, {
     mode: "openwhispr",
     language: undefined,
+    purpose: "dictation",
+  });
+  await fetchRealtimeTokenForProvider("openai-realtime", cloudDeps, {
+    mode: "openwhispr",
+    language: "brx",
+    purpose: "dictation",
   });
   // Meeting with system audio.
   await fetchRealtimeTokenForProvider(
     "openai-realtime",
     cloudDeps,
-    { mode: "openwhispr", model: "gpt-4o-mini-transcribe", language: "en" },
+    { mode: "openwhispr", model: "gpt-4o-mini-transcribe", language: "en", purpose: "meeting" },
     { streams: 2 }
   );
   // Meeting whose system audio is unsupported (connectRealtimeStreaming's single-stream
@@ -239,23 +291,99 @@ test("wire bodies: dictation posts language+streams; meetings post model+languag
   await fetchRealtimeTokenForProvider(
     "openai-realtime",
     cloudDeps,
-    { mode: "openwhispr", model: "gpt-4o-mini-transcribe", language: undefined },
+    {
+      mode: "openwhispr",
+      model: "gpt-4o-mini-transcribe",
+      language: "brx",
+      purpose: "meeting",
+    },
     { streams: 1 }
   );
 
-  // Gemini's endpoint reads nothing from the request; it must post a bare body.
-  await fetchRealtimeTokenForProvider("gemini-realtime", cloudDeps, { mode: "openwhispr" });
+  // Gemini is dictation-only and carries the same explicit purpose.
+  await fetchRealtimeTokenForProvider("gemini-realtime", cloudDeps, {
+    mode: "openwhispr",
+    purpose: "dictation",
+  });
 
-  assert.deepEqual(wire, [
-    { path: "/api/openai-realtime-token", json: '{"language":"de","streams":1}' },
-    { path: "/api/openai-realtime-token", json: '{"streams":1}' },
-    {
-      path: "/api/openai-realtime-token",
-      json: '{"model":"gpt-4o-mini-transcribe","language":"en","streams":2}',
+  assert.deepEqual(
+    wire.map(({ path, json }) => ({ path, body: JSON.parse(json) })),
+    [
+      {
+        path: "/api/openai-realtime-token",
+        body: { language: "de", streams: 1, purpose: "dictation" },
+      },
+      { path: "/api/openai-realtime-token", body: { streams: 1, purpose: "dictation" } },
+      { path: "/api/openai-realtime-token", body: { streams: 1, purpose: "dictation" } },
+      {
+        path: "/api/openai-realtime-token",
+        body: { model: "gpt-4o-mini-transcribe", language: "en", streams: 2, purpose: "meeting" },
+      },
+      {
+        path: "/api/openai-realtime-token",
+        body: { model: "gpt-4o-mini-transcribe", streams: 1, purpose: "meeting" },
+      },
+      { path: "/api/gemini-live-token", body: { purpose: "dictation" } },
+    ]
+  );
+});
+
+test("managed meeting mints name their recording so the API can meter it", async () => {
+  const { fetchRealtimeTokenForProvider } = await load();
+  const wire = [];
+  const cloudDeps = deps({
+    postServerToken: async (path, body = {}) => {
+      wire.push({ path, body });
+      return { clientSecret: "cs-single", clientSecrets: ["cs-a", "cs-b"], token: "token" };
     },
-    { path: "/api/openai-realtime-token", json: '{"model":"gpt-4o-mini-transcribe","streams":1}' },
-    { path: "/api/gemini-live-token", json: "{}" },
-  ]);
+  });
+  const meeting = { mode: "openwhispr", purpose: "meeting", sessionId: "recording-1" };
+
+  await fetchRealtimeTokenForProvider("assemblyai-realtime", cloudDeps, meeting, { streams: 2 });
+  await fetchRealtimeTokenForProvider("deepgram-realtime", cloudDeps, meeting);
+  await fetchRealtimeTokenForProvider("openai-realtime", cloudDeps, meeting, { streams: 2 });
+  // A dictation mint never names one, even when its caller holds a session id.
+  await fetchRealtimeTokenForProvider("openai-realtime", cloudDeps, {
+    ...meeting,
+    purpose: "dictation",
+  });
+
+  assert.deepEqual(
+    wire.map(({ path, body }) => [path, body.meetingSessionId]),
+    [
+      ["/api/streaming-token", "recording-1"],
+      ["/api/streaming-token", "recording-1"],
+      ["/api/deepgram-streaming-token", "recording-1"],
+      ["/api/openai-realtime-token", "recording-1"],
+      ["/api/openai-realtime-token", undefined],
+    ]
+  );
+});
+
+test("a managed mint without an audio purpose is refused before it reaches the server", async () => {
+  const { fetchRealtimeTokenForProvider } = await load();
+  const posted = [];
+  const cloudDeps = deps({
+    postServerToken: async (path) => {
+      posted.push(path);
+      return { token: "server-token", clientSecret: "cs" };
+    },
+  });
+  for (const provider of [
+    "assemblyai-realtime",
+    "deepgram-realtime",
+    "gemini-realtime",
+    "openai-realtime",
+  ]) {
+    for (const purpose of [undefined, "upload"]) {
+      await assert.rejects(
+        fetchRealtimeTokenForProvider(provider, cloudDeps, { mode: "openwhispr", purpose }),
+        { code: "AUDIO_PURPOSE_REQUIRED" },
+        `${provider} (${purpose})`
+      );
+    }
+  }
+  assert.deepEqual(posted, []);
 });
 
 // A Cloud note recording whose token request is refused used to toast the API's
@@ -379,4 +507,61 @@ test("server tokens: only session refusals count as sign-in refusals", async () 
     isSignInRefusal(await refusal({ proxyFetch: async () => jsonResponse(500, null) })),
     false
   );
+});
+
+test("elevenlabs uses the saved key for both streams and fails without one", async () => {
+  const { fetchRealtimeTokenForProvider } = await load();
+  let minted = 0;
+  const counting = deps({
+    postServerToken: async () => {
+      minted++;
+      return { token: "server-token" };
+    },
+  });
+  assert.equal(
+    await fetchRealtimeTokenForProvider("elevenlabs-realtime", counting, {
+      mode: "byok",
+      purpose: "meeting",
+    }),
+    "xi-key"
+  );
+  assert.deepEqual(
+    await fetchRealtimeTokenForProvider(
+      "elevenlabs-realtime",
+      counting,
+      { mode: "byok", purpose: "meeting" },
+      { streams: 2 }
+    ),
+    ["xi-key", "xi-key"]
+  );
+  assert.equal(minted, 0, "OpenWhispr Cloud never mints for ElevenLabs");
+
+  await assert.rejects(
+    fetchRealtimeTokenForProvider(
+      "elevenlabs-realtime",
+      deps({ environmentManager: { getElevenlabsKey: () => "" } }),
+      { mode: "byok", purpose: "meeting" }
+    ),
+    /No ElevenLabs API key configured/
+  );
+});
+
+test("ElevenLabs credentials are read only for a meeting", async () => {
+  const { fetchRealtimeTokenForProvider } = await load();
+  let reads = 0;
+  const credentials = deps({
+    environmentManager: {
+      getElevenlabsKey() {
+        reads++;
+        return "test-key";
+      },
+    },
+  });
+  for (const purpose of ["dictation", "upload", undefined]) {
+    await assert.rejects(
+      fetchRealtimeTokenForProvider("elevenlabs-realtime", credentials, { mode: "byok", purpose }),
+      /meeting/i
+    );
+  }
+  assert.equal(reads, 0);
 });

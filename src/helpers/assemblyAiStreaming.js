@@ -1,5 +1,12 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const {
+  closedBeforeReady,
+  connectTimeoutError,
+  tagWebSocketError,
+} = require("./streamingCloseError");
+const { WARM_IDLE_TIMEOUT_MS, WarmConnectionIdleTimer } = require("./warmConnectionIdleTimer");
+const { createMeetingCaptureClock } = require("./meetingCaptureClock");
 
 const SAMPLE_RATE = 16000;
 const WEBSOCKET_TIMEOUT_MS = 30000;
@@ -22,7 +29,7 @@ const minFrameBytes = (sampleRate) => Math.ceil((sampleRate * 2 * MIN_FRAME_MS) 
 const maxFrameBytes = (sampleRate) => Math.floor((sampleRate * 2 * MAX_FRAME_MS) / 1000);
 
 class AssemblyAiStreaming {
-  constructor() {
+  constructor(options = {}) {
     this.ws = null;
     this.sessionId = null;
     this.isConnected = false;
@@ -51,12 +58,22 @@ class AssemblyAiStreaming {
     this.rewarmAttempts = 0;
     this.rewarmTimer = null;
     this.keepAliveInterval = null;
+    this.warmIdleTimeoutMs = options?.warmIdleTimeoutMs ?? WARM_IDLE_TIMEOUT_MS;
+    this._warmIdle = new WarmConnectionIdleTimer({
+      defaultTimeoutMs: this.warmIdleTimeoutMs,
+      onTimeout: () => {
+        debugLogger.debug("AssemblyAI warm connection idle timeout reached, closing connection");
+        this.cleanupWarmConnection();
+      },
+    });
     this.isDisconnecting = false;
     this.pendingAudio = [];
     this.pendingAudioBytes = 0;
     this.bufferingAudio = false;
     this.completedSegments = [];
     this.speechStartedAt = null;
+    this._speechStartedQueue = [];
+    this.captureClock = createMeetingCaptureClock(() => (this.sessionSampleRate * 2) / 1000);
   }
 
   buildWebSocketUrl(options) {
@@ -140,6 +157,24 @@ class AssemblyAiStreaming {
     }
   }
 
+  get warmIdleTimer() {
+    return this._warmIdle.timer;
+  }
+
+  startWarmIdleTimer(timeoutMs) {
+    this._warmIdle.start(timeoutMs);
+  }
+
+  stopWarmIdleTimer() {
+    this._warmIdle.stop();
+  }
+
+  resetWarmIdleTimer(timeoutMs) {
+    if (this.hasWarmConnection()) {
+      this._warmIdle.start(timeoutMs);
+    }
+  }
+
   async warmup(options = {}) {
     const { token } = options;
     if (!token) {
@@ -148,6 +183,9 @@ class AssemblyAiStreaming {
 
     this.adoptMode(options);
     if (this.warmConnection) {
+      if (this.warmConnectionReady) {
+        this.resetWarmIdleTimer(options.idleTimeoutMs);
+      }
       debugLogger.debug(
         this.warmConnectionReady
           ? "AssemblyAI connection already warm"
@@ -191,6 +229,11 @@ class AssemblyAiStreaming {
             this.warmConnectionReady = true;
             this.warmSessionId = message.id || null;
             this.startKeepAlive();
+            if (Object.prototype.hasOwnProperty.call(options, "_warmIdleDeadline")) {
+              this._warmIdle.armUntil(options._warmIdleDeadline);
+            } else {
+              this.startWarmIdleTimer(options.idleTimeoutMs);
+            }
             debugLogger.debug("AssemblyAI connection warmed up", { sessionId: message.id });
             resolve();
           }
@@ -219,9 +262,11 @@ class AssemblyAiStreaming {
           }
           return;
         }
-        this.stopKeepAlive();
         const wasReady = this.warmConnectionReady;
         const savedOptions = this.warmConnectionOptions ? { ...this.warmConnectionOptions } : null;
+        // Read before cleanupWarmConnection() clears the idle timer so a server-side drop
+        // keeps the original idle deadline instead of resetting to a fresh window.
+        const idleDeadline = this._warmIdle.expiresAt;
         debugLogger.debug("AssemblyAI warm connection closed", {
           wasReady,
           code,
@@ -233,8 +278,11 @@ class AssemblyAiStreaming {
           reject(new Error(`AssemblyAI warmup connection closed before ready (code: ${code})`));
           return;
         }
-        if (wasReady && savedOptions) {
-          this.warmConnectionOptions = savedOptions;
+        if (wasReady && savedOptions && !this._warmIdle.hasExpired(idleDeadline)) {
+          this.warmConnectionOptions =
+            idleDeadline !== null
+              ? { ...savedOptions, _warmIdleDeadline: idleDeadline }
+              : savedOptions;
           this.scheduleRewarm();
         }
       });
@@ -248,6 +296,11 @@ class AssemblyAiStreaming {
     }
     if (this.isConnected) {
       // Active session in progress, don't re-warm
+      return;
+    }
+    const deadline = this.warmConnectionOptions?._warmIdleDeadline;
+    if (this._warmIdle.hasExpired(deadline)) {
+      debugLogger.debug("AssemblyAI warm connection idle window expired, skipping re-warm");
       return;
     }
     const token = this.getCachedToken();
@@ -266,7 +319,9 @@ class AssemblyAiStreaming {
     this.rewarmTimer = setTimeout(() => {
       this.rewarmTimer = null;
       if (this.hasWarmConnection() || this.isConnected) return;
-      this.warmup({ ...this.warmConnectionOptions, token }).catch((err) => {
+      const savedOptions = this.warmConnectionOptions;
+      if (!savedOptions || this._warmIdle.hasExpired(savedOptions._warmIdleDeadline)) return;
+      this.warmup({ ...savedOptions, token }).catch((err) => {
         debugLogger.debug("AssemblyAI auto re-warm failed", { error: err.message });
       });
     }, delay);
@@ -286,6 +341,10 @@ class AssemblyAiStreaming {
     }
 
     this.stopKeepAlive();
+    this.stopWarmIdleTimer();
+    clearTimeout(this.rewarmTimer);
+    this.rewarmTimer = null;
+    this.rewarmAttempts = 0;
 
     this.ws = this.warmConnection;
     this.isConnected = true;
@@ -328,13 +387,17 @@ class AssemblyAiStreaming {
 
   cleanupWarmConnection() {
     this.stopKeepAlive();
+    this.stopWarmIdleTimer();
+    clearTimeout(this.rewarmTimer);
+    this.rewarmTimer = null;
     if (this.warmConnection) {
+      const socket = this.warmConnection;
+      this.warmConnection = null;
       try {
-        this.warmConnection.close();
+        socket.close();
       } catch (err) {
         // Ignore
       }
-      this.warmConnection = null;
     }
     this.warmConnectionReady = false;
     this.warmConnectionOptions = null;
@@ -355,6 +418,8 @@ class AssemblyAiStreaming {
     this.bufferingAudio = true;
     this.pendingAudio = [];
     this.pendingAudioBytes = 0;
+    this._speechStartedQueue = [];
+    this.captureClock = createMeetingCaptureClock(() => (this.sessionSampleRate * 2) / 1000);
   }
 
   async connect(options = {}) {
@@ -413,20 +478,25 @@ class AssemblyAiStreaming {
 
       this.connectionTimeout = setTimeout(() => {
         this.cleanup();
-        reject(new Error("AssemblyAI WebSocket connection timeout"));
+        reject(connectTimeoutError("AssemblyAI WebSocket connection timeout"));
       }, WEBSOCKET_TIMEOUT_MS);
 
-      this.ws = new WebSocket(url);
+      const socket = new WebSocket(url);
+      this.ws = socket;
 
-      this.ws.on("open", () => {
+      socket.on("open", () => {
+        if (this.ws !== socket) return;
         debugLogger.debug("AssemblyAI WebSocket connected");
       });
 
-      this.ws.on("message", (data) => {
+      socket.on("message", (data) => {
+        if (this.ws !== socket) return;
         this.handleMessage(data);
       });
 
-      this.ws.on("error", (error) => {
+      socket.on("error", (error) => {
+        if (this.ws !== socket) return;
+        tagWebSocketError(error);
         const wasActive = this.isConnected;
         debugLogger.error("AssemblyAI WebSocket error", { error: error.message });
         this.cleanup();
@@ -442,7 +512,8 @@ class AssemblyAiStreaming {
         }
       });
 
-      this.ws.on("close", (code, reason) => {
+      socket.on("close", (code, reason) => {
+        if (this.ws !== socket) return;
         const wasActive = this.isConnected;
         debugLogger.debug("AssemblyAI WebSocket closed", {
           code,
@@ -450,7 +521,9 @@ class AssemblyAiStreaming {
           wasActive,
         });
         if (this.pendingReject) {
-          this.pendingReject(new Error(`AssemblyAI WebSocket closed before ready (code: ${code})`));
+          this.pendingReject(
+            closedBeforeReady(`AssemblyAI WebSocket closed before ready (code: ${code})`, code)
+          );
           this.pendingReject = null;
           this.pendingResolve = null;
         }
@@ -506,54 +579,82 @@ class AssemblyAiStreaming {
           break;
 
         case "Turn":
-          if (message.transcript) {
-            if (message.end_of_turn) {
-              // Turn has ended - append once, then replace with formatted variant if needed
-              const trimmedTranscript = message.transcript.trim();
-              const normalizedTranscript = this.normalizeTurnText(trimmedTranscript);
-              const previousTurn = this.turns[this.turns.length - 1];
+          if (message.end_of_turn) {
+            // Turn has ended - append once, then replace with formatted variant if needed
+            const trimmedTranscript = (message.transcript || "").trim();
+            const normalizedTranscript = this.normalizeTurnText(trimmedTranscript);
+            const previousTurn = this.turns[this.turns.length - 1];
 
-              if (!trimmedTranscript || !normalizedTranscript) {
-                break;
-              }
+            if (!trimmedTranscript || !normalizedTranscript) {
+              this._consumeSpeechStart();
+              break;
+            }
 
-              if (previousTurn && previousTurn.normalized === normalizedTranscript) {
-                // AssemblyAI can emit the same turn twice (raw then formatted). Replace previous
-                // turn only when this variant is formatted, otherwise ignore duplicate.
-                if (message.turn_is_formatted && previousTurn.text !== trimmedTranscript) {
-                  previousTurn.text = trimmedTranscript;
-                  this.completedSegments[this.completedSegments.length - 1] = trimmedTranscript;
-                  this.lastTurnText = trimmedTranscript;
-                  this.accumulatedText = this.turns.map((turn) => turn.text).join(" ");
-                  this.onFinalTranscript?.(this.accumulatedText, previousTurn.startedAt);
-                  debugLogger.debug("AssemblyAI formatted turn update applied", {
-                    text: trimmedTranscript.slice(0, 100),
-                    totalAccumulated: this.accumulatedText.length,
-                  });
-                } else {
-                  debugLogger.debug("AssemblyAI duplicate turn ignored", {
-                    text: trimmedTranscript.slice(0, 100),
-                  });
+            const hasTurnOrder =
+              Number.isInteger(message.turn_order) && previousTurn?.turnOrder != null;
+            const sameTurn =
+              previousTurn &&
+              (hasTurnOrder
+                ? previousTurn.turnOrder === message.turn_order
+                : // With no turn number, equal text is the same turn only as its formatted
+                  // copy; anything else is the speaker saying the same thing again.
+                  previousTurn.normalized === normalizedTranscript &&
+                  !!message.turn_is_formatted &&
+                  !previousTurn.formatted);
+
+            if (sameTurn) {
+              if (message.turn_is_formatted) previousTurn.formatted = true;
+              // AssemblyAI can emit the same turn twice (raw then formatted). Replace previous
+              // turn only when this variant is formatted, otherwise ignore duplicate.
+              if (message.turn_is_formatted && previousTurn.text !== trimmedTranscript) {
+                const previousText = previousTurn.text;
+                const wordTiming = this._resolveTurnWordBounds(message);
+                previousTurn.text = trimmedTranscript;
+                previousTurn.normalized = normalizedTranscript;
+                if (wordTiming.endedAt !== null) {
+                  previousTurn.endedAt = wordTiming.endedAt;
                 }
-                break;
+                this.completedSegments[this.completedSegments.length - 1] = trimmedTranscript;
+                this.lastTurnText = trimmedTranscript;
+                this.accumulatedText = this.turns.map((turn) => turn.text).join(" ");
+                this.onFinalTranscript?.(
+                  this.accumulatedText,
+                  previousTurn.startedAt,
+                  previousTurn.endedAt ?? null,
+                  { replaceText: previousText }
+                );
+                debugLogger.debug("AssemblyAI formatted turn update applied", {
+                  text: trimmedTranscript.slice(0, 100),
+                  totalAccumulated: this.accumulatedText.length,
+                });
+              } else {
+                debugLogger.debug("AssemblyAI duplicate turn ignored", {
+                  text: trimmedTranscript.slice(0, 100),
+                });
               }
+              break;
+            }
 
-              const speechTimestamp = this.speechStartedAt || Date.now();
-              this.speechStartedAt = null;
-              this.turns.push({
-                text: trimmedTranscript,
-                normalized: normalizedTranscript,
-                startedAt: speechTimestamp,
-              });
-              this.completedSegments.push(trimmedTranscript);
-              this.lastTurnText = trimmedTranscript;
-              this.accumulatedText = this.turns.map((turn) => turn.text).join(" ");
-              this.onFinalTranscript?.(this.accumulatedText, speechTimestamp);
-              debugLogger.debug("AssemblyAI final transcript (end_of_turn)", {
-                text: message.transcript.slice(0, 100),
-                totalAccumulated: this.accumulatedText.length,
-              });
-            } else if (message.turn_is_formatted) {
+            const { startedAt: speechTimestamp, endedAt: speechEndTimestamp } =
+              this._resolveTurnTiming(message);
+            this.turns.push({
+              text: trimmedTranscript,
+              normalized: normalizedTranscript,
+              turnOrder: Number.isInteger(message.turn_order) ? message.turn_order : null,
+              formatted: !!message.turn_is_formatted,
+              startedAt: speechTimestamp,
+              endedAt: speechEndTimestamp,
+            });
+            this.completedSegments.push(trimmedTranscript);
+            this.lastTurnText = trimmedTranscript;
+            this.accumulatedText = this.turns.map((turn) => turn.text).join(" ");
+            this.onFinalTranscript?.(this.accumulatedText, speechTimestamp, speechEndTimestamp);
+            debugLogger.debug("AssemblyAI final transcript (end_of_turn)", {
+              text: trimmedTranscript.slice(0, 100),
+              totalAccumulated: this.accumulatedText.length,
+            });
+          } else if (message.transcript) {
+            if (message.turn_is_formatted) {
               // Formatted but turn not ended yet - show as preview without accumulating
               this.onPartialTranscript?.(message.transcript);
             } else {
@@ -587,9 +688,18 @@ class AssemblyAiStreaming {
           this.onError?.(new Error(message.error));
           break;
 
-        case "SpeechStarted":
-          this.speechStartedAt = Date.now();
+        case "SpeechStarted": {
+          const startedAt =
+            Number.isFinite(message.timestamp) && this.captureClock.firstSampleAt !== null
+              ? Math.round(
+                  this.captureClock.firstSampleAt + this.captureClock.elapsedMs(message.timestamp)
+                )
+              : Date.now();
+          this.speechStartedAt = startedAt;
+          if (this._speechStartedQueue.length >= 16) this._speechStartedQueue.shift();
+          this._speechStartedQueue.push(startedAt);
           break;
+        }
 
         default:
           debugLogger.debug("AssemblyAI unknown message type", { type: message.type });
@@ -607,7 +717,42 @@ class AssemblyAiStreaming {
       .trim();
   }
 
-  sendAudio(pcmBuffer) {
+  _resolveTurnWordBounds(message) {
+    const words = Array.isArray(message.words) ? message.words : null;
+    if (!words || words.length === 0 || this.captureClock.firstSampleAt === null) {
+      return { startedAt: null, endedAt: null };
+    }
+    const firstStart = words.find((w) => Number.isFinite(w?.start))?.start;
+    if (!Number.isFinite(firstStart)) {
+      return { startedAt: null, endedAt: null };
+    }
+    const lastEnd = words.findLast((w) => Number.isFinite(w?.end))?.end;
+    const startedAt = Math.round(
+      this.captureClock.firstSampleAt + this.captureClock.elapsedMs(firstStart)
+    );
+    const endedAt =
+      Number.isFinite(lastEnd) && lastEnd > firstStart
+        ? Math.round(this.captureClock.firstSampleAt + this.captureClock.elapsedMs(lastEnd, true))
+        : null;
+    return { startedAt, endedAt };
+  }
+
+  _consumeSpeechStart() {
+    const startedAt = this._speechStartedQueue.shift() ?? this.speechStartedAt ?? null;
+    if (!this._speechStartedQueue.length) this.speechStartedAt = null;
+    return startedAt;
+  }
+
+  _resolveTurnTiming(message) {
+    const wordBounds = this._resolveTurnWordBounds(message);
+    const queuedStart = this._consumeSpeechStart();
+    if (wordBounds.startedAt !== null) {
+      return wordBounds;
+    }
+    return { startedAt: queuedStart ?? Date.now(), endedAt: null };
+  }
+
+  sendAudio(pcmBuffer, capturedAt = null) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       // Held only while a start is in flight (up to three seconds), then framed like live audio.
       if (
@@ -617,11 +762,14 @@ class AssemblyAiStreaming {
       ) {
         return false;
       }
-      this.pendingAudio.push(Buffer.from(pcmBuffer));
-      this.pendingAudioBytes += pcmBuffer.length;
+      const copy = Buffer.from(pcmBuffer);
+      this.captureClock.append(copy, Number.isFinite(capturedAt) ? capturedAt : Date.now());
+      this.pendingAudio.push(copy);
+      this.pendingAudioBytes += copy.length;
       return true;
     }
 
+    this.captureClock.append(pcmBuffer, Number.isFinite(capturedAt) ? capturedAt : Date.now());
     this.pendingAudio.push(pcmBuffer);
     this.pendingAudioBytes += pcmBuffer.length;
     this.sendPendingAudio();
@@ -665,12 +813,21 @@ class AssemblyAiStreaming {
     return true;
   }
 
-  async disconnect(terminate = true) {
+  async disconnect({ commit = true } = {}) {
+    if (this.pendingReject) {
+      this.pendingReject(new Error("Realtime connection cancelled"));
+      this.pendingReject = null;
+      this.pendingResolve = null;
+      this.isDisconnecting = true;
+      this.cleanup();
+      this.isDisconnecting = false;
+      return { text: this.accumulatedText };
+    }
     if (!this.ws) return { text: this.accumulatedText };
 
     this.isDisconnecting = true;
 
-    if (terminate && this.ws.readyState === WebSocket.OPEN) {
+    if (commit && this.ws.readyState === WebSocket.OPEN) {
       try {
         this.ws.send(JSON.stringify({ type: "Terminate" }));
 
@@ -712,6 +869,8 @@ class AssemblyAiStreaming {
     this.bufferingAudio = false;
     this.completedSegments = [];
     this.speechStartedAt = null;
+    this._speechStartedQueue = [];
+    this.captureClock = createMeetingCaptureClock(() => (this.sessionSampleRate * 2) / 1000);
 
     if (this.ws) {
       try {

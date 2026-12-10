@@ -9,18 +9,38 @@ const originalLoad = Module._load;
 // the encoded size that quality would produce for a given screen's content.
 // The encoded stub reports that size and tags itself with the quality used, so
 // tests can assert which rung of the ladder produced the payload.
-function fakeImage(bytesAtQuality, { edge = 1568, resizes = [] } = {}) {
+function fakeImage(
+  bytesAtQuality,
+  { edge = 2048, width = edge, height = edge, resizes = [], crops = [] } = {}
+) {
   return {
     isEmpty: () => false,
+    getSize: () => ({ width, height }),
+    crop(rect) {
+      crops.push(rect);
+      return fakeImage(bytesAtQuality, {
+        edge: Math.max(rect.width, rect.height),
+        width: rect.width,
+        height: rect.height,
+        resizes,
+        crops,
+      });
+    },
     toJPEG(quality) {
       return {
         length: bytesAtQuality(quality, edge),
         toString: () => Buffer.from(`jpeg-${quality}`).toString("base64"),
       };
     },
-    resize({ width }) {
-      resizes.push(width);
-      return fakeImage(bytesAtQuality, { edge: width, resizes });
+    resize({ width: nextWidth, height: nextHeight }) {
+      resizes.push(nextWidth);
+      return fakeImage(bytesAtQuality, {
+        edge: Math.max(nextWidth || 0, nextHeight || 0),
+        width: nextWidth || width,
+        height: nextHeight || height,
+        resizes,
+        crops,
+      });
     },
   };
 }
@@ -28,7 +48,10 @@ function fakeImage(bytesAtQuality, { edge = 1568, resizes = [] } = {}) {
 // The module reads `process.platform` when called, not when imported, so the
 // override has to outlive the import — otherwise the darwin-only permission
 // branch is skipped on Linux CI and every status looks granted.
-function loadCapture(t, { image, platform = "darwin", accessStatus = "granted" }) {
+function loadCapture(
+  t,
+  { image, platform = "darwin", accessStatus = "granted", matchedDisplay } = {}
+) {
   delete require.cache[modulePath];
   let currentAccessStatus = accessStatus;
   const calls = {
@@ -60,7 +83,13 @@ function loadCapture(t, { image, platform = "darwin", accessStatus = "granted" }
           // screen a capture was taken from.
           getDisplayMatching: (rect) => {
             calls.matchedRects.push(rect);
-            return { id: 2, size: { width: 1512, height: 982 } };
+            return (
+              matchedDisplay ?? {
+                id: 2,
+                size: { width: 1512, height: 982 },
+                bounds: { x: 0, y: 0, width: 1512, height: 982 },
+              }
+            );
           },
         },
         desktopCapturer: {
@@ -113,7 +142,7 @@ test("a screenshot that no quality fits is resized before a final attempt", asyn
   const resizes = [];
   const { capture } = loadCapture(t, {
     // Incompressible at full size; fits once the long edge shrinks.
-    image: fakeImage((_quality, edge) => (edge < 1568 ? 800_000 : 4_000_000), { resizes }),
+    image: fakeImage((_quality, edge) => (edge < 2048 ? 800_000 : 4_000_000), { resizes }),
   });
 
   const result = await capture.captureActiveDisplay();
@@ -195,7 +224,7 @@ test("the captured thumbnail is bounded to the vision-model edge", async (t) => 
   await capture.captureActiveDisplay();
 
   const [size] = calls.thumbnailSizes;
-  assert.equal(Math.max(size.width, size.height), 1568);
+  assert.equal(Math.max(size.width, size.height), 2048);
 });
 
 // On a multi-monitor desk the cursor often rests on a different screen than the
@@ -209,7 +238,7 @@ test("a target window rect decides the screen, not the cursor", async (t) => {
 
   assert.deepEqual(calls.matchedRects, [targetBounds]);
   // The matched display is 1512x982, already inside the edge budget; the
-  // cursor's 2560x1440 screen would have been scaled to 1568 wide instead.
+  // cursor's 2560x1440 screen would have been scaled to 2048 wide instead.
   assert.deepEqual(calls.thumbnailSizes, [{ width: 1512, height: 982 }]);
 });
 
@@ -219,5 +248,31 @@ test("without a target rect the cursor's screen is still used", async (t) => {
   await capture.captureActiveDisplay();
 
   assert.deepEqual(calls.matchedRects, []);
-  assert.equal(calls.thumbnailSizes[0].width, 1568);
+  assert.equal(calls.thumbnailSizes[0].width, 2048);
+});
+
+test("32:9 ultrawide displays preserve vertical detail and crop around the active window", async (t) => {
+  const crops = [];
+  const { capture, calls } = loadCapture(t, {
+    image: fakeImage(() => 240_000, { width: 4096, height: 1152, crops }),
+    matchedDisplay: {
+      id: 3,
+      size: { width: 5120, height: 1440 },
+      bounds: { x: -5120, y: 0, width: 5120, height: 1440 },
+    },
+  });
+
+  const result = await capture.captureActiveDisplay({
+    x: -3200,
+    y: 40,
+    width: 1600,
+    height: 1320,
+  });
+
+  assert.ok(result);
+  assert.deepEqual(calls.thumbnailSizes, [{ width: 4096, height: 1152 }]);
+  assert.equal(crops.length, 1);
+  assert.ok(crops[0].x > 0 && crops[0].x < 4096);
+  assert.ok(crops[0].width > 1200 && crops[0].width < 2000);
+  assert.equal(crops[0].height, 1140);
 });

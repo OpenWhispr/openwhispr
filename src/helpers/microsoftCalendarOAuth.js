@@ -19,12 +19,6 @@ function decodeIdToken(idToken) {
   }
 }
 
-// The Entra tenant tells a personal Microsoft account from a work or school
-// one, whatever the address's domain.
-function tenantIdOf(tokenData) {
-  return decodeIdToken(tokenData.id_token)?.tid ?? null;
-}
-
 class MicrosoftCalendarOAuth {
   constructor(databaseManager) {
     this.databaseManager = databaseManager;
@@ -35,13 +29,17 @@ class MicrosoftCalendarOAuth {
     return process.env.MICROSOFT_CALENDAR_CLIENT_ID;
   }
 
-  startOAuthFlow() {
+  // The login belongs to the account signed in when the connect started; one
+  // that finishes after a sign-out or account switch is dropped unsaved.
+  startOAuthFlow({ signal } = {}) {
+    const accountId = this.databaseManager.activeAccountId ?? null;
     if (!this.getClientId()) {
       // Fail fast instead of opening the browser on a client_id=undefined URL
       // and hanging until the loopback flow times out.
       throw new Error("MICROSOFT_CALENDAR_CLIENT_ID is not configured");
     }
     return runOAuthLoopbackFlow({
+      signal,
       errorParam: "mcal_error",
       buildAuthUrl: (redirectUri, state, codeChallenge) => {
         const params = new URLSearchParams({
@@ -59,7 +57,8 @@ class MicrosoftCalendarOAuth {
         return `${MICROSOFT_AUTH_URL}?${params.toString()}`;
       },
       handleCallback: async (code, redirectUri, codeVerifier) => {
-        const tokenData = await this.exchangeCodeForTokens(code, redirectUri, codeVerifier);
+        const tokenData = await this.exchangeCodeForTokens(code, redirectUri, codeVerifier, signal);
+        signal?.throwIfAborted();
 
         if (tokenData.error) {
           throw new OAuthFlowError(
@@ -68,7 +67,8 @@ class MicrosoftCalendarOAuth {
           );
         }
 
-        const email = await this._resolveEmail(tokenData);
+        const email = await this._resolveEmail(tokenData, signal);
+        signal?.throwIfAborted();
         if (!email) {
           throw new OAuthFlowError(
             "no_email",
@@ -76,13 +76,27 @@ class MicrosoftCalendarOAuth {
           );
         }
 
-        this._saveTokens(email, tokenData);
-        return { success: true, email, tenantId: tenantIdOf(tokenData) };
+        if ((this.databaseManager.activeAccountId ?? null) !== accountId) {
+          throw new OAuthFlowError(
+            "account_changed",
+            "The OpenWhispr account changed before the calendar connected"
+          );
+        }
+        const fields = this._tokenFields(tokenData);
+        const result = this.databaseManager.saveMicrosoftTokens({
+          ...fields,
+          microsoft_email: email,
+          account_id: accountId,
+        });
+        if (result?.success === false) {
+          throw new OAuthFlowError(result.error, result.error);
+        }
+        return { success: true, email, tenantId: fields.tenant_id };
       },
     });
   }
 
-  async exchangeCodeForTokens(code, redirectUri, codeVerifier) {
+  async exchangeCodeForTokens(code, redirectUri, codeVerifier, signal) {
     const body = new URLSearchParams({
       code,
       client_id: this.getClientId(),
@@ -91,7 +105,7 @@ class MicrosoftCalendarOAuth {
       code_verifier: codeVerifier,
     }).toString();
 
-    return this._httpsPost(MICROSOFT_TOKEN_URL, body);
+    return this._httpsPost(MICROSOFT_TOKEN_URL, body, signal);
   }
 
   async refreshAccessToken(refreshToken) {
@@ -116,13 +130,14 @@ class MicrosoftCalendarOAuth {
 
     // Microsoft rotates refresh tokens on every refresh, so concurrent
     // refreshes (focus sync racing the interval sync) would persist competing
-    // rotations; share one in-flight refresh per account instead.
-    let refreshPromise = this._refreshInFlight.get(accountEmail);
+    // rotations; share one in-flight refresh per login. A reconnect gets
+    // its own id even if the address stayed the same.
+    let refreshPromise = this._refreshInFlight.get(tokens.id);
     if (!refreshPromise) {
       refreshPromise = this._refreshAndSaveTokens(tokens).finally(() => {
-        this._refreshInFlight.delete(accountEmail);
+        this._refreshInFlight.delete(tokens.id);
       });
-      this._refreshInFlight.set(accountEmail, refreshPromise);
+      this._refreshInFlight.set(tokens.id, refreshPromise);
     }
     return refreshPromise;
   }
@@ -134,29 +149,34 @@ class MicrosoftCalendarOAuth {
     }
 
     // Persist the rotated refresh token or the old one stops working within 24h.
-    this._saveTokens(tokens.microsoft_email, {
-      ...refreshed,
-      refresh_token: refreshed.refresh_token || tokens.refresh_token,
-      scope: refreshed.scope || tokens.scope,
-    });
+    const result = this.databaseManager.updateMicrosoftTokens(
+      tokens.id,
+      this._tokenFields({
+        ...refreshed,
+        refresh_token: refreshed.refresh_token || tokens.refresh_token,
+        scope: refreshed.scope || tokens.scope,
+      })
+    );
+    if (!result.success) throw new Error("Microsoft Calendar login changed during refresh");
 
     return refreshed.access_token;
   }
 
-  _saveTokens(email, tokenData) {
-    this.databaseManager.saveMicrosoftTokens({
-      microsoft_email: email,
+  _tokenFields(tokenData) {
+    const claims = decodeIdToken(tokenData.id_token);
+    return {
       access_token: tokenData.access_token,
       refresh_token: tokenData.refresh_token,
       expires_at: Date.now() + tokenData.expires_in * 1000,
       scope: tokenData.scope || CALENDAR_SCOPE,
-      tenant_id: tenantIdOf(tokenData),
-    });
+      tenant_id: claims?.tid ?? null,
+      object_id: claims?.oid ?? null,
+    };
   }
 
   // Work accounts often omit the id_token "email" claim; fall back to
   // preferred_username, then Graph /me.
-  async _resolveEmail(tokenData) {
+  async _resolveEmail(tokenData, signal) {
     const payload = decodeIdToken(tokenData.id_token);
     if (payload?.email) return payload.email;
     if (payload?.preferred_username?.includes("@")) return payload.preferred_username;
@@ -164,7 +184,9 @@ class MicrosoftCalendarOAuth {
     try {
       const response = await net.fetch("https://graph.microsoft.com/v1.0/me", {
         headers: { Authorization: `Bearer ${tokenData.access_token}` },
-        signal: AbortSignal.timeout(10000),
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(10000)])
+          : AbortSignal.timeout(10000),
         useSessionCookies: false,
       });
       const me = await response.json();
@@ -174,12 +196,14 @@ class MicrosoftCalendarOAuth {
     }
   }
 
-  async _httpsPost(urlString, body) {
+  async _httpsPost(urlString, body, signal) {
     const response = await net.fetch(urlString, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body,
-      signal: AbortSignal.timeout(10000),
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(10000)])
+        : AbortSignal.timeout(10000),
       useSessionCookies: false,
     });
     const text = await response.text();

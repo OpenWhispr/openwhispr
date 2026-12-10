@@ -1,3 +1,4 @@
+import { useChatTurnStore } from "../../stores/chatTurnStore";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { Plus, Search, Archive as ArchiveIcon } from "../icons";
 import { useTranslation } from "react-i18next";
@@ -7,6 +8,9 @@ import { groupItemsByDate } from "../../utils/dateGrouping";
 import ConversationItem, { type ConversationPreview } from "./ConversationItem";
 import ConversationDateGroup from "./ConversationDateGroup";
 import EmptyConversationList from "./EmptyConversationList";
+import type { ConversationPreview as ConversationRow } from "../../types/electron";
+import { isConversationInScope, resolveAssistantScopeSpaceIds } from "../../lib/assistantNoteScope";
+import { useWorkspaceStore } from "../../stores/workspaceStore";
 
 type FlatItem =
   { type: "header"; label: string } | { type: "conversation"; data: ConversationPreview };
@@ -17,6 +21,7 @@ interface ConversationListProps {
   onNewChat: () => void;
   onOpenSearch: () => void;
   onArchive: (id: number) => void;
+  onUnarchive: (id: number) => void;
   onDelete: (id: number) => void;
   refreshKey: number;
 }
@@ -34,7 +39,7 @@ function SkeletonRows() {
       {[0, 1, 2, 3].map((i) => (
         <div key={i} className="space-y-1.5">
           <div
-            className="h-3 rounded bg-foreground/5"
+            className="h-3 rounded bg-text-primary/5"
             style={{
               width: `${60 + i * 10}%`,
               animation: `tool-status-sweep 1.5s ease-in-out ${i * 0.15}s infinite`,
@@ -43,7 +48,7 @@ function SkeletonRows() {
             }}
           />
           <div
-            className="h-2.5 rounded bg-foreground/3"
+            className="h-2.5 rounded bg-text-primary/3"
             style={{
               width: `${80 + (i % 2) * 10}%`,
               animation: `tool-status-sweep 1.5s ease-in-out ${i * 0.15 + 0.08}s infinite`,
@@ -63,10 +68,16 @@ export default function ConversationList({
   onNewChat,
   onOpenSearch,
   onArchive,
+  onUnarchive,
   onDelete,
   refreshKey,
 }: ConversationListProps) {
   const { t } = useTranslation();
+  const listRevision = useChatTurnStore((state) => state.listRevision);
+  const accountGeneration = useChatTurnStore((state) => state.accountGeneration);
+  const activeWorkspaceId = useWorkspaceStore((state) => state.activeWorkspaceId);
+  const defaultWorkspaceId = useWorkspaceStore((state) => state.defaultWorkspaceId);
+  const requestVersion = useRef(0);
   const [conversations, setConversations] = useState<ConversationPreview[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -75,51 +86,97 @@ export default function ConversationList({
   const showSkeletonTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showSkeleton, setShowSkeleton] = useState(false);
 
+  // A refresh of a shown list stays silent: the rows, an open menu and the scroll position stay.
+  const shownGeneration = useRef<number | null>(null);
   const loadConversations = useCallback(async () => {
+    const version = ++requestVersion.current;
+    const generation = useChatTurnStore.getState().accountGeneration;
+    const current = (): boolean =>
+      version === requestVersion.current &&
+      generation === useChatTurnStore.getState().accountGeneration;
     setLoadError(false);
     try {
+      const scopeSpaceIds = await resolveAssistantScopeSpaceIds();
       const [active, archived] = await Promise.all([
-        window.electronAPI?.getAgentConversationsWithPreview?.(200, 0, false),
-        window.electronAPI?.getAgentConversationsWithPreview?.(200, 0, true),
+        window.electronAPI?.getAgentConversationsWithPreview?.(200, 0, false, scopeSpaceIds),
+        window.electronAPI?.getAgentConversationsWithPreview?.(200, 0, true, scopeSpaceIds),
       ]);
-      const toPreview = (c: {
-        id: number;
-        title: string;
-        last_message?: string;
-        created_at: string;
-        updated_at: string;
-        archived_at?: string;
-      }) => ({
+      if (!current()) return;
+      const inScope = (c: ConversationRow) => isConversationInScope(c, scopeSpaceIds);
+      const toPreview = (c: ConversationRow) => ({
         id: c.id,
         title: c.title || "Untitled",
-        preview: c.last_message,
+        preview: c.last_message ?? undefined,
         created_at: c.created_at,
         updated_at: c.updated_at,
         is_archived: !!c.archived_at,
+        is_fork: c.parent_conversation_id != null,
+        // A note that's gone entirely has no title to show; the chat reads as a plain one.
+        sourceNote:
+          c.note_id != null && c.note_title != null
+            ? { title: c.note_title, deleted: c.note_deleted_at != null }
+            : undefined,
       });
-      setConversations([...(active ?? []).map(toPreview), ...(archived ?? []).map(toPreview)]);
+      const shownArchived = (archived ?? []).filter(inScope);
+      setConversations([
+        ...(active ?? []).filter(inScope).map(toPreview),
+        ...shownArchived.map(toPreview),
+      ]);
       // The Archived toggle hides once nothing is archived; leave that view with it.
-      if (!archived?.length) setShowArchived(false);
+      if (!shownArchived.length) setShowArchived(false);
     } catch {
-      setLoadError(true);
+      if (current()) setLoadError(true);
     } finally {
-      setIsLoading(false);
-      setShowSkeleton(false);
-      if (showSkeletonTimer.current) {
-        clearTimeout(showSkeletonTimer.current);
-        showSkeletonTimer.current = null;
+      if (current()) {
+        shownGeneration.current = generation;
+        setIsLoading(false);
+        setShowSkeleton(false);
+        if (showSkeletonTimer.current) {
+          clearTimeout(showSkeletonTimer.current);
+          showSkeletonTimer.current = null;
+        }
       }
     }
   }, []);
 
   useEffect(() => {
-    setIsLoading(true);
-    showSkeletonTimer.current = setTimeout(() => setShowSkeleton(true), 150);
+    if (shownGeneration.current !== accountGeneration) {
+      setIsLoading(true);
+      showSkeletonTimer.current = setTimeout(() => setShowSkeleton(true), 150);
+    }
     loadConversations();
     return () => {
+      requestVersion.current += 1;
       if (showSkeletonTimer.current) clearTimeout(showSkeletonTimer.current);
     };
-  }, [loadConversations, refreshKey]);
+  }, [
+    loadConversations,
+    refreshKey,
+    listRevision,
+    accountGeneration,
+    activeWorkspaceId,
+    defaultWorkspaceId,
+  ]);
+
+  useEffect(() => {
+    setConversations([]);
+    setShowArchived(false);
+  }, [accountGeneration]);
+
+  useEffect(() => {
+    const refresh = () => void loadConversations();
+    const disposers = [
+      window.electronAPI?.onNoteUpdated?.(refresh),
+      window.electronAPI?.onNoteSynced?.(refresh),
+      window.electronAPI?.onNoteDeleted?.(refresh),
+      window.electronAPI?.onSpacePurged?.(refresh),
+      window.electronAPI?.onFolderDeleted?.(refresh),
+      // The rows main returns follow its account scope, which can be set with no
+      // account generation change: the first scope of a launch that restored none.
+      window.electronAPI?.onActiveAccountScopeChanged?.(refresh),
+    ];
+    return () => disposers.forEach((dispose) => dispose?.());
+  }, [loadConversations]);
 
   const filtered = useMemo(() => {
     return showArchived
@@ -133,6 +190,10 @@ export default function ConversationList({
     count: flatItems.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: (index) => (flatItems[index].type === "header" ? 28 : 52),
+    getItemKey: (index) => {
+      const item = flatItems[index];
+      return item.type === "conversation" ? `conversation:${item.data.id}` : `header:${item.label}`;
+    },
     overscan: 5,
   });
 
@@ -172,7 +233,7 @@ export default function ConversationList({
     return (
       <div className="flex flex-col h-full">
         <div className="px-2 pt-2 pb-1 flex items-center gap-1.5">
-          <h2 className="text-xs font-medium text-foreground px-1 flex-1">{t("sidebar.chat")}</h2>
+          <h2 className="text-xs font-medium text-primary px-1 flex-1">{t("sidebar.chat")}</h2>
         </div>
         <SkeletonRows />
       </div>
@@ -183,7 +244,7 @@ export default function ConversationList({
     return (
       <div className="flex flex-col h-full">
         <div className="px-2 pt-2 pb-1 flex items-center gap-1.5">
-          <h2 className="text-xs font-medium text-foreground px-1 flex-1">{t("sidebar.chat")}</h2>
+          <h2 className="text-xs font-medium text-primary px-1 flex-1">{t("sidebar.chat")}</h2>
         </div>
       </div>
     );
@@ -196,9 +257,9 @@ export default function ConversationList({
           onClick={onNewChat}
           className={cn(
             "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm",
-            "text-foreground hover:bg-foreground/5",
+            "text-primary hover:bg-text-primary/5",
             "transition-colors duration-150",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-ring/30"
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/30"
           )}
         >
           <Plus size={16} className="shrink-0" />
@@ -208,9 +269,9 @@ export default function ConversationList({
           onClick={onOpenSearch}
           className={cn(
             "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm",
-            "text-foreground hover:bg-foreground/5",
+            "text-primary hover:bg-text-primary/5",
             "transition-colors duration-150",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-ring/30"
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/30"
           )}
         >
           <Search size={16} className="shrink-0" />
@@ -221,10 +282,10 @@ export default function ConversationList({
             onClick={() => setShowArchived((v) => !v)}
             className={cn(
               "flex items-center gap-2 w-full px-2 py-1.5 rounded-md text-xs transition-colors duration-150",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-primary/30",
+              "focus:outline-none focus-visible:ring-1 focus-visible:ring-brand-solid/30",
               showArchived
-                ? "bg-primary/8 text-primary"
-                : "text-muted-foreground/80 hover:text-foreground hover:bg-foreground/5"
+                ? "bg-brand-solid/8 text-brand-solid"
+                : "text-secondary/80 hover:text-primary hover:bg-text-primary/5"
             )}
           >
             <ArchiveIcon size={14} className="shrink-0" />
@@ -273,6 +334,7 @@ export default function ConversationList({
                       isActive={item.data.id === activeConversationId}
                       onClick={() => onSelectConversation(item.data.id)}
                       onArchive={onArchive}
+                      onUnarchive={onUnarchive}
                       onDelete={onDelete}
                     />
                   )}
