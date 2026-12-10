@@ -8,6 +8,7 @@ const os = require("os");
 const debugLogger = require("./debugLogger");
 const { getUserTempDir } = require("./safeTempDir");
 const { getLinuxSessionInfo } = require("./linuxSession");
+const { splitPasteChunks, PASTE_CHUNK_MAX_PIECES } = require("./pasteChunks");
 const { getCosmicActiveAppId } = require("./cosmicToplevel");
 const { PRIVACY_SETTINGS_URL, usesAppControlPicker } = require("./macAppControl");
 const { queryPostEventAccess } = require("./settingsWindowState");
@@ -59,6 +60,10 @@ const RESTORE_DELAYS = {
   linux: 800,
   linux_kde_wayland: 1200,
 };
+
+// Between the pieces of a long paste split for a terminal (#3602). The target reads
+// the selection after the paste chord, so the next piece must not replace it sooner.
+const LINUX_PASTE_CHUNK_GAP_MS = 150;
 
 // VS Code can expose its class on Wayland without an X11 PID. In that case
 // the process-based Electron check cannot recognize its integrated terminal.
@@ -1123,14 +1128,9 @@ class ClipboardManager {
 
       // Apps paste the clipboard; terminals given Shift+Insert (niri always sends it)
       // paste the primary selection.
-      const waylandWrites = { clipboard: false, primary: false };
+      let waylandWrites = { clipboard: false, primary: false };
       if (platform === "linux") {
-        if (this._isWayland()) {
-          waylandWrites.clipboard = this._writeClipboardWayland(text, webContents);
-        } else {
-          clipboard.writeText(text);
-        }
-        waylandWrites.primary = this._writePrimarySelection(text);
+        waylandWrites = this._writeLinuxSelections(text, webContents);
       } else if (!fastPasteHoldsTranscript) {
         clipboard.writeText(text);
       }
@@ -1726,6 +1726,17 @@ class ClipboardManager {
     });
   }
 
+  // Writes the clipboard and the primary selection; true for each one wl-copy wrote.
+  _writeLinuxSelections(text, webContents) {
+    let wroteClipboard = false;
+    if (this._isWayland()) {
+      wroteClipboard = this._writeClipboardWayland(text, webContents);
+    } else {
+      clipboard.writeText(text);
+    }
+    return { clipboard: wroteClipboard, primary: this._writePrimarySelection(text) };
+  }
+
   async pasteLinux(originalClipboard, options = {}) {
     const { isWayland, xwaylandAvailable, isGnome, isKde, isWlroots, isHyprland, isCosmic } =
       getLinuxSessionInfo();
@@ -1760,12 +1771,13 @@ class ClipboardManager {
       "clipboard"
     );
 
-    const restoreClipboard = () => {
-      const delay = isKde && isWayland ? RESTORE_DELAYS.linux_kde_wayland : RESTORE_DELAYS.linux;
+    const restoreDelay =
+      isKde && isWayland ? RESTORE_DELAYS.linux_kde_wayland : RESTORE_DELAYS.linux;
+    const restoreClipboard = (expected = expectedText) => {
       if (originalClipboard != null) {
         return this._restoreClipboardAfterDelay(originalClipboard, {
-          delayMs: delay,
-          expectedText,
+          delayMs: restoreDelay,
+          expectedText: expected,
           restore: () => {
             if (isWayland && originalClipboard.type === "text") {
               this._writeClipboardWayland(originalClipboard.data, webContents);
@@ -1782,8 +1794,8 @@ class ClipboardManager {
         return this._restoreClipboardAfterDelay(
           { type: "text", data: "" },
           {
-            delayMs: delay,
-            expectedText,
+            delayMs: restoreDelay,
+            expectedText: expected,
             restore: () => this._writePrimarySelection(originalPrimary),
           }
         );
@@ -1934,6 +1946,132 @@ class ClipboardManager {
       detectedIsElectron ||
       detectedIsVSCode ||
       (isWayland && (windowSignals.length === 0 || (isCosmic && !isTerminalTarget)));
+
+    const target = {
+      isWayland,
+      xwaylandAvailable,
+      isGnome,
+      isKde,
+      isWlroots,
+      isHyprland,
+      isCosmic,
+      xdotoolExists,
+      wtypeExists,
+      ydotoolExists,
+      ydotoolDaemonRunning,
+      linuxFastPaste,
+      targetWindowId,
+      detectedWindowClass,
+      detectedWindowComm,
+      windowSignals,
+      signalsMatch,
+      detectedIsKonsole,
+      isTerminalTarget,
+      useShiftInsert,
+    };
+
+    // Terminal apps can collapse a long paste into a placeholder (#3602), so a long
+    // transcript goes in pieces to a terminal and to every target that gets the
+    // terminal-safe Shift+Insert, since those may host one. Not on GNOME without
+    // ydotoold or a portal token: the throwaway uinput device's keystrokes can be
+    // dropped there (#956), and a dropped piece would leave a hole in the text.
+    const chunks =
+      (isTerminalTarget || useShiftInsert) && typeof expectedText === "string"
+        ? splitPasteChunks(expectedText)
+        : [];
+    if (
+      chunks.length > 1 &&
+      chunks.length <= PASTE_CHUNK_MAX_PIECES &&
+      !(isGnome && !ydotoolDaemonRunning && !this._readPortalToken())
+    ) {
+      // After the last piece the clipboard gets back what it held, or the whole
+      // transcript when the user keeps it there (restoreClipboard: false).
+      const finishPieces = (lastPiece) => {
+        if (originalClipboard != null || originalPrimary != null) {
+          return restoreClipboard(lastPiece);
+        }
+        return this._restoreClipboardAfterDelay(
+          { type: "text", data: expectedText },
+          {
+            delayMs: restoreDelay,
+            expectedText: lastPiece,
+            restore: () => this._writeLinuxSelections(expectedText, webContents),
+          }
+        );
+      };
+      return this._pasteLinuxInChunks(chunks, target, finishPieces, options);
+    }
+    return this._sendLinuxPasteChord(target, restoreClipboard, options);
+  }
+
+  // Pastes each piece with the chord pasteLinux chose for its target; finishPieces
+  // runs once, after the last piece. A piece that fails leaves the text the target
+  // hasn't received on the clipboard and rethrows without a retry, so nothing is
+  // pasted twice: before the first piece lands, that is the whole transcript.
+  async _pasteLinuxInChunks(chunks, target, finishPieces, options = {}) {
+    const { requiresWlCopy } = getLinuxSessionInfo();
+    const startTime = Date.now();
+    let result;
+    for (let index = 0; index < chunks.length; index++) {
+      const chunk = chunks[index];
+      const isLast = index === chunks.length - 1;
+      try {
+        if (index > 0) {
+          await new Promise((resolve) => setTimeout(resolve, LINUX_PASTE_CHUNK_GAP_MS));
+          if (options.isCancelled?.()) throw pasteCancelledError();
+        }
+        const written = this._writeLinuxSelections(chunk, options.webContents);
+        if (requiresWlCopy && !(written.clipboard && written.primary)) {
+          throw new Error("wl-copy could not write a paste piece");
+        }
+        result = await this._sendLinuxPasteChord(
+          target,
+          isLast ? () => finishPieces(chunk) : () => Promise.resolve(),
+          options
+        );
+      } catch (error) {
+        this._writeLinuxSelections(chunks.slice(index).join(""), options.webContents);
+        debugLogger.warn(
+          "Chunked paste stopped, the rest is on the clipboard",
+          { piece: index + 1, pieces: chunks.length, error: error?.message },
+          "clipboard"
+        );
+        throw error;
+      }
+    }
+    debugLogger.info(
+      "Chunked paste complete",
+      { pieces: chunks.length, method: result?.method, elapsedMs: Date.now() - startTime },
+      "clipboard"
+    );
+    return result;
+  }
+
+  // Sends the paste chord through the first tool that works. Called once per piece
+  // when a long paste is split.
+  async _sendLinuxPasteChord(target, restoreClipboard, options = {}) {
+    const {
+      isWayland,
+      xwaylandAvailable,
+      isGnome,
+      isKde,
+      isWlroots,
+      isHyprland,
+      isCosmic,
+      xdotoolExists,
+      wtypeExists,
+      ydotoolExists,
+      ydotoolDaemonRunning,
+      linuxFastPaste,
+      targetWindowId,
+      detectedWindowClass,
+      detectedWindowComm,
+      windowSignals,
+      signalsMatch,
+      detectedIsKonsole,
+      isTerminalTarget,
+      useShiftInsert,
+    } = target;
     const hyprlandShortcut = useShiftInsert
       ? { modifiers: "SHIFT", key: "Insert" }
       : isTerminalTarget
