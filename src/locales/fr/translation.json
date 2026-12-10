@@ -60,32 +60,6 @@
         "description": "L’entrée de l’interface audio sur laquelle votre microphone est branché. Choisissez Entrée 2 si l’enregistrement de notes n’entend rien d’un microphone branché sur la deuxième entrée.",
         "input1": "Entrée 1",
         "input2": "Entrée 2"
-      },
-      "voiceProfiles": {
-        "title": "Voix reconnues",
-        "description": "Voix apprises lorsque vous nommez les intervenants. Aucun audio n’est conservé.",
-        "loading": "Chargement des voix reconnues…",
-        "loadError": "Impossible de charger les voix reconnues.",
-        "actionError": "Impossible de mettre à jour le profil vocal.",
-        "retry": "Réessayer",
-        "empty": "Aucune voix reconnue pour le moment. Nommez les intervenants dans une transcription pour les reconnaître automatiquement.",
-        "namePlaceholder": "Nom affiché",
-        "emailPlaceholder": "E-mail (facultatif)",
-        "samples_one": "{{count}} réunion",
-        "samples_other": "{{count}} réunions",
-        "updated": "Mis à jour le {{date}}",
-        "confirmDelete": "Supprimer",
-        "editAria": "Modifier {{name}}",
-        "editTooltip": "Modifier le nom ou l’e-mail",
-        "mergeAria": "Fusionner {{name}} avec une autre voix",
-        "mergeTooltip": "Fusionner avec une autre voix",
-        "mergeInto": "Fusionner {{name}} dans…",
-        "deleteAria": "Supprimer {{name}}",
-        "deleteTooltip": "Supprimer le profil vocal",
-        "confirmMerge": "Fusionner",
-        "confirmMergePrompt": "Fusionner avec {{name}} ?",
-        "emailMergeWarning": "Cette adresse e-mail appartient à {{name}}. L’enregistrement fusionnera ces voix.",
-        "mergeAndSave": "Fusionner et enregistrer"
       }
     }
   },

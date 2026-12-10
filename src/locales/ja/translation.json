@@ -60,32 +60,6 @@
         "description": "オーディオインターフェースでマイクを接続している入力です。2番目の入力に接続したマイクの音をノート録音が拾わない場合は、入力 2 を選んでください。",
         "input1": "入力 1",
         "input2": "入力 2"
-      },
-      "voiceProfiles": {
-        "title": "認識済みの声",
-        "description": "話者にラベルを付けると自動学習されます。音声データは保存されません。",
-        "loading": "認識済みの声を読み込み中…",
-        "loadError": "認識済みの声を読み込めませんでした。",
-        "actionError": "音声プロフィールを更新できませんでした。",
-        "retry": "再試行",
-        "empty": "まだ認識済みの声はありません。会議の文字起こしで話者に名前を付けると自動で識別されるようになります。",
-        "namePlaceholder": "表示名",
-        "emailPlaceholder": "メールアドレス（任意）",
-        "samples_one": "{{count}} 件の会議",
-        "samples_other": "{{count}} 件の会議",
-        "updated": "更新: {{date}}",
-        "confirmDelete": "削除",
-        "editAria": "{{name}} を編集",
-        "editTooltip": "名前やメールアドレスを編集",
-        "mergeAria": "{{name}} を別の声と統合",
-        "mergeTooltip": "別の声と統合",
-        "mergeInto": "{{name}} の統合先…",
-        "deleteAria": "{{name}} を削除",
-        "deleteTooltip": "音声プロフィールを削除",
-        "confirmMerge": "統合",
-        "confirmMergePrompt": "{{name}} に統合しますか？",
-        "emailMergeWarning": "このメールアドレスは {{name}} に登録されています。保存するとこれらの声が統合されます。",
-        "mergeAndSave": "統合して保存"
       }
     }
   },

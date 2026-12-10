@@ -60,32 +60,6 @@
         "description": "Der Eingang des Audio-Interfaces, an dem Ihr Mikrofon angeschlossen ist. Wählen Sie Eingang 2, wenn die Notizaufnahme von einem Mikrofon am zweiten Eingang nichts hört.",
         "input1": "Eingang 1",
         "input2": "Eingang 2"
-      },
-      "voiceProfiles": {
-        "title": "Erkannte Stimmen",
-        "description": "Stimmen, die beim Benennen von Sprechern gelernt werden. Es wird kein Audio gespeichert.",
-        "loading": "Erkannte Stimmen werden geladen…",
-        "loadError": "Erkannte Stimmen konnten nicht geladen werden.",
-        "actionError": "Stimmprofil konnte nicht aktualisiert werden.",
-        "retry": "Erneut versuchen",
-        "empty": "Noch keine erkannten Stimmen. Benenne Sprecher in einem Meeting-Transkript, um sie automatisch wiederzuerkennen.",
-        "namePlaceholder": "Anzeigename",
-        "emailPlaceholder": "E-Mail (optional)",
-        "samples_one": "{{count}} Meeting",
-        "samples_other": "{{count}} Meetings",
-        "updated": "Aktualisiert {{date}}",
-        "confirmDelete": "Löschen",
-        "editAria": "{{name}} bearbeiten",
-        "editTooltip": "Name oder E-Mail bearbeiten",
-        "mergeAria": "{{name}} mit anderer Stimme zusammenführen",
-        "mergeTooltip": "Mit anderer Stimme zusammenführen",
-        "mergeInto": "{{name}} zusammenführen mit…",
-        "deleteAria": "{{name}} löschen",
-        "deleteTooltip": "Stimmprofil löschen",
-        "confirmMerge": "Zusammenführen",
-        "confirmMergePrompt": "Mit {{name}} zusammenführen?",
-        "emailMergeWarning": "Diese E-Mail gehört zu {{name}}. Beim Speichern werden diese Stimmen zusammengeführt.",
-        "mergeAndSave": "Zusammenführen & speichern"
       }
     }
   },

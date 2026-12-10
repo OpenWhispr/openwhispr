@@ -60,32 +60,6 @@
         "description": "The input your microphone is plugged into on an audio interface. Pick Input 2 if Note Recording hears nothing from a mic on the interface's second input.",
         "input1": "Input 1",
         "input2": "Input 2"
-      },
-      "voiceProfiles": {
-        "title": "Recognized voices",
-        "description": "Voices learned when you label speakers. No audio is stored.",
-        "loading": "Loading recognized voices…",
-        "loadError": "Couldn’t load recognized voices.",
-        "actionError": "Couldn’t update voice profile.",
-        "retry": "Retry",
-        "empty": "No recognized voices yet. Label speakers in a meeting transcript to recognize them automatically.",
-        "namePlaceholder": "Display name",
-        "emailPlaceholder": "Email (optional)",
-        "samples_one": "{{count}} meeting",
-        "samples_other": "{{count}} meetings",
-        "updated": "Updated {{date}}",
-        "confirmDelete": "Delete",
-        "editAria": "Edit {{name}}",
-        "editTooltip": "Edit name or email",
-        "mergeAria": "Merge {{name}} with another voice",
-        "mergeTooltip": "Merge with another voice",
-        "mergeInto": "Merge {{name}} into…",
-        "deleteAria": "Delete {{name}}",
-        "deleteTooltip": "Delete voice profile",
-        "confirmMerge": "Merge",
-        "confirmMergePrompt": "Merge into {{name}}?",
-        "emailMergeWarning": "This email belongs to {{name}}. Saving will merge these voices.",
-        "mergeAndSave": "Merge & save"
       }
     }
   },

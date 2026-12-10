@@ -60,32 +60,6 @@
         "description": "A entrada da interface de áudio onde seu microfone está conectado. Escolha Entrada 2 se a Gravação de notas não ouvir nada de um microfone na segunda entrada.",
         "input1": "Entrada 1",
         "input2": "Entrada 2"
-      },
-      "voiceProfiles": {
-        "title": "Vozes reconhecidas",
-        "description": "Vozes aprendidas quando você nomeia participantes. Nenhum áudio é armazenado.",
-        "loading": "Carregando vozes reconhecidas…",
-        "loadError": "Não foi possível carregar as vozes reconhecidas.",
-        "actionError": "Não foi possível atualizar o perfil de voz.",
-        "retry": "Tentar novamente",
-        "empty": "Nenhuma voz reconhecida ainda. Nomeie os participantes na transcrição de uma reunião para reconhecê-los automaticamente.",
-        "namePlaceholder": "Nome de exibição",
-        "emailPlaceholder": "E-mail (opcional)",
-        "samples_one": "{{count}} reunião",
-        "samples_other": "{{count}} reuniões",
-        "updated": "Atualizado em {{date}}",
-        "confirmDelete": "Excluir",
-        "editAria": "Editar {{name}}",
-        "editTooltip": "Editar nome ou e-mail",
-        "mergeAria": "Mesclar {{name}} com outra voz",
-        "mergeTooltip": "Mesclar com outra voz",
-        "mergeInto": "Mesclar {{name}} em…",
-        "deleteAria": "Excluir {{name}}",
-        "deleteTooltip": "Excluir perfil de voz",
-        "confirmMerge": "Mesclar",
-        "confirmMergePrompt": "Mesclar com {{name}}?",
-        "emailMergeWarning": "Este e-mail pertence a {{name}}. Salvar irá mesclar estas vozes.",
-        "mergeAndSave": "Mesclar e salvar"
       }
     }
   },
