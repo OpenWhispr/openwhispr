@@ -184,9 +184,19 @@ const mergeSpeakerFields = (
   return normalizeTranscriptSegment(merged);
 };
 
+export type IncomingDiarizedSegment = TranscriptSegment & {
+  splitGroupId?: string;
+  splitParentText?: string;
+};
+
+const stripTransientSplitFields = (segment: IncomingDiarizedSegment): TranscriptSegment => {
+  const { splitGroupId: _splitGroupId, splitParentText: _splitParentText, ...rest } = segment;
+  return rest;
+};
+
 export const mergeTranscriptSegments = (
   existingSegments: TranscriptSegment[],
-  incomingSegments: TranscriptSegment[],
+  incomingSegments: IncomingDiarizedSegment[],
   splitLiveSpeakers?: SplitLiveSpeakers,
   reconciledLiveSpeakerIds?: Record<string, string>
 ) => {
@@ -205,10 +215,70 @@ export const mergeTranscriptSegments = (
   });
 
   const usedIndexes = new Set<number>();
-  const enrichedByIndex = new Map<number, TranscriptSegment>();
+  const enrichedByIndex = new Map<number, TranscriptSegment[]>();
   const unmatchedIncoming: TranscriptSegment[] = [];
 
-  incomingSegments.forEach((segment) => {
+  for (let i = 0; i < incomingSegments.length;) {
+    const first = incomingSegments[i];
+    if (first.splitGroupId) {
+      const groupId = first.splitGroupId;
+      const group: IncomingDiarizedSegment[] = [];
+      while (i < incomingSegments.length && incomingSegments[i].splitGroupId === groupId) {
+        group.push(incomingSegments[i]);
+        i += 1;
+      }
+
+      let matchIndex = existingById.get(groupId);
+      if (matchIndex !== undefined && usedIndexes.has(matchIndex)) matchIndex = undefined;
+
+      if (matchIndex === undefined && first.splitParentText) {
+        const parentNorm = normalizeText(first.splitParentText);
+        const exactIdx = existingSegments.findIndex(
+          (candidate, existingIndex) =>
+            !usedIndexes.has(existingIndex) &&
+            candidate.source === first.source &&
+            (candidate.text === first.splitParentText ||
+              normalizeText(candidate.text) === parentNorm)
+        );
+        if (exactIdx >= 0) matchIndex = exactIdx;
+      }
+
+      if (matchIndex !== undefined) {
+        usedIndexes.add(matchIndex);
+        const existing = existingSegments[matchIndex];
+        if (isTranscriptSpeakerLocked(existing)) {
+          // Never shatter a row the user already manually locked during recording.
+          enrichedByIndex.set(matchIndex, [normalizeTranscriptSegment(existing)]);
+        } else {
+          const splitRows = group.map((part, partIdx) => {
+            const clean = stripTransientSplitFields(part);
+            return normalizeTranscriptSegment({
+              ...clean,
+              id: partIdx === 0 ? existing.id : crypto.randomUUID(),
+              ...(existing.recorderName ? { recorderName: existing.recorderName } : {}),
+              ...(existing.recordingStartTimestamp != null
+                ? { recordingStartTimestamp: existing.recordingStartTimestamp }
+                : {}),
+            });
+          });
+          enrichedByIndex.set(matchIndex, splitRows);
+        }
+      } else {
+        for (const part of group) {
+          unmatchedIncoming.push(
+            normalizeTranscriptSegment({
+              ...stripTransientSplitFields(part),
+              id: crypto.randomUUID(),
+            })
+          );
+        }
+      }
+      continue;
+    }
+
+    const segment = stripTransientSplitFields(first);
+    i += 1;
+
     const findUnused = (candidates?: number[]) =>
       candidates?.find((candidateIndex) => !usedIndexes.has(candidateIndex));
 
@@ -231,20 +301,19 @@ export const mergeTranscriptSegments = (
 
     if (matchIndex !== undefined) {
       usedIndexes.add(matchIndex);
-      enrichedByIndex.set(
-        matchIndex,
+      enrichedByIndex.set(matchIndex, [
         mergeSpeakerFields(
           existingSegments[matchIndex],
           segment,
           splitLiveSpeakers,
           reconciledLiveSpeakerIds
-        )
-      );
+        ),
+      ]);
     } else {
       // Provider row numbers start again in each recording of a resumed note.
       unmatchedIncoming.push(normalizeTranscriptSegment({ ...segment, id: crypto.randomUUID() }));
     }
-  });
+  }
 
   // Stopping drains the mic and system sockets independently. A late final
   // can precede an already saved row. Only compare rows from this session:
@@ -256,18 +325,16 @@ export const mergeTranscriptSegments = (
   let next = 0;
   let remainingMatches = enrichedByIndex.size;
   for (const [index, existing] of existingSegments.entries()) {
-    const enriched = enrichedByIndex.get(index);
-    if (!enriched) {
+    const enrichedList = enrichedByIndex.get(index);
+    if (!enrichedList || enrichedList.length === 0) {
       merged.push(normalizeTranscriptSegment(existing));
       continue;
     }
-    while (
-      next < late.length &&
-      (late[next].timestamp ?? Infinity) < (enriched.timestamp ?? -Infinity)
-    ) {
+    const firstTimestamp = enrichedList[0].timestamp ?? -Infinity;
+    while (next < late.length && (late[next].timestamp ?? Infinity) < firstTimestamp) {
       merged.push(late[next++]);
     }
-    merged.push(enriched);
+    merged.push(...enrichedList);
     if (--remainingMatches === 0) {
       merged.push(...late.slice(next));
       next = late.length;

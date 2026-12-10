@@ -1,5 +1,9 @@
 import type { TranscriptSegment } from "../stores/meetingRecordingStore";
-import { mergeTranscriptSegments, type SplitLiveSpeakers } from "./transcriptSpeakerState";
+import {
+  mergeTranscriptSegments,
+  type IncomingDiarizedSegment,
+  type SplitLiveSpeakers,
+} from "./transcriptSpeakerState";
 
 // Routing rules for meeting-diarization-complete events (issue #1495): a result
 // must be persisted to the note that owns the recording session, never to
@@ -97,7 +101,7 @@ export function mergeSessionDiarization(params: {
   seedLength: number;
   sessionEnd?: number;
   fallbackTranscript?: string;
-  segments: Array<Omit<TranscriptSegment, "id"> & { id?: string }>;
+  segments: Array<Omit<IncomingDiarizedSegment, "id"> & { id?: string }>;
   removedSegments?: RemovedTranscriptSegment[];
   splitLiveSpeakers?: SplitLiveSpeakers;
   reconciledLiveSpeakerIds?: Record<string, string>;

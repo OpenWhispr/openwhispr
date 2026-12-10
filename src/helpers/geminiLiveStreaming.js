@@ -3,6 +3,7 @@ const debugLogger = require("./debugLogger");
 const { computePcm16Rms } = require("../utils/audioUtils");
 const { createMeetingCaptureClock } = require("./meetingCaptureClock");
 const { PcmResampler } = require("./pcmResampler.js");
+const { splitIntoSentenceSpans } = require("./diarizationTurnSplit");
 const { getRegistryData } = require("../models/registryData.js");
 const {
   closedBeforeReady,
@@ -188,6 +189,7 @@ class GeminiLiveStreaming {
     this._sessionMaxMs = SESSION_ROTATE_AGE_MS;
     this._turnSpeechStartAt = null;
     this._turnSpeechEndAt = null;
+    this._turnSentenceAnchors = [];
     this.captureClock = null;
     this._resampler = null;
     this._audioStreamEndSentAt = null;
@@ -364,6 +366,7 @@ class GeminiLiveStreaming {
     this._sessionExpired = false;
     this._turnSpeechStartAt = null;
     this._turnSpeechEndAt = null;
+    this._turnSentenceAnchors = [];
     this._turnSpeechStartStale = false;
     this._consecutiveSilentAudioMs = 0;
     this._audioStreamEndSentAt = null;
@@ -446,6 +449,24 @@ class GeminiLiveStreaming {
     return this.streamLabel ? { stream: this.streamLabel, ...extra } : extra;
   }
 
+  _recordPartialSentenceAnchors(openText) {
+    if (!this.meetingMode || !openText) return;
+    const spans = splitIntoSentenceSpans(openText);
+    if (spans.length < 2) return;
+    const nowAt = this._turnSpeechEndAt ?? this._now();
+    // Only stamp completed sentences (every span before the still-growing tail).
+    for (let idx = this._turnSentenceAnchors.length; idx < spans.length - 1; idx += 1) {
+      this._turnSentenceAnchors.push({ charEnd: spans[idx].end, atMs: nowAt });
+    }
+  }
+
+  _consumeTurnSentenceTimings() {
+    if (!this._turnSentenceAnchors.length) return null;
+    const snapshot = this._turnSentenceAnchors.slice();
+    this._turnSentenceAnchors = [];
+    return snapshot;
+  }
+
   _emitOpenTurnTail() {
     if (!this.meetingMode) return;
     const openTail = this._openTurnText();
@@ -456,13 +477,19 @@ class GeminiLiveStreaming {
       this._turnSpeechEndAt !== null && this._turnSpeechEndAt > timestamp
         ? this._turnSpeechEndAt
         : null;
+    const sentenceTimings = this._consumeTurnSentenceTimings();
     this._turnSpeechStartAt = null;
     this._turnSpeechEndAt = null;
     this.completedSegments.push(openTail);
     if (this.completedSegments.length > MAX_MEETING_COMPLETED_SEGMENTS) {
       this.completedSegments = this.completedSegments.slice(-MAX_MEETING_COMPLETED_SEGMENTS);
     }
-    this.onFinalTranscript?.(openTail, timestamp, endTimestamp);
+    this.onFinalTranscript?.(
+      openTail,
+      timestamp,
+      endTimestamp,
+      sentenceTimings ? { sentenceTimings } : null
+    );
   }
 
   _openSocket(options) {
@@ -575,7 +602,10 @@ class GeminiLiveStreaming {
         this._partialWaitResolve = null;
         if (this.meetingMode) {
           const openText = this._openTurnText();
-          if (openText) this.onPartialTranscript?.(openText);
+          if (openText) {
+            this._recordPartialSentenceAnchors(openText);
+            this.onPartialTranscript?.(openText);
+          }
         } else {
           this.onPartialTranscript?.(partial);
         }
@@ -616,6 +646,7 @@ class GeminiLiveStreaming {
           mappedEnd !== null ? mappedEnd : this.meetingMode ? this._turnSpeechEndAt : null;
         const finalEndTimestamp =
           rawEndTimestamp !== null && rawEndTimestamp > finalTimestamp ? rawEndTimestamp : null;
+        const sentenceTimings = this.meetingMode ? this._consumeTurnSentenceTimings() : null;
         this._turnSpeechStartAt = null;
         this._turnSpeechEndAt = null;
         this.completedSegments.push(final);
@@ -626,7 +657,12 @@ class GeminiLiveStreaming {
         this._partialWaitResolve?.(true);
         this._partialWaitResolve = null;
         if (this.meetingMode) {
-          this.onFinalTranscript?.(final, finalTimestamp, finalEndTimestamp);
+          this.onFinalTranscript?.(
+            final,
+            finalTimestamp,
+            finalEndTimestamp,
+            sentenceTimings ? { sentenceTimings } : null
+          );
           debugLogger.debug(
             "Gemini Live turn completed",
             this._logContext({
@@ -688,6 +724,7 @@ class GeminiLiveStreaming {
         this._reopenedLoudFrames = 0;
         this._turnSpeechStartAt = null;
         this._turnSpeechEndAt = null;
+        this._turnSentenceAnchors = [];
         this._resolveTurnEnd();
       }
     } catch (err) {

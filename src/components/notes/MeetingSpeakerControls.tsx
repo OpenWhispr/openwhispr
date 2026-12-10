@@ -508,14 +508,10 @@ export function SpeakerPicker({
   );
 }
 
-const sliceCodePointsStart = (value: string, count: number) =>
-  Array.from(value).slice(0, count).join("");
-
-const sliceCodePointsEnd = (value: string, count: number) =>
-  Array.from(value).slice(-count).join("");
-
-export interface SplitTurnPopoverProps {
+export interface InlineSplitTurnProps {
+  text: string;
   currentSpeakerLabel: string;
+  selfSide: boolean;
   splitPoints: SentenceSplitPoint[];
   rosterEntries: MeetingSpeakerRosterEntry[];
   currentSpeakerId?: string;
@@ -535,15 +531,17 @@ export interface SplitTurnPopoverProps {
   t: (key: string, opts?: Record<string, unknown>) => string;
 }
 
-export function SplitTurnPopoverContent({
+export function InlineSplitTurnEditor({
+  text,
   currentSpeakerLabel,
+  selfSide,
   splitPoints,
   rosterEntries,
   currentSpeakerId,
   onConfirmSplit,
   onCancel,
   t,
-}: SplitTurnPopoverProps) {
+}: InlineSplitTurnProps) {
   const [selectedPointIdx, setSelectedPointIdx] = useState(0);
   const candidateSpeakers = rosterEntries.filter(
     (entry) =>
@@ -561,6 +559,22 @@ export function SplitTurnPopoverContent({
   const resolvedSecondName = chosenEntry ? chosenEntry.displayName : customName.trim();
   const canConfirm = Boolean(activePoint && resolvedSecondName);
 
+  const trimmed = text.trim();
+  const sentences: Array<{ text: string; splitIdx: number | null }> = [];
+  let cursor = 0;
+  for (let i = 0; i < splitPoints.length; i += 1) {
+    const end = splitPoints[i].index;
+    sentences.push({
+      text: trimmed.slice(cursor, end).trim(),
+      splitIdx: i === 0 ? null : i - 1,
+    });
+    cursor = end;
+  }
+  sentences.push({
+    text: trimmed.slice(cursor).trim(),
+    splitIdx: splitPoints.length - 1,
+  });
+
   const handleConfirm = () => {
     if (!activePoint || !resolvedSecondName) return;
     onConfirmSplit(activePoint.index, {
@@ -576,115 +590,145 @@ export function SplitTurnPopoverContent({
   };
 
   return (
-    <div className="p-2.5 space-y-2.5">
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-primary">
-          {t("notes.speaker.splitTurnTitle")}
-        </span>
-        <button
-          type="button"
-          onClick={onCancel}
-          aria-label={t("notes.speaker.cancel")}
-          className="p-0.5 rounded text-secondary hover:text-primary hover:bg-text-primary/5 active:scale-95 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
-        >
-          <X size={12} />
-        </button>
-      </div>
-
-      {splitPoints.length > 1 && (
-        <div className="space-y-1">
-          <div className="text-[10px] font-medium uppercase tracking-wide text-secondary/75">
-            {t("notes.speaker.splitPointLabel")}
-          </div>
-          <div className="max-h-28 overflow-y-auto space-y-1">
-            {splitPoints.map((pt, idx) => (
-              <button
-                type="button"
-                key={pt.index}
-                onClick={() => setSelectedPointIdx(idx)}
-                className={cn(
-                  "w-full text-start px-2 py-1 rounded-md border text-[11px] transition-colors cursor-pointer outline-none active:scale-[0.99] focus-visible:ring-1 focus-visible:ring-focus",
-                  idx === selectedPointIdx
-                    ? "border-brand-solid/60 bg-brand-solid/8 text-primary"
-                    : "border-default/60 bg-surface-primary/50 text-secondary hover:text-primary hover:border-hover"
+    <div
+      className="space-y-2"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onCancel();
+        }
+      }}
+    >
+      <div
+        className={cn(
+          "px-3 py-2 text-[13px] leading-relaxed rounded-lg border transition-colors",
+          selfSide
+            ? "bg-brand-solid/90 text-on-solid border-brand-solid"
+            : "bg-surface-primary border-brand-solid/50 text-primary"
+        )}
+      >
+        <p dir="auto" className="select-none">
+          {sentences.map((sentence, idx) => {
+            const isSecondHalf = idx > selectedPointIdx;
+            const isActiveCut = idx === selectedPointIdx + 1;
+            const clickableSplitIdx = sentence.splitIdx;
+            return (
+              <span key={idx}>
+                {idx > 0 && clickableSplitIdx !== null && (
+                  <>
+                    {" "}
+                    {isActiveCut ? (
+                      <span
+                        className={cn(
+                          "inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium align-middle",
+                          selfSide
+                            ? "bg-surface-primary text-primary shadow-xs"
+                            : "bg-brand-solid text-on-solid"
+                        )}
+                      >
+                        <GitFork size={9} aria-hidden="true" />
+                        <span dir="auto">
+                          {resolvedSecondName || t("notes.speaker.splitSecondSpeaker")}
+                        </span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPointIdx(clickableSplitIdx)}
+                        aria-label={t("notes.speaker.splitPointLabel")}
+                        className={cn(
+                          "inline-flex items-center justify-center align-middle w-3.5 h-4 mx-0.5 rounded-sm text-[10px] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus",
+                          selfSide
+                            ? "text-on-solid/45 hover:text-on-solid hover:bg-on-solid/20"
+                            : "text-secondary/50 hover:text-brand-solid hover:bg-brand-solid/15"
+                        )}
+                      >
+                        |
+                      </button>
+                    )}{" "}
+                  </>
                 )}
-              >
-                <span dir="auto" className="block line-clamp-1">
-                  …{sliceCodePointsEnd(pt.before, 32)}
-                </span>
-                <span dir="auto" className="block text-[10px] text-secondary/80 line-clamp-1">
-                  ↳ {sliceCodePointsStart(pt.after, 40)}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {activePoint && (
-        <div className="rounded-md border border-default/60 bg-surface-secondary/40 p-2 space-y-1.5 text-[11px]">
-          <div>
-            <span className="text-[10px] font-medium text-secondary">{currentSpeakerLabel}</span>
-            <p dir="auto" className="text-primary/85 line-clamp-2 leading-snug">
-              {activePoint.before}
-            </p>
-          </div>
-          <div className="border-t border-dashed border-default/70 pt-1.5">
-            <span className="inline-flex items-center text-[10px] font-medium text-brand-solid">
-              <span dir="auto">{resolvedSecondName || t("notes.speaker.splitSecondSpeaker")}</span>
-              {chosenEntry?.isSuggested && !chosenEntry.isMapped && (
-                <span aria-hidden="true" className="text-amber font-semibold">
-                  ?
-                </span>
-              )}
-            </span>
-            <p dir="auto" className="text-primary line-clamp-2 leading-snug">
-              {activePoint.after}
-            </p>
-          </div>
-        </div>
-      )}
-
-      <div className="space-y-1">
-        <div className="text-[10px] font-medium uppercase tracking-wide text-secondary/75">
-          {t("notes.speaker.splitAssignSecondTo")}
-        </div>
-        {candidateSpeakers.length > 0 && (
-          <div className="flex flex-wrap gap-1">
-            {candidateSpeakers.map((entry) => (
-              <button
-                type="button"
-                key={entry.key}
-                onClick={() => setSelectedSpeakerKey(entry.key)}
-                className={cn(
-                  "px-2 py-0.5 rounded-md border text-[11px] transition-colors cursor-pointer outline-none active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-focus",
-                  selectedSpeakerKey === entry.key
-                    ? "border-brand-solid/60 bg-brand-solid/10 text-primary font-medium"
-                    : "border-default/70 bg-surface-primary/60 text-secondary hover:text-primary hover:border-hover"
-                )}
-              >
-                <span dir="auto">{entry.displayName}</span>
-                {entry.isSuggested && !entry.isMapped && (
-                  <span aria-hidden="true" className="text-amber font-semibold">
-                    ?
+                {clickableSplitIdx !== null ? (
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setSelectedPointIdx(clickableSplitIdx)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelectedPointIdx(clickableSplitIdx);
+                      }
+                    }}
+                    className={cn(
+                      "rounded-sm px-0.5 -mx-0.5 cursor-pointer transition-colors outline-none focus-visible:ring-1 focus-visible:ring-focus",
+                      isSecondHalf
+                        ? selfSide
+                          ? "bg-surface-primary/20 text-on-solid"
+                          : "bg-brand-solid/12 text-primary"
+                        : selfSide
+                          ? "hover:bg-on-solid/10"
+                          : "hover:bg-text-primary/5"
+                    )}
+                  >
+                    {sentence.text}
+                  </span>
+                ) : (
+                  <span className={selfSide ? "opacity-90" : "text-primary/85"}>
+                    {sentence.text}
                   </span>
                 )}
-              </button>
-            ))}
+              </span>
+            );
+          })}
+        </p>
+      </div>
+
+      <div className="rounded-lg border border-default/70 bg-surface-primary/95 p-2 space-y-2 shadow-sm">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-medium text-secondary">
+            {t("notes.speaker.splitAssignSecondTo")}:
+          </span>
+          {candidateSpeakers.map((entry) => (
             <button
               type="button"
-              onClick={() => setSelectedSpeakerKey("__custom__")}
+              key={entry.key}
+              onClick={() => setSelectedSpeakerKey(entry.key)}
               className={cn(
-                "px-2 py-0.5 rounded-md border text-[11px] transition-colors cursor-pointer outline-none active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-focus",
-                selectedSpeakerKey === "__custom__"
+                "inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] transition-colors cursor-pointer outline-none active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-focus",
+                selectedSpeakerKey === entry.key
                   ? "border-brand-solid/60 bg-brand-solid/10 text-primary font-medium"
                   : "border-default/70 bg-surface-primary/60 text-secondary hover:text-primary hover:border-hover"
               )}
             >
-              {t("notes.speaker.splitOtherSpeaker")}
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "w-1.5 h-1.5 rounded-full shrink-0",
+                  entry.isSelf ? "bg-brand-solid" : SPEAKER_DOT_COLORS[entry.colorIdx]
+                )}
+              />
+              <span dir="auto">{entry.displayName}</span>
+              {entry.isSuggested && !entry.isMapped && (
+                <span aria-hidden="true" className="text-amber font-semibold">
+                  ?
+                </span>
+              )}
             </button>
-          </div>
-        )}
+          ))}
+          <button
+            type="button"
+            onClick={() => setSelectedSpeakerKey("__custom__")}
+            className={cn(
+              "px-2 py-0.5 rounded-md border text-[11px] transition-colors cursor-pointer outline-none active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-focus",
+              selectedSpeakerKey === "__custom__"
+                ? "border-brand-solid/60 bg-brand-solid/10 text-primary font-medium"
+                : "border-default/70 bg-surface-primary/60 text-secondary hover:text-primary hover:border-hover"
+            )}
+          >
+            {t("notes.speaker.splitOtherSpeaker")}
+          </button>
+        </div>
+
         {(selectedSpeakerKey === "__custom__" || candidateSpeakers.length === 0) && (
           <input
             dir="auto"
@@ -703,28 +747,28 @@ export function SplitTurnPopoverContent({
             autoFocus
           />
         )}
-      </div>
 
-      <div className="flex justify-end gap-1 pt-0.5">
-        <button
-          type="button"
-          onClick={onCancel}
-          className="px-2 py-1 rounded-md text-[11px] text-secondary hover:text-primary hover:bg-text-primary/5 active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
-        >
-          {t("notes.speaker.cancel")}
-        </button>
-        <button
-          type="button"
-          onClick={handleConfirm}
-          disabled={!canConfirm}
-          className={cn(
-            "px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus",
-            "bg-brand-solid text-on-solid hover:bg-brand-solid/90 active:scale-[0.98]",
-            "disabled:bg-surface-secondary disabled:text-secondary/45 disabled:pointer-events-none"
-          )}
-        >
-          {t("notes.speaker.splitConfirm")}
-        </button>
+        <div className="flex justify-end gap-1">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="px-2 py-1 rounded-md text-[11px] text-secondary hover:text-primary hover:bg-text-primary/5 active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+          >
+            {t("notes.speaker.cancel")}
+          </button>
+          <button
+            type="button"
+            onClick={handleConfirm}
+            disabled={!canConfirm}
+            className={cn(
+              "px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus",
+              "bg-brand-solid text-on-solid hover:bg-brand-solid/90 active:scale-[0.98]",
+              "disabled:bg-surface-secondary disabled:text-secondary/45 disabled:pointer-events-none"
+            )}
+          >
+            {t("notes.speaker.splitConfirm")}
+          </button>
+        </div>
       </div>
     </div>
   );

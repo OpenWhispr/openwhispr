@@ -30,9 +30,9 @@ import {
   type SpeakerMergeTarget,
 } from "../../utils/speakerRoster";
 import {
+  InlineSplitTurnEditor,
   MeetingSpeakerRosterBar,
   SpeakerPicker,
-  SplitTurnPopoverContent,
   type SpeakerProfileLite,
 } from "./MeetingSpeakerControls";
 
@@ -796,39 +796,25 @@ const SegmentRow = memo(function SegmentRow({
   }, [canAddContact, contactOpen]);
 
   const splitTrigger = canSplit && (
-    <Popover open={isSplitOpen} onOpenChange={setSplitOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className={cn(
-            "inline-flex items-center gap-0.5 mb-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-medium outline-none cursor-pointer",
-            "text-secondary/75 hover:text-primary hover:bg-text-primary/5 active:scale-[0.98]",
-            "transition-opacity duration-150 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-focus",
-            keepLabelVisible
-              ? "opacity-100"
-              : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-          )}
-          title={t("notes.speaker.splitTurnAction")}
-        >
-          <GitFork size={10} />
-          <span>{t("notes.speaker.splitShort")}</span>
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align={selfSide ? "start" : "end"} className="w-72 p-0">
-        <SplitTurnPopoverContent
-          currentSpeakerLabel={currentDisplayLabel}
-          splitPoints={splitPoints}
-          rosterEntries={rosterEntries ?? []}
-          currentSpeakerId={segment.speaker}
-          onConfirmSplit={(splitIndex, secondSpeaker) => {
-            onSplitSegment?.(segment.id, splitIndex, secondSpeaker);
-            setSplitOpen(false);
-          }}
-          onCancel={() => setSplitOpen(false)}
-          t={t}
-        />
-      </PopoverContent>
-    </Popover>
+    <button
+      type="button"
+      onClick={() => setSplitOpen((prev) => !prev)}
+      aria-pressed={isSplitOpen}
+      className={cn(
+        "inline-flex items-center gap-0.5 mb-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-medium outline-none cursor-pointer",
+        "transition-opacity duration-150 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-focus active:scale-[0.98]",
+        isSplitOpen
+          ? "bg-brand-solid/15 text-brand opacity-100"
+          : "text-secondary/75 hover:text-primary hover:bg-text-primary/5",
+        keepLabelVisible
+          ? "opacity-100"
+          : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+      )}
+      title={t("notes.speaker.splitTurnAction")}
+    >
+      <GitFork size={10} />
+      <span>{t("notes.speaker.splitShort")}</span>
+    </button>
   );
 
   const effectiveClusterTurnCount =
@@ -917,26 +903,43 @@ const SegmentRow = memo(function SegmentRow({
         </div>
       )}
       <div className="relative max-w-[80%]">
-        <div
-          className={cn(
-            "px-3 py-1.5 cursor-default transition-colors",
-            "text-[13px] leading-relaxed",
-            selfSide
-              ? cn(
-                  "bg-brand-solid/90 text-on-solid",
-                  sameSpeaker ? "rounded-lg rounded-ss-sm" : "rounded-lg rounded-es-sm"
-                )
-              : cn(
-                  "bg-surface-primary border border-default/70 text-primary",
-                  sameSpeaker ? "rounded-lg rounded-se-sm" : "rounded-lg rounded-ee-sm",
-                  isSystemSpeaker && cn("border-s-2", SPEAKER_BORDER_COLORS[colorIdx])
-                ),
-            isSelected && "ring-2 ring-brand-solid/60"
-          )}
-        >
-          <span dir="auto">{segment.text}</span>
-        </div>
-        {selectable && (
+        {isSplitOpen ? (
+          <InlineSplitTurnEditor
+            text={segment.text}
+            currentSpeakerLabel={currentDisplayLabel}
+            selfSide={selfSide}
+            splitPoints={splitPoints}
+            rosterEntries={rosterEntries ?? []}
+            currentSpeakerId={segment.speaker}
+            onConfirmSplit={(splitIndex, secondSpeaker) => {
+              onSplitSegment?.(segment.id, splitIndex, secondSpeaker);
+              setSplitOpen(false);
+            }}
+            onCancel={() => setSplitOpen(false)}
+            t={t}
+          />
+        ) : (
+          <div
+            className={cn(
+              "px-3 py-1.5 cursor-default transition-colors",
+              "text-[13px] leading-relaxed",
+              selfSide
+                ? cn(
+                    "bg-brand-solid/90 text-on-solid",
+                    sameSpeaker ? "rounded-lg rounded-ss-sm" : "rounded-lg rounded-es-sm"
+                  )
+                : cn(
+                    "bg-surface-primary border border-default/70 text-primary",
+                    sameSpeaker ? "rounded-lg rounded-se-sm" : "rounded-lg rounded-ee-sm",
+                    isSystemSpeaker && cn("border-s-2", SPEAKER_BORDER_COLORS[colorIdx])
+                  ),
+              isSelected && "ring-2 ring-brand-solid/60"
+            )}
+          >
+            <span dir="auto">{segment.text}</span>
+          </div>
+        )}
+        {selectable && !isSplitOpen && (
           <SelectCheckbox
             isSelected={isSelected}
             onToggle={() => onToggleSelect?.(segment.id)}

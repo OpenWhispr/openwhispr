@@ -12,6 +12,7 @@ const { getModelsDirForService } = require("./modelDirUtils");
 const { convertToWav } = require("./ffmpegUtils");
 const { getSafeTempDir } = require("./safeTempDir");
 const { applyConfirmedSpeaker, isSpeakerLocked } = require("./speakerAssignmentPolicy");
+const { splitMultiSpeakerTurn } = require("./diarizationTurnSplit");
 const { buildSpeakerRenumber } = require("./speakerIndexBase");
 const sidecarPidFile = require("./sidecarPidFile");
 const {
@@ -546,7 +547,7 @@ class DiarizationManager {
       return null;
     };
 
-    return transcriptSegments.map((seg, index) => {
+    return transcriptSegments.flatMap((seg, index) => {
       const enriched = { ...seg };
 
       if (seg.source === "mic" && (diarizedSource !== "mic" || micSingleCluster)) {
@@ -554,7 +555,7 @@ class DiarizationManager {
           speaker: "you",
           speakerIsPlaceholder: false,
         });
-        return enriched;
+        return [enriched];
       }
 
       if (seg.source === diarizedSource && seg.timestamp != null) {
@@ -572,6 +573,15 @@ class DiarizationManager {
           // Exclude the pause after an onset-timed row from speaker matching.
           segEnd =
             nextStart != null && nextStart > segStart ? Math.min(nextStart, spokenEnd) : spokenEnd;
+        }
+        const splitParts = splitMultiSpeakerTurn(enriched, diarizationSegments, {
+          segStart,
+          segEnd,
+          speakerMap,
+          maxNearestDistance: MAX_NEAREST_SPEAKER_DISTANCE_SECONDS,
+        });
+        if (splitParts) {
+          return splitParts;
         }
         let bestSpeaker = null;
         // Skip segments that ended at or before diarization audio started (e.g.
@@ -633,7 +643,7 @@ class DiarizationManager {
         }
       }
 
-      return enriched;
+      return [enriched];
     });
   }
 

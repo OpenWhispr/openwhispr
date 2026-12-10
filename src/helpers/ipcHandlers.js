@@ -11835,7 +11835,8 @@ class IPCHandlers {
       micSuppression = null,
       timestampIsSpeechStart = true,
       endTimestamp = null,
-      rawText = null
+      rawText = null,
+      sentenceTimings = null
     ) => {
       const segment = {
         text,
@@ -11844,6 +11845,9 @@ class IPCHandlers {
         timestamp,
         ...(timestampIsSpeechStart === false ? { timestampIsSpeechStart: false } : {}),
         ...(endTimestamp !== null ? { endTimestamp } : {}),
+        ...(Array.isArray(sentenceTimings) && sentenceTimings.length > 0
+          ? { sentenceTimings }
+          : {}),
         committedAt: Date.now(),
         suppressionReason: source === "mic" ? micSuppression?.reason || null : null,
         hasBleedEvidence: source === "mic" ? !!micSuppression?.hasBleedEvidence : false,
@@ -11965,6 +11969,7 @@ class IPCHandlers {
       timestamp,
       timestampIsSpeechStart = true,
       endTimestamp = null,
+      sentenceTimings = null,
       micSuppression = null,
       send = null,
       includeInLocalTranscript = false,
@@ -11980,7 +11985,8 @@ class IPCHandlers {
         micSuppression,
         timestampIsSpeechStart,
         endTimestamp,
-        rawText
+        rawText,
+        sentenceTimings
       );
 
       if (send) {
@@ -12431,12 +12437,16 @@ class IPCHandlers {
           return;
         }
 
+        const sentenceTimings = Array.isArray(finalOptions?.sentenceTimings)
+          ? finalOptions.sentenceTimings
+          : null;
         sendMeetingFinalSegment({
           text: latestSegment,
           rawText: rawSegment,
           source,
           timestamp,
           endTimestamp,
+          sentenceTimings,
           timestampIsSpeechStart,
           micSuppression,
           send,
@@ -21012,6 +21022,14 @@ class IPCHandlers {
       id: seg.id || `segment-${index}`,
       timestamp: seg.timestamp != null ? toSeconds(seg.timestamp) : undefined,
       ...(seg.endTimestamp != null ? { endTimestamp: toSeconds(seg.endTimestamp) } : {}),
+      ...(Array.isArray(seg.sentenceTimings) && seg.sentenceTimings.length > 0
+        ? {
+            sentenceTimings: seg.sentenceTimings.map((anchor) => ({
+              charEnd: anchor.charEnd,
+              at: toSeconds(anchor.atMs ?? anchor.at),
+            })),
+          }
+        : {}),
     }));
 
     // Split before any send so diarized, skipped and failed runs drop the same
@@ -21039,6 +21057,7 @@ class IPCHandlers {
               endTimestamp: _endTimestamp,
               systemSpeaking: _systemSpeaking,
               recentTextEcho: _recentTextEcho,
+              sentenceTimings: _sentenceTimings,
               ...segment
             }) => segment
           ),
