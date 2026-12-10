@@ -34,6 +34,7 @@ final class WebAudioCapture: NSObject {
   var onStarted: (() -> Void)?
   var onAudio: ((Data, Float) -> Void)?
   var onEnded: ((String) -> Void)?
+  var onAudioReleased: ((Bool) -> Void)?
   var isBluetoothRoute: (() -> Bool)?
 
   private weak var containerView: UIView?
@@ -46,6 +47,7 @@ final class WebAudioCapture: NSObject {
   private var prewarmTimer: Timer?
   private var startWhenReady = false
   private var activeCaptureId = 0
+  private var lastCaptureId = 0
   private var heartbeat: Timer?
 
   private static let prewarmTimeoutSeconds: TimeInterval = 2.0
@@ -173,6 +175,7 @@ final class WebAudioCapture: NSObject {
     startWhenReady = false
     activeCaptureId += 1
     let captureId = activeCaptureId
+    lastCaptureId = captureId
     let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
       // Scheduled on the main run loop, so this already runs on the main actor.
       MainActor.assumeIsolated {
@@ -236,6 +239,13 @@ final class WebAudioCapture: NSObject {
       if startWhenReady && (isCapturing || isPrewarming) { beginCapture() }
       return
     }
+    if type == "released" {
+      guard !isCapturing, !isPrewarming,
+        let id = (message["id"] as? NSNumber)?.intValue, id == lastCaptureId
+      else { return }
+      onAudioReleased?((message["late"] as? Bool) == true)
+      return
+    }
     // Drop stale callbacks from an earlier capture attempt or a torn-down page.
     guard (isCapturing || isPrewarming), let id = (message["id"] as? NSNumber)?.intValue, id == activeCaptureId else {
       return
@@ -286,7 +296,9 @@ final class WebAudioCapture: NSObject {
       const id = options.id ?? 0;
       const processing = options.processing === true;
       const bluetooth = options.bluetooth === true;
-      let stopping = false, started = false, lastLiveAudio = 0, lastAudioCallback = 0, graphStartedAt = 0, mutedSince = 0, stream, track, context, source, processor, sink, watchdog;
+      let stopping = false, pendingGetUserMedia = false, released = false;
+      let started = false, lastLiveAudio = 0, lastAudioCallback = 0, graphStartedAt = 0, mutedSince = 0;
+      let stream, track, context, source, processor, sink, watchdog;
       const mutedLimitMs = 1500;
       const stallLimitMs = 1500;
       // Built-in/wired raw ADC always produces thermal floor noise; Bluetooth HFP/DTX headsets
@@ -303,6 +315,14 @@ final class WebAudioCapture: NSObject {
       };
       const audioSession = navigator.audioSession;
       const previousType = audioSession?.type ?? 'auto';
+      const emitReleased = late => {
+        if (released) return;
+        released = true;
+        post({ type: 'released', id, late });
+      };
+      const restoreAudioSession = () => {
+        if (processing) { try { if (audioSession) audioSession.type = previousType; } catch (_) {} }
+      };
       const cleanup = () => {
         if (stopping) return;
         stopping = true;
@@ -313,8 +333,10 @@ final class WebAudioCapture: NSObject {
         try { source?.disconnect(); } catch (_) {}
         try { sink?.disconnect(); } catch (_) {}
         stream?.getTracks().forEach(t => t.stop());
-        context?.close().catch(() => {});
-        if (processing) { try { if (audioSession) audioSession.type = previousType; } catch (_) {} }
+        if (pendingGetUserMedia) return;
+        restoreAudioSession();
+        const closing = context ? context.close().catch(() => {}) : Promise.resolve();
+        closing.then(() => emitReleased(false));
       };
       const interrupted = reason => {
         if (stopping) return;
@@ -324,10 +346,17 @@ final class WebAudioCapture: NSObject {
       stopCapture = cleanup;
       try {
         if (processing) { try { if (audioSession) audioSession.type = 'play-and-record'; } catch (_) {} }
+        pendingGetUserMedia = true;
         stream = await navigator.mediaDevices.getUserMedia({
           audio: { channelCount: 1, echoCancellation: processing, noiseSuppression: processing, autoGainControl: processing },
         });
-        if (stopping) { stream.getTracks().forEach(t => t.stop()); return; }
+        pendingGetUserMedia = false;
+        if (stopping) {
+          stream.getTracks().forEach(t => t.stop());
+          restoreAudioSession();
+          emitReleased(true);
+          return;
+        }
         track = stream.getAudioTracks()[0];
         if (!track || track.readyState !== 'live') {
           interrupted('track-not-live');
@@ -423,7 +452,15 @@ final class WebAudioCapture: NSObject {
           }
         };
       } catch (error) {
-        if (stopping) return;
+        const wasPending = pendingGetUserMedia;
+        pendingGetUserMedia = false;
+        if (stopping) {
+          if (wasPending) {
+            restoreAudioSession();
+            emitReleased(false);
+          }
+          return;
+        }
         cleanup();
         post({ type: 'failed', id, reason: (error?.name ?? 'Error') + ': ' + (error?.message ?? String(error)) });
       }

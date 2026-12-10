@@ -9,6 +9,7 @@ interface CaptureMessage {
   data?: string;
   rms?: number;
   reason?: string;
+  late?: boolean;
 }
 
 interface FakeTrack {
@@ -59,11 +60,16 @@ function extractCaptureScript(): string {
   return swiftSource.slice(start + openMarker.length, end).replace('\\(Int(sampleRate))', '16000');
 }
 
-function createCaptureHarness(options?: { initialMuted?: boolean; sampleRate?: number }) {
+function createCaptureHarness(options?: {
+  initialMuted?: boolean;
+  sampleRate?: number;
+  deferGetUserMedia?: boolean;
+}) {
   let nowMs = 1_000;
   const messages: CaptureMessage[] = [];
   const intervals = new Map<number, { fn: () => void; periodMs: number; nextAtMs: number }>();
   let nextTimerId = 1;
+  let resolveGetUserMedia: (() => void) | null = null;
 
   const track: FakeTrack = {
     readyState: 'live',
@@ -141,10 +147,18 @@ function createCaptureHarness(options?: { initialMuted?: boolean; sampleRate?: n
     navigator: {
       audioSession: { type: 'auto' },
       mediaDevices: {
-        getUserMedia: async () => ({
-          getTracks: () => [track],
-          getAudioTracks: () => [track],
-        }),
+        getUserMedia: () => {
+          const stream = {
+            getTracks: () => [track],
+            getAudioTracks: () => [track],
+          };
+          if (!options?.deferGetUserMedia) {
+            return Promise.resolve(stream);
+          }
+          return new Promise<typeof stream>((resolve) => {
+            resolveGetUserMedia = () => resolve(stream);
+          });
+        },
       },
     },
     AudioContext: function AudioContextConstructor() {
@@ -218,6 +232,7 @@ function createCaptureHarness(options?: { initialMuted?: boolean; sampleRate?: n
       });
     },
     stopCapture: () => windowObj.stopCapture?.(),
+    resolveGetUserMedia: () => resolveGetUserMedia?.(),
     heartbeat: () => windowObj.captureHeartbeat?.(),
     pushSamples,
     advanceMs,
@@ -457,5 +472,34 @@ describe('WebAudioCapture embedded script', () => {
       reason: 'zero-audio',
     });
     expect(h.track.stopped).toBe(true);
+  });
+
+  it('emits released with session id on normal stop and late getUserMedia resolution', async () => {
+    const flushMicrotasks = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+    const normal = createCaptureHarness();
+    await normal.startCapture(21);
+    normal.pushSamples(0.02);
+    normal.stopCapture();
+    await flushMicrotasks();
+    expect(normal.messages.find((m) => m.type === 'released')).toEqual({
+      type: 'released',
+      id: 21,
+      late: false,
+    });
+
+    const late = createCaptureHarness({ deferGetUserMedia: true });
+    const pending = late.startCapture(22);
+    late.stopCapture();
+    await flushMicrotasks();
+    expect(late.messages.some((m) => m.type === 'released')).toBe(false);
+    late.resolveGetUserMedia();
+    await pending;
+    expect(late.track.stopped).toBe(true);
+    expect(late.messages.find((m) => m.type === 'released')).toEqual({
+      type: 'released',
+      id: 22,
+      late: true,
+    });
   });
 });

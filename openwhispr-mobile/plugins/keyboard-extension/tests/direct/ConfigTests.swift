@@ -42,6 +42,19 @@ extension DirectDictationTests {
     expect(DirectDictationConfig.decode(sparse)?.language == nil, true, "language optional")
     expect(DirectDictationConfig.decode(sparse)?.cleanup.toneApplies, false, "toneApplies defaults false")
     expect(DirectDictationConfig.decode(sparse)?.dictionary.prompt, "", "prompt defaults empty")
+    // Pausing other audio is the user's choice: absent, false, or null keeps the handoff.
+    expect(config?.pausesOtherAudio, false, "pauseOtherAudio defaults false")
+    let pausingFalse = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":false"#)
+    expect(DirectDictationConfig.decode(pausingFalse)?.pausesOtherAudio, false, "pauseOtherAudio false decodes")
+    let pausingNull = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":null"#)
+    expect(DirectDictationConfig.decode(pausingNull)?.pausesOtherAudio, false, "pauseOtherAudio null decodes false")
+    let pausingTrue = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":true"#)
+    expect(DirectDictationConfig.decode(pausingTrue)?.pausesOtherAudio, true, "pauseOtherAudio true decodes")
+    let localPausing = localConfig.replacingOccurrences(
+      of: #""snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#,
+      with: #""snippets":[{"trigger":"my email","replacement":"a@b.co"}],"pauseOtherAudio":true}"#
+    )
+    expect(DirectDictationConfig.decode(localPausing)?.pausesOtherAudio, true, "local pauseOtherAudio true decodes")
     // Snapshots written before translation have no "translation": it decodes as off.
     expect(config?.translation, .init(enabled: false, prompt: ""), "translation missing decodes as off")
     expect(DirectDictationConfig.decode(sparse)?.translation, .init(enabled: false, prompt: ""), "sparse translation off")

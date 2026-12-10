@@ -5542,7 +5542,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // is written for the app, or its next recording would be taken for this instruction.
     if !recordsInPlace, agentDrawnDirect {
       guard let direct = directDictation, direct.canAssistHere else {
-        // Music or a call started since the wand was drawn: the next tap opens the app.
+        // Other audio (when pausing isn't enabled) or a call started since the wand was drawn:
+        // the next tap opens the app.
         logRecordMarker("handleAgentButtonTapped.directUnavailable")
         refreshAgentButton()
         return
@@ -6278,8 +6279,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       directDictation?.cancelPreparedCapture()
       return
     }
-    // Music may have started since the pill was drawn; recording here would stop it for good,
-    // so the audio is checked at the tap.
+    // Other audio (when pausing isn't enabled) or a call may have started since the pill was
+    // drawn, so eligibility is rechecked at the tap.
     guard let direct = directDictation, direct.canRecordHere else {
       directDictation?.cancelPreparedCapture()
       refreshRecordButton()
@@ -6830,7 +6831,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       guard !isDirectTakeActive else { return }
       playKeyClick()
       if direct.assistantNeedsSetup || direct.assistantNeedsSignIn { openKeyboardSettings(); return }
-      // Music or a call holds the audio: recording here would stop it.
+      // Other audio (when pausing isn't enabled) or a call blocks direct capture.
       guard direct.canAssistHere else {
         logRecordMarker("handleAgentReviewFollowUpTapped.directUnavailable")
         flashAgentReviewNote(Self.directFailureTitle(.tryAgain))
