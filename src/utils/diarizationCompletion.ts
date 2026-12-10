@@ -95,7 +95,8 @@ export function withoutRemovedSegments<
 // Merges main's result into this session's rows only: the first `seedLength`
 // rows are a resumed note's earlier sessions and stay as saved, and so do the
 // rows from `sessionEnd` on, which a later recording added. `removedCount` is
-// the net number of rows dropped, including replacement of stop-only text.
+// the net number of rows dropped, including replacement of stop-only text;
+// negative when lines split by speaker added more rows than were dropped.
 export function mergeSessionDiarization(params: {
   existing: TranscriptSegment[];
   seedLength: number;

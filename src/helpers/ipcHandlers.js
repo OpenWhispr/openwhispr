@@ -12247,6 +12247,11 @@ class IPCHandlers {
           return;
         }
         const latestSegment = filterDecision.text;
+        // Sentence offsets only fit the text they were measured on.
+        const sentenceTimings =
+          latestSegment === rawSegment && Array.isArray(finalOptions?.sentenceTimings)
+            ? finalOptions.sentenceTimings
+            : null;
         const replaceText = finalOptions?.replaceText ?? null;
         if (replaceText) {
           if (source === "mic") {
@@ -12429,6 +12434,7 @@ class IPCHandlers {
                 source,
                 timestamp: entry.timestamp,
                 endTimestamp: entry.endTimestamp ?? null,
+                sentenceTimings: entry.text === latestSegment ? sentenceTimings : null,
                 timestampIsSpeechStart,
                 micSuppression,
                 send,
@@ -12437,9 +12443,6 @@ class IPCHandlers {
           return;
         }
 
-        const sentenceTimings = Array.isArray(finalOptions?.sentenceTimings)
-          ? finalOptions.sentenceTimings
-          : null;
         sendMeetingFinalSegment({
           text: latestSegment,
           rawText: rawSegment,
@@ -21026,7 +21029,7 @@ class IPCHandlers {
         ? {
             sentenceTimings: seg.sentenceTimings.map((anchor) => ({
               charEnd: anchor.charEnd,
-              at: toSeconds(anchor.atMs ?? anchor.at),
+              at: toSeconds(anchor.atMs),
             })),
           }
         : {}),

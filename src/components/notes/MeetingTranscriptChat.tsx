@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Check, GitFork, Loader2, MicOff, Sparkles, Users, X } from "../icons";
@@ -780,6 +780,12 @@ const SegmentRow = memo(function SegmentRow({
     !!onAttachSpeakerEmail;
 
   const isSplitOpen = canSplit && splitOpen;
+  const splitTriggerRef = useRef<HTMLButtonElement>(null);
+  // The editor's focused control unmounts with it: hand focus back to the toggle.
+  const closeSplit = () => {
+    setSplitOpen(false);
+    splitTriggerRef.current?.focus();
+  };
   const isContactOpen = canAddContact && contactOpen;
   const keepLabelVisible = isSplitOpen || speakerMenuOpen || isContactOpen;
 
@@ -797,6 +803,7 @@ const SegmentRow = memo(function SegmentRow({
 
   const splitTrigger = canSplit && (
     <button
+      ref={splitTriggerRef}
       type="button"
       onClick={() => setSplitOpen((prev) => !prev)}
       aria-pressed={isSplitOpen}
@@ -913,9 +920,9 @@ const SegmentRow = memo(function SegmentRow({
             currentSpeakerId={segment.speaker}
             onConfirmSplit={(splitIndex, secondSpeaker) => {
               onSplitSegment?.(segment.id, splitIndex, secondSpeaker);
-              setSplitOpen(false);
+              closeSplit();
             }}
-            onCancel={() => setSplitOpen(false)}
+            onCancel={closeSplit}
             t={t}
           />
         ) : (

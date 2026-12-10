@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, GitFork, Users, X } from "../icons";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { cn } from "../lib/utils";
@@ -554,7 +554,16 @@ export function InlineSplitTurnEditor({
   );
   const [customName, setCustomName] = useState("");
 
-  const activePoint = splitPoints[selectedPointIdx] ?? splitPoints[0];
+  const rootRef = useRef<HTMLDivElement>(null);
+  // Keyboard focus starts inside the editor, so Escape cancels from the first key.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (root && !root.contains(document.activeElement)) root.focus();
+  }, []);
+
+  // The text can shrink under an open editor (a sync pull): stay on a real point.
+  const pointIdx = Math.min(selectedPointIdx, splitPoints.length - 1);
+  const activePoint = splitPoints[pointIdx];
   const chosenEntry = candidateSpeakers.find((e) => e.key === selectedSpeakerKey);
   const resolvedSecondName = chosenEntry ? chosenEntry.displayName : customName.trim();
   const canConfirm = Boolean(activePoint && resolvedSecondName);
@@ -591,7 +600,11 @@ export function InlineSplitTurnEditor({
 
   return (
     <div
-      className="space-y-2"
+      ref={rootRef}
+      role="group"
+      aria-label={t("notes.speaker.splitTurnAction")}
+      tabIndex={-1}
+      className="space-y-2 outline-none"
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.stopPropagation();
@@ -609,8 +622,8 @@ export function InlineSplitTurnEditor({
       >
         <p dir="auto" className="select-none">
           {sentences.map((sentence, idx) => {
-            const isSecondHalf = idx > selectedPointIdx;
-            const isActiveCut = idx === selectedPointIdx + 1;
+            const isSecondHalf = idx > pointIdx;
+            const isActiveCut = idx === pointIdx + 1;
             const clickableSplitIdx = sentence.splitIdx;
             return (
               <span key={idx}>
@@ -635,11 +648,13 @@ export function InlineSplitTurnEditor({
                       <button
                         type="button"
                         onClick={() => setSelectedPointIdx(clickableSplitIdx)}
-                        aria-label={t("notes.speaker.splitPointLabel")}
+                        aria-label={t("notes.speaker.splitPointLabel", {
+                          sentence: sentences[idx - 1].text,
+                        })}
                         className={cn(
                           "inline-flex items-center justify-center align-middle w-3.5 h-4 mx-0.5 rounded-sm text-[10px] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus",
                           selfSide
-                            ? "text-on-solid/45 hover:text-on-solid hover:bg-on-solid/20"
+                            ? "text-on-solid/45 hover:text-on-solid hover:bg-surface-primary/20"
                             : "text-secondary/50 hover:text-brand-solid hover:bg-brand-solid/15"
                         )}
                       >
@@ -649,24 +664,17 @@ export function InlineSplitTurnEditor({
                   </>
                 )}
                 {clickableSplitIdx !== null ? (
+                  // A pointer shortcut for the "|" button before it, which the keyboard uses.
                   <span
-                    role="button"
-                    tabIndex={0}
                     onClick={() => setSelectedPointIdx(clickableSplitIdx)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setSelectedPointIdx(clickableSplitIdx);
-                      }
-                    }}
                     className={cn(
-                      "rounded-sm px-0.5 -mx-0.5 cursor-pointer transition-colors outline-none focus-visible:ring-1 focus-visible:ring-focus",
+                      "rounded-sm px-0.5 -mx-0.5 cursor-pointer transition-colors",
                       isSecondHalf
                         ? selfSide
                           ? "bg-surface-primary/20 text-on-solid"
                           : "bg-brand-solid/12 text-primary"
                         : selfSide
-                          ? "hover:bg-on-solid/10"
+                          ? "hover:bg-surface-primary/10"
                           : "hover:bg-text-primary/5"
                     )}
                   >
@@ -686,7 +694,7 @@ export function InlineSplitTurnEditor({
       <div className="rounded-lg border border-default/70 bg-surface-primary/95 p-2 space-y-2 shadow-sm">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-[11px] font-medium text-secondary">
-            {t("notes.speaker.splitAssignSecondTo")}:
+            {t("notes.speaker.splitAssignSecondTo")}
           </span>
           {candidateSpeakers.map((entry) => (
             <button
@@ -738,8 +746,6 @@ export function InlineSplitTurnEditor({
               if (e.key === "Enter" && canConfirm) {
                 e.preventDefault();
                 handleConfirm();
-              } else if (e.key === "Escape") {
-                onCancel();
               }
             }}
             placeholder={t("notes.speaker.typeNamePlaceholder")}

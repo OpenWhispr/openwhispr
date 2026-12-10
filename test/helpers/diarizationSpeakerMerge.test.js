@@ -717,3 +717,57 @@ test("R2-M6: mergeWithTranscript preserves already-locked segments beyond neares
   assert.equal(merged[1].speakerStatus, "locked");
   assert.equal(merged[1].speakerLocked, true);
 });
+
+const SHARED_TURN = "Alpha one two. Bravo one two. Delta one two. Gamma one two.";
+
+test("a row with its own speech range that two speakers share becomes a row per speaker", () => {
+  const manager = new DiarizationManager();
+
+  const merged = manager.mergeWithTranscript(
+    [
+      { id: "segment-0", source: "system", timestamp: 0, endTimestamp: 20, text: SHARED_TURN },
+      { id: "segment-1", source: "system", timestamp: 21, endTimestamp: 23, text: "Next row." },
+    ],
+    [
+      { start: 0, end: 10, speaker: "speaker_00" },
+      { start: 10, end: 23, speaker: "speaker_01" },
+    ]
+  );
+
+  assert.deepEqual(
+    merged.map((row) => [row.text, row.speaker]),
+    [
+      ["Alpha one two. Bravo one two.", "speaker_0"],
+      ["Delta one two. Gamma one two.", "speaker_1"],
+      ["Next row.", "speaker_1"],
+    ]
+  );
+});
+
+test("a row without its own speech range is never split", () => {
+  const manager = new DiarizationManager();
+  const laterSpeakers = [
+    { start: 0, end: 10, speaker: "speaker_00" },
+    { start: 11, end: 20, speaker: "speaker_01" },
+    { start: 21, end: 30, speaker: "speaker_02" },
+  ];
+
+  // Stamped when it finished: its window runs to the next row, over audio
+  // spoken after it, so the speakers heard there say nothing about its sentences.
+  const completionTimed = manager.mergeWithTranscript(
+    [
+      { source: "system", timestamp: 10, timestampIsSpeechStart: false, text: SHARED_TURN },
+      { source: "system", timestamp: 30, timestampIsSpeechStart: false, text: "Later row." },
+    ],
+    laterSpeakers
+  );
+  assert.equal(completionTimed.length, 2);
+  assert.equal(completionTimed[0].text, SHARED_TURN);
+
+  // Stamped at its onset only: its end is an estimate from the word count.
+  const onsetTimed = manager.mergeWithTranscript(
+    [{ source: "system", timestamp: 0, text: `${SHARED_TURN} ${SHARED_TURN} ${SHARED_TURN}` }],
+    laterSpeakers
+  );
+  assert.equal(onsetTimed.length, 1);
+});

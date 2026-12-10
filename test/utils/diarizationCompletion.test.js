@@ -2,10 +2,12 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const {
+  mergeSessionDiarization,
   resolveDiarizationTarget,
   selectBaseSegments,
   withoutRemovedSegments,
 } = require("../../src/utils/diarizationCompletion.ts");
+const { mergeTranscriptSegments } = require("../../src/utils/transcriptSpeakerState.ts");
 
 // Issue #1495: a delayed diarization result must be saved to the note that
 // owns the recording session, never to whichever note happens to be rendered.
@@ -351,4 +353,153 @@ test("lines the user gave another name keep it when their live speaker is split"
       ["Carol", true],
     ]
   );
+});
+
+// A live line that post-call diarization cut into a row per speaker arrives as
+// consecutive parts naming the line's text.
+const SPLIT_PARENT = "Speaker A starts here. Speaker B answers right away.";
+const RECORDING_START_MS = 1_700_000_000_000;
+
+const splitParts = (overrides = [{}, {}]) =>
+  [
+    { text: "Speaker A starts here.", timestamp: 5, speaker: "speaker_0" },
+    { text: "Speaker B answers right away.", timestamp: 11, speaker: "speaker_1" },
+  ].map((part, index) => ({
+    id: `segment-1-part-${index}`,
+    source: "system",
+    speakerStatus: "confirmed",
+    splitGroupId: "segment-1",
+    splitParentText: SPLIT_PARENT,
+    ...part,
+    ...overrides[index],
+  }));
+
+const liveRow = (overrides = {}) => ({
+  id: "seg-2",
+  text: SPLIT_PARENT,
+  source: "system",
+  timestamp: RECORDING_START_MS + 5_000,
+  speaker: "speaker_0",
+  ...overrides,
+});
+
+const micRow = (id, text, seconds) => ({
+  live: { id, text, source: "mic", timestamp: RECORDING_START_MS + seconds * 1000, speaker: "you" },
+  diarized: { id: `segment-${id}`, text, source: "mic", timestamp: seconds, speaker: "you" },
+});
+
+test("split parts replace their live line in place, the first keeping its id", () => {
+  const opening = micRow("seg-1", "Opening remark.", 0);
+  const closing = micRow("seg-3", "Closing line.", 20);
+
+  const merged = mergeTranscriptSegments(
+    [opening.live, liveRow({ recorderName: "Chad" }), closing.live],
+    [opening.diarized, ...splitParts(), closing.diarized]
+  );
+
+  assert.deepEqual(
+    merged.map((row) => [row.text, row.speaker, row.timestamp]),
+    [
+      ["Opening remark.", "you", 0],
+      ["Speaker A starts here.", "speaker_0", 5],
+      ["Speaker B answers right away.", "speaker_1", 11],
+      ["Closing line.", "you", 20],
+    ]
+  );
+  assert.equal(merged[1].id, "seg-2");
+  assert.notEqual(merged[2].id, "seg-2");
+  assert.equal(merged[2].recorderName, "Chad");
+  for (const row of merged) {
+    assert.equal(row.splitGroupId, undefined);
+    assert.equal(row.splitParentText, undefined);
+  }
+});
+
+test("a line the user locked stays whole and is merged like an unsplit line", () => {
+  const lateMic = { id: "segment-9", text: "Late mic line.", source: "mic", timestamp: 12 };
+  const locked = liveRow({
+    speakerName: "Alice",
+    speakerLocked: true,
+    speakerLockSource: "user",
+  });
+
+  const merged = mergeTranscriptSegments([locked], [...splitParts(), lateMic]);
+
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].text, SPLIT_PARENT);
+  assert.equal(merged[0].speakerName, "Alice");
+  assert.equal(merged[0].speakerLocked, true);
+  assert.equal(merged[0].timestamp, 5, "seconds, like every other merged row");
+  assert.equal(merged[0].speaker, "speaker_1", "the voice heard for most of the line");
+  assert.equal(merged[1].text, "Late mic line.", "a later line stays after it");
+});
+
+test("a lock from naming a live speaker follows the voice the name went to", () => {
+  const locked = liveRow({
+    speakerName: "Alice",
+    speakerLocked: true,
+    speakerLockSource: "user",
+  });
+
+  // Main cleared the live name on every line, and named speaker_0's voice Alice.
+  const merged = mergeTranscriptSegments(
+    [locked],
+    splitParts([{ speakerName: null }, { speakerName: null }]),
+    { speaker_0: { speaker: "speaker_0", name: "Alice" } }
+  );
+
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].speakerName, "Alice");
+  assert.equal(merged[0].speakerLocked, true);
+  assert.equal(merged[1].speaker, "speaker_1");
+  assert.equal(merged[1].speakerName, undefined);
+  assert.equal(merged[1].speakerLocked, false);
+});
+
+test("a name the user gave stays on the part that kept the voice, not the others", () => {
+  const named = liveRow({ speakerName: "Dana", speakerNameFromUser: true, suggestedName: "Dan" });
+
+  const merged = mergeTranscriptSegments(
+    [named],
+    splitParts([{}, { speakerName: null, suggestedName: null }])
+  );
+
+  assert.equal(merged[0].speakerName, "Dana");
+  assert.equal(merged[0].speakerNameFromUser, true);
+  assert.equal(merged[0].suggestedName, "Dan");
+  assert.equal(merged[1].speakerName, undefined);
+  assert.equal(merged[1].suggestedName, undefined);
+});
+
+test("applying the same split result again changes nothing", () => {
+  const once = mergeTranscriptSegments([liveRow()], splitParts());
+  const twice = mergeTranscriptSegments(once, splitParts());
+  assert.deepEqual(twice, once);
+});
+
+test("parts whose live line is gone are added once each", () => {
+  const merged = mergeTranscriptSegments([liveRow({ text: "Edited by the user." })], splitParts());
+  assert.deepEqual(
+    merged.map((row) => row.text),
+    ["Edited by the user.", "Speaker A starts here.", "Speaker B answers right away."]
+  );
+});
+
+test("a split in a resumed note leaves the other recordings' rows alone and reports the growth", () => {
+  const earlier = { id: "stored-0", text: SPLIT_PARENT, source: "system", timestamp: 1 };
+  const later = { id: "stored-9", text: "Later recording.", source: "mic", timestamp: 99 };
+
+  const result = mergeSessionDiarization({
+    existing: [earlier, liveRow(), later],
+    seedLength: 1,
+    sessionEnd: 2,
+    segments: splitParts(),
+  });
+
+  assert.equal(result.removedCount, -1);
+  assert.deepEqual(
+    result.segments.map((row) => row.text),
+    [SPLIT_PARENT, "Speaker A starts here.", "Speaker B answers right away.", "Later recording."]
+  );
+  assert.deepEqual(result.segments[0], earlier);
 });

@@ -189,10 +189,11 @@ export type IncomingDiarizedSegment = TranscriptSegment & {
   splitParentText?: string;
 };
 
-const stripTransientSplitFields = (segment: IncomingDiarizedSegment): TranscriptSegment => {
-  const { splitGroupId: _splitGroupId, splitParentText: _splitParentText, ...rest } = segment;
-  return rest;
-};
+const withoutSplitFields = ({
+  splitGroupId: _splitGroupId,
+  splitParentText: _splitParentText,
+  ...segment
+}: IncomingDiarizedSegment): TranscriptSegment => segment;
 
 export const mergeTranscriptSegments = (
   existingSegments: TranscriptSegment[],
@@ -218,75 +219,28 @@ export const mergeTranscriptSegments = (
   const enrichedByIndex = new Map<number, TranscriptSegment[]>();
   const unmatchedIncoming: TranscriptSegment[] = [];
 
-  for (let i = 0; i < incomingSegments.length;) {
-    const first = incomingSegments[i];
-    if (first.splitGroupId) {
-      const groupId = first.splitGroupId;
-      const group: IncomingDiarizedSegment[] = [];
-      while (i < incomingSegments.length && incomingSegments[i].splitGroupId === groupId) {
-        group.push(incomingSegments[i]);
-        i += 1;
-      }
+  const mergeInto = (existing: TranscriptSegment, incoming: TranscriptSegment) =>
+    mergeSpeakerFields(existing, incoming, splitLiveSpeakers, reconciledLiveSpeakerIds);
 
-      let matchIndex = existingById.get(groupId);
-      if (matchIndex !== undefined && usedIndexes.has(matchIndex)) matchIndex = undefined;
+  const findUnusedByText = (source: TranscriptSegment["source"], text: string) => {
+    const normalized = normalizeText(text);
+    const index = existingSegments.findIndex(
+      (candidate, existingIndex) =>
+        !usedIndexes.has(existingIndex) &&
+        candidate.source === source &&
+        normalizeText(candidate.text) === normalized
+    );
+    return index >= 0 ? index : undefined;
+  };
 
-      if (matchIndex === undefined && first.splitParentText) {
-        const parentNorm = normalizeText(first.splitParentText);
-        const exactIdx = existingSegments.findIndex(
-          (candidate, existingIndex) =>
-            !usedIndexes.has(existingIndex) &&
-            candidate.source === first.source &&
-            (candidate.text === first.splitParentText ||
-              normalizeText(candidate.text) === parentNorm)
-        );
-        if (exactIdx >= 0) matchIndex = exactIdx;
-      }
-
-      if (matchIndex !== undefined) {
-        usedIndexes.add(matchIndex);
-        const existing = existingSegments[matchIndex];
-        if (isTranscriptSpeakerLocked(existing)) {
-          // Never shatter a row the user already manually locked during recording.
-          enrichedByIndex.set(matchIndex, [normalizeTranscriptSegment(existing)]);
-        } else {
-          const splitRows = group.map((part, partIdx) => {
-            const clean = stripTransientSplitFields(part);
-            return normalizeTranscriptSegment({
-              ...clean,
-              id: partIdx === 0 ? existing.id : crypto.randomUUID(),
-              ...(existing.recorderName ? { recorderName: existing.recorderName } : {}),
-              ...(existing.recordingStartTimestamp != null
-                ? { recordingStartTimestamp: existing.recordingStartTimestamp }
-                : {}),
-            });
-          });
-          enrichedByIndex.set(matchIndex, splitRows);
-        }
-      } else {
-        for (const part of group) {
-          unmatchedIncoming.push(
-            normalizeTranscriptSegment({
-              ...stripTransientSplitFields(part),
-              id: crypto.randomUUID(),
-            })
-          );
-        }
-      }
-      continue;
-    }
-
-    const segment = stripTransientSplitFields(first);
-    i += 1;
-
-    const findUnused = (candidates?: number[]) =>
-      candidates?.find((candidateIndex) => !usedIndexes.has(candidateIndex));
-
+  const mergeRow = (segment: TranscriptSegment) => {
     let matchIndex = segment.id ? existingById.get(segment.id) : undefined;
     if (matchIndex !== undefined && usedIndexes.has(matchIndex)) matchIndex = undefined;
 
     if (matchIndex === undefined) {
-      matchIndex = findUnused(existingByKey.get(getSegmentMatchKey(segment)));
+      matchIndex = existingByKey
+        .get(getSegmentMatchKey(segment))
+        ?.find((candidateIndex) => !usedIndexes.has(candidateIndex));
     }
 
     if (matchIndex === undefined) {
@@ -301,17 +255,51 @@ export const mergeTranscriptSegments = (
 
     if (matchIndex !== undefined) {
       usedIndexes.add(matchIndex);
-      enrichedByIndex.set(matchIndex, [
-        mergeSpeakerFields(
-          existingSegments[matchIndex],
-          segment,
-          splitLiveSpeakers,
-          reconciledLiveSpeakerIds
-        ),
-      ]);
+      enrichedByIndex.set(matchIndex, [mergeInto(existingSegments[matchIndex], segment)]);
     } else {
       // Provider row numbers start again in each recording of a resumed note.
       unmatchedIncoming.push(normalizeTranscriptSegment({ ...segment, id: crypto.randomUUID() }));
+    }
+  };
+
+  for (let i = 0; i < incomingSegments.length;) {
+    const { splitGroupId, splitParentText, source } = incomingSegments[i];
+    let groupEnd = i + 1;
+    while (splitGroupId && incomingSegments[groupEnd]?.splitGroupId === splitGroupId) groupEnd += 1;
+    const parts = incomingSegments.slice(i, groupEnd).map(withoutSplitFields);
+    i = groupEnd;
+
+    // The parts of a split line replace the one live line they were cut from.
+    // Without that line (it was edited, or the split is already applied), each
+    // part is matched like any other row.
+    const parentIndex =
+      parts.length > 1 && splitParentText ? findUnusedByText(source, splitParentText) : undefined;
+    if (parentIndex === undefined) {
+      parts.forEach(mergeRow);
+      continue;
+    }
+
+    usedIndexes.add(parentIndex);
+    const existing = existingSegments[parentIndex];
+    const liveSplit = existing.speaker ? splitLiveSpeakers?.[existing.speaker] : undefined;
+    const lockFollowsVoice = !!liveSplit && existing.speakerName === liveSplit.name;
+    if (isTranscriptSpeakerLocked(existing) && !lockFollowsVoice) {
+      // A line the user locked stays one line; like an unsplit one, it takes the
+      // voice heard for most of it.
+      const longest = parts.reduce((best, part) =>
+        part.text.length > best.text.length ? part : best
+      );
+      enrichedByIndex.set(parentIndex, [
+        mergeInto(existing, { ...longest, text: splitParentText, timestamp: parts[0].timestamp }),
+      ]);
+    } else {
+      enrichedByIndex.set(
+        parentIndex,
+        parts.map((part, partIndex) => {
+          const row = mergeInto(existing, part);
+          return partIndex === 0 ? row : { ...row, id: crypto.randomUUID() };
+        })
+      );
     }
   }
 
@@ -326,7 +314,7 @@ export const mergeTranscriptSegments = (
   let remainingMatches = enrichedByIndex.size;
   for (const [index, existing] of existingSegments.entries()) {
     const enrichedList = enrichedByIndex.get(index);
-    if (!enrichedList || enrichedList.length === 0) {
+    if (!enrichedList) {
       merged.push(normalizeTranscriptSegment(existing));
       continue;
     }

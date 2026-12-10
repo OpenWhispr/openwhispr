@@ -574,12 +574,15 @@ class DiarizationManager {
           segEnd =
             nextStart != null && nextStart > segStart ? Math.min(nextStart, spokenEnd) : spokenEnd;
         }
-        const splitParts = splitMultiSpeakerTurn(enriched, diarizationSegments, {
-          segStart,
-          segEnd,
-          speakerMap,
-          maxNearestDistance: MAX_NEAREST_SPEAKER_DISTANCE_SECONDS,
-        });
+        // Only a measured range says where in the audio each sentence was spoken.
+        const splitParts =
+          hasOwnRange &&
+          splitMultiSpeakerTurn(enriched, diarizationSegments, {
+            segStart,
+            segEnd,
+            speakerMap,
+            maxNearestDistance: MAX_NEAREST_SPEAKER_DISTANCE_SECONDS,
+          });
         if (splitParts) {
           return splitParts;
         }

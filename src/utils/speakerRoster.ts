@@ -1,4 +1,5 @@
 import type { TranscriptSegment } from "../stores/meetingRecordingStore";
+import { findSentenceBoundaries } from "../helpers/sentenceBoundaries.js";
 import { buildMentionMarkdown, MENTION_HREF_PREFIX, parseMentionEmail } from "./mentionMarkdown";
 import {
   isSelfSideSegment,
@@ -97,28 +98,6 @@ export const SPEAKER_DOT_COLORS = [
 export const isLikelyEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 
 export const nameFromEmail = (email: string) => email.split("@")[0] || email;
-
-const ABBREVIATIONS = new Set([
-  "mr",
-  "mrs",
-  "ms",
-  "dr",
-  "prof",
-  "sr",
-  "jr",
-  "st",
-  "vs",
-  "etc",
-  "fig",
-  "no",
-  "inc",
-  "ltd",
-  "corp",
-  "e.g",
-  "i.e",
-  "u.s",
-  "u.k",
-]);
 
 export const isSyntheticSpeakerId = (speakerId?: string | null): boolean =>
   Boolean(speakerId && speakerId.startsWith("unassigned_"));
@@ -510,36 +489,11 @@ export function mergeSpeakerSegments(
 
 export function findSentenceSplitPoints(text: string): SentenceSplitPoint[] {
   const trimmed = text.trim();
-  if (!trimmed) return [];
-
-  const points: SentenceSplitPoint[] = [];
-  const boundaryRe = /([.!?؟…]+["'”’)\]]*)(?=\s+\S)|([。！？…]+["'”’）」』】]*)(?=\s*\S)/gu;
-
-  let match: RegExpExecArray | null;
-  while ((match = boundaryRe.exec(trimmed)) !== null) {
-    const tokenWithQuotes = match[1] || match[2];
-    const endIdx = match.index + tokenWithQuotes.length;
-
-    if (tokenWithQuotes.startsWith(".")) {
-      const prefix = trimmed.slice(0, match.index);
-      // Skip abbreviations and single-letter initials like "Dr." or "J."
-      const wordMatch = prefix.match(/([A-Za-z]+(?:\.[A-Za-z]+)*)$/);
-      if (wordMatch) {
-        const token = wordMatch[1].toLowerCase();
-        if (ABBREVIATIONS.has(token) || token.length === 1) {
-          continue;
-        }
-      }
-    }
-
-    const before = trimmed.slice(0, endIdx).trim();
-    const after = trimmed.slice(endIdx).trim();
-    if (before.length > 0 && after.length > 0) {
-      points.push({ index: endIdx, before, after });
-    }
-  }
-
-  return points;
+  return findSentenceBoundaries(trimmed).map((index) => ({
+    index,
+    before: trimmed.slice(0, index).trim(),
+    after: trimmed.slice(index).trim(),
+  }));
 }
 
 export function splitTranscriptSegment(

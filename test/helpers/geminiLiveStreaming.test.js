@@ -1831,3 +1831,71 @@ test("L12 & R1-M5: connect 1011 retry and rotation clear stale targetLanguage/om
   assert.equal(cancelledOpenCount, 1, "must not open a second socket after disconnect");
   assert.equal(cancelledClient.bufferingAudio, false);
 });
+
+const meetingTurn = (now) => {
+  const streaming = new GeminiLiveStreaming({ now });
+  streaming.meetingMode = true;
+  streaming.sessionStartedAt = now();
+  const finals = [];
+  streaming.onFinalTranscript = (text, timestamp, endTimestamp, options) =>
+    finals.push({ text, sentenceTimings: options?.sentenceTimings ?? null });
+  const partial = (text) =>
+    streaming.handleMessage(
+      JSON.stringify({ serverContent: { interimInputTranscription: { text } } })
+    );
+  const final = (text) =>
+    streaming.handleMessage(JSON.stringify({ serverContent: { inputTranscription: { text } } }));
+  return { finals, partial, final };
+};
+
+test("meeting finals carry the time each sentence ended in the partials", () => {
+  let clock = 100_000;
+  const { finals, partial, final } = meetingTurn(() => clock);
+
+  clock = 101_000;
+  partial("Hello there.");
+  clock = 105_000;
+  partial("Hello there. How are");
+  clock = 107_000;
+  partial("Hello there. How are you doing? Great");
+  clock = 115_000;
+  final("Hello there. How are you doing? Great thanks.");
+
+  assert.deepEqual(finals[0].sentenceTimings, [
+    // Stamped when the partial ended at the sentence, not when the next one began.
+    { charEnd: "Hello there.".length, atMs: 101_000 },
+    { charEnd: "Hello there. How are you doing?".length, atMs: 107_000 },
+  ]);
+});
+
+test("a revised partial drops the sentence ends it moved, and a new turn starts clean", () => {
+  let clock = 100_000;
+  const { finals, partial, final } = meetingTurn(() => clock);
+
+  partial("Yes. No. Maybe so");
+  clock = 103_000;
+  partial("Yes, no, maybe so. And then");
+  final("Yes, no, maybe so. And then we left.");
+  assert.deepEqual(finals[0].sentenceTimings, [{ charEnd: 18, atMs: 103_000 }]);
+
+  // "3." looked like a sentence end until the next partial; the final text says otherwise.
+  partial("It costs 3.");
+  partial("It costs 3.5 dollars today");
+  final("It costs 3.5 dollars today");
+  assert.equal(finals[1].sentenceTimings, null);
+
+  // A turn that never got its final leaves nothing behind for the next one.
+  partial("Old turn one. Old turn two.");
+  clock = 110_000;
+  partial("Brand new. Text here");
+  final("Brand new. Text here now.");
+  assert.deepEqual(finals[2].sentenceTimings, [{ charEnd: 10, atMs: 110_000 }]);
+});
+
+test("dictation finals carry no sentence times", () => {
+  const streaming = new GeminiLiveStreaming();
+  streaming._recordPartialSentenceAnchors = () => assert.fail("dictation records no anchors");
+  streaming.handleMessage(
+    JSON.stringify({ serverContent: { interimInputTranscription: { text: "One. Two" } } })
+  );
+});
