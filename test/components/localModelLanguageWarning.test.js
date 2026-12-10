@@ -35,7 +35,7 @@ async function mountPicker(
     checkParakeetInstallation: async () => ({
       supported: true,
       cohereOnnxSupported: true,
-      runtimes: { offline: true, streaming: true },
+      runtimes: { offline: true, online: true },
     }),
     listWhisperModels: async () => ({ success: true, models: [] }),
     listParakeetModels: async () => ({ success: true, models: [] }),
@@ -121,7 +121,30 @@ test("Whisper shows one tab banner with no provider buttons when no local model 
   assert.equal(base.card.textContent.includes("Doesn't support"), false);
 });
 
-test("NVIDIA shows one banner with Try OpenAI / Try Cohere buttons for Simplified Chinese, respects platform capability, and switches tabs on click", async (t) => {
+test("banner ranks compatible providers as OpenWhispr -> Oruk -> NVIDIA -> OpenAI -> Cohere and caps at 2 buttons", async (t) => {
+  const { container } = await mountPicker(t, {
+    settings: { preferredLanguage: "ru", spokenLanguages: [] },
+    pickerProps: {
+      selectedLocalProvider: "cohere",
+      selectedLocalModel: "cohere-transcribe-2.0-nano",
+    },
+    electronAPI: {
+      listParakeetModels: async () => ({
+        success: true,
+        models: [{ model: "cohere-transcribe-2.0-nano", downloaded: true }],
+      }),
+    },
+  });
+
+  const banner = findLanguageBanners(container)[0];
+  assert.ok(banner);
+  assert.deepEqual(
+    [...banner.querySelectorAll("button")].map((b) => b.textContent),
+    ["Try OpenWhispr", "Try Oruk"]
+  );
+});
+
+test("NVIDIA banner offers OpenAI and Cohere for Simplified Chinese, respects Cohere ONNX and offline runtime capabilities, and switches tabs on click", async (t) => {
   const { container } = await mountPicker(t, {
     settings: { preferredLanguage: "zh-CN", spokenLanguages: [] },
     pickerProps: {
@@ -131,8 +154,8 @@ test("NVIDIA shows one banner with Try OpenAI / Try Cohere buttons for Simplifie
     electronAPI: {
       checkParakeetInstallation: async () => ({
         supported: true,
-        cohereOnnxSupported: false,
-        runtimes: { offline: true, streaming: true },
+        cohereOnnxSupported: true,
+        runtimes: { offline: false, online: true },
       }),
       listWhisperModels: async () => ({
         success: true,
@@ -148,19 +171,108 @@ test("NVIDIA shows one banner with Try OpenAI / Try Cohere buttons for Simplifie
     },
   });
 
-  const banners = findLanguageBanners(container);
-  assert.equal(banners.length, 1);
-  const banner = banners[0];
+  const banner = findLanguageBanners(container)[0];
+  assert.ok(banner);
   assert.ok(banner.textContent.includes("NVIDIA models don't support Simplified Chinese."));
-  const jumpButtons = [...banner.querySelectorAll("button")].map((b) => b.textContent);
-  assert.deepEqual(jumpButtons, ["Try OpenAI"]);
-
-  const parakeet = findCard(container, "Parakeet TDT 0.6B");
-  assert.equal(parakeet.card.textContent.includes("Doesn't support"), false);
+  assert.deepEqual(
+    [...banner.querySelectorAll("button")].map((b) => b.textContent),
+    ["Try OpenAI", "Try Cohere"]
+  );
 
   await React.act(async () => banner.querySelector("button").click());
   assert.equal(findLanguageBanners(container).length, 0);
   assert.ok(container.querySelector('button[aria-label="Base"]'));
+});
+
+test("banner omits offline-only providers (including models omitting runtime) when runtimes.offline is false", async (t) => {
+  const { container } = await mountPicker(t, {
+    settings: { preferredLanguage: "sv", spokenLanguages: [] },
+    pickerProps: {
+      selectedLocalProvider: "cohere",
+      selectedLocalModel: "cohere-transcribe-2.0-nano",
+    },
+    electronAPI: {
+      checkParakeetInstallation: async () => ({
+        supported: true,
+        cohereOnnxSupported: true,
+        runtimes: { offline: false, online: true },
+      }),
+      listParakeetModels: async () => ({
+        success: true,
+        models: [{ model: "cohere-transcribe-2.0-nano", downloaded: true }],
+      }),
+    },
+  });
+
+  const banner = findLanguageBanners(container)[0];
+  assert.ok(banner);
+  assert.deepEqual(
+    [...banner.querySelectorAll("button")].map((b) => b.textContent),
+    ["Try OpenAI"]
+  );
+});
+
+test("banner omits Cohere for Simplified Chinese when cohereOnnxSupported is false", async (t) => {
+  const { container } = await mountPicker(t, {
+    settings: { preferredLanguage: "zh-CN", spokenLanguages: [] },
+    pickerProps: {
+      selectedLocalProvider: "nvidia",
+      selectedLocalModel: "parakeet-tdt-0.6b-v3",
+    },
+    electronAPI: {
+      checkParakeetInstallation: async () => ({
+        supported: true,
+        cohereOnnxSupported: false,
+        runtimes: { offline: true, online: true },
+      }),
+      listParakeetModels: async () => ({
+        success: true,
+        models: [{ model: "parakeet-tdt-0.6b-v3", downloaded: true }],
+      }),
+    },
+  });
+
+  const banner = findLanguageBanners(container)[0];
+  assert.ok(banner);
+  assert.deepEqual(
+    [...banner.querySelectorAll("button")].map((b) => b.textContent),
+    ["Try OpenAI"]
+  );
+});
+
+test("all-incompatible tab with differing unsupported subsets falls back to accurate per-card warnings instead of a misleading banner", async (t) => {
+  const { container, dom } = await mountPicker(t, {
+    settings: { preferredLanguage: "auto", spokenLanguages: ["fr", "zh-CN"] },
+    pickerProps: {
+      selectedLocalProvider: "nvidia",
+      selectedLocalModel: "parakeet-tdt-0.6b-v3",
+    },
+    electronAPI: {
+      listParakeetModels: async () => ({
+        success: true,
+        models: [
+          { model: "parakeet-tdt-0.6b-v3", downloaded: true },
+          { model: "parakeet-unified-en-0.6b", downloaded: true },
+        ],
+      }),
+    },
+  });
+
+  assert.equal(findLanguageBanners(container).length, 0);
+
+  const tdt = findCard(container, "Parakeet TDT 0.6B");
+  const tdtWarnId = tdt.button.getAttribute("aria-describedby");
+  assert.equal(
+    dom.document.getElementById(tdtWarnId)?.textContent,
+    "Doesn't support Simplified Chinese"
+  );
+
+  const enOnly = findCard(container, "Parakeet Unified EN 0.6B");
+  const enWarnId = enOnly.button.getAttribute("aria-describedby");
+  assert.equal(
+    dom.document.getElementById(enWarnId)?.textContent,
+    "Doesn't support French and Simplified Chinese"
+  );
 });
 
 test("mixed tabs omit the banner, keep compatible cards clean, link aria-describedby on incompatible cards, and suppress on unavailable/policyBlocked cards", async (t) => {
@@ -194,7 +306,6 @@ test("mixed tabs omit the banner, keep compatible cards clean, link aria-describ
   const warningId = incompatible.button.getAttribute("aria-describedby");
   assert.ok(warningId);
   assert.equal(dom.document.getElementById(warningId)?.textContent, "Doesn't support French");
-  assert.equal(incompatible.card.className.includes("opacity-80"), true);
 
   const unavailable = findCard(container, "Parakeet TDT 110M EN");
   assert.equal(unavailable.button.getAttribute("aria-describedby"), null);

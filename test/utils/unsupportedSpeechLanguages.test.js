@@ -87,7 +87,15 @@ test("formatLanguageList localizes language names and list separators", async ()
   assert.equal(formatLanguageList(["zh_CN"], "en"), "Simplified Chinese");
   assert.equal(formatLanguageList(["zh-TW"], "en"), "Traditional Chinese");
   assert.equal(formatLanguageList(["hi", "ja"], "ja"), "ヒンディー語、日本語");
-  assert.equal(formatLanguageList(["zh-CN"], "zh-CN"), "简体中文");
+  assert.equal(formatLanguageList(["zh-CN"], "zh_CN"), "简体中文");
   assert.equal(formatLanguageList(["zh-CN"], "ar"), "الصينية المبسطة");
+  assert.equal(formatLanguageList(["", "hi"], "en"), "Hindi");
+  assert.equal(formatLanguageList([], "en"), "");
   assert.equal(formatLanguageList(["unknown-code"], "en"), "unknown-code");
+});
+
+test("languageSupport loads synchronously in plain Node without renderer-only imports", () => {
+  const mod = require("../../src/utils/languageSupport.ts");
+  assert.equal(typeof mod.getUnsupportedSpeechLanguages, "function");
+  assert.equal(typeof mod.formatLanguageList, "function");
 });

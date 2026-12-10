@@ -1,5 +1,4 @@
 import registry from "../config/languageRegistry.json" with { type: "json" };
-import { formatList } from "../lib/formatList";
 
 export const DEFAULT_OPENAI_REALTIME_MODEL = "gpt-4o-mini-transcribe";
 
@@ -122,31 +121,40 @@ const DISPLAY_NAME_TAG_ALIASES: Record<string, string> = {
 };
 
 export function formatLanguageList(languageTags: readonly string[], uiLanguage = "en"): string {
+  const locale =
+    typeof uiLanguage === "string" && uiLanguage.trim()
+      ? uiLanguage.trim().replace(/_/g, "-")
+      : "en";
   let names: Intl.DisplayNames | null = null;
   try {
-    names = new Intl.DisplayNames([uiLanguage], { type: "language", fallback: "none" });
+    names = new Intl.DisplayNames([locale], { type: "language", fallback: "none" });
   } catch {
     names = null;
   }
-  const labels = languageTags.map((tag) => {
-    const bcp47 = tag.trim().replace(/_/g, "-");
-    const displayTag = DISPLAY_NAME_TAG_ALIASES[bcp47.toLowerCase()] ?? bcp47;
-    if (names && displayTag) {
-      try {
-        const named = names.of(displayTag);
-        if (named) return named;
-      } catch {
-        // Fall through to registry lookup for non-BCP-47 inputs.
+  const labels = languageTags
+    .map((tag) => {
+      if (typeof tag !== "string") return "";
+      const bcp47 = tag.trim().replace(/_/g, "-");
+      if (!bcp47) return "";
+      const displayTag = DISPLAY_NAME_TAG_ALIASES[bcp47.toLowerCase()] ?? bcp47;
+      if (names && displayTag) {
+        try {
+          const named = names.of(displayTag);
+          if (named) return named;
+        } catch {
+          // Fall through to registry lookup for non-BCP-47 inputs.
+        }
       }
-    }
-    const exact = getLanguageLabel(bcp47);
-    if (exact !== bcp47) return exact;
-    const base = getBaseLanguageCode(bcp47);
-    const baseLabel = base ? getLanguageLabel(base) : "";
-    return baseLabel && baseLabel !== base ? baseLabel : bcp47;
-  });
+      const exact = getLanguageLabel(bcp47);
+      if (exact !== bcp47) return exact;
+      const base = getBaseLanguageCode(bcp47);
+      const baseLabel = base ? getLanguageLabel(base) : "";
+      return baseLabel && baseLabel !== base ? baseLabel : bcp47;
+    })
+    .filter(Boolean);
+  if (labels.length === 0) return "";
   try {
-    return formatList(uiLanguage, labels);
+    return new Intl.ListFormat(locale, { type: "conjunction" }).format(labels);
   } catch {
     return labels.join(", ");
   }

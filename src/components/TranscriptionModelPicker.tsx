@@ -256,7 +256,7 @@ function LocalModelCard({
       }
       className={`relative w-full text-start overflow-hidden rounded-md border transition-colors duration-200 group ${
         isSelected ? cardStyles.modelCard.selected : cardStyles.modelCard.default
-      } ${visibleLanguageLabel ? "opacity-80" : ""}`}
+      }`}
     >
       <button
         type="button"
@@ -289,7 +289,11 @@ function LocalModelCard({
           )}
         </div>
 
-        <div className="flex-1 min-w-0 flex items-center gap-1.5">
+        <div
+          className={`flex-1 min-w-0 flex items-center gap-1.5 ${
+            visibleLanguageLabel && !isSelected ? "opacity-75" : ""
+          }`}
+        >
           <ProviderIcon provider={provider} className="w-3.5 h-3.5 shrink-0" />
           <span
             className={`font-semibold text-sm ${legacy ? "text-secondary" : "text-primary"} truncate tracking-tight`}
@@ -359,9 +363,9 @@ function LocalModelCard({
       {visibleLanguageLabel && (
         <p
           id={languageLabelId}
-          className={`ms-7 me-2 ${modelCardUrl ? "mb-1" : "mb-2"} -mt-1 flex items-center gap-1.5 text-xs font-medium text-amber pointer-events-none`}
+          className={`ms-7 me-2 ${modelCardUrl ? "mb-1" : "mb-2"} -mt-1 flex items-start gap-1.5 text-xs font-medium text-amber pointer-events-none`}
         >
-          <CircleAlert size={12} className="shrink-0 text-amber-solid" />
+          <CircleAlert size={12} className="mt-0.5 shrink-0 text-amber-solid" />
           <span>{visibleLanguageLabel}</span>
         </p>
       )}
@@ -549,6 +553,15 @@ const TINFOIL_AUDIO_DOCS_URL = "https://docs.tinfoil.sh/models/audio";
 
 const LOCAL_PROVIDER_TABS: Array<{ id: string; name: string; disabled?: boolean }> =
   LOCAL_ASR_ORGANIZATIONS;
+
+const COMPATIBLE_PROVIDER_PRIORITY: readonly string[] = [
+  "openwhispr",
+  "oruk",
+  "nvidia",
+  "whisper",
+  "cohere",
+];
+const MAX_COMPATIBLE_PROVIDER_SUGGESTIONS = 2;
 
 interface ModeToggleProps {
   useLocalWhisper: boolean;
@@ -1881,28 +1894,33 @@ export default function TranscriptionModelPicker({
           !info.legacy && isLocalModelAllowedByPolicy(policyState, "transcription", id)
       );
 
-    return localProviderTabs.filter((tab) => {
-      if (tab.id === internalLocalProvider || tab.disabled) return false;
-      if (tab.id === "whisper") return hasWhisperSupport;
-      if (parakeetCapability?.supported === false) return false;
-      return Object.entries(PARAKEET_MODEL_INFO).some(([id, info]) => {
-        if (getASRModelOrganization(id) !== tab.id || info.legacy) return false;
-        if (!isLocalModelAllowedByPolicy(policyState, "transcription", id)) return false;
-        if (
-          info.modelType === "cohere-transcribe-v2" &&
-          parakeetCapability?.cohereOnnxSupported === false
-        ) {
-          return false;
-        }
-        if (info.runtime && parakeetCapability?.runtimes?.[info.runtime] === false) return false;
-        const supported = getSherpaSupportedLanguages(info, preferredLanguage);
-        return Boolean(
-          supported &&
-          getUnsupportedSpeechLanguages(new Set(supported), preferredLanguage, spokenLanguages)
-            .length === 0
-        );
-      });
-    });
+    return localProviderTabs
+      .filter((tab) => {
+        if (tab.id === internalLocalProvider || tab.disabled) return false;
+        if (tab.id === "whisper") return hasWhisperSupport;
+        if (parakeetCapability?.supported === false) return false;
+        return Object.entries(PARAKEET_MODEL_INFO).some(([id, info]) => {
+          if (getASRModelOrganization(id) !== tab.id || info.legacy) return false;
+          if (!isLocalModelAllowedByPolicy(policyState, "transcription", id)) return false;
+          if (info.modelType === "cohere-transcribe-v2") {
+            if (parakeetCapability?.cohereOnnxSupported === false) return false;
+          } else if (parakeetCapability?.runtimes?.[info.runtime ?? "offline"] === false) {
+            return false;
+          }
+          const supported = getSherpaSupportedLanguages(info, preferredLanguage);
+          return Boolean(
+            supported &&
+            getUnsupportedSpeechLanguages(new Set(supported), preferredLanguage, spokenLanguages)
+              .length === 0
+          );
+        });
+      })
+      .sort((a, b) => {
+        const aRank = COMPATIBLE_PROVIDER_PRIORITY.indexOf(a.id);
+        const bRank = COMPATIBLE_PROVIDER_PRIORITY.indexOf(b.id);
+        return (aRank === -1 ? Infinity : aRank) - (bRank === -1 ? Infinity : bRank);
+      })
+      .slice(0, MAX_COMPATIBLE_PROVIDER_SUGGESTIONS);
   };
 
   const renderLanguageUnsupportedBanner = (unsupportedCodes: string[]) => {
@@ -1917,8 +1935,8 @@ export default function TranscriptionModelPicker({
         role="status"
         className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-solid/40 bg-amber-solid/5 px-2.5 py-2"
       >
-        <div className="flex items-center gap-2 min-w-0 text-xs font-medium text-amber">
-          <CircleAlert size={14} className="shrink-0 text-amber-solid" />
+        <div className="flex items-start gap-2 min-w-0 text-xs font-medium text-amber">
+          <CircleAlert size={14} className="mt-0.5 shrink-0 text-amber-solid" />
           <span>
             {compatibleProviders.length > 0
               ? t("transcription.providerLanguageUnsupported", {
@@ -1929,12 +1947,12 @@ export default function TranscriptionModelPicker({
           </span>
         </div>
         {compatibleProviders.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             {compatibleProviders.map((provider) => (
               <button
                 key={provider.id}
                 type="button"
-                onClick={() => setInternalLocalProvider(provider.id)}
+                onClick={() => handleLocalProviderChange(provider.id)}
                 className="rounded border border-amber-solid/35 bg-surface-primary/80 px-2 py-0.5 text-xs font-medium text-primary hover:border-amber-solid/60 hover:bg-surface-primary transition-colors"
               >
                 {t("transcription.tryProvider", { provider: provider.name })}
@@ -2099,24 +2117,18 @@ export default function TranscriptionModelPicker({
       });
 
     const availableRows = rows.filter((row) => !row.policyBlocked && !row.unavailable);
-    const allIncompatible =
-      availableRows.length > 0 && availableRows.every((row) => row.unsupported.length > 0);
-    const bannerUnsupported: string[] = [];
-    if (allIncompatible) {
-      const seen = new Set<string>();
-      for (const row of availableRows) {
-        for (const code of row.unsupported) {
-          const key = code.toLowerCase();
-          if (seen.has(key)) continue;
-          seen.add(key);
-          bannerUnsupported.push(code);
-        }
-      }
-    }
+    const unsupportedKey = (codes: readonly string[]) =>
+      [...new Set(codes.map((code) => code.toLowerCase()))].sort().join(",");
+    const firstUnsupported = availableRows[0]?.unsupported ?? [];
+    const firstUnsupportedKey = unsupportedKey(firstUnsupported);
+    const useTabBanner =
+      availableRows.length > 0 &&
+      firstUnsupported.length > 0 &&
+      availableRows.every((row) => unsupportedKey(row.unsupported) === firstUnsupportedKey);
 
     return (
       <div className="space-y-0.5">
-        {allIncompatible && renderLanguageUnsupportedBanner(bannerUnsupported)}
+        {useTabBanner && renderLanguageUnsupportedBanner(firstUnsupported)}
         {rows.map(({ model, modelId, info, policyBlocked, unavailable, unsupported }) => (
           <LocalModelCard
             key={modelId}
@@ -2139,7 +2151,7 @@ export default function TranscriptionModelPicker({
             provider={getASRModelOrganization(modelId)}
             languageIncompatible={unsupported.length > 0}
             languageLabel={
-              !allIncompatible && unsupported.length > 0
+              !useTabBanner && unsupported.length > 0
                 ? t("transcription.languageUnsupported", {
                     languages: formatLanguageList(unsupported, uiLanguage),
                   })
