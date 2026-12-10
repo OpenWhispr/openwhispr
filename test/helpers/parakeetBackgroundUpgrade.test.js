@@ -370,7 +370,10 @@ test("background ONNX upgrade stages extraction while wsServer is busy and swaps
   }
 
   manager._runTarExtract = async (_archive, dest) => {
-    const sub = path.join(dest, "sherpa-onnx-ribbon-1-int8");
+    const sub = path.join(
+      dest,
+      catalog.DESKTOP_ONNX_MODEL_UPGRADES[ribbonId].extractDir || "sherpa-onnx-ribbon-1-int8"
+    );
     fs.mkdirSync(sub, { recursive: true });
     for (const file of onnxFiles) {
       fs.writeFileSync(path.join(sub, file), "new-onnx");
@@ -415,7 +418,93 @@ test("background ONNX upgrade stages extraction while wsServer is busy and swaps
   assert.equal(wsStarts, 2, "wsServer warmed back up immediately after swap");
   assert.equal(fs.readFileSync(path.join(modelDir, "tokens.txt"), "utf8"), "new-onnx");
   assert.equal(
-    catalog.readInstalledOnnxSha256(modelDir),
+    catalog.readInstalledOnnxSha256(
+      modelDir,
+      catalog.DESKTOP_ONNX_MODEL_UPGRADES[ribbonId].manifestArtifact
+    ),
     catalog.DESKTOP_ONNX_MODEL_UPGRADES[ribbonId].sha256
   );
+});
+
+test("background upgrade defers on POLICY_UNRESOLVABLE and resumes once policy settles", async (t) => {
+  const ribbonId = "openwhispr-ribbon-1";
+  const realSpec = catalog.getCoreMlModelSpec(ribbonId);
+  const fakeZip = Buffer.from("policy-resumed-coreml-zip");
+  const fakeSha = createHash("sha256").update(fakeZip).digest("hex");
+
+  const { manager, root, patchedCatalog } = loadUpgradeHarness(t, {
+    appleSilicon: true,
+    downloadFileImpl: async (_url, destPath) => {
+      fs.writeFileSync(destPath, fakeZip);
+      return destPath;
+    },
+    execFileImpl: (_cmd, args, _options, callback) => {
+      const destRoot = path.join(args[3], realSpec.archiveRoot);
+      fs.mkdirSync(destRoot, { recursive: true });
+      for (const entry of realSpec.requiredEntries) {
+        if (entry.endsWith(".json")) {
+          fs.writeFileSync(path.join(destRoot, entry), '{"version":"policy-upgraded"}');
+        } else {
+          fs.mkdirSync(path.join(destRoot, entry), { recursive: true });
+          fs.writeFileSync(path.join(destRoot, entry, "weight.bin"), "new");
+        }
+      }
+      queueMicrotask(() => callback(null));
+      return new EventEmitter();
+    },
+  });
+
+  const originalSpec = patchedCatalog.COREML_MODEL_CATALOG[ribbonId];
+  patchedCatalog.COREML_MODEL_CATALOG[ribbonId] = {
+    ...originalSpec,
+    sha256: fakeSha,
+    expectedSizeBytes: fakeZip.length,
+  };
+  t.after(() => {
+    patchedCatalog.COREML_MODEL_CATALOG[ribbonId] = originalSpec;
+    clearTimeout(manager.serverManager.coreMlReloadTimer);
+  });
+
+  const modelDir = path.join(root, ribbonId);
+  seedCoreMlInstall(modelDir, realSpec.requiredEntries, null);
+  manager.serverManager.coreMlServer.isAvailable = () => true;
+  manager.serverManager.coreMlServer.start = async () => true;
+
+  const { createLocalModelPolicyGate } = require("../../src/helpers/localModelPolicyGate");
+  let resolvePolicy;
+  const policyPromise = new Promise((resolve) => {
+    resolvePolicy = resolve;
+  });
+  const gate = createLocalModelPolicyGate({
+    getIdentity: () => 1,
+    getAppVersion: () => "1.12.6",
+    getPolicy: () => policyPromise,
+  });
+  manager.localModelPolicy = gate;
+  manager.serverManager.localModelPolicy = gate;
+  manager.serverManager.coreMlServer.localModelPolicy = gate;
+
+  await manager.initializeAtStartup({
+    localTranscriptionProvider: "nvidia",
+    parakeetModel: ribbonId,
+  });
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal(
+    fs.readFileSync(path.join(catalog.getCoreMlModelDir(modelDir), "parakeet_vocab.json"), "utf8"),
+    '{"version":"old"}',
+    "upgrade waits while policy verdict is unresolvable"
+  );
+
+  resolvePolicy({ success: true, managed: false });
+  await gate.resolve();
+  await new Promise((r) => setTimeout(r, 20));
+  await manager.backgroundUpgradeProcess?.promise;
+
+  assert.equal(
+    fs.readFileSync(path.join(catalog.getCoreMlModelDir(modelDir), "parakeet_vocab.json"), "utf8"),
+    '{"version":"policy-upgraded"}',
+    "upgrade runs automatically once policy verdict settles"
+  );
+  assert.equal(catalog.readInstalledCoreMlSha256(ribbonId, modelDir), fakeSha);
 });

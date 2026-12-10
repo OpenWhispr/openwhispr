@@ -11,12 +11,12 @@ const COREML_MODEL_CATALOG = {
   "openwhispr-ribbon-1": {
     kind: "zip",
     archiveUrl:
-      "https://huggingface.co/OpenWhispr/ribbon-1/resolve/cce3561247a90ecaf99e5a1891b7a2fb5659d45e/coreml/openwhispr-ribbon-1-clean-coreml.zip",
+      "https://huggingface.co/OpenWhispr/ribbon-1/resolve/54e728bc1eaa755c71c825240fd751088f534d08/coreml/openwhispr-ribbon-1-clean-coreml.zip",
     sha256: "314ec54016f7e34c4ee6e9360b03312b1deb10dbd45a680384e0e22d24a07408",
     archiveRoot: "openwhispr-ribbon-1-clean-coreml",
     manifestArtifact: "clean",
     manifestUrl:
-      "https://huggingface.co/OpenWhispr/ribbon-1/resolve/cce3561247a90ecaf99e5a1891b7a2fb5659d45e/config.json",
+      "https://huggingface.co/OpenWhispr/ribbon-1/resolve/54e728bc1eaa755c71c825240fd751088f534d08/config.json",
     expectedSizeBytes: 555_989_755,
     version: "v3",
     precision: "int8",
@@ -116,11 +116,13 @@ const DESKTOP_ONNX_MODEL_UPGRADES = {
     replacesDownloadUrl:
       "https://huggingface.co/OpenWhispr/ribbon-1/resolve/ba14e13d579ab6c5966abcd178a82bf4487cad90/onnx/sherpa-onnx-ribbon-1-int8.tar.bz2",
     downloadUrl:
-      "https://huggingface.co/OpenWhispr/ribbon-1/resolve/cce3561247a90ecaf99e5a1891b7a2fb5659d45e/onnx/sherpa-onnx-ribbon-1-int8.tar.bz2",
-    sha256: "fddc7856f0d0bba14ce162963c0cb56001d0f1358c6fb56eb475161bf5e1c39c",
-    expectedSizeBytes: 508_471_871,
+      "https://huggingface.co/OpenWhispr/ribbon-1/resolve/54e728bc1eaa755c71c825240fd751088f534d08/onnx/sherpa-onnx-ribbon-1-clean-hybrid-int8.tar.bz2",
+    extractDir: "sherpa-onnx-ribbon-1-clean-hybrid-int8",
+    manifestArtifact: "clean_hybrid_int8",
+    sha256: "a54417bd25b97572cf54699f306ad8e3cbddd0d3fb33dbc5ef271eb912e9e44e",
+    expectedSizeBytes: 508_476_137,
     manifestUrl:
-      "https://huggingface.co/OpenWhispr/ribbon-1/resolve/cce3561247a90ecaf99e5a1891b7a2fb5659d45e/config.json",
+      "https://huggingface.co/OpenWhispr/ribbon-1/resolve/54e728bc1eaa755c71c825240fd751088f534d08/config.json",
   },
 };
 
@@ -138,11 +140,15 @@ function readInstallReceiptSha256(dirPath) {
   }
 }
 
-function readManifestSidecarSha256(modelDir, coreMlArtifact = null) {
+function readManifestSidecarSha256(modelDir, { coreMlArtifact = null, onnxArtifact = null } = {}) {
   try {
     const raw = fs.readFileSync(path.join(modelDir, "download-manifest.json"), "utf8");
     const parsed = JSON.parse(raw);
-    const entry = coreMlArtifact ? parsed?.artifacts?.coreml?.[coreMlArtifact] : parsed;
+    const entry = coreMlArtifact
+      ? parsed?.artifacts?.coreml?.[coreMlArtifact]
+      : onnxArtifact
+        ? parsed?.artifacts?.onnx?.[onnxArtifact]
+        : parsed;
     return isSha256Hex(entry?.archive_sha256) ? entry.archive_sha256 : null;
   } catch {
     return null;
@@ -162,7 +168,9 @@ function readInstalledCoreMlSha256(modelName, modelDir) {
   if (!spec) return null;
   return (
     readInstallReceiptSha256(getCoreMlModelDir(modelDir)) ||
-    (spec.manifestArtifact ? readManifestSidecarSha256(modelDir, spec.manifestArtifact) : null)
+    (spec.manifestArtifact
+      ? readManifestSidecarSha256(modelDir, { coreMlArtifact: spec.manifestArtifact })
+      : null)
   );
 }
 
@@ -172,8 +180,12 @@ function needsCoreMlBundleUpgrade(modelName, modelDir) {
   return readInstalledCoreMlSha256(modelName, modelDir) !== spec.sha256;
 }
 
-function readInstalledOnnxSha256(modelDir) {
-  return readInstallReceiptSha256(modelDir) || readManifestSidecarSha256(modelDir);
+function readInstalledOnnxSha256(modelDir, onnxArtifact = null) {
+  return (
+    readInstallReceiptSha256(modelDir) ||
+    readManifestSidecarSha256(modelDir, { onnxArtifact }) ||
+    (onnxArtifact ? readManifestSidecarSha256(modelDir) : null)
+  );
 }
 
 module.exports = {

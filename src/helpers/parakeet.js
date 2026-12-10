@@ -75,7 +75,8 @@ function getParakeetModelConfig(modelName) {
     expectedSizeBytes,
     language: modelInfo.language,
     supportedLanguages: modelInfo.supportedLanguages || [],
-    extractDir: modelInfo.extractDir,
+    extractDir: upgrade?.extractDir ?? modelInfo.extractDir,
+    manifestArtifact: upgrade?.manifestArtifact ?? null,
     hasDesktopUpgrade: Boolean(upgrade),
   };
 }
@@ -888,12 +889,15 @@ class ParakeetManager {
     });
     const entry = coreMlSpec
       ? manifest?.artifacts?.coreml?.[coreMlSpec.manifestArtifact]
-      : manifest;
+      : modelConfig?.manifestArtifact
+        ? manifest?.artifacts?.onnx?.[modelConfig.manifestArtifact]
+        : manifest;
     const expectedArchive = path.posix.basename(
       new URL(coreMlSpec ? coreMlSpec.archiveUrl : modelConfig.url).pathname
     );
     const expectedExtractDir = coreMlSpec ? coreMlSpec.archiveRoot : modelConfig.extractDir;
     const expectedBytes = coreMlSpec ? coreMlSpec.expectedSizeBytes : modelConfig.expectedSizeBytes;
+    const expectedSha256 = coreMlSpec ? coreMlSpec.sha256 : modelConfig.sha256;
     if (
       entry?.archive !== expectedArchive ||
       entry.extract_dir !== expectedExtractDir ||
@@ -901,7 +905,7 @@ class ParakeetManager {
       // extracted model, so a model without it simply skips this comparison.
       (expectedBytes && entry.archive_bytes !== expectedBytes) ||
       !/^[a-f0-9]{64}$/.test(entry.archive_sha256) ||
-      (coreMlSpec?.sha256 && entry.archive_sha256 !== coreMlSpec.sha256)
+      (expectedSha256 && entry.archive_sha256 !== expectedSha256)
     ) {
       throw new Error("Manifest does not match the installed model");
     }
@@ -951,7 +955,7 @@ class ParakeetManager {
         modelConfig?.hasDesktopUpgrade &&
         modelConfig.sha256 &&
         this.serverManager.isModelDownloaded(modelName, isModelFileReadable) &&
-        readInstalledOnnxSha256?.(modelPath) !== modelConfig.sha256
+        readInstalledOnnxSha256?.(modelPath, modelConfig.manifestArtifact) !== modelConfig.sha256
       ) {
         candidates.push({ modelName, backend: "onnx", modelConfig });
       }
@@ -1067,19 +1071,23 @@ class ParakeetManager {
             modelName,
             modelConfig
           );
-          await this._waitForIdleWsServer(modelName, signal);
-          if (signal.aborted) {
-            throw Object.assign(new Error("Upgrade cancelled"), { isAbort: true });
-          }
-          assertLocalModelOperation(this);
-
           const wsServer = this.serverManager?.wsServer;
-          const wasServingModel = Boolean(
+          let wasServingModel = false;
+          while (
             wsServer &&
+            (wsServer.process || wsServer.startupPromise) &&
             (wsServer.modelName === modelName || wsServer.starting?.modelName === modelName)
-          );
-          if (wasServingModel) {
+          ) {
+            await this._waitForIdleWsServer(modelName, signal);
+            if (signal.aborted) {
+              throw Object.assign(new Error("Upgrade cancelled"), { isAbort: true });
+            }
+            assertLocalModelOperation(this);
+            wasServingModel = true;
             await wsServer.stop();
+          }
+          if (!wasServingModel) {
+            assertLocalModelOperation(this);
           }
 
           await swapDirectoryAtomically(stagedModelDir, modelPath, backupDir);
@@ -1116,6 +1124,12 @@ class ParakeetManager {
         }
       });
     } catch (error) {
+      if (error?.code === "POLICY_UNRESOLVABLE") {
+        this.localModelPolicy?.runOnceVerdictSettles(() => {
+          this._scheduleBackgroundUpgrades(settings);
+        });
+        return;
+      }
       if (!error?.isAbort && !signal.aborted && !isLocalModelPolicyRefusal(error)) {
         debugLogger.warn("Background Parakeet model upgrade failed (keeping existing model)", {
           modelName,
