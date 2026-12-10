@@ -1,8 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
-const { OrukeetStreaming } = require("../../src/helpers/orukeetStreaming");
-const { connectManagedOrukeet, validateSession } = require("../../src/helpers/orukeetCloudSession");
+const { HostedSttStreaming } = require("../../src/helpers/hostedSttStreaming");
+const { connectHostedSttSession, validateSession } = require("../../src/helpers/hostedSttSession");
 const { withPolicyRequestHeaders } = require("../../src/helpers/policyRequestHeaders");
 const session = {
   baseUrl: "https://orukeet.gizmovoice.ai/preview/gemma12",
@@ -35,7 +35,7 @@ const final = {
 };
 function fixture(t, response = final) {
   let socket;
-  const streaming = new OrukeetStreaming({
+  const streaming = new HostedSttStreaming({
     timeoutMs: 100,
     createSocket(url, opts, protocols) {
       assert.equal(url, session.websocketUrl);
@@ -75,7 +75,7 @@ test(
       finals++;
       assert.equal(raw, final.raw_text);
     };
-    await connectManagedOrukeet({
+    await connectHostedSttSession({
       streaming,
       tokenStore,
       pipelineOptions: options,
@@ -116,13 +116,15 @@ test(
       { baseUrl: "https://evil.test" },
       { cleanup: false },
       { requireAccountLimits: false },
-      { cleanupModel: "gemma-4-31b" },
+      { cleanupModel: "" },
+      { cleanupModel: "model with spaces" },
       { clientToken: "x".repeat(161) },
     ])
       assert.throws(() => validateSession({ ...session, ...update }, true));
+    assert.ok(validateSession({ ...session, cleanupModel: "hosted-cleanup-v1" }, true));
     const streaming = fixture(t);
     await streaming.connect(validateSession(session, true));
-    const other = new OrukeetStreaming();
+    const other = new HostedSttStreaming();
     other.pipeline = true;
     other.requireAccountLimits = true;
     assert.throws(() => other.handleMessage({ ...ready, account_limits: false }), /account limits/);
@@ -145,7 +147,7 @@ test(
     for (const interrupt of [
       (streaming) => streaming.ws.emit("close"),
       (streaming) => streaming.handleMessage({ type: "error", code: "cleanup", message: "Down" }),
-      (streaming) => streaming.fail(new Error("Orukeet final transcript timed out")),
+      (streaming) => streaming.fail(new Error("Hosted STT final transcript timed out")),
     ]) {
       const streaming = fixture(t, { type: "transcript", text: final.raw_text });
       let errors = 0;
@@ -188,7 +190,7 @@ test(
       { pipeline_protocol: undefined },
       { cleanup: false },
     ]) {
-      const adapter = new OrukeetStreaming();
+      const adapter = new HostedSttStreaming();
       adapter.pipeline = true;
       assert.throws(() => adapter.handleMessage({ ...ready, ...update }), /pipeline handshake/);
     }
@@ -230,9 +232,9 @@ test("pipeline deadline allows ASR plus full cleanup queue budget, within hard c
     MAX_FINAL_WAIT_MS,
     PIPELINE_CLEANUP_BUDGET_MS,
     PIPELINE_FINAL_MARGIN_MS,
-  } = require("../../src/helpers/orukeetStreaming");
+  } = require("../../src/helpers/hostedSttStreaming");
   for (const base of [7000, 25000]) {
-    const adapter = new OrukeetStreaming({ finalTimeoutMs: () => base });
+    const adapter = new HostedSttStreaming({ finalTimeoutMs: () => base });
     adapter.pipeline = true;
     adapter.isConnected = true;
     adapter.audioBytesSent = 32000;
@@ -285,7 +287,7 @@ test(
     ]) {
       const deps = managedFixture();
       const calls = [];
-      await connectManagedOrukeet({
+      await connectHostedSttSession({
         ...deps,
         pipelineOptions: { customPrompt: "long prompt" },
         proxyFetch: async (url, request) => {
@@ -313,7 +315,7 @@ test(
   async () => {
     const deps = managedFixture();
     const calls = [];
-    await connectManagedOrukeet({
+    await connectHostedSttSession({
       ...deps,
       pipelineOptions: { customPrompt: "Keep it short." },
       proxyFetch: async (url) => {
@@ -335,13 +337,13 @@ test(
 
     const lookalike = managedFixture();
     await assert.rejects(
-      connectManagedOrukeet({
+      connectHostedSttSession({
         ...lookalike,
         pipelineOptions: {},
         proxyFetch: async () =>
           Response.json({ ...plainSession, baseUrl: "https://orukeet.gizmovoice.ai.test" }),
       }),
-      /Invalid Orukeet cloud session/
+      /Invalid Hosted STT cloud session/
     );
     assert.equal(lookalike.streaming.connected, undefined);
   }
@@ -358,7 +360,7 @@ test(
       const deps = managedFixture();
       let requests = 0;
       await assert.rejects(
-        connectManagedOrukeet({
+        connectHostedSttSession({
           ...deps,
           pipelineOptions: {},
           proxyFetch: async () =>
@@ -378,7 +380,7 @@ test(
   "receipt relay retries transient responses exactly twice and stops on permanent rejection",
   { timeout: 2500 },
   async () => {
-    const { relayCleanupUsage } = require("../../src/helpers/orukeetCloudSession");
+    const { relayCleanupUsage } = require("../../src/helpers/hostedSttSession");
     const { captureAuthFence } = require("../../src/helpers/cloudApiRequest");
     for (const status of [401, 408, 429, 500, 400, 403]) {
       const deps = managedFixture();
@@ -408,7 +410,7 @@ test(
   "receipt retries cannot cross an account change and errors reach the adapter observer",
   { timeout: 2500 },
   async () => {
-    const { relayCleanupUsage } = require("../../src/helpers/orukeetCloudSession");
+    const { relayCleanupUsage } = require("../../src/helpers/hostedSttSession");
     const { captureAuthFence } = require("../../src/helpers/cloudApiRequest");
     const deps = managedFixture();
     let calls = 0;
@@ -435,7 +437,7 @@ test(
     fresh.streaming.onUsageError = (error) => {
       observed = error;
     };
-    await connectManagedOrukeet({
+    await connectHostedSttSession({
       ...fresh,
       pipelineOptions: {},
       proxyFetch: async (url) =>

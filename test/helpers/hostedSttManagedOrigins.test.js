@@ -1,11 +1,18 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
-const { OrukeetStreaming } = require("../../src/helpers/orukeetStreaming");
-const { connectManagedOrukeet, validateSession } = require("../../src/helpers/orukeetCloudSession");
-const { ORUKEET_ASR_BASES, ORUKEET_PIPELINE_BASES } = require("../../src/helpers/orukeetProtocol");
+const { HostedSttStreaming } = require("../../src/helpers/hostedSttStreaming");
+const { connectHostedSttSession, validateSession } = require("../../src/helpers/hostedSttSession");
+const {
+  HOSTED_STT_ASR_BASES,
+  HOSTED_STT_PIPELINE_BASES,
+} = require("../../src/helpers/hostedSttProtocol");
 
-const ORIGINS = ["https://orukeet.gizmovoice.ai", "https://orukeet.openwhispr.com"];
+const ORIGINS = [
+  "https://orukeet.gizmovoice.ai",
+  "https://orukeet.openwhispr.com",
+  "https://inference.gizmovoice.ai",
+];
 const ASR_PATHS = ["", "/preview/language-routing"];
 const PIPELINE_PATHS = [
   "/preview/gemma12",
@@ -30,13 +37,13 @@ function grant(baseUrl, pipeline) {
 }
 
 // Managed credentials go only to these. A new destination has to be added here on purpose.
-test("the managed destinations are exactly the two origins' known routes", () => {
+test("the managed destinations are exactly the approved origins' known routes", () => {
   assert.deepEqual(
-    ORUKEET_ASR_BASES,
+    HOSTED_STT_ASR_BASES,
     ORIGINS.flatMap((origin) => ASR_PATHS.map((path) => origin + path))
   );
   assert.deepEqual(
-    ORUKEET_PIPELINE_BASES,
+    HOSTED_STT_PIPELINE_BASES,
     ORIGINS.flatMap((origin) => PIPELINE_PATHS.map((path) => origin + path))
   );
 });
@@ -48,7 +55,7 @@ for (const origin of ORIGINS) {
         const issued = grant(origin + path, pipeline);
         let commits = 0;
         let metered = 0;
-        const streaming = new OrukeetStreaming({
+        const streaming = new HostedSttStreaming({
           timeoutMs: 500,
           createSocket(url, options, protocols) {
             assert.equal(url, issued.websocketUrl);
@@ -101,7 +108,7 @@ for (const origin of ORIGINS) {
         });
         t.after(() => streaming.disconnect());
         streaming.beginConnecting();
-        await connectManagedOrukeet({
+        await connectHostedSttSession({
           streaming,
           tokenStore: {
             getState: () => ({ token: "account-only", generation: 1 }),
@@ -190,7 +197,7 @@ for (const pipeline of [false, true]) {
         { clientToken: "bad token" },
         { protocol: "other" },
         { model: "other" },
-        ...(pipeline ? [{ requireAccountLimits: false }, { cleanupModel: "gemma-4-31b" }] : []),
+        ...(pipeline ? [{ requireAccountLimits: false }, { cleanupModel: "" }] : []),
       ])
         assert.throws(() => validateSession({ ...issued, ...altered }, pipeline), /Invalid/);
     }

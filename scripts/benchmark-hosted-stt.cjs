@@ -6,8 +6,8 @@ const fs = require("node:fs");
 const { createHash } = require("node:crypto");
 const { performance } = require("node:perf_hooks");
 const { setTimeout: sleep } = require("node:timers/promises");
-const { issueSession } = require("../docs/integrations/orukeet/issue-session.cjs");
-const { OrukeetStreaming } = require("../src/helpers/orukeetStreaming.js");
+const { issueSession } = require("../docs/integrations/hosted-stt/issue-session.cjs");
+const { HostedSttStreaming } = require("../src/helpers/hostedSttStreaming.js");
 
 function readPcmWav(file) {
   const data = fs.readFileSync(file);
@@ -42,16 +42,18 @@ function readPcmWav(file) {
 
 async function main() {
   if (!process.argv[2])
-    throw new Error("Usage: node scripts/benchmark-orukeet.cjs audio.wav [expected.json]");
+    throw new Error("Usage: node scripts/benchmark-hosted-stt.cjs audio.wav [expected.json]");
   const pcm = readPcmWav(process.argv[2]);
   const expected = process.argv[3] ? JSON.parse(fs.readFileSync(process.argv[3])).text : null;
   const runs = Number(process.env.SMOKE_RUNS || 3);
   if (!Number.isInteger(runs) || runs < 1 || runs > 10) throw new Error("SMOKE_RUNS must be 1-10");
   const results = [];
   for (let run = 0; run < runs; run++) {
-    const client = new OrukeetStreaming();
+    const client = new HostedSttStreaming();
     const sessionStart = performance.now();
-    const session = await issueSession({ serviceKey: process.env.ORUKEET_SERVICE_KEY });
+    const session = await issueSession({
+      serviceKey: process.env.HOSTED_STT_SERVICE_KEY || process.env.ORUKEET_SERVICE_KEY,
+    });
     const tokenIssueMs = performance.now() - sessionStart;
     let region;
     try {

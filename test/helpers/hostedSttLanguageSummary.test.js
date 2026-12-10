@@ -1,6 +1,6 @@
 const test = require("node:test"),
   assert = require("node:assert/strict");
-const { summarize } = require("../../scripts/summarize-orukeet-language-routing.cjs");
+const { summarize } = require("../../scripts/summarize-hosted-stt-language-routing.cjs");
 const event = {
   version: 1,
   eligible: true,
@@ -39,8 +39,9 @@ test("reference annotations supply explicit denominators and incomplete windows 
 
 test("exported server metadata is readable without renderer debug logs", () => {
   const result = summarize([
+    { metadata: { hostedSttLanguageRouting: event }, expectedSupported: false },
     { metadata: { orukeetLanguageRouting: event }, expectedSupported: false },
   ]);
-  assert.equal(result.events, 1);
-  assert.equal(result.rules.candidate030.unsupportedCaught, 1);
+  assert.equal(result.events, 2);
+  assert.equal(result.rules.candidate030.unsupportedCaught, 2);
 });

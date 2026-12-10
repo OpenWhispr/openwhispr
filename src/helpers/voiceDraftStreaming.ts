@@ -1,11 +1,13 @@
 import {
   buildStreamingSessionOptions,
-  evaluateOrukeetLanguageRouting,
+  evaluateHostedSttLanguageRouting,
+  hostedSttDetectedLanguageFields,
+  HOSTED_STT_PROVIDER,
   isCloudMeteredStream,
   isGeminiLiveSelection,
   isOpenAiRealtimeSelection,
   isRegistryStreamingModel,
-  orukeetDetectedLanguageFields,
+  resolveHostedSttLanguageRoutingMode,
   resolveStreamingProviderName,
 } from "./dictationStreamingRouting";
 import {
@@ -13,7 +15,7 @@ import {
   getLocalSpeechGateDecision,
   recordPcm16SpeechWindow,
 } from "./localSpeechGate";
-import { isOrukeetStreaming, isSelfHostedTranscription } from "./selfHostedTranscription";
+import { isHostedSttStreaming, isSelfHostedTranscription } from "./selfHostedTranscription";
 import { isByokOpenAiLiveStream } from "./transcriptionFallback";
 import { isStreamingOnlySelection } from "./transcriptionRoute";
 import { getTranscriptionApiKey } from "../services/fileTranscription";
@@ -177,7 +179,7 @@ function getStreamingAdapter(
   }
 
   if (
-    providerName === "orukeet" ||
+    providerName === HOSTED_STT_PROVIDER ||
     providerName === "openai-realtime" ||
     providerName === "sarvam" ||
     providerName === "tinfoil-realtime"
@@ -185,7 +187,7 @@ function getStreamingAdapter(
     if (!api.dictationRealtimeStart || !api.dictationRealtimeSend || !api.dictationRealtimeStop) {
       return null;
     }
-    const acknowledge = providerName === "orukeet" || providerName === "sarvam";
+    const acknowledge = providerName === HOSTED_STT_PROVIDER || providerName === "sarvam";
     return {
       finalizeAcknowledged: acknowledge,
       preferStopTranscript: isOpenAiLive,
@@ -251,7 +253,9 @@ function resolveEligibleStreamingProvider(
   if (settings.useLocalWhisper || isManagedTranscriptionActive()) return null;
 
   if (isSelfHostedTranscription(settings)) {
-    return isOrukeetStreaming(settings) && getStreamingAdapter("orukeet") ? "orukeet" : null;
+    return isHostedSttStreaming(settings) && getStreamingAdapter(HOSTED_STT_PROVIDER)
+      ? HOSTED_STT_PROVIDER
+      : null;
   }
 
   const language = getBaseLanguageCode(settings.preferredLanguage) || "auto";
@@ -682,16 +686,16 @@ export function startVoiceDraftStream(
       const settingsSnapshot = getSettings();
       const requestedLang = getBaseLanguageCode(settingsSnapshot.preferredLanguage) || "auto";
 
-      // Orukeet auto-language guard: fall back to Cloud batch if an unsupported language was spoken.
+      // Hosted STT auto-language guard: fall back to Cloud batch if an unsupported language was spoken.
       if (
-        providerName === "orukeet" &&
+        providerName === HOSTED_STT_PROVIDER &&
         hasFallbackBlob &&
         settingsSnapshot.cloudTranscriptionMode === "openwhispr"
       ) {
-        const routing = evaluateOrukeetLanguageRouting({
+        const routing = evaluateHostedSttLanguageRouting({
           language: requestedLang,
           final: finalizeResult,
-          mode: activeSttConfig?.orukeetLanguageRouting,
+          mode: resolveHostedSttLanguageRoutingMode(activeSttConfig),
         });
         if (routing.fallback) {
           return null;
@@ -731,7 +735,9 @@ export function startVoiceDraftStream(
             ? finalizeResult.audioBytesSent
             : undefined);
         const detectedLanguageFields = (
-          providerName === "orukeet" ? orukeetDetectedLanguageFields(finalizeResult) : {}
+          providerName === HOSTED_STT_PROVIDER
+            ? hostedSttDetectedLanguageFields(finalizeResult)
+            : {}
         ) as Parameters<NonNullable<Window["electronAPI"]["cloudStreamingUsage"]>>[2];
 
         void window.electronAPI

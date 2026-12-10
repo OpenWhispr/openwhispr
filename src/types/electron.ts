@@ -215,7 +215,7 @@ export interface DictationRealtimeSessionOptions {
 export interface DictationLanguageMetadata {
   language: string | null;
   languageConfidence: number | null;
-  // Sum of detector scores for Orukeet's 25 languages, not a calibrated probability.
+  // Sum of detector scores for Hosted STT's 25 languages, not a calibrated probability.
   languageSupportedScore?: number;
   languageAudioSeconds?: number;
 }
@@ -1487,8 +1487,8 @@ export interface ScreenRecordingAccessResult {
 
 export type CloudReasonPurpose = "cleanup" | "assistant" | "translation" | "noteFormatting";
 
-// Orukeet's audio language estimate, reported for the backend's per-user gate.
-export interface OrukeetLanguageRoutingTelemetry {
+// Hosted STT's audio language estimate, reported for the backend's per-user gate.
+export interface HostedSttLanguageRoutingTelemetry {
   version: 1;
   mode: "shadow" | "supported-0.30" | "supported-0.10";
   auto: boolean;
@@ -1504,18 +1504,18 @@ export interface OrukeetLanguageRoutingTelemetry {
   selectedFallback: boolean;
   fallbackAvailable: boolean;
 }
-export interface OrukeetCleanupTelemetry {
+export interface HostedSttCleanupTelemetry {
   status: "complete" | "fallback" | "skipped";
-  model?: "gemma-4-12b";
+  model?: string;
   processingMs?: number;
   queueMs?: number;
   firstTextMs?: number;
   inputTokens?: number;
   outputTokens?: number;
 }
-export interface OrukeetTelemetry {
-  orukeetLanguageRouting?: OrukeetLanguageRoutingTelemetry;
-  orukeetCleanup?: OrukeetCleanupTelemetry;
+export interface HostedSttTelemetry {
+  hostedSttLanguageRouting?: HostedSttLanguageRoutingTelemetry;
+  hostedSttCleanup?: HostedSttCleanupTelemetry;
 }
 
 export interface SttDetectedLanguageFields {
@@ -2124,9 +2124,9 @@ declare global {
             dictation?: { mode: string };
             notes?: { mode: string };
             streamingProvider?: string;
-            orukeetPipeline?: "gemma12";
+            hostedSttPipeline?: string;
             geminiPipeline?: "gemma12" | "gemma31";
-            orukeetLanguageRouting?: "off" | "shadow" | "supported-0.30" | "supported-0.10";
+            hostedSttLanguageRouting?: "off" | "shadow" | "supported-0.30" | "supported-0.10";
           } & PolicyFailureMetadata)
         | null
       >;
@@ -3610,7 +3610,7 @@ declare global {
           // Why a managed-streaming user's dictation went batch (rollout metric).
           streamingFallbackReason?: string;
         } & SttDetectedLanguageFields &
-          OrukeetTelemetry
+          HostedSttTelemetry
       ) => Promise<
         {
           success: boolean;
@@ -3643,7 +3643,7 @@ declare global {
           cleanupScript?: ChineseScriptTarget;
           streamingFallbackReason?: string;
         } & SttDetectedLanguageFields &
-          OrukeetTelemetry
+          HostedSttTelemetry
       ) => Promise<{
         success: boolean;
         text?: string;
@@ -3676,7 +3676,7 @@ declare global {
           analyticsWordCount?: number;
           analyticsCounterVersion?: number;
         } & SttDetectedLanguageFields &
-          OrukeetTelemetry
+          HostedSttTelemetry
       ) => Promise<{
         success: boolean;
         wordsUsed?: number;

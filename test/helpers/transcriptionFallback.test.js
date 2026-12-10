@@ -43,21 +43,21 @@ test("BYOK mode falls back to the user's own provider", async () => {
   );
 });
 
-// A managed Orukeet session that the backend cannot or will not issue must
+// A managed Hosted STT session that the backend cannot or will not issue must
 // start a batch recording instead of failing the dictation; denials the user
 // has to act on keep surfacing.
-const orukeetStart = (result) =>
+const hostedSttStart = (result) =>
   import("../../src/helpers/transcriptionFallback.js").then(({ resolveStreamingStartFallback }) =>
     resolveStreamingStartFallback({
-      providerName: "orukeet",
+      providerName: "hosted-stt",
       cloudTranscriptionMode: "openwhispr",
       result,
     })
   );
 
-test("a disabled Orukeet rollout falls back to batch as feature_disabled", async () => {
+test("a disabled Hosted STT rollout falls back to batch as feature_disabled", async () => {
   assert.equal(
-    await orukeetStart({ success: false, code: "FEATURE_NOT_ENABLED", status: 403 }),
+    await hostedSttStart({ success: false, code: "FEATURE_NOT_ENABLED", status: 403 }),
     "feature_disabled"
   );
 });
@@ -68,26 +68,26 @@ test("a language exclusion keeps the feature_disabled batch fallback", async () 
     createPolicyResponseError(
       403,
       {
-        error: "Orukeet dictation is not enabled for this account",
+        error: "Hosted STT dictation is not enabled for this account",
         code: "FEATURE_NOT_ENABLED",
         reason: "language_unsupported",
       },
-      "Orukeet session unavailable (403)"
+      "Hosted STT session unavailable (403)"
     )
   );
-  assert.equal(await orukeetStart(result), "feature_disabled");
+  assert.equal(await hostedSttStart(result), "feature_disabled");
 });
 
 test("an exhausted session mint window falls back to batch as rate_limited", async () => {
   assert.equal(
-    await orukeetStart({ success: false, code: "RATE_LIMITED", status: 429 }),
+    await hostedSttStart({ success: false, code: "RATE_LIMITED", status: 429 }),
     "rate_limited"
   );
 });
 
 test("an unavailable session service falls back to batch as session_unavailable", async () => {
   for (const status of [500, 502, 503, 504]) {
-    assert.equal(await orukeetStart({ success: false, status }), "session_unavailable", status);
+    assert.equal(await hostedSttStart({ success: false, status }), "session_unavailable", status);
   }
 });
 
@@ -98,15 +98,15 @@ test("a start that fails without a denial to act on falls back instead of losing
     // The 10 s session request timeout, as it crosses IPC.
     toPolicyFailure(new DOMException("The operation was aborted due to timeout", "TimeoutError")),
     // WebSocket handshake failure or a rejected session body.
-    { success: false, error: "Orukeet connection closed before completion" },
-    { success: false, error: "Invalid Orukeet cloud session" },
+    { success: false, error: "Hosted STT connection closed before completion" },
+    { success: false, error: "Invalid Hosted STT cloud session" },
     // A cookie-only session with no bearer for the managed route.
     { success: false, code: "AUTH_CONTEXT_UNVALIDATED", status: 0 },
     { success: false, status: 429 },
     { success: false },
   ];
   for (const result of failures) {
-    assert.equal(await orukeetStart(result), "session_unavailable", JSON.stringify(result));
+    assert.equal(await hostedSttStart(result), "session_unavailable", JSON.stringify(result));
   }
 });
 
@@ -123,17 +123,17 @@ test("denials the user must act on do not fall back", async () => {
     { success: false, code: "LIMIT_REACHED", status: 429 },
   ];
   for (const result of denials) {
-    assert.equal(await orukeetStart(result), null, JSON.stringify(result));
+    assert.equal(await hostedSttStart(result), null, JSON.stringify(result));
   }
 });
 
-test("self-hosted Orukeet and managed Deepgram keep their session failures", async () => {
+test("self-hosted Hosted STT and managed Deepgram keep their session failures", async () => {
   const { resolveStreamingStartFallback } =
     await import("../../src/helpers/transcriptionFallback.js");
   const result = { success: false, status: 503 };
   assert.equal(
     resolveStreamingStartFallback({
-      providerName: "orukeet",
+      providerName: "hosted-stt",
       cloudTranscriptionMode: "byok",
       result,
     }),

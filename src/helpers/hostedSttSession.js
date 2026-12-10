@@ -2,35 +2,35 @@ const { captureAuthFence } = require("./cloudApiRequest");
 const { createPolicyResponseError } = require("./policyResponseError");
 
 const {
-  ORUKEET_BASE_URL,
-  ORUKEET_MODEL,
-  ORUKEET_PCM_PROTOCOL,
-  ORUKEET_PIPELINE_PROTOCOL,
-  ORUKEET_CLEANUP_VARIANT,
-  ORUKEET_CLEANUP_MODEL,
-  ORUKEET_SESSION_PATH,
-  ORUKEET_PIPELINE_SESSION_PATH,
-  ORUKEET_PIPELINE_USAGE_PATH,
-  ORUKEET_ASR_BASES,
-  ORUKEET_PIPELINE_BASES,
-  isOrukeetClientToken,
-} = require("./orukeetProtocol");
+  HOSTED_STT_BASE_URL,
+  HOSTED_STT_MODEL,
+  HOSTED_STT_PCM_PROTOCOL,
+  HOSTED_STT_PIPELINE_PROTOCOL,
+  HOSTED_STT_CLEANUP_VARIANT,
+  HOSTED_STT_SESSION_PATH,
+  HOSTED_STT_PIPELINE_SESSION_PATH,
+  HOSTED_STT_PIPELINE_USAGE_PATH,
+  HOSTED_STT_ASR_BASES,
+  HOSTED_STT_PIPELINE_BASES,
+  isHostedSttClientToken,
+} = require("./hostedSttProtocol");
 
 function validateSession(data, pipeline = false) {
   if (pipeline) {
     if (
-      !ORUKEET_PIPELINE_BASES.includes(data?.baseUrl) ||
+      !HOSTED_STT_PIPELINE_BASES.includes(data?.baseUrl) ||
       data?.websocketUrl !== `${data.baseUrl.replace("https:", "wss:")}/v1/pipeline/stream` ||
-      data.protocol !== ORUKEET_PIPELINE_PROTOCOL ||
-      data.model !== ORUKEET_MODEL ||
+      data.protocol !== HOSTED_STT_PIPELINE_PROTOCOL ||
+      data.model !== HOSTED_STT_MODEL ||
       data.cleanup !== true ||
-      data.cleanupModel !== ORUKEET_CLEANUP_MODEL ||
+      typeof data.cleanupModel !== "string" ||
+      !/^[A-Za-z0-9._-]+$/.test(data.cleanupModel) ||
       data.requireAccountLimits !== true ||
       data.singleUse !== true ||
       data.expiresIn !== 60 ||
-      !isOrukeetClientToken(data.clientToken, true)
+      !isHostedSttClientToken(data.clientToken, true)
     )
-      throw new Error("Invalid Orukeet pipeline session");
+      throw new Error("Invalid Hosted STT pipeline session");
     return {
       baseUrl: data.baseUrl,
       clientToken: data.clientToken,
@@ -39,16 +39,16 @@ function validateSession(data, pipeline = false) {
     };
   }
   if (
-    !ORUKEET_ASR_BASES.includes(data?.baseUrl) ||
+    !HOSTED_STT_ASR_BASES.includes(data?.baseUrl) ||
     data?.websocketUrl !==
       `${data?.baseUrl?.replace("https:", "wss:")}/v1/audio/transcriptions/stream` ||
-    data?.protocol !== ORUKEET_PCM_PROTOCOL ||
-    data?.model !== ORUKEET_MODEL ||
+    data?.protocol !== HOSTED_STT_PCM_PROTOCOL ||
+    data?.model !== HOSTED_STT_MODEL ||
     data?.singleUse !== true ||
     data?.expiresIn !== 60 ||
-    !isOrukeetClientToken(data?.clientToken)
+    !isHostedSttClientToken(data?.clientToken)
   ) {
-    throw new Error("Invalid Orukeet cloud session");
+    throw new Error("Invalid Hosted STT cloud session");
   }
   return { baseUrl: data.baseUrl, clientToken: data.clientToken };
 }
@@ -67,7 +67,7 @@ async function relayCleanupUsage({
     fence.assertCurrent();
     try {
       const usage = await fence.awaitBound(() =>
-        proxyFetch(`${apiUrl}${ORUKEET_PIPELINE_USAGE_PATH}`, {
+        proxyFetch(`${apiUrl}${HOSTED_STT_PIPELINE_USAGE_PATH}`, {
           method: "POST",
           headers: withPolicyHeaders({
             Authorization: fence.authorization,
@@ -95,8 +95,8 @@ async function relayCleanupUsage({
 }
 
 // Main process only. The account bearer goes to the existing Cloud backend;
-// only its single-use session token goes to the fixed Orukeet endpoint.
-async function connectManagedOrukeet({
+// only its single-use session token goes to the fixed Hosted STT endpoint.
+async function connectHostedSttSession({
   streaming,
   getApiUrl,
   proxyFetch,
@@ -124,33 +124,36 @@ async function connectManagedOrukeet({
   const assertActive = () => {
     fence.assertCurrent();
     if (streaming.intentionalClose || streaming.failure) {
-      throw streaming.failure || new Error("Orukeet recording cancelled");
+      throw streaming.failure || new Error("Hosted STT recording cancelled");
     }
   };
   try {
     assertActive();
     const mintSession = (options) =>
       fence.awaitBound(() =>
-        proxyFetch(`${apiUrl}${options ? ORUKEET_PIPELINE_SESSION_PATH : ORUKEET_SESSION_PATH}`, {
-          method: "POST",
-          headers: withPolicyHeaders({
-            Authorization: fence.authorization,
-            ...(options ? { "Content-Type": "application/json" } : {}),
-          }),
-          ...(options
-            ? {
-                body: JSON.stringify({
-                  variant: ORUKEET_CLEANUP_VARIANT,
-                  cleanup: true,
-                  cleanupOptions: options,
-                }),
-              }
-            : {}),
-          useSessionCookies: false,
-          redirect: "error",
-          cache: "no-store",
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
-        })
+        proxyFetch(
+          `${apiUrl}${options ? HOSTED_STT_PIPELINE_SESSION_PATH : HOSTED_STT_SESSION_PATH}`,
+          {
+            method: "POST",
+            headers: withPolicyHeaders({
+              Authorization: fence.authorization,
+              ...(options ? { "Content-Type": "application/json" } : {}),
+            }),
+            ...(options
+              ? {
+                  body: JSON.stringify({
+                    variant: HOSTED_STT_CLEANUP_VARIANT,
+                    cleanup: true,
+                    cleanupOptions: options,
+                  }),
+                }
+              : {}),
+            useSessionCookies: false,
+            redirect: "error",
+            cache: "no-store",
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+          }
+        )
       );
     let options = pipelineOptions;
     let response = await mintSession(options);
@@ -191,15 +194,15 @@ async function connectManagedOrukeet({
       throw createPolicyResponseError(
         response.status,
         payload,
-        `Orukeet session unavailable (${response.status})`
+        `Hosted STT session unavailable (${response.status})`
       );
     }
     const data = await fence.awaitBound(() => response.json());
     assertActive();
-    // When only the Gemma side fails, the API answers a pipeline request with a
+    // When only the cleanup side fails, the API answers a pipeline request with a
     // plain ASR session; cleanup then runs through /api/reason, which is told
-    // the combined cleanup fell back so it doesn't retry Gemma.
-    if (options && data?.protocol === ORUKEET_PCM_PROTOCOL) {
+    // the combined cleanup fell back so it doesn't retry the pipeline.
+    if (options && data?.protocol === HOSTED_STT_PCM_PROTOCOL) {
       options = undefined;
       streaming.cleanupUnavailable = true;
     }
@@ -229,8 +232,8 @@ async function connectManagedOrukeet({
 
 module.exports = {
   relayCleanupUsage,
-  connectManagedOrukeet,
+  connectHostedSttSession,
   validateSession,
-  ORUKEET_BASE_URL,
-  ORUKEET_SESSION_PATH,
+  HOSTED_STT_BASE_URL,
+  HOSTED_STT_SESSION_PATH,
 };

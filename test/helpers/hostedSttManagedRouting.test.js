@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const registry = require("../../src/models/modelRegistryData.json");
 
-// The managed Orukeet route has no language on the wire and the model covers
+// The managed Hosted STT route has no language on the wire and the model covers
 // a fixed list; every other language must stay on the batch path, which
 // honors the user's language end to end.
 const loadRouting = () => import("../../src/helpers/dictationStreamingRouting.js");
@@ -12,39 +12,50 @@ const managedSettings = {
   cloudTranscriptionProvider: "openai",
   cloudTranscriptionModel: "gpt-4o-mini-transcribe",
 };
-const orukeetConfig = { dictation: { mode: "streaming" }, streamingProvider: "orukeet" };
+const hostedSttConfig = { dictation: { mode: "streaming" }, streamingProvider: "hosted-stt" };
 const supportedLanguages = registry.parakeetModels["orukeet-v0.1.0"].supportedLanguages;
 
-test("managed Orukeet streams every language in the model's registry list", async () => {
-  const { resolveManagedOrukeetRoute, resolveStreamingProviderName } = await loadRouting();
+test("managed Hosted STT streams every language in the model's registry list", async () => {
+  const { resolveManagedHostedSttRoute, resolveStreamingProviderName } = await loadRouting();
   for (const language of supportedLanguages) {
-    const input = { settings: managedSettings, sttConfig: orukeetConfig, language };
-    assert.equal(resolveManagedOrukeetRoute(input), "orukeet", language);
+    const input = { settings: managedSettings, sttConfig: hostedSttConfig, language };
+    assert.equal(resolveManagedHostedSttRoute(input), "hosted-stt", language);
     assert.equal(
       resolveStreamingProviderName({ ...input, context: "dictation" }),
-      "orukeet",
+      "hosted-stt",
       language
     );
   }
 });
 
+test("legacy wire streamingProvider 'orukeet' resolves identically to 'hosted-stt'", async () => {
+  const { resolveManagedHostedSttRoute, resolveStreamingProviderName } = await loadRouting();
+  const input = {
+    settings: managedSettings,
+    sttConfig: { dictation: { mode: "streaming" }, streamingProvider: "orukeet" },
+    language: "en",
+  };
+  assert.equal(resolveManagedHostedSttRoute(input), "hosted-stt");
+  assert.equal(resolveStreamingProviderName({ ...input, context: "dictation" }), "hosted-stt");
+});
+
 test("a regional tag routes on its base language", async () => {
-  const { resolveManagedOrukeetRoute } = await loadRouting();
+  const { resolveManagedHostedSttRoute } = await loadRouting();
   assert.equal(
-    resolveManagedOrukeetRoute({
+    resolveManagedHostedSttRoute({
       settings: managedSettings,
-      sttConfig: orukeetConfig,
+      sttConfig: hostedSttConfig,
       language: "pt-BR",
     }),
-    "orukeet"
+    "hosted-stt"
   );
 });
 
 test("a language outside the model's list stays on the batch path", async () => {
-  const { resolveManagedOrukeetRoute, resolveStreamingProviderName } = await loadRouting();
+  const { resolveManagedHostedSttRoute, resolveStreamingProviderName } = await loadRouting();
   for (const language of ["ja", "zh-CN", "ko", "ar", "hi", "tr"]) {
-    const input = { settings: managedSettings, sttConfig: orukeetConfig, language };
-    assert.equal(resolveManagedOrukeetRoute(input), "language_unsupported", language);
+    const input = { settings: managedSettings, sttConfig: hostedSttConfig, language };
+    assert.equal(resolveManagedHostedSttRoute(input), "language_unsupported", language);
     assert.equal(
       resolveStreamingProviderName({ ...input, context: "dictation" }),
       "openai-realtime",
@@ -54,29 +65,36 @@ test("a language outside the model's list stays on the batch path", async () => 
 });
 
 test("automatic language detection is left to the model, like every other streaming provider", async () => {
-  const { resolveManagedOrukeetRoute } = await loadRouting();
+  const { resolveManagedHostedSttRoute } = await loadRouting();
   for (const language of ["auto", undefined, ""]) {
     assert.equal(
-      resolveManagedOrukeetRoute({ settings: managedSettings, sttConfig: orukeetConfig, language }),
-      "orukeet",
+      resolveManagedHostedSttRoute({
+        settings: managedSettings,
+        sttConfig: hostedSttConfig,
+        language,
+      }),
+      "hosted-stt",
       String(language)
     );
   }
 });
 
-test("the route is absent when the server has not enabled Orukeet", async () => {
-  const { resolveManagedOrukeetRoute } = await loadRouting();
+test("the route is absent when the server has not enabled Hosted STT", async () => {
+  const { resolveManagedHostedSttRoute } = await loadRouting();
   const cases = [
-    { sttConfig: { dictation: { mode: "batch" }, streamingProvider: "orukeet" } },
+    { sttConfig: { dictation: { mode: "batch" }, streamingProvider: "hosted-stt" } },
     { sttConfig: { dictation: { mode: "streaming" }, streamingProvider: "deepgram" } },
     { sttConfig: null },
-    { settings: { ...managedSettings, cloudTranscriptionMode: "byok" }, sttConfig: orukeetConfig },
+    {
+      settings: { ...managedSettings, cloudTranscriptionMode: "byok" },
+      sttConfig: hostedSttConfig,
+    },
   ];
   for (const overrides of cases) {
     assert.equal(
-      resolveManagedOrukeetRoute({
+      resolveManagedHostedSttRoute({
         settings: managedSettings,
-        sttConfig: orukeetConfig,
+        sttConfig: hostedSttConfig,
         language: "fr",
         ...overrides,
       }),
@@ -85,7 +103,7 @@ test("the route is absent when the server has not enabled Orukeet", async () => 
   }
 });
 
-test("a BYOK custom Orukeet endpoint is not language gated", async () => {
+test("a BYOK custom Hosted STT endpoint is not language gated", async () => {
   const { resolveStreamingProviderName } = await loadRouting();
   assert.equal(
     resolveStreamingProviderName({
@@ -93,21 +111,21 @@ test("a BYOK custom Orukeet endpoint is not language gated", async () => {
         cloudTranscriptionMode: "byok",
         cloudTranscriptionProvider: "custom",
         cloudTranscriptionModel: "orukeet-v0.1.0",
-        cloudTranscriptionBaseUrl: "https://orukeet.example.test",
+        cloudTranscriptionBaseUrl: "https://stt.example.test",
       },
       context: "dictation",
       sttConfig: null,
       language: "ja",
     }),
-    "orukeet"
+    "hosted-stt"
   );
 });
 
 test("a confident unsupported estimate on 3 s or more in auto mode re-transcribes", async () => {
-  const { shouldRetranscribeOrukeetLanguage } = await loadRouting();
+  const { shouldRetranscribeHostedSttLanguage } = await loadRouting();
   for (const language of ["auto", "", undefined]) {
     assert.equal(
-      shouldRetranscribeOrukeetLanguage({
+      shouldRetranscribeHostedSttLanguage({
         language,
         final: {
           success: true,
@@ -123,8 +141,8 @@ test("a confident unsupported estimate on 3 s or more in auto mode re-transcribe
   }
 });
 
-test("everything else keeps the Orukeet transcript", async () => {
-  const { shouldRetranscribeOrukeetLanguage } = await loadRouting();
+test("everything else keeps the Hosted STT transcript", async () => {
+  const { shouldRetranscribeHostedSttLanguage } = await loadRouting();
   const final = {
     success: true,
     text: "x",
@@ -134,7 +152,7 @@ test("everything else keeps the Orukeet transcript", async () => {
   };
   const cases = [
     { language: "en", final }, // explicit setting
-    { language: "ja", final }, // explicit (never reaches Orukeet anyway)
+    { language: "ja", final }, // explicit (never reaches Hosted STT anyway)
     { language: "auto", final: { ...final, language: "de" } }, // supported
     { language: "auto", final: { ...final, languageConfidence: 0.89 } },
     { language: "auto", final: { ...final, languageAudioSeconds: 2.9 } },
@@ -144,14 +162,14 @@ test("everything else keeps the Orukeet transcript", async () => {
     { language: "auto", final: null }, // finalize failed
   ];
   for (const input of cases) {
-    assert.equal(shouldRetranscribeOrukeetLanguage(input), false, JSON.stringify(input));
+    assert.equal(shouldRetranscribeHostedSttLanguage(input), false, JSON.stringify(input));
   }
 });
 
 test("detected-language fields mirror the final estimate for the backend", async () => {
-  const { orukeetDetectedLanguageFields } = await loadRouting();
+  const { hostedSttDetectedLanguageFields } = await loadRouting();
   assert.deepEqual(
-    orukeetDetectedLanguageFields({
+    hostedSttDetectedLanguageFields({
       text: "x",
       language: "hi",
       languageConfidence: 0.93,
@@ -165,7 +183,7 @@ test("detected-language fields mirror the final estimate for the backend", async
     }
   );
   assert.deepEqual(
-    orukeetDetectedLanguageFields({ text: "x", language: "en", languageConfidence: 0.5 }),
+    hostedSttDetectedLanguageFields({ text: "x", language: "en", languageConfidence: 0.5 }),
     {
       sttDetectedLanguage: "en",
       sttDetectedLanguageConfidence: 0.5,
@@ -173,21 +191,21 @@ test("detected-language fields mirror the final estimate for the backend", async
     }
   );
   assert.deepEqual(
-    orukeetDetectedLanguageFields({ text: "x", language: null, languageConfidence: null }),
+    hostedSttDetectedLanguageFields({ text: "x", language: null, languageConfidence: null }),
     { sttDetectedLanguageStatus: "unknown" }
   );
   // Older gateway (no key), failed finalize, and silence send nothing at all.
-  assert.deepEqual(orukeetDetectedLanguageFields({ text: "x" }), {});
-  assert.deepEqual(orukeetDetectedLanguageFields(null), {});
-  assert.deepEqual(orukeetDetectedLanguageFields(undefined), {});
+  assert.deepEqual(hostedSttDetectedLanguageFields({ text: "x" }), {});
+  assert.deepEqual(hostedSttDetectedLanguageFields(null), {});
+  assert.deepEqual(hostedSttDetectedLanguageFields(undefined), {});
 });
 
-test("isOrukeetLanguage accepts the 25 base codes and regional variants only", async () => {
-  const { isOrukeetLanguage } = await loadRouting();
+test("isHostedSttLanguage accepts the 25 base codes and regional variants only", async () => {
+  const { isHostedSttLanguage } = await loadRouting();
   for (const code of ["en", "en-US", "PT-br", "uk", "mt"]) {
-    assert.equal(isOrukeetLanguage(code), true, code);
+    assert.equal(isHostedSttLanguage(code), true, code);
   }
   for (const code of ["ja", "zh-CN", "auto", "", null, undefined, 5]) {
-    assert.equal(isOrukeetLanguage(code), false, String(code));
+    assert.equal(isHostedSttLanguage(code), false, String(code));
   }
 });

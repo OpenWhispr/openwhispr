@@ -14,7 +14,9 @@ function summarize(records) {
     };
   for (const record of records) {
     const row =
+      record?.metadata?.hostedSttLanguageRouting ??
       record?.metadata?.orukeetLanguageRouting ??
+      record?.hostedSttLanguageRouting ??
       record?.orukeetLanguageRouting ??
       record?.meta ??
       record?.comparison ??
@@ -58,7 +60,7 @@ function summarize(records) {
 if (require.main === module) {
   if (process.argv.length !== 3) {
     console.error(
-      "Usage: node scripts/summarize-orukeet-language-routing.cjs comparison-events.jsonl"
+      "Usage: node scripts/summarize-hosted-stt-language-routing.cjs comparison-events.jsonl"
     );
     process.exitCode = 2;
   } else {

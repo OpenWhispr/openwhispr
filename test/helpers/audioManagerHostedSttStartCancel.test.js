@@ -13,10 +13,10 @@ const settings = {
 
 // The real start and cancel paths with the devices stubbed, and a provider whose
 // start stays pending until the test settles it.
-async function load(t, { providerName = "orukeet", stopAbortsStart = true } = {}) {
+async function load(t, { providerName = "hosted-stt", stopAbortsStart = true } = {}) {
   const { window } = installBrowserGlobals(t, { window: { dispatchEvent() {} } });
   const vite = await createRendererServer(t, {
-    cachePrefix: `orukeet-start-cancel-${providerName}-${stopAbortsStart}-`,
+    cachePrefix: `hosted-stt-start-cancel-${providerName}-${stopAbortsStart}-`,
     mockModules: {
       "/utils/logger":
         "export default { debug() {}, info() {}, warn() {}, error() {}, logReasoning() {} };",
@@ -117,7 +117,7 @@ test("a streaming start reports recording before its provider connect finishes",
   assert.equal(await starting, true);
 });
 
-for (const providerName of ["orukeet", "sarvam"]) {
+for (const providerName of ["hosted-stt", "sarvam"]) {
   test(`cancelling ${providerName}'s pending connect aborts it instead of waiting it out`, async (t) => {
     const { manager, calls } = await load(t, { providerName });
     const starting = manager.startStreamingRecording();
@@ -206,7 +206,7 @@ const speak = (manager, ...frames) => {
 };
 const pcmFrame = () => new Int16Array(160).buffer;
 
-test("managed Orukeet holds audio until its session has started, in order", async (t) => {
+test("managed Hosted STT holds audio until its session has started, in order", async (t) => {
   const { manager, connect, calls } = await load(t);
   const starting = manager.startStreamingRecording();
   await tick();
@@ -224,7 +224,7 @@ test("managed Orukeet holds audio until its session has started, in order", asyn
   assert.equal(calls.sent[2], third);
 });
 
-test("managed Orukeet holds audio from before recording is reported", async (t) => {
+test("managed Hosted STT holds audio from before recording is reported", async (t) => {
   const { manager, connect, calls } = await load(t);
   const early = pcmFrame();
   const reportRecording = manager.onStateChange;
@@ -241,7 +241,7 @@ test("managed Orukeet holds audio from before recording is reported", async (t) 
   assert.equal(calls.sent[0], early);
 });
 
-test("managed Orukeet keeps the audio it held through a session retry", async (t) => {
+test("managed Hosted STT keeps the audio it held through a session retry", async (t) => {
   const { manager, calls, vite } = await load(t);
   (await vite.ssrLoadModule("/lib/auth.ts")).updateLastSignInTime();
   const frames = [pcmFrame(), pcmFrame()];
@@ -265,7 +265,7 @@ test("managed Orukeet keeps the audio it held through a session retry", async (t
   assert.equal(calls.sent[1], frames[1]);
 });
 
-test("Tone & Style's wait keeps the audio managed Orukeet already held", async (t) => {
+test("Tone & Style's wait keeps the audio managed Hosted STT already held", async (t) => {
   const { manager, connect, calls, vite } = await load(t);
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   useSettingsStore.setState({ toneStyleEnabled: true });
@@ -287,7 +287,7 @@ test("Tone & Style's wait keeps the audio managed Orukeet already held", async (
   assert.equal(calls.sent[0], early);
 });
 
-test("a managed Orukeet start that fails over sends none of the audio it held", async (t) => {
+test("a managed Hosted STT start that fails over sends none of the audio it held", async (t) => {
   const { manager, connect, calls } = await load(t);
   manager.startStreamingFallbackRecorder = () => {
     manager.streamingFallbackRecorder = {};

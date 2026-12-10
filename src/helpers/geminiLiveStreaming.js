@@ -71,7 +71,6 @@ function isAllowedGeminiGatewayUrl(rawUrl) {
   }
   if (parsed.protocol !== "wss:") return false;
   return (
-    host === "orukeet.gizmovoice.ai" ||
     host.endsWith(".gizmovoice.ai") ||
     host.endsWith(".openwhispr.com") ||
     (host.startsWith("openwhispr-gemini-stt-") && host.endsWith(".run.app"))

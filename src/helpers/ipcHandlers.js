@@ -13,8 +13,15 @@ const {
 } = require("../models/registryData.js");
 const { isLocalModelPolicyRefusal } = require("./localModelPolicyGate");
 const { transcribeWithDictionary } = require("./localWhisperDictionary");
-const { OrukeetStreaming, MANAGED_STREAM_OPTIONS } = require("./orukeetStreaming");
-const { connectManagedOrukeet, relayCleanupUsage } = require("./orukeetCloudSession");
+const { HostedSttStreaming, MANAGED_STREAM_OPTIONS } = require("./hostedSttStreaming");
+const { connectHostedSttSession, relayCleanupUsage } = require("./hostedSttSession");
+const {
+  HOSTED_STT_PROVIDER,
+  HOSTED_STT_WIRE_PROVIDER,
+  HOSTED_STT_WIRE_PIPELINE_FIELD,
+  HOSTED_STT_WIRE_LANGUAGE_ROUTING_FIELD,
+  HOSTED_STT_WIRE_CLEANUP_FIELD,
+} = require("./hostedSttProtocol");
 const { WARM_IDLE_TIMEOUT_MS } = require("./warmConnectionIdleTimer");
 const {
   ipcMain,
@@ -7937,7 +7944,7 @@ class IPCHandlers {
 
     // Headers and redirect mode for a request to the self-hosted speech server of `surface`
     // ("dictation", "upload" or "meeting"), with the custom key for a route that takes one
-    // (Orukeet's).
+    // (Hosted STT's).
     const selfHostedRequest = (surface, route) => {
       const key =
         route?.auth.keyRef === "custom" ? this.environmentManager.getCustomTranscriptionKey() : "";
@@ -10976,6 +10983,24 @@ class IPCHandlers {
       )
         ? config.optionalBatchModelAccount
         : null;
+    const wireSttProvider = (provider) =>
+      provider === HOSTED_STT_PROVIDER ? HOSTED_STT_WIRE_PROVIDER : provider;
+    const normalizeSttConfig = (config) => {
+      if (!config || typeof config !== "object") return config;
+      const normalized = { ...config };
+      if (normalized.streamingProvider === HOSTED_STT_WIRE_PROVIDER) {
+        normalized.streamingProvider = HOSTED_STT_PROVIDER;
+      }
+      if (Object.hasOwn(normalized, HOSTED_STT_WIRE_PIPELINE_FIELD)) {
+        normalized.hostedSttPipeline ??= normalized[HOSTED_STT_WIRE_PIPELINE_FIELD];
+        delete normalized[HOSTED_STT_WIRE_PIPELINE_FIELD];
+      }
+      if (Object.hasOwn(normalized, HOSTED_STT_WIRE_LANGUAGE_ROUTING_FIELD)) {
+        normalized.hostedSttLanguageRouting ??= normalized[HOSTED_STT_WIRE_LANGUAGE_ROUTING_FIELD];
+        delete normalized[HOSTED_STT_WIRE_LANGUAGE_ROUTING_FIELD];
+      }
+      return normalized;
+    };
     const handleSttConfigRequest = async (event) => {
       const fetchedFor = bearerAccountId(await getAuthHeader(event));
       const config = await fetchSttConfig(event);
@@ -10990,7 +11015,7 @@ class IPCHandlers {
           at: Date.now(),
         };
       }
-      return config;
+      return normalizeSttConfig(config);
     };
     const fourierDictationFields = (accountId, language, authHeader, event) => {
       if (!accountId) return {};
@@ -11060,10 +11085,12 @@ class IPCHandlers {
           sttDetectedLanguageConfidence: opts.sttDetectedLanguageConfidence,
           sttDetectedLanguageAudioSeconds: opts.sttDetectedLanguageAudioSeconds,
           sttDetectedLanguageStatus: opts.sttDetectedLanguageStatus,
-          orukeetLanguageRouting: opts.orukeetLanguageRouting
-            ? JSON.stringify(opts.orukeetLanguageRouting)
+          [HOSTED_STT_WIRE_LANGUAGE_ROUTING_FIELD]: opts.hostedSttLanguageRouting
+            ? JSON.stringify(opts.hostedSttLanguageRouting)
             : undefined,
-          orukeetCleanup: opts.orukeetCleanup ? JSON.stringify(opts.orukeetCleanup) : undefined,
+          [HOSTED_STT_WIRE_CLEANUP_FIELD]: opts.hostedSttCleanup
+            ? JSON.stringify(opts.hostedSttCleanup)
+            : undefined,
         };
 
         debugLogger.debug("Cloud transcribe request", { audioSize: audioData.length }, "cloud-api");
@@ -14815,13 +14842,13 @@ class IPCHandlers {
       if (streaming.requiresLiveCapture && capture?.kind !== "live") return;
       const ownsCallbacks =
         capture?.kind === "live" ||
-        streaming instanceof OrukeetStreaming ||
+        streaming instanceof HostedSttStreaming ||
         streaming instanceof SarvamRealtimeStreaming;
       const canNotify = () =>
         !event.sender.isDestroyed?.() &&
         (!ownsCallbacks || this._dictationStreaming === streaming) &&
         (capture?.kind !== "live" || liveDictationCapture === capture);
-      if (streaming instanceof OrukeetStreaming) {
+      if (streaming instanceof HostedSttStreaming) {
         streaming.onClose?.();
         const ownerGone = () => {
           streaming.disconnect().catch(() => {});
@@ -14860,9 +14887,9 @@ class IPCHandlers {
     };
 
     const DICTATION_IDLE_TIMEOUT_MS = WARM_IDLE_TIMEOUT_MS;
-    const ORUKEET_IDLE_TIMEOUT_MS = 60 * 1000;
+    const HOSTED_STT_IDLE_TIMEOUT_MS = 60 * 1000;
 
-    // A managed Orukeet start owns the connection until its stop. Warmups are for
+    // A managed Hosted STT start owns the connection until its stop. Warmups are for
     // the next recording, so they neither replace this one's connection nor expire
     // it as idle. Other routes cue the user only once connected, so they keep
     // redialling over a warmup.
@@ -14891,8 +14918,8 @@ class IPCHandlers {
       clearDictationIdleTimer();
       if (dictationRecordingOwner) return;
       const idleTimeoutMs =
-        this._dictationStreaming instanceof OrukeetStreaming
-          ? ORUKEET_IDLE_TIMEOUT_MS
+        this._dictationStreaming instanceof HostedSttStreaming
+          ? HOSTED_STT_IDLE_TIMEOUT_MS
           : this._dictationStreaming instanceof ZoomScribeStreaming
             ? ZOOM_SCRIBE_WARM_IDLE_MS
             : DICTATION_IDLE_TIMEOUT_MS;
@@ -14927,7 +14954,7 @@ class IPCHandlers {
         options.mode,
         model,
         options.baseUrl,
-        provider === "orukeet" ? options.transcriptionMode : null,
+        provider === HOSTED_STT_PROVIDER ? options.transcriptionMode : null,
         options.pipelineOptions,
         readsSavedKey ? credentialGeneration : null,
         provider === "openai-realtime"
@@ -14982,15 +15009,15 @@ class IPCHandlers {
         const liveDictation =
           !isCloud && provider === "openai-realtime" && isOpenAiLiveTranscribeModel(options.model);
         const streaming =
-          provider === "orukeet"
-            ? new OrukeetStreaming(isCloud ? MANAGED_STREAM_OPTIONS : {})
+          provider === HOSTED_STT_PROVIDER
+            ? new HostedSttStreaming(isCloud ? MANAGED_STREAM_OPTIONS : {})
             : provider === "zoom-realtime"
               ? new ZoomScribeStreaming()
               : provider === "sarvam"
                 ? new SarvamRealtimeStreaming()
                 : new OpenAIRealtimeStreaming();
         if (liveDictation) streaming.requiresLiveCapture = true;
-        if (provider === "orukeet")
+        if (provider === HOSTED_STT_PROVIDER)
           streaming.onUsageError = (metadata) =>
             debugLogger.error("Combined cleanup usage could not be recorded", metadata);
         if (capture) capture.streaming = streaming;
@@ -15014,9 +15041,9 @@ class IPCHandlers {
             });
             return;
           }
-          if (provider === "orukeet") {
+          if (provider === HOSTED_STT_PROVIDER) {
             if (isCloud) {
-              await connectManagedOrukeet({
+              await connectHostedSttSession({
                 streaming,
                 getApiUrl,
                 proxyFetch,
@@ -15084,7 +15111,7 @@ class IPCHandlers {
             });
           }
         } catch (err) {
-          if (provider === "orukeet" || provider === "sarvam")
+          if (provider === HOSTED_STT_PROVIDER || provider === "sarvam")
             await streaming.disconnect().catch(() => {});
           if (this._dictationStreaming === streaming) this._dictationStreaming = null;
           throw err;
@@ -16407,12 +16434,12 @@ class IPCHandlers {
       return result;
     };
 
-    // Every managed Orukeet connection spends a single-use GPU token, and both
+    // Every managed Hosted STT connection spends a single-use GPU token, and both
     // post-dictation re-warm paths fire together. Warmups run one at a time so
     // the second finds the first's fresh socket and reuses it rather than
     // discarding it and minting another.
-    const isUnusedOrukeetConnection = (streaming, options) =>
-      streaming instanceof OrukeetStreaming &&
+    const isUnusedHostedSttConnection = (streaming, options) =>
+      streaming instanceof HostedSttStreaming &&
       streaming.isConnected &&
       !streaming.failure &&
       !streaming.finalPromise &&
@@ -16424,7 +16451,7 @@ class IPCHandlers {
       if (options.provider === "sarvam") return { success: true };
       await this._dictationConnectPromise?.catch(() => {});
       if (dictationRecordingOwner) return { success: true, alreadyWarm: true };
-      if (!isUnusedOrukeetConnection(this._dictationStreaming, options)) {
+      if (!isUnusedHostedSttConnection(this._dictationStreaming, options)) {
         await connectDictationStreaming(event, options);
         startDictationIdleTimer();
         return { success: true };
@@ -16448,7 +16475,7 @@ class IPCHandlers {
       const ownsConnection =
         capture?.kind === "live" ||
         options.provider === "sarvam" ||
-        (options.provider === "orukeet" && options.mode !== "byok");
+        (options.provider === HOSTED_STT_PROVIDER && options.mode !== "byok");
       const stopGeneration = dictationStopGeneration;
       const owner = capture ?? { sender: event.sender };
       if (ownsConnection) {
@@ -16967,7 +16994,7 @@ class IPCHandlers {
               appVersion: app.getVersion(),
               clientVersion: app.getVersion(),
               streamingFallbackReason: opts.streamingFallbackReason,
-              sttProvider: opts.sttProvider,
+              sttProvider: wireSttProvider(opts.sttProvider),
               sttModel: opts.sttModel,
               sttProcessingMs: opts.sttProcessingMs,
               sttWordCount: opts.sttWordCount,
@@ -16976,8 +17003,8 @@ class IPCHandlers {
               sttDetectedLanguageConfidence: opts.sttDetectedLanguageConfidence,
               sttDetectedLanguageAudioSeconds: opts.sttDetectedLanguageAudioSeconds,
               sttDetectedLanguageStatus: opts.sttDetectedLanguageStatus,
-              orukeetLanguageRouting: opts.orukeetLanguageRouting,
-              orukeetCleanup: opts.orukeetCleanup,
+              [HOSTED_STT_WIRE_LANGUAGE_ROUTING_FIELD]: opts.hostedSttLanguageRouting,
+              [HOSTED_STT_WIRE_CLEANUP_FIELD]: opts.hostedSttCleanup,
               audioDurationMs: opts.audioDurationMs,
               audioSizeBytes: opts.audioSizeBytes,
               audioFormat: opts.audioFormat,
@@ -17274,7 +17301,7 @@ class IPCHandlers {
               clientType: "desktop",
               appVersion: app.getVersion(),
               clientVersion: app.getVersion(),
-              sttProvider: opts.sttProvider,
+              sttProvider: wireSttProvider(opts.sttProvider),
               sttModel: opts.sttModel,
               sttProcessingMs: opts.sttProcessingMs,
               sttLanguage: opts.sttLanguage,
@@ -17282,8 +17309,8 @@ class IPCHandlers {
               sttDetectedLanguageConfidence: opts.sttDetectedLanguageConfidence,
               sttDetectedLanguageAudioSeconds: opts.sttDetectedLanguageAudioSeconds,
               sttDetectedLanguageStatus: opts.sttDetectedLanguageStatus,
-              orukeetLanguageRouting: opts.orukeetLanguageRouting,
-              orukeetCleanup: opts.orukeetCleanup,
+              [HOSTED_STT_WIRE_LANGUAGE_ROUTING_FIELD]: opts.hostedSttLanguageRouting,
+              [HOSTED_STT_WIRE_CLEANUP_FIELD]: opts.hostedSttCleanup,
               audioSizeBytes: opts.audioSizeBytes,
               audioFormat: opts.audioFormat,
               clientTotalMs: opts.clientTotalMs,

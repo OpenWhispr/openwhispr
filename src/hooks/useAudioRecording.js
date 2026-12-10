@@ -1487,8 +1487,8 @@ export const useAudioRecording = (toast, options = {}) => {
       });
     };
     loadAndWarmSttConfig();
-    // The config is per account (the Orukeet rollout and its Gemma pipeline pick
-    // accounts), so a sign-in, sign-out or account switch fetches it again
+    // The config is per account (the Hosted STT rollout and its combined cleanup
+    // pipeline pick accounts), so a sign-in, sign-out or account switch fetches it again
     // instead of keeping the previous account's copy for the rest of its TTL.
     // An account change is no reason to open the mic.
     const unsubscribeAuthBoundary = subscribeAuthBoundary(() => {

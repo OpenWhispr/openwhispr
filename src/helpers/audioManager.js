@@ -126,7 +126,7 @@ import { shouldSkipTranscriptionApiKey } from "./transcriptionAuth";
 import { supportsWhisperSegments } from "./uploadTimestamps";
 import { dropNoSpeechSegments } from "./noSpeechSegments";
 import {
-  isOrukeetStreaming,
+  isHostedSttStreaming,
   isSelfHostedTranscription,
   resolveSelfHostedTranscriptionModel,
 } from "./selfHostedTranscription";
@@ -231,14 +231,19 @@ import {
   isOpenAiRealtimeSelection,
   isGeminiLiveSelection,
   defaultStreamingProviderName,
-  orukeetDetectedLanguageFields,
-  resolveManagedOrukeetRoute,
+  HOSTED_STT_MODEL,
+  HOSTED_STT_PROVIDER,
+  isHostedSttProviderValue,
+  hostedSttDetectedLanguageFields,
+  resolveHostedSttLanguageRoutingMode,
+  resolveHostedSttPipelineVariant,
+  resolveManagedHostedSttRoute,
   resolveManagedGeminiRoute,
   resolveStreamingProviderName,
   buildStreamingSessionOptions,
   isCloudMeteredStream,
-  evaluateOrukeetLanguageRouting,
-  hasOrukeetExperiment,
+  evaluateHostedSttLanguageRouting,
+  hasHostedSttExperiment,
   STT_EXPERIMENT_CONFIG_TTL_MS,
 } from "./dictationStreamingRouting";
 import { selectedFourierBatch } from "./fourierPilotSelection";
@@ -621,8 +626,8 @@ const STREAMING_PROVIDERS = {
     finalizeAcknowledged: true,
     finalize: () => window.electronAPI.dictationRealtimeFinalize(),
   },
-  orukeet: {
-    ...makeDictationRealtimeProvider("orukeet"),
+  [HOSTED_STT_PROVIDER]: {
+    ...makeDictationRealtimeProvider(HOSTED_STT_PROVIDER),
     finalizeAcknowledged: true,
     finalize: () => window.electronAPI.dictationRealtimeFinalize(),
   },
@@ -1355,7 +1360,7 @@ class AudioManager {
   beginToneStyleCapture() {
     this.toneStylePromise =
       window.electronAPI?.captureDictationAppCategory?.()?.catch(() => null) ?? null;
-    // An Orukeet start waits at most 250 ms from here for the app, so the wait
+    // A Hosted STT start waits at most 250 ms from here for the app, so the wait
     // overlaps the mic opening instead of delaying the start cue after it.
     this.toneStyleStartDeadline = performance.now() + 250;
   }
@@ -1430,7 +1435,7 @@ class AudioManager {
     // Re-check opt-in language experiments frequently so a server rollback
     // takes effect on the next recording after at most 30 s of cached config.
     const ttl =
-      hasOrukeetExperiment(this.sttConfig) || this.sttConfig?.optionalBatchModels?.length
+      hasHostedSttExperiment(this.sttConfig) || this.sttConfig?.optionalBatchModels?.length
         ? STT_EXPERIMENT_CONFIG_TTL_MS
         : STT_CONFIG_TTL_MS;
     return !this.sttConfig || !this.sttConfigFetchedAt || now - this.sttConfigFetchedAt > ttl;
@@ -4303,13 +4308,13 @@ class AudioManager {
     const streamingFallbackReason =
       metadata.streamingFallbackReason ?? this.consumeStreamingFallbackReason(settings);
     if (streamingFallbackReason) opts.streamingFallbackReason = streamingFallbackReason;
-    if (metadata.orukeetLanguageRouting)
-      opts.orukeetLanguageRouting = metadata.orukeetLanguageRouting;
-    if (metadata.orukeetCleanup) opts.orukeetCleanup = metadata.orukeetCleanup;
-    // Orukeet's audio estimate rides along for the backend's per-user gate
+    if (metadata.hostedSttLanguageRouting)
+      opts.hostedSttLanguageRouting = metadata.hostedSttLanguageRouting;
+    if (metadata.hostedSttCleanup) opts.hostedSttCleanup = metadata.hostedSttCleanup;
+    // Hosted STT's audio estimate rides along for the backend's per-user gate
     // only. It is never the declared `language`: /api/transcribe picks models
     // by declared language, and the fallback must be the request the user
-    // would make without Orukeet.
+    // would make without Hosted STT.
     const detectedLanguageFields = metadata.detectedLanguageFields || {};
     Object.assign(opts, detectedLanguageFields);
     if (analyticsSyncEnabled(settings)) {
@@ -4411,8 +4416,8 @@ class AudioManager {
               ...context,
               locale: settings.uiLanguage || "en",
               streamingFallbackReason,
-              orukeetLanguageRouting: metadata.orukeetLanguageRouting,
-              orukeetCleanup: metadata.orukeetCleanup,
+              hostedSttLanguageRouting: metadata.hostedSttLanguageRouting,
+              hostedSttCleanup: metadata.hostedSttCleanup,
               ...detectedLanguageFields,
               sttProvider: result.sttProvider,
               sttModel: result.sttModel,
@@ -4466,8 +4471,8 @@ class AudioManager {
                   mode: "cloudReason",
                   meta: {
                     streamingFallbackReason,
-                    orukeetLanguageRouting: metadata.orukeetLanguageRouting,
-                    orukeetCleanup: metadata.orukeetCleanup,
+                    hostedSttLanguageRouting: metadata.hostedSttLanguageRouting,
+                    hostedSttCleanup: metadata.hostedSttCleanup,
                     ...detectedLanguageFields,
                     sttProvider: result.sttProvider,
                     sttModel: result.sttModel,
@@ -4787,7 +4792,7 @@ class AudioManager {
       formData.append("file", uploadAudio, `audio.${extension}`);
       formData.append("model", model);
 
-      if (route.language && model !== "orukeet-v0.1.0") {
+      if (route.language && model !== HOSTED_STT_MODEL) {
         formData.append("language", route.language);
       }
 
@@ -4841,7 +4846,7 @@ class AudioManager {
       const promptTruncated = (promptDictionary?.length ?? 0) < (uncutDictionary?.length ?? 0);
       // Echoes are classified against this exact string (see dictionaryPromptCap).
       const dictionaryPrompt = this.getWhisperPrompt(apiSettings, promptDictionary);
-      if (dictionaryPrompt && sendsDictionary && model !== "orukeet-v0.1.0") {
+      if (dictionaryPrompt && sendsDictionary && model !== HOSTED_STT_MODEL) {
         if (promptTruncated) {
           logger.debug(
             "Custom dictionary prompt truncated",
@@ -5055,7 +5060,7 @@ class AudioManager {
         timings.transcriptionProcessingDurationMs = Math.round(performance.now() - apiCallStart);
         const rawText = this.stripTrailingDictionaryEcho(
           result.text,
-          model === "orukeet-v0.1.0" || !sendsDictionary ? null : sentDictionaryPrompt
+          model === HOSTED_STT_MODEL || !sendsDictionary ? null : sentDictionaryPrompt
         );
 
         const reasoningStart = performance.now();
@@ -5693,23 +5698,23 @@ class AudioManager {
     )
       return false;
 
-    if (isOrukeetStreaming(s)) return Boolean(s.customTranscriptionApiKey);
+    if (isHostedSttStreaming(s)) return Boolean(s.customTranscriptionApiKey);
 
     // Self-hosted transcription is batch HTTP to the user's server, never cloud realtime WS.
     if (isSelfHostedTranscription(s)) return false;
 
     if (
       s.cloudTranscriptionMode === "openwhispr" &&
-      this.sttConfig?.streamingProvider === "orukeet"
+      isHostedSttProviderValue(this.sttConfig?.streamingProvider)
     ) {
       // A language the model does not cover takes the batch path, which
       // carries the language, instead of a socket that would ignore it.
-      const route = resolveManagedOrukeetRoute({
+      const route = resolveManagedHostedSttRoute({
         settings: s,
         sttConfig: this.sttConfig,
         language: this.getEffectiveSttLanguage(s),
       });
-      return route === "orukeet" && Boolean(isSignedInOverride ?? s.isSignedIn);
+      return route === HOSTED_STT_PROVIDER && Boolean(isSignedInOverride ?? s.isSignedIn);
     }
 
     if (resolveManagedGeminiRoute({ settings: s, sttConfig: this.sttConfig }) === "gemini") {
@@ -5786,7 +5791,7 @@ class AudioManager {
     } = {}
   ) {
     const hasPipeline =
-      this.sttConfig?.orukeetPipeline === "gemma12" ||
+      resolveHostedSttPipelineVariant(this.sttConfig) === "gemma12" ||
       this.sttConfig?.geminiPipeline === "gemma12" ||
       this.sttConfig?.geminiPipeline === "gemma31";
     if (
@@ -6090,13 +6095,13 @@ class AudioManager {
     throw err;
   }
 
-  // Why this cloud upload is batch instead of the managed Orukeet stream, for
+  // Why this cloud upload is batch instead of the managed Hosted STT stream, for
   // the rollout's fallback-rate metric. Cleared on read: it describes one recording.
   consumeStreamingFallbackReason(settings) {
     const reason = this.streamingFallbackReason;
     this.streamingFallbackReason = null;
     if (reason) return reason;
-    const route = resolveManagedOrukeetRoute({
+    const route = resolveManagedHostedSttRoute({
       settings,
       sttConfig: this.sttConfig,
       language: this.getEffectiveSttLanguage(settings),
@@ -6357,7 +6362,7 @@ class AudioManager {
         }
         logger.error("Streaming provider error", { error }, "streaming");
         assemblyAiAudioQueue?.cancel();
-        // Managed Orukeet refuses a second concurrent recording on the account
+        // Managed Hosted STT refuses a second concurrent recording on the account
         // and can drop a socket mid-recording. The fallback recorder has the
         // whole capture, so keep recording and let stop upload it to Cloud
         // rather than cutting the user off behind an error.
@@ -6418,7 +6423,7 @@ class AudioManager {
       // cleanup: /api/reason cleans up in its tone at stop.
       const pipelineSettings = getSettings();
       if (
-        providerName === "orukeet" &&
+        providerName === HOSTED_STT_PROVIDER &&
         this.cleanupTakesTone(pipelineSettings) &&
         this.getPipelineCleanupOptions(pipelineSettings)
       ) {
@@ -7052,7 +7057,7 @@ class AudioManager {
     };
     let acknowledgedFinal = null;
     let finalAcknowledged = false;
-    let orukeetFinal = null;
+    let hostedSttFinal = null;
     let pipelineFinal = null;
     let liveAudioFlushed = true;
     // The worklet emits PCM followed by "flushed" on the same message port.
@@ -7144,10 +7149,13 @@ class AudioManager {
     if (provider.finalizeAcknowledged) {
       const result = await (acknowledgedFinal || finalizeAcknowledgedStream());
       finalAcknowledged = result?.success === true;
-      if (finalAcknowledged && (providerName === "orukeet" || providerName === "gemini")) {
+      if (
+        finalAcknowledged &&
+        (providerName === HOSTED_STT_PROVIDER || providerName === "gemini")
+      ) {
         pipelineFinal = result;
       }
-      if (finalAcknowledged && providerName === "orukeet") orukeetFinal = result;
+      if (finalAcknowledged && providerName === HOSTED_STT_PROVIDER) hostedSttFinal = result;
       if (finalAcknowledged && typeof result.text === "string") {
         this.streamingFinalText = result.text;
       }
@@ -7253,37 +7261,37 @@ class AudioManager {
     let batchWarning = null;
     let batchFallbackResult = null;
     let failureReport = null;
-    const isOrukeetStream = providerName === "orukeet";
-    const detectedLanguageFields = isOrukeetStream
-      ? orukeetDetectedLanguageFields(orukeetFinal)
+    const isHostedSttStream = providerName === HOSTED_STT_PROVIDER;
+    const detectedLanguageFields = isHostedSttStream
+      ? hostedSttDetectedLanguageFields(hostedSttFinal)
       : {};
-    const languageRouting = evaluateOrukeetLanguageRouting({
+    const languageRouting = evaluateHostedSttLanguageRouting({
       language: streamingSttLanguage,
-      final: orukeetFinal,
+      final: hostedSttFinal,
       mode:
-        isOrukeetStream && stSettings.cloudTranscriptionMode === "openwhispr"
-          ? (this._activeStreamingConfig || this.sttConfig)?.orukeetLanguageRouting
+        isHostedSttStream && stSettings.cloudTranscriptionMode === "openwhispr"
+          ? resolveHostedSttLanguageRoutingMode(this._activeStreamingConfig || this.sttConfig)
           : undefined,
     });
-    const orukeetLanguageRouting = languageRouting.comparison
+    const hostedSttLanguageRouting = languageRouting.comparison
       ? {
           ...languageRouting.comparison,
           fallbackAvailable:
             fallbackBlob?.size > 0 && resolveStreamingFallbackTarget(stSettings) === "cloud",
         }
       : undefined;
-    const orukeetCleanup = pipelineFinal?.cleanup;
-    const orukeetTelemetry = { orukeetLanguageRouting, orukeetCleanup };
+    const hostedSttCleanup = pipelineFinal?.cleanup;
+    const hostedSttTelemetry = { hostedSttLanguageRouting, hostedSttCleanup };
     // A request whose text isn't the combined cleanup (a language fallback, a
     // cleanup redone through /api/reason, an agent command) must not report a
-    // completed Gemma cleanup as its own.
+    // completed pipeline cleanup as its own.
     const uncombinedTelemetry = {
-      orukeetLanguageRouting,
-      orukeetCleanup: orukeetCleanup?.status === "complete" ? undefined : orukeetCleanup,
+      hostedSttLanguageRouting,
+      hostedSttCleanup: hostedSttCleanup?.status === "complete" ? undefined : hostedSttCleanup,
     };
-    if (isOrukeetStream && languageRouting.comparison) {
+    if (isHostedSttStream && languageRouting.comparison) {
       logger.info(
-        "Orukeet language routing comparison",
+        "Hosted STT language routing comparison",
         {
           ...languageRouting.comparison,
           fallbackAvailable:
@@ -7293,26 +7301,26 @@ class AudioManager {
       );
     }
 
-    // Orukeet renders speech outside its 25 languages as confident nonsense.
+    // Hosted STT renders speech outside its 25 languages as confident nonsense.
     // With a confident final estimate, send the kept recording through Cloud
-    // as the same "auto" request the user makes without Orukeet, before any
+    // as the same "auto" request the user makes without Hosted STT, before any
     // cleanup spends a call on the discarded text.
     if (
-      isOrukeetStream &&
+      isHostedSttStream &&
       fallbackBlob?.size > 0 &&
       resolveStreamingFallbackTarget(stSettings) === "cloud" &&
       languageRouting.fallback
     ) {
       logger.info(
-        "Orukeet detected an unsupported language, re-transcribing through Cloud",
+        "Hosted STT detected an unsupported language, re-transcribing through Cloud",
         detectedLanguageFields,
         "streaming"
       );
-      // Orukeet's text is the nonsense this path exists to catch, so it is
+      // Hosted STT's text is the nonsense this path exists to catch, so it is
       // never kept: a failed re-transcription ends as a batch recording's would.
       const failLanguageFallback = (error) => {
         logger.error(
-          "Language re-transcription failed, discarding the Orukeet transcript",
+          "Language re-transcription failed, discarding the Hosted STT transcript",
           { error: error.message, code: error.code },
           "streaming"
         );
@@ -7323,7 +7331,7 @@ class AudioManager {
           outcome.keepAudio && Boolean(this.lastAudioBlob)
         );
         if (outcome.keepAudio) {
-          // error.transcript is Cloud's re-transcription, never Orukeet's text.
+          // error.transcript is Cloud's re-transcription, never Hosted STT's text.
           delivery.resultHandled = this.saveFailedTranscription(
             error.message,
             error.code || null,
@@ -7435,7 +7443,7 @@ class AudioManager {
             (Boolean(customPrompt) ||
               isPlausibleCombinedCleanup(finalText, pipelineFinal.cleanupText));
           const reasonResult = combinedCleanup
-            ? { success: true, text: pipelineFinal.cleanupText, model: orukeetCleanup?.model }
+            ? { success: true, text: pipelineFinal.cleanupText, model: hostedSttCleanup?.model }
             : await withSessionRefresh(async () => {
                 throwIfRecordingCancelled(wasCancelled);
                 const res = await window.electronAPI.cloudReason(finalText, {
@@ -7654,11 +7662,11 @@ class AudioManager {
                   {
                     durationSeconds,
                     analyticsOccurredAt: analyticsOccurredAt.toISOString(),
-                    // The tag feeds the Orukeet rollout's fallback rate; other
+                    // The tag feeds the Hosted STT rollout's fallback rate; other
                     // providers still fall back, just untagged. Only managed
-                    // Orukeet fails over, and its reason outlives the cached
+                    // Hosted STT fails over, and its reason outlives the cached
                     // config a refused start drops.
-                    ...(failoverReason || isOrukeetStream
+                    ...(failoverReason || isHostedSttStream
                       ? { streamingFallbackReason: failoverReason || "stream_no_final" }
                       : {}),
                   },
@@ -7769,7 +7777,7 @@ class AudioManager {
                   sttProcessingMs: streamingSttProcessingMs,
                   sttLanguage: streamingSttLanguage,
                   ...detectedLanguageFields,
-                  ...(combinedCleanup ? orukeetTelemetry : uncombinedTelemetry),
+                  ...(combinedCleanup ? hostedSttTelemetry : uncombinedTelemetry),
                   audioSizeBytes: streamingAudioBytesSent || undefined,
                   audioFormat: "linear16",
                   clientTotalMs,

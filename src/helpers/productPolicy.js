@@ -1,4 +1,9 @@
 const rules = require("../stores/policyRules.ts");
+const {
+  HOSTED_STT_PROVIDER,
+  HOSTED_STT_SESSION_PATH,
+  HOSTED_STT_PIPELINE_SESSION_PATH,
+} = require("./hostedSttProtocol");
 
 // These authenticate with saved credentials whatever the mode says.
 const SAVED_KEY_PROVIDERS = new Set([
@@ -44,7 +49,7 @@ function realtimeSelection(options = {}, provider = options.provider ?? "openai-
   const byok = options.mode === "byok" || SAVED_KEY_PROVIDERS.has(provider);
   return {
     mode: byok ? "providers" : "openwhispr",
-    provider: provider === "orukeet" ? "custom" : provider.replace(/-realtime$/, ""),
+    provider: provider === HOSTED_STT_PROVIDER ? "custom" : provider.replace(/-realtime$/, ""),
   };
 }
 
@@ -121,8 +126,8 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
                   "/api/deepgram-streaming-token",
                   "/api/gemini-live-token",
                   "/api/openai-realtime-token",
-                  "/api/stt/orukeet/session",
-                  "/api/stt/orukeet/pipeline-session",
+                  HOSTED_STT_SESSION_PATH,
+                  HOSTED_STT_PIPELINE_SESSION_PATH,
                 ].includes(path)
               ? "cloud-transcribe"
               : null;

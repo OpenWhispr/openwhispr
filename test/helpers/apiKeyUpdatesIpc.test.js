@@ -126,7 +126,7 @@ class FakeStreaming {
 }
 FakeStreaming.normalizeLanguage =
   require("../../src/helpers/openaiRealtimeStreaming").normalizeLanguage;
-class FakeOrukeet extends FakeStreaming {}
+class FakeHostedStt extends FakeStreaming {}
 
 const modulePath = require.resolve("../../src/helpers/ipcHandlers");
 // Meetings resolve their streaming clients through this table instead.
@@ -188,8 +188,8 @@ Module._load = function (request, parent, isMain) {
   }
   if (parent?.filename === modulePath) {
     if (streamingModules.includes(request)) return FakeStreaming;
-    if (request === "./orukeetStreaming")
-      return { OrukeetStreaming: FakeOrukeet, MANAGED_STREAM_OPTIONS: {} };
+    if (request === "./hostedSttStreaming")
+      return { HostedSttStreaming: FakeHostedStt, MANAGED_STREAM_OPTIONS: {} };
     if (request === "./geminiLiveStreaming")
       return {
         ...originalLoad.call(this, request, parent, isMain),
@@ -1204,7 +1204,7 @@ for (const [provider, saveChannel, mode] of [
   ["openai-realtime", "save-openai-key", "byok"],
   ["tinfoil-realtime", "save-tinfoil-key", "byok"],
   ["tinfoil-realtime", "save-tinfoil-key", "openwhispr"],
-  ["orukeet", "save-custom-transcription-key", "byok"],
+  ["hosted-stt", "save-custom-transcription-key", "byok"],
 ]) {
   const options = { mode, provider, baseUrl: "https://example.com/v1" };
 
