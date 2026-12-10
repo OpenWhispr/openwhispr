@@ -15,7 +15,7 @@ export type LocalModelKey =
   | 'whisper-base';
 
 export const LOCAL_MODEL_TITLES: Record<LocalModelKey, string> = {
-  'openwhispr-ribbon-1': 'Ribbon 1',
+  'openwhispr-ribbon-1': 'OpenWhispr Ribbon 1',
   'parakeet-v2': 'Parakeet v2',
   'parakeet-v3': 'Parakeet v3',
   'cohere-transcribe-2.0-nano': 'Cohere Transcribe 2 Nano',

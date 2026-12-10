@@ -231,7 +231,7 @@ describe('LocalTranscriptionService', () => {
     expect(LocalTranscriptionService.preferredEngineDescriptor()).toEqual({
       engine: 'parakeet',
       version: 'ribbon-1',
-      label: 'Ribbon 1',
+      label: 'OpenWhispr Ribbon 1',
     });
     setLanguages(['ja']);
     expect(LocalTranscriptionService.preferredEngineDescriptor()).toEqual({

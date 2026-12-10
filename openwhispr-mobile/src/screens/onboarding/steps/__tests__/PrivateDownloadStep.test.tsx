@@ -160,7 +160,7 @@ it('uses the same Cloud choice from the slow-download sheet and keeps the downlo
   jest.useFakeTimers();
   setDownload('openwhispr-ribbon-1', { status: 'downloading', progress: 0.2 });
   render(<PrivateDownloadStep />);
-  await screen.findByText('Ribbon 1');
+  await screen.findByText('OpenWhispr Ribbon 1');
   await act(async () => {
     jest.advanceTimersByTime(8000);
   });
@@ -200,7 +200,7 @@ describe('PrivateDownloadStep — switching to Cloud', () => {
   it('reclaims the staged partial download when switching to Cloud after an error', async () => {
     setDownload('openwhispr-ribbon-1', { status: 'error', progress: 0.4, error: 'Network lost' });
     render(<PrivateDownloadStep />);
-    await screen.findByText('Ribbon 1');
+    await screen.findByText('OpenWhispr Ribbon 1');
 
     fireEvent.press(screen.getByText("Don't use Local Mode — switch to Cloud"));
 
@@ -211,7 +211,7 @@ describe('PrivateDownloadStep — switching to Cloud', () => {
   it('keeps a completed model when switching to Cloud', async () => {
     setDownload('openwhispr-ribbon-1', { status: 'completed', progress: 1 });
     render(<PrivateDownloadStep />);
-    await screen.findByText('Ribbon 1');
+    await screen.findByText('OpenWhispr Ribbon 1');
 
     fireEvent.press(screen.getByText('Use Cloud instead'));
 
@@ -235,7 +235,7 @@ describe('PrivateDownloadStep — retrying after an error', () => {
   it('does not offer a retry while the download is running', async () => {
     setDownload('openwhispr-ribbon-1', { status: 'downloading', progress: 0.4 });
     render(<PrivateDownloadStep />);
-    await screen.findByText('Ribbon 1');
+    await screen.findByText('OpenWhispr Ribbon 1');
 
     expect(screen.queryByText('Try again')).toBeNull();
   });
@@ -247,7 +247,7 @@ it('offers retry when model discovery fails instead of spinning forever', async 
     .mockRejectedValueOnce(new Error('Model lookup failed'));
   render(<PrivateDownloadStep />);
   fireEvent.press(await screen.findByText('Retry model selection'));
-  expect(await screen.findByText('Ribbon 1')).toBeTruthy();
+  expect(await screen.findByText('OpenWhispr Ribbon 1')).toBeTruthy();
 });
 
 // Back → a language change → Continue re-enters with a different recommendation while the old
@@ -260,7 +260,7 @@ it('replaces a stale download when going back changed the recommended model', as
 
   render(<PrivateDownloadStep />);
 
-  await screen.findByText('Ribbon 1');
+  await screen.findByText('OpenWhispr Ribbon 1');
   await waitFor(() =>
     expect(LocalParakeetService.downloadModel).toHaveBeenCalledWith(
       'ribbon-1',
