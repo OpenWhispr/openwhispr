@@ -172,10 +172,18 @@ function fakeWindow({ visible, focused = false }) {
       },
       isFocused: () => isFocused,
       setFocusable: (value) => calls.push(`focusable:${value}`),
+      setOpacity: (value) => calls.push(`opacity:${value}`),
+      setIgnoreMouseEvents: (ignore) => calls.push(`ignoreMouse:${ignore}`),
       setContentProtection: () => undefined,
       getBounds: () => ({ x: 0, y: 0, width: 96, height: 96 }),
     },
   };
+}
+
+function onPlatform(t, platform) {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: platform, configurable: true });
+  t.after(() => Object.defineProperty(process, "platform", originalPlatform));
 }
 
 function makeManager(windowState) {
@@ -261,6 +269,33 @@ test("the first live transcript update still surfaces a hidden dictation window"
   await manager.showTranscriptionPreview("hello");
 
   assert.deepEqual(calls, ["showInactive", "onTop"]);
+});
+
+test("hideDictationPanel hides the window outside macOS", (t) => {
+  onPlatform(t, "linux");
+  const { manager, calls } = makeManager({ visible: true });
+  manager.hideDictationPanel();
+  assert.deepEqual(calls, ["hide"]);
+});
+
+test("hideDictationPanel conceals a shown window on macOS so tiling window managers keep tracking it", (t) => {
+  onPlatform(t, "darwin");
+  const { manager, calls } = makeManager({ visible: true });
+  manager.hideDictationPanel();
+  assert.deepEqual(calls, ["opacity:0", "ignoreMouse:true"]);
+  assert.equal(manager.isDictationPanelVisible(), false);
+});
+
+test("a concealed window stays click-through until surfaced, then takes the latest interactivity", (t) => {
+  onPlatform(t, "darwin");
+  const { manager, calls } = makeManager({ visible: true });
+  manager.hideDictationPanel();
+  calls.length = 0;
+  manager.setMainWindowInteractivity(true);
+  assert.deepEqual(calls, []);
+  manager.showDictationPanel();
+  assert.deepEqual(calls, ["opacity:1", "ignoreMouse:false"]);
+  assert.equal(manager.isDictationPanelVisible(), true);
 });
 
 test("compact onboarding exposes the complete window-control contract", () => {
@@ -448,6 +483,8 @@ test("prepare-dictation goes out only for a press the onboarding demo allows", (
     isVisible: () => true,
     showInactive: () => undefined,
     hide: () => undefined,
+    setOpacity: () => undefined,
+    setIgnoreMouseEvents: () => undefined,
     webContents: { send: (channel, payload) => sent.push({ channel, payload }) },
   };
   manager.beginOnboardingDemo("assistant");
@@ -495,6 +532,8 @@ test("agent hotkey presses reach the agent window, except onboarding's demo", ()
     isVisible: () => true,
     showInactive: () => undefined,
     hide: () => undefined,
+    setOpacity: () => undefined,
+    setIgnoreMouseEvents: () => undefined,
     webContents: { send: (channel) => events.push(["main", channel]) },
   };
   const agentWindow = {
