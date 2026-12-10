@@ -33,13 +33,13 @@ export function keyboardDirectPauseAudioSupported(): boolean {
 
 /**
  * The keyboard may record while other audio plays, pausing it for the take and asking iOS to
- * resume it afterwards. Off unless the user turned it on: the app's own recording, which the
- * keyboard otherwise opens, plays along with the audio instead of pausing it.
+ * resume it afterwards. On unless the user turned it off, which hands those takes to the app,
+ * whose recording plays along with the audio instead of pausing it.
  */
 export function keyboardDirectPauseAudioEnabled(config: UserConfig | null): boolean {
   return (
     keyboardDirectPauseAudioSupported() &&
     keyboardDirectDictationEnabled(config) &&
-    (config?.keyboardDirectPauseAudio ?? false)
+    (config?.keyboardDirectPauseAudio ?? true)
   );
 }

@@ -62,12 +62,12 @@ describe('keyboardDirectDictationEnabled', () => {
 });
 
 describe('keyboardDirectPauseAudioEnabled', () => {
-  it('is off until the user turns it on', () => {
+  it('is on until the user turns it off', () => {
     expect(keyboardDirectPauseAudioSupported()).toBe(true);
-    expect(keyboardDirectPauseAudioEnabled(null)).toBe(false);
-    expect(keyboardDirectPauseAudioEnabled(config())).toBe(false);
-    expect(keyboardDirectPauseAudioEnabled({ ...config(), keyboardDirectPauseAudio: true })).toBe(
-      true,
+    expect(keyboardDirectPauseAudioEnabled(null)).toBe(true);
+    expect(keyboardDirectPauseAudioEnabled(config())).toBe(true);
+    expect(keyboardDirectPauseAudioEnabled({ ...config(), keyboardDirectPauseAudio: false })).toBe(
+      false,
     );
   });
 

@@ -186,13 +186,13 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
       if (originalVersion) Object.defineProperty(Platform, 'Version', originalVersion);
     });
 
-    it('passes pauseOtherAudio from UserConfig when supported', () => {
-      expect(gatherKeyboardDirectInputs().pauseOtherAudio).toBe(false);
+    it('passes pauseOtherAudio from UserConfig when supported, on by default', () => {
+      expect(gatherKeyboardDirectInputs().pauseOtherAudio).toBe(true);
 
       useConfigStore.setState({
-        config: { ...baseConfig, keyboardDirectPauseAudio: true },
+        config: { ...baseConfig, keyboardDirectPauseAudio: false },
       });
-      expect(gatherKeyboardDirectInputs().pauseOtherAudio).toBe(true);
+      expect(gatherKeyboardDirectInputs().pauseOtherAudio).toBe(false);
     });
 
     it('forces pauseOtherAudio to false when direct dictation is off or native build is older', () => {

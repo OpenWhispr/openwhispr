@@ -74,18 +74,18 @@ describe('KeyboardSettingsScreen — dictate without opening the app', () => {
     expect(screen.getByLabelText('Dictate in place').props.value).toBe(false);
   });
 
-  it('offers pausing audio, off by default, and saves it when turned on', () => {
+  it('offers pausing audio, on by default, and saves it when turned off', () => {
     render(<KeyboardSettingsScreen />);
     const toggle = screen.getByLabelText('Pause audio to dictate');
-    expect(toggle.props.value).toBe(false);
-    fireEvent(toggle, 'valueChange', true);
-    expect(mockToggles.keyboardDirectPauseAudio).toHaveBeenCalledWith(true);
+    expect(toggle.props.value).toBe(true);
+    fireEvent(toggle, 'valueChange', false);
+    expect(mockToggles.keyboardDirectPauseAudio).toHaveBeenCalledWith(false);
   });
 
   it('shows a saved pause-audio choice, and hides it while dictating in place is off', () => {
-    mockConfig = { defaultMode: 'cloud', keyboardDirectPauseAudio: true };
+    mockConfig = { defaultMode: 'cloud', keyboardDirectPauseAudio: false };
     const view = render(<KeyboardSettingsScreen />);
-    expect(screen.getByLabelText('Pause audio to dictate').props.value).toBe(true);
+    expect(screen.getByLabelText('Pause audio to dictate').props.value).toBe(false);
     view.unmount();
     mockConfig = {
       defaultMode: 'cloud',
