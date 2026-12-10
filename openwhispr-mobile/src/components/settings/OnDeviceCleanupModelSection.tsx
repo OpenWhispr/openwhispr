@@ -10,6 +10,7 @@ import {
   type LocalCleanupOptionKey,
 } from '@/lib/localCleanupCatalog';
 import { getLocalReasoningUnavailableMessage } from '@/lib/localReasoning';
+import { modelDownloadHref } from '@/lib/modelDownloadLink';
 import { pickLocalModel } from '@/lib/workflowModeSwitch';
 import { resolveLocalCleanupChoice } from '@/services/reasoning/LocalCleanupModelService';
 import { useModelDownloadStore } from '@/store/useModelDownloadStore';
@@ -113,7 +114,7 @@ export function OnDeviceCleanupModelSection({ picked }: Props): React.JSX.Elemen
               entry.recommended ? 'Recommended · Trained for dictation' : entry.description
             }
             subtitle="Download"
-            onPress={() => router.push('/(account)/model-download')}
+            onPress={() => router.push(modelDownloadHref('cleanup', entry.key))}
           />
         ),
       )}
@@ -140,7 +141,7 @@ export function OnDeviceCleanupModelSection({ picked }: Props): React.JSX.Elemen
           mdIcon="HardDrive"
           iconStyle="line"
           title="Manage downloads"
-          onPress={() => router.push('/(account)/model-download')}
+          onPress={() => router.push(modelDownloadHref('cleanup'))}
         />
       ) : null}
     </SettingsSection>

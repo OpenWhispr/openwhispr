@@ -20,6 +20,7 @@ import type { LocalCleanupOptionKey } from '@/lib/localCleanupCatalog';
 import { LocalCleanupModelService } from '@/services/reasoning/LocalCleanupModelService';
 import { type InferenceSelection, type MobileInferenceScope } from '@/lib/mobileProviders';
 import { getPrivateModeReadiness, getPrivateModeUnavailableMessage } from '@/lib/privateMode';
+import { modelDownloadHref } from '@/lib/modelDownloadLink';
 
 type SpeechScope = 'dictation' | 'upload';
 
@@ -44,7 +45,7 @@ async function transcriptionModelReady(): Promise<ModeSwitchResult | null> {
   // Nothing to run yet: open the model list, where every on-device model can be
   // downloaded.
   if (readiness.status === 'missing') {
-    router.push('/(account)/model-download');
+    router.push(modelDownloadHref('speech'));
     return 'needs-model';
   }
   return null;
@@ -80,7 +81,7 @@ async function localCleanupReady(): Promise<ModeSwitchResult | null> {
   // On devices with llama.rn available, let the user download an OpenWhispr Text Edit model
   // even if Apple Intelligence isn't supported or enabled.
   if (LocalCleanupModelService.isAvailable()) {
-    router.push('/(account)/model-download');
+    router.push(modelDownloadHref('cleanup'));
     return 'needs-model';
   }
   return appleIntelligenceReady();

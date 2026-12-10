@@ -12,6 +12,7 @@ import { detectPreferredLanguages } from '@/lib/deviceLanguages';
 import { getParakeetNudge, type ParakeetNudge } from '@/lib/parakeetNudges';
 import { LANGUAGES } from '@/lib/languages';
 import { safeHaptics } from '@/lib/utils';
+import { modelDownloadHref } from '@/lib/modelDownloadLink';
 
 /** "en" → "English" (the app list only has regional entries like en-US; drop the region). */
 function labelForBaseCode(code: string | undefined): string | null {
@@ -79,7 +80,7 @@ export function ParakeetNudgeBanner() {
     router.push(
       nudge.kind === 'pick-language'
         ? '/(account)/transcription-language'
-        : '/(account)/model-download',
+        : modelDownloadHref('speech'),
     );
   }, [nudge]);
 

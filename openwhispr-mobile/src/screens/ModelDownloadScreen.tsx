@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { View, ScrollView, Pressable, ActivityIndicator, Alert, Platform } from 'react-native';
 import { Text } from '@/components/ui/Text';
-import { useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { LocalWhisperService } from '@/services/transcription/LocalWhisperService';
 import { LocalParakeetService } from '@/services/transcription/LocalParakeetService';
 import { LocalCohereService } from '@/services/transcription/LocalCohereService';
@@ -11,11 +11,16 @@ import {
   LocalCleanupModelService,
 } from '@/services/reasoning/LocalCleanupModelService';
 import { getPreferredTranscriptionLanguages } from '@/lib/transcriptionLanguage';
-import { getLocalModelCatalog, type LocalModelCatalogEntry } from '@/lib/localModelCatalog';
+import {
+  getLocalModelCatalog,
+  LOCAL_MODEL_TITLES,
+  type LocalModelCatalogEntry,
+} from '@/lib/localModelCatalog';
 import {
   getLocalCleanupCatalog,
   isLocalCleanupModelKey,
   LOCAL_CLEANUP_MODEL_KEYS,
+  LOCAL_CLEANUP_MODEL_TITLES,
   type LocalCleanupCatalogEntry,
 } from '@/lib/localCleanupCatalog';
 import { parakeetVersionForLocalModelKey } from '@/services/transcription/localEngine';
@@ -30,6 +35,7 @@ import {
 import { confirmDestructive } from '@/lib/alerts';
 import { safeHaptics } from '@/lib/utils';
 import { ModelLanguagesButton } from '@/components/settings/ModelLanguagesButton';
+import type { ModelDownloadKind } from '@/lib/modelDownloadLink';
 
 const GIB = 1024 * 1024 * 1024;
 
@@ -50,6 +56,39 @@ function partialDownloadMessage(key: DownloadableModelKey, staged: number): stri
     : `${formatBytes(staged)} left from an interrupted download.`;
 }
 
+const SCREEN_TITLES: Record<ModelDownloadKind, string> = {
+  speech: 'Speech Models',
+  cleanup: 'Text Cleanup Models',
+};
+
+const INTROS: Record<ModelDownloadKind | 'all', string> = {
+  all: 'Download models for fast offline dictation and cleanup. Recommended models match your dictation language and device memory.',
+  speech:
+    'Download a speech model for fast offline dictation. Recommended models match your dictation language.',
+  cleanup:
+    'Download a model for fast offline text cleanup. Recommended models match your device memory.',
+};
+
+const SPEECH_HELP =
+  Platform.OS === 'ios'
+    ? 'One speech model is enough — Local Mode picks the right engine from your dictation language. Ribbon 1 is OpenWhispr’s fastest and most accurate CoreML model for English and 24 European languages. Cohere Transcribe 2 Nano covers Chinese, Japanese, Korean, Arabic, Vietnamese, and 9 European languages. Whisper base covers everything else.'
+    : 'Whisper base runs offline speech recognition across ~99 languages.';
+const CLEANUP_HELP =
+  'One OpenWhispr Text Edit model is enough. The recommended one suits this device’s memory; 0.8B is the fastest and 4B the most accurate.';
+const HELP: Record<ModelDownloadKind | 'all', string> = {
+  all: `${SPEECH_HELP} Download an OpenWhispr Text Edit model for higher-accuracy on-device cleanup.`,
+  speech: SPEECH_HELP,
+  cleanup: CLEANUP_HELP,
+};
+
+function parseKind(value: string | undefined): ModelDownloadKind | undefined {
+  return value === 'speech' || value === 'cleanup' ? value : undefined;
+}
+
+function modelTitle(key: DownloadableModelKey): string {
+  return isLocalCleanupModelKey(key) ? LOCAL_CLEANUP_MODEL_TITLES[key] : LOCAL_MODEL_TITLES[key];
+}
+
 interface RenderableModelRow {
   key: DownloadableModelKey;
   title: string;
@@ -62,8 +101,38 @@ interface RenderableModelRow {
   minMemoryGb?: number;
 }
 
+function speechRow(model: LocalModelCatalogEntry): RenderableModelRow {
+  return {
+    key: model.key,
+    title: model.title,
+    description: model.description,
+    metaNote: model.languagesNote,
+    sizeBytes: model.sizeBytes,
+    recommended: model.recommended,
+    downloaded: model.downloaded,
+    speechModelKey: model.key,
+  };
+}
+
+function cleanupRow(model: LocalCleanupCatalogEntry): RenderableModelRow {
+  return {
+    key: model.key,
+    title: model.title,
+    description: model.description,
+    metaNote: `On-device cleanup · ${model.minMemoryGb} GB+ RAM`,
+    sizeBytes: model.sizeBytes,
+    recommended: model.recommended,
+    downloaded: model.downloaded,
+    minMemoryGb: model.minMemoryGb,
+  };
+}
+
 export default function ModelDownloadScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ kind?: string; download?: string }>();
+  const kind = parseKind(params.kind);
+  const showSpeech = kind !== 'cleanup';
+  const showCleanup = kind !== 'speech';
   const [speechCatalog, setSpeechCatalog] = useState<LocalModelCatalogEntry[]>([]);
   const [cleanupCatalog, setCleanupCatalog] = useState<LocalCleanupCatalogEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -76,9 +145,16 @@ export default function ModelDownloadScreen() {
   const completedCount = useModelDownloadStore((state) => state.completedCount);
   const startDownload = useModelDownloadStore((state) => state.startDownload);
   const cancelDownload = useModelDownloadStore((state) => state.cancelDownload);
-  const anyBusy = Object.values(downloads).some(
-    (entry) => entry.status === 'downloading' || entry.status === 'preparing',
+  const activeKey = (Object.keys(downloads) as DownloadableModelKey[]).find(
+    (key) => downloads[key].status === 'downloading' || downloads[key].status === 'preparing',
   );
+  const anyBusy = activeKey !== undefined;
+  // Downloads run one at a time, so a filtered screen says when the one blocking it isn't listed.
+  const busyElsewhere =
+    kind !== undefined &&
+    activeKey !== undefined &&
+    isLocalCleanupModelKey(activeKey) !== (kind === 'cleanup');
+  const autoStartedRef = useRef(false);
 
   const loadCatalog = useCallback(async () => {
     try {
@@ -191,6 +267,27 @@ export default function ModelDownloadScreen() {
     },
     [deviceMemoryBytes, startDownload],
   );
+
+  // A Download row in Settings opens this screen to start that model's download.
+  useEffect(() => {
+    if (isLoading || autoStartedRef.current || !params.download) return;
+    autoStartedRef.current = true;
+    const rows = [
+      ...(showSpeech ? speechCatalog.map(speechRow) : []),
+      ...(showCleanup ? cleanupCatalog.map(cleanupRow) : []),
+    ];
+    const row = rows.find((candidate) => candidate.key === params.download);
+    if (row && !row.downloaded && !anyBusy) handleDownload(row);
+  }, [
+    isLoading,
+    params.download,
+    showSpeech,
+    showCleanup,
+    speechCatalog,
+    cleanupCatalog,
+    anyBusy,
+    handleDownload,
+  ]);
 
   const handleDelete = useCallback(
     (row: RenderableModelRow) => {
@@ -409,10 +506,14 @@ export default function ModelDownloadScreen() {
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={[readableColumn, { padding: 16, paddingBottom: 32 }]}
     >
-      <Text className="mb-4 px-1 text-sm text-secondaryLabel">
-        Download models for fast offline dictation and cleanup. Recommended models match your
-        dictation language and device memory.
-      </Text>
+      {kind ? <Stack.Screen options={{ title: SCREEN_TITLES[kind] }} /> : null}
+      <Text className="mb-4 px-1 text-sm text-secondaryLabel">{INTROS[kind ?? 'all']}</Text>
+
+      {busyElsewhere && activeKey ? (
+        <Text className="mb-4 px-1 text-sm text-secondaryLabel">
+          {`${modelTitle(activeKey)} is downloading. You can download another model when it finishes.`}
+        </Text>
+      ) : null}
 
       {isLoading ? (
         <View className="items-center justify-center py-12">
@@ -421,43 +522,25 @@ export default function ModelDownloadScreen() {
         </View>
       ) : (
         <View className="gap-5">
-          {speechCatalog.length > 0 ? (
+          {showSpeech && speechCatalog.length > 0 ? (
             <View className="gap-3">
-              <Text className="px-1 text-xs font-semibold uppercase tracking-wider text-secondaryLabel">
-                Speech Models
-              </Text>
-              {speechCatalog.map((model) =>
-                renderModelCard({
-                  key: model.key,
-                  title: model.title,
-                  description: model.description,
-                  metaNote: model.languagesNote,
-                  sizeBytes: model.sizeBytes,
-                  recommended: model.recommended,
-                  downloaded: model.downloaded,
-                  speechModelKey: model.key,
-                }),
+              {kind ? null : (
+                <Text className="px-1 text-xs font-semibold uppercase tracking-wider text-secondaryLabel">
+                  Speech Models
+                </Text>
               )}
+              {speechCatalog.map((model) => renderModelCard(speechRow(model)))}
             </View>
           ) : null}
 
-          {cleanupCatalog.length > 0 ? (
+          {showCleanup && cleanupCatalog.length > 0 ? (
             <View className="gap-3">
-              <Text className="px-1 text-xs font-semibold uppercase tracking-wider text-secondaryLabel">
-                Text Cleanup Models
-              </Text>
-              {cleanupCatalog.map((model) =>
-                renderModelCard({
-                  key: model.key,
-                  title: model.title,
-                  description: model.description,
-                  metaNote: `On-device cleanup · ${model.minMemoryGb} GB+ RAM`,
-                  sizeBytes: model.sizeBytes,
-                  recommended: model.recommended,
-                  downloaded: model.downloaded,
-                  minMemoryGb: model.minMemoryGb,
-                }),
+              {kind ? null : (
+                <Text className="px-1 text-xs font-semibold uppercase tracking-wider text-secondaryLabel">
+                  Text Cleanup Models
+                </Text>
               )}
+              {cleanupCatalog.map((model) => renderModelCard(cleanupRow(model)))}
             </View>
           ) : null}
         </View>
@@ -468,11 +551,7 @@ export default function ModelDownloadScreen() {
         className="mt-5 rounded-[10px] bg-secondarySystemGroupedBackground p-4"
       >
         <Text className="mb-1.5 text-sm font-semibold text-label">Which model do I need?</Text>
-        <Text className="text-xs leading-[18px] text-secondaryLabel">
-          {Platform.OS === 'ios'
-            ? 'One speech model is enough — Local Mode picks the right engine from your dictation language. Ribbon 1 is OpenWhispr’s fastest and most accurate CoreML model for English and 24 European languages. Cohere Transcribe 2 Nano covers Chinese, Japanese, Korean, Arabic, Vietnamese, and 9 European languages. Whisper base covers everything else. Download an OpenWhispr Text Edit model for higher-accuracy on-device cleanup.'
-            : 'Whisper base runs offline speech recognition across ~99 languages. Download an OpenWhispr Text Edit model for higher-accuracy on-device cleanup.'}
-        </Text>
+        <Text className="text-xs leading-[18px] text-secondaryLabel">{HELP[kind ?? 'all']}</Text>
         <Pressable
           onPress={() => {
             if (router.canGoBack()) {

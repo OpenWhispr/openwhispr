@@ -70,7 +70,10 @@ it('picks a downloaded model or Apple Intelligence, and opens the model list for
   fireEvent.press(screen.getByText('Apple Intelligence'));
   expect(mockPickLocalModel).toHaveBeenCalledWith('cleanup', 'apple-fm');
   fireEvent.press(screen.getByText('OpenWhispr Text Edit 4B'));
-  expect(mockPush).toHaveBeenCalledWith('/(account)/model-download');
+  expect(mockPush).toHaveBeenCalledWith({
+    pathname: '/(account)/model-download',
+    params: { kind: 'cleanup', download: 'openwhispr-text-edit-4b-v1-q4_k_m' },
+  });
 });
 
 it('shows the picked model as selected and can go back to Automatic', async () => {

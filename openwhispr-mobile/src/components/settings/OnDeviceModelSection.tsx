@@ -8,6 +8,7 @@ import {
   type LocalModelKey,
 } from '@/lib/localModelCatalog';
 import { getPreferredTranscriptionLanguages } from '@/lib/transcriptionLanguage';
+import { modelDownloadHref } from '@/lib/modelDownloadLink';
 import { pickLocalModel } from '@/lib/workflowModeSwitch';
 import { LocalTranscriptionService } from '@/services/transcription/LocalTranscriptionService';
 import {
@@ -141,7 +142,7 @@ export function OnDeviceModelSection({
             description={entry.languagesNote}
             descriptionAccessory={<ModelLanguagesButton model={entry.key} />}
             subtitle="Download"
-            onPress={() => router.push('/(account)/model-download')}
+            onPress={() => router.push(modelDownloadHref('speech', entry.key))}
           />
         ),
       )}
@@ -150,7 +151,7 @@ export function OnDeviceModelSection({
         mdIcon="HardDrive"
         iconStyle="line"
         title="Manage downloads"
-        onPress={() => router.push('/(account)/model-download')}
+        onPress={() => router.push(modelDownloadHref('speech'))}
       />
     </SettingsSection>
   );

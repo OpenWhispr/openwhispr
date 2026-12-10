@@ -38,6 +38,7 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { useGoogleCalendarStore } from '@/store/useGoogleCalendarStore';
 import { meetingNoteBlockedByPrivateMode, useNotesStore } from '@/store/useNotesStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
+import { modelDownloadHref } from '@/lib/modelDownloadLink';
 
 // What the screen walks through before a meeting exists; once one does, the session's phase wins.
 type PreStartPhase = 'prompt' | 'unsupported' | 'needs-model' | 'downloading';
@@ -346,7 +347,7 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
           : `Download ${title} in Settings → AI Models → Dictation → Manage downloads, then try again.`,
         [
           { text: 'Not now', style: 'cancel' },
-          { text: 'Download', onPress: () => router.push('/(account)/model-download') },
+          { text: 'Download', onPress: () => router.push(modelDownloadHref('speech')) },
         ],
       );
       setLocalPhase('prompt');
