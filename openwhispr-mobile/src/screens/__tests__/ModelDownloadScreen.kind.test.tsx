@@ -28,6 +28,9 @@ jest.mock('@/services/transcription/LocalParakeetService', () => ({
     stagedDownloadBytes: jest.fn(async () => 0),
   },
 }));
+jest.mock('@/services/transcription/LocalCohereService', () => ({
+  LocalCohereService: { stagedDownloadBytes: jest.fn(async () => 0) },
+}));
 jest.mock('@/services/transcription/LocalTranscriptionService', () => ({
   LocalTranscriptionService: {
     isAvailable: jest.fn(() => true),

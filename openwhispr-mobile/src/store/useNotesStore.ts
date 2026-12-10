@@ -879,7 +879,10 @@ interface NotesStore {
   isDiarizerModelReady: () => Promise<boolean>;
   isLocalAsrModelReady: () => Promise<boolean>;
   /** The speech model a private meeting still needs downloaded; null when that isn't what's missing. */
-  missingMeetingAsrModel: () => Promise<LocalModelKey | null>;
+  missingMeetingAsrModel: () => Promise<{
+    model: LocalModelKey;
+    onlyTimestampsMissing: boolean;
+  } | null>;
   downloadDiarizerModel: () => Promise<void>;
   isDiarizerModelDownloading: () => boolean;
   deleteDiarizerModel: () => Promise<void>;
@@ -1862,11 +1865,11 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
   isDiarizerModelReady: async () =>
     diarizerModelDownload === null && loadDiarizer().isModelDownloaded(),
 
-  // True only if the local ASR model the meeting path would route to is actually downloaded.
+  // True only if a timestamp-capable local ASR model for meetings is actually downloaded.
   isLocalAsrModelReady: async () => {
     const LocalTranscriptionService = loadLocalTranscriptionService();
     if (!LocalTranscriptionService.isAvailable()) return false;
-    return LocalTranscriptionService.isReadyForLanguage();
+    return LocalTranscriptionService.isReadyForLanguage({ requireWordTimestamps: true });
   },
 
   missingMeetingAsrModel: async () => {

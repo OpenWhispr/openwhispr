@@ -12,6 +12,7 @@ import { modelDownloadHref } from '@/lib/modelDownloadLink';
 import { pickLocalModel } from '@/lib/workflowModeSwitch';
 import { LocalTranscriptionService } from '@/services/transcription/LocalTranscriptionService';
 import {
+  COHERE_NANO_LANGUAGES,
   PARAKEET_V3_LANGUAGES,
   localModelCoversLanguages,
   localModelKeyForParakeetVersion,
@@ -33,15 +34,24 @@ const automaticDescription = 'Best downloaded model for your languages.';
 
 function autoDetectNote(key: LocalModelKey, languages: string[]): string | undefined {
   if (languages.length > 0) return undefined;
-  if (key !== 'openwhispr-ribbon-1' && key !== 'parakeet-v3') return undefined;
-  return `Auto-detect is limited to ${PARAKEET_V3_LANGUAGES.size} European languages.`;
+  if (key === 'openwhispr-ribbon-1' || key === 'parakeet-v3') {
+    return `Auto-detect is limited to ${PARAKEET_V3_LANGUAGES.size} European languages.`;
+  }
+  if (key === 'cohere-transcribe-2.0-nano') {
+    return `Auto-detect is limited to ${COHERE_NANO_LANGUAGES.size} languages.`;
+  }
+  return undefined;
 }
 
 function modelInUse(languages: string[], availability: LocalEngineAvailability): string {
   const choice = selectLocalEngine(languages, availability);
   if (choice.engine === 'none') return 'No model is downloaded yet.';
   const key: LocalModelKey =
-    choice.engine === 'whisper' ? 'whisper-base' : localModelKeyForParakeetVersion(choice.version);
+    choice.engine === 'whisper'
+      ? 'whisper-base'
+      : choice.engine === 'cohere'
+        ? 'cohere-transcribe-2.0-nano'
+        : localModelKeyForParakeetVersion(choice.version);
 
   // Automatic uses the only downloaded model even when it misses a language.
   const summary = `Using ${LOCAL_MODEL_TITLES[key]}.`;

@@ -105,6 +105,16 @@ jest.mock('@/services/transcription/LocalParakeetService', () => ({
     stagedDownloadBytes: jest.fn(async () => 0),
   },
 }));
+jest.mock('@/services/transcription/LocalCohereService', () => ({
+  LocalCohereService: {
+    isAvailable: jest.fn(() => true),
+    downloadModel: jest.fn(async () => undefined),
+    cancelModelDownload: jest.fn(async () => undefined),
+    deleteModel: jest.fn(async () => undefined),
+    prepare: jest.fn(async () => undefined),
+    stagedDownloadBytes: jest.fn(async () => 0),
+  },
+}));
 // English routes to Ribbon 1, which is not installed yet.
 jest.mock('@/services/transcription/LocalTranscriptionService', () => ({
   LocalTranscriptionService: {
@@ -114,6 +124,8 @@ jest.mock('@/services/transcription/LocalTranscriptionService', () => ({
       ribbon1Downloaded: false,
       parakeetV2Downloaded: false,
       parakeetV3Downloaded: false,
+      cohereSupported: true,
+      cohereNanoDownloaded: false,
       whisperDownloaded: false,
     })),
   },
@@ -310,6 +322,8 @@ it('stops a stale download even when the new recommendation is already installed
     ribbon1Downloaded: true,
     parakeetV2Downloaded: false,
     parakeetV3Downloaded: false,
+    cohereSupported: true,
+    cohereNanoDownloaded: false,
     whisperDownloaded: false,
   });
 
@@ -329,6 +343,8 @@ it('keeps an installed model that covers the languages instead of downloading th
     ribbon1Downloaded: false,
     parakeetV2Downloaded: true,
     parakeetV3Downloaded: false,
+    cohereSupported: true,
+    cohereNanoDownloaded: false,
     whisperDownloaded: false,
   });
 
@@ -346,6 +362,8 @@ it('downloads the recommended model when the installed one misses a language', a
     ribbon1Downloaded: false,
     parakeetV2Downloaded: true,
     parakeetV3Downloaded: false,
+    cohereSupported: true,
+    cohereNanoDownloaded: false,
     whisperDownloaded: false,
   });
 
