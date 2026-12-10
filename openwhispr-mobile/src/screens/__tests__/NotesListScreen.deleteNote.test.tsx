@@ -71,6 +71,7 @@ jest.mock('@/components/notes/FolderRow', () => ({ FolderRow: () => null }));
 jest.mock('@/components/notes/SectionHeader', () => ({ SectionHeader: () => null }));
 jest.mock('@/components/notes/MoveToFolderSheet', () => ({ MoveToFolderSheet: () => null }));
 jest.mock('@/components/notes/NewFolderSheet', () => ({ NewFolderSheet: () => null }));
+jest.mock('@/components/notes/ImportCallSheet', () => ({ ImportCallSheet: () => null }));
 jest.mock('@/components/notes/SyncStatusLabel', () => ({ SyncStatusLabel: () => null }));
 jest.mock('@/lib/utils', () => ({ safeHaptics: jest.fn() }));
 jest.mock('@/config/colors', () => ({ iosColor: () => '#000000', BRAND: '#000000' }));

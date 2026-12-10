@@ -100,6 +100,7 @@ jest.mock('@/hooks/useManualSyncRefresh', () => ({
 }));
 jest.mock('@/components/notes/NoteRow', () => ({ NoteRow: () => null }));
 jest.mock('@/components/notes/NewFolderSheet', () => ({ NewFolderSheet: () => null }));
+jest.mock('@/components/notes/ImportCallSheet', () => ({ ImportCallSheet: () => null }));
 jest.mock('@/components/notes/SectionHeader', () => ({
   SectionHeader: ({ label }: { label: string }) =>
     require('react').createElement(require('react-native').Text, null, label),

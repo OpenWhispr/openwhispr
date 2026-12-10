@@ -50,6 +50,8 @@ import { startKeyboardCredentialSync } from '@/lib/keyboardCredentialSync';
 import { startKeyboardDirectSync } from '@/lib/keyboardDirectSync';
 import { startKeyboardTypingSync } from '@/lib/keyboardTypingSync';
 import { startKeyboardDirectOutbox } from '@/lib/keyboardDirectOutbox';
+import { isConfigHydrated, startSharedCallImportOutbox } from '@/lib/sharedCallImport';
+import { consumePendingSharedImportId } from '@/lib/sharedCallImportLink';
 import { startKeyboardFullAccessProbe } from '@/lib/keyboardFullAccessProbe';
 import { OpenWhisprSuperwallProvider } from '@/components/superwall/OpenWhisprSuperwallProvider';
 import { eraseProviderCredentialsFromPreviousInstall } from '@/services/providers/ProviderCredentials';
@@ -175,6 +177,22 @@ function RootLayout() {
   // Brings dictations the keyboard finished on its own into History.
   useEffect(() => startKeyboardDirectOutbox(), []);
 
+  // Picks up call recordings staged by the iOS Share Extension once config (Private vs. Cloud) is hydrated.
+  useEffect(() => {
+    if (!isInitialized || !onboardingFinished || (!user && !isGuest)) return;
+    let stopOutbox: (() => void) | undefined;
+    const startIfHydrated = (): void => {
+      if (stopOutbox || !isConfigHydrated()) return;
+      stopOutbox = startSharedCallImportOutbox();
+    };
+    startIfHydrated();
+    const unsubscribe = useConfigStore.subscribe(startIfHydrated);
+    return () => {
+      unsubscribe();
+      stopOutbox?.();
+    };
+  }, [isInitialized, onboardingFinished, user, isGuest]);
+
   // After an interactive sign-in (AuthScreen was shown, then auth completed),
   // land on home instead of restoring the route that was active before — e.g. the
   // Account screen the user signed in from. Cold launches and finishing onboarding
@@ -192,8 +210,11 @@ function RootLayout() {
       // A Full Access recovery deep link that arrived while AuthScreen was up had
       // nowhere to land — AuthScreen renders *instead of* the navigator, so
       // expo-router never saw it. Send them there now rather than to Home.
+      const pendingImportId = consumePendingSharedImportId();
       if (consumeRecoveryDeepLink()) {
         router.replace('/keyboard-full-access');
+      } else if (pendingImportId !== null) {
+        router.replace(pendingImportId ? `/import-call?id=${pendingImportId}` : '/import-call');
       } else if (!homeRouteRef.current.onHome) {
         navigateHome(homeRouteRef.current.inTabs);
       }
@@ -314,6 +335,13 @@ export function RootStack({
             presentation: 'modal',
             animation: 'slide_from_bottom',
             gestureEnabled: true,
+          }}
+        />
+        <Stack.Screen
+          name="import-call"
+          options={{
+            contentStyle: undefined,
+            animation: 'none',
           }}
         />
       </Stack>

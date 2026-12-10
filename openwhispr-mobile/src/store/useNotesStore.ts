@@ -1,13 +1,16 @@
 import {
   clearPendingBackfill,
+  excludeMeetingFileFromBackup,
   isBackfillRetryDue,
   isManagedMeetingAudioUri,
+  meetingRecordingUri,
   readPendingBackfillState,
   savePendingBackfill,
   saveRecordingAwaitingConnection,
   type BackfillRetry,
   type PendingBackfillState,
 } from '@/lib/transcriptAudio';
+import { deriveImportedCallTitle } from '@/lib/importedCallTitle';
 import { create } from 'zustand';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sentry from '@sentry/react-native';
@@ -21,7 +24,7 @@ import {
   meetingAccountFenceFor,
   type MeetingAccountFence,
 } from '@/lib/notes/meetingAccountFence';
-import { activeMeetingNoteId } from '@/lib/notes/activeMeeting';
+import { activeMeetingNoteId, isMeetingActive } from '@/lib/notes/activeMeeting';
 import { alertMeetingNoteNotDeletable } from '@/lib/alerts';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
@@ -137,15 +140,17 @@ const loadVoiceEnrollmentDeps = () => {
   };
 };
 
+const loadAudioTools = () =>
+  (require('../../modules/audio-tools/src') as typeof import('../../modules/audio-tools/src'))
+    .AudioTools;
+
 const loadVoiceEnrollmentProcessingDeps = () => {
   const speechActivityModule =
     require('@/lib/speechActivity') as typeof import('@/lib/speechActivity');
-  const audioToolsModule =
-    require('../../modules/audio-tools/src') as typeof import('../../modules/audio-tools/src');
 
   return {
     analyzeSpeechActivity: speechActivityModule.analyzeSpeechActivity,
-    AudioTools: audioToolsModule.AudioTools,
+    AudioTools: loadAudioTools(),
   };
 };
 
@@ -220,6 +225,14 @@ export type CreateMeetingNoteContext = {
   /** The team space the meeting was started from, when no folder was open. */
   spaceId?: number;
 };
+
+export interface ImportCallAudioInput {
+  audioUri: string;
+  fileName?: string | null;
+  suggestedTitle?: string | null;
+  folderId?: number;
+  spaceId?: number;
+}
 
 type PrivateSectionState = {
   folders: Folder[];
@@ -773,6 +786,8 @@ interface NotesStore {
    * (e.g. via getNoteById) to refresh any locally-held draft — this only updates the repository. */
   resolveConflictUseServer: (noteId: number) => void;
   createMeetingNote: (context?: number | CreateMeetingNoteContext) => Note;
+  /** Imports an audio recording (e.g. an iOS Phone call recording) into a new meeting note and starts post-call transcription + summary. */
+  importAudioIntoMeetingNote: (input: ImportCallAudioInput) => Promise<Note>;
   /** A meeting note for a calendar event, ready to record into later; nothing is recording. */
   createCalendarMeetingNote: (context: CreateMeetingNoteContext) => Note;
   /** Shared by the two creators above. */
@@ -791,7 +806,12 @@ interface NotesStore {
     wavUri: string,
     expectedSpeakerCount?: number,
     /** The account the meeting was recorded under; defaults to the one signed in now. */
-    options?: { fence?: MeetingAccountFence },
+    options?: {
+      fence?: MeetingAccountFence;
+      keepNamedTitle?: boolean;
+      skipDiarization?: boolean;
+      abortIfDeleted?: boolean;
+    },
   ) => Promise<void>;
   retryMeetingTranscription: (noteId: number) => Promise<MeetingRetryOutcome>;
   /**
@@ -840,7 +860,7 @@ interface NotesStore {
   /** A meeting with a recording and no transcript: transcribes the whole file through cloud chunks. */
   transcribeMeetingRecording: (
     noteId: number,
-    options?: { fence?: MeetingAccountFence },
+    options?: { fence?: MeetingAccountFence; keepNamedTitle?: boolean },
   ) => Promise<void>;
   /** Runs the diarizer on the note's recording and labels its segments. Never throws; false when it did nothing. */
   labelMeetingSpeakers: (
@@ -1241,6 +1261,145 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
     return get().insertMeetingNote(context, true);
   },
 
+  importAudioIntoMeetingNote: async (input) => {
+    const sourceLabel = input.fileName || input.audioUri;
+    if (/\.(ogg|opus|webm)(\?.*)?$/i.test(sourceLabel)) {
+      throw new Error(
+        "This audio format can't be imported into call notes yet. Export the recording as M4A, WAV, or MP3 and try again.",
+      );
+    }
+
+    if (isMeetingActive()) {
+      throw new Error('Finish your current meeting recording before importing a call.');
+    }
+
+    const AudioTools = loadAudioTools();
+    if (!AudioTools.isAvailable()) {
+      throw new Error('Call recording import is currently supported on iOS only.');
+    }
+
+    // Snapshot account fence and processing mode BEFORE transcoding so an account switch
+    // mid-transcode never files or uploads one account's audio under another.
+    const fence = captureMeetingAccount();
+    const user = useAuthStore.getState().user;
+    const useCloud =
+      useProcessingModeStore.getState().activeMode !== 'private' &&
+      Boolean(user) &&
+      !user?.isAnonymous;
+
+    if (!useCloud && !(await get().isLocalAsrModelReady())) {
+      throw new Error(
+        'Download an on-device speech model in Account → AI Models to import call recordings in Private mode.',
+      );
+    }
+
+    const transcoded = await AudioTools.transcodeToWav(input.audioUri);
+    let movedToManaged = false;
+    let createdNoteId: number | null = null;
+
+    try {
+      if (!fence.isCurrent()) {
+        throw new Error('Account changed while importing audio.');
+      }
+      if (!Number.isFinite(transcoded.durationMs) || transcoded.durationMs <= 0) {
+        throw new Error("This audio file doesn't contain any playable audio.");
+      }
+
+      if (!get().isInitialized) {
+        get().initialize();
+      }
+      try {
+        // Ensure offline auto-resume listeners are active even on a cold launch into /import-call.
+        const recovery = require('@/lib/meetingRecovery') as typeof import('@/lib/meetingRecovery');
+        recovery.startMeetingRecoveryOnce();
+      } catch {
+        // Best effort; test harnesses without recovery native deps still proceed cleanly.
+      }
+
+      const title = deriveImportedCallTitle(input.fileName, input.suggestedTitle);
+      const note = get().insertMeetingNote(
+        {
+          title,
+          expectedSpeakerCount: 2,
+          diarizationEnabled: !useCloud,
+          folderId: input.folderId,
+          spaceId: input.spaceId,
+        },
+        false,
+      );
+      createdNoteId = note.id;
+
+      const destUri = meetingRecordingUri(note.id);
+      await FileSystem.deleteAsync(destUri, { idempotent: true });
+      await FileSystem.moveAsync({ from: transcoded.uri, to: destUri });
+      movedToManaged = true;
+      await excludeMeetingFileFromBackup(destUri);
+      notesRepository.updateNoteMeta(note.id, {
+        sourceFile: destUri,
+        audioDurationSeconds: Math.max(1, Math.round(transcoded.durationMs / 1000)),
+      });
+
+      if (useCloud) {
+        get().transitionStatus(note.id, 'transcribing');
+        meetingBackfillsInFlight.add(note.id);
+        (async () => {
+          try {
+            if (!isLiveNote(note.id) || !fence.isCurrent()) return;
+            if (!(await isDeviceOnline())) {
+              if (!isLiveNote(note.id) || !fence.isCurrent()) return;
+              await recordAwaitingConnection(note.id, fence.accountId);
+              const status = notesRepository.getTranscriptionStatus(note.id);
+              if (isLiveNote(note.id) && canTransition(status, 'failed')) {
+                get().transitionStatus(note.id, 'failed');
+              }
+              return;
+            }
+            await get()
+              .transcribeMeetingRecording(note.id, { fence, keepNamedTitle: true })
+              .catch(() => undefined);
+          } finally {
+            meetingBackfillsInFlight.delete(note.id);
+          }
+        })().catch(() => undefined);
+      } else {
+        // Never trigger an unconsented 100 MB diarizer download in Private mode.
+        const canDiarize =
+          (await get().isDiarizerAvailable()) && (await get().isDiarizerModelReady());
+        meetingBackfillsInFlight.add(note.id);
+        get()
+          .runMeetingPipeline(note.id, destUri, 2, {
+            fence,
+            keepNamedTitle: true,
+            skipDiarization: !canDiarize,
+            abortIfDeleted: true,
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            meetingBackfillsInFlight.delete(note.id);
+          });
+      }
+
+      get().loadNotes();
+      return notesRepository.getNoteById(note.id) ?? note;
+    } catch (error) {
+      if (createdNoteId != null && !movedToManaged) {
+        // Hard-delete unsynced rollback rows so Private-mode notes never get stuck with pendingSync = 1.
+        if (typeof notesRepository.hardDeleteNote === 'function') {
+          notesRepository.hardDeleteNote(createdNoteId);
+        } else {
+          notesRepository.deleteNote(createdNoteId);
+        }
+        get().loadNotes();
+        get().loadFolders();
+      }
+      throw error;
+    } finally {
+      if (!movedToManaged) {
+        await AudioTools.cleanup([transcoded.uri]).catch(() => undefined);
+      }
+    }
+  },
+
   createCalendarMeetingNote: (context) => get().insertMeetingNote(context, false),
 
   beginMeetingInNote: (noteId, options) => {
@@ -1326,7 +1485,16 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       const result = await processMeeting(
         // The facade picks the engine + best downloaded model from the user's language
         // selection, same routing as the dictation path.
-        { noteId, wavUri, expectedSpeakerCount, language: getPreferredTranscriptionLanguage() },
+        {
+          noteId,
+          wavUri,
+          expectedSpeakerCount,
+          language: getPreferredTranscriptionLanguage(),
+          ...(options.skipDiarization ? { skipDiarization: true } : {}),
+          ...(options.abortIfDeleted
+            ? { shouldAbort: () => !isLiveNote(noteId) || !fence.isCurrent() }
+            : {}),
+        },
         {
           transcribe: (uri, opts) =>
             LocalTranscriptionService.transcribe(uri, {
@@ -1337,12 +1505,13 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
           repo: notesRepository,
         },
       );
+      if (options.abortIfDeleted && !isLiveNote(noteId)) return;
       if (notesRepository.getSegments(noteId).some((segment) => segment.text.trim())) {
         logTranscriptionCompleted({ source: 'meeting', provider: 'local' });
       }
       // Voice profiles are the signed-in account's: another account's profiles are never matched
       // against this meeting, and its speaker embeddings are not kept for the banner to match.
-      if (fence.isCurrent()) {
+      if (fence.isCurrent() && !options.skipDiarization) {
         set((state) => ({
           meetingSpeakerEmbeddingsByNoteId: {
             ...state.meetingSpeakerEmbeddingsByNoteId,
@@ -1357,7 +1526,11 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       // are the recording's last readers (the banner works from the embeddings kept above). A
       // throw above leaves the note failed with its recording, which Retry needs.
       await get().discardMeetingRecording(noteId);
-      await finalizeMeetingNoteContent(noteId, fence);
+      await finalizeMeetingNoteContent(
+        noteId,
+        fence,
+        options.keepNamedTitle ? { keepNamedTitle: true } : undefined,
+      );
     } finally {
       get().loadNotes();
     }
@@ -1391,8 +1564,18 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
         meetingBackfillsInFlight.delete(noteId);
       }
     }
-    await get().runMeetingPipeline(noteId, note.sourceFile, note.expectedSpeakerCount ?? undefined);
-    return 'transcribed';
+    if (meetingBackfillsInFlight.has(noteId)) return 'already-running';
+    meetingBackfillsInFlight.add(noteId);
+    try {
+      await get().runMeetingPipeline(
+        noteId,
+        note.sourceFile,
+        note.expectedSpeakerCount ?? undefined,
+      );
+      return 'transcribed';
+    } finally {
+      meetingBackfillsInFlight.delete(noteId);
+    }
   },
 
   isMeetingAwaitingConnection: async (noteId) => {
@@ -1665,7 +1848,11 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
         logTranscriptionCompleted({ source: 'meeting', provider: 'cloud' });
       }
       await get().discardMeetingRecording(noteId);
-      await finalizeMeetingNoteContent(noteId, fence);
+      await finalizeMeetingNoteContent(
+        noteId,
+        fence,
+        options.keepNamedTitle ? { keepNamedTitle: true } : undefined,
+      );
     } finally {
       get().loadNotes();
     }

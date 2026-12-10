@@ -32,6 +32,7 @@ import {
   withTranslationWarning,
 } from '@/lib/keyboardTranslation';
 import { KEYBOARD_SETTINGS_ROUTE, markKeyboardSettingsLink } from '@/lib/keyboardSettingsLink';
+import { SHARED_IMPORT_ROUTE, markSharedImportLink } from '@/lib/sharedCallImportLink';
 import { translateTranscript } from '@/lib/translateTranscript';
 import {
   snapshotKeyboardAgentRequest,
@@ -659,6 +660,10 @@ export function useKeyboardHandoff(
       // Navigation is expo-router's too; the stamp keeps the warm resume from bouncing it to Home.
       if (route === KEYBOARD_SETTINGS_ROUTE) {
         markKeyboardSettingsLink();
+        return;
+      }
+      if (route === SHARED_IMPORT_ROUTE) {
+        markSharedImportLink();
         return;
       }
       if (route !== KEYBOARD_DICTATION_ROUTE) return;
