@@ -42,15 +42,19 @@ extension DirectDictationTests {
 
     expect(fieldList(makeConfig(), tone: "formal"),
            base + ["language=en", "prompt=Kubernetes, Gizmo"] + cleanupFields
-             + ["cleanupLanguage=en", "cleanupLocale=en", "customDictionary=[\"Kubernetes\"]",
+             + ["cleanupLanguage=en", "customDictionary=[\"Kubernetes\"]",
                 "sharedDictionary=[\"Gizmo\"]", "tone=formal"],
            "fields: cleanup on, tone formal, language, shared words")
     expect(fieldList(makeConfig(cleanup: false), tone: "formal"),
            base + ["language=en", "prompt=Kubernetes, Gizmo"], "fields: cleanup off")
     expect(fieldList(makeConfig(shared: []), tone: "default"),
            base + ["language=en", "prompt=Kubernetes, Gizmo"] + cleanupFields
-             + ["cleanupLanguage=en", "cleanupLocale=en", "customDictionary=[\"Kubernetes\"]"],
+             + ["cleanupLanguage=en", "customDictionary=[\"Kubernetes\"]"],
            "fields: default tone, no shared words")
+    // Spoken language must never be forwarded as UI cleanupLocale.
+    let spanishFields = fieldList(makeConfig(language: "es", shared: []), tone: "default")
+    expect(spanishFields.contains("cleanupLanguage=es"), true, "fields: spanish cleanupLanguage")
+    expect(spanishFields.contains { $0.hasPrefix("cleanupLocale=") }, false, "fields: spanish omits cleanupLocale")
     // As the app: no customDictionary field when there are no personal words.
     expect(fieldList(makeConfig(personal: [], shared: []), tone: "default").contains { $0.hasPrefix("customDictionary=") },
            false, "fields: no personal words")
@@ -112,8 +116,15 @@ extension DirectDictationTests {
     expect(sent["customDictionary"] as? [String], ["Kubernetes"], "reason dictionary")
     expect(sent["sharedDictionary"] as? [String], ["Gizmo"], "reason shared dictionary")
     expect(sent["language"] as? String, "en", "reason language")
-    expect(sent["locale"] as? String, "en", "reason locale")
+    expect(sent["locale"] == nil, true, "reason omits locale")
     expect(sent["tone"] as? String, "formal", "reason tone")
+    let spanishReason = DirectRequestContext(
+      config: makeConfig(language: "es"), jobId: "j1", tone: "casual", cookie: "session=1",
+      translationTarget: nil, translationLabel: nil
+    )
+    let spanishBody = (try? JSONSerialization.jsonObject(with: (try! DirectDictationRequests.makeReasonRequest(spanishReason, rawText: "hola")).httpBody ?? Data())) as? [String: Any] ?? [:]
+    expect(spanishBody["language"] as? String, "es", "reason spanish language")
+    expect(spanishBody["locale"] == nil, true, "reason spanish omits locale")
     let plain = DirectRequestContext(config: makeConfig(language: nil, toneApplies: false, shared: []), jobId: "j1", tone: "formal", cookie: "c", translationTarget: nil, translationLabel: nil)
     let plainBody = (try? JSONSerialization.jsonObject(with: (try! DirectDictationRequests.makeReasonRequest(plain, rawText: "x")).httpBody ?? Data())) as? [String: Any] ?? [:]
     expect(Set(plainBody.keys), ["text", "promptMode", "purpose", "clientType", "customDictionary"], "reason keys without optional values")

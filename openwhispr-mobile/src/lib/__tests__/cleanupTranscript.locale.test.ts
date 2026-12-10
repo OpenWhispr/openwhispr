@@ -1,10 +1,11 @@
 /**
  * Spoken dictation language (`preferredLanguage`) must only populate `language`,
- * never `locale`, so openwhispr-api keeps the default English v2_compact base
- * prompt and appends the spoken-language instruction (matching /api/transcribe).
+ * never `locale`, so openwhispr-api keeps the default English base prompt and
+ * appends the spoken-language instruction.
  */
 import { ReasoningService } from '@/services/reasoning/ReasoningService';
 import { cleanupTranscript } from '@/lib/cleanupTranscript';
+import type { ReasoningRequest } from '@/types';
 
 // accountAccess pulls in the router for its sign-in alert; stub it here.
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
@@ -29,7 +30,7 @@ jest.mock('@/store/useCustomPromptsStore', () => ({
   getActiveCustomCleanupPrompt: () => undefined,
 }));
 
-let mockConfig: Record<string, unknown> = { cleanupEnabled: true, defaultMode: 'cloud' };
+let mockConfig: Record<string, unknown> | null = { cleanupEnabled: true, defaultMode: 'cloud' };
 
 jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: { getState: () => ({ config: mockConfig }) },
@@ -39,8 +40,7 @@ jest.mock('@/store/useProcessingModeStore', () => ({
 }));
 
 const mockProcessText = ReasoningService.processText as jest.Mock;
-const lastRequest = (): Record<string, unknown> =>
-  mockProcessText.mock.calls[0][0] as Record<string, unknown>;
+const lastRequest = (): ReasoningRequest => mockProcessText.mock.calls[0][0] as ReasoningRequest;
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -48,31 +48,42 @@ beforeEach(() => {
 });
 
 describe('cleanupTranscript language and locale', () => {
-  it.each(['es', 'fr', 'de', 'it', 'pt'] as const)(
+  it.each(['es', 'fr', 'de', 'it', 'pt', 'en-US', 'en-GB', 'zh-CN'] as const)(
     'passes preferredLanguage %s as language without setting locale',
     async (preferredLanguage) => {
       mockConfig = { cleanupEnabled: true, defaultMode: 'cloud', preferredLanguage };
 
-      await cleanupTranscript('hola mundo', { context: 'keyboard', tone: 'casual' });
+      await cleanupTranscript('hola mundo', { context: 'keyboard' });
 
       expect(mockProcessText).toHaveBeenCalledTimes(1);
       const req = lastRequest();
       expect(req.language).toBe(preferredLanguage);
-      expect(req.locale).toBeUndefined();
+      expect(req).not.toHaveProperty('locale');
     },
   );
 
-  it.each(['auto', undefined] as const)(
-    'omits both language and locale when preferredLanguage is %s',
+  it.each(['auto', '', undefined] as const)(
+    'leaves language undefined and omits locale when preferredLanguage is %s',
     async (preferredLanguage) => {
       mockConfig = { cleanupEnabled: true, defaultMode: 'cloud', preferredLanguage };
 
-      await cleanupTranscript('hello world', { context: 'keyboard' });
+      await cleanupTranscript('hello world', { context: 'recording' });
 
       expect(mockProcessText).toHaveBeenCalledTimes(1);
       const req = lastRequest();
       expect(req.language).toBeUndefined();
-      expect(req.locale).toBeUndefined();
+      expect(req).not.toHaveProperty('locale');
     },
   );
+
+  it('leaves language undefined and omits locale when config is null', async () => {
+    mockConfig = null;
+
+    await cleanupTranscript('hello world');
+
+    expect(mockProcessText).toHaveBeenCalledTimes(1);
+    const req = lastRequest();
+    expect(req.language).toBeUndefined();
+    expect(req).not.toHaveProperty('locale');
+  });
 });
