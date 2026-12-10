@@ -11,6 +11,9 @@ if !AXIsProcessTrusted() {
 // can tell a copied selection from a target that changed underneath it. With no
 // arguments this stays what the paste path expects: ⌘V, no output.
 let copyMode = CommandLine.arguments.contains("--copy")
+// Image pastes must always dispatch Cmd+V instead of Chromium unicode typing.
+let forcePasteShortcut = CommandLine.arguments.contains("--force-paste-shortcut")
+let pressEnterMode = CommandLine.arguments.contains("--press-enter")
 let shortcutCharacter = copyMode ? "c" : "v"
 
 func argument(after flag: String) -> String? {
@@ -116,9 +119,24 @@ func type(_ chunks: [[UniChar]], into pid: pid_t) -> Bool {
     return true
 }
 
+// Standalone Return press (used when the user opts into auto-submit after paste).
+if pressEnterMode {
+    guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Return), keyDown: true),
+          let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Return), keyDown: false) else {
+        exit(1)
+    }
+    keyDown.flags = []
+    keyUp.flags = []
+    keyDown.post(tap: .cgSessionEventTap)
+    usleep(8000)
+    keyUp.post(tap: .cgSessionEventTap)
+    usleep(20000)
+    exit(0)
+}
+
 // With a paste session the transcript comes on stdin and the pasteboard still holds
 // the user's clipboard; without one the caller has already put it on the pasteboard.
-if !copyMode,
+if !copyMode && !forcePasteShortcut,
    let browser = NSWorkspace.shared.frontmostApplication,
    let bundleId = browser.bundleIdentifier, isTypedBrowser(bundleId),
    keyboardIsPlainLayout(),

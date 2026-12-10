@@ -120,6 +120,53 @@ func observerCallback(
 //        macos-text-monitor --editable-target <pid>
 //        macos-text-monitor --window-bounds <pid>
 //        macos-text-monitor --app-context <pid>
+//        macos-text-monitor --list-windows
+if CommandLine.arguments.count >= 2 && CommandLine.arguments[1] == "--list-windows" {
+    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+    let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+    var titlesByPid: [pid_t: [String]] = [:]
+    var orderedPids: [pid_t] = []
+    var seenPids: Set<pid_t> = []
+    for window in windows {
+        guard let ownerPid = window[kCGWindowOwnerPID as String] as? pid_t,
+              let layer = window[kCGWindowLayer as String] as? Int, layer == 0
+        else { continue }
+        if !seenPids.contains(ownerPid) {
+            seenPids.insert(ownerPid)
+            orderedPids.append(ownerPid)
+        }
+        if let title = window[kCGWindowName as String] as? String, !title.isEmpty {
+            var titles = titlesByPid[ownerPid] ?? []
+            if !titles.contains(title) && titles.count < 8 {
+                titles.append(title)
+                titlesByPid[ownerPid] = titles
+            }
+        }
+    }
+
+    var results: [[String: Any]] = []
+    for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+        let pid = app.processIdentifier
+        let orderIndex = orderedPids.firstIndex(of: pid) ?? Int.max
+        results.append([
+            "pid": Int(pid),
+            "appName": app.localizedName ?? "",
+            "bundleId": app.bundleIdentifier ?? "",
+            "isActive": app.isActive,
+            "windowTitles": titlesByPid[pid] ?? [],
+            "zOrder": orderIndex,
+        ])
+    }
+    results.sort { ($0["zOrder"] as? Int ?? Int.max) < ($1["zOrder"] as? Int ?? Int.max) }
+    if let data = try? JSONSerialization.data(withJSONObject: results),
+       let json = String(data: data, encoding: .utf8) {
+        writeOutput(json)
+        exit(0)
+    }
+    writeOutput("[]")
+    exit(0)
+}
+
 let selectionReadMode = CommandLine.arguments.count >= 3 &&
     CommandLine.arguments[1] == "--selected-text"
 let editableTargetMode = CommandLine.arguments.count >= 3 &&

@@ -131,6 +131,17 @@ openwhispr audio delete <transcription-id> [--format json]
 
 Local-only. The cloud API does not store audio. Running this with `--remote` returns a clear "not supported" error (exit 1).
 
+### Captures
+
+```bash
+openwhispr captures list [--host <domain>] [--limit N] [--format json|table]
+openwhispr captures inspect <id> [--format json]
+openwhispr captures zoom <id> --region <x>,<y>,<w>,<h> [--raw] [--format json]
+openwhispr captures delete <id> [--format json]
+```
+
+Local-only (requires **Save captures for coding agents** to be enabled in Settings → Hotkeys → Screen Annotation). Captures stay on the local machine and expose full-resolution annotated PNGs, raw PNGs, normalized stroke bounding boxes, active app/host metadata, and linked spoken transcripts through the local bridge (`GET /v1/captures/list`, `GET /v1/captures/:id`, `POST /v1/captures/:id/zoom`, `DELETE /v1/captures/:id`). Use `zoom` to crop into a circled region at native Retina detail before reading the image.
+
 ### Auth
 
 ```bash

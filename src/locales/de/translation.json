@@ -3021,6 +3021,35 @@
       "translationHotkey": {
         "title": "Übersetzungs-Hotkey",
         "description": "Diktiere in beliebiger Sprache — der eingefügte Text kommt übersetzt heraus"
+      },
+      "annotateHotkey": {
+        "title": "Screen Annotation Hotkey",
+        "description": "Circle anything on screen while speaking and send the annotated capture straight to your coding agent",
+        "enableLabel": "Enable screen annotation",
+        "enableDescription": "Freeze your screen on shortcut, circle UI elements while dictating, and route directly to Claude, ChatGPT, Gemini, Antigravity, Cursor, or Grok",
+        "unsupportedWayland": "Screen capture is not supported on Linux Wayland sessions",
+        "permissionTitle": "Screen Recording permission required",
+        "permissionDescription": "Grant Screen Recording access in System Settings so OpenWhispr can capture the display you annotate.",
+        "permissionRelaunch": "Permission granted — relaunch OpenWhispr for macOS to apply Screen Recording access.",
+        "permissionButton": "Grant Access",
+        "defaultTargetLabel": "Default coding agent:",
+        "targetLastUsed": "Last used agent",
+        "targetPrevious": "Previous app",
+        "targetClipboard": "Copy only",
+        "cropModeLabel": "Export framing:",
+        "cropModeFull": "Full screen",
+        "cropModeRegion": "Crop around circles",
+        "autoSubmitLabel": "Auto-send after pasting",
+        "autoSubmitDescription": "Press Enter automatically after pasting the screenshot and transcript into your agent",
+        "saveCapturesLabel": "Save captures for coding agents",
+        "saveCapturesDescription": "Keep full-resolution annotated and raw screenshots locally so agents can inspect and zoom via the OpenWhispr CLI bridge",
+        "retentionLabel": "Keep saved captures:",
+        "retention7Days": "7 days",
+        "retention30Days": "30 days",
+        "retention90Days": "90 days",
+        "retentionManual": "Until deleted",
+        "savedCount": "{{count}} saved locally",
+        "deleteAllCaptures": "Delete all captures"
       }
     },
     "permissions": {
@@ -7552,5 +7581,24 @@
     "unavailable": "Dein Link konnte nicht geprüft werden. Versuche es erneut oder leere das Feld, um fortzufahren.",
     "privacy": "Creator-Links sind mit deinen aktuellen Tracking-Einstellungen nicht verfügbar. Leere das Feld, um fortzufahren.",
     "review": "Dein Link ist zur Prüfung gespeichert."
+  },
+  "annotate": {
+    "overlay": {
+      "hint": "Circle what you want to show while speaking · Enter to send · Esc to cancel",
+      "notePlaceholder": "Add or edit a note to send with your screenshot…",
+      "muteMic": "Mute microphone (M)",
+      "unmuteMic": "Start microphone (M)",
+      "muted": "Muted",
+      "cropRegion": "Crop around circles (C)",
+      "cropFull": "Full screen with circles (C)",
+      "toggleNote": "Add typed note",
+      "undo": "Undo (⌘Z)",
+      "clear": "Clear drawings",
+      "sending": "Sending…",
+      "sendTo": "Send to {{target}}",
+      "send": "Send",
+      "lastUsedFor": "Last used for {{context}}: {{target}}",
+      "streamingUnsupported": "Voice capture unavailable with streaming-only provider — type a note instead"
+    }
   }
 }

@@ -2987,6 +2987,58 @@ class IPCHandlers {
       return this.windowManager.agentWindow?.deliverCommand(command, { isCurrent }) ?? false;
     });
 
+    // The full-screen annotation overlay (`?annotate=true`) channels; each checks sender.
+    ipcMain.on("annotate-window-ready", (event) =>
+      this.windowManager.annotateWindow?.markReady(event)
+    );
+    ipcMain.handle(
+      "annotate-window-voice-state",
+      (event, state, attempt) =>
+        this.windowManager.annotateWindow?.setVoiceState(event, state, attempt) ?? false
+    );
+    ipcMain.handle("annotate-window-cancel", (event) =>
+      Boolean(this.windowManager.annotateWindow?.cancel(event))
+    );
+    ipcMain.handle(
+      "annotate-window-submit",
+      (event, payload) =>
+        this.windowManager.annotateWindow?.submit(event, payload) ?? {
+          success: false,
+          error: "unavailable",
+        }
+    );
+    ipcMain.handle("open-annotate-window", async (event) => {
+      if (
+        !isFromWindow(event, this.windowManager.mainWindow) &&
+        !isFromWindow(event, this.windowManager.controlPanelWindow)
+      ) {
+        return false;
+      }
+      return Boolean(await this.windowManager.annotateWindow?.handleHotkey());
+    });
+    ipcMain.handle("get-saved-captures-count", (event) => {
+      if (!isFromWindow(event, this.windowManager.controlPanelWindow)) return 0;
+      try {
+        return this.databaseManager.getCapturesCount();
+      } catch {
+        return 0;
+      }
+    });
+    ipcMain.handle("delete-all-saved-captures", (event) => {
+      if (!isFromWindow(event, this.windowManager.controlPanelWindow)) {
+        return { success: false, deleted: 0 };
+      }
+      try {
+        const { deleteCaptureFiles } = require("./captureStorage");
+        const { deleted, files } = this.databaseManager.deleteAllCaptures();
+        deleteCaptureFiles(files);
+        return { success: true, deleted };
+      } catch (error) {
+        debugLogger.warn("Failed to delete saved captures", { error: error.message }, "captures");
+        return { success: false, deleted: 0 };
+      }
+    });
+
     // WindowManager owns every teardown path for a demo (id-matched end,
     // onboarding-set-active(false), control panel closed); without this hook a
     // renderer crash mid-demo would leave the session set and broadcast every
@@ -4629,6 +4681,10 @@ class IPCHandlers {
           }
           this._calendarAccountsChanged();
           this.audioStorageManager.deleteAudioForTranscriptions(result.deletedTranscriptionIds);
+          if (Array.isArray(result.deletedCaptureFiles) && result.deletedCaptureFiles.length > 0) {
+            const { deleteCaptureFiles } = require("./captureStorage");
+            deleteCaptureFiles(result.deletedCaptureFiles);
+          }
           this.metaActivation?.purge(accountId);
           this.notifyVectorChanges();
           for (const noteId of result.deletedNoteIds) {
@@ -7059,6 +7115,10 @@ class IPCHandlers {
           errors.push(`${directoryName} runtime: ${e.message}`);
         }
       }
+      try {
+        const { getAnnotateTempDir } = require("./annotateDelivery");
+        fs.rmSync(getAnnotateTempDir(), { recursive: true, force: true });
+      } catch {}
       try {
         autoStart.setAutoStartEnabled(false);
       } catch (e) {
@@ -18801,6 +18861,40 @@ class IPCHandlers {
 
     ipcMain.handle("get-translation-key", async () => {
       return this.environmentManager.getTranslationKey?.() || "";
+    });
+
+    ipcMain.handle("update-annotate-hotkey", async (_event, hotkey) => {
+      const hotkeyManager = this.windowManager.hotkeyManager;
+      const annotateCallback = this.windowManager._annotateHotkeyCallback;
+      if (!annotateCallback) {
+        return { success: false };
+      }
+
+      if (!hotkey) {
+        const removed = await hotkeyManager.unregisterSlot("annotate");
+        if (removed === false) return { success: false };
+        this.environmentManager.saveAnnotateKey?.("");
+        this.windowManager.reconcileNativeKeyListeners();
+        this._notifyHotkeyChanged("");
+        return { success: true, message: "Annotate hotkey cleared" };
+      }
+
+      const result = await hotkeyManager.registerSlot("annotate", hotkey, annotateCallback, {
+        atomic: true,
+      });
+      this.windowManager.reconcileNativeKeyListeners();
+      if (result.success) {
+        this.environmentManager.saveAnnotateKey?.(hotkey);
+        this.windowManager.annotateWindow?.prewarm();
+        this._notifyHotkeyChanged(hotkey);
+        return { success: true, message: `Annotate hotkey updated to: ${hotkey}` };
+      }
+
+      return { success: false, message: result.error };
+    });
+
+    ipcMain.handle("get-annotate-key", async () => {
+      return this.environmentManager.getAnnotateKey?.() || "";
     });
 
     // Provider-neutral availability over the shared calendar cache.

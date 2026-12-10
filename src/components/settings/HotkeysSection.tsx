@@ -3,21 +3,26 @@ import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { useHotkeyRegistration } from "../../hooks/useHotkeyRegistration";
 import { useHotkeyModeInfo } from "../../hooks/useHotkeyModeInfo";
+import { useScreenRecordingPermission } from "../../hooks/useScreenRecordingPermission";
 import { useSettingsStore, type HotkeyRegistrationResult } from "../../stores/settingsStore";
 import { usePolicyStore } from "../../stores/policyStore";
-import { isAgentAllowed } from "../../stores/policyRules";
+import { isAgentAllowed, isScreenContextAllowed } from "../../stores/policyRules";
 import { validateHotkeyForSlot } from "../../utils/hotkeyValidation";
 import { getCachedPlatform } from "../../utils/platform";
 import { formatHotkeyLabel } from "../../utils/hotkeys";
 import logger from "../../utils/logger";
-import { Info } from "../icons";
+import { Info, Monitor, Trash2 } from "../icons";
 import { Alert, AlertTitle, AlertDescription } from "../ui/alert";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
 import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "../ui/BidiInterpolatedText";
 import { HotkeyListInput } from "../ui/HotkeyListInput";
 import { ActivationModeSelector } from "../ui/ActivationModeSelector";
 import LinuxPttSetupInfo from "../ui/LinuxPttSetupInfo";
+import PermissionCard from "../ui/PermissionCard";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
-import { SettingsPanel, SettingsPanelRow, SectionHeader } from "../ui/SettingsSection";
+import { SettingsPanel, SettingsPanelRow, SettingsRow, SectionHeader } from "../ui/SettingsSection";
+import { Toggle } from "../ui/toggle";
 import { KeepAlive } from "./KeepAlive";
 
 interface Props {
@@ -43,6 +48,20 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
     setVoiceAgentKey,
     translationKey,
     setTranslationKey,
+    annotateEnabled,
+    setAnnotateEnabled,
+    annotateKey,
+    setAnnotateKey,
+    annotateDefaultTarget,
+    setAnnotateDefaultTarget,
+    annotateAutoSubmit,
+    setAnnotateAutoSubmit,
+    annotateCropMode,
+    setAnnotateCropMode,
+    annotateSaveCaptures,
+    setAnnotateSaveCaptures,
+    annotateCaptureRetentionDays,
+    setAnnotateCaptureRetentionDays,
     activationMode,
     setActivationMode,
     meetingHotkeyLayoutMode,
@@ -57,6 +76,20 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
       setVoiceAgentKey: settings.setVoiceAgentKey,
       translationKey: settings.translationKey,
       setTranslationKey: settings.setTranslationKey,
+      annotateEnabled: settings.annotateEnabled,
+      setAnnotateEnabled: settings.setAnnotateEnabled,
+      annotateKey: settings.annotateKey,
+      setAnnotateKey: settings.setAnnotateKey,
+      annotateDefaultTarget: settings.annotateDefaultTarget,
+      setAnnotateDefaultTarget: settings.setAnnotateDefaultTarget,
+      annotateAutoSubmit: settings.annotateAutoSubmit,
+      setAnnotateAutoSubmit: settings.setAnnotateAutoSubmit,
+      annotateCropMode: settings.annotateCropMode,
+      setAnnotateCropMode: settings.setAnnotateCropMode,
+      annotateSaveCaptures: settings.annotateSaveCaptures,
+      setAnnotateSaveCaptures: settings.setAnnotateSaveCaptures,
+      annotateCaptureRetentionDays: settings.annotateCaptureRetentionDays,
+      setAnnotateCaptureRetentionDays: settings.setAnnotateCaptureRetentionDays,
       activationMode: settings.activationMode,
       setActivationMode: settings.setActivationMode,
       meetingHotkeyLayoutMode: settings.meetingHotkeyLayoutMode,
@@ -64,6 +97,34 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
     }))
   );
   const agentAllowedByPolicy = usePolicyStore(isAgentAllowed);
+  const screenContextAllowedByPolicy = usePolicyStore(isScreenContextAllowed);
+  const {
+    isMacOS: isAnnotateMacOS,
+    granted: annotateScreenGranted,
+    supported: annotateScreenSupported,
+    needsRelaunch: annotateScreenNeedsRelaunch,
+    request: requestAnnotateScreenAccess,
+  } = useScreenRecordingPermission();
+  const [savedCapturesCount, setSavedCapturesCount] = useState<number>(0);
+
+  useEffect(() => {
+    if (!active || !annotateEnabled || !annotateSaveCaptures) return;
+    let current = true;
+    const refreshCount = () => {
+      void window.electronAPI
+        ?.getSavedCapturesCount?.()
+        .then((count) => {
+          if (current && typeof count === "number") setSavedCapturesCount(count);
+        })
+        .catch(() => {});
+    };
+    refreshCount();
+    window.addEventListener("focus", refreshCount);
+    return () => {
+      current = false;
+      window.removeEventListener("focus", refreshCount);
+    };
+  }, [active, annotateEnabled, annotateSaveCaptures]);
   const { registerHotkey, isRegistering: isHotkeyRegistering } = useHotkeyRegistration({
     onSuccess: (registeredHotkey) => {
       setDictationKey(registeredHotkey);
@@ -106,6 +167,9 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
     }
   };
 
+  const activeAnnotateKey =
+    annotateEnabled && screenContextAllowedByPolicy && annotateScreenSupported ? annotateKey : "";
+
   const validateDictationHotkey = (hotkey: string) =>
     validateHotkeyForSlot(
       hotkey,
@@ -113,6 +177,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
         "settingsPage.general.meetingHotkey.title": meetingKey,
         "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
         "settingsPage.general.translationHotkey.title": translationKey,
+        "settingsPage.general.annotateHotkey.title": activeAnnotateKey,
       },
       t
     );
@@ -124,6 +189,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
         "settingsPage.general.hotkey.title": dictationKey,
         "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
         "settingsPage.general.translationHotkey.title": translationKey,
+        "settingsPage.general.annotateHotkey.title": activeAnnotateKey,
       },
       t
     );
@@ -135,6 +201,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
         "settingsPage.general.hotkey.title": dictationKey,
         "settingsPage.general.meetingHotkey.title": meetingKey,
         "settingsPage.general.translationHotkey.title": translationKey,
+        "settingsPage.general.annotateHotkey.title": activeAnnotateKey,
       },
       t
     );
@@ -146,9 +213,37 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
         "settingsPage.general.hotkey.title": dictationKey,
         "settingsPage.general.meetingHotkey.title": meetingKey,
         "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
+        "settingsPage.general.annotateHotkey.title": activeAnnotateKey,
       },
       t
     );
+
+  const validateAnnotateHotkey = (hotkey: string) =>
+    validateHotkeyForSlot(
+      hotkey,
+      {
+        "settingsPage.general.hotkey.title": dictationKey,
+        "settingsPage.general.meetingHotkey.title": meetingKey,
+        "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
+        "settingsPage.general.translationHotkey.title": translationKey,
+      },
+      t
+    );
+
+  const handleAnnotateToggle = async (enabled: boolean) => {
+    if (!enabled) {
+      if (annotateKey) {
+        const cleared = await commitAgentHotkey(setAnnotateKey, "");
+        if (!cleared) return;
+      }
+      setAnnotateEnabled(false);
+      return;
+    }
+    setAnnotateEnabled(true);
+    if (isAnnotateMacOS && !annotateScreenGranted) {
+      void requestAnnotateScreenAccess();
+    }
+  };
 
   const {
     isUsingNativeShortcut,
@@ -391,6 +486,232 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
           </SettingsPanelRow>
         </SettingsPanel>
       </div>
+
+      {/* Screen Annotation Hotkey (Beta) */}
+      {screenContextAllowedByPolicy && (
+        <div>
+          <div className="flex items-center gap-2">
+            <SectionHeader
+              title={t("settingsPage.general.annotateHotkey.title")}
+              description={t("settingsPage.general.annotateHotkey.description")}
+            />
+            <Badge variant="secondary" className="mb-3 text-[10px] uppercase tracking-wide">
+              {t("common.beta")}
+            </Badge>
+          </div>
+          <SettingsPanel>
+            <SettingsPanelRow>
+              <SettingsRow
+                label={t("settingsPage.general.annotateHotkey.enableLabel")}
+                description={
+                  !annotateScreenSupported
+                    ? t("settingsPage.general.annotateHotkey.unsupportedWayland")
+                    : t("settingsPage.general.annotateHotkey.enableDescription")
+                }
+              >
+                <Toggle
+                  checked={annotateEnabled && annotateScreenSupported}
+                  disabled={!annotateScreenSupported}
+                  onChange={(checked) => void handleAnnotateToggle(checked)}
+                />
+              </SettingsRow>
+            </SettingsPanelRow>
+
+            {annotateEnabled && annotateScreenSupported && (
+              <>
+                {isAnnotateMacOS && (!annotateScreenGranted || annotateScreenNeedsRelaunch) && (
+                  <SettingsPanelRow className="border-t border-default/70">
+                    <PermissionCard
+                      icon={Monitor}
+                      title={t("settingsPage.general.annotateHotkey.permissionTitle")}
+                      description={
+                        annotateScreenNeedsRelaunch
+                          ? t("settingsPage.general.annotateHotkey.permissionRelaunch")
+                          : t("settingsPage.general.annotateHotkey.permissionDescription")
+                      }
+                      granted={annotateScreenGranted && !annotateScreenNeedsRelaunch}
+                      onRequest={() => void requestAnnotateScreenAccess()}
+                      buttonText={t("settingsPage.general.annotateHotkey.permissionButton")}
+                    />
+                  </SettingsPanelRow>
+                )}
+
+                <SettingsPanelRow className="border-t border-default/70">
+                  <HotkeyListInput
+                    ariaLabel={t("settingsPage.general.annotateHotkey.title")}
+                    value={annotateKey}
+                    onChange={(list) => commitAgentHotkey(setAnnotateKey, list)}
+                    onClear={() => commitAgentHotkey(setAnnotateKey, "")}
+                    validate={validateAnnotateHotkey}
+                    disabled={isAgentHotkeyCommitting}
+                    maxHotkeys={isUsingNativeShortcut ? 1 : undefined}
+                  />
+                </SettingsPanelRow>
+
+                <SettingsPanelRow className="flex items-center justify-between gap-3 border-t border-default/70">
+                  <span className="text-xs text-secondary/80">
+                    {t("settingsPage.general.annotateHotkey.defaultTargetLabel")}
+                  </span>
+                  <Select value={annotateDefaultTarget} onValueChange={setAnnotateDefaultTarget}>
+                    <SelectTrigger
+                      aria-label={t("settingsPage.general.annotateHotkey.defaultTargetLabel")}
+                      className="h-7 w-40 text-xs rounded-lg px-2.5 [&>svg]:h-3 [&>svg]:w-3"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem
+                        value="lastUsed"
+                        className="text-xs py-1.5 ps-2.5 pe-7 rounded-md"
+                      >
+                        {t("settingsPage.general.annotateHotkey.targetLastUsed")}
+                      </SelectItem>
+                      <SelectItem
+                        value="previous"
+                        className="text-xs py-1.5 ps-2.5 pe-7 rounded-md"
+                      >
+                        {t("settingsPage.general.annotateHotkey.targetPrevious")}
+                      </SelectItem>
+                      <SelectItem
+                        value="claude-code"
+                        className="text-xs py-1.5 ps-2.5 pe-7 rounded-md"
+                      >
+                        Claude Code
+                      </SelectItem>
+                      <SelectItem value="claude" className="text-xs py-1.5 ps-2.5 pe-7 rounded-md">
+                        Claude
+                      </SelectItem>
+                      <SelectItem value="chatgpt" className="text-xs py-1.5 ps-2.5 pe-7 rounded-md">
+                        ChatGPT
+                      </SelectItem>
+                      <SelectItem value="gemini" className="text-xs py-1.5 ps-2.5 pe-7 rounded-md">
+                        Gemini
+                      </SelectItem>
+                      <SelectItem
+                        value="antigravity"
+                        className="text-xs py-1.5 ps-2.5 pe-7 rounded-md"
+                      >
+                        Antigravity
+                      </SelectItem>
+                      <SelectItem value="cursor" className="text-xs py-1.5 ps-2.5 pe-7 rounded-md">
+                        Cursor
+                      </SelectItem>
+                      <SelectItem value="grok" className="text-xs py-1.5 ps-2.5 pe-7 rounded-md">
+                        Grok
+                      </SelectItem>
+                      <SelectItem
+                        value="clipboard"
+                        className="text-xs py-1.5 ps-2.5 pe-7 rounded-md"
+                      >
+                        {t("settingsPage.general.annotateHotkey.targetClipboard")}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </SettingsPanelRow>
+
+                <SettingsPanelRow className="flex items-center justify-between gap-3 border-t border-default/70">
+                  <span className="text-xs text-secondary/80">
+                    {t("settingsPage.general.annotateHotkey.cropModeLabel")}
+                  </span>
+                  <Select
+                    value={annotateCropMode}
+                    onValueChange={(value) => setAnnotateCropMode(value as "full" | "region")}
+                  >
+                    <SelectTrigger
+                      aria-label={t("settingsPage.general.annotateHotkey.cropModeLabel")}
+                      className="h-7 w-40 text-xs rounded-lg px-2.5 [&>svg]:h-3 [&>svg]:w-3"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="full" className="text-xs py-1.5 ps-2.5 pe-7 rounded-md">
+                        {t("settingsPage.general.annotateHotkey.cropModeFull")}
+                      </SelectItem>
+                      <SelectItem value="region" className="text-xs py-1.5 ps-2.5 pe-7 rounded-md">
+                        {t("settingsPage.general.annotateHotkey.cropModeRegion")}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </SettingsPanelRow>
+
+                <SettingsPanelRow className="border-t border-default/70">
+                  <SettingsRow
+                    label={t("settingsPage.general.annotateHotkey.autoSubmitLabel")}
+                    description={t("settingsPage.general.annotateHotkey.autoSubmitDescription")}
+                  >
+                    <Toggle checked={annotateAutoSubmit} onChange={setAnnotateAutoSubmit} />
+                  </SettingsRow>
+                </SettingsPanelRow>
+
+                <SettingsPanelRow className="border-t border-default/70">
+                  <SettingsRow
+                    label={t("settingsPage.general.annotateHotkey.saveCapturesLabel")}
+                    description={t("settingsPage.general.annotateHotkey.saveCapturesDescription")}
+                  >
+                    <Toggle checked={annotateSaveCaptures} onChange={setAnnotateSaveCaptures} />
+                  </SettingsRow>
+                </SettingsPanelRow>
+
+                {annotateSaveCaptures && (
+                  <>
+                    <SettingsPanelRow className="flex items-center justify-between gap-3 border-t border-default/70">
+                      <span className="text-xs text-secondary/80">
+                        {t("settingsPage.general.annotateHotkey.retentionLabel")}
+                      </span>
+                      <Select
+                        value={String(annotateCaptureRetentionDays)}
+                        onValueChange={(value) => setAnnotateCaptureRetentionDays(Number(value))}
+                      >
+                        <SelectTrigger
+                          aria-label={t("settingsPage.general.annotateHotkey.retentionLabel")}
+                          className="h-7 w-40 text-xs rounded-lg px-2.5 [&>svg]:h-3 [&>svg]:w-3"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="7" className="text-xs py-1.5 ps-2.5 pe-7 rounded-md">
+                            {t("settingsPage.general.annotateHotkey.retention7Days")}
+                          </SelectItem>
+                          <SelectItem value="30" className="text-xs py-1.5 ps-2.5 pe-7 rounded-md">
+                            {t("settingsPage.general.annotateHotkey.retention30Days")}
+                          </SelectItem>
+                          <SelectItem value="90" className="text-xs py-1.5 ps-2.5 pe-7 rounded-md">
+                            {t("settingsPage.general.annotateHotkey.retention90Days")}
+                          </SelectItem>
+                          <SelectItem value="0" className="text-xs py-1.5 ps-2.5 pe-7 rounded-md">
+                            {t("settingsPage.general.annotateHotkey.retentionManual")}
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </SettingsPanelRow>
+
+                    <SettingsPanelRow className="flex items-center justify-between gap-3 border-t border-default/70">
+                      <span className="text-xs text-secondary/80">
+                        {t("settingsPage.general.annotateHotkey.savedCount", {
+                          count: savedCapturesCount,
+                        })}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={savedCapturesCount === 0}
+                        onClick={async () => {
+                          const res = await window.electronAPI?.deleteAllSavedCaptures?.();
+                          if (res?.success) setSavedCapturesCount(0);
+                        }}
+                        className="h-7 text-xs"
+                      >
+                        <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                        {t("settingsPage.general.annotateHotkey.deleteAllCaptures")}
+                      </Button>
+                    </SettingsPanelRow>
+                  </>
+                )}
+              </>
+            )}
+          </SettingsPanel>
+        </div>
+      )}
     </div>
   );
 }

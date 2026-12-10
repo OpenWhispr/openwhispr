@@ -189,6 +189,13 @@ class SelectionManager {
     return this.lastTarget?.kind === "win-hwnd" ? this.lastTarget : null;
   }
 
+  async getLinuxTarget() {
+    while (this._captureTargetPromise) {
+      await this._captureTargetPromise;
+    }
+    return this.lastTarget && this.lastTarget.kind !== "win-hwnd" ? this.lastTarget : null;
+  }
+
   // Brings a captured Windows window forward and says whether it is in front now. The paste
   // helper falls back to whatever is in front when its restore fails, so a paste that may
   // only land in this window asks first. A helper without --restore-window reports the window

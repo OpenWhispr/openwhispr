@@ -442,6 +442,32 @@ class TextEditMonitor extends EventEmitter {
   }
 
   /**
+   * macOS: list visible regular applications with their PID, bundle ID, name,
+   * and normal-layer window titles in front-to-back z-order.
+   */
+  async listRunningWindows(timeoutMs = 1500) {
+    if (process.platform !== "darwin") return [];
+    const resolved = this.resolveBinary();
+    if (!resolved) return [];
+
+    return new Promise((resolve) => {
+      execFile(
+        resolved.command,
+        [...resolved.args, "--list-windows"],
+        { timeout: timeoutMs, maxBuffer: 512 * 1024 },
+        (_error, stdout) => {
+          try {
+            const parsed = JSON.parse((stdout || "").trim() || "[]");
+            resolve(Array.isArray(parsed) ? parsed : []);
+          } catch {
+            resolve([]);
+          }
+        }
+      );
+    });
+  }
+
+  /**
    * Start monitoring the focused text field for edits after a paste.
    * Kills any existing monitor before starting a new one.
    * @param {string} originalText - The transcribed text that was pasted

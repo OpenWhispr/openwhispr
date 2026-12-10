@@ -116,6 +116,8 @@ class WindowManager {
     this.tray = null;
     // Set by main.js: the assistant's own window (agentWindowManager.js).
     this.agentWindow = null;
+    // Set by main.js: the full-screen annotation overlay (annotateWindowManager.js).
+    this.annotateWindow = null;
     this.hotkeyManager = new HotkeyManager();
     this.dragManager = new DragManager();
     this._mainWindowPlacementCoordinator = new MainWindowPlacementCoordinator();
@@ -1014,9 +1016,10 @@ class WindowManager {
     }
   }
 
-  // The assistant is listening: the microphone is its until the take ends.
+  // The assistant or annotation overlay is listening: the microphone is theirs
+  // until the take ends.
   _shouldBlockDictationInput() {
-    return Boolean(this.agentWindow?.isRecording());
+    return Boolean(this.agentWindow?.isRecording() || this.annotateWindow?.isRecording());
   }
 
   _sendDictationToggle(channel, inputKind) {
@@ -1068,7 +1071,7 @@ class WindowManager {
     const nextState = normalizeDictationLifecycle(state);
     if (attempt !== undefined) {
       if (nextState === DICTATION_LIFECYCLE.PREPARING && !this._dictationAttempt) {
-        if (this.agentWindow?.isRecording()) return false;
+        if (this.agentWindow?.isRecording() || this.annotateWindow?.isRecording()) return false;
         this._dictationAttempt = attempt;
       }
       if (this._dictationAttempt !== attempt) return false;
@@ -1093,11 +1096,13 @@ class WindowManager {
     return this._dictationLifecycleState !== DICTATION_LIFECYCLE.IDLE;
   }
 
-  // Talking to the assistant is the user recording too: it must not read as a
-  // meeting starting.
+  // Talking to the assistant or annotating is the user recording too: it must
+  // not read as a meeting starting.
   syncUserRecording() {
     this.meetingDetectionEngine?.setUserRecording(
-      this._isDictatingToggle || Boolean(this.agentWindow?.isRecording())
+      this._isDictatingToggle ||
+        Boolean(this.agentWindow?.isRecording()) ||
+        Boolean(this.annotateWindow?.isRecording())
     );
   }
 
@@ -1121,6 +1126,10 @@ class WindowManager {
 
   sendToggleTranslation() {
     this._sendDictationToggle("toggle-translation", "translation");
+  }
+
+  sendToggleAnnotate() {
+    void this.annotateWindow?.handleHotkey();
   }
 
   // The pill explains a refused meeting start the way it explains a refused
@@ -1760,6 +1769,12 @@ class WindowManager {
     if (!this._floatingIconAutoHide) this.showDictationPanel();
     this.requestCancelShortcutApproval();
     this.agentWindow?.prewarm();
+    if (
+      this.hotkeyManager.getSlotHotkeys("annotate").length > 0 &&
+      !this.annotateWindow?.isScreenContextBlocked?.()
+    ) {
+      this.annotateWindow?.prewarm();
+    }
     return true;
   }
 
@@ -1767,6 +1782,7 @@ class WindowManager {
     this.hideDictationPanel();
     this.hideTranscriptionPreview();
     this.agentWindow?.dismiss();
+    this.annotateWindow?.dismiss();
     this.dismissMeetingNotification({ flushQueued: false });
   }
 

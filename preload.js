@@ -115,6 +115,27 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "agent-recording-changed",
     (callback) => (_event, recording) => callback(recording)
   ),
+  // Full-screen screen annotation overlay (`?annotate=true`).
+  annotateWindowReady: () => ipcRenderer.send("annotate-window-ready"),
+  annotateWindowSetVoiceState: (state, attempt) =>
+    ipcRenderer.invoke("annotate-window-voice-state", state, attempt),
+  annotateWindowCancel: () => ipcRenderer.invoke("annotate-window-cancel"),
+  annotateWindowSubmit: (payload) => ipcRenderer.invoke("annotate-window-submit", payload),
+  openAnnotateWindow: () => ipcRenderer.invoke("open-annotate-window"),
+  getSavedCapturesCount: () => ipcRenderer.invoke("get-saved-captures-count"),
+  deleteAllSavedCaptures: () => ipcRenderer.invoke("delete-all-saved-captures"),
+  onAnnotateWindowOpen: registerListener(
+    "annotate-window-open",
+    (callback) => (_event, payload) => callback(payload)
+  ),
+  onAnnotateWindowConfirm: registerListener(
+    "annotate-window-confirm",
+    (callback) => () => callback()
+  ),
+  onAnnotateWindowDismiss: registerListener(
+    "annotate-window-dismiss",
+    (callback) => () => callback()
+  ),
   markMacAccessibilityFeaturesReady: (expectedAccountScope) =>
     expectedAccountScope
       ? ipcRenderer.send("mac-accessibility-features-ready", expectedAccountScope)
@@ -1280,6 +1301,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getVoiceAgentKey: () => ipcRenderer.invoke("get-voice-agent-key"),
   updateTranslationHotkey: (hotkey) => ipcRenderer.invoke("update-translation-hotkey", hotkey),
   getTranslationKey: () => ipcRenderer.invoke("get-translation-key"),
+  updateAnnotateHotkey: (hotkey) => ipcRenderer.invoke("update-annotate-hotkey", hotkey),
+  getAnnotateKey: () => ipcRenderer.invoke("get-annotate-key"),
   onPreviewText: registerListener("preview-text", (callback) => (_event, text) => callback(text)),
   onPreviewAppend: registerListener(
     "preview-append",

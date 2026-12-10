@@ -15,6 +15,7 @@ const SLOT_TOGGLE_METHOD = {
   meeting: "ToggleMeeting",
   voiceAgent: "ToggleVoiceAgent",
   translation: "ToggleTranslation",
+  annotate: "ToggleAnnotate",
 };
 
 // Map Electron modifier names to Hyprland modifier names

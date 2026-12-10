@@ -83,7 +83,7 @@ class AgentWindowManager {
   handleHotkey() {
     const windowManager = this.windowManager;
     if (windowManager._onboardingActive || windowManager.hotkeyManager.isInListeningMode()) return;
-    if (windowManager.isDictationActive()) return;
+    if (windowManager.isDictationActive() || windowManager.annotateWindow?.isOpen?.()) return;
     const win = this._ensureWindow();
     const external = !(win.isVisible() && win.isFocused());
     let targetPidPromise;
@@ -102,7 +102,7 @@ class AgentWindowManager {
     const windowManager = this.windowManager;
     if (windowManager._onboardingActive || windowManager.hotkeyManager.isInListeningMode()) return;
     // The typing layout takes the keyboard, and with it a dictation's paste.
-    if (windowManager.isDictationActive()) return;
+    if (windowManager.isDictationActive() || windowManager.annotateWindow?.isOpen?.()) return;
     this._ensureWindow();
     void this._show(async () => this._cursorDisplay());
     this._send("agent-window-open", { layout });
@@ -205,7 +205,12 @@ class AgentWindowManager {
       !attempt
     )
       return false;
-    if (state === "recording" && this.windowManager.isDictationActive()) return false;
+    if (
+      state === "recording" &&
+      (this.windowManager.isDictationActive() || this.windowManager.annotateWindow?.isRecording?.())
+    ) {
+      return false;
+    }
     if (state === "recording" && !this.voiceAttempt) this.voiceAttempt = attempt;
     if (this.voiceAttempt !== attempt) return false;
     this._applyVoiceState(state);

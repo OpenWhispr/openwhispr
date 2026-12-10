@@ -27,6 +27,10 @@ const SLOT_CONFIG = {
     path: "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/openwhispr-translation/",
     name: "OpenWhispr Translation",
   },
+  annotate: {
+    path: "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/openwhispr-annotate/",
+    name: "OpenWhispr Annotate",
+  },
 };
 
 const KEYBINDING_SCHEMA = "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding";
@@ -183,6 +187,7 @@ class GnomeShortcutManager {
     this.meetingCallback = null;
     this.voiceAgentCallback = null;
     this.translationCallback = null;
+    this.annotateCallback = null;
     this.globalShortcutsPortal = new GnomeGlobalShortcutsPortal();
     // Escape is bound only while a recording runs, in its own portal session.
     this.cancelShortcutsPortal = new GnomeGlobalShortcutsPortal({
@@ -225,6 +230,11 @@ class GnomeShortcutManager {
   setTranslationCallback(callback) {
     this.translationCallback = callback;
     debugLogger.log("[GnomeShortcut] Translation callback registered");
+  }
+
+  setAnnotateCallback(callback) {
+    this.annotateCallback = callback;
+    debugLogger.log("[GnomeShortcut] Annotate callback registered");
   }
 
   // Older builds persisted a gsettings keybinding for the removed chat-agent
@@ -298,6 +308,12 @@ class GnomeShortcutManager {
               this.translationCallback();
             }
           },
+          ToggleAnnotate: () => {
+            this.onHotkeyEvent?.("annotate", "press");
+            if (this.annotateCallback) {
+              this.annotateCallback();
+            }
+          },
         },
         DBUS_OBJECT_PATH,
         {
@@ -307,6 +323,7 @@ class GnomeShortcutManager {
             ToggleMeeting: ["", ""],
             ToggleVoiceAgent: ["", ""],
             ToggleTranslation: ["", ""],
+            ToggleAnnotate: ["", ""],
           },
         }
       );
@@ -487,6 +504,7 @@ class GnomeShortcutManager {
       meeting: "ToggleMeeting",
       voiceAgent: "ToggleVoiceAgent",
       translation: "ToggleTranslation",
+      annotate: "ToggleAnnotate",
     };
     const dbusMethod = SLOT_DBUS_METHOD[slotName] || "Toggle";
     const command = `dbus-send --session --type=method_call --dest=${DBUS_SERVICE_NAME} ${DBUS_OBJECT_PATH} ${DBUS_INTERFACE}.${dbusMethod}`;

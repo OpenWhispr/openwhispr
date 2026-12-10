@@ -31,6 +31,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <inttypes.h>
 #include <string.h>
 
 static const char* TERMINAL_CLASSES[] = {
@@ -298,11 +299,107 @@ static int SendMediaPlayPause(void) {
     return (SendInput(2, inputs, sizeof(INPUT)) == 2) ? 0 : 1;
 }
 
+static int SendPressEnter(void) {
+    INPUT releasedInputs[NUM_MODIFIERS];
+    WORD  releasedVKs[NUM_MODIFIERS];
+    ZeroMemory(releasedInputs, sizeof(releasedInputs));
+    int releasedCount = ReleaseModifiers(releasedInputs, releasedVKs);
+
+    INPUT inputs[2];
+    ZeroMemory(inputs, sizeof(inputs));
+    SetKey(&inputs[0], VK_RETURN, 0);
+    SetKey(&inputs[1], VK_RETURN, KEYEVENTF_KEYUP);
+
+    UINT sent = SendInput(2, inputs, sizeof(INPUT));
+    RestoreModifiers(releasedVKs, releasedCount);
+    return (sent == 2) ? 0 : 1;
+}
+
+static void PrintJsonString(const char* s) {
+    putchar('"');
+    if (s) {
+        for (const unsigned char* p = (const unsigned char*)s; *p; p++) {
+            unsigned char c = *p;
+            if (c == '"') {
+                fputs("\\\"", stdout);
+            } else if (c == '\\') {
+                fputs("\\\\", stdout);
+            } else if (c < 0x20) {
+                printf("\\u%04x", c);
+            } else {
+                putchar((int)c);
+            }
+        }
+    }
+    putchar('"');
+}
+
+typedef struct {
+    int count;
+} WindowListCtx;
+
+static BOOL CALLBACK EnumVisibleWindowsProc(HWND hwnd, LPARAM lParam) {
+    WindowListCtx* ctx = (WindowListCtx*)lParam;
+    if (ctx->count >= 128) return FALSE;
+    if (!IsWindowVisible(hwnd)) return TRUE;
+
+    LONG_PTR exStyle = GetWindowLongPtrA(hwnd, GWL_EXSTYLE);
+    if ((exStyle & WS_EX_TOOLWINDOW) && !(exStyle & WS_EX_APPWINDOW)) return TRUE;
+
+    char title[1536];
+    if (!GetWindowTitleUtf8(hwnd, title, sizeof(title))) return TRUE;
+
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == 0) return TRUE;
+
+    char className[256] = {0};
+    GetClassNameA(hwnd, className, sizeof(className));
+
+    char exeName[MAX_PATH] = {0};
+    GetExeName(hwnd, exeName, sizeof(exeName));
+
+    char appName[MAX_PATH] = {0};
+    strncpy(appName, exeName, sizeof(appName) - 1);
+    size_t appLen = strlen(appName);
+    if (appLen > 4 && _stricmp(appName + appLen - 4, ".exe") == 0) {
+        appName[appLen - 4] = '\0';
+    }
+
+    BOOL isTerminal = IsTerminalClass(className) || (exeName[0] && IsTerminalExe(exeName));
+
+    if (ctx->count > 0) putchar(',');
+    printf("{\"pid\":%lu,\"windowId\":\"0x%" PRIXPTR "\",\"appName\":",
+           (unsigned long)pid, (uintptr_t)hwnd);
+    PrintJsonString(appName);
+    fputs(",\"exeName\":", stdout);
+    PrintJsonString(exeName);
+    fputs(",\"windowClass\":", stdout);
+    PrintJsonString(className);
+    printf(",\"isTerminal\":%s,\"windowTitles\":[", isTerminal ? "true" : "false");
+    PrintJsonString(title);
+    fputs("]}", stdout);
+
+    ctx->count++;
+    return TRUE;
+}
+
+static int ListVisibleWindows(void) {
+    WindowListCtx ctx = {0};
+    putchar('[');
+    EnumWindows(EnumVisibleWindowsProc, (LPARAM)&ctx);
+    fputs("]\n", stdout);
+    fflush(stdout);
+    return 0;
+}
+
 int main(int argc, char* argv[]) {
     BOOL detectOnly = FALSE;
     BOOL copyMode = FALSE;
     BOOL capabilitiesOnly = FALSE;
     BOOL mediaPlayPause = FALSE;
+    BOOL listWindowsMode = FALSE;
+    BOOL pressEnterMode = FALSE;
     HWND restoreWindow = NULL;
 
     for (int i = 1; i < argc; i++) {
@@ -314,6 +411,10 @@ int main(int argc, char* argv[]) {
             capabilitiesOnly = TRUE;
         } else if (strcmp(argv[i], "--media-play-pause") == 0) {
             mediaPlayPause = TRUE;
+        } else if (strcmp(argv[i], "--list-windows") == 0) {
+            listWindowsMode = TRUE;
+        } else if (strcmp(argv[i], "--press-enter") == 0) {
+            pressEnterMode = TRUE;
         } else if (strcmp(argv[i], "--restore-window") == 0 && i + 1 < argc) {
             /* Base 16: the handle comes back exactly as --detect-only printed
                it with "TARGET %p" (hex, with or without an 0x prefix). */
@@ -322,7 +423,19 @@ int main(int argc, char* argv[]) {
     }
 
     if (capabilitiesOnly) {
-        printf("paste-v1 selection-copy-v1 target-identity-v1 focus-restore-v1 media-key-v1\n");
+        printf("paste-v1 selection-copy-v1 target-identity-v1 focus-restore-v1 media-key-v1 annotate-v1\n");
+        return 0;
+    }
+
+    if (listWindowsMode) {
+        return ListVisibleWindows();
+    }
+
+    if (pressEnterMode) {
+        if (SendPressEnter() != 0) {
+            fprintf(stderr, "ERROR: SendInput failed (error %lu)\n", GetLastError());
+            return 1;
+        }
         return 0;
     }
 

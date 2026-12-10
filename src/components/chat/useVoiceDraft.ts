@@ -252,9 +252,14 @@ export function useVoiceDraft({
     chunksRef.current = [];
     teardownCapture();
 
-    if (discardRef.current || (!blob?.size && !liveStream)) {
+    if (discardRef.current) {
       liveStream?.abort();
       setStatus("idle");
+      return;
+    }
+    if (!blob?.size && !liveStream) {
+      setStatus("idle");
+      if (onEmptyRef.current) onEmptyRef.current();
       return;
     }
 
