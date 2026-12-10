@@ -240,5 +240,29 @@ struct ZipArchiveExtractorTests {
         to: tmp.appendingPathComponent("out-sym", isDirectory: true)
       )
     }
+
+    // 7. `/private/...` destination path (matches iOS App Group container paths under `/private/var/...`)
+    let privateTmpRoot = URL(
+      fileURLWithPath: "/private/tmp/zip-private-test-\(UUID().uuidString)",
+      isDirectory: true
+    )
+    defer { try? FileManager.default.removeItem(at: privateTmpRoot) }
+    let privateDest = privateTmpRoot.appendingPathComponent(
+      "Application Support/SpeechModels/openwhispr-ribbon-1.downloading/extracted",
+      isDirectory: true
+    )
+    try ZipArchiveExtractor.extract(
+      zipURL: deflatedZipURL,
+      to: privateDest,
+      expectedSha256: sha,
+      archiveRoot: "openwhispr-ribbon-1-coreml"
+    )
+    let privateExtractedWeights = try Data(
+      contentsOf: privateDest.appendingPathComponent("Encoder.mlmodelc/weight.bin")
+    )
+    expect(
+      privateExtractedWeights == weightsPayload,
+      "extraction into /private/... destination failed"
+    )
   }
 }
