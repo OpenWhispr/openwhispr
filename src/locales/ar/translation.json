@@ -310,6 +310,8 @@
         "sarvam_v4": "22 لغة هندية والإنجليزية العالمية وتلميحات القاموس",
         "sarvam_v3": "22 لغة هندية والإنجليزية الهندية",
         "mistral_voxtral_mini_latest": "تفريغ سريع متعدد اللغات",
+        "gemini_transcribe_1": "أدق نموذج لتحويل الكلام إلى نص من Google بـ 88 لغة",
+        "gemini_transcribe_live_1": "تحويل الكلام إلى نص بالبث الفوري منخفض الكمون بـ 88 لغة",
         "gemini_3_5_transcribe": "تحويل الكلام إلى نص من Google Gemini",
         "elevenlabs_scribe_v3": "أدق تفريغ متعدد اللغات",
         "elevenlabs_scribe_v2": "تفريغ دقيق متعدد اللغات",

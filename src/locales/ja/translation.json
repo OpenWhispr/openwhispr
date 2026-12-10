@@ -3624,6 +3624,8 @@
         "sarvam_v4": "インドの22言語、各地の英語、辞書の用語に対応",
         "sarvam_v3": "インドの22言語とインド英語に対応",
         "mistral_voxtral_mini_latest": "高速多言語文字起こし",
+        "gemini_transcribe_1": "Google最高精度の音声文字起こし（88言語対応）",
+        "gemini_transcribe_live_1": "低遅延リアルタイムストリーミング文字起こし（88言語対応）",
         "gemini_3_5_transcribe": "GoogleのGemini音声文字起こし",
         "elevenlabs_scribe_v3": "最も高精度な多言語文字起こし",
         "elevenlabs_scribe_v2": "高精度な多言語文字起こし",

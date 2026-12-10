@@ -3596,6 +3596,8 @@
         "sarvam_v4": "22 idiomas indianos, inglês global e termos do dicionário",
         "sarvam_v3": "22 idiomas indianos e inglês indiano",
         "mistral_voxtral_mini_latest": "Transcrição multilíngue rápida",
+        "gemini_transcribe_1": "Fala para texto mais preciso do Google, 88 idiomas",
+        "gemini_transcribe_live_1": "Fala para texto em streaming em tempo real de baixa latência, 88 idiomas",
         "gemini_3_5_transcribe": "Fala para texto Gemini do Google",
         "elevenlabs_scribe_v3": "A transcrição multilíngue mais precisa",
         "elevenlabs_scribe_v2": "Transcrição multilíngue precisa",

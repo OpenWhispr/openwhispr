@@ -3722,6 +3722,8 @@
         "sarvam_v4": "22 indische Sprachen, weltweites Englisch und Wörterbuchhinweise",
         "sarvam_v3": "22 indische Sprachen und indisches Englisch",
         "mistral_voxtral_mini_latest": "Schnelle mehrsprachige Transkription",
+        "gemini_transcribe_1": "Googles präziseste Spracherkennung, 88 Sprachen",
+        "gemini_transcribe_live_1": "Echtzeit-Streaming-Spracherkennung mit niedriger Latenz, 88 Sprachen",
         "gemini_3_5_transcribe": "Googles Gemini-Spracherkennung",
         "elevenlabs_scribe_v3": "Präziseste mehrsprachige Transkription",
         "elevenlabs_scribe_v2": "Präzise mehrsprachige Transkription",
