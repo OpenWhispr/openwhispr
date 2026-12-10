@@ -72,9 +72,9 @@ import {
   getSelectedASROrganization,
   usesParakeetManager,
 } from "../helpers/localASROrganization";
-import { resolveSherpaModelLanguage } from "../helpers/sherpaModelLanguage.js";
+import { getSherpaSupportedLanguages } from "../helpers/sherpaModelLanguage.js";
 import {
-  getLanguageLabel,
+  formatLanguageList,
   getUnsupportedSpeechLanguages,
   WHISPER_LANGUAGES,
 } from "../utils/languageSupport";
@@ -233,6 +233,8 @@ function LocalModelCard({
   styles: cardStyles,
 }: LocalModelCardProps) {
   const { t } = useTranslation();
+  const languageLabelId = useId();
+  const visibleLanguageLabel = !policyBlocked && !unavailable ? languageLabel : undefined;
   const handleClick = () => {
     if (!policyBlocked && !unavailable && isDownloaded && !isSelected) {
       onSelect();
@@ -255,6 +257,7 @@ function LocalModelCard({
       <button
         type="button"
         aria-label={name}
+        aria-describedby={visibleLanguageLabel ? languageLabelId : undefined}
         aria-pressed={isSelected && !unavailable && !policyBlocked}
         aria-disabled={policyBlocked || unavailable || undefined}
         disabled={!isDownloaded}
@@ -305,11 +308,6 @@ function LocalModelCard({
               {t("models.legacy")}
             </span>
           )}
-          {languageLabel && (
-            <span title={languageLabel} className="text-xs font-medium text-amber truncate">
-              {languageLabel}
-            </span>
-          )}
         </div>
 
         <div className="relative z-10 pointer-events-none flex items-center gap-1.5 shrink-0">
@@ -354,6 +352,14 @@ function LocalModelCard({
           )}
         </div>
       </div>
+      {visibleLanguageLabel && (
+        <p
+          id={languageLabelId}
+          className={`ms-7 me-2 ${modelCardUrl ? "mb-1" : "mb-2"} -mt-1 text-xs font-medium text-amber pointer-events-none`}
+        >
+          {visibleLanguageLabel}
+        </p>
+      )}
       {modelCardUrl && (
         <a
           href={modelCardUrl}
@@ -648,7 +654,7 @@ export default function TranscriptionModelPicker({
   streamingOnly = false,
 }: TranscriptionModelPickerProps) {
   const registryVersion = useRegistryVersion();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const switchCloudTranscriptionProvider = useSettingsStore(
     (s) => s.switchCloudTranscriptionProvider
   );
@@ -694,6 +700,7 @@ export default function TranscriptionModelPicker({
   const isSignedIn = useSettingsStore((s) => s.isSignedIn);
   const preferredLanguage = useSettingsStore((s) => s.preferredLanguage);
   const spokenLanguages = useSettingsStore((s) => s.spokenLanguages);
+  const uiLanguage = i18n?.language || "en";
   const unsupportedLanguageLabel = (supported: ReadonlySet<string>) => {
     const unsupported = getUnsupportedSpeechLanguages(
       supported,
@@ -702,7 +709,7 @@ export default function TranscriptionModelPicker({
     );
     return unsupported.length > 0
       ? t("transcription.languageUnsupported", {
-          languages: unsupported.map(getLanguageLabel).join(", "),
+          languages: formatLanguageList(unsupported, uiLanguage),
         })
       : undefined;
   };
@@ -1883,6 +1890,8 @@ export default function TranscriptionModelPicker({
           }))
         : localModels;
 
+    const whisperLanguageLabel = unsupportedLanguageLabel(WHISPER_LANGUAGES);
+
     return (
       <div className="space-y-0.5">
         {modelsToRender
@@ -1931,7 +1940,7 @@ export default function TranscriptionModelPicker({
                 recommended={info.recommended}
                 legacy={info.legacy}
                 provider="whisper"
-                languageLabel={unsupportedLanguageLabel(WHISPER_LANGUAGES)}
+                languageLabel={whisperLanguageLabel}
                 onSelect={() => handleWhisperModelSelect(modelId)}
                 onDelete={() => handleDelete("whisper", modelId)}
                 onDownload={() => {
@@ -1993,14 +2002,10 @@ export default function TranscriptionModelPicker({
               recommended: false,
               legacy: false,
             };
-            // The first Cohere Transcribe starts in one fixed language; other models detect theirs.
-            const fixedLanguage = resolveSherpaModelLanguage(
+            const supportedLanguages = getSherpaSupportedLanguages(
               PARAKEET_MODEL_INFO[modelId],
               preferredLanguage
             );
-            const supportedLanguages = fixedLanguage
-              ? [fixedLanguage]
-              : PARAKEET_MODEL_INFO[modelId]?.supportedLanguages;
 
             return (
               <LocalModelCard

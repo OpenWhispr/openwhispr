@@ -1,4 +1,5 @@
 import registry from "../config/languageRegistry.json" with { type: "json" };
+import { formatList } from "../lib/formatList";
 
 export const DEFAULT_OPENAI_REALTIME_MODEL = "gpt-4o-mini-transcribe";
 
@@ -27,8 +28,9 @@ const LANGUAGE_INSTRUCTIONS: Record<string, string> = Object.fromEntries(
 );
 
 export function getBaseLanguageCode(language: string | null | undefined): string | undefined {
-  if (!language || language === "auto") return undefined;
-  return language.split("-")[0];
+  if (typeof language !== "string") return undefined;
+  const base = language.trim().replace(/_/g, "-").split("-")[0].toLowerCase();
+  return !base || base === "auto" ? undefined : base;
 }
 
 export function getWhisperLanguageHint(language: string | null | undefined): string | undefined {
@@ -92,14 +94,56 @@ function buildGenericInstruction(langCode: string): string {
 // the selected language, or under auto the languages the user said they speak.
 export function getUnsupportedSpeechLanguages(
   supported: ReadonlySet<string>,
-  preferredLanguage: string,
-  spokenLanguages: readonly string[]
+  preferredLanguage: string | null | undefined,
+  spokenLanguages: readonly string[] | null | undefined
 ): string[] {
-  const expected = getBaseLanguageCode(preferredLanguage) ? [preferredLanguage] : spokenLanguages;
-  return expected.filter((code) => {
+  const expected = getBaseLanguageCode(preferredLanguage)
+    ? [preferredLanguage as string]
+    : Array.isArray(spokenLanguages)
+      ? spokenLanguages
+      : [];
+  const seen = new Set<string>();
+  const unsupported: string[] = [];
+  for (const code of expected) {
     const base = getBaseLanguageCode(code);
-    return base && !supported.has(base);
+    if (!base || supported.has(base)) continue;
+    const normalized = code.trim().replace(/_/g, "-");
+    const key = normalized.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unsupported.push(normalized);
+  }
+  return unsupported;
+}
+
+export function formatLanguageList(languageTags: readonly string[], uiLanguage = "en"): string {
+  let names: Intl.DisplayNames | null = null;
+  try {
+    names = new Intl.DisplayNames([uiLanguage], { type: "language", fallback: "none" });
+  } catch {
+    names = null;
+  }
+  const labels = languageTags.map((tag) => {
+    const bcp47 = tag.trim().replace(/_/g, "-");
+    if (names && bcp47) {
+      try {
+        const named = names.of(bcp47);
+        if (named) return named;
+      } catch {
+        // Fall through to registry lookup for non-BCP-47 inputs.
+      }
+    }
+    const exact = getLanguageLabel(bcp47);
+    if (exact !== bcp47) return exact;
+    const base = getBaseLanguageCode(bcp47);
+    const baseLabel = base ? getLanguageLabel(base) : "";
+    return baseLabel && baseLabel !== base ? baseLabel : bcp47;
   });
+  try {
+    return formatList(uiLanguage, labels);
+  } catch {
+    return labels.join(", ");
+  }
 }
 
 export function getLanguageLabel(code: string | null | undefined): string {
