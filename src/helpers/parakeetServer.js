@@ -72,6 +72,7 @@ class ParakeetServerManager {
     this.cohereOnnxServer = new CohereOnnxServer();
     this.dictionaryProvider = () => [];
     this.hotwordsRefreshTimer = null;
+    this.coreMlReloadTimer = null;
   }
 
   shouldUseCohereOnnx(modelName) {
@@ -133,6 +134,39 @@ class ParakeetServerManager {
           });
         });
     }, HOTWORDS_REFRESH_DELAY_MS);
+  }
+
+  // Reloads a running CoreML server in the background once idle after an in-place
+  // bundle upgrade, so active dictations are never interrupted.
+  reloadCoreMlSoon(modelName) {
+    clearTimeout(this.coreMlReloadTimer);
+    this.coreMlReloadTimer = setTimeout(() => {
+      this.coreMlReloadTimer = null;
+      if (
+        this.coreMlServer.startupPromise ||
+        this.coreMlServer.stoppingPromise ||
+        this.coreMlServer.activeTranscriptions.size > 0
+      ) {
+        this.reloadCoreMlSoon(modelName);
+        return;
+      }
+      if (!this.coreMlServer.ready || this.coreMlServer.modelName !== modelName) return;
+      const coreMlDir = getCoreMlModelDir(path.join(this.getModelsDir(), modelName));
+      const stopSignal = this.coreMlServer.stopSignal;
+      this.coreMlServer
+        .reload(modelName, coreMlDir)
+        .then((reloaded) => {
+          if (reloaded === false && !stopSignal.aborted) this.reloadCoreMlSoon(modelName);
+        })
+        .catch((error) => {
+          if (stopSignal.aborted) return;
+          debugLogger.warn("Failed to reload parakeet-coreml with upgraded bundle", {
+            modelName,
+            error: error.message,
+          });
+        });
+    }, HOTWORDS_REFRESH_DELAY_MS);
+    this.coreMlReloadTimer.unref?.();
   }
 
   getBinaryPath(runtime) {
@@ -421,6 +455,8 @@ class ParakeetServerManager {
   async stopServer() {
     clearTimeout(this.hotwordsRefreshTimer);
     this.hotwordsRefreshTimer = null;
+    clearTimeout(this.coreMlReloadTimer);
+    this.coreMlReloadTimer = null;
     await Promise.all([
       this.wsServer.stop(),
       this.coreMlServer.stop(),
