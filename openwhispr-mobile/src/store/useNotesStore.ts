@@ -15,6 +15,7 @@ import { notesRepository, spacesRepository } from '@/data';
 import type { Note, Folder, NoteUpdate, Space } from '@/data';
 import type { ConflictedNote, NewSegment, Segment, Speaker, SpeakerProfile } from '@/data/types';
 import type { CalendarParticipant } from '@/data/calendarTypes';
+import type { LocalModelKey } from '@/lib/localModelCatalog';
 import type { Diarizer } from '@/lib/diarization/diarizer';
 import {
   captureMeetingAccount,
@@ -877,6 +878,8 @@ interface NotesStore {
   isDiarizerAvailable: () => Promise<boolean>;
   isDiarizerModelReady: () => Promise<boolean>;
   isLocalAsrModelReady: () => Promise<boolean>;
+  /** The speech model a private meeting still needs downloaded; null when that isn't what's missing. */
+  missingMeetingAsrModel: () => Promise<LocalModelKey | null>;
   downloadDiarizerModel: () => Promise<void>;
   isDiarizerModelDownloading: () => boolean;
   deleteDiarizerModel: () => Promise<void>;
@@ -1864,6 +1867,12 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
     const LocalTranscriptionService = loadLocalTranscriptionService();
     if (!LocalTranscriptionService.isAvailable()) return false;
     return LocalTranscriptionService.isReadyForLanguage();
+  },
+
+  missingMeetingAsrModel: async () => {
+    const LocalTranscriptionService = loadLocalTranscriptionService();
+    if (!LocalTranscriptionService.isAvailable()) return null;
+    return LocalTranscriptionService.missingMeetingModel();
   },
 
   // Shared, so a second caller can't start another download into the same model folder.
