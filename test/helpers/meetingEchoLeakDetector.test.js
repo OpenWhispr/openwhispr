@@ -326,3 +326,54 @@ test("reset clears ring buffers and session bleed tracking", () => {
   assert.equal(detector.hasRecentBleed(2200), false);
   assert.equal(detector.hasProbedSystemAudio(100), false);
 });
+
+test("M13: low-volume speaker bleed in [0.003, 0.006) trips lastBleedObservedAtMs while system is speaking", () => {
+  const detector = new MeetingEchoLeakDetector();
+  const reference = fx.makeSeededNoise({ durationMs: REF_MS, amplitude: 0.2, seed: 55 });
+  feedReference(detector, reference);
+  const lowBleed = delayedReferenceSlice(reference, 100, 0.04); // rms ≈ 0.0046 in [0.003, 0.006)
+
+  const analysis = detector.analyzeMicChunk(fx.toInt16Buffer(lowBleed), REF_MS);
+
+  assert.ok(analysis.rms >= 0.003 && analysis.rms < 0.006, `rms ${analysis.rms}`);
+  assert.equal(detector.lastBleedObservedAtMs, REF_MS);
+  assert.equal(detector.hasRecentBleed(REF_MS + 500), true);
+});
+
+test("M13: uncorrelated low-volume mic noise or system silence does not trip lastBleedObservedAtMs", () => {
+  // Uncorrelated mic noise in [0.003, 0.006) while system is speaking (headphone call).
+  const headphoneDetector = new MeetingEchoLeakDetector();
+  const reference = fx.makeSeededNoise({ durationMs: REF_MS, amplitude: 0.2, seed: 57 });
+  feedReference(headphoneDetector, reference);
+  const ambientNoise = fx.scale(
+    fx.makeSeededNoise({ durationMs: (CHUNK * 1000) / 24000, amplitude: 0.2, seed: 88 }),
+    0.04
+  );
+  const ambientAnalysis = headphoneDetector.analyzeMicChunk(fx.toInt16Buffer(ambientNoise), REF_MS);
+  assert.ok(ambientAnalysis.rms >= 0.003 && ambientAnalysis.rms < 0.006);
+  assert.equal(headphoneDetector.lastBleedObservedAtMs, null);
+  assert.equal(headphoneDetector.hasRecentBleed(REF_MS + 500), false);
+
+  // Low-volume mic chunk when system audio is silent does not trip bleed tracking.
+  const silentSysDetector = new MeetingEchoLeakDetector();
+  const silentRef = fx.makeSeededNoise({ durationMs: REF_MS, amplitude: 0.001, seed: 59 });
+  feedReference(silentSysDetector, silentRef);
+  const quietMic = fx.scale(
+    fx.makeSeededNoise({ durationMs: (CHUNK * 1000) / 24000, amplitude: 0.2, seed: 59 }),
+    0.04
+  );
+  const silentSysAnalysis = silentSysDetector.analyzeMicChunk(fx.toInt16Buffer(quietMic), REF_MS);
+  assert.ok(silentSysAnalysis.rms >= 0.003 && silentSysAnalysis.rms < 0.006);
+  assert.equal(silentSysDetector.lastBleedObservedAtMs, null);
+
+  // Ultra-quiet bleed below 0.003 floor does not trip bleed tracking.
+  const ultraQuietDetector = new MeetingEchoLeakDetector();
+  feedReference(ultraQuietDetector, reference);
+  const ultraQuiet = delayedReferenceSlice(reference, 100, 0.015); // rms ≈ 0.0017 < 0.003
+  const ultraQuietAnalysis = ultraQuietDetector.analyzeMicChunk(
+    fx.toInt16Buffer(ultraQuiet),
+    REF_MS
+  );
+  assert.ok(ultraQuietAnalysis.rms < 0.003, `rms ${ultraQuietAnalysis.rms}`);
+  assert.equal(ultraQuietDetector.lastBleedObservedAtMs, null);
+});

@@ -253,6 +253,11 @@ function dropVoicelessClustersOverCap(segments, cap, centroids) {
   return segments.filter((s) => !dropped.has(s.speaker));
 }
 
+// Minimum cosine similarity required before folding a forced-cap cluster's
+// centroid into the target speaker; lower-similarity forced folds relabel only
+// so distinct voices don't poison the surviving voiceprint.
+const CAP_CENTROID_BLEND_MIN_SIMILARITY = 0.45;
+
 // Keeps the `cap` largest clusters and relabels each extra one to the kept
 // speaker whose voice centroid it is most similar to. Folding extras into the
 // largest cluster handed one person's turns to the other whenever clustering
@@ -280,19 +285,21 @@ function capSpeakerClustersByVoice(segments, cap, centroids, similarity) {
           target = speaker;
         }
       }
-      const targetVoice = centroids.get(target);
-      const targetTotal = totals.get(target) || 1;
-      const extraTotal = totals.get(extra) || 1;
-      if (targetVoice && targetVoice.length === voice.length) {
-        const combinedTotal = targetTotal + extraTotal;
-        const blended = targetVoice.map(
-          (value, k) => (value * targetTotal + voice[k] * extraTotal) / combinedTotal
-        );
-        let normSq = 0;
-        for (let k = 0; k < blended.length; k += 1) normSq += blended[k] * blended[k];
-        const norm = Math.sqrt(normSq);
-        centroids.set(target, norm > 0 ? blended.map((value) => value / norm) : blended);
-        totals.set(target, combinedTotal);
+      if (bestSimilarity >= CAP_CENTROID_BLEND_MIN_SIMILARITY) {
+        const targetVoice = centroids.get(target);
+        const targetTotal = totals.get(target) || 1;
+        const extraTotal = totals.get(extra) || 1;
+        if (targetVoice && targetVoice.length === voice.length) {
+          const combinedTotal = targetTotal + extraTotal;
+          const blended = targetVoice.map(
+            (value, k) => (value * targetTotal + voice[k] * extraTotal) / combinedTotal
+          );
+          let normSq = 0;
+          for (let k = 0; k < blended.length; k += 1) normSq += blended[k] * blended[k];
+          const norm = Math.sqrt(normSq);
+          centroids.set(target, norm > 0 ? blended.map((value) => value / norm) : blended);
+          totals.set(target, combinedTotal);
+        }
       }
       centroids.delete(extra);
     }

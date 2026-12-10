@@ -262,3 +262,29 @@ test("a request for one speaker labels one speaker instead of discarding the run
   assert.equal(result.segments.length, 200);
   assert.deepEqual(speakersOf(result.segments), ["speaker_01"]);
 });
+
+test("diarize-audio-file uses a unique random suffix for its temporary WAV path", async () => {
+  const seenWavPaths = [];
+  const origDiarize = diarizerOutput;
+  diarizerOutput = [...cluster("speaker_0", 60, 6), ...cluster("speaker_1", 60, 6)];
+  const origDateNow = Date.now;
+  Date.now = () => 1_700_000_000_000;
+  try {
+    // Capture WAV paths passed into extractClusterCentroids on two same-ms invocations.
+    clusterCentroids = async (wavPath) => {
+      seenWavPaths.push(path.basename(wavPath));
+      return new Map();
+    };
+    await handler({}, audioPath, {});
+    await handler({}, audioPath, {});
+  } finally {
+    Date.now = origDateNow;
+    diarizerOutput = origDiarize;
+  }
+
+  assert.equal(seenWavPaths.length, 2);
+  for (const name of seenWavPaths) {
+    assert.match(name, /^ow-diarize-1700000000000-[a-z0-9]+\.wav$/);
+  }
+  assert.notEqual(seenWavPaths[0], seenWavPaths[1]);
+});

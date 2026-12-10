@@ -36,6 +36,8 @@ const OTHER_SCRIPTS: Record<string, string[]> = {
 };
 
 const LETTER = /\p{L}/gu;
+const UNSPACED_SCRIPT_RUN =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]+/gu;
 const DETECTABLE_SCRIPTS = [
   'Latin',
   'Cyrillic',
@@ -43,7 +45,23 @@ const DETECTABLE_SCRIPTS = [
   'Greek',
   'Hebrew',
   'Devanagari',
+  'Bengali',
+  'Gurmukhi',
+  'Gujarati',
+  'Oriya',
+  'Tamil',
+  'Telugu',
+  'Kannada',
+  'Malayalam',
+  'Sinhala',
+  'Tibetan',
   'Thai',
+  'Lao',
+  'Myanmar',
+  'Khmer',
+  'Georgian',
+  'Armenian',
+  'Ethiopic',
   'Han',
   'Hiragana',
   'Katakana',
@@ -104,47 +122,60 @@ function isNonSpeechAnnotation(text: string): boolean {
   return true;
 }
 
-const KNOWN_BOILERPLATE = new Set([
-  'thank you for watching',
-  'thanks for watching',
-  'thank you for watching everyone',
-  'thanks for watching everyone',
-  'thanks for watching this video',
-  'thank you for watching this video',
-  'thank you so much for watching',
-  'thanks so much for watching',
-  'please subscribe',
-  'like and subscribe',
-  'please like and subscribe',
-  'subscribe to my channel',
-  'subscribe to the channel',
-  'subscribe for more',
-  'see you in the next video',
-  'subtitles by the amara org community',
-  'subtitles by amara org',
-  'captions by amara org',
-  'amara org',
-  'mbc news',
-  'sbs news',
-  'kbs news',
-  'blank audio',
-  'ご視聴ありがとうございました',
-  'ご視聴いただきありがとうございます',
-  'チャンネル登録よろしくお願いします',
-  '字幕提供',
-  '谢谢观看',
-  '感谢收看',
-  '请订阅',
-  '请点赞订阅',
-  '시청해주셔서 감사합니다',
-  '구독과 좋아요',
-  'подписывайтесь на канал',
-  'спасибо за просмотр',
-  'merci d avoir regarde',
-  'vielen dank furs zuschauen',
-  'gracias por ver',
-  'obrigado por assistir',
-]);
+function normalizePhrase(text: string): string {
+  return text
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const KNOWN_BOILERPLATE = new Set(
+  [
+    'thank you for watching',
+    'thanks for watching',
+    'thank you for watching everyone',
+    'thanks for watching everyone',
+    'thanks for watching this video',
+    'thank you for watching this video',
+    'thank you so much for watching',
+    'thanks so much for watching',
+    'please subscribe',
+    'like and subscribe',
+    'please like and subscribe',
+    'subscribe to my channel',
+    'subscribe to the channel',
+    'subscribe for more',
+    'see you in the next video',
+    'subtitles by the amara org community',
+    'subtitles by amara org',
+    'captions by amara org',
+    'amara org',
+    'mbc news',
+    'sbs news',
+    'kbs news',
+    'blank audio',
+    'ご視聴ありがとうございました',
+    'ご視聴いただきありがとうございます',
+    'チャンネル登録よろしくお願いします',
+    '字幕提供',
+    '谢谢观看',
+    '感谢收看',
+    '请订阅',
+    '请点赞订阅',
+    '시청해주셔서 감사합니다',
+    '구독과 좋아요',
+    'подписывайтесь на канал',
+    'спасибо за просмотр',
+    'merci d avoir regarde',
+    'vielen dank furs zuschauen',
+    'gracias por ver',
+    'obrigado por assistir',
+  ].map(normalizePhrase),
+);
 
 const KNOWN_BOILERPLATE_PREFIXES = [
   'subtitles by ',
@@ -218,21 +249,27 @@ export interface EvaluateTranscriptOptions {
   inferredScriptPattern?: RegExp | null;
 }
 
-function normalizePhrase(text: string): string {
-  return text
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 function countWords(text: string): number {
   const normalized = normalizePhrase(text);
   if (!normalized) return 0;
-  return normalized.split(' ').filter(Boolean).length;
+  let count = 0;
+  for (const token of normalized.split(' ')) {
+    if (!token) continue;
+    const unspacedRuns = token.match(UNSPACED_SCRIPT_RUN);
+    if (!unspacedRuns) {
+      count += 1;
+      continue;
+    }
+    for (const run of unspacedRuns) {
+      const baseLen = [...run.replace(/\p{M}/gu, '')].length;
+      count += Math.max(1, Math.ceil(baseLen / 2));
+    }
+    const remainder = token.replace(UNSPACED_SCRIPT_RUN, ' ').trim();
+    if (remainder) {
+      count += remainder.split(/\s+/).length;
+    }
+  }
+  return count;
 }
 
 function expectedScriptPattern(languages: readonly string[]): RegExp | null {
@@ -270,7 +307,7 @@ export function inspectRepetitionLoop(rawText: string): {
 
   const tokens = trimmed.split(/\s+/);
   const norm = tokens.map((token) =>
-    token.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''),
+    token.toLowerCase().replace(/^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, ''),
   );
 
   for (let n = 1; n <= 4; n++) {
@@ -307,11 +344,20 @@ export function inspectRepetitionLoop(rawText: string): {
           const prefix = tokens
             .slice(0, start)
             .join(' ')
-            .replace(/[,;:\-\s]+$/, '')
+            .replace(/[,;:\-–—\s]+$/, '')
             .trim();
           if (prefix) return { action: 'trim', text: prefix };
         }
-        if (start === 0 || loopWords / tokens.length >= 0.6) {
+        const trailingWords = tokens.length - loopEnd;
+        if (start === 0 && trailingWords >= 4 && loopWords / tokens.length < 0.6) {
+          const suffix = tokens
+            .slice(loopEnd)
+            .join(' ')
+            .replace(/^[,;:\-–—\s]+/, '')
+            .trim();
+          if (suffix) return { action: 'trim', text: suffix };
+        }
+        if (loopWords / tokens.length >= 0.6) {
           return { action: 'drop', text: '' };
         }
       }
@@ -320,7 +366,7 @@ export function inspectRepetitionLoop(rawText: string): {
 
   const compact = trimmed.replace(/\s+/g, '');
   if (compact.length >= 10 && !trimmed.includes(' ')) {
-    const match = compact.match(/^([\p{L}]{2,6})\1{4,}/u);
+    const match = compact.match(/^([\p{L}\p{M}]{2,6})\1{4,}/u);
     if (match && match[0].length / compact.length >= 0.6) {
       return { action: 'drop', text: '' };
     }
@@ -386,21 +432,19 @@ export function evaluateMeetingTranscript(
   }
 
   const normalized = normalizePhrase(trimmed);
+  const words = countWords(trimmed);
+  const lowEvidence = lowEnergy || (avgLogprob !== null && avgLogprob < TAIL_ARTIFACT_LOW_LOGPROB);
+
   if (
     normalized &&
     (KNOWN_BOILERPLATE.has(normalized) ||
-      KNOWN_BOILERPLATE_PREFIXES.some((prefix) => normalized.startsWith(prefix)))
+      ((words <= 8 || lowEvidence) &&
+        KNOWN_BOILERPLATE_PREFIXES.some((prefix) => normalized.startsWith(prefix))))
   ) {
     return { action: 'drop', text: '', reason: 'known_boilerplate' };
   }
 
-  const words = countWords(trimmed);
-
-  if (
-    normalized &&
-    LOW_EVIDENCE_TAIL_ARTIFACTS.has(normalized) &&
-    (lowEnergy || (avgLogprob !== null && avgLogprob < TAIL_ARTIFACT_LOW_LOGPROB))
-  ) {
+  if (normalized && LOW_EVIDENCE_TAIL_ARTIFACTS.has(normalized) && lowEvidence) {
     return { action: 'drop', text: '', reason: 'low_evidence_tail' };
   }
 
@@ -408,8 +452,9 @@ export function evaluateMeetingTranscript(
     isPureNonLatinLanguages(languages) &&
     words > 0 &&
     words <= 2 &&
+    /[a-z]/i.test(trimmed) &&
     /^[a-z0-9\s.,!?'"-]+$/i.test(trimmed) &&
-    (lowEnergy || (avgLogprob !== null && avgLogprob < TAIL_ARTIFACT_LOW_LOGPROB))
+    lowEvidence
   ) {
     const dictSet = options.dictionarySet ?? normalizeDictionarySet(options.dictionaryTerms);
     const tokens = normalized.split(' ').filter(Boolean);
@@ -469,6 +514,7 @@ export function createMeetingHallucinationGuard(
 
   const buckets = new Map<number, { rms: number; active: boolean }>();
   const scriptCounts = new Map<string, number>();
+  let unmatchedLetters = 0;
   let confirmedTurns = 0;
   let confirmedWords = 0;
   let inferredScriptPattern: RegExp | null = null;
@@ -531,29 +577,49 @@ export function createMeetingHallucinationGuard(
     confirmedTurns += 1;
     confirmedWords += words;
     for (const letter of text.match(LETTER) ?? []) {
+      let matched = false;
       for (const { script, pattern } of SCRIPT_DETECTORS) {
         if (pattern.test(letter)) {
           scriptCounts.set(script, (scriptCounts.get(script) ?? 0) + 1);
+          matched = true;
           break;
         }
+      }
+      if (!matched) {
+        unmatchedLetters += 1;
       }
     }
     if (
       confirmedTurns >= SCRIPT_INFERENCE_MIN_TURNS &&
       confirmedWords >= SCRIPT_INFERENCE_MIN_WORDS
     ) {
-      let totalLetters = 0;
-      for (const count of scriptCounts.values()) totalLetters += count;
+      let detectedLetters = 0;
+      for (const count of scriptCounts.values()) detectedLetters += count;
+      const totalLetters = detectedLetters + unmatchedLetters;
       if (totalLetters > 0) {
-        const activeScripts = ['Common'];
+        if (unmatchedLetters / totalLetters >= SCRIPT_INFERENCE_MIN_SHARE) {
+          inferredScriptPattern = null;
+          return;
+        }
+        const activeScripts = new Set(['Latin', 'Common']);
+        let hasActiveScript = false;
         for (const [script, count] of scriptCounts.entries()) {
           if (count / totalLetters >= SCRIPT_INFERENCE_MIN_SHARE) {
-            activeScripts.push(script);
+            activeScripts.add(script);
+            hasActiveScript = true;
           }
         }
-        if (activeScripts.length > 1) {
+        if (activeScripts.has('Hiragana') || activeScripts.has('Katakana')) {
+          activeScripts.add('Han');
+          activeScripts.add('Hiragana');
+          activeScripts.add('Katakana');
+        }
+        if (activeScripts.has('Hangul')) {
+          activeScripts.add('Han');
+        }
+        if (hasActiveScript) {
           inferredScriptPattern = new RegExp(
-            `[${activeScripts.map((s) => `\\p{Script_Extensions=${s}}`).join('')}]`,
+            `[${[...activeScripts].map((s) => `\\p{Script_Extensions=${s}}`).join('')}]`,
             'u',
           );
         }

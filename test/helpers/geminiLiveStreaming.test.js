@@ -5,6 +5,7 @@ const { WebSocketServer } = require("ws");
 const {
   GeminiLiveStreaming,
   buildGeminiLiveUrl,
+  closeFrameError,
   isAllowedGeminiGatewayUrl,
   GEMINI_GATEWAY_PROTOCOL,
   MAX_MEETING_COMPLETED_SEGMENTS,
@@ -1577,4 +1578,183 @@ test("GeminiLiveStreaming anchors gateway speech offsets to captureClock.firstSa
   );
 
   assert.deepEqual(finals, [{ text: "Anchored turn.", startTs: 106_000, endTs: 107_500 }]);
+});
+
+test("C3: disconnect cancels in-flight connect pendingReject before cleanup on commit true/false", async () => {
+  for (const commit of [true, false]) {
+    const streaming = new GeminiLiveStreaming();
+    let closed = false;
+    streaming.ws = {
+      readyState: 0, // CONNECTING
+      close() {
+        closed = true;
+      },
+    };
+    streaming.isConnecting = true;
+    const pending = new Promise((resolve, reject) => {
+      streaming.pendingResolve = resolve;
+      streaming.pendingReject = reject;
+    });
+
+    await streaming.disconnect({ commit });
+    await assert.rejects(pending, /Realtime connection cancelled/);
+    assert.equal(closed, true);
+    assert.equal(streaming.pendingReject, null);
+  }
+
+  // Fast-path commit:false while a disconnect is already in flight also rejects pending connect.
+  const streaming = new GeminiLiveStreaming();
+  let releaseFinalize;
+  streaming.ws = { readyState: 1, close() {} };
+  streaming.finalizeAndWait = () =>
+    new Promise((resolve) => {
+      releaseFinalize = resolve;
+    });
+  const firstDisconnect = streaming.disconnect({ commit: true });
+  const pending = new Promise((resolve, reject) => {
+    streaming.pendingResolve = resolve;
+    streaming.pendingReject = reject;
+  });
+  streaming.disconnect({ commit: false });
+  await assert.rejects(pending, /Realtime connection cancelled/);
+  releaseFinalize();
+  await firstDisconnect;
+});
+
+test("H1: closeFrameError tags transient close frames with networkCode", () => {
+  const transient1011 = closeFrameError(1011, "Upstream unavailable", { isGateway: true });
+  assert.equal(transient1011.code, "TRANSIENT_CLOSE");
+  assert.equal(transient1011.networkCode, "UPSTREAM_UNAVAILABLE");
+
+  const auth1011 = closeFrameError(1011, "Token expired", { isGateway: true });
+  assert.equal(auth1011.code, "AUTH_EXPIRED");
+  assert.equal(auth1011.networkCode, undefined);
+
+  const drop1006 = closeFrameError(1006, "", { isGateway: true });
+  assert.equal(drop1006.networkCode, "ECONNRESET");
+
+  const restart1012 = closeFrameError(1012, "Service restart", { isGateway: true });
+  assert.equal(restart1012.networkCode, "UPSTREAM_UNAVAILABLE");
+});
+
+test("M1: _awaitTurnEnd skips 800ms meeting silence short-probe on gateway sessions", async () => {
+  const gateway = new GeminiLiveStreaming();
+  gateway.meetingMode = true;
+  gateway._isGatewaySession = true;
+  gateway._consecutiveSilentAudioMs = 1000;
+  gateway._audioStreamEndSentAt = Date.now();
+  gateway._reopenedWithoutPartial = false;
+
+  setTimeout(() => {
+    gateway._resolveTurnEnd();
+  }, 950);
+  const start = Date.now();
+  await gateway._awaitTurnEnd();
+  const settledAt = Date.now() - start;
+  assert.ok(
+    settledAt >= 880,
+    `gateway session should wait past 800ms probe, settled in ${settledAt}ms`
+  );
+
+  // Non-gateway direct meeting session still takes the 800ms short-probe.
+  const direct = new GeminiLiveStreaming();
+  direct.meetingMode = true;
+  direct._isGatewaySession = false;
+  direct._consecutiveSilentAudioMs = 1000;
+  direct._audioStreamEndSentAt = Date.now();
+  const directStart = Date.now();
+  await direct._awaitTurnEnd();
+  const directElapsed = Date.now() - directStart;
+  assert.ok(
+    directElapsed < 1300,
+    `direct meeting session should short-probe at ~800ms, took ${directElapsed}ms`
+  );
+});
+
+test("M2: meeting mic uses 0.008 RMS reopen threshold while dictation uses 0.012", () => {
+  // ~0.0095 RMS PCM16 frame: above meeting mic (0.008) but below dictation (0.012).
+  const midFrame = makeSinePcm16(16000, 500, 50, 440);
+  const rms = computePcm16Rms(midFrame);
+  assert.ok(rms > 0.008 && rms < 0.012, `expected RMS between 0.008 and 0.012, got ${rms}`);
+
+  const makeConnected = ({ meetingMode, streamLabel }) => {
+    const s = new GeminiLiveStreaming();
+    s.ws = { readyState: 1, send() {} };
+    s.isConnected = true;
+    s.meetingMode = meetingMode;
+    s.streamLabel = streamLabel;
+    s._turnEnded = true;
+    return s;
+  };
+
+  const meetingMic = makeConnected({ meetingMode: true, streamLabel: "mic" });
+  meetingMic.sendAudio(midFrame, 1000);
+  assert.equal(meetingMic._turnEnded, false, "meeting mic should reopen at 0.0095 RMS");
+
+  const dictation = makeConnected({ meetingMode: false, streamLabel: null });
+  dictation.sendAudio(midFrame, 1000);
+  assert.equal(dictation._turnEnded, true, "dictation should stay closed at 0.0095 RMS");
+});
+
+test("L12: connect 1011 retry updates currentModel and preserves targetLanguage/omitLanguage; rotation updates gatewayUrl and websocketUrl", async () => {
+  const retryClient = new GeminiLiveStreaming();
+  const openCalls = [];
+  retryClient._openSocket = async (opts) => {
+    openCalls.push(opts);
+    if (openCalls.length === 1) {
+      throw Object.assign(new Error("transient"), {
+        code: "TRANSIENT_CLOSE",
+        networkCode: "UPSTREAM_UNAVAILABLE",
+      });
+    }
+  };
+
+  await retryClient.connect({
+    mode: "openwhispr",
+    token: "tok_1234567890123456",
+    gatewayUrl: "wss://old.openwhispr.com/v1/gemini/live",
+    resolvedModel: "gemini-3.5-transcribe-live",
+    targetLanguage: "es",
+    omitLanguage: false,
+    refreshToken: async () => ({
+      token: "tok_refreshed_123456",
+      gatewayUrl: "wss://new.openwhispr.com/v1/gemini/live",
+      model: "MAI-Transcribe-2-Streaming",
+    }),
+  });
+
+  assert.equal(openCalls.length, 2);
+  assert.equal(retryClient.currentModel, "MAI-Transcribe-2-Streaming");
+  assert.equal(openCalls[1].gatewayUrl, "wss://new.openwhispr.com/v1/gemini/live");
+  assert.equal(openCalls[1].websocketUrl, "wss://new.openwhispr.com/v1/gemini/live");
+  assert.equal(openCalls[1].targetLanguage, "es");
+  assert.equal(openCalls[1].omitLanguage, false);
+
+  const rotateClient = new GeminiLiveStreaming();
+  const connectCalls = [];
+  rotateClient.connect = async (opts) => {
+    connectCalls.push(opts);
+  };
+  rotateClient._connectOptions = {
+    mode: "openwhispr",
+    token: "tok_old_123456789012",
+    gatewayUrl: "wss://old.openwhispr.com/v1/gemini/live",
+    websocketUrl: "wss://old.openwhispr.com/v1/gemini/live",
+    targetLanguage: "de",
+    omitLanguage: false,
+    refreshToken: async () => ({
+      token: "tok_rot_123456789012",
+      gatewayUrl: "wss://rotated.openwhispr.com/v1/gemini/live",
+      model: "MAI-Transcribe-2-Streaming",
+      targetLanguage: "fr",
+      omitLanguage: true,
+    }),
+  };
+  await rotateClient._rotateBeforeSessionCap();
+  assert.equal(connectCalls.length, 1);
+  assert.equal(connectCalls[0].gatewayUrl, "wss://rotated.openwhispr.com/v1/gemini/live");
+  assert.equal(connectCalls[0].websocketUrl, "wss://rotated.openwhispr.com/v1/gemini/live");
+  assert.equal(connectCalls[0].resolvedModel, "MAI-Transcribe-2-Streaming");
+  assert.equal(connectCalls[0].targetLanguage, "fr");
+  assert.equal(connectCalls[0].omitLanguage, true);
 });

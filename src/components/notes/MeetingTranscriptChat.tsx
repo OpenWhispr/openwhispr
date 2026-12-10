@@ -125,10 +125,12 @@ function PartialBubble({
 function AddContactButton({
   profile,
   onAttachEmail,
+  onOpenChange,
   t,
 }: {
   profile: { id: number; display_name: string };
   onAttachEmail: (profileId: number, email: string | null) => void;
+  onOpenChange?: (open: boolean) => void;
   t: (key: string, opts?: Record<string, unknown>) => string;
 }) {
   const [open, setOpen] = useState(false);
@@ -136,20 +138,20 @@ function AddContactButton({
 
   const canSave = isLikelyEmail(draft);
 
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next);
+    onOpenChange?.(next);
+    if (!next) setDraft("");
+  };
+
   const submit = () => {
     if (!canSave) return;
     onAttachEmail(profile.id, draft.trim().toLowerCase());
-    setOpen(false);
+    handleOpenChange(false);
   };
 
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) setDraft("");
-      }}
-    >
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -176,7 +178,7 @@ function AddContactButton({
               e.preventDefault();
               submit();
             } else if (e.key === "Escape") {
-              setOpen(false);
+              handleOpenChange(false);
             }
           }}
           placeholder={t("notes.speaker.emailPlaceholder")}
@@ -191,7 +193,7 @@ function AddContactButton({
         <div className="flex justify-end gap-1 mt-2">
           <button
             type="button"
-            onClick={() => setOpen(false)}
+            onClick={() => handleOpenChange(false)}
             className="px-2 py-1 rounded-md text-[11px] text-primary/50 hover:text-primary hover:bg-text-primary/5 active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
           >
             {t("notes.speaker.cancel")}
@@ -231,7 +233,9 @@ function SpeakerLabel({
   isRecording,
   canSplit,
   onOpenSplit,
+  onOpenChange,
   onMap,
+  onRenameRosterEntry,
   onAssignSegment,
   onMergeSpeakers,
   onConfirm,
@@ -254,12 +258,19 @@ function SpeakerLabel({
   isRecording?: boolean;
   canSplit?: boolean;
   onOpenSplit?: () => void;
+  onOpenChange?: (open: boolean) => void;
   onMap?: (
     speakerId: string,
     name: string,
     email?: string | null,
     profileId?: number,
     recorderName?: string
+  ) => void;
+  onRenameRosterEntry?: (
+    entry: MeetingSpeakerRosterEntry,
+    name: string,
+    email?: string | null,
+    profileId?: number
   ) => void;
   onAssignSegment?: (
     segmentId: string,
@@ -273,6 +284,10 @@ function SpeakerLabel({
   t: (key: string, opts?: Record<string, unknown>) => string;
 }) {
   const [open, setOpen] = useState(false);
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next);
+    onOpenChange?.(next);
+  };
   const speakerState =
     segment.speakerLocked || isTranscriptSpeakerLocked(segment)
       ? "locked"
@@ -301,7 +316,7 @@ function SpeakerLabel({
           turnCount: clusterTurnCount,
           onSelectSingle: (name: string, email?: string | null, profileId?: number) => {
             onAssignSegment(segment.id, name, email, profileId);
-            setOpen(false);
+            handleOpenChange(false);
           },
         }
       : undefined;
@@ -315,14 +330,19 @@ function SpeakerLabel({
     : undefined;
 
   const handleSelectClusterName = (name: string, email?: string | null, profileId?: number) => {
+    if (onRenameRosterEntry && rosterEntry && rosterEntry.speakerIds.length > 1) {
+      onRenameRosterEntry(rosterEntry, name, email, profileId);
+      handleOpenChange(false);
+      return;
+    }
     if (!speakerId && onAssignSegment) {
       onAssignSegment(segment.id, name, email, profileId);
-      setOpen(false);
+      handleOpenChange(false);
       return;
     }
     if (segment.recorderName) onMap?.(speakerId, name, email, profileId, segment.recorderName);
     else onMap?.(speakerId, name, email, profileId);
-    setOpen(false);
+    handleOpenChange(false);
   };
 
   if (hasSuggestion) {
@@ -331,7 +351,7 @@ function SpeakerLabel({
       : segment.suggestedName!;
     return (
       <span className="inline-flex items-center gap-0.5 mb-0.5 rounded-md border border-dashed border-amber-solid/45 bg-amber-surface/40 ps-1.5 pe-0.5 py-0.5">
-        <Popover open={open} onOpenChange={setOpen}>
+        <Popover open={open} onOpenChange={handleOpenChange}>
           <PopoverTrigger asChild>
             <button
               type="button"
@@ -358,11 +378,11 @@ function SpeakerLabel({
                     segment.suggestedProfileId!,
                     segment.recorderName
                   );
-                  setOpen(false);
+                  handleOpenChange(false);
                 },
                 onDismiss: () => {
                   onDismiss?.(speakerId);
-                  setOpen(false);
+                  handleOpenChange(false);
                 },
               }}
               scopeControl={scopeControl}
@@ -371,14 +391,14 @@ function SpeakerLabel({
                 onMergeSpeakers
                   ? (target) => {
                       onMergeSpeakers(speakerId, target);
-                      setOpen(false);
+                      handleOpenChange(false);
                     }
                   : undefined
               }
               onRequestSplit={
                 canSplit && onOpenSplit
                   ? () => {
-                      setOpen(false);
+                      handleOpenChange(false);
                       onOpenSplit();
                     }
                   : undefined
@@ -433,7 +453,7 @@ function SpeakerLabel({
   const isUnmapped = !resolvedName && !segment.speakerName;
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <button
           className={cn(
@@ -460,14 +480,14 @@ function SpeakerLabel({
             onMergeSpeakers
               ? (target) => {
                   onMergeSpeakers(speakerId, target);
-                  setOpen(false);
+                  handleOpenChange(false);
                 }
               : undefined
           }
           onRequestSplit={
             canSplit && onOpenSplit
               ? () => {
-                  setOpen(false);
+                  handleOpenChange(false);
                   onOpenSplit();
                 }
               : undefined
@@ -611,7 +631,6 @@ interface SegmentRowProps {
     profileId?: number
   ) => void;
   onMergeSpeakers?: (sourceSpeakerId: string, target: SpeakerMergeTarget) => void;
-  onMergeRosterEntry?: (entry: MeetingSpeakerRosterEntry, target: SpeakerMergeTarget) => void;
   onSplitSegment?: (
     segmentId: string,
     splitIndex: number,
@@ -620,6 +639,9 @@ interface SegmentRowProps {
       speakerName: string;
       source?: "mic" | "system";
       isMapped?: boolean;
+      suggestedName?: string;
+      suggestedProfileId?: number;
+      recorderName?: string;
     }
   ) => void;
   onConfirmSuggestion?: (
@@ -661,7 +683,6 @@ const SegmentRow = memo(function SegmentRow({
   onRenameRosterEntry,
   onAssignSegment,
   onMergeSpeakers,
-  onMergeRosterEntry,
   onSplitSegment,
   onConfirmSuggestion,
   onDismissSuggestion,
@@ -670,6 +691,9 @@ const SegmentRow = memo(function SegmentRow({
   t,
 }: SegmentRowProps) {
   const [splitOpen, setSplitOpen] = useState(false);
+  const [speakerMenuOpen, setSpeakerMenuOpen] = useState(false);
+  const [contactOpen, setContactOpen] = useState(false);
+  const keepLabelVisible = splitOpen || speakerMenuOpen || contactOpen;
   const hasSpeaker = !!segment.speaker;
   const isOriginallyYou = segment.speaker === "you";
   const isSystemSpeaker = hasSpeaker && !selfSide;
@@ -711,7 +735,9 @@ const SegmentRow = memo(function SegmentRow({
             "inline-flex items-center gap-0.5 mb-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-medium outline-none cursor-pointer",
             "text-secondary/75 hover:text-primary hover:bg-text-primary/5 active:scale-[0.98]",
             "transition-opacity duration-150 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-focus",
-            splitOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+            keepLabelVisible
+              ? "opacity-100"
+              : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
           )}
           title={t("notes.speaker.splitTurnAction")}
         >
@@ -736,6 +762,12 @@ const SegmentRow = memo(function SegmentRow({
     </Popover>
   );
 
+  const effectiveClusterTurnCount =
+    onRenameRosterEntry && rosterEntry && rosterEntry.speakerIds.length > 1
+      ? rosterEntry.turnCount
+      : hasSpeaker
+        ? clusterTurnCount
+        : 1;
   const canLabelUnassignedSystem =
     !hasSpeaker && segment.source === "system" && !isRecording && Boolean(onAssignSegment);
   const labelElement =
@@ -752,13 +784,15 @@ const SegmentRow = memo(function SegmentRow({
           isOriginallyYou={isOriginallyYou}
           recorderLabel={segment.recorderName || recorderLabel}
           self={self}
-          clusterTurnCount={hasSpeaker ? clusterTurnCount : 1}
+          clusterTurnCount={effectiveClusterTurnCount}
           rosterEntry={rosterEntry}
           rosterEntries={rosterEntries}
           isRecording={isRecording}
           canSplit={canSplit}
           onOpenSplit={() => setSplitOpen(true)}
+          onOpenChange={setSpeakerMenuOpen}
           onMap={onMapSpeaker}
+          onRenameRosterEntry={onRenameRosterEntry}
           onAssignSegment={onAssignSegment}
           onMergeSpeakers={hasSpeaker ? onMergeSpeakers : undefined}
           onConfirm={onConfirmSuggestion}
@@ -769,6 +803,7 @@ const SegmentRow = memo(function SegmentRow({
           <AddContactButton
             profile={{ id: matchedProfile.id, display_name: matchedProfile.display_name }}
             onAttachEmail={onAttachSpeakerEmail!}
+            onOpenChange={setContactOpen}
             t={t}
           />
         )}
@@ -801,8 +836,10 @@ const SegmentRow = memo(function SegmentRow({
       {labelElement && sameSpeaker && (
         <div
           className={cn(
-            "grid grid-rows-[0fr] opacity-0 pointer-events-none transition-[grid-template-rows,opacity] duration-150 ease-out",
-            "group-hover:grid-rows-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto"
+            "grid transition-[grid-template-rows,opacity] duration-150 ease-out",
+            keepLabelVisible
+              ? "grid-rows-[1fr] opacity-100 pointer-events-auto"
+              : "grid-rows-[0fr] opacity-0 pointer-events-none group-hover:grid-rows-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-rows-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto"
           )}
         >
           <div className="overflow-hidden">{labelElement}</div>
@@ -887,6 +924,9 @@ interface MeetingTranscriptChatProps {
       speakerName: string;
       source?: "mic" | "system";
       isMapped?: boolean;
+      suggestedName?: string;
+      suggestedProfileId?: number;
+      recorderName?: string;
     }
   ) => void;
   onConfirmSuggestion?: (
@@ -1240,6 +1280,7 @@ export function MeetingTranscriptChat({
                     rosterEntries={roster.entries}
                     isRecording={Boolean(isRecording || isDiarizing)}
                     onMapSpeaker={onMapSpeaker}
+                    onRenameRosterEntry={onRenameRosterEntry}
                     onAssignSegment={onAssignSegment}
                     onMergeSpeakers={onMergeSpeakers}
                     onSplitSegment={onSplitSegment}

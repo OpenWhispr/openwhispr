@@ -31,6 +31,8 @@ const PHASE_KERNELS = [buildLinearPhaseKernel(16), buildLinearPhaseKernel(17)];
 function createDownsample24kTo16kState() {
   return {
     prev: new Int16Array(DOWNSAMPLE_HISTORY),
+    remainder: new Int16Array(2),
+    remainderLength: 0,
     initialized: false,
   };
 }
@@ -49,24 +51,52 @@ function toInt16Samples(pcmBuffer) {
 }
 
 function downsample24kTo16k(pcmBuffer, state = null) {
-  const inputLength = pcmBuffer.length >> 1;
-  const outputLength = Math.floor(inputLength / 1.5);
-  const output = new Int16Array(outputLength);
-  if (inputLength === 0) {
-    return Buffer.from(output.buffer);
+  const rawInput = toInt16Samples(pcmBuffer);
+  if (rawInput.length === 0) {
+    return Buffer.alloc(0);
   }
 
-  const input = toInt16Samples(pcmBuffer);
-
+  let input = rawInput;
   let prev = null;
-  const firstSample = input[0];
+  let consumed = rawInput.length;
+  let outputLength;
+
   if (state) {
+    const remLen = state.remainderLength || 0;
+    if (remLen > 0 && state.remainder) {
+      input = new Int16Array(remLen + rawInput.length);
+      input.set(state.remainder.subarray(0, remLen), 0);
+      input.set(rawInput, remLen);
+    }
+
     if (!state.initialized) {
-      state.prev.fill(firstSample);
+      state.prev.fill(input[0]);
       state.initialized = true;
     }
     prev = state.prev;
+
+    const groups = Math.floor(input.length / 3);
+    consumed = groups * 3;
+    const rem = input.length - consumed;
+    if (!state.remainder) state.remainder = new Int16Array(2);
+    for (let r = 0; r < rem; r += 1) {
+      state.remainder[r] = input[consumed + r];
+    }
+    state.remainderLength = rem;
+
+    if (groups === 0) {
+      return Buffer.alloc(0);
+    }
+    outputLength = groups * 2;
+  } else {
+    outputLength = Math.floor(rawInput.length / 1.5);
+    if (outputLength === 0) {
+      return Buffer.alloc(0);
+    }
   }
+
+  const output = new Int16Array(outputLength);
+  const firstSample = input[0];
 
   for (let i = 0; i < outputLength; i += 1) {
     const phase = i & 1;
@@ -89,11 +119,11 @@ function downsample24kTo16k(pcmBuffer, state = null) {
   }
 
   if (prev) {
-    if (inputLength >= DOWNSAMPLE_HISTORY) {
-      prev.set(input.subarray(inputLength - DOWNSAMPLE_HISTORY, inputLength), 0);
+    if (consumed >= DOWNSAMPLE_HISTORY) {
+      prev.set(input.subarray(consumed - DOWNSAMPLE_HISTORY, consumed), 0);
     } else {
-      prev.copyWithin(0, inputLength);
-      prev.set(input, DOWNSAMPLE_HISTORY - inputLength);
+      prev.copyWithin(0, consumed);
+      prev.set(input.subarray(0, consumed), DOWNSAMPLE_HISTORY - consumed);
     }
   }
 

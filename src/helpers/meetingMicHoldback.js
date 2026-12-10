@@ -203,7 +203,11 @@ const partitionOverlappingPendingMicFinals = ({
   const removed = [];
   for (const candidate of pending) {
     const suppression = candidate.micSuppression || null;
-    const hasBleedFlags = !!(suppression?.likelyRenderBleed || suppression?.hasBleedEvidence);
+    const hasBleedFlags = !!(
+      suppression?.likelyRenderBleed ||
+      suppression?.hasBleedEvidence ||
+      suppression?.reason === "render_bleed"
+    );
     const isDoubleTalk = suppression?.reason === "double_talk";
     const isUnflaggedSystemHoldback =
       !hasBleedFlags && !isDoubleTalk && !!suppression?.systemSpeaking;

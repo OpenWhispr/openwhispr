@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight, GitFork, Loader2, Pencil, Trash2, Users } from "../icons";
 import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "../ui/BidiInterpolatedText";
@@ -40,34 +40,79 @@ export function VoiceProfilesSection() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [mergeOpenId, setMergeOpenId] = useState<number | null>(null);
   const [confirmMerge, setConfirmMerge] = useState<PendingMergeConfirmation | null>(null);
+  const loadGenRef = useRef(0);
 
-  const loadProfiles = useCallback(async () => {
-    const fetchProfiles = window.electronAPI?.getSpeakerProfiles;
-    if (!fetchProfiles) {
-      setProfiles([]);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const list = await fetchProfiles();
-      const sorted = [...(list || [])].sort((a, b) =>
-        b.sample_count !== a.sample_count
-          ? b.sample_count - a.sample_count
-          : a.display_name.localeCompare(b.display_name)
-      );
-      setProfiles(sorted);
-    } catch {
-      setError(t("settings.meeting.voiceProfiles.loadError"));
-    } finally {
-      setLoading(false);
-    }
-  }, [t]);
+  const loadProfiles = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const requestGen = ++loadGenRef.current;
+      const fetchProfiles = window.electronAPI?.getSpeakerProfiles;
+      if (!fetchProfiles) {
+        if (loadGenRef.current === requestGen) {
+          setProfiles([]);
+          setLoading(false);
+        }
+        return;
+      }
+      if (!options?.silent) {
+        setLoading(true);
+      }
+      setError(null);
+      try {
+        const list = await fetchProfiles();
+        if (loadGenRef.current !== requestGen) return;
+        const sorted = [...(list || [])].sort((a, b) =>
+          b.sample_count !== a.sample_count
+            ? b.sample_count - a.sample_count
+            : a.display_name.localeCompare(b.display_name)
+        );
+        setProfiles(sorted);
+      } catch {
+        if (loadGenRef.current !== requestGen) return;
+        setError(t("settings.meeting.voiceProfiles.loadError"));
+      } finally {
+        if (loadGenRef.current === requestGen) {
+          setLoading(false);
+        }
+      }
+    },
+    [t]
+  );
 
   useEffect(() => {
     void loadProfiles();
+    return () => {
+      loadGenRef.current += 1;
+    };
   }, [loadProfiles]);
+
+  useEffect(() => {
+    const unsubscribe = window.electronAPI?.onDatabaseAccountScopeChanged?.(() => {
+      setEditingId(null);
+      setEditName("");
+      setEditEmail("");
+      setConfirmDeleteId(null);
+      setMergeOpenId(null);
+      setConfirmMerge(null);
+      setBusyId(null);
+      setError(null);
+      void loadProfiles();
+    });
+    return () => {
+      unsubscribe?.();
+    };
+  }, [loadProfiles]);
+
+  useEffect(() => {
+    if (confirmDeleteId === null && confirmMerge === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      setConfirmDeleteId(null);
+      setConfirmMerge(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmDeleteId, confirmMerge]);
 
   const startEdit = (profile: StoredSpeakerProfile) => {
     setConfirmDeleteId(null);
@@ -98,7 +143,7 @@ export function VoiceProfilesSection() {
       : null;
 
   const handleSaveEdit = async (profileId: number) => {
-    if (!canSaveEdit || !window.electronAPI?.renameSpeakerProfile) return;
+    if (busyId !== null || !canSaveEdit || !window.electronAPI?.renameSpeakerProfile) return;
     setBusyId(profileId);
     setError(null);
     try {
@@ -112,7 +157,7 @@ export function VoiceProfilesSection() {
         return;
       }
       cancelEdit();
-      await loadProfiles();
+      await loadProfiles({ silent: true });
     } catch {
       setError(t("settings.meeting.voiceProfiles.actionError"));
     } finally {
@@ -121,7 +166,7 @@ export function VoiceProfilesSection() {
   };
 
   const handleMerge = async (sourceId: number, targetId: number) => {
-    if (!window.electronAPI?.mergeSpeakerProfiles) return;
+    if (busyId !== null || !window.electronAPI?.mergeSpeakerProfiles) return;
     setMergeOpenId(null);
     setConfirmMerge(null);
     setBusyId(sourceId);
@@ -132,7 +177,7 @@ export function VoiceProfilesSection() {
         setError(result?.error || t("settings.meeting.voiceProfiles.actionError"));
         return;
       }
-      await loadProfiles();
+      await loadProfiles({ silent: true });
     } catch {
       setError(t("settings.meeting.voiceProfiles.actionError"));
     } finally {
@@ -141,7 +186,7 @@ export function VoiceProfilesSection() {
   };
 
   const handleDelete = async (profileId: number) => {
-    if (!window.electronAPI?.deleteSpeakerProfile) return;
+    if (busyId !== null || !window.electronAPI?.deleteSpeakerProfile) return;
     setBusyId(profileId);
     setError(null);
     try {
@@ -158,6 +203,8 @@ export function VoiceProfilesSection() {
       setBusyId(null);
     }
   };
+
+  const anyBusy = busyId !== null;
 
   return (
     <SettingsPanel className="overflow-hidden">
@@ -187,7 +234,11 @@ export function VoiceProfilesSection() {
             </p>
           </div>
           <span className="text-secondary group-hover:text-primary transition-colors shrink-0">
-            {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            {expanded ? (
+              <ChevronDown size={14} />
+            ) : (
+              <ChevronRight size={14} className="rtl:rotate-180" />
+            )}
           </span>
         </button>
       </SettingsPanelRow>
@@ -242,7 +293,12 @@ export function VoiceProfilesSection() {
                             value={editName}
                             onChange={(e) => setEditName(e.target.value)}
                             onKeyDown={(e) => {
-                              if (e.key === "Enter" && canSaveEdit && !emailCollisionProfile) {
+                              if (
+                                e.key === "Enter" &&
+                                !anyBusy &&
+                                canSaveEdit &&
+                                !emailCollisionProfile
+                              ) {
                                 e.preventDefault();
                                 void handleSaveEdit(profile.id);
                               } else if (e.key === "Escape") {
@@ -251,7 +307,7 @@ export function VoiceProfilesSection() {
                             }}
                             placeholder={t("settings.meeting.voiceProfiles.namePlaceholder")}
                             aria-label={t("settings.meeting.voiceProfiles.namePlaceholder")}
-                            disabled={isBusy}
+                            disabled={anyBusy}
                             autoFocus
                             className="h-7 px-2.5 py-1 text-xs rounded-md"
                           />
@@ -261,7 +317,12 @@ export function VoiceProfilesSection() {
                             value={editEmail}
                             onChange={(e) => setEditEmail(e.target.value)}
                             onKeyDown={(e) => {
-                              if (e.key === "Enter" && canSaveEdit && !emailCollisionProfile) {
+                              if (
+                                e.key === "Enter" &&
+                                !anyBusy &&
+                                canSaveEdit &&
+                                !emailCollisionProfile
+                              ) {
                                 e.preventDefault();
                                 void handleSaveEdit(profile.id);
                               } else if (e.key === "Escape") {
@@ -271,7 +332,7 @@ export function VoiceProfilesSection() {
                             placeholder={t("settings.meeting.voiceProfiles.emailPlaceholder")}
                             aria-label={t("settings.meeting.voiceProfiles.emailPlaceholder")}
                             aria-invalid={!editEmailValid || undefined}
-                            disabled={isBusy}
+                            disabled={anyBusy}
                             className="h-7 px-2.5 py-1 text-xs rounded-md"
                           />
                         </div>
@@ -293,7 +354,7 @@ export function VoiceProfilesSection() {
                           <button
                             type="button"
                             onClick={cancelEdit}
-                            disabled={isBusy}
+                            disabled={anyBusy}
                             className="px-2 py-1 rounded-md text-[11px] font-medium text-secondary hover:text-primary hover:bg-state-hover active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus disabled:text-secondary/40 disabled:pointer-events-none"
                           >
                             {t("notes.speaker.cancel")}
@@ -301,7 +362,7 @@ export function VoiceProfilesSection() {
                           <button
                             type="button"
                             onClick={() => void handleSaveEdit(profile.id)}
-                            disabled={!canSaveEdit || isBusy}
+                            disabled={!canSaveEdit || anyBusy}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium bg-brand-solid text-on-solid hover:bg-brand-solid/90 active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus disabled:bg-surface-secondary disabled:text-secondary/45 disabled:pointer-events-none"
                           >
                             {isBusy && <Loader2 size={10} className="animate-spin" />}
@@ -357,7 +418,15 @@ export function VoiceProfilesSection() {
                       {isBusy ? (
                         <Loader2 size={13} className="animate-spin text-secondary shrink-0" />
                       ) : isConfirmingMerge && confirmMerge ? (
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div
+                          className="flex items-center gap-1.5 shrink-0"
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                              e.stopPropagation();
+                              setConfirmMerge(null);
+                            }
+                          }}
+                        >
                           <span className="text-[11px] text-secondary truncate max-w-40">
                             <BidiInterpolatedText
                               text={t("settings.meeting.voiceProfiles.confirmMergePrompt", {
@@ -369,34 +438,46 @@ export function VoiceProfilesSection() {
                           </span>
                           <button
                             type="button"
+                            disabled={anyBusy}
                             onClick={() => setConfirmMerge(null)}
-                            className="px-2 py-0.5 rounded-md text-[11px] text-secondary hover:text-primary hover:bg-state-hover active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+                            className="px-2 py-0.5 rounded-md text-[11px] text-secondary hover:text-primary hover:bg-state-hover active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus disabled:opacity-40 disabled:pointer-events-none"
                           >
                             {t("notes.speaker.cancel")}
                           </button>
                           <button
                             type="button"
+                            disabled={anyBusy}
                             onClick={() =>
                               void handleMerge(confirmMerge.sourceId, confirmMerge.targetId)
                             }
-                            className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-brand-solid text-on-solid hover:bg-brand-solid/90 active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+                            className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-brand-solid text-on-solid hover:bg-brand-solid/90 active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus disabled:opacity-40 disabled:pointer-events-none"
                           >
                             {t("settings.meeting.voiceProfiles.confirmMerge")}
                           </button>
                         </div>
                       ) : isConfirmingDelete ? (
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div
+                          className="flex items-center gap-1 shrink-0"
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                              e.stopPropagation();
+                              setConfirmDeleteId(null);
+                            }
+                          }}
+                        >
                           <button
                             type="button"
+                            disabled={anyBusy}
                             onClick={() => setConfirmDeleteId(null)}
-                            className="px-2 py-0.5 rounded-md text-[11px] text-secondary hover:text-primary hover:bg-state-hover active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+                            className="px-2 py-0.5 rounded-md text-[11px] text-secondary hover:text-primary hover:bg-state-hover active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus disabled:opacity-40 disabled:pointer-events-none"
                           >
                             {t("notes.speaker.cancel")}
                           </button>
                           <button
                             type="button"
+                            disabled={anyBusy}
                             onClick={() => void handleDelete(profile.id)}
-                            className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-red-solid text-on-solid hover:bg-red-solid/90 active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+                            className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-red-solid text-on-solid hover:bg-red-solid/90 active:scale-[0.98] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus disabled:opacity-40 disabled:pointer-events-none"
                           >
                             {t("settings.meeting.voiceProfiles.confirmDelete")}
                           </button>
@@ -405,19 +486,21 @@ export function VoiceProfilesSection() {
                         <div className="flex items-center gap-0.5 shrink-0">
                           <button
                             type="button"
+                            disabled={anyBusy}
                             onClick={() => startEdit(profile)}
                             aria-label={t("settings.meeting.voiceProfiles.editAria", {
                               name: profile.display_name,
                             })}
                             title={t("settings.meeting.voiceProfiles.editTooltip")}
-                            className="p-1.5 rounded-md text-secondary hover:text-primary hover:bg-state-hover active:scale-95 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+                            className="p-1.5 rounded-md text-secondary hover:text-primary hover:bg-state-hover active:scale-95 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus disabled:opacity-40 disabled:pointer-events-none"
                           >
                             <Pencil size={12} />
                           </button>
                           {otherProfiles.length > 0 && (
                             <Popover
-                              open={mergeOpenId === profile.id}
+                              open={!anyBusy && mergeOpenId === profile.id}
                               onOpenChange={(next) => {
+                                if (anyBusy) return;
                                 if (next) {
                                   setConfirmDeleteId(null);
                                   setConfirmMerge(null);
@@ -428,11 +511,12 @@ export function VoiceProfilesSection() {
                               <PopoverTrigger asChild>
                                 <button
                                   type="button"
+                                  disabled={anyBusy}
                                   aria-label={t("settings.meeting.voiceProfiles.mergeAria", {
                                     name: profile.display_name,
                                   })}
                                   title={t("settings.meeting.voiceProfiles.mergeTooltip")}
-                                  className="p-1.5 rounded-md text-secondary hover:text-primary hover:bg-state-hover active:scale-95 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+                                  className="p-1.5 rounded-md text-secondary hover:text-primary hover:bg-state-hover active:scale-95 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus disabled:opacity-40 disabled:pointer-events-none"
                                 >
                                   <GitFork size={12} />
                                 </button>
@@ -452,6 +536,7 @@ export function VoiceProfilesSection() {
                                     <button
                                       type="button"
                                       key={target.id}
+                                      disabled={anyBusy}
                                       onClick={() => {
                                         setMergeOpenId(null);
                                         setConfirmMerge({
@@ -460,7 +545,7 @@ export function VoiceProfilesSection() {
                                           targetName: target.display_name,
                                         });
                                       }}
-                                      className="flex items-center gap-2 w-full px-2 py-1.5 rounded-md text-xs text-primary/80 hover:bg-state-hover hover:text-primary active:scale-[0.99] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+                                      className="flex items-center gap-2 w-full px-2 py-1.5 rounded-md text-xs text-primary/80 hover:bg-state-hover hover:text-primary active:scale-[0.99] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus disabled:opacity-40 disabled:pointer-events-none"
                                     >
                                       <span dir="auto" className="truncate flex-1 text-start">
                                         {target.display_name}
@@ -476,6 +561,7 @@ export function VoiceProfilesSection() {
                           )}
                           <button
                             type="button"
+                            disabled={anyBusy}
                             onClick={() => {
                               cancelEdit();
                               setMergeOpenId(null);
@@ -486,7 +572,7 @@ export function VoiceProfilesSection() {
                               name: profile.display_name,
                             })}
                             title={t("settings.meeting.voiceProfiles.deleteTooltip")}
-                            className="p-1.5 rounded-md text-secondary hover:text-red hover:bg-red-surface/60 active:scale-95 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+                            className="p-1.5 rounded-md text-secondary hover:text-red hover:bg-red-surface/60 active:scale-95 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus disabled:opacity-40 disabled:pointer-events-none"
                           >
                             <Trash2 size={12} />
                           </button>

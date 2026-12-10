@@ -38,6 +38,7 @@ const { ANALYTICS_HISTORY_BACKFILL_VERSION } = require("./analytics");
 const { PARAKEET_UNSUPPORTED_OS_CODE } = require("./parakeetCapability");
 const { getModelType, isCohereModelType, isSherpaLocalProvider } = require("./parakeetModelInfo");
 const { resolveMeetingLocalModel } = require("./meetingTranscriptionRouting");
+const { bufferToFloat32 } = require("./speakerEmbeddings");
 const { broadcastToWindows } = require("./windowBroadcast");
 const { isFromWindow } = require("./ipcSender");
 const { openExternalUrl } = require("./externalUrlOpener");
@@ -1141,6 +1142,7 @@ class IPCHandlers {
     // Diarization session id → { noteId, ceiling }: speaker ids a stopped session's
     // diarization may still write to its note (see _resolveMeetingSpeakerIndexBase).
     this._diarizationSpeakerReservations = new Map();
+    this._diarizationClusterDurationsByNote = new Map();
     this.whisperVadSettings = {
       dictationSileroEnabled: false,
       noteRecordingSileroEnabled: true,
@@ -1962,6 +1964,9 @@ class IPCHandlers {
     // stale one, since start keeps a config it finds. Start resolves its own.
     liveSpeakerIdentifier.setEnabled(enabled);
     this._applyLiveSpeakerLimit();
+    if (!enabled && typeof this._discardMeetingDiarizationSpools === "function") {
+      this._discardMeetingDiarizationSpools();
+    }
     if (enabled && typeof this._ensureLiveSpeakerIdentificationRunning === "function") {
       void this._ensureLiveSpeakerIdentificationRunning();
     }
@@ -6721,7 +6726,10 @@ class IPCHandlers {
             capSpeakerClustersByVoice,
           } = require("./diarizationPolicy");
           const { PCM16_MONO_16K_BYTES_PER_SECOND } = require("./transcriptionTimeout");
-          const wavPath = path.join(getSafeTempDir(), `ow-diarize-${Date.now()}.wav`);
+          const wavPath = path.join(
+            getSafeTempDir(),
+            `ow-diarize-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.wav`
+          );
 
           try {
             await convertToWav(filePath, wavPath, { sampleRate: 16000, channels: 1 });
@@ -11688,7 +11696,6 @@ class IPCHandlers {
     let meetingRemoteConnectInProgress = false;
     let meetingTranscriptionPrepareInProgress = false;
     let meetingTranscriptionPreparePromise = null;
-    let meetingPrepareAbortController = null;
     let meetingPreparedIdleTimer = null;
     const MEETING_PREPARED_IDLE_TIMEOUT_MS = 30_000;
     const clearMeetingPreparedIdleTimer = () => {
@@ -12107,6 +12114,7 @@ class IPCHandlers {
       }
       meetingDiarizationStartedAt = null;
       meetingMicDiarizationStartedAt = null;
+      if (typeof meetingDiarizationOpenFailed !== "undefined") meetingDiarizationOpenFailed = false;
       meetingMicDiarizationOpenFailed = false;
       meetingSystemAudioHeard = false;
       meetingSystemAudioHandover.reset();
@@ -12161,17 +12169,14 @@ class IPCHandlers {
       streaming.onFinalTranscript = (text, timestamp, endTimestamp = null, finalOptions = null) => {
         const segments = streaming.completedSegments;
         const rawSegment = segments.length > 0 ? segments[segments.length - 1] : text;
-        const activeGuard =
-          this?._meetingHallucinationGuard ??
-          (typeof meetingHallucinationGuard !== "undefined" ? meetingHallucinationGuard : null);
-        const filterDecision = activeGuard
-          ? activeGuard.evaluateFinal(rawSegment, {
+        const filterDecision = this?._meetingHallucinationGuard
+          ? this._meetingHallucinationGuard.evaluateFinal(rawSegment, {
               source,
               startMs: timestamp,
               endMs: endTimestamp,
+              timestampIsSpeechStart,
               avgLogprob: finalOptions?.avgLogprob,
               languages: fragmentFilterLanguages(meetingConnectionOptions),
-              dictionaryTerms: meetingConnectionOptions?.keyterms,
             })
           : { action: "keep", text: rawSegment };
         if (filterDecision.action === "drop") {
@@ -12523,13 +12528,27 @@ class IPCHandlers {
         ) {
           meetingReconnectCount = 0;
           meetingReconnectedAt = 0;
+          this._meetingReconnectFollowUpCount = 0;
         }
         if (!_followUp) {
+          this._meetingReconnectFollowUpCount = 0;
           if (meetingReconnectCount >= MAX_MEETING_RECONNECTS) {
             debugLogger.error("Meeting reconnect limit reached", { count: meetingReconnectCount });
             return false;
           }
           meetingReconnectCount++;
+        } else {
+          const followUps = (this._meetingReconnectFollowUpCount || 0) + 1;
+          this._meetingReconnectFollowUpCount = followUps;
+          if (followUps > 1) {
+            if (meetingReconnectCount >= MAX_MEETING_RECONNECTS) {
+              debugLogger.error("Meeting reconnect limit reached", {
+                count: meetingReconnectCount,
+              });
+              return false;
+            }
+            meetingReconnectCount++;
+          }
         }
 
         const oldMic = this._meetingMicStreaming;
@@ -13064,6 +13083,7 @@ class IPCHandlers {
       this._meetingMicStreaming = null;
       this._meetingSystemStreaming = null;
       meetingConnectionKey = null;
+      meetingPreparedSessionId = null;
       await Promise.all(
         previousStreams
           .filter((stream) => stream?.isConnected)
@@ -13307,6 +13327,7 @@ class IPCHandlers {
     const fs = require("fs");
     let meetingDiarizationStream = null;
     let meetingDiarizationStartedAt = null;
+    let meetingDiarizationOpenFailed = false;
     // Parallel raw mic capture so an in-person session (no audible system
     // audio) can be diarized; dropped as soon as the session proves to be a call.
     let meetingMicDiarizationStream = null;
@@ -13344,6 +13365,7 @@ class IPCHandlers {
     let meetingLocalTranscribePromise = null;
     let decodingSystemAudioStart = null;
     let meetingPendingMicChunks = [];
+    let meetingPendingAnalysisMicChunks = [];
     let meetingPendingMicFinals = [];
     let meetingPendingMicFinalTimer = null;
     let meetingAecEnabled = false;
@@ -13439,6 +13461,7 @@ class IPCHandlers {
           meetingOneOnOneAttendee.email,
           buffer
         );
+        this.broadcastUpdatedProfileNotes?.();
         liveSpeakerIdentifier.mapSpeaker(
           speakerId,
           profile.id,
@@ -13631,7 +13654,11 @@ class IPCHandlers {
     };
 
     const flushPendingMeetingMicChunks = (force = false) => {
-      if (!meetingPendingMicChunks.length) {
+      const analysisQueue =
+        typeof meetingPendingAnalysisMicChunks !== "undefined"
+          ? meetingPendingAnalysisMicChunks
+          : null;
+      if (!meetingPendingMicChunks.length && !analysisQueue?.length) {
         return;
       }
 
@@ -13650,7 +13677,7 @@ class IPCHandlers {
         // recorded at that time. The detector still correlates it against the
         // latest system audio it holds, not the audio of its own moment.
         const capturedAt = next.capturedAt ?? null;
-        const holdMs = force ? 0 : next.analysisOnly || needsAlignment ? strategyHoldMs : 0;
+        const holdMs = force ? 0 : needsAlignment ? strategyHoldMs : 0;
         if (holdMs && now - (next.holdAt ?? next.queuedAt) < holdMs) {
           break;
         }
@@ -13660,9 +13687,6 @@ class IPCHandlers {
           continue;
         }
         const analysis = meetingEchoLeakDetector.analyzeMicChunk(next.buffer, capturedAt ?? now);
-        if (next.analysisOnly) {
-          continue;
-        }
         if (analysis?.shouldMute && !meetingAecEnabled) {
           if (!meetingLocalMode) {
             dispatchMeetingAudioBuffer(Buffer.alloc(next.buffer.length), "mic", false, capturedAt);
@@ -13671,6 +13695,18 @@ class IPCHandlers {
         }
 
         dispatchMeetingAudioBuffer(next.buffer, "mic", false, capturedAt, next.queuedAt);
+      }
+
+      if (analysisQueue) {
+        const analysisHoldMs = force ? 0 : strategyHoldMs;
+        while (analysisQueue.length > 0) {
+          const next = analysisQueue[0];
+          if (analysisHoldMs && now - (next.holdAt ?? next.queuedAt) < analysisHoldMs) {
+            break;
+          }
+          analysisQueue.shift();
+          meetingEchoLeakDetector.analyzeMicChunk(next.buffer, next.capturedAt ?? now);
+        }
       }
     };
 
@@ -13733,6 +13769,7 @@ class IPCHandlers {
       }
 
       meetingLiveSpeakerActive = false;
+      this._meetingLiveSpeakerClock = null;
       // Kept: the stop path decodes the last local chunks after this, and only main can
       // label them. Session capture and reset clear the list.
       meetingLiveSpeakerState = await liveSpeakerIdentifier.stop();
@@ -13758,6 +13795,8 @@ class IPCHandlers {
       meetingLiveSpeakerState = null;
       // Anchored on the first system chunk instead, in sendMeetingAudio.
       meetingLiveSpeakerStartedAt = null;
+      this._meetingLiveSpeakerClock =
+        typeof createMeetingCaptureClock === "function" ? createMeetingCaptureClock() : null;
       const started = await liveSpeakerIdentifier
         .start(
           (identification) => {
@@ -13777,7 +13816,7 @@ class IPCHandlers {
               identification.displayName ??
               (isInitialAttendee ? meetingOneOnOneAttendee.displayName : null);
 
-            const clock = meetingClockByPcm.get(meetingDiarizationStream);
+            const clock = this._meetingLiveSpeakerClock;
             const captureStart = clock?.firstSampleAt ?? meetingLiveSpeakerStartedAt;
             let startTime;
             let endTime;
@@ -13873,6 +13912,7 @@ class IPCHandlers {
         }, 30_000);
       } else {
         meetingLiveSpeakerStartedAt = null;
+        this._meetingLiveSpeakerClock = null;
       }
 
       return started;
@@ -14009,16 +14049,12 @@ class IPCHandlers {
 
         if (result?.success && result.text?.trim()) {
           const rawLocalText = result.text.trim();
-          const activeLocalGuard =
-            this?._meetingHallucinationGuard ??
-            (typeof meetingHallucinationGuard !== "undefined" ? meetingHallucinationGuard : null);
-          const localDecision = activeLocalGuard
-            ? activeLocalGuard.evaluateFinal(rawLocalText, {
+          const localDecision = this?._meetingHallucinationGuard
+            ? this._meetingHallucinationGuard.evaluateFinal(rawLocalText, {
                 source,
                 startMs: chunk.startAt,
                 endMs: chunk.endAt,
                 languages: fragmentFilterLanguages(meetingConnectionOptions),
-                dictionaryTerms: meetingConnectionOptions?.keyterms,
               })
             : { action: "keep", text: rawLocalText };
           if (localDecision.action === "drop") {
@@ -14206,10 +14242,60 @@ class IPCHandlers {
 
     const dropMeetingMicDiarizationCapture = () => {
       if (meetingMicDiarizationStream) {
+        if (typeof meetingClockByPcm !== "undefined") {
+          meetingClockByPcm.delete(meetingMicDiarizationStream);
+        }
         void discardMeetingPcm(meetingMicDiarizationStream);
         meetingMicDiarizationStream = null;
       }
       meetingMicDiarizationStartedAt = null;
+    };
+
+    const discardMeetingDiarizationSpools = () => {
+      if (meetingDiarizationStream) {
+        meetingClockByPcm.delete(meetingDiarizationStream);
+        void discardMeetingPcm(meetingDiarizationStream);
+        meetingDiarizationStream = null;
+      }
+      meetingDiarizationStartedAt = null;
+      meetingDiarizationOpenFailed = false;
+      dropMeetingMicDiarizationCapture();
+      meetingMicDiarizationOpenFailed = false;
+    };
+    this._discardMeetingDiarizationSpools = discardMeetingDiarizationSpools;
+
+    const cleanupMeetingSpoolSync = (stream) => {
+      if (!stream) return;
+      const pcmPath = stream.path;
+      meetingClockByPcm.delete(stream);
+      try {
+        if (typeof stream.fd === "number") {
+          const fd = stream.fd;
+          stream.fd = null;
+          fs.closeSync(fd);
+        }
+      } catch (_) {}
+      try {
+        stream.destroy();
+      } catch (_) {}
+      if (pcmPath) {
+        try {
+          fs.unlinkSync(pcmPath);
+        } catch (_) {}
+      }
+    };
+
+    this.cleanupActiveDiarizationSpoolsSync = () => {
+      const systemStream = meetingDiarizationStream;
+      const micStream = meetingMicDiarizationStream;
+      meetingDiarizationStream = null;
+      meetingMicDiarizationStream = null;
+      meetingDiarizationStartedAt = null;
+      meetingMicDiarizationStartedAt = null;
+      meetingDiarizationOpenFailed = false;
+      meetingMicDiarizationOpenFailed = false;
+      cleanupMeetingSpoolSync(systemStream);
+      cleanupMeetingSpoolSync(micStream);
     };
 
     const resetMeetingLocalState = () => {
@@ -14229,6 +14315,7 @@ class IPCHandlers {
       meetingLiveSpeakerTarget = null;
       meetingLiveSpeakerState = null;
       meetingLiveSpeakerStartedAt = null;
+      this._meetingLiveSpeakerClock = null;
       meetingOneOnOneAttendee = null;
       meetingOneOnOneProfileBound = false;
       meetingOneOnOneConfirmedTurns = 0;
@@ -14239,11 +14326,20 @@ class IPCHandlers {
       meetingLocalMode = false;
       meetingLocalBuffers = { mic: [], system: [] };
       if (meetingDiarizationStream) {
+        if (typeof meetingClockByPcm !== "undefined") {
+          meetingClockByPcm.delete(meetingDiarizationStream);
+        }
         void discardMeetingPcm(meetingDiarizationStream);
         meetingDiarizationStream = null;
       }
       meetingDiarizationStartedAt = null;
+      if (typeof meetingDiarizationOpenFailed !== "undefined") {
+        meetingDiarizationOpenFailed = false;
+      }
       dropMeetingMicDiarizationCapture();
+      if (typeof meetingMicDiarizationOpenFailed !== "undefined") {
+        meetingMicDiarizationOpenFailed = false;
+      }
       meetingSystemAudioHeard = false;
       meetingSystemAudioHandover.reset();
       meetingSustainedSystemAudio.reset();
@@ -14261,6 +14357,9 @@ class IPCHandlers {
       meetingSelfHostedConfig?.abort.abort();
       meetingSelfHostedConfig = null;
       meetingPendingMicChunks = [];
+      if (typeof meetingPendingAnalysisMicChunks !== "undefined") {
+        meetingPendingAnalysisMicChunks = [];
+      }
       meetingSystemChunkReceivedAt = null;
       resetPendingMicFinals();
       meetingAecEnabled = false;
@@ -14439,7 +14538,11 @@ class IPCHandlers {
       meetingMicStatsLogCount = 0;
       meetingLiveSpeakerTarget = null;
       meetingLiveSpeakerStartedAt = null;
+      this._meetingLiveSpeakerClock = null;
       meetingPendingMicChunks = [];
+      if (typeof meetingPendingAnalysisMicChunks !== "undefined") {
+        meetingPendingAnalysisMicChunks = [];
+      }
       meetingSystemChunkReceivedAt = null;
       resetPendingMicFinals();
       meetingAecEnabled = false;
@@ -14449,6 +14552,7 @@ class IPCHandlers {
       meetingFatalErrorSent = false;
       meetingReconnectCount = 0;
       meetingReconnectedAt = 0;
+      this._meetingReconnectFollowUpCount = 0;
       meetingConnectionOptions = null;
       meetingConnectionWin = null;
       meetingConnectionKey = null;
@@ -14890,63 +14994,103 @@ class IPCHandlers {
 
     // Pre-warm: fetch tokens + connect WebSockets before user hits record
     const prepareMeetingTranscription = async (event, options = {}, signal) => {
-      const startingKey = getMeetingConnectionKey(options);
-      options = await resolveEnterpriseMeetingOptions(event, options);
-      if (meetingTranscriptionPrepareInProgress || meetingTranscriptionStartInProgress) {
-        debugLogger.debug("Meeting transcription prepare already in progress, ignoring");
+      const isRecordingOrStarting = () =>
+        meetingStartedAt != null ||
+        Boolean(meetingLocalTimer) ||
+        meetingTranscriptionStartInProgress;
+
+      if (isRecordingOrStarting() || meetingTranscriptionPrepareInProgress) {
+        debugLogger.debug(
+          "Meeting transcription prepare already in progress or recording active, ignoring"
+        );
         return { success: false, error: "Operation in progress" };
       }
 
-      if (!ALLOWED_MEETING_PROVIDERS.has(options.provider)) {
-        return { success: false, error: `Unsupported provider: ${options.provider}` };
-      }
-
-      if (options.provider === "local") {
-        const lease = await acquireLocalMeetingLease(options);
-        if (lease) this._localModelPolicy.release(lease);
-        return { success: true };
-      }
-
-      if (options.provider === "self-hosted") {
-        try {
-          await authorizeSelfHostedMeeting(options);
-        } catch (error) {
-          return toPolicyFailure(error);
-        }
-        return { success: true };
-      }
-
-      const { mode: systemAudioMode } = await getMeetingSystemAudioPlan();
-      const requestedConnectionKey = getMeetingConnectionKey(options);
-      const explicitSessionId =
-        typeof options.sessionId === "string" && options.sessionId.length > 0
-          ? options.sessionId
-          : null;
-      const prepareSessionId =
-        explicitSessionId || (isCloudMeteredMeeting(options) ? crypto.randomUUID() : null);
-      assertMeetingCredential(options, startingKey);
-
-      if (
-        isMeetingStreamingConnected(systemAudioMode) &&
-        meetingConnectionKey === requestedConnectionKey &&
-        (!isCloudMeteredMeeting(options) ||
-          (Boolean(meetingPreparedSessionId) &&
-            (!explicitSessionId || meetingPreparedSessionId === explicitSessionId)))
-      ) {
-        debugLogger.debug("Meeting transcription already prepared (warm connections)");
-        return { success: true, alreadyPrepared: true };
-      }
-
+      const prepareGeneration = (this._meetingPrepareGeneration || 0) + 1;
+      this._meetingPrepareGeneration = prepareGeneration;
+      const cancelController =
+        typeof AbortController === "function"
+          ? new AbortController()
+          : {
+              signal: { aborted: false },
+              abort() {
+                this.signal.aborted = true;
+              },
+            };
+      this._meetingPrepareAbortController = cancelController;
       meetingTranscriptionPrepareInProgress = true;
-      const cancelController = new AbortController();
-      meetingPrepareAbortController = cancelController;
-      meetingTranscriptionPreparePromise = (async () => {
-        const timeoutController = new AbortController();
-        const timeoutHandle = setTimeout(() => {
-          timeoutController.abort(new Error("Prepare timed out"));
-        }, 15000);
-        timeoutHandle.unref?.();
+
+      const isStalePrepare = () =>
+        prepareGeneration !== this._meetingPrepareGeneration ||
+        cancelController.signal.aborted ||
+        signal?.aborted ||
+        isRecordingOrStarting();
+
+      const preparePromise = (async () => {
+        let timeoutHandle = null;
         try {
+          const startingKey = getMeetingConnectionKey(options);
+          options = await resolveEnterpriseMeetingOptions(event, options);
+          if (isStalePrepare()) {
+            return { success: false, error: "Prepare cancelled" };
+          }
+
+          if (!ALLOWED_MEETING_PROVIDERS.has(options.provider)) {
+            return { success: false, error: `Unsupported provider: ${options.provider}` };
+          }
+
+          if (options.provider === "local") {
+            const lease = await acquireLocalMeetingLease(options);
+            if (lease) this._localModelPolicy.release(lease);
+            if (isStalePrepare()) {
+              return { success: false, error: "Prepare cancelled" };
+            }
+            return { success: true };
+          }
+
+          if (options.provider === "self-hosted") {
+            try {
+              await authorizeSelfHostedMeeting(options);
+            } catch (error) {
+              return toPolicyFailure(error);
+            }
+            if (isStalePrepare()) {
+              return { success: false, error: "Prepare cancelled" };
+            }
+            return { success: true };
+          }
+
+          const { mode: systemAudioMode } = await getMeetingSystemAudioPlan();
+          if (isStalePrepare()) {
+            return { success: false, error: "Prepare cancelled" };
+          }
+
+          const requestedConnectionKey = getMeetingConnectionKey(options);
+          const explicitSessionId =
+            typeof options.sessionId === "string" && options.sessionId.length > 0
+              ? options.sessionId
+              : null;
+          const prepareSessionId =
+            explicitSessionId || (isCloudMeteredMeeting(options) ? crypto.randomUUID() : null);
+          assertMeetingCredential(options, startingKey);
+
+          if (
+            isMeetingStreamingConnected(systemAudioMode) &&
+            meetingConnectionKey === requestedConnectionKey &&
+            (!isCloudMeteredMeeting(options) ||
+              (Boolean(meetingPreparedSessionId) &&
+                (!explicitSessionId || meetingPreparedSessionId === explicitSessionId)))
+          ) {
+            debugLogger.debug("Meeting transcription already prepared (warm connections)");
+            return { success: true, alreadyPrepared: true };
+          }
+
+          const timeoutController = new AbortController();
+          timeoutHandle = setTimeout(() => {
+            timeoutController.abort(new Error("Prepare timed out"));
+          }, 15000);
+          timeoutHandle.unref?.();
+
           await connectRealtimeStreaming(
             event,
             prepareSessionId ? { ...options, sessionId: prepareSessionId } : options,
@@ -14955,6 +15099,12 @@ class IPCHandlers {
             ),
             startingKey
           );
+          if (isStalePrepare()) {
+            if (!isRecordingOrStarting()) {
+              await disconnectMeetingStreaming({ commit: false });
+            }
+            return { success: false, error: "Prepare cancelled" };
+          }
           meetingPreparedSessionId = prepareSessionId;
           clearMeetingPreparedIdleTimer();
           meetingPreparedIdleTimer = setTimeout(() => {
@@ -14975,16 +15125,21 @@ class IPCHandlers {
           debugLogger.error("Meeting transcription prepare error", { error: error.message });
           return toPolicyFailure(error);
         } finally {
-          clearTimeout(timeoutHandle);
-          if (meetingPrepareAbortController === cancelController) {
-            meetingPrepareAbortController = null;
+          if (timeoutHandle) clearTimeout(timeoutHandle);
+          if (this._meetingPrepareAbortController === cancelController) {
+            this._meetingPrepareAbortController = null;
           }
-          meetingTranscriptionPrepareInProgress = false;
-          meetingTranscriptionPreparePromise = null;
+          if (meetingTranscriptionPreparePromise === preparePromise) {
+            meetingTranscriptionPreparePromise = null;
+          }
+          if (prepareGeneration === this._meetingPrepareGeneration) {
+            meetingTranscriptionPrepareInProgress = false;
+          }
         }
       })();
 
-      return meetingTranscriptionPreparePromise;
+      meetingTranscriptionPreparePromise = preparePromise;
+      return preparePromise;
     };
     handleAudioFeature("meeting-transcription-prepare", "meeting", prepareMeetingTranscription);
 
@@ -14992,19 +15147,23 @@ class IPCHandlers {
       if (meetingStartedAt != null || meetingLocalTimer || meetingTranscriptionStartInProgress) {
         return { success: false, reason: "recording-active" };
       }
+      const cancelGeneration = (this._meetingPrepareGeneration || 0) + 1;
+      this._meetingPrepareGeneration = cancelGeneration;
       clearMeetingPreparedIdleTimer();
       const inFlightPrepare = meetingTranscriptionPreparePromise;
-      meetingPrepareAbortController?.abort(new Error("Prepare cancelled"));
-      meetingPrepareAbortController = null;
+      this._meetingPrepareAbortController?.abort(new Error("Prepare cancelled"));
+      this._meetingPrepareAbortController = null;
       meetingTranscriptionPrepareInProgress = false;
       meetingTranscriptionPreparePromise = null;
       if (inFlightPrepare) {
         await inFlightPrepare.catch(() => {});
       }
       if (
+        cancelGeneration === this._meetingPrepareGeneration &&
         meetingStartedAt == null &&
         !meetingLocalTimer &&
         !meetingTranscriptionStartInProgress &&
+        !meetingTranscriptionPrepareInProgress &&
         (this._meetingMicStreaming || this._meetingSystemStreaming)
       ) {
         await disconnectMeetingStreaming({ commit: false });
@@ -15131,10 +15290,30 @@ class IPCHandlers {
         const requestedConnectionKey = getMeetingConnectionKey(options);
         assertMeetingCredential(options, startingKey);
         meetingEchoLeakDetector.reset();
-        this._meetingHallucinationGuard?.reset({
-          languages: fragmentFilterLanguages(options),
-          dictionaryTerms: options.keyterms,
-        });
+        const resetMeetingHallucinationGuard = () => {
+          if (!this._meetingHallucinationGuard) return;
+          const resolveDictionaryTerms = () => {
+            if (Array.isArray(options.keyterms) && options.keyterms.length > 0) {
+              return options.keyterms;
+            }
+            const tiers =
+              typeof this._getDictionaryTiers === "function" ? this._getDictionaryTiers() : [];
+            const [personal = [], space = [], workspace = []] = Array.isArray(tiers) ? tiers : [];
+            const attendeeNames =
+              options.noteId &&
+              typeof this._getNoteNonSelfParticipants === "function" &&
+              typeof extractAttendeeNames === "function"
+                ? extractAttendeeNames(this._getNoteNonSelfParticipants(options.noteId))
+                : [];
+            const merged = [...personal, ...attendeeNames, ...space, ...workspace].filter(Boolean);
+            return merged.length > 0 ? merged : undefined;
+          };
+          this._meetingHallucinationGuard.reset({
+            languages: fragmentFilterLanguages(options),
+            dictionaryTerms: resolveDictionaryTerms(),
+          });
+        };
+        resetMeetingHallucinationGuard();
         meetingOneOnOneAttendee = resolveOneOnOneAttendeeForNote(options.noteId);
         meetingOneOnOneProfileBound = false;
         meetingOneOnOneConfirmedTurns = 0;
@@ -15199,6 +15378,7 @@ class IPCHandlers {
           // The reset clears the options and window this start already chose.
           meetingConnectionOptions = options;
           meetingConnectionWin = BrowserWindow.fromWebContents(event.sender);
+          resetMeetingHallucinationGuard();
           meetingLocalMode = true;
           meetingLocalProvider = isSelfHostedMeeting
             ? "self-hosted"
@@ -15359,16 +15539,29 @@ class IPCHandlers {
           // loopback helper can take seconds to hand over its first buffer, and
           // a stale anchor shifts every label earlier by that gap.
           meetingLiveSpeakerStartedAt ??= chunkCapturedAt;
+          if (!this._meetingLiveSpeakerClock && typeof createMeetingCaptureClock === "function") {
+            this._meetingLiveSpeakerClock = createMeetingCaptureClock();
+          }
+          if (Number.isFinite(chunkCapturedAt)) {
+            this._meetingLiveSpeakerClock?.append(outboundBuffer, chunkCapturedAt);
+          }
           void liveSpeakerIdentifier.feedAudio(outboundBuffer);
         }
 
-        if (!meetingDiarizationStream && meetingDiarizationStartedAt == null) {
+        if (
+          !meetingDiarizationStream &&
+          meetingDiarizationStartedAt == null &&
+          (typeof meetingDiarizationOpenFailed === "undefined" || !meetingDiarizationOpenFailed)
+        ) {
           if (
             (typeof resolveDiarizationEnabled !== "function" || resolveDiarizationEnabled()) &&
             (!this.diarizationManager || this.diarizationManager.isAvailable())
           ) {
-            meetingDiarizationStartedAt = chunkCapturedAt;
-            meetingDiarizationStream = openMeetingPcm("system");
+            const opened = openMeetingPcm("system");
+            if (opened) {
+              meetingDiarizationStartedAt = chunkCapturedAt;
+              meetingDiarizationStream = opened;
+            }
           }
         }
         writeMeetingPcm(meetingDiarizationStream, outboundBuffer, chunkCapturedAt);
@@ -15436,13 +15629,14 @@ class IPCHandlers {
             now - meetingSystemChunkReceivedAt < MEETING_MIC_REFERENCE_RECENT_MS
           ) {
             dispatchMeetingAudioBuffer(outboundBuffer, "mic", false, capturedAt, now);
-            meetingPendingMicChunks.push({
-              buffer: outboundBuffer,
-              queuedAt: now,
-              capturedAt,
-              holdAt,
-              analysisOnly: true,
-            });
+            if (typeof meetingPendingAnalysisMicChunks !== "undefined") {
+              meetingPendingAnalysisMicChunks.push({
+                buffer: outboundBuffer,
+                queuedAt: now,
+                capturedAt,
+                holdAt,
+              });
+            }
             flushPendingMeetingMicChunks();
           } else {
             const analysis = meetingEchoLeakDetector.analyzeMicChunk(
@@ -15498,6 +15692,9 @@ class IPCHandlers {
         return stream;
       } catch (error) {
         if (source === "mic") meetingMicDiarizationOpenFailed = true;
+        else if (typeof meetingDiarizationOpenFailed !== "undefined") {
+          meetingDiarizationOpenFailed = true;
+        }
         warn(error);
         return null;
       }
@@ -15505,6 +15702,7 @@ class IPCHandlers {
 
     const writeMeetingPcm = (stream, buffer, capturedAt) => {
       if (!stream || stream.destroyed || stream.writableEnded) return;
+      if (typeof resolveDiarizationEnabled === "function" && !resolveDiarizationEnabled()) return;
       if (Number.isFinite(capturedAt)) {
         if (!meetingClockByPcm.has(stream)) {
           meetingClockByPcm.set(stream, createMeetingCaptureClock());
@@ -20049,15 +20247,6 @@ class IPCHandlers {
       return this.databaseManager.getSpeakerMappings(noteId);
     });
 
-    const broadcastUpdatedProfileNotes = () => {
-      const updatedIds = this.databaseManager._lastUpdatedProfileNoteIds || [];
-      this.databaseManager._lastUpdatedProfileNoteIds = [];
-      for (const noteId of updatedIds) {
-        const updated = this.databaseManager.getNote?.(noteId);
-        if (updated) broadcastToWindows("note-updated", updated);
-      }
-    };
-
     ipcMain.handle(
       "set-speaker-mapping",
       async (_event, noteId, speakerId, displayName, email, profileId) => {
@@ -20071,7 +20260,13 @@ class IPCHandlers {
           : null;
         const speakerEmbeddingBuffer =
           noteSpeakerEmbedding?.embedding ||
-          (liveSpeakerEmbedding ? Buffer.from(liveSpeakerEmbedding.buffer) : null);
+          (liveSpeakerEmbedding
+            ? Buffer.from(
+                liveSpeakerEmbedding.buffer,
+                liveSpeakerEmbedding.byteOffset,
+                liveSpeakerEmbedding.byteLength
+              )
+            : null);
 
         let resolvedProfileId = profileId ?? null;
         if (speakerEmbeddingBuffer) {
@@ -20083,7 +20278,7 @@ class IPCHandlers {
             { allowOutlierOverride: true }
           );
           resolvedProfileId = profile.id;
-          broadcastUpdatedProfileNotes();
+          this.broadcastUpdatedProfileNotes();
           this._retroactiveMapping(profile);
         } else {
           const profile = this.databaseManager.linkSpeakerProfile(
@@ -20093,7 +20288,7 @@ class IPCHandlers {
           );
           if (profile) {
             resolvedProfileId = profile.id;
-            broadcastUpdatedProfileNotes();
+            this.broadcastUpdatedProfileNotes();
           }
         }
 
@@ -20126,7 +20321,7 @@ class IPCHandlers {
     ipcMain.handle("attach-speaker-email", async (_event, profileId, email) => {
       try {
         const profile = this.databaseManager.attachEmailToProfile(profileId, email);
-        broadcastUpdatedProfileNotes();
+        this.broadcastUpdatedProfileNotes();
         this._retroactiveMapping(profile);
         return { success: true, profile: serializeSpeakerProfile(profile) };
       } catch (error) {
@@ -20157,7 +20352,7 @@ class IPCHandlers {
             targetDisplayName,
             targetProfileId
           );
-          broadcastUpdatedProfileNotes();
+          this.broadcastUpdatedProfileNotes();
           if (result.profile) {
             this._retroactiveMapping(result.profile);
           }
@@ -20185,7 +20380,7 @@ class IPCHandlers {
     ipcMain.handle("rename-speaker-profile", async (_event, profileId, displayName, email) => {
       try {
         const profile = this.databaseManager.renameSpeakerProfile(profileId, displayName, email);
-        broadcastUpdatedProfileNotes();
+        this.broadcastUpdatedProfileNotes();
         if (email !== undefined) {
           this._retroactiveMapping(profile);
         }
@@ -20202,7 +20397,7 @@ class IPCHandlers {
           targetProfileId,
           sourceProfileId
         );
-        broadcastUpdatedProfileNotes();
+        this.broadcastUpdatedProfileNotes();
         this._retroactiveMapping(profile);
         return { success: true, profile: serializeSpeakerProfile(profile) };
       } catch (error) {
@@ -20217,9 +20412,29 @@ class IPCHandlers {
         buffers[speakerId] = Buffer.from(new Float32Array(arr).buffer);
       }
       this.databaseManager.saveNoteSpeakerEmbeddings(noteId, buffers);
-      this._tryAutoLabelOneOnOne(noteId);
+      const clusterDurations = this._diarizationClusterDurationsByNote?.get(noteId) ?? null;
+      this._diarizationClusterDurationsByNote?.delete(noteId);
+      this._tryAutoLabelOneOnOne(noteId, clusterDurations);
       return { success: true };
     });
+  }
+
+  broadcastUpdatedProfileNotes() {
+    const updatedIds =
+      typeof this.databaseManager?.takeLastUpdatedProfileNoteIds === "function"
+        ? this.databaseManager.takeLastUpdatedProfileNoteIds()
+        : (() => {
+            const ids = this.databaseManager?._lastUpdatedProfileNoteIds || [];
+            if (this.databaseManager) this.databaseManager._lastUpdatedProfileNoteIds = [];
+            return ids;
+          })();
+    for (const noteId of updatedIds) {
+      const updated = this.databaseManager.getNote?.(noteId);
+      if (updated) {
+        broadcastToWindows("note-updated", updated);
+        if (!updated.deleted_at) this._asyncMirrorWrite?.(updated);
+      }
+    }
   }
 
   _retroactiveMapping(profile) {
@@ -20242,11 +20457,8 @@ class IPCHandlers {
           for (const emb of embeddings) {
             if (mappedSpeakers.has(emb.speaker_id)) continue;
 
-            const speakerEmb = new Float32Array(
-              emb.embedding.buffer,
-              emb.embedding.byteOffset,
-              emb.embedding.byteLength / 4
-            );
+            const speakerEmb = bufferToFloat32(emb.embedding);
+            if (!speakerEmb) continue;
             // The speaker is this profile's person only if no other profile is
             // as close a match.
             const match = matchVoiceToProfile(speakerEmb, noteProfileVoices, similarity);
@@ -20283,7 +20495,10 @@ class IPCHandlers {
                       transcript: JSON.stringify(segments),
                     });
                     const updated = this.databaseManager.getNote(noteId);
-                    if (updated) broadcastToWindows("note-updated", updated);
+                    if (updated) {
+                      broadcastToWindows("note-updated", updated);
+                      if (!updated.deleted_at) this._asyncMirrorWrite?.(updated);
+                    }
                   }
                 } catch (_) {}
               }
@@ -20302,14 +20517,13 @@ class IPCHandlers {
   _speakerProfileVoices(noteId = null, baseVoices = null) {
     const voices =
       baseVoices ||
-      this.databaseManager.getSpeakerProfiles(true).map((profile) => ({
-        profile,
-        voice: new Float32Array(
-          profile.embedding.buffer,
-          profile.embedding.byteOffset,
-          profile.embedding.byteLength / 4
-        ),
-      }));
+      this.databaseManager
+        .getSpeakerProfiles(true)
+        .map((profile) => {
+          const voice = bufferToFloat32(profile.embedding);
+          return voice ? { profile, voice } : null;
+        })
+        .filter(Boolean);
     if (noteId == null) return voices;
     let attendeeEmails = null;
     try {
@@ -20330,7 +20544,23 @@ class IPCHandlers {
     });
   }
 
-  _tryAutoLabelOneOnOne(noteId) {
+  _countSpokenWords(text) {
+    const trimmed = String(text || "").trim();
+    if (!trimmed) return 0;
+    if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
+      if (!this._spokenWordSegmenter) {
+        this._spokenWordSegmenter = new Intl.Segmenter("und", { granularity: "word" });
+      }
+      let count = 0;
+      for (const part of this._spokenWordSegmenter.segment(trimmed)) {
+        if (part.isWordLike) count += 1;
+      }
+      return count;
+    }
+    return trimmed.split(/\s+/).filter(Boolean).length;
+  }
+
+  _tryAutoLabelOneOnOne(noteId, clusterDurations = null) {
     setImmediate(async () => {
       try {
         const note = this.databaseManager.getNote(noteId);
@@ -20381,45 +20611,47 @@ class IPCHandlers {
                 ?.find((p) => (p.email || "").toLowerCase().trim() === attendeeEmail)
             : null;
         if (!enrolled && !hasPriorAttendeeMapping) {
-          const clusterSegments = transcript.filter(
-            (s) => s.source !== "mic" && s.speaker === speakerId
-          );
-          const timedSegments = clusterSegments.filter(
-            (s) => s.endTimestamp != null && s.timestamp != null && s.endTimestamp > s.timestamp
-          );
-          if (timedSegments.length > 0 && timedSegments.length === clusterSegments.length) {
-            let speechSeconds = 0;
-            for (const seg of timedSegments) {
-              const delta = seg.endTimestamp - seg.timestamp;
-              speechSeconds += seg.timestamp > 1e9 ? delta / 1000 : delta;
-            }
-            if (speechSeconds < 10) return;
+          const durationsSource =
+            clusterDurations ?? this._diarizationClusterDurationsByNote?.get(noteId) ?? null;
+          this._diarizationClusterDurationsByNote?.delete(noteId);
+          const recordedClusterSeconds =
+            durationsSource instanceof Map
+              ? durationsSource.get(speakerId)
+              : durationsSource && typeof durationsSource === "object"
+                ? durationsSource[speakerId]
+                : null;
+          if (
+            typeof recordedClusterSeconds === "number" &&
+            Number.isFinite(recordedClusterSeconds)
+          ) {
+            if (recordedClusterSeconds < 10) return;
           } else {
-            const timestamps = clusterSegments
-              .map((s) => s.timestamp)
-              .filter((ts) => typeof ts === "number" && Number.isFinite(ts));
-            const spanSeconds =
-              timestamps.length >= 2
-                ? (() => {
-                    const span = Math.max(...timestamps) - Math.min(...timestamps);
-                    return timestamps[0] > 1e9 ? span / 1000 : span;
-                  })()
-                : 0;
-            const totalWords = clusterSegments.reduce(
-              (sum, seg) =>
-                sum +
-                String(seg.text || "")
-                  .trim()
-                  .split(/\s+/)
-                  .filter(Boolean).length,
-              0
+            const clusterSegments = transcript.filter(
+              (s) => s.source !== "mic" && s.speaker === speakerId
             );
-            if (spanSeconds < 10 && totalWords < 20) return;
+            const timedSegments = clusterSegments.filter(
+              (s) => s.endTimestamp != null && s.timestamp != null && s.endTimestamp > s.timestamp
+            );
+            if (timedSegments.length > 0 && timedSegments.length === clusterSegments.length) {
+              let speechSeconds = 0;
+              for (const seg of timedSegments) {
+                const delta = seg.endTimestamp - seg.timestamp;
+                speechSeconds += seg.timestamp > 1e9 ? delta / 1000 : delta;
+              }
+              if (speechSeconds < 10) return;
+            } else {
+              const totalWords = clusterSegments.reduce(
+                (sum, seg) => sum + this._countSpokenWords(seg.text),
+                0
+              );
+              if (totalWords < 20) return;
+            }
           }
         }
         const profile =
           enrolled ??
           this.databaseManager.upsertSpeakerProfile(displayName, email, unmapped[0].embedding);
+        if (!enrolled) this.broadcastUpdatedProfileNotes();
         this.databaseManager.setSpeakerMapping(noteId, speakerId, profile.id, displayName);
         let changed = false;
         for (const seg of transcript) {
@@ -20437,7 +20669,10 @@ class IPCHandlers {
         if (changed) {
           this.databaseManager.updateNote(noteId, { transcript: JSON.stringify(transcript) });
           const updated = this.databaseManager.getNote(noteId);
-          if (updated) broadcastToWindows("note-updated", updated);
+          if (updated) {
+            broadcastToWindows("note-updated", updated);
+            if (!updated.deleted_at) this._asyncMirrorWrite?.(updated);
+          }
         }
 
         if (!enrolled) this._retroactiveMapping(profile);
@@ -20825,6 +21060,28 @@ class IPCHandlers {
             noteId,
             ceiling: speakerIndexBase + speakerRenumber.size,
           });
+          const clusterSpeechSeconds = new Map();
+          for (const seg of diarizationSegments) {
+            const mappedId = speakerRenumber.get(seg.speaker) || seg.speaker;
+            const duration = Math.max(0, (Number(seg.end) || 0) - (Number(seg.start) || 0));
+            if (duration > 0) {
+              clusterSpeechSeconds.set(
+                mappedId,
+                (clusterSpeechSeconds.get(mappedId) || 0) + duration
+              );
+            }
+          }
+          if (clusterSpeechSeconds.size > 0) {
+            if (!this._diarizationClusterDurationsByNote) {
+              this._diarizationClusterDurationsByNote = new Map();
+            }
+            const existingDurations =
+              this._diarizationClusterDurationsByNote.get(noteId) || new Map();
+            for (const [spkId, secs] of clusterSpeechSeconds.entries()) {
+              existingDurations.set(spkId, (existingDurations.get(spkId) || 0) + secs);
+            }
+            this._diarizationClusterDurationsByNote.set(noteId, existingDurations);
+          }
         }
 
         // Mirrors the mic-mode single-cluster softening in mergeWithTranscript:

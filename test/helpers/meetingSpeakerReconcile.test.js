@@ -1045,3 +1045,100 @@ test("auto-labeling a 1-on-1 calendar invite skips profile enrollment when multi
   assert.deepEqual(upserts, [], "must never fold multiple remote speakers into Ann's voiceprint");
   assert.deepEqual(mappings, []);
 });
+
+test("mergeTranscriptSegments treats explicit null speaker fields as clear and normalizes them to undefined", async () => {
+  const { mergeTranscriptSegments, serializeTranscriptSegments } =
+    await import("../../src/utils/transcriptSpeakerState.ts");
+
+  const existing = [
+    {
+      id: "seg-1",
+      source: "system",
+      timestamp: 50,
+      text: "far from diarized clusters",
+      speaker: "speaker_0",
+      speakerName: "Alice",
+      speakerNameFromUser: true,
+      speakerStatus: "provisional",
+      speakerIsPlaceholder: true,
+      suggestedName: "Alice",
+      suggestedProfileId: 4,
+    },
+    {
+      id: "seg-2",
+      source: "system",
+      timestamp: 55,
+      text: "user locked row",
+      speaker: "speaker_0",
+      speakerName: "Locked Bob",
+      speakerStatus: "locked",
+      speakerLocked: true,
+      speakerLockSource: "user",
+    },
+    {
+      id: "seg-3",
+      source: "system",
+      timestamp: 60,
+      text: "unchanged row with undefined incoming speaker fields",
+      speaker: "speaker_1",
+      speakerName: "Carol",
+      speakerStatus: "confirmed",
+    },
+  ];
+
+  const incoming = [
+    {
+      id: "seg-1",
+      source: "system",
+      timestamp: 50,
+      text: "far from diarized clusters",
+      speaker: null,
+      speakerName: null,
+      speakerStatus: null,
+      speakerIsPlaceholder: false,
+      suggestedName: null,
+      suggestedProfileId: null,
+    },
+    {
+      id: "seg-2",
+      source: "system",
+      timestamp: 55,
+      text: "user locked row",
+      speaker: null,
+      speakerName: null,
+      speakerStatus: null,
+      speakerIsPlaceholder: false,
+    },
+    {
+      id: "seg-3",
+      source: "system",
+      timestamp: 60,
+      text: "unchanged row with undefined incoming speaker fields",
+    },
+  ];
+
+  const merged = mergeTranscriptSegments(existing, incoming);
+
+  assert.equal(merged[0].speaker, undefined);
+  assert.equal(merged[0].speakerName, undefined);
+  assert.equal(merged[0].speakerStatus, undefined);
+  assert.equal(merged[0].speakerIsPlaceholder, false);
+  assert.equal(merged[0].suggestedName, undefined);
+  assert.equal(merged[0].suggestedProfileId, undefined);
+
+  const serialized = JSON.parse(serializeTranscriptSegments([merged[0]]));
+  assert.equal("speaker" in serialized[0], false);
+  assert.equal("speakerName" in serialized[0], false);
+  assert.equal("speakerStatus" in serialized[0], false);
+
+  // User-locked row keeps its locked name while its stale speaker cluster clears.
+  assert.equal(merged[1].speaker, undefined);
+  assert.equal(merged[1].speakerName, "Locked Bob");
+  assert.equal(merged[1].speakerLocked, true);
+  assert.equal(merged[1].speakerStatus, "locked");
+
+  // Undefined incoming fields still inherit from existing.
+  assert.equal(merged[2].speaker, "speaker_1");
+  assert.equal(merged[2].speakerName, "Carol");
+  assert.equal(merged[2].speakerStatus, "confirmed");
+});

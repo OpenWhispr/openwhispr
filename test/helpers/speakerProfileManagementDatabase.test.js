@@ -149,7 +149,8 @@ test("renameSpeakerProfile updates display name, clears email when null, and mer
   assert.equal(merged.display_name, "Sarah Chen (VP)");
   assert.equal(merged.email, "sarah@example.com");
   assert.equal(merged.sample_count, 4);
-  assert.ok(Math.abs(valuesOf(merged)[0] - 0.75 / Math.sqrt(EMBEDDING_DIM)) < 1e-6);
+  // Zero-norm duplicate must not dilute the valid profile's unit embedding.
+  assert.ok(Math.abs(valuesOf(merged)[0] - 1 / Math.sqrt(EMBEDDING_DIM)) < 1e-6);
   assert.equal(mgr.getSpeakerProfiles().length, 1);
   assert.equal(mgr.getSpeakerMappings(noteId)[0].display_name, "Sarah Chen (VP)");
 
@@ -173,7 +174,8 @@ test("mergeSpeakerProfilesById blends embeddings, combines sample counts, and ke
   assert.equal(merged.display_name, "Alex");
   assert.equal(merged.email, "alex@example.com");
   assert.equal(merged.sample_count, 4);
-  assert.ok(Math.abs(valuesOf(merged)[0] - 0.25 / Math.sqrt(EMBEDDING_DIM)) < 1e-6);
+  // Zero-norm winner falls back to valid loser unit vector without diluting norm.
+  assert.ok(Math.abs(valuesOf(merged)[0] - 1 / Math.sqrt(EMBEDDING_DIM)) < 1e-6);
   assert.equal(mgr.getSpeakerProfiles().length, 1);
 
   const mappings = mgr.getSpeakerMappings(noteId);
@@ -259,7 +261,7 @@ test("renameSpeakerProfile and mergeSpeakerProfilesById only rewrite display nam
   const foreignAfterMerge = raw
     .prepare("SELECT profile_id, display_name FROM speaker_mappings WHERE note_id = ?")
     .get(foreignNoteId);
-  assert.equal(foreignAfterMerge.profile_id, merged.id);
+  assert.equal(foreignAfterMerge.profile_id, null);
   assert.equal(foreignAfterMerge.display_name, "Foreign Sarah");
 
   mgr.renameSpeakerProfile(merged.id, "Sarah Updated");
@@ -338,4 +340,197 @@ test("profile rename marks modified notes sync_status='pending' and skips soft-d
     .get(deletedId);
   assert.equal(JSON.parse(deletedRow.transcript)[0].speakerName, "Dana");
   assert.equal(deletedRow.sync_status, "synced");
+});
+
+const customVoice = (values) => Buffer.from(new Float32Array(values).buffer);
+const vecNorm = (arr) => Math.sqrt(arr.reduce((sum, v) => sum + v * v, 0));
+
+test("mergeSpeakerProfilesById unit-normalizes blended embeddings and survives antipodal cancellation", (t) => {
+  const { mgr, raw } = createSpeakerDb(t);
+  const idA = Number(
+    raw
+      .prepare(
+        "INSERT INTO speaker_profiles (display_name, email, embedding, embedding_version, sample_count) VALUES (?, ?, ?, ?, ?)"
+      )
+      .run("Alice", null, customVoice([3, 0, 0, 0]), EMBEDDING_VERSION, 3).lastInsertRowid
+  );
+  const idB = Number(
+    raw
+      .prepare(
+        "INSERT INTO speaker_profiles (display_name, email, embedding, embedding_version, sample_count) VALUES (?, ?, ?, ?, ?)"
+      )
+      .run("Alice B", "alice@example.com", customVoice([0, 4, 0, 0]), EMBEDDING_VERSION, 1)
+      .lastInsertRowid
+  );
+
+  const merged = mgr.mergeSpeakerProfilesById(idA, idB);
+  const vec = valuesOf(merged);
+  assert.ok(Math.abs(vecNorm(vec) - 1) < 1e-5, "merged embedding must be unit norm");
+  // 3:1 weighted blend of [1,0,0,0] and [0,1,0,0] -> normalized [3/sqrt(10), 1/sqrt(10), 0, 0]
+  assert.ok(Math.abs(vec[0] - 3 / Math.sqrt(10)) < 1e-5);
+  assert.ok(Math.abs(vec[1] - 1 / Math.sqrt(10)) < 1e-5);
+
+  // Antipodal merge with equal sample counts keeps winner's unit vector instead of zeroing out.
+  const idC = Number(
+    raw
+      .prepare(
+        "INSERT INTO speaker_profiles (display_name, email, embedding, embedding_version, sample_count) VALUES (?, ?, ?, ?, ?)"
+      )
+      .run("Antipodal", null, customVoice([-vec[0], -vec[1], 0, 0]), EMBEDDING_VERSION, 4)
+      .lastInsertRowid
+  );
+  const afterAntipodal = mgr.mergeSpeakerProfilesById(merged.id, idC);
+  const antiVec = valuesOf(afterAntipodal);
+  assert.ok(Math.abs(vecNorm(antiVec) - 1) < 1e-5);
+  assert.ok(Math.abs(antiVec[0] - vec[0]) < 1e-5);
+});
+
+test("_findSpeakerProfile avoids guessing among multiple distinct-email profiles with the same name", (t) => {
+  const { mgr } = createSpeakerDb(t);
+  const alexA = mgr.upsertSpeakerProfile("Alex", "alex@alpha.com", customVoice([1, 0, 0, 0]));
+  assert.equal(mgr._findSpeakerProfile("Alex", null, null)?.id, alexA.id);
+
+  const alexB = mgr.upsertSpeakerProfile("Alex", "alex@beta.com", customVoice([0, 1, 0, 0]));
+  assert.notEqual(alexA.id, alexB.id);
+  // Ambiguous email-less lookup must return null rather than guessing.
+  assert.equal(mgr._findSpeakerProfile("Alex", null, null), null);
+
+  // An email-less profile with the same name is returned unambiguously.
+  const alexNoEmail = mgr.upsertSpeakerProfile("Alex", null, customVoice([0, 0, 1, 0]));
+  assert.equal(alexNoEmail.email, null);
+  assert.equal(mgr._findSpeakerProfile("Alex", null, null)?.id, alexNoEmail.id);
+});
+
+test("mergeNoteSpeakers normalizes before 50/50 blend and preserves target embedding on unmapped merge", (t) => {
+  const { mgr, raw } = createSpeakerDb(t);
+  const noteId = insertNote(raw, "Unmapped Merge");
+  // Target has norm 10 along X, source has norm 1 along Y; normalized 50/50 blend must be equal weight [0.707, 0.707, 0, 0].
+  mgr.saveNoteSpeakerEmbeddings(noteId, {
+    speaker_0: customVoice([10, 0, 0, 0]),
+    speaker_1: customVoice([0, 1, 0, 0]),
+  });
+
+  const res = mgr.mergeNoteSpeakers(noteId, "speaker_1", "speaker_0", "Jordan", null);
+  assert.equal(res.success, true);
+  assert.ok(res.profileId);
+
+  const profile = mgr.getSpeakerProfiles(true).find((p) => p.id === res.profileId);
+  const vec = valuesOf(profile);
+  const expected = 1 / Math.sqrt(2);
+  assert.ok(Math.abs(vecNorm(vec) - 1) < 1e-5);
+  assert.ok(Math.abs(vec[0] - expected) < 1e-5, `target voice must be preserved, got ${vec[0]}`);
+  assert.ok(
+    Math.abs(vec[1] - expected) < 1e-5,
+    `source voice must be blended equally, got ${vec[1]}`
+  );
+});
+
+test("_updateProfileMappingNames uses pre-update mapping names, cleans unnamed segments, drains takeLastUpdatedProfileNoteIds, and does not leak rolled-back IDs", (t) => {
+  const { mgr, raw } = createSpeakerDb(t);
+  raw.exec("ALTER TABLE notes ADD COLUMN transcript TEXT");
+  raw.exec("ALTER TABLE notes ADD COLUMN deleted_at TEXT");
+  raw.exec("ALTER TABLE notes ADD COLUMN sync_status TEXT DEFAULT 'synced'");
+  raw.exec("ALTER TABLE notes ADD COLUMN updated_at DATETIME");
+
+  const profile = mgr.upsertSpeakerProfile("Alice", "alice@acme.com", customVoice([1, 0, 0, 0]));
+  const noteId = insertNote(raw, "Weekly");
+  const badJsonNoteId = insertNote(raw, "Corrupt Transcript");
+
+  // Mapping had prior nickname "Ali" distinct from profile.display_name "Alice".
+  mgr.setSpeakerMapping(noteId, "speaker_0", profile.id, "Ali");
+  mgr.setSpeakerMapping(badJsonNoteId, "speaker_0", profile.id, "Ali");
+
+  raw.prepare("UPDATE notes SET transcript = ? WHERE id = ?").run(
+    JSON.stringify([
+      {
+        id: "1",
+        source: "system",
+        speaker: "speaker_0",
+        speakerName: "Ali",
+        text: "prior mapping name",
+      },
+      {
+        id: "2",
+        source: "system",
+        speaker: "speaker_0",
+        speakerIsPlaceholder: true,
+        suggestedName: "Someone",
+        suggestedProfileId: 99,
+        speakerStatus: "suggested",
+        text: "unnamed placeholder segment",
+      },
+      { id: "3", source: "system", speaker: "speaker_0", speakerName: "Override", text: "keep" },
+    ]),
+    noteId
+  );
+  raw.prepare("UPDATE notes SET transcript = ? WHERE id = ?").run("{invalid json", badJsonNoteId);
+
+  mgr.renameSpeakerProfile(profile.id, "Alice Smith");
+  assert.deepEqual(mgr.takeLastUpdatedProfileNoteIds(), [noteId]);
+  assert.deepEqual(mgr.takeLastUpdatedProfileNoteIds(), []);
+
+  const segs = JSON.parse(
+    raw.prepare("SELECT transcript FROM notes WHERE id = ?").get(noteId).transcript
+  );
+  assert.equal(segs[0].speakerName, "Alice Smith");
+  assert.equal(segs[1].speakerName, "Alice Smith");
+  assert.equal(segs[1].speakerIsPlaceholder, false);
+  assert.equal("suggestedName" in segs[1], false);
+  assert.equal("suggestedProfileId" in segs[1], false);
+  assert.equal(segs[1].speakerStatus, "confirmed");
+  assert.equal(segs[2].speakerName, "Override");
+
+  // If a rename transaction throws and rolls back, no rolled-back note IDs leak into _lastUpdatedProfileNoteIds.
+  const failingNoteId = insertNote(raw, "Rollback Test");
+  mgr.setSpeakerMapping(failingNoteId, "speaker_0", profile.id, "Alice Smith");
+  raw
+    .prepare("UPDATE notes SET transcript = ? WHERE id = ?")
+    .run(
+      JSON.stringify([
+        { id: "1", source: "system", speaker: "speaker_0", speakerName: "Alice Smith", text: "Hi" },
+      ]),
+      failingNoteId
+    );
+  const origUpdate = mgr._updateProfileMappingNames.bind(mgr);
+  mgr._updateProfileMappingNames = (...args) => {
+    origUpdate(...args);
+    throw new Error("simulated failure after transcript update");
+  };
+  assert.throws(() => mgr.renameSpeakerProfile(profile.id, "Alice Rollback"), /simulated failure/);
+  assert.deepEqual(mgr.takeLastUpdatedProfileNoteIds(), []);
+  // Transaction rolled back cleanly: profile display_name is still "Alice Smith".
+  assert.equal(
+    raw.prepare("SELECT display_name FROM speaker_profiles WHERE id = ?").get(profile.id)
+      .display_name,
+    "Alice Smith"
+  );
+});
+
+test("upsertSpeakerProfile rolls back update atomically if email-collision merge throws", (t) => {
+  const { mgr, raw } = createSpeakerDb(t);
+  const existing = mgr.upsertSpeakerProfile("Alice", null, customVoice([1, 0, 0, 0]));
+  mgr.upsertSpeakerProfile("Alice Work", "alice@acme.com", customVoice([0, 1, 0, 0]));
+
+  mgr._mergeSpeakerProfilesInTx = () => {
+    throw new Error("simulated merge failure");
+  };
+
+  assert.throws(
+    () =>
+      mgr.upsertSpeakerProfile(
+        "Alice Updated",
+        "alice@acme.com",
+        customVoice([0.9, 0.4, 0, 0]),
+        existing.id
+      ),
+    /simulated merge failure/
+  );
+
+  // Update prior to the failing merge must have been rolled back.
+  const after = raw
+    .prepare("SELECT display_name, email, sample_count FROM speaker_profiles WHERE id = ?")
+    .get(existing.id);
+  assert.equal(after.display_name, "Alice");
+  assert.equal(after.email, null);
+  assert.equal(after.sample_count, 1);
 });

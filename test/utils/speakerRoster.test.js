@@ -394,3 +394,157 @@ test("summary sync matches proper names case-sensitively and numbered placeholde
     ["speaker_0"]
   );
 });
+
+test("H14: localized self pronouns stay safe in prose and CJK speaker labels match particles without matching longer numbers", async () => {
+  const { summaryMentionsSpeaker, replaceSpeakerNameInSummary } = await loadRosterUtils();
+
+  // Localized self pronouns never match arbitrary prose, only explicit prefixes/mentions.
+  for (const [pronoun, prose] of [
+    ["Du", "Hast Du das Dokument gesehen?"],
+    ["Vous", "Merci à Vous pour la présentation."],
+    ["Tú", "Creo que Tú tienes razón."],
+    ["Tu", "Se Tu vuoi continuare."],
+    ["Você", "Obrigado, Você ajudou muito."],
+    ["Вы", "Спасибо, Вы всё объяснили."],
+    ["あなた", "それはあなたの意見ですか。"],
+    ["你", "谢谢你的反馈。"],
+    ["أنت", "شكراً لأن أنت ساعدت."],
+  ]) {
+    assert.equal(
+      summaryMentionsSpeaker(prose, pronoun),
+      false,
+      `should not match localized pronoun "${pronoun}" in prose`
+    );
+    const unchanged = replaceSpeakerNameInSummary(prose, [{ from: pronoun, to: "Alex" }]);
+    assert.equal(unchanged.replacedCount, 0);
+    assert.equal(unchanged.content, prose);
+  }
+
+  assert.equal(summaryMentionsSpeaker("**Du:** Wir starten morgen.", "Du"), true);
+  assert.equal(summaryMentionsSpeaker("あなた：了解しました。", "あなた"), true);
+  const localizedPrefix = replaceSpeakerNameInSummary(
+    "Hast Du Zeit?\n**Du:** Ja, morgen.\nあなた：了解。",
+    [
+      { from: "Du", to: "Lukas" },
+      { from: "あなた", to: "田中" },
+    ]
+  );
+  assert.equal(localizedPrefix.content, "Hast Du Zeit?\n**Lukas:** Ja, morgen.\n田中：了解。");
+  assert.equal(localizedPrefix.replacedCount, 2);
+
+  // CJK speaker labels match directly before particles/verbs while never matching longer numbers.
+  const jaSummary = "話者 1は仕様書を更新します。話者 10はレビューを担当します。";
+  assert.equal(summaryMentionsSpeaker(jaSummary, "話者 1"), true);
+  assert.equal(summaryMentionsSpeaker("話者 10はレビューを担当します。", "話者 1"), false);
+  const jaReplaced = replaceSpeakerNameInSummary(jaSummary, [{ from: "話者 1", to: "佐藤" }]);
+  assert.equal(jaReplaced.content, "佐藤は仕様書を更新します。話者 10はレビューを担当します。");
+  assert.equal(jaReplaced.replacedCount, 1);
+
+  const zhSummary = "发言者 1表示同意，发言者 12提出补充意见。";
+  assert.equal(summaryMentionsSpeaker(zhSummary, "发言者 1"), true);
+  assert.equal(summaryMentionsSpeaker("发言者 12提出补充意见。", "发言者 1"), false);
+  const zhReplaced = replaceSpeakerNameInSummary(zhSummary, [{ from: "发言者 1", to: "王明" }]);
+  assert.equal(zhReplaced.content, "王明表示同意，发言者 12提出补充意见。");
+  assert.equal(zhReplaced.replacedCount, 1);
+});
+
+test("H15 & M12d: roster exposes summaryLabel without unconfirmed suggestion and split preserves suggestion and clears inherited recorderName", async () => {
+  const {
+    extractMeetingSpeakerRoster,
+    findSentenceSplitPoints,
+    getSpeakerMergeTargets,
+    splitTranscriptSegment,
+  } = await loadRosterUtils();
+
+  const roster = extractMeetingSpeakerRoster({
+    segments: [
+      { id: "m1", text: "Hello.", source: "mic", speaker: "you", recorderName: "Chad" },
+      {
+        id: "s1",
+        text: "I will own the migration.",
+        source: "system",
+        speaker: "speaker_1",
+        suggestedName: "Marcus",
+        suggestedProfileId: 12,
+      },
+    ],
+    youLabel: "You",
+    recorderLabel: "You",
+    formatSpeakerNumber: (n) => `Speaker ${n}`,
+  });
+
+  const marcus = roster.entries.find((e) => e.speakerId === "speaker_1");
+  assert.equal(marcus.displayName, "Marcus");
+  assert.equal(marcus.summaryLabel, "Speaker 2");
+  assert.equal(marcus.isSuggested, true);
+
+  const targets = getSpeakerMergeTargets(roster.entries, "speaker_0", "system");
+  assert.equal(targets[0].isSuggested, true);
+
+  const segments = [
+    {
+      id: "seg-1",
+      text: "First part here. Second part belongs to Marcus.",
+      source: "mic",
+      speaker: "you",
+      recorderName: "Chad",
+      timestamp: 10,
+      endTimestamp: 20,
+    },
+  ];
+  const [point] = findSentenceSplitPoints(segments[0].text);
+  const split = splitTranscriptSegment(
+    segments,
+    "seg-1",
+    point.index,
+    {
+      speakerId: "speaker_1",
+      speakerName: "Marcus",
+      source: "system",
+      isMapped: false,
+      suggestedName: "Marcus",
+      suggestedProfileId: 12,
+      recorderName: undefined,
+    },
+    () => "seg-1-part2"
+  );
+
+  assert.equal(split[0].recorderName, "Chad");
+  assert.equal(split[1].recorderName, undefined);
+  assert.equal(split[1].speaker, "speaker_1");
+  assert.equal(split[1].speakerName, undefined);
+  assert.equal(split[1].suggestedName, "Marcus");
+  assert.equal(split[1].suggestedProfileId, 12);
+  assert.equal(split[1].speakerStatus, "suggested");
+});
+
+test("M12b, M12c & M12f: mergeQueuedSpeakerRename rekeys absorbed entries, mention detection requires exact token match, and Arabic question marks split sentences", async () => {
+  const {
+    findSentenceSplitPoints,
+    mergeQueuedSpeakerRename,
+    queueSpeakerRename,
+    replaceSpeakerNameInSummary,
+    summaryMentionsSpeaker,
+  } = await loadRosterUtils();
+
+  // M12b: merge speaker_0 (Speaker 1 -> Alice) into speaker_1 (Speaker 2 -> Bob), then rename Bob -> Robert.
+  let queue = queueSpeakerRename([], "Speaker 1", "Alice", null, "speaker_0");
+  queue = queueSpeakerRename(queue, "Speaker 2", "Bob", null, "speaker_1");
+  queue = mergeQueuedSpeakerRename(queue, "speaker_0", "speaker_1", "Alice", "Bob", "bob@acme.com");
+  queue = queueSpeakerRename(queue, "Bob", "Robert", "robert@acme.com", "speaker_1");
+
+  const synced = replaceSpeakerNameInSummary("Speaker 1 agreed with Speaker 2.", queue);
+  assert.equal(synced.content, "Robert agreed with Robert.");
+  assert.equal(synced.replacedCount, 2);
+
+  // M12c: partial match inside [@Sarah Chen](mention:...) must NOT trigger summary banner.
+  const mentionSummary = "Action for [@Sarah Chen](mention:sarah@acme.com).";
+  assert.equal(summaryMentionsSpeaker(mentionSummary, "Sarah"), false);
+  assert.equal(summaryMentionsSpeaker(mentionSummary, "Sarah Chen"), true);
+
+  // M12f: Arabic question mark U+061F splits sentences.
+  const arPoints = findSentenceSplitPoints("هل أنت متأكد؟ نعم بالتأكيد.");
+  assert.equal(arPoints.length, 1);
+  assert.equal(arPoints[0].before, "هل أنت متأكد؟");
+  assert.equal(arPoints[0].after, "نعم بالتأكيد.");
+});

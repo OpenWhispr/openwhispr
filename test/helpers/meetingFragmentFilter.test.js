@@ -124,7 +124,7 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
     pickIdentificationForPoint,
     meetingConnectionOptions: { language, spokenLanguages },
     fragmentFilterLanguages,
-    meetingHallucinationGuard: createMeetingHallucinationGuard({
+    _meetingHallucinationGuard: createMeetingHallucinationGuard({
       languages: fragmentFilterLanguages({ language, spokenLanguages }),
     }),
     debugLogger: { debug() {} },
@@ -188,6 +188,7 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
     get finals() {
       return accepted.map((segment) => segment.text);
     },
+    guard: context._meetingHallucinationGuard,
     finish,
     finishOnStop(source, text) {
       const streaming = streams[source];
@@ -316,12 +317,12 @@ function localHarness({ language, text }) {
       _audioFeaturePolicy: { activeFailure: () => null },
       _resolveWhisperVadOptions: () => ({}),
       whisperManager: { transcribeLocalWhisper: async () => ({ success: true, text }) },
+      _meetingHallucinationGuard: createMeetingHallucinationGuard({
+        languages: fragmentFilterLanguages({ language }),
+      }),
     },
     meetingConnectionOptions: { language },
     fragmentFilterLanguages,
-    meetingHallucinationGuard: createMeetingHallucinationGuard({
-      languages: fragmentFilterLanguages({ language }),
-    }),
     Buffer,
     describeLocalChunk,
     meetingLocalBuffers: {
@@ -369,4 +370,14 @@ test("a locally transcribed row in an expected script is kept", async () => {
   const run = localHarness({ language: "en", text: "OK." });
   await run.transcribe("system");
   assert.deepEqual(run.finals, ["OK."]);
+});
+
+test("streamed finals without end timestamps are not dropped by local-silence cross-check", () => {
+  const run = streamingHarness({ language: "en" });
+  const now = Date.now();
+  for (let t = now - 2000; t < now + 2000; t += 100) {
+    run.guard.recordAudioActivity("system", t, t + 100, 0.0004, 0.002);
+  }
+  run.finish("system", "Let's finalize the schedule today.");
+  assert.deepEqual(run.finals, ["Let's finalize the schedule today."]);
 });

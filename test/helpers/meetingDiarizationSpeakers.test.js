@@ -43,7 +43,9 @@ let voicesUnreadable = false;
 let embeddingModelAvailable = false;
 let profiles = [];
 let extractCentroidCalls = 0;
+const { bufferToFloat32 } = require("../../src/helpers/speakerEmbeddings");
 const speakerEmbeddingsStub = {
+  bufferToFloat32,
   isAvailable: () => embeddingModelAvailable,
   extractClusterCentroids: async () => {
     extractCentroidCalls += 1;

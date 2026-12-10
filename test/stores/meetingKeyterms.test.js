@@ -138,3 +138,40 @@ test("extractAttendeeKeytermNames filters resources, declined guests, emails, an
   );
   assert.deepEqual(names, ["Ada Lovelace", "Self Host", "Alan Turing"]);
 });
+
+test("meeting keyterms exclude suppressed personal words from personalCount so attendees still outrank shared words", async (t) => {
+  const prepared = [];
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        meetingTranscriptionPrepare: async (options) => {
+          prepared.push(options);
+          return { success: true };
+        },
+      },
+    },
+  });
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-meeting-keyterms-suppressed-test-",
+  });
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    meetingTranscriptionMode: "openwhispr",
+    customDictionary: ["ActivePersonal", "SuppressedWord"],
+    sharedDictionaryHints: {
+      space: [],
+      workspace: Array.from({ length: 120 }, (_, i) => `Team${i}`),
+      suppressedPersonal: ["SuppressedWord"],
+    },
+  });
+  const store = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
+  await store.prepareTranscription(["Priya Deshmukh"]);
+  assert.equal(prepared.length, 1);
+  const options = prepared[0];
+
+  // With personalCount = 1 (not 2), attendee lands at index 1 right after ActivePersonal,
+  // before Team0..TeamN (never shifted past Team0 by the suppressed word).
+  assert.equal(options.keyterms[0], "ActivePersonal");
+  assert.equal(options.keyterms[1], "Priya Deshmukh");
+  assert.equal(options.keyterms.includes("SuppressedWord"), false);
+});

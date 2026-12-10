@@ -648,3 +648,25 @@ test("local mode: a mic row is a duplicate of the same chunk's system row", () =
     true
   );
 });
+
+test("L3: partitionOverlappingPendingMicFinals treats suppression.reason === 'render_bleed' as bleed-flagged", () => {
+  const seen = [];
+  const { kept, removed } = partitionOverlappingPendingMicFinals({
+    pending: [
+      entry({
+        text: "Yeah right",
+        micSuppression: { reason: "render_bleed", systemSpeaking: true },
+      }),
+    ],
+    systemText: "Yeah right",
+    systemTimestamp: NOW,
+    hasNearbyTranscriptMatch: (_source, text, _ts, options) => {
+      seen.push({ text, unflaggedEcho: !!options?.unflaggedEcho, relaxed: !!options?.relaxed });
+      return true;
+    },
+  });
+
+  assert.equal(kept.length, 0);
+  assert.equal(removed.length, 1);
+  assert.deepEqual(seen, [{ text: "Yeah right", unflaggedEcho: false, relaxed: false }]);
+});

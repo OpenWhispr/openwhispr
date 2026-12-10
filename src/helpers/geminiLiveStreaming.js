@@ -4,6 +4,11 @@ const { computePcm16Rms } = require("../utils/audioUtils");
 const { createMeetingCaptureClock } = require("./meetingCaptureClock");
 const { PcmResampler } = require("./pcmResampler.js");
 const { getRegistryData } = require("../models/registryData.js");
+const {
+  closedBeforeReady,
+  connectTimeoutError,
+  tagWebSocketError,
+} = require("./streamingCloseError");
 
 const SAMPLE_RATE = 16000;
 const WEBSOCKET_TIMEOUT_MS = 15000;
@@ -42,6 +47,7 @@ const MAX_CUSTOM_VOCABULARY = 100;
 // utterance rather than the tail of a turn the server already closed.
 // System loopback has a digital-silence noise floor, so quiet remote speakers count too.
 const TURN_REOPEN_RMS = 0.012;
+const MEETING_MIC_TURN_REOPEN_RMS = 0.008;
 const SYSTEM_TURN_REOPEN_RMS = 0.002;
 const GEMINI_LIVE_MODEL = "gemini-3.5-transcribe-live";
 const GEMINI_GATEWAY_PROTOCOL = "openwhispr.gemini.v1";
@@ -130,6 +136,7 @@ function closeFrameError(code, reason = "", { isByok = false, isGateway = false 
     }
     return Object.assign(new Error(`Gemini Live temporarily unavailable (code: ${code})`), {
       code: "TRANSIENT_CLOSE",
+      networkCode: "UPSTREAM_UNAVAILABLE",
     });
   }
   if (code === 1007 || code === 1008) {
@@ -142,7 +149,7 @@ function closeFrameError(code, reason = "", { isByok = false, isGateway = false 
       code: "CONNECTION_REJECTED",
     });
   }
-  return new Error(`Gemini Live closed before ready (code: ${code})`);
+  return closedBeforeReady(`Gemini Live closed before ready (code: ${code})`, code);
 }
 
 class GeminiLiveStreaming {
@@ -389,10 +396,22 @@ class GeminiLiveStreaming {
               websocketUrl: refreshedGateway,
               resolvedModel: refreshed.model,
               expectCleanup: Boolean(refreshed.cleanup),
+              ...(typeof refreshed.targetLanguage === "string"
+                ? { targetLanguage: refreshed.targetLanguage }
+                : {}),
+              ...(typeof refreshed.omitLanguage === "boolean"
+                ? { omitLanguage: refreshed.omitLanguage }
+                : {}),
             }
           : { token: refreshed };
       const nextOptions = { ...options, ...nextPatch };
       const nextGateway = resolveGatewayEndpoint(nextOptions);
+      this.currentModel =
+        mode !== "byok" &&
+        typeof nextOptions.resolvedModel === "string" &&
+        nextOptions.resolvedModel.trim()
+          ? nextOptions.resolvedModel.trim()
+          : resolveGeminiLiveModel(nextOptions);
       this._connectOptions = nextOptions;
       this._isGatewaySession = Boolean(mode !== "byok" && nextGateway);
       this._sessionMaxMs =
@@ -451,7 +470,7 @@ class GeminiLiveStreaming {
       this.isConnecting = true;
       this.connectionTimeout = setTimeout(() => {
         this.cleanup();
-        reject(new Error("Gemini Live connection timeout"));
+        this._rejectPending(connectTimeoutError("Gemini Live connection timeout"));
       }, WEBSOCKET_TIMEOUT_MS);
 
       const socket = protocols ? new WebSocket(url, protocols) : new WebSocket(url);
@@ -471,14 +490,15 @@ class GeminiLiveStreaming {
 
       socket.on("error", (error) => {
         if (this.ws !== socket) return;
+        const taggedError = tagWebSocketError(error);
         const wasActive = this.isConnected;
-        debugLogger.error("Gemini Live WebSocket error", { error: error.message });
+        debugLogger.error("Gemini Live WebSocket error", { error: taggedError?.message });
         this.cleanup();
-        this._rejectPending(error);
+        this._rejectPending(taggedError);
         if (wasActive && !this.isDisconnecting && !this.isRotating) {
-          this._notifyConnectionLost(error);
+          this._notifyConnectionLost(taggedError);
         } else if (!this.isDisconnecting && !this.isRotating) {
-          this.onError?.(error);
+          this.onError?.(taggedError);
         }
       });
 
@@ -798,9 +818,11 @@ class GeminiLiveStreaming {
         this.cleanup();
         if (this.isDisconnecting) return;
         this.bufferingAudio = true;
+        const initialGateway = resolveGatewayEndpoint(opts);
         let nextCreds = {
           token: opts.token,
-          websocketUrl: opts.websocketUrl,
+          gatewayUrl: initialGateway,
+          websocketUrl: initialGateway,
           expectCleanup: false,
         };
         if (opts.mode !== "byok" && opts.refreshToken) {
@@ -809,15 +831,30 @@ class GeminiLiveStreaming {
             this.bufferingAudio = false;
             return;
           }
-          nextCreds =
-            refreshed && typeof refreshed === "object"
-              ? {
-                  token: refreshed.token,
-                  websocketUrl: refreshed.websocketUrl,
-                  resolvedModel: refreshed.model,
-                  expectCleanup: false,
-                }
-              : { token: refreshed, expectCleanup: false };
+          if (refreshed && typeof refreshed === "object") {
+            const refreshedGateway = resolveGatewayEndpoint(refreshed);
+            nextCreds = {
+              token: refreshed.token,
+              gatewayUrl: refreshedGateway,
+              websocketUrl: refreshedGateway,
+              resolvedModel: refreshed.model,
+              expectCleanup: false,
+              ...(typeof refreshed.targetLanguage === "string"
+                ? { targetLanguage: refreshed.targetLanguage }
+                : {}),
+              ...(typeof refreshed.omitLanguage === "boolean"
+                ? { omitLanguage: refreshed.omitLanguage }
+                : {}),
+            };
+          } else {
+            nextCreds = {
+              token: refreshed,
+              gatewayUrl: undefined,
+              websocketUrl: undefined,
+              resolvedModel: undefined,
+              expectCleanup: false,
+            };
+          }
         }
         await this.connect({
           ...opts,
@@ -864,8 +901,11 @@ class GeminiLiveStreaming {
       this.sessionStartedAt = this.captureClock?.firstSampleAt ?? effectiveCapturedAt;
     }
     this.audioBytesSent += pcmBuffer.length;
-    const speechThreshold =
-      this.meetingMode && this.streamLabel === "system" ? SYSTEM_TURN_REOPEN_RMS : TURN_REOPEN_RMS;
+    const speechThreshold = this.meetingMode
+      ? this.streamLabel === "system"
+        ? SYSTEM_TURN_REOPEN_RMS
+        : MEETING_MIC_TURN_REOPEN_RMS
+      : TURN_REOPEN_RMS;
     if (computePcm16Rms(pcmBuffer) >= speechThreshold) {
       this._consecutiveSilentAudioMs = 0;
       if (this._turnSpeechStartAt === null || this._turnSpeechStartStale) {
@@ -1038,6 +1078,9 @@ class GeminiLiveStreaming {
   disconnect(options = {}) {
     if (this._disconnectPromise) {
       if (options.commit === false) {
+        if (this.pendingReject) {
+          this._rejectPending(new Error("Realtime connection cancelled"));
+        }
         this._resolveTurnEnd();
         this._resolveGatewayCleanup();
         this.cleanup();
@@ -1058,7 +1101,12 @@ class GeminiLiveStreaming {
       readyState: this.ws?.readyState,
     });
 
-    if (!this.ws && !this._rotationPromise) return this._takeTranscript();
+    if (!this.ws && !this._rotationPromise) {
+      if (this.pendingReject) {
+        this._rejectPending(new Error("Realtime connection cancelled"));
+      }
+      return this._takeTranscript();
+    }
 
     if (commit && !this._finalizedSnapshot) {
       await this.finalizeAndWait();
@@ -1066,10 +1114,16 @@ class GeminiLiveStreaming {
 
     this.isDisconnecting = true;
     if (!commit && this._rotationPromise) {
+      if (this.pendingReject) {
+        this._rejectPending(new Error("Realtime connection cancelled"));
+      }
       await this._rotationPromise;
     }
 
     const result = this._takeTranscript();
+    if (this.pendingReject) {
+      this._rejectPending(new Error("Realtime connection cancelled"));
+    }
     this.cleanup();
     this.isDisconnecting = false;
     return result;
@@ -1085,7 +1139,8 @@ class GeminiLiveStreaming {
     // partial arrives proving real speech is still decoding.
     const shouldShortProbe =
       !this.openTurnPartial &&
-      (this._reopenedWithoutPartial || (this.meetingMode && this._consecutiveSilentAudioMs >= 600));
+      (this._reopenedWithoutPartial ||
+        (this.meetingMode && !this._isGatewaySession && this._consecutiveSilentAudioMs >= 600));
     if (shouldShortProbe) {
       const shortBudget = Math.min(
         remaining,
@@ -1187,6 +1242,7 @@ class GeminiLiveStreaming {
 module.exports = {
   GeminiLiveStreaming,
   buildGeminiLiveUrl,
+  closeFrameError,
   isAllowedGeminiGatewayUrl,
   GEMINI_LIVE_MODEL,
   GEMINI_GATEWAY_PROTOCOL,

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, GitFork, Users, X } from "../icons";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { cn } from "../lib/utils";
@@ -73,6 +73,8 @@ export function SpeakerPicker({
   const [search, setSearch] = useState("");
   const [scope, setScope] = useState<"all" | "single">("all");
   const [mergeExpanded, setMergeExpanded] = useState(false);
+  const allScopeBtnRef = useRef<HTMLButtonElement>(null);
+  const singleScopeBtnRef = useRef<HTMLButtonElement>(null);
 
   const lower = search.toLowerCase();
   const trimmed = search.trim();
@@ -219,12 +221,27 @@ export function SpeakerPicker({
           <div
             role="radiogroup"
             aria-label={t("notes.speaker.scopeAria")}
+            onKeyDown={(e) => {
+              if (
+                e.key === "ArrowLeft" ||
+                e.key === "ArrowRight" ||
+                e.key === "ArrowUp" ||
+                e.key === "ArrowDown"
+              ) {
+                e.preventDefault();
+                const nextScope = scope === "all" ? "single" : "all";
+                setScope(nextScope);
+                (nextScope === "all" ? allScopeBtnRef : singleScopeBtnRef).current?.focus();
+              }
+            }}
             className="grid grid-cols-2 gap-0.5 rounded-md bg-surface-secondary/80 p-0.5 border border-default/50 text-[11px]"
           >
             <button
+              ref={allScopeBtnRef}
               type="button"
               role="radio"
               aria-checked={scope === "all"}
+              tabIndex={scope === "all" ? 0 : -1}
               onClick={() => setScope("all")}
               className={cn(
                 "px-2 py-1 rounded-[4px] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus truncate tabular-nums",
@@ -236,9 +253,11 @@ export function SpeakerPicker({
               {t("notes.speaker.scopeAllTurns", { count: scopeControl.turnCount })}
             </button>
             <button
+              ref={singleScopeBtnRef}
               type="button"
               role="radio"
               aria-checked={scope === "single"}
+              tabIndex={scope === "single" ? 0 : -1}
               onClick={() => setScope("single")}
               className={cn(
                 "px-2 py-1 rounded-[4px] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus truncate",
@@ -371,7 +390,7 @@ export function SpeakerPicker({
                 {mergeExpanded ? (
                   <ChevronDown size={11} className="shrink-0 text-secondary/70" />
                 ) : (
-                  <ChevronRight size={11} className="shrink-0 text-secondary/70" />
+                  <ChevronRight size={11} className="shrink-0 text-secondary/70 rtl:rotate-180" />
                 )}
               </button>
               {mergeExpanded && (
@@ -390,8 +409,15 @@ export function SpeakerPicker({
                           target.isSelf ? "bg-brand-solid" : SPEAKER_DOT_COLORS[target.colorIdx]
                         )}
                       />
-                      <span dir="auto" className="truncate flex-1 text-start">
-                        {target.displayName}
+                      <span className="inline-flex items-center min-w-0 flex-1">
+                        <span dir="auto" className="truncate text-start">
+                          {target.displayName}
+                        </span>
+                        {target.isSuggested && !target.isMapped && (
+                          <span aria-hidden="true" className="text-amber font-semibold shrink-0">
+                            ?
+                          </span>
+                        )}
                       </span>
                       <span className="text-[10px] text-secondary/70 tabular-nums shrink-0">
                         ({target.turnCount})
@@ -417,6 +443,12 @@ export function SpeakerPicker({
   );
 }
 
+const sliceCodePointsStart = (value: string, count: number) =>
+  Array.from(value).slice(0, count).join("");
+
+const sliceCodePointsEnd = (value: string, count: number) =>
+  Array.from(value).slice(-count).join("");
+
 export interface SplitTurnPopoverProps {
   currentSpeakerLabel: string;
   splitPoints: SentenceSplitPoint[];
@@ -429,6 +461,9 @@ export interface SplitTurnPopoverProps {
       speakerName: string;
       source?: "mic" | "system";
       isMapped?: boolean;
+      suggestedName?: string;
+      suggestedProfileId?: number;
+      recorderName?: string;
     }
   ) => void;
   onCancel: () => void;
@@ -468,6 +503,10 @@ export function SplitTurnPopoverContent({
       speakerName: resolvedSecondName,
       source: chosenEntry?.source,
       isMapped: chosenEntry ? chosenEntry.isMapped : true,
+      suggestedName: chosenEntry && !chosenEntry.isMapped ? chosenEntry.suggestedName : undefined,
+      suggestedProfileId:
+        chosenEntry && !chosenEntry.isMapped ? chosenEntry.suggestedProfileId : undefined,
+      recorderName: chosenEntry?.recorderName,
     });
   };
 
@@ -505,9 +544,11 @@ export function SplitTurnPopoverContent({
                     : "border-default/60 bg-surface-primary/50 text-secondary hover:text-primary hover:border-hover"
                 )}
               >
-                <span className="line-clamp-1">…{pt.before.slice(-32)}</span>
-                <span className="block text-[10px] text-secondary/80 line-clamp-1">
-                  ↳ {pt.after.slice(0, 40)}
+                <span dir="auto" className="block line-clamp-1">
+                  …{sliceCodePointsEnd(pt.before, 32)}
+                </span>
+                <span dir="auto" className="block text-[10px] text-secondary/80 line-clamp-1">
+                  ↳ {sliceCodePointsStart(pt.after, 40)}
                 </span>
               </button>
             ))}
@@ -524,8 +565,13 @@ export function SplitTurnPopoverContent({
             </p>
           </div>
           <div className="border-t border-dashed border-default/70 pt-1.5">
-            <span className="text-[10px] font-medium text-brand-solid">
-              {resolvedSecondName || t("notes.speaker.splitSecondSpeaker")}
+            <span className="inline-flex items-center text-[10px] font-medium text-brand-solid">
+              <span dir="auto">{resolvedSecondName || t("notes.speaker.splitSecondSpeaker")}</span>
+              {chosenEntry?.isSuggested && !chosenEntry.isMapped && (
+                <span aria-hidden="true" className="text-amber font-semibold">
+                  ?
+                </span>
+              )}
             </span>
             <p dir="auto" className="text-primary line-clamp-2 leading-snug">
               {activePoint.after}
@@ -553,6 +599,11 @@ export function SplitTurnPopoverContent({
                 )}
               >
                 <span dir="auto">{entry.displayName}</span>
+                {entry.isSuggested && !entry.isMapped && (
+                  <span aria-hidden="true" className="text-amber font-semibold">
+                    ?
+                  </span>
+                )}
               </button>
             ))}
             <button
@@ -676,6 +727,56 @@ function RosterChip({
         })
       : [];
 
+  const realSpeakerIds = (
+    entry.speakerIds.length > 0 ? entry.speakerIds : [entry.speakerId]
+  ).filter((id) => Boolean(id) && !isSyntheticSpeakerId(id));
+  const isNonInteractive = Boolean(isRecording && realSpeakerIds.length === 0);
+
+  const chipContent = (
+    <>
+      {!entry.isSelf && (
+        <span
+          aria-hidden="true"
+          className={cn("w-1.5 h-1.5 rounded-full shrink-0", SPEAKER_DOT_COLORS[entry.colorIdx])}
+        />
+      )}
+      <span dir="auto" className="truncate max-w-28">
+        {entry.displayName}
+      </span>
+      {entry.isSuggested && (
+        <span aria-hidden="true" className="text-amber font-semibold -ms-0.5">
+          ?
+        </span>
+      )}
+      <span className="text-[10px] text-secondary/75 tabular-nums">({entry.turnCount})</span>
+    </>
+  );
+
+  if (isNonInteractive) {
+    return (
+      <span
+        className={cn(
+          "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium cursor-default",
+          entry.isSelf
+            ? "border border-brand-solid/30 bg-brand-solid/8 text-primary"
+            : entry.isSuggested
+              ? "border border-dashed border-amber-solid/50 bg-amber-surface/45 text-primary"
+              : entry.isMapped
+                ? cn(
+                    "border border-default/70 bg-surface-primary/80",
+                    SPEAKER_COLORS[entry.colorIdx]
+                  )
+                : cn(
+                    "border border-dashed border-default/80 bg-surface-primary/60",
+                    SPEAKER_COLORS[entry.colorIdx]
+                  )
+        )}
+      >
+        {chipContent}
+      </span>
+    );
+  }
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -699,24 +800,7 @@ function RosterChip({
                     )
           )}
         >
-          {!entry.isSelf && (
-            <span
-              aria-hidden="true"
-              className={cn(
-                "w-1.5 h-1.5 rounded-full shrink-0",
-                SPEAKER_DOT_COLORS[entry.colorIdx]
-              )}
-            />
-          )}
-          <span dir="auto" className="truncate max-w-28">
-            {entry.displayName}
-          </span>
-          {entry.isSuggested && (
-            <span aria-hidden="true" className="text-amber font-semibold -ms-0.5">
-              ?
-            </span>
-          )}
-          <span className="text-[10px] text-secondary/75 tabular-nums">({entry.turnCount})</span>
+          {chipContent}
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72 p-0">
@@ -875,7 +959,7 @@ export function MeetingSpeakerRosterBar({
               </span>
             )}
             {collapsed ? (
-              <ChevronRight size={11} className="shrink-0 text-secondary/70" />
+              <ChevronRight size={11} className="shrink-0 text-secondary/70 rtl:rotate-180" />
             ) : (
               <ChevronDown size={11} className="shrink-0 text-secondary/70" />
             )}

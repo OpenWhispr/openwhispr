@@ -962,3 +962,179 @@ test("meeting connect and reconnect unpack gateway credential objects and pass m
     assert.deepEqual(opts.keyterms, ["OpenWhispr", "Alice Chen"]);
   }
 });
+
+test("alternating dual-track _followUp reconnects are capped by MAX_MEETING_RECONNECTS", async () => {
+  const gates = [];
+  let connectCount = 0;
+
+  class Streaming {
+    constructor() {
+      this.isConnected = true;
+    }
+    async connect() {
+      connectCount += 1;
+      this.isConnected = true;
+    }
+    async disconnect() {
+      this.isConnected = false;
+    }
+  }
+
+  const { target, reconnect, context } = reconnectHarness(
+    Streaming,
+    { provider: "deepgram-realtime", mode: "byok" },
+    {
+      MAX_MEETING_RECONNECTS: 3,
+      fetchRealtimeToken: async () => {
+        const d = Promise.withResolvers();
+        gates.push(d);
+        await d.promise;
+        return `k${gates.length}`;
+      },
+    }
+  );
+
+  // 1. Mic drops (attempt 1)
+  target._meetingMicStreaming.isConnected = false;
+  const p1 = reconnect({ failedSource: "mic" });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(gates.length, 1);
+
+  // 2. System drops while mic reconnect is in flight -> first follow-up (free sibling follow-up)
+  target._meetingSystemStreaming.isConnected = false;
+  const p2 = reconnect({ failedSource: "system" });
+  gates[0].resolve();
+  await p1;
+  await new Promise((r) => setImmediate(r));
+  assert.equal(gates.length, 2);
+
+  // 3. Mic drops while system follow-up is in flight -> follow-up #2 (attempt 2)
+  target._meetingMicStreaming.isConnected = false;
+  const p3 = reconnect({ failedSource: "mic" });
+  gates[1].resolve();
+  await p2;
+  await new Promise((r) => setImmediate(r));
+  assert.equal(gates.length, 3);
+
+  // 4. System drops while mic follow-up is in flight -> follow-up #3 (attempt 3)
+  target._meetingSystemStreaming.isConnected = false;
+  const p4 = reconnect({ failedSource: "system" });
+  gates[2].resolve();
+  await p3;
+  await new Promise((r) => setImmediate(r));
+  assert.equal(gates.length, 4);
+
+  // 5. Mic drops AGAIN while system follow-up is in flight -> follow-up #4 exceeds cap (3) -> refused!
+  target._meetingMicStreaming.isConnected = false;
+  const p5 = reconnect({ failedSource: "mic" });
+  gates[3].resolve();
+  assert.equal(await p4, true);
+  assert.equal(await p5, false, "alternating follow-up loop must hit MAX_MEETING_RECONNECTS");
+  assert.equal(context.meetingReconnectCount, 3);
+  assert.equal(connectCount, 4);
+});
+
+test("prepareMeetingTranscription and meeting-transcription-cancel guard against superseded/cancel/start races", async () => {
+  const prepareSlice = source.slice(
+    source.indexOf("const prepareMeetingTranscription ="),
+    source.indexOf('handleAudioFeature("meeting-transcription-prepare"')
+  );
+  const cancelStart = source.indexOf('ipcMain.handle("meeting-transcription-cancel"');
+  const cancelEnd = source.indexOf(
+    "// Tells the renderer that owns a starting meeting",
+    cancelStart
+  );
+  assert.ok(prepareSlice.length > 0 && cancelStart >= 0 && cancelEnd > cancelStart);
+  const cancelSlice = source.slice(cancelStart, cancelEnd);
+
+  const handlers = new Map();
+  let planGate = Promise.withResolvers();
+  let connectCalls = 0;
+  let disconnectCalls = 0;
+  const target = {
+    _meetingMicStreaming: null,
+    _meetingSystemStreaming: null,
+  };
+  const context = {
+    target,
+    AbortController,
+    AbortSignal,
+    setTimeout,
+    clearTimeout,
+    crypto: require("node:crypto"),
+    ALLOWED_MEETING_PROVIDERS: new Set(["deepgram-realtime"]),
+    MEETING_PREPARED_IDLE_TIMEOUT_MS: 30_000,
+    meetingStartedAt: null,
+    meetingLocalTimer: null,
+    meetingTranscriptionStartInProgress: false,
+    meetingTranscriptionPrepareInProgress: false,
+    meetingTranscriptionPreparePromise: null,
+    meetingPreparedIdleTimer: null,
+    meetingPreparedSessionId: null,
+    meetingConnectionKey: null,
+    clearMeetingPreparedIdleTimer() {},
+    getMeetingConnectionKey: (opts) => opts.provider,
+    resolveEnterpriseMeetingOptions: async (_e, opts) => opts,
+    getMeetingSystemAudioPlan: async () => {
+      await planGate.promise;
+      return { mode: "native", strategy: "native" };
+    },
+    isCloudMeteredMeeting: () => false,
+    isMeetingStreamingConnected: () => false,
+    assertMeetingCredential() {},
+    toPolicyFailure: (err) => ({ success: false, error: err?.message || String(err) }),
+    debugLogger: { debug() {}, error() {} },
+    connectRealtimeStreaming: async (_e, _opts, signal) => {
+      signal.throwIfAborted();
+      connectCalls += 1;
+      target._meetingMicStreaming = { isConnected: true };
+    },
+    disconnectMeetingStreaming: async () => {
+      disconnectCalls += 1;
+      target._meetingMicStreaming = null;
+    },
+    ipcMain: {
+      handle: (channel, fn) => handlers.set(channel, fn),
+    },
+  };
+  const { prepare } = vm.runInNewContext(
+    `(function () {
+      ${prepareSlice}
+      ${cancelSlice}
+      return { prepare: prepareMeetingTranscription };
+    }).call(target)`,
+    context
+  );
+  const cancel = handlers.get("meeting-transcription-cancel");
+  assert.ok(cancel);
+
+  // Case 1: Cancel arrives while prepare #1 is suspended in getMeetingSystemAudioPlan (before connect).
+  // While cancel awaits prepare #1, prepare #2 starts and connects.
+  // Prepare #1 must NOT connect, must NOT clobber prepare #2's state, and cancel must NOT disconnect prepare #2!
+  const p1 = prepare({ sender: {} }, { provider: "deepgram-realtime" });
+  await Promise.resolve();
+  assert.equal(context.meetingTranscriptionPrepareInProgress, true);
+
+  const cancelPromise = cancel();
+  // Prepare #2 starts immediately with a fresh resolved plan gate while cancel awaits p1.
+  const firstPlanGate = planGate;
+  planGate = { promise: Promise.resolve() };
+  const p2 = prepare({ sender: {} }, { provider: "deepgram-realtime" });
+
+  // Unblock p1 now.
+  firstPlanGate.resolve();
+  const [res1, cancelRes, res2] = await Promise.all([p1, cancelPromise, p2]);
+
+  assert.equal(res1.success, false, "cancelled prepare #1 must abort before connecting");
+  assert.equal(cancelRes.success, true);
+  assert.equal(res2.success, true, "newer prepare #2 must succeed");
+  assert.equal(connectCalls, 1, "only prepare #2 should connect");
+  assert.equal(disconnectCalls, 0, "stale cancel must NOT disconnect newer prepare #2");
+  assert.ok(target._meetingMicStreaming?.isConnected, "prepare #2's warm stream stays connected");
+
+  // Case 2: Prepare refuses to run when a recording is already active.
+  context.meetingStartedAt = Date.now();
+  const blocked = await prepare({ sender: {} }, { provider: "deepgram-realtime" });
+  assert.equal(blocked.success, false);
+  assert.equal(connectCalls, 1);
+});

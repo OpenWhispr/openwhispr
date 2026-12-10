@@ -45,7 +45,22 @@ const DETECTABLE_SCRIPTS = [
   "Greek",
   "Hebrew",
   "Devanagari",
+  "Bengali",
+  "Telugu",
+  "Tamil",
+  "Kannada",
+  "Malayalam",
+  "Gujarati",
+  "Gurmukhi",
+  "Armenian",
+  "Georgian",
   "Thai",
+  "Khmer",
+  "Myanmar",
+  "Lao",
+  "Sinhala",
+  "Tibetan",
+  "Ethiopic",
   "Han",
   "Hiragana",
   "Katakana",
@@ -56,14 +71,20 @@ const SCRIPT_DETECTORS = DETECTABLE_SCRIPTS.map((script) => ({
   pattern: new RegExp(`\\p{Script_Extensions=${script}}`, "u"),
 }));
 
+const NO_SPACE_SCRIPT_CLASS =
+  "[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Thai}\\p{Script=Khmer}\\p{Script=Lao}\\p{Script=Myanmar}]";
+const NO_SPACE_SCRIPT_RE = new RegExp(NO_SPACE_SCRIPT_CLASS, "u");
+const NO_SPACE_SCRIPT_GLOBAL_RE = new RegExp(NO_SPACE_SCRIPT_CLASS, "gu");
+const NO_SPACE_LETTER_RE = new RegExp(`(?=\\p{L})${NO_SPACE_SCRIPT_CLASS}`, "gu");
+
 // Audio-activity bucket ring: 100 ms buckets, 2 minutes retained per source.
 const ACTIVITY_BUCKET_MS = 100;
 const ACTIVITY_RETENTION_MS = 120_000;
 const ACTIVITY_MIN_OBSERVED_MS = 400;
 const ACTIVITY_WINDOW_PAD_MS = 500;
 const ACTIVITY_MIN_ACTIVE_MS = 100;
-const AUDIBLE_BUCKET_RMS_FLOOR = 0.0025;
-const AUDIBLE_BUCKET_PEAK_FLOOR = 0.012;
+const AUDIBLE_BUCKET_RMS_FLOOR = 0.0015;
+const AUDIBLE_BUCKET_PEAK_FLOOR = 0.006;
 const LOW_ENERGY_RMS_CEILING = 0.0055;
 
 // Logprob confidence gates (OpenAI Realtime token logprobs).
@@ -110,49 +131,64 @@ function isNonSpeechAnnotation(text) {
   return true;
 }
 
+function normalizePhrase(text) {
+  return String(text || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}\s]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 // Known exact-phrase Whisper/GPT-4o silence hallucinations (normalized lowercase,
 // punctuation stripped). Only unambiguously non-conversational boilerplate belongs here.
-const KNOWN_BOILERPLATE = new Set([
-  "thank you for watching",
-  "thanks for watching",
-  "thank you for watching everyone",
-  "thanks for watching everyone",
-  "thanks for watching this video",
-  "thank you for watching this video",
-  "thank you so much for watching",
-  "thanks so much for watching",
-  "please subscribe",
-  "like and subscribe",
-  "please like and subscribe",
-  "subscribe to my channel",
-  "subscribe to the channel",
-  "subscribe for more",
-  "see you in the next video",
-  "subtitles by the amara org community",
-  "subtitles by amara org",
-  "captions by amara org",
-  "amara org",
-  "mbc news",
-  "sbs news",
-  "kbs news",
-  "blank audio",
-  "ご視聴ありがとうございました",
-  "ご視聴いただきありがとうございます",
-  "チャンネル登録よろしくお願いします",
-  "字幕提供",
-  "谢谢观看",
-  "感谢收看",
-  "请订阅",
-  "请点赞订阅",
-  "시청해주셔서 감사합니다",
-  "구독과 좋아요",
-  "подписывайтесь на канал",
-  "спасибо за просмотр",
-  "merci d avoir regarde",
-  "vielen dank furs zuschauen",
-  "gracias por ver",
-  "obrigado por assistir",
-]);
+const KNOWN_BOILERPLATE = new Set(
+  [
+    "thank you for watching",
+    "thanks for watching",
+    "thank you for watching everyone",
+    "thanks for watching everyone",
+    "thanks for watching this video",
+    "thank you for watching this video",
+    "thank you so much for watching",
+    "thanks so much for watching",
+    "please subscribe",
+    "like and subscribe",
+    "please like and subscribe",
+    "subscribe to my channel",
+    "subscribe to the channel",
+    "subscribe for more",
+    "see you in the next video",
+    "subtitles by the amara org community",
+    "subtitles by amara org",
+    "captions by amara org",
+    "amara org",
+    "mbc news",
+    "sbs news",
+    "kbs news",
+    "blank audio",
+    "ご視聴ありがとうございました",
+    "ご視聴いただきありがとうございます",
+    "チャンネル登録よろしくお願いします",
+    "字幕提供",
+    "谢谢观看",
+    "感谢收看",
+    "请订阅",
+    "请点赞订阅",
+    "시청해주셔서 감사합니다",
+    "구독과 좋아요",
+    "подписывайтесь на канал",
+    "спасибо за просмотр",
+    "merci d avoir regarde",
+    "vielen dank furs zuschauen",
+    "gracias por ver",
+    "obrigado por assistir",
+  ]
+    .map(normalizePhrase)
+    .filter(Boolean)
+);
 
 const KNOWN_BOILERPLATE_PREFIXES = [
   "subtitles by ",
@@ -208,21 +244,24 @@ const UNIVERSAL_LATIN_TOKENS = new Set([
   "mac",
 ]);
 
-function normalizePhrase(text) {
-  return String(text || "")
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function countWords(text) {
   const normalized = normalizePhrase(text);
   if (!normalized) return 0;
-  return normalized.split(" ").filter(Boolean).length;
+  const tokens = normalized.split(" ").filter(Boolean);
+  if (!NO_SPACE_SCRIPT_RE.test(normalized)) {
+    return tokens.length;
+  }
+  let total = 0;
+  for (const token of tokens) {
+    const unspacedLetters = token.match(NO_SPACE_LETTER_RE);
+    if (unspacedLetters) {
+      const remainder = token.replace(NO_SPACE_SCRIPT_GLOBAL_RE, "").replace(/\p{M}+/gu, "");
+      total += Math.ceil(unspacedLetters.length / 2) + (remainder.length > 0 ? 1 : 0);
+    } else {
+      total += 1;
+    }
+  }
+  return total;
 }
 
 // Null when any language's scripts are unknown, since then nothing can be called wrong.
@@ -276,7 +315,7 @@ function inspectRepetitionLoop(rawText) {
 
   const tokens = trimmed.split(/\s+/);
   const norm = tokens.map((token) =>
-    token.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
+    token.toLowerCase().replace(/^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, "")
   );
 
   // Check n-grams of length 1..4 for sustained consecutive runs.
@@ -310,18 +349,26 @@ function inspectRepetitionLoop(rawText) {
       if (repeats >= minRepeats) {
         const loopWords = repeats * n;
         const loopEnd = start + loopWords;
-        // Preserve a meaningful prefix (>= 4 real words) before a trailing loop;
-        // drop the whole turn when the loop starts at the beginning or leaves only a stub.
+        // Preserve a meaningful prefix (>= 4 real words) before a trailing loop.
         if (start >= 4 && loopEnd >= tokens.length - n) {
           const prefix = tokens
             .slice(0, start)
             .join(" ")
-            .replace(/[,;:\-\s]+$/, "")
+            .replace(/[,;:\-–—\s]+$/, "")
             .trim();
           if (prefix) return { action: "trim", text: prefix };
         }
-        if (start === 0 || loopWords / tokens.length >= 0.6) {
+        if (loopWords / tokens.length >= 0.6) {
           return { action: "drop", text: "" };
+        }
+        // Trim a leading repetition loop when substantial real speech follows.
+        if (start === 0 && tokens.length - loopEnd >= 4) {
+          const suffix = tokens
+            .slice(loopEnd)
+            .join(" ")
+            .replace(/^[,;:\-–—\s]+/, "")
+            .trim();
+          if (suffix) return { action: "trim", text: suffix };
         }
       }
     }
@@ -330,7 +377,7 @@ function inspectRepetitionLoop(rawText) {
   // CJK/unspaced script repetition loop: 2–6 char unit repeated ≥5 times consecutively.
   const compact = trimmed.replace(/\s+/g, "");
   if (compact.length >= 10 && !trimmed.includes(" ")) {
-    const cjkLoop = /^([\p{L}]{2,6})\1{4,}/u;
+    const cjkLoop = /^([\p{L}\p{M}]{2,6})\1{4,}/u;
     const match = compact.match(cjkLoop);
     if (match && match[0].length / compact.length >= 0.6) {
       return { action: "drop", text: "" };
@@ -354,6 +401,17 @@ function normalizeDictionarySet(terms) {
   return set;
 }
 
+function sameTermList(a, b) {
+  if (a === b) return true;
+  const listA = Array.isArray(a) ? a : [];
+  const listB = Array.isArray(b) ? b : [];
+  if (listA.length !== listB.length) return false;
+  for (let i = 0; i < listA.length; i += 1) {
+    if (listA[i] !== listB[i]) return false;
+  }
+  return true;
+}
+
 function evaluateMeetingTranscript(rawText, options = {}) {
   const trimmed = String(rawText || "").trim();
   if (!trimmed) return { action: "drop", text: "", reason: "empty" };
@@ -366,6 +424,8 @@ function evaluateMeetingTranscript(rawText, options = {}) {
   const telemetry = options.audioTelemetry || null;
   const hasTelemetry = Boolean(telemetry && telemetry.observedMs >= ACTIVITY_MIN_OBSERVED_MS);
   const lowEnergy = hasTelemetry && telemetry.maxRms < LOW_ENERGY_RMS_CEILING;
+  const allowNoLocalSpeechDrop =
+    options.allowNoLocalSpeechDrop !== false && !telemetry?.boundsUncertain;
 
   // 1. Pure non-speech annotations ([Music], (silence), ♪ ... ♪).
   if (isNonSpeechAnnotation(trimmed)) {
@@ -393,21 +453,24 @@ function evaluateMeetingTranscript(rawText, options = {}) {
   }
 
   // 4. Local audio activity cross-check: reject hallucinations emitted over digital/ambient silence.
-  if (hasTelemetry && telemetry.activeMs < ACTIVITY_MIN_ACTIVE_MS) {
+  if (hasTelemetry && allowNoLocalSpeechDrop && telemetry.activeMs < ACTIVITY_MIN_ACTIVE_MS) {
     return { action: "drop", text: "", reason: "no_local_speech" };
   }
+
+  const words = countWords(trimmed);
 
   // 5. Known Whisper/GPT-4o boilerplate hallucinations.
   const normalized = normalizePhrase(trimmed);
   if (
     normalized &&
     (KNOWN_BOILERPLATE.has(normalized) ||
-      KNOWN_BOILERPLATE_PREFIXES.some((prefix) => normalized.startsWith(prefix)))
+      (KNOWN_BOILERPLATE_PREFIXES.some((prefix) => normalized.startsWith(prefix)) &&
+        (words <= 8 ||
+          lowEnergy ||
+          (avgLogprob !== null && avgLogprob < TAIL_ARTIFACT_LOW_LOGPROB))))
   ) {
     return { action: "drop", text: "", reason: "known_boilerplate" };
   }
-
-  const words = countWords(trimmed);
 
   // 6. Low-evidence short tail artifacts ("You.", "Bye.", "Thank you.") when energy or logprob is poor.
   if (
@@ -423,6 +486,7 @@ function evaluateMeetingTranscript(rawText, options = {}) {
     isPureNonLatinLanguages(languages) &&
     words > 0 &&
     words <= 2 &&
+    /[a-z]/i.test(trimmed) &&
     /^[a-z0-9\s.,!?'"-]+$/i.test(trimmed) &&
     (lowEnergy || (avgLogprob !== null && avgLogprob < TAIL_ARTIFACT_LOW_LOGPROB))
   ) {
@@ -462,13 +526,17 @@ function createMeetingHallucinationGuard(initialOptions = {}) {
   let configuredLanguages = Array.isArray(initialOptions.languages)
     ? [...initialOptions.languages]
     : [];
-  let dictionarySet = normalizeDictionarySet(initialOptions.dictionaryTerms);
+  let cachedDictionaryTerms = Array.isArray(initialOptions.dictionaryTerms)
+    ? [...initialOptions.dictionaryTerms]
+    : null;
+  let dictionarySet = normalizeDictionarySet(cachedDictionaryTerms);
 
   // Per-source map: bucketIndex (floor(ms / 100)) -> { rms, active }
   const activityBySource = new Map();
 
   // Dynamic auto-language script statistics over confirmed turns.
   const scriptCounts = new Map();
+  let unmatchedLetters = 0;
   let confirmedTurns = 0;
   let confirmedWords = 0;
   let cachedInferredPattern = null;
@@ -540,29 +608,47 @@ function createMeetingHallucinationGuard(initialOptions = {}) {
     confirmedTurns += 1;
     confirmedWords += words;
     for (const letter of text.match(LETTER) ?? []) {
+      let matched = false;
       for (const { script, pattern } of SCRIPT_DETECTORS) {
         if (pattern.test(letter)) {
           scriptCounts.set(script, (scriptCounts.get(script) || 0) + 1);
+          matched = true;
           break;
         }
+      }
+      if (!matched) {
+        unmatchedLetters += 1;
       }
     }
     if (
       confirmedTurns >= SCRIPT_INFERENCE_MIN_TURNS &&
       confirmedWords >= SCRIPT_INFERENCE_MIN_WORDS
     ) {
-      let totalLetters = 0;
-      for (const count of scriptCounts.values()) totalLetters += count;
+      let matchedLetters = 0;
+      for (const count of scriptCounts.values()) matchedLetters += count;
+      const totalLetters = matchedLetters + unmatchedLetters;
       if (totalLetters > 0) {
-        const activeScripts = ["Common"];
+        if (unmatchedLetters / totalLetters >= SCRIPT_INFERENCE_MIN_SHARE) {
+          cachedInferredPattern = null;
+          return;
+        }
+        const activeScripts = new Set(["Latin", "Common"]);
         for (const [script, count] of scriptCounts.entries()) {
           if (count / totalLetters >= SCRIPT_INFERENCE_MIN_SHARE) {
-            activeScripts.push(script);
+            activeScripts.add(script);
           }
         }
-        if (activeScripts.length > 1) {
+        if (activeScripts.has("Hiragana") || activeScripts.has("Katakana")) {
+          activeScripts.add("Han");
+          activeScripts.add("Hiragana");
+          activeScripts.add("Katakana");
+        }
+        if (activeScripts.has("Hangul")) {
+          activeScripts.add("Han");
+        }
+        if (matchedLetters > 0) {
           cachedInferredPattern = new RegExp(
-            `[${activeScripts.map((s) => `\\p{Script_Extensions=${s}}`).join("")}]`,
+            `[${[...activeScripts].map((s) => `\\p{Script_Extensions=${s}}`).join("")}]`,
             "u"
           );
         }
@@ -572,15 +658,29 @@ function createMeetingHallucinationGuard(initialOptions = {}) {
 
   const evaluateFinal = (rawText, meta = {}) => {
     const languages = Array.isArray(meta.languages) ? meta.languages : configuredLanguages;
+    const endMs = meta.endMs ?? meta.endTimestamp ?? null;
+    const hasBoundedWindow =
+      Number.isFinite(meta.startMs) && Number.isFinite(endMs) && endMs > meta.startMs;
+    const boundsUncertain = meta.timestampIsSpeechStart === false || !hasBoundedWindow;
+    const rawTelemetry = meta.audioTelemetry ?? getAudioTelemetry(meta.source, meta.startMs, endMs);
     const audioTelemetry =
-      meta.audioTelemetry ?? getAudioTelemetry(meta.source, meta.startMs, meta.endMs);
+      rawTelemetry && !meta.audioTelemetry && boundsUncertain
+        ? { ...rawTelemetry, boundsUncertain: true }
+        : rawTelemetry;
+    const allowNoLocalSpeechDrop =
+      meta.allowNoLocalSpeechDrop !== false &&
+      meta.timestampIsSpeechStart !== false &&
+      !audioTelemetry?.boundsUncertain;
+    const activeDictionarySet =
+      meta.dictionaryTerms == null || sameTermList(meta.dictionaryTerms, cachedDictionaryTerms)
+        ? dictionarySet
+        : normalizeDictionarySet(meta.dictionaryTerms);
     const decision = evaluateMeetingTranscript(rawText, {
       languages,
       avgLogprob: meta.avgLogprob,
       audioTelemetry,
-      dictionarySet: meta.dictionaryTerms
-        ? normalizeDictionarySet(meta.dictionaryTerms)
-        : dictionarySet,
+      allowNoLocalSpeechDrop,
+      dictionarySet: activeDictionarySet,
       inferredScriptPattern: !languages.length ? cachedInferredPattern : null,
     });
     if (decision.action !== "drop") {
@@ -591,9 +691,13 @@ function createMeetingHallucinationGuard(initialOptions = {}) {
 
   const reset = (nextOptions = {}) => {
     configuredLanguages = Array.isArray(nextOptions.languages) ? [...nextOptions.languages] : [];
-    dictionarySet = normalizeDictionarySet(nextOptions.dictionaryTerms);
+    cachedDictionaryTerms = Array.isArray(nextOptions.dictionaryTerms)
+      ? [...nextOptions.dictionaryTerms]
+      : null;
+    dictionarySet = normalizeDictionarySet(cachedDictionaryTerms);
     activityBySource.clear();
     scriptCounts.clear();
+    unmatchedLetters = 0;
     confirmedTurns = 0;
     confirmedWords = 0;
     cachedInferredPattern = null;

@@ -149,7 +149,11 @@ const REALTIME_TOKEN_PROVIDERS = {
         if (!firstToken) throw new Error("No Gemini token received");
         const secondData = await postServerToken(
           "/api/gemini-live-token",
-          managedMintBody(options, { ...fields, streams: 1 }),
+          managedMintBody(options, {
+            ...fields,
+            streams: 1,
+            ...(!options.channel ? { channel: "system" } : {}),
+          }),
           { signal }
         );
         const secondToken = secondData.token || secondData.clientSecret;

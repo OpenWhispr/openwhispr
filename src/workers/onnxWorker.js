@@ -239,10 +239,22 @@ async function textEmbed({ text }) {
     attention_mask: new ort.Tensor("int64", attentionMask, [1, length]),
     token_type_ids: new ort.Tensor("int64", tokenTypeIds, [1, length]),
   };
-  const results = await textSession.run(feeds);
-  const output = results.last_hidden_state ?? results.output_0;
-  const embedding = meanPoolAndNormalize(output.data, length, TEXT_EMBED_DIM);
-  return { embeddingBuffer: embedding.buffer };
+  let results = null;
+  try {
+    results = await textSession.run(feeds);
+    const output = results.last_hidden_state ?? results.output_0;
+    const embedding = meanPoolAndNormalize(output.data, length, TEXT_EMBED_DIM);
+    return { embeddingBuffer: embedding.buffer };
+  } finally {
+    for (const tensor of Object.values(feeds)) {
+      tensor?.dispose?.();
+    }
+    if (results) {
+      for (const tensor of Object.values(results)) {
+        tensor?.dispose?.();
+      }
+    }
+  }
 }
 
 async function textUnload() {

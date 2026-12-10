@@ -41,6 +41,8 @@ export function mergeMeetingKeyterms(
         .filter((name) => name.length > 0 && !name.includes("@"))
     : [];
 
+  if (cap <= 0) return [];
+
   if (personalCount === null) {
     const seen = new Set();
     const merged = [];
@@ -58,7 +60,41 @@ export function mergeMeetingKeyterms(
     return merged;
   }
 
-  if (!validAttendees.length) return baseList;
+  const dedupeTerms = (list) => {
+    const seenLocal = new Set();
+    const out = [];
+    for (const raw of list) {
+      const word = typeof raw === "string" ? raw.trim() : "";
+      if (!word) continue;
+      const key = word.toLowerCase();
+      if (seenLocal.has(key)) continue;
+      seenLocal.add(key);
+      out.push(word);
+    }
+    return out;
+  };
+
+  const splitAt = Math.max(0, personalCount);
+  const personal = dedupeTerms(baseList.slice(0, splitAt));
+  const uniqueAttendees = dedupeTerms(validAttendees);
+  const attendees = Number.isFinite(cap) ? uniqueAttendees.slice(0, cap) : uniqueAttendees;
+
+  const attendeeKeys = new Set(attendees.map((name) => name.toLowerCase()));
+  let nonAttendeePersonalSlots = Number.isFinite(cap)
+    ? Math.max(0, cap - attendees.length)
+    : Infinity;
+  const keptPersonal = [];
+  for (let i = personal.length - 1; i >= 0; i--) {
+    const word = personal[i];
+    if (attendeeKeys.has(word.toLowerCase())) {
+      keptPersonal.push(word);
+    } else if (nonAttendeePersonalSlots > 0) {
+      keptPersonal.push(word);
+      nonAttendeePersonalSlots -= 1;
+    }
+  }
+  keptPersonal.reverse();
+
   const seen = new Set();
   const result = [];
   const pushUnique = (raw) => {
@@ -69,9 +105,9 @@ export function mergeMeetingKeyterms(
     seen.add(key);
     result.push(word);
   };
-  for (const word of baseList.slice(0, personalCount)) pushUnique(word);
-  for (const name of validAttendees) pushUnique(name);
-  for (const word of baseList.slice(personalCount)) {
+  for (const word of keptPersonal) pushUnique(word);
+  for (const name of attendees) pushUnique(name);
+  for (const word of baseList.slice(splitAt)) {
     if (result.length >= cap) break;
     pushUnique(word);
   }
@@ -100,7 +136,7 @@ export function resolveMeetingLocalModel({
   return whisperModel || "base";
 }
 
-const BYOK_KEYTERM_PROVIDER_IDS = new Set(["deepgram", "assemblyai", "zoom"]);
+const BYOK_KEYTERM_PROVIDER_IDS = new Set(["deepgram", "assemblyai", "zoom", "openai", "gemini"]);
 
 export function resolveMeetingTranscriptionOptions({
   transcriptionMode,
@@ -212,9 +248,6 @@ export function resolveMeetingTranscriptionOptions({
     };
   // ElevenLabs takes the dictionary as keyterms on the socket it opens.
   if (provider.id === "elevenlabs") return { ...options, keyterms: mergedKeyterms };
-  if (provider.id === "gemini") {
-    return mergedKeyterms?.length ? { ...options, keyterms: mergedKeyterms } : options;
-  }
 
   if (BYOK_KEYTERM_PROVIDER_IDS.has(provider.id) && mergedKeyterms?.length) {
     return { ...options, keyterms: mergedKeyterms };

@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { downsample24kTo16k } = require("../../src/utils/audioUtils");
+const { createDownsample24kTo16kState, downsample24kTo16k } = require("../../src/utils/audioUtils");
 
 function makeSinePcm24k(frequencyHz, durationSec, amplitude = 0.8) {
   const sampleCount = Math.round(24000 * durationSec);
@@ -73,4 +73,30 @@ test("downsample24kTo16k strongly attenuates stopband frequencies above 8 kHz Ny
     attenuationDb < -30,
     `expected > 30 dB attenuation at 10 kHz, got ${attenuationDb.toFixed(1)} dB`
   );
+});
+
+test("downsample24kTo16k stateful carry stays bit-identical across arbitrary non-multiple-of-3 chunk sizes", () => {
+  const full = makeSinePcm24k(1200, 0.05, 0.7); // 1200 samples (multiple of 3)
+  const expected = downsample24kTo16k(full);
+
+  const state = createDownsample24kTo16kState();
+  const sampleChunkSizes = [1, 1, 2, 4, 5, 7, 13, 1, 17, 29, 31, 64, 128];
+  const outputs = [];
+  let sampleOffset = 0;
+  let idx = 0;
+  const totalSamples = full.length >> 1;
+  while (sampleOffset < totalSamples) {
+    const take = Math.min(
+      totalSamples - sampleOffset,
+      sampleChunkSizes[idx % sampleChunkSizes.length]
+    );
+    outputs.push(
+      downsample24kTo16k(full.subarray(sampleOffset * 2, (sampleOffset + take) * 2), state)
+    );
+    sampleOffset += take;
+    idx += 1;
+  }
+
+  assert.equal(state.remainderLength, 0);
+  assert.deepEqual(Buffer.concat(outputs), expected);
 });

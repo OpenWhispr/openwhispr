@@ -129,7 +129,8 @@ const toMeaningfulTokens = (text) =>
     .filter(Boolean)
     .filter((token) => token.length > 1 && !LOW_SIGNAL_TOKENS.has(token));
 
-const NO_SPACE_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
+const NO_SPACE_SCRIPT_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}]/u;
 const MIN_NO_SPACE_CONTAINMENT_CHARS = 3;
 const MIN_BOUNDARY_PREFIX_CHARS = 3;
 

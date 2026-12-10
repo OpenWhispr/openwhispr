@@ -1,5 +1,10 @@
 import { getSettings } from "../stores/settingsStore";
-import { getEffectiveDictionaryWords } from "../utils/snippets";
+import {
+  getEffectiveDictionaryWords,
+  getKeytermDictionaryWords,
+  limitBatchKeyterms,
+} from "../utils/snippets";
+import { getCloudTranscriptionLanguageHint } from "../utils/languageSupport";
 import { refreshEnterpriseIdentityForUse } from "../stores/enterpriseIdentityStore";
 import { withSessionRefresh } from "../lib/auth";
 import {
@@ -184,13 +189,17 @@ export async function transcribeFile(
     };
   }
 
-  const effectiveLanguage = opts.language ?? cfg.language;
+  const { language: optLanguage, ...cloudRestOpts } = opts;
+  const effectiveLanguage = optLanguage ?? cfg.language;
   if (!managed && cfg.isOpenWhisprCloud) {
+    const cloudLanguage = getCloudTranscriptionLanguageHint(effectiveLanguage);
     const dictionaryWords =
-      opts.purpose === "dictation" ? [] : getEffectiveDictionaryWords(getSettings());
+      opts.purpose === "dictation"
+        ? []
+        : limitBatchKeyterms(getKeytermDictionaryWords(getSettings()));
     const cloudOpts = {
-      ...opts,
-      ...(effectiveLanguage && effectiveLanguage !== "auto" ? { language: effectiveLanguage } : {}),
+      ...cloudRestOpts,
+      ...(cloudLanguage ? { language: cloudLanguage } : {}),
       ...(dictionaryWords.length > 0 ? { prompt: dictionaryWords.join(", ") } : {}),
     };
     return withSessionRefresh(async () => {
@@ -396,7 +405,12 @@ export async function transcribeFileWithSpeakers(
   }
 
   try {
-    if ((result.provider === "sarvam" || cfg.isOpenWhisprCloud) && result.segments?.length) {
+    if (
+      (result.provider === "sarvam" ||
+        (!isManagedTranscriptionActive() && cfg.isOpenWhisprCloud)) &&
+      result.segments?.length &&
+      !(result.failedChunks && result.failedChunks > 0)
+    ) {
       const segments = assignSpeakers(result.segments, diar.segments, true);
       return {
         ...result,

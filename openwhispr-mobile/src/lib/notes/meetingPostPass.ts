@@ -108,6 +108,7 @@ export async function backfillDroppedAudio(
       return { segments, failed: failedWindows.length, failedWindows };
     }
     const pieceDurationMs = piece.endMs - piece.startMs;
+    const hasRawSegments = (result.segments?.length ?? 0) > 0;
     const subSegments = (result.segments ?? [])
       .map((seg) => {
         const decision = evaluateMeetingTranscript(seg.text, { languages });
@@ -122,7 +123,7 @@ export async function backfillDroppedAudio(
       })
       .filter((seg): seg is { text: string; startMs: number; endMs: number } => seg !== null);
 
-    if (subSegments.length > 0) {
+    if (hasRawSegments) {
       for (const seg of subSegments) {
         segments.push({
           ...seg,
@@ -273,6 +274,7 @@ export async function transcribeRecordingToSegments(
   const response = await cloudTranscribe(recordingUri, language);
   if (!response) return [];
   const languages = language && language !== 'auto' ? [language] : [];
+  const hasRawSegments = (response.segments?.length ?? 0) > 0;
   // A long recording goes up in chunks, each timed on the recording's clock (centiseconds).
   const timed = (response.segments ?? [])
     .map((segment) => {
@@ -287,7 +289,7 @@ export async function transcribeRecordingToSegments(
     .filter(
       (segment): segment is { text: string; startMs: number; endMs: number } => segment !== null,
     );
-  if (timed.length > 0) {
+  if (hasRawSegments) {
     return timed.map((segment, index) => ({ ...segment, speakerLabel: null, sortOrder: index }));
   }
   const decision = evaluateMeetingTranscript(response.text, { languages });

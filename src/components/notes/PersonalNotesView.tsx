@@ -225,6 +225,20 @@ export default function PersonalNotesView({
   const draftRef = useRef<NoteEditorDraft | null>(null);
   const [managerKind, setManagerKind] = useState<ActionKind | null>(null);
   const [showAddNotesDialog, setShowAddNotesDialog] = useState(false);
+  const [pendingSummariesByNote, setPendingSummariesByNote] = useState<Record<number, ActionItem>>(
+    {}
+  );
+  const handleQueuePendingSummary = useCallback((noteId: number, action: ActionItem) => {
+    setPendingSummariesByNote((prev) => ({ ...prev, [noteId]: action }));
+  }, []);
+  const handleClearPendingSummary = useCallback((noteId: number) => {
+    setPendingSummariesByNote((prev) => {
+      if (!(noteId in prev)) return prev;
+      const next = { ...prev };
+      delete next[noteId];
+      return next;
+    });
+  }, []);
   const pendingDocumentRef = useRef<PendingDocumentSave | null>(null);
   const pendingEnhancedRef = useRef<PendingEnhancedSave | null>(null);
   // The open note's last stored row and the account it was opened under: where a copy goes, and
@@ -641,15 +655,14 @@ export default function PersonalNotesView({
       ? linkedEventLookup.event
       : undefined;
 
-  const startRecording = useCallback(
-    () =>
-      startRecordingForNote(
-        activeNote ?? null,
-        recordingRecorderName(activeNote ?? null, user, t),
-        "record-button"
-      ),
-    [activeNote, user, t]
-  );
+  const startRecording = useCallback(() => {
+    if (activeNote) handleClearPendingSummary(activeNote.id);
+    return startRecordingForNote(
+      activeNote ?? null,
+      recordingRecorderName(activeNote ?? null, user, t),
+      "record-button"
+    );
+  }, [activeNote, handleClearPendingSummary, user, t]);
 
   const stopRecording = useCallback(async () => {
     await storeStopRecording();
@@ -841,6 +854,7 @@ export default function PersonalNotesView({
 
   const handleDelete = useCallback(
     async (id: number) => {
+      handleClearPendingSummary(id);
       if (shouldCancelPendingSavesForDelete(draftRef.current?.noteId ?? null, id)) {
         cancelPendingSaves(id);
       }
@@ -855,7 +869,7 @@ export default function PersonalNotesView({
         throw error;
       }
     },
-    [cancelPendingSaves]
+    [cancelPendingSaves, handleClearPendingSummary]
   );
 
   // Answers with main's result: the tree tells a refused move (success false) from a done one.
@@ -1223,6 +1237,9 @@ export default function PersonalNotesView({
               onCancelAction={cancelAction}
               onRunNoteAction={runNoteAction}
               onManageActions={setManagerKind}
+              pendingSummaryAction={pendingSummariesByNote[editorNote.id] ?? null}
+              onQueuePendingSummary={handleQueuePendingSummary}
+              onClearPendingSummary={handleClearPendingSummary}
             />
             <ActionManagerDialog
               open={managerKind !== null}

@@ -107,7 +107,7 @@ function harness({ native = true, local = false } = {}) {
     meetingMicDiarizationStream: null,
     meetingMicDiarizationStartedAt: null,
     meetingSustainedSystemAudio: createSustainedSystemAudioDetector(),
-    meetingHallucinationGuard: { recordAudioActivity() {} },
+    _meetingHallucinationGuard: { recordAudioActivity() {} },
     MEETING_PCM_BYTES_PER_MS: 48,
     silenceWarningsCancelled: 0,
     clearMeetingSystemAudioSilenceTimer() {

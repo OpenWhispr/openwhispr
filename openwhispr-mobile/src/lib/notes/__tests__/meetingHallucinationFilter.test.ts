@@ -61,6 +61,120 @@ describe('meetingHallucinationFilter (mobile)', () => {
     expect(guard.evaluateFinal('Да.').action).toBe('drop');
     expect(guard.evaluateFinal('Yes.').action).toBe('keep');
   });
+
+  it('trims leading repetition loops when substantial non-loop speech follows and drops >=60% loops', () => {
+    expect(
+      inspectRepetitionLoop('um um um um um we should review the quarterly roadmap today'),
+    ).toEqual({
+      action: 'trim',
+      text: 'we should review the quarterly roadmap today',
+    });
+    expect(inspectRepetitionLoop('the the the the the hello')).toEqual({
+      action: 'drop',
+      text: '',
+    });
+  });
+
+  it('matches normalized Russian boilerplate despite NFKD stripping U+0306 from й', () => {
+    expect(evaluateMeetingTranscript('Подписывайтесь на канал!')).toEqual({
+      action: 'drop',
+      text: '',
+      reason: 'known_boilerplate',
+    });
+  });
+
+  it('preserves combining marks in Indic scripts during normalization and loop inspection', () => {
+    expect(inspectRepetitionLoop('नमस्ते नमस्ते नमस्ते नमस्ते नमस्ते')).toEqual({
+      action: 'drop',
+      text: '',
+    });
+    expect(evaluateMeetingTranscript('नमस्ते दुनिया', { avgLogprob: -1.2 }).action).toBe('keep');
+  });
+
+  it('counts unspaced CJK/Thai words accurately and infers CJK script families while keeping Latin', () => {
+    // Long Japanese turn must not be treated as <=4 words on moderate low logprob (-1.5).
+    expect(
+      evaluateMeetingTranscript('明日の会議で新しい機能について話し合いましょう', {
+        languages: ['ja'],
+        avgLogprob: -1.5,
+      }).action,
+    ).toBe('keep');
+
+    // Mostly Hiragana/Katakana auto-mode meeting infers Han family too and always allows Latin.
+    const guard = createMeetingHallucinationGuard({ language: 'auto' });
+    const jaTurns = [
+      'あしたのかいぎであたらしいきのうについてはなしあいましょう',
+      'まずせんしゅうのかんりょうしたたすくをかくにんします',
+      'つぎにもばいるのたいみんぐしゅうせいについてきょうゆうします',
+      'もんだいがあればごごまでにどきゅめんとにきさいしてください',
+      'ではつぎのすぷりんとのけいかくにすすみましょう',
+    ];
+    for (const turn of jaTurns) {
+      expect(guard.evaluateFinal(turn).action).toBe('keep');
+    }
+    // Short Kanji (Han) and Latin stay kept; Cyrillic blip is dropped.
+    expect(guard.evaluateFinal('了解。').action).toBe('keep');
+    expect(guard.evaluateFinal('OK.').action).toBe('keep');
+    expect(guard.evaluateFinal('Да.').action).toBe('drop');
+  });
+
+  it('groups Hangul with Han and aborts script inference when unmatched scripts are significant', () => {
+    const koGuard = createMeetingHallucinationGuard({ language: 'auto' });
+    const koTurns = [
+      '안녕하세요 오늘 스프린트 계획 회의를 시작하도록 하겠습니다',
+      '지난 주에 완료한 모바일 음성 인식 작업을 먼저 확인해 보겠습니다',
+      '이번 주에는 화자 분리 정확도와 지연 시간을 개선할 예정입니다',
+      '추가로 발견된 이슈가 있으면 공유 문서에 바로 기록해 주세요',
+      '마지막으로 다음 배포 일정과 테스트 범위를 정리하겠습니다',
+    ];
+    for (const turn of koTurns) {
+      expect(koGuard.evaluateFinal(turn).action).toBe('keep');
+    }
+    expect(koGuard.evaluateFinal('確認。').action).toBe('keep');
+    expect(koGuard.evaluateFinal('OK.').action).toBe('keep');
+    expect(koGuard.evaluateFinal('Да.').action).toBe('drop');
+
+    // Unlisted script (Cherokee) aborts inferred script filtering so short fragments are never dropped.
+    const unlistedGuard = createMeetingHallucinationGuard({ language: 'auto' });
+    const cherokeeTurns = [
+      'ᎣᏏᏲ ᏂᎦᏓ ᎪᎯ ᎢᎦ ᏗᎦᎸᏫᏍᏓᏁᏗ ᏕᏘᏲᎭ ᎠᏂ ᎤᎾᏓᏟᏌᎲ',
+      'ᎢᎬᏱ ᏕᏘᎪᎵᏯ ᎤᎶᏐᏅ ᏑᎾᏙᏓᏆᏍᏗ ᏚᏂᎸᏫᏍᏓᏁᎸ ᏂᎦᏓ',
+      'ᏔᎵᏁ ᏕᏘᏬᏂᏏ ᎢᏤ ᏗᎦᎸᏫᏍᏓᏁᏗ ᎠᎴ ᏗᎦᏘᏯ ᎤᏠᏯᏍᏗ',
+      'ᎢᏳᏃ ᎪᎱᏍᏗ ᎤᏕᏲᏗ ᏱᎩ ᎪᏪᎵ ᎤᏠᏯᏍᏗ ᎰᏪᎳᎦ ᎪᎯ ᎢᎦ',
+      'ᎤᎵᏍᏆᎸᏗ ᏕᏘᏑᏰᏏ ᏐᎢ ᏑᎾᏙᏓᏆᏍᏗ ᏗᎦᎸᏫᏍᏓᏁᏗ ᏂᎦᏓ',
+    ];
+    for (const turn of cherokeeTurns) {
+      expect(unlistedGuard.evaluateFinal(turn).action).toBe('keep');
+    }
+    expect(unlistedGuard.evaluateFinal('ᎣᏏᏲ').action).toBe('keep');
+  });
+
+  it('does not drop pure numbers in non-Latin meetings under Rule 7', () => {
+    expect(
+      evaluateMeetingTranscript('2026', {
+        languages: ['ja'],
+        avgLogprob: -1.1,
+      }).action,
+    ).toBe('keep');
+    expect(
+      evaluateMeetingTranscript('foo', {
+        languages: ['ja'],
+        avgLogprob: -1.1,
+      }),
+    ).toEqual({
+      action: 'drop',
+      text: '',
+      reason: 'non_latin_low_evidence_latin',
+    });
+  });
+
+  it('caps boilerplate prefix drops to short turns (<=8 words) or low evidence', () => {
+    expect(evaluateMeetingTranscript('Subtitles by Jane Doe').action).toBe('drop');
+    const longSentence =
+      'Transcribed by the meeting team and we agreed to ship the release on Tuesday morning';
+    expect(evaluateMeetingTranscript(longSentence).action).toBe('keep');
+    expect(evaluateMeetingTranscript(longSentence, { avgLogprob: -1.2 }).action).toBe('drop');
+  });
 });
 
 describe('LegCaptureTimeline and findQuietestOffsetMs', () => {

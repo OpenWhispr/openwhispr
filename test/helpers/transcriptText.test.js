@@ -119,3 +119,16 @@ test("transcriptsOverlap and transcriptsLooselyOverlap preserve CJK containment 
   );
   assert.equal(transcriptsLooselyOverlap("we need to deploy the gateway", "we need to depl"), true);
 });
+
+test("transcriptsOverlap and transcriptsLooselyOverlap handle Lao, Khmer, Myanmar, and Tibetan no-space scripts", () => {
+  const cases = [
+    ["Lao", "ສະບາຍດີທຸກຄົນໃນມື້ນີ້", "ສະບາຍດີທຸກຄົນ"],
+    ["Khmer", "សួស្តីអ្នកទាំងអស់គ្នាថ្ងៃនេះ", "សួស្តីអ្នកទាំង"],
+    ["Myanmar", "မင်္ဂလာပါဒီနေ့အစည်းအဝေး", "မင်္ဂလာပါဒီနေ့"],
+    ["Tibetan", "བཀྲ་ཤིས་བདེ་ལེགས་ཞུ་རྒྱུ་ཡིན", "བཀྲ་ཤིས་བདེ་ལེགས"],
+  ];
+  for (const [label, full, part] of cases) {
+    assert.equal(transcriptsOverlap(full, part), true, `${label} transcriptsOverlap`);
+    assert.equal(transcriptsLooselyOverlap(full, part), true, `${label} transcriptsLooselyOverlap`);
+  }
+});

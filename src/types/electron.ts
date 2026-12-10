@@ -4567,6 +4567,8 @@ declare global {
           display_name: string;
           email: string | null;
           sample_count: number;
+          created_at: string;
+          updated_at: string;
         };
       }>;
       mergeNoteSpeakers?: (

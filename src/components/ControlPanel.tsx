@@ -575,11 +575,12 @@ export default function ControlPanel({
       if (data.noteSessionId)
         meetingNoteSession.current = { id: data.noteSessionId, noteId: data.noteId };
       const prewarming = !useMeetingRecordingStore.getState().isRecording;
+      let prepareGen: number | null = null;
       if (prewarming) {
         const attendeeNames = extractAttendeeKeytermNames(
           getNoteFromStore(data.noteId)?.participants ?? data.event?.attendees
         );
-        void prepareTranscription(attendeeNames);
+        prepareGen = prepareTranscription(attendeeNames)?.generation ?? null;
       }
       closeOverlays();
       setActiveView("personal-notes");
@@ -590,7 +591,9 @@ export default function ControlPanel({
         !getNoteFromStore(data.noteId) ||
         (data.noteSessionId && meetingNoteSession.current?.id !== data.noteSessionId)
       ) {
-        if (prewarming) cancelPreparedTranscription();
+        if (prewarming && isCurrent() && prepareGen !== null) {
+          cancelPreparedTranscription(prepareGen);
+        }
         if (data.noteSessionId) void window.electronAPI?.meetingNoteClosed?.(data.noteSessionId);
         return;
       }

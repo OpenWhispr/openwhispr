@@ -728,3 +728,46 @@ test("cold-start buffer scales to 3 seconds at 24 kHz meeting sample rate", () =
   const held = Array.from({ length: 70 }, () => streaming.sendAudio(Buffer.alloc(2400)));
   assert.deepEqual(held, [...Array(60).fill(true), ...Array(10).fill(false)]);
 });
+
+test("useWarmConnection close listener resolves pending terminationResolve before cleanup and partials fire for formatted/unformatted turns", async () => {
+  const { EventEmitter } = require("node:events");
+  const streaming = new AssemblyAiStreaming();
+  const fakeSocket = new EventEmitter();
+  fakeSocket.readyState = 1; // OPEN
+  fakeSocket.close = () => {};
+  streaming.warmConnection = fakeSocket;
+  streaming.warmConnectionReady = true;
+  streaming.warmSessionId = "warm-1";
+
+  assert.equal(streaming.useWarmConnection(), true);
+  streaming.accumulatedText = "warm session transcript";
+  streaming.isDisconnecting = true;
+
+  const partials = [];
+  streaming.onPartialTranscript = (text) => partials.push(text);
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      end_of_turn: false,
+      turn_is_formatted: false,
+      transcript: "raw",
+    })
+  );
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      end_of_turn: false,
+      turn_is_formatted: true,
+      transcript: "Formatted.",
+    })
+  );
+  assert.deepEqual(partials, ["raw", "Formatted."]);
+
+  const terminated = new Promise((resolve) => {
+    streaming.terminationResolve = resolve;
+  });
+  fakeSocket.emit("close", 1000, Buffer.from(""));
+  assert.deepEqual(await terminated, { text: "warm session transcript" });
+  assert.equal(streaming.terminationResolve, null);
+  assert.equal(streaming.isConnected, false);
+});

@@ -1,10 +1,11 @@
 /**
- * GPT-4o Realtime meeting transcription over a WebSocket with raw native PCM.
+ * Realtime meeting transcription over a WebSocket with raw native PCM (Gemini Live 3.5
+ * via the OpenWhispr gateway, with automatic fallback to OpenAI GPT-4o Realtime).
  *
- * A session spans one or more legs (one OpenAI ws + ephemeral token each). The mic,
+ * A session spans one or more legs (one WS + ephemeral token each). The mic,
  * event reducer, PCM ring buffer, and flush timer are session-scoped and outlive any
  * leg; only the active socket (currentWs) is swapped — on reconnect (network drop) or
- * rotation (before OpenAI's ~60-min session cap). Reconnects never give up on their own:
+ * rotation (before upstream ~60-min session caps). Reconnects never give up on their own:
  * only a refused token or a policy close ends the stream early, and a recorded meeting keeps
  * capturing to its file unless the org refused the recording itself. A leg that is retired
  * (rotation, Stop) is committed and kept open until its last turn is transcribed, up to
@@ -62,6 +63,9 @@ const GEMINI_SAMPLE_RATE = 16000;
 // Exceeds the gateway's 4 s settle ceiling (Vertex + Azure MAI) so stop drains complete cleanly.
 const GEMINI_STOP_FLUSH_TIMEOUT_MS = 5500;
 const GEMINI_UNCOMMITTED_AUDIBLE_THRESHOLD_MS = 500;
+// Matches the companion gateway's mic silence gate (server.mjs) so ambient tail noise in
+// [0.002, 0.005) RMS does not ignore a terminal generationComplete on Stop.
+const MEETING_MIC_SILENCE_RMS_THRESHOLD = 0.005;
 const MAX_GEMINI_COMPLETED_SEGMENTS = 16;
 // bufferedAmount is undefined on RN, so batching sends at this cadence is the only
 // backpressure control available.
@@ -76,7 +80,12 @@ const SILENCE_GATE_PREROLL_MS = 300;
 // Prune old conversation items on long-running legs to prevent autoregressive loops.
 const MAX_RETAINED_CONVERSATION_ITEMS = 3;
 
-function computePcmStats(pcmBuffer: Buffer): { rms: number; peak: number; audible: boolean } {
+interface PcmAudibility {
+  audible: boolean;
+  gatewaySpeech: boolean;
+}
+
+function computePcmStats(pcmBuffer: Buffer): PcmAudibility & { rms: number; peak: number } {
   const sampleCount = Math.floor(pcmBuffer.length / 2);
   if (sampleCount === 0) {
     const nonZero = pcmBuffer.some((byte) => byte !== 0);
@@ -84,6 +93,7 @@ function computePcmStats(pcmBuffer: Buffer): { rms: number; peak: number; audibl
       rms: nonZero ? AUDIBLE_COMMIT_RMS_FLOOR : 0,
       peak: nonZero ? AUDIBLE_COMMIT_PEAK_FLOOR : 0,
       audible: nonZero,
+      gatewaySpeech: false,
     };
   }
   let sumSquares = 0;
@@ -98,11 +108,8 @@ function computePcmStats(pcmBuffer: Buffer): { rms: number; peak: number; audibl
     rms,
     peak,
     audible: rms >= AUDIBLE_COMMIT_RMS_FLOOR || peak >= AUDIBLE_COMMIT_PEAK_FLOOR,
+    gatewaySpeech: rms >= MEETING_MIC_SILENCE_RMS_THRESHOLD,
   };
-}
-
-function hasAudiblePcm(pcmBuffer: Buffer): boolean {
-  return computePcmStats(pcmBuffer).audible;
 }
 
 interface ResampleTo16kState {
@@ -190,6 +197,8 @@ interface NoteRecordingConfigResponse {
   providers?: Array<{
     id: string;
     default?: boolean;
+    model?: string;
+    defaultModel?: string;
     models?: Array<{ id: string; default?: boolean }>;
   }>;
 }
@@ -302,8 +311,10 @@ export async function startRealtimeMeetingWs(
   let effectiveKeyterms = opts.keyterms;
   if (effectiveKeyterms === undefined) {
     try {
+      /* eslint-disable @typescript-eslint/no-var-requires */
       const { buildEffectiveDictionaryWords } =
         require('@/lib/dictationHints') as typeof import('@/lib/dictationHints');
+      /* eslint-enable @typescript-eslint/no-var-requires */
       effectiveKeyterms = buildEffectiveDictionaryWords();
     } catch {
       effectiveKeyterms = undefined;
@@ -350,24 +361,35 @@ export async function startRealtimeMeetingWs(
     return status === 401 || status === 429;
   };
 
+  // 4xx-shaped status makes withRetry's strategy give up immediately when stop() races a connect.
+  const createStoppedError = (): Error & { status: number } =>
+    Object.assign(new Error('session stopped'), { status: 499 });
+
   const fetchLegCredentials = async (): Promise<LegCredentials> => {
+    if (terminated) throw createStoppedError();
     if (!geminiFallbackActive && (opts.provider === 'gemini' || typeof api.get === 'function')) {
       if (!resolvedConfig) {
         try {
           const cfg = await api.get<NoteRecordingConfigResponse>('/api/note-recording-config');
+          if (terminated) throw createStoppedError();
           const providers = Array.isArray(cfg?.providers) ? cfg.providers : [];
-          const preferred = providers.find((p) => p.default) ?? providers[0];
+          const preferred = providers[0];
           if (preferred?.id === 'gemini') {
+            const directModel =
+              (typeof preferred.model === 'string' && preferred.model.trim()) ||
+              (typeof preferred.defaultModel === 'string' && preferred.defaultModel.trim()) ||
+              '';
             const preferredModel =
               preferred.models?.find((m) => m.default)?.id ??
               preferred.models?.[0]?.id ??
-              GEMINI_DEFAULT_MODEL;
+              (directModel || GEMINI_DEFAULT_MODEL);
             resolvedConfig = { useGemini: true, model: opts.model || preferredModel };
           } else {
             resolvedConfig = { useGemini: false };
             geminiFallbackActive = true;
           }
         } catch (error) {
+          if (terminated) throw createStoppedError();
           if (isPermanentGeminiUnavailableError(error)) {
             resolvedConfig = { useGemini: false };
             geminiFallbackActive = true;
@@ -377,6 +399,7 @@ export async function startRealtimeMeetingWs(
         }
       }
 
+      if (terminated) throw createStoppedError();
       if (resolvedConfig?.useGemini && !geminiFallbackActive) {
         try {
           const geminiToken = await api.post<GeminiTokenResponse>('/api/gemini-live-token', {
@@ -387,6 +410,7 @@ export async function startRealtimeMeetingWs(
             model: resolvedConfig.model || GEMINI_DEFAULT_MODEL,
             ...(opts.language && opts.language !== 'auto' ? { language: opts.language } : {}),
           });
+          if (terminated) throw createStoppedError();
           const gatewayUrl = geminiToken?.gatewayUrl ?? geminiToken?.websocketUrl;
           const gatewayToken =
             geminiToken?.token ?? geminiToken?.clientSecret ?? geminiToken?.gatewayToken;
@@ -405,6 +429,7 @@ export async function startRealtimeMeetingWs(
           }
           geminiFallbackActive = true;
         } catch (error) {
+          if (terminated) throw createStoppedError();
           if (shouldPropagateGeminiTokenError(error)) {
             throw transcriptionPolicyErrorFromApiError(error) ?? error;
           }
@@ -414,6 +439,7 @@ export async function startRealtimeMeetingWs(
         }
       }
     }
+    if (terminated) throw createStoppedError();
     return fetchOpenAiCredentials();
   };
 
@@ -526,9 +552,11 @@ export async function startRealtimeMeetingWs(
     commitTurnDone: boolean;
     ended: boolean;
     // Positions in the leg's own audio, in bytes: what was sent, the end of the last
-    // audible chunk, the server's last known cut, and the end VAD gave for the open turn.
+    // audible chunk, the end of the last gateway-threshold speech chunk, the server's
+    // last known cut, and the end VAD gave for the open turn.
     sentBytes: number;
     audibleThroughBytes: number;
+    gatewaySpeechThroughBytes: number;
     committedThroughBytes: number;
     speechStoppedAtBytes: number | null;
     // Client-side silence suppression state (hangover + 300 ms onset pre-roll).
@@ -542,6 +570,7 @@ export async function startRealtimeMeetingWs(
     geminiTurnSeq: number;
     geminiOpenTurn: boolean;
     geminiTurnText: string;
+    geminiInterimText: string;
     geminiSpeechStartMs: number | null;
     geminiSpeechEndMs: number | null;
     geminiCompletedSegments: string[];
@@ -619,14 +648,21 @@ export async function startRealtimeMeetingWs(
     callbacks.onClose?.();
   };
 
+  // Per-frame audibility computed once at enqueue so flush() avoids rescanning PCM bytes.
+  const pendingChunkAudibility = new WeakMap<Buffer, PcmAudibility>();
+
   const enqueuePcm = (buf: Buffer): void => {
     const startMs = bytesToMs(capturedBytes);
     capturedBytes += buf.length;
     const endMs = bytesToMsCeil(capturedBytes);
+    const stats = computePcmStats(buf);
     if (callbacks.onAudioActivity && buf.length >= 2) {
-      const { rms, peak } = computePcmStats(buf);
-      callbacks.onAudioActivity({ startMs, endMs, rms, peak });
+      callbacks.onAudioActivity({ startMs, endMs, rms: stats.rms, peak: stats.peak });
     }
+    pendingChunkAudibility.set(buf, {
+      audible: stats.audible,
+      gatewaySpeech: stats.gatewaySpeech,
+    });
     pcmRing.push(buf, startMs);
   };
 
@@ -648,7 +684,14 @@ export async function startRealtimeMeetingWs(
     // Merge by bytes; base64 concatenation is only valid on 3-byte-aligned chunks.
     const merged = Buffer.concat(chunks);
     const meta = legMeta.get(ws);
-    const audible = hasAudiblePcm(merged);
+    let audible = false;
+    let gatewaySpeech = false;
+    for (const chunk of chunks) {
+      const stats = pendingChunkAudibility.get(chunk) ?? computePcmStats(chunk);
+      if (stats.audible) audible = true;
+      if (stats.gatewaySpeech) gatewaySpeech = true;
+      if (audible && gatewaySpeech) break;
+    }
     if (meta) {
       if (audible) {
         meta.silentRunMs = 0;
@@ -707,6 +750,7 @@ export async function startRealtimeMeetingWs(
         meta.sentUpToMs = bytesToMsCeil(capturedBytes);
         meta.sentBytes += payload.length;
         if (audible) meta.audibleThroughBytes = meta.sentBytes;
+        if (gatewaySpeech) meta.gatewaySpeechThroughBytes = meta.sentBytes;
       }
     } catch {
       // Socket may have closed between the readyState check and send; drop the chunk.
@@ -799,6 +843,7 @@ export async function startRealtimeMeetingWs(
       (commitMeta.transport === 'gemini'
         ? !commitMeta.geminiOpenTurn &&
           !commitMeta.geminiTurnText.trim() &&
+          !commitMeta.geminiInterimText.trim() &&
           commitMeta.audibleThroughBytes <= commitMeta.committedThroughBytes
         : commitMeta.sentBytes > commitMeta.committedThroughBytes &&
           commitMeta.audibleThroughBytes <= commitMeta.committedThroughBytes &&
@@ -919,6 +964,7 @@ export async function startRealtimeMeetingWs(
     const startOffset = meta.geminiSpeechStartMs;
     const endOffset = meta.geminiSpeechEndMs;
     meta.geminiTurnText = '';
+    meta.geminiInterimText = '';
     meta.geminiSpeechStartMs = null;
     meta.geminiSpeechEndMs = null;
     meta.geminiOpenTurn = false;
@@ -1006,6 +1052,7 @@ export async function startRealtimeMeetingWs(
       );
       if (interim) {
         meta.geminiOpenTurn = true;
+        meta.geminiInterimText = interim;
         callbacks.onPartial?.(
           interim,
           namespaceItemId(meta.legIndex, `g${meta.geminiTurnSeq + 1}`),
@@ -1031,6 +1078,7 @@ export async function startRealtimeMeetingWs(
         meta.geminiOpenTurn = true;
         if (finished === false) {
           meta.geminiTurnText += text;
+          meta.geminiInterimText = '';
           callbacks.onPartial?.(
             meta.geminiTurnText.trim(),
             namespaceItemId(meta.legIndex, `g${meta.geminiTurnSeq + 1}`),
@@ -1048,10 +1096,12 @@ export async function startRealtimeMeetingWs(
     }
 
     if (sc.turnComplete || sc.generationComplete) {
-      if (meta.geminiTurnText.trim()) {
-        emitGeminiFinalTurn(ws, meta, meta.geminiTurnText);
+      const pendingFinal = meta.geminiTurnText.trim() || meta.geminiInterimText.trim();
+      if (pendingFinal) {
+        emitGeminiFinalTurn(ws, meta, pendingFinal);
       } else {
         meta.geminiOpenTurn = false;
+        meta.geminiInterimText = '';
       }
       callbacks.onPartial?.('', '');
       const hasDrainForWs = Array.from(drains).some((drain) => drain.ws === ws);
@@ -1060,11 +1110,12 @@ export async function startRealtimeMeetingWs(
           (GEMINI_UNCOMMITTED_AUDIBLE_THRESHOLD_MS * sampleRate * 2) / 1000,
         );
         const hasSubstantialUncommittedAudible =
-          meta.audibleThroughBytes > meta.committedThroughBytes + uncommittedGraceBytes;
-        // When substantial newer audible speech (>500 ms) is still uncommitted (e.g., an earlier
-        // turn or retiring cutover socket emitted generationComplete first), let the 5.5 s
-        // GEMINI_STOP_FLUSH_TIMEOUT_MS wait for the gateway's follow-up final + generationComplete;
-        // if it never arrives, timeout closes uncleanly so droppedWindows recovers the tail.
+          meta.gatewaySpeechThroughBytes > meta.committedThroughBytes + uncommittedGraceBytes;
+        // When substantial newer audible speech (>500 ms above the gateway's 0.005 RMS floor)
+        // is still uncommitted (e.g., an earlier turn or retiring cutover socket emitted
+        // generationComplete first), let the 5.5 s GEMINI_STOP_FLUSH_TIMEOUT_MS wait for the
+        // gateway's follow-up final + generationComplete; if it never arrives, timeout closes
+        // uncleanly so droppedWindows recovers the tail.
         if (!hasSubstantialUncommittedAudible) {
           markDrainReply(ws);
           settleDrains();
@@ -1195,7 +1246,7 @@ export async function startRealtimeMeetingWs(
               ? effectiveKeyterms
                   .map((term) => String(term).trim())
                   .filter(Boolean)
-                  .slice(-100)
+                  .slice(0, 100)
               : [];
             const effectiveLanguage = creds.omitLanguage
               ? null
@@ -1288,6 +1339,7 @@ export async function startRealtimeMeetingWs(
 
   // The offset is set when the leg is swapped in, once it is known which audio it gets first.
   const openLeg = async (creds: LegCredentials): Promise<WebSocketLike> => {
+    if (terminated) throw createStoppedError();
     legIndex += 1;
     const createMeta = (transport: 'openai' | 'gemini', idx: number): LegMeta => ({
       transport,
@@ -1301,6 +1353,7 @@ export async function startRealtimeMeetingWs(
       ended: false,
       sentBytes: 0,
       audibleThroughBytes: 0,
+      gatewaySpeechThroughBytes: 0,
       committedThroughBytes: 0,
       speechStoppedAtBytes: null,
       silentRunMs: 0,
@@ -1311,6 +1364,7 @@ export async function startRealtimeMeetingWs(
       geminiTurnSeq: 0,
       geminiOpenTurn: false,
       geminiTurnText: '',
+      geminiInterimText: '',
       geminiSpeechStartMs: null,
       geminiSpeechEndMs: null,
       geminiCompletedSegments: [],
@@ -1441,11 +1495,13 @@ export async function startRealtimeMeetingWs(
       async () => {
         // Bail once stopped so a stop() mid-backoff can't keep opening sockets / fetching
         // tokens; a 4xx-shaped status makes the strategy give up immediately.
-        if (terminated) throw Object.assign(new Error('session stopped'), { status: 499 });
+        if (terminated) throw createStoppedError();
         const state = await Network.getNetworkStateAsync();
+        if (terminated) throw createStoppedError();
         // Status-less error → retryable, so the loop waits for connectivity to return.
         if (state.isConnected === false) throw new Error('offline');
         const creds = await fetchLegCredentials();
+        if (terminated) throw createStoppedError();
         return openLeg(creds);
       },
       {

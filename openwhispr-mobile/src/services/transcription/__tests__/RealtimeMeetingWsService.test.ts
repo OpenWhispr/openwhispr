@@ -2588,4 +2588,286 @@ describe('startRealtimeMeetingWs — Gemini Live 3.5 gateway & automatic fallbac
       delete apiWithGet.get;
     }
   });
+
+  it('preserves the first 100 highest-priority customVocabulary keyterms (H19)', async () => {
+    const apiWithGet = api as unknown as { get?: jest.Mock; post: jest.Mock };
+    apiWithGet.get = jest.fn().mockResolvedValue({
+      providers: [{ id: 'gemini', model: 'gemini-3.5-transcribe-live' }],
+    });
+    apiWithGet.post.mockResolvedValue({
+      gatewayUrl: 'wss://gateway.openwhispr.test/v1/gemini/live',
+      token: 'gw_tok_vocab',
+      model: 'gemini-3.5-transcribe-live',
+    });
+
+    try {
+      const keyterms = Array.from({ length: 120 }, (_, i) => `term-${i + 1}`);
+      const startPromise = startRealtimeMeetingWs({ keyterms }, {}, { wsFactory });
+      await flushMicro();
+      const leg1 = lastLeg();
+      leg1.open();
+      const setupMsg = JSON.parse(leg1.sent[0]) as {
+        setup: { inputAudioTranscription: { customVocabulary: string[] } };
+      };
+      expect(setupMsg.setup.inputAudioTranscription.customVocabulary).toHaveLength(100);
+      expect(setupMsg.setup.inputAudioTranscription.customVocabulary[0]).toBe('term-1');
+      expect(setupMsg.setup.inputAudioTranscription.customVocabulary[99]).toBe('term-100');
+      leg1.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+      const session = await startPromise;
+      await session.stop();
+    } finally {
+      delete apiWithGet.get;
+    }
+  });
+
+  it('honors terminal generationComplete immediately over ambient [0.002, 0.005) RMS tail noise without hanging or dropping windows (H20)', async () => {
+    const apiWithGet = api as unknown as { get?: jest.Mock; post: jest.Mock };
+    apiWithGet.get = jest.fn().mockResolvedValue({
+      providers: [{ id: 'gemini', defaultModel: 'gemini-3.5-transcribe-live' }],
+    });
+    apiWithGet.post.mockResolvedValue({
+      gatewayUrl: 'wss://gateway.openwhispr.test/v1/gemini/live',
+      token: 'gw_tok_ambient',
+      model: 'gemini-3.5-transcribe-live',
+    });
+
+    try {
+      const startPromise = startRealtimeMeetingWs({ sampleRate: 24000 }, {}, { wsFactory });
+      await flushMicro();
+      const leg1 = lastLeg();
+      leg1.open();
+      leg1.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+      const session = await startPromise;
+
+      // 500 ms of real speech (~0.045 RMS >= 0.005 gateway threshold)
+      const speechFrame = Buffer.alloc(24000);
+      for (let i = 0; i < 12000; i++) speechFrame.writeInt16LE(1500, i * 2);
+      emitFrame([...speechFrame]);
+      await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+
+      // 1500 ms of ambient room tone (~0.00305 RMS, inside [0.002, 0.005))
+      const ambientFrame = Buffer.alloc(72000);
+      for (let i = 0; i < 36000; i++) ambientFrame.writeInt16LE(100, i * 2);
+      emitFrame([...ambientFrame]);
+      await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+
+      // Speech turn completes at 500 ms; 1500 ms of ambient tail noise follows.
+      leg1.onmessage?.({
+        data: JSON.stringify({
+          serverContent: {
+            inputTranscription: {
+              text: 'Real speech turn.',
+              speechStartOffsetMs: 0,
+              speechEndOffsetMs: 500,
+            },
+          },
+        }),
+      });
+
+      const progress = track(session.stop());
+      await flushMicro();
+      // Gateway sends terminal generationComplete without transcribing ambient noise.
+      leg1.onmessage?.({
+        data: JSON.stringify({
+          serverContent: { generationComplete: true },
+        }),
+      });
+      await flushMicro();
+
+      expect(progress.done()).toBe(true);
+      expect(leg1.closed).toBe(true);
+      expect(session.droppedWindows()).toEqual([]);
+      expect(session.utterances().map((u) => u.text)).toEqual(['Real speech turn.']);
+    } finally {
+      delete apiWithGet.get;
+    }
+  });
+
+  it('saves stripped interimInputTranscription when generationComplete arrives without inputTranscription (L14)', async () => {
+    const apiWithGet = api as unknown as { get?: jest.Mock; post: jest.Mock };
+    apiWithGet.get = jest.fn().mockResolvedValue({
+      providers: [{ id: 'gemini', model: 'gemini-3.5-transcribe-live' }],
+    });
+    apiWithGet.post.mockResolvedValue({
+      gatewayUrl: 'wss://gateway.openwhispr.test/v1/gemini/live',
+      token: 'gw_tok_interim',
+      model: 'gemini-3.5-transcribe-live',
+    });
+
+    try {
+      const startPromise = startRealtimeMeetingWs({ sampleRate: 24000 }, {}, { wsFactory });
+      await flushMicro();
+      const leg1 = lastLeg();
+      leg1.open();
+      leg1.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+      const session = await startPromise;
+
+      leg1.onmessage?.({
+        data: JSON.stringify({
+          serverContent: {
+            inputTranscription: {
+              text: 'First sentence.',
+              speechStartOffsetMs: 0,
+              speechEndOffsetMs: 400,
+            },
+          },
+        }),
+      });
+      leg1.onmessage?.({
+        data: JSON.stringify({
+          serverContent: {
+            interimInputTranscription: { text: 'First sentence. Final unconfirmed words' },
+          },
+        }),
+      });
+
+      const stopping = session.stop();
+      await flushMicro();
+      leg1.onmessage?.({
+        data: JSON.stringify({
+          serverContent: { generationComplete: true },
+        }),
+      });
+      await stopping;
+
+      expect(session.utterances().map((u) => u.text)).toEqual([
+        'First sentence.',
+        'Final unconfirmed words',
+      ]);
+    } finally {
+      delete apiWithGet.get;
+    }
+  });
+
+  it('aligns /api/note-recording-config selection with providers[0] and direct model/defaultModel fields (L14)', async () => {
+    const apiWithGet = api as unknown as { get?: jest.Mock; post: jest.Mock };
+    // providers[0] is openai even though a later entry has default: true → must pick providers[0].
+    apiWithGet.get = jest.fn().mockResolvedValue({
+      providers: [
+        { id: 'openai', model: 'gpt-4o-mini-transcribe' },
+        { id: 'gemini', default: true, model: 'gemini-3.5-transcribe-live' },
+      ],
+    });
+    apiWithGet.post.mockResolvedValue({
+      clientSecret: 'ek_first_provider',
+      model: 'gpt-4o-mini-transcribe',
+    });
+
+    try {
+      const startPromise = startRealtimeMeetingWs({}, {}, { wsFactory });
+      await flushMicro();
+      const leg1 = lastLeg();
+      expect(leg1.url).toContain('api.openai.com/v1/realtime');
+      leg1.open();
+      const session = await startPromise;
+      const stopping = session.stop();
+      leg1.emit(commitEmpty);
+      await stopping;
+
+      // When providers[0] is gemini with direct defaultModel (no models array), uses defaultModel.
+      apiWithGet.get.mockResolvedValue({
+        providers: [{ id: 'gemini', defaultModel: 'gemini-custom-live' }],
+      });
+      apiWithGet.post.mockImplementation(async (path: string, body: Record<string, unknown>) => {
+        if (path === '/api/gemini-live-token') {
+          expect(body.model).toBe('gemini-custom-live');
+          return {
+            gatewayUrl: 'wss://gateway.openwhispr.test/v1/gemini/live',
+            token: 'gw_tok_direct',
+          };
+        }
+        throw new Error(`Unexpected path: ${path}`);
+      });
+
+      const start2 = startRealtimeMeetingWs({}, {}, { wsFactory });
+      await flushMicro();
+      const leg2 = lastLeg();
+      leg2.open();
+      expect(JSON.parse(leg2.sent[0])).toMatchObject({
+        setup: { model: 'models/gemini-custom-live' },
+      });
+      leg2.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+      const session2 = await start2;
+      await session2.stop();
+    } finally {
+      delete apiWithGet.get;
+    }
+  });
+
+  it('does not mint tokens or open sockets if stop() fires mid-connect during network/config/token awaits (M6b)', async () => {
+    const apiWithGet = api as unknown as { get?: jest.Mock; post: jest.Mock };
+    let resolveNetwork!: (state: { isConnected: boolean }) => void;
+    let resolveConfig!: (cfg: unknown) => void;
+    let resolveToken!: (tok: unknown) => void;
+
+    try {
+      // Case 1: stop() fires while Network.getNetworkStateAsync() is pending in runReconnect().
+      (Network.getNetworkStateAsync as jest.Mock).mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveNetwork = resolve;
+        }),
+      );
+      apiWithGet.get = jest.fn();
+      const s1 = await startRealtimeMeetingWs(
+        { recordingUri: 'file:///docs/m1.wav' },
+        {},
+        { wsFactory },
+      );
+      await s1.stop();
+      resolveNetwork({ isConnected: true });
+      await flushMicro();
+      expect(apiWithGet.get).not.toHaveBeenCalled();
+      expect(apiWithGet.post).not.toHaveBeenCalled();
+      expect(FakeWebSocket.instances).toHaveLength(0);
+
+      // Case 2: stop() fires while /api/note-recording-config is pending.
+      apiWithGet.get = jest.fn(
+        () =>
+          new Promise((resolve) => {
+            resolveConfig = resolve;
+          }),
+      );
+      const s2 = await startRealtimeMeetingWs(
+        { recordingUri: 'file:///docs/m2.wav' },
+        {},
+        { wsFactory },
+      );
+      await flushMicro();
+      expect(apiWithGet.get).toHaveBeenCalledTimes(1);
+      await s2.stop();
+      resolveConfig({ providers: [{ id: 'gemini', model: 'gemini-3.5-transcribe-live' }] });
+      await flushMicro();
+      expect(apiWithGet.post).not.toHaveBeenCalled();
+      expect(FakeWebSocket.instances).toHaveLength(0);
+
+      // Case 3: stop() fires while /api/gemini-live-token is pending.
+      apiWithGet.get = jest.fn().mockResolvedValue({
+        providers: [{ id: 'gemini', model: 'gemini-3.5-transcribe-live' }],
+      });
+      apiWithGet.post.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveToken = resolve;
+          }),
+      );
+      const s3 = await startRealtimeMeetingWs(
+        { recordingUri: 'file:///docs/m3.wav' },
+        {},
+        { wsFactory },
+      );
+      await flushMicro();
+      expect(apiWithGet.post).toHaveBeenCalledTimes(1);
+      await s3.stop();
+      resolveToken({
+        gatewayUrl: 'wss://gateway.openwhispr.test/v1/gemini/live',
+        token: 'gw_tok_late',
+        model: 'gemini-3.5-transcribe-live',
+      });
+      await flushMicro();
+      expect(apiWithGet.post).toHaveBeenCalledTimes(1);
+      expect(FakeWebSocket.instances).toHaveLength(0);
+    } finally {
+      delete apiWithGet.get;
+    }
+  });
 });

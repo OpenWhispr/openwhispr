@@ -379,6 +379,10 @@ class AssemblyAiStreaming {
         reason: reason?.toString(),
         wasActive,
       });
+      if (this.terminationResolve) {
+        this.terminationResolve({ text: this.accumulatedText });
+        this.terminationResolve = null;
+      }
       this.cleanup();
       if (wasActive && !this.isDisconnecting) {
         this.notifyConnectionLost(new Error(`Connection lost (code: ${code})`));
@@ -665,12 +669,7 @@ class AssemblyAiStreaming {
               totalAccumulated: this.accumulatedText.length,
             });
           } else if (message.transcript) {
-            if (message.turn_is_formatted) {
-              // Formatted but turn not ended yet - show as preview without accumulating
-              this.onPartialTranscript?.(message.transcript);
-            } else {
-              this.onPartialTranscript?.(message.transcript);
-            }
+            this.onPartialTranscript?.(message.transcript);
           }
           break;
 

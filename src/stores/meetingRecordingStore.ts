@@ -27,7 +27,11 @@ import { followsSystemDefaultMic } from "../helpers/micSelectionRecovery";
 import { resolvePreferredMicrophone } from "../helpers/microphoneSelection";
 import { ActiveMicRecoveryController } from "../helpers/activeMicRecovery";
 import { getBaseLanguageCode, getProviderLanguageHint } from "../utils/languageSupport";
-import { getEffectiveDictionaryWords, getKeytermDictionaryWords } from "../utils/snippets";
+import {
+  getEffectiveDictionaryWords,
+  getKeytermDictionaryWords,
+  getPersonalDictionaryWords,
+} from "../utils/snippets";
 import { describeProviderError } from "../utils/describeProviderError";
 import {
   resolveInitialSpeakerCountOverride,
@@ -302,7 +306,7 @@ const getMeetingTranscriptionOptions = (
   const baseKeyterms = isSarvam
     ? getEffectiveDictionaryWords(state)
     : getKeytermDictionaryWords(state).filter(Boolean);
-  const personalCount = (state.customDictionary || []).filter(Boolean).length;
+  const personalCount = getPersonalDictionaryWords(state).filter(Boolean).length;
   const keyterms = mergeMeetingKeyterms(baseKeyterms, attendeeNames, {
     personalCount,
     cap: isSarvam ? Infinity : MAX_MEETING_KEYTERMS,
@@ -632,7 +636,7 @@ const seedByDiarizationSession = new Map<string, DiarizationSeed>();
 const enqueueDiarizationCompletion = createSerialQueue();
 const DIARIZATION_SAFETY_TIMEOUT_MS = 120_000;
 const diarizationTimeoutsByNoteId = new Map<string, ReturnType<typeof setTimeout>>();
-let preparePromise: Promise<void> | null = null;
+let preparePromise: Promise<number | null> | null = null;
 interface PendingMeetingStart {
   args: StartRecordingArgs;
   background: boolean;
@@ -1361,6 +1365,7 @@ async function cleanup(): Promise<void> {
     clearTimeout(pushConfigTimeout);
     pushConfigTimeout = null;
   }
+  prepareRequestGeneration += 1;
   isPrepared = false;
   preparedOptionsKey = null;
   preparedSessionIdValue = null;
@@ -1372,19 +1377,31 @@ async function cleanup(): Promise<void> {
 
 const PREPARED_TRANSCRIPTION_TTL_MS = 28_000;
 let prepareGeneration = 0;
+let prepareRequestGeneration = 0;
 let preparedOptionsKey: string | null = null;
 let preparedSessionIdValue: string | null = null;
 let preparedExpiresAt = 0;
 
-export async function prepareTranscription(attendeeNames?: readonly string[]): Promise<void> {
-  if (isRecordingFlag || isStartingFlag || isStoppingFlag || awaitingMeetingAdmission) return;
-  if (!isMeetingAllowedByPolicy(usePolicyStore.getState())) return;
+export type PrepareTranscriptionResult = Promise<number | null> & {
+  generation: number | null;
+};
+
+export function prepareTranscription(
+  attendeeNames?: readonly string[]
+): PrepareTranscriptionResult {
+  const noop = (): PrepareTranscriptionResult =>
+    Object.assign(Promise.resolve(null), { generation: null });
+
+  if (isRecordingFlag || isStartingFlag || isStoppingFlag || awaitingMeetingAdmission) {
+    return noop();
+  }
+  if (!isMeetingAllowedByPolicy(usePolicyStore.getState())) return noop();
   if (
     getSettings().meetingTranscriptionMode === "local" &&
     getSettings().meetingRemovedLocalModel &&
     !getManagedTranscriptionResolution("realtime")
   )
-    return;
+    return noop();
 
   const initialOptionsKey = JSON.stringify(getMeetingTranscriptionOptions(false, attendeeNames));
   if (
@@ -1393,30 +1410,36 @@ export async function prepareTranscription(attendeeNames?: readonly string[]): P
     preparedSessionIdValue &&
     Date.now() < preparedExpiresAt
   ) {
-    return;
+    const requestGen = ++prepareRequestGeneration;
+    return Object.assign(Promise.resolve(requestGen), { generation: requestGen });
   }
   if (preparePromise && preparedOptionsKey === initialOptionsKey) {
-    return preparePromise;
+    const requestGen = ++prepareRequestGeneration;
+    return Object.assign(
+      preparePromise.then(() => requestGen),
+      { generation: requestGen }
+    );
   }
 
   const prevPromise = preparePromise;
   const generation = ++prepareGeneration;
+  const requestGen = ++prepareRequestGeneration;
   isPrepared = false;
   preparedOptionsKey = initialOptionsKey;
   const sessionId = createMeetingRecordingSessionId();
   preparedSessionIdValue = sessionId;
 
-  const promise = (async () => {
+  const promise = (async (): Promise<number | null> => {
     try {
       if (prevPromise) {
         await prevPromise.catch(() => {});
-        if (generation !== prepareGeneration) return;
-        if (isRecordingFlag || isStoppingFlag) return;
+        if (generation !== prepareGeneration) return requestGen;
+        if (isRecordingFlag || isStoppingFlag) return requestGen;
       }
 
       await ensureCloudMeetingProvidersLoaded(false);
-      if (generation !== prepareGeneration) return;
-      if (isRecordingFlag || isStoppingFlag) return;
+      if (generation !== prepareGeneration) return requestGen;
+      if (isRecordingFlag || isStoppingFlag) return requestGen;
 
       const options = getMeetingTranscriptionOptions(false, attendeeNames);
       preparedOptionsKey = JSON.stringify(options);
@@ -1430,7 +1453,7 @@ export async function prepareTranscription(attendeeNames?: readonly string[]): P
         if (result?.success && !isRecordingFlag && !isStartingFlag && !awaitingMeetingAdmission) {
           await window.electronAPI?.meetingTranscriptionCancel?.();
         }
-        return;
+        return requestGen;
       }
 
       if (result?.success) {
@@ -1461,10 +1484,11 @@ export async function prepareTranscription(attendeeNames?: readonly string[]): P
         preparePromise = null;
       }
     }
+    return requestGen;
   })();
 
   preparePromise = promise;
-  await promise;
+  return Object.assign(promise, { generation: requestGen });
 }
 
 export interface StartRecordingArgs {
@@ -1560,7 +1584,10 @@ async function startRecordingAttempt(
       ? preparedSessionIdValue
       : null;
   const sessionId = reusablePreparedSessionId ?? createMeetingRecordingSessionId();
-  if (reusablePreparedSessionId) preparedSessionIdValue = null;
+  if (reusablePreparedSessionId) {
+    preparedSessionIdValue = null;
+    prepareRequestGeneration += 1;
+  }
   const isResumingNote =
     args.noteId != null &&
     (useMeetingRecordingStore.getState().recordingNoteId === args.noteId ||
@@ -2334,13 +2361,14 @@ async function startRecordingAttempt(
             "meeting"
           );
           await fetchProviders().catch(() => null);
+          if (!isCurrentStart()) return initialResult;
           const currentProviders = useStreamingProvidersStore.getState().providers;
           if (currentProviders?.some((p) => p.id === "gemini")) {
             useStreamingProvidersStore.setState({
               providers: currentProviders.filter((p) => p.id !== "gemini"),
             });
           }
-          const fallbackOptions = getMeetingTranscriptionOptions(false, args.attendeeNames);
+          const fallbackOptions = getMeetingTranscriptionOptions(true, args.attendeeNames);
           if (fallbackOptions.provider !== "gemini-realtime") {
             return window.electronAPI?.meetingTranscriptionStart?.({
               ...fallbackOptions,
@@ -3591,8 +3619,11 @@ export function lockSpeaker(speakerId: string, displayName: string, recorderName
   }
 }
 
-export function cancelPreparedTranscription(): void {
+export function cancelPreparedTranscription(generation?: number | null): void {
+  if (generation === null) return;
+  if (generation !== undefined && generation !== prepareRequestGeneration) return;
   prepareGeneration += 1;
+  prepareRequestGeneration += 1;
   preparePromise = null;
   preparedOptionsKey = null;
   preparedSessionIdValue = null;
@@ -3652,8 +3683,14 @@ if (typeof window !== "undefined") {
 
       if (!data?.segments?.length) {
         await meetingRecordingStopBarrier.waitForPendingStop();
+        const seedNoteId = data?.sessionId
+          ? seedByDiarizationSession.get(data.sessionId)?.noteId
+          : null;
         if (data?.sessionId) seedByDiarizationSession.delete(data.sessionId);
         clearTargetDiarizing();
+        if (seedNoteId != null && seedNoteId !== targetNoteId && seedNoteId !== payloadNoteId) {
+          clearDiarizingIfNoPending(seedNoteId);
+        }
         publish([]);
         return;
       }
@@ -3686,10 +3723,13 @@ if (typeof window !== "undefined") {
       // would resurrect its tombstone in the sidebar, cloud mirror, and vector
       // index.
       if (!persisted || persisted.deleted_at) {
-        if (data.sessionId && (persisted === null || persisted?.deleted_at)) {
+        if (data.sessionId) {
           seedByDiarizationSession.delete(data.sessionId);
         }
         clearTargetDiarizing();
+        if (seed?.noteId != null && seed.noteId !== targetNoteId && seed.noteId !== payloadNoteId) {
+          clearDiarizingIfNoPending(seed.noteId);
+        }
         publish([]);
         return;
       }
@@ -3775,8 +3815,14 @@ if (typeof window !== "undefined") {
         clearTargetDiarizing();
       }
     }).catch((error) => {
+      const seedNoteId = data?.sessionId
+        ? seedByDiarizationSession.get(data.sessionId)?.noteId
+        : null;
       if (data?.sessionId) seedByDiarizationSession.delete(data.sessionId);
-      if (data?.noteId != null) clearDiarizingIfNoPending(data.noteId);
+      if (seedNoteId != null) clearDiarizingIfNoPending(seedNoteId);
+      if (data?.noteId != null && data.noteId !== seedNoteId) {
+        clearDiarizingIfNoPending(data.noteId);
+      }
       logger.error(
         "Diarization completion handling failed",
         { error: (error as Error).message },

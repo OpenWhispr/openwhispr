@@ -167,7 +167,8 @@ export function findQuietestOffsetMs(pcmData: Buffer): number | null {
 
 /**
  * Splits long backfill windows near `maxMs` boundaries, snapping each cut to the
- * quietest local pause in the WAV (±10 s) so words are not sliced mid-syllable.
+ * quietest local pause in the WAV (`[target - 10 s, target]`) so words are not
+ * sliced mid-syllable while keeping every piece at most `maxMs`.
  * Falls back cleanly to uniform `splitWindows` if the WAV cannot be probed.
  */
 export async function splitWindowsAtSilence(

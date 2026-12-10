@@ -687,8 +687,8 @@ async function splitAudioFile(inputPath, outputDir, options = {}) {
 
       const durationSeconds = parseFfmpegDuration(stderr);
       const chunkOffsets =
-        splitTimes.length > 0 && chunks.length === splitTimes.length + 1
-          ? [0, ...splitTimes]
+        splitTimes.length > 0 && chunks.length <= splitTimes.length + 1
+          ? [0, ...splitTimes.slice(0, chunks.length - 1)]
           : chunks.map((_, i) => i * segmentDuration);
       debugLogger.debug("FFmpeg split complete", { chunkCount: chunks.length, durationSeconds });
       resolve({ chunkPaths: chunks, chunkOffsets, durationSeconds });

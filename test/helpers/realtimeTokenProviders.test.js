@@ -641,11 +641,15 @@ test("gemini meeting mint sends gatewayVersion:1 + streams + meetingSessionId an
 
   // Single-stream meeting mint and non-gateway direct fallback (single token -> second mint for stream 2).
   let directCount = 0;
+  const directCalls = [];
   const directDeps = deps({
-    postServerToken: async (_path, body) => ({
-      token: `direct-tok-${++directCount}-${body.streams}`,
-      model: "gemini-3.5-transcribe-live",
-    }),
+    postServerToken: async (_path, body) => {
+      directCalls.push(body);
+      return {
+        token: `direct-tok-${++directCount}-${body.streams}`,
+        model: "gemini-3.5-transcribe-live",
+      };
+    },
   });
   const directSingle = await fetchRealtimeTokenForProvider("gemini-realtime", directDeps, {
     mode: "openwhispr",
@@ -662,4 +666,7 @@ test("gemini meeting mint sends gatewayVersion:1 + streams + meetingSessionId an
     { streams: 2 }
   );
   assert.deepEqual(directDual, ["direct-tok-2-2", "direct-tok-3-1"]);
+  assert.equal(directCalls[1].channel, undefined);
+  assert.equal(directCalls[2].channel, "system");
+  assert.equal(directCalls[2].streams, 1);
 });

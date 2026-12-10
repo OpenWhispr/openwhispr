@@ -29,6 +29,10 @@ function createProfileDbShim() {
   const rows = [];
   let nextId = 1;
   const db = {
+    transaction:
+      (fn) =>
+      (...args) =>
+        fn(...args),
     prepare: (sql) => ({
       get: (...args) => {
         if (sql.includes("WHERE id = ?")) return rows.find((r) => r.id === args[0]);
@@ -38,10 +42,19 @@ function createProfileDbShim() {
         if (sql.includes("WHERE lower(email) = ?")) {
           return rows.find((r) => r.email?.toLowerCase() === args[0]);
         }
+        if (sql.includes("WHERE display_name = ? AND email IS NULL")) {
+          return rows.find((r) => r.display_name === args[0] && r.email == null);
+        }
         if (sql.includes("WHERE display_name = ?")) {
           return rows.find((r) => r.display_name === args[0]);
         }
         return undefined;
+      },
+      all: (...args) => {
+        if (sql.includes("WHERE display_name = ?")) {
+          return rows.filter((r) => r.display_name === args[0]);
+        }
+        return [];
       },
       run: (...args) => {
         if (sql.startsWith("INSERT INTO speaker_profiles")) {
@@ -71,7 +84,7 @@ function createProfileDbShim() {
       },
     }),
   };
-  return Object.assign(Object.create(DatabaseManager.prototype), { db });
+  return Object.assign(Object.create(DatabaseManager.prototype), { db, _rows: rows });
 }
 
 test("upsertSpeakerProfile applies sample-count-decayed L2-normalized centroid updates and rejects outliers", () => {
@@ -111,6 +124,81 @@ test("upsertSpeakerProfile applies sample-count-decayed L2-normalized centroid u
   assert.equal(third.sample_count, 3);
   const v3 = readVec(third.embedding);
   assert.ok(Math.abs(vecNorm(v3) - 1) < 1e-5);
+});
+
+test("upsertSpeakerProfile unit-normalizes inserts/re-enrolls, rejects NaN/zero vectors, handles antipodal cancellation, and trims name", () => {
+  const { normalizeEmbedding } = require("../../src/helpers/speakerEmbeddings");
+  assert.equal(normalizeEmbedding([]), null);
+  assert.equal(normalizeEmbedding([0, 0, 0]), null);
+  assert.equal(normalizeEmbedding([1e-12, 0, 0]), null);
+  assert.equal(normalizeEmbedding([NaN, 1, 0]), null);
+  assert.equal(normalizeEmbedding([Infinity, 1, 0]), null);
+  const unitVec = normalizeEmbedding([3, 4, 0, 0]);
+  assert.ok(unitVec instanceof Float32Array);
+  assert.ok(Math.abs(unitVec[0] - 0.6) < 1e-6 && Math.abs(unitVec[1] - 0.8) < 1e-6);
+
+  const manager = createProfileDbShim();
+
+  // Invalid incoming vectors cannot insert a brand-new profile.
+  assert.throws(
+    () => manager.upsertSpeakerProfile("Bad", null, vecBuf([NaN, 1, 0, 0])),
+    /Invalid speaker embedding/
+  );
+  assert.throws(
+    () => manager.upsertSpeakerProfile("Zero", null, vecBuf([0, 0, 0, 0])),
+    /Invalid speaker embedding/
+  );
+
+  // Initial INSERT saves unit-normalized embedding and trims name.
+  const inserted = manager.upsertSpeakerProfile(
+    "  Alice  ",
+    "alice@example.com",
+    vecBuf([3, 4, 0, 0])
+  );
+  assert.equal(inserted.display_name, "Alice");
+  const insertedVec = readVec(inserted.embedding);
+  assert.ok(Math.abs(vecNorm(insertedVec) - 1) < 1e-5);
+  assert.ok(Math.abs(insertedVec[0] - 0.6) < 1e-6 && Math.abs(insertedVec[1] - 0.8) < 1e-6);
+
+  // NaN / zero updates on existing profile skip embedding writes without poisoning or incrementing sample_count.
+  const afterNaN = manager.upsertSpeakerProfile(
+    "Alice",
+    "alice@example.com",
+    vecBuf([NaN, 1, 0, 0])
+  );
+  assert.equal(afterNaN.sample_count, 1);
+  assert.deepEqual([...readVec(afterNaN.embedding)], [...insertedVec]);
+
+  const afterZero = manager.upsertSpeakerProfile(
+    "Alice",
+    "alice@example.com",
+    vecBuf([0, 0, 0, 0])
+  );
+  assert.equal(afterZero.sample_count, 1);
+  assert.deepEqual([...readVec(afterZero.embedding)], [...insertedVec]);
+
+  // Antipodal cancellation (alpha = 0.5 for sample_count = 1): keeps existing embedding & sample_count.
+  const afterAntipodal = manager.upsertSpeakerProfile(
+    "Alice",
+    "alice@example.com",
+    vecBuf([-3, -4, 0, 0])
+  );
+  assert.equal(afterAntipodal.sample_count, 1);
+  assert.deepEqual([...readVec(afterAntipodal.embedding)], [...insertedVec]);
+
+  // Stale-space re-enroll saves unit-normalized embedding and resets sample_count = 1.
+  manager._rows[0].embedding_version = EMBEDDING_VERSION - 1;
+  manager._rows[0].sample_count = 5;
+  const reEnrolled = manager.upsertSpeakerProfile(
+    "Alice",
+    "alice@example.com",
+    vecBuf([0, 0, 5, 12])
+  );
+  assert.equal(reEnrolled.sample_count, 1);
+  assert.equal(reEnrolled.embedding_version, EMBEDDING_VERSION);
+  const reVec = readVec(reEnrolled.embedding);
+  assert.ok(Math.abs(vecNorm(reVec) - 1) < 1e-5);
+  assert.ok(Math.abs(reVec[2] - 5 / 13) < 1e-6 && Math.abs(reVec[3] - 12 / 13) < 1e-6);
 });
 
 test("_tryAutoLabelOneOnOne only enrolls when exactly 1 unmapped remote cluster has >= 10s of speech", async () => {
@@ -266,10 +354,9 @@ test("startLiveSpeakerIdentification maps speechStartTime and speechEndTime thro
 
   const sent = [];
   let onIdentified;
-  const fakeStream = {};
   const context = {
-    meetingClockByPcm: new WeakMap([[fakeStream, clock]]),
-    meetingDiarizationStream: fakeStream,
+    createMeetingCaptureClock: () => clock,
+    _meetingLiveSpeakerClock: null,
     meetingLiveSpeakerTarget: null,
     meetingLiveSpeakerActive: false,
     meetingLiveSpeakerState: null,
@@ -417,7 +504,9 @@ test("_retroactiveMapping broadcasts note-updated when updating a note transcrip
     utilityProcess: {},
     MessageChannelMain: class {},
   };
+  const { bufferToFloat32 } = require("../../src/helpers/speakerEmbeddings");
   const speakerEmbeddingsStub = {
+    bufferToFloat32,
     cosineSimilarity: (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0),
   };
 
@@ -467,4 +556,170 @@ test("_retroactiveMapping broadcasts note-updated when updating a note transcrip
   } finally {
     Module._load = originalLoad;
   }
+});
+
+test("_tryAutoLabelOneOnOne honors recorded diarized cluster durations, rejects separated short blips, handles CJK fallback, and broadcasts profile updates", async () => {
+  const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
+  const originalLoad = Module._load;
+  const broadcasts = [];
+  const mirrored = [];
+  const electronStub = {
+    app: {
+      getPath: () => os.tmpdir(),
+      getName: () => "test",
+      getVersion: () => "0.0.0",
+      isPackaged: false,
+      on: () => {},
+    },
+    ipcMain: { handle: () => {}, on: () => {}, removeHandler: () => {} },
+    net: {},
+    BrowserWindow: class {
+      static getAllWindows() {
+        return [
+          {
+            isDestroyed: () => false,
+            webContents: { send: (ch, data) => broadcasts.push({ ch, data }) },
+          },
+        ];
+      }
+    },
+    shell: {},
+    dialog: {},
+    screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 0, height: 0 } }) },
+    systemPreferences: { getMediaAccessStatus: () => "granted" },
+    session: { fromPartition: () => ({}) },
+    clipboard: {},
+    nativeImage: {},
+    globalShortcut: {},
+    utilityProcess: {},
+    MessageChannelMain: class {},
+  };
+
+  Module._load = function (req, parent, isMain) {
+    if (req === "electron") return electronStub;
+    if (parent?.filename === handlersModulePath && req === "./windowBroadcast") {
+      return { broadcastToWindows: (ch, data) => broadcasts.push({ ch, data }) };
+    }
+    return originalLoad.call(this, req, parent, isMain);
+  };
+
+  try {
+    delete require.cache[handlersModulePath];
+    const IPCHandlers = require(handlersModulePath);
+
+    const run = async ({ transcript, clusterDurations = null, updatedProfileNoteIds = [] }) => {
+      const upserts = [];
+      let tookIds = 0;
+      const note = {
+        id: 7,
+        participants: JSON.stringify([{ displayName: "Bob", email: "bob@example.com" }]),
+        transcript: JSON.stringify(transcript),
+      };
+      const otherNote = { id: 88, transcript: "[]", deleted_at: null };
+      const instance = Object.assign(Object.create(IPCHandlers.prototype), {
+        _diarizationClusterDurationsByNote: new Map(),
+        _asyncMirrorWrite: (n) => mirrored.push(n.id),
+        databaseManager: {
+          getNote: (id) => (id === 88 ? otherNote : note),
+          getGoogleAccounts: () => [],
+          getNoteSpeakerEmbeddings: () => [{ speaker_id: "speaker_0", embedding: vecBuf([1, 0]) }],
+          getSpeakerMappings: () => [],
+          upsertSpeakerProfile: (...args) => {
+            upserts.push(args);
+            return {
+              id: 99,
+              display_name: args[0],
+              email: args[1],
+              embedding_version: EMBEDDING_VERSION,
+            };
+          },
+          takeLastUpdatedProfileNoteIds: () => {
+            tookIds += 1;
+            return updatedProfileNoteIds;
+          },
+          setSpeakerMapping: () => {},
+          updateNote: () => {},
+        },
+        _retroactiveMapping: () => {},
+      });
+      instance._tryAutoLabelOneOnOne(7, clusterDurations);
+      await new Promise((resolve) => setImmediate(resolve));
+      return { upserts, tookIds };
+    };
+
+    // Two 1-second blips 15 seconds apart with recorded cluster duration 2s -> REJECTED.
+    const shortCluster = await run({
+      transcript: [
+        { source: "system", speaker: "speaker_0", timestamp: 0, text: "hi" },
+        { source: "system", speaker: "speaker_0", timestamp: 15, text: "bye" },
+      ],
+      clusterDurations: new Map([["speaker_0", 2]]),
+    });
+    assert.equal(shortCluster.upserts.length, 0);
+
+    // Same blips without clusterDurations and without endTimestamp -> NOT bypassed by 15s span.
+    const blipsNoDurations = await run({
+      transcript: [
+        { source: "system", speaker: "speaker_0", timestamp: 0, text: "hi" },
+        { source: "system", speaker: "speaker_0", timestamp: 15, text: "bye" },
+      ],
+    });
+    assert.equal(blipsNoDurations.upserts.length, 0);
+
+    // Long unspaced CJK speech without endTimestamp -> Intl.Segmenter counts >= 20 words -> ENROLLED.
+    const cjk = await run({
+      transcript: [
+        {
+          source: "system",
+          speaker: "speaker_0",
+          timestamp: 0,
+          text: "今日はお時間をいただきありがとうございます。プロジェクトの進捗状況と来週のスケジュール、そして品質改善の計画について詳しく確認させてください。",
+        },
+      ],
+      updatedProfileNoteIds: [88],
+    });
+    assert.equal(cjk.upserts.length, 1);
+    assert.equal(
+      cjk.tookIds,
+      1,
+      "broadcastUpdatedProfileNotes must use takeLastUpdatedProfileNoteIds"
+    );
+    assert.ok(
+      broadcasts.some((b) => b.ch === "note-updated" && b.data.id === 88),
+      "profile note update must be broadcast"
+    );
+    assert.ok(mirrored.includes(88), "profile note update must mirror via _asyncMirrorWrite");
+
+    // Diarized cluster duration >= 10s enrolls cleanly even when endTimestamp was stripped.
+    const longCluster = await run({
+      transcript: [{ source: "system", speaker: "speaker_0", timestamp: 0, text: "hello" }],
+      clusterDurations: new Map([["speaker_0", 12.5]]),
+    });
+    assert.equal(longCluster.upserts.length, 1);
+  } finally {
+    Module._load = originalLoad;
+  }
+});
+
+test("mid-meeting Label Speakers toggle OFF discards active diarization spools immediately", () => {
+  const IPCHandlers = require("../../src/helpers/ipcHandlers");
+  let discarded = 0;
+  let started = 0;
+  const instance = Object.assign(Object.create(IPCHandlers.prototype), {
+    activeMeetingSpeakerConfig: { enabled: true, expectedCount: 2, auto: true },
+    _applyLiveSpeakerLimit: () => {},
+    _discardMeetingDiarizationSpools: () => {
+      discarded += 1;
+    },
+    _ensureLiveSpeakerIdentificationRunning: () => {
+      started += 1;
+    },
+  });
+
+  instance._setSessionSpeakerConfig({ enabled: false });
+  assert.equal(discarded, 1);
+  assert.equal(started, 0);
+  instance._setSessionSpeakerConfig({ enabled: true });
+  assert.equal(discarded, 1);
+  assert.equal(started, 1);
 });

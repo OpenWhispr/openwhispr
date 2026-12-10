@@ -99,6 +99,7 @@ test("BYOK OpenAI never downgrades to managed cloud when its key is unavailable"
       model: "gpt-4o-mini-transcribe",
       mode: "byok",
       language: "en",
+      keyterms: ["OpenWhispr"],
     }
   );
 });
@@ -442,4 +443,63 @@ test("managed and BYOK Gemini route to gemini-realtime and merge dictionary + at
     },
   ]);
   assert.deepEqual(extractAttendeeKeytermNames(participants), ["Alice Chen", "Bob Smith"]);
+});
+
+test("BYOK OpenAI forwards merged dictionary and attendee keyterms", async () => {
+  const { resolveMeetingTranscriptionOptions } = await load();
+
+  assert.deepEqual(
+    resolveMeetingTranscriptionOptions({
+      ...baseOptions,
+      selectedProvider: "openai",
+      selectedModel: "gpt-4o-mini-transcribe",
+      keyterms: ["OpenWhispr", "Qdrant"],
+      attendeeNames: ["Priya Nair", "openwhispr"],
+    }),
+    {
+      provider: "openai-realtime",
+      model: "gpt-4o-mini-transcribe",
+      mode: "byok",
+      language: "en",
+      keyterms: ["OpenWhispr", "Qdrant", "Priya Nair"],
+    }
+  );
+});
+
+test("mergeMeetingKeyterms enforces cap without attendees and reserves attendee slots when personal words exceed cap", async () => {
+  const { mergeMeetingKeyterms } = await load();
+
+  // Cap is enforced even when validAttendees is empty, keeping the newest personal words.
+  const personalOnly = Array.from({ length: 120 }, (_, i) => `Personal${i}`);
+  const cappedEmpty = mergeMeetingKeyterms(personalOnly, [], { personalCount: 120, cap: 100 });
+  assert.equal(cappedEmpty.length, 100);
+  assert.equal(cappedEmpty[0], "Personal20");
+  assert.equal(cappedEmpty[99], "Personal119");
+
+  // Shared tail is trimmed to cap when attendees are empty.
+  const withShared = ["P0", "P1", "S0", "S1", "S2", "S3"];
+  assert.deepEqual(mergeMeetingKeyterms(withShared, [], { personalCount: 2, cap: 4 }), [
+    "P0",
+    "P1",
+    "S0",
+    "S1",
+  ]);
+
+  // When personalCount >= cap, space is reserved for attendees while keeping recent personal words.
+  const reserved = mergeMeetingKeyterms(personalOnly, ["Alice Chen", "Bob Smith"], {
+    personalCount: 120,
+    cap: 100,
+  });
+  assert.equal(reserved.length, 100);
+  assert.equal(reserved[0], "Personal22");
+  assert.equal(reserved[97], "Personal119");
+  assert.deepEqual(reserved.slice(98), ["Alice Chen", "Bob Smith"]);
+
+  // An attendee already present in the kept personal slice preserves personal spelling without wasting a slot.
+  const overlap = mergeMeetingKeyterms(
+    ["Old1", "Old2", "Keep1", "Keep2", "Alice Chen"],
+    ["alice chen", "Bob Smith"],
+    { personalCount: 5, cap: 4 }
+  );
+  assert.deepEqual(overlap, ["Keep1", "Keep2", "Alice Chen", "Bob Smith"]);
 });

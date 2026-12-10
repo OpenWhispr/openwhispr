@@ -245,7 +245,19 @@ export function useCloudMeeting({
       setFailed(true);
       reportEnded();
     };
-    const hallucinationGuard = createMeetingHallucinationGuard({ language });
+    let dictionaryTerms = keyterms;
+    if (dictionaryTerms === undefined) {
+      try {
+        /* eslint-disable @typescript-eslint/no-var-requires */
+        const { buildEffectiveDictionaryWords } =
+          require('@/lib/dictationHints') as typeof import('@/lib/dictationHints');
+        /* eslint-enable @typescript-eslint/no-var-requires */
+        dictionaryTerms = buildEffectiveDictionaryWords();
+      } catch {
+        dictionaryTerms = undefined;
+      }
+    }
+    const hallucinationGuard = createMeetingHallucinationGuard({ language, dictionaryTerms });
     const start = startRealtimeMeetingWs(
       {
         language,

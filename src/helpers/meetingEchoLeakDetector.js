@@ -4,6 +4,7 @@ const SAMPLE_RATE = 24000;
 const MAX_SYSTEM_HISTORY_MS = 6000;
 const MAX_MIC_HISTORY_MS = 12000;
 const MIN_RMS = MEETING_MIC_ACTIVITY_RMS;
+const BLEED_CHECK_MIN_RMS = 0.003;
 const MIN_SYSTEM_RMS = MEETING_SYSTEM_ACTIVITY_RMS;
 const MAX_LAG_MS = 500;
 const MAX_SYSTEM_SAMPLES = Math.ceil(((MAX_SYSTEM_HISTORY_MS + MAX_LAG_MS) / 1000) * SAMPLE_RATE);
@@ -221,6 +222,36 @@ class MeetingEchoLeakDetector {
     };
 
     if (rms < MIN_RMS) {
+      if (
+        rms >= BLEED_CHECK_MIN_RMS &&
+        this.isSystemSpeaking(timestampMs - durationMs, timestampMs)
+      ) {
+        if (
+          this._lastSystemChunkEndMs !== null &&
+          timestampMs - this._lastSystemChunkEndMs > STALE_SYSTEM_RING_MS
+        ) {
+          this._resetSystemRings();
+        }
+        const maxLagSamples = this._maxLagSamples();
+        if (this._systemPcmCount >= sampleCount + maxLagSamples) {
+          const metrics = this._correlateRawPcmRing(samples, sampleCount, maxLagSamples);
+          const micToSystemRatio =
+            metrics.bestSystemRms > 0 ? metrics.micRms / metrics.bestSystemRms : null;
+          if (
+            this._isRenderBleedMetrics({
+              correlation: metrics.bestCorr,
+              residualRatio: metrics.bestResidualRatio,
+              explainedRatio: metrics.bestExplainedRatio,
+              systemRms: metrics.bestSystemRms,
+              micToSystemRatio,
+            })
+          ) {
+            this._doubleTalkStreak = 0;
+            this.lastBleedObservedAtMs = timestampMs;
+            this.cleanSystemSpeechSinceBleedMs = 0;
+          }
+        }
+      }
       this.micHistory.push(analysis);
       this._trimHistory(timestampMs);
       return analysis;
@@ -618,6 +649,22 @@ class MeetingEchoLeakDetector {
     );
   }
 
+  _isRenderBleedMetrics({
+    correlation,
+    residualRatio,
+    explainedRatio,
+    systemRms,
+    micToSystemRatio,
+  }) {
+    return (
+      systemRms >= MIN_SYSTEM_RMS &&
+      correlation >= 0.6 &&
+      residualRatio <= 0.45 &&
+      explainedRatio >= 0.5 &&
+      (micToSystemRatio == null || micToSystemRatio <= 1.3)
+    );
+  }
+
   _resolveState(analysis) {
     const { correlation, residualRatio, explainedRatio, rms, systemRms, micToSystemRatio } =
       analysis;
@@ -626,12 +673,7 @@ class MeetingEchoLeakDetector {
       return "clean_local";
     }
 
-    if (
-      correlation >= 0.6 &&
-      residualRatio <= 0.45 &&
-      explainedRatio >= 0.5 &&
-      (micToSystemRatio == null || micToSystemRatio <= 1.3)
-    ) {
+    if (this._isRenderBleedMetrics(analysis)) {
       return "suspected_render_bleed";
     }
 

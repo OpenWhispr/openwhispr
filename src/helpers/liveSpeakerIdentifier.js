@@ -1,7 +1,7 @@
 const fs = require("fs");
 const debugLogger = require("./debugLogger");
 const speakerEmbeddings = require("./speakerEmbeddings");
-const { MAX_EMBEDDING_SECONDS } = speakerEmbeddings;
+const { MAX_EMBEDDING_SECONDS, bufferToFloat32 } = speakerEmbeddings;
 const {
   createDownsample24kTo16kState,
   downsample24kTo16k,
@@ -209,7 +209,7 @@ function normalizeVadStateName(name) {
 }
 
 function getBufferFloat32View(buffer) {
-  return new Float32Array(buffer.buffer, buffer.byteOffset, buffer.byteLength / 4);
+  return bufferToFloat32(buffer);
 }
 
 class LiveSpeakerIdentifier {
@@ -1000,7 +1000,7 @@ class LiveSpeakerIdentifier {
             ? new Float32Array(profile.embedding)
             : getBufferFloat32View(profile.embedding);
 
-      if (!profileEmbedding.length) continue;
+      if (!profileEmbedding?.length) continue;
 
       const similarity = speakerEmbeddings.cosineSimilarity(embedding, profileEmbedding);
       if (similarity > bestSimilarity) {
