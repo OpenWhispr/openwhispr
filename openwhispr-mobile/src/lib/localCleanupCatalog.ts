@@ -115,7 +115,7 @@ function isOptionUsable(
   return availability.llamaSupported && !!availability.downloaded[option];
 }
 
-// The download screen warns below the same 90% of a model's stated RAM.
+// Automatic prefers a downloaded model that fits within 90% of this device's memory.
 function fitsDeviceMemory(key: LocalCleanupModelKey, totalMemoryBytes?: number | null): boolean {
   return (
     typeof totalMemoryBytes !== 'number' ||
