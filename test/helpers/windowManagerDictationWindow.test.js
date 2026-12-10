@@ -425,7 +425,23 @@ test("a zero-movement click does not mark the pill as manually positioned", asyn
   const { manager } = makeManager({ visible: true });
   await manager.startWindowDrag();
   await manager.stopWindowDrag();
-  assert.equal(manager._mainWindowPlacementCoordinator._hasManualPosition, false);
+  assert.equal(manager._mainWindowPlacementCoordinator.hasManualPosition(), false);
+});
+
+test("stopWindowDrag without a matching startWindowDrag never latches manual positioning", async () => {
+  const { manager } = makeManager({ visible: true });
+  await manager.stopWindowDrag();
+  assert.equal(manager._mainWindowPlacementCoordinator.hasManualPosition(), false);
+});
+
+test("sub-threshold click jitter (<= 5px) does not mark the pill as manually positioned", async () => {
+  const { manager } = makeManager({ visible: true });
+  let bounds = { x: 100, y: 200, width: 96, height: 96 };
+  manager.mainWindow.getBounds = () => bounds;
+  await manager.startWindowDrag();
+  bounds = { x: 104, y: 203, width: 96, height: 96 };
+  await manager.stopWindowDrag();
+  assert.equal(manager._mainWindowPlacementCoordinator.hasManualPosition(), false);
 });
 
 test("a real drag marks the pill as manually positioned", async () => {
@@ -435,7 +451,7 @@ test("a real drag marks the pill as manually positioned", async () => {
   await manager.startWindowDrag();
   bounds = { x: 120, y: 40, width: 96, height: 96 };
   await manager.stopWindowDrag();
-  assert.equal(manager._mainWindowPlacementCoordinator._hasManualPosition, true);
+  assert.equal(manager._mainWindowPlacementCoordinator.hasManualPosition(), true);
 });
 
 test("prepare-dictation goes out only for a press the onboarding demo allows", () => {
