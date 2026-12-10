@@ -19,7 +19,7 @@ import { revealHiddenCharacters } from "../../utils/revealHiddenCharacters";
 // Text the card asks the user to approve wraps and never hides a character: every invisible or
 // reordering one shows by its code point, so what Save writes is what the card shows.
 const PREVIEW_CLASS =
-  "mt-1.5 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/70 bg-background px-2.5 py-2 text-[12px] leading-relaxed text-foreground/85";
+  "mt-1.5 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md border border-default/70 bg-surface-primary px-2.5 py-2 text-[12px] leading-relaxed text-primary/85";
 
 const shown = (text: string): string => revealHiddenCharacters(text);
 
@@ -62,14 +62,14 @@ function CardHeader({
   const Icon = kind === "create" ? FilePlus : FilePen;
   return (
     <div className="flex items-start gap-2.5">
-      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary/5 text-primary dark:bg-primary/10">
+      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-brand-solid/5 text-brand-solid dark:bg-brand-solid/10">
         <Icon size={14} />
       </div>
       <div className="min-w-0">
-        <p className="break-words font-medium text-foreground" dir="auto">
+        <p className="break-words font-medium text-primary" dir="auto">
           {headerText(kind, title, audience, t)}
         </p>
-        <p className="break-words text-xs text-muted-foreground" dir="auto">
+        <p className="break-words text-xs text-secondary" dir="auto">
           {audienceText(audience, t)}
         </p>
       </div>
@@ -95,17 +95,17 @@ function ChangedField({ change }: { change: NoteFieldChange }): ReactElement {
   return (
     <div
       data-note-change={change.field}
-      className="mt-1.5 max-h-72 overflow-auto rounded-md border border-border/70 bg-background text-[12px] leading-5"
+      className="mt-1.5 max-h-72 overflow-auto rounded-md border border-default/70 bg-surface-primary text-[12px] leading-5"
     >
-      <div className="sticky top-0 border-b border-border/60 bg-background px-2.5 py-1 text-muted-foreground/80">
+      <div className="sticky top-0 border-b border-default/60 bg-surface-primary px-2.5 py-1 text-secondary/80">
         {t(FIELD_LABELS[change.field])}
       </div>
       {change.after === "" && change.before !== "" && (
-        <p className="px-2.5 text-muted-foreground">{t("agentMode.noteApproval.cleared")}</p>
+        <p className="px-2.5 text-secondary">{t("agentMode.noteApproval.cleared")}</p>
       )}
       {lines.map((line, index) =>
         line.kind === "fold" ? (
-          <div key={index} data-diff="fold" className="px-2.5 text-muted-foreground/70">
+          <div key={index} data-diff="fold" className="px-2.5 text-secondary/70">
             {t("agentMode.noteApproval.unchangedLines", { count: line.count })}
           </div>
         ) : (
@@ -114,10 +114,9 @@ function ChangedField({ change }: { change: NoteFieldChange }): ReactElement {
             data-diff={line.kind}
             className={cn(
               "flex gap-2 px-2.5",
-              line.kind === "+" && "bg-success/10 text-success",
-              line.kind === "-" &&
-                "bg-destructive/10 text-destructive line-through decoration-destructive/40",
-              line.kind === " " && "text-muted-foreground"
+              line.kind === "+" && "bg-green-solid/10 text-green",
+              line.kind === "-" && "bg-red-solid/10 text-red line-through decoration-red-solid/40",
+              line.kind === " " && "text-secondary"
             )}
           >
             <span aria-hidden="true" className="w-2 shrink-0 select-none">
@@ -147,7 +146,7 @@ function CreateBody({ entry }: { entry: Extract<NoteApprovalEntry, { kind: "crea
   return (
     <>
       {entry.folder && (
-        <p className="mt-2 break-words text-xs text-muted-foreground" dir="auto">
+        <p className="mt-2 break-words text-xs text-secondary" dir="auto">
           {t(
             entry.folder.isNew
               ? "agentMode.noteApproval.newFolder"
@@ -166,9 +165,7 @@ function CreateBody({ entry }: { entry: Extract<NoteApprovalEntry, { kind: "crea
 function UpdateBody({ entry }: { entry: Extract<NoteApprovalEntry, { kind: "update" }> }) {
   const { t } = useTranslation();
   if (entry.changes.length === 0) {
-    return (
-      <p className="mt-2 text-xs text-muted-foreground">{t("agentMode.noteApproval.noChanges")}</p>
-    );
+    return <p className="mt-2 text-xs text-secondary">{t("agentMode.noteApproval.noChanges")}</p>;
   }
   return (
     <div className="mt-1">
@@ -176,9 +173,7 @@ function UpdateBody({ entry }: { entry: Extract<NoteApprovalEntry, { kind: "upda
         <ChangedField key={change.field} change={change} />
       ))}
       {entry.newFolder && (
-        <p className="mt-1.5 text-xs text-muted-foreground">
-          {t("agentMode.noteApproval.createsFolder")}
-        </p>
+        <p className="mt-1.5 text-xs text-secondary">{t("agentMode.noteApproval.createsFolder")}</p>
       )}
     </div>
   );
@@ -196,10 +191,10 @@ function OutcomeText({
   const { t } = useTranslation();
   switch (state) {
     case "saving":
-      return <p className="mt-2 text-muted-foreground">{t("agentMode.noteApproval.saving")}</p>;
+      return <p className="mt-2 text-secondary">{t("agentMode.noteApproval.saving")}</p>;
     case "saved":
       return (
-        <p className="mt-2 text-foreground">
+        <p className="mt-2 text-primary">
           {kind === "create" && audience.kind === "team"
             ? t("agentMode.noteApproval.created", { space: shown(audience.spaceName) })
             : t("agentMode.noteApproval.saved")}
@@ -207,7 +202,7 @@ function OutcomeText({
       );
     case "declined":
       return (
-        <p className="mt-2 text-muted-foreground">
+        <p className="mt-2 text-secondary">
           {t(
             kind === "create"
               ? "agentMode.noteApproval.declinedCreate"
@@ -216,11 +211,11 @@ function OutcomeText({
         </p>
       );
     case "outdated":
-      return <p className="mt-2 text-muted-foreground">{t("agentMode.noteApproval.outdated")}</p>;
+      return <p className="mt-2 text-secondary">{t("agentMode.noteApproval.outdated")}</p>;
     case "failed":
-      return <p className="mt-2 text-destructive">{t("agentMode.noteApproval.failed")}</p>;
+      return <p className="mt-2 text-red">{t("agentMode.noteApproval.failed")}</p>;
     case "not_saved":
-      return <p className="mt-2 text-muted-foreground">{t("agentMode.noteApproval.notSaved")}</p>;
+      return <p className="mt-2 text-secondary">{t("agentMode.noteApproval.notSaved")}</p>;
     default:
       return null;
   }
@@ -229,7 +224,7 @@ function OutcomeText({
 function FolderReceipt({ folder }: { folder: string }) {
   const { t } = useTranslation();
   return (
-    <p className="break-words text-muted-foreground" dir="auto">
+    <p className="break-words text-secondary" dir="auto">
       {t("agentMode.noteApproval.folderCreated", { folder: shown(folder) })}
     </p>
   );

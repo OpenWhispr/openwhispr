@@ -762,7 +762,7 @@ test("a guest keeps every tab", async (t) => {
   const panel = await localPicker(t, {
     overrides: { selectedLocalProvider: "whisper", selectedLocalModel: "" },
   });
-  assert.deepEqual(tabIds(panel), ["oruk", "whisper", "nvidia", "cohere"]);
+  assert.deepEqual(tabIds(panel), ["openwhispr", "oruk", "whisper", "nvidia", "cohere"]);
 });
 
 test("an unsupported Mac reroutes a blank sherpa selection to Whisper", async (t) => {
@@ -1154,6 +1154,31 @@ test("ElevenLabs shows the dictionary surcharge on dictation and Note Recording"
   assert.equal(notices().length, 0);
 });
 
+test("GPT-Live-Transcribe appears only in the OpenAI dictation picker", async (t) => {
+  const selected = [];
+  const panel = await mount(t, {
+    overrides: {
+      selectedCloudProvider: "openai",
+      selectedCloudModel: "gpt-transcribe",
+      onCloudModelSelect: (id) => selected.push(id),
+    },
+  });
+  const model = "gpt-live-transcribe";
+  const modelIds = () =>
+    panel
+      .find((node) => typeof node.props?.onModelSelect === "function")[0]
+      .props.models.map((option) => option.value);
+
+  assert.ok(modelIds().includes(model));
+  await panel.selectModel(model);
+  assert.deepEqual(selected, [model]);
+
+  await panel.setProps({ transcriptionContext: "meeting", streamingOnly: true });
+  assert.ok(!modelIds().includes(model));
+  await panel.setProps({ transcriptionContext: "upload", streamingOnly: false });
+  assert.ok(!modelIds().includes(model));
+});
+
 test("AssemblyAI Dictation needs LLM approval to appear or save, while realtime stays selectable", async (t) => {
   const selected = [];
   const panel = await mount(t, {
@@ -1212,6 +1237,47 @@ test("the dictation picker explains the current cleanup setting only for selecte
   await panel.selectTab("assemblyai");
   await panel.setProps({ transcriptionContext: "upload" });
   assert.equal(hint(), undefined);
+});
+
+test("Zoom keeps three model rows and preserves the selected language when the saved model is restored", async (t) => {
+  const selected = [];
+  const panel = await mount(t, {
+    overrides: {
+      selectedCloudProvider: "zoom",
+      selectedCloudModel: "zoom-scribe-en",
+      onCloudModelSelect: (model) => selected.push(model),
+    },
+  });
+  const modelList = () =>
+    panel.find((node) => typeof node.props?.renderModelAccessory === "function")[0];
+  const list = modelList();
+  assert.equal(list.props.models.length, 3);
+  const standard = list.props.models.find((model) => model.value === "zoom-scribe-en");
+  const selector = list.props.renderModelAccessory(standard);
+  assert.equal(selector.props.value, "zoom-scribe-en");
+  selector.props.onValueChange("zoom-scribe-zh");
+  assert.equal(selected.at(-1), "zoom-scribe-zh");
+  await panel.setProps({ selectedCloudModel: "zoom-scribe-zh" });
+  assert.equal(modelList().props.selectedModel, "zoom-scribe-zh");
+  assert.equal(modelList().props.models.length, 3);
+  assert.ok(modelList().props.models.some((model) => model.value === "zoom-scribe-zh"));
+  assert.equal(selected.filter((model) => model === "zoom-scribe-multilingual").length, 0);
+  const staleLanguageSelect = modelList().props.renderModelAccessory(
+    modelList().props.models.find((model) => model.value === "zoom-scribe-zh")
+  ).props.onValueChange;
+  const beforeRevocation = [...selected];
+  await panel.setPolicy(
+    managedTranscription({
+      allowedModes: ["providers"],
+      allowedByokProviders: ["openai"],
+    })
+  );
+  staleLanguageSelect("zoom-scribe-fr");
+  assert.deepEqual(
+    selected,
+    beforeRevocation,
+    "a stale language selector cannot save a revoked provider"
+  );
 });
 
 test("Sarvam defaults to code-mixed output and saves the selected mode", async (t) => {

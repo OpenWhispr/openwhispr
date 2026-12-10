@@ -1,6 +1,7 @@
 import { Alert } from 'react-native';
 import { router } from 'expo-router';
 import { LocalTranscriptionService } from '@/services/transcription/LocalTranscriptionService';
+import { modelDownloadHref } from '@/lib/modelDownloadLink';
 
 export type PrivateModeStatus = 'ready' | 'missing' | 'unavailable';
 
@@ -45,7 +46,7 @@ export function promptLocalModelFallback(onUseCloudOnce: () => void, onDecline?:
         text: 'Download Model',
         onPress: () => {
           onDecline?.();
-          router.push('/(account)/model-download');
+          router.push(modelDownloadHref('speech'));
         },
       },
       { text: 'Use Cloud Once', onPress: onUseCloudOnce },

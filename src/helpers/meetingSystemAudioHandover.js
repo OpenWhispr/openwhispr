@@ -12,9 +12,11 @@ const isAudible = (buffer) => {
 };
 
 // capture_silent can also fire while the Windows helper is capturing the call
-// fine (a hidden stream playing through a lull). Renderer loopback only hears
-// the default output device, so it runs beside the helper and takes the system
-// channel only after hearing audio the helper missed for CONFIRM_MS.
+// fine (a device it can't open while the call plays on another, or with older
+// process-loopback helpers a hidden stream playing through a lull). Renderer
+// loopback only hears the default output device, so it runs beside the helper
+// and takes the system channel only after hearing audio the helper missed for
+// CONFIRM_MS.
 const createMeetingSystemAudioHandover = ({ now = Date.now } = {}) => {
   let phase = "native";
   let missedSince = null;

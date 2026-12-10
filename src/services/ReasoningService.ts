@@ -62,7 +62,10 @@ import {
   trackRequest,
 } from "./ai/requestCancellation";
 import { openCodeSessionHeaders } from "./ai/openCodeSession";
-import { createStreamingThinkFilter } from "./ai/streamingThinkFilter";
+import {
+  createStreamingChannelFilter,
+  createStreamingThinkFilter,
+} from "./ai/streamingThinkFilter";
 import { extractApiErrorMessage } from "./ai/apiErrorMessage";
 import {
   PROVIDER_ERROR_CODES,
@@ -631,7 +634,7 @@ class ReasoningService extends BaseReasoningService {
       config.inferenceScope === "dictationCleanup" &&
       !config.systemPrompt &&
       !config.requiresAgent &&
-      !settings.customPrompts.cleanup;
+      !(config.cleanupPrompt ?? settings.customPrompts.cleanup);
     const isImplicitCleanup =
       config.provider === undefined && config.baseUrl === undefined && config.lanUrl === undefined;
     const implicitProvider =
@@ -1732,6 +1735,9 @@ class ReasoningService extends BaseReasoningService {
         let stepText = "";
         let finishReason = "unknown";
         let emittedOutput = false;
+        // Gemma can leak its reasoning channel markers as text; keep them out
+        // of what is shown, saved and synced.
+        let channelFilter = createStreamingChannelFilter();
 
         // A rejected optional image must not lose the command. Retry only before
         // the first visible output or tool call; later retries could replay an action.
@@ -1744,10 +1750,19 @@ class ReasoningService extends BaseReasoningService {
           try {
             for await (const ev of ipcStream.stream) {
               if (ev.type === "content") {
+                if (typeof ev.text !== "string" || !ev.text) continue;
+                const text = channelFilter(ev.text);
+                if (!text) continue;
                 emittedOutput = true;
-                stepText += ev.text as string;
-                yield { type: "content", text: ev.text as string };
+                stepText += text;
+                yield { type: "content", text };
               } else if (ev.type === "tool_call") {
+                // Flush any buffered prefix before the tool card anchors its textOffset.
+                const trailing = channelFilter.finish();
+                if (trailing) {
+                  stepText += trailing;
+                  yield { type: "content", text: trailing };
+                }
                 emittedOutput = true;
                 const call = {
                   id: ev.id as string,
@@ -1765,6 +1780,7 @@ class ReasoningService extends BaseReasoningService {
               screenContext = undefined;
               systemPrompt = config.textOnlySystemPrompt ?? config.systemPrompt;
               finishReason = "unknown";
+              channelFilter = createStreamingChannelFilter();
               continue;
             }
             throw error;
@@ -1783,6 +1799,12 @@ class ReasoningService extends BaseReasoningService {
           }
           yield { type: "done", finishReason };
           return;
+        }
+
+        const trailing = channelFilter.finish();
+        if (trailing) {
+          stepText += trailing;
+          yield { type: "content", text: trailing };
         }
 
         if (pendingToolCalls.length === 0 || !config.executeToolCall) {
@@ -1868,11 +1890,19 @@ class ReasoningService extends BaseReasoningService {
         controller.signal
       );
       let answerText = "";
+      let answerFinishReason = "unknown";
+      const answerChannelFilter = createStreamingChannelFilter();
       try {
         for await (const ev of answer.stream) {
-          if (ev.type !== "content") continue;
-          answerText += ev.text as string;
-          yield { type: "content", text: ev.text as string };
+          if (ev.type === "content") {
+            if (typeof ev.text !== "string" || !ev.text) continue;
+            const text = answerChannelFilter(ev.text);
+            if (!text) continue;
+            answerText += text;
+            yield { type: "content", text };
+          } else if (ev.type === "done") {
+            answerFinishReason = ev.finishReason || "unknown";
+          }
         }
       } catch (error) {
         // The answer is extra: when it fails, the turn ends at the cap.
@@ -1886,6 +1916,13 @@ class ReasoningService extends BaseReasoningService {
       if (answer.wasCancelled() || operationWasCancelled()) {
         yield { type: "done", finishReason: "abort" };
         return;
+      }
+      if (answerFinishReason === "stop" || answerFinishReason === "tool-calls") {
+        const trailing = answerChannelFilter.finish();
+        if (trailing) {
+          answerText += trailing;
+          yield { type: "content", text: trailing };
+        }
       }
       // Checked like any answer, but not asked again: the turn has no steps left.
       if (config.isUnbackedClaim?.(answerText)) yield { type: "unbacked_claim", retry: false };

@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { isTransientMeetingConnectionError } = require("../../src/helpers/meetingConnectionStartup");
+const { sendMeetingStreamingAudio } = require("../../src/helpers/meetingStreamingProviders");
 
 // The meeting dispatch/start/teardown paths live inside the IPCHandlers
 // registration closure, so — like ipcPolicyHeaderCoverage.test.js — this pins
@@ -688,6 +689,7 @@ function reconnectReplayHarness({ mic, system }) {
     {
       target,
       Buffer,
+      sendMeetingStreamingAudio,
       cancelMeetingReconnect: null,
       drainingMeetingStreams: new Map(),
       meetingTranscriptIncomplete: false,

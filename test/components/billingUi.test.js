@@ -22,10 +22,10 @@ test("tone classes are distinct per tone and name their token", async (t) => {
   const ui = await loadTones(t);
   const badges = TONES.map(ui.badgeToneClass);
   assert.equal(new Set(badges).size, 4);
-  assert.match(ui.badgeToneClass("destructive"), /destructive/);
-  assert.match(ui.badgeToneClass("info"), /primary/);
-  assert.match(ui.titleToneClass("warning"), /warning/);
-  assert.match(ui.bannerToneClass("warning"), /warning/);
+  assert.match(ui.badgeToneClass("destructive"), /red/);
+  assert.match(ui.badgeToneClass("info"), /brand/);
+  assert.match(ui.titleToneClass("warning"), /amber/);
+  assert.match(ui.bannerToneClass("warning"), /amber/);
 });
 
 test("UsageMeterRow clamps percent to 0-100", async (t) => {

@@ -52,6 +52,10 @@ function buildContext(
   return { context, signed, commands };
 }
 
+function expectedFilesArg(files, mapFile = (file) => file) {
+  return `-Files '${files.map(mapFile).join(",").replace(/'/g, "''")}'`;
+}
+
 test("signs unsigned native modules and preserves valid Microsoft signatures", async () => {
   const { signWindowsNativeModules } = require("../../scripts/lib/windows-signatures");
   const { context, signed, commands } = buildContext([
@@ -68,15 +72,76 @@ test("signs unsigned native modules and preserves valid Microsoft signatures", a
 
   await signWindowsNativeModules(context);
 
-  assert.deepEqual(signed, [
-    path.join("resources", "app.asar.unpacked", "better_sqlite3.node"),
-    path.join("resources", "bin", "ow-onnxrt.dll"),
-    path.join("resources", "bin", "other.dll"),
-  ]);
+  // First unsigned module primes electron-builder's signer; remaining modules
+  // are batch-signed in a single Invoke-TrustedSigning PowerShell call.
+  assert.deepEqual(signed, [path.join("resources", "app.asar.unpacked", "better_sqlite3.node")]);
+  assert.equal(commands.length, 2);
   assert.match(commands[0], /fixture''s unpacked app/);
   assert.match(commands[0], /\$extensions = '\.dll', '\.node';/);
   assert.match(commands[0], /verify \/pa \/tw /);
+  const expectedFiles = expectedFilesArg([
+    path.join(context.appOutDir, "resources", "bin", "ow-onnxrt.dll"),
+    path.join(context.appOutDir, "resources", "bin", "other.dll"),
+  ]);
+  assert.match(commands[1], /Invoke-TrustedSigning/);
+  assert.match(commands[1], /-Endpoint 'https:\/\/eus\.codesigning\.azure\.net\/'/);
+  assert.match(commands[1], /-CertificateProfileName 'openwhispr-release'/);
+  assert.match(commands[1], /-CodeSigningAccountName 'OpenWhispr'/);
+  assert.ok(commands[1].includes(expectedFiles));
+  assert.doesNotMatch(commands[1], /@\(/);
+  assert.doesNotMatch(commands[1], /DirectML\.dll|already-signed\.dll|better_sqlite3\.node/);
   assert.equal(config.win.signExts, undefined);
+});
+
+test("batchSignWithAzure chunks files by AZURE_SIGN_BATCH_SIZE with comma-separated -Files strings", async () => {
+  const {
+    AZURE_SIGN_BATCH_SIZE,
+    batchSignWithAzure,
+  } = require("../../scripts/lib/windows-signatures");
+  const { context, commands } = buildContext([]);
+  const vm = await context.packager.vm.value;
+  vm.toVmFile = (file) => `Z:${file}`;
+  const files = Array.from({ length: AZURE_SIGN_BATCH_SIZE + 1 }, (_, index) =>
+    path.join(context.appOutDir, "resources", "bin", `module-${index}.dll`)
+  );
+
+  await batchSignWithAzure(context, files);
+
+  assert.equal(commands.length, 2);
+  assert.ok(commands[0].includes(expectedFilesArg(files.slice(0, AZURE_SIGN_BATCH_SIZE), vm.toVmFile)));
+  assert.ok(commands[1].includes(expectedFilesArg(files.slice(AZURE_SIGN_BATCH_SIZE), vm.toVmFile)));
+  assert.doesNotMatch(commands[0], /@\(/);
+  assert.doesNotMatch(commands[1], /@\(/);
+});
+
+test("batchSignWithAzure skips PowerShell when no files are provided", async () => {
+  const { batchSignWithAzure } = require("../../scripts/lib/windows-signatures");
+  const { context, commands } = buildContext([]);
+
+  await batchSignWithAzure(context, []);
+
+  assert.deepEqual(commands, []);
+});
+
+test("falls back to sequential signIf when Azure Trusted Signing is not configured", async () => {
+  const { signWindowsNativeModules } = require("../../scripts/lib/windows-signatures");
+  const { context, signed, commands } = buildContext([
+    { file: "resources\\app.asar.unpacked\\better_sqlite3.node", error: "No signature found" },
+    { file: "resources\\bin\\ow-onnxrt.dll", error: "Hash mismatch" },
+  ]);
+  context.packager.platformSpecificBuildOptions = {
+    ...config.win,
+    azureSignOptions: null,
+    signtoolOptions: { publisherName: appPublisher },
+  };
+
+  await signWindowsNativeModules(context);
+
+  assert.deepEqual(signed, [
+    path.join("resources", "app.asar.unpacked", "better_sqlite3.node"),
+    path.join("resources", "bin", "ow-onnxrt.dll"),
+  ]);
+  assert.equal(commands.length, 1);
 });
 
 // The files afterPack checks for in a packaged Windows app

@@ -73,6 +73,25 @@ test("auth token-state listener strips the Electron event object", () => {
   assert.equal(listeners.has("auth-token-state-changed"), false);
 });
 
+test("browser sign-in IPC invoke and status listener forward cleanly", async () => {
+  const { api, invocations, listeners } = loadPreloadApi();
+
+  await api.beginDesktopOAuthSignIn();
+  assert.deepEqual(invocations, [["auth-begin-oauth-signin"]]);
+
+  const payload = { status: "exchanging" };
+  let received;
+  const unsubscribe = api.onBrowserSignInStatus((status) => {
+    received = status;
+  });
+
+  listeners.get("auth-browser-sign-in-status")?.({ sender: "ipc" }, payload);
+
+  assert.equal(received, payload);
+  unsubscribe();
+  assert.equal(listeners.has("auth-browser-sign-in-status"), false);
+});
+
 test("account ownership operations forward the account and credential generation", async () => {
   const { api, invocations } = loadPreloadApi();
 

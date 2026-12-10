@@ -136,7 +136,7 @@ export default function DictationCleanupSettings({
               >
                 <span className="flex-1">
                   <span className="block font-medium">{t(`${copy}.advanced`)}</span>
-                  <span className="block mt-0.5 text-muted-foreground">
+                  <span className="block mt-0.5 text-secondary">
                     {t(missing && !open ? `${copy}.modelNeeded` : `${copy}.summary`)}
                   </span>
                 </span>
@@ -151,9 +151,9 @@ export default function DictationCleanupSettings({
                 <SettingsPanelRow>
                   <div className="space-y-3">
                     {missing ? (
-                      <div className="space-y-2 rounded-lg border border-warning/30 bg-warning/5 p-3">
+                      <div className="space-y-2 rounded-lg border border-amber-solid/30 bg-amber-solid/5 p-3">
                         <p className="text-xs font-medium">{t(`${copy}.modelNeeded`)}</p>
-                        <p className="text-xs text-muted-foreground">{t(`${copy}.modelHelp`)}</p>
+                        <p className="text-xs text-secondary">{t(`${copy}.modelHelp`)}</p>
                         <Button
                           type="button"
                           variant="outline"
@@ -166,7 +166,7 @@ export default function DictationCleanupSettings({
                         </Button>
                       </div>
                     ) : (
-                      <p className="text-xs text-muted-foreground">{t(`${copy}.advancedHelp`)}</p>
+                      <p className="text-xs text-secondary">{t(`${copy}.advancedHelp`)}</p>
                     )}
                     {editor}
                   </div>

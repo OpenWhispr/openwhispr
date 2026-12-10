@@ -8,11 +8,13 @@ import {
   type LocalModelKey,
 } from '@/lib/localModelCatalog';
 import { getPreferredTranscriptionLanguages } from '@/lib/transcriptionLanguage';
+import { modelDownloadHref } from '@/lib/modelDownloadLink';
 import { pickLocalModel } from '@/lib/workflowModeSwitch';
 import { LocalTranscriptionService } from '@/services/transcription/LocalTranscriptionService';
 import {
   PARAKEET_V3_LANGUAGES,
   localModelCoversLanguages,
+  localModelKeyForParakeetVersion,
   localModelTakesPick,
   selectLocalEngine,
   type LocalEngineAvailability,
@@ -30,7 +32,8 @@ type Props = {
 const automaticDescription = 'Best downloaded model for your languages.';
 
 function autoDetectNote(key: LocalModelKey, languages: string[]): string | undefined {
-  if (key !== 'parakeet-v3' || languages.length > 0) return undefined;
+  if (languages.length > 0) return undefined;
+  if (key !== 'openwhispr-ribbon-1' && key !== 'parakeet-v3') return undefined;
   return `Auto-detect is limited to ${PARAKEET_V3_LANGUAGES.size} European languages.`;
 }
 
@@ -38,7 +41,7 @@ function modelInUse(languages: string[], availability: LocalEngineAvailability):
   const choice = selectLocalEngine(languages, availability);
   if (choice.engine === 'none') return 'No model is downloaded yet.';
   const key: LocalModelKey =
-    choice.engine === 'whisper' ? 'whisper-base' : `parakeet-${choice.version}`;
+    choice.engine === 'whisper' ? 'whisper-base' : localModelKeyForParakeetVersion(choice.version);
 
   // Automatic uses the only downloaded model even when it misses a language.
   const summary = `Using ${LOCAL_MODEL_TITLES[key]}.`;
@@ -129,7 +132,7 @@ export function OnDeviceModelSection({
             description={entry.languagesNote}
             descriptionAccessory={<ModelLanguagesButton model={entry.key} />}
             subtitle="Download"
-            onPress={() => router.push('/(account)/model-download')}
+            onPress={() => router.push(modelDownloadHref('speech', entry.key))}
           />
         ),
       )}
@@ -138,7 +141,7 @@ export function OnDeviceModelSection({
         mdIcon="HardDrive"
         iconStyle="line"
         title="Manage downloads"
-        onPress={() => router.push('/(account)/model-download')}
+        onPress={() => router.push(modelDownloadHref('speech'))}
       />
     </SettingsSection>
   );

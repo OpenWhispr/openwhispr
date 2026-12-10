@@ -526,6 +526,21 @@ test("an explicit stop clears a refresh scheduled for the previous server", asyn
 });
 
 test("Windows passes UTF-8 hotwords to the private writer before spawning sherpa", async (t) => {
+  const originalModulePath = process.env.PSModulePath;
+  const originalExecPolicy = process.env.PSExecutionPolicyPreference;
+  const originalLowerHotwords = process.env.ow_hotwords_file;
+  process.env.PSModulePath = "C:\\Program Files\\PowerShell\\7\\Modules";
+  process.env.PSExecutionPolicyPreference = "AllSigned";
+  process.env.ow_hotwords_file = "C:\\stale\\hotwords.txt";
+  t.after(() => {
+    if (originalModulePath === undefined) delete process.env.PSModulePath;
+    else process.env.PSModulePath = originalModulePath;
+    if (originalExecPolicy === undefined) delete process.env.PSExecutionPolicyPreference;
+    else process.env.PSExecutionPolicyPreference = originalExecPolicy;
+    if (originalLowerHotwords === undefined) delete process.env.ow_hotwords_file;
+    else process.env.ow_hotwords_file = originalLowerHotwords;
+  });
+
   const contents = "Ämber Königs\n";
   const { spawns, start, tempDir } = hotwordsServer({
     platform: "win32",
@@ -535,6 +550,18 @@ test("Windows passes UTF-8 hotwords to the private writer before spawning sherpa
       assert.equal(path.dirname(path.dirname(file)), tempDir);
       assert.equal(fs.existsSync(file), false);
       assert.ok(!JSON.stringify({ args, options }).includes("Königs"));
+      assert.deepEqual(
+        Object.keys(options.env).filter((key) => key.toLowerCase() === "ow_hotwords_file"),
+        ["OW_HOTWORDS_FILE"]
+      );
+      assert.equal(
+        Object.keys(options.env).some((key) => key.toLowerCase() === "psmodulepath"),
+        false
+      );
+      assert.equal(
+        Object.keys(options.env).some((key) => key.toLowerCase() === "psexecutionpolicypreference"),
+        false
+      );
       const stdin = new PassThrough();
       const chunks = [];
       stdin.on("data", (chunk) => chunks.push(chunk));

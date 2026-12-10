@@ -261,22 +261,54 @@ function convertToMp3(inputPath, outputPath, options = {}) {
   );
 }
 
+// AAC in an MP4 container, mono 16 kHz at 32 kbps: about 4 KB per second, so a
+// two-hour recording fits well inside a 50 MB encoded request body.
+function convertToM4a(inputPath, outputPath, options = {}) {
+  const { audioBitrate = "32k", signal } = options;
+
+  debugLogger.debug("Re-encoding audio to AAC m4a with FFmpeg", {
+    input: inputPath,
+    output: outputPath,
+    audioBitrate,
+  });
+
+  return runFFmpegConversion(
+    [
+      "-i",
+      inputPath,
+      "-vn",
+      "-c:a",
+      "aac",
+      "-b:a",
+      audioBitrate,
+      "-ar",
+      "16000",
+      "-ac",
+      "1",
+      "-f",
+      "mp4",
+    ],
+    outputPath,
+    { signal }
+  );
+}
+
 let reencodeSequence = 0;
 
-// Buffer in, buffer out. convertToWav works on paths, but retry paths hold
-// recordings in memory and should not repeat the temp-file handling.
-async function convertBufferToWav(audioBuffer, options = {}) {
+// Buffer in, buffer out. Path-based converters work on files, so retry/fallback
+// paths that hold recordings in memory share one private temp-file lifecycle.
+async function convertBufferWithTempFiles(audioBuffer, extension, convert) {
   const { getSafeTempDir } = require("./safeTempDir");
   const tempDir = getSafeTempDir();
   // process.pid is constant within a process and Date.now() only has
-  // millisecond resolution, so concurrent retries need a sequence suffix.
+  // millisecond resolution, so concurrent conversions need a sequence suffix.
   const stamp = `${Date.now()}-${process.pid}-${++reencodeSequence}`;
   const inputPath = path.join(tempDir, `ow-reencode-${stamp}.input`);
-  const outputPath = path.join(tempDir, `ow-reencode-${stamp}.wav`);
+  const outputPath = path.join(tempDir, `ow-reencode-${stamp}.${extension}`);
 
   try {
     fs.writeFileSync(inputPath, audioBuffer, { mode: 0o600 });
-    await convertToWav(inputPath, outputPath, { sampleRate: 16000, channels: 1, ...options });
+    await convert(inputPath, outputPath);
     return fs.readFileSync(outputPath);
   } finally {
     for (const filePath of [inputPath, outputPath]) {
@@ -287,6 +319,18 @@ async function convertBufferToWav(audioBuffer, options = {}) {
       }
     }
   }
+}
+
+function convertBufferToWav(audioBuffer, options = {}) {
+  return convertBufferWithTempFiles(audioBuffer, "wav", (inputPath, outputPath) =>
+    convertToWav(inputPath, outputPath, { sampleRate: 16000, channels: 1, ...options })
+  );
+}
+
+function convertBufferToM4a(audioBuffer, options = {}) {
+  return convertBufferWithTempFiles(audioBuffer, "m4a", (inputPath, outputPath) =>
+    convertToM4a(inputPath, outputPath, options)
+  );
 }
 
 function parseWavFormat(wavBuffer) {
@@ -586,6 +630,8 @@ module.exports = {
   convertToPcm16,
   convertBufferToWav,
   convertToMp3,
+  convertToM4a,
+  convertBufferToM4a,
   splitAudioFile,
   parseFfmpegDuration,
   wavToFloat32Samples,

@@ -1,5 +1,8 @@
 import { AppGroupStorage, APP_GROUP_KEYS } from '../../modules/app-group-storage/src';
-import type { LocalEngineChoice } from '@/services/transcription/localEngine';
+import {
+  localModelKeyForParakeetVersion,
+  type LocalEngineChoice,
+} from '@/services/transcription/localEngine';
 import { DEFAULT_TRANSLATE_PROMPT } from '@/config/prompts/registry';
 import { composerPromptParts, type ComposerPromptParts } from '@/services/agent/composerPrompt';
 import {
@@ -19,7 +22,7 @@ export type KeyboardDirectDisabledReason =
   // Local Mode with no model installed.
   | 'local_model_missing';
 
-export type KeyboardLocalModel = 'parakeet-v2' | 'parakeet-v3';
+export type KeyboardLocalModel = 'openwhispr-ribbon-1' | 'parakeet-v2' | 'parakeet-v3';
 
 /**
  * What the keyboard reads from the App Group (`keyboard_direct_config`) to dictate without the
@@ -72,7 +75,7 @@ export interface KeyboardDirectInputs {
   snippets: { trigger: string; replacement: string }[];
   /** The on-device engine a Local Mode dictation resolves to; null until it has been read. */
   localEngine: LocalEngineChoice | null;
-  /** The single selected language for Parakeet's decoder hint; null for none or several. */
+  /** The single selected language for Ribbon 1 / Parakeet's decoder hint; null for none or several. */
   localLanguageHint: string | null;
   /** `isTranslationApplicable` for the dictation route, as the keyboard's Translate menu sees it. */
   translationApplies: boolean;
@@ -151,14 +154,17 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
     engine: local ? 'local' : 'cloud',
     local:
       enabled && local && engine?.engine === 'parakeet'
-        ? { model: `parakeet-${engine.version}`, languageHint: inputs.localLanguageHint }
+        ? {
+            model: localModelKeyForParakeetVersion(engine.version),
+            languageHint: inputs.localLanguageHint,
+          }
         : null,
     // Nothing personal sits in the App Group for a path that is off.
     userId: enabled ? inputs.userId : null,
     apiBaseUrl: inputs.apiBaseUrl,
     appVersion: inputs.appVersion,
     language: inputs.language,
-    // The keyboard keeps a local take's raw Parakeet text: it never runs cleanup there.
+    // The keyboard keeps a local take's raw on-device transcript: it never runs cleanup there.
     cleanup: {
       enabled: local ? false : inputs.cleanupEnabled,
       language: inputs.language,

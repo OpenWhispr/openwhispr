@@ -153,3 +153,43 @@ test("wait: false never gets the old answer while a refresh runs", TIMEOUT, asyn
   assert.equal((await refreshing).name, "New Microphone");
   assert.equal((await resolve({ wait: false })).name, "New Microphone");
 });
+
+test("win32 lookup runs Windows PowerShell without inherited PSModulePath or execution policy", async (t) => {
+  const originalModulePath = process.env.PSModulePath;
+  const originalExecPolicy = process.env.PSExecutionPolicyPreference;
+  process.env.PSModulePath = "C:\\Program Files\\PowerShell\\7\\Modules";
+  process.env.PSExecutionPolicyPreference = "AllSigned";
+  t.after(() => {
+    if (originalModulePath === undefined) delete process.env.PSModulePath;
+    else process.env.PSModulePath = originalModulePath;
+    if (originalExecPolicy === undefined) delete process.env.PSExecutionPolicyPreference;
+    else process.env.PSExecutionPolicyPreference = originalExecPolicy;
+  });
+
+  let captured;
+  const resolve = helper.createSystemDefaultMicrophoneResolver({
+    platform: "win32",
+    run: async (command, args, options) => {
+      captured = { command, args, options };
+      return '{"name":"Desk Microphone","id":"mic-1"}';
+    },
+  });
+
+  assert.deepEqual(await resolve(), {
+    name: "Desk Microphone",
+    nativeId: "mic-1",
+    platform: "win32",
+    source: "system",
+  });
+  assert.match(captured.command, /powershell\.exe$/i);
+  assert.equal(
+    Object.keys(captured.options.env).some((key) => key.toLowerCase() === "psmodulepath"),
+    false
+  );
+  assert.equal(
+    Object.keys(captured.options.env).some(
+      (key) => key.toLowerCase() === "psexecutionpolicypreference"
+    ),
+    false
+  );
+});

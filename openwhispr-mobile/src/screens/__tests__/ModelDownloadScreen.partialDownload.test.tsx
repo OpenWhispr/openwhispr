@@ -2,6 +2,8 @@ import React from 'react';
 import { act, fireEventAsync, renderAsync, screen } from '@testing-library/react-native';
 
 jest.mock('expo-router', () => ({
+  Stack: { Screen: () => null },
+  useLocalSearchParams: () => ({}),
   useRouter: () => ({ canGoBack: () => true, back: jest.fn(), replace: jest.fn() }),
 }));
 // nativewind's cssInterop breaks jest's transform; same stub the other screen suites use.

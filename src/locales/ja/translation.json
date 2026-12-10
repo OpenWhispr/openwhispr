@@ -166,11 +166,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}、{{price}} × 12か月",
-      "dueToday": "本日のお支払い"
+      "dueToday": "本日のお支払い",
+      "fullYearMembers": "{{plan}}、{{members}}、{{price}} × 12か月",
+      "monthMembers": "{{plan}}、{{members}}、月額 {{price}}"
     },
     "renewsYearly": "毎年自動更新されます。いつでも解約できます。お支払いはブラウザで開きます。",
     "renewsMonthly": "毎月自動更新されます。いつでも解約できます。お支払いはブラウザで開きます。",
-    "businessNote": "Business はワークスペースのシート単位で課金されます。{{section}} で設定します。"
+    "businessNote": "Business はワークスペースのシート単位で課金されます。{{section}} で設定します。",
+    "workspace": {
+      "title": "{{workspace}} をアップグレード",
+      "justYou": "{{workspace}} の全員がこのプランを利用できます。今のところメンバーはあなただけです。",
+      "everyone": "{{workspace}} の全員（{{members}}）がこのプランを利用できます。",
+      "askDescription": "{{workspace}} をアップグレードできるのはオーナーと管理者だけです。アップグレードすると全員がクラウドディクテーションを無制限に使えます。"
+    }
   },
   "windowControls": {
     "minimize": "最小化",
@@ -1016,6 +1024,9 @@
     },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr は辞書の用語のうち条件を満たすものを ElevenLabs に送信します。用語が含まれる場合、ElevenLabs の料金が 20% 高くなります。"
+    },
+    "zoom": {
+      "premiumNote": "English Pro には Zoom Scribe のプレミアムモデルへのアクセスが必要です。"
     }
   },
   "hooks": {
@@ -1551,7 +1562,6 @@
       "description": "外部マイクは遅延や文字起こし品質の低下を引き起こす場合があります",
       "label": "内蔵マイクを優先"
     },
-    "selectPlaceholder": "マイクを選択",
     "systemDefault": "システムデフォルト",
     "unknownDevice": "不明なデバイス",
     "using": "使用中: {{device}}",
@@ -1780,7 +1790,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "カスタム",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "営業に問い合わせる",
           "upgradeCta": "Enterpriseにアップグレード",
           "askOwner": "{{name}}さんにワークスペースのアップグレードを依頼してください。"
@@ -2810,7 +2821,24 @@
         "leaveTitle": "ワークスペースから退出",
         "leaveDescription": "このワークスペースから退出します。Teamspace にアクセスできなくなります。",
         "leave": "ワークスペースから退出",
-        "leaving": "退出中…"
+        "leaving": "退出中…",
+        "discoveryTitle": "ドメインでの検索許可",
+        "discoverySubtitle": "同じメールドメインのメンバーがこのワークスペースを見つけて参加リクエストを送れるようにするかどうかを設定します。",
+        "discoveryDomainLabel": "{{domain}} に公開",
+        "discoveryDescription": "{{domain}} のメールアドレスで登録したユーザーがこのワークスペースを見つけて参加をリクエストできます。管理者は「メンバー」から承認できます。",
+        "discoveryOtherDomain": "{{domain}} に公開",
+        "discoveryOtherDescription": "{{domain}} のメールアドレスを持つメンバーがこのワークスペースを見つけて参加をリクエストできます。",
+        "discoveryDisable": "無効にする",
+        "discoveryEnabled": "ドメインでの検索許可をオンにしました",
+        "discoveryDisabled": "ドメインでの検索許可をオフにしました",
+        "discoveryDomainRemoved": "{{domain}} への公開をオフにしました",
+        "discoveryNotAllowed": "公開できるのは、確認済みの自分の仕事用メールアドレスのドメインのみです。",
+        "discoverySsoEnforced": "このワークスペースは SSO が必須のため、メンバーは ID プロバイダー経由で参加します。ドメインでの公開はオンにできません。",
+        "discoveryConflict": "公開設定が変更されました。もう一度お試しください。",
+        "discoveryTooMany": "ワークスペースを公開できるメールドメインは最大 5 つです。",
+        "discoveryDefaultWorkspace": "個人用ワークスペースは公開できません。",
+        "discoverySsoRequired": "ドメインでの検索許可を変更するには、会社のシングルサインオンでサインインしてください。",
+        "discoveryDisableDomain": "{{domain}} の検索許可を無効にする"
       },
       "members": {
         "description": "{{seats}} シート中 {{count}} シートを使用中。",
@@ -3219,32 +3247,41 @@
           "includes": "Free の全機能に加えて",
           "features": {
             "unlimitedCloud": "クラウドディクテーション無制限",
-            "meetingHours": "クラウド会議 月20時間",
-            "syncDevices": "デバイス間の同期",
-            "publicLinks": "ノートの公開リンク",
-            "apiMcp": "個人 API と MCP アクセス",
-            "mobileApp": "モバイルアプリ"
+            "meetingHours": "クラウド会議文字起こし 月20時間",
+            "connectors": "Gmail・Slack・Linear・GitHub のコネクタ",
+            "apiMcp": "個人 API、MCP、リモート CLI",
+            "emailSupport": "メールサポート"
           }
         },
         "business": {
           "includes": "Pro の全機能に加えて",
           "features": {
             "unlimitedMeetings": "クラウド会議文字起こし無制限",
-            "workspaceRoles": "ワークスペースのロールとメンバー",
-            "assistantMode": "アシスタントモード",
-            "chatOverData": "データと対話",
+            "salesforce": "Salesforce 連携",
+            "workspaceApi": "ワークスペース API アクセス",
+            "sharedDictionary": "共有辞書とスニペット",
+            "groupsPolicies": "グループとワークスペースのポリシー",
+            "hipaaBaa": "ワークスペース単位の署名済み BAA による HIPAA 対応",
             "prioritySupport": "優先サポート"
           }
         },
         "enterprise": {
           "includes": "Business の全機能に加えて",
           "features": {
-            "managedCredits": "管理された API クレジット",
-            "ssoCompliance": "SSO とコンプライアンス",
-            "adminControls": "管理者コントロールとポリシー",
-            "dedicatedSupport": "専任サポート"
+            "ssoScim": "SSO と SCIM プロビジョニング",
+            "auditMdm": "監査ログと管理配布（MDM）",
+            "orgHipaa": "組織全体の署名済み BAA による HIPAA 対応",
+            "adminControls": "共有と API アクセスの管理者コントロール",
+            "modelControls": "モデルの管理（ローカル限定を含む）",
+            "hostedModels": "Azure・Bedrock・Vertex 上のホスト型モデル",
+            "retention": "組織全体の保持期間と自動削除",
+            "analyticsSupport": "利用状況の分析と専任サポート",
+            "freeAdminSeats": "IT 管理者の無料シート"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / メンバー / 月",
+        "pricePerMemberYearly": "{{price}} / メンバー / 月（年払い）",
+        "forWorkspace": "{{workspace}} の場合: 月額 {{amount}}"
       },
       "personal": {
         "blocks": {
@@ -3274,12 +3311,12 @@
           "unlimited": "無制限",
           "wordsValue": "{{used}} / {{limit}} 語",
           "wordsLeft": "過去 7 日間の残り {{remaining}} 語",
-          "rolling": "過去 7 日間で集計します。ローカルモデルとご自身の API キーは無制限です。",
+          "rolling": "過去 7 日間で集計します。",
           "limitReached": "上限に達しました。",
           "cloudDictation": "クラウドディクテーション",
           "cloudMeetings": "クラウド会議文字起こし",
           "meetingHoursValue": "{{used}} / {{limit}} 時間",
-          "meetingHoursMonthly": "{{date}} にリセットされます。ローカルモデルとご自身の API キーは無制限です。",
+          "meetingHoursMonthly": "{{date}} にリセットされます。",
           "meetingHoursAlmost": "今月の上限に近づいています。",
           "meetingHoursReached": "{{date}} まで上限に達しています。"
         },
@@ -3300,7 +3337,6 @@
         "price": {
           "trialStarts": "{{date}}から請求開始",
           "trialYearlyStarts": "{{date}}から年払い",
-          "free": "$0",
           "billedYearly": "年払い"
         },
         "banners": {
@@ -3404,7 +3440,6 @@
         "planLine": {
           "seatPrice": "1 席あたり月額 {{price}}",
           "customPricing": "個別料金",
-          "free": "$0",
           "invoicedByOpenWhispr": "OpenWhispr から請求",
           "paidBy": "{{workspace}} が支払い",
           "personalApplies": "個人プランが適用されます"
@@ -3486,6 +3521,65 @@
           "paidSeat": "有料シート",
           "noPaidSeat": "有料シートなし"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "ローカルディクテーション、ずっと無料",
+          "pro": "クラウドディクテーション無制限",
+          "business": "会議の文字起こし無制限",
+          "enterprise": "SSO と管理機能"
+        },
+        "everyone": "{{workspace}} の全員が {{plan}} を利用できます。",
+        "everyoneJustYou": "{{workspace}} の全員が {{plan}} を利用できます。今のところメンバーはあなただけです。",
+        "yourPlan": {
+          "own": "ご自身のプランで {{plan}} をご利用中です。",
+          "workspace": "{{workspace}} を通じて {{plan}} をご利用中です。"
+        },
+        "billedToYou": "あなたに請求されます",
+        "billedByAppStore": "App Store を通じてあなたに請求されます",
+        "billedByPlayStore": "Google Play を通じてあなたに請求されます",
+        "billedByStore": "スマートフォンのアプリストアを通じてあなたに請求されます",
+        "perMonth": "月額 {{amount}}",
+        "perYear": "年額 {{amount}}",
+        "memberCount_one": "{{count}} 人のメンバー",
+        "memberCount_other": "{{count}} 人のメンバー",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "{{date}} に更新",
+        "managedBy": "{{workspace}} の請求は {{owner}} が管理しています。",
+        "actions": {
+          "upgrade": "アップグレード",
+          "askOwner": "{{owner}} に依頼",
+          "changePlan": "プランを変更"
+        },
+        "banners": {
+          "weeklyLimitBody": "各日の単語は 7 日間だけカウントされます。今すぐアップグレードして、クラウドディクテーションを無制限に。",
+          "weeklyLimitAskBody": "{{workspace}} は {{plan}} プランです。アップグレードすると全員がクラウドディクテーションを無制限に使えます。",
+          "paymentFailedBody": "{{workspace}} の全員が {{plan}} を使い続けられるよう、支払いを更新してください。",
+          "memberPaymentFailedTitle": "{{workspace}} の支払いが完了しませんでした",
+          "memberPaymentFailedBody": "支払いの再試行中も、全員が {{plan}} を引き続き利用できます。",
+          "endingBody": "その後、{{workspace}} の全員が Free に移行します。"
+        },
+        "ask": {
+          "subject": "{{workspace}} をアップグレードしませんか？",
+          "body": "{{owner}} さん\n\nOpenWhispr で {{workspace}} をアップグレードしていただけますか？全員がクラウドディクテーションを無制限に使えるようになります。設定の「プランと請求」から行えます。",
+          "failed": "メールアプリを開けませんでした。{{email}} 宛てに連絡して依頼してください。"
+        },
+        "errors": {
+          "subscriptionActive": "このワークスペースにはすでにプランがあります。「プランと請求」で変更してください。"
+        }
+      },
+      "changePlan": {
+        "title": "{{workspace}} のプランを変更",
+        "description": "ワークスペースの全員が一緒に移行します。",
+        "current": "現在のプラン",
+        "newBill": "{{plan}}、{{members}}",
+        "prorated": "この期間の残りの日割り",
+        "credit": "この期間の残りのクレジット",
+        "note": "{{date}} の次回請求に反映されます。",
+        "noteUndated": "次回の請求に反映されます。",
+        "confirm": "{{plan}} に切り替える",
+        "done": "{{workspace}} は {{plan}} になりました。",
+        "previewFailed": "新しい料金を読み込めませんでした。"
       }
     }
   },
@@ -3496,6 +3590,8 @@
     "legacyHint": "提供は終了しました。別のモデルに切り替えると、今後は表示されません。",
     "descriptions": {
       "cohere": {
+        "cohere_transcribe_2_0_nano": "自動言語検出対応の高速・軽量な多言語音声認識（14言語、450M）",
+        "cohere_transcribe_2_0": "自動言語検出・コードスイッチング対応の高精度多言語音声認識（14言語、2B）",
         "cohere_transcribe_03_2026": "最高精度のローカルASR(平均WER 5.42%、14言語)。言語の自動検出はありません"
       },
       "parakeet": {
@@ -3504,7 +3600,8 @@
         "nemotron_speech_streaming_en_0_6b": "NVIDIA Nemotron の英語ストリーミング ASR",
         "nemotron_3_5_asr_streaming_0_6b": "NVIDIA Nemotron の多言語ストリーミング ASR、自動言語検出対応（15 言語）",
         "orukeet": "多言語音声認識向けに調整したParakeet",
-        "parakeet_tdt_110m_en": "低スペックマシン向けの句読点付き軽量英語 ASR"
+        "parakeet_tdt_110m_en": "低スペックマシン向けの句読点付き軽量英語 ASR",
+        "ribbon_1": "ディクテーションと音声コード入力向けに学習された、OpenWhisprの高速25言語音声モデル"
       },
       "whisper": {
         "tiny": "最速、品質は低め",
@@ -3518,6 +3615,7 @@
       },
       "transcription": {
         "openai_gpt_transcribe": "最新かつ最も正確な文字起こし",
+        "openai_gpt_live_transcribe": "音声入力向けのリアルタイム文字起こし",
         "openai_gpt_4o_mini_transcribe": "高速で正確な文字起こし",
         "openai_gpt_4o_transcribe": "最も正確な文字起こし",
         "openai_whisper_1": "オリジナル Whisper モデル",
@@ -3551,7 +3649,10 @@
         "openrouter_elevenlabs_scribe_v2": "ElevenLabs の高精度な文字起こし（90 以上の言語）",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "Mistral の大型多言語文字起こしモデル",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "NVIDIA の低コストな文字起こし（ヨーロッパの言語）",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA の最も低コストな多言語文字起こし"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA の最も低コストな多言語文字起こし",
+        "zoom_scribe_multilingual": "10言語に対応したリアルタイムおよびファイルの文字起こし（言語の自動検出付き）",
+        "zoom_scribe_single_language": "指定した言語でのリアルタイム・ファイル文字起こし",
+        "zoom_scribe_en_pro": "英語で最高精度。Zoom Scribe のプレミアムモデルへのアクセスが必要です。"
       },
       "cloud": {
         "openai_gpt_5_2": "強力な推論モデル",
@@ -3666,7 +3767,10 @@
         "mistral_ministral_3_14b_instruct_2512_q4_k_m": "ツール使用に対応した Mistral の 14B モデル、256K コンテキスト",
         "mistral_ministral_3_8b_instruct_2512_q4_k_m": "整形とツール向けの思考なし高速モデル",
         "mistral_ministral_3_3b_instruct_2512_q4_k_m": "口述の整形向けの小型で高速なモデル",
-        "gemma_gemma_4_12b_it_qat_q4_0": "Google 公式の QAT ビルド、16 GB マシンに最適"
+        "gemma_gemma_4_12b_it_qat_q4_0": "Google 公式の QAT ビルド、16 GB マシンに最適",
+        "openwhispr_text_edit_0_8b_v1_q8_0": "OpenWhisprの最速のクリーンアップモデル（音声入力向けに学習）",
+        "openwhispr_text_edit_2b_v1_q4_k_m": "OpenWhisprのバランス型クリーンアップモデル（音声入力向けに学習）",
+        "openwhispr_text_edit_4b_v1_q4_k_m": "OpenWhisprの最も正確なクリーンアップモデル（音声入力向けに学習）"
       },
       "diarization": {
         "segmentation": "話者分離のための発話区間検出",
@@ -4344,7 +4448,6 @@
       "description": "文字起こしと構造化されたサマリー",
       "back": "戻る",
       "restrictedByOrg": "会議の文字起こしは組織によって制限されています。",
-      "unsupportedSelfHosted": "ノート録音はまだセルフホストのエンドポイントを利用できません。設定を開き、ローカルまたはストリーミング対応プロバイダーを選択してください。",
       "unsupportedProvider": "ノート録音ではライブ文字起こしに {{provider}} を利用できません。設定を開き、ローカルまたはストリーミング対応プロバイダーを選択してください。",
       "noProviderSelected": "ノート録音のプロバイダーが選択されていません。設定を開き、ローカルまたはストリーミング対応プロバイダーを選択してください。",
       "signInRequired": "ノート録音にはサインインが必要です。サインインしてください。",
@@ -4374,8 +4477,35 @@
       "externalAttendeesBlocked": "この会議には組織外の参加者がいます。組織のポリシーにより、この会議の文字起こしは許可されていません。",
       "externalAttendeesUnverifiable": "OpenWhispr は招待者全員の所属を確認できませんでした。組織で文字起こしが許可されているのは内部会議のみです。",
       "externalAttendeesStopped": "組織外の人が招待されているため、録音を停止しました。引き続きメモを取れます。",
+      "participantNoticeRequired": "録音前に参加者全員にお知らせください",
+      "participantNoticeRefused": "組織のポリシーにより、録音前に全員へ知らせる必要があります。確認のため、もう一度録音を開始してください。",
+      "participantNotice": "この会議では OpenWhispr を使って文字起こしを行います。",
+      "participantNoticeInstructions": "次の通知文を読み上げるか、会議のチャットに投稿してください。全員に伝えた後に録音が始まります。",
+      "copyParticipantNotice": "通知文をコピー",
+      "confirmParticipantNotice": "全員に伝えました",
+      "participantNoticeCopied": "通知文をコピーしました。会議のチャットに貼り付けて送信するか、読み上げてください。全員に伝えた後に録音が始まります。",
+      "participantNoticeCopiedLimited": "通知文をコピーしましたが、一部のアプリでは貼り付けられない場合があります。貼り付けられない場合は読み上げてください。全員に伝えた後に録音が始まります。",
+      "participantNoticeCopyFailed": "通知文をコピーできませんでした。代わりに読み上げてください。全員に伝えた後に録音が始まります。",
+      "participantNoticeCopiedLabel": "コピー済み",
+      "retryParticipantNotice": "もう一度送信",
+      "participantNoticePosted": "会議チャットに参加者への通知を送信しました",
+      "participantNoticePostedInClient": "{{client}} チャットに参加者への通知を送信しました",
+      "participantNoticeReasons": {
+        "permissionDenied": "アクセシビリティ権限が付与されていないため、OpenWhispr は自動送信できませんでした。システム設定で許可するか、手動で全員に伝えてください。",
+        "unsupportedPlatform": "このデバイスではチャットへの自動通知はまだ利用できません。録音前に全員へ伝えてください。",
+        "unsupportedClient": "この会議アプリではチャットへの自動通知はまだ利用できません。録音前に全員へ伝えてください。",
+        "noActiveMeeting": "アクティブな Zoom または Microsoft Teams の会議が見つかりませんでした。対面または別のアプリで会議している場合は、録音前に全員へ伝えてください。",
+        "lobbyWaiting": "まだ会議の待機室にいるようです。会議に参加してから再試行するか、参加後に全員へ伝えてください。",
+        "ambiguousMeeting": "複数のアクティブな会議ウィンドウが開いているため、OpenWhispr は自動送信しませんでした。",
+        "chatDisabled": "会議チャットが無効になっているため、OpenWhispr は通知を送信できませんでした。",
+        "privateChatOnly": "会議チャットの送信先が「全員」になっていないため、OpenWhispr は通知を送信できませんでした。",
+        "draftPresent": "会議チャットに未送信の下書きがあるため、OpenWhispr は上書きしませんでした。",
+        "deliveryUncertain": "チャットへの通知送信を確認できませんでした。再送信する前に会議チャットを確認してください。",
+        "chatUnavailable": "OpenWhispr は会議チャットに通知を自動送信できませんでした。"
+      },
       "internalAttendeesQuestion": "この会議の参加者は全員、あなたの組織に所属していますか？",
       "internalAttendeesConfirm": "はい、開始します",
+      "internalAttendeesContinue": "はい、続行します",
       "recordingDisabledByOrg": "組織によって会議の録音が無効にされています。",
       "stoppedSarvamKeyChanged": "Sarvam の API キーが変更されたため、録音を停止しました。",
       "recordingInAnotherNote": "別のノートで録音中です。ここで録音を開始するには、先にそちらの録音を停止してください。",
@@ -4573,7 +4703,53 @@
         "signoffTrigger": "署名",
         "signoffText": "よろしくお願いします。Alex · alex@example.com"
       },
-      "addPlaceholder": "トリガーフレーズを追加 — 「カレンダーリンク」「署名」など"
+      "addPlaceholder": "トリガーフレーズを追加 — 「カレンダーリンク」「署名」など",
+      "whenISay": "こう話したとき",
+      "insertTextLabel": "挿入するテキスト",
+      "slashHint": "/ を入力して変数を挿入",
+      "previewLabel": "ライブプレビュー",
+      "variablesCount_other": "{{count}} 個の変数",
+      "variables": {
+        "buttonLabel": "変数",
+        "insertButton": "変数を挿入",
+        "searchPlaceholder": "変数を検索…",
+        "noResults": "一致する変数がありません",
+        "emptyClipboard": "クリップボードは空です",
+        "signInToFill": "サインインして自動入力",
+        "categories": {
+          "context": "コンテキスト",
+          "datetime": "日付と時刻",
+          "profile": "プロフィール"
+        },
+        "items": {
+          "clipboard": "クリップボード",
+          "date": "今日の日付",
+          "date_iso": "ISO 日付",
+          "date_long": "長い日付",
+          "time": "現在時刻",
+          "datetime": "日付と時刻",
+          "weekday": "曜日",
+          "timezone": "タイムゾーン",
+          "name": "氏名",
+          "first_name": "下の名前",
+          "email": "メールアドレス"
+        }
+      },
+      "presets": {
+        "label": "プリセットを試す",
+        "signoffLabel": "メール署名",
+        "signoffTrigger": "署名",
+        "signoffGreeting": "よろしくお願いいたします。",
+        "referralLabel": "紹介リンク",
+        "referralTrigger": "OpenWhispr を共有",
+        "referralReplacement": "OpenWhispr を試してみてください。こちらのリンクから1か月無料で使えます: {{link}}",
+        "quickLinkLabel": "クイックリンク",
+        "quickLinkTrigger": "リンクを共有",
+        "quickLinkPrefix": "こちらをご確認ください:"
+      },
+      "search": "スニペットを検索",
+      "searchPlaceholder": "スニペットを検索…",
+      "variablesCount_one": "{{count}} 個の変数"
     },
     "emptyTitle": "辞書に単語を追加しましょう",
     "emptyDescription": "{{agentName}}に正しく認識してほしい言葉を追加しましょう。名前、ツール、略語など。",
@@ -5095,6 +5271,7 @@
         "localOnlyDescription": "support@openwhispr.com までお送りください。アプリのバージョンと OS は下書きに入ります。",
         "unverifiedDescription": "メールアドレスを確認するとここから送信できます。support@openwhispr.com へ直接送ることもできます。アプリのバージョンと OS は下書きに入ります。",
         "send": "サポートにメール",
+        "copyAddress": "アドレスをコピー",
         "signIn": "サインイン"
       }
     },
@@ -5584,6 +5761,51 @@
         "label": "クラウド",
         "description": "API キーを使ってデバイス間で同期します。",
         "proRequired": "クラウドモードで CLI を利用するには有料プランへのアップグレードが必要です。"
+      },
+      "pathStatus": {
+        "found": "PATH にあり",
+        "notFound": "PATH に未登録",
+        "refresh": "CLI とスキルの状態を更新"
+      },
+      "nodeRequirement": "Node.js 20 以降が必要です。インストール後に openwhispr が見つからない場合は、npm のグローバル bin フォルダを PATH に追加してください。",
+      "agentSkill": {
+        "label": "エージェントスキル",
+        "skillToggleLabel": "インストールするスキルを選択",
+        "skills": {
+          "cli": "CLI スキル",
+          "api": "API スキル"
+        },
+        "cliDescription": "OpenWhispr CLI スキルをインストールすると、コーディングエージェントがローカルやクラウドのノートを読み書きできるようになります。",
+        "apiDescription": "HTTP REST API やリモート MCP サーバーを直接呼び出すエージェント向けに OpenWhispr API スキルをインストールします。",
+        "status": {
+          "installed": "インストール済み",
+          "updateAvailable": "更新あり",
+          "notInstalled": "未インストール",
+          "symlink": "シンボリックリンク管理",
+          "invalid": "非対応のパス"
+        },
+        "install": "インストール",
+        "update": "更新",
+        "remove": "削除",
+        "installAria": "{{agent}} にスキルをインストール",
+        "updateAria": "{{agent}} のスキルを更新",
+        "removeAria": "{{agent}} からスキルを削除",
+        "loadError": "エージェントスキルの状態を確認できませんでした。",
+        "retry": "再試行",
+        "installedToast": "{{agent}} にスキルをインストールしました",
+        "updatedToast": "{{agent}} のスキルを更新しました",
+        "removedToast": "{{agent}} からスキルを削除しました",
+        "overwriteTitle": "{{agent}} の既存スキルを置き換えますか？",
+        "overwriteDescription": "{{path}} に同梱版と異なる SKILL.md が見つかりました。置き換えますか？",
+        "overwriteConfirm": "置き換える",
+        "errors": {
+          "permission": "エージェントのスキルフォルダに書き込めませんでした（権限エラー）。",
+          "noSpace": "ディスクの空き容量が不足しているためスキルをインストールできませんでした。",
+          "symlink": "シンボリックリンクされたスキルファイルまたはフォルダの変更は拒否されました。",
+          "invalidTarget": "そのパスにファイル以外の項目が存在するため、スキルを変更できませんでした。",
+          "unavailable": "同梱のスキルファイルがこのビルドに含まれていません。",
+          "unknown": "エージェントスキルの操作を完了できませんでした。もう一度お試しください。"
+        }
       }
     },
     "plan": {
@@ -6756,7 +6978,8 @@
       "workspaces": "ワークスペース",
       "add": "ワークスペースを追加",
       "invitePeople": "メンバーを招待",
-      "unavailable": "ワークスペースは現在利用できません。"
+      "unavailable": "ワークスペースは現在利用できません。",
+      "join": "ワークスペースに参加"
     },
     "create": {
       "title": "ワークスペースを作成",
@@ -6765,7 +6988,10 @@
       "namePlaceholder": "Acme Corp",
       "submit": "ワークスペースを作成",
       "submitting": "作成中…",
-      "errorTitle": "ワークスペースを作成できませんでした"
+      "errorTitle": "ワークスペースを作成できませんでした",
+      "discoverableLabel": "{{domain}} のメールアドレスを持つメンバーがこのワークスペースを見つけられるようにする",
+      "discoverableHint": "メンバーは参加をリクエストできます。すべてのリクエストに管理者の承認が必要です。",
+      "discoverableRefused": "ワークスペースは非公開で作成されました。ドメインでの検索許可は認証済みの業務用メールドメインでのみ利用できます。"
     },
     "created": {
       "title": "ワークスペースを作成しました",
@@ -6847,13 +7073,16 @@
         "requestFailed": "{{email}} を招待できませんでした。接続を確認してもう一度お試しください。",
         "refused": "{{email}} を招待できませんでした：{{reason}}"
       },
-      "sending": "招待中…"
+      "sending": "招待中…",
+      "memberCost": "承諾されると請求に {{members}} が追加され、日割りの見積額 {{amount}} が請求されます。",
+      "memberCostUnpriced": "承諾されると請求に {{members}} が追加されます。"
     },
     "join": {
       "title": "チームに参加",
-      "domainTitle": "あなたのチームはすでに OpenWhispr にいます",
-      "description": "これらのワークスペースに、あなたと同じメールドメインのメンバーがいます。",
+      "domainTitle": "{{domain}} のワークスペース",
+      "description": "管理者がこれらのワークスペースを {{domain}} に公開しています。参加をリクエストすると管理者が確認します。",
       "invitedDescription": "ワークスペースに招待されています。",
+      "mixedDescription": "ワークスペースに招待されています。管理者は他のワークスペースも {{domain}} に公開しています。参加をリクエストすると管理者が確認します。",
       "invitedBy": "{{inviter}} が {{role}} として招待しました",
       "memberCount_one": "メンバー {{count}} 人",
       "memberCount_other": "メンバー {{count}} 人",
@@ -6866,7 +7095,8 @@
       "notNow": "後で",
       "successTitle": "参加しました",
       "successDescription": "{{workspace}} のメンバーになりました。",
-      "errorTitle": "参加できませんでした"
+      "errorTitle": "参加できませんでした",
+      "descriptionFallback": "管理者がこれらのワークスペースをあなたのメールドメインに公開しています。参加をリクエストすると管理者が確認します。"
     },
     "accept": {
       "title": "ワークスペースに参加",
@@ -7131,7 +7361,8 @@
     "details": {
       "provider": "プロバイダー",
       "requestId": "リクエストID"
-    }
+    },
+    "modelUnavailable": "このアカウントでは {{provider}} の「{{model}}」を使用できません。プレミアムモデルへのアクセスが必要な場合があります。"
   },
   "toneStyle": {
     "title": "トーンとスタイル",

@@ -9,8 +9,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Linux Hold works with arrow keys, Enter, Backspace, Delete, Print Screen, numpad and media keys.** OpenWhispr's key listener didn't recognize them and watched only the hotkey's modifiers, so with Hold on Ctrl+Shift+Up, any Ctrl+Shift shortcut started dictation. Without a desktop shortcut backend, a hotkey with a key the listener still doesn't know now turns Hold off for that hotkey and says so.
+- **Windows meeting recordings capture Teams calls on Bluetooth headsets.** OpenWhispr now records audio directly from each active output device, so call audio Windows kept from the previous capture method is recorded on every device, and Windows 10 versions before 2004 no longer fall back to hearing only the default device. Everything your devices play is recorded, including answers the assistant reads aloud during a meeting. (#3569)
+
+## [1.12.5] - 2026-12-07
+
+OpenWhispr's own local models — **Ribbon 1** for 25-language speech-to-text and **OpenWhispr Text Edit** for dictation cleanup — join on-device **Cohere Transcribe 2 Nano** and native **Apple Neural Engine** acceleration on Apple Silicon Macs. Cloud and BYOK transcription gain **Zoom Scribe**, **Cohere Transcribe 2** and **Sarvam AI Saaras v4**, organizations can route desktop AI text through their workspace **Anthropic** account, and Note Recording separates live speakers automatically and supports a mic on Input 2. Plans now belong to workspaces: everyone in a workspace shares its plan, billed per member. Dictation wake-word triggers are retired so the Voice Assistant runs exclusively from its own shortcut.
+
+### Local models and performance
+
+- **OpenWhispr Ribbon 1.** OpenWhispr's 25-language speech-to-text model trained for dictation, technical terms and spoken code, now the default local pick for English and European languages (`AGPL-3.0`). (#3667)
+- **OpenWhispr Text Edit.** Local 0.8B, 2B and 4B GGUF models trained for dictation cleanup, punctuation and self-corrections (`AGPL-3.0`). The 2B model is the new default local cleanup pick, Qwen 3.5 4B stays the default local assistant and note-formatting model, and Qwen 3.5 0.8B is hidden from model pickers. (#3628, #3661)
+- **Apple Neural Engine acceleration on Apple Silicon.** Ribbon 1, Parakeet TDT 0.6B, Parakeet Unified EN 0.6B and Orukeet run natively on the Neural Engine via Core ML on macOS 15.5+, and cancelling a Core ML download stops the fetch and unpack immediately. (#3562, #3599, #3656, #3667)
+- **Cohere Transcribe 2 Nano on device.** A 482 MB 14-language model with automatic language detection running on the bundled ONNX Runtime, now recommended for Chinese, Japanese, Korean, Arabic and Vietnamese. (#3664)
+- **Fourier 2B.** Experimental on-device and pilot English dictation from Oruk (`CC BY-NC 4.0`). (#3436, #3563)
+- **Faster local cleanup.** `llama-server` uses `ngram-cache` prompt-lookup speculative decoding (`n_max=32`), warms the cleanup prompt's KV cache while you speak, and ships in its own `bin/llama` folder. (#3522, #3559, #3600, #3612)
+
+### Transcription providers
+
+- **Zoom Scribe.** Bring your own Zoom API key for live dictation, Note Recording and batch uploads, with independent language selection. (#3510, thanks @jiang-levi)
+- **Cohere Cloud transcription.** Bring your own Cohere API key for Cohere Transcribe 2 and Cohere Transcribe 2 Nano in dictation, retries and uploads. (#3604)
+- **Sarvam AI Saaras v4 and v3.** Bring your own Sarvam API key for dictation, Note Recording and audio uploads across Indian languages and English. (#3262)
+- **ElevenLabs speaker labels for uploads.** Audio imports with ElevenLabs Scribe return timed segments and speaker labels. (#3419)
+- **Faster Gemini Live transcription.** Regional gateway routing with inline Gemma cleanup removes turn-end stalls. (#3608, #3614)
+
+### Dictation, assistant and chat
+
+- **Voice Assistant runs exclusively from its own shortcut.** Dictation wake-word routing ("Hey OpenWhispr…") and the agent-name trigger setting are retired so ordinary dictation never triggers an assistant reply by accident. (#3615)
+- **Streaming Voice Assistant.** Voice Assistant streams 16 kHz PCM audio with automatic batch fallback, pre-uploads screenshots while you speak, frames ultrawide displays cleanly, and can answer a waiting approval card by voice or post to the open Slack conversation. (#3420, #3613, #3616, thanks @boseq)
+- **Teamspace write confirmation and exact approval cards.** The assistant asks before creating or editing notes in a teamspace, and connector approval cards show the exact payload that Send sends. (#3548, #3549)
+- **Smoother dictation pill and audio.** Faster pill start with a tape-glide waveform, cleaner AirPods cues, stereo-to-mono downmixing before PCM streaming, AssemblyAI BYOK start cues, warm-idle timeouts across every streaming provider, preserved Chinese script choices in cleanup, top-left close buttons on toasts and the dictation popup, and no leaked Gemma channel markers in Cloud chat replies. (#2567, #3437, #3471, #3474, #3617, #3626, #3658)
+
+### Meetings, notes, Home and Insights
+
+- **Automatic speaker count and Mic Input 2 in Note Recording.** Live speaker separation works when no speaker count is set, Note Recording can capture a microphone on Input 2, transient startup failures retry automatically, each joined meeting records in its own note, missing local recording models prompt for a replacement, and the meeting prompt can ignore apps that aren't meetings. (#3270, #3443, #3502, #3538, #3542, #3545, thanks @boseq)
+- **Notes keep text styles, `$` and long `{…}` paragraphs** across save and reopen, and calendar links end cleanly before full-width punctuation. (#3292, #3438, thanks @Abhishek-B-R)
+- **Home, Insights and Get help.** Connect Google, Outlook or Apple Calendar from the Home empty state, filter the Insights leaderboard by preset periods with a time-saved card, and send feedback from the new Get help page right after verifying your email. (#3515, #3516, #3517, #3663)
+
+### Plans, billing and organization controls
+
+- **One plan per workspace.** Everyone in a workspace shares its plan, billed per member, and Plan & Billing is one view of your workspace. Owners and admins upgrade it to Pro or Business, change plans in place and see the whole bill, members can ask the owner in one click, and inviting someone to a paid workspace shows what they'll cost before you send it. Personal plans move onto their owner's own workspace with nothing to buy again, and your limits follow your best plan in every workspace. (#3627)
+- **Workspace Anthropic accounts on desktop.** Organizations can route desktop cleanup, notes, translation and chat through their workspace Anthropic account. (#3501)
+- **Meeting hours and weekly limit upgrades.** OpenWhispr Cloud meeting hours are metered and listed on Plans cards, the dictation pill offers Upgrade at the weekly Cloud limit instead of recording a take it would refuse, the weekly limit dialog opens checkout directly, and Free hides `$0` and local-model rows from Cloud usage. (#3503, #3605, #3607, #3609, #3625)
+
+### Security, sync and platforms
+
+- **Tighter local and IPC boundaries.** OAuth deep links require an app-initiated sign-in, local model servers verify child-process ownership, calendar logins stay isolated per account, settings IPC validates regions and account scope in main, Cloud sync stops duplicating legacy dictations without a client ID, and the active-model dot uses a static glow instead of an idle GPU pulse. (#2539, #3551, #3552, #3553, #3564, #3568)
+- **Windows.** GPU packs are Authenticode-signed so Smart App Control and App Control for Business let them run, and one that's still blocked falls back to CPU with a clear notice. OpenWhispr also points to Windows exclusive-mode settings when another app holds the mic, recovers dictation if the hotkey listener drops, and ships a full-resolution app icon. (#2625, #3441, #3475, #3536, #3670, thanks @boseq)
+- **Linux Hold works with arrow keys, Enter, Backspace, Delete, Print Screen, numpad and media keys.** OpenWhispr's key listener didn't recognize them and watched only the hotkey's modifiers, so with Hold on Ctrl+Shift+Up, any Ctrl+Shift shortcut started dictation. Without a desktop shortcut backend, a hotkey with a key the listener still doesn't know now turns Hold off for that hotkey and says so. (#3535)
 - **GNOME Hold explains how to stop when a modifier comes up first.** GNOME doesn't report a Hold's release when you let go of Ctrl or Shift before the hotkey's own key, so recording kept going. OpenWhispr already stops it in that case when it can read your keyboard. Without that access, Settings and onboarding now name the key to release first and show the command that grants access. (#3201, thanks @meisolated)
+- **More Linux fixes.** Escape cancels dictation on GNOME Wayland regardless of focus, KDE Plasma filters disconnected-screen panels from work-area bounds, and temp files and helper input stay private to your user. (#2642, #3550, #3669)
 
 ## [1.12.2] - 2026-11-25
 

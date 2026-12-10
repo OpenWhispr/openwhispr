@@ -154,6 +154,7 @@ describe('drainKeyboardDirectOutbox', () => {
         requestContext: 'keyboard',
         keyboardTone: 'formal',
         duration: 4,
+        spokenDurationMs: 4000,
         createdAt: NOW - 29 * MINUTE,
       },
     ]);
@@ -290,6 +291,7 @@ describe('drainKeyboardDirectOutbox', () => {
         audioFileName: 'job-1.m4a',
         audioMimeType: 'audio/mp4',
         duration: 4,
+        spokenDurationMs: 4000,
         provider: 'cloud',
         requestContext: 'keyboard',
         keyboardTone: 'formal',
@@ -336,7 +338,7 @@ describe('drainKeyboardDirectOutbox', () => {
       'job-1.pcm': 'x'.repeat(64000),
     });
     await drainKeyboardDirectOutbox(h.deps);
-    expect(h.failed).toEqual([expect.objectContaining({ duration: 2 })]);
+    expect(h.failed).toEqual([expect.objectContaining({ duration: 2, spokenDurationMs: 2000 })]);
   });
 
   it('leaves a recent pending dictation to the keyboard', async () => {
@@ -454,6 +456,7 @@ describe('drainKeyboardDirectOutbox', () => {
         requestContext: 'keyboard',
         keyboardTone: 'formal',
         duration: 4,
+        spokenDurationMs: 4000,
         createdAt: NOW - 29 * MINUTE,
       },
     ]);
@@ -483,6 +486,7 @@ describe('drainKeyboardDirectOutbox', () => {
         audioFileName: 'job-1.wav',
         audioMimeType: 'audio/wav',
         duration: 4,
+        spokenDurationMs: 4000,
         provider: 'local',
         localOnly: true,
         requestContext: 'keyboard',

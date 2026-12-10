@@ -655,3 +655,101 @@ test("the Agent falls back to the parallel MediaRecorder take when streaming sta
   assert.equal(h.transcribed.length, 1, "batch MediaRecorder fallback ran seamlessly");
   assert.deepEqual(h.transcripts, ["submit:hello there"]);
 });
+
+test("the Agent streams BYOK GPT-Live-Transcribe with a scoped capture ID and falls back on failed commit", async (t) => {
+  for (const finalStatus of ["completed", "failed"]) {
+    await t.test(finalStatus, async (t) => {
+      const h = await mountVoiceDraft(t, {
+        settings: {
+          ...SIGNED_IN_CLOUD,
+          isSignedIn: false,
+          cloudTranscriptionMode: "byok",
+          cloudTranscriptionProvider: "openai",
+          cloudTranscriptionModel: "gpt-live-transcribe",
+          openaiApiKey: "sk-test",
+        },
+        agent: true,
+        getUserMedia: (_constraints, stream) => stream,
+      });
+
+      const events = [];
+      let onPartial;
+      globalThis.AudioWorkletNode = class StreamingWorkletNode {
+        constructor() {
+          this.port = {
+            onmessage: null,
+            postMessage: (msg) => {
+              if (msg === "stop") {
+                const pcm = new Int16Array([4000, -4000, 5000, -5000]);
+                this.port.onmessage?.({ data: pcm.buffer });
+                this.port.onmessage?.({ data: "flushed" });
+              }
+            },
+          };
+        }
+        connect() {}
+        disconnect() {}
+      };
+
+      Object.assign(globalThis.window.electronAPI, {
+        dictationRealtimeStart: async (opts) => {
+          events.push(["start", opts.provider, opts.mode, opts.model, opts.liveCaptureId]);
+          return { success: true };
+        },
+        dictationRealtimeSend: (buf, captureId) => {
+          events.push(["send", buf.byteLength, captureId]);
+        },
+        dictationRealtimeStop: async (captureId) => {
+          events.push(["stop", captureId]);
+          return {
+            success: finalStatus === "completed",
+            finalStatus,
+            text: finalStatus === "completed" ? "draft from live commit" : "",
+            model: "gpt-live-transcribe",
+          };
+        },
+        dictationRealtimeAbort: async (captureId) => {
+          events.push(["abort", captureId]);
+          return { success: true };
+        },
+        onDictationRealtimePartial: (cb) => {
+          onPartial = cb;
+          return () => {};
+        },
+        onDictationRealtimeFinal: () => () => {},
+        onDictationRealtimeError: () => () => {},
+        onDictationRealtimeSessionEnd: () => () => {},
+      });
+
+      await React.act(async () => {
+        assert.equal(await h.voice().start(), "started");
+        await settle();
+      });
+      onPartial?.("incomplete partial");
+      await React.act(async () => {
+        h.voice().stop("submit");
+        await settle();
+      });
+
+      const captureId = events[0]?.[4];
+      assert.equal(typeof captureId, "string");
+      assert.ok(captureId.length > 0);
+      assert.deepEqual(events, [
+        ["start", "openai-realtime", "byok", "gpt-live-transcribe", captureId],
+        ["send", 8, captureId],
+        ["stop", captureId],
+      ]);
+      if (finalStatus === "completed") {
+        assert.deepEqual(h.transcribed, []);
+        assert.deepEqual(h.transcripts, ["submit:draft from live commit"]);
+      } else {
+        assert.equal(
+          h.transcribed.length,
+          1,
+          "failed commit falls back to MediaRecorder, not partial"
+        );
+        assert.deepEqual(h.transcripts, ["submit:hello there"]);
+      }
+    });
+  }
+});

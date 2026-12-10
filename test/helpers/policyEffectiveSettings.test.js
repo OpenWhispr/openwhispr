@@ -245,7 +245,7 @@ test("automatic Custom fallbacks never inherit another provider's endpoint", asy
   assert.equal(raw.cleanupCloudBaseUrl, unrelatedEndpoint);
 });
 
-test("Note Recording never inherits an unsupported self-hosted policy fallback", async (t) => {
+test("Note Recording preserves self-hosted when policy allows it and falls back when disallowed", async (t) => {
   installBrowserGlobals(t, {
     initialStorage: {
       _providerSettingsMigrated: "1",
@@ -278,8 +278,25 @@ test("Note Recording never inherits an unsupported self-hosted policy fallback",
   const effective = getSettings();
   assert.equal(effective.transcriptionMode, "self-hosted");
   assert.equal(effective.uploadTranscriptionMode, "self-hosted");
-  assert.equal(effective.meetingTranscriptionMode, "local");
-  assert.equal(effective.meetingUseLocalWhisper, true);
+  assert.equal(effective.meetingTranscriptionMode, "self-hosted");
+  assert.equal(effective.meetingUseLocalWhisper, false);
+
+  usePolicyStore.setState({
+    status: "managed",
+    managed: true,
+    policy: {
+      ...managedPolicy,
+      transcription: {
+        allowedModes: ["local"],
+        allowedByokProviders: [],
+      },
+    },
+    appVersion: "1.8.1",
+  });
+
+  const disallowed = getSettings();
+  assert.equal(disallowed.meetingTranscriptionMode, "local");
+  assert.equal(disallowed.meetingUseLocalWhisper, true);
 });
 
 test("a managed screen-context denial forces the effective setting off without touching the preference", async (t) => {

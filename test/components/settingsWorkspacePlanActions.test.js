@@ -26,22 +26,27 @@ const enterprise = (overrides = {}) => ({
 
 const ICONS = [
   "Loader2",
-  "Zap",
-  "Building2",
-  "Shield",
+  "Archive",
   "AudioLines",
-  "MonitorSmartphone",
-  "Link2",
+  "BarChart3",
+  "Blocks",
+  "BookOpen",
+  "Building2",
+  "Cloud",
   "Code2",
-  "Users",
-  "Brain",
-  "MessageSquare",
+  "Cpu",
+  "KeyRound",
+  "Mail",
   "MessageCircle",
-  "Key",
+  "ScrollText",
+  "Server",
+  "Shield",
   "ShieldCheck",
   "Sliders",
-  "Mail",
+  "UserSettings",
+  "Users",
   "Video",
+  "Zap",
 ];
 
 async function setup(t) {
@@ -385,7 +390,7 @@ test("Manage and Business Downgrade are full-width h-8 secondary pills", async (
   const downgrade = findButton(card(container, "business"), pricingKey("downgrade"));
   for (const button of [manage, downgrade]) {
     const classes = button.className.split(/\s+/);
-    for (const expected of ["h-8", "w-full", "rounded-full", "bg-surface-3", "text-xs"]) {
+    for (const expected of ["h-8", "w-full", "rounded-full", "bg-surface-tertiary", "text-xs"]) {
       assert.equal(classes.includes(expected), true, `missing ${expected}`);
     }
     assert.equal(classes.includes("h-6"), false);
@@ -403,7 +408,7 @@ test("WorkspacePlanActionButton keeps its default look without a className", asy
   const classes = container.querySelector("button").className.split(/\s+/);
   assert.equal(classes.includes("h-6"), true);
   assert.equal(classes.includes("text-[10px]"), true);
-  assert.equal(classes.includes("bg-surface-3"), false);
+  assert.equal(classes.includes("bg-surface-tertiary"), false);
 });
 
 test("workspace plan actions keep console/sales separate and recover from portal errors", async (t) => {
@@ -608,6 +613,36 @@ test("the yearly switch sits in the Plans header and picks the yearly or monthly
   );
 });
 
+test("a workspace's plans are priced per member, with the total for everyone and no buttons", async (t) => {
+  const { container, render } = await setup(t);
+  const props = (yearly) => ({
+    isSignedIn: true,
+    cards: ["pro", "business"],
+    yearly,
+    onYearlyChange: () => {},
+    pro: { kind: "none" },
+    business: { kind: "none" },
+    businessDowngrade: null,
+    onBusinessAction: () => {},
+    enterprise: { action: { kind: "none" }, manage: null, entitled: false },
+    onEnterprise: () => {},
+    members: { workspace: "Acme", count: 6 },
+  });
+  await render(props(true));
+  for (const plan of ["pro", "business"]) {
+    const text = card(container, plan).textContent;
+    assert.equal(text.includes("settingsPage.billing.plans.pricePerMemberYearly"), true, plan);
+    assert.equal(text.includes("settingsPage.billing.plans.forWorkspace"), true, plan);
+    assert.equal(card(container, plan).querySelectorAll("button").length, 0, plan);
+  }
+  assert.equal(card(container, "enterprise"), null);
+
+  await render(props(false));
+  const pro = card(container, "pro").textContent;
+  assert.equal(pro.includes("settingsPage.billing.plans.pricePerMember"), true);
+  assert.equal(pro.includes("settingsPage.billing.plans.forWorkspace"), true);
+});
+
 test("Pro states its 20 cloud meeting hours and Business unlimited meetings, the only hour figure", async (t) => {
   const { container, propsFor, signedOut, render } = await setup(t);
   const proHours = "settingsPage.billing.plans.pro.features.meetingHours";
@@ -627,7 +662,7 @@ test("Pro states its 20 cloud meeting hours and Business unlimited meetings, the
     assert.equal(card(container, "pro").textContent.includes(proHours), true);
     assert.equal(card(container, "business").textContent.includes(businessMeetings), true);
   }
-  assert.equal(resolve(en, proHours), "20 cloud meeting hours a month");
+  assert.equal(resolve(en, proHours), "20 hours of cloud meeting transcription a month");
   assert.match(resolve(de, proHours), /20 Stunden/);
 });
 

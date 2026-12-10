@@ -166,11 +166,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}, 12 mesi a {{price}}",
-      "dueToday": "Da pagare oggi"
+      "dueToday": "Da pagare oggi",
+      "fullYearMembers": "{{plan}}, {{members}}, 12 mesi a {{price}}",
+      "monthMembers": "{{plan}}, {{members}} a {{price}} al mese"
     },
     "renewsYearly": "Si rinnova ogni anno. Puoi annullare in qualsiasi momento. Il pagamento si apre nel browser.",
     "renewsMonthly": "Si rinnova ogni mese. Puoi annullare in qualsiasi momento. Il pagamento si apre nel browser.",
-    "businessNote": "Business si paga per utente nella tua area di lavoro. Lo configurerai in {{section}}."
+    "businessNote": "Business si paga per utente nella tua area di lavoro. Lo configurerai in {{section}}.",
+    "workspace": {
+      "title": "Upgrade di {{workspace}}",
+      "justYou": "Tutti in {{workspace}} ricevono il piano. Per ora ci sei solo tu.",
+      "everyone": "Tutti in {{workspace}} ricevono il piano: {{members}}.",
+      "askDescription": "Solo proprietari e amministratori possono fare l'upgrade di {{workspace}}. Con l'upgrade tutti hanno la dettatura cloud illimitata."
+    }
   },
   "windowControls": {
     "minimize": "Riduci a icona",
@@ -1016,6 +1024,9 @@
     },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr invia a ElevenLabs i termini compatibili del tuo dizionario. ElevenLabs applica un sovrapprezzo del 20% quando vengono inclusi."
+    },
+    "zoom": {
+      "premiumNote": "English Pro richiede l’accesso ai modelli premium di Zoom Scribe."
     }
   },
   "hooks": {
@@ -1551,7 +1562,6 @@
       "description": "I microfoni esterni possono causare latenza o ridurre la qualità della trascrizione",
       "label": "Preferisci microfono integrato"
     },
-    "selectPlaceholder": "Seleziona un microfono",
     "systemDefault": "Predefinito di sistema",
     "unknownDevice": "Dispositivo sconosciuto",
     "using": "In uso: {{device}}",
@@ -1800,7 +1810,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "Personalizzato",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "Contatta le vendite",
           "upgradeCta": "Passa a Enterprise",
           "askOwner": "Chiedi a {{name}} di eseguire l'upgrade del tuo spazio di lavoro."
@@ -2810,7 +2821,24 @@
         "leaveTitle": "Abbandona area di lavoro",
         "leaveDescription": "Esci da questa area di lavoro. Perderai l'accesso ai suoi teamspace.",
         "leave": "Abbandona area di lavoro",
-        "leaving": "Uscita…"
+        "leaving": "Uscita…",
+        "discoveryTitle": "Visibilità per dominio",
+        "discoverySubtitle": "Controlla se i colleghi con il tuo dominio email possono trovare questo workspace e chiedere di unirsi.",
+        "discoveryDomainLabel": "Visibile per {{domain}}",
+        "discoveryDescription": "Chiunque si registri con un indirizzo {{domain}} può trovare questo workspace e chiedere di unirsi. Gli amministratori approvano le richieste in Persone → Membri.",
+        "discoveryOtherDomain": "Visibile per {{domain}}",
+        "discoveryOtherDescription": "I colleghi con un indirizzo {{domain}} possono trovare questo workspace e chiedere di unirsi.",
+        "discoveryDisable": "Disattiva",
+        "discoveryEnabled": "Visibilità per dominio attivata",
+        "discoveryDisabled": "Visibilità per dominio disattivata",
+        "discoveryDomainRemoved": "Visibilità disattivata per {{domain}}",
+        "discoveryNotAllowed": "La visibilità può essere attivata solo per il dominio del tuo indirizzo email di lavoro verificato.",
+        "discoverySsoEnforced": "Questo workspace richiede l'SSO, quindi le persone si uniscono tramite il tuo provider di identità. La visibilità per dominio non può essere attivata.",
+        "discoveryConflict": "Le impostazioni di visibilità sono cambiate. Riprova.",
+        "discoveryTooMany": "Un workspace può essere visibile al massimo per 5 domini email.",
+        "discoveryDefaultWorkspace": "Il tuo workspace personale non può essere reso visibile.",
+        "discoverySsoRequired": "Accedi con il Single Sign-On della tua azienda per modificare la visibilità per dominio.",
+        "discoveryDisableDomain": "Disattiva la visibilità per {{domain}}"
       },
       "members": {
         "description": "{{count}} di {{seats}} posti utilizzati.",
@@ -3220,32 +3248,41 @@
           "includes": "Tutto di Free, più",
           "features": {
             "unlimitedCloud": "Dettatura cloud illimitata",
-            "meetingHours": "20 ore di riunioni cloud al mese",
-            "syncDevices": "Sincronizzazione tra dispositivi",
-            "publicLinks": "Link pubblici per le note",
-            "apiMcp": "Accesso personale ad API e MCP",
-            "mobileApp": "App mobile"
+            "meetingHours": "20 ore di trascrizione cloud delle riunioni al mese",
+            "connectors": "Connettori per Gmail, Slack, Linear e GitHub",
+            "apiMcp": "API personale, MCP e CLI remota",
+            "emailSupport": "Supporto via email"
           }
         },
         "business": {
           "includes": "Tutto di Pro, più",
           "features": {
             "unlimitedMeetings": "Trascrizione cloud delle riunioni illimitata",
-            "workspaceRoles": "Ruoli e membri dell'area di lavoro",
-            "assistantMode": "Modalità assistente",
-            "chatOverData": "Chatta con i tuoi dati",
+            "salesforce": "Integrazione con Salesforce",
+            "workspaceApi": "Accesso all'API dell'area di lavoro",
+            "sharedDictionary": "Dizionario e snippet condivisi",
+            "groupsPolicies": "Gruppi e criteri dell'area di lavoro",
+            "hipaaBaa": "HIPAA con BAA firmato per la tua area di lavoro",
             "prioritySupport": "Supporto prioritario"
           }
         },
         "enterprise": {
           "includes": "Tutto di Business, più",
           "features": {
-            "managedCredits": "Crediti API gestiti",
-            "ssoCompliance": "SSO e conformità",
-            "adminControls": "Controlli e criteri di amministrazione",
-            "dedicatedSupport": "Supporto dedicato"
+            "ssoScim": "SSO e provisioning SCIM",
+            "auditMdm": "Log di audit e distribuzione gestita (MDM)",
+            "orgHipaa": "HIPAA per tutta l'organizzazione con BAA firmato",
+            "adminControls": "Controlli di amministrazione per condivisione e accesso API",
+            "modelControls": "Controllo dei modelli, anche solo locali",
+            "hostedModels": "Modelli ospitati su Azure, Bedrock o Vertex",
+            "retention": "Conservazione ed eliminazione automatica per tutta l'organizzazione",
+            "analyticsSupport": "Statistiche di utilizzo e supporto dedicato",
+            "freeAdminSeats": "Postazioni gratuite per gli amministratori IT"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / membro / mese",
+        "pricePerMemberYearly": "{{price}} / membro / mese, fatturazione annuale",
+        "forWorkspace": "Per {{workspace}}: {{amount}} al mese"
       },
       "personal": {
         "blocks": {
@@ -3275,12 +3312,12 @@
           "unlimited": "Illimitata",
           "wordsValue": "{{used}} / {{limit}} parole",
           "wordsLeft": "Restano {{remaining}} parole negli ultimi 7 giorni",
-          "rolling": "Conta gli ultimi 7 giorni. I modelli locali e le tue chiavi API sono illimitati.",
+          "rolling": "Conta gli ultimi 7 giorni.",
           "limitReached": "Limite raggiunto.",
           "cloudDictation": "Dettatura cloud",
           "cloudMeetings": "Trascrizione cloud delle riunioni",
           "meetingHoursValue": "{{used}} / {{limit}} ore",
-          "meetingHoursMonthly": "Si azzera il {{date}}. I modelli locali e le tue chiavi API sono illimitati.",
+          "meetingHoursMonthly": "Si azzera il {{date}}.",
           "meetingHoursAlmost": "Quasi al limite di questo mese.",
           "meetingHoursReached": "Limite raggiunto fino al {{date}}."
         },
@@ -3301,7 +3338,6 @@
         "price": {
           "trialStarts": "La fatturazione inizia il {{date}}",
           "trialYearlyStarts": "Fatturazione annuale dal {{date}}",
-          "free": "$0",
           "billedYearly": "Fatturazione annuale"
         },
         "banners": {
@@ -3405,7 +3441,6 @@
         "planLine": {
           "seatPrice": "{{price}} per posto al mese",
           "customPricing": "Prezzi personalizzati",
-          "free": "$0",
           "invoicedByOpenWhispr": "Fatturato da OpenWhispr",
           "paidBy": "Pagato da {{workspace}}",
           "personalApplies": "Si applica il tuo piano personale"
@@ -3487,6 +3522,66 @@
           "paidSeat": "Posto a pagamento",
           "noPaidSeat": "Nessun posto a pagamento"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "Dettatura locale, gratis per sempre",
+          "pro": "Dettatura cloud illimitata",
+          "business": "Trascrizione delle riunioni illimitata",
+          "enterprise": "SSO e controlli di amministrazione"
+        },
+        "everyone": "Tutti in {{workspace}} hanno {{plan}}.",
+        "everyoneJustYou": "Tutti in {{workspace}} hanno {{plan}}. Per ora ci sei solo tu.",
+        "yourPlan": {
+          "own": "Hai {{plan}} con il tuo piano personale.",
+          "workspace": "Hai {{plan}} tramite {{workspace}}."
+        },
+        "billedToYou": "Addebitato a te",
+        "billedByAppStore": "Addebitato a te tramite l'App Store",
+        "billedByPlayStore": "Addebitato a te tramite Google Play",
+        "billedByStore": "Addebitato a te tramite lo store di app del telefono",
+        "perMonth": "{{amount}} al mese",
+        "perYear": "{{amount}} all'anno",
+        "memberCount_one": "{{count}} membro",
+        "memberCount_many": "{{count}} di membri",
+        "memberCount_other": "{{count}} membri",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "si rinnova il {{date}}",
+        "managedBy": "{{owner}} gestisce la fatturazione di {{workspace}}.",
+        "actions": {
+          "upgrade": "Upgrade",
+          "askOwner": "Chiedi a {{owner}}",
+          "changePlan": "Cambia piano"
+        },
+        "banners": {
+          "weeklyLimitBody": "Le parole di ogni giorno contano solo per 7 giorni. Passa a un piano a pagamento per la dettatura cloud illimitata.",
+          "weeklyLimitAskBody": "{{workspace}} è sul piano {{plan}}. Con un upgrade, tutti avrebbero la dettatura cloud illimitata.",
+          "paymentFailedBody": "Aggiorna il pagamento per mantenere {{plan}} per tutti in {{workspace}}.",
+          "memberPaymentFailedTitle": "Il pagamento di {{workspace}} non è andato a buon fine",
+          "memberPaymentFailedBody": "Tutti mantengono {{plan}} mentre il pagamento viene ritentato.",
+          "endingBody": "Poi tutti in {{workspace}} passeranno a Free."
+        },
+        "ask": {
+          "subject": "Upgrade di {{workspace}}?",
+          "body": "Ciao {{owner}},\n\npotresti fare l'upgrade di {{workspace}} in OpenWhispr? Tutti avremmo la dettatura cloud illimitata. Si fa in Impostazioni, sotto Piano e fatturazione.",
+          "failed": "Impossibile aprire l'app di posta. Scrivi a {{email}} per chiederlo."
+        },
+        "errors": {
+          "subscriptionActive": "Quest'area di lavoro ha già un piano. Modificalo in Piano e fatturazione."
+        }
+      },
+      "changePlan": {
+        "title": "Cambia il piano di {{workspace}}",
+        "description": "Tutti nell'area di lavoro cambiano insieme.",
+        "current": "Il tuo piano attuale",
+        "newBill": "{{plan}}, {{members}}",
+        "prorated": "Proporzionale per il resto di questo periodo",
+        "credit": "Credito per il resto di questo periodo",
+        "note": "Va sulla prossima fattura, il {{date}}.",
+        "noteUndated": "Va sulla prossima fattura.",
+        "confirm": "Passa a {{plan}}",
+        "done": "{{workspace}} ora ha {{plan}}.",
+        "previewFailed": "Impossibile caricare il nuovo prezzo."
       }
     }
   },
@@ -3497,6 +3592,8 @@
     "legacyHint": "Non è più offerto. Dopo il passaggio a un altro modello non verrà più mostrato.",
     "descriptions": {
       "cohere": {
+        "cohere_transcribe_2_0_nano": "ASR multilingue veloce e compatto con rilevamento automatico della lingua (14 lingue, 450M)",
+        "cohere_transcribe_2_0": "ASR multilingue ad alta precisione con rilevamento automatico della lingua e code-switching (14 lingue, 2B)",
         "cohere_transcribe_03_2026": "ASR locale più preciso (5,42% WER medio, 14 lingue). Nessun rilevamento automatico della lingua"
       },
       "parakeet": {
@@ -3505,7 +3602,8 @@
         "nemotron_speech_streaming_en_0_6b": "ASR streaming in inglese di NVIDIA Nemotron",
         "nemotron_3_5_asr_streaming_0_6b": "ASR multilingue in streaming di NVIDIA Nemotron con rilevamento automatico della lingua (15 lingue)",
         "orukeet": "Parakeet adattato per il riconoscimento vocale multilingue",
-        "parakeet_tdt_110m_en": "ASR inglese leggero con punteggiatura per computer meno potenti"
+        "parakeet_tdt_110m_en": "ASR inglese leggero con punteggiatura per computer meno potenti",
+        "ribbon_1": "Il modello vocale veloce di OpenWhispr per 25 lingue, addestrato per dettatura e codice dettato"
       },
       "whisper": {
         "tiny": "Il più veloce, qualità inferiore",
@@ -3519,6 +3617,7 @@
       },
       "transcription": {
         "openai_gpt_transcribe": "Trascrizione più recente e accurata",
+        "openai_gpt_live_transcribe": "Trascrizione dal vivo per la dettatura",
         "openai_gpt_4o_mini_transcribe": "Trascrizione rapida e accurata",
         "openai_gpt_4o_transcribe": "Trascrizione più accurata",
         "openai_whisper_1": "Modello Whisper originale",
@@ -3552,7 +3651,10 @@
         "openrouter_elevenlabs_scribe_v2": "Trascrizione precisa di ElevenLabs in oltre 90 lingue",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "Il modello di trascrizione multilingue più grande di Mistral",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "Trascrizione economica di NVIDIA per le lingue europee",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "La trascrizione multilingue più economica di NVIDIA"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "La trascrizione multilingue più economica di NVIDIA",
+        "zoom_scribe_multilingual": "Trascrizione in tempo reale e di file in 10 lingue, con rilevamento automatico",
+        "zoom_scribe_single_language": "Trascrizione in tempo reale e di file in una lingua selezionata",
+        "zoom_scribe_en_pro": "Massima precisione in inglese. Richiede l’accesso ai modelli premium di Zoom Scribe."
       },
       "cloud": {
         "openai_gpt_5_2": "Modello di ragionamento potente",
@@ -3667,7 +3769,10 @@
         "mistral_ministral_3_14b_instruct_2512_q4_k_m": "Modello 14B di Mistral con uso di strumenti, contesto 256K",
         "mistral_ministral_3_8b_instruct_2512_q4_k_m": "Modello veloce senza fase di ragionamento per pulizia e strumenti",
         "mistral_ministral_3_3b_instruct_2512_q4_k_m": "Piccolo e veloce per ripulire la dettatura",
-        "gemma_gemma_4_12b_it_qat_q4_0": "Build QAT ufficiale di Google, ideale per computer da 16 GB"
+        "gemma_gemma_4_12b_it_qat_q4_0": "Build QAT ufficiale di Google, ideale per computer da 16 GB",
+        "openwhispr_text_edit_0_8b_v1_q8_0": "Il modello di pulizia più veloce di OpenWhispr, addestrato per la dettatura",
+        "openwhispr_text_edit_2b_v1_q4_k_m": "Il modello di pulizia bilanciato di OpenWhispr, addestrato per la dettatura",
+        "openwhispr_text_edit_4b_v1_q4_k_m": "Il modello di pulizia più preciso di OpenWhispr, addestrato per la dettatura"
       },
       "diarization": {
         "segmentation": "Rilevamento dei confini del parlato per l'identificazione dei parlanti",
@@ -4261,7 +4366,6 @@
       "description": "Trascrizioni e riassunti strutturati",
       "back": "Indietro",
       "restrictedByOrg": "La trascrizione delle riunioni è limitata dalla tua organizzazione.",
-      "unsupportedSelfHosted": "La registrazione delle note non può ancora usare un endpoint self-hosted. Apri le Impostazioni e scegli Locale o un provider in streaming.",
       "unsupportedProvider": "La registrazione delle note non può usare {{provider}} per la trascrizione dal vivo. Apri le Impostazioni e scegli Locale o un provider in streaming.",
       "noProviderSelected": "Nessun provider selezionato per la registrazione delle note. Apri le Impostazioni e scegli Locale o un provider in streaming.",
       "signInRequired": "La registrazione delle note richiede l'accesso. Accedi, per favore.",
@@ -4291,8 +4395,35 @@
       "externalAttendeesBlocked": "A questa riunione partecipano persone esterne alla tua organizzazione. La tua organizzazione non ne consente la trascrizione.",
       "externalAttendeesUnverifiable": "OpenWhispr non ha potuto verificare tutte le persone invitate. La tua organizzazione consente la trascrizione solo delle riunioni interne.",
       "externalAttendeesStopped": "La registrazione è stata interrotta perché tra gli invitati c’è una persona esterna alla tua organizzazione. Puoi continuare a prendere appunti.",
+      "participantNoticeRequired": "Avvisa tutti prima di registrare",
+      "participantNoticeRefused": "La tua organizzazione richiede di avvisare tutti prima di registrare. Avvia di nuovo la registrazione per confermare.",
+      "participantNotice": "Sto usando OpenWhispr per trascrivere questa riunione.",
+      "participantNoticeInstructions": "Leggi l’avviso ad alta voce o invialo nella chat della riunione. La registrazione inizia quando hai avvisato tutti.",
+      "copyParticipantNotice": "Copia avviso",
+      "confirmParticipantNotice": "Ho avvisato tutti",
+      "participantNoticeCopied": "Avviso copiato. Incollalo nella chat della riunione e invialo, oppure leggilo ad alta voce. La registrazione inizia quando hai avvisato tutti.",
+      "participantNoticeCopiedLimited": "Avviso copiato, ma alcune app potrebbero non riuscire a incollarlo. Se non funziona, leggilo ad alta voce. La registrazione inizia quando hai avvisato tutti.",
+      "participantNoticeCopyFailed": "Impossibile copiare l’avviso. Leggilo ad alta voce. La registrazione inizia quando hai avvisato tutti.",
+      "participantNoticeCopiedLabel": "Copiato",
+      "retryParticipantNotice": "Riprova a inviare",
+      "participantNoticePosted": "Avviso ai partecipanti inviato nella chat della riunione",
+      "participantNoticePostedInClient": "Avviso ai partecipanti inviato nella chat di {{client}}",
+      "participantNoticeReasons": {
+        "permissionDenied": "OpenWhispr non ha potuto inviare automaticamente perché l’accesso Accessibilità non è concesso. Concedi l’accesso nelle Impostazioni di Sistema o avvisa tutti personalmente.",
+        "unsupportedPlatform": "Gli avvisi automatici in chat non sono ancora disponibili su questo dispositivo. Avvisa tutti prima di registrare.",
+        "unsupportedClient": "Gli avvisi automatici in chat non sono ancora disponibili per questa app di riunione. Avvisa tutti prima di registrare.",
+        "noActiveMeeting": "Nessuna riunione Zoom o Microsoft Teams attiva trovata. Se sei di persona o in un’altra app, avvisa tutti prima di registrare.",
+        "lobbyWaiting": "Sembri ancora nella sala d’attesa. Partecipa prima alla riunione o avvisa tutti una volta entrato.",
+        "ambiguousMeeting": "Sono aperte più finestre di riunione attive, quindi OpenWhispr non ha inviato automaticamente.",
+        "chatDisabled": "La chat della riunione sembra disabilitata, quindi OpenWhispr non ha potuto inviare l’avviso.",
+        "privateChatOnly": "La chat della riunione non è impostata su Tutti, quindi OpenWhispr non ha inviato l’avviso.",
+        "draftPresent": "Hai un messaggio non inviato nella chat della riunione, quindi OpenWhispr non l’ha sovrascritto.",
+        "deliveryUncertain": "OpenWhispr non ha potuto confermare se l’avviso è stato inviato in chat. Controlla la chat prima di inviarlo di nuovo.",
+        "chatUnavailable": "OpenWhispr non ha potuto inviare automaticamente l’avviso nella chat della riunione."
+      },
       "internalAttendeesQuestion": "Tutte le persone presenti alla riunione fanno parte della tua organizzazione?",
       "internalAttendeesConfirm": "Sì, avvia",
+      "internalAttendeesContinue": "Sì, continua",
       "recordingDisabledByOrg": "La registrazione delle riunioni è disattivata dalla tua organizzazione.",
       "stoppedSarvamKeyChanged": "La registrazione è stata interrotta perché la chiave API di Sarvam è cambiata.",
       "recordingInAnotherNote": "È in corso una registrazione in un’altra nota. Interrompila prima di avviarne una qui.",
@@ -4647,7 +4778,54 @@
         "signoffTrigger": "Firma",
         "signoffText": "Saluti, Alex · alex@example.com"
       },
-      "addPlaceholder": "Aggiungi una frase trigger: \"mio calendario\", \"il mio LinkedIn\""
+      "addPlaceholder": "Aggiungi una frase trigger: \"mio calendario\", \"il mio LinkedIn\"",
+      "whenISay": "Quando dico",
+      "insertTextLabel": "Inserisci testo",
+      "slashHint": "Digita / per inserire una variabile",
+      "previewLabel": "Anteprima dal vivo",
+      "variablesCount_one": "{{count}} variabile",
+      "variablesCount_other": "{{count}} variabili",
+      "variables": {
+        "buttonLabel": "Variabile",
+        "insertButton": "Inserisci variabile",
+        "searchPlaceholder": "Cerca variabili…",
+        "noResults": "Nessuna variabile trovata",
+        "emptyClipboard": "Gli appunti sono vuoti",
+        "signInToFill": "Accedi per compilare",
+        "categories": {
+          "context": "Contesto",
+          "datetime": "Data e ora",
+          "profile": "Il tuo profilo"
+        },
+        "items": {
+          "clipboard": "Appunti",
+          "date": "Data di oggi",
+          "date_iso": "Data ISO",
+          "date_long": "Data estesa",
+          "time": "Ora attuale",
+          "datetime": "Data e ora",
+          "weekday": "Giorno della settimana",
+          "timezone": "Fuso orario",
+          "name": "Il tuo nome",
+          "first_name": "Nome",
+          "email": "La tua email"
+        }
+      },
+      "presets": {
+        "label": "Prova un modello",
+        "signoffLabel": "Firma email",
+        "signoffTrigger": "Firma",
+        "signoffGreeting": "Un saluto,",
+        "referralLabel": "Link di invito",
+        "referralTrigger": "Condividi OpenWhispr",
+        "referralReplacement": "Prova OpenWhispr — avrai un mese gratis con il mio link: {{link}}",
+        "quickLinkLabel": "Link rapido",
+        "quickLinkTrigger": "Condividi link",
+        "quickLinkPrefix": "Dai un'occhiata a questo:"
+      },
+      "variablesCount_many": "{{count}} variabili",
+      "search": "Cerca snippet",
+      "searchPlaceholder": "Cerca snippet…"
     },
     "emptyTitle": "Aggiungi parole al tuo dizionario",
     "emptyDescription": "Aggiungi le parole che {{agentName}} deve sempre riconoscere: nomi, strumenti, acronimi.",
@@ -5117,6 +5295,7 @@
         "localOnlyDescription": "Scrivi a support@openwhispr.com. Versione dell'app e sistema operativo vengono inseriti nella bozza per te.",
         "unverifiedDescription": "Verifica il tuo indirizzo email per inviarlo da qui, oppure scrivi a support@openwhispr.com. Versione dell'app e sistema operativo vengono inseriti nella bozza per te.",
         "send": "Scrivi all'assistenza",
+        "copyAddress": "Copia indirizzo",
         "signIn": "Accedi"
       }
     },
@@ -5606,6 +5785,51 @@
         "label": "Cloud",
         "description": "Sincronizza tra dispositivi usando la tua chiave API.",
         "proRequired": "Passa a un piano a pagamento per usare la CLI in modalità cloud."
+      },
+      "pathStatus": {
+        "found": "Nel PATH",
+        "notFound": "Non nel PATH",
+        "refresh": "Aggiorna stato CLI e skill"
+      },
+      "nodeRequirement": "Richiede Node.js 20 o successivo. Se openwhispr non viene trovato dopo l'installazione, aggiungi la cartella bin globale di npm al PATH.",
+      "agentSkill": {
+        "label": "Skill per agenti",
+        "skillToggleLabel": "Scegli la skill da installare",
+        "skills": {
+          "cli": "Skill CLI",
+          "api": "Skill API"
+        },
+        "cliDescription": "Installa la skill CLI di OpenWhispr così il tuo agente di coding sa leggere e gestire le tue note in locale o nel cloud.",
+        "apiDescription": "Installa la skill API di OpenWhispr per agenti che chiamano direttamente l'API REST HTTP o il server MCP remoto.",
+        "status": {
+          "installed": "Installata",
+          "updateAvailable": "Aggiornamento disponibile",
+          "notInstalled": "Non installata",
+          "symlink": "Gestita via symlink",
+          "invalid": "Percorso non supportato"
+        },
+        "install": "Installa",
+        "update": "Aggiorna",
+        "remove": "Rimuovi",
+        "installAria": "Installa la skill per {{agent}}",
+        "updateAria": "Aggiorna la skill per {{agent}}",
+        "removeAria": "Rimuovi la skill da {{agent}}",
+        "loadError": "Impossibile verificare lo stato delle skill dell'agente.",
+        "retry": "Riprova",
+        "installedToast": "Skill installata per {{agent}}",
+        "updatedToast": "Skill aggiornata per {{agent}}",
+        "removedToast": "Skill rimossa da {{agent}}",
+        "overwriteTitle": "Sostituire la skill esistente per {{agent}}?",
+        "overwriteDescription": "In {{path}} è stato trovato un file SKILL.md diverso dalla versione inclusa. Sostituirlo?",
+        "overwriteConfirm": "Sostituisci",
+        "errors": {
+          "permission": "Impossibile scrivere nella cartella delle skill dell'agente (permesso negato).",
+          "noSpace": "Impossibile installare la skill perché il disco è pieno.",
+          "symlink": "Modifica rifiutata per un file o una cartella skill con collegamento simbolico.",
+          "invalidTarget": "Impossibile modificare la skill perché quel percorso non è un file regolare.",
+          "unavailable": "Il file skill incluso non è disponibile in questa build.",
+          "unknown": "Impossibile completare la modifica della skill dell'agente. Riprova."
+        }
       }
     },
     "plan": {
@@ -6778,7 +7002,8 @@
       "workspaces": "Aree di lavoro",
       "add": "Aggiungi area di lavoro",
       "invitePeople": "Invita persone",
-      "unavailable": "Le aree di lavoro non sono disponibili al momento."
+      "unavailable": "Le aree di lavoro non sono disponibili al momento.",
+      "join": "Unisciti a un workspace"
     },
     "create": {
       "title": "Crea area di lavoro",
@@ -6787,7 +7012,10 @@
       "namePlaceholder": "Acme Corp",
       "submit": "Crea area di lavoro",
       "submitting": "Creazione…",
-      "errorTitle": "Impossibile creare l'area di lavoro"
+      "errorTitle": "Impossibile creare l'area di lavoro",
+      "discoverableLabel": "Consenti a chiunque abbia un'email {{domain}} di trovare questo workspace",
+      "discoverableHint": "I colleghi possono chiedere di unirsi. Un amministratore deve approvare ogni richiesta.",
+      "discoverableRefused": "Area di lavoro creata in modalità privata. La visibilità per dominio è disponibile solo per domini email aziendali verificati."
     },
     "created": {
       "title": "Area di lavoro creata",
@@ -6869,13 +7097,16 @@
         "requestFailed": "Impossibile invitare {{email}}. Controlla la connessione e riprova.",
         "refused": "Impossibile invitare {{email}}: {{reason}}"
       },
-      "sending": "Invito in corso…"
+      "sending": "Invito in corso…",
+      "memberCost": "Se accettano: +{{members}} in fattura · addebito proporzionale stimato di {{amount}}.",
+      "memberCostUnpriced": "Se accettano: +{{members}} in fattura."
     },
     "join": {
       "title": "Unisciti al tuo team",
-      "domainTitle": "Il tuo team è già su OpenWhispr",
-      "description": "In questi workspace c'è qualcuno del dominio della tua email.",
+      "domainTitle": "Workspace per {{domain}}",
+      "description": "Gli amministratori hanno reso questi workspace visibili per {{domain}}. Chiedi di unirti e un amministratore esaminerà la richiesta.",
       "invitedDescription": "Sei stato invitato a un workspace.",
+      "mixedDescription": "Sei stato invitato a un workspace. Gli amministratori ne hanno resi visibili anche altri per {{domain}}: chiedi di unirti e un amministratore esaminerà la richiesta.",
       "invitedBy": "Invitato da {{inviter}} come {{role}}",
       "memberCount_one": "{{count}} membro",
       "memberCount_other": "{{count}} membri",
@@ -6888,7 +7119,8 @@
       "notNow": "Non ora",
       "successTitle": "Ti sei unito",
       "successDescription": "Ora sei un membro di {{workspace}}.",
-      "errorTitle": "Impossibile unirsi"
+      "errorTitle": "Impossibile unirsi",
+      "descriptionFallback": "Gli amministratori hanno reso questi workspace visibili per il tuo dominio email. Chiedi di unirti e un amministratore esaminerà la richiesta."
     },
     "accept": {
       "title": "Unisciti all'area di lavoro",
@@ -7153,7 +7385,8 @@
     "details": {
       "provider": "Provider",
       "requestId": "ID richiesta"
-    }
+    },
+    "modelUnavailable": "{{provider}} non può usare “{{model}}” con questo account. Potrebbe essere necessario l’accesso ai modelli premium."
   },
   "toneStyle": {
     "title": "Tono e stile",

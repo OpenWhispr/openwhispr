@@ -13,7 +13,7 @@ import AudioManager from "../helpers/audioManager";
 import logger from "../utils/logger";
 import { playStartCue, playStopCue } from "../utils/dictationCues";
 import { getSettings } from "../stores/settingsStore";
-import { expandSnippets, snippetLocale } from "../utils/snippets";
+import { expandSnippetsWithRuntimeContext } from "../utils/snippetRuntimeContext";
 import { getRecordingErrorTitle, getRecordingErrorDescription } from "../utils/recordingErrors";
 import { providerErrorActions, providerErrorToastProps } from "../utils/describeProviderError";
 import {
@@ -441,9 +441,11 @@ export const useAudioRecording = (toast, options = {}) => {
         }
         const providerName = usesStreaming ? manager.getStreamingProviderName?.() : null;
         if (providerName === "sarvam" && stopRequestedDuringStartRef.current) return false;
+        const settings = getSettings();
         const streamRoute = {
           providerName,
-          cloudTranscriptionMode: getSettings().cloudTranscriptionMode,
+          cloudTranscriptionMode: settings.cloudTranscriptionMode,
+          cloudTranscriptionModel: settings.cloudTranscriptionModel,
         };
         const connectsPerRecording =
           usesStreaming &&
@@ -609,6 +611,9 @@ export const useAudioRecording = (toast, options = {}) => {
     }) => {
       const errorGeneration = ++dictationErrorGenerationRef.current;
       const isCurrent = () => errorGeneration === dictationErrorGenerationRef.current;
+      const onClose = () => {
+        if (isCurrent()) dictationErrorGenerationRef.current += 1;
+      };
       onDictationError?.();
       if (code === "ACCESSIBILITY_PERMISSION_REQUIRED") {
         let settingsOpening = false;
@@ -689,9 +694,7 @@ export const useAudioRecording = (toast, options = {}) => {
           presentation: "dictation-error",
           duration: 0,
           dismissible: true,
-          onClose: () => {
-            if (isCurrent()) dictationErrorGenerationRef.current += 1;
-          },
+          onClose,
           actions,
         });
         return;
@@ -755,6 +758,7 @@ export const useAudioRecording = (toast, options = {}) => {
         presentation: "dictation-error",
         // Long enough to follow the steps into the Sound dialog, still timed.
         duration: showsExclusiveModeSteps ? EXCLUSIVE_MODE_STEPS_DURATION_MS : duration,
+        onClose,
         actions,
       });
     };
@@ -1007,9 +1011,11 @@ export const useAudioRecording = (toast, options = {}) => {
           // expansion is a dictation convenience and can otherwise mutate a
           // legitimate replacement that happens to contain a snippet trigger.
           if (!result.selectionEdit?.sessionId && !outlivedAccount) {
-            result.text = expandSnippets(result.text, getSettings().snippets, {
-              locale: snippetLocale(getSettings().uiLanguage),
-            });
+            result.text = await expandSnippetsWithRuntimeContext(
+              result.text,
+              getSettings().snippets,
+              getSettings().uiLanguage
+            );
           }
 
           setTranscript(result.text);
@@ -1039,9 +1045,11 @@ export const useAudioRecording = (toast, options = {}) => {
             window.electronAPI?.hideDictationPreview?.();
             const { screenContext, transcript, selectedContext } = result.assistantConversation;
             const command = {
-              text: expandSnippets(transcript, getSettings().snippets, {
-                locale: snippetLocale(getSettings().uiLanguage),
-              }),
+              text: await expandSnippetsWithRuntimeContext(
+                transcript,
+                getSettings().snippets,
+                getSettings().uiLanguage
+              ),
               attachment: screenContext
                 ? { image: screenContext.data, mediaType: screenContext.mediaType }
                 : null,

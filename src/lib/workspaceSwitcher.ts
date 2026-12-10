@@ -19,7 +19,8 @@ interface WorkspaceSwitcherInput {
   activeWorkspaceId: string | null;
 }
 
-type DefaultCandidate = Pick<Workspace, "id" | "plan" | "status"> & { is_default?: boolean };
+type DefaultCandidate = Pick<Workspace, "id" | "plan" | "status"> &
+  Partial<Pick<Workspace, "is_default" | "is_account_default" | "role" | "member_count">>;
 
 // Lists cached by builds from before the default workspace have no is_default.
 export function isOwnDefault(workspace: Pick<DefaultCandidate, "is_default">): boolean {
@@ -27,13 +28,27 @@ export function isOwnDefault(workspace: Pick<DefaultCandidate, "is_default">): b
 }
 
 /**
- * The account's default workspace: its own, else its entitled Enterprise workspace (the server
- * makes no default for an Enterprise member). Existing private notes live there. Null until the
- * list holds either.
+ * Where someone without a default of their own keeps their private notes: the oldest workspace
+ * they made with just them (the one the server makes theirs), else the oldest they made, else the
+ * first they belong to. The list is oldest first.
+ */
+function standInWorkspace(workspaces: DefaultCandidate[]): DefaultCandidate | undefined {
+  const made = workspaces.filter((w) => w.role === "owner" && !w.is_account_default);
+  return made.find((w) => w.member_count === 1) ?? made[0] ?? workspaces[0];
+}
+
+/**
+ * The account's default workspace: its own, else its entitled Enterprise workspace, else one it
+ * is in (the server makes no default for an Enterprise member, or for someone already in another's
+ * workspace). Existing private notes live there. Null until the list holds a workspace.
  */
 export function resolveDefaultWorkspaceId(workspaces: DefaultCandidate[]): string | null {
   return (
-    (workspaces.find(isOwnDefault) ?? workspaces.find(isEnterpriseWorkspaceEntitled))?.id ?? null
+    (
+      workspaces.find(isOwnDefault) ??
+      workspaces.find(isEnterpriseWorkspaceEntitled) ??
+      standInWorkspace(workspaces)
+    )?.id ?? null
   );
 }
 

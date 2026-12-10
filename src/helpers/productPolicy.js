@@ -1,7 +1,12 @@
 const rules = require("../stores/policyRules.ts");
 
 // These authenticate with saved credentials whatever the mode says.
-const SAVED_KEY_PROVIDERS = new Set(["corti-realtime", "tinfoil-realtime", "elevenlabs-realtime"]);
+const SAVED_KEY_PROVIDERS = new Set([
+  "corti-realtime",
+  "tinfoil-realtime",
+  "elevenlabs-realtime",
+  "zoom-realtime",
+]);
 
 // A verdict still on its way for an identity nothing says is managed (no
 // device policy, no server calling the policy unresolvable) restricts no
@@ -33,6 +38,7 @@ function policyRefusalKey(snapshot) {
 
 function realtimeSelection(options = {}, provider = options.provider ?? "openai-realtime") {
   if (provider === "local") return { mode: "local", provider };
+  if (provider === "self-hosted") return { mode: "self-hosted", provider: "self-hosted" };
   if (provider === "enterprise-realtime")
     return { mode: "enterprise", provider: options.managedContext?.provider };
   const byok = options.mode === "byok" || SAVED_KEY_PROVIDERS.has(provider);
@@ -170,6 +176,8 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
       rules.isAssemblyAiRewriteAllowedByPolicy(state)
     );
   }
+  if (channel === "proxy-zoom-scribe-transcription")
+    return transcription({ mode: "providers", provider: "zoom" });
   const proxy =
     /^proxy-(xai|mistral|corti|tinfoil|gemini|elevenlabs|sarvam|cohere)-transcription$/.exec(
       channel

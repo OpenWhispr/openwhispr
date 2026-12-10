@@ -67,6 +67,7 @@ export default function DictationAgentSettings() {
             }
           >
             <Toggle
+              ariaLabel={t("dictationAgent.enabled")}
               checked={useDictationAgent}
               onChange={setUseDictationAgent}
               disabled={!agentAllowed}
@@ -81,7 +82,7 @@ export default function DictationAgentSettings() {
           blocks the agent, since enabling it would grant screen-capture
           permission for a route that can never run. */}
       {useDictationAgent && agentAllowed && (
-        <div className="border-t border-border/70 pt-6 space-y-3">
+        <div className="border-t border-default/70 pt-6 space-y-3">
           <SectionHeader
             title={t("dictationAgent.screenContext.title")}
             description={t("dictationAgent.screenContext.description")}
@@ -99,6 +100,7 @@ export default function DictationAgentSettings() {
                 }
               >
                 <Toggle
+                  ariaLabel={t("dictationAgent.screenContext.enable")}
                   checked={screenContextActive}
                   onChange={handleScreenContextToggle}
                   disabled={!screenSupported || !screenContextAllowed}
@@ -112,6 +114,7 @@ export default function DictationAgentSettings() {
                   description={t("dictationAgent.screenContext.visionModelDescription")}
                 >
                   <Toggle
+                    ariaLabel={t("dictationAgent.screenContext.visionModel")}
                     checked={useDictationAgentVisionModel}
                     onChange={setUseDictationAgentVisionModel}
                   />
@@ -130,7 +133,7 @@ export default function DictationAgentSettings() {
             />
           )}
           {screenContextActive && isMacOS && screenNeedsRelaunch && (
-            <p className="text-[11px] text-warning/80 leading-snug">
+            <p className="text-[11px] text-amber/80 leading-snug">
               {t("dictationAgent.screenContext.relaunchHint")}
             </p>
           )}
@@ -141,7 +144,7 @@ export default function DictationAgentSettings() {
       )}
 
       {useDictationAgent && (
-        <div className="border-t border-border/70 pt-6">
+        <div className="border-t border-default/70 pt-6">
           <SectionHeader
             title={t("dictationAgent.prompt.title")}
             description={t("dictationAgent.prompt.description")}

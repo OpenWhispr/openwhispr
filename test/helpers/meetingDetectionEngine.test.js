@@ -14,6 +14,9 @@ function loadEngine() {
     if (request === "electron") {
       return { shell: { openExternal: async (url) => openedUrls.push(url) } };
     }
+    if (request === "./externalUrlOpener") {
+      return { openExternalUrl: async (url) => openedUrls.push(url) };
+    }
     if (request === "./debugLogger") {
       return { info() {}, warn() {}, debug() {}, error() {} };
     }

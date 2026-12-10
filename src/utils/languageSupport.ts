@@ -59,8 +59,8 @@ export function getHostedTranscriptionLanguageHint(
   language: string | undefined
 ): string | undefined {
   if (model && /(?:^|\/)whisper-/.test(model)) return getWhisperLanguageHint(language);
-  if (model && /(?:^|\/)gpt-4o-(?:mini-)?transcribe(?:-|$)/.test(model)) {
-    // GPT-4o's singular language field expects ISO 639-1. Several languages
+  if (model && /(?:^|\/)gpt-(?:4o-(?:mini-)?|live-)transcribe(?:-|$)/.test(model)) {
+    // OpenAI Realtime transcription expects ISO 639-1. Several languages
     // offered for Sarvam only have three-letter codes, so leave detection on.
     const base = getBaseLanguageCode(getWhisperLanguageHint(language));
     return base && /^[a-z]{2}$/i.test(base) ? base.toLowerCase() : undefined;

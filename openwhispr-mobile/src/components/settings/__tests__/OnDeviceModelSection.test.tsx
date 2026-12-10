@@ -89,10 +89,13 @@ it('shows the picked model as selected and can go back to Automatic', async () =
   expect(mockPickLocalModel).toHaveBeenCalledWith('dictation', undefined);
 });
 
-it('sends a model that is not downloaded to the download screen', async () => {
+it('opens the speech models with the tapped model downloading', async () => {
   render(<OnDeviceModelSection scope="dictation" picked={undefined} />);
   fireEvent.press(await screen.findByText('Whisper base'));
-  expect(mockPush).toHaveBeenCalledWith('/(account)/model-download');
+  expect(mockPush).toHaveBeenCalledWith({
+    pathname: '/(account)/model-download',
+    params: { kind: 'speech', download: 'whisper-base' },
+  });
   expect(mockPickLocalModel).not.toHaveBeenCalled();
 });
 

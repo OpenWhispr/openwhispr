@@ -21,11 +21,11 @@ Pod::Spec.new do |s|
   s.dependency 'ExpoModulesCore'
 
   # FluidAudio is consumed as a Swift Package compiled from source via the cocoapods-spm plugin.
-  # The package SOURCE (git url + pinned version 0.15.4) is declared ONCE in the Podfile by
-  # plugins/speaker-diarization/withSpeakerDiarization.js — this module reuses that same declaration
-  # (both diarization and ASR ship in the single FluidAudio product), so NO new config plugin is needed.
+  # The package SOURCE (local patched 0.18.5 checkout) is declared ONCE in the Podfile by
+  # plugins/speaker-diarization/withSpeakerDiarization.js — this module reuses that same declaration.
   # Per cocoapods-spm, the podspec must NOT restate the source here.
   s.spm_dependency 'FluidAudio/FluidAudio'
+  s.libraries      = 'z'
 
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
