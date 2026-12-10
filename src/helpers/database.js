@@ -44,16 +44,10 @@ const {
   summarizeAnalyticsDays,
 } = require("./analytics");
 const { EMBEDDING_VERSION } = require("../constants/speakerDetection.json");
+const { bufferToFloat32, normalizeEmbedding } = require("./speakerEmbeddings");
 const { app } = require("electron");
 
-// Voiceprints saved before embeddings were unit length carry a norm several times larger,
-// so a blend of raw vectors would all but ignore the newer sample.
-const toUnitVector = (vector) => {
-  let sumSquares = 0;
-  for (const value of vector) sumSquares += value * value;
-  const norm = Math.sqrt(sumSquares);
-  return norm > 0 && Number.isFinite(norm) ? vector.map((value) => value / norm) : vector;
-};
+const float32ToBuffer = (vec) => Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength);
 
 // Server-enforced trigger cap (openwhispr-api); enforced here so one oversized
 // trigger can't 400 the whole sync batch.
@@ -2260,6 +2254,10 @@ class DatabaseManager {
           updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
       `);
+
+      this.db.exec(
+        "CREATE INDEX IF NOT EXISTS idx_speaker_profiles_email_lower ON speaker_profiles(lower(email))"
+      );
 
       this.db.exec(`
         CREATE TABLE IF NOT EXISTS speaker_mappings (
@@ -11168,13 +11166,28 @@ class DatabaseManager {
   }
 
   _findSpeakerProfile(name, email, profileId) {
-    return (
-      (profileId &&
-        this.db.prepare("SELECT * FROM speaker_profiles WHERE id = ?").get(profileId)) ||
-      this._findProfileByEmail(email) ||
-      this.db.prepare("SELECT * FROM speaker_profiles WHERE display_name = ?").get(name) ||
-      null
-    );
+    if (profileId) {
+      const byId = this.db.prepare("SELECT * FROM speaker_profiles WHERE id = ?").get(profileId);
+      if (byId) return byId;
+    }
+    const normalizedEmail = this._normalizeEmail(email);
+    if (normalizedEmail) {
+      return (
+        this._findProfileByEmail(normalizedEmail) ||
+        this.db
+          .prepare("SELECT * FROM speaker_profiles WHERE display_name = ? AND email IS NULL")
+          .get(name) ||
+        null
+      );
+    }
+    const withoutEmail = this.db
+      .prepare("SELECT * FROM speaker_profiles WHERE display_name = ? AND email IS NULL")
+      .get(name);
+    if (withoutEmail) return withoutEmail;
+    const matches = this.db
+      .prepare("SELECT * FROM speaker_profiles WHERE display_name = ?")
+      .all(name);
+    return matches.length === 1 ? matches[0] : null;
   }
 
   // A label with no voice to learn from (the note predates the current
@@ -11199,69 +11212,242 @@ class DatabaseManager {
     }
   }
 
-  upsertSpeakerProfile(name, email, embeddingBuffer, profileId = null) {
-    try {
-      if (!this.db) throw new Error("Database not initialized");
-      const normalizedEmail = this._normalizeEmail(email);
-      const existing = this._findSpeakerProfile(name, normalizedEmail, profileId);
-      if (existing) {
-        const incoming = new Float32Array(
-          embeddingBuffer.buffer,
-          embeddingBuffer.byteOffset,
-          embeddingBuffer.byteLength / 4
-        );
-        // A stored embedding from an older feature-extraction version lives in an
-        // incompatible space, so blending it with a current one is meaningless.
-        // Re-enroll by replacing it outright and restarting the running average.
-        const staleSpace = existing.embedding_version !== EMBEDDING_VERSION;
-        let updatedBuf;
-        let sampleCountExpr;
-        if (staleSpace) {
-          updatedBuf = Buffer.from(incoming.buffer, incoming.byteOffset, incoming.byteLength);
-          sampleCountExpr = "1";
-        } else {
-          const stored = toUnitVector(
-            new Float32Array(
-              existing.embedding.buffer,
-              existing.embedding.byteOffset,
-              existing.embedding.byteLength / 4
-            )
-          );
-          const unitIncoming = toUnitVector(incoming);
-          const updated = new Float32Array(stored.length);
-          for (let i = 0; i < stored.length; i++) {
-            updated[i] = 0.3 * unitIncoming[i] + 0.7 * stored[i];
-          }
-          updatedBuf = Buffer.from(updated.buffer);
-          sampleCountExpr = "sample_count + 1";
-        }
-        const finalEmail = normalizedEmail || existing.email || null;
+  takeLastUpdatedProfileNoteIds() {
+    const ids = this._lastUpdatedProfileNoteIds || [];
+    this._lastUpdatedProfileNoteIds = [];
+    return ids;
+  }
+
+  _updateProfileMappingNames(profileId, displayName, previousNames = []) {
+    const accountScope = this._accountScopeCondition("notes");
+    // Query prior display_name values BEFORE updating speaker_mappings so per-note
+    // transcript rewrites recognize each mapping's previous name.
+    const mappedRows = this.db
+      .prepare(
+        `SELECT note_id, speaker_id, display_name
+         FROM speaker_mappings
+         WHERE profile_id = ?
+           AND note_id IN (SELECT notes.id FROM notes WHERE ${accountScope.sql})`
+      )
+      .all(profileId, ...accountScope.params);
+
+    this.db
+      .prepare(
+        `UPDATE speaker_mappings
+         SET display_name = ?
+         WHERE profile_id = ?
+           AND note_id IN (SELECT notes.id FROM notes WHERE ${accountScope.sql})`
+      )
+      .run(displayName, profileId, ...accountScope.params);
+
+    const updatedNoteIds = [];
+    if (mappedRows.length > 0) {
+      const noteColumns = new Set(
         this.db
-          .prepare(
-            `UPDATE speaker_profiles SET display_name = ?, email = ?, embedding = ?, embedding_version = ?, sample_count = ${sampleCountExpr}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`
-          )
-          .run(name, finalEmail, updatedBuf, EMBEDDING_VERSION, existing.id);
-        const resolved = this.db
-          .prepare("SELECT * FROM speaker_profiles WHERE id = ?")
-          .get(existing.id);
-        if (normalizedEmail) {
-          const collision = this.db
-            .prepare("SELECT * FROM speaker_profiles WHERE lower(email) = ? AND id != ?")
-            .get(normalizedEmail, existing.id);
-          if (collision) {
-            return this.mergeSpeakerProfiles(resolved, collision);
-          }
-        }
-        return resolved;
+          .prepare("PRAGMA table_info(notes)")
+          .all()
+          .map((col) => col.name)
+      );
+      if (!noteColumns.has("transcript")) {
+        return updatedNoteIds;
       }
-      const result = this.db
-        .prepare(
-          "INSERT INTO speaker_profiles (display_name, email, embedding, embedding_version) VALUES (?, ?, ?, ?)"
-        )
-        .run(name, normalizedEmail, embeddingBuffer, EMBEDDING_VERSION);
-      return this.db
-        .prepare("SELECT * FROM speaker_profiles WHERE id = ?")
-        .get(result.lastInsertRowid);
+
+      const selectCols = ["id", "transcript"];
+      if (noteColumns.has("deleted_at")) selectCols.push("deleted_at");
+      const selectNoteStmt = this.db.prepare(
+        `SELECT ${selectCols.join(", ")} FROM notes WHERE id = ?`
+      );
+
+      const setClauses = ["transcript = ?"];
+      if (noteColumns.has("sync_status")) setClauses.push("sync_status = 'pending'");
+      if (noteColumns.has("updated_at")) setClauses.push("updated_at = CURRENT_TIMESTAMP");
+      const updateNoteStmt = this.db.prepare(
+        `UPDATE notes SET ${setClauses.join(", ")} WHERE id = ?`
+      );
+
+      const baseOldNames = new Set(previousNames.filter(Boolean));
+      const byNote = new Map();
+      for (const row of mappedRows) {
+        let entry = byNote.get(row.note_id);
+        if (!entry) {
+          entry = { speakerIds: new Set(), allowedOldNames: new Set(baseOldNames) };
+          byNote.set(row.note_id, entry);
+        }
+        entry.speakerIds.add(row.speaker_id);
+        if (row.display_name) entry.allowedOldNames.add(row.display_name);
+      }
+
+      for (const [noteId, { speakerIds, allowedOldNames }] of byNote) {
+        const note = selectNoteStmt.get(noteId);
+        if (!note || note.deleted_at || typeof note.transcript !== "string" || !note.transcript) {
+          continue;
+        }
+        try {
+          const segments = JSON.parse(note.transcript);
+          if (!Array.isArray(segments)) continue;
+          let changed = false;
+          for (const seg of segments) {
+            if (!seg || !speakerIds.has(seg.speaker)) continue;
+            if (seg.speakerName && !allowedOldNames.has(seg.speakerName)) continue;
+            const wasUnnamed = !seg.speakerName;
+            if (!wasUnnamed && seg.speakerName === displayName) continue;
+            seg.speakerName = displayName;
+            if (wasUnnamed) {
+              seg.speakerIsPlaceholder = false;
+              delete seg.suggestedName;
+              delete seg.suggestedProfileId;
+              if (!seg.speakerLocked && seg.speakerStatus !== "locked") {
+                seg.speakerStatus = "confirmed";
+              }
+            }
+            changed = true;
+          }
+          if (changed) {
+            updateNoteStmt.run(JSON.stringify(segments), noteId);
+            updatedNoteIds.push(noteId);
+          }
+        } catch (err) {
+          debugLogger.warn(
+            "Failed to parse note transcript during speaker profile update",
+            { noteId, error: err?.message },
+            "database"
+          );
+        }
+      }
+    }
+    return updatedNoteIds;
+  }
+
+  upsertSpeakerProfile(name, email, embeddingBuffer, profileId = null, options = {}) {
+    try {
+      const { allowOutlierOverride = false } = options || {};
+      if (!this.db) throw new Error("Database not initialized");
+      const trimmedName = String(name || "").trim();
+      const normalizedEmail = this._normalizeEmail(email);
+      const unitIncoming = normalizeEmbedding(bufferToFloat32(embeddingBuffer));
+
+      const tx = this.db.transaction(() => {
+        const existing = this._findSpeakerProfile(trimmedName, normalizedEmail, profileId);
+        if (existing) {
+          let updatedBuf = existing.embedding;
+          let updatedVersion = existing.embedding_version;
+          let sampleCountExpr = "sample_count";
+
+          if (!unitIncoming) {
+            debugLogger.warn(
+              "Rejected invalid embedding update for speaker profile",
+              { profileId: existing.id },
+              "database"
+            );
+          } else {
+            // A stored embedding from an older feature-extraction version lives in an
+            // incompatible space, so blending it with a current one is meaningless.
+            // Re-enroll by replacing it outright and restarting the running average.
+            const unitStored = existing.embedding
+              ? normalizeEmbedding(bufferToFloat32(existing.embedding))
+              : null;
+            const staleSpace =
+              existing.embedding_version !== EMBEDDING_VERSION ||
+              !unitStored ||
+              unitStored.length !== unitIncoming.length;
+
+            if (staleSpace) {
+              updatedBuf = float32ToBuffer(unitIncoming);
+              updatedVersion = EMBEDDING_VERSION;
+              sampleCountExpr = "1";
+            } else {
+              const sampleCount = Math.max(1, Number(existing.sample_count) || 1);
+              let similarity = 0;
+              for (let i = 0; i < unitStored.length; i += 1) {
+                similarity += unitStored[i] * unitIncoming[i];
+              }
+
+              if (!allowOutlierOverride && sampleCount >= 2 && similarity < 0.45) {
+                debugLogger.warn(
+                  "Rejected outlier embedding update for speaker profile",
+                  {
+                    profileId: existing.id,
+                    sampleCount,
+                    similarity: Number(similarity.toFixed(3)),
+                  },
+                  "database"
+                );
+                updatedBuf = existing.embedding;
+                updatedVersion = EMBEDDING_VERSION;
+                sampleCountExpr = "sample_count";
+              } else {
+                const alpha =
+                  allowOutlierOverride && similarity < 0.45
+                    ? 0.5
+                    : Math.max(0.08, 1 / (sampleCount + 1));
+                const updated = new Float32Array(unitStored.length);
+                for (let i = 0; i < unitStored.length; i += 1) {
+                  updated[i] = alpha * unitIncoming[i] + (1 - alpha) * unitStored[i];
+                }
+                const normalized = normalizeEmbedding(updated);
+                if (!normalized) {
+                  debugLogger.warn(
+                    "Kept existing speaker embedding after near-zero EMA cancellation",
+                    { profileId: existing.id, sampleCount },
+                    "database"
+                  );
+                  updatedBuf = existing.embedding;
+                  updatedVersion = EMBEDDING_VERSION;
+                  sampleCountExpr = "sample_count";
+                } else {
+                  updatedBuf = float32ToBuffer(normalized);
+                  updatedVersion = EMBEDDING_VERSION;
+                  sampleCountExpr = "sample_count + 1";
+                }
+              }
+            }
+          }
+
+          const finalEmail = normalizedEmail || existing.email || null;
+          this.db
+            .prepare(
+              `UPDATE speaker_profiles SET display_name = ?, email = ?, embedding = ?, embedding_version = ?, sample_count = ${sampleCountExpr}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`
+            )
+            .run(trimmedName, finalEmail, updatedBuf, updatedVersion, existing.id);
+          const resolved = this.db
+            .prepare("SELECT * FROM speaker_profiles WHERE id = ?")
+            .get(existing.id);
+          if (normalizedEmail) {
+            const collision = this.db
+              .prepare("SELECT * FROM speaker_profiles WHERE lower(email) = ? AND id != ?")
+              .get(normalizedEmail, existing.id);
+            if (collision) {
+              return this._mergeSpeakerProfilesInTx(resolved, collision);
+            }
+          }
+          return { profile: resolved, updatedNoteIds: [] };
+        }
+
+        if (!unitIncoming) {
+          debugLogger.warn(
+            "Rejected invalid embedding for new speaker profile",
+            { hasEmail: Boolean(normalizedEmail) },
+            "database"
+          );
+          throw new Error("Invalid speaker embedding");
+        }
+
+        const result = this.db
+          .prepare(
+            "INSERT INTO speaker_profiles (display_name, email, embedding, embedding_version) VALUES (?, ?, ?, ?)"
+          )
+          .run(trimmedName, normalizedEmail, float32ToBuffer(unitIncoming), EMBEDDING_VERSION);
+        return {
+          profile: this.db
+            .prepare("SELECT * FROM speaker_profiles WHERE id = ?")
+            .get(result.lastInsertRowid),
+          updatedNoteIds: [],
+        };
+      });
+
+      const { profile, updatedNoteIds } = tx();
+      this._lastUpdatedProfileNoteIds = updatedNoteIds;
+      return profile;
     } catch (error) {
       debugLogger.error("Error upserting speaker profile", { error: error.message }, "database");
       throw error;
@@ -11305,13 +11491,9 @@ class DatabaseManager {
     }
   }
 
-  mergeSpeakerProfiles(a, b) {
+  _mergeSpeakerProfilesInTx(a, b, options = {}) {
     const winner = (a.sample_count || 0) >= (b.sample_count || 0) ? a : b;
     const loser = winner === a ? b : a;
-
-    const toF32 = (p) =>
-      new Float32Array(p.embedding.buffer, p.embedding.byteOffset, p.embedding.byteLength / 4);
-    const f32ToBuf = (v) => Buffer.from(v.buffer, v.byteOffset, v.byteLength);
 
     const wSamples = winner.sample_count || 1;
     const lSamples = loser.sample_count || 1;
@@ -11327,46 +11509,263 @@ class DatabaseManager {
     let finalVersion;
     let finalSampleCount;
     if (winnerCurrent && loserCurrent) {
-      const winnerEmb = toUnitVector(toF32(winner));
-      const loserEmb = toUnitVector(toF32(loser));
-      const blended = new Float32Array(winnerEmb.length);
-      for (let i = 0; i < winnerEmb.length; i++) {
-        blended[i] = (winnerEmb[i] * wSamples + loserEmb[i] * lSamples) / total;
+      const winnerEmb = normalizeEmbedding(bufferToFloat32(winner.embedding));
+      const loserEmb = normalizeEmbedding(bufferToFloat32(loser.embedding));
+      if (winnerEmb && loserEmb && winnerEmb.length === loserEmb.length) {
+        const blended = new Float32Array(winnerEmb.length);
+        for (let i = 0; i < winnerEmb.length; i++) {
+          blended[i] = (winnerEmb[i] * wSamples + loserEmb[i] * lSamples) / total;
+        }
+        const normalized = normalizeEmbedding(blended) || winnerEmb;
+        finalEmbeddingBuf = float32ToBuffer(normalized);
+      } else if (winnerEmb) {
+        finalEmbeddingBuf = float32ToBuffer(winnerEmb);
+      } else if (loserEmb) {
+        finalEmbeddingBuf = float32ToBuffer(loserEmb);
+      } else {
+        finalEmbeddingBuf = winner.embedding;
       }
-      finalEmbeddingBuf = Buffer.from(blended.buffer);
       finalVersion = EMBEDDING_VERSION;
       finalSampleCount = total;
     } else if (winnerCurrent || loserCurrent) {
       const keep = winnerCurrent ? winner : loser;
-      finalEmbeddingBuf = f32ToBuf(toF32(keep));
+      const keepEmb = normalizeEmbedding(bufferToFloat32(keep.embedding));
+      finalEmbeddingBuf = keepEmb ? float32ToBuffer(keepEmb) : keep.embedding;
       finalVersion = EMBEDDING_VERSION;
       finalSampleCount = keep.sample_count || 1;
     } else {
       // Both stale: keep a valid blob but leave it marked stale for re-enrollment.
-      finalEmbeddingBuf = f32ToBuf(toF32(winner));
+      finalEmbeddingBuf = winner.embedding;
       finalVersion = winner.embedding_version ?? null;
       finalSampleCount = total;
     }
 
-    const finalEmail = winner.email || loser.email || null;
-    const finalName = winner.display_name || loser.display_name;
+    const finalEmail =
+      options.preferredEmail !== undefined
+        ? options.preferredEmail
+        : winner.email || loser.email || null;
+    const finalName = options.preferredName || winner.display_name || loser.display_name;
 
-    const tx = this.db.transaction(() => {
-      this.db
-        .prepare(
-          "UPDATE speaker_profiles SET display_name = ?, email = ?, embedding = ?, embedding_version = ?, sample_count = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
-        )
-        .run(finalName, finalEmail, finalEmbeddingBuf, finalVersion, finalSampleCount, winner.id);
-      this.db
-        .prepare(
-          "UPDATE speaker_mappings SET profile_id = ?, display_name = ? WHERE profile_id = ?"
-        )
-        .run(winner.id, finalName, loser.id);
-      this.db.prepare("DELETE FROM speaker_profiles WHERE id = ?").run(loser.id);
-    });
-    tx();
+    this.db
+      .prepare(
+        "UPDATE speaker_profiles SET display_name = ?, email = ?, embedding = ?, embedding_version = ?, sample_count = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+      )
+      .run(finalName, finalEmail, finalEmbeddingBuf, finalVersion, finalSampleCount, winner.id);
 
-    return this.db.prepare("SELECT * FROM speaker_profiles WHERE id = ?").get(winner.id);
+    // Scope profile_id reassignment to the active account's notes and detach other
+    // accounts' mappings from the deleted loser profile so foreign notes keep their
+    // own display_name instead of pointing to winner.id with a stale label.
+    const accountScope = this._accountScopeCondition("notes");
+    this.db
+      .prepare(
+        `UPDATE speaker_mappings
+         SET profile_id = ?
+         WHERE profile_id = ?
+           AND note_id IN (SELECT notes.id FROM notes WHERE ${accountScope.sql})`
+      )
+      .run(winner.id, loser.id, ...accountScope.params);
+    this.db
+      .prepare("UPDATE speaker_mappings SET profile_id = NULL WHERE profile_id = ?")
+      .run(loser.id);
+
+    const updatedNoteIds = this._updateProfileMappingNames(winner.id, finalName, [
+      winner.display_name,
+      loser.display_name,
+    ]);
+    this.db.prepare("DELETE FROM speaker_profiles WHERE id = ?").run(loser.id);
+
+    const profile = this.db.prepare("SELECT * FROM speaker_profiles WHERE id = ?").get(winner.id);
+    return { profile, updatedNoteIds };
+  }
+
+  mergeSpeakerProfiles(a, b, options = {}) {
+    const tx = this.db.transaction(() => this._mergeSpeakerProfilesInTx(a, b, options));
+    const { profile, updatedNoteIds } = tx();
+    this._lastUpdatedProfileNoteIds = updatedNoteIds;
+    return profile;
+  }
+
+  mergeSpeakerProfilesById(targetProfileId, sourceProfileId) {
+    try {
+      if (!this.db) throw new Error("Database not initialized");
+      if (targetProfileId === sourceProfileId) {
+        throw new Error("Cannot merge a speaker profile with itself");
+      }
+      const target = this.db
+        .prepare("SELECT * FROM speaker_profiles WHERE id = ?")
+        .get(targetProfileId);
+      const source = this.db
+        .prepare("SELECT * FROM speaker_profiles WHERE id = ?")
+        .get(sourceProfileId);
+      if (!target) throw new Error(`Speaker profile ${targetProfileId} not found`);
+      if (!source) throw new Error(`Speaker profile ${sourceProfileId} not found`);
+      return this.mergeSpeakerProfiles(target, source, {
+        preferredName: target.display_name,
+        preferredEmail: target.email || source.email || null,
+      });
+    } catch (error) {
+      debugLogger.error("Error merging speaker profiles", { error: error.message }, "database");
+      throw error;
+    }
+  }
+
+  mergeNoteSpeakers(
+    noteId,
+    sourceSpeakerId,
+    targetSpeakerId,
+    targetDisplayName = null,
+    targetProfileId = null
+  ) {
+    try {
+      if (!this.db) throw new Error("Database not initialized");
+      if (!this.getNote(noteId)) return { success: false, error: "Note not found" };
+      if (!sourceSpeakerId || !targetSpeakerId || sourceSpeakerId === targetSpeakerId) {
+        return { success: false, error: "Invalid speaker IDs" };
+      }
+
+      const embeddings = this.getNoteSpeakerEmbeddings(noteId);
+      const sourceEmbRow = embeddings.find((e) => e.speaker_id === sourceSpeakerId);
+      const targetEmbRow = embeddings.find((e) => e.speaker_id === targetSpeakerId);
+
+      const normTarget = targetEmbRow?.embedding
+        ? normalizeEmbedding(bufferToFloat32(targetEmbRow.embedding))
+        : null;
+      const normSource = sourceEmbRow?.embedding
+        ? normalizeEmbedding(bufferToFloat32(sourceEmbRow.embedding))
+        : null;
+
+      let mergedEmbeddingBuf = null;
+      if (normTarget && normSource && normTarget.length === normSource.length) {
+        const blended = new Float32Array(normTarget.length);
+        for (let i = 0; i < normTarget.length; i++) {
+          blended[i] = 0.5 * normTarget[i] + 0.5 * normSource[i];
+        }
+        const normalized = normalizeEmbedding(blended) || normTarget;
+        mergedEmbeddingBuf = float32ToBuffer(normalized);
+      } else if (normTarget) {
+        mergedEmbeddingBuf = float32ToBuffer(normTarget);
+      } else if (normSource) {
+        mergedEmbeddingBuf = float32ToBuffer(normSource);
+      }
+
+      const mappings = this.getSpeakerMappings(noteId);
+      const sourceMapping = mappings.find((m) => m.speaker_id === sourceSpeakerId);
+      const targetMapping = mappings.find((m) => m.speaker_id === targetSpeakerId);
+
+      let resolvedProfileId = targetProfileId ?? targetMapping?.profile_id ?? null;
+      let resolvedProfile = null;
+      const finalName = targetDisplayName || targetMapping?.display_name || null;
+
+      const tx = this.db.transaction(() => {
+        if (mergedEmbeddingBuf) {
+          this.db
+            .prepare(
+              "INSERT OR REPLACE INTO note_speaker_embeddings (note_id, speaker_id, embedding, embedding_version) VALUES (?, ?, ?, ?)"
+            )
+            .run(noteId, targetSpeakerId, mergedEmbeddingBuf, EMBEDDING_VERSION);
+        }
+        this.db
+          .prepare("DELETE FROM note_speaker_embeddings WHERE note_id = ? AND speaker_id = ?")
+          .run(noteId, sourceSpeakerId);
+        this.removeSpeakerMapping(noteId, sourceSpeakerId);
+
+        // Merging two clusters within a single note must NOT silently merge two
+        // distinct global voice profiles across every other note.
+        if (finalName) {
+          if (!resolvedProfileId && mergedEmbeddingBuf) {
+            resolvedProfile = this.upsertSpeakerProfile(finalName, null, mergedEmbeddingBuf, null, {
+              allowOutlierOverride: true,
+            });
+            resolvedProfileId = resolvedProfile.id;
+          } else if (resolvedProfileId && normSource && !sourceMapping?.profile_id) {
+            resolvedProfile = this.upsertSpeakerProfile(
+              finalName,
+              null,
+              float32ToBuffer(normSource),
+              resolvedProfileId,
+              { allowOutlierOverride: true }
+            );
+            resolvedProfileId = resolvedProfile.id;
+          }
+          this.setSpeakerMapping(noteId, targetSpeakerId, resolvedProfileId, finalName);
+        }
+      });
+      tx();
+
+      return { success: true, profileId: resolvedProfileId, profile: resolvedProfile };
+    } catch (error) {
+      debugLogger.error("Error merging note speakers", { error: error.message }, "database");
+      throw error;
+    }
+  }
+
+  renameSpeakerProfile(profileId, displayName, email = undefined) {
+    try {
+      if (!this.db) throw new Error("Database not initialized");
+      const trimmedName = typeof displayName === "string" ? displayName.trim() : "";
+      if (!trimmedName) throw new Error("Display name is required");
+      const profile = this.db.prepare("SELECT * FROM speaker_profiles WHERE id = ?").get(profileId);
+      if (!profile) throw new Error(`Speaker profile ${profileId} not found`);
+
+      const normalizedEmail = email !== undefined ? this._normalizeEmail(email) : undefined;
+      if (normalizedEmail) {
+        const collision = this._findProfileByEmail(normalizedEmail);
+        if (collision && collision.id !== profileId) {
+          return this.mergeSpeakerProfiles(profile, collision, {
+            preferredName: trimmedName,
+            preferredEmail: normalizedEmail,
+          });
+        }
+      }
+
+      let updatedNoteIds = [];
+      const tx = this.db.transaction(() => {
+        if (normalizedEmail !== undefined) {
+          this.db
+            .prepare(
+              "UPDATE speaker_profiles SET display_name = ?, email = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+            )
+            .run(trimmedName, normalizedEmail, profileId);
+        } else {
+          this.db
+            .prepare(
+              "UPDATE speaker_profiles SET display_name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+            )
+            .run(trimmedName, profileId);
+        }
+        if (trimmedName !== profile.display_name) {
+          updatedNoteIds = this._updateProfileMappingNames(profileId, trimmedName, [
+            profile.display_name,
+          ]);
+        }
+      });
+      tx();
+      this._lastUpdatedProfileNoteIds = updatedNoteIds;
+
+      return this.db.prepare("SELECT * FROM speaker_profiles WHERE id = ?").get(profileId);
+    } catch (error) {
+      debugLogger.error("Error renaming speaker profile", { error: error.message }, "database");
+      throw error;
+    }
+  }
+
+  deleteSpeakerProfile(profileId) {
+    try {
+      if (!this.db) throw new Error("Database not initialized");
+      let changes = 0;
+      const tx = this.db.transaction(() => {
+        this.db
+          .prepare("UPDATE speaker_mappings SET profile_id = NULL WHERE profile_id = ?")
+          .run(profileId);
+        const info = this.db.prepare("DELETE FROM speaker_profiles WHERE id = ?").run(profileId);
+        changes = info.changes;
+      });
+      tx();
+      return { success: true, deleted: changes > 0 };
+    } catch (error) {
+      debugLogger.error("Error deleting speaker profile", { error: error.message }, "database");
+      throw error;
+    }
   }
 
   getSpeakerProfiles(includeEmbedding = false) {

@@ -98,7 +98,12 @@ enum ZipArchiveExtractor {
     let entries = try readCentralDirectory(handle: handle, fileSize: fileSize)
     let fm = FileManager.default
     try fm.createDirectory(at: destinationDir, withIntermediateDirectories: true)
-    let canonicalRoot = destinationDir.standardizedFileURL.path
+    // Resolve symlinks once on the existing root and derive child paths lexically with
+    // `.standardized` instead of `.standardizedFileURL`. On Darwin, `.standardizedFileURL`
+    // strips `/private` from existing `/private/var/...` (App Group) paths while keeping
+    // `/private` on non-existent children, making the prefix check fail for every entry.
+    let canonicalRootURL = destinationDir.resolvingSymlinksInPath().standardized
+    let canonicalRoot = canonicalRootURL.path
 
     let normalizedPrefix: String? = archiveRoot.flatMap { raw in
       let trimmed = raw.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -140,7 +145,7 @@ enum ZipArchiveExtractor {
         throw ExtractionError.unsafeEntryPath(entry.name)
       }
 
-      let targetURL = destinationDir.appendingPathComponent(relativePath).standardizedFileURL
+      let targetURL = canonicalRootURL.appendingPathComponent(relativePath).standardized
       let targetPath = targetURL.path
       guard targetPath == canonicalRoot || targetPath.hasPrefix(canonicalRoot + "/") else {
         throw ExtractionError.unsafeEntryPath(entry.name)

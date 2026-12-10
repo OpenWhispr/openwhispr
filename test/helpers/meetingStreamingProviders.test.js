@@ -52,15 +52,24 @@ test("every provider note recording offers is one the main process accepts", asy
   }
 });
 
-test("a dictation-only streaming provider is not offered for note recording", async () => {
+test("a dictation-only streaming provider is not offered for note recording, while Gemini is", async () => {
   const { getStreamingTranscriptionProviders, getMeetingStreamingTranscriptionProviders } =
     await import("../../src/models/ModelRegistry.ts");
+  const { filterMeetingStreamingProviders } =
+    await import("../../src/helpers/meetingTranscriptionRouting.js");
 
   const streamingIds = getStreamingTranscriptionProviders().map((provider) => provider.id);
   const meetingIds = getMeetingStreamingTranscriptionProviders().map((provider) => provider.id);
 
   assert.ok(streamingIds.includes("gemini"), "gemini ships a streaming dictation model");
-  assert.equal(meetingIds.includes("gemini"), false);
+  assert.ok(meetingIds.includes("gemini"), "gemini is offered for note recording");
+  assert.deepEqual(
+    filterMeetingStreamingProviders([
+      { id: "gemini", models: [] },
+      { id: "dictation-only-provider", models: [] },
+    ]).map((provider) => provider.id),
+    ["gemini"]
+  );
 });
 
 test("note recording sends a language only Sarvam transcribes to Sarvam alone", async () => {
@@ -351,6 +360,17 @@ test("the Zoom key is saved in every mode, so a key save always reconnects Zoom 
       `zoom-realtime (${mode}) must follow credential saves`
     );
   }
+});
+
+test("gemini-realtime resolves to GeminiLiveStreaming and is offered for note recording", async () => {
+  const { STREAMING_CLIENT_BY_PROVIDER, ALLOWED_MEETING_PROVIDERS, getMeetingStreamingClient } =
+    await load();
+  const { GeminiLiveStreaming } = await import("../../src/helpers/geminiLiveStreaming.js");
+
+  assert.equal(STREAMING_CLIENT_BY_PROVIDER["gemini-realtime"], GeminiLiveStreaming);
+  assert.equal(getMeetingStreamingClient("gemini-realtime"), GeminiLiveStreaming);
+  assert.equal(ALLOWED_MEETING_PROVIDERS.has("gemini-realtime"), true);
+  assert.equal(ALLOWED_MEETING_PROVIDERS.has("gemini"), false);
 });
 
 test("meeting audio clock anchors on the first chunk and replays through the Zoom client", async () => {

@@ -57,6 +57,9 @@ struct DirectDictationConfig: Equatable {
   /// nil for snapshots written before the keyboard could run the assistant, and whenever the app
   /// keeps the assistant for itself.
   var assistant: Assistant? = nil
+  /// The user chose to dictate here while other audio plays: the take pauses it, and the
+  /// keyboard asks iOS to resume it afterwards. False keeps the handoff, which mixes with it.
+  var pausesOtherAudio = false
 
   /// nil unless the JSON parses, `version == 2`, `enabled == true` and `userId` is non-empty.
   /// A Cloud snapshot also needs `apiBaseUrl` to be https (or http on localhost / 127.0.0.1);
@@ -90,7 +93,8 @@ struct DirectDictationConfig: Equatable {
         enabled: raw.translation?.enabled ?? false,
         prompt: raw.translation?.prompt ?? ""
       ),
-      assistant: decodeAssistant(raw, engine: engine)
+      assistant: decodeAssistant(raw, engine: engine),
+      pausesOtherAudio: raw.pauseOtherAudio ?? false
     )
   }
 
@@ -183,5 +187,6 @@ struct DirectDictationConfig: Equatable {
     let snippets: [RawSnippet]?
     let translation: RawTranslation?
     let assistant: RawAssistant?
+    let pauseOtherAudio: Bool?
   }
 }

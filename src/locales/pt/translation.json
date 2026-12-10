@@ -60,6 +60,32 @@
         "description": "A entrada da interface de áudio onde seu microfone está conectado. Escolha Entrada 2 se a Gravação de notas não ouvir nada de um microfone na segunda entrada.",
         "input1": "Entrada 1",
         "input2": "Entrada 2"
+      },
+      "voiceProfiles": {
+        "title": "Vozes reconhecidas",
+        "description": "Vozes aprendidas quando você nomeia participantes. Nenhum áudio é armazenado.",
+        "loading": "Carregando vozes reconhecidas…",
+        "loadError": "Não foi possível carregar as vozes reconhecidas.",
+        "actionError": "Não foi possível atualizar o perfil de voz.",
+        "retry": "Tentar novamente",
+        "empty": "Nenhuma voz reconhecida ainda. Nomeie os participantes na transcrição de uma reunião para reconhecê-los automaticamente.",
+        "namePlaceholder": "Nome de exibição",
+        "emailPlaceholder": "E-mail (opcional)",
+        "samples_one": "{{count}} reunião",
+        "samples_other": "{{count}} reuniões",
+        "updated": "Atualizado em {{date}}",
+        "confirmDelete": "Excluir",
+        "editAria": "Editar {{name}}",
+        "editTooltip": "Editar nome ou e-mail",
+        "mergeAria": "Mesclar {{name}} com outra voz",
+        "mergeTooltip": "Mesclar com outra voz",
+        "mergeInto": "Mesclar {{name}} em…",
+        "deleteAria": "Excluir {{name}}",
+        "deleteTooltip": "Excluir perfil de voz",
+        "confirmMerge": "Mesclar",
+        "confirmMergePrompt": "Mesclar com {{name}}?",
+        "emailMergeWarning": "Este e-mail pertence a {{name}}. Salvar irá mesclar estas vozes.",
+        "mergeAndSave": "Mesclar e salvar"
       }
     }
   },
@@ -958,6 +984,10 @@
     "customInUseHint": "O seu endpoint personalizado continua em uso. Escolha um modelo para mudar para {{provider}}.",
     "customProvider": "Personalizado",
     "providerUnavailable": "{{provider}} não pode ser usado aqui. Escolha um modelo para trocar de provedor.",
+    "languageUnsupported": "Não oferece suporte a {{languages}}",
+    "providerLanguageUnsupported": "Os modelos {{provider}} não oferecem suporte a {{languages}}.",
+    "noLocalLanguageSupport": "Nenhum modelo local oferece suporte a {{languages}}.",
+    "tryProvider": "Testar {{provider}}",
     "fallback": {
       "whisperModelDescription": "Modelo",
       "parakeetModelDescription": "Modelo NVIDIA Parakeet"
@@ -4682,7 +4712,33 @@
         "incAria": "Aumentar número esperado de participantes",
         "decAria": "Diminuir número esperado de participantes"
       },
-      "consentNotice": "Sempre obtenha consentimento ao gravar outras pessoas"
+      "consentNotice": "Sempre obtenha consentimento ao gravar outras pessoas",
+      "rosterTitle": "Participantes",
+      "unmappedCount": "{{count}} sem nome",
+      "turnCount_one": "{{count}} fala",
+      "turnCount_other": "{{count}} falas",
+      "firstAt": "primeira vez em {{time}}",
+      "confirmSuggestion": "Confirmar {{name}}",
+      "dismissSuggestion": "Dispensar sugestão",
+      "scopeAria": "Aplicar nome do participante a",
+      "scopeAllTurns_one": "Esta {{count}} fala",
+      "scopeAllTurns_other": "Todas as {{count}} falas",
+      "scopeAllTurns": "Todas as {{count}} falas",
+      "scopeThisTurn": "Apenas esta fala",
+      "mergeWith": "Mesclar com…",
+      "splitTurnAction": "Dividir esta fala…",
+      "splitShort": "Dividir",
+      "splitPointLabel": "Dividir após «{{sentence}}»",
+      "splitSecondSpeaker": "Segundo participante",
+      "splitAssignSecondTo": "Atribuir segunda parte a",
+      "splitOtherSpeaker": "Outro…",
+      "splitConfirm": "Dividir",
+      "waitingForSpeakersBeforeSummary": "Aguardando os nomes dos participantes antes de gerar o resumo…",
+      "generateNow": "Gerar agora",
+      "summaryOutOfSyncBanner": "Nomes dos participantes atualizados",
+      "summaryUpdated": "Resumo atualizado com os novos nomes dos participantes",
+      "updateSummaryAction": "Atualizar resumo",
+      "regenerateSummaryAction": "Regerar"
     },
     "overview": {
       "subtitle": {

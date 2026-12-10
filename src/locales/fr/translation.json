@@ -60,6 +60,32 @@
         "description": "L’entrée de l’interface audio sur laquelle votre microphone est branché. Choisissez Entrée 2 si l’enregistrement de notes n’entend rien d’un microphone branché sur la deuxième entrée.",
         "input1": "Entrée 1",
         "input2": "Entrée 2"
+      },
+      "voiceProfiles": {
+        "title": "Voix reconnues",
+        "description": "Voix apprises lorsque vous nommez les intervenants. Aucun audio n’est conservé.",
+        "loading": "Chargement des voix reconnues…",
+        "loadError": "Impossible de charger les voix reconnues.",
+        "actionError": "Impossible de mettre à jour le profil vocal.",
+        "retry": "Réessayer",
+        "empty": "Aucune voix reconnue pour le moment. Nommez les intervenants dans une transcription pour les reconnaître automatiquement.",
+        "namePlaceholder": "Nom affiché",
+        "emailPlaceholder": "E-mail (facultatif)",
+        "samples_one": "{{count}} réunion",
+        "samples_other": "{{count}} réunions",
+        "updated": "Mis à jour le {{date}}",
+        "confirmDelete": "Supprimer",
+        "editAria": "Modifier {{name}}",
+        "editTooltip": "Modifier le nom ou l’e-mail",
+        "mergeAria": "Fusionner {{name}} avec une autre voix",
+        "mergeTooltip": "Fusionner avec une autre voix",
+        "mergeInto": "Fusionner {{name}} dans…",
+        "deleteAria": "Supprimer {{name}}",
+        "deleteTooltip": "Supprimer le profil vocal",
+        "confirmMerge": "Fusionner",
+        "confirmMergePrompt": "Fusionner avec {{name}} ?",
+        "emailMergeWarning": "Cette adresse e-mail appartient à {{name}}. L’enregistrement fusionnera ces voix.",
+        "mergeAndSave": "Fusionner et enregistrer"
       }
     }
   },
@@ -994,6 +1020,10 @@
     "customInUseHint": "Votre endpoint personnalisé est toujours utilisé. Choisissez un modèle pour passer à {{provider}}.",
     "customProvider": "Personnalisé",
     "providerUnavailable": "{{provider}} ne peut pas être utilisé ici. Choisissez un modèle pour changer de fournisseur.",
+    "languageUnsupported": "Ne prend pas en charge {{languages}}",
+    "providerLanguageUnsupported": "Les modèles {{provider}} ne prennent pas en charge {{languages}}.",
+    "noLocalLanguageSupport": "Aucun modèle local ne prend en charge {{languages}}.",
+    "tryProvider": "Essayer {{provider}}",
     "fallback": {
       "whisperModelDescription": "Modèle",
       "parakeetModelDescription": "Modèle NVIDIA Parakeet"
@@ -5266,7 +5296,33 @@
         "incAria": "Augmenter le nombre d'intervenants attendus",
         "decAria": "Diminuer le nombre d'intervenants attendus"
       },
-      "consentNotice": "Obtenez toujours le consentement avant d'enregistrer d'autres personnes"
+      "consentNotice": "Obtenez toujours le consentement avant d'enregistrer d'autres personnes",
+      "rosterTitle": "Intervenants",
+      "unmappedCount": "{{count}} sans nom",
+      "turnCount_one": "{{count}} intervention",
+      "turnCount_other": "{{count}} interventions",
+      "firstAt": "première fois à {{time}}",
+      "confirmSuggestion": "Confirmer {{name}}",
+      "dismissSuggestion": "Ignorer la suggestion",
+      "scopeAria": "Appliquer le nom d’intervenant à",
+      "scopeAllTurns_one": "Cette {{count}} intervention",
+      "scopeAllTurns_other": "Toutes les {{count}} interventions",
+      "scopeAllTurns": "Toutes les {{count}} interventions",
+      "scopeThisTurn": "Uniquement ce passage",
+      "mergeWith": "Fusionner avec…",
+      "splitTurnAction": "Diviser ce passage…",
+      "splitShort": "Diviser",
+      "splitPointLabel": "Diviser après « {{sentence}} »",
+      "splitSecondSpeaker": "Second intervenant",
+      "splitAssignSecondTo": "Attribuer la seconde partie à",
+      "splitOtherSpeaker": "Autre…",
+      "splitConfirm": "Diviser",
+      "waitingForSpeakersBeforeSummary": "En attente des noms d’intervenants avant de générer le résumé…",
+      "generateNow": "Générer maintenant",
+      "summaryOutOfSyncBanner": "Noms des intervenants mis à jour",
+      "summaryUpdated": "Résumé mis à jour avec les nouveaux noms des intervenants",
+      "updateSummaryAction": "Mettre à jour le résumé",
+      "regenerateSummaryAction": "Régénérer"
     },
     "overview": {
       "subtitle": {

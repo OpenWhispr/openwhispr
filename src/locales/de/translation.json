@@ -60,6 +60,32 @@
         "description": "Der Eingang des Audio-Interfaces, an dem Ihr Mikrofon angeschlossen ist. Wählen Sie Eingang 2, wenn die Notizaufnahme von einem Mikrofon am zweiten Eingang nichts hört.",
         "input1": "Eingang 1",
         "input2": "Eingang 2"
+      },
+      "voiceProfiles": {
+        "title": "Erkannte Stimmen",
+        "description": "Stimmen, die beim Benennen von Sprechern gelernt werden. Es wird kein Audio gespeichert.",
+        "loading": "Erkannte Stimmen werden geladen…",
+        "loadError": "Erkannte Stimmen konnten nicht geladen werden.",
+        "actionError": "Stimmprofil konnte nicht aktualisiert werden.",
+        "retry": "Erneut versuchen",
+        "empty": "Noch keine erkannten Stimmen. Benenne Sprecher in einem Meeting-Transkript, um sie automatisch wiederzuerkennen.",
+        "namePlaceholder": "Anzeigename",
+        "emailPlaceholder": "E-Mail (optional)",
+        "samples_one": "{{count}} Meeting",
+        "samples_other": "{{count}} Meetings",
+        "updated": "Aktualisiert {{date}}",
+        "confirmDelete": "Löschen",
+        "editAria": "{{name}} bearbeiten",
+        "editTooltip": "Name oder E-Mail bearbeiten",
+        "mergeAria": "{{name}} mit anderer Stimme zusammenführen",
+        "mergeTooltip": "Mit anderer Stimme zusammenführen",
+        "mergeInto": "{{name}} zusammenführen mit…",
+        "deleteAria": "{{name}} löschen",
+        "deleteTooltip": "Stimmprofil löschen",
+        "confirmMerge": "Zusammenführen",
+        "confirmMergePrompt": "Mit {{name}} zusammenführen?",
+        "emailMergeWarning": "Diese E-Mail gehört zu {{name}}. Beim Speichern werden diese Stimmen zusammengeführt.",
+        "mergeAndSave": "Zusammenführen & speichern"
       }
     }
   },
@@ -994,6 +1020,10 @@
     "customInUseHint": "Ihr benutzerdefinierter Endpunkt wird weiterhin verwendet. Wählen Sie ein Modell, um zu {{provider}} zu wechseln.",
     "customProvider": "Benutzerdefiniert",
     "providerUnavailable": "{{provider}} kann hier nicht verwendet werden. Wähle ein Modell, um den Anbieter zu wechseln.",
+    "languageUnsupported": "Unterstützt {{languages}} nicht",
+    "providerLanguageUnsupported": "{{provider}}-Modelle unterstützen {{languages}} nicht.",
+    "noLocalLanguageSupport": "Keine lokalen Modelle unterstützen {{languages}}.",
+    "tryProvider": "{{provider}} ausprobieren",
     "fallback": {
       "whisperModelDescription": "Modell",
       "parakeetModelDescription": "NVIDIA-Parakeet-Modell"
@@ -5258,7 +5288,33 @@
         "incAria": "Erwartete Sprecheranzahl erhöhen",
         "decAria": "Erwartete Sprecheranzahl verringern"
       },
-      "consentNotice": "Hole immer die Zustimmung ein, wenn du andere aufnimmst"
+      "consentNotice": "Hole immer die Zustimmung ein, wenn du andere aufnimmst",
+      "rosterTitle": "Sprecher",
+      "unmappedCount": "{{count}} unbenannt",
+      "turnCount_one": "{{count}} Beitrag",
+      "turnCount_other": "{{count}} Beiträge",
+      "firstAt": "erstmals um {{time}}",
+      "confirmSuggestion": "{{name}} bestätigen",
+      "dismissSuggestion": "Vorschlag verwerfen",
+      "scopeAria": "Sprecherlabel anwenden auf",
+      "scopeAllTurns_one": "Dieser {{count}} Beitrag",
+      "scopeAllTurns_other": "Alle {{count}} Beiträge",
+      "scopeAllTurns": "Alle {{count}} Beiträge",
+      "scopeThisTurn": "Nur diesen Beitrag",
+      "mergeWith": "Zusammenführen mit…",
+      "splitTurnAction": "Beitrag teilen…",
+      "splitShort": "Teilen",
+      "splitPointLabel": "Teilen nach „{{sentence}}“",
+      "splitSecondSpeaker": "Zweiter Sprecher",
+      "splitAssignSecondTo": "Zweiten Teil zuweisen an",
+      "splitOtherSpeaker": "Andere…",
+      "splitConfirm": "Beitrag teilen",
+      "waitingForSpeakersBeforeSummary": "Warte auf Sprecherlabels vor der Zusammenfassung…",
+      "generateNow": "Jetzt erstellen",
+      "summaryOutOfSyncBanner": "Sprechernamen aktualisiert",
+      "summaryUpdated": "Zusammenfassung mit neuen Sprechernamen aktualisiert",
+      "updateSummaryAction": "Zusammenfassung aktualisieren",
+      "regenerateSummaryAction": "Neu erstellen"
     },
     "overview": {
       "subtitle": {

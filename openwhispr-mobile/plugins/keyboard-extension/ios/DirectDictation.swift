@@ -11,8 +11,12 @@ protocol DirectCapture: AnyObject {
   var onStarted: (() -> Void)? { get set }
   /// 16 kHz Int16 PCM, and its RMS (0...1).
   var onAudio: ((Data, Float) -> Void)? { get set }
-  /// Capture ended; "stopped" when `stop()` asked for it.
+  /// Capture ended. `stop()` must emit `"stopped"` synchronously so every end of capture passes
+  /// through `onEnded` for state transitions and audio-resume scheduling.
   var onEnded: ((String) -> Void)? { get set }
+  /// WebKit finished closing its audio graph and stopping capture tracks. `lateStream` is true
+  /// when a pending `getUserMedia` resolved only after `stop()` had already been called.
+  var onAudioReleased: ((_ lateStream: Bool) -> Void)? { get set }
   /// Starts spinning up the microphone ahead of `start()` (e.g. on touch-down).
   func prewarm()
   /// Drops an unclaimed `prewarm()` when the touch cancels or lifts outside.
@@ -89,6 +93,19 @@ struct DirectDependencies {
   /// The app is recording a meeting (`MeetingCaptureLease`): a new take would take the
   /// microphone from it, so none starts. A take already running is left alone.
   var isMeetingRecording: () -> Bool = { false }
+  /// Another app's audio is playing (`AVAudioSession.isOtherAudioPlaying`).
+  var isOtherAudioPlaying: () -> Bool = { false }
+  /// A phone or VoIP call is active (`CXCallObserver`).
+  var isCallActive: () -> Bool = { false }
+  /// Takes a non-mixable audio session of the keyboard's own just before capture starts while
+  /// other audio plays, so that session, not WebKit's, is what pauses it. iOS tells a paused
+  /// app it may play again only when the session that interrupted it ends.
+  var holdOtherAudio: () -> Void = {}
+  /// Ends the session `holdOtherAudio` took, telling the paused app it may play again. WebKit
+  /// ends its own capture session without that notice.
+  var resumeOtherAudio: () -> Void = {}
+  /// Cancels any already-dispatched audio-resume work before a new take starts.
+  var cancelAudioResume: () -> Void = {}
 }
 
 /// A dictation the keyboard records and transcribes itself when the app isn't running: uploaded
@@ -219,6 +236,9 @@ final class DirectDictation {
   /// Bounds a 403/426 assistant refusal so server-side plan upgrades or policy unblocks recover
   /// without waiting for a keyboard process restart.
   static let assistantRefusalWindowMs: Int64 = 10 * 60 * 1000
+  /// Maximum age of a take after which a late `getUserMedia` release can no longer trigger an
+  /// audio resume.
+  static let lateAudioReleaseWindowMs: Int64 = 15_000
   /// Bounds a capture-unavailable refusal so a transient WebKit audio failure falls back to the
   /// app right away, then retries later on a fresh WKWebView without needing a process restart.
   static let captureRefusalWindowMs: Int64 = 5 * 60 * 1000
@@ -239,6 +259,13 @@ final class DirectDictation {
   private var nextToken = 0
   private var startTimer: DirectCancellable?
   private var capTimer: DirectCancellable?
+  /// A take started while other audio played, so capture paused it. Kept until that audio has
+  /// been asked to resume: a second take right after the first finds it already paused.
+  private var pausedOtherAudio = false
+  private var lastTakeStartedWithOtherAudio = false
+  private var lastTakeStartedAtMs: Int64?
+  private var resumeAudioTimer: DirectCancellable?
+  private var resumeAudioDeadlineMs: Int64?
   private var inFlight: DirectCancellable?
   private var pathRefusal: RouteBlock?
   private var keyboardVisible = true
@@ -306,15 +333,20 @@ final class DirectDictation {
     deps.capture.onStarted = { [weak self] in self?.captureStarted() }
     deps.capture.onAudio = { [weak self] data, rms in self?.captured(data, rms: rms) }
     deps.capture.onEnded = { [weak self] reason in self?.captureEnded(reason) }
+    deps.capture.onAudioReleased = { [weak self] lateStream in self?.captureAudioReleased(lateStream: lateStream) }
   }
 
   /// A new take may start: the snapshot decodes, the path hasn't been turned off since the
   /// snapshot last changed, either a cookie exists (Cloud) or the snapshot's Parakeet model is
   /// loaded (Local), and a language picked in the keyboard is one this take can translate into,
   /// or exactly the dictation language. Reading it with a Local snapshot whose model isn't ready
-  /// asks the transcriber to load it. Never while the app records a meeting; the context is read
-  /// first so a warm-up still loads the model for the take after the meeting.
-  var isEligible: Bool { newTakeContext() != nil && !deps.isMeetingRecording() }
+  /// asks the transcriber to load it. Never while the app records a meeting, during an active
+  /// call, or while other audio plays unless pausing other audio is enabled; the context is read
+  /// first so a warm-up still loads the model for the next take.
+  var isEligible: Bool {
+    guard let (config, _, _) = newTakeContext() else { return false }
+    return !deps.isMeetingRecording() && !audioRouteBlocks(config)
+  }
 
   /// As `isEligible` without the translation check, for preparing capture: picking Off later in
   /// the same keyboard session must find the microphone ready.
@@ -328,7 +360,8 @@ final class DirectDictation {
     }
     guard job == nil, generation == nil, !deps.isMeetingRecording(), readDocumentID?() != nil,
       !DirectAudioRoute.hasBluetoothPort(deps.readRoutePortTypes()),
-      newTakeContext() != nil
+      !pausedOtherAudio, !deps.isOtherAudioPlaying(),
+      let (config, _, _) = newTakeContext(), !audioRouteBlocks(config)
     else { return }
     deps.capture.prewarm()
   }
@@ -344,8 +377,10 @@ final class DirectDictation {
     default: return
     }
     // The target is the one the gate checked: one picked mid-take applies to the next dictation.
-    // Re-checked here, not only by the pill: a meeting may have started since it was drawn.
-    guard job == nil, !deps.isMeetingRecording(), let documentID = readDocumentID?(), let (config, eligible, translation) = newTakeContext()
+    // Re-checked here, not only by the pill: a meeting, call, or other audio may have started
+    // since it was drawn.
+    guard job == nil, !deps.isMeetingRecording(), let documentID = readDocumentID?(),
+      let (config, eligible, translation) = newTakeContext(), !audioRouteBlocks(config)
     else {
       deps.capture.cancelPrewarm()
       return
@@ -411,6 +446,20 @@ final class DirectDictation {
       self?.onCaptureLog?("start timeout after \(Int(startTimeout))s")
       self?.captureUnavailable()
     }
+    // Read before the microphone opens, which is what pauses it. A resume still waiting (or
+    // already dispatched) would interrupt this take, so cancel it until this take ends.
+    resumeAudioTimer?.cancel()
+    resumeAudioTimer = nil
+    resumeAudioDeadlineMs = nil
+    deps.cancelAudioResume()
+    let otherPlaying = deps.isOtherAudioPlaying()
+    if otherPlaying {
+      pausedOtherAudio = true
+      // Before capture: the keyboard's session must be the one that pauses the audio.
+      deps.holdOtherAudio()
+    }
+    lastTakeStartedWithOtherAudio = pausedOtherAudio
+    lastTakeStartedAtMs = deps.store.now()
     deps.capture.start()
   }
 
@@ -493,6 +542,13 @@ final class DirectDictation {
 
   func keyboardDidAppear() {
     keyboardVisible = true
+    if let deadline = resumeAudioDeadlineMs, deps.store.now() > deadline {
+      resumeAudioTimer?.cancel()
+      resumeAudioTimer = nil
+      resumeAudioDeadlineMs = nil
+      pausedOtherAudio = false
+      lastTakeStartedWithOtherAudio = false
+    }
     if let context = generation?.context { _ = validateInstruction(context) }
     var failedOverdueGeneration = false
     if let current = generation, deps.store.now() >= current.deadlineMs {
@@ -721,6 +777,7 @@ final class DirectDictation {
   }
 
   private func captureEnded(_ reason: String) {
+    resumeOtherAudioSoon()
     // "stopped" is the echo of our own stop().
     guard reason != "stopped" else { return }
     switch state {
@@ -741,6 +798,54 @@ final class DirectDictation {
       }
     default: break
     }
+  }
+
+  /// WebKit closes its `AudioContext` and stops tracks asynchronously after `stop()` returns.
+  /// Re-arming here keeps the delay after JS cleanup finishes, and handles a Bluetooth
+  /// `getUserMedia` that only resolved (pausing music) after an early cancel or start timeout.
+  private func captureAudioReleased(lateStream: Bool) {
+    guard state != .starting && state != .recording else { return }
+    if pausedOtherAudio {
+      if lateStream { lastTakeStartedWithOtherAudio = false }
+      resumeOtherAudioSoon()
+      return
+    }
+    guard lateStream, lastTakeStartedWithOtherAudio else { return }
+    lastTakeStartedWithOtherAudio = false
+    guard let startedAt = lastTakeStartedAtMs,
+      isWithinWindow(since: startedAt, maxAgeMs: Self.lateAudioReleaseWindowMs, inclusive: true)
+    else { return }
+    pausedOtherAudio = true
+    resumeOtherAudioSoon()
+  }
+
+  /// Every end of capture comes through `captureEnded`, our own stop included.
+  private func resumeOtherAudioSoon() {
+    guard pausedOtherAudio else { return }
+    resumeAudioTimer?.cancel()
+    let now = deps.store.now()
+    let delayMs = Int64((DirectAudioRoute.resumeOtherAudioDelay * 1000).rounded())
+    resumeAudioDeadlineMs = now + delayMs + DirectAudioRoute.resumeOtherAudioMaxStalenessMs
+    resumeAudioTimer = deps.scheduler.after(DirectAudioRoute.resumeOtherAudioDelay) { [weak self] in
+      self?.firePendingAudioResume()
+    }
+  }
+
+  private func firePendingAudioResume() {
+    resumeAudioTimer = nil
+    let deadline = resumeAudioDeadlineMs
+    resumeAudioDeadlineMs = nil
+    guard pausedOtherAudio else { return }
+    pausedOtherAudio = false
+    if let deadline, deps.store.now() > deadline {
+      lastTakeStartedWithOtherAudio = false
+      return
+    }
+    guard !deps.isCallActive() else {
+      lastTakeStartedWithOtherAudio = false
+      return
+    }
+    deps.resumeOtherAudio()
   }
 
   private func discardCaptureJob(_ current: Job, resetCapture: Bool) {
@@ -1045,9 +1150,13 @@ final class DirectDictation {
 
   // MARK: - Assistant
 
-  /// The assistant can be asked here: a Cloud snapshot that carries it, a session cookie, and no
-  /// meeting holding the microphone. Translation doesn't matter: nothing spoken is typed.
-  var canAssist: Bool { assistContext() != nil && !deps.isMeetingRecording() }
+  /// The assistant can be asked here: a Cloud snapshot that carries it, a session cookie, no
+  /// meeting or call holding the microphone, and no unpaused other audio. Translation doesn't
+  /// matter: nothing spoken is typed.
+  var canAssist: Bool {
+    guard !deps.isMeetingRecording(), let (config, _, _) = assistContext() else { return false }
+    return !audioRouteBlocks(config)
+  }
 
   /// The take being recorded or transcribed is an instruction, or the assistant is writing.
   var isAssistantTurn: Bool { job?.assistant != nil || generation != nil }
@@ -1131,7 +1240,7 @@ final class DirectDictation {
     }
     if assistantNeedsSignIn { return .signInAgain }
     guard job == nil, generation == nil, !deps.isMeetingRecording(), let documentID = readDocumentID?(),
-      let (config, cookie, _) = assistContext()
+      let (config, cookie, _) = assistContext(), !audioRouteBlocks(config)
     else { return .tryAgain }
     if let sessionId {
       guard liveSession(sessionId, owner: AssistantOwner(config, cookie)) != nil else { return .sessionExpired }
@@ -1350,6 +1459,14 @@ final class DirectDictation {
   }
 
   // MARK: - Eligibility
+
+  private func audioRouteBlocks(_ config: DirectDictationConfig) -> Bool {
+    DirectAudioRoute.blocksDirectCapture(
+      otherAudioPlaying: deps.isOtherAudioPlaying(),
+      pausesOtherAudio: config.pausesOtherAudio,
+      callActive: deps.isCallActive()
+    )
+  }
 
   private func currentConfig(forCapture: Bool = true) -> DirectDictationConfig? {
     guard !isPathRefused(forCapture: forCapture) else { return nil }

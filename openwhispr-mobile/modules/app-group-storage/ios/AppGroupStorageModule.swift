@@ -134,6 +134,8 @@ public class AppGroupStorageModule: Module {
   public func definition() -> ModuleDefinition {
     Name("AppGroupStorage")
 
+    Constant("supportsKeyboardDirectPauseAudio") { true }
+
     Events(
       "onRecordingStopped",
       "onRecordingError",

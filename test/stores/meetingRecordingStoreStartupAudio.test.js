@@ -1470,3 +1470,50 @@ test("a required notice keeps the timer and capture off until the member confirm
   assert.notEqual(sessions[0], sessions[1]);
   assert.deepEqual(captures, []);
 });
+
+test("superseded prepareTranscription awaits meetingTranscriptionCancel before the next prepare starts", async (t) => {
+  const events = [];
+  const firstPrepare = Promise.withResolvers();
+  const firstCancel = Promise.withResolvers();
+  const secondPrepareStarted = Promise.withResolvers();
+  let prepareCalls = 0;
+
+  installMicCaptureGlobals(t);
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        meetingTranscriptionPrepare: () => {
+          prepareCalls += 1;
+          const callNum = prepareCalls;
+          events.push(`prepare-start-${callNum}`);
+          if (callNum === 1) return firstPrepare.promise;
+          secondPrepareStarted.resolve();
+          return Promise.resolve({ success: true });
+        },
+        meetingTranscriptionCancel: () => {
+          events.push("cancel-start");
+          return firstCancel.promise.then(() => {
+            events.push("cancel-done");
+          });
+        },
+      },
+    },
+  });
+
+  const vite = await createRendererServer(t, { cachePrefix: "meeting-prepare-cancel-order-" });
+  const { prepareTranscription } = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
+
+  const p1 = prepareTranscription(["Alice"]);
+  // Wait for first prepare IPC to start
+  while (prepareCalls < 1) await new Promise((r) => setTimeout(r, 5));
+
+  // Supersede with different attendeeNames -> must wait for p1 AND p1's cancel to finish before prepare-start-2
+  const p2 = prepareTranscription(["Bob"]);
+  firstPrepare.resolve({ success: true });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(events, ["prepare-start-1", "cancel-start"]);
+
+  firstCancel.resolve();
+  await Promise.all([p1, p2, secondPrepareStarted.promise]);
+  assert.deepEqual(events, ["prepare-start-1", "cancel-start", "cancel-done", "prepare-start-2"]);
+});

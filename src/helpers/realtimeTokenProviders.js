@@ -110,7 +110,65 @@ const REALTIME_TOKEN_PROVIDERS = {
       // and is not consumed by a handshake, so both streams can share it.
       return duplicate(streams, apiKey);
     }
-    // Managed tokens are minted with uses:1, so N sockets need N mints.
+
+    if (options.purpose === "meeting") {
+      const fields = {
+        gatewayVersion: options.gatewayVersion ?? 1,
+        streams: streams || 1,
+        ...(options.channel ? { channel: options.channel } : {}),
+        ...(options.language && options.language !== "auto" ? { language: options.language } : {}),
+      };
+      const buildMeetingSession = (data, streamToken) => {
+        const gatewayUrl = data.gatewayUrl || data.websocketUrl;
+        if (!gatewayUrl) return streamToken;
+        return {
+          token: streamToken,
+          gatewayUrl,
+          websocketUrl: gatewayUrl,
+          ...(typeof data.model === "string" ? { model: data.model } : {}),
+          ...(typeof data.targetLanguage === "string"
+            ? { targetLanguage: data.targetLanguage }
+            : {}),
+          ...(typeof data.omitLanguage === "boolean" ? { omitLanguage: data.omitLanguage } : {}),
+        };
+      };
+
+      const data = await postServerToken(
+        "/api/gemini-live-token",
+        managedMintBody(options, fields),
+        { signal }
+      );
+      if (streams === 2) {
+        if (Array.isArray(data.clientSecrets) && data.clientSecrets.length >= 2) {
+          return [
+            buildMeetingSession(data, data.clientSecrets[0]),
+            buildMeetingSession(data, data.clientSecrets[1]),
+          ];
+        }
+        const firstToken = data.token || data.clientSecret;
+        if (!firstToken) throw new Error("No Gemini token received");
+        const secondData = await postServerToken(
+          "/api/gemini-live-token",
+          managedMintBody(options, {
+            ...fields,
+            streams: 1,
+            ...(!options.channel ? { channel: "system" } : {}),
+          }),
+          { signal }
+        );
+        const secondToken = secondData.token || secondData.clientSecret;
+        if (!secondToken) throw new Error("No Gemini token received");
+        return [
+          buildMeetingSession(data, firstToken),
+          buildMeetingSession(secondData, secondToken),
+        ];
+      }
+      const singleToken = data.clientSecrets?.[0] || data.token || data.clientSecret;
+      if (!singleToken) throw new Error("No Gemini token received");
+      return buildMeetingSession(data, singleToken);
+    }
+
+    // Managed dictation tokens are minted with uses:1, so N sockets need N mints.
     return dual(streams, async () => {
       const fields = {
         ...(options.gatewayVersion === 1 ? { gatewayVersion: 1 } : {}),
@@ -127,10 +185,11 @@ const REALTIME_TOKEN_PROVIDERS = {
         { signal }
       );
       if (!data.token) throw new Error("No Gemini token received");
-      if (options.gatewayVersion === 1 && data.websocketUrl) {
+      const gatewayUrl = data.websocketUrl || data.gatewayUrl;
+      if (options.gatewayVersion === 1 && gatewayUrl) {
         return {
           token: data.token,
-          websocketUrl: data.websocketUrl,
+          websocketUrl: gatewayUrl,
           ...(typeof data.model === "string" ? { model: data.model } : {}),
           ...(typeof data.routedBackend === "string" ? { routedBackend: data.routedBackend } : {}),
           cleanup: data.cleanup === true,
@@ -207,6 +266,11 @@ const REALTIME_TOKEN_PROVIDERS = {
           options.language
         ),
         streams: streams || 1,
+        ...(options.channel ? { channel: options.channel } : {}),
+        ...(options.purpose === "meeting" ? { includeLogprobs: true } : {}),
+        ...(Array.isArray(options.keyterms) && options.keyterms.length > 0
+          ? { keyterms: options.keyterms.slice(0, 100) }
+          : {}),
       }),
       { signal }
     );

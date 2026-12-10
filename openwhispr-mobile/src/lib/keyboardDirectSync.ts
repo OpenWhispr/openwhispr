@@ -50,10 +50,17 @@ export interface KeyboardDirectConfig {
    * instruction and calls /api/agent/stream with these prompt parts. Null keeps the handoff.
    */
   assistant: { prompt: ComposerPromptParts } | null;
+  /**
+   * The keyboard records while other audio plays, pausing it for the take, instead of handing
+   * off to the app (which plays along with it).
+   */
+  pauseOtherAudio: boolean;
 }
 
 export interface KeyboardDirectInputs {
   settingEnabled: boolean;
+  /** The user's "Pause audio to dictate" choice. */
+  pauseOtherAudio: boolean;
   /** The signed-in real account's id; null for a guest, an anonymous session or nobody. */
   userId: string | null;
   hasSessionCookie: boolean;
@@ -183,6 +190,7 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
           }),
         }
       : null,
+    pauseOtherAudio: enabled && inputs.pauseOtherAudio,
   };
 }
 

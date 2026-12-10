@@ -580,17 +580,22 @@ const backfillCloudMeeting = async (
   stopped: boolean;
 }> => {
   try {
+    const preferredLanguage = getPreferredTranscriptionLanguage();
     const { segments, failed, failedWindows, stopped } = await backfillDroppedAudio(
       recordingUri,
       droppedWindows,
-      createCloudPostPassDeps(getPreferredTranscriptionLanguage()),
-      { shouldStop },
+      createCloudPostPassDeps(preferredLanguage),
+      { shouldStop, language: preferredLanguage },
     );
-    const pieces = splitWindows(droppedWindows, BACKFILL_CHUNK_MS, BACKFILL_MIN_MS).length;
+    const eligiblePieces = splitWindows(droppedWindows, BACKFILL_CHUNK_MS, BACKFILL_MIN_MS);
+    const eligibleMs = windowsMs(eligiblePieces);
     const outcome = {
       addedWindows: segments.map(({ startMs, endMs }) => ({ startMs, endMs })),
       failedWindows,
-      progressed: failed < pieces,
+      progressed:
+        failed < eligiblePieces.length ||
+        segments.length > 0 ||
+        (eligibleMs > 0 && windowsMs(failedWindows) < eligibleMs),
       stopped: stopped === true,
     };
     // A note deleted meanwhile has lost its segments; writing would bring them back.

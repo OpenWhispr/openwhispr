@@ -2642,6 +2642,7 @@ if (gotSingleInstanceLock) {
         new Promise((resolve) => setTimeout(resolve, 1500)),
       ]),
     ]).finally(() => {
+      ipcHandlers?.cleanupActiveDiarizationSpoolsSync?.();
       ipcHandlers?._noteFilesSync?.flushSync();
       app.exit(0);
     });
@@ -2649,6 +2650,7 @@ if (gotSingleInstanceLock) {
 }
 
 function performSyncTeardown() {
+  ipcHandlers?.cleanupActiveDiarizationSpoolsSync?.();
   ipcHandlers?._noteFilesSync?.flushSync();
   registryLoader?.stop();
   disposeRegistryIpc?.();
