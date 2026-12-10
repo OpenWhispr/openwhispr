@@ -4724,6 +4724,7 @@
       "waitingForSpeakersBeforeSummary": "正在等待發言者辨識完成後產生摘要…",
       "generateNow": "立即產生",
       "summaryOutOfSyncBanner": "發言者名稱已更新",
+      "summaryUpdated": "摘要已使用新的發言者名稱更新",
       "updateSummaryAction": "更新摘要",
       "regenerateSummaryAction": "重新產生"
     },

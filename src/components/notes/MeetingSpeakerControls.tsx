@@ -378,7 +378,7 @@ export function SpeakerPicker({
                   {mergeTargets.map((target) => (
                     <button
                       type="button"
-                      key={target.speakerId}
+                      key={`${target.speakerId}:${target.displayName}`}
                       onClick={() => onMergeWith(target)}
                       className="flex items-center gap-2 w-full px-2 py-1 rounded-md text-xs text-primary/80 hover:bg-text-primary/5 active:bg-text-primary/10 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
                     >

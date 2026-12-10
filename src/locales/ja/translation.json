@@ -4652,6 +4652,7 @@
       "waitingForSpeakersBeforeSummary": "要約を生成する前に話者の識別完了を待っています…",
       "generateNow": "今すぐ生成",
       "summaryOutOfSyncBanner": "話者名が更新されました",
+      "summaryUpdated": "新しい話者名で要約を更新しました",
       "updateSummaryAction": "要約を更新",
       "regenerateSummaryAction": "再生成"
     },

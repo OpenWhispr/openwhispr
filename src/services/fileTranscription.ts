@@ -396,7 +396,7 @@ export async function transcribeFileWithSpeakers(
   }
 
   try {
-    if (result.segments?.length) {
+    if ((result.provider === "sarvam" || cfg.isOpenWhisprCloud) && result.segments?.length) {
       const segments = assignSpeakers(result.segments, diar.segments, true);
       return {
         ...result,

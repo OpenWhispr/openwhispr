@@ -1,6 +1,7 @@
 const WebSocket = require("ws");
 const OpenAIRealtimeStreaming = require("./openaiRealtimeStreaming");
 const { createTinfoilRealtimeSocket } = require("./tinfoilSecureClient");
+const { computeChunkStats } = require("./meetingMicGate");
 const debugLogger = require("./debugLogger");
 
 const { hasAudiblePcm } = OpenAIRealtimeStreaming;
@@ -20,22 +21,8 @@ const isEmptyBufferError = (error) =>
   (error?.message || "").includes("commit_empty");
 
 const hasSpeechEnergy = (pcmBuffer) => {
-  if (!pcmBuffer?.length) return false;
-  const samples = new Int16Array(
-    pcmBuffer.buffer,
-    pcmBuffer.byteOffset,
-    Math.floor(pcmBuffer.byteLength / 2)
-  );
-  let sumSquares = 0;
-  let peak = 0;
-  for (let index = 0; index < samples.length; index += 1) {
-    const sample = samples[index] / 0x7fff;
-    sumSquares += sample * sample;
-    peak = Math.max(peak, Math.abs(sample));
-  }
-  return (
-    Math.sqrt(sumSquares / samples.length) >= SPEECH_RMS_THRESHOLD && peak >= SPEECH_PEAK_THRESHOLD
-  );
+  const { rms, peak, sampleCount } = computeChunkStats(pcmBuffer);
+  return sampleCount > 0 && rms >= SPEECH_RMS_THRESHOLD && peak >= SPEECH_PEAK_THRESHOLD;
 };
 
 class TinfoilRealtimeStreaming extends OpenAIRealtimeStreaming {

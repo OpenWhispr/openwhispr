@@ -79,7 +79,10 @@ async function mountVoiceProfiles(t, electronAPI) {
 }
 
 function setInputValue(input, value) {
-  const setter = Object.getOwnPropertyDescriptor(happyWindow.HTMLInputElement.prototype, "value").set;
+  const setter = Object.getOwnPropertyDescriptor(
+    happyWindow.HTMLInputElement.prototype,
+    "value"
+  ).set;
   setter.call(input, value);
   input.dispatchEvent(new happyWindow.Event("input", { bubbles: true }));
 }
@@ -256,7 +259,9 @@ test("VoiceProfilesSection warns on email collision during edit and requires exp
 
   // Pressing Enter must NOT silently merge when an email collision is active.
   await act(() =>
-    emailInput.dispatchEvent(new happyWindow.KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    emailInput.dispatchEvent(
+      new happyWindow.KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+    )
   );
   assert.equal(renamed.length, 0);
 

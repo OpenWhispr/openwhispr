@@ -11801,10 +11801,12 @@ class IPCHandlers {
       timestamp,
       micSuppression = null,
       timestampIsSpeechStart = true,
-      endTimestamp = null
+      endTimestamp = null,
+      rawText = null
     ) => {
       const segment = {
         text,
+        ...(rawText && rawText !== text ? { rawText } : {}),
         source,
         timestamp,
         ...(timestampIsSpeechStart === false ? { timestampIsSpeechStart: false } : {}),
@@ -11924,6 +11926,7 @@ class IPCHandlers {
 
     const sendMeetingFinalSegment = ({
       text,
+      rawText = null,
       source,
       timestamp,
       timestampIsSpeechStart = true,
@@ -11942,7 +11945,8 @@ class IPCHandlers {
         timestamp,
         micSuppression,
         timestampIsSpeechStart,
-        endTimestamp
+        endTimestamp,
+        rawText
       );
 
       if (send) {
@@ -12043,6 +12047,7 @@ class IPCHandlers {
 
     const queuePendingMicFinal = ({
       text,
+      rawText = null,
       timestamp,
       endTimestamp = null,
       micSuppression,
@@ -12051,6 +12056,7 @@ class IPCHandlers {
     }) => {
       meetingPendingMicFinals.push({
         text,
+        ...(rawText && rawText !== text ? { rawText } : {}),
         timestamp,
         endTimestamp,
         micSuppression,
@@ -12155,14 +12161,19 @@ class IPCHandlers {
       streaming.onFinalTranscript = (text, timestamp, endTimestamp = null, finalOptions = null) => {
         const segments = streaming.completedSegments;
         const rawSegment = segments.length > 0 ? segments[segments.length - 1] : text;
-        const filterDecision = meetingHallucinationGuard.evaluateFinal(rawSegment, {
-          source,
-          startMs: timestamp,
-          endMs: endTimestamp,
-          avgLogprob: finalOptions?.avgLogprob,
-          languages: fragmentFilterLanguages(meetingConnectionOptions),
-          dictionaryTerms: meetingConnectionOptions?.keyterms,
-        });
+        const activeGuard =
+          this?._meetingHallucinationGuard ??
+          (typeof meetingHallucinationGuard !== "undefined" ? meetingHallucinationGuard : null);
+        const filterDecision = activeGuard
+          ? activeGuard.evaluateFinal(rawSegment, {
+              source,
+              startMs: timestamp,
+              endMs: endTimestamp,
+              avgLogprob: finalOptions?.avgLogprob,
+              languages: fragmentFilterLanguages(meetingConnectionOptions),
+              dictionaryTerms: meetingConnectionOptions?.keyterms,
+            })
+          : { action: "keep", text: rawSegment };
         if (filterDecision.action === "drop") {
           debugLogger.debug("Dropping hallucinated meeting fragment", {
             source,
@@ -12177,8 +12188,12 @@ class IPCHandlers {
           if (source === "mic") {
             for (let i = meetingPendingMicFinals.length - 1; i >= 0; i--) {
               const entry = meetingPendingMicFinals[i];
-              if (entry.timestamp === timestamp && entry.text === replaceText) {
+              if (
+                entry.timestamp === timestamp &&
+                (entry.text === replaceText || entry.rawText === replaceText)
+              ) {
                 entry.text = latestSegment;
+                entry.rawText = rawSegment;
                 if (endTimestamp !== null) entry.endTimestamp = endTimestamp;
                 return;
               }
@@ -12186,7 +12201,12 @@ class IPCHandlers {
           }
           for (let i = meetingDiarizationSegments.length - 1; i >= 0; i--) {
             const seg = meetingDiarizationSegments[i];
-            if (seg.source === source && seg.timestamp === timestamp && seg.text === replaceText) {
+            if (
+              seg.source === source &&
+              seg.timestamp === timestamp &&
+              (seg.text === replaceText || seg.rawText === replaceText)
+            ) {
+              const displayedPreviousText = seg.text;
               if (
                 source === "mic" &&
                 shouldSkipDuplicateMicSegment(latestSegment, timestamp, {
@@ -12199,7 +12219,7 @@ class IPCHandlers {
                 meetingDiarizationSegments.splice(i, 1);
                 meetingRetractedMicSegments.push(seg);
                 send("meeting-transcription-segment", {
-                  text: replaceText,
+                  text: displayedPreviousText,
                   source: "mic",
                   type: "retract",
                   timestamp,
@@ -12207,6 +12227,7 @@ class IPCHandlers {
                 return;
               }
               seg.text = latestSegment;
+              seg.rawText = rawSegment;
               if (endTimestamp !== null) seg.endTimestamp = endTimestamp;
               send("meeting-transcription-segment", {
                 text: latestSegment,
@@ -12214,7 +12235,7 @@ class IPCHandlers {
                 type: "final",
                 timestamp,
                 ...(endTimestamp !== null ? { endTimestamp } : {}),
-                replaceText,
+                replaceText: displayedPreviousText,
               });
               if (source === "system") {
                 removePendingMicFinalsFor(latestSegment, timestamp);
@@ -12301,6 +12322,7 @@ class IPCHandlers {
           send("meeting-transcription-segment", { text: "", source, type: "partial" });
           queuePendingMicFinal({
             text: latestSegment,
+            rawText: rawSegment,
             timestamp,
             endTimestamp,
             micSuppression,
@@ -12308,6 +12330,7 @@ class IPCHandlers {
             emit: (entry) =>
               sendMeetingFinalSegment({
                 text: entry.text,
+                rawText: entry.rawText ?? null,
                 source,
                 timestamp: entry.timestamp,
                 endTimestamp: entry.endTimestamp ?? null,
@@ -12321,6 +12344,7 @@ class IPCHandlers {
 
         sendMeetingFinalSegment({
           text: latestSegment,
+          rawText: rawSegment,
           source,
           timestamp,
           endTimestamp,
@@ -12426,17 +12450,6 @@ class IPCHandlers {
       });
       return replayed;
     };
-
-    const openaiMeetingConnectExtras = (options) =>
-      options?.provider === "openai-realtime"
-        ? {
-            includeLogprobs: true,
-            enableContextPruning: true,
-            ...(Array.isArray(options.keyterms) && options.keyterms.length > 0
-              ? { prompt: options.keyterms.slice(0, 100).join(", ").slice(0, 2000) }
-              : {}),
-          }
-        : {};
 
     // Labels the socket for field logs and, for system, swaps in the more
     // sensitive threshold (see MEETING_SYSTEM_VAD_THRESHOLD).
@@ -12622,7 +12635,14 @@ class IPCHandlers {
             sampleRate: MEETING_STREAM_SAMPLE_RATE,
             inputSampleRate: MEETING_STREAM_SAMPLE_RATE,
             meetingMode: true,
-            ...openaiMeetingConnectExtras(options),
+            includeLogprobs: options.provider === "openai-realtime",
+            enableContextPruning: options.provider === "openai-realtime",
+            prompt:
+              options.provider === "openai-realtime" &&
+              Array.isArray(options.keyterms) &&
+              options.keyterms.length > 0
+                ? options.keyterms.slice(0, 100).join(", ").slice(0, 2000)
+                : undefined,
             ...(await retryOnSyncedGeneration(() =>
               enterpriseMeetingConnectOptions(tokenEvent, options)
             )),
@@ -13065,7 +13085,14 @@ class IPCHandlers {
         sampleRate: MEETING_STREAM_SAMPLE_RATE,
         inputSampleRate: MEETING_STREAM_SAMPLE_RATE,
         meetingMode: true,
-        ...openaiMeetingConnectExtras(options),
+        includeLogprobs: options.provider === "openai-realtime",
+        enableContextPruning: options.provider === "openai-realtime",
+        prompt:
+          options.provider === "openai-realtime" &&
+          Array.isArray(options.keyterms) &&
+          options.keyterms.length > 0
+            ? options.keyterms.slice(0, 100).join(", ").slice(0, 2000)
+            : undefined,
         ...(await enterpriseMeetingConnectOptions(event, options)),
       };
       const { mode: systemAudioMode } = await getMeetingSystemAudioPlan();
@@ -13254,7 +13281,7 @@ class IPCHandlers {
     let meetingStartedAt = null;
     let meetingSendCounts = { mic: 0, system: 0 };
     const meetingEchoLeakDetector = new MeetingEchoLeakDetector();
-    const meetingHallucinationGuard = createMeetingHallucinationGuard();
+    this._meetingHallucinationGuard = createMeetingHallucinationGuard();
     let meetingReconnectPromise = null;
     let cancelMeetingReconnect = null;
     const drainingMeetingStreams = new Map();
@@ -13379,6 +13406,7 @@ class IPCHandlers {
       if (!isOneOnOneSession() || meetingOneOnOneProfileBound || !speakerId) return;
       if (!resolveDiarizationEnabled()) return;
       if (!identification?.finalized) return;
+      if (liveSpeakerIdentifier.maxSpeakers <= 1) return;
       if (liveSpeakerIdentifier.getConfirmedSpeakerCount() !== 1) return;
       const attendeeEmail = (meetingOneOnOneAttendee.email || "").toLowerCase().trim();
       if (
@@ -13436,6 +13464,17 @@ class IPCHandlers {
         // Local STT timestamps each batch with wall time, not a sample cursor.
         // Large synthetic gaps would dilute speech and inflate the next batch.
         if (synthetic) return;
+        if (buffer.length >= 2 && this._meetingHallucinationGuard) {
+          const { rms, peak } = computeChunkStats(buffer);
+          const at = capturedAt ?? receivedAt ?? Date.now();
+          this._meetingHallucinationGuard.recordAudioActivity(
+            source,
+            at,
+            at + buffer.length / MEETING_PCM_BYTES_PER_MS,
+            rms,
+            peak
+          );
+        }
         meetingLocalBuffers[source].push(localBufferEntry(buffer, { capturedAt, receivedAt }));
         return;
       }
@@ -13453,7 +13492,6 @@ class IPCHandlers {
         const { rms, peak, sampleCount } = computeChunkStats(buffer);
         const at = capturedAt ?? Date.now();
         const chunkMs = buffer.length / MEETING_PCM_BYTES_PER_MS;
-        meetingHallucinationGuard.recordAudioActivity("mic", at, at + chunkMs, rms, peak);
         // Evaluated eagerly (as before) because the stats log reports it.
         const systemSpeaking = meetingEchoLeakDetector.isSystemSpeaking(
           at - MEETING_MIC_BLEED_LOOKBACK_MS,
@@ -13471,6 +13509,13 @@ class IPCHandlers {
         if (verdict.action === "zero") {
           outbound = Buffer.alloc(buffer.length);
         }
+        this._meetingHallucinationGuard?.recordAudioActivity(
+          "mic",
+          at,
+          at + chunkMs,
+          outbound === buffer ? rms : 0,
+          outbound === buffer ? peak : 0
+        );
         if (
           meetingMicStatsLogCount < MEETING_MIC_STATS_LOG_LIMIT &&
           (systemSpeaking || rms > 0.02)
@@ -13485,9 +13530,6 @@ class IPCHandlers {
         }
       } else if (source === "system" && buffer.length >= 2 && !synthetic) {
         const { rms, peak } = computeChunkStats(buffer);
-        const at = capturedAt ?? Date.now();
-        const chunkMs = buffer.length / MEETING_PCM_BYTES_PER_MS;
-        meetingHallucinationGuard.recordAudioActivity("system", at, at + chunkMs, rms, peak);
         // System chunks stream verbatim (no gate), so a periodic level readout
         // is the only way field logs can tell real audio from capture silence.
         const chunkCount = meetingSendCounts.system + 1;
@@ -13498,6 +13540,14 @@ class IPCHandlers {
             chunkCount,
           });
         }
+        const at = capturedAt ?? Date.now();
+        this._meetingHallucinationGuard?.recordAudioActivity(
+          "system",
+          at,
+          at + buffer.length / MEETING_PCM_BYTES_PER_MS,
+          rms,
+          peak
+        );
       }
 
       if (capturedAt === null && meetingConnectionOptions?.provider === "sarvam-realtime") {
@@ -13950,13 +14000,19 @@ class IPCHandlers {
         if (selfHosted) selfHosted.reportedCode = null;
 
         if (result?.success && result.text?.trim()) {
-          const localDecision = meetingHallucinationGuard.evaluateFinal(result.text.trim(), {
-            source,
-            startMs: chunk.startAt,
-            endMs: chunk.endAt,
-            languages: fragmentFilterLanguages(meetingConnectionOptions),
-            dictionaryTerms: meetingConnectionOptions?.keyterms,
-          });
+          const rawLocalText = result.text.trim();
+          const activeLocalGuard =
+            this?._meetingHallucinationGuard ??
+            (typeof meetingHallucinationGuard !== "undefined" ? meetingHallucinationGuard : null);
+          const localDecision = activeLocalGuard
+            ? activeLocalGuard.evaluateFinal(rawLocalText, {
+                source,
+                startMs: chunk.startAt,
+                endMs: chunk.endAt,
+                languages: fragmentFilterLanguages(meetingConnectionOptions),
+                dictionaryTerms: meetingConnectionOptions?.keyterms,
+              })
+            : { action: "keep", text: rawLocalText };
           if (localDecision.action === "drop") {
             debugLogger.debug("Dropping hallucinated local meeting fragment", {
               source,
@@ -14291,17 +14347,11 @@ class IPCHandlers {
         const pcm = Buffer.concat(dictationPreviewBuffer);
         dictationPreviewBuffer = [];
 
-        const samples = new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length / 2);
-        let sumSq = 0;
-        for (let i = 0; i < samples.length; i++) {
-          const n = samples[i] / 0x7fff;
-          sumSq += n * n;
-        }
-        const rms = Math.sqrt(sumSq / samples.length);
+        const { rms, sampleCount } = computeChunkStats(pcm);
         debugLogger.debug("Dictation preview chunk", {
           pcmBytes: pcm.length,
           rms: rms.toFixed(6),
-          samples: samples.length,
+          samples: sampleCount,
         });
         if (rms < 0.002) return;
 
@@ -14386,7 +14436,7 @@ class IPCHandlers {
       resetPendingMicFinals();
       meetingAecEnabled = false;
       meetingEchoLeakDetector.reset();
-      meetingHallucinationGuard.reset();
+      this._meetingHallucinationGuard?.reset();
       meetingReconnectPromise = null;
       meetingFatalErrorSent = false;
       meetingReconnectCount = 0;
@@ -15073,7 +15123,7 @@ class IPCHandlers {
         const requestedConnectionKey = getMeetingConnectionKey(options);
         assertMeetingCredential(options, startingKey);
         meetingEchoLeakDetector.reset();
-        meetingHallucinationGuard.reset({
+        this._meetingHallucinationGuard?.reset({
           languages: fragmentFilterLanguages(options),
           dictionaryTerms: options.keyterms,
         });
@@ -17283,12 +17333,16 @@ class IPCHandlers {
             source: purpose === "dictation" ? "dictation" : "file_upload",
             ...(purpose === "dictation"
               ? fourierDictationFields(opts.fourierAccount, opts.language, authHeader, event)
-              : {
-                  ...(opts.language && opts.language !== "auto" ? { language: opts.language } : {}),
-                  ...(typeof opts.prompt === "string" && opts.prompt.trim()
-                    ? { prompt: opts.prompt.trim() }
-                    : {}),
-                }),
+              : opts.purpose !== "dictation"
+                ? {
+                    ...(opts.language && opts.language !== "auto"
+                      ? { language: opts.language }
+                      : {}),
+                    ...(typeof opts.prompt === "string" && opts.prompt.trim()
+                      ? { prompt: opts.prompt.trim() }
+                      : {}),
+                  }
+                : {}),
             clientType: "desktop",
             appVersion: app.getVersion(),
             clientVersion: app.getVersion(),
@@ -20101,9 +20155,19 @@ class IPCHandlers {
       }
     });
 
+    const broadcastUpdatedProfileNotes = () => {
+      const updatedIds = this.databaseManager._lastUpdatedProfileNoteIds || [];
+      this.databaseManager._lastUpdatedProfileNoteIds = [];
+      for (const noteId of updatedIds) {
+        const updated = this.databaseManager.getNote?.(noteId);
+        if (updated) broadcastToWindows("note-updated", updated);
+      }
+    };
+
     ipcMain.handle("rename-speaker-profile", async (_event, profileId, displayName, email) => {
       try {
         const profile = this.databaseManager.renameSpeakerProfile(profileId, displayName, email);
+        broadcastUpdatedProfileNotes();
         if (email !== undefined) {
           this._retroactiveMapping(profile);
         }
@@ -20120,6 +20184,7 @@ class IPCHandlers {
           targetProfileId,
           sourceProfileId
         );
+        broadcastUpdatedProfileNotes();
         this._retroactiveMapping(profile);
         return { success: true, profile: serializeSpeakerProfile(profile) };
       } catch (error) {
@@ -20152,6 +20217,7 @@ class IPCHandlers {
         const noteIds = this.databaseManager.getNotesWithUnmappedSpeakers();
 
         for (const noteId of noteIds) {
+          const noteProfileVoices = this._speakerProfileVoices(noteId, profileVoices);
           const embeddings = this.databaseManager.getNoteSpeakerEmbeddings(noteId);
           const existing = this.databaseManager.getSpeakerMappings(noteId);
           const mappedSpeakers = new Set(existing.map((m) => m.speaker_id));
@@ -20165,7 +20231,7 @@ class IPCHandlers {
             );
             // The speaker is this profile's person only if no other profile is
             // as close a match.
-            const match = matchVoiceToProfile(speakerEmb, profileVoices, similarity);
+            const match = matchVoiceToProfile(speakerEmb, noteProfileVoices, similarity);
 
             if (match?.confirmed && match.profile.id === profile.id) {
               this.databaseManager.setSpeakerMapping(
@@ -20213,15 +20279,37 @@ class IPCHandlers {
   }
 
   // Stored profiles in the current embedding version, each with its voice.
-  _speakerProfileVoices() {
-    return this.databaseManager.getSpeakerProfiles(true).map((profile) => ({
-      profile,
-      voice: new Float32Array(
-        profile.embedding.buffer,
-        profile.embedding.byteOffset,
-        profile.embedding.byteLength / 4
-      ),
-    }));
+  // When scoped to a note with calendar attendee emails, non-attendee profiles
+  // require strictMatch thresholds so unrelated contacts don't false-match.
+  _speakerProfileVoices(noteId = null, baseVoices = null) {
+    const voices =
+      baseVoices ||
+      this.databaseManager.getSpeakerProfiles(true).map((profile) => ({
+        profile,
+        voice: new Float32Array(
+          profile.embedding.buffer,
+          profile.embedding.byteOffset,
+          profile.embedding.byteLength / 4
+        ),
+      }));
+    if (noteId == null) return voices;
+    let attendeeEmails = null;
+    try {
+      const note = this.databaseManager.getNote?.(noteId);
+      if (note?.participants) {
+        const parsed =
+          typeof note.participants === "string" ? JSON.parse(note.participants) : note.participants;
+        if (Array.isArray(parsed)) {
+          const emails = parsed.map((p) => (p?.email || "").toLowerCase().trim()).filter(Boolean);
+          if (emails.length > 0) attendeeEmails = new Set(emails);
+        }
+      }
+    } catch (_) {}
+    if (!attendeeEmails) return voices;
+    return voices.map((entry) => {
+      const email = (entry.profile?.email || "").toLowerCase().trim();
+      return email && attendeeEmails.has(email) ? entry : { ...entry, strictMatch: true };
+    });
   }
 
   _tryAutoLabelOneOnOne(noteId) {
@@ -20549,8 +20637,9 @@ class IPCHandlers {
       0;
     const isEpochMs = startMs > 1e9;
     const toSeconds = (value) => (isEpochMs ? (value - startMs) / 1000 : value);
-    const normalized = transcriptSegments.map((seg) => ({
+    const normalized = transcriptSegments.map((seg, index) => ({
       ...seg,
+      id: seg.id || `segment-${index}`,
       timestamp: seg.timestamp != null ? toSeconds(seg.timestamp) : undefined,
       ...(seg.endTimestamp != null ? { endTimestamp: toSeconds(seg.endTimestamp) } : {}),
     }));
@@ -20774,7 +20863,7 @@ class IPCHandlers {
 
         if (speakerEmbeddingsMap) {
           try {
-            const profileVoices = this._speakerProfileVoices();
+            const profileVoices = this._speakerProfileVoices(noteId);
 
             for (const [mappedId, embArr] of Object.entries(speakerEmbeddingsMap)) {
               const alreadyMapped = enrichedSegments.some(

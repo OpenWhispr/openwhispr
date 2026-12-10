@@ -5308,6 +5308,7 @@
       "waitingForSpeakersBeforeSummary": "Warte auf Sprecherlabels vor der Zusammenfassung…",
       "generateNow": "Jetzt erstellen",
       "summaryOutOfSyncBanner": "Sprechernamen aktualisiert",
+      "summaryUpdated": "Zusammenfassung mit neuen Sprechernamen aktualisiert",
       "updateSummaryAction": "Zusammenfassung aktualisieren",
       "regenerateSummaryAction": "Neu erstellen"
     },

@@ -806,7 +806,12 @@ export default function NoteEditor({
   );
 
   const recordSummarySpeakerRename = useCallback(
-    (previousLabel: string | undefined, nextLabel: string, email?: string | null) => {
+    (
+      previousLabel: string | undefined,
+      nextLabel: string,
+      email?: string | null,
+      speakerKey?: string
+    ) => {
       if (!canEditNote || !enhancement?.content || !previousLabel) return;
       const trimmedPrev = previousLabel.trim();
       const trimmedNext = nextLabel.trim();
@@ -822,7 +827,7 @@ export default function NoteEditor({
           return prev.noteId === note.id ? prev : { noteId: note.id, renames: [] };
         return {
           noteId: note.id,
-          renames: queueSpeakerRename(base, trimmedPrev, trimmedNext, email),
+          renames: queueSpeakerRename(base, trimmedPrev, trimmedNext, email, speakerKey),
         };
       });
     },
@@ -923,7 +928,7 @@ export default function NoteEditor({
         );
       }
 
-      recordSummarySpeakerRename(previousLabel, displayName, email);
+      recordSummarySpeakerRename(previousLabel, displayName, email, speakerId);
 
       if (isLiveTranscript) {
         refreshSpeakerProfiles();
@@ -1075,19 +1080,48 @@ export default function NoteEditor({
           email,
           profileId
         );
-        recordSummarySpeakerRename(previousLabel, displayName, email);
+        recordSummarySpeakerRename(previousLabel, displayName, email, speakerId);
       }
 
-      const nextSegments = displaySegments.map((segment) =>
-        targetSegmentIds.has(segment.id)
-          ? lockTranscriptSpeaker(segment, {
-              speakerName: displayName,
-              speakerIsPlaceholder: false,
-              suggestedName: undefined,
-              suggestedProfileId: undefined,
-            })
-          : segment
-      );
+      const fullySelectedSet = new Set(fullySelectedClusters);
+      const isAssigningSelf = isYouSpeakerName(displayName, t("notes.speaker.you"));
+      const existingMatchingClusterId = isAssigningSelf
+        ? "you"
+        : (Object.entries(speakerMappings).find(
+            ([id, mappedName]) =>
+              id !== "you" && mappedName.trim().toLowerCase() === displayName.trim().toLowerCase()
+          )?.[0] ??
+          displaySegments.find(
+            (s) =>
+              s.speaker &&
+              s.speaker !== "you" &&
+              s.speakerName?.trim().toLowerCase() === displayName.trim().toLowerCase()
+          )?.speaker);
+      let mintedOverrideId: string | null = null;
+      const resolveOverrideSpeakerId = () => {
+        if (existingMatchingClusterId) return existingMatchingClusterId;
+        if (!mintedOverrideId) {
+          const suffix =
+            typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+              ? crypto.randomUUID().slice(0, 8)
+              : `${Date.now()}`;
+          mintedOverrideId = `override_${suffix}`;
+        }
+        return mintedOverrideId;
+      };
+
+      const nextSegments = displaySegments.map((segment) => {
+        if (!targetSegmentIds.has(segment.id)) return segment;
+        const keepClusterId = segment.speaker && fullySelectedSet.has(segment.speaker);
+        const nextSpeakerId = keepClusterId ? segment.speaker : resolveOverrideSpeakerId();
+        return lockTranscriptSpeaker(segment, {
+          speaker: nextSpeakerId,
+          speakerName: displayName,
+          speakerIsPlaceholder: false,
+          suggestedName: undefined,
+          suggestedProfileId: undefined,
+        });
+      });
       await persistDisplaySegments(nextSegments);
       if (fullySelectedClusters.length > 0) {
         refreshSpeakerProfiles();
@@ -1102,6 +1136,7 @@ export default function NoteEditor({
       recordedByUser,
       refreshSpeakerProfiles,
       resolveCurrentClusterLabel,
+      speakerMappings,
       t,
       user,
     ]
@@ -1125,7 +1160,7 @@ export default function NoteEditor({
       if (entry.segmentIds.length === 0) return;
       const targetIds = new Set(entry.segmentIds);
       await assignSegmentsSpeaker(targetIds, displayName, email, profileId);
-      recordSummarySpeakerRename(entry.displayName, displayName, email);
+      recordSummarySpeakerRename(entry.displayName, displayName, email, entry.key);
     },
     [assignSegmentsSpeaker, handleMapSpeaker, isLiveTranscript, recordSummarySpeakerRename]
   );
@@ -2040,7 +2075,7 @@ export default function NoteEditor({
                 ) : (
                   <>
                     <p role="status" className="text-[11px] text-primary/75 flex-1 truncate">
-                      {t("notes.speaker.updateSummaryAction")}
+                      {t("notes.speaker.summaryUpdated")}
                     </p>
                     <button
                       type="button"

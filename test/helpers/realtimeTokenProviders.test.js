@@ -317,11 +317,22 @@ test("wire bodies identify dictation and meetings explicitly, including single-s
       { path: "/api/openai-realtime-token", body: { streams: 1, purpose: "dictation" } },
       {
         path: "/api/openai-realtime-token",
-        body: { model: "gpt-4o-mini-transcribe", language: "en", streams: 2, purpose: "meeting" },
+        body: {
+          model: "gpt-4o-mini-transcribe",
+          language: "en",
+          streams: 2,
+          purpose: "meeting",
+          includeLogprobs: true,
+        },
       },
       {
         path: "/api/openai-realtime-token",
-        body: { model: "gpt-4o-mini-transcribe", streams: 1, purpose: "meeting" },
+        body: {
+          model: "gpt-4o-mini-transcribe",
+          streams: 1,
+          purpose: "meeting",
+          includeLogprobs: true,
+        },
       },
       { path: "/api/gemini-live-token", body: { purpose: "dictation" } },
     ]

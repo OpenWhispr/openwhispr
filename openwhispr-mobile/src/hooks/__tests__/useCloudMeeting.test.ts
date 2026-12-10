@@ -786,4 +786,34 @@ describe('useCloudMeeting', () => {
     });
     expect((value as unknown as CloudMeetingResult).recordingUri).toBeNull();
   });
+
+  it('stop() excludes utterances dropped by hallucinationGuard and retains clean ones', async () => {
+    const { result } = setup();
+    await goLive();
+    const fake = latest();
+
+    act(() => {
+      fake.deliver('Actual meeting decision.');
+      // Stock hallucination boilerplate during silence: dropped by hallucinationGuard.
+      fake.deliver('Thank you for watching!');
+    });
+    expect(result.current.utterances.map((u) => u.text)).toEqual(['Actual meeting decision.']);
+
+    let stopped: Promise<CloudMeetingResult> = Promise.resolve({
+      utterances: [],
+      droppedWindows: [],
+      recordingUri: null,
+    });
+    act(() => {
+      stopped = result.current.stop();
+    });
+    let value: CloudMeetingResult | null = null;
+    await act(async () => {
+      fake.drain.resolve();
+      value = await stopped;
+    });
+    expect((value as unknown as CloudMeetingResult).utterances.map((u) => u.text)).toEqual([
+      'Actual meeting decision.',
+    ]);
+  });
 });

@@ -262,7 +262,7 @@ class SpeakerEmbeddings {
         break;
       }
 
-      offset += 8 + chunkSize;
+      offset += 8 + chunkSize + (chunkSize & 1);
     }
 
     return { sampleRate, dataOffset };

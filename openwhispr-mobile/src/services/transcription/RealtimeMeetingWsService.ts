@@ -55,6 +55,9 @@ import {
 export type { RealtimeCallbacks, RealtimeSession, RealtimeUtterance } from './realtimeEvents';
 
 const OPENAI_REALTIME_WS_URL = 'wss://api.openai.com/v1/realtime?intent=transcription';
+const GEMINI_GATEWAY_SUBPROTOCOL = 'openwhispr.gemini.v1';
+const GEMINI_DEFAULT_MODEL = 'gemini-3.5-transcribe-live';
+const GEMINI_SAMPLE_RATE = 16000;
 // bufferedAmount is undefined on RN, so batching sends at this cadence is the only
 // backpressure control available.
 const FLUSH_INTERVAL_MS = 150;
@@ -97,6 +100,58 @@ function hasAudiblePcm(pcmBuffer: Buffer): boolean {
   return computePcmStats(pcmBuffer).audible;
 }
 
+interface ResampleTo16kState {
+  remainder: Buffer;
+  prevSample: number | null;
+}
+
+function clampPcm16(value: number): number {
+  return Math.max(-32768, Math.min(32767, Math.round(value)));
+}
+
+function resamplePcm16To16k(
+  pcmBuffer: Buffer,
+  inputSampleRate: number,
+  state: ResampleTo16kState,
+): Buffer {
+  if (inputSampleRate === GEMINI_SAMPLE_RATE || pcmBuffer.length === 0) {
+    return pcmBuffer;
+  }
+  const combined =
+    state.remainder.length > 0 ? Buffer.concat([state.remainder, pcmBuffer]) : pcmBuffer;
+  if (inputSampleRate === 24000) {
+    // 24 kHz -> 16 kHz is an exact 3:2 ratio (6 input bytes -> 4 output bytes).
+    const usableBytes = combined.length - (combined.length % 6);
+    state.remainder = Buffer.from(combined.subarray(usableBytes));
+    if (usableBytes === 0) return Buffer.alloc(0);
+    const groupCount = usableBytes / 6;
+    const out = Buffer.allocUnsafe(groupCount * 4);
+    for (let g = 0; g < groupCount; g++) {
+      const inPos = g * 6;
+      const s0 = combined.readInt16LE(inPos);
+      const s1 = combined.readInt16LE(inPos + 2);
+      const s2 = combined.readInt16LE(inPos + 4);
+      const outPos = g * 4;
+      out.writeInt16LE(s0, outPos);
+      out.writeInt16LE(clampPcm16((s0 + 2 * s1 + s2) / 4), outPos + 2);
+      state.prevSample = s2;
+    }
+    return out;
+  }
+  const usableBytes = combined.length - (combined.length % 2);
+  state.remainder = Buffer.from(combined.subarray(usableBytes));
+  const inSamples = usableBytes / 2;
+  if (inSamples === 0) return Buffer.alloc(0);
+  const outSamples = Math.max(1, Math.round((inSamples * GEMINI_SAMPLE_RATE) / inputSampleRate));
+  const out = Buffer.allocUnsafe(outSamples * 2);
+  const ratio = inputSampleRate / GEMINI_SAMPLE_RATE;
+  for (let i = 0; i < outSamples; i++) {
+    const srcIdx = Math.min(inSamples - 1, Math.floor(i * ratio));
+    out.writeInt16LE(combined.readInt16LE(srcIdx * 2), i * 2);
+  }
+  return out;
+}
+
 // The shared API strategy treats every 4xx as final. A 408 is the token endpoint timing
 // out, which a retry can fix; a 429 stays final (here it means the plan's word limit).
 const apiRetryStrategy = createApiRetryStrategy();
@@ -110,6 +165,24 @@ interface TokenResponse {
   clientSecret: string;
   model: string;
 }
+
+interface GeminiTokenResponse {
+  gatewayUrl?: string;
+  gatewayToken?: string;
+  model?: string;
+}
+
+interface NoteRecordingConfigResponse {
+  providers?: Array<{
+    id: string;
+    default?: boolean;
+    models?: Array<{ id: string; default?: boolean }>;
+  }>;
+}
+
+type LegCredentials =
+  | { transport: 'openai'; clientSecret: string }
+  | { transport: 'gemini'; gatewayUrl: string; gatewayToken: string; model: string };
 
 /** Minimal WebSocket surface the leg-swap plumbing depends on (injectable for tests). */
 export interface WebSocketLike {
@@ -133,6 +206,7 @@ export async function startRealtimeMeetingWs(
   opts: {
     language?: string;
     model?: string;
+    provider?: 'auto' | 'gemini' | 'openai-realtime';
     sampleRate?: number;
     recordingUri?: string;
     keyterms?: string[];
@@ -142,29 +216,110 @@ export async function startRealtimeMeetingWs(
 ): Promise<RealtimeSession> {
   const sampleRate = opts.sampleRate ?? DEFAULT_SAMPLE_RATE;
   const wsFactory = deps.wsFactory ?? defaultWsFactory;
+  let effectiveKeyterms = opts.keyterms;
+  if (effectiveKeyterms === undefined) {
+    try {
+      const { buildEffectiveDictionaryWords } =
+        require('@/lib/dictationHints') as typeof import('@/lib/dictationHints');
+      effectiveKeyterms = buildEffectiveDictionaryWords();
+    } catch {
+      effectiveKeyterms = undefined;
+    }
+  }
+  const meetingSessionId = `mobile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  let geminiFallbackActive = opts.provider === 'openai-realtime';
+  let resolvedConfig: { useGemini: boolean; model?: string } | null =
+    opts.provider === 'gemini'
+      ? { useGemini: true, model: opts.model || GEMINI_DEFAULT_MODEL }
+      : opts.provider === 'openai-realtime'
+        ? { useGemini: false }
+        : null;
 
   const tokenBody = (): Record<string, unknown> => ({
     purpose: 'meeting',
     streams: 1,
     includeLogprobs: true,
-    ...(opts.model ? { model: opts.model } : {}),
+    ...(opts.model && opts.provider !== 'gemini' ? { model: opts.model } : {}),
     ...(opts.language ? { language: opts.language } : {}),
-    ...(Array.isArray(opts.keyterms) && opts.keyterms.length > 0
-      ? { keyterms: opts.keyterms.slice(0, 100) }
+    ...(Array.isArray(effectiveKeyterms) && effectiveKeyterms.length > 0
+      ? { keyterms: effectiveKeyterms.slice(0, 100) }
       : {}),
   });
 
-  const fetchClientSecret = async (): Promise<string> => {
+  const fetchOpenAiCredentials = async (): Promise<LegCredentials> => {
     try {
       const { clientSecret } = await api.post<TokenResponse>(
         '/api/openai-realtime-token',
         tokenBody(),
       );
-      return clientSecret;
+      return { transport: 'openai', clientSecret };
     } catch (error) {
       // Org refusals show the same copy as /api/transcribe, not the raw server text.
       throw transcriptionPolicyErrorFromApiError(error) ?? error;
     }
+  };
+
+  const shouldPropagateGeminiTokenError = (error: unknown): boolean => {
+    if (opts.provider === 'gemini') return true;
+    if (transcriptionPolicyErrorFromApiError(error)) return true;
+    const status = (error as { status?: unknown } | null)?.status;
+    return status === 401 || status === 429;
+  };
+
+  const fetchLegCredentials = async (): Promise<LegCredentials> => {
+    if (!geminiFallbackActive && (opts.provider === 'gemini' || typeof api.get === 'function')) {
+      if (!resolvedConfig) {
+        try {
+          const cfg = await api.get<NoteRecordingConfigResponse>('/api/note-recording-config');
+          const providers = Array.isArray(cfg?.providers) ? cfg.providers : [];
+          const preferred = providers.find((p) => p.default) ?? providers[0];
+          if (preferred?.id === 'gemini') {
+            const preferredModel =
+              preferred.models?.find((m) => m.default)?.id ??
+              preferred.models?.[0]?.id ??
+              GEMINI_DEFAULT_MODEL;
+            resolvedConfig = { useGemini: true, model: opts.model || preferredModel };
+          } else {
+            resolvedConfig = { useGemini: false };
+            geminiFallbackActive = true;
+          }
+        } catch {
+          resolvedConfig = { useGemini: false };
+          geminiFallbackActive = true;
+        }
+      }
+
+      if (resolvedConfig?.useGemini && !geminiFallbackActive) {
+        try {
+          const geminiToken = await api.post<GeminiTokenResponse>('/api/gemini-live-token', {
+            purpose: 'meeting',
+            gatewayVersion: 1,
+            streams: 1,
+            meetingSessionId,
+            model: resolvedConfig.model || GEMINI_DEFAULT_MODEL,
+            ...(opts.language && opts.language !== 'auto' ? { language: opts.language } : {}),
+          });
+          if (geminiToken?.gatewayUrl && geminiToken?.gatewayToken) {
+            return {
+              transport: 'gemini',
+              gatewayUrl: geminiToken.gatewayUrl,
+              gatewayToken: geminiToken.gatewayToken,
+              model: geminiToken.model || resolvedConfig.model || GEMINI_DEFAULT_MODEL,
+            };
+          }
+          if (opts.provider === 'gemini') {
+            throw new Error('Gemini Live gateway token response incomplete');
+          }
+          geminiFallbackActive = true;
+        } catch (error) {
+          if (shouldPropagateGeminiTokenError(error)) {
+            throw transcriptionPolicyErrorFromApiError(error) ?? error;
+          }
+          geminiFallbackActive = true;
+        }
+      }
+    }
+    return fetchOpenAiCredentials();
   };
 
   // The leg whose message the reducer is handling, so a completed turn credits that leg.
@@ -266,6 +421,7 @@ export async function startRealtimeMeetingWs(
   // before); `commitTurnDone` is set once that commit's turn came back; `ended` makes a leg's
   // loss count once.
   interface LegMeta {
+    transport: 'openai' | 'gemini';
     legIndex: number;
     offsetMs: number;
     timeline: LegCaptureTimeline;
@@ -286,6 +442,13 @@ export async function startRealtimeMeetingWs(
     preRollBytes: number;
     // Raw (un-namespaced) completed server item_ids on this leg for context pruning.
     completedRawItemIds: string[];
+    // Gemini gateway per-leg streaming & resampling state.
+    resampleState: ResampleTo16kState;
+    geminiTurnSeq: number;
+    geminiOpenTurn: boolean;
+    geminiTurnText: string;
+    geminiSpeechStartMs: number | null;
+    geminiSpeechEndMs: number | null;
   }
   const legMeta = new WeakMap<WebSocketLike, LegMeta>();
 
@@ -394,7 +557,10 @@ export async function startRealtimeMeetingWs(
         meta.silentRunMs = 0;
       } else {
         meta.silentRunMs += pcmBytesToMs(merged.length, sampleRate);
-        const hasOpenSpeech = reducer.openSpeechItemIds(legItemPrefix(meta.legIndex)).length > 0;
+        const hasOpenSpeech =
+          meta.transport === 'gemini'
+            ? meta.geminiOpenTurn
+            : reducer.openSpeechItemIds(legItemPrefix(meta.legIndex)).length > 0;
         if (!hasOpenSpeech && meta.silentRunMs > SILENCE_GATE_HANGOVER_MS) {
           // Retain a short rolling pre-roll so the next word's onset is never clipped.
           meta.preRollChunks.push({ buf: merged, startMs });
@@ -421,9 +587,25 @@ export async function startRealtimeMeetingWs(
       if (meta) {
         meta.timeline.record(pcmBytesToMs(meta.sentBytes, sampleRate), payloadStartMs);
       }
-      ws.send(
-        JSON.stringify({ type: 'input_audio_buffer.append', audio: payload.toString('base64') }),
-      );
+      if (meta?.transport === 'gemini') {
+        const pcm16k = resamplePcm16To16k(payload, sampleRate, meta.resampleState);
+        if (pcm16k.length > 0) {
+          ws.send(
+            JSON.stringify({
+              realtimeInput: {
+                audio: {
+                  data: pcm16k.toString('base64'),
+                  mimeType: `audio/pcm;rate=${GEMINI_SAMPLE_RATE}`,
+                },
+              },
+            }),
+          );
+        }
+      } else {
+        ws.send(
+          JSON.stringify({ type: 'input_audio_buffer.append', audio: payload.toString('base64') }),
+        );
+      }
       if (meta) {
         meta.sentUpToMs = bytesToMsCeil(capturedBytes);
         meta.sentBytes += payload.length;
@@ -507,13 +689,23 @@ export async function startRealtimeMeetingWs(
     const commitMeta = legMeta.get(ws);
     // Read before the send: replies can only arrive after it.
     const openAtCommit = new Set(
-      commitMeta ? reducer.openSpeechItemIds(legItemPrefix(commitMeta.legIndex)) : [],
+      commitMeta
+        ? commitMeta.transport === 'gemini'
+          ? commitMeta.geminiOpenTurn
+            ? [namespaceItemId(commitMeta.legIndex, `g${commitMeta.geminiTurnSeq}`)]
+            : []
+          : reducer.openSpeechItemIds(legItemPrefix(commitMeta.legIndex))
+        : [],
     );
     const silentTailOnly =
       !!commitMeta &&
-      commitMeta.sentBytes > commitMeta.committedThroughBytes &&
-      commitMeta.audibleThroughBytes <= commitMeta.committedThroughBytes &&
-      openAtCommit.size === 0;
+      (commitMeta.transport === 'gemini'
+        ? !commitMeta.geminiOpenTurn &&
+          !commitMeta.geminiTurnText.trim() &&
+          commitMeta.audibleThroughBytes <= commitMeta.committedThroughBytes
+        : commitMeta.sentBytes > commitMeta.committedThroughBytes &&
+          commitMeta.audibleThroughBytes <= commitMeta.committedThroughBytes &&
+          openAtCommit.size === 0);
     if (silentTailOnly && commitMeta) {
       commitMeta.commitSentUpToMs = commitMeta.sentUpToMs;
       commitMeta.commitTurnDone = true;
@@ -526,7 +718,11 @@ export async function startRealtimeMeetingWs(
       }
     } else {
       try {
-        ws.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
+        if (commitMeta?.transport === 'gemini') {
+          ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
+        } else {
+          ws.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
+        }
         if (commitMeta) commitMeta.commitSentUpToMs = commitMeta.sentUpToMs;
       } catch {
         recordLegLoss(ws);
@@ -618,11 +814,152 @@ export async function startRealtimeMeetingWs(
     clearTimers();
   };
 
+  const emitGeminiFinalTurn = (ws: WebSocketLike, meta: LegMeta, text: string): void => {
+    const trimmed = text.trim();
+    const startOffset = meta.geminiSpeechStartMs;
+    const endOffset = meta.geminiSpeechEndMs;
+    meta.geminiTurnText = '';
+    meta.geminiSpeechStartMs = null;
+    meta.geminiSpeechEndMs = null;
+    meta.geminiOpenTurn = false;
+    if (!trimmed) return;
+
+    meta.geminiTurnSeq += 1;
+    const itemId = namespaceItemId(meta.legIndex, `g${meta.geminiTurnSeq}`);
+    const fallbackEndOffset = pcmBytesToMs(meta.sentBytes, sampleRate);
+    const resolvedEndOffset =
+      typeof endOffset === 'number' && Number.isFinite(endOffset) ? endOffset : fallbackEndOffset;
+    const resolvedStartOffset =
+      typeof startOffset === 'number' && Number.isFinite(startOffset)
+        ? Math.min(startOffset, resolvedEndOffset)
+        : Math.max(0, pcmBytesToMs(meta.committedThroughBytes, sampleRate));
+
+    const captureStartMs = Math.round(meta.timeline.toCaptureMs(resolvedStartOffset));
+    const captureEndMs = Math.max(
+      captureStartMs,
+      Math.round(meta.timeline.toCaptureMs(resolvedEndOffset)),
+    );
+    meta.committedThroughBytes = Math.max(
+      meta.committedThroughBytes,
+      Math.round((resolvedEndOffset * sampleRate * 2) / 1000),
+    );
+
+    eventLeg = ws;
+    try {
+      reducer.handleEvent({
+        type: 'input_audio_buffer.speech_started',
+        item_id: itemId,
+        audio_start_ms: captureStartMs,
+      });
+      reducer.handleEvent({
+        type: 'input_audio_buffer.speech_stopped',
+        item_id: itemId,
+        audio_end_ms: captureEndMs,
+      });
+      reducer.handleEvent({ type: 'input_audio_buffer.committed', item_id: itemId });
+      reducer.handleEvent({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: itemId,
+        transcript: trimmed,
+      });
+    } finally {
+      eventLeg = null;
+    }
+  };
+
+  const handleGeminiMessage = (ws: WebSocketLike, meta: LegMeta, raw: unknown): void => {
+    callbacks.onDebug?.(raw);
+    const msg = raw as {
+      error?: { message?: string; code?: string };
+      goAway?: unknown;
+      serverContent?: {
+        interimInputTranscription?: { text?: string };
+        inputTranscription?: {
+          text?: string;
+          finished?: boolean;
+          speechStartOffsetMs?: number;
+          speechEndOffsetMs?: number;
+        };
+        turnComplete?: boolean;
+        generationComplete?: boolean;
+      };
+    };
+    if (msg.error) {
+      callbacks.onError?.({ error: msg.error });
+      return;
+    }
+    if (msg.goAway && ws === currentWs && !terminated && !rotating && !reconnecting) {
+      rollLeg().catch(() => undefined);
+      return;
+    }
+    const sc = msg.serverContent;
+    if (!sc) return;
+
+    if (typeof sc.interimInputTranscription?.text === 'string') {
+      const interim = sc.interimInputTranscription.text.trim();
+      if (interim) {
+        meta.geminiOpenTurn = true;
+        callbacks.onPartial?.(
+          interim,
+          namespaceItemId(meta.legIndex, `g${meta.geminiTurnSeq + 1}`),
+        );
+      }
+    }
+
+    if (sc.inputTranscription) {
+      const { text, finished, speechStartOffsetMs, speechEndOffsetMs } = sc.inputTranscription;
+      if (typeof speechStartOffsetMs === 'number' && Number.isFinite(speechStartOffsetMs)) {
+        meta.geminiSpeechStartMs =
+          meta.geminiSpeechStartMs === null
+            ? speechStartOffsetMs
+            : Math.min(meta.geminiSpeechStartMs, speechStartOffsetMs);
+      }
+      if (typeof speechEndOffsetMs === 'number' && Number.isFinite(speechEndOffsetMs)) {
+        meta.geminiSpeechEndMs =
+          meta.geminiSpeechEndMs === null
+            ? speechEndOffsetMs
+            : Math.max(meta.geminiSpeechEndMs, speechEndOffsetMs);
+      }
+      if (typeof text === 'string' && text) {
+        meta.geminiOpenTurn = true;
+        if (finished) {
+          emitGeminiFinalTurn(ws, meta, text);
+          callbacks.onPartial?.('', '');
+        } else {
+          meta.geminiTurnText += text;
+          callbacks.onPartial?.(
+            meta.geminiTurnText.trim(),
+            namespaceItemId(meta.legIndex, `g${meta.geminiTurnSeq + 1}`),
+          );
+        }
+      } else if (finished && meta.geminiTurnText.trim()) {
+        emitGeminiFinalTurn(ws, meta, meta.geminiTurnText);
+        callbacks.onPartial?.('', '');
+      }
+    }
+
+    if (sc.turnComplete || sc.generationComplete) {
+      if (meta.geminiTurnText.trim()) {
+        emitGeminiFinalTurn(ws, meta, meta.geminiTurnText);
+      } else {
+        meta.geminiOpenTurn = false;
+      }
+      callbacks.onPartial?.('', '');
+      markDrainReply(ws);
+      if (drains.size > 0) settleDrains();
+    }
+  };
+
   const handleMessage = (ws: WebSocketLike, event: { data: string }): void => {
     let parsed: unknown;
     try {
       parsed = JSON.parse(event.data);
     } catch {
+      return;
+    }
+    const realMeta = legMeta.get(ws);
+    if (realMeta?.transport === 'gemini') {
+      handleGeminiMessage(ws, realMeta, parsed);
       return;
     }
     const evt = parsed as {
@@ -641,7 +978,6 @@ export async function startRealtimeMeetingWs(
       return;
     }
     const rawItemId = typeof evt.item_id === 'string' ? evt.item_id : null;
-    const realMeta = legMeta.get(ws);
     const legIdx = realMeta?.legIndex ?? 0;
     const rewritten = (
       realMeta ? applyLegTimeline(parsed as object, realMeta.timeline) : { ...(parsed as object) }
@@ -697,14 +1033,17 @@ export async function startRealtimeMeetingWs(
     if (drains.size > 0) settleDrains();
   };
 
-  // Opens one leg; resolves on open, rejects on pre-open close/error/timeout. Does NOT
-  // tear down capture on close — a post-open close routes to handleLegClosed.
-  const connectLeg = (clientSecret: string, meta: LegMeta): Promise<WebSocketLike> =>
+  // Opens one leg; resolves on open (or setupComplete for Gemini), rejects on pre-open close/error/timeout.
+  // Does NOT tear down capture on close — a post-open close routes to handleLegClosed.
+  const connectLeg = (creds: LegCredentials, meta: LegMeta): Promise<WebSocketLike> =>
     new Promise<WebSocketLike>((resolve, reject) => {
-      const ws = wsFactory(OPENAI_REALTIME_WS_URL, [
-        'realtime',
-        `openai-insecure-api-key.${clientSecret}`,
-      ]);
+      const ws =
+        creds.transport === 'gemini'
+          ? wsFactory(creds.gatewayUrl, [GEMINI_GATEWAY_SUBPROTOCOL, `auth.${creds.gatewayToken}`])
+          : wsFactory(OPENAI_REALTIME_WS_URL, [
+              'realtime',
+              `openai-insecure-api-key.${creds.clientSecret}`,
+            ]);
       legMeta.set(ws, meta);
       connectingWs = ws;
       let settled = false;
@@ -727,10 +1066,56 @@ export async function startRealtimeMeetingWs(
 
       ws.onopen = () => {
         if (settled) return;
+        if (creds.transport === 'gemini') {
+          try {
+            ws.send(
+              JSON.stringify({
+                setup: {
+                  model: creds.model,
+                  transcriptionMode: 'VERBATIM',
+                  ...(opts.language && opts.language !== 'auto'
+                    ? { languageCodes: [opts.language] }
+                    : {}),
+                  ...(Array.isArray(effectiveKeyterms) && effectiveKeyterms.length > 0
+                    ? { customVocabulary: effectiveKeyterms.slice(0, 100) }
+                    : {}),
+                },
+              }),
+            );
+          } catch {
+            settle();
+            closeWs(ws);
+            reject(new Error('Gemini gateway setup send failed'));
+          }
+          return;
+        }
         settle();
         resolve(ws);
       };
-      ws.onmessage = (e) => handleMessage(ws, e);
+      ws.onmessage = (e) => {
+        if (!settled && creds.transport === 'gemini') {
+          try {
+            const msg = JSON.parse(e.data) as {
+              setupComplete?: unknown;
+              error?: { message?: string };
+            };
+            if (msg.error) {
+              settle();
+              closeWs(ws);
+              reject(new Error(msg.error.message || 'Gemini gateway setup error'));
+              return;
+            }
+            if (msg.setupComplete !== undefined) {
+              settle();
+              resolve(ws);
+              return;
+            }
+          } catch {
+            return;
+          }
+        }
+        handleMessage(ws, e);
+      };
       ws.onerror = () => {
         // A post-open error is always followed by onclose (which drives the reconnect/
         // terminal decision), so we don't surface it here as onError.
@@ -762,10 +1147,11 @@ export async function startRealtimeMeetingWs(
     });
 
   // The offset is set when the leg is swapped in, once it is known which audio it gets first.
-  const openLeg = (clientSecret: string): Promise<WebSocketLike> => {
+  const openLeg = async (creds: LegCredentials): Promise<WebSocketLike> => {
     legIndex += 1;
-    return connectLeg(clientSecret, {
-      legIndex,
+    const createMeta = (transport: 'openai' | 'gemini', idx: number): LegMeta => ({
+      transport,
+      legIndex: idx,
       offsetMs: 0,
       timeline: new LegCaptureTimeline(0),
       sentUpToMs: 0,
@@ -781,7 +1167,25 @@ export async function startRealtimeMeetingWs(
       preRollChunks: [],
       preRollBytes: 0,
       completedRawItemIds: [],
+      resampleState: { remainder: Buffer.alloc(0), prevSample: null },
+      geminiTurnSeq: 0,
+      geminiOpenTurn: false,
+      geminiTurnText: '',
+      geminiSpeechStartMs: null,
+      geminiSpeechEndMs: null,
     });
+
+    try {
+      return await connectLeg(creds, createMeta(creds.transport, legIndex));
+    } catch (error) {
+      if (creds.transport === 'gemini' && opts.provider !== 'gemini' && !geminiFallbackActive) {
+        geminiFallbackActive = true;
+        const fallbackCreds = await fetchOpenAiCredentials();
+        legIndex += 1;
+        return connectLeg(fallbackCreds, createMeta('openai', legIndex));
+      }
+      throw error;
+    }
   };
 
   const scheduleRotation = (): void => {
@@ -895,8 +1299,8 @@ export async function startRealtimeMeetingWs(
         const state = await Network.getNetworkStateAsync();
         // Status-less error → retryable, so the loop waits for connectivity to return.
         if (state.isConnected === false) throw new Error('offline');
-        const clientSecret = await fetchClientSecret();
-        return openLeg(clientSecret);
+        const creds = await fetchLegCredentials();
+        return openLeg(creds);
       },
       {
         maxRetries: RECONNECT_MAX_RETRIES,
@@ -931,8 +1335,8 @@ export async function startRealtimeMeetingWs(
     if (terminated || reconnecting || rotating) return;
     rotating = true;
     try {
-      const clientSecret = await fetchClientSecret();
-      const newWs = await openLeg(clientSecret);
+      const creds = await fetchLegCredentials();
+      const newWs = await openLeg(creds);
       rotating = false;
       if (terminated) {
         closeWs(newWs);
@@ -1051,14 +1455,14 @@ export async function startRealtimeMeetingWs(
     reconnecting = true;
     runReconnect(true);
   } else {
-    const firstSecret = await fetchClientSecret();
+    const firstCreds = await fetchLegCredentials();
 
     // Start capture before opening the socket so speech during connect is buffered and
     // flushed on open. If the mic fails, abort before any socket exists.
     await startCapture();
 
     try {
-      currentWs = await openLeg(firstSecret);
+      currentWs = await openLeg(firstCreds);
     } catch (error) {
       teardownCapture();
       throw error;

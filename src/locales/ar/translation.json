@@ -4255,6 +4255,7 @@
       "waitingForSpeakersBeforeSummary": "في انتظار تحديد المتحدثين قبل إنشاء الملخص…",
       "generateNow": "إنشاء الآن",
       "summaryOutOfSyncBanner": "تم تحديث أسماء المتحدثين",
+      "summaryUpdated": "تم تحديث الملخص بأسماء المتحدثين الجديدة",
       "updateSummaryAction": "تحديث الملخص",
       "regenerateSummaryAction": "إعادة الإنشاء"
     },

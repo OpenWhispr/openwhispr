@@ -298,3 +298,24 @@ test("summary speaker sync drops stale emails on renamed mentions and avoids bli
   ]);
   assert.equal(prose.content, "Thank You all for joining!\n**Chad:** Let's ship.");
 });
+
+test("queueSpeakerRename preserves two-speaker swaps when speakerKey differs and assigns fallback id to unlabeled system rows", async () => {
+  const { extractMeetingSpeakerRoster, queueSpeakerRename, replaceSpeakerNameInSummary } =
+    await loadRosterUtils();
+
+  let swappedQueue = queueSpeakerRename([], "Alice", "Bob", null, "speaker_0");
+  swappedQueue = queueSpeakerRename(swappedQueue, "Bob", "Alice", null, "speaker_1");
+  assert.equal(swappedQueue.length, 2);
+  const swappedSummary = replaceSpeakerNameInSummary("Alice greeted Bob.", swappedQueue);
+  assert.equal(swappedSummary.content, "Bob greeted Alice.");
+
+  const unlabeled = extractMeetingSpeakerRoster({
+    segments: [{ id: "u1", text: "Late remote turn", source: "system", timestamp: 120 }],
+    youLabel: "You",
+    recorderLabel: "You",
+    formatSpeakerNumber: (n) => `Speaker ${n}`,
+  });
+  assert.equal(unlabeled.entries.length, 1);
+  assert.equal(unlabeled.entries[0].speakerId, "unassigned_system");
+  assert.deepEqual(unlabeled.entries[0].segmentIds, ["u1"]);
+});

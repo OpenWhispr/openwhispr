@@ -5316,6 +5316,7 @@
       "waitingForSpeakersBeforeSummary": "En attente des noms d’intervenants avant de générer le résumé…",
       "generateNow": "Générer maintenant",
       "summaryOutOfSyncBanner": "Noms des intervenants mis à jour",
+      "summaryUpdated": "Résumé mis à jour avec les nouveaux noms des intervenants",
       "updateSummaryAction": "Mettre à jour le résumé",
       "regenerateSummaryAction": "Régénérer"
     },

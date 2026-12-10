@@ -12,6 +12,7 @@ const {
 } = require("../utils/languageSupport.ts");
 const { createMeetingCaptureClock } = require("./meetingCaptureClock");
 const { computeChunkStats } = require("./meetingMicGate");
+const { toInt16Samples } = require("../utils/audioUtils");
 const {
   isOpenAiLiveTranscribeModel: isLiveTranscribe,
 } = require("../models/appTranscriptionProviders.js");
@@ -496,7 +497,7 @@ class OpenAIRealtimeStreaming {
               })
             );
           }
-          if (event.item_id && (this.enableContextPruning || this.onSessionExpired)) {
+          if (event.item_id && this.enableContextPruning) {
             this._pruneConversationItem(event.item_id);
           }
           this.pendingTranscriptions.delete(event.item_id);
@@ -813,7 +814,8 @@ class OpenAIRealtimeStreaming {
   // declared as-is; it is upsampled to the declared rate before sending.
   _resampleToInputRate(pcmBuffer) {
     if (this.captureRate === this.inputRate) return pcmBuffer;
-    const src = new Int16Array(pcmBuffer.buffer, pcmBuffer.byteOffset, pcmBuffer.length / 2);
+    const src = toInt16Samples(pcmBuffer);
+    if (src.length === 0) return Buffer.alloc(0);
     const ratio = this.inputRate / this.captureRate;
     const out = new Int16Array(Math.floor(src.length * ratio));
     for (let i = 0; i < out.length; i++) {

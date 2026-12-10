@@ -4778,6 +4778,7 @@
       "waitingForSpeakersBeforeSummary": "Esperando las etiquetas de interlocutores antes de generar el resumen…",
       "generateNow": "Generar ahora",
       "summaryOutOfSyncBanner": "Nombres de interlocutores actualizados",
+      "summaryUpdated": "Resumen actualizado con los nuevos nombres de interlocutores",
       "updateSummaryAction": "Actualizar resumen",
       "regenerateSummaryAction": "Regenerar"
     },

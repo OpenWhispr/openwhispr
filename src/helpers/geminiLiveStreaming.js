@@ -1,6 +1,7 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
 const { computePcm16Rms } = require("../utils/audioUtils");
+const { createMeetingCaptureClock } = require("./meetingCaptureClock");
 const { PcmResampler } = require("./pcmResampler.js");
 const { getRegistryData } = require("../models/registryData.js");
 
@@ -21,7 +22,7 @@ const KEEPALIVE_INTERVAL_MS = 15000;
 const COLD_START_BUFFER_SECONDS = 3;
 // Meeting mode emits each final segment directly; cap retained turns to ~one
 // upstream session's worth for interim-prefix stripping so multi-hour meetings stay O(1).
-const MAX_MEETING_COMPLETED_SEGMENTS = 200;
+const MAX_MEETING_COMPLETED_SEGMENTS = 300;
 // Gemini Live hard-caps sessions at ~10 minutes with no resumption handle.
 // Keep warm socket reuse short enough that a new dictation still gets >=5.5
 // minutes before rotating, rotate on a quiet boundary past 8.5 minutes, and
@@ -179,6 +180,8 @@ class GeminiLiveStreaming {
     this._sessionExpired = false;
     this._sessionMaxMs = SESSION_ROTATE_AGE_MS;
     this._turnSpeechStartAt = null;
+    this._turnSpeechEndAt = null;
+    this.captureClock = null;
     this._resampler = null;
     this._audioStreamEndSentAt = null;
     this._asrFinalMs = null;
@@ -334,6 +337,9 @@ class GeminiLiveStreaming {
       this.audioBytesSent = 0;
       this._hasRotated = false;
       this.sessionStartedAt = null;
+      this.captureClock = this.meetingMode
+        ? createMeetingCaptureClock(() => (this.inputSampleRate * 2) / 1000)
+        : null;
     }
     const gatewayEndpoint = resolveGatewayEndpoint(options);
     this.currentModel =
@@ -349,6 +355,7 @@ class GeminiLiveStreaming {
     this._connectionLossNotified = false;
     this._sessionExpired = false;
     this._turnSpeechStartAt = null;
+    this._turnSpeechEndAt = null;
     this._turnSpeechStartStale = false;
     this._consecutiveSilentAudioMs = 0;
     this._audioStreamEndSentAt = null;
@@ -410,12 +417,17 @@ class GeminiLiveStreaming {
     if (!openTail) return;
     this.openTurnPartial = "";
     const timestamp = this._turnSpeechStartAt ?? this._now();
+    const endTimestamp =
+      this._turnSpeechEndAt !== null && this._turnSpeechEndAt > timestamp
+        ? this._turnSpeechEndAt
+        : null;
     this._turnSpeechStartAt = null;
+    this._turnSpeechEndAt = null;
     this.completedSegments.push(openTail);
     if (this.completedSegments.length > MAX_MEETING_COMPLETED_SEGMENTS) {
       this.completedSegments = this.completedSegments.slice(-MAX_MEETING_COMPLETED_SEGMENTS);
     }
-    this.onFinalTranscript?.(openTail, timestamp);
+    this.onFinalTranscript?.(openTail, timestamp, endTimestamp);
   }
 
   _openSocket(options) {
@@ -539,7 +551,8 @@ class GeminiLiveStreaming {
         this._reopenedLoudFrames = 0;
         const speechStartOffsetMs = serverContent.inputTranscription?.speechStartOffsetMs;
         const speechEndOffsetMs = serverContent.inputTranscription?.speechEndOffsetMs;
-        const mapOffsetToEpoch = (offsetMs) => {
+        const totalSentAudioMs = (this.audioBytesSent / (this.inputSampleRate * 2)) * 1000;
+        const mapOffsetToEpoch = (offsetMs, endExclusive = false) => {
           if (
             typeof offsetMs !== "number" ||
             !Number.isFinite(offsetMs) ||
@@ -548,10 +561,14 @@ class GeminiLiveStreaming {
           ) {
             return null;
           }
-          return Math.round(this.sessionStartedAt + offsetMs);
+          const elapsed =
+            this.captureClock && offsetMs <= totalSentAudioMs + 250
+              ? this.captureClock.elapsedMs(offsetMs, endExclusive)
+              : offsetMs;
+          return Math.round(this.sessionStartedAt + elapsed);
         };
-        const mappedStart = this.meetingMode ? mapOffsetToEpoch(speechStartOffsetMs) : null;
-        const mappedEnd = this.meetingMode ? mapOffsetToEpoch(speechEndOffsetMs) : null;
+        const mappedStart = this.meetingMode ? mapOffsetToEpoch(speechStartOffsetMs, false) : null;
+        const mappedEnd = this.meetingMode ? mapOffsetToEpoch(speechEndOffsetMs, true) : null;
         let finalTimestamp;
         if (mappedStart !== null) {
           finalTimestamp = mappedStart;
@@ -560,9 +577,12 @@ class GeminiLiveStreaming {
         } else {
           finalTimestamp = this._now();
         }
+        const rawEndTimestamp =
+          mappedEnd !== null ? mappedEnd : this.meetingMode ? this._turnSpeechEndAt : null;
         const finalEndTimestamp =
-          mappedEnd !== null && mappedEnd > finalTimestamp ? mappedEnd : null;
+          rawEndTimestamp !== null && rawEndTimestamp > finalTimestamp ? rawEndTimestamp : null;
         this._turnSpeechStartAt = null;
+        this._turnSpeechEndAt = null;
         this.completedSegments.push(final);
         if (this.meetingMode && this.completedSegments.length > MAX_MEETING_COMPLETED_SEGMENTS) {
           this.completedSegments = this.completedSegments.slice(-MAX_MEETING_COMPLETED_SEGMENTS);
@@ -632,6 +652,7 @@ class GeminiLiveStreaming {
         this._reopenedWithoutPartial = false;
         this._reopenedLoudFrames = 0;
         this._turnSpeechStartAt = null;
+        this._turnSpeechEndAt = null;
         this._resolveTurnEnd();
       }
     } catch (err) {
@@ -835,19 +856,24 @@ class GeminiLiveStreaming {
 
   _sendAudioFrame(pcmBuffer, capturedAt = null) {
     if (!pcmBuffer || pcmBuffer.length === 0) return;
+    const frameDurationMs = (pcmBuffer.length / (this.inputSampleRate * 2)) * 1000;
+    const effectiveCapturedAt = capturedAt ?? this._now();
+    if (this.meetingMode && this.captureClock) {
+      this.captureClock.append(pcmBuffer, effectiveCapturedAt);
+    }
     if (this.sessionStartedAt === null) {
-      this.sessionStartedAt = capturedAt ?? this._now();
+      this.sessionStartedAt = this.captureClock?.firstSampleAt ?? effectiveCapturedAt;
     }
     this.audioBytesSent += pcmBuffer.length;
     const speechThreshold =
       this.meetingMode && this.streamLabel === "system" ? SYSTEM_TURN_REOPEN_RMS : TURN_REOPEN_RMS;
-    const frameDurationMs = (pcmBuffer.length / (this.inputSampleRate * 2)) * 1000;
     if (computePcm16Rms(pcmBuffer) >= speechThreshold) {
       this._consecutiveSilentAudioMs = 0;
       if (this._turnSpeechStartAt === null || this._turnSpeechStartStale) {
-        this._turnSpeechStartAt = capturedAt ?? this._now();
+        this._turnSpeechStartAt = effectiveCapturedAt;
         this._turnSpeechStartStale = false;
       }
+      this._turnSpeechEndAt = Math.round(effectiveCapturedAt + frameDurationMs);
       if (this._turnEnded) {
         this._turnEnded = false;
         this._reopenedLoudFrames = 1;
@@ -1058,8 +1084,14 @@ class GeminiLiveStreaming {
     // When a turn already finalized on trailing silence and a brief click/breath
     // reopened _turnEnded with no partial yet, wait at most 450ms unless a new
     // partial arrives proving real speech is still decoding.
-    if (this._reopenedWithoutPartial && !this.openTurnPartial) {
-      const shortBudget = Math.min(remaining, REOPENED_SILENT_TURN_TIMEOUT_MS);
+    const shouldShortProbe =
+      !this.openTurnPartial &&
+      (this._reopenedWithoutPartial || (this.meetingMode && this._consecutiveSilentAudioMs >= 600));
+    if (shouldShortProbe) {
+      const shortBudget = Math.min(
+        remaining,
+        this._reopenedWithoutPartial ? REOPENED_SILENT_TURN_TIMEOUT_MS : 800
+      );
       let shortTimer;
       const sawPartial = await Promise.race([
         new Promise((resolve) => {

@@ -5308,6 +5308,7 @@
       "waitingForSpeakersBeforeSummary": "Waiting for speaker labels before generating summary…",
       "generateNow": "Generate now",
       "summaryOutOfSyncBanner": "Speaker names updated",
+      "summaryUpdated": "Summary updated with new speaker names",
       "updateSummaryAction": "Update summary",
       "regenerateSummaryAction": "Regenerate"
     },

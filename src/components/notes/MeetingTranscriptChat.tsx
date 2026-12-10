@@ -315,6 +315,11 @@ function SpeakerLabel({
     : undefined;
 
   const handleSelectClusterName = (name: string, email?: string | null, profileId?: number) => {
+    if (!speakerId && onAssignSegment) {
+      onAssignSegment(segment.id, name, email, profileId);
+      setOpen(false);
+      return;
+    }
     if (segment.recorderName) onMap?.(speakerId, name, email, profileId, segment.recorderName);
     else onMap?.(speakerId, name, email, profileId);
     setOpen(false);
@@ -731,53 +736,56 @@ const SegmentRow = memo(function SegmentRow({
     </Popover>
   );
 
-  const labelElement = hasSpeaker ? (
-    <div className="flex items-center gap-1">
-      <SpeakerLabel
-        speakerId={segment.speaker!}
-        segment={segment}
-        resolvedName={activeName}
-        isNameFromMapping={isNameFromMapping}
-        speakerProfiles={speakerProfiles}
-        participants={participants}
-        colorIdx={colorIdx}
-        isOriginallyYou={isOriginallyYou}
-        recorderLabel={segment.recorderName || recorderLabel}
-        self={self}
-        clusterTurnCount={clusterTurnCount}
-        rosterEntry={rosterEntry}
-        rosterEntries={rosterEntries}
-        isRecording={isRecording}
-        canSplit={canSplit}
-        onOpenSplit={() => setSplitOpen(true)}
-        onMap={onMapSpeaker}
-        onAssignSegment={onAssignSegment}
-        onMergeSpeakers={onMergeSpeakers}
-        onConfirm={onConfirmSuggestion}
-        onDismiss={onDismissSuggestion}
-        t={t}
-      />
-      {canAddContact && matchedProfile && matchedProfile.id != null && (
-        <AddContactButton
-          profile={{ id: matchedProfile.id, display_name: matchedProfile.display_name }}
-          onAttachEmail={onAttachSpeakerEmail!}
+  const canLabelUnassignedSystem =
+    !hasSpeaker && segment.source === "system" && !isRecording && Boolean(onAssignSegment);
+  const labelElement =
+    hasSpeaker || canLabelUnassignedSystem ? (
+      <div className="flex items-center gap-1">
+        <SpeakerLabel
+          speakerId={segment.speaker ?? ""}
+          segment={segment}
+          resolvedName={activeName}
+          isNameFromMapping={isNameFromMapping}
+          speakerProfiles={speakerProfiles}
+          participants={participants}
+          colorIdx={colorIdx}
+          isOriginallyYou={isOriginallyYou}
+          recorderLabel={segment.recorderName || recorderLabel}
+          self={self}
+          clusterTurnCount={hasSpeaker ? clusterTurnCount : 1}
+          rosterEntry={rosterEntry}
+          rosterEntries={rosterEntries}
+          isRecording={isRecording}
+          canSplit={canSplit}
+          onOpenSplit={() => setSplitOpen(true)}
+          onMap={onMapSpeaker}
+          onAssignSegment={onAssignSegment}
+          onMergeSpeakers={hasSpeaker ? onMergeSpeakers : undefined}
+          onConfirm={onConfirmSuggestion}
+          onDismiss={onDismissSuggestion}
           t={t}
         />
-      )}
-      {splitTrigger}
-    </div>
-  ) : segment.source === "mic" ? (
-    <div className="flex items-center gap-1">
-      <span className="text-[11px] font-medium mb-0.5 px-1.5" dir="auto">
-        {activeName && !isYouSpeakerName(activeName, t("notes.speaker.you"))
-          ? activeName
-          : segment.recorderName || recorderLabel}
-      </span>
-      {splitTrigger}
-    </div>
-  ) : splitTrigger ? (
-    <div className="flex items-center gap-1">{splitTrigger}</div>
-  ) : null;
+        {canAddContact && matchedProfile && matchedProfile.id != null && (
+          <AddContactButton
+            profile={{ id: matchedProfile.id, display_name: matchedProfile.display_name }}
+            onAttachEmail={onAttachSpeakerEmail!}
+            t={t}
+          />
+        )}
+        {splitTrigger}
+      </div>
+    ) : segment.source === "mic" ? (
+      <div className="flex items-center gap-1">
+        <span className="text-[11px] font-medium mb-0.5 px-1.5" dir="auto">
+          {activeName && !isYouSpeakerName(activeName, t("notes.speaker.you"))
+            ? activeName
+            : segment.recorderName || recorderLabel}
+        </span>
+        {splitTrigger}
+      </div>
+    ) : splitTrigger ? (
+      <div className="flex items-center gap-1">{splitTrigger}</div>
+    ) : null;
 
   return (
     <div
@@ -1163,7 +1171,7 @@ export function MeetingTranscriptChat({
           entries={roster.entries}
           speakerProfiles={speakerProfiles}
           participants={participants}
-          isRecording={isRecording}
+          isRecording={Boolean(isRecording || isDiarizing)}
           onMapSpeaker={onMapSpeaker}
           onRenameRosterEntry={onRenameRosterEntry}
           onConfirmSuggestion={onConfirmSuggestion}
@@ -1230,7 +1238,7 @@ export function MeetingTranscriptChat({
                     }
                     rosterEntry={rosterByKey.get(key)}
                     rosterEntries={roster.entries}
-                    isRecording={isRecording}
+                    isRecording={Boolean(isRecording || isDiarizing)}
                     onMapSpeaker={onMapSpeaker}
                     onAssignSegment={onAssignSegment}
                     onMergeSpeakers={onMergeSpeakers}

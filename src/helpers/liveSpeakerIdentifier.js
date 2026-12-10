@@ -191,7 +191,7 @@ function addToRunningMean(mean, count, embedding) {
   for (let i = 0; i < normalized.length; i += 1) {
     next[i] = (mean[i] * count + normalized[i]) / (count + 1);
   }
-  return next;
+  return l2NormalizeEmbedding(next);
 }
 
 function normalizeVadShape(shape) {
@@ -243,6 +243,7 @@ class LiveSpeakerIdentifier {
     this.firstDivergentSample = 0;
     this.divergentSpeakerId = null;
     this.divergentEmbedding = null;
+    this.lastSplitSample = 0;
     this.lastLiveIdentificationSample = 0;
     this._diarizationManager = null;
     this.maxSpeakers = MAX_SPEAKER_COUNT;
@@ -401,7 +402,7 @@ class LiveSpeakerIdentifier {
           merged[k] = (keepEmb[k] * keepCount + removeEmb[k] * removeCount) / totalCount;
         }
 
-        this.transientEmbeddings.set(keepId, merged);
+        this.transientEmbeddings.set(keepId, l2NormalizeEmbedding(merged));
         this.transientCounts.set(keepId, totalCount);
         this.transientEmbeddings.delete(removeId);
         this.transientCounts.delete(removeId);
@@ -423,6 +424,9 @@ class LiveSpeakerIdentifier {
 
         if (this.currentSegmentSpeakerId === removeId) {
           this.currentSegmentSpeakerId = keepId;
+        }
+        if (this.divergentSpeakerId === removeId) {
+          this.divergentSpeakerId = keepId;
         }
 
         removed.add(removeId);
@@ -502,6 +506,11 @@ class LiveSpeakerIdentifier {
       this.speechChunks = [];
       this.currentSegmentSpeakerId = null;
       this.currentSegmentForced = false;
+      this.divergentLiveWindows = 0;
+      this.firstDivergentSample = 0;
+      this.divergentSpeakerId = null;
+      this.divergentEmbedding = null;
+      this.lastSplitSample = 0;
       this._resetVadRuntimeState();
       if (!next) {
         // Padding on the last enabled turn must not take the first disabled line.
@@ -589,6 +598,9 @@ class LiveSpeakerIdentifier {
     this.currentSegmentForced = false;
     this.divergentLiveWindows = 0;
     this.firstDivergentSample = 0;
+    this.divergentSpeakerId = null;
+    this.divergentEmbedding = null;
+    this.lastSplitSample = 0;
     this.lastLiveIdentificationSample = 0;
     this._resetVadRuntimeState();
   }
@@ -674,6 +686,7 @@ class LiveSpeakerIdentifier {
     this.firstDivergentSample = 0;
     this.divergentSpeakerId = null;
     this.divergentEmbedding = null;
+    this.lastSplitSample = 0;
     this.lastLiveIdentificationSample = 0;
   }
 
@@ -823,6 +836,7 @@ class LiveSpeakerIdentifier {
       displayName: resolved.displayName || null,
       startTime: Math.max(
         this.enabledFromSample / SAMPLE_RATE,
+        this.lastSplitSample / SAMPLE_RATE,
         this.segmentStartSample / SAMPLE_RATE - LIVE_WINDOW_PADDING_SECONDS
       ),
       endTime: this.segmentEndSample / SAMPLE_RATE + LIVE_WINDOW_PADDING_SECONDS,
@@ -858,6 +872,7 @@ class LiveSpeakerIdentifier {
     this.divergentSpeakerId = null;
     this.divergentEmbedding = null;
     this.speechActive = true;
+    this.lastSplitSample = splitSample;
     this.segmentStartSample = splitSample;
     this.segmentEndSample = savedEndSample;
     this.speechChunks = [tailSamples];
@@ -893,6 +908,7 @@ class LiveSpeakerIdentifier {
 
     const startTime = Math.max(
       this.enabledFromSample / SAMPLE_RATE,
+      this.lastSplitSample / SAMPLE_RATE,
       this.segmentStartSample / SAMPLE_RATE - LIVE_WINDOW_PADDING_SECONDS
     );
     const endTime = this.segmentEndSample / SAMPLE_RATE + LIVE_WINDOW_PADDING_SECONDS;
@@ -930,6 +946,7 @@ class LiveSpeakerIdentifier {
     this.firstDivergentSample = 0;
     this.divergentSpeakerId = null;
     this.divergentEmbedding = null;
+    this.lastSplitSample = 0;
     this.lastLiveIdentificationSample = 0;
   }
 

@@ -209,7 +209,10 @@ test("user-authored names and previews detect direction at their display boundar
       /<span\s+dir="auto"[^>]*>\s*\{speakerLabel\}/,
     ],
     ["src/components/notes/MeetingTranscriptChat.tsx", /<span\s+dir="auto"[^>]*>\s*\{text\}/],
-    ["src/components/notes/MeetingTranscriptChat.tsx", /<span\s+dir="auto"[^>]*>\s*\{suggestedLabel\}/],
+    [
+      "src/components/notes/MeetingTranscriptChat.tsx",
+      /<span\s+dir="auto"[^>]*>\s*\{suggestedLabel\}/,
+    ],
     [
       "src/components/notes/MeetingSpeakerControls.tsx",
       /<span\s+dir="auto"[^>]*>\s*\{p\.displayName \|\| p\.email\}/,

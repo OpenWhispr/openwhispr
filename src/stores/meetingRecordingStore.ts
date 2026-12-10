@@ -830,6 +830,27 @@ function isMeetingAllowedByPolicy(policy: PolicyDecisionSnapshot): boolean {
   );
 }
 
+const PROVIDER_FETCH_DEADLINE_MS = 1_500;
+
+async function ensureCloudMeetingProvidersLoaded(cloudForThisRecording = false): Promise<void> {
+  if (useStreamingProvidersStore.getState().providers !== null) return;
+  if (!window.electronAPI?.getNoteRecordingConfig) return;
+  const resolved = selectResolvedMeetingTranscription(getSettings());
+  if (!cloudForThisRecording && resolved.transcriptionMode !== "openwhispr") return;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    await Promise.race([
+      fetchProviders(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, PROVIDER_FETCH_DEADLINE_MS);
+        (timer as unknown as { unref?: () => void })?.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
 async function resolveReadyMeetingStart(
   operation: MeetingRecordingStartOperation,
   pending: PendingMeetingStart,
@@ -839,6 +860,8 @@ async function resolveReadyMeetingStart(
   args: StartRecordingArgs;
 } | null> {
   const { args } = pending;
+  await ensureCloudMeetingProvidersLoaded(false);
+  if (!operation.isCurrent()) return null;
   const options = getMeetingTranscriptionOptions(false, args.attendeeNames);
   const start = { args, options };
   if (options.provider !== "local" || !("localProvider" in options)) return start;
@@ -878,6 +901,10 @@ async function resolveReadyMeetingStart(
   const nextArgs = choice.note
     ? { ...args, seedSegments: undefined, ...getMeetingNoteRecordingArgs(choice.note) }
     : args;
+  if (cloud) {
+    await ensureCloudMeetingProvidersLoaded(true);
+    if (!operation.isCurrent()) return null;
+  }
   const confirmed = getMeetingTranscriptionOptions(cloud, nextArgs.attendeeNames);
   if (cloud ? confirmed.mode !== "openwhispr" : confirmed.provider !== "local") return null;
   return {
@@ -1358,6 +1385,9 @@ export async function prepareTranscription(attendeeNames?: readonly string[]): P
     !getManagedTranscriptionResolution("realtime")
   )
     return;
+
+  await ensureCloudMeetingProvidersLoaded(false);
+  if (isRecordingFlag || isStartingFlag || isStoppingFlag) return;
 
   const options = getMeetingTranscriptionOptions(false, attendeeNames);
   const optionsKey = JSON.stringify(options);

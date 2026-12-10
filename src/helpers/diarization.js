@@ -555,6 +555,7 @@ class DiarizationManager {
             nextStart != null && nextStart > segStart ? Math.min(nextStart, spokenEnd) : spokenEnd;
         }
         const midpoint = segStart + (segEnd - segStart) / 2;
+        const overlapBySpeaker = new Map();
         let overlapSpeaker = null;
         let nearestSpeaker = null;
         let bestOverlap = 0;
@@ -562,9 +563,13 @@ class DiarizationManager {
 
         for (const dSeg of diarizationSegments) {
           const overlap = Math.min(segEnd, dSeg.end) - Math.max(segStart, dSeg.start);
-          if (overlap > bestOverlap) {
-            bestOverlap = overlap;
-            overlapSpeaker = dSeg.speaker;
+          if (overlap > 0) {
+            const totalOverlap = (overlapBySpeaker.get(dSeg.speaker) || 0) + overlap;
+            overlapBySpeaker.set(dSeg.speaker, totalOverlap);
+            if (totalOverlap > bestOverlap) {
+              bestOverlap = totalOverlap;
+              overlapSpeaker = dSeg.speaker;
+            }
           }
 
           const distance =

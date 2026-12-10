@@ -4732,6 +4732,7 @@
       "waitingForSpeakersBeforeSummary": "Aguardando os nomes dos participantes antes de gerar o resumo…",
       "generateNow": "Gerar agora",
       "summaryOutOfSyncBanner": "Nomes dos participantes atualizados",
+      "summaryUpdated": "Resumo atualizado com os novos nomes dos participantes",
       "updateSummaryAction": "Atualizar resumo",
       "regenerateSummaryAction": "Regerar"
     },

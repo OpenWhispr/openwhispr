@@ -4840,6 +4840,7 @@
       "waitingForSpeakersBeforeSummary": "Ожидание определения спикеров перед созданием сводки…",
       "generateNow": "Создать сейчас",
       "summaryOutOfSyncBanner": "Имена спикеров обновлены",
+      "summaryUpdated": "Сводка обновлена с новыми именами спикеров",
       "updateSummaryAction": "Обновить сводку",
       "regenerateSummaryAction": "Создать заново"
     },

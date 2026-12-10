@@ -556,3 +556,18 @@ test("a ranged row spanning two speakers takes the one covering more of it", () 
 
   assert.equal(merged[0].speaker, "speaker_1");
 });
+
+test("fragmented segments from one speaker sum their overlap against an utterance", () => {
+  const manager = new DiarizationManager();
+  const merged = manager.mergeWithTranscript(
+    [{ text: "split across pause", source: "system", timestamp: 0, endTimestamp: 6 }],
+    [
+      { speaker: "speaker_00", start: 0, end: 1.8 },
+      { speaker: "speaker_01", start: 1.8, end: 4.1 },
+      { speaker: "speaker_00", start: 4.1, end: 6.0 },
+    ]
+  );
+
+  // speaker_00 covers 1.8 + 1.9 = 3.7 s vs speaker_01's 2.3 s.
+  assert.equal(merged[0].speaker, "speaker_0");
+});

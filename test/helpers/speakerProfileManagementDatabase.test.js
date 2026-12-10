@@ -270,3 +270,31 @@ test("renameSpeakerProfile and mergeSpeakerProfilesById only rewrite display nam
     .get(foreignNoteId);
   assert.equal(foreignAfterRename.display_name, "Foreign Sarah");
 });
+
+test("upsertSpeakerProfile does not collide two same-named people with distinct emails and rename updates locked note transcripts", (t) => {
+  const { mgr, raw } = createSpeakerDb(t, "acct-a");
+  raw.exec("ALTER TABLE notes ADD COLUMN transcript TEXT");
+
+  const alexA = mgr.upsertSpeakerProfile("Alex", "alex@alpha.com", voice(1));
+  const alexB = mgr.upsertSpeakerProfile("Alex", "alex@beta.com", voice(0.5));
+  assert.notEqual(alexA.id, alexB.id);
+  assert.equal(mgr.getSpeakerProfiles().length, 2);
+
+  const noteId = insertNote(raw, "Sync", { accountId: "acct-a", spaceId: 1 });
+  raw.prepare("UPDATE notes SET transcript = ? WHERE id = ?").run(
+    JSON.stringify([
+      { id: "1", source: "system", speaker: "speaker_0", speakerName: "Alex", text: "Hi" },
+      { id: "2", source: "system", speaker: "speaker_0", speakerName: "Guest", text: "Override" },
+    ]),
+    noteId
+  );
+  mgr.setSpeakerMapping(noteId, "speaker_0", alexA.id, "Alex");
+
+  mgr.renameSpeakerProfile(alexA.id, "Alex Alpha");
+  assert.deepEqual(mgr._lastUpdatedProfileNoteIds, [noteId]);
+  const updatedTranscript = JSON.parse(
+    raw.prepare("SELECT transcript FROM notes WHERE id = ?").get(noteId).transcript
+  );
+  assert.equal(updatedTranscript[0].speakerName, "Alex Alpha");
+  assert.equal(updatedTranscript[1].speakerName, "Guest");
+});

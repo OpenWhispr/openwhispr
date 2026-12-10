@@ -11168,12 +11168,22 @@ class DatabaseManager {
   }
 
   _findSpeakerProfile(name, email, profileId) {
+    if (profileId) {
+      const byId = this.db.prepare("SELECT * FROM speaker_profiles WHERE id = ?").get(profileId);
+      if (byId) return byId;
+    }
+    const normalizedEmail = this._normalizeEmail(email);
+    if (normalizedEmail) {
+      return (
+        this._findProfileByEmail(normalizedEmail) ||
+        this.db
+          .prepare("SELECT * FROM speaker_profiles WHERE display_name = ? AND email IS NULL")
+          .get(name) ||
+        null
+      );
+    }
     return (
-      (profileId &&
-        this.db.prepare("SELECT * FROM speaker_profiles WHERE id = ?").get(profileId)) ||
-      this._findProfileByEmail(email) ||
-      this.db.prepare("SELECT * FROM speaker_profiles WHERE display_name = ?").get(name) ||
-      null
+      this.db.prepare("SELECT * FROM speaker_profiles WHERE display_name = ?").get(name) || null
     );
   }
 
@@ -11210,7 +11220,7 @@ class DatabaseManager {
     return new Float32Array(aligned.buffer);
   }
 
-  _updateProfileMappingNames(profileId, displayName) {
+  _updateProfileMappingNames(profileId, displayName, previousNames = []) {
     const accountScope = this._accountScopeCondition("notes");
     this.db
       .prepare(
@@ -11220,6 +11230,56 @@ class DatabaseManager {
            AND note_id IN (SELECT notes.id FROM notes WHERE ${accountScope.sql})`
       )
       .run(displayName, profileId, ...accountScope.params);
+
+    const updatedNoteIds = [];
+    const mappedRows = this.db
+      .prepare(
+        `SELECT note_id, speaker_id
+         FROM speaker_mappings
+         WHERE profile_id = ?
+           AND note_id IN (SELECT notes.id FROM notes WHERE ${accountScope.sql})`
+      )
+      .all(profileId, ...accountScope.params);
+    if (mappedRows.length > 0) {
+      const byNote = new Map();
+      for (const row of mappedRows) {
+        const set = byNote.get(row.note_id) || new Set();
+        set.add(row.speaker_id);
+        byNote.set(row.note_id, set);
+      }
+      const allowedOldNames = new Set(previousNames.filter(Boolean));
+      for (const [noteId, speakerIds] of byNote) {
+        const note = this.db.prepare("SELECT * FROM notes WHERE id = ?").get(noteId);
+        if (!note || typeof note.transcript !== "string" || !note.transcript) continue;
+        try {
+          const segments = JSON.parse(note.transcript);
+          if (!Array.isArray(segments)) continue;
+          let changed = false;
+          for (const seg of segments) {
+            if (!seg || !speakerIds.has(seg.speaker)) continue;
+            if (seg.speakerName && !allowedOldNames.has(seg.speakerName)) continue;
+            if (seg.speakerName === displayName) continue;
+            seg.speakerName = displayName;
+            changed = true;
+          }
+          if (changed) {
+            const nextJson = JSON.stringify(segments);
+            if (Object.hasOwn(note, "updated_at")) {
+              this.db
+                .prepare(
+                  "UPDATE notes SET transcript = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+                )
+                .run(nextJson, noteId);
+            } else {
+              this.db.prepare("UPDATE notes SET transcript = ? WHERE id = ?").run(nextJson, noteId);
+            }
+            updatedNoteIds.push(noteId);
+          }
+        } catch (_) {}
+      }
+    }
+    this._lastUpdatedProfileNoteIds = updatedNoteIds;
+    return updatedNoteIds;
   }
 
   upsertSpeakerProfile(name, email, embeddingBuffer, profileId = null, options = {}) {
@@ -11415,7 +11475,10 @@ class DatabaseManager {
       this.db
         .prepare("UPDATE speaker_mappings SET profile_id = ? WHERE profile_id = ?")
         .run(winner.id, loser.id);
-      this._updateProfileMappingNames(winner.id, finalName);
+      this._updateProfileMappingNames(winner.id, finalName, [
+        winner.display_name,
+        loser.display_name,
+      ]);
       this.db.prepare("DELETE FROM speaker_profiles WHERE id = ?").run(loser.id);
     });
     tx();
@@ -11573,7 +11636,9 @@ class DatabaseManager {
             .run(trimmedName, profileId);
         }
         if (trimmedName !== profile.display_name) {
-          this._updateProfileMappingNames(profileId, trimmedName);
+          this._updateProfileMappingNames(profileId, trimmedName, [profile.display_name]);
+        } else {
+          this._lastUpdatedProfileNoteIds = [];
         }
       });
       tx();

@@ -35,6 +35,19 @@ function createDownsample24kTo16kState() {
   };
 }
 
+function toInt16Samples(pcmBuffer) {
+  if (!pcmBuffer || pcmBuffer.length < 2) return new Int16Array(0);
+  const sampleCount = pcmBuffer.length >> 1;
+  if ((pcmBuffer.byteOffset & 1) === 0) {
+    return new Int16Array(pcmBuffer.buffer, pcmBuffer.byteOffset, sampleCount);
+  }
+  const aligned = new Int16Array(sampleCount);
+  for (let i = 0; i < sampleCount; i += 1) {
+    aligned[i] = pcmBuffer.readInt16LE(i * 2);
+  }
+  return aligned;
+}
+
 function downsample24kTo16k(pcmBuffer, state = null) {
   const inputLength = pcmBuffer.length >> 1;
   const outputLength = Math.floor(inputLength / 1.5);
@@ -43,15 +56,7 @@ function downsample24kTo16k(pcmBuffer, state = null) {
     return Buffer.from(output.buffer);
   }
 
-  let input;
-  if ((pcmBuffer.byteOffset & 1) === 0) {
-    input = new Int16Array(pcmBuffer.buffer, pcmBuffer.byteOffset, inputLength);
-  } else {
-    input = new Int16Array(inputLength);
-    for (let i = 0; i < inputLength; i += 1) {
-      input[i] = pcmBuffer.readInt16LE(i * 2);
-    }
-  }
+  const input = toInt16Samples(pcmBuffer);
 
   let prev = null;
   const firstSample = input[0];
@@ -115,7 +120,7 @@ function pcm16ToWav(pcmBuffer, sampleRate = 16000, channels = 1) {
 }
 
 function pcm16ToFloat32(pcmBuffer) {
-  const input = new Int16Array(pcmBuffer.buffer, pcmBuffer.byteOffset, pcmBuffer.length / 2);
+  const input = toInt16Samples(pcmBuffer);
   const output = new Float32Array(input.length);
   for (let i = 0; i < input.length; i++) {
     output[i] = input[i] / 32768;
@@ -129,32 +134,21 @@ function pcm16ToFloat32(pcmBuffer) {
 const MEETING_MIC_ACTIVITY_RMS = 0.006;
 const MEETING_SYSTEM_ACTIVITY_RMS = 0.004;
 
-// RMS of raw s16le PCM in [0, 1]. Tolerates the odd-length and unaligned
-// buffers that helper stdout reads produce (an Int16Array view would throw on
-// an odd byteOffset), which is why it doesn't reuse pcm16ToFloat32.
 function computePcm16Rms(pcmBuffer) {
-  if (!pcmBuffer || pcmBuffer.length < 2) return 0;
+  const samples = toInt16Samples(pcmBuffer);
+  if (samples.length === 0) return 0;
 
-  const sampleCount = pcmBuffer.length >> 1;
   let sumSquares = 0;
-
-  if ((pcmBuffer.byteOffset & 1) === 0) {
-    const samples = new Int16Array(pcmBuffer.buffer, pcmBuffer.byteOffset, sampleCount);
-    for (let i = 0; i < sampleCount; i++) {
-      const sample = samples[i] / 32768;
-      sumSquares += sample * sample;
-    }
-  } else {
-    for (let i = 0; i < sampleCount; i++) {
-      const sample = pcmBuffer.readInt16LE(i * 2) / 32768;
-      sumSquares += sample * sample;
-    }
+  for (let i = 0; i < samples.length; i++) {
+    const sample = samples[i] / 32768;
+    sumSquares += sample * sample;
   }
 
-  return Math.sqrt(sumSquares / sampleCount);
+  return Math.sqrt(sumSquares / samples.length);
 }
 
 module.exports = {
+  toInt16Samples,
   createDownsample24kTo16kState,
   downsample24kTo16k,
   pcm16ToWav,

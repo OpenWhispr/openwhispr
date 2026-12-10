@@ -6,6 +6,7 @@ const {
   tagWebSocketError,
 } = require("./streamingCloseError");
 const { WARM_IDLE_TIMEOUT_MS, WarmConnectionIdleTimer } = require("./warmConnectionIdleTimer");
+const { createMeetingCaptureClock } = require("./meetingCaptureClock");
 const { getRegistryData } = require("../models/registryData.js");
 
 const SAMPLE_RATE = 16000;
@@ -147,7 +148,9 @@ class DeepgramStreaming {
     });
     this.isDisconnecting = false;
     this.coldStartBuffer = [];
+    this.coldStartTimestamps = [];
     this.coldStartBufferSize = 0;
+    this.captureClock = null;
     this.tokenRefreshFn = null;
     this.proactiveRefreshTimer = null;
     this._generation = 0;
@@ -727,6 +730,9 @@ class DeepgramStreaming {
     this.accumulatedText = "";
     this.finalSegments = [];
     this.sessionStartedAt = null;
+    this.captureClock = createMeetingCaptureClock(
+      () => ((this.sessionSampleRate || SAMPLE_RATE) * 2) / 1000
+    );
     this.audioBytesSent = 0;
     this.lastAudioSentAt = 0;
     this.resultsReceived = 0;
@@ -734,6 +740,7 @@ class DeepgramStreaming {
 
     if (replayBuffer && replayBuffer.length > 0) {
       this.coldStartBuffer = replayBuffer;
+      this.coldStartTimestamps = new Array(replayBuffer.length).fill(null);
       this.coldStartBufferSize = replayBuffer.reduce((sum, b) => sum + b.length, 0);
       debugLogger.debug("Deepgram replaying buffered audio", {
         chunks: replayBuffer.length,
@@ -741,6 +748,7 @@ class DeepgramStreaming {
       });
     } else {
       this.coldStartBuffer = [];
+      this.coldStartTimestamps = [];
       this.coldStartBufferSize = 0;
     }
 
@@ -886,9 +894,18 @@ class DeepgramStreaming {
             if (trimmed) {
               this.finalSegments.push(trimmed);
               this.accumulatedText = this.finalSegments.join(" ");
+              const offsetStartMs =
+                typeof message.start === "number" && Number.isFinite(message.start)
+                  ? message.start * 1000
+                  : null;
               const startedAt =
-                this.sessionStartedAt != null && typeof message.start === "number"
-                  ? this.sessionStartedAt + message.start * 1000
+                this.sessionStartedAt != null && offsetStartMs !== null
+                  ? Math.round(
+                      this.sessionStartedAt +
+                        (this.captureClock?.firstSampleAt != null
+                          ? this.captureClock.elapsedMs(offsetStartMs)
+                          : offsetStartMs)
+                    )
                   : Date.now();
               this.onFinalTranscript?.(this.accumulatedText, startedAt);
               debugLogger.debug("Deepgram final transcript", {
@@ -923,7 +940,7 @@ class DeepgramStreaming {
     }
   }
 
-  sendAudio(pcmBuffer) {
+  sendAudio(pcmBuffer, capturedAt = null) {
     if (!this.ws) {
       if (this.audioBytesSent === 0 && pcmBuffer.length > 0) {
         debugLogger.warn("Deepgram sendAudio: ws is null, audio dropped", {
@@ -934,6 +951,9 @@ class DeepgramStreaming {
       return false;
     }
 
+    const timestamp =
+      typeof capturedAt === "number" && Number.isFinite(capturedAt) ? capturedAt : null;
+
     if (this.ws.readyState !== WebSocket.OPEN) {
       // Buffer audio during cold start so no frames are lost while WebSocket connects
       if (
@@ -942,14 +962,10 @@ class DeepgramStreaming {
       ) {
         const copy = Buffer.from(pcmBuffer);
         this.coldStartBuffer.push(copy);
+        this.coldStartTimestamps.push(timestamp);
         this.coldStartBufferSize += copy.length;
       }
       return false;
-    }
-
-    // Deepgram offsets start with PCM audio, not the earlier socket handshake.
-    if (this.audioBytesSent === 0) {
-      this.sessionStartedAt = Date.now();
     }
 
     // Flush any audio buffered during cold start
@@ -958,11 +974,26 @@ class DeepgramStreaming {
         chunks: this.coldStartBuffer.length,
         bytes: this.coldStartBufferSize,
       });
-      for (const buf of this.coldStartBuffer) {
+      for (let i = 0; i < this.coldStartBuffer.length; i++) {
+        const buf = this.coldStartBuffer[i];
+        const bufferedAt = this.coldStartTimestamps[i];
+        if (this.audioBytesSent === 0) {
+          this.sessionStartedAt = bufferedAt ?? Date.now();
+        }
+        if (bufferedAt !== null) {
+          this.captureClock?.append(buf, bufferedAt);
+        }
+        this.audioBytesSent += buf.length;
         this.ws.send(buf);
       }
       this.coldStartBuffer = [];
+      this.coldStartTimestamps = [];
       this.coldStartBufferSize = 0;
+    }
+
+    // Deepgram offsets start with PCM audio, not the earlier socket handshake.
+    if (this.audioBytesSent === 0) {
+      this.sessionStartedAt = timestamp ?? Date.now();
     }
 
     if (this.livenessTimer) {
@@ -971,6 +1002,9 @@ class DeepgramStreaming {
       this.replayBufferSize += copy.length;
     }
 
+    if (timestamp !== null) {
+      this.captureClock?.append(pcmBuffer, timestamp);
+    }
     this.audioBytesSent += pcmBuffer.length;
     this.lastAudioSentAt = Date.now();
     this.ws.send(pcmBuffer);

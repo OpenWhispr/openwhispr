@@ -54,6 +54,7 @@ export interface SpeakerRenameRecord {
   from: string;
   to: string;
   email?: string | null;
+  speakerKey?: string;
 }
 
 export const SPEAKER_COLORS = [
@@ -261,7 +262,7 @@ export function extractMeetingSpeakerRoster({
       }
     }
 
-    const speakerId = segment.speaker || (selfSide ? "you" : "");
+    const speakerId = segment.speaker || (selfSide ? "you" : `unassigned_${segment.source}`);
     const isOriginallyYou = speakerId === "you";
     const shownName =
       activeName && !isNameFromMapping && isYouSpeakerName(activeName, youLabel)
@@ -661,19 +662,19 @@ export function replaceSpeakerNameInSummary(
     return { content: afterPronounPrefixes, replacedCount };
   }
 
-  const byExact = new Map<string, string>();
+  const byLower = new Map<string, string>();
   for (const { from, to } of proseReplacements) {
-    byExact.set(from, to);
+    byLower.set(from.toLowerCase(), to);
   }
   const combinedRegex = new RegExp(
     `(?<![\\p{L}\\p{N}_])(?:${proseReplacements.map((r) => escapeRegExp(r.from)).join("|")})(?![\\p{L}\\p{N}_])`,
-    "gu"
+    "giu"
   );
 
   const parts = splitSummaryProseSegments(afterPronounPrefixes).map((part) => {
     if (isProtectedSummaryToken(part)) return part;
     return part.replace(combinedRegex, (matched) => {
-      const replacement = byExact.get(matched);
+      const replacement = byLower.get(matched.toLowerCase());
       if (replacement == null) return matched;
       replacedCount += 1;
       return replacement;
@@ -687,7 +688,8 @@ export function queueSpeakerRename(
   existing: SpeakerRenameRecord[],
   from: string,
   to: string,
-  email?: string | null
+  email?: string | null,
+  speakerKey?: string
 ): SpeakerRenameRecord[] {
   const cleanFrom = from.trim();
   const cleanTo = to.trim();
@@ -696,25 +698,32 @@ export function queueSpeakerRename(
   }
   const normalizedEmail = email?.trim() ? email.trim() : null;
   const emailField = normalizedEmail ? { email: normalizedEmail } : {};
+  const keyField = speakerKey ? { speakerKey } : {};
 
   let chained = false;
   const updated: SpeakerRenameRecord[] = [];
   for (const entry of existing) {
-    if (entry.to.toLowerCase() === cleanFrom.toLowerCase()) {
+    const sameSpeaker = !speakerKey || !entry.speakerKey || entry.speakerKey === speakerKey;
+    if (sameSpeaker && entry.to.toLowerCase() === cleanFrom.toLowerCase()) {
       chained = true;
       if (entry.from.toLowerCase() !== cleanTo.toLowerCase()) {
-        updated.push({ from: entry.from, to: cleanTo, ...emailField });
+        updated.push({
+          from: entry.from,
+          to: cleanTo,
+          ...emailField,
+          ...(entry.speakerKey ? { speakerKey: entry.speakerKey } : keyField),
+        });
       }
     } else if (entry.from.toLowerCase() === cleanFrom.toLowerCase()) {
       chained = true;
-      updated.push({ from: entry.from, to: cleanTo, ...emailField });
+      updated.push({ from: entry.from, to: cleanTo, ...emailField, ...keyField });
     } else {
       updated.push(entry);
     }
   }
 
   if (!chained) {
-    updated.push({ from: cleanFrom, to: cleanTo, ...emailField });
+    updated.push({ from: cleanFrom, to: cleanTo, ...emailField, ...keyField });
   }
   return updated;
 }

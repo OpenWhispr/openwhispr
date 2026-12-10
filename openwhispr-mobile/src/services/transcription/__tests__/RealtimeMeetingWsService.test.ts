@@ -2239,3 +2239,154 @@ describe("startRealtimeMeetingWs — timing for our own commit's turn", () => {
     expect(resumed?.endMs).toBe(6000);
   });
 });
+
+describe('startRealtimeMeetingWs — Gemini Live 3.5 gateway & automatic fallback', () => {
+  it('streams Gemini Live 3.5 via openwhispr.gemini.v1 with 24k->16k resampling and timed utterances', async () => {
+    const apiWithGet = api as unknown as { get?: jest.Mock; post: jest.Mock };
+    apiWithGet.get = jest.fn().mockResolvedValue({
+      providers: [
+        {
+          id: 'gemini',
+          default: true,
+          models: [{ id: 'gemini-3.5-transcribe-live', default: true }],
+        },
+      ],
+    });
+    apiWithGet.post.mockImplementation(async (path: string) => {
+      if (path === '/api/gemini-live-token') {
+        return {
+          gatewayUrl: 'wss://gateway.openwhispr.test/v1/gemini/live',
+          gatewayToken: 'gw_tok_123',
+          model: 'gemini-3.5-transcribe-live',
+        };
+      }
+      throw new Error(`Unexpected path: ${path}`);
+    });
+
+    const partials: string[] = [];
+    const utterances: Array<{ text: string; startMs: number | null; endMs: number | null }> = [];
+    const startPromise = startRealtimeMeetingWs(
+      { language: 'en', keyterms: ['OpenWhispr', 'FluidAudio'], sampleRate: 24000 },
+      {
+        onPartial: (text) => partials.push(text),
+        onUtterance: (u) => utterances.push({ text: u.text, startMs: u.startMs, endMs: u.endMs }),
+      },
+      { wsFactory },
+    );
+
+    await flushMicro();
+    const leg1 = lastLeg();
+    expect(leg1.url).toBe('wss://gateway.openwhispr.test/v1/gemini/live');
+    expect(leg1.protocols).toEqual(['openwhispr.gemini.v1', 'auth.gw_tok_123']);
+
+    leg1.open();
+    expect(JSON.parse(leg1.sent[0])).toEqual({
+      setup: {
+        model: 'gemini-3.5-transcribe-live',
+        transcriptionMode: 'VERBATIM',
+        languageCodes: ['en'],
+        customVocabulary: ['OpenWhispr', 'FluidAudio'],
+      },
+    });
+    leg1.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+    const session = await startPromise;
+
+    // Emit 100 ms of audible 24 kHz PCM16 mono (2400 samples = 4800 bytes -> 1600 samples = 3200 bytes at 16 kHz).
+    const frame24k = Buffer.alloc(4800);
+    for (let i = 0; i < 2400; i++) frame24k.writeInt16LE(1200, i * 2);
+    emitFrame([...frame24k]);
+    await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+
+    const audioMsg = JSON.parse(leg1.sent[1]) as {
+      realtimeInput?: { audio?: { data: string; mimeType: string } };
+    };
+    expect(audioMsg.realtimeInput?.audio?.mimeType).toBe('audio/pcm;rate=16000');
+    expect(Buffer.from(audioMsg.realtimeInput?.audio?.data ?? '', 'base64').length).toBe(3200);
+
+    leg1.onmessage?.({
+      data: JSON.stringify({
+        serverContent: { interimInputTranscription: { text: 'Hello from' } },
+      }),
+    });
+    expect(partials).toContain('Hello from');
+
+    leg1.onmessage?.({
+      data: JSON.stringify({
+        serverContent: {
+          inputTranscription: {
+            text: 'Hello from Gemini Live.',
+            finished: true,
+            speechStartOffsetMs: 10,
+            speechEndOffsetMs: 95,
+          },
+        },
+      }),
+    });
+    expect(utterances).toEqual([{ text: 'Hello from Gemini Live.', startMs: 10, endMs: 95 }]);
+
+    // Open speech turn right before stop sends audioStreamEnd and drains on generationComplete.
+    const secondFrame = Buffer.alloc(4800, 8);
+    emitFrame([...secondFrame]);
+    await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+    leg1.onmessage?.({
+      data: JSON.stringify({
+        serverContent: { interimInputTranscription: { text: 'Closing words' } },
+      }),
+    });
+
+    const stopping = session.stop();
+    await flushMicro();
+    const lastSent = JSON.parse(leg1.sent[leg1.sent.length - 1]);
+    expect(lastSent).toEqual({ realtimeInput: { audioStreamEnd: true } });
+
+    leg1.onmessage?.({
+      data: JSON.stringify({
+        serverContent: {
+          inputTranscription: {
+            text: 'Closing words.',
+            finished: true,
+            speechStartOffsetMs: 110,
+            speechEndOffsetMs: 190,
+          },
+          generationComplete: true,
+        },
+      }),
+    });
+    await stopping;
+
+    expect(session.utterances().map((u) => u.text)).toEqual([
+      'Hello from Gemini Live.',
+      'Closing words.',
+    ]);
+    delete apiWithGet.get;
+  });
+
+  it('falls back automatically to OpenAI Realtime when /api/gemini-live-token rejects with 403 or gateway fails setup', async () => {
+    const apiWithGet = api as unknown as { get?: jest.Mock; post: jest.Mock };
+    apiWithGet.get = jest.fn().mockResolvedValue({
+      providers: [{ id: 'gemini', default: true }],
+    });
+    apiWithGet.post.mockImplementation(async (path: string) => {
+      if (path === '/api/gemini-live-token') {
+        throw Object.assign(new Error('Gemini rollout disabled'), { status: 403 });
+      }
+      return { clientSecret: 'ek_fallback', model: 'gpt-4o-mini-transcribe' };
+    });
+
+    try {
+      const startPromise = startRealtimeMeetingWs({}, {}, { wsFactory });
+      await flushMicro();
+      const leg1 = lastLeg();
+      expect(leg1.url).toContain('api.openai.com/v1/realtime');
+      expect(leg1.protocols).toEqual(['realtime', 'openai-insecure-api-key.ek_fallback']);
+      leg1.open();
+      const session = await startPromise;
+      const stopping = session.stop();
+      await flushMicro();
+      leg1.emit(commitEmpty);
+      await stopping;
+    } finally {
+      delete apiWithGet.get;
+    }
+  });
+});

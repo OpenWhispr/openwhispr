@@ -4726,6 +4726,7 @@
       "waitingForSpeakersBeforeSummary": "In attesa delle etichette dei partecipanti prima di generare il riepilogo…",
       "generateNow": "Genera ora",
       "summaryOutOfSyncBanner": "Nomi dei partecipanti aggiornati",
+      "summaryUpdated": "Riepilogo aggiornato con i nuovi nomi dei partecipanti",
       "updateSummaryAction": "Aggiorna riepilogo",
       "regenerateSummaryAction": "Rigenera"
     },

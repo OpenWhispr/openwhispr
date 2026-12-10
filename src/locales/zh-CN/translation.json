@@ -4724,6 +4724,7 @@
       "waitingForSpeakersBeforeSummary": "正在等待发言人识别完成后生成摘要…",
       "generateNow": "立即生成",
       "summaryOutOfSyncBanner": "发言人名称已更新",
+      "summaryUpdated": "摘要已使用新的发言人名称更新",
       "updateSummaryAction": "更新摘要",
       "regenerateSummaryAction": "重新生成"
     },
