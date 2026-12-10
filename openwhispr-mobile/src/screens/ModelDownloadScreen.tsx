@@ -275,7 +275,8 @@ export default function ModelDownloadScreen() {
       ...(showCleanup ? cleanupCatalog.map(cleanupRow) : []),
     ];
     const row = rows.find((candidate) => candidate.key === params.download);
-    if (row && !row.downloaded && !anyBusy && downloads[row.key].status === 'idle') {
+    const currentStatus = row ? useModelDownloadStore.getState().downloads[row.key].status : null;
+    if (row && !row.downloaded && !anyBusy && currentStatus !== 'error') {
       handleDownload(row);
     }
   }, [
@@ -286,7 +287,6 @@ export default function ModelDownloadScreen() {
     speechCatalog,
     cleanupCatalog,
     anyBusy,
-    downloads,
     handleDownload,
   ]);
 
@@ -405,8 +405,10 @@ export default function ModelDownloadScreen() {
               </View>
             ) : null}
 
-            {download.status === 'error' && download.error ? (
-              <Text className="mt-2 text-xs text-systemRed">{download.error}</Text>
+            {download.status === 'error' ? (
+              <Text className="mt-2 text-xs text-systemRed">
+                {download.error || 'Download failed. Please try again.'}
+              </Text>
             ) : null}
 
             {canClearPartial ? (

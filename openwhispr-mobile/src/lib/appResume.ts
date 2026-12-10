@@ -1,3 +1,4 @@
+import { useHandoffStore } from '@/store/useHandoffStore';
 import { useUsageStore } from '@/store/useUsageStore';
 
 export interface ResumeDecision {
@@ -11,8 +12,13 @@ export interface ResumeDecision {
  *
  * Warm resume always stays on the current screen — never auto-navigating back
  * to Home — and only refreshes usage when returning from the external billing
- * portal.
+ * portal (skipping brief keyboard handoff bounces so an in-progress Stripe
+ * session isn't ended prematurely).
  */
 export function resolveResumeAction(): ResumeDecision {
+  const handoff = useHandoffStore.getState();
+  if (handoff.isActive || handoff.isCheckingInitialUrl) {
+    return { refreshUsage: false };
+  }
   return { refreshUsage: useUsageStore.getState().isBillingSessionActive };
 }

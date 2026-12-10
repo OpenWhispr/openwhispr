@@ -107,7 +107,7 @@ export function OnDeviceCleanupModelSection({ picked }: Props): React.JSX.Elemen
             />
           );
         }
-        const rowState = modelDownloadRowState(downloads?.[entry.key]);
+        const rowState = modelDownloadRowState(downloads[entry.key]);
         return (
           <SettingsRow
             key={entry.key}

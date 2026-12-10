@@ -95,9 +95,9 @@ function RootLayout() {
   // gate renderInner uses to stop returning null.
   const appReady = isInitialized && onboardingHydrated && fontsLoaded;
 
-  // Live snapshot of the active route so the once-registered AppState listener and
-  // the post-auth effect can tell when Home is already on top. Segments include
-  // group names, so Home reads as ['(tabs)', '(record)'].
+  // Live snapshot of the active route so the post-auth effect can tell when
+  // Home is already on top. Segments include group names, so Home reads as
+  // ['(tabs)', '(record)'].
   const segments = useSegments() as string[];
   const homeRouteRef = useRef({ inTabs: false, onHome: false });
   homeRouteRef.current = {

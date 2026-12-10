@@ -126,7 +126,7 @@ export function OnDeviceModelSection({
             />
           );
         }
-        const rowState = modelDownloadRowState(downloads?.[entry.key]);
+        const rowState = modelDownloadRowState(downloads[entry.key]);
         return (
           <SettingsRow
             key={entry.key}

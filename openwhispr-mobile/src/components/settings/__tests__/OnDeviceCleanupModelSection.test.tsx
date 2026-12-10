@@ -1,14 +1,25 @@
 import React from 'react';
 import { Platform } from 'react-native';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import type { LocalCleanupAvailability } from '@/lib/localCleanupCatalog';
+import type { DownloadableModelKey, ModelDownloadEntry } from '@/store/useModelDownloadStore';
 
 const mockPush = jest.fn();
 const mockPickLocalModel = jest.fn().mockResolvedValue(undefined);
 let mockAvailability: LocalCleanupAvailability;
 let mockAppleReadiness = { status: 'ready', tokenCounting: false };
 
-let mockDownloads: Record<string, { status: string; progress: number; error?: string }> = {};
+const IDLE_DOWNLOADS = (): Record<DownloadableModelKey, ModelDownloadEntry> => ({
+  'openwhispr-ribbon-1': { status: 'idle', progress: 0 },
+  'parakeet-v2': { status: 'idle', progress: 0 },
+  'parakeet-v3': { status: 'idle', progress: 0 },
+  'whisper-base': { status: 'idle', progress: 0 },
+  'openwhispr-text-edit-0.8b-v1-q8_0': { status: 'idle', progress: 0 },
+  'openwhispr-text-edit-2b-v1-q4_k_m': { status: 'idle', progress: 0 },
+  'openwhispr-text-edit-4b-v1-q4_k_m': { status: 'idle', progress: 0 },
+});
+
+let mockDownloads: Record<DownloadableModelKey, ModelDownloadEntry> = IDLE_DOWNLOADS();
 
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
@@ -47,7 +58,7 @@ afterEach(() => {
 beforeEach(() => {
   jest.clearAllMocks();
   Platform.OS = 'ios';
-  mockDownloads = {};
+  mockDownloads = IDLE_DOWNLOADS();
   mockAppleReadiness = { status: 'ready', tokenCounting: false };
   mockAvailability = {
     llamaSupported: true,
@@ -105,13 +116,33 @@ it('leaves Apple Intelligence out on Android', async () => {
   expect(screen.queryByText(/Apple Intelligence/)).toBeNull();
 });
 
-it('shows live download progress and error states on non-downloaded cleanup rows', async () => {
+it('shows live download progress and error states on non-downloaded cleanup rows and navigates on press', async () => {
   mockDownloads = {
+    ...IDLE_DOWNLOADS(),
     'openwhispr-text-edit-0.8b-v1-q8_0': { status: 'downloading', progress: 0.65 },
     'openwhispr-text-edit-4b-v1-q4_k_m': { status: 'error', progress: 0, error: 'Failed' },
   };
   render(<OnDeviceCleanupModelSection picked={undefined} />);
 
-  expect(await screen.findByText('Downloading 65%')).toBeTruthy();
-  expect(screen.getByText('Download failed')).toBeTruthy();
+  function rowFor(title: string) {
+    let node = screen.getByText(title).parent;
+    while (node && node.props.accessibilityRole !== 'button') node = node.parent;
+    return node!;
+  }
+
+  await screen.findByText('OpenWhispr Text Edit 0.8B');
+  expect(within(rowFor('OpenWhispr Text Edit 0.8B')).getByText('65%')).toBeTruthy();
+  expect(within(rowFor('OpenWhispr Text Edit 4B')).getByText('Failed')).toBeTruthy();
+
+  fireEvent.press(screen.getByText('OpenWhispr Text Edit 0.8B'));
+  expect(mockPush).toHaveBeenCalledWith({
+    pathname: '/(account)/model-download',
+    params: { kind: 'cleanup', download: 'openwhispr-text-edit-0.8b-v1-q8_0' },
+  });
+
+  fireEvent.press(screen.getByText('OpenWhispr Text Edit 4B'));
+  expect(mockPush).toHaveBeenCalledWith({
+    pathname: '/(account)/model-download',
+    params: { kind: 'cleanup', download: 'openwhispr-text-edit-4b-v1-q4_k_m' },
+  });
 });
