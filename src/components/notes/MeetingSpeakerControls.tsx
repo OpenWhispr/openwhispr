@@ -564,8 +564,8 @@ export function InlineSplitTurnEditor({
     if (root && !root.contains(document.activeElement)) root.focus();
   }, []);
 
-  // The text or roster can change under an open editor (a sync pull or live rename).
-  const pointIdx = Math.min(selectedPointIdx, splitPoints.length - 1);
+  // Clamp selection in case text or roster changes while the editor is open.
+  const pointIdx = Math.max(0, Math.min(selectedPointIdx, splitPoints.length - 1));
   const activePoint = splitPoints[pointIdx];
   const effectiveSpeakerKey =
     selectedSpeakerKey === "__custom__"
@@ -590,8 +590,16 @@ export function InlineSplitTurnEditor({
   }
   sentences.push({
     text: trimmed.slice(cursor).trim(),
-    splitIdx: splitPoints.length - 1,
+    splitIdx: splitPoints.length > 0 ? splitPoints.length - 1 : null,
   });
+
+  const speakerPillClass = (selected: boolean) =>
+    cn(
+      "inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] transition-colors cursor-pointer outline-none active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-focus",
+      selected
+        ? "border-brand-solid/60 bg-brand-solid/10 text-primary font-medium"
+        : "border-default/70 bg-surface-primary/60 text-secondary hover:text-primary hover:border-hover"
+    );
 
   const handleConfirm = () => {
     if (!activePoint || !resolvedSecondName) return;
@@ -720,12 +728,7 @@ export function InlineSplitTurnEditor({
               key={entry.key}
               aria-pressed={effectiveSpeakerKey === entry.key}
               onClick={() => setSelectedSpeakerKey(entry.key)}
-              className={cn(
-                "inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] transition-colors cursor-pointer outline-none active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-focus",
-                effectiveSpeakerKey === entry.key
-                  ? "border-brand-solid/60 bg-brand-solid/10 text-primary font-medium"
-                  : "border-default/70 bg-surface-primary/60 text-secondary hover:text-primary hover:border-hover"
-              )}
+              className={speakerPillClass(effectiveSpeakerKey === entry.key)}
             >
               <span
                 aria-hidden="true"
@@ -746,12 +749,7 @@ export function InlineSplitTurnEditor({
             type="button"
             aria-pressed={effectiveSpeakerKey === "__custom__"}
             onClick={() => setSelectedSpeakerKey("__custom__")}
-            className={cn(
-              "px-2 py-0.5 rounded-md border text-[11px] transition-colors cursor-pointer outline-none active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-focus",
-              effectiveSpeakerKey === "__custom__"
-                ? "border-brand-solid/60 bg-brand-solid/10 text-primary font-medium"
-                : "border-default/70 bg-surface-primary/60 text-secondary hover:text-primary hover:border-hover"
-            )}
+            className={speakerPillClass(effectiveSpeakerKey === "__custom__")}
           >
             {t("notes.speaker.splitOtherSpeaker")}
           </button>

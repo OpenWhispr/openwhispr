@@ -1,6 +1,4 @@
-// Where the sentences of a transcript line end. ESM so the manual split editor
-// (renderer) and post-call turn splitting (main, via require(esm)) cut a line at
-// the same places.
+// Shared (ESM) between the manual split editor (renderer) and post-call turn splitting (main).
 
 const ABBREVIATIONS = new Set([
   "mr",
@@ -25,16 +23,14 @@ const ABBREVIATIONS = new Set([
   "p.m",
 ]);
 
-// Spaced scripts end a sentence at punctuation followed by whitespace; CJK
-// punctuation, and ASCII punctuation written straight before CJK text, needs none.
-// Negative lookbehinds keep repeated punctuation linear instead of quadratic.
+// Negative lookbehinds keep repeated punctuation linear rather than quadratic.
 const BOUNDARY_RE =
   /(?<![.!?؟।…])([.!?؟।…]+["'”’)\]]*)(?=\s+\S)|(?<![。！？])([。！？]+["'”’）」』】]*)(?=\s*[^。！？\s”’）」』】])|(?<![.!?])([.!?]+)(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])/gu;
 const SENTENCE_END_RE = /[.!?؟।…。！？]["'”’)\]）」』】]*$/u;
 const WORD_BEFORE_PERIOD_RE = /(?<![\p{L}\p{M}\p{N}'’])([A-Za-z]+(?:\.[A-Za-z]+)*)$/u;
 const ABBREVIATION_LOOKBACK = 16;
 
-// "Dr." and single-letter initials like "J." don't end a sentence.
+// Also matches single-letter initials like "J.".
 function followsAbbreviation(text, periodIndex) {
   const before = text.slice(Math.max(0, periodIndex - ABBREVIATION_LOOKBACK), periodIndex);
   const word = before.match(WORD_BEFORE_PERIOD_RE)?.[1].toLowerCase();
@@ -42,7 +38,6 @@ function followsAbbreviation(text, periodIndex) {
 }
 
 /**
- * End offset of every sentence but the last, for text without outer whitespace.
  * @param {string} text
  * @returns {number[]}
  */
@@ -63,7 +58,6 @@ export function findSentenceBoundaries(text) {
 }
 
 /**
- * Whether text stops at sentence-ending punctuation.
  * @param {string} text
  * @returns {boolean}
  */

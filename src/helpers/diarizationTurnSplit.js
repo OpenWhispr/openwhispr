@@ -5,10 +5,8 @@ const MIN_TURN_DURATION_TO_SPLIT_SECONDS = 8.0;
 const MIN_MULTI_SPEAKER_OVERLAP_SECONDS = 1.5;
 const SHORT_FLIP_MAX_SECONDS = 0.8;
 const SHORT_FLIP_KEEP_RATIO = 0.35;
-// Sentences one partial completed together share an arrival time.
 const SAME_ARRIVAL_SECONDS = 0.05;
 
-/** Sentences of `text.trim()` as `{ text, start, end }`, offsets into the trimmed text. */
 function splitIntoSentenceSpans(text) {
   const trimmed = String(text || "").trim();
   if (!trimmed) return [];
@@ -24,12 +22,6 @@ function splitIntoSentenceSpans(text) {
   return spans;
 }
 
-/**
- * Estimates each sentence's [start, end] time inside [segStart, segEnd]: linear
- * in characters between the times the provider reported sentences ending
- * (`sentenceTimings`, `{ charEnd, at }` in seconds), and across the whole turn
- * without them.
- */
 function estimateSentenceTimeRanges(sentences, totalLength, segStart, segEnd, sentenceTimings) {
   const anchors = [{ charPos: 0, time: segStart }];
   for (const timing of Array.isArray(sentenceTimings) ? sentenceTimings : []) {
@@ -40,7 +32,7 @@ function estimateSentenceTimeRanges(sentences, totalLength, segStart, segEnd, se
       continue;
     }
     if (anchors.length > 1 && time - prev.time < SAME_ARRIVAL_SECONDS) {
-      // Only the last sentence of a batch ended near the batch's arrival.
+      // Only the last sentence in a single partial batch ended near its arrival.
       if (time >= prev.time) prev.charPos = charPos;
     } else if (time > prev.time) {
       anchors.push({ charPos, time });
@@ -67,17 +59,23 @@ function overlapSeconds(start, end, turn) {
   return Math.max(0, Math.min(end, turn.end) - Math.max(start, turn.start));
 }
 
-// The speaker heard longest in [start, end], else the one speaking nearest to it.
-function pickSentenceSpeaker(start, end, turns, maxNearestDistance) {
+function pickSpeakerForWindow(start, end, turns, maxNearestDistance) {
   const midpoint = (start + end) / 2;
   const overlapBySpeaker = new Map();
+  let overlapSpeaker = null;
+  let bestOverlap = 0;
   let nearestSpeaker = null;
   let nearestDistance = Number.POSITIVE_INFINITY;
 
   for (const turn of turns) {
     const overlap = overlapSeconds(start, end, turn);
     if (overlap > 0) {
-      overlapBySpeaker.set(turn.speaker, (overlapBySpeaker.get(turn.speaker) || 0) + overlap);
+      const totalOverlap = (overlapBySpeaker.get(turn.speaker) || 0) + overlap;
+      overlapBySpeaker.set(turn.speaker, totalOverlap);
+      if (totalOverlap > bestOverlap) {
+        bestOverlap = totalOverlap;
+        overlapSpeaker = turn.speaker;
+      }
     }
     const distance = Math.max(turn.start - midpoint, midpoint - turn.end, 0);
     if (distance < nearestDistance) {
@@ -86,25 +84,11 @@ function pickSentenceSpeaker(start, end, turns, maxNearestDistance) {
     }
   }
 
-  let speaker = null;
-  let bestOverlap = 0;
-  for (const [candidate, overlap] of overlapBySpeaker) {
-    if (overlap > bestOverlap) {
-      bestOverlap = overlap;
-      speaker = candidate;
-    }
-  }
-  if (!speaker && nearestDistance <= maxNearestDistance) speaker = nearestSpeaker;
-
+  const speaker = overlapSpeaker ?? (nearestDistance <= maxNearestDistance ? nearestSpeaker : null);
   return { speaker, overlapBySpeaker, bestOverlap };
 }
 
-/**
- * Splits one transcript row into a row per speaker when post-call diarization
- * heard two or more speakers for a substantial time inside its speech range.
- * `segStart`/`segEnd` must be the row's own measured range: the cut points are
- * estimated from it. Returns the replacement rows, or `null` to keep the row.
- */
+// `segStart`/`segEnd` must be the row's own measured speech range.
 function splitMultiSpeakerTurn(
   segment,
   diarizationSegments,
@@ -124,8 +108,6 @@ function splitMultiSpeakerTurn(
   const sentences = splitIntoSentenceSpans(trimmed);
   if (sentences.length < 2) return null;
 
-  // A brief diarization blip never shatters one speaker's monologue, and never
-  // takes a sentence: only speakers heard at length in this turn can.
   const secondsBySpeaker = new Map();
   for (const turn of diarizationSegments) {
     const overlap = overlapSeconds(segStart, segEnd, turn);
@@ -133,10 +115,21 @@ function splitMultiSpeakerTurn(
       secondsBySpeaker.set(turn.speaker, (secondsBySpeaker.get(turn.speaker) || 0) + overlap);
     }
   }
-  const activeTurns = diarizationSegments.filter(
-    (turn) => secondsBySpeaker.get(turn.speaker) >= MIN_MULTI_SPEAKER_OVERLAP_SECONDS
-  );
-  if (new Set(activeTurns.map((turn) => turn.speaker)).size < 2) return null;
+
+  const activeSpeakers = new Set();
+  let namedSpeaker = null;
+  let maxSpeakerSeconds = 0;
+  for (const [speaker, seconds] of secondsBySpeaker) {
+    if (seconds >= MIN_MULTI_SPEAKER_OVERLAP_SECONDS) activeSpeakers.add(speaker);
+    if (seconds > maxSpeakerSeconds) {
+      maxSpeakerSeconds = seconds;
+      namedSpeaker = speaker;
+    }
+  }
+  if (activeSpeakers.size < 2) return null;
+
+  // Only speakers heard at length in this turn can take a sentence.
+  const activeTurns = diarizationSegments.filter((turn) => activeSpeakers.has(turn.speaker));
 
   const ranges = estimateSentenceTimeRanges(
     sentences,
@@ -148,17 +141,16 @@ function splitMultiSpeakerTurn(
   const scored = sentences.map((sentence, idx) => ({
     sentence,
     ...ranges[idx],
-    ...pickSentenceSpeaker(ranges[idx].start, ranges[idx].end, activeTurns, maxNearestDistance),
+    ...pickSpeakerForWindow(ranges[idx].start, ranges[idx].end, activeTurns, maxNearestDistance),
   }));
 
-  // A sentence no speaker was heard near takes its neighbor's.
   for (let i = 0; i < scored.length; i += 1) {
     if (scored[i].speaker) continue;
     scored[i].speaker =
       scored[i - 1]?.speaker ?? scored.slice(i + 1).find((item) => item.speaker)?.speaker ?? null;
   }
 
-  // An isolated A -> B -> A flip under 0.8 s stays with A while A was still heard in it.
+  // Keep isolated short A -> B -> A flips with A while A was still heard in them.
   for (let i = 1; i < scored.length - 1; i += 1) {
     const prevSpeaker = scored[i - 1].speaker;
     const current = scored[i];
@@ -188,12 +180,6 @@ function splitMultiSpeakerTurn(
   }
   if (groups.length < 2 || groups.some((group) => !group.speaker)) return null;
 
-  // The row's live name belongs to one voice: the one heard longest keeps it.
-  // null, not undefined: the renderer keeps a line's old value for an undefined field.
-  const namedSpeaker = [...secondsBySpeaker].reduce((best, entry) =>
-    entry[1] > best[1] ? entry : best
-  )[0];
-
   const groupId = segment.id ?? `split-${segStart}`;
   return groups.map((group, partIndex) => {
     const part = {
@@ -206,6 +192,7 @@ function splitMultiSpeakerTurn(
       splitParentText: segment.text,
     };
     delete part.sentenceTimings;
+    // null (not undefined) signals the renderer to clear inherited live names on other voices.
     applyConfirmedSpeaker(part, {
       speaker: speakerMap.get(group.speaker) || group.speaker,
       speakerIsPlaceholder: false,
@@ -220,5 +207,6 @@ function splitMultiSpeakerTurn(
 module.exports = {
   splitIntoSentenceSpans,
   estimateSentenceTimeRanges,
+  pickSpeakerForWindow,
   splitMultiSpeakerTurn,
 };

@@ -227,6 +227,32 @@ const dominantSplitPart = (parts: TranscriptSegment[]): TranscriptSegment | unde
   );
 };
 
+const resolveSplitUserNameSpeaker = (
+  existing: TranscriptSegment,
+  parts: TranscriptSegment[],
+  dominant: TranscriptSegment,
+  liveSplit: { speaker: string; name: string } | undefined,
+  splitLiveSpeakers?: SplitLiveSpeakers,
+  reconciledLiveSpeakerIds?: Record<string, string>
+): string | null | undefined => {
+  if (!existing.speakerNameFromUser) return undefined;
+
+  let target: string | null;
+  if (splitLiveSpeakers) {
+    target = liveSplit?.speaker ?? null;
+  } else if (reconciledLiveSpeakerIds) {
+    target = existing.speaker ? (reconciledLiveSpeakerIds[existing.speaker] ?? null) : null;
+  } else {
+    const mainNamed = parts.find((p) => p.speakerName === existing.speakerName)?.speaker;
+    target =
+      mainNamed ??
+      (existing.speaker && parts.some((p) => p.speaker === existing.speaker)
+        ? existing.speaker
+        : (dominant.speaker ?? null));
+  }
+  return target ?? dominantSplitPart(parts.filter((p) => !p.speakerName))?.speaker ?? null;
+};
+
 export const mergeTranscriptSegments = (
   existingSegments: TranscriptSegment[],
   incomingSegments: IncomingDiarizedSegment[],
@@ -311,9 +337,7 @@ export const mergeTranscriptSegments = (
     const parts = incomingSegments.slice(i, groupEnd).map(withoutSplitFields);
     i = groupEnd;
 
-    // The parts of a split line replace the one live line they were cut from.
-    // Without that line (it was edited, or the split is already applied), each
-    // part is matched like any other row.
+    // Replace the live line in place when present; otherwise merge each part as a regular row.
     const parentIndex =
       parts.length > 1 && splitParentText ? findUnusedByText(source, splitParentText) : undefined;
     if (parentIndex === undefined) {
@@ -327,35 +351,18 @@ export const mergeTranscriptSegments = (
     const lockFollowsVoice = !!liveSplit && existing.speakerName === liveSplit.name;
     const dominant = dominantSplitPart(parts)!;
     if (isTranscriptSpeakerLocked(existing) && !lockFollowsVoice) {
-      // A line the user locked stays one line; like an unsplit one, it takes the
-      // voice heard for most of it.
       enrichedByIndex.set(parentIndex, [
         mergeInto(existing, { ...dominant, text: splitParentText, timestamp: parts[0].timestamp }),
       ]);
     } else {
-      // An unlocked live name belongs to at most one speaker in a split turn —
-      // never stamp it onto every voice or clobber a voiceprint match.
-      let splitUserNameSpeaker: string | null | undefined;
-      if (existing.speakerNameFromUser) {
-        if (splitLiveSpeakers) {
-          splitUserNameSpeaker = liveSplit?.speaker ?? null;
-        } else if (reconciledLiveSpeakerIds) {
-          splitUserNameSpeaker = existing.speaker
-            ? (reconciledLiveSpeakerIds[existing.speaker] ?? null)
-            : null;
-        } else {
-          const mainNamed = parts.find((p) => p.speakerName === existing.speakerName)?.speaker;
-          splitUserNameSpeaker =
-            mainNamed ??
-            (existing.speaker && parts.some((p) => p.speaker === existing.speaker)
-              ? existing.speaker
-              : (dominant.speaker ?? null));
-        }
-        if (splitUserNameSpeaker === null) {
-          splitUserNameSpeaker =
-            dominantSplitPart(parts.filter((p) => !p.speakerName))?.speaker ?? null;
-        }
-      }
+      const splitUserNameSpeaker = resolveSplitUserNameSpeaker(
+        existing,
+        parts,
+        dominant,
+        liveSplit,
+        splitLiveSpeakers,
+        reconciledLiveSpeakerIds
+      );
       enrichedByIndex.set(
         parentIndex,
         parts.map((part, partIndex) => {

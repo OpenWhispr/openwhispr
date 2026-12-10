@@ -43,6 +43,7 @@ const GATEWAY_MEETING_PREEMPT_MS = 55 * 60 * 1000;
 // Desktop orders keyterms oldest-first with newest entries and snippet triggers
 // last, so slicing from the tail preserves recent additions and triggers.
 const MAX_CUSTOM_VOCABULARY = 100;
+const MAX_SENTENCE_ANCHOR_TRAILING_CHARS = 32;
 // Trailing room noise in dictation recordings measures 0.003-0.010 RMS while
 // speech frames sit above ~0.0105, so only a frame at this level is a new
 // utterance rather than the tail of a turn the server already closed.
@@ -450,8 +451,7 @@ class GeminiLiveStreaming {
     return this.streamLabel ? { stream: this.streamLabel, ...extra } : extra;
   }
 
-  // Partials are revised, so a sentence end stamped earlier may no longer be
-  // where the text says: keep only the ends inside the text both versions share.
+  // Drop anchors beyond the unchanged prefix when a partial is revised.
   _keepSentenceAnchorsWithin(text) {
     const anchored = this._turnAnchoredText;
     let shared = 0;
@@ -463,10 +463,6 @@ class GeminiLiveStreaming {
     this._turnAnchoredText = anchored.slice(0, this._turnSentenceAnchors.at(-1)?.charEnd ?? 0);
   }
 
-  // Stamps the latest completed sentence with the audio time at which a partial
-  // first ended at it or just ran past it. When a prefix revision or delayed
-  // burst leaves a long continuation after the boundary, advance past it
-  // without stamping an old sentence with a much later audio time.
   _recordPartialSentenceAnchors(openText) {
     this._keepSentenceAnchorsWithin(openText);
     const stamped = this._turnAnchoredText.length;
@@ -475,7 +471,8 @@ class GeminiLiveStreaming {
     if (ends.length === 0) return;
     const lastEnd = ends.at(-1);
     this._turnAnchoredText = openText.slice(0, lastEnd);
-    if (openText.length - lastEnd > 32) return;
+    // Skip stamping when a delayed burst or prefix revision already ran far past the boundary.
+    if (openText.length - lastEnd > MAX_SENTENCE_ANCHOR_TRAILING_CHARS) return;
     const atMs = this._turnSpeechEndAt ?? this._now();
     this._turnSentenceAnchors.push({ charEnd: lastEnd, atMs });
   }
@@ -485,7 +482,6 @@ class GeminiLiveStreaming {
     this._turnAnchoredText = "";
   }
 
-  // The stamped ends that are sentence ends of the turn's final text.
   _consumeTurnSentenceTimings(finalText) {
     this._keepSentenceAnchorsWithin(finalText);
     const anchors = this._turnSentenceAnchors;

@@ -21261,35 +21261,19 @@ class IPCHandlers {
           }
         }
 
-        // Live identification names its speaker on every line it labels (here
-        // and in the renderer), and one live speaker can cover several remote
-        // voices. When the call holds more than one voice and more voices
-        // than live speakers — or on any turn that post-call diarization split
-        // across voices — clear live names/suggestions so voice reconciliation
-        // and profile matching below name the actual matching voices. Without
-        // offline voices to match, the names stay. null, not undefined: the
-        // renderer keeps a line's old value for an undefined field.
+        // Clear live names/suggestions when offline voices split live speakers or any
+        // turn was split across voices, so reconciliation and profile matching name the
+        // matching voices. null (not undefined) signals the renderer to clear inherited names.
         const hasOfflineVoices = Object.keys(speakerEmbeddingsMap || {}).length > 0;
         const liveSpeakersSplit =
           hasOfflineVoices &&
           speakerSet.size > Math.max(1, Object.keys(liveSpeakerState || {}).length);
-        if (liveSpeakersSplit) {
+        let hasSplitParts = false;
+        if (hasOfflineVoices) {
           for (const segment of enrichedSegments) {
-            if (segment.source === diarizedSource && segment.speaker != null) {
-              applyConfirmedSpeaker(segment, {
-                speakerName: null,
-                suggestedName: null,
-                suggestedProfileId: null,
-              });
-            }
-          }
-        } else if (hasOfflineVoices) {
-          for (const segment of enrichedSegments) {
-            if (
-              segment.source === diarizedSource &&
-              segment.speaker != null &&
-              segment.splitGroupId
-            ) {
+            if (segment.source !== diarizedSource || segment.speaker == null) continue;
+            if (segment.splitGroupId) hasSplitParts = true;
+            if (liveSpeakersSplit || segment.splitGroupId) {
               applyConfirmedSpeaker(segment, {
                 speakerName: null,
                 suggestedName: null,
@@ -21304,10 +21288,9 @@ class IPCHandlers {
           speakerEmbeddingsMap,
           enrichedSegments
         );
-        // When liveSpeakersSplit is false and a named live speaker missed
-        // voice reconciliation, keep its split parts consistent with its
-        // unambiguously named unsplit rows before profile matching runs.
-        if (!liveSpeakersSplit && hasOfflineVoices) {
+        // If a named live speaker missed voice reconciliation when liveSpeakersSplit is
+        // false, carry its unambiguous unsplit name onto its split parts before profile matching.
+        if (!liveSpeakersSplit && hasSplitParts) {
           const namesBySpeaker = new Map();
           for (const seg of enrichedSegments) {
             if (seg.source !== diarizedSource || !seg.speaker || !seg.speakerName) continue;
