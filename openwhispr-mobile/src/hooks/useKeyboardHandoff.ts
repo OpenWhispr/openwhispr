@@ -48,6 +48,7 @@ import {
   type ProductEventsCaptureContext,
 } from '@/lib/productEvents';
 import { countSpokenWords } from '@/lib/wordCount';
+import { normalizeSpokenDurationMs } from '@/lib/dictationStats';
 import { useSnippetsStore } from '@/store/useSnippetsStore';
 import { analyzeSpeechActivity, serializeSpeechActivityMetrics } from '@/lib/speechActivity';
 import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
@@ -997,6 +998,7 @@ export function useKeyboardHandoff(
             cleanup({ resetStatus: false });
           }
         };
+        let spokenDurationMs = normalizeSpokenDurationMs(recordingDurationMs);
         const addFailedKeyboardTranscript = async (error: unknown) => {
           if (!retainedAudioUrl) return;
           try {
@@ -1006,6 +1008,7 @@ export function useKeyboardHandoff(
               audioFileName: fileName,
               audioMimeType: mimeType,
               duration: recordingDurationMs ? recordingDurationMs / 1000 : undefined,
+              ...(spokenDurationMs !== undefined ? { spokenDurationMs } : {}),
               provider,
               inferenceRoute: jobRoute.inferenceRoute,
               cleanupRoute: jobRoute.cleanupRoute,
@@ -1036,6 +1039,11 @@ export function useKeyboardHandoff(
           const speechAnalysis = await analyzeSpeechActivity(fileUri, 'keyboard');
           markTiming('vad_done');
           if (speechAnalysis) {
+            // Prefer exact audio-frame length from VAD over wall-clock recordingDurationMs.
+            const analyzedDurationMs = normalizeSpokenDurationMs(speechAnalysis.durationMs);
+            if (analyzedDurationMs !== undefined) {
+              spokenDurationMs = analyzedDurationMs;
+            }
             Object.entries(serializeSpeechActivityMetrics(speechAnalysis)).forEach(
               ([key, value]) => {
                 writeTimingMetric(key, value);
@@ -1206,6 +1214,7 @@ export function useKeyboardHandoff(
             audioFileName: fileName,
             audioMimeType: mimeType,
             duration: processed.transcription.duration,
+            ...(spokenDurationMs !== undefined ? { spokenDurationMs } : {}),
             provider: processed.transcription.provider,
             inferenceRoute: processed.transcription.inferenceRoute,
             cleanupRoute: processed.transcription.cleanupRoute,
@@ -1262,9 +1271,15 @@ export function useKeyboardHandoff(
     );
 
     const errorSub = addRecordingErrorListener(({ message }) => {
-      begin();
-      console.error('[keyboard-handoff] onRecordingError:', message);
-      setKeyboardStatus('error', message);
+      if (__DEV__) {
+        console.warn('[keyboard-handoff] onRecordingError:', message);
+      }
+      // Native already stamped the terminal keyboard status (error or idle on pre-speech cancel)
+      // and posted Darwin; only clean up JS session state and any pending agent job here.
+      const activeJobId = readActiveJobId();
+      if (activeJobId && readKeyboardAgentJob(activeJobId)) {
+        clearKeyboardAgentJob();
+      }
       cleanup({ resetStatus: false });
     });
 

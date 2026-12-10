@@ -166,11 +166,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}, 12 months at {{price}}",
-      "dueToday": "Due today"
+      "dueToday": "Due today",
+      "fullYearMembers": "{{plan}}, {{members}}, 12 months at {{price}}",
+      "monthMembers": "{{plan}}, {{members}} at {{price}} a month"
     },
     "renewsYearly": "Renews yearly. Cancel any time. Payment opens in your browser.",
     "renewsMonthly": "Renews monthly. Cancel any time. Payment opens in your browser.",
-    "businessNote": "Business is billed per seat for your workspace. You'll set it up in {{section}}."
+    "businessNote": "Business is billed per seat for your workspace. You'll set it up in {{section}}.",
+    "workspace": {
+      "title": "Upgrade {{workspace}}",
+      "justYou": "Everyone in {{workspace}} gets the plan. Right now that's just you.",
+      "everyone": "Everyone in {{workspace}} gets the plan, all {{members}}.",
+      "askDescription": "Only an owner or admin can upgrade {{workspace}}. Upgrading gives everyone in it unlimited cloud dictation."
+    }
   },
   "windowControls": {
     "minimize": "Minimize",
@@ -1012,6 +1020,9 @@
     },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr sends eligible words from your dictionary to ElevenLabs. ElevenLabs charges 20% more when those words are included."
+    },
+    "zoom": {
+      "premiumNote": "English Pro requires Zoom Scribe premium model access."
     }
   },
   "hooks": {
@@ -1641,7 +1652,6 @@
       "description": "External microphones may cause latency or reduced transcription quality",
       "label": "Prefer Built-in Microphone"
     },
-    "selectPlaceholder": "Select a microphone",
     "systemDefault": "System Default",
     "unknownDevice": "Unknown Device",
     "using": "Using: {{device}}",
@@ -2158,7 +2168,24 @@
         "leaveTitle": "Leave workspace",
         "leaveDescription": "Remove yourself from this workspace. You'll lose access to its teamspaces.",
         "leave": "Leave workspace",
-        "leaving": "Leaving…"
+        "leaving": "Leaving…",
+        "discoveryTitle": "Domain discovery",
+        "discoverySubtitle": "Control whether teammates on your email domain can find this workspace and ask to join.",
+        "discoveryDomainLabel": "Discoverable by {{domain}}",
+        "discoveryDescription": "Anyone who signs up with an {{domain}} email can find this workspace and ask to join. Admins review requests in People → Members.",
+        "discoveryOtherDomain": "Discoverable by {{domain}}",
+        "discoveryOtherDescription": "Teammates with an {{domain}} email can find this workspace and ask to join.",
+        "discoveryDisable": "Disable",
+        "discoveryEnabled": "Domain discovery turned on",
+        "discoveryDisabled": "Domain discovery turned off",
+        "discoveryDomainRemoved": "Discovery turned off for {{domain}}",
+        "discoveryNotAllowed": "Discovery can only be turned on for your own verified work email domain.",
+        "discoverySsoEnforced": "This workspace requires SSO, so people join through your identity provider. Domain discovery can't be turned on.",
+        "discoveryConflict": "Discovery settings changed. Try again.",
+        "discoveryTooMany": "A workspace can be discoverable to at most 5 email domains.",
+        "discoveryDefaultWorkspace": "Your personal workspace can't be made discoverable.",
+        "discoverySsoRequired": "Sign in with your company's single sign-on to change domain discovery.",
+        "discoveryDisableDomain": "Disable discovery for {{domain}}"
       },
       "members": {
         "description": "{{count}} of {{seats}} seats used.",
@@ -2531,7 +2558,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "Custom",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "Contact Sales",
           "upgradeCta": "Upgrade to Enterprise",
           "askOwner": "Ask {{name}} to upgrade your workspace."
@@ -3309,32 +3337,41 @@
           "includes": "Everything in Free, plus",
           "features": {
             "unlimitedCloud": "Unlimited cloud dictation",
-            "meetingHours": "20 cloud meeting hours a month",
-            "syncDevices": "Sync across devices",
-            "publicLinks": "Public links for notes",
-            "apiMcp": "Personal API and MCP access",
-            "mobileApp": "Mobile app"
+            "meetingHours": "20 hours of cloud meeting transcription a month",
+            "connectors": "Connectors for Gmail, Slack, Linear and GitHub",
+            "apiMcp": "Personal API, MCP and the remote CLI",
+            "emailSupport": "Email support"
           }
         },
         "business": {
           "includes": "Everything in Pro, plus",
           "features": {
             "unlimitedMeetings": "Unlimited cloud meeting transcription",
-            "workspaceRoles": "Workspace roles and members",
-            "assistantMode": "Assistant mode",
-            "chatOverData": "Chat over your data",
+            "salesforce": "Salesforce integration",
+            "workspaceApi": "Workspace API access",
+            "sharedDictionary": "Shared dictionary and snippets",
+            "groupsPolicies": "Groups and workspace policies",
+            "hipaaBaa": "HIPAA with a signed BAA for your workspace",
             "prioritySupport": "Priority support"
           }
         },
         "enterprise": {
           "includes": "Everything in Business, plus",
           "features": {
-            "managedCredits": "Managed API credits",
-            "ssoCompliance": "SSO and compliance",
-            "adminControls": "Admin controls and policies",
-            "dedicatedSupport": "Dedicated support"
+            "ssoScim": "SSO and SCIM provisioning",
+            "auditMdm": "Audit logs and managed deployment (MDM)",
+            "orgHipaa": "Org-wide HIPAA with a signed BAA",
+            "adminControls": "Admin controls for sharing and API access",
+            "modelControls": "Model controls, including local-only",
+            "hostedModels": "Hosted models on Azure, Bedrock or Vertex",
+            "retention": "Org-wide retention and auto-deletion",
+            "analyticsSupport": "Usage analytics and dedicated support",
+            "freeAdminSeats": "Free IT admin seats"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / member / month",
+        "pricePerMemberYearly": "{{price}} / member / month, billed yearly",
+        "forWorkspace": "For {{workspace}}: {{amount}} a month"
       },
       "personal": {
         "blocks": {
@@ -3574,6 +3611,65 @@
           "paidSeat": "Paid seat",
           "noPaidSeat": "No paid seat"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "Local dictation, free forever",
+          "pro": "Unlimited cloud dictation",
+          "business": "Unlimited meeting transcription",
+          "enterprise": "SSO and admin controls"
+        },
+        "everyone": "Everyone in {{workspace}} has {{plan}}.",
+        "everyoneJustYou": "Everyone in {{workspace}} has {{plan}}. Right now that's just you.",
+        "yourPlan": {
+          "own": "You have {{plan}} on your own plan.",
+          "workspace": "You have {{plan}} through {{workspace}}."
+        },
+        "billedToYou": "Billed to you",
+        "billedByAppStore": "Billed to you through the App Store",
+        "billedByPlayStore": "Billed to you through Google Play",
+        "billedByStore": "Billed to you through your phone's app store",
+        "perMonth": "{{amount}} a month",
+        "perYear": "{{amount}} a year",
+        "memberCount_one": "{{count}} member",
+        "memberCount_other": "{{count}} members",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "renews {{date}}",
+        "managedBy": "{{owner}} manages {{workspace}}'s billing.",
+        "actions": {
+          "upgrade": "Upgrade",
+          "askOwner": "Ask {{owner}}",
+          "changePlan": "Change plan"
+        },
+        "banners": {
+          "weeklyLimitBody": "Each day's words drop out of the last 7. Upgrade for unlimited cloud dictation now.",
+          "weeklyLimitAskBody": "{{workspace}} is on {{plan}}. Upgrading it gives everyone unlimited cloud dictation.",
+          "paymentFailedBody": "Update the payment to keep {{plan}} for everyone in {{workspace}}.",
+          "memberPaymentFailedTitle": "{{workspace}}'s payment didn't go through",
+          "memberPaymentFailedBody": "Everyone keeps {{plan}} while the payment is retried.",
+          "endingBody": "Everyone in {{workspace}} moves to Free then."
+        },
+        "ask": {
+          "subject": "Upgrade {{workspace}}?",
+          "body": "Hi {{owner}},\n\nCould you upgrade {{workspace}} in OpenWhispr? Everyone in it would get unlimited cloud dictation. It's in Settings, under Plan & Billing.",
+          "failed": "Couldn't open your mail app. Write to {{email}} to ask."
+        },
+        "errors": {
+          "subscriptionActive": "This workspace already has a plan. Change it in Plan & Billing."
+        }
+      },
+      "changePlan": {
+        "title": "Change the plan for {{workspace}}",
+        "description": "Everyone in the workspace moves together.",
+        "current": "Your plan now",
+        "newBill": "{{plan}}, {{members}}",
+        "prorated": "Prorated for the rest of this period",
+        "credit": "Credit for the rest of this period",
+        "note": "It goes on the next bill, on {{date}}.",
+        "noteUndated": "It goes on the next bill.",
+        "confirm": "Switch to {{plan}}",
+        "done": "{{workspace}} is now on {{plan}}.",
+        "previewFailed": "Couldn't load the new price."
       }
     }
   },
@@ -3584,6 +3680,8 @@
     "legacyHint": "No longer offered. Once you switch to another model, it won't be listed again.",
     "descriptions": {
       "cohere": {
+        "cohere_transcribe_2_0_nano": "Fast, compact multilingual ASR with auto language detection (14 languages, 450M)",
+        "cohere_transcribe_2_0": "High-accuracy multilingual ASR with auto language detection and code-switching (14 languages, 2B)",
         "cohere_transcribe_03_2026": "Most accurate local ASR (5.42% avg WER, 14 languages). No auto language detection"
       },
       "parakeet": {
@@ -3592,7 +3690,8 @@
         "nemotron_speech_streaming_en_0_6b": "English streaming ASR from NVIDIA Nemotron",
         "nemotron_3_5_asr_streaming_0_6b": "Multilingual streaming ASR from NVIDIA Nemotron with auto language detection (15 languages)",
         "orukeet": "Parakeet fine-tune for multilingual speech recognition",
-        "parakeet_tdt_110m_en": "Lightweight English ASR with punctuation for low-end machines"
+        "parakeet_tdt_110m_en": "Lightweight English ASR with punctuation for low-end machines",
+        "ribbon_1": "OpenWhispr's fast 25-language speech model, trained for dictation and spoken code"
       },
       "diarization": {
         "segmentation": "Speech boundary detection for speaker diarization",
@@ -3610,6 +3709,7 @@
       },
       "transcription": {
         "openai_gpt_transcribe": "Newest, most accurate transcription",
+        "openai_gpt_live_transcribe": "Live transcription for dictation",
         "openai_gpt_4o_mini_transcribe": "Fast and accurate transcription",
         "openai_gpt_4o_transcribe": "Most accurate transcription",
         "openai_whisper_1": "Original Whisper model",
@@ -3643,7 +3743,10 @@
         "openrouter_elevenlabs_scribe_v2": "ElevenLabs' accurate transcription in 90+ languages",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "Mistral's larger multilingual transcription model",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "NVIDIA's low-cost transcription for European languages",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA's lowest-cost multilingual transcription"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA's lowest-cost multilingual transcription",
+        "zoom_scribe_multilingual": "Realtime and file transcription in 10 languages, with auto-detect",
+        "zoom_scribe_single_language": "Single-language realtime and file transcription",
+        "zoom_scribe_en_pro": "Highest accuracy for English. Requires Zoom Scribe premium model access."
       },
       "cloud": {
         "openai_gpt_5_2": "Strong reasoning model",
@@ -3758,7 +3861,10 @@
         "mistral_ministral_3_14b_instruct_2512_q4_k_m": "Mistral's 14B model with tool use, 256K context",
         "mistral_ministral_3_8b_instruct_2512_q4_k_m": "Fast non-thinking model for cleanup and tools",
         "mistral_ministral_3_3b_instruct_2512_q4_k_m": "Small and fast for dictation cleanup",
-        "gemma_gemma_4_12b_it_qat_q4_0": "Google's official QAT build, best fit for 16 GB machines"
+        "gemma_gemma_4_12b_it_qat_q4_0": "Google's official QAT build, best fit for 16 GB machines",
+        "openwhispr_text_edit_0_8b_v1_q8_0": "OpenWhispr's fastest cleanup model, trained for dictation",
+        "openwhispr_text_edit_2b_v1_q4_k_m": "OpenWhispr's balanced cleanup model, trained for dictation",
+        "openwhispr_text_edit_4b_v1_q4_k_m": "OpenWhispr's most accurate cleanup model, trained for dictation"
       }
     },
     "errors": {
@@ -3958,7 +4064,8 @@
       "workspaces": "Workspaces",
       "add": "Add workspace",
       "invitePeople": "Invite people",
-      "unavailable": "Workspaces aren't available right now."
+      "unavailable": "Workspaces aren't available right now.",
+      "join": "Join a workspace"
     },
     "create": {
       "title": "Create workspace",
@@ -3967,7 +4074,10 @@
       "namePlaceholder": "Acme Corp",
       "submit": "Create workspace",
       "submitting": "Creating…",
-      "errorTitle": "Couldn't create workspace"
+      "errorTitle": "Couldn't create workspace",
+      "discoverableLabel": "Let anyone with an {{domain}} email find this workspace",
+      "discoverableHint": "Teammates can ask to join. An admin must approve every request.",
+      "discoverableRefused": "Workspace created privately. Domain discovery is only available for verified work email domains."
     },
     "created": {
       "title": "Workspace created",
@@ -4049,13 +4159,16 @@
         "requestFailed": "Couldn't invite {{email}}. Check your connection and try again.",
         "refused": "Couldn't invite {{email}}: {{reason}}"
       },
-      "sending": "Inviting…"
+      "sending": "Inviting…",
+      "memberCost": "If accepted, adds {{members}} to the bill · estimated prorated charge {{amount}}.",
+      "memberCostUnpriced": "If accepted, adds {{members}} to the bill."
     },
     "join": {
       "title": "Join your team",
-      "domainTitle": "Your team is on OpenWhispr",
-      "description": "These workspaces have someone from your email domain.",
+      "domainTitle": "Workspaces for {{domain}}",
+      "description": "Admins made these workspaces discoverable to {{domain}}. Ask to join and an admin will review your request.",
       "invitedDescription": "You've been invited to a workspace.",
+      "mixedDescription": "You've been invited to a workspace. Admins also made others discoverable to {{domain}}: ask to join those and an admin will review your request.",
       "invitedBy": "Invited by {{inviter}} as {{role}}",
       "memberCount_one": "{{count}} member",
       "memberCount_other": "{{count}} members",
@@ -4068,7 +4181,8 @@
       "notNow": "Not now",
       "successTitle": "Joined",
       "successDescription": "You're now a member of {{workspace}}.",
-      "errorTitle": "Could not join"
+      "errorTitle": "Could not join",
+      "descriptionFallback": "Admins made these workspaces discoverable to your email domain. Ask to join and an admin will review your request."
     },
     "accept": {
       "title": "Join workspace",
@@ -4830,7 +4944,6 @@
       "description": "Transcriptions & structured summaries",
       "back": "Back",
       "restrictedByOrg": "Meeting transcription is restricted by your organization.",
-      "unsupportedSelfHosted": "Note Recording can't use a self-hosted endpoint yet. Open Settings and choose Local or a streaming provider.",
       "unsupportedProvider": "Note Recording can't use {{provider}} for live transcription. Open Settings and choose Local or a streaming provider.",
       "noProviderSelected": "No provider is selected for Note Recording. Open Settings and choose Local or a streaming provider.",
       "signInRequired": "Note Recording requires you to be signed in. Please sign in.",
@@ -4860,8 +4973,35 @@
       "externalAttendeesBlocked": "This meeting includes people outside your organization. Your organization doesn't allow transcribing it.",
       "externalAttendeesUnverifiable": "OpenWhispr couldn’t verify everyone on this invite. Your organization only allows transcription of internal meetings.",
       "externalAttendeesStopped": "Recording stopped because the invite includes someone outside your organization. You can keep taking notes.",
+      "participantNoticeRequired": "Tell everyone before recording",
+      "participantNoticeRefused": "Your organization requires telling everyone before recording. Start recording again to confirm.",
+      "participantNotice": "I’m using OpenWhispr to transcribe this meeting.",
+      "participantNoticeInstructions": "Read this notice aloud or send it in the meeting chat. Recording starts once you’ve told everyone.",
+      "copyParticipantNotice": "Copy notice",
+      "confirmParticipantNotice": "I’ve told everyone",
+      "participantNoticeCopied": "Notice copied. Paste it into the meeting chat and send it, or read it aloud. Recording starts once you’ve told everyone.",
+      "participantNoticeCopiedLimited": "Notice copied, but some apps may not be able to paste it. If pasting doesn’t work, read it aloud. Recording starts once you’ve told everyone.",
+      "participantNoticeCopyFailed": "Couldn’t copy the notice. Read it aloud instead. Recording starts once you’ve told everyone.",
+      "participantNoticeCopiedLabel": "Copied",
+      "retryParticipantNotice": "Try posting again",
+      "participantNoticePosted": "Participant notice posted in meeting chat",
+      "participantNoticePostedInClient": "Participant notice posted in {{client}} chat",
+      "participantNoticeReasons": {
+        "permissionDenied": "OpenWhispr couldn’t post automatically because Accessibility access isn’t granted. Grant Accessibility access in System Settings, or tell everyone yourself.",
+        "unsupportedPlatform": "Automatic chat notices aren’t available on this device yet. Tell everyone before recording.",
+        "unsupportedClient": "Automatic chat notices aren’t available for this meeting app yet. Tell everyone before recording.",
+        "noActiveMeeting": "No active Zoom or Microsoft Teams meeting was found. If you’re meeting in person or in another app, tell everyone before recording.",
+        "lobbyWaiting": "You still appear to be in the meeting lobby. Join the meeting first, or tell everyone once you’re in.",
+        "ambiguousMeeting": "More than one active meeting window is open, so OpenWhispr didn’t post automatically.",
+        "chatDisabled": "Meeting chat appears to be disabled, so OpenWhispr couldn’t post the notice.",
+        "privateChatOnly": "Meeting chat isn’t set to Everyone, so OpenWhispr didn’t post the notice.",
+        "draftPresent": "You have an unsent message in the meeting chat, so OpenWhispr didn’t overwrite it.",
+        "deliveryUncertain": "OpenWhispr couldn’t confirm whether the notice was sent in chat. Check the meeting chat before sending it again.",
+        "chatUnavailable": "OpenWhispr couldn’t post the notice in the meeting chat automatically."
+      },
       "internalAttendeesQuestion": "Is everyone in this meeting from your organization?",
       "internalAttendeesConfirm": "Yes, start",
+      "internalAttendeesContinue": "Yes, continue",
       "recordingDisabledByOrg": "Meeting recording is disabled by your organization.",
       "stoppedSarvamKeyChanged": "Recording stopped because the Sarvam API key changed.",
       "recordingInAnotherNote": "Another note is recording. Stop that recording before starting one here.",
@@ -5215,7 +5355,53 @@
         "signoffTrigger": "Sign off",
         "signoffText": "Best, Alex · alex@example.com"
       },
-      "addPlaceholder": "Add a trigger phrase — \"investor ask\", \"cal link\""
+      "addPlaceholder": "Add a trigger phrase — \"investor ask\", \"cal link\"",
+      "whenISay": "When I say",
+      "insertTextLabel": "Insert text",
+      "slashHint": "Type / to insert a variable",
+      "previewLabel": "Live preview",
+      "variablesCount_one": "{{count}} variable",
+      "variablesCount_other": "{{count}} variables",
+      "variables": {
+        "buttonLabel": "Variable",
+        "insertButton": "Insert variable",
+        "searchPlaceholder": "Search variables…",
+        "noResults": "No matching variables",
+        "emptyClipboard": "Clipboard is empty",
+        "signInToFill": "Sign in to fill",
+        "categories": {
+          "context": "Context",
+          "datetime": "Date & time",
+          "profile": "Your profile"
+        },
+        "items": {
+          "clipboard": "Clipboard",
+          "date": "Today's date",
+          "date_iso": "ISO date",
+          "date_long": "Long date",
+          "time": "Current time",
+          "datetime": "Date & time",
+          "weekday": "Day of week",
+          "timezone": "Timezone",
+          "name": "Your name",
+          "first_name": "First name",
+          "email": "Your email"
+        }
+      },
+      "presets": {
+        "label": "Try a preset",
+        "signoffLabel": "Email sign-off",
+        "signoffTrigger": "Sign off",
+        "signoffGreeting": "Best,",
+        "referralLabel": "Referral link",
+        "referralTrigger": "Share OpenWhispr",
+        "referralReplacement": "Try OpenWhispr — you'll get a free month with my link: {{link}}",
+        "quickLinkLabel": "Quick link",
+        "quickLinkTrigger": "Share link",
+        "quickLinkPrefix": "Check this out:"
+      },
+      "search": "Search snippets",
+      "searchPlaceholder": "Search snippets…"
     },
     "emptyTitle": "Add words to your dictionary",
     "emptyDescription": "Add words for {{agentName}} to always get right: names, tools, acronyms.",
@@ -5449,6 +5635,7 @@
         "localOnlyDescription": "Write to support@openwhispr.com. Your app version and OS go into the draft for you.",
         "unverifiedDescription": "Verify your email address to send it from here, or write to support@openwhispr.com. Your app version and OS go into the draft for you.",
         "send": "Email support",
+        "copyAddress": "Copy address",
         "signIn": "Sign in"
       }
     },
@@ -5938,6 +6125,51 @@
         "label": "Cloud",
         "description": "Sync across machines using your API key.",
         "proRequired": "Upgrade to a paid plan to use the CLI in cloud mode."
+      },
+      "pathStatus": {
+        "found": "On PATH",
+        "notFound": "Not on PATH",
+        "refresh": "Refresh CLI and skill status"
+      },
+      "nodeRequirement": "Requires Node.js 20 or later. If openwhispr is not found after installing, add your npm global bin folder to PATH.",
+      "agentSkill": {
+        "label": "Agent skill",
+        "skillToggleLabel": "Choose skill to install",
+        "skills": {
+          "cli": "CLI skill",
+          "api": "API skill"
+        },
+        "cliDescription": "Install the OpenWhispr CLI skill so your coding agent knows how to read and manage your notes locally or in the cloud.",
+        "apiDescription": "Install the OpenWhispr API skill for agents that call the HTTP REST API or remote MCP server directly.",
+        "status": {
+          "installed": "Installed",
+          "updateAvailable": "Update available",
+          "notInstalled": "Not installed",
+          "symlink": "Managed via symlink",
+          "invalid": "Unsupported path"
+        },
+        "install": "Install",
+        "update": "Update",
+        "remove": "Remove",
+        "installAria": "Install skill for {{agent}}",
+        "updateAria": "Update skill for {{agent}}",
+        "removeAria": "Remove skill from {{agent}}",
+        "loadError": "Couldn't check agent skill status.",
+        "retry": "Retry",
+        "installedToast": "Installed skill for {{agent}}",
+        "updatedToast": "Updated skill for {{agent}}",
+        "removedToast": "Removed skill from {{agent}}",
+        "overwriteTitle": "Replace existing skill for {{agent}}?",
+        "overwriteDescription": "An existing SKILL.md was found in {{path}} that differs from the bundled version. Replace it?",
+        "overwriteConfirm": "Replace",
+        "errors": {
+          "permission": "Couldn't write to the agent skill folder (permission denied).",
+          "noSpace": "Couldn't install the skill because the disk is full.",
+          "symlink": "Refused to modify a symlinked skill file or folder.",
+          "invalidTarget": "Couldn't modify the skill because a non-file entry exists at that path.",
+          "unavailable": "The bundled skill file isn't available in this build.",
+          "unknown": "Couldn't complete the agent skill change. Try again."
+        }
       }
     },
     "plan": {
@@ -7125,7 +7357,8 @@
     "details": {
       "provider": "Provider",
       "requestId": "Request ID"
-    }
+    },
+    "modelUnavailable": "{{provider}} can't use “{{model}}” on this account. It may require premium model access."
   },
   "toneStyle": {
     "title": "Tone & Style",

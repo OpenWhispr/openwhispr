@@ -110,6 +110,7 @@ export function useVoiceDraft({
       assemblyaiApiKey: state.assemblyaiApiKey,
       elevenlabsApiKey: state.elevenlabsApiKey,
       cohereApiKey: state.cohereApiKey,
+      zoomScribeApiKey: state.zoomScribeApiKey,
       openrouterApiKey: state.openrouterApiKey,
       customTranscriptionApiKey: state.customTranscriptionApiKey,
     }))

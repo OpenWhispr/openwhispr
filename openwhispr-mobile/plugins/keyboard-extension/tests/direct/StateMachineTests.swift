@@ -8,9 +8,15 @@ final class FakeCapture: DirectCapture {
   var onEnded: ((String) -> Void)?
   var onAudioReleased: ((Bool) -> Void)?
   var startCount = 0
+  var prewarmCount = 0
+  var cancelPrewarmCount = 0
   var stopCount = 0
+  var resetCount = 0
   var startHook: (() -> Void)?
   private var capturing = false
+
+  func prewarm() { prewarmCount += 1 }
+  func cancelPrewarm() { cancelPrewarmCount += 1 }
 
   func start() {
     startCount += 1
@@ -24,6 +30,11 @@ final class FakeCapture: DirectCapture {
     guard capturing else { return }
     capturing = false
     onEnded?("stopped")
+  }
+
+  func reset() {
+    resetCount += 1
+    stop()
   }
 
   func started() { onStarted?() }
@@ -302,6 +313,7 @@ extension DirectDictationTests {
 
   static func testStateMachine() {
     machineHappyPath()
+    machinePrepareCaptureAndInstantStart()
     machineStartTimeout()
     machineBluetoothStartWaitsLonger()
     machineResumesPausedAudio()
@@ -310,6 +322,10 @@ extension DirectDictationTests {
     machineCapAtFiveMinutes()
     machineEncodeFails()
     machineCaptureEndsByItself()
+    machineCaptureDiesImmediatelyAfterStart()
+    machineDeadCaptureOnConfirmResetsAndFallsBack()
+    machineTapImpulseDoesNotCollapseSpeechGain()
+    machineCaptureUnavailableExpiresAfterCooldown()
     machineLocalNoSpeech()
     machineCancelWhileRecording()
     machineCancelWhileTranscribing()
@@ -1158,15 +1174,186 @@ extension DirectDictationTests {
     expect(h.files(), ["job-1.json"], "happy: only the record is left")
   }
 
+  static func machinePrepareCaptureAndInstantStart() {
+    let h = Harness()
+    defer { h.cleanup() }
+    expect(h.dictation.isStartingOverBluetooth, false, "idle: not starting over Bluetooth")
+    h.dictation.prepareCapture()
+    expect(h.capture.prewarmCount, 1, "prepareCapture: prewarms capture on touch-down")
+    h.dictation.cancelPreparedCapture()
+    expect(h.capture.cancelPrewarmCount, 1, "cancelPreparedCapture: cancels prewarm on touch cancel")
+
+    h.dictation.prepareCapture()
+    h.dictation.keyboardWillDisappear()
+    expect(h.capture.cancelPrewarmCount, 2, "keyboardWillDisappear: cancels unclaimed prewarm")
+    h.dictation.keyboardDidAppear()
+
+    h.dictation.prepareCapture()
+    h.cookie = nil
+    h.dictation.start()
+    expect(h.capture.cancelPrewarmCount, 3, "declined start: cancels unclaimed prewarm")
+    h.cookie = "session=secret"
+
+    // Built-in mic vs Bluetooth flag, and quick confirm during .starting (<700 ms tap) closes cleanly as .noSpeech.
+    h.dictation.start()
+    expect(h.state, .starting, "built-in: enters starting")
+    expect(h.dictation.isStartingOverBluetooth, false, "built-in: not Bluetooth")
+    h.dictation.confirm()
+    expect(h.state, .failed(.noSpeech), "quick confirm during starting: treated as too-short noSpeech, not stuck")
+    expect(h.capture.stopCount >= 1, true, "quick confirm during starting: stops capture")
+    expect(h.capture.resetCount, 0, "quick confirm during starting: keeps healthy web view")
+    expect(h.dictation.isEligible, true, "quick confirm during starting: path stays eligible")
+    expect(h.files(), [], "quick confirm during starting: cleans up record")
+
+    // Confirming after >= 700 ms still in .starting rebuilds the web view in case it is wedged, but a
+    // cold start can take that long, so the direct path stays on and the pill reads "No speech".
+    do {
+      let wedged = Harness()
+      defer { wedged.cleanup() }
+      var logs: [String] = []
+      wedged.dictation.onCaptureLog = { logs.append($0) }
+      wedged.dictation.start()
+      expect(wedged.state, .starting, "wedged starting: enters starting")
+      wedged.scheduler.advance(seconds: 1.2)
+      wedged.dictation.confirm()
+      expect(wedged.state, .failed(.noSpeech), "stuck starting confirm: no speech, not capture unavailable")
+      expect(wedged.capture.resetCount, 1, "stuck starting confirm: resets wedged web view")
+      expect(wedged.dictation.isEligible, true, "stuck starting confirm: path stays on")
+      expect(wedged.files(), [], "stuck starting confirm: cleans up record")
+      expect(logs.first?.contains("stuck starting ms=1200"), true, "stuck starting confirm: logged")
+
+      // A second confirm in a row that finds the rebuilt web view stuck too falls back to the app.
+      wedged.scheduler.advance(seconds: 2)
+      wedged.dictation.start()
+      wedged.scheduler.advance(seconds: 1.2)
+      wedged.dictation.confirm()
+      expect(wedged.state, .failed(.captureUnavailable), "second stuck confirm: capture unavailable")
+      expect(wedged.capture.resetCount, 2, "second stuck confirm: resets again")
+      expect(wedged.dictation.isEligible, false, "second stuck confirm: path off for fallback")
+    }
+
+    // Cancel follows the same rule: the web view is kept on a quick cancel and rebuilt from 700 ms.
+    do {
+      let quickCancel = Harness()
+      defer { quickCancel.cleanup() }
+      quickCancel.dictation.start()
+      quickCancel.dictation.cancel()
+      expect(quickCancel.state, .idle, "quick cancel during starting: idle")
+      expect(quickCancel.capture.resetCount, 0, "quick cancel during starting: keeps healthy web view")
+
+      let stuckCancel = Harness()
+      defer { stuckCancel.cleanup() }
+      stuckCancel.dictation.start()
+      stuckCancel.scheduler.advance(seconds: 1.2)
+      stuckCancel.dictation.cancel()
+      expect(stuckCancel.state, .idle, "stuck starting cancel: idle")
+      expect(stuckCancel.capture.resetCount, 1, "stuck starting cancel: resets wedged web view")
+      expect(stuckCancel.dictation.isEligible, true, "stuck starting cancel: path stays on")
+      expect(stuckCancel.files(), [], "stuck starting cancel: cleans up record")
+    }
+
+    // A capture that starts in between clears the count: the next stuck confirm is a first one again.
+    do {
+      let recovered = Harness()
+      defer { recovered.cleanup() }
+      recovered.dictation.start()
+      recovered.scheduler.advance(seconds: 1.2)
+      recovered.dictation.confirm()
+      recovered.scheduler.advance(seconds: 2)
+      recovered.dictation.start()
+      recovered.capture.started()
+      recovered.dictation.cancel()
+      recovered.dictation.start()
+      recovered.scheduler.advance(seconds: 1.2)
+      recovered.dictation.confirm()
+      expect(recovered.state, .failed(.noSpeech), "stuck confirm after a good start: no speech")
+      expect(recovered.dictation.isEligible, true, "stuck confirm after a good start: path stays on")
+    }
+
+    // A stuck confirm older than the refusal window doesn't count against a later one, and
+    // cancels and quick confirms in between change nothing.
+    do {
+      let stale = Harness()
+      defer { stale.cleanup() }
+      stale.dictation.start()
+      stale.scheduler.advance(seconds: 1.2)
+      stale.dictation.confirm()
+      stale.scheduler.advance(seconds: 2)
+      stale.dictation.start()
+      stale.scheduler.advance(seconds: 1.2)
+      stale.dictation.cancel()
+      stale.scheduler.advance(seconds: 6 * 60)
+      stale.dictation.start()
+      stale.scheduler.advance(seconds: 1.2)
+      stale.dictation.confirm()
+      expect(stale.state, .failed(.noSpeech), "stuck confirm after the refusal window: no speech")
+      expect(stale.dictation.isEligible, true, "stuck confirm after the refusal window: path stays on")
+    }
+
+    // Assistant turns in .starting follow the same rule: .noSpeech either way, with a reset from 700 ms.
+    do {
+      let quickAssistant = Harness()
+      defer { quickAssistant.cleanup() }
+      quickAssistant.configJSON = assistantConfig
+      expect(quickAssistant.dictation.startAssistant(field: .empty, followUpOf: nil), nil, "quick assistant starting: started")
+      quickAssistant.dictation.confirm()
+      expect(quickAssistant.state, .failed(.noSpeech), "quick assistant starting: noSpeech")
+      expect(quickAssistant.capture.resetCount, 0, "quick assistant starting: keeps healthy web view")
+
+      let stuckAssistant = Harness()
+      defer { stuckAssistant.cleanup() }
+      stuckAssistant.configJSON = assistantConfig
+      expect(stuckAssistant.dictation.startAssistant(field: .empty, followUpOf: nil), nil, "stuck assistant starting: started")
+      stuckAssistant.scheduler.advance(seconds: 1.2)
+      stuckAssistant.dictation.confirm()
+      expect(stuckAssistant.state, .failed(.noSpeech), "stuck assistant starting: noSpeech")
+      expect(stuckAssistant.capture.resetCount, 1, "stuck assistant starting: resets wedged web view")
+    }
+
+    // Synchronous prewarm handoff (onStarted + buffered audio inside capture.start) enters .recording cleanly.
+    do {
+      let prewarmed = Harness()
+      defer { prewarmed.cleanup() }
+      let buffered = pcm(seconds: 0.4, amplitude: 0.05)
+      prewarmed.capture.startHook = {
+        prewarmed.capture.started()
+        prewarmed.capture.audio(buffered, rms: 0.05)
+      }
+      prewarmed.dictation.prepareCapture()
+      prewarmed.dictation.start()
+      expect(prewarmed.state, .recording, "sync prewarm handoff: immediately recording")
+      prewarmed.scheduler.advance(seconds: 5)
+      expect(prewarmed.state, .recording, "sync prewarm handoff: startTimer was cancelled")
+      prewarmed.dictation.confirm()
+      expect(prewarmed.state, .transcribing, "sync prewarm handoff: buffered speech transcribes")
+      expect(prewarmed.transport.uploads.count, 1, "sync prewarm handoff: uploaded")
+    }
+
+    // Bluetooth routes skip touch-down prewarm (avoiding HFP churn on accidental brush) and flag .starting.
+    h.routePortTypes = ["BluetoothA2DPOutput"]
+    let prewarmsBeforeBT = h.capture.prewarmCount
+    h.dictation.prepareCapture()
+    expect(h.capture.prewarmCount, prewarmsBeforeBT, "Bluetooth: skips touch-down prewarm")
+    h.dictation.start()
+    expect(h.dictation.isStartingOverBluetooth, true, "Bluetooth: flagged while starting")
+    h.capture.started()
+    expect(h.dictation.isStartingOverBluetooth, false, "Bluetooth: flag clears once recording")
+    h.dictation.cancel()
+  }
+
   static func machineStartTimeout() {
     let h = Harness()
     defer { h.cleanup() }
+    var logs: [String] = []
+    h.dictation.onCaptureLog = { logs.append($0) }
     h.dictation.start()
     h.scheduler.advance(seconds: 3.01)
     expect(h.state, .failed(.captureUnavailable), "timeout: capture unavailable")
     expect(h.capture.stopCount >= 1, true, "timeout: capture stopped")
+    expect(h.capture.resetCount, 1, "timeout: capture reset")
     expect(h.dictation.isEligible, false, "timeout: path off")
     expect(h.files(), [], "timeout: no record left")
+    expect(logs.first?.contains("start timeout"), true, "timeout: logged")
   }
 
   /// WebKit's capture pauses other audio and never tells it to resume, so the keyboard blocks
@@ -1440,6 +1627,44 @@ extension DirectDictationTests {
       staleLate.scheduler.advance(seconds: delay + 0.01)
       expect(staleLate.audioResumes, 1, "stale late release: ignored past max age window")
     }
+
+    // Touch-down prewarm skips when other audio is playing, during an active call, or while a
+    // post-take resume is pending; a declined start cancels any earlier prewarm.
+    do {
+      let prewarm = Harness()
+      defer { prewarm.cleanup() }
+      prewarm.configJSON = pausingConfig
+      prewarm.otherAudioPlaying = true
+      prewarm.dictation.prepareCapture()
+      expect(prewarm.capture.prewarmCount, 0, "prewarm: skipped while other audio plays")
+      prewarm.otherAudioPlaying = false
+      prewarm.callActive = true
+      prewarm.dictation.prepareCapture()
+      expect(prewarm.capture.prewarmCount, 0, "prewarm: skipped during active call")
+      prewarm.callActive = false
+      prewarm.dictation.prepareCapture()
+      expect(prewarm.capture.prewarmCount, 1, "prewarm: runs when route is clear")
+      prewarm.callActive = true
+      prewarm.dictation.start()
+      expect(prewarm.capture.cancelPrewarmCount, 1, "prewarm: cancelled when call blocks start")
+      prewarm.callActive = false
+
+      // Dead 0-RMS capture reset on confirm still resumes paused audio, and prewarm stays off
+      // until the pending resume fires.
+      prewarm.otherAudioPlaying = true
+      prewarm.dictation.start()
+      prewarm.capture.started()
+      prewarm.otherAudioPlaying = false
+      prewarm.capture.audio(prewarm.silence(seconds: 0.5), rms: 0)
+      prewarm.dictation.confirm()
+      expect(prewarm.state, .failed(.captureUnavailable), "dead capture with paused audio: capture unavailable")
+      expect(prewarm.capture.resetCount, 1, "dead capture with paused audio: resets capture")
+      let prewarmsDuringResume = prewarm.capture.prewarmCount
+      prewarm.dictation.prepareCapture()
+      expect(prewarm.capture.prewarmCount, prewarmsDuringResume, "prewarm: skipped during pending audio resume")
+      prewarm.scheduler.advance(seconds: delay + 0.01)
+      expect(prewarm.audioResumes, 1, "dead capture with paused audio: still resumes other audio")
+    }
   }
 
   /// A Bluetooth link can take longer than the built-in mic to start, so a slow start there
@@ -1517,6 +1742,220 @@ extension DirectDictationTests {
     h.capture.ended("interrupted: track-ended")
     expect(h.state, .transcribing, "capture ends: transcribes what it has")
     expect(h.transport.uploads.count, 1, "capture ends: uploaded")
+  }
+
+  /// Capture dying on its own without usable speech (0 ms, < 250 ms, or >= 250 ms of dead/silent
+  /// buffers) is a broken capture session, not user silence: trip the fallback rather than loop on "No speech".
+  static func machineCaptureDiesImmediatelyAfterStart() {
+    do {
+      let h = Harness()
+      defer { h.cleanup() }
+      var logs: [String] = []
+      h.dictation.onCaptureLog = { logs.append($0) }
+      h.dictation.start()
+      h.capture.started()
+      h.capture.ended("interrupted: context-interrupted")
+      expect(h.state, .failed(.captureUnavailable), "immediate death (0 ms): capture unavailable")
+      expect(h.capture.resetCount, 1, "immediate death (0 ms): capture reset")
+      expect(h.dictation.isEligible, false, "immediate death (0 ms): path off for fallback")
+      expect(h.files(), [], "immediate death (0 ms): no record left")
+      expect(h.networkCalls, 0, "immediate death (0 ms): no network")
+      expect(logs.count, 1, "immediate death (0 ms): logged once")
+      expect(logs.first?.contains("context-interrupted"), true, "immediate death (0 ms): reason logged")
+    }
+    do {
+      let h = Harness()
+      defer { h.cleanup() }
+      h.dictation.start()
+      h.capture.started()
+      h.feed(h.silence(seconds: 0.1))
+      h.capture.ended("interrupted: track-ended")
+      expect(h.state, .failed(.captureUnavailable), "immediate death (<250 ms): capture unavailable")
+      expect(h.capture.resetCount, 1, "immediate death (<250 ms): capture reset")
+      expect(h.dictation.isEligible, false, "immediate death (<250 ms): path off for fallback")
+      expect(h.files(), [], "immediate death (<250 ms): no record left")
+    }
+    do {
+      let h = Harness()
+      defer { h.cleanup() }
+      h.dictation.start()
+      h.capture.started()
+      h.feed(h.silence(seconds: 0.5))
+      h.capture.ended("interrupted: track-ended")
+      expect(h.state, .failed(.captureUnavailable), "silent capture death (>=250 ms): capture unavailable")
+      expect(h.capture.resetCount, 1, "silent capture death (>=250 ms): capture reset")
+      expect(h.dictation.isEligible, false, "silent capture death (>=250 ms): path off for fallback")
+      expect(h.files(), [], "silent capture death (>=250 ms): no record left")
+    }
+    do {
+      // Normal stop() echo ("stopped") never emits capture failure logs or resets.
+      let h = Harness()
+      defer { h.cleanup() }
+      var logs: [String] = []
+      h.dictation.onCaptureLog = { logs.append($0) }
+      h.record(seconds: 1)
+      h.dictation.confirm()
+      expect(logs.isEmpty, true, "normal stop: no capture error logged")
+      expect(h.capture.resetCount, 0, "normal stop: capture not reset")
+    }
+  }
+
+  /// A capture-unavailable refusal expires after its cooldown so direct dictation can recover on
+  /// a fresh WKWebView, keeps mic-free operations (held text delivery, loaded Local model) intact,
+  /// and leaves auth/policy/limit refusals sticky until the credential or snapshot changes.
+  static func machineCaptureUnavailableExpiresAfterCooldown() {
+    do {
+      let h = Harness()
+      defer { h.cleanup() }
+      h.dictation.start()
+      h.capture.started()
+      h.capture.ended("interrupted: context-interrupted")
+      expect(h.dictation.isEligible, false, "capture cooldown: off immediately")
+      h.clock.ms += DirectDictation.captureRefusalWindowMs - 1
+      expect(h.dictation.isEligible, false, "capture cooldown: still off before window")
+      h.clock.ms += 1
+      expect(h.dictation.isEligible, true, "capture cooldown: eligible again after window")
+      h.dictation.start()
+      expect(h.state, .starting, "capture cooldown: can start again")
+    }
+    for (status, expected, label) in [
+      (401, DirectFailure.signInAgain, "401 auth"),
+      (403, DirectFailure.setUpInApp, "403 policy"),
+      (429, DirectFailure.limitReached, "429 limit"),
+    ] {
+      let h = Harness()
+      defer { h.cleanup() }
+      h.record(seconds: 1)
+      h.dictation.confirm()
+      h.transport.uploads.first?.complete(status)
+      expect(h.state, .failed(expected), "\(label) refusal: expected failure")
+      expect(h.dictation.isEligible, false, "\(label) refusal: off immediately")
+      h.clock.ms += DirectDictation.captureRefusalWindowMs + 60_000
+      expect(h.dictation.isEligible, false, "\(label) refusal: stays off past capture cooldown")
+    }
+    do {
+      // Local Mode keeps Parakeet loaded across a transient capture cooldown and recovers cleanly.
+      let h = Harness()
+      defer { h.cleanup() }
+      h.useLocal(.parakeetV2)
+      h.dictation.start()
+      h.capture.started()
+      h.capture.ended("interrupted: track-ended")
+      expect(h.state, .failed(.captureUnavailable), "local capture death: capture unavailable")
+      expect(h.dictation.isEligible, false, "local capture death: path off during cooldown")
+      expect(h.transcriber.readyModel, .parakeetV2, "local capture death: model stays loaded")
+      h.clock.ms += DirectDictation.captureRefusalWindowMs
+      expect(h.dictation.isEligible, true, "local capture death: eligible again after cooldown")
+    }
+    do {
+      // Held finished text stays deliverable during a capture cooldown (inserting needs no mic).
+      let h = Harness()
+      defer { h.cleanup() }
+      h.configJSON = DirectDictationTests.assistantConfig
+      h.record(seconds: 1)
+      h.dictation.confirm()
+      h.dictation.keyboardWillDisappear()
+      h.transport.uploads.first?.complete(200, sentText)
+      expect(h.dictation.hasHeldDictation, true, "held text: waiting before assistant failure")
+      h.documentID = UUID()
+      h.dictation.keyboardDidAppear()
+      _ = h.dictation.startAssistant(field: .empty, followUpOf: nil)
+      h.capture.ended("failed: NotAllowedError")
+      expect(h.state, .failed(.captureUnavailable), "held text: assistant capture unavailable")
+      expect(h.dictation.hasHeldDictation, true, "held text: remains offered during capture cooldown")
+      h.dictation.insertHeld()
+      expect(h.texts, ["send it to a@b.co"], "held text: inserts cleanly during capture cooldown")
+    }
+  }
+
+  static func machineDeadCaptureOnConfirmResetsAndFallsBack() {
+    do {
+      // Confirming a take whose buffers all had 0 RMS (dead/muted WebKit stream) resets WebKit and trips fallback
+      // instead of leaving the wedged WKWebView alive and looping on "No speech".
+      let h = Harness()
+      defer { h.cleanup() }
+      var logs: [String] = []
+      h.dictation.onCaptureLog = { logs.append($0) }
+      h.dictation.start()
+      h.capture.started()
+      let zeroChunk = h.silence(seconds: 0.1)
+      for _ in 0..<10 { h.capture.audio(zeroChunk, rms: 0) }
+      h.dictation.confirm()
+      expect(h.state, .failed(.captureUnavailable), "dead 0-RMS confirm: capture unavailable")
+      expect(h.capture.resetCount, 1, "dead 0-RMS confirm: capture reset")
+      expect(h.dictation.isEligible, false, "dead 0-RMS confirm: path off for fallback")
+      expect(h.files(), [], "dead 0-RMS confirm: no files left")
+      expect(h.networkCalls, 0, "dead 0-RMS confirm: no network")
+      expect(logs.count, 1, "dead 0-RMS confirm: logged")
+    }
+    do {
+      // Confirming with 0 ms written can be a confirm that beat the first chunk: the web view is
+      // reset in case it is dead, but the direct path stays on.
+      let h = Harness()
+      defer { h.cleanup() }
+      h.dictation.start()
+      h.capture.started()
+      h.dictation.confirm()
+      expect(h.state, .failed(.noSpeech), "0 ms confirm: no speech")
+      expect(h.capture.resetCount, 1, "0 ms confirm: capture reset")
+      expect(h.dictation.isEligible, true, "0 ms confirm: path stays on")
+      expect(h.files(), [], "0 ms confirm: no files left")
+    }
+    do {
+      // Keyboard disappearing during a dead 0-RMS capture resets the broken web view cleanly to .idle.
+      let h = Harness()
+      defer { h.cleanup() }
+      h.dictation.start()
+      h.capture.started()
+      let zeroChunk = h.silence(seconds: 0.5)
+      h.capture.audio(zeroChunk, rms: 0)
+      h.dictation.keyboardWillDisappear()
+      expect(h.state, .idle, "dead 0-RMS disappear: idle")
+      expect(h.capture.resetCount, 1, "dead 0-RMS disappear: capture reset")
+      expect(h.dictation.hasHeldDictation, false, "dead 0-RMS disappear: nothing held")
+      expect(h.files(), [], "dead 0-RMS disappear: no files left")
+    }
+    do {
+      // Keyboard disappearing during a dead 0-RMS assistant take also resets the broken web view.
+      let h = Harness()
+      defer { h.cleanup() }
+      h.configJSON = assistantConfig
+      let failed = h.dictation.startAssistant(field: .empty, followUpOf: nil)
+      expect(failed, nil, "dead assistant disappear: started")
+      h.capture.started()
+      h.capture.audio(h.silence(seconds: 0.5), rms: 0)
+      h.dictation.keyboardWillDisappear()
+      expect(h.state, .idle, "dead assistant disappear: idle")
+      expect(h.capture.resetCount, 1, "dead assistant disappear: capture reset")
+      expect(h.files(), [], "dead assistant disappear: no files left")
+    }
+    do {
+      // Keyboard disappearing after waiting stuck in .starting resets the wedged web view.
+      let h = Harness()
+      defer { h.cleanup() }
+      h.dictation.start()
+      h.scheduler.advance(seconds: 1.0)
+      h.dictation.keyboardWillDisappear()
+      expect(h.state, .idle, "stuck starting disappear: idle")
+      expect(h.capture.resetCount, 1, "stuck starting disappear: capture reset")
+      expect(h.files(), [], "stuck starting disappear: no files left")
+    }
+  }
+
+  static func machineTapImpulseDoesNotCollapseSpeechGain() {
+    let h = Harness()
+    defer { h.cleanup() }
+    h.dictation.start()
+    h.capture.started()
+    // Full-scale tap click at start + quiet raw WebKit speech + full-scale tap click on Confirm.
+    h.feed(pcm(seconds: 0.04, amplitude: 1.0, hz: 400))
+    h.feed(pcm(seconds: 0.4, amplitude: 0))
+    h.feed(pcm(seconds: 1.0, amplitude: 0.012, hz: 220))
+    h.feed(pcm(seconds: 0.04, amplitude: 1.0, hz: 400))
+    h.dictation.confirm()
+    expect(h.state, .transcribing, "tap impulse + quiet speech: transcribes instead of No speech")
+    expect(h.transport.uploads.count, 1, "tap impulse + quiet speech: uploaded")
+    expect((h.encodeGains.first ?? 0) > 25, true, "tap impulse + quiet speech: speech still gets full boost")
   }
 
   static func machineLocalNoSpeech() {

@@ -85,6 +85,7 @@ export interface TranscriptionApiKeys {
   elevenlabsApiKey: string;
   cohereApiKey: string;
   openrouterApiKey: string;
+  zoomScribeApiKey?: string;
   customTranscriptionApiKey?: string;
 }
 
@@ -114,6 +115,8 @@ export function getTranscriptionApiKey(provider: string, keys: TranscriptionApiK
       return keys.cohereApiKey;
     case "openrouter":
       return keys.openrouterApiKey;
+    case "zoom":
+      return keys.zoomScribeApiKey || "";
     case "custom":
       return keys.customTranscriptionApiKey || "";
     default:

@@ -1,7 +1,6 @@
 import type { Transcript } from '@/types';
 
-const SOURCE_LABELS: Record<NonNullable<Transcript['requestContext']>, string> = {
-  keyboard: 'Keyboard',
+const SOURCE_LABELS: Partial<Record<NonNullable<Transcript['requestContext']>, string>> = {
   file: 'Upload',
   recording: 'Recording',
 };
@@ -25,12 +24,15 @@ export function formatDurationShort(seconds: number): string {
 }
 
 /**
- * The line above a history row: when it happened, where it came from and, for an uploaded
- * file, how long it was. "2 min ago · Keyboard", "9:14 AM · Upload · 3 min".
+ * The line above a history row: when it happened, plus source and length for non-keyboard rows
+ * (e.g. "2 min ago", "9:14 AM · Upload · 3 min").
  */
 export function transcriptMeta(transcript: Transcript, now: number = Date.now()): string {
   const parts = [timeLabel(transcript.createdAt, now)];
-  if (transcript.requestContext) parts.push(SOURCE_LABELS[transcript.requestContext]);
+  const sourceLabel = transcript.requestContext
+    ? SOURCE_LABELS[transcript.requestContext]
+    : undefined;
+  if (sourceLabel) parts.push(sourceLabel);
   if (transcript.requestContext === 'file' && transcript.duration && transcript.duration > 0) {
     parts.push(formatDurationShort(transcript.duration));
   }

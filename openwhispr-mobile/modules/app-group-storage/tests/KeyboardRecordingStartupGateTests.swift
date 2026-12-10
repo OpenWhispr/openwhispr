@@ -79,6 +79,73 @@ struct KeyboardRecordingStartupGateTests {
       DarwinStopRequest.evaluate(stopRequested: "1", stopRequestedAtMs: String(clipStart), clipStartedAtMs: clipStart) == .stop)
     precondition(
       DarwinStopRequest.evaluate(stopRequested: "1", stopRequestedAtMs: String(clipStart + 50), clipStartedAtMs: clipStart) == .stop)
+
+    // Warm-mic stop outcomes: stalled 0-frame clips tear down the warm mic; user cancel avoids spurious errors.
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: false, cancelRequested: false, writtenFrames: 16_000,
+        capturedAudioMs: 1_000, durationMs: 1_000, minSpeechDurationMs: 250
+      ) == .transcribe)
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: false, cancelRequested: false, writtenFrames: 0,
+        capturedAudioMs: 0, durationMs: 120, minSpeechDurationMs: 250
+      ) == .transcribe, "brief <250ms stop keeps healthy warm mic")
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: false, cancelRequested: false, writtenFrames: 0,
+        capturedAudioMs: 0, durationMs: 250, minSpeechDurationMs: 250
+      ) == .stalledZeroFrames, "0-frame clip past 250ms tears down stalled warm mic")
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: false, cancelRequested: true, writtenFrames: 0,
+        capturedAudioMs: 0, durationMs: 800, minSpeechDurationMs: 250
+      ) == .cancelledBeforeSpeech(releaseWarmMic: true), "user cancel on stalled clip tears down mic without error")
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: true, cancelRequested: true, writtenFrames: 0,
+        capturedAudioMs: 0, durationMs: 500, minSpeechDurationMs: 250
+      ) == .cancelledBeforeSpeech(releaseWarmMic: false), "user cancel during interruption avoids spurious error")
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: false, cancelRequested: true, writtenFrames: 8_000,
+        capturedAudioMs: 500, durationMs: 500, minSpeechDurationMs: 250
+      ) == .transcribe, "normal user cancel with frames stays on JS cancel path")
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: true, cancelRequested: false, writtenFrames: 1_600,
+        capturedAudioMs: 100, durationMs: 100, minSpeechDurationMs: 250
+      ) == .interruptedBeforeSpeech)
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: true, cancelRequested: false, writtenFrames: 8_000,
+        capturedAudioMs: 500, durationMs: 500, minSpeechDurationMs: 250
+      ) == .transcribe)
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: false, cancelRequested: false, writtenFrames: 0,
+        capturedAudioMs: 0, durationMs: 249, minSpeechDurationMs: 250
+      ) == .transcribe, "0-frame clip one ms short of 250ms is not stalled")
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: false, cancelRequested: true, writtenFrames: 0,
+        capturedAudioMs: 0, durationMs: 120, minSpeechDurationMs: 250
+      ) == .transcribe, "quick user cancel with no frames stays on JS cancel path")
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: true, cancelRequested: false, writtenFrames: 0,
+        capturedAudioMs: 0, durationMs: 800, minSpeechDurationMs: 250
+      ) == .interruptedBeforeSpeech, "interruption with no frames is an interruption, not a stall")
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: true, cancelRequested: false, writtenFrames: 4_000,
+        capturedAudioMs: 250, durationMs: 250, minSpeechDurationMs: 250
+      ) == .transcribe, "interruption with exactly 250ms captured transcribes")
+    precondition(
+      RecordingStopPolicy.evaluate(
+        isAudioInterruption: true, cancelRequested: true, writtenFrames: 8_000,
+        capturedAudioMs: 500, durationMs: 500, minSpeechDurationMs: 250
+      ) == .transcribe, "user cancel during interruption with speech stays on JS cancel path")
     print("Keyboard recording startup gate tests passed")
   }
 }

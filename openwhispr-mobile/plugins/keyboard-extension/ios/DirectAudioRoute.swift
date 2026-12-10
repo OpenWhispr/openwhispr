@@ -7,12 +7,16 @@ enum DirectAudioRoute {
   static let defaultStartTimeout: TimeInterval = 3
   static let bluetoothStartTimeout: TimeInterval = 8
 
+  static func hasBluetoothPort(_ portTypes: [String]) -> Bool {
+    portTypes.contains(where: bluetoothPorts.contains)
+  }
+
   /// How long capture may take to start before the take is dropped and the path turned off.
   /// On a phone, WebKit started in under half a second on the built-in mic but took about 2 s
   /// over AirPods, and a car kit or an older headset bringing up its call link can take longer.
   /// A start that fails outright still fails at once, whatever the route.
   static func startTimeout(portTypes: [String]) -> TimeInterval {
-    portTypes.contains(where: bluetoothPorts.contains) ? bluetoothStartTimeout : defaultStartTimeout
+    hasBluetoothPort(portTypes) ? bluetoothStartTimeout : defaultStartTimeout
   }
 
   /// True when recording in the keyboard would disturb the user's audio: on a real phone,

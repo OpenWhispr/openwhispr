@@ -16,6 +16,7 @@ export type ProcessingState = 'idle' | 'processing' | 'success';
 
 export interface RunActionOptions {
   inputKind?: GenerateNotesInputKind;
+  hasSpeakerLabels?: boolean;
   /** Dictionary hints by tier (buildDictationHintTiers): personal, space, workspace. */
   dictionaryTiers?: string[][];
   routing?: ReasoningRoutingOptions;
@@ -48,6 +49,7 @@ export function useActionProcessing({ onSuccess, onError }: UseActionProcessingO
           buildActionSystemPrompt({
             actionPrompt: action.prompt,
             inputKind: options.inputKind ?? 'plain-note',
+            hasSpeakerLabels: options.hasSpeakerLabels,
             isDefaultGenerateNotesAction: isDefaultGenerateNotesAction(action),
             customDictionary: personal,
             sharedDictionary: shared,

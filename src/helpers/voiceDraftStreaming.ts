@@ -14,6 +14,7 @@ import {
   recordPcm16SpeechWindow,
 } from "./localSpeechGate";
 import { isOrukeetStreaming, isSelfHostedTranscription } from "./selfHostedTranscription";
+import { isByokOpenAiLiveStream } from "./transcriptionFallback";
 import { isStreamingOnlySelection } from "./transcriptionRoute";
 import { getTranscriptionApiKey } from "../services/fileTranscription";
 import { isManagedTranscriptionActive } from "../services/managedTranscription";
@@ -46,9 +47,11 @@ interface StreamingAdapter {
     success: boolean;
     text?: string;
     model?: string;
+    finalStatus?: "completed" | "failed" | "aborted";
     audioBytesSent?: number;
     asrFinalMs?: number;
   }>;
+  abort?: () => Promise<{ success: boolean }> | void;
   onPartial?: (cb: (text: string) => void) => () => void;
   onFinal?: (cb: (text: string) => void) => () => void;
   onError?: (cb: (error: unknown) => void) => () => void;
@@ -94,7 +97,11 @@ export async function ensureVoiceDraftSttConfig(): Promise<SttConfigSnapshot | n
   return request;
 }
 
-function getStreamingAdapter(providerName: string, captureId?: string): StreamingAdapter | null {
+function getStreamingAdapter(
+  providerName: string,
+  captureId?: string,
+  { isOpenAiLive = false }: { isOpenAiLive?: boolean } = {}
+): StreamingAdapter | null {
   const api = window.electronAPI;
   if (!api) return null;
 
@@ -181,17 +188,23 @@ function getStreamingAdapter(providerName: string, captureId?: string): Streamin
     const acknowledge = providerName === "orukeet" || providerName === "sarvam";
     return {
       finalizeAcknowledged: acknowledge,
+      preferStopTranscript: isOpenAiLive,
       start: (opts) => {
         if (providerName === "sarvam" && captureId) api.reserveSarvamDictation?.(captureId);
         return api.dictationRealtimeStart!({
           ...opts,
           provider: providerName,
-          ...(captureId ? { sarvamCaptureId: captureId } : {}),
+          ...(isOpenAiLive && captureId
+            ? { liveCaptureId: captureId }
+            : captureId
+              ? { sarvamCaptureId: captureId }
+              : {}),
         } as never);
       },
       send: (buf) => api.dictationRealtimeSend!(buf, captureId),
       finalize: acknowledge ? () => api.dictationRealtimeFinalize?.(captureId) : undefined,
       stop: () => api.dictationRealtimeStop!(captureId),
+      abort: isOpenAiLive && captureId ? () => api.dictationRealtimeAbort?.(captureId) : undefined,
       onPartial: api.onDictationRealtimePartial,
       onFinal: api.onDictationRealtimeFinal,
       onError: api.onDictationRealtimeError as StreamingAdapter["onError"],
@@ -354,6 +367,7 @@ export function startVoiceDraftStream(
   let partialText = "";
   let activeProviderName: string | null = null;
   let activeAdapter: StreamingAdapter | null = null;
+  let activeIsOpenAiLive = false;
   let activeSttConfig: SttConfigSnapshot | null = cachedSttConfig;
   let meteredByCloud = false;
   const heldFrames: ArrayBuffer[] = [];
@@ -444,12 +458,18 @@ export function startVoiceDraftStream(
       const providerName = resolveEligibleStreamingProvider(currentSettings, activeSttConfig);
       if (!providerName) return false;
 
-      const captureId = providerName === "sarvam" ? crypto.randomUUID() : undefined;
-      const adapter = getStreamingAdapter(providerName, captureId);
+      const isOpenAiLive = isByokOpenAiLiveStream({
+        providerName,
+        cloudTranscriptionMode: currentSettings.cloudTranscriptionMode,
+        cloudTranscriptionModel: currentSettings.cloudTranscriptionModel,
+      });
+      const captureId = providerName === "sarvam" || isOpenAiLive ? crypto.randomUUID() : undefined;
+      const adapter = getStreamingAdapter(providerName, captureId, { isOpenAiLive });
       if (!adapter) return false;
 
       activeProviderName = providerName;
       activeAdapter = adapter;
+      activeIsOpenAiLive = isOpenAiLive;
 
       if (adapter.onPartial) {
         cleanupListeners.push(
@@ -555,7 +575,7 @@ export function startVoiceDraftStream(
       activeAdapter = null;
       adapter?.release?.();
       if (adapter) {
-        void adapter.stop().catch(() => {});
+        void Promise.resolve((adapter.abort ?? adapter.stop)()).catch(() => {});
       }
     },
 
@@ -601,7 +621,7 @@ export function startVoiceDraftStream(
       if (aborted || !ready || failed || !connected || !adapter || !providerName) {
         detachListeners();
         adapter?.release?.();
-        if (adapter) void adapter.stop().catch(() => {});
+        if (adapter) void Promise.resolve((adapter.abort ?? adapter.stop)()).catch(() => {});
         if (!hasFallbackBlob && failureMessage) {
           throw new Error(failureMessage);
         }
@@ -623,7 +643,8 @@ export function startVoiceDraftStream(
           }
         } else {
           await adapter.finalize?.();
-          await awaitTextSettled();
+          // GPT-Live-Transcribe only finalizes once stop() commits its buffered audio.
+          if (!activeIsOpenAiLive) await awaitTextSettled();
         }
       } catch {
         failed = true;
@@ -633,6 +654,7 @@ export function startVoiceDraftStream(
         success: false,
         text: undefined,
         model: undefined,
+        finalStatus: undefined,
         audioBytesSent: undefined,
         asrFinalMs: undefined,
       }));
@@ -641,9 +663,20 @@ export function startVoiceDraftStream(
 
       if (aborted) return null;
 
+      if (
+        activeIsOpenAiLive &&
+        (stopResult?.success !== true || stopResult.finalStatus !== "completed")
+      ) {
+        failed = true;
+      }
+
       if (failed) {
         if (!hasFallbackBlob && failureMessage) throw new Error(failureMessage);
         return null;
+      }
+
+      if (activeIsOpenAiLive) {
+        return { text: (stopResult.text || "").trim() };
       }
 
       const settingsSnapshot = getSettings();

@@ -10,6 +10,11 @@ const {
   DEFAULT_OPENAI_REALTIME_MODEL,
   getHostedTranscriptionLanguageHint,
 } = require("../utils/languageSupport.ts");
+const { createMeetingCaptureClock } = require("./meetingCaptureClock");
+const { computeChunkStats } = require("./meetingMicGate");
+const {
+  isOpenAiLiveTranscribeModel: isLiveTranscribe,
+} = require("../models/appTranscriptionProviders.js");
 
 const WEBSOCKET_TIMEOUT_MS = 15000;
 const DISCONNECT_TIMEOUT_MS = 3000;
@@ -26,9 +31,16 @@ const SESSION_PREEMPT_MS = 55 * 60 * 1000;
 // Raised from 0.3 to keep mic ambient noise from opening turns (#630); callers
 // on a cleaner channel pass their own vadThreshold.
 const DEFAULT_VAD_THRESHOLD = 0.6;
+const AUDIBLE_COMMIT_RMS_FLOOR = 0.002;
+const AUDIBLE_COMMIT_PEAK_FLOOR = 0.006;
 
-// Matches the server's check, which may pin a snapshot id.
-const isLiveTranscribe = (model) => model.startsWith("gpt-live-transcribe");
+// Below both floors a chunk is digital silence (a muted or zero-filled mic), which a manual
+// commit would only turn into a hallucinated line. Room noise sits above them on purpose: a
+// quiet speaker's last words must still be committed.
+function hasAudiblePcm(pcmBuffer) {
+  const { rms, peak } = computeChunkStats(pcmBuffer);
+  return rms >= AUDIBLE_COMMIT_RMS_FLOOR || peak >= AUDIBLE_COMMIT_PEAK_FLOOR;
+}
 
 // gpt-live-transcribe rejects every turn_detection config ("Turn detection is
 // not supported for this transcription model"), so it never emits
@@ -109,12 +121,24 @@ class OpenAIRealtimeStreaming {
     this.inputRate = SAMPLE_RATE;
     this.captureRate = SAMPLE_RATE;
     this.coldStartBuffer = [];
+    this.coldStartTimestamps = [];
     this.coldStartBufferSize = 0;
     this.speechStartedAt = null;
+    this.itemTimings = new Map();
+    this.openSpeechItems = new Set();
+    this._unkeyedSpeechStarts = [];
+    this.captureClock = createMeetingCaptureClock((SAMPLE_RATE * 2) / 1000);
+    this._audibleThroughBytes = 0;
+    this._committedThroughBytes = 0;
+    this._speechStoppedAtBytes = null;
     this.bufferingAudio = false;
     this.keepAliveInterval = null;
     this._onTurnSettled = null;
+    this._liveCommit = null;
+    this._liveStopPromise = null;
   }
+
+  static isLiveTranscribe = isLiveTranscribe;
 
   // Starts buffering audio immediately, before the WebSocket even exists —
   // covers the token-fetch + handshake window so sendAudio() doesn't drop
@@ -122,6 +146,7 @@ class OpenAIRealtimeStreaming {
   beginConnecting() {
     this.bufferingAudio = true;
     this.coldStartBuffer = [];
+    this.coldStartTimestamps = [];
     this.coldStartBufferSize = 0;
   }
 
@@ -154,6 +179,7 @@ class OpenAIRealtimeStreaming {
 
     this.isConnecting = true;
     this.model = model || DEFAULT_OPENAI_REALTIME_MODEL;
+    this._liveStopPromise = null;
     this.language = normalizeLanguage(language, this.model);
     this.preconfigured = !!preconfigured;
     this.managed = options.mode === "enterprise";
@@ -171,6 +197,13 @@ class OpenAIRealtimeStreaming {
     this.currentPartial = "";
     this.audioBytesSent = 0;
     this.speechStartedAt = null;
+    this.itemTimings = new Map();
+    this.openSpeechItems = new Set();
+    this._unkeyedSpeechStarts = [];
+    this.captureClock = createMeetingCaptureClock((this.inputRate * 2) / 1000);
+    this._audibleThroughBytes = 0;
+    this._committedThroughBytes = 0;
+    this._speechStoppedAtBytes = null;
     this.speechStartedCount = 0;
     this._vadEventCount = 0;
     this._sessionExpired = false;
@@ -312,16 +345,23 @@ class OpenAIRealtimeStreaming {
               })
             );
             if (!this.ws || this.ws.readyState !== WebSocket.OPEN) break;
+            const transcription = { model: this.model };
+            const preview = this.protocol === "openai-transcription-preview";
+            if (this.language) {
+              if (!preview && isLiveTranscribe(this.model)) {
+                transcription.languages = [this.language];
+              } else {
+                transcription.language = this.language;
+              }
+            }
             this.ws.send(
               JSON.stringify(
-                this.protocol === "openai-transcription-preview"
+                preview
                   ? {
                       type: "transcription_session.update",
                       session: {
                         input_audio_format: "pcm16",
-                        input_audio_transcription: this.language
-                          ? { model: this.model, language: this.language }
-                          : { model: this.model },
+                        input_audio_transcription: transcription,
                         turn_detection: turnDetectionFor(this.model, this.vadThreshold),
                       },
                     }
@@ -332,9 +372,7 @@ class OpenAIRealtimeStreaming {
                         audio: {
                           input: {
                             format: { type: "audio/pcm", rate: this.inputRate },
-                            transcription: this.language
-                              ? { model: this.model, language: this.language }
-                              : { model: this.model },
+                            transcription,
                             turn_detection: turnDetectionFor(this.model, this.vadThreshold),
                           },
                         },
@@ -370,16 +408,35 @@ class OpenAIRealtimeStreaming {
         }
 
         case "conversation.item.input_audio_transcription.completed": {
+          if (isLiveTranscribe(this.model)) {
+            this._handleLiveCommitEvent(event);
+            break;
+          }
           const transcript = (event.transcript || "").trim();
           if (transcript) {
             this.completedSegments.push(transcript);
           }
           this.currentPartial = "";
-          const speechTimestamp = this.speechStartedAt || Date.now();
-          this.speechStartedAt = null;
+          const itemTiming = event.item_id ? this.itemTimings.get(event.item_id) : null;
+          if (event.item_id) {
+            this.itemTimings.delete(event.item_id);
+            this.openSpeechItems.delete(event.item_id);
+          }
+          const speechTimestamp =
+            itemTiming?.startTime ??
+            this._unkeyedSpeechStarts.shift() ??
+            this.speechStartedAt ??
+            Date.now();
+          const speechEndTimestamp =
+            itemTiming?.endTime != null && itemTiming.endTime > speechTimestamp
+              ? itemTiming.endTime
+              : null;
+          if (!this.openSpeechItems.size && !this._unkeyedSpeechStarts.length) {
+            this.speechStartedAt = null;
+          }
           if (transcript) {
             const fullText = this.getFullTranscript();
-            this.onFinalTranscript?.(fullText, speechTimestamp);
+            this.onFinalTranscript?.(fullText, speechTimestamp, speechEndTimestamp);
             debugLogger.debug(
               `${this.providerLabel} turn completed`,
               this._logContext({
@@ -406,6 +463,10 @@ class OpenAIRealtimeStreaming {
         // transcripts and onError is reserved for `error` events, so a failed
         // turn counts toward nothing and must not look like a connection problem.
         case "conversation.item.input_audio_transcription.failed": {
+          if (isLiveTranscribe(this.model)) {
+            this._handleLiveCommitEvent(event);
+            break;
+          }
           debugLogger.debug(
             `${this.providerLabel} turn transcription failed`,
             this._logContext({
@@ -415,25 +476,76 @@ class OpenAIRealtimeStreaming {
                 : event.error?.message || event.error?.code || null,
             })
           );
+          if (event.item_id) {
+            this.itemTimings.delete(event.item_id);
+            this.openSpeechItems.delete(event.item_id);
+          }
           this.pendingTranscriptions.delete(event.item_id);
           this._onTurnSettled?.();
           break;
         }
 
-        case "input_audio_buffer.speech_started":
-          this.speechStartedAt = Date.now();
+        case "input_audio_buffer.speech_started": {
+          const startedAt = this._audioOffsetToEpochMs(event.audio_start_ms) ?? Date.now();
+          this.speechStartedAt = startedAt;
+          if (event.item_id) {
+            const existing = this.itemTimings.get(event.item_id);
+            this.itemTimings.set(event.item_id, {
+              startTime: startedAt,
+              endTime: existing?.endTime ?? null,
+            });
+            this.openSpeechItems.add(event.item_id);
+          } else {
+            this._unkeyedSpeechStarts.push(startedAt);
+          }
           this.speechStartedCount++;
           this._logVadEvent(event.type);
           break;
+        }
         case "input_audio_buffer.committed":
+          if (isLiveTranscribe(this.model)) {
+            this._handleLiveCommitEvent(event);
+            break;
+          }
           this.serverAcksCommits = true;
-          if (event.item_id) this.pendingTranscriptions.add(event.item_id);
-          this._onTurnSettled?.("committed");
+          if (event.item_id) {
+            this.pendingTranscriptions.add(event.item_id);
+            this.openSpeechItems.delete(event.item_id);
+          } else {
+            this.openSpeechItems.clear();
+          }
+          // A server-VAD commit covers audio up to its turn's end, not up to what had been
+          // sent when this event arrived: a word sent in between is still uncommitted. A
+          // commit with no known end moves nothing, so stop still sends its own.
+          const isServerVadCommit = this._speechStoppedAtBytes !== null;
+          if (isServerVadCommit) {
+            this._committedThroughBytes = this._speechStoppedAtBytes;
+            this._speechStoppedAtBytes = null;
+          }
+          this._onTurnSettled?.(isServerVadCommit ? "vad_committed" : "committed");
           this._logVadEvent(event.type);
           break;
-        case "input_audio_buffer.speech_stopped":
+        case "input_audio_buffer.speech_stopped": {
+          const stoppedAt = this._audioOffsetToEpochMs(event.audio_end_ms, true);
+          if (Number.isFinite(event.audio_end_ms)) {
+            this._speechStoppedAtBytes = Math.round(
+              (event.audio_end_ms * this.inputRate * 2) / 1000
+            );
+          }
+          if (event.item_id) {
+            this.openSpeechItems.delete(event.item_id);
+            const existing = this.itemTimings.get(event.item_id);
+            if (existing) {
+              existing.endTime = stoppedAt;
+            } else if (stoppedAt !== null) {
+              this.itemTimings.set(event.item_id, { startTime: null, endTime: stoppedAt });
+            }
+          } else {
+            this.openSpeechItems.clear();
+          }
           this._logVadEvent(event.type);
           break;
+        }
 
         case "error": {
           const errCode = event.error?.code;
@@ -475,6 +587,10 @@ class OpenAIRealtimeStreaming {
             );
           }
           const error = new Error(errMsg);
+          if (this._liveCommit) {
+            this._liveCommit.finish("failed");
+            break;
+          }
           if (this.pendingReject && !isEmptyBuffer) {
             if (this.preconfigured || !this._usesSocketFactory) {
               // Nothing is sent before a preconfigured session is ready, and OpenAI
@@ -544,6 +660,7 @@ class OpenAIRealtimeStreaming {
     clearTimeout(this.connectionTimeout);
     this.startKeepAlive();
     this._startSessionTimer();
+    if (isLiveTranscribe(this.model)) this._flushColdStartBuffer();
     if (this.pendingResolve) {
       this.pendingResolve();
       this.pendingResolve = null;
@@ -641,46 +758,79 @@ class OpenAIRealtimeStreaming {
     return Buffer.from(out.buffer);
   }
 
-  sendAudio(pcmBuffer) {
-    const isOpen = this.ws?.readyState === WebSocket.OPEN;
+  _audioOffsetToEpochMs(audioOffsetMs, endExclusive = false) {
+    if (!Number.isFinite(audioOffsetMs) || this.captureClock.firstSampleAt === null) {
+      return null;
+    }
+    return Math.round(
+      this.captureClock.firstSampleAt + this.captureClock.elapsedMs(audioOffsetMs, endExclusive)
+    );
+  }
+
+  _recordSentAudio(audioBuffer, capturedAt = null) {
+    const at = Number.isFinite(capturedAt) ? capturedAt : Date.now();
+    this.captureClock.append(audioBuffer, at);
+    this.audioBytesSent += audioBuffer.length;
+    if (hasAudiblePcm(audioBuffer)) this._audibleThroughBytes = this.audioBytesSent;
+  }
+
+  sendAudio(pcmBuffer, capturedAt = null) {
+    if (isLiveTranscribe(this.model) && this.isDisconnecting) return false;
+    const isOpen =
+      this.ws?.readyState === WebSocket.OPEN && (!isLiveTranscribe(this.model) || this.isConnected);
 
     if (!isOpen) {
       if (this.bufferingAudio && this.coldStartBufferSize < COLD_START_BUFFER_MAX) {
         const copy = Buffer.from(pcmBuffer);
         this.coldStartBuffer.push(copy);
+        this.coldStartTimestamps.push(capturedAt);
         this.coldStartBufferSize += copy.length;
       }
       return false;
     }
 
-    if (this.coldStartBuffer.length > 0) {
-      debugLogger.debug(
-        `${this.providerLabel} flushing cold-start buffer`,
-        this._logContext({
-          chunks: this.coldStartBuffer.length,
-          bytes: this.coldStartBufferSize,
-        })
-      );
-      for (const buf of this.coldStartBuffer) {
-        const audio = this._resampleToInputRate(buf);
-        this.ws.send(
-          JSON.stringify({ type: "input_audio_buffer.append", audio: audio.toString("base64") })
-        );
-        this.audioBytesSent += audio.length;
-      }
-      this.coldStartBuffer = [];
-      this.coldStartBufferSize = 0;
-    }
+    this._flushColdStartBuffer();
+    this._appendAudio(pcmBuffer, capturedAt);
+    return true;
+  }
 
+  _flushColdStartBuffer() {
+    if (!this.coldStartBuffer.length) return;
+    debugLogger.debug(
+      `${this.providerLabel} flushing cold-start buffer`,
+      this._logContext({
+        chunks: this.coldStartBuffer.length,
+        bytes: this.coldStartBufferSize,
+      })
+    );
+    for (let i = 0; i < this.coldStartBuffer.length; i++) {
+      this._appendAudio(this.coldStartBuffer[i], this.coldStartTimestamps[i]);
+    }
+    this.coldStartBuffer = [];
+    this.coldStartTimestamps = [];
+    this.coldStartBufferSize = 0;
+  }
+
+  _appendAudio(pcmBuffer, capturedAt = null) {
     const audio = this._resampleToInputRate(Buffer.from(pcmBuffer));
     this.ws.send(
       JSON.stringify({ type: "input_audio_buffer.append", audio: audio.toString("base64") })
     );
-    this.audioBytesSent += audio.length;
-    return true;
+    this._recordSentAudio(audio, capturedAt);
   }
 
   async disconnect({ commit = true } = {}) {
+    if (isLiveTranscribe(this.model)) {
+      if (!commit) {
+        this._liveCommit?.finish("aborted");
+        this._closeLiveSocket();
+        return { text: "", model: this.model, finalStatus: "aborted" };
+      }
+      this._liveStopPromise ??= this._commitLiveInput();
+      return this._liveStopPromise;
+    }
+
+    const result = () => ({ text: this.getFullTranscript(), model: this.model });
     this._socketSetupAbort?.abort();
     debugLogger.debug(
       `${this.providerLabel} disconnect`,
@@ -701,27 +851,27 @@ class OpenAIRealtimeStreaming {
       this.isDisconnecting = true;
       this.cleanup();
       this.isDisconnecting = false;
-      return { text: this.getFullTranscript() };
+      return result();
     }
 
-    if (!this.ws) return { text: this.getFullTranscript() };
+    if (!this.ws) return result();
 
     this.isDisconnecting = true;
 
     if (this.ws.readyState === WebSocket.CONNECTING) {
       this.ws.once("open", () => this.ws?.close());
-      const result = { text: this.getFullTranscript() };
       this.isDisconnecting = false;
-      return result;
+      return result();
     }
 
     if (this.ws.readyState === WebSocket.OPEN) {
-      if (commit && this.audioBytesSent > 0) {
+      const hasUncommittedSpeech =
+        this._audibleThroughBytes > this._committedThroughBytes || this.openSpeechItems.size > 0;
+      const shouldSendCommit = commit && hasUncommittedSpeech;
+      const shouldAwaitPending =
+        commit && (shouldSendCommit || this.pendingTranscriptions.size > 0);
+      if (shouldAwaitPending) {
         const prevOnError = this.onError;
-        const timeoutMs = isLiveTranscribe(this.model)
-          ? LIVE_TRANSCRIBE_COMMIT_TIMEOUT_MS
-          : DISCONNECT_TIMEOUT_MS;
-
         await new Promise((resolve) => {
           const done = () => {
             clearTimeout(tid);
@@ -736,14 +886,14 @@ class OpenAIRealtimeStreaming {
               this._logContext()
             );
             done();
-          }, timeoutMs);
+          }, DISCONNECT_TIMEOUT_MS);
 
           // VAD can have several committed turns still transcribing. A terminal
           // event ends the wait only after all known items have settled and,
           // since an earlier turn can finish before our commit lands, after
           // the server acks that commit. Servers that never send `committed`
           // (Tinfoil) settle on the terminal event alone.
-          let commitAcknowledged = false;
+          let commitAcknowledged = !shouldSendCommit;
           this._onTurnSettled = (reason) => {
             if (reason === "committed") commitAcknowledged = true;
             const acknowledged = commitAcknowledged || !this.serverAcksCommits;
@@ -763,10 +913,20 @@ class OpenAIRealtimeStreaming {
             }
           };
 
-          try {
-            this.ws.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
-          } catch {
-            done();
+          if (shouldSendCommit) {
+            try {
+              this.ws.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
+            } catch {
+              done();
+            }
+          } else {
+            debugLogger.debug(
+              `${this.providerLabel} skipping manual commit on silent trailing buffer`,
+              this._logContext({
+                bytesSinceLastCommit: this.audioBytesSent - this._committedThroughBytes,
+                pendingTranscriptions: this.pendingTranscriptions.size,
+              })
+            );
           }
         });
       }
@@ -774,10 +934,68 @@ class OpenAIRealtimeStreaming {
       this.ws?.close();
     }
 
-    const result = { text: this.getFullTranscript() };
     this.cleanup();
     this.isDisconnecting = false;
-    return result;
+    return result();
+  }
+
+  _handleLiveCommitEvent(event) {
+    const commit = this._liveCommit;
+    if (!commit || !event.item_id) return;
+    if (event.type === "input_audio_buffer.committed") {
+      commit.itemId ??= event.item_id;
+    } else {
+      // The terminal event may get here before the commit acknowledgment.
+      commit.terminalEvents.set(event.item_id, event);
+    }
+    const terminal = commit.terminalEvents.get(commit.itemId);
+    if (!terminal) return;
+    if (
+      terminal.type !== "conversation.item.input_audio_transcription.completed" ||
+      typeof terminal.transcript !== "string"
+    ) {
+      commit.finish("failed");
+      return;
+    }
+    const text = terminal.transcript.trim();
+    this.currentPartial = "";
+    if (text) this.completedSegments.push(text);
+    commit.finish("completed", text);
+    if (text) this.onFinalTranscript?.(text, Date.now());
+  }
+
+  async _commitLiveInput() {
+    this.isDisconnecting = true;
+    const model = this.model;
+    try {
+      if (!this.isConnected || this.ws?.readyState !== WebSocket.OPEN || !this.audioBytesSent) {
+        return { text: "", model, finalStatus: "failed" };
+      }
+      return await new Promise((resolve) => {
+        const finish = (finalStatus, text = "") => {
+          clearTimeout(timeout);
+          this._liveCommit = null;
+          resolve({ text, model, finalStatus });
+        };
+        const timeout = setTimeout(() => finish("failed"), LIVE_TRANSCRIBE_COMMIT_TIMEOUT_MS);
+        this._liveCommit = { finish, itemId: null, terminalEvents: new Map() };
+        try {
+          this.ws.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
+        } catch {
+          finish("failed");
+        }
+      });
+    } finally {
+      this._closeLiveSocket();
+      this.isDisconnecting = false;
+    }
+  }
+
+  _closeLiveSocket() {
+    this.pendingReject?.(new Error("Realtime connection cancelled"));
+    this.pendingReject = null;
+    this.pendingResolve = null;
+    this.cleanup();
   }
 
   cleanup() {
@@ -790,6 +1008,7 @@ class OpenAIRealtimeStreaming {
     this.stopKeepAlive();
     // A socket that dies mid-commit can never deliver the turn.
     this._onTurnSettled?.("closed");
+    this._liveCommit?.finish("failed");
 
     if (this.ws) {
       try {
@@ -806,3 +1025,4 @@ class OpenAIRealtimeStreaming {
 
 module.exports = OpenAIRealtimeStreaming;
 module.exports.normalizeLanguage = normalizeLanguage;
+module.exports.hasAudiblePcm = hasAudiblePcm;

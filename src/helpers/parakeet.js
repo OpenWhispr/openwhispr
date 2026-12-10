@@ -50,6 +50,7 @@ const {
   isSherpaLocalProvider,
 } = require("./parakeetModelInfo");
 const { installBundle, discardStaging, stagedBytes } = require("./qwen3AsrBundle");
+const cohereOnnxBundle = require("./cohereOnnxBundle");
 
 // Room a download reserves: the archive plus its unpacked model while both exist.
 const PARAKEET_DISK_SPACE_FACTOR = 2.5;
@@ -120,7 +121,8 @@ class ParakeetManager {
   // encoder.int8.onnx; Apple Silicon CoreML bundles live in coreml/.
   _getModelWeightsSize(modelDir) {
     const name = path.basename(modelDir);
-    if (getModelType(name) === "qwen3-asr") {
+    const modelType = getModelType(name);
+    if (modelType === "qwen3-asr" || modelType === "cohere-transcribe-v2") {
       return getRequiredModelFiles(name).reduce(
         (bytes, file) =>
           bytes + (fs.statSync(path.join(modelDir, file), { throwIfNoEntry: false })?.size || 0),
@@ -148,7 +150,7 @@ class ParakeetManager {
       isSherpaLocalProvider(localTranscriptionProvider) &&
       parakeetModel &&
       getRunnableSpeechModel("parakeetModels", parakeetModel) &&
-      this.serverManager.isAvailable(getModelRuntime(parakeetModel))
+      this.serverManager.isAvailable(getModelRuntime(parakeetModel), parakeetModel)
     ) {
       if (this.serverManager.isModelDownloaded(parakeetModel)) {
         debugLogger.info("Pre-warming parakeet server", { model: parakeetModel });
@@ -275,8 +277,9 @@ class ParakeetManager {
       };
     }
 
+    const cohereOnnxSupported = Boolean(this.serverManager?.cohereOnnxServer?.isAvailable());
     if (!binaryPath) {
-      return { installed: false, working: false, supported: true };
+      return { installed: false, working: false, supported: true, cohereOnnxSupported };
     }
 
     const runtimes = { offline: Boolean(offlinePath), online: Boolean(onlinePath) };
@@ -289,6 +292,7 @@ class ParakeetManager {
       installed: true,
       working: runtimes.offline || runtimes.online,
       supported: true,
+      cohereOnnxSupported,
       runtimes,
       path: binaryPath,
     };
@@ -320,7 +324,7 @@ class ParakeetManager {
   }
 
   async stopServer() {
-    await this.serverManager.stopServer();
+    await this.serverManager?.stopServer?.();
   }
 
   getServerStatus() {
@@ -381,7 +385,7 @@ class ParakeetManager {
     assertParakeetSupported();
     // An unknown model has no engine metadata; guessing one could run the wrong decoder.
     this.validateModelName(model);
-    const serverAvailable = this.serverManager.isAvailable(getModelRuntime(model));
+    const serverAvailable = this.serverManager.isAvailable(getModelRuntime(model), model);
 
     debugLogger.logSTTPipeline("transcribeLocalParakeet - start", {
       options,
@@ -392,7 +396,9 @@ class ParakeetManager {
 
     if (!serverAvailable) {
       throw new Error(
-        "sherpa-onnx binary not found. Please ensure the app is installed correctly."
+        getModelType(model) === "cohere-transcribe-v2"
+          ? "Cohere Transcribe 2 requires ONNX Runtime, which is unavailable on this architecture."
+          : "sherpa-onnx binary not found. Please ensure the app is installed correctly."
       );
     }
 
@@ -505,6 +511,16 @@ class ParakeetManager {
       return this._downloadCoreMlParakeetModel(modelName, modelPath, coreMlSpec, progressCallback);
     }
 
+    const modelType = getModelType(modelName);
+    if (
+      modelType === "cohere-transcribe-v2" &&
+      !this.serverManager.cohereOnnxServer.isAvailable()
+    ) {
+      throw new Error(
+        "Cohere Transcribe 2 requires ONNX Runtime, which is unavailable on this architecture."
+      );
+    }
+
     const archivePath = path.join(modelsDir, `${modelName}.tar.bz2`);
     const { signal, abort } = createDownloadSignal();
     const unbindPolicy = bindLocalModelDownload(this, abort);
@@ -518,13 +534,17 @@ class ParakeetManager {
     };
     this.currentDownloadProcess = downloadProcess;
     let archiveRejected = false;
-    const modelType = getModelType(modelName);
 
     try {
       await fsPromises.mkdir(modelsDir, { recursive: true });
 
       // A bundle resumes from what an earlier attempt verified, so only the rest needs room.
-      const alreadyStaged = modelType === "qwen3-asr" ? await stagedBytes(modelPath) : 0;
+      const alreadyStaged =
+        modelType === "qwen3-asr"
+          ? await stagedBytes(modelPath)
+          : modelType === "cohere-transcribe-v2"
+            ? await cohereOnnxBundle.stagedBytes(modelPath)
+            : 0;
       const requiredSpace = Math.max(
         0,
         parakeetDownloadSpace(modelConfig.size, modelType, PARAKEET_DISK_SPACE_FACTOR) -
@@ -554,8 +574,10 @@ class ParakeetManager {
         }
       };
       let archiveReady = false;
-      if (modelType === "qwen3-asr") {
-        await installBundle(modelConfig, modelPath, {
+      if (modelType === "qwen3-asr" || modelType === "cohere-transcribe-v2") {
+        const bundleInstaller =
+          modelType === "cohere-transcribe-v2" ? cohereOnnxBundle.installBundle : installBundle;
+        await bundleInstaller(modelConfig, modelPath, {
           download: downloadFile,
           signal,
           onProgress,
@@ -653,7 +675,7 @@ class ParakeetManager {
       // serving (or starting) another model — e.g. mid-dictation.
       const serverStatus = this.serverManager.getServerStatus();
       if (
-        this.serverManager.isAvailable(getModelRuntime(modelName)) &&
+        this.serverManager.isAvailable(getModelRuntime(modelName), modelName) &&
         !serverStatus.running &&
         !serverStatus.starting
       ) {
@@ -666,7 +688,7 @@ class ParakeetManager {
       }
 
       // Optional provenance: one request after a fresh install, never on model load.
-      // Hugging Face counts this JSON request for NeMo repositories.
+      // Hugging Face counts this JSON request (config.json by default, or any JSON for NeMo).
       if (!archiveReady && !signal.aborted && modelConfig.manifestUrl) {
         this._saveModelManifest(modelConfig, modelPath).catch((error) => {
           debugLogger.debug("Optional model manifest unavailable", {
@@ -694,6 +716,8 @@ class ParakeetManager {
         await fsPromises.unlink(archivePath).catch(() => {});
         if (modelType === "qwen3-asr") {
           await discardStaging(modelPath).catch(() => {});
+        } else if (modelType === "cohere-transcribe-v2") {
+          await cohereOnnxBundle.discardStaging(modelPath).catch(() => {});
         }
         throw Object.assign(new Error("Download interrupted by user"), {
           code: "DOWNLOAD_CANCELLED",
@@ -768,7 +792,7 @@ class ParakeetManager {
 
       const serverStatus = this.serverManager.getServerStatus();
       if (
-        this.serverManager.isAvailable(getModelRuntime(modelName)) &&
+        this.serverManager.isAvailable(getModelRuntime(modelName), modelName) &&
         !serverStatus.running &&
         !serverStatus.starting
       ) {
@@ -776,6 +800,17 @@ class ParakeetManager {
           debugLogger.warn("Post-download CoreML server pre-warm failed (non-fatal)", {
             error: err.message,
             model: modelName,
+          });
+        });
+      }
+
+      // Optional provenance: one request after a fresh install, never on model load.
+      const modelConfig = getParakeetModelConfig(modelName);
+      if (!signal.aborted && spec.manifestArtifact && modelConfig?.manifestUrl) {
+        this._saveModelManifest(modelConfig, modelPath, spec).catch((error) => {
+          debugLogger.debug("Optional model manifest unavailable", {
+            modelName,
+            error: error.message,
           });
         });
       }
@@ -803,6 +838,11 @@ class ParakeetManager {
           code: "DOWNLOAD_CANCELLED",
         });
       }
+      debugLogger.error("CoreML Parakeet model download failed", {
+        modelName,
+        error: error.message,
+        code: error.code,
+      });
       throw error;
     } finally {
       unbindPolicy();
@@ -812,7 +852,7 @@ class ParakeetManager {
     }
   }
 
-  async _saveModelManifest(modelConfig, modelPath) {
+  async _saveModelManifest(modelConfig, modelPath, coreMlSpec = null) {
     const manifest = await fetchJson(modelConfig.manifestUrl, {
       // Keep the default session's cookies off a third-party host, and make sure
       // the request reaches the network — a cache hit would not be counted.
@@ -820,13 +860,22 @@ class ParakeetManager {
       cache: "no-store",
       signal: AbortSignal.timeout(3000),
     });
+    const entry = coreMlSpec
+      ? manifest?.artifacts?.coreml?.[coreMlSpec.manifestArtifact]
+      : manifest;
+    const expectedArchive = path.posix.basename(
+      new URL(coreMlSpec ? coreMlSpec.archiveUrl : modelConfig.url).pathname
+    );
+    const expectedExtractDir = coreMlSpec ? coreMlSpec.archiveRoot : modelConfig.extractDir;
+    const expectedBytes = coreMlSpec ? coreMlSpec.expectedSizeBytes : modelConfig.expectedSizeBytes;
     if (
-      manifest?.archive !== path.posix.basename(new URL(modelConfig.url).pathname) ||
-      manifest.extract_dir !== modelConfig.extractDir ||
+      entry?.archive !== expectedArchive ||
+      entry.extract_dir !== expectedExtractDir ||
       // Only `expectedSizeBytes` is the archive's true size; `sizeMb` describes the
       // extracted model, so a model without it simply skips this comparison.
-      (modelConfig.expectedSizeBytes && manifest.archive_bytes !== modelConfig.expectedSizeBytes) ||
-      !/^[a-f0-9]{64}$/.test(manifest.archive_sha256)
+      (expectedBytes && entry.archive_bytes !== expectedBytes) ||
+      !/^[a-f0-9]{64}$/.test(entry.archive_sha256) ||
+      (coreMlSpec?.sha256 && entry.archive_sha256 !== coreMlSpec.sha256)
     ) {
       throw new Error("Manifest does not match the installed model");
     }
@@ -987,6 +1036,15 @@ class ParakeetManager {
 
   async deleteParakeetModel(modelName) {
     const modelPath = this.getModelPath(modelName);
+    for (const server of [
+      this.serverManager?.cohereOnnxServer,
+      this.serverManager?.wsServer,
+      this.serverManager?.coreMlServer,
+    ]) {
+      if (server && (server.modelName === modelName || server.starting?.modelName === modelName)) {
+        await server.stop();
+      }
+    }
 
     if (fs.existsSync(modelPath)) {
       try {
@@ -1019,6 +1077,7 @@ class ParakeetManager {
     let failed = false;
 
     try {
+      await this.stopServer();
       if (!fs.existsSync(modelsDir)) {
         return { success: true, deleted_count: 0, freed_bytes: 0, freed_mb: 0 };
       }
@@ -1065,6 +1124,7 @@ class ParakeetManager {
       isPackaged: !!process.resourcesPath && !process.resourcesPath.includes("node_modules"),
       sherpaOnnx: { available: false, path: null },
       coreMl: { available: Boolean(coreMlPath), path: coreMlPath },
+      cohereOnnx: { available: Boolean(this.serverManager?.cohereOnnxServer?.isAvailable()) },
       modelsDir: this.getModelsDir(),
       models: [],
     };

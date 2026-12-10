@@ -12,7 +12,7 @@ export default function CreatorLinkField(): ReactElement | null {
   if (!state.enabled) return null;
   if (state.saved)
     return (
-      <p className="py-2 text-start text-xs text-muted-foreground" role="status">
+      <p className="py-2 text-start text-xs text-secondary" role="status">
         {t(state.error === "review" ? "affiliate.review" : "affiliate.saved")}
       </p>
     );
@@ -24,7 +24,7 @@ export default function CreatorLinkField(): ReactElement | null {
         onClick={() => setExpanded(!open)}
         aria-expanded={open}
         aria-controls={id}
-        className="flex min-h-10 w-full items-center justify-between gap-3 text-sm text-muted-foreground hover:text-foreground"
+        className="flex min-h-10 w-full items-center justify-between gap-3 text-sm text-secondary hover:text-primary"
       >
         {t("affiliate.haveLink")}
         <ChevronDown
@@ -57,18 +57,18 @@ export default function CreatorLinkField(): ReactElement | null {
               type="button"
               onClick={() => state.setLink("")}
               disabled={state.checking}
-              className="text-xs text-muted-foreground underline hover:text-foreground disabled:opacity-50"
+              className="text-xs text-secondary underline hover:text-primary disabled:opacity-50"
             >
               {t("affiliate.remove")}
             </button>
           )}
           {state.error && (
-            <p id={`${id}-error`} role="alert" className="text-xs text-destructive">
+            <p id={`${id}-error`} role="alert" className="text-xs text-red">
               {t(`affiliate.${state.error}`)}
             </p>
           )}
           {state.checking && (
-            <p role="status" className="text-xs text-muted-foreground">
+            <p role="status" className="text-xs text-secondary">
               {t("affiliate.checking")}
             </p>
           )}

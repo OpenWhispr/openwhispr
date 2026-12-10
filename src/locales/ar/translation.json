@@ -272,6 +272,8 @@
     "legacyHint": "لم يعد متاحًا. بعد التبديل إلى نموذج آخر لن يظهر مرة أخرى.",
     "descriptions": {
       "cohere": {
+        "cohere_transcribe_2_0_nano": "التعرف الصوتي السريع والمدمج متعدد اللغات مع الكشف التلقائي عن اللغة (14 لغة، 450M)",
+        "cohere_transcribe_2_0": "التعرف الصوتي عالي الدقة متعدد اللغات مع الكشف التلقائي عن اللغة والتبديل بين اللغات (14 لغة، 2B)",
         "cohere_transcribe_03_2026": "أدق نموذج محلي للتعرف على الكلام (متوسط معدل خطأ الكلمة 5.42%، 14 لغة). بدون اكتشاف تلقائي للغة"
       },
       "parakeet": {
@@ -280,7 +282,8 @@
         "nemotron_speech_streaming_en_0_6b": "تعرف على الكلام المتدفق باللغة الإنجليزية من NVIDIA Nemotron",
         "nemotron_3_5_asr_streaming_0_6b": "تعرف على الكلام المتدفق متعدد اللغات من NVIDIA Nemotron مع اكتشاف تلقائي للغة (15 لغة)",
         "orukeet": "نسخة مضبوطة من Parakeet للتعرف على الكلام متعدد اللغات",
-        "parakeet_tdt_110m_en": "تعرف خفيف على الكلام الإنجليزي مع علامات الترقيم للأجهزة محدودة القدرات"
+        "parakeet_tdt_110m_en": "تعرف خفيف على الكلام الإنجليزي مع علامات الترقيم للأجهزة محدودة القدرات",
+        "ribbon_1": "نموذج التعرف على الكلام السريع من OpenWhispr لـ 25 لغة، مدرّب على الإملاء والأكواد المنطوقة"
       },
       "diarization": {
         "segmentation": "اكتشاف حدود الكلام للتعرف على المتحدثين",
@@ -298,6 +301,7 @@
       },
       "transcription": {
         "openai_gpt_transcribe": "الأحدث والأكثر دقة في التفريغ",
+        "openai_gpt_live_transcribe": "تفريغ مباشر للإملاء",
         "openai_gpt_4o_mini_transcribe": "تفريغ سريع ودقيق",
         "openai_gpt_4o_transcribe": "التفريغ الأكثر دقة",
         "openai_whisper_1": "نموذج Whisper الأصلي",
@@ -331,7 +335,10 @@
         "openrouter_elevenlabs_scribe_v2": "تفريغ دقيق من ElevenLabs بأكثر من 90 لغة",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "نموذج التفريغ الأكبر متعدد اللغات من Mistral",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "تفريغ منخفض التكلفة من NVIDIA للغات الأوروبية",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "أقل تفريغ متعدد اللغات تكلفةً من NVIDIA"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "أقل تفريغ متعدد اللغات تكلفةً من NVIDIA",
+        "zoom_scribe_multilingual": "نسخ فوري وللملفات بـ 10 لغات، مع الكشف التلقائي عن اللغة",
+        "zoom_scribe_single_language": "نسخ فوري ونسخ الملفات بلغة محددة",
+        "zoom_scribe_en_pro": "أعلى دقة للغة الإنجليزية. يتطلب إمكانية الوصول إلى نماذج Zoom Scribe المميزة."
       },
       "cloud": {
         "openai_gpt_5_2": "نموذج استنتاج قوي",
@@ -446,7 +453,10 @@
         "mistral_ministral_3_14b_instruct_2512_q4_k_m": "نموذج Mistral بحجم 14B مع استخدام الأدوات، سياق 256K",
         "mistral_ministral_3_8b_instruct_2512_q4_k_m": "نموذج سريع بلا مرحلة تفكير للتنظيف والأدوات",
         "mistral_ministral_3_3b_instruct_2512_q4_k_m": "صغير وسريع لتنظيف الإملاء",
-        "gemma_gemma_4_12b_it_qat_q4_0": "إصدار QAT الرسمي من Google، الأنسب للأجهزة بذاكرة 16 GB"
+        "gemma_gemma_4_12b_it_qat_q4_0": "إصدار QAT الرسمي من Google، الأنسب للأجهزة بذاكرة 16 GB",
+        "openwhispr_text_edit_0_8b_v1_q8_0": "أسرع نموذج تنظيف من OpenWhispr، مدرّب على الإملاء",
+        "openwhispr_text_edit_2b_v1_q4_k_m": "نموذج التنظيف المتوازن من OpenWhispr، مدرّب على الإملاء",
+        "openwhispr_text_edit_4b_v1_q4_k_m": "أدق نموذج تنظيف من OpenWhispr، مدرّب على الإملاء"
       }
     },
     "errors": {
@@ -834,6 +844,51 @@
         "label": "سحابي (Cloud)",
         "description": "المزامنة عبر الأجهزة باستخدام مفتاح API الخاص بك.",
         "proRequired": "قم بالترقية إلى خطة مدفوعة لاستخدام CLI في الوضع السحابي."
+      },
+      "pathStatus": {
+        "found": "ضمن PATH",
+        "notFound": "غير موجود في PATH",
+        "refresh": "تحديث حالة CLI والمهارة"
+      },
+      "nodeRequirement": "يتطلب Node.js 20 أو أحدث. إذا لم يتم العثور على openwhispr بعد التثبيت، فأضف مجلد bin العام لـ npm إلى PATH.",
+      "agentSkill": {
+        "label": "مهارة الوكيل",
+        "skillToggleLabel": "اختر المهارة للتثبيت",
+        "skills": {
+          "cli": "مهارة CLI",
+          "api": "مهارة API"
+        },
+        "cliDescription": "ثبّت مهارة OpenWhispr CLI حتى يعرف وكيل البرمجة كيفية قراءة ملاحظاتك وإدارتها محليًا أو في السحابة.",
+        "apiDescription": "ثبّت مهارة OpenWhispr API للوكلاء الذين يستدعون واجهة HTTP REST API أو خادم MCP البعيد مباشرةً.",
+        "status": {
+          "installed": "مثبّتة",
+          "updateAvailable": "يتوفر تحديث",
+          "notInstalled": "غير مثبّتة",
+          "symlink": "مُدارة عبر رابط رمزي",
+          "invalid": "مسار غير مدعوم"
+        },
+        "install": "تثبيت",
+        "update": "تحديث",
+        "remove": "إزالة",
+        "installAria": "تثبيت المهارة لـ {{agent}}",
+        "updateAria": "تحديث المهارة لـ {{agent}}",
+        "removeAria": "إزالة المهارة من {{agent}}",
+        "loadError": "تعذّر التحقق من حالة مهارات الوكيل.",
+        "retry": "إعادة المحاولة",
+        "installedToast": "تم تثبيت المهارة لـ {{agent}}",
+        "updatedToast": "تم تحديث المهارة لـ {{agent}}",
+        "removedToast": "تمت إزالة المهارة من {{agent}}",
+        "overwriteTitle": "استبدال المهارة الحالية لـ {{agent}}؟",
+        "overwriteDescription": "تم العثور على ملف SKILL.md حالي في {{path}} يختلف عن النسخة المضمّنة. هل تريد استبداله؟",
+        "overwriteConfirm": "استبدال",
+        "errors": {
+          "permission": "تعذّرت الكتابة إلى مجلد مهارات الوكيل (تم رفض الإذن).",
+          "noSpace": "تعذّر تثبيت المهارة لأن القرص ممتلئ.",
+          "symlink": "تم رفض تعديل ملف أو مجلد مهارة عبارة عن رابط رمزي.",
+          "invalidTarget": "تعذّر تعديل المهارة لأن المسار يحتوي على عنصر ليس ملفًا.",
+          "unavailable": "ملف المهارة المضمّن غير متوفر في هذا الإصدار.",
+          "unknown": "تعذّر إكمال التغيير على مهارة الوكيل. حاول مرة أخرى."
+        }
       }
     },
     "plan": {
@@ -1873,7 +1928,8 @@
       "workspaces": "مساحات العمل",
       "add": "إضافة مساحة عمل",
       "invitePeople": "دعوة أشخاص",
-      "unavailable": "مساحات العمل غير متاحة حاليًا."
+      "unavailable": "مساحات العمل غير متاحة حاليًا.",
+      "join": "الانضمام إلى مساحة عمل"
     },
     "create": {
       "title": "إنشاء مساحة عمل",
@@ -1882,7 +1938,10 @@
       "namePlaceholder": "شركة تجريبية",
       "submit": "إنشاء مساحة عمل",
       "submitting": "جاري الإنشاء…",
-      "errorTitle": "تعذر إنشاء مساحة العمل"
+      "errorTitle": "تعذر إنشاء مساحة العمل",
+      "discoverableLabel": "السماح لأي شخص لديه بريد إلكتروني على {{domain}} بالعثور على مساحة العمل هذه",
+      "discoverableHint": "يمكن للزملاء طلب الانضمام. يجب على المشرف الموافقة على كل طلب.",
+      "discoverableRefused": "تم إنشاء مساحة العمل بشكل خاص. يتوفر اكتشاف النطاق فقط لنطاقات بريد العمل المُتحقق منها."
     },
     "created": {
       "title": "تم إنشاء مساحة العمل",
@@ -2032,13 +2091,16 @@
         "requestFailed": "تعذرت دعوة {{email}}. تحقق من اتصالك وحاول مرة أخرى.",
         "refused": "تعذرت دعوة {{email}}: {{reason}}"
       },
-      "sending": "جارٍ الدعوة…"
+      "sending": "جارٍ الدعوة…",
+      "memberCost": "إذا تم القبول: +{{members}} في الفاتورة · التكلفة التقديرية التناسبية {{amount}}.",
+      "memberCostUnpriced": "إذا تم القبول: +{{members}} في الفاتورة."
     },
     "join": {
       "title": "انضم إلى فريقك",
-      "domainTitle": "فريقك موجود على OpenWhispr",
-      "description": "تحتوي مساحات العمل هذه على شخص من نطاق بريدك الإلكتروني.",
+      "domainTitle": "مساحات العمل لـ {{domain}}",
+      "description": "جعل المشرفون مساحات العمل هذه قابلة للاكتشاف لنطاق {{domain}}. اطلب الانضمام وسيراجع المشرف طلبك.",
       "invitedDescription": "لقد تمت دعوتك إلى مساحة عمل.",
+      "mixedDescription": "لقد تمت دعوتك إلى مساحة عمل. جعل المشرفون أيضًا مساحات أخرى قابلة للاكتشاف لنطاق {{domain}}: اطلب الانضمام وسيراجع المشرف طلبك.",
       "invitedBy": "تمت دعوتك بواسطة {{inviter}} كـ {{role}}",
       "memberCount_zero": "{{count}} أعضاء",
       "memberCount_one": "{{count}} عضو",
@@ -2055,7 +2117,8 @@
       "notNow": "ليس الآن",
       "successTitle": "تم الانضمام",
       "successDescription": "أنت الآن عضو في {{workspace}}.",
-      "errorTitle": "تعذر الانضمام"
+      "errorTitle": "تعذر الانضمام",
+      "descriptionFallback": "جعل المشرفون مساحات العمل هذه قابلة للاكتشاف لنطاق بريدك الإلكتروني. اطلب الانضمام وسيراجع المشرف طلبك."
     },
     "accept": {
       "title": "الانضمام إلى مساحة العمل",
@@ -2300,7 +2363,57 @@
         "signoffTrigger": "ختام الرسالة",
         "signoffText": "أطيب التحيات، Alex · alex@example.com"
       },
-      "addPlaceholder": "أضف عبارة مفتاحية — \"طلب مستثمر\"، \"رابط التقويم\""
+      "addPlaceholder": "أضف عبارة مفتاحية — \"طلب مستثمر\"، \"رابط التقويم\"",
+      "whenISay": "عندما أقول",
+      "insertTextLabel": "أدرج النص",
+      "slashHint": "اكتب / لإدراج متغير",
+      "previewLabel": "معاينة مباشرة",
+      "variablesCount_zero": "{{count}} متغير",
+      "variablesCount_one": "{{count}} متغير",
+      "variablesCount_two": "{{count}} متغيران",
+      "variablesCount_few": "{{count}} متغيرات",
+      "variablesCount_many": "{{count}} متغيرًا",
+      "variablesCount_other": "{{count}} متغير",
+      "variables": {
+        "buttonLabel": "متغير",
+        "insertButton": "إدراج متغير",
+        "searchPlaceholder": "ابحث في المتغيرات…",
+        "noResults": "لا توجد متغيرات مطابقة",
+        "emptyClipboard": "الحافظة فارغة",
+        "signInToFill": "سجّل الدخول للتعبئة",
+        "categories": {
+          "context": "السياق",
+          "datetime": "التاريخ والوقت",
+          "profile": "ملفك الشخصي"
+        },
+        "items": {
+          "clipboard": "الحافظة",
+          "date": "تاريخ اليوم",
+          "date_iso": "تاريخ ISO",
+          "date_long": "تاريخ طويل",
+          "time": "الوقت الحالي",
+          "datetime": "التاريخ والوقت",
+          "weekday": "يوم الأسبوع",
+          "timezone": "المنطقة الزمنية",
+          "name": "اسمك",
+          "first_name": "الاسم الأول",
+          "email": "بريدك الإلكتروني"
+        }
+      },
+      "presets": {
+        "label": "جرّب قالبًا",
+        "signoffLabel": "خاتمة البريد",
+        "signoffTrigger": "توقيعي",
+        "signoffGreeting": "تحياتي،",
+        "referralLabel": "رابط الدعوة",
+        "referralTrigger": "مشاركة OpenWhispr",
+        "referralReplacement": "جرّب OpenWhispr — ستحصل على شهر مجاني عبر رابطي: {{link}}",
+        "quickLinkLabel": "رابط سريع",
+        "quickLinkTrigger": "مشاركة الرابط",
+        "quickLinkPrefix": "اطّلع على هذا:"
+      },
+      "search": "البحث في المقتطفات",
+      "searchPlaceholder": "ابحث في المقتطفات…"
     },
     "emptyTitle": "أضف كلمات إلى قاموسك",
     "emptyDescription": "أضف الكلمات التي يجب أن يكتبها {{agentName}} بشكل صحيح دائمًا: الأسماء، الأدوات، الاختصارات.",
@@ -3796,7 +3909,6 @@
         "switch": "التحويل إلى المدخل 2",
         "keep": "الإبقاء على المدخل 1"
       },
-      "unsupportedSelfHosted": "لا يمكن لتسجيل الملاحظات استخدام نقطة نهاية مستضافة ذاتيًا بعد. افتح الإعدادات واختر «محلي» أو مزودًا يدعم البث.",
       "unsupportedProvider": "لا يمكن لتسجيل الملاحظات استخدام {{provider}} للتفريغ المباشر. افتح الإعدادات واختر «محلي» أو مزودًا يدعم البث.",
       "noProviderSelected": "لم يتم اختيار أي مزود لتسجيل الملاحظات. افتح الإعدادات واختر «محلي» أو مزودًا يدعم البث.",
       "signInRequired": "يتطلب تسجيل الملاحظات تسجيل الدخول. يرجى تسجيل الدخول.",
@@ -3816,8 +3928,35 @@
       "externalAttendeesBlocked": "يضم هذا الاجتماع أشخاصًا من خارج مؤسستك. لا تسمح مؤسستك بتحويل هذا الاجتماع إلى نص.",
       "externalAttendeesUnverifiable": "تعذّر على OpenWhispr التحقق من جميع المدعوين. لا تسمح مؤسستك بتحويل الاجتماعات إلى نص إلا إذا كانت داخلية.",
       "externalAttendeesStopped": "توقف التسجيل لأن قائمة المدعوين تضم شخصًا من خارج مؤسستك. يمكنك متابعة تدوين الملاحظات.",
+      "participantNoticeRequired": "أخبر الجميع قبل التسجيل",
+      "participantNoticeRefused": "تتطلب مؤسستك إخبار الجميع قبل التسجيل. ابدأ التسجيل مجدداً للتأكيد.",
+      "participantNotice": "أستخدم OpenWhispr لتحويل هذا الاجتماع إلى نص.",
+      "participantNoticeInstructions": "اقرأ الإشعار بصوت عالٍ أو أرسله في دردشة الاجتماع. يبدأ التسجيل بعد أن تخبر الجميع.",
+      "copyParticipantNotice": "نسخ الإشعار",
+      "confirmParticipantNotice": "أخبرت الجميع",
+      "participantNoticeCopied": "تم نسخ الإشعار. ألصقه في دردشة الاجتماع وأرسله، أو اقرأه بصوت عالٍ. يبدأ التسجيل بعد أن تخبر الجميع.",
+      "participantNoticeCopiedLimited": "تم نسخ الإشعار، لكن قد لا تتمكن بعض التطبيقات من لصقه. إذا لم ينجح اللصق، فاقرأه بصوت عالٍ. يبدأ التسجيل بعد أن تخبر الجميع.",
+      "participantNoticeCopyFailed": "تعذّر نسخ الإشعار. اقرأه بصوت عالٍ بدلًا من ذلك. يبدأ التسجيل بعد أن تخبر الجميع.",
+      "participantNoticeCopiedLabel": "تم النسخ",
+      "retryParticipantNotice": "إعادة المحاولة",
+      "participantNoticePosted": "تم إرسال إشعار المشاركين في دردشة الاجتماع",
+      "participantNoticePostedInClient": "تم إرسال إشعار المشاركين في دردشة {{client}}",
+      "participantNoticeReasons": {
+        "permissionDenied": "تعذّر على OpenWhispr الإرسال تلقائيًا لعدم منح إذن تسهيلات الاستخدام. امنح الإذن في إعدادات النظام أو أخبر الجميع بنفسك.",
+        "unsupportedPlatform": "إشعارات الدردشة التلقائية غير متوفرة على هذا الجهاز بعد. أخبر الجميع قبل التسجيل.",
+        "unsupportedClient": "إشعارات الدردشة التلقائية غير متوفرة لتطبيق الاجتماع هذا بعد. أخبر الجميع قبل التسجيل.",
+        "noActiveMeeting": "لم يتم العثور على اجتماع نشط في Zoom أو Microsoft Teams. إذا كان الاجتماع حضوريًا أو في تطبيق آخر، فأخبر الجميع قبل التسجيل.",
+        "lobbyWaiting": "يبدو أنك لا تزال في غرفة الانتظار. انضم إلى الاجتماع أولًا أو أخبر الجميع عند الدخول.",
+        "ambiguousMeeting": "توجد أكثر من نافذة اجتماع نشطة مفتوحة، لذلك لم يرسل OpenWhispr الإشعار تلقائيًا.",
+        "chatDisabled": "يبدو أن دردشة الاجتماع معطّلة، لذلك تعذّر على OpenWhispr إرسال الإشعار.",
+        "privateChatOnly": "دردشة الاجتماع غير مضبوطة على الجميع، لذلك لم يرسل OpenWhispr الإشعار.",
+        "draftPresent": "لديك رسالة غير مرسلة في دردشة الاجتماع، لذلك لم يقم OpenWhispr باستبدالها.",
+        "deliveryUncertain": "تعذّر على OpenWhispr تأكيد إرسال الإشعار في الدردشة. تحقّق من دردشة الاجتماع قبل إرساله مرة أخرى.",
+        "chatUnavailable": "تعذّر على OpenWhispr إرسال الإشعار تلقائيًا في دردشة الاجتماع."
+      },
       "internalAttendeesQuestion": "هل ينتمي جميع المشاركين في هذا الاجتماع إلى مؤسستك؟",
       "internalAttendeesConfirm": "نعم، ابدأ",
+      "internalAttendeesContinue": "نعم، تابع",
       "recordingDisabledByOrg": "تم تعطيل تسجيل الاجتماعات بواسطة مؤسستك.",
       "stoppedSarvamKeyChanged": "توقف التسجيل لأن مفتاح واجهة برمجة التطبيقات لخدمة Sarvam قد تغيّر.",
       "recordingInAnotherNote": "يجري التسجيل في ملاحظة أخرى. أوقف ذلك التسجيل قبل بدء تسجيل هنا.",
@@ -5000,7 +5139,24 @@
         "leaveTitle": "مغادرة مساحة العمل",
         "leaveDescription": "أزل نفسك من مساحة العمل هذه. ستفقد إمكانية الوصول إلى مساحات الفريق فيها.",
         "leave": "مغادرة مساحة العمل",
-        "leaving": "جاري المغادرة…"
+        "leaving": "جاري المغادرة…",
+        "discoveryTitle": "اكتشاف النطاق",
+        "discoverySubtitle": "تحكم في ما إذا كان بإمكان زملائك على نطاق بريدك الإلكتروني العثور على مساحة العمل هذه وطلب الانضمام إليها.",
+        "discoveryDomainLabel": "قابل للاكتشاف بواسطة {{domain}}",
+        "discoveryDescription": "يمكن لأي شخص يسجل ببريد إلكتروني على {{domain}} العثور على مساحة العمل هذه وطلب الانضمام إليها. يراجع المشرفون الطلبات في الأشخاص ← الأعضاء.",
+        "discoveryOtherDomain": "قابل للاكتشاف بواسطة {{domain}}",
+        "discoveryOtherDescription": "يمكن للزملاء الذين لديهم بريد إلكتروني على {{domain}} العثور على مساحة العمل هذه وطلب الانضمام إليها.",
+        "discoveryDisable": "تعطيل",
+        "discoveryEnabled": "تم تفعيل اكتشاف النطاق",
+        "discoveryDisabled": "تم إيقاف اكتشاف النطاق",
+        "discoveryDomainRemoved": "تم إيقاف الاكتشاف لنطاق {{domain}}",
+        "discoveryNotAllowed": "لا يمكن تفعيل الاكتشاف إلا لنطاق بريدك الإلكتروني الخاص بالعمل الذي تم التحقق منه.",
+        "discoverySsoEnforced": "تتطلب مساحة العمل هذه تسجيل الدخول الموحّد (SSO)، لذا ينضم الأشخاص عبر موفّر الهوية لديك. لا يمكن تفعيل اكتشاف النطاق.",
+        "discoveryConflict": "تغيّرت إعدادات الاكتشاف. حاول مرة أخرى.",
+        "discoveryTooMany": "يمكن أن تكون مساحة العمل قابلة للاكتشاف لخمسة نطاقات بريد إلكتروني كحد أقصى.",
+        "discoveryDefaultWorkspace": "لا يمكن جعل مساحة عملك الشخصية قابلة للاكتشاف.",
+        "discoverySsoRequired": "سجّل الدخول باستخدام الدخول الموحد لشركتك لتغيير اكتشاف النطاق.",
+        "discoveryDisableDomain": "تعطيل الاكتشاف لنطاق {{domain}}"
       },
       "members": {
         "description": "المقاعد المستخدمة: {{count}} من أصل {{seats}}.",
@@ -5459,7 +5615,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "مخصص",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "اتصل بالمبيعات",
           "upgradeCta": "الترقية إلى Enterprise",
           "askOwner": "اطلب من {{name}} ترقية مساحة العمل الخاصة بك."
@@ -6267,32 +6424,41 @@
           "includes": "كل ما في Free، بالإضافة إلى",
           "features": {
             "unlimitedCloud": "إملاء سحابي غير محدود",
-            "meetingHours": "20 ساعة من الاجتماعات السحابية شهريًا",
-            "syncDevices": "مزامنة عبر الأجهزة",
-            "publicLinks": "روابط عامة للملاحظات",
-            "apiMcp": "وصول شخصي إلى API وMCP",
-            "mobileApp": "تطبيق الجوال"
+            "meetingHours": "20 ساعة من تفريغ الاجتماعات السحابي شهريًا",
+            "connectors": "موصلات لـ Gmail وSlack وLinear وGitHub",
+            "apiMcp": "API شخصية وMCP وواجهة CLI عن بُعد",
+            "emailSupport": "دعم عبر البريد الإلكتروني"
           }
         },
         "business": {
           "includes": "كل ما في Pro، بالإضافة إلى",
           "features": {
             "unlimitedMeetings": "تفريغ سحابي غير محدود للاجتماعات",
-            "workspaceRoles": "أدوار مساحة العمل وأعضاؤها",
-            "assistantMode": "وضع المساعد",
-            "chatOverData": "الدردشة حول بياناتك",
+            "salesforce": "التكامل مع Salesforce",
+            "workspaceApi": "وصول إلى API مساحة العمل",
+            "sharedDictionary": "قاموس ومقتطفات مشتركة",
+            "groupsPolicies": "المجموعات وسياسات مساحة العمل",
+            "hipaaBaa": "HIPAA مع اتفاقية BAA موقّعة لمساحة عملك",
             "prioritySupport": "دعم ذو أولوية"
           }
         },
         "enterprise": {
           "includes": "كل ما في Business، بالإضافة إلى",
           "features": {
-            "managedCredits": "أرصدة API مُدارة",
-            "ssoCompliance": "SSO والامتثال",
-            "adminControls": "عناصر تحكم وسياسات المسؤول",
-            "dedicatedSupport": "دعم مخصص"
+            "ssoScim": "SSO وتوفير المستخدمين عبر SCIM",
+            "auditMdm": "سجلات التدقيق والنشر المُدار (MDM)",
+            "orgHipaa": "HIPAA على مستوى المؤسسة مع اتفاقية BAA موقّعة",
+            "adminControls": "عناصر تحكم المسؤول في المشاركة والوصول إلى API",
+            "modelControls": "التحكم في النماذج، بما في ذلك المحلية فقط",
+            "hostedModels": "نماذج مستضافة على Azure أو Bedrock أو Vertex",
+            "retention": "الاحتفاظ والحذف التلقائي على مستوى المؤسسة",
+            "analyticsSupport": "تحليلات الاستخدام ودعم مخصص",
+            "freeAdminSeats": "مقاعد مجانية لمسؤولي تقنية المعلومات"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / عضو / شهر",
+        "pricePerMemberYearly": "{{price}} / عضو / شهر، تُدفع سنويًا",
+        "forWorkspace": "لـ {{workspace}}: {{amount}} شهريًا"
       },
       "personal": {
         "blocks": {
@@ -6548,6 +6714,69 @@
           "paidSeat": "مقعد مدفوع",
           "noPaidSeat": "لا يوجد مقعد مدفوع"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "إملاء محلي، مجاني دائمًا",
+          "pro": "إملاء سحابي غير محدود",
+          "business": "تفريغ غير محدود للاجتماعات",
+          "enterprise": "SSO وأدوات تحكم للمسؤولين"
+        },
+        "everyone": "كل من في {{workspace}} لديه {{plan}}.",
+        "everyoneJustYou": "كل من في {{workspace}} لديه {{plan}}. حاليًا أنت فقط.",
+        "yourPlan": {
+          "own": "لديك {{plan}} من خلال خطتك الخاصة.",
+          "workspace": "لديك {{plan}} من خلال {{workspace}}."
+        },
+        "billedToYou": "تُحتسب الفاتورة عليك",
+        "billedByAppStore": "تُحتسب الفاتورة عليك عبر App Store",
+        "billedByPlayStore": "تُحتسب الفاتورة عليك عبر Google Play",
+        "billedByStore": "تُحتسب الفاتورة عليك عبر متجر تطبيقات هاتفك",
+        "perMonth": "{{amount}} شهريًا",
+        "perYear": "{{amount}} سنويًا",
+        "memberCount_zero": "{{count}} عضو",
+        "memberCount_one": "عضو واحد ({{count}})",
+        "memberCount_two": "عضوان ({{count}})",
+        "memberCount_few": "{{count}} أعضاء",
+        "memberCount_many": "{{count}} عضوًا",
+        "memberCount_other": "{{count}} عضو",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "يتجدد في {{date}}",
+        "managedBy": "يدير {{owner}} فواتير {{workspace}}.",
+        "actions": {
+          "upgrade": "ترقية",
+          "askOwner": "اطلب من {{owner}}",
+          "changePlan": "تغيير الخطة"
+        },
+        "banners": {
+          "weeklyLimitBody": "تُحتسب كلمات كل يوم لمدة 7 أيام فقط. قم بالترقية الآن للإملاء السحابي غير المحدود.",
+          "weeklyLimitAskBody": "{{workspace}} على خطة {{plan}}. بالترقية يحصل الجميع على إملاء سحابي غير محدود.",
+          "paymentFailedBody": "حدّث الدفع ليحتفظ الجميع في {{workspace}} بخطة {{plan}}.",
+          "memberPaymentFailedTitle": "لم يكتمل الدفع لـ {{workspace}}",
+          "memberPaymentFailedBody": "يحتفظ الجميع بخطة {{plan}} أثناء إعادة محاولة الدفع.",
+          "endingBody": "بعد ذلك ينتقل الجميع في {{workspace}} إلى الخطة المجانية."
+        },
+        "ask": {
+          "subject": "هل يمكن ترقية {{workspace}}؟",
+          "body": "مرحبًا {{owner}}،\n\nهل يمكنك ترقية {{workspace}} في OpenWhispr؟ سيحصل الجميع على إملاء سحابي غير محدود. يمكنك ذلك من الإعدادات، ضمن الخطة والفواتير.",
+          "failed": "تعذر فتح تطبيق البريد. راسل {{email}} لتطلب ذلك."
+        },
+        "errors": {
+          "subscriptionActive": "لدى مساحة العمل هذه خطة بالفعل. غيّرها من الخطة والفواتير."
+        }
+      },
+      "changePlan": {
+        "title": "تغيير خطة {{workspace}}",
+        "description": "ينتقل الجميع في مساحة العمل معًا.",
+        "current": "خطتك الحالية",
+        "newBill": "{{plan}}، {{members}}",
+        "prorated": "تناسبيًا عن بقية هذه الفترة",
+        "credit": "رصيد عن بقية هذه الفترة",
+        "note": "يُضاف إلى الفاتورة التالية في {{date}}.",
+        "noteUndated": "يُضاف إلى الفاتورة التالية.",
+        "confirm": "التبديل إلى {{plan}}",
+        "done": "أصبحت {{workspace}} على خطة {{plan}}.",
+        "previewFailed": "تعذر تحميل السعر الجديد."
       }
     }
   },
@@ -6718,11 +6947,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}، 12 شهرًا بسعر {{price}}",
-      "dueToday": "المستحق اليوم"
+      "dueToday": "المستحق اليوم",
+      "fullYearMembers": "{{plan}}، {{members}}، 12 شهرًا بسعر {{price}}",
+      "monthMembers": "{{plan}}، {{members}} بسعر {{price}} شهريًا"
     },
     "renewsYearly": "يتجدد سنويًا. يمكنك الإلغاء في أي وقت. ستُفتح صفحة الدفع في متصفحك.",
     "renewsMonthly": "يتجدد شهريًا. يمكنك الإلغاء في أي وقت. ستُفتح صفحة الدفع في متصفحك.",
-    "businessNote": "تتم محاسبة Business لكل مقعد في مساحة العمل. ستقوم بإعداده في {{section}}."
+    "businessNote": "تتم محاسبة Business لكل مقعد في مساحة العمل. ستقوم بإعداده في {{section}}.",
+    "workspace": {
+      "title": "ترقية {{workspace}}",
+      "justYou": "يحصل كل من في {{workspace}} على الخطة. حاليًا أنت فقط.",
+      "everyone": "يحصل كل من في {{workspace}} على الخطة: {{members}}.",
+      "askDescription": "لا يمكن ترقية {{workspace}} إلا للمالكين والمسؤولين. بالترقية يحصل الجميع على إملاء سحابي غير محدود."
+    }
   },
   "windowControls": {
     "minimize": "تصغير",
@@ -6855,6 +7092,9 @@
     },
     "elevenlabs": {
       "keytermsNote": "يُرسل OpenWhispr الكلمات المؤهلة من قاموسك إلى ElevenLabs. وتزيد رسوم ElevenLabs بنسبة 20٪ عند تضمين هذه الكلمات."
+    },
+    "zoom": {
+      "premiumNote": "يتطلب English Pro إمكانية الوصول إلى نماذج Zoom Scribe المميزة."
     }
   },
   "cleanupPrompt": "التنظيف",
@@ -6977,7 +7217,6 @@
       "description": "قد تتسبب الميكروفونات الخارجية في حدوث تأخير أو تقليل جودة التفريغ الصوتي",
       "label": "تفضيل الميكروفون المدمج"
     },
-    "selectPlaceholder": "حدد ميكروفونًا",
     "systemDefault": "الافتراضي للنظام",
     "unknownDevice": "جهاز غير معروف",
     "using": "مستخدم حاليًا: {{device}}",
@@ -7398,6 +7637,7 @@
         "localOnlyDescription": "اكتب إلى support@openwhispr.com. يُضاف إصدار التطبيق ونظام التشغيل إلى المسودة تلقائيًا.",
         "unverifiedDescription": "أكّد بريدك الإلكتروني للإرسال من هنا، أو اكتب إلى support@openwhispr.com. يُضاف إصدار التطبيق ونظام التشغيل إلى المسودة تلقائيًا.",
         "send": "مراسلة الدعم",
+        "copyAddress": "نسخ العنوان",
         "signIn": "تسجيل الدخول"
       }
     },
@@ -7655,7 +7895,8 @@
     "details": {
       "provider": "المزوّد",
       "requestId": "معرّف الطلب"
-    }
+    },
+    "modelUnavailable": "لا يمكن لـ {{provider}} استخدام “{{model}}” في هذا الحساب. قد يتطلب ذلك إمكانية الوصول إلى النماذج المميزة."
   },
   "toneStyle": {
     "title": "النبرة والأسلوب",

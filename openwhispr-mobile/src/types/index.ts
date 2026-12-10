@@ -105,6 +105,8 @@ export interface Transcript extends CleanupInferenceSnapshot {
   audioFileName?: string;
   audioMimeType?: string;
   duration?: number;
+  /** Measured recording length in ms (distinct from provider-reported `duration`). */
+  spokenDurationMs?: number;
   provider: TranscriptionProvider;
   /**
    * Recorded for the keyboard's Local engine, which promises the take never leaves this iPhone:

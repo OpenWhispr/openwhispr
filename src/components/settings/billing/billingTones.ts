@@ -2,27 +2,27 @@
 export type BillingTone = "neutral" | "info" | "success" | "warning" | "destructive";
 
 const BADGE_TONES: Record<BillingTone, string> = {
-  neutral: "bg-surface-3 text-muted-foreground",
-  info: "bg-primary/10 text-primary",
-  success: "bg-success/10 text-success",
-  warning: "bg-warning/10 text-warning",
-  destructive: "bg-destructive/10 text-destructive",
+  neutral: "bg-surface-tertiary text-secondary",
+  info: "bg-brand-solid/10 text-brand",
+  success: "bg-green-solid/10 text-green",
+  warning: "bg-amber-solid/10 text-amber",
+  destructive: "bg-red-solid/10 text-red",
 };
 
 const BANNER_TONES: Record<BillingTone, string> = {
-  neutral: "bg-surface-3",
-  info: "bg-primary/10",
-  success: "bg-success/10",
-  warning: "bg-warning/10",
-  destructive: "bg-destructive/10",
+  neutral: "bg-surface-tertiary",
+  info: "bg-brand-solid/10",
+  success: "bg-green-solid/10",
+  warning: "bg-amber-solid/10",
+  destructive: "bg-red-solid/10",
 };
 
 const TITLE_TONES: Record<BillingTone, string> = {
-  neutral: "text-foreground",
-  info: "text-primary",
-  success: "text-success",
-  warning: "text-warning",
-  destructive: "text-destructive",
+  neutral: "text-primary",
+  info: "text-brand",
+  success: "text-green",
+  warning: "text-amber",
+  destructive: "text-red",
 };
 
 export function badgeToneClass(tone: BillingTone): string {

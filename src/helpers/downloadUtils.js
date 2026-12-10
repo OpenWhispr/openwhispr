@@ -7,6 +7,8 @@ const { execFile } = require("child_process");
 const { pipeline } = require("stream");
 const debugLogger = require("./debugLogger");
 const { runSystemTar } = require("./systemTar");
+const { TIMEOUTS } = require("../utils/process");
+const { windowsPowerShellEnv } = require("./windowsPowerShell");
 
 const USER_AGENT = "OpenWhispr/1.0";
 // Only the main-process model/resource download helpers use this partition.
@@ -395,11 +397,13 @@ async function downloadFile(url, destPath, options = {}) {
 }
 
 function createDownloadSignal() {
-  const signal = { aborted: false, onAbort: null };
+  const controller = new AbortController();
+  const signal = { aborted: false, onAbort: null, nativeSignal: controller.signal };
   return {
     signal,
     abort() {
       signal.aborted = true;
+      controller.abort();
       if (typeof signal.onAbort === "function") {
         signal.onAbort();
       }
@@ -481,13 +485,18 @@ async function extractZipWindows(zipPath, destDir) {
 
   const command =
     `Expand-Archive -Force -LiteralPath '${escapePowerShellSingleQuoted(zipPath)}' ` +
-    `-DestinationPath '${escapePowerShellSingleQuoted(destDir)}'`;
+    `-DestinationPath '${escapePowerShellSingleQuoted(destDir)}' -ErrorAction Stop`;
 
   return new Promise((resolve, reject) => {
-    execFile("powershell", ["-NoProfile", "-Command", command], (psError) => {
-      if (psError) reject(new Error(`Zip extraction failed: ${psError.message}`));
-      else resolve();
-    });
+    execFile(
+      "powershell",
+      ["-NoProfile", "-NonInteractive", "-Command", command],
+      { windowsHide: true, timeout: TIMEOUTS.INSTALL, env: windowsPowerShellEnv() },
+      (psError) => {
+        if (psError) reject(new Error(`Zip extraction failed: ${psError.message}`));
+        else resolve();
+      }
+    );
   });
 }
 

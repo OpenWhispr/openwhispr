@@ -2,6 +2,7 @@ const { execFile } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const { readActiveGpu } = require("../utils/vulkanDetection");
+const { windowsPowerShellEnv } = require("./windowsPowerShell");
 
 // What the local-onboarding screen needs to know about this computer. Every read
 // is independent and fails soft: a missing tool, a timeout or garbled output
@@ -206,7 +207,7 @@ async function readWindowsHardware(d) {
     d.execFileImpl,
     "powershell.exe",
     ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_HARDWARE_SCRIPT],
-    { timeout: POWERSHELL_TIMEOUT_MS, windowsHide: true }
+    { timeout: POWERSHELL_TIMEOUT_MS, windowsHide: true, env: windowsPowerShellEnv() }
   );
   if (error) return NO_HARDWARE;
   const hardware = JSON.parse(stdout);

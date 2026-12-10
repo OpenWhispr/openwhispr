@@ -1,3 +1,5 @@
+import { isDictationOnlyTranscriptionModel } from "../models/appTranscriptionProviders.js";
+
 // Where a streaming session's batch fallback goes. "skip" keeps a signed-out
 // cloud user's audio from being diverted to a leftover BYOK provider.
 export function resolveStreamingFallbackTarget({
@@ -50,11 +52,30 @@ export function isByokAssemblyAiStream({ providerName, cloudTranscriptionMode })
   return providerName === "assemblyai" && cloudTranscriptionMode === "byok";
 }
 
+// OpenAI GPT-Live-Transcribe with the user's own key, scoped per capture.
+export function isByokOpenAiLiveStream({
+  providerName,
+  cloudTranscriptionMode,
+  cloudTranscriptionModel,
+}) {
+  return (
+    providerName === "openai-realtime" &&
+    cloudTranscriptionMode === "byok" &&
+    isDictationOnlyTranscriptionModel("openai", cloudTranscriptionModel)
+  );
+}
+
 // Routes that open a session per recording. The pill, start cue and Escape act while
 // it connects, and the audio spoken meanwhile is held for it.
-export function holdsAudioUntilConnected({ providerName, cloudTranscriptionMode }) {
+export function holdsAudioUntilConnected({
+  providerName,
+  cloudTranscriptionMode,
+  cloudTranscriptionModel,
+}) {
   return (
-    providerName === "sarvam" || isManagedOrukeetStream({ providerName, cloudTranscriptionMode })
+    providerName === "sarvam" ||
+    isManagedOrukeetStream({ providerName, cloudTranscriptionMode }) ||
+    isByokOpenAiLiveStream({ providerName, cloudTranscriptionMode, cloudTranscriptionModel })
   );
 }
 

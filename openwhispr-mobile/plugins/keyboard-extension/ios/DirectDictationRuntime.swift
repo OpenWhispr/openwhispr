@@ -9,6 +9,7 @@ import UIKit
 protocol DirectDictationControlling: AnyObject {
   var canRecordHere: Bool { get }
   var state: DirectDictationState { get }
+  var isStartingOverBluetooth: Bool { get }
   var readDocumentID: (() -> UUID?)? { get set }
   /// The text before the cursor: what tells a field iOS has renamed is still the same place.
   var readContextBefore: (() -> String?)? { get set }
@@ -24,6 +25,8 @@ protocol DirectDictationControlling: AnyObject {
   /// One line per on-device model load or transcription (timings and MB, never text). The runtime
   /// also keeps them in `direct-dictations/local-model.log` in the App Group.
   var onLocalModelLog: ((String) -> Void)? { get set }
+  /// One line per unexpected capture end or start timeout, for keyboard diagnostics.
+  var onCaptureLog: ((String) -> Void)? { get set }
   /// The on-device model became ready or stopped being ready (loaded, released, swapped), so
   /// whether the keyboard can dictate this way may have changed. Called on the main thread,
   /// never from inside an eligibility read.
@@ -31,6 +34,10 @@ protocol DirectDictationControlling: AnyObject {
   func attach(to view: UIView)
   /// Starts loading the on-device model a Local snapshot names, so the next tap can use it.
   func warmUp()
+  /// Starts warming the microphone on touch-down so hardware spin-up overlaps the tap.
+  func prepareCapture()
+  /// Cancels an unclaimed touch-down microphone prewarm.
+  func cancelPreparedCapture()
   /// A memory warning: lets go of the on-device model once no transcription needs it.
   func releaseLocalModelWhenIdle()
   func start()
@@ -99,6 +106,7 @@ final class DirectDictationRuntime {
     self.callObserver = callObserver
     self.audioResumer = audioResumer
 
+    capture.isBluetoothRoute = { DirectAudioRoute.hasBluetoothPort(Self.routePortTypes()) }
     dictation = DirectDictation(DirectDependencies(
       capture: capture,
       transport: URLSessionTransport(),
@@ -108,10 +116,7 @@ final class DirectDictationRuntime {
       readCookie: { userId in KeyboardCredentialStore.readCookie(accessGroup: appGroupId, userId: userId) },
       readTone: { defaults?.string(forKey: "keyboard_dictation_tone") ?? "default" },
       readTranslation: { directDictationTranslation() },
-      readRoutePortTypes: {
-        let route = AVAudioSession.sharedInstance().currentRoute
-        return (route.inputs + route.outputs).map { $0.portType.rawValue }
-      },
+      readRoutePortTypes: { Self.routePortTypes() },
       encode: { pcm, m4a, gain in try DirectAudioEncoder.encodeAAC(pcmURL: pcm, m4aURL: m4a, gain: gain) },
       // The job id format the keyboard already uses: <ms>-<UUID>.
       makeJobId: { "\(Int64(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString)" },
@@ -120,7 +125,12 @@ final class DirectDictationRuntime {
       isMeetingRecording: {
         MeetingCaptureLease.isMeetingRecording(defaults: defaults, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
       },
-      isOtherAudioPlaying: { AVAudioSession.sharedInstance().isOtherAudioPlaying },
+      isOtherAudioPlaying: { [capture] in
+        // Touch-down prewarm already verified no other audio was playing before starting WebKit's
+        // AudioContext in WebKit's GPU process; re-checking isOtherAudioPlaying while prewarming
+        // can see our own warming session, dropping touchUpInside or falsely marking audio paused.
+        MainActor.assumeIsolated { !capture.isPrewarming } && AVAudioSession.sharedInstance().isOtherAudioPlaying
+      },
       isCallActive: { callObserver.calls.contains { !$0.hasEnded } },
       resumeOtherAudio: { audioResumer.resume() },
       cancelAudioResume: { audioResumer.invalidate() }
@@ -153,6 +163,11 @@ final class DirectDictationRuntime {
     capture.attach(to: view)
   }
 
+  private static func routePortTypes() -> [String] {
+    let route = AVAudioSession.sharedInstance().currentRoute
+    return (route.inputs + route.outputs).map { $0.portType.rawValue }
+  }
+
   // As KeyboardViewController and KeyboardHandoffProvider resolve it.
   private static var containingAppBundleIdentifier: String {
     if let configured = Bundle.main.object(forInfoDictionaryKey: "OpenWhisprContainingAppBundleIdentifier") as? String,
@@ -169,6 +184,7 @@ final class DirectDictationRuntime {
 @available(iOS 26.0, *)
 extension DirectDictationRuntime: DirectDictationControlling {
   var state: DirectDictationState { dictation.state }
+  var isStartingOverBluetooth: Bool { dictation.isStartingOverBluetooth }
 
   var readDocumentID: (() -> UUID?)? {
     get { dictation.readDocumentID }
@@ -221,6 +237,11 @@ extension DirectDictationRuntime: DirectDictationControlling {
     }
   }
 
+  var onCaptureLog: ((String) -> Void)? {
+    get { dictation.onCaptureLog }
+    set { dictation.onCaptureLog = newValue }
+  }
+
   var onLocalModelReadyChange: (() -> Void)? {
     get {
       #if canImport(FluidAudio)
@@ -238,6 +259,8 @@ extension DirectDictationRuntime: DirectDictationControlling {
 
   // Reading eligibility asks the transcriber to prepare a Local snapshot's model.
   func warmUp() { _ = dictation.isEligible }
+  func prepareCapture() { dictation.prepareCapture() }
+  func cancelPreparedCapture() { dictation.cancelPreparedCapture() }
 
   func releaseLocalModelWhenIdle() {
     #if canImport(FluidAudio)

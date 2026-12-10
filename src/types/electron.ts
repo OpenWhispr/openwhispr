@@ -72,6 +72,52 @@ import type { ChineseScriptTarget } from "../utils/chineseScript";
 
 export type { SharedDictionarySnapshot } from "./sharedDictionary";
 
+export type AgentSkillId = "openwhispr-cli" | "openwhispr-api";
+
+export type AgentSkillAgentId = "claude-code" | "codex" | "opencode" | "pi";
+
+export type AgentSkillInstallState =
+  "not_installed" | "installed" | "outdated" | "symlink" | "invalid";
+
+export interface AgentSkillTargetStatus {
+  state: AgentSkillInstallState;
+  displayPath: string;
+}
+
+export interface AgentSkillAgentStatus {
+  id: AgentSkillAgentId;
+  name: string;
+  statuses: Record<AgentSkillId, AgentSkillTargetStatus>;
+}
+
+export interface AgentSkillsStatusResult {
+  cli: {
+    onPath: boolean;
+    resolvedPath: string | null;
+  };
+  skills: Record<AgentSkillId, { available: boolean }>;
+  agents: AgentSkillAgentStatus[];
+}
+
+export type AgentSkillActionError =
+  | "invalid"
+  | "unauthorized"
+  | "unavailable"
+  | "exists"
+  | "symlink"
+  | "invalidTarget"
+  | "permission"
+  | "noSpace"
+  | "unknown";
+
+export type AgentSkillInstallResult =
+  | { ok: true; status: AgentSkillTargetStatus }
+  | { ok: false; error: AgentSkillActionError; displayPath?: string };
+
+export type AgentSkillRemoveResult =
+  | { ok: true; removed: boolean; status: AgentSkillTargetStatus }
+  | { ok: false; error: AgentSkillActionError };
+
 export type LocalTranscriptionProvider = "whisper" | "nvidia" | "cohere";
 
 export interface MainWindowInputRegion {
@@ -157,6 +203,7 @@ export interface DictationRealtimeSessionOptions {
   sampleRate?: number;
   sarvamMode?: SarvamMode;
   sarvamCaptureId?: string;
+  liveCaptureId?: string;
   keyterms?: string[];
   environment?: string;
   tenant?: string;
@@ -205,6 +252,45 @@ export type TranscriptionErrorCode =
   | null;
 
 export type MeetingPromptVariant = "detected" | "starting" | "underway";
+
+export type ParticipantNoticeMethod = "posted-by-openwhispr" | "told-by-member";
+
+export type ParticipantNoticeFallbackReason =
+  | "permission_denied"
+  | "unsupported_platform"
+  | "unsupported_client"
+  | "no_active_meeting"
+  | "lobby_waiting"
+  | "ambiguous_meeting"
+  | "chat_disabled"
+  | "private_chat_only"
+  | "draft_present"
+  | "delivery_uncertain"
+  | "chat_unavailable";
+
+export type ParticipantNoticePromptAction = "confirm" | "retry" | "cancel";
+
+export interface MeetingParticipantNoticePrompt {
+  sessionId: string;
+  reason: ParticipantNoticeFallbackReason;
+  client: string | null;
+  notice: string;
+}
+
+export interface MeetingParticipantNoticePosted {
+  sessionId: string;
+  client: string | null;
+}
+
+export interface MeetingParticipantNoticeStatus {
+  sessionId: string;
+  phase: "waiting-lobby" | "posting";
+  client: string | null;
+}
+
+export type MeetingRecordingAdmissionResult =
+  | { success: true; notificationMethod?: ParticipantNoticeMethod }
+  | { success: false; code: string };
 
 /** An app holding the microphone, as meeting detection names it. */
 export interface MeetingDetectionApp {
@@ -914,6 +1000,9 @@ export interface WorkspaceCapabilities {
   // The one plan gate a capability reflects: it tells a paywall from a missing permission.
   // Absent from an older API or a cache written before it, which reads as allowed.
   create_teams?: boolean;
+  // Owners and admins upgrade or change the workspace's plan; `manage_billing` (the owner) still
+  // gates the portal. Absent from APIs that predate one plan per workspace.
+  upgrade_workspace?: boolean;
 }
 
 export interface SpaceCapabilities {
@@ -971,6 +1060,10 @@ export interface Workspace {
   stripe_subscription_id: string | null;
   plan: string;
   status: string;
+  // "members": one plan for everyone, billed per member. "seats": seats bought and handed out
+  // (Business and Enterprise before one plan per workspace). Absent from older APIs, which read as
+  // "seats" with today's views.
+  billing_model?: "seats" | "members";
   trial_ends_at: string | null;
   current_period_end: string | null;
   cancel_at_period_end: boolean;
@@ -997,6 +1090,10 @@ export interface Workspace {
   is_account_default: boolean;
   // Absent on API responses that predate workspace icons.
   icon_url?: string | null;
+  // Email domains opted in to discover this workspace. Absent on older APIs (reads as []).
+  discoverable_domains?: string[];
+  // Enterprise "Require SSO", set in the admin console. Absent on older APIs.
+  require_sso?: boolean;
 }
 
 export interface OwnedMemberContent {
@@ -1144,6 +1241,8 @@ export interface JoinableWorkspace {
   workspace_id: string;
   workspace_name: string;
   workspace_slug: string;
+  icon_url?: string | null;
+  matched_domain?: string | null;
   role: WorkspaceRole;
   member_count: number;
   members: JoinableMember[];
@@ -1437,13 +1536,15 @@ export interface ScreenContextImage {
   activeWindow?: ScreenContextActiveWindow;
 }
 
+export type ReleaseNotes = string | Array<{ version: string; note: string | null }> | null;
+
 export interface UpdateCheckResult {
   code?: string;
   updateAvailable: boolean;
   version?: string;
   releaseDate?: string;
   files?: any[];
-  releaseNotes?: string;
+  releaseNotes?: ReleaseNotes;
   message?: string;
 }
 
@@ -1464,7 +1565,7 @@ export interface UpdateStatusResult {
 export interface UpdateInfoResult {
   version?: string;
   releaseDate?: string;
-  releaseNotes?: string | null;
+  releaseNotes?: ReleaseNotes;
   files?: any[];
 }
 
@@ -1502,6 +1603,7 @@ export interface LocalModelDownloadStatus {
 
 export interface ParakeetCheckResult {
   runtimes?: { offline: boolean; online: boolean };
+  cohereOnnxSupported?: boolean;
   installed: boolean;
   working: boolean;
   supported?: boolean;
@@ -1568,6 +1670,8 @@ export interface ParakeetDiagnosticsResult {
   resourcesPath: string | null;
   isPackaged: boolean;
   sherpaOnnx: { available: boolean; path: string | null };
+  coreMl?: { available: boolean; path: string | null };
+  cohereOnnx?: { available: boolean };
   modelsDir: string;
   models: string[];
 }
@@ -2224,6 +2328,18 @@ declare global {
         versionId: string
       ) => Promise<{ ok: true } | { ok: false; error: SkillWriteError } | SkillInvalidRequest>;
       onSkillsChanged?: (callback: () => void) => () => void;
+      agentSkillsStatus?: (options?: {
+        refresh?: boolean;
+      }) => Promise<AgentSkillsStatusResult | null>;
+      agentSkillsInstall?: (
+        agentId: AgentSkillAgentId,
+        skillId: AgentSkillId,
+        options?: { overwrite?: boolean }
+      ) => Promise<AgentSkillInstallResult>;
+      agentSkillsRemove?: (
+        agentId: AgentSkillAgentId,
+        skillId: AgentSkillId
+      ) => Promise<AgentSkillRemoveResult>;
       setAutoLearnEnabled?: (enabled: boolean) => void;
       onCorrectionsLearned?: (callback: (words: string[]) => void) => () => void;
       undoLearnedCorrections?: (words: string[]) => Promise<{ success: boolean }>;
@@ -3014,7 +3130,11 @@ declare global {
       getPostMigrationState: () => Promise<{ justMigrated: boolean }>;
       getOAuthProtocolRegistered: () => Promise<boolean>;
       getOAuthProtocol: () => Promise<string>;
-      beginDesktopOAuthSignIn?: () => Promise<{ state: string; expiresAt: number }>;
+      beginDesktopOAuthSignIn?: () => Promise<{
+        state: string;
+        codeChallenge: string;
+        expiresAt: number;
+      }>;
       markBundleMigrated: () => Promise<void>;
       markBundleMigrationDismissed: () => Promise<void>;
       getUpdateStatus: () => Promise<UpdateStatusResult>;
@@ -3154,6 +3274,15 @@ declare global {
         contextBias?: string[];
       }) => Promise<ProxyTranscriptionResult>;
 
+      // Zoom Scribe transcription (Fast HTTP; Live streams over dictation-realtime)
+      proxyZoomScribeTranscription?: (data: {
+        audioBuffer: ArrayBuffer;
+        mimeType?: string;
+        model?: string;
+        language?: string;
+        vocabulary?: string[];
+      }) => Promise<ProxyTranscriptionResult>;
+
       // Corti credential management
       getCortiClientId?: () => Promise<string | null>;
       saveCortiClientId?: (key: string) => Promise<SecretSaveResult>;
@@ -3179,6 +3308,8 @@ declare global {
       saveDeepgramKey?: (key: string) => Promise<SecretSaveResult>;
       getAssemblyAIKey?: () => Promise<string | null>;
       saveAssemblyAIKey?: (key: string) => Promise<SecretSaveResult>;
+      getZoomScribeKey?: () => Promise<string | null>;
+      saveZoomScribeKey?: (key: string) => Promise<SecretSaveResult>;
       proxyAssemblyAiTranscription?: (data: {
         audioBuffer: ArrayBuffer;
         mimeType?: string;
@@ -3455,6 +3586,12 @@ declare global {
       ) => Promise<AuthTokenMutationResult>;
       onAuthTokenStateChanged?: (
         callback: (state: { generation: number; hasToken: boolean }) => void
+      ) => () => void;
+      onBrowserSignInStatus?: (
+        callback: (status: {
+          status: "exchanging" | "failed" | "cancelled";
+          reason?: string;
+        }) => void
       ) => () => void;
 
       // OpenWhispr Cloud API
@@ -4172,6 +4309,8 @@ declare global {
           "accountId" | "workspaceId" | "authGeneration"
         >;
         provider?: string;
+        mode?: string;
+        baseUrl?: string;
         model?: string;
         sarvamMode?: SarvamMode;
         language?: string;
@@ -4183,6 +4322,8 @@ declare global {
           "accountId" | "workspaceId" | "authGeneration"
         >;
         provider?: string;
+        mode?: string;
+        baseUrl?: string;
         model?: string;
         sarvamMode?: SarvamMode;
         language?: string;
@@ -4210,7 +4351,8 @@ declare global {
       checkMeetingRecordingStart?: (options: {
         noteId: number | null;
         sessionId: string;
-      }) => Promise<{ success: true } | { success: false; code: string }>;
+        reuseRecentNotice?: boolean;
+      }) => Promise<MeetingRecordingAdmissionResult>;
       releaseMeetingRecordingStart?: (sessionId: string) => void;
       onMeetingRecordingAdmissionRevoked?: (
         callback: (data: {
@@ -4218,9 +4360,26 @@ declare global {
           code:
             | "POLICY_EXTERNAL_ATTENDEES"
             | "POLICY_ATTENDEES_UNVERIFIABLE"
+            | "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED"
             | "AUDIO_OPERATION_CANCELLED";
         }) => void
       ) => () => void;
+      onMeetingParticipantNoticePrompt?: (
+        callback: (prompt: MeetingParticipantNoticePrompt) => void
+      ) => () => void;
+      onMeetingParticipantNoticeDismiss?: (
+        callback: (data: { sessionId: string }) => void
+      ) => () => void;
+      onMeetingParticipantNoticePosted?: (
+        callback: (data: MeetingParticipantNoticePosted) => void
+      ) => () => void;
+      onMeetingParticipantNoticeStatus?: (
+        callback: (data: MeetingParticipantNoticeStatus) => void
+      ) => () => void;
+      answerMeetingParticipantNotice?: (
+        sessionId: string,
+        action: ParticipantNoticePromptAction
+      ) => void;
       /** An OpenWhispr Cloud meeting that just stopped used up the month's meeting hours. */
       onMeetingLimitReached?: (callback: () => void) => () => void;
       isMeetingRecordingDisabled?: () => Promise<boolean>;
@@ -4264,6 +4423,7 @@ declare global {
           type: "partial" | "final" | "retract";
           timestamp?: number;
           endTimestamp?: number;
+          replaceText?: string;
         }) => void
       ) => () => void;
       onMeetingSpeakerIdentified?: (
@@ -4423,7 +4583,13 @@ declare global {
           text?: string;
         } & Partial<DictationLanguageMetadata & IpcErrorFields>
       >;
-      dictationRealtimeStop?: (captureId?: string) => Promise<{ success: boolean; text: string }>;
+      dictationRealtimeStop?: (captureId?: string) => Promise<{
+        success: boolean;
+        text: string;
+        model?: string;
+        finalStatus?: "completed" | "failed" | "aborted";
+      }>;
+      dictationRealtimeAbort?: (captureId: string) => Promise<{ success: boolean }>;
       onDictationRealtimePartial?: (callback: (text: string) => void) => () => void;
       onDictationRealtimeFinal?: (callback: (text: string) => void) => () => void;
       onDictationRealtimeLanguage?: (
