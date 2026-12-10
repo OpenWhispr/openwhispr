@@ -60,6 +60,11 @@ test("drops non-speech annotations and known Whisper/GPT-4o boilerplate across s
     const decision = evaluateMeetingTranscript(text, { languages: ["en"] });
     assert.equal(decision.action, "drop", text);
   }
+  // Ensure linear-time evaluation on pathological repeated whitespace / music-note strings.
+  const pathological = `[Music]${"\t".repeat(10_000)}${"♪".repeat(5_000)}Hello world`;
+  const started = Date.now();
+  assert.equal(evaluateMeetingTranscript(pathological, { languages: ["en"] }).action, "keep");
+  assert.ok(Date.now() - started < 100);
 });
 
 test("drops short tail artifacts only when paired with low energy or low logprob, keeping real speech", () => {

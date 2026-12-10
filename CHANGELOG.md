@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Windows meeting recordings capture Teams calls on Bluetooth headsets.** OpenWhispr now records audio directly from each active output device, so call audio Windows kept from the previous capture method is recorded on every device, and Windows 10 versions before 2004 no longer fall back to hearing only the default device. Everything your devices play is recorded, including answers the assistant reads aloud during a meeting. (#3569)
+
 ## [1.12.5] - 2026-12-07
 
 OpenWhispr's own local models — **Ribbon 1** for 25-language speech-to-text and **OpenWhispr Text Edit** for dictation cleanup — join on-device **Cohere Transcribe 2 Nano** and native **Apple Neural Engine** acceleration on Apple Silicon Macs. Cloud and BYOK transcription gain **Zoom Scribe**, **Cohere Transcribe 2** and **Sarvam AI Saaras v4**, organizations can route desktop AI text through their workspace **Anthropic** account, and Note Recording separates live speakers automatically and supports a mic on Input 2. Plans now belong to workspaces: everyone in a workspace shares its plan, billed per member. Dictation wake-word triggers are retired so the Voice Assistant runs exclusively from its own shortcut.

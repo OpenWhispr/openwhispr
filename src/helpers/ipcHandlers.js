@@ -9363,7 +9363,7 @@ class IPCHandlers {
     };
 
     // System audio is always capturable on Windows: via the native WASAPI
-    // process-loopback helper when available (hears every output device),
+    // endpoint-loopback helper when available (hears every output device),
     // otherwise via Chromium's default-device loopback in the renderer.
     const getWindowsSystemAudioAccess = async ({ refreshCapability = false } = {}) => {
       const capability = await this.windowsLoopbackAudioManager
@@ -13236,7 +13236,9 @@ class IPCHandlers {
     // speaker latency.
     const MEETING_MIC_REFERENCE_ALIGNMENT_MS = {
       native: 320,
-      "wasapi-loopback": 100,
+      // The Windows helper writes MIX_DELAY_MS (120 ms) behind real time, plus
+      // up to one poll and the pipe; keep in step with windows-system-audio-helper.c.
+      "wasapi-loopback": 160,
       "pipewire-loopback": 100,
     };
     // Only a reference chunk received this recently holds the mic, so a capture
@@ -13594,11 +13596,8 @@ class IPCHandlers {
 
       // The helper emits cleaned samples asynchronously and can reframe input
       // blocks. Map its output sample cursor to the original mic capture.
-      const captureClock =
-        meetingConnectionOptions.provider === "sarvam-realtime"
-          ? createMeetingCaptureClock()
-          : null;
-      if (captureClock) meetingClockByPcm.set(this.meetingAecManager, captureClock);
+      const captureClock = createMeetingCaptureClock();
+      meetingClockByPcm.set(this.meetingAecManager, captureClock);
       let outputBytes = 0;
       const started = await this.meetingAecManager
         .start({
@@ -13644,6 +13643,7 @@ class IPCHandlers {
       )
         ? MEETING_MIC_REFERENCE_ALIGNMENT_MS[meetingSystemAudioStrategy]
         : 0;
+      const recentReference = hasRecentDelayedSystemReference();
       const needsAlignment = meetingMicNeedsReferenceAlignment();
       while (meetingPendingMicChunks.length > 0) {
         const next = meetingPendingMicChunks[0];
@@ -13655,15 +13655,20 @@ class IPCHandlers {
         const holdMs = force
           ? 0
           : next.analysisOnly
-            ? strategyHoldMs
+            ? recentReference
+              ? strategyHoldMs
+              : 0
             : needsAlignment
               ? strategyHoldMs
               : 0;
-        if (holdMs && now - (capturedAt ?? next.queuedAt) < holdMs) {
+        if (holdMs && now - (next.holdAt ?? next.queuedAt) < holdMs) {
           break;
         }
 
         meetingPendingMicChunks.shift();
+        if (next.viaAec && feedMeetingAecMic(next.buffer, capturedAt, next.queuedAt)) {
+          continue;
+        }
         const analysis = meetingEchoLeakDetector.analyzeMicChunk(next.buffer, capturedAt ?? now);
         if (next.analysisOnly) {
           continue;
@@ -13679,12 +13684,15 @@ class IPCHandlers {
       }
     };
 
-    const meetingMicNeedsReferenceAlignment = () =>
-      !meetingAecEnabled &&
+    const hasRecentDelayedSystemReference = () =>
       Object.hasOwn(MEETING_MIC_REFERENCE_ALIGNMENT_MS, meetingSystemAudioStrategy) &&
       meetingSystemChunkReceivedAt !== null &&
-      Date.now() - meetingSystemChunkReceivedAt < MEETING_MIC_REFERENCE_RECENT_MS &&
-      (!meetingEchoLeakDetector.hasProbedSystemAudio?.() ||
+      Date.now() - meetingSystemChunkReceivedAt < MEETING_MIC_REFERENCE_RECENT_MS;
+
+    const meetingMicNeedsReferenceAlignment = () =>
+      hasRecentDelayedSystemReference() &&
+      (meetingAecEnabled ||
+        !meetingEchoLeakDetector.hasProbedSystemAudio?.() ||
         !!meetingEchoLeakDetector.hasRecentBleed?.());
 
     const setMeetingSystemAudioStrategy = (strategy) => {
@@ -13696,22 +13704,35 @@ class IPCHandlers {
       }
     };
 
-    const processMeetingMicWithAec = (buffer, capturedAt) => {
+    // The mic reaches AEC3 only after the same hold as echo analysis: AEC3 can
+    // only cancel echo whose system reference it has already been given, and
+    // a helper's reference lags the mic by up to that hold.
+    const feedMeetingAecMic = (buffer, capturedAt, queuedAt = Date.now()) => {
+      if (!meetingAecEnabled) return false;
+      if (!this.meetingAecManager?.processMicBuffer(buffer)) {
+        meetingAecEnabled = false;
+        return false;
+      }
+      meetingClockByPcm
+        .get(this.meetingAecManager)
+        ?.append(buffer, capturedAt ?? captureStartFromDelivery(buffer, queuedAt));
+      return true;
+    };
+
+    const processMeetingMicWithAec = (buffer, capturedAt = null, holdAt = capturedAt) => {
       if (!meetingAecEnabled) {
         return false;
       }
 
-      const sent = this.meetingAecManager?.processMicBuffer(buffer);
-      if (sent) {
-        const sarvam = meetingConnectionOptions?.provider === "sarvam-realtime";
-        if (sarvam) {
-          meetingClockByPcm.get(this.meetingAecManager)?.append(buffer, capturedAt);
-        }
-        return true;
-      }
-
-      meetingAecEnabled = false;
-      return false;
+      meetingPendingMicChunks.push({
+        buffer,
+        queuedAt: Date.now(),
+        capturedAt,
+        holdAt,
+        viaAec: true,
+      });
+      flushPendingMeetingMicChunks();
+      return true;
     };
 
     const stopLiveSpeakerIdentification = async () => {
@@ -15318,6 +15339,7 @@ class IPCHandlers {
       )
         return;
       const outboundBuffer = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer);
+      const holdAt = capturedAt;
       const sarvam = meetingConnectionOptions?.provider === "sarvam-realtime";
       if (sarvam) capturedAt ??= captureStartFromDelivery(outboundBuffer, Date.now());
       // Auto-end judges "is anyone audible" from the raw chunk of either
@@ -15413,23 +15435,20 @@ class IPCHandlers {
           writeMeetingPcm(meetingMicDiarizationStream, outboundBuffer, micCapturedAt);
         }
 
-        if (processMeetingMicWithAec(outboundBuffer, capturedAt)) {
+        if (processMeetingMicWithAec(outboundBuffer, capturedAt, holdAt)) {
           return;
         }
 
         if (!meetingMicNeedsReferenceAlignment()) {
           flushPendingMeetingMicChunks();
           const now = Date.now();
-          if (
-            Object.hasOwn(MEETING_MIC_REFERENCE_ALIGNMENT_MS, meetingSystemAudioStrategy) &&
-            meetingSystemChunkReceivedAt !== null &&
-            now - meetingSystemChunkReceivedAt < MEETING_MIC_REFERENCE_RECENT_MS
-          ) {
+          if (hasRecentDelayedSystemReference()) {
             dispatchMeetingAudioBuffer(outboundBuffer, "mic", false, capturedAt, now);
             meetingPendingMicChunks.push({
               buffer: outboundBuffer,
               queuedAt: now,
               capturedAt,
+              holdAt,
               analysisOnly: true,
             });
             flushPendingMeetingMicChunks();
@@ -15459,6 +15478,7 @@ class IPCHandlers {
           buffer: outboundBuffer,
           queuedAt: Date.now(),
           capturedAt,
+          holdAt,
         });
         flushPendingMeetingMicChunks();
         return;
@@ -15507,10 +15527,10 @@ class IPCHandlers {
       if (pcmPath) fs.unlink(pcmPath, () => {});
     };
 
-    // The Windows helper reports capture_silent when its own stream is silent
-    // while a render endpoint is playing, which activation success cannot
-    // detect. Start renderer loopback beside it; the handover decides whether
-    // it takes the channel.
+    // The Windows helper reports capture_silent when output devices exist but
+    // none could be captured for a few seconds (older process-loopback helpers:
+    // when their stream was silent while a device was playing). Start renderer
+    // loopback beside it; the handover decides whether it takes the channel.
     const degradeMeetingSystemAudioToLoopback = (event) => {
       if (!meetingSystemAudioHandover.begin()) return;
       debugLogger.warn(

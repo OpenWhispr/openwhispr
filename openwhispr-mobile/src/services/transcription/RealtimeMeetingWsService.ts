@@ -202,6 +202,13 @@ export interface RealtimeMeetingDeps {
 const defaultWsFactory = (url: string, protocols: string[]): WebSocketLike =>
   new WebSocket(url, protocols) as unknown as WebSocketLike;
 
+let nextMeetingSessionSeq = 0;
+
+function createMeetingSessionId(): string {
+  nextMeetingSessionSeq = (nextMeetingSessionSeq + 1) % 1_000_000_000;
+  return `mobile-${Date.now().toString(36)}-${nextMeetingSessionSeq.toString(36)}`;
+}
+
 export async function startRealtimeMeetingWs(
   opts: {
     language?: string;
@@ -226,7 +233,7 @@ export async function startRealtimeMeetingWs(
       effectiveKeyterms = undefined;
     }
   }
-  const meetingSessionId = `mobile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const meetingSessionId = createMeetingSessionId();
   let geminiFallbackActive = opts.provider === 'openai-realtime';
   let resolvedConfig: { useGemini: boolean; model?: string } | null =
     opts.provider === 'gemini'

@@ -71,8 +71,38 @@ const SCRIPT_INFERENCE_MIN_TURNS = 5;
 const SCRIPT_INFERENCE_MIN_WORDS = 30;
 const SCRIPT_INFERENCE_MIN_SHARE = 0.05;
 
-const NON_SPEECH_ANNOTATION =
-  /^(?:[\s.,!?…\-–—~*·•♪♫]+|\[[^\]]{1,48}\]|\([^)]{1,48}\)|<[^>]{1,48}>|♪[^♪]{0,64}♪)+$/u;
+const NON_SPEECH_SINGLE_CHAR = /^[\s.,!?…\-–—~*·•♪♫]$/u;
+const BRACKET_PAIRS = new Map<string, string>([
+  ['[', ']'],
+  ['(', ')'],
+  ['<', '>'],
+]);
+
+function isNonSpeechAnnotation(text: string): boolean {
+  if (!text) return false;
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+    const closing = BRACKET_PAIRS.get(ch);
+    if (closing) {
+      const closeIdx = text.indexOf(closing, i + 1);
+      const spanLen = closeIdx - i - 1;
+      if (closeIdx === -1 || spanLen < 1 || spanLen > 48) return false;
+      i = closeIdx + 1;
+      continue;
+    }
+    if (ch === '♪') {
+      const closeIdx = text.indexOf('♪', i + 1);
+      if (closeIdx !== -1 && closeIdx - i - 1 <= 64) {
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+    if (!NON_SPEECH_SINGLE_CHAR.test(ch)) return false;
+    i += 1;
+  }
+  return true;
+}
 
 const KNOWN_BOILERPLATE = new Set([
   'thank you for watching',
@@ -329,7 +359,7 @@ export function evaluateMeetingTranscript(
   const hasTelemetry = Boolean(telemetry && telemetry.observedMs >= ACTIVITY_MIN_OBSERVED_MS);
   const lowEnergy = hasTelemetry && (telemetry?.maxRms ?? 0) < LOW_ENERGY_RMS_CEILING;
 
-  if (NON_SPEECH_ANNOTATION.test(trimmed)) {
+  if (isNonSpeechAnnotation(trimmed)) {
     return { action: 'drop', text: '', reason: 'non_speech_annotation' };
   }
 

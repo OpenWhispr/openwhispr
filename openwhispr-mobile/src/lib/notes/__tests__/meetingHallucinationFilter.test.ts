@@ -32,6 +32,10 @@ describe('meetingHallucinationFilter (mobile)', () => {
 
   it('filters boilerplate, annotations, low logprobs, and trims trailing repetition loops', () => {
     expect(evaluateMeetingTranscript('[Music]').action).toBe('drop');
+    expect(evaluateMeetingTranscript('♪ la la ♪').action).toBe('drop');
+    expect(evaluateMeetingTranscript(`[Music]${'\t'.repeat(10_000)}real words`).action).toBe(
+      'keep',
+    );
     expect(evaluateMeetingTranscript('Thanks for watching!').action).toBe('drop');
     expect(evaluateMeetingTranscript('Noise word', { avgLogprob: -1.6 }).action).toBe('drop');
     expect(

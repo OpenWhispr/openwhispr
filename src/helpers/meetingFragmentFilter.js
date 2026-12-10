@@ -77,8 +77,38 @@ const SCRIPT_INFERENCE_MIN_WORDS = 30;
 const SCRIPT_INFERENCE_MIN_SHARE = 0.05;
 
 // Pure non-speech stage directions emitted by Whisper/GPT-4o on music or silence.
-const NON_SPEECH_ANNOTATION =
-  /^(?:[\s.,!?…\-–—~*·•♪♫]+|\[[^\]]{1,48}\]|\([^)]{1,48}\)|<[^>]{1,48}>|♪[^♪]{0,64}♪)+$/u;
+const NON_SPEECH_SINGLE_CHAR = /^[\s.,!?…\-–—~*·•♪♫]$/u;
+const BRACKET_PAIRS = new Map([
+  ["[", "]"],
+  ["(", ")"],
+  ["<", ">"],
+]);
+
+function isNonSpeechAnnotation(text) {
+  if (!text) return false;
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    const closing = BRACKET_PAIRS.get(ch);
+    if (closing) {
+      const closeIdx = text.indexOf(closing, i + 1);
+      const spanLen = closeIdx - i - 1;
+      if (closeIdx === -1 || spanLen < 1 || spanLen > 48) return false;
+      i = closeIdx + 1;
+      continue;
+    }
+    if (ch === "♪") {
+      const closeIdx = text.indexOf("♪", i + 1);
+      if (closeIdx !== -1 && closeIdx - i - 1 <= 64) {
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+    if (!NON_SPEECH_SINGLE_CHAR.test(ch)) return false;
+    i += 1;
+  }
+  return true;
+}
 
 // Known exact-phrase Whisper/GPT-4o silence hallucinations (normalized lowercase,
 // punctuation stripped). Only unambiguously non-conversational boilerplate belongs here.
@@ -338,7 +368,7 @@ function evaluateMeetingTranscript(rawText, options = {}) {
   const lowEnergy = hasTelemetry && telemetry.maxRms < LOW_ENERGY_RMS_CEILING;
 
   // 1. Pure non-speech annotations ([Music], (silence), ♪ ... ♪).
-  if (NON_SPEECH_ANNOTATION.test(trimmed)) {
+  if (isNonSpeechAnnotation(trimmed)) {
     return { action: "drop", text: "", reason: "non_speech_annotation" };
   }
 

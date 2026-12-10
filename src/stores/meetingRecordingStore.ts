@@ -2824,8 +2824,8 @@ async function startRecordingAttempt(
         }
       }
 
-      // Main sends this when a native helper reports it is capturing silence
-      // while audio is really playing, which activation success cannot detect.
+      // Main sends this when the Windows helper reports it can't capture any
+      // output device, which activation success cannot detect.
       // Main keeps the helper until this loopback hears audio the helper misses.
       if (systemAudioHandledInMain) {
         const degradedCleanup = window.electronAPI?.onMeetingSystemAudioDegraded?.(() => {
