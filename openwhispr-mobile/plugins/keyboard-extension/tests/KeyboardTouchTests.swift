@@ -99,6 +99,7 @@ private final class FakeDirectDictation: DirectDictationControlling {
   func discardHeld() { heldDiscards += 1 }
   func fieldChanged() {}
   var state: DirectDictationState = .idle
+  var isStartingOverBluetooth = false
   var onStateChange: ((DirectDictationState) -> Void)?
   var onLevel: ((Float) -> Void)?
   var onText: ((String) -> Void)?
@@ -114,10 +115,14 @@ private final class FakeDirectDictation: DirectDictationControlling {
   var appears = 0
   var disappears = 0
   var warmUps = 0
+  var prepareCaptures = 0
+  var cancelPreparedCaptures = 0
   var releases = 0
 
   func attach(to view: UIView) { attaches += 1 }
   func warmUp() { warmUps += 1 }
+  func prepareCapture() { prepareCaptures += 1 }
+  func cancelPreparedCapture() { cancelPreparedCaptures += 1 }
   func releaseLocalModelWhenIdle() { releases += 1 }
   func start() {
     starts += 1
@@ -380,8 +385,18 @@ private extension KeyboardViewController {
   var touchTestPillTitle: String? { recordButton.configuration?.title }
   var touchTestPillOpensApp: Bool { pillOpensApp }
   var touchTestPillActions: [String] { recordButton.actions(forTarget: self, forControlEvent: .touchUpInside) ?? [] }
+  var touchTestPillTouchDownActions: [String] { recordButton.actions(forTarget: self, forControlEvent: .touchDown) ?? [] }
+  var touchTestPillTouchCancelActions: [String] {
+    (recordButton.actions(forTarget: self, forControlEvent: .touchUpOutside) ?? [])
+      + (recordButton.actions(forTarget: self, forControlEvent: .touchCancel) ?? [])
+      + (recordButton.actions(forTarget: self, forControlEvent: .touchDragExit) ?? [])
+  }
   var touchTestCanvasShown: Bool { recordingCanvas.isUserInteractionEnabled }
+  var touchTestCanvasCaption: String? { recordingCaptionLabel.text }
   func touchTestTapDirectPill() { handleDirectRecordTapped() }
+  func touchTestTouchDownDirectPill() { handleDirectRecordTouchDown() }
+  func touchTestTouchCancelDirectPill() { handleDirectRecordTouchCancel() }
+  func touchTestPressRecordButton(_ gesture: UILongPressGestureRecognizer) { handleRecordButtonPress(gesture) }
   func touchTestTapDarwinPill() { handleDarwinRecordTapped() }
   func touchTestTapMeetingPill() { handleMeetingRecordingTapped() }
   func touchTestTapAgentButton() { handleAgentButtonTapped() }
@@ -400,6 +415,13 @@ private extension KeyboardViewController {
   func touchTestTapConfirm() { handleStopRecordingTapped() }
   func touchTestTapCancel() { handleCancelRecordingTapped() }
   func touchTestDirectWillDisappear() { directKeyboardWillDisappear() }
+  func touchTestShowLongRunning() { showLongRunningRecordState(title: "Transcribing") }
+  func touchTestShowAgentWriting() { showAgentWritingState() }
+  func touchTestStartAgentInPlace() { startAgentRecordingInPlace() }
+  static var touchTestDirectOwner: KeyboardViewController? {
+    get { directOwner }
+    set { directOwner = newValue }
+  }
   var touchTestOptionsButton: KeyButton { optionsButton }
   func touchTestRefreshOptions() { refreshOptionsButton() }
   /// What the options menu's deferred element hands UIKit each time the menu opens.
@@ -1526,12 +1548,130 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
   keyboard.touchTestSetHostIsOwnApp(false)
   keyboard.touchTestRefreshPill()
 
+  // viewWillAppear warms WebKit and any on-device model during the slide-in animation.
+  let attachesBeforeWillAppear = direct.attaches
+  let warmUpsBeforeWillAppear = direct.warmUps
+  keyboard.viewWillAppear(false)
+  checks.check("direct: viewWillAppear warms and attaches ahead of viewDidAppear",
+    direct.warmUps == warmUpsBeforeWillAppear + 1 && direct.attaches == attachesBeforeWillAppear + 1)
+
+  // Direct pill binds UIControl touch-down / cancel targets in lockstep with touchUpInside.
+  checks.check("direct: pill registers touchDown prewarm action",
+    keyboard.touchTestPillTouchDownActions == ["handleDirectRecordTouchDown"])
+  checks.check("direct: pill registers touchUpOutside, touchCancel and touchDragExit prewarm cancel actions",
+    keyboard.touchTestPillTouchCancelActions == Array(repeating: "handleDirectRecordTouchCancel", count: 3))
+
+  let preparesBeforePress = direct.prepareCaptures
+  let cancelsBeforePress = direct.cancelPreparedCaptures
+  keyboard.touchTestTouchDownDirectPill()
+  checks.check("direct: touch-down prewarms capture", direct.prepareCaptures == preparesBeforePress + 1)
+  keyboard.touchTestTouchCancelDirectPill()
+  checks.check("direct: touchUpOutside/touchCancel drops prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforePress + 1)
+
+  let pillPress = TestLongPress(target: nil, action: nil)
+  keyboard.touchTestTouchDownDirectPill()
+  pillPress.state = .cancelled
+  keyboard.touchTestPressRecordButton(pillPress)
+  checks.check("direct: cancelled press gesture drops prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforePress + 2)
+
+  // Flipping the pill off the .direct route mid-touch cancels any active prewarm immediately.
+  let cancelsBeforeRouteFlip = direct.cancelPreparedCaptures
+  keyboard.touchTestTouchDownDirectPill()
+  direct.canRecordHere = false
+  keyboard.touchTestRefreshPill()
+  checks.check("direct: flipping pill off direct route cancels prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforeRouteFlip + 1)
+  direct.canRecordHere = true
+  keyboard.touchTestRefreshPill()
+  checks.check("direct: staying on direct route does not cancel prewarm",
+    direct.cancelPreparedCaptures == cancelsBeforeRouteFlip + 1)
+  direct.hasHeldDictation = true
+  keyboard.touchTestRefreshPill()
+  checks.check("direct: switching pill to held dictation cancels prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforeRouteFlip + 2)
+  direct.hasHeldDictation = false
+  keyboard.touchTestRefreshPill()
+
+  // States that take the pill's targets away mid-press drop the prewarm, since no lift reports.
+  let cancelsBeforeTargetsCleared = direct.cancelPreparedCaptures
+  keyboard.touchTestShowLongRunning()
+  checks.check("direct: long-running status cancels prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforeTargetsCleared + 1)
+  keyboard.touchTestShowAgentWriting()
+  checks.check("direct: assistant writing cancels prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforeTargetsCleared + 2)
+  keyboard.touchTestRefreshPill()
+
+  // A keyboard that isn't the direct owner still drops a prewarm its own pill started.
+  let cancelsBeforeNonOwner = direct.cancelPreparedCaptures
+  let ownerBeforeNonOwner = KeyboardViewController.touchTestDirectOwner
+  KeyboardViewController.touchTestDirectOwner = nil
+  keyboard.touchTestDirectWillDisappear()
+  checks.check("direct: non-owner keyboard disappearing cancels prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforeNonOwner + 1)
+  KeyboardViewController.touchTestDirectOwner = ownerBeforeNonOwner
+
+  // An assistant recording that starts in place takes the pill's targets too.
+  do {
+    let inPlace = KeyboardViewController.makeLaidOutKeyboard(width: 402)
+    let inPlaceDirect = FakeDirectDictation()
+    inPlace.touchTestUseDirect(inPlaceDirect)
+    inPlace.touchTestStartAgentInPlace()
+    checks.check("direct: in-place assistant recording cancels prewarmed capture",
+      inPlaceDirect.cancelPreparedCaptures == 1)
+  }
+
+  // Built-in/wired mic skips the "Starting" pill flash and opens the canvas immediately.
+  direct.isStartingOverBluetooth = false
+  direct.push(.starting)
+  checks.check("direct: non-Bluetooth starting opens the canvas immediately", keyboard.touchTestCanvasShown)
+  checks.check("direct: canvas says Starting until the mic is live",
+    keyboard.touchTestCanvasCaption == "Starting…")
+  let attachesWhileStarting = direct.attaches
+  keyboard.viewWillAppear(false)
+  checks.check("direct: viewWillAppear skips re-attach while direct take is active",
+    direct.attaches == attachesWhileStarting)
+  let cancelsBeforeStartingCancel = direct.cancels
+  keyboard.touchTestTapCancel()
+  checks.check("direct: cancel during non-Bluetooth starting forwards to direct.cancel",
+    direct.cancels == cancelsBeforeStartingCancel + 1)
+  direct.push(.idle)
+  checks.check("direct: cancel during starting hides the canvas", !keyboard.touchTestCanvasShown)
+
+  direct.push(.starting)
+  let confirmsBeforeStartingConfirm = direct.confirms
+  keyboard.touchTestTapConfirm()
+  checks.check("direct: confirm during non-Bluetooth starting forwards to direct.confirm",
+    direct.confirms == confirmsBeforeStartingConfirm + 1)
+  direct.push(.failed(.captureUnavailable))
+  checks.check("direct: starting -> captureUnavailable hides canvas and offers app handoff",
+    !keyboard.touchTestCanvasShown && keyboard.touchTestPillTitle == "Tap to open app")
+  direct.push(.idle)
+
+  direct.push(.starting)
+  direct.push(.recording)
+  checks.check("direct: starting -> recording keeps the canvas open", keyboard.touchTestCanvasShown)
+  checks.check("direct: canvas says Listening once the mic is live",
+    keyboard.touchTestCanvasCaption == "Listening")
+  direct.push(.idle)
+
+  // Bluetooth routes keep "Starting" until the headset HFP link is live.
+  direct.isStartingOverBluetooth = true
+  direct.push(.starting)
+  checks.check("direct: Bluetooth starting shows Starting pill until link is live",
+    !keyboard.touchTestCanvasShown && keyboard.touchTestPillTitle == "Starting")
+  direct.isStartingOverBluetooth = false
+
   direct.push(.recording)
   checks.check("direct: recording shows the canvas", keyboard.touchTestCanvasShown)
+  let confirmsBeforeRecording = direct.confirms
   keyboard.touchTestTapConfirm()
-  checks.check("direct: the check mark confirms", direct.confirms == 1)
+  checks.check("direct: the check mark confirms", direct.confirms == confirmsBeforeRecording + 1)
+  let cancelsBeforeRecording = direct.cancels
   keyboard.touchTestTapCancel()
-  checks.check("direct: the cross cancels", direct.cancels == 1)
+  checks.check("direct: the cross cancels", direct.cancels == cancelsBeforeRecording + 1)
 
   direct.push(.transcribing)
   checks.check("direct: transcribing hides the canvas", !keyboard.touchTestCanvasShown)
