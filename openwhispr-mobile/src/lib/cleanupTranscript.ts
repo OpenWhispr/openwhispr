@@ -199,8 +199,9 @@ export async function cleanupTranscript(
     inferenceRoute,
     inferenceScope: 'cleanup',
     ...(routing ? { routing } : {}),
+    // Pass spoken language only; omit locale so openwhispr-api defaults to the
+    // English base prompt until Mobile ships localized UI (matches /api/transcribe).
     language: lang,
-    locale: lang,
     tone: options.tone,
     agentName,
     customPrompt: getActiveCustomCleanupPrompt(),
