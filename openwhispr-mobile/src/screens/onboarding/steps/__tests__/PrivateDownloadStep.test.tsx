@@ -237,7 +237,17 @@ describe('PrivateDownloadStep — tapping the disabled Continue', () => {
 
     fireEvent.press(await screen.findByText('Continue'));
 
-    expect(await screen.findByText('Model is still downloading')).toBeTruthy();
+    expect(await screen.findByText('The model is still downloading.')).toBeTruthy();
+    expect(mockChooseMode).not.toHaveBeenCalled();
+  });
+
+  it('says the model is being prepared once the transfer is done', async () => {
+    setDownload('openwhispr-ribbon-1', { status: 'preparing', progress: 1 });
+    render(<PrivateDownloadStep />);
+
+    fireEvent.press(await screen.findByText('Continue'));
+
+    expect(await screen.findByText('Preparing the model for your device.')).toBeTruthy();
     expect(mockChooseMode).not.toHaveBeenCalled();
   });
 

@@ -42,7 +42,7 @@ async function transcriptionModelReady(): Promise<ModeSwitchResult | null> {
     Alert.alert('On-Device Unavailable', getPrivateModeUnavailableMessage());
     return 'refused';
   }
-  // Nothing to run yet: open the model list, where every on-device model can be
+  // Nothing to run yet: open the speech models, where every on-device speech model can be
   // downloaded.
   if (readiness.status === 'missing') {
     router.push(modelDownloadHref('speech'));

@@ -5,6 +5,7 @@ import {
   downloadParakeetModel,
   stagedParakeetBytes,
 } from './parakeetModelDownloader';
+import { LOCAL_MODEL_TITLES } from '../../lib/localModelCatalog';
 import { refreshKeyboardEngine } from './keyboardEngineRefresh';
 import { tokenTimingsToWhisperSegments } from './parakeetSegments';
 
@@ -114,7 +115,9 @@ export class LocalParakeetService {
       // Message must satisfy isLocalModelMissingError so the Home screen's
       // download-or-cloud-once fallback prompt keeps working.
       const label =
-        options.version === 'ribbon-1' ? 'OpenWhispr Ribbon 1' : `Parakeet ${options.version}`;
+        options.version === 'ribbon-1'
+          ? LOCAL_MODEL_TITLES['openwhispr-ribbon-1']
+          : `Parakeet ${options.version}`;
       throw new Error(`Model "${label}" is not available. Please download it first from Settings.`);
     }
 

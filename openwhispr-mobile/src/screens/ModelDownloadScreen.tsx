@@ -29,6 +29,7 @@ import { readableColumn } from '@/components/ui/readableColumn';
 import {
   RIBBON_1_ZIP_BYTES,
   useModelDownloadStore,
+  isActiveDownload,
   type DownloadableModelKey,
   type LocalModelKey,
 } from '@/store/useModelDownloadStore';
@@ -71,7 +72,7 @@ const INTROS: Record<ModelDownloadKind | 'all', string> = {
 
 const SPEECH_HELP =
   Platform.OS === 'ios'
-    ? 'One speech model is enough — Local Mode picks the right engine from your dictation language. Ribbon 1 is OpenWhispr’s fastest and most accurate CoreML model for English and 24 European languages. Cohere Transcribe 2 Nano covers Chinese, Japanese, Korean, Arabic, Vietnamese, and 9 European languages. Whisper base covers everything else.'
+    ? 'One speech model is enough — Local Mode picks the right engine from your dictation language. OpenWhispr Ribbon 1 is the fastest and most accurate CoreML model for English and 24 European languages. Cohere Transcribe 2 Nano covers Chinese, Japanese, Korean, Arabic, Vietnamese, and 9 European languages. Whisper base covers everything else.'
     : 'Whisper base runs offline speech recognition across ~99 languages.';
 const CLEANUP_HELP =
   'One OpenWhispr Text Edit model is enough. The recommended one suits this device’s memory; 0.8B is the fastest and 4B the most accurate.';
@@ -145,8 +146,8 @@ export default function ModelDownloadScreen() {
   const completedCount = useModelDownloadStore((state) => state.completedCount);
   const startDownload = useModelDownloadStore((state) => state.startDownload);
   const cancelDownload = useModelDownloadStore((state) => state.cancelDownload);
-  const activeKey = (Object.keys(downloads) as DownloadableModelKey[]).find(
-    (key) => downloads[key].status === 'downloading' || downloads[key].status === 'preparing',
+  const activeKey = (Object.keys(downloads) as DownloadableModelKey[]).find((key) =>
+    isActiveDownload(downloads[key]),
   );
   const anyBusy = activeKey !== undefined;
   // Downloads run one at a time, so a filtered screen says when the one blocking it isn't listed.
@@ -482,9 +483,12 @@ export default function ModelDownloadScreen() {
     );
   };
 
+  const screenTitle = kind ? <Stack.Screen options={{ title: SCREEN_TITLES[kind] }} /> : null;
+
   if (!isAvailable && !isLoading) {
     return (
       <View className="flex-1 items-center justify-center bg-systemBackground px-6">
+        {screenTitle}
         <View
           style={[readableColumn, { borderCurve: 'continuous' }]}
           className="w-full rounded-[10px] bg-secondarySystemGroupedBackground p-5"
@@ -506,7 +510,7 @@ export default function ModelDownloadScreen() {
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={[readableColumn, { padding: 16, paddingBottom: 32 }]}
     >
-      {kind ? <Stack.Screen options={{ title: SCREEN_TITLES[kind] }} /> : null}
+      {screenTitle}
       <Text className="mb-4 px-1 text-sm text-secondaryLabel">{INTROS[kind ?? 'all']}</Text>
 
       {busyElsewhere && activeKey ? (
@@ -526,7 +530,7 @@ export default function ModelDownloadScreen() {
             <View className="gap-3">
               {kind ? null : (
                 <Text className="px-1 text-xs font-semibold uppercase tracking-wider text-secondaryLabel">
-                  Speech Models
+                  {SCREEN_TITLES.speech}
                 </Text>
               )}
               {speechCatalog.map((model) => renderModelCard(speechRow(model)))}
@@ -537,7 +541,7 @@ export default function ModelDownloadScreen() {
             <View className="gap-3">
               {kind ? null : (
                 <Text className="px-1 text-xs font-semibold uppercase tracking-wider text-secondaryLabel">
-                  Text Cleanup Models
+                  {SCREEN_TITLES.cleanup}
                 </Text>
               )}
               {cleanupCatalog.map((model) => renderModelCard(cleanupRow(model)))}

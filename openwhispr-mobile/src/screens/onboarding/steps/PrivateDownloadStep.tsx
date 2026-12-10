@@ -164,10 +164,9 @@ export function PrivateDownloadStep() {
   const done = recommended?.downloaded === true || status === 'completed';
   const preparing = status === 'preparing';
   const explainDisabledContinue = (): void => {
-    showToast(
-      status === 'error' ? 'The download didn’t finish. Try again.' : 'Model is still downloading',
-      status === 'error' ? 'error' : 'info',
-    );
+    if (status === 'error') showToast('The download didn’t finish. Try again.', 'error');
+    else if (preparing) showToast('Preparing the model for your device.', 'info');
+    else showToast('The model is still downloading.', 'info');
   };
   const percent = done ? 100 : Math.round(progress * 100);
   const modelTitle = recommended?.title ?? 'On-device model';

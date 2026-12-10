@@ -46,7 +46,7 @@ interface ModelDownloadState {
 
 const idleEntry = (): ModelDownloadEntry => ({ status: 'idle', progress: 0, error: undefined });
 
-const isActive = (entry: ModelDownloadEntry): boolean =>
+export const isActiveDownload = (entry: ModelDownloadEntry): boolean =>
   entry.status === 'downloading' || entry.status === 'preparing';
 
 const idleDownloads = (): Record<DownloadableModelKey, ModelDownloadEntry> => ({
@@ -300,7 +300,7 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
     completedCount: 0,
 
     startDownload: async (key = 'whisper-base') => {
-      if (Object.values(get().downloads).some(isActive)) {
+      if (Object.values(get().downloads).some(isActiveDownload)) {
         return;
       }
       const requestId = beginRequest(key);
@@ -374,7 +374,7 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
     cancelActiveDownloads: async (except) => {
       const { downloads, cancelDownload } = get();
       const active = (Object.keys(downloads) as DownloadableModelKey[]).filter(
-        (key) => key !== except && isActive(downloads[key]),
+        (key) => key !== except && isActiveDownload(downloads[key]),
       );
       await Promise.all(active.map(cancelDownload));
     },
