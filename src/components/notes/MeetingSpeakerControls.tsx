@@ -543,13 +543,15 @@ export function InlineSplitTurnEditor({
   t,
 }: InlineSplitTurnProps) {
   const [selectedPointIdx, setSelectedPointIdx] = useState(0);
-  const candidateSpeakers = rosterEntries.filter(
-    (entry) =>
-      !isSyntheticSpeakerId(entry.speakerId) &&
-      entry.key !== currentRosterKey &&
-      (!currentSpeakerId ||
-        (entry.speakerId !== currentSpeakerId && !entry.speakerIds.includes(currentSpeakerId)))
-  );
+  const candidateSpeakers = rosterEntries
+    .filter(
+      (entry) =>
+        !isSyntheticSpeakerId(entry.speakerId) &&
+        entry.key !== currentRosterKey &&
+        (!currentSpeakerId ||
+          (entry.speakerId !== currentSpeakerId && !entry.speakerIds.includes(currentSpeakerId)))
+    )
+    .sort((a, b) => Number(a.isSelf) - Number(b.isSelf));
   const [selectedSpeakerKey, setSelectedSpeakerKey] = useState<string>(
     candidateSpeakers[0]?.key ?? "__custom__"
   );

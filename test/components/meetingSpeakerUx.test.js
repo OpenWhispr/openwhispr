@@ -339,6 +339,7 @@ test("split editor manages focus from Split and SpeakerPicker, ignores IME Escap
   const splitCalls = [];
   const baseProps = {
     segments: [
+      { id: "seg-0", text: "Let us get started.", source: "mic", timestamp: 5, speaker: "you" },
       {
         id: "seg-1",
         text: "I will take the backend. And I will take the frontend. Then we verify.",
@@ -359,6 +360,16 @@ test("split editor manages focus from Split and SpeakerPicker, ignores IME Escap
 
   const editor = happyWindow.document.querySelector(SPLIT_EDITOR);
   assert.ok(editor.contains(happyWindow.document.activeElement), "focus moves into the editor");
+
+  // On a remote bubble, another remote speaker ("Bob") is preselected ahead of "You".
+  const bobPill = [...editor.querySelectorAll("button[aria-pressed]")].find(
+    (b) => !b.hasAttribute("aria-label") && b.textContent.includes("Bob")
+  );
+  assert.equal(
+    bobPill?.getAttribute("aria-pressed"),
+    "true",
+    "remote candidate preselected over You"
+  );
 
   // IME composition Escape must not cancel the editor.
   await act(() => {
