@@ -362,8 +362,10 @@ describe('buildKeyboardDirectConfig in Local Mode', () => {
     }
   });
 
-  it('Local mode with Whisper keeps the handoff', () => {
-    const localEngine: KeyboardDirectInputs['localEngine'] = { engine: 'whisper' };
+  it.each<[string, KeyboardDirectInputs['localEngine']]>([
+    ['Whisper', { engine: 'whisper' }],
+    ['Cohere', { engine: 'cohere' }],
+  ])('Local mode with %s keeps the handoff', (_label, localEngine) => {
     const config = buildKeyboardDirectConfig(inputs({ route: localRoute, localEngine }));
     expect(config).toMatchObject({
       enabled: false,

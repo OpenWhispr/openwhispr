@@ -17,7 +17,7 @@ export type KeyboardDirectDisabledReason =
   | 'custom_prompt'
   | 'policy'
   | 'word_limit'
-  // Local Mode resolves to Whisper, which the keyboard can't run.
+  // Local Mode resolves to Whisper or Cohere, which the keyboard can't run.
   | 'local_engine_unsupported'
   // Local Mode with no model installed.
   | 'local_model_missing';
@@ -112,6 +112,7 @@ function localDisabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabl
   switch (inputs.localEngine?.engine) {
     case 'parakeet':
       return inputs.cleanupEnabled && inputs.customCleanupPrompt ? 'custom_prompt' : null;
+    case 'cohere':
     case 'whisper':
       return 'local_engine_unsupported';
     default:

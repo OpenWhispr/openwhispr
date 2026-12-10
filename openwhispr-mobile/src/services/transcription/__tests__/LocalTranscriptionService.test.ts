@@ -19,6 +19,16 @@ jest.mock('../LocalParakeetService', () => ({
     cleanup: jest.fn(async () => undefined),
   },
 }));
+jest.mock('../LocalCohereService', () => ({
+  LocalCohereService: {
+    isAvailable: jest.fn(() => true),
+    isModelDownloaded: jest.fn(async () => true),
+    transcribe: jest.fn(async () => ({ text: 'cohere text', duration: 2, provider: 'local' })),
+    prepare: jest.fn(async () => undefined),
+    cancelTranscription: jest.fn(async () => undefined),
+    cleanup: jest.fn(async () => undefined),
+  },
+}));
 jest.mock('../../../lib/transcriptionLanguage', () => ({
   getPreferredTranscriptionLanguages: jest.fn(() => []),
   getPreferredTranscriptionLanguage: jest.fn(() => undefined),
@@ -26,11 +36,13 @@ jest.mock('../../../lib/transcriptionLanguage', () => ({
 
 import { LocalWhisperService } from '../LocalWhisperService';
 import { LocalParakeetService } from '../LocalParakeetService';
+import { LocalCohereService } from '../LocalCohereService';
 import { getPreferredTranscriptionLanguages } from '../../../lib/transcriptionLanguage';
 import { LocalTranscriptionService } from '../LocalTranscriptionService';
 
 const mockWhisper = LocalWhisperService as jest.Mocked<typeof LocalWhisperService>;
 const mockParakeet = LocalParakeetService as jest.Mocked<typeof LocalParakeetService>;
+const mockCohere = LocalCohereService as jest.Mocked<typeof LocalCohereService>;
 const mockGetLanguages = getPreferredTranscriptionLanguages as jest.MockedFunction<
   typeof getPreferredTranscriptionLanguages
 >;
@@ -55,6 +67,13 @@ describe('LocalTranscriptionService', () => {
     mockParakeet.isModelDownloaded.mockResolvedValue(true);
     mockParakeet.transcribe.mockResolvedValue({
       text: 'parakeet text',
+      duration: 2,
+      provider: 'local',
+    });
+    mockCohere.isAvailable.mockReturnValue(true);
+    mockCohere.isModelDownloaded.mockResolvedValue(true);
+    mockCohere.transcribe.mockResolvedValue({
+      text: 'cohere text',
       duration: 2,
       provider: 'local',
     });
@@ -92,6 +111,7 @@ describe('LocalTranscriptionService', () => {
       wordTimestamps: undefined,
     });
     expect(mockWhisper.cleanup).toHaveBeenCalled();
+    expect(mockCohere.cleanup).toHaveBeenCalled();
     expect(mockWhisper.transcribe).not.toHaveBeenCalled();
     expect(response.endpoint).toBe('openwhispr-ribbon-1');
   });
@@ -107,6 +127,17 @@ describe('LocalTranscriptionService', () => {
     expect(response.endpoint).toBe('openwhispr-ribbon-1');
   });
 
+  it('routes Japanese dictation to Cohere Transcribe 2 Nano and releases idle runtimes', async () => {
+    setLanguages(['ja']);
+    const response = await LocalTranscriptionService.transcribe('file://a.wav', {
+      language: 'ja',
+    });
+    expect(mockCohere.transcribe).toHaveBeenCalledWith('file://a.wav', { language: 'ja' });
+    expect(mockWhisper.cleanup).toHaveBeenCalled();
+    expect(mockParakeet.cleanup).toHaveBeenCalled();
+    expect(response.endpoint).toBe('cohere-transcribe-2.0-nano');
+  });
+
   it('routes auto and uncovered selections to Whisper, passing prompt + language through', async () => {
     setLanguages([]);
     const response = await LocalTranscriptionService.transcribe('file://a.wav', {
@@ -120,12 +151,14 @@ describe('LocalTranscriptionService', () => {
       prompt: 'jargon',
     });
     expect(mockParakeet.cleanup).toHaveBeenCalled();
+    expect(mockCohere.cleanup).toHaveBeenCalled();
     expect(response.endpoint).toBe('whisper-base');
   });
 
   it('falls back to Whisper when CoreML/ONNX models are missing', async () => {
     setLanguages(['en']);
     mockParakeet.isModelDownloaded.mockResolvedValue(false);
+    mockCohere.isModelDownloaded.mockResolvedValue(false);
     const response = await LocalTranscriptionService.transcribe('file://a.wav', {
       language: 'en',
     });
@@ -136,6 +169,7 @@ describe('LocalTranscriptionService', () => {
   it('throws a downloadable-model error when no engine has a model', async () => {
     setLanguages(['en']);
     mockParakeet.isModelDownloaded.mockResolvedValue(false);
+    mockCohere.isModelDownloaded.mockResolvedValue(false);
     mockWhisper.getAvailableModels.mockResolvedValue([]);
     await expect(LocalTranscriptionService.transcribe('file://a.wav', {})).rejects.toThrow(
       /not available.*download/i,
@@ -158,13 +192,27 @@ describe('LocalTranscriptionService', () => {
     await LocalTranscriptionService.prepareForLanguage('en');
     expect(mockParakeet.prepare).toHaveBeenCalledWith('ribbon-1');
     expect(mockWhisper.prepareForLanguage).not.toHaveBeenCalled();
+
+    jest.clearAllMocks();
+    mockParakeet.isAvailable.mockReturnValue(true);
+    mockParakeet.isModelDownloaded.mockResolvedValue(true);
+    mockCohere.isAvailable.mockReturnValue(true);
+    mockCohere.isModelDownloaded.mockResolvedValue(true);
+    mockWhisper.isAvailable.mockReturnValue(true);
+    mockWhisper.getAvailableModels.mockResolvedValue([{ name: 'base', size: 1, downloaded: true }]);
+    setLanguages(['ja']);
+    await LocalTranscriptionService.prepareForLanguage('ja');
+    expect(mockCohere.prepare).toHaveBeenCalled();
+    expect(mockWhisper.prepareForLanguage).not.toHaveBeenCalled();
   });
 
-  it('prepareForLanguage never downloads: undownloaded Ribbon resolves to Whisper', async () => {
+  it('prepareForLanguage never downloads: undownloaded Ribbon/Cohere resolves to Whisper', async () => {
     setLanguages(['en']);
     mockParakeet.isModelDownloaded.mockResolvedValue(false);
+    mockCohere.isModelDownloaded.mockResolvedValue(false);
     await LocalTranscriptionService.prepareForLanguage('en');
     expect(mockParakeet.prepare).not.toHaveBeenCalled();
+    expect(mockCohere.prepare).not.toHaveBeenCalled();
     expect(mockWhisper.prepareForLanguage).toHaveBeenCalledWith('en');
   });
 
@@ -173,6 +221,7 @@ describe('LocalTranscriptionService', () => {
     await expect(LocalTranscriptionService.isReadyForLanguage()).resolves.toBe(true);
 
     mockParakeet.isModelDownloaded.mockResolvedValue(false);
+    mockCohere.isModelDownloaded.mockResolvedValue(false);
     mockWhisper.getAvailableModels.mockResolvedValue([]);
     await expect(LocalTranscriptionService.isReadyForLanguage()).resolves.toBe(false);
   });
@@ -184,6 +233,11 @@ describe('LocalTranscriptionService', () => {
       version: 'ribbon-1',
       label: 'OpenWhispr Ribbon 1',
     });
+    setLanguages(['ja']);
+    expect(LocalTranscriptionService.preferredEngineDescriptor()).toEqual({
+      engine: 'cohere',
+      label: 'Cohere Transcribe 2 Nano',
+    });
     setLanguages(['en', 'he']);
     expect(LocalTranscriptionService.preferredEngineDescriptor()).toEqual({
       engine: 'whisper',
@@ -191,16 +245,51 @@ describe('LocalTranscriptionService', () => {
     });
 
     mockParakeet.isAvailable.mockReturnValue(false);
+    mockCohere.isAvailable.mockReturnValue(false);
     setLanguages(['en']);
+    expect(LocalTranscriptionService.preferredEngineDescriptor()).toEqual({
+      engine: 'whisper',
+      label: 'Whisper base',
+    });
+    setLanguages(['ja']);
     expect(LocalTranscriptionService.preferredEngineDescriptor()).toEqual({
       engine: 'whisper',
       label: 'Whisper base',
     });
   });
 
+  it('routes wordTimestamps transcription away from Cohere to Whisper', async () => {
+    setLanguages(['ja']);
+    const response = await LocalTranscriptionService.transcribe('file://meeting.wav', {
+      language: 'ja',
+      wordTimestamps: true,
+    });
+    expect(mockCohere.transcribe).not.toHaveBeenCalled();
+    expect(mockWhisper.transcribe).toHaveBeenCalledWith('file://meeting.wav', {
+      modelName: 'base',
+      language: 'ja',
+      wordTimestamps: true,
+      prompt: undefined,
+    });
+    expect(response.endpoint).toBe('whisper-base');
+  });
+
+  it('reports not ready for meetings when only Cohere is downloaded', async () => {
+    setLanguages(['ja']);
+    mockParakeet.isModelDownloaded.mockResolvedValue(false);
+    mockWhisper.getAvailableModels.mockResolvedValue([]);
+    mockCohere.isModelDownloaded.mockResolvedValue(true);
+
+    await expect(LocalTranscriptionService.isReadyForLanguage()).resolves.toBe(true);
+    await expect(
+      LocalTranscriptionService.isReadyForLanguage({ requireWordTimestamps: true }),
+    ).resolves.toBe(false);
+  });
+
   it('cancelTranscription fans out to all local engines', async () => {
     await LocalTranscriptionService.cancelTranscription();
     expect(mockWhisper.cancelTranscription).toHaveBeenCalled();
     expect(mockParakeet.cancelTranscription).toHaveBeenCalled();
+    expect(mockCohere.cancelTranscription).toHaveBeenCalled();
   });
 });
