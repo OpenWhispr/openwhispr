@@ -1,9 +1,16 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Network from 'expo-network';
 import type { AudioWindow } from '../../services/transcription/realtimeReconnect';
-import type { TranscriptionResponse } from '../../types';
+import type { TranscriptionResponse, WhisperSegment } from '../../types';
 import { inSpokenOrder, type CloudMeetingSegment } from './cloudMeetingSegments';
-import { EmptyWavRangeError, extractWavRange, splitWindows, wavDurationMs } from './wavRange';
+import { evaluateMeetingTranscript } from './meetingHallucinationFilter';
+import {
+  EmptyWavRangeError,
+  extractWavRange,
+  splitWindows,
+  splitWindowsAtSilence,
+  wavDurationMs,
+} from './wavRange';
 
 /** Two minutes of 16 kHz mono WAV (~3.84 MB) stays under the cloud's inline upload limit. */
 export const BACKFILL_CHUNK_MS = 120_000;
@@ -16,13 +23,24 @@ export interface PostPassDeps {
   extract(uri: string, startMs: number, endMs: number): Promise<string>;
   /** Text of one stretch; empty for silence. */
   transcribe(uri: string): Promise<string>;
+  /** Optional timed transcription preserving phrase-level segments from `/api/transcribe`. */
+  transcribeSegments?: (
+    uri: string,
+  ) => Promise<{ text: string; segments?: WhisperSegment[] } | null>;
   cleanup(uri: string): Promise<void>;
 }
 
-const transcribeWithOneRetry = async (deps: PostPassDeps, uri: string): Promise<string | null> => {
+const transcribeWithOneRetry = async (
+  deps: PostPassDeps,
+  uri: string,
+): Promise<{ text: string; segments?: WhisperSegment[] } | null> => {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      return await deps.transcribe(uri);
+      if (deps.transcribeSegments) {
+        const res = await deps.transcribeSegments(uri);
+        return res ?? { text: '' };
+      }
+      return { text: await deps.transcribe(uri) };
     } catch {
       // A dropped upload is often the same flaky network that caused the outage.
     }
@@ -52,10 +70,14 @@ export async function backfillDroppedAudio(
   windows: AudioWindow[],
   deps: PostPassDeps,
   /** Asked before each piece; true leaves that piece and the rest owed. */
-  options: { shouldStop?: () => boolean } = {},
+  options: { shouldStop?: () => boolean; language?: string } = {},
 ): Promise<BackfillResult> {
   const segments: CloudMeetingSegment[] = [];
-  const pieces = splitWindows(windows, BACKFILL_CHUNK_MS, BACKFILL_MIN_MS);
+  const languages = options.language && options.language !== 'auto' ? [options.language] : [];
+  const pieces =
+    deps.extract === extractWavRange
+      ? await splitWindowsAtSilence(recordingUri, windows, BACKFILL_CHUNK_MS, BACKFILL_MIN_MS)
+      : splitWindows(windows, BACKFILL_CHUNK_MS, BACKFILL_MIN_MS);
   // One piece at a time keeps memory and upload bandwidth bounded on a long outage.
   for (const [index, piece] of pieces.entries()) {
     if (options.shouldStop?.()) {
@@ -72,22 +94,53 @@ export async function backfillDroppedAudio(
       const failedWindows = pieces.slice(index);
       return { segments, failed: failedWindows.length, failedWindows };
     }
-    let text: string | null;
+    let result: { text: string; segments?: WhisperSegment[] } | null;
     try {
-      text = await transcribeWithOneRetry(deps, pieceUri);
+      result = await transcribeWithOneRetry(deps, pieceUri);
     } finally {
       const extracted = pieceUri;
       await Promise.resolve()
         .then(() => deps.cleanup(extracted))
         .catch(() => undefined);
     }
-    if (text === null) {
+    if (result === null) {
       const failedWindows = pieces.slice(index);
       return { segments, failed: failedWindows.length, failedWindows };
     }
-    if (text.trim()) {
+    const pieceDurationMs = piece.endMs - piece.startMs;
+    const hasRawSegments = (result.segments ?? []).some(
+      (seg) => typeof seg?.text === 'string' && seg.text.trim().length > 0,
+    );
+    const subSegments = (result.segments ?? [])
+      .map((seg) => {
+        if (typeof seg?.text !== 'string') return null;
+        const decision = evaluateMeetingTranscript(seg.text, { languages });
+        if (decision.action === 'drop') return null;
+        const startOffsetMs = Math.min(pieceDurationMs, Math.max(0, seg.t0 * 10));
+        const endOffsetMs = Math.min(pieceDurationMs, Math.max(startOffsetMs, seg.t1 * 10));
+        return {
+          text: decision.text,
+          startMs: piece.startMs + startOffsetMs,
+          endMs: piece.startMs + endOffsetMs,
+        };
+      })
+      .filter((seg): seg is { text: string; startMs: number; endMs: number } => seg !== null);
+
+    if (hasRawSegments) {
+      for (const seg of subSegments) {
+        segments.push({
+          ...seg,
+          speakerLabel: null,
+          sortOrder: segments.length,
+        });
+      }
+      continue;
+    }
+
+    const decision = evaluateMeetingTranscript(result.text, { languages });
+    if (decision.action !== 'drop') {
       segments.push({
-        text: text.trim(),
+        text: decision.text,
         startMs: piece.startMs,
         endMs: piece.endMs,
         speakerLabel: null,
@@ -183,6 +236,10 @@ export function createCloudPostPassDeps(language: string | undefined): PostPassD
   return {
     extract: extractWavRange,
     transcribe: async (uri) => (await cloudTranscribe(uri, language))?.text ?? '',
+    transcribeSegments: async (uri) => {
+      const res = await cloudTranscribe(uri, language);
+      return res ? { text: res.text, segments: res.segments } : null;
+    },
     cleanup: (uri) => FileSystem.deleteAsync(uri, { idempotent: true }),
   };
 }
@@ -219,22 +276,33 @@ export async function transcribeRecordingToSegments(
 ): Promise<CloudMeetingSegment[]> {
   const response = await cloudTranscribe(recordingUri, language);
   if (!response) return [];
+  const languages = language && language !== 'auto' ? [language] : [];
+  const hasRawSegments = (response.segments ?? []).some(
+    (seg) => typeof seg?.text === 'string' && seg.text.trim().length > 0,
+  );
   // A long recording goes up in chunks, each timed on the recording's clock (centiseconds).
   const timed = (response.segments ?? [])
-    .map((segment) => ({
-      text: segment.text.trim(),
-      startMs: segment.t0 * 10,
-      endMs: Math.max(segment.t1, segment.t0) * 10,
-    }))
-    .filter((segment) => segment.text);
-  if (timed.length > 0) {
+    .map((segment) => {
+      if (typeof segment?.text !== 'string') return null;
+      const decision = evaluateMeetingTranscript(segment.text, { languages });
+      if (decision.action === 'drop') return null;
+      return {
+        text: decision.text,
+        startMs: segment.t0 * 10,
+        endMs: Math.max(segment.t1, segment.t0) * 10,
+      };
+    })
+    .filter(
+      (segment): segment is { text: string; startMs: number; endMs: number } => segment !== null,
+    );
+  if (hasRawSegments) {
     return timed.map((segment, index) => ({ ...segment, speakerLabel: null, sortOrder: index }));
   }
-  const text = response.text.trim();
-  if (!text) return [];
+  const decision = evaluateMeetingTranscript(response.text, { languages });
+  if (decision.action === 'drop') return [];
   return [
     {
-      text,
+      text: decision.text,
       startMs: 0,
       endMs: (await recordingDurationMs(recordingUri)) ?? 0,
       speakerLabel: null,

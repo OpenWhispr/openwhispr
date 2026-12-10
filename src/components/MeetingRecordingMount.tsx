@@ -46,6 +46,9 @@ const MeetingParticipantNoticeDialog = lazy(() =>
 
 const EMA_PREV = 0.5;
 const EMA_NEXT = 0.5;
+const MIC_LEVEL_PUBLISH_INTERVAL_MS = 60;
+const MIC_LEVEL_PUBLISH_EPSILON = 0.005;
+const MIC_LEVEL_ZERO_FLOOR = 0.001;
 
 // Sentinel errors set by meetingRecordingStore, translated at display time.
 // A sentinel may carry one argument after a colon, e.g. `unsupportedProvider:groq`.
@@ -332,9 +335,11 @@ export default function MeetingRecordingMount(): ReactElement | null {
 
     let rafId = 0;
     let smoothed = 0;
+    let lastPublishedLevel = 0;
+    let lastPublishedAt = 0;
     let buf = new Float32Array(256);
 
-    const tick = () => {
+    const tick = (now: number) => {
       const analyser = getMicAnalyser();
       if (analyser) {
         if (buf.length !== analyser.fftSize) {
@@ -348,8 +353,16 @@ export default function MeetingRecordingMount(): ReactElement | null {
         }
         const rms = Math.sqrt(sumSquares / buf.length);
         smoothed = EMA_PREV * smoothed + EMA_NEXT * rms;
-        const clamped = smoothed < 0 ? 0 : smoothed > 1 ? 1 : smoothed;
-        useMeetingRecordingStore.setState({ currentMicLevel: clamped });
+        const clamped = smoothed < MIC_LEVEL_ZERO_FLOOR ? 0 : smoothed > 1 ? 1 : smoothed;
+        if (
+          now - lastPublishedAt >= MIC_LEVEL_PUBLISH_INTERVAL_MS &&
+          (Math.abs(clamped - lastPublishedLevel) >= MIC_LEVEL_PUBLISH_EPSILON ||
+            (clamped === 0 && lastPublishedLevel !== 0))
+        ) {
+          lastPublishedAt = now;
+          lastPublishedLevel = clamped;
+          useMeetingRecordingStore.setState({ currentMicLevel: clamped });
+        }
       }
       rafId = requestAnimationFrame(tick);
     };

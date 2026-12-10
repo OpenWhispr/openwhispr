@@ -66,16 +66,25 @@ export const isTranscriptSpeakerLocked = (segment: TranscriptSegment) =>
   canonicalizeTranscriptSpeakerStatus(segment.speakerStatus) === "locked";
 
 export const normalizeTranscriptSegment = (segment: TranscriptSegment): TranscriptSegment => {
-  const speakerStatus = pickSpeakerStatus(segment);
+  const normalized: TranscriptSegment = { ...segment };
+  const normalizedFields = normalized as Record<SpeakerStateField, unknown>;
+  for (const field of SPEAKER_STATE_FIELDS) {
+    if (normalizedFields[field] === null) {
+      normalizedFields[field] = undefined;
+    }
+  }
+  const speakerStatus = pickSpeakerStatus(normalized);
   const speakerLocked =
-    !!segment.speakerLocked || segment.speakerLockSource === "user" || speakerStatus === "locked";
+    !!normalized.speakerLocked ||
+    normalized.speakerLockSource === "user" ||
+    speakerStatus === "locked";
   return {
-    ...segment,
+    ...normalized,
     speakerStatus,
     speakerLocked,
     speakerLockSource: speakerLocked
-      ? (segment.speakerLockSource ?? "user")
-      : segment.speakerLockSource,
+      ? (normalized.speakerLockSource ?? "user")
+      : normalized.speakerLockSource,
   };
 };
 
@@ -121,6 +130,7 @@ const mergeSpeakerFields = (
   const split = existing.speaker ? splitLiveSpeakers?.[existing.speaker] : undefined;
   if (
     split &&
+    incoming.speaker != null &&
     incoming.speaker !== split.speaker &&
     existing.speakerName === split.name &&
     isTranscriptSpeakerLocked(existing)
@@ -136,12 +146,14 @@ const mergeSpeakerFields = (
   const mergedFields = merged as Record<SpeakerStateField, unknown>;
 
   for (const field of SPEAKER_STATE_FIELDS) {
+    // Explicit `null` signals an intentional clear and blocks copying from `existing`;
+    // normalizeTranscriptSegment converts it back to `undefined` for clean persisted JSON.
     if (mergedFields[field] === undefined && existingFields[field] !== undefined) {
       mergedFields[field] = existingFields[field];
     }
   }
 
-  if (existing.speakerNameFromUser && existing.speaker) {
+  if (existing.speakerNameFromUser && existing.speaker && mergedFields.speaker !== null) {
     // Offline IDs can be reordered, and the selected self name can differ from
     // its profile name ("You" vs the recorder's name). Follow the matched voice.
     // A speaker that matched no voice keeps its name on its lines, as a lock

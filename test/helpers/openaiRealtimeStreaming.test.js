@@ -1748,6 +1748,50 @@ test("an earlier final cannot finish stop before the trailing commit is acknowle
   }
 });
 
+test("pipelined overlapping turns keep each item_id's own speech_started timestamp", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  const OpenAIRealtimeStreaming = (await load()).default;
+  const streaming = new OpenAIRealtimeStreaming();
+  const finals = [];
+  streaming.onFinalTranscript = (_text, startedAt) => finals.push(startedAt);
+
+  // Turn 1 starts at t=1000, commits as item_1; Turn 2 starts at t=3000 BEFORE item_1 finishes.
+  t.mock.timers.setTime(1000);
+  streaming.handleMessage(JSON.stringify({ type: "input_audio_buffer.speech_started" }));
+  streaming.handleMessage(
+    JSON.stringify({ type: "input_audio_buffer.committed", item_id: "item_1" })
+  );
+
+  t.mock.timers.setTime(3000);
+  streaming.handleMessage(
+    JSON.stringify({ type: "input_audio_buffer.speech_started", item_id: "item_2" })
+  );
+  streaming.handleMessage(
+    JSON.stringify({ type: "input_audio_buffer.committed", item_id: "item_2" })
+  );
+
+  // Even when item_2 finishes at t=5000 BEFORE item_1 at t=6000, each keeps its exact start time.
+  t.mock.timers.setTime(5000);
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: "item_2",
+      transcript: "Second.",
+    })
+  );
+  t.mock.timers.setTime(6000);
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: "item_1",
+      transcript: "First.",
+    })
+  );
+
+  assert.deepEqual(finals, [3000, 1000]);
+  streaming.cleanup();
+});
+
 test("pipelined turns resolve item_id audio_start_ms and audio_end_ms across capture gaps without clobbering timestamps", async () => {
   const OpenAIRealtimeStreaming = (await load()).default;
   const streaming = new OpenAIRealtimeStreaming();
@@ -1898,4 +1942,52 @@ test("disconnect does not settle early on an in-flight server-VAD committed even
     transcript: "Trailing.",
   });
   assert.equal((await stopping).text, "First. Trailing.");
+});
+
+test("forwards mean token logprob, sends optional BYOK logprobs/prompt, and prunes old conversation items", async () => {
+  const OpenAIRealtimeStreaming = (await load()).default;
+  const streaming = new OpenAIRealtimeStreaming();
+  const socket = makeFakeSocket(WS.CONNECTING);
+  const finals = [];
+  streaming.onFinalTranscript = (text, start, end, meta) => finals.push({ text, start, end, meta });
+
+  await connectByok(streaming, socket, {
+    model: "gpt-4o-mini-transcribe",
+    includeLogprobs: true,
+    enableContextPruning: true,
+    prompt: "OpenWhispr, Gizmo Labs",
+  });
+
+  const [update] = sentEvents(socket, "session.update");
+  assert.deepEqual(update.session.include, ["item.input_audio_transcription.logprobs"]);
+  assert.equal(update.session.audio.input.transcription.prompt, "OpenWhispr, Gizmo Labs");
+
+  const emit = (event) => socket.emit("message", JSON.stringify(event));
+  for (let i = 1; i <= 5; i++) {
+    emit({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: `item_${i}`,
+      transcript: `Turn ${i}.`,
+      logprobs: [{ logprob: -0.2 }, { logprob: -0.4 }],
+    });
+  }
+
+  assert.equal(finals.length, 5);
+  assert.ok(Math.abs(finals[0].meta.avgLogprob - -0.3) < 1e-6);
+
+  // Keeping the last 3 turns deletes item_1 and item_2.
+  const deletes = sentEvents(socket, "conversation.item.delete").map((e) => e.item_id);
+  assert.deepEqual(deletes, ["item_1", "item_2"]);
+
+  // Benign item_delete_invalid_item_id error does not trigger onError.
+  let errorCalled = false;
+  streaming.onError = () => {
+    errorCalled = true;
+  };
+  emit({
+    type: "error",
+    error: { code: "item_delete_invalid_item_id", message: "Item not found" },
+  });
+  assert.equal(errorCalled, false);
+  streaming.cleanup();
 });

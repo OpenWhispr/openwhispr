@@ -113,9 +113,11 @@ export class ReasoningService {
       // and skip server-side resolution.
       body.systemPrompt = options.systemPrompt;
     } else {
-      // Let the API resolve a localized cleanup prompt from these fields. promptMode "cleanup" keeps
-      // the API from treating a dictation that addresses the assistant by name as a command: the
-      // voice assistant is the keyboard's compose button.
+      // Let the API resolve the cleanup prompt: `language` is the spoken dictation
+      // language, while `locale` is the UI locale (omitted on English-only Mobile).
+      // promptMode "cleanup" keeps the API from treating a dictation that addresses
+      // the assistant by name as a command: the voice assistant is the keyboard's
+      // compose button.
       body.promptMode = 'cleanup';
       if (options.language) body.language = options.language;
       if (options.locale) body.locale = options.locale;

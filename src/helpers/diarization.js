@@ -11,7 +11,7 @@ const { resolveBinaryPath, gracefulStopProcess } = require("../utils/serverUtils
 const { getModelsDirForService } = require("./modelDirUtils");
 const { convertToWav } = require("./ffmpegUtils");
 const { getSafeTempDir } = require("./safeTempDir");
-const { applyConfirmedSpeaker } = require("./speakerAssignmentPolicy");
+const { applyConfirmedSpeaker, isSpeakerLocked } = require("./speakerAssignmentPolicy");
 const { buildSpeakerRenumber } = require("./speakerIndexBase");
 const sidecarPidFile = require("./sidecarPidFile");
 const {
@@ -36,6 +36,9 @@ const ECHO_DUPLICATE_MERGE_LIMIT = 3;
 // speech runs near 2.5 words a second).
 const SECONDS_PER_SPOKEN_WORD = 0.4;
 const MIN_ROW_SECONDS = 1;
+// Maximum distance (seconds) for nearest-speaker fallback when a transcript row
+// falls in a gap between diarization clusters; prevents snapping across long silences.
+const MAX_NEAREST_SPEAKER_DISTANCE_SECONDS = 5.0;
 const wordSegmenter = new Intl.Segmenter("und", { granularity: "word" });
 
 function spokenSeconds(text) {
@@ -459,10 +462,9 @@ class DiarizationManager {
     const systemSegments = segments.filter((seg) => seg.source === "system" && seg.text);
     if (!systemSegments.length) return { kept: segments, removed: [] };
 
-    const kept = [];
-    const removed = [];
-    for (const seg of segments) {
-      const hasSystemSpeakingEchoRisk = !!seg.systemSpeaking && hasMultiWordEchoPhrase(seg.text);
+    const checkEcho = (seg, allowThreeWordVerbatim) => {
+      const hasSystemSpeakingEchoRisk =
+        !!seg.systemSpeaking && hasMultiWordEchoPhrase(seg.text, { allowThreeWordVerbatim });
       if (
         seg.source !== "mic" ||
         !seg.text ||
@@ -471,8 +473,7 @@ class DiarizationManager {
           !hasSystemSpeakingEchoRisk &&
           seg.suppressionReason !== "double_talk")
       ) {
-        kept.push(seg);
-        continue;
+        return false;
       }
 
       const matcher =
@@ -480,15 +481,36 @@ class DiarizationManager {
           ? transcriptsLooselyOverlap
           : seg.likelyRenderBleed || seg.hasBleedEvidence
             ? transcriptsOverlap
-            : transcriptEchoesSystem;
+            : (micText, sysText) =>
+                transcriptEchoesSystem(micText, sysText, { allowThreeWordVerbatim });
       const candidates = buildMergedCandidates({
         segments: systemSegments,
         timestamp: seg.timestamp,
+        endTimestamp: seg.endTimestamp ?? null,
         windowMs: ECHO_DUPLICATE_WINDOW_S,
         mergeLimit: ECHO_DUPLICATE_MERGE_LIMIT,
       });
-      const isEcho = candidates.some((candidateText) => matcher(seg.text, candidateText));
-      (isEcho ? removed : kept).push(seg);
+      return candidates.some((candidateText) => matcher(seg.text, candidateText));
+    };
+
+    const kept = [];
+    const removed = [];
+    for (const seg of segments) {
+      (checkEcho(seg, Boolean(seg.recentTextEcho)) ? removed : kept).push(seg);
+    }
+
+    // If this session already had confirmed speaker-bleed echo duplicates, also
+    // strip neighboring 3-word verbatim echo tails (e.g. "discovering divine secrets").
+    if (removed.length > 0) {
+      const finalKept = [];
+      for (const seg of kept) {
+        if (seg.source === "mic" && seg.systemSpeaking && checkEcho(seg, true)) {
+          removed.push(seg);
+        } else {
+          finalKept.push(seg);
+        }
+      }
+      return { kept: finalKept, removed };
     }
     return { kept, removed };
   }
@@ -551,41 +573,63 @@ class DiarizationManager {
           segEnd =
             nextStart != null && nextStart > segStart ? Math.min(nextStart, spokenEnd) : spokenEnd;
         }
-        const midpoint = segStart + (segEnd - segStart) / 2;
-        let overlapSpeaker = null;
-        let nearestSpeaker = null;
-        let bestOverlap = 0;
-        let bestDistance = Number.POSITIVE_INFINITY;
+        let bestSpeaker = null;
+        // Skip segments that ended at or before diarization audio started (e.g.
+        // pre-toggle speech) so they don't snap to the first diarized cluster.
+        if (segEnd > 0) {
+          const midpoint = segStart + (segEnd - segStart) / 2;
+          const overlapBySpeaker = new Map();
+          let overlapSpeaker = null;
+          let nearestSpeaker = null;
+          let bestOverlap = 0;
+          let bestDistance = Number.POSITIVE_INFINITY;
 
-        for (const dSeg of diarizationSegments) {
-          const overlap = Math.min(segEnd, dSeg.end) - Math.max(segStart, dSeg.start);
-          if (overlap > bestOverlap) {
-            bestOverlap = overlap;
-            overlapSpeaker = dSeg.speaker;
+          for (const dSeg of diarizationSegments) {
+            const overlap = Math.min(segEnd, dSeg.end) - Math.max(segStart, dSeg.start);
+            if (overlap > 0) {
+              const totalOverlap = (overlapBySpeaker.get(dSeg.speaker) || 0) + overlap;
+              overlapBySpeaker.set(dSeg.speaker, totalOverlap);
+              if (totalOverlap > bestOverlap) {
+                bestOverlap = totalOverlap;
+                overlapSpeaker = dSeg.speaker;
+              }
+            }
+
+            const distance =
+              midpoint < dSeg.start
+                ? dSeg.start - midpoint
+                : midpoint > dSeg.end
+                  ? midpoint - dSeg.end
+                  : 0;
+
+            if (distance < bestDistance) {
+              bestDistance = distance;
+              nearestSpeaker = dSeg.speaker;
+            }
           }
 
-          const distance =
-            midpoint < dSeg.start
-              ? dSeg.start - midpoint
-              : midpoint > dSeg.end
-                ? midpoint - dSeg.end
-                : 0;
-
-          if (distance < bestDistance) {
-            bestDistance = distance;
-            nearestSpeaker = dSeg.speaker;
-          }
+          // Tracked separately so the between-clusters fallback compares every
+          // distance instead of latching onto the first cluster it sees, capped
+          // so silent-gap segments don't snap to speakers minutes away.
+          bestSpeaker =
+            overlapSpeaker ??
+            (bestDistance <= MAX_NEAREST_SPEAKER_DISTANCE_SECONDS ? nearestSpeaker : null);
         }
-
-        // Tracked separately so the between-clusters fallback compares every
-        // distance instead of latching onto the first cluster it sees.
-        const bestSpeaker = overlapSpeaker ?? nearestSpeaker;
 
         if (bestSpeaker) {
           applyConfirmedSpeaker(enriched, {
             speaker: speakerMap.get(bestSpeaker) || bestSpeaker,
             speakerIsPlaceholder: false,
           });
+        } else if (!isSpeakerLocked(enriched)) {
+          // Pre-diarization or beyond the nearest-speaker cap: explicitly null out
+          // stale live speaker fields so the renderer clears them instead of keeping them.
+          enriched.speaker = null;
+          enriched.speakerName = null;
+          enriched.speakerStatus = null;
+          enriched.speakerIsPlaceholder = false;
+          enriched.suggestedName = null;
+          enriched.suggestedProfileId = null;
         }
       }
 

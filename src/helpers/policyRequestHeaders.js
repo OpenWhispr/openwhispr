@@ -6,7 +6,7 @@ const POLICY_CAPABILITY_VERSION = "1";
 // never handed a route it would silently reroute. Without participant-notice-v1,
 // a required notice turns meeting recording off.
 const CLIENT_CAPABILITIES =
-  "orukeet,orukeet-pipeline-v2,orukeet-language-routing,enterprise-audio-v1,private-workspace-placement,managed-anthropic,gemini-gateway-v1,participant-notice-v1";
+  "orukeet,orukeet-pipeline-v2,orukeet-language-routing,enterprise-audio-v1,private-workspace-placement,managed-anthropic,gemini-gateway-v1,participant-notice-v1,meeting-gemini-v1";
 const WORKSPACE_ID_HEADER = "x-openwhispr-workspace-id";
 
 // The workspace the user is working in: the API checks that workspace's plan.

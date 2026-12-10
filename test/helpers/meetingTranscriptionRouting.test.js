@@ -29,6 +29,7 @@ const byokProviders = [
     id: "assemblyai",
     models: [{ id: "universal-streaming-english", default: true }],
   },
+  { id: "zoom", models: [{ id: "zoom-scribe-multilingual", default: true }] },
   { id: "elevenlabs", models: [{ id: "scribe_v3_live" }] },
 ];
 
@@ -63,16 +64,23 @@ test("providers mode routes Tinfoil through its realtime client", async () => {
   });
 });
 
-test("BYOK Deepgram and AssemblyAI route to their own realtime clients", async () => {
+test("BYOK Deepgram, AssemblyAI, and Zoom route to their realtime clients with keyterms", async () => {
   const { resolveMeetingTranscriptionOptions } = await load();
 
   for (const [selectedProvider, model] of [
     ["deepgram", "nova-3"],
     ["assemblyai", "universal-streaming-english"],
+    ["zoom", "zoom-scribe-multilingual"],
   ]) {
     assert.deepEqual(
       resolveMeetingTranscriptionOptions({ ...baseOptions, selectedProvider, selectedModel: "" }),
-      { provider: `${selectedProvider}-realtime`, model, mode: "byok", language: "en" }
+      {
+        provider: `${selectedProvider}-realtime`,
+        model,
+        mode: "byok",
+        language: "en",
+        keyterms: ["OpenWhispr"],
+      }
     );
   }
 });
@@ -91,6 +99,7 @@ test("BYOK OpenAI never downgrades to managed cloud when its key is unavailable"
       model: "gpt-4o-mini-transcribe",
       mode: "byok",
       language: "en",
+      keyterms: ["OpenWhispr"],
     }
   );
 });
@@ -179,7 +188,7 @@ test("local mode wins over stale cloud provider state", async () => {
   );
 });
 
-test("managed mode ignores stale BYOK state", async () => {
+test("managed mode ignores stale BYOK state and forwards keyterms", async () => {
   const { resolveMeetingTranscriptionOptions } = await load();
 
   assert.deepEqual(
@@ -192,6 +201,7 @@ test("managed mode ignores stale BYOK state", async () => {
       model: "universal-streaming",
       mode: "openwhispr",
       language: "en",
+      keyterms: ["OpenWhispr"],
     }
   );
 });
@@ -210,6 +220,7 @@ test("managed mode keeps its established OpenAI default before the catalog loads
       model: "gpt-4o-mini-transcribe",
       mode: "openwhispr",
       language: "en",
+      keyterms: ["OpenWhispr"],
     }
   );
 });
@@ -346,4 +357,149 @@ test("BYOK ElevenLabs streams Scribe Realtime with the dictionary as keyterms", 
       keyterms: ["OpenWhispr"],
     }
   );
+});
+
+test("managed and BYOK Gemini route to gemini-realtime and merge dictionary + attendee keyterms", async () => {
+  const {
+    resolveMeetingTranscriptionOptions,
+    mergeMeetingKeyterms,
+    MEETING_STREAMING_PROVIDER_IDS,
+  } = await load();
+  const { extractAttendeeKeytermNames } = await import("../../src/utils/noteAttendees.ts");
+
+  assert.ok(MEETING_STREAMING_PROVIDER_IDS.includes("gemini"));
+
+  // Managed provider returned as `{ id: "gemini", model: "gemini-3.5-transcribe-live" }`
+  // (without a `models` array) still resolves cleanly.
+  assert.deepEqual(
+    resolveMeetingTranscriptionOptions({
+      ...baseOptions,
+      transcriptionMode: "openwhispr",
+      managedProviders: [{ id: "gemini", model: "gemini-3.5-transcribe-live" }],
+      keyterms: ["OpenWhispr", "Gizmo"],
+      attendeeNames: ["Priya Nair", "openwhispr", "Tomasz Kowalski"],
+    }),
+    {
+      provider: "gemini-realtime",
+      model: "gemini-3.5-transcribe-live",
+      mode: "openwhispr",
+      language: "en",
+      keyterms: ["OpenWhispr", "Gizmo", "Priya Nair", "Tomasz Kowalski"],
+    }
+  );
+
+  // BYOK Gemini routes to gemini-realtime with keyterms + attendee names.
+  assert.deepEqual(
+    resolveMeetingTranscriptionOptions({
+      ...baseOptions,
+      transcriptionMode: "providers",
+      selectedProvider: "gemini",
+      selectedModel: "gemini-3.5-transcribe-live",
+      byokProviders: [
+        ...byokProviders,
+        { id: "gemini", models: [{ id: "gemini-3.5-transcribe-live", default: true }] },
+      ],
+      keyterms: ["OpenWhispr"],
+      attendeeNames: ["Mei Lin"],
+    }),
+    {
+      provider: "gemini-realtime",
+      model: "gemini-3.5-transcribe-live",
+      mode: "byok",
+      language: "en",
+      keyterms: ["OpenWhispr", "Mei Lin"],
+    }
+  );
+
+  assert.deepEqual(mergeMeetingKeyterms(["A", " ", "B"], ["b", "C", ""]), ["A", "B", "C"]);
+
+  const participants = JSON.stringify([
+    {
+      email: "alice@example.com",
+      displayName: "Alice Chen",
+      responseStatus: "accepted",
+      self: true,
+    },
+    { email: "bob@example.com", displayName: "Bob Smith", responseStatus: "accepted", self: false },
+    { email: "declined@example.com", displayName: "Nope", responseStatus: "declined", self: false },
+    {
+      email: "room@example.com",
+      displayName: "Conf Room A",
+      responseStatus: "accepted",
+      self: false,
+      resource: true,
+    },
+    {
+      email: "raw@example.com",
+      displayName: "raw@example.com",
+      responseStatus: "accepted",
+      self: false,
+    },
+    {
+      email: "dup@example.com",
+      displayName: "alice chen",
+      responseStatus: "accepted",
+      self: false,
+    },
+  ]);
+  assert.deepEqual(extractAttendeeKeytermNames(participants), ["Alice Chen", "Bob Smith"]);
+});
+
+test("BYOK OpenAI forwards merged dictionary and attendee keyterms", async () => {
+  const { resolveMeetingTranscriptionOptions } = await load();
+
+  assert.deepEqual(
+    resolveMeetingTranscriptionOptions({
+      ...baseOptions,
+      selectedProvider: "openai",
+      selectedModel: "gpt-4o-mini-transcribe",
+      keyterms: ["OpenWhispr", "Qdrant"],
+      attendeeNames: ["Priya Nair", "openwhispr"],
+    }),
+    {
+      provider: "openai-realtime",
+      model: "gpt-4o-mini-transcribe",
+      mode: "byok",
+      language: "en",
+      keyterms: ["OpenWhispr", "Qdrant", "Priya Nair"],
+    }
+  );
+});
+
+test("mergeMeetingKeyterms enforces cap without attendees and reserves attendee slots when personal words exceed cap", async () => {
+  const { mergeMeetingKeyterms } = await load();
+
+  // Cap is enforced even when validAttendees is empty, keeping the newest personal words.
+  const personalOnly = Array.from({ length: 120 }, (_, i) => `Personal${i}`);
+  const cappedEmpty = mergeMeetingKeyterms(personalOnly, [], { personalCount: 120, cap: 100 });
+  assert.equal(cappedEmpty.length, 100);
+  assert.equal(cappedEmpty[0], "Personal20");
+  assert.equal(cappedEmpty[99], "Personal119");
+
+  // Shared tail is trimmed to cap when attendees are empty.
+  const withShared = ["P0", "P1", "S0", "S1", "S2", "S3"];
+  assert.deepEqual(mergeMeetingKeyterms(withShared, [], { personalCount: 2, cap: 4 }), [
+    "P0",
+    "P1",
+    "S0",
+    "S1",
+  ]);
+
+  // When personalCount >= cap, space is reserved for attendees while keeping recent personal words.
+  const reserved = mergeMeetingKeyterms(personalOnly, ["Alice Chen", "Bob Smith"], {
+    personalCount: 120,
+    cap: 100,
+  });
+  assert.equal(reserved.length, 100);
+  assert.equal(reserved[0], "Personal22");
+  assert.equal(reserved[97], "Personal119");
+  assert.deepEqual(reserved.slice(98), ["Alice Chen", "Bob Smith"]);
+
+  // An attendee already present in the kept personal slice preserves personal spelling without wasting a slot.
+  const overlap = mergeMeetingKeyterms(
+    ["Old1", "Old2", "Keep1", "Keep2", "Alice Chen"],
+    ["alice chen", "Bob Smith"],
+    { personalCount: 5, cap: 4 }
+  );
+  assert.deepEqual(overlap, ["Keep1", "Keep2", "Alice Chen", "Bob Smith"]);
 });
