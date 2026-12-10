@@ -15,13 +15,23 @@ struct ZipArchiveExtractorTests {
     }
   }
 
-  static func expectThrows(_ message: String, _ block: () throws -> Void) {
+  static func expectExtractionError(
+    _ message: String,
+    matching predicate: (ZipArchiveExtractor.ExtractionError) -> Bool,
+    _ block: () throws -> Void
+  ) {
     do {
       try block()
       fputs("FAIL: expected error: \(message)\n", stderr)
       exit(1)
+    } catch let error as ZipArchiveExtractor.ExtractionError {
+      if !predicate(error) {
+        fputs("FAIL: wrong ExtractionError (\(error)): \(message)\n", stderr)
+        exit(1)
+      }
     } catch {
-      // Expected
+      fputs("FAIL: expected ExtractionError but got \(error): \(message)\n", stderr)
+      exit(1)
     }
   }
 
@@ -182,7 +192,10 @@ struct ZipArchiveExtractorTests {
     expect(storedExtractedBig == bigCompressible, "stored entry extraction mismatch")
 
     // 3. SHA-256 mismatch
-    expectThrows("SHA-256 mismatch should throw") {
+    expectExtractionError("SHA-256 mismatch should throw sha256Mismatch", matching: {
+      if case .sha256Mismatch = $0 { return true }
+      return false
+    }) {
       try ZipArchiveExtractor.extract(
         zipURL: deflatedZipURL,
         to: tmp.appendingPathComponent("out-bad-sha", isDirectory: true),
@@ -199,7 +212,10 @@ struct ZipArchiveExtractorTests {
     )
     try badCrcData.write(to: badCrcZipURL)
     let badCrcSha = try ZipArchiveExtractor.sha256Hex(of: badCrcZipURL)
-    expectThrows("CRC-32 mismatch should throw") {
+    expectExtractionError("CRC-32 mismatch should throw corruptArchive", matching: {
+      if case .corruptArchive(let detail) = $0 { return detail.contains("CRC-32") }
+      return false
+    }) {
       try ZipArchiveExtractor.extract(
         zipURL: badCrcZipURL,
         to: tmp.appendingPathComponent("out-bad-crc", isDirectory: true),
@@ -211,7 +227,10 @@ struct ZipArchiveExtractorTests {
     let slipZipURL = tmp.appendingPathComponent("zip-slip.zip")
     let slipData = buildStoredZip(entryName: "../evil.txt", payload: Data("pwn".utf8))
     try slipData.write(to: slipZipURL)
-    expectThrows("Zip Slip ../ entry should be rejected") {
+    expectExtractionError("Zip Slip ../ entry should throw unsafeEntryPath", matching: {
+      if case .unsafeEntryPath = $0 { return true }
+      return false
+    }) {
       try ZipArchiveExtractor.extract(
         zipURL: slipZipURL,
         to: tmp.appendingPathComponent("out-slip", isDirectory: true)
@@ -234,7 +253,10 @@ struct ZipArchiveExtractorTests {
     zipSym.waitUntilExit()
     expect(zipSym.terminationStatus == 0, "symlink zip creation failed")
 
-    expectThrows("symlink ZIP entry should be rejected") {
+    expectExtractionError("symlink ZIP entry should throw unsafeEntryPath", matching: {
+      if case .unsafeEntryPath = $0 { return true }
+      return false
+    }) {
       try ZipArchiveExtractor.extract(
         zipURL: symZipURL,
         to: tmp.appendingPathComponent("out-sym", isDirectory: true)
@@ -264,5 +286,16 @@ struct ZipArchiveExtractorTests {
       privateExtractedWeights == weightsPayload,
       "extraction into /private/... destination failed"
     )
+
+    // 8. Zip Slip must still be rejected when extracting into a `/private/...` destination
+    expectExtractionError("Zip Slip into /private/... should throw unsafeEntryPath", matching: {
+      if case .unsafeEntryPath = $0 { return true }
+      return false
+    }) {
+      try ZipArchiveExtractor.extract(
+        zipURL: slipZipURL,
+        to: privateTmpRoot.appendingPathComponent("Application Support/out-slip", isDirectory: true)
+      )
+    }
   }
 }

@@ -13,7 +13,10 @@ import { Stack, useLocalSearchParams } from 'expo-router';
 import { LocalWhisperService } from '@/services/transcription/LocalWhisperService';
 import { LocalParakeetService } from '@/services/transcription/LocalParakeetService';
 import { LocalTranscriptionService } from '@/services/transcription/LocalTranscriptionService';
-import { LocalCleanupModelService } from '@/services/reasoning/LocalCleanupModelService';
+import {
+  getDeviceTotalMemoryBytes,
+  LocalCleanupModelService,
+} from '@/services/reasoning/LocalCleanupModelService';
 import { getPreferredTranscriptionLanguages } from '@/lib/transcriptionLanguage';
 import {
   getLocalModelCatalog,
@@ -21,11 +24,11 @@ import {
   type LocalModelCatalogEntry,
 } from '@/lib/localModelCatalog';
 import {
+  getLocalCleanupCatalog,
   isLocalCleanupModelKey,
   LOCAL_CLEANUP_MODEL_KEYS,
-  LOCAL_CLEANUP_MODEL_SPECS,
   LOCAL_CLEANUP_MODEL_TITLES,
-  type LocalCleanupModelKey,
+  type LocalCleanupCatalogEntry,
 } from '@/lib/localCleanupCatalog';
 import { parakeetVersionForLocalModelKey } from '@/services/transcription/localEngine';
 import { SystemIcon } from '@/components/ui/SystemIcon';
@@ -77,7 +80,7 @@ const SPEECH_HELP =
     ? 'One speech model is enough — Local Mode picks the right engine from your dictation language. OpenWhispr Ribbon 1 covers English and 24 European languages; Whisper base covers ~99 languages.'
     : 'Whisper base runs offline speech recognition across ~99 languages.';
 const CLEANUP_HELP =
-  'One OpenWhispr Text Edit model is enough. 2B is a great all-around default; 0.8B is the fastest and smallest, and 4B is the most accurate.';
+  'One OpenWhispr Text Edit model is enough. 0.8B is the fastest and smallest, 2B balances speed and accuracy, and 4B is the most accurate.';
 const HELP: Record<ModelDownloadKind | 'all', string> = {
   all: `${SPEECH_HELP} ${CLEANUP_HELP}`,
   speech: SPEECH_HELP,
@@ -162,24 +165,17 @@ function speechRow(model: LocalModelCatalogEntry): RenderableModelRow {
   };
 }
 
-function buildCleanupRows(
-  cleanupAvailable: boolean,
-  downloaded: Record<LocalCleanupModelKey, boolean>,
-): RenderableModelRow[] {
-  if (!cleanupAvailable) return [];
-  return LOCAL_CLEANUP_MODEL_KEYS.map((key) => {
-    const spec = LOCAL_CLEANUP_MODEL_SPECS[key];
-    return {
-      key: spec.key,
-      kind: 'cleanup',
-      title: spec.title,
-      description: spec.description.replace(/\s*\(\d+\s*GB\+\s*RAM\)/i, ''),
-      metaNote: 'On-device cleanup',
-      sizeBytes: spec.sizeBytes,
-      downloadBytes: spec.sizeBytes,
-      downloaded: !!downloaded[key],
-    };
-  });
+function cleanupRow(model: LocalCleanupCatalogEntry): RenderableModelRow {
+  return {
+    key: model.key,
+    kind: 'cleanup',
+    title: model.title,
+    description: model.description.replace(/\s*\(\d+\s*GB\+\s*RAM\)/i, ''),
+    metaNote: 'On-device cleanup',
+    sizeBytes: model.sizeBytes,
+    downloadBytes: model.sizeBytes,
+    downloaded: model.downloaded,
+  };
 }
 
 interface ModelRowCallbacks {
@@ -208,10 +204,7 @@ function ErrorCallout({
   onClearPartial: (row: RenderableModelRow, bytes: number) => void;
 }): React.JSX.Element {
   return (
-    <View
-      style={styles.continuous}
-      className="mt-3 gap-2.5 rounded-xl border border-systemRed/25 bg-systemRed/10 p-3"
-    >
+    <View style={styles.errorCallout} className="mt-3 gap-2.5 rounded-xl p-3">
       <View className="flex-row items-start gap-2">
         <View className="mt-0.5">
           <SystemIcon
@@ -233,7 +226,7 @@ function ErrorCallout({
         </View>
       </View>
 
-      <View className="flex-row items-center gap-2">
+      <View className="flex-row flex-wrap items-center gap-2">
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Retry ${model.title}`}
@@ -246,7 +239,7 @@ function ErrorCallout({
               transform: [{ scale: pressed ? 0.98 : 1 }],
             },
           ]}
-          className="flex-1 flex-row items-center justify-center gap-1.5 rounded-lg bg-brand py-2"
+          className="min-w-[120px] flex-1 flex-row items-center justify-center gap-1.5 rounded-lg bg-brand px-3 py-2"
         >
           <SystemIcon name="arrow.clockwise" mdName="RefreshCw" size={13} color="#FFF" />
           <Text className="text-xs font-semibold text-white">Try Again</Text>
@@ -267,7 +260,7 @@ function ErrorCallout({
             className="rounded-lg border border-separator bg-secondarySystemGroupedBackground px-3 py-2"
           >
             <Text className="text-xs font-medium text-systemRed">
-              {`Clear partial (${formatBytes(staged)})`}
+              {`Clear ${formatBytes(staged)}`}
             </Text>
           </Pressable>
         ) : null}
@@ -292,6 +285,7 @@ function PartialDownloadNotice({
       </Text>
       <Pressable
         accessibilityRole="button"
+        accessibilityLabel={`Clear partial download for ${model.title}`}
         onPress={() => onClearPartial(model, staged)}
         hitSlop={8}
         style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
@@ -356,7 +350,10 @@ function HeroModelCard({
         {model.downloaded ? (
           <View className="mt-3.5 flex-row items-center justify-between border-t border-separator pt-3">
             <View className="flex-row items-center gap-1.5">
-              <View className="h-5 w-5 items-center justify-center rounded-full bg-systemGreen/15">
+              <View
+                style={styles.installedBadgeTint}
+                className="h-5 w-5 items-center justify-center rounded-full"
+              >
                 <SystemIcon name="checkmark" mdName="Check" size={11} color="systemGreen" />
               </View>
               <Text className="text-xs font-semibold text-systemGreen">Downloaded</Text>
@@ -366,14 +363,16 @@ function HeroModelCard({
               accessibilityRole="button"
               accessibilityLabel={`Delete ${model.title}`}
               onPress={() => callbacks.onDelete(model)}
+              hitSlop={8}
               style={({ pressed }) => [
                 styles.continuous,
+                styles.destructiveTint,
                 {
                   opacity: pressed ? 0.85 : 1,
                   transform: [{ scale: pressed ? 0.97 : 1 }],
                 },
               ]}
-              className="flex-row items-center gap-1.5 rounded-lg bg-systemRed/15 px-2.5 py-1.5"
+              className="flex-row items-center gap-1.5 rounded-lg px-2.5 py-1.5"
             >
               <SystemIcon name="trash" mdName="Trash2" size={13} color="systemRed" />
               <Text className="text-xs font-medium text-systemRed">Delete</Text>
@@ -399,6 +398,7 @@ function HeroModelCard({
                 accessibilityRole="button"
                 accessibilityLabel={`Cancel ${model.title} download`}
                 onPress={() => callbacks.onCancel(model.key)}
+                hitSlop={8}
                 style={({ pressed }) => [
                   styles.continuous,
                   {
@@ -497,10 +497,18 @@ function OtherModelRow({
             </View>
           ) : model.downloaded ? (
             <View className="mt-1 flex-row flex-wrap items-center gap-1">
+              <Text className="text-xs font-medium text-systemGreen">Downloaded</Text>
+              <Text className="text-xs text-tertiaryLabel">·</Text>
+              {model.speechModelKey ? (
+                <>
+                  <Text className="text-xs text-secondaryLabel">{model.metaNote}</Text>
+                  <ModelLanguagesButton model={model.speechModelKey} />
+                  <Text className="text-xs text-tertiaryLabel">·</Text>
+                </>
+              ) : null}
               <Text className="text-xs font-medium text-systemGreen">
-                {`Downloaded · ${formatBytes(model.sizeBytes)}`}
+                {formatBytes(model.sizeBytes)}
               </Text>
-              {model.speechModelKey ? <ModelLanguagesButton model={model.speechModelKey} /> : null}
             </View>
           ) : (
             <View className="mt-1 flex-row flex-wrap items-center gap-1">
@@ -517,11 +525,15 @@ function OtherModelRow({
             accessibilityRole="button"
             accessibilityLabel={`Delete ${model.title}`}
             onPress={() => callbacks.onDelete(model)}
-            style={({ pressed }) => ({
-              opacity: pressed ? 0.85 : 1,
-              transform: [{ scale: pressed ? 0.96 : 1 }],
-            })}
-            className="h-8 w-8 items-center justify-center rounded-full bg-systemRed/15"
+            hitSlop={8}
+            style={({ pressed }) => [
+              styles.destructiveTint,
+              {
+                opacity: pressed ? 0.85 : 1,
+                transform: [{ scale: pressed ? 0.96 : 1 }],
+              },
+            ]}
+            className="h-8 w-8 items-center justify-center rounded-full"
           >
             <SystemIcon name="trash" mdName="Trash2" size={15} color="systemRed" />
           </Pressable>
@@ -530,6 +542,7 @@ function OtherModelRow({
             accessibilityRole="button"
             accessibilityLabel={`Cancel ${model.title} download`}
             onPress={() => callbacks.onCancel(model.key)}
+            hitSlop={8}
             style={({ pressed }) => ({
               opacity: pressed ? 0.85 : 1,
               transform: [{ scale: pressed ? 0.96 : 1 }],
@@ -545,6 +558,7 @@ function OtherModelRow({
             accessibilityLabel={`Download ${model.title}`}
             onPress={() => callbacks.onDownload(model)}
             disabled={callbacks.anyBusy}
+            hitSlop={8}
             style={({ pressed }) => ({
               opacity: callbacks.anyBusy ? 0.4 : pressed ? 0.8 : 1,
               transform: [{ scale: pressed ? 0.96 : 1 }],
@@ -669,6 +683,8 @@ export default function ModelDownloadScreen() {
   // Bytes a failed or interrupted download left staged, per key (absent = none).
   const [stagedBytes, setStagedBytes] = useState<Partial<Record<DownloadableModelKey, number>>>({});
   const hasLoadedRef = useRef(false);
+  const mountedRef = useRef(true);
+  const stagedReadIdRef = useRef(0);
   const downloads = useModelDownloadStore((state) => state.downloads);
   const completedCount = useModelDownloadStore((state) => state.completedCount);
   const startDownload = useModelDownloadStore((state) => state.startDownload);
@@ -684,6 +700,13 @@ export default function ModelDownloadScreen() {
     isLocalCleanupModelKey(activeKey) !== (kind === 'cleanup');
   const autoStartedRef = useRef(false);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const loadCatalog = useCallback(async () => {
     try {
       if (!hasLoadedRef.current) {
@@ -693,7 +716,7 @@ export default function ModelDownloadScreen() {
       const cleanupAvailable = LocalCleanupModelService.isAvailable();
       setIsAvailable(speechAvailable || cleanupAvailable);
 
-      const [speechAvailability, cleanupDownloaded] = await Promise.all([
+      const [speechAvailability, cleanupDownloaded, totalMemoryBytes] = await Promise.all([
         speechAvailable ? LocalTranscriptionService.getAvailability() : Promise.resolve(null),
         cleanupAvailable
           ? LocalCleanupModelService.getDownloadedMap()
@@ -702,6 +725,7 @@ export default function ModelDownloadScreen() {
               'openwhispr-text-edit-2b-v1-q4_k_m': false,
               'openwhispr-text-edit-4b-v1-q4_k_m': false,
             }),
+        cleanupAvailable ? getDeviceTotalMemoryBytes() : Promise.resolve(null),
       ]);
 
       setSpeechRows(
@@ -711,7 +735,14 @@ export default function ModelDownloadScreen() {
             )
           : [],
       );
-      setCleanupRows(buildCleanupRows(cleanupAvailable, cleanupDownloaded));
+      setCleanupRows(
+        getLocalCleanupCatalog({
+          llamaSupported: cleanupAvailable,
+          downloaded: cleanupDownloaded,
+          appleFmReady: false,
+          totalMemoryBytes,
+        }).map(cleanupRow),
+      );
     } catch {
       Alert.alert('Error', 'Failed to load models');
     } finally {
@@ -724,34 +755,36 @@ export default function ModelDownloadScreen() {
     loadCatalog();
   }, [loadCatalog, completedCount]);
 
+  const refreshStagedBytes = useCallback(async () => {
+    const readId = ++stagedReadIdRef.current;
+    try {
+      const [ribbon1, v2, v3, ...cleanupStaged] = await Promise.all([
+        LocalParakeetService.stagedDownloadBytes('ribbon-1'),
+        LocalParakeetService.stagedDownloadBytes('v2'),
+        LocalParakeetService.stagedDownloadBytes('v3'),
+        ...LOCAL_CLEANUP_MODEL_KEYS.map((key) => LocalCleanupModelService.stagedDownloadBytes(key)),
+      ]);
+      if (!mountedRef.current || stagedReadIdRef.current !== readId) return;
+      const next: Partial<Record<DownloadableModelKey, number>> = {
+        'openwhispr-ribbon-1': ribbon1,
+        'parakeet-v2': v2,
+        'parakeet-v3': v3,
+      };
+      LOCAL_CLEANUP_MODEL_KEYS.forEach((key, index) => {
+        next[key] = cleanupStaged[index] ?? 0;
+      });
+      setStagedBytes(next);
+    } catch {
+      // Ignore transient filesystem read errors; next transition will re-read.
+    }
+  }, []);
+
   // Staging only changes between transfers, and every such change (a download ending in error,
   // cancel or completion; a partial download being cleared) also changes `downloads`.
   useEffect(() => {
     if (anyBusy) return;
-    let stale = false;
-    Promise.all([
-      LocalParakeetService.stagedDownloadBytes('ribbon-1'),
-      LocalParakeetService.stagedDownloadBytes('v2'),
-      LocalParakeetService.stagedDownloadBytes('v3'),
-      ...LOCAL_CLEANUP_MODEL_KEYS.map((key) => LocalCleanupModelService.stagedDownloadBytes(key)),
-    ])
-      .then(([ribbon1, v2, v3, ...cleanupStaged]) => {
-        if (stale) return;
-        const next: Partial<Record<DownloadableModelKey, number>> = {
-          'openwhispr-ribbon-1': ribbon1,
-          'parakeet-v2': v2,
-          'parakeet-v3': v3,
-        };
-        LOCAL_CLEANUP_MODEL_KEYS.forEach((key, index) => {
-          next[key] = cleanupStaged[index] ?? 0;
-        });
-        setStagedBytes(next);
-      })
-      .catch(() => undefined);
-    return () => {
-      stale = true;
-    };
-  }, [downloads, anyBusy]);
+    refreshStagedBytes();
+  }, [downloads, anyBusy, refreshStagedBytes]);
 
   const handleDownload = useCallback(
     async (row: RenderableModelRow) => {
@@ -762,11 +795,16 @@ export default function ModelDownloadScreen() {
   );
 
   const handleCancel = useCallback(
-    (key: DownloadableModelKey) => {
+    async (key: DownloadableModelKey) => {
       safeHaptics('light');
-      cancelDownload(key);
+      await cancelDownload(key);
+      // cancelDownload marks the store idle before async native/file deletion completes;
+      // re-read once deletion finishes so cleared staged bytes don't linger.
+      if (!Object.values(useModelDownloadStore.getState().downloads).some(isActiveDownload)) {
+        await refreshStagedBytes();
+      }
     },
-    [cancelDownload],
+    [cancelDownload, refreshStagedBytes],
   );
 
   // A Download row in Settings opens this screen to start that model's download.
@@ -830,11 +868,14 @@ export default function ModelDownloadScreen() {
           // resets the row's error state.
           await cancelDownload(row.key);
           safeHaptics('warning');
+          if (!Object.values(useModelDownloadStore.getState().downloads).some(isActiveDownload)) {
+            await refreshStagedBytes();
+          }
         },
         { destructiveLabel: 'Clear' },
       );
     },
-    [cancelDownload],
+    [cancelDownload, refreshStagedBytes],
   );
 
   const callbacks: ModelRowCallbacks = {
@@ -961,6 +1002,20 @@ const styles = StyleSheet.create({
   },
   continuous: {
     borderCurve: 'continuous',
+  },
+  // Explicit RGBA tints because systemRed/systemGreen in tailwind.config.js are PlatformColor
+  // tokens, which Tailwind 3.4 cannot apply opacity modifiers to.
+  errorCallout: {
+    backgroundColor: 'rgba(255, 59, 48, 0.10)',
+    borderColor: 'rgba(255, 59, 48, 0.25)',
+    borderWidth: 1,
+    borderCurve: 'continuous',
+  },
+  destructiveTint: {
+    backgroundColor: 'rgba(255, 59, 48, 0.14)',
+  },
+  installedBadgeTint: {
+    backgroundColor: 'rgba(52, 199, 89, 0.15)',
   },
   scrollContent: {
     padding: 16,

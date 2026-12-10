@@ -50,6 +50,7 @@ jest.mock('@/services/transcription/LocalTranscriptionService', () => ({
   },
 }));
 jest.mock('@/services/reasoning/LocalCleanupModelService', () => ({
+  getDeviceTotalMemoryBytes: jest.fn(async () => 16 * 1024 * 1024 * 1024),
   LocalCleanupModelService: {
     isAvailable: jest.fn(() => true),
     getDownloadedMap: jest.fn(async () => ({
@@ -62,6 +63,10 @@ jest.mock('@/services/reasoning/LocalCleanupModelService', () => ({
   },
 }));
 
+import {
+  getDeviceTotalMemoryBytes,
+  LocalCleanupModelService,
+} from '@/services/reasoning/LocalCleanupModelService';
 import { LocalParakeetService } from '@/services/transcription/LocalParakeetService';
 import { LocalTranscriptionService } from '@/services/transcription/LocalTranscriptionService';
 import { useModelDownloadStore } from '@/store/useModelDownloadStore';
@@ -73,10 +78,17 @@ const mockTranscription = LocalTranscriptionService as jest.Mocked<
   typeof LocalTranscriptionService
 >;
 const mockParakeet = LocalParakeetService as jest.Mocked<typeof LocalParakeetService>;
+const mockCleanup = LocalCleanupModelService as jest.Mocked<typeof LocalCleanupModelService>;
+const mockGetDeviceTotalMemoryBytes = getDeviceTotalMemoryBytes as jest.MockedFunction<
+  typeof getDeviceTotalMemoryBytes
+>;
 
 beforeEach(() => {
   jest.clearAllMocks();
   mockParams = {};
+  mockTranscription.isAvailable.mockReturnValue(true);
+  mockCleanup.isAvailable.mockReturnValue(true);
+  mockGetDeviceTotalMemoryBytes.mockResolvedValue(16 * 1024 * 1024 * 1024);
   mockTranscription.getAvailability.mockResolvedValue({
     parakeetSupported: true,
     parakeetV2Downloaded: false,
@@ -264,14 +276,72 @@ it('shows Downloaded and Delete controls for installed hero and secondary models
   mockParams = { kind: 'speech' };
   await renderAsync(<ModelDownloadScreen />);
 
-  expect(screen.getByText('Downloaded')).toBeTruthy();
-  expect(screen.getByText('Downloaded · 443.0 MB')).toBeTruthy();
+  expect(screen.getAllByText('Downloaded')).toHaveLength(2);
+  expect(screen.getByText('443.0 MB')).toBeTruthy();
 
   await fireEventAsync.press(screen.getByLabelText('Delete OpenWhispr Ribbon 1'));
   expect(mockParakeet.deleteModel).toHaveBeenCalledWith('ribbon-1');
 
   await fireEventAsync.press(screen.getByLabelText('Delete Parakeet v2'));
   expect(mockParakeet.deleteModel).toHaveBeenCalledWith('v2');
+});
+
+it('recommends 0.8B as the hero on sub-8 GB devices without showing RAM badges or alerts', async () => {
+  const alertSpy = jest.spyOn(Alert, 'alert');
+  mockGetDeviceTotalMemoryBytes.mockResolvedValue(6 * 1024 * 1024 * 1024);
+  mockParams = { kind: 'cleanup' };
+  await renderAsync(<ModelDownloadScreen />);
+
+  expect(screen.getByText('Download · 774.2 MB')).toBeTruthy();
+  expect(screen.queryByText(/GB\+ RAM/i)).toBeNull();
+
+  await fireEventAsync.press(screen.getByLabelText('Download OpenWhispr Text Edit 4B'));
+  expect(alertSpy).not.toHaveBeenCalled();
+  expect(mockStartDownload).toHaveBeenCalledWith('openwhispr-text-edit-4b-v1-q4_k_m');
+  alertSpy.mockRestore();
+});
+
+it('shows active progress and cancel on a secondary model row', async () => {
+  useModelDownloadStore.setState((state) => ({
+    downloads: {
+      ...state.downloads,
+      'parakeet-v2': { status: 'downloading', progress: 0.42 },
+    },
+  }));
+  mockParams = { kind: 'speech' };
+  await renderAsync(<ModelDownloadScreen />);
+
+  expect(screen.getByText('Downloading · 42%')).toBeTruthy();
+  expect(screen.getByText(/of 443 MB · Continues in background/)).toBeTruthy();
+
+  await fireEventAsync.press(screen.getByLabelText('Cancel Parakeet v2 download'));
+  expect(mockCancelDownload).toHaveBeenCalledWith('parakeet-v2');
+});
+
+it('omits Other Models when only one speech model is available (Android)', async () => {
+  mockTranscription.getAvailability.mockResolvedValue({
+    parakeetSupported: false,
+    parakeetV2Downloaded: false,
+    parakeetV3Downloaded: false,
+    ribbon1Downloaded: false,
+    whisperDownloaded: false,
+  });
+  mockParams = { kind: 'speech' };
+  await renderAsync(<ModelDownloadScreen />);
+
+  expect(screen.getByText('Recommended')).toBeTruthy();
+  expect(screen.getByText('Whisper base')).toBeTruthy();
+  expect(screen.getByText('Download · 142.0 MB')).toBeTruthy();
+  expect(screen.queryByText('Other Models')).toBeNull();
+});
+
+it('renders the unavailable fallback card when no native model modules are linked', async () => {
+  mockTranscription.isAvailable.mockReturnValue(false);
+  mockCleanup.isAvailable.mockReturnValue(false);
+  mockParams = { kind: 'speech' };
+  await renderAsync(<ModelDownloadScreen />);
+
+  expect(screen.getByText('On-device models are not available')).toBeTruthy();
 });
 
 it('shows a persistent error callout with Try Again on secondary models', async () => {
@@ -294,11 +364,11 @@ it('renders a collapsible "Which model do I need?" disclosure footer', async () 
   await renderAsync(<ModelDownloadScreen />);
 
   const toggle = screen.getByText('Which model do I need?');
-  expect(screen.queryByText(/2B is a great all-around default/)).toBeNull();
+  expect(screen.queryByText(/0\.8B is the fastest and smallest/)).toBeNull();
 
   await fireEventAsync.press(toggle);
-  expect(screen.getByText(/2B is a great all-around default/)).toBeTruthy();
+  expect(screen.getByText(/0\.8B is the fastest and smallest/)).toBeTruthy();
 
   await fireEventAsync.press(toggle);
-  expect(screen.queryByText(/2B is a great all-around default/)).toBeNull();
+  expect(screen.queryByText(/0\.8B is the fastest and smallest/)).toBeNull();
 });

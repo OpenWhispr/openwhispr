@@ -116,12 +116,12 @@ describe('ModelDownloadScreen — partial Parakeet download', () => {
       screen.getByText(/530\.2 MB saved from an earlier attempt will be reused\./),
     ).toBeTruthy();
 
-    const clearAction = screen.getByText(/Clear partial \(530\.2 MB\)/);
+    const clearAction = screen.getByText(/Clear 530\.2 MB/);
     mockParakeet.stagedDownloadBytes.mockResolvedValue(0);
     await fireEventAsync.press(clearAction);
 
     expect(mockParakeet.cancelModelDownload).toHaveBeenCalledWith('ribbon-1');
-    expect(screen.queryByText(/Clear partial/)).not.toBeOnTheScreen();
+    expect(screen.queryByText(/Clear 530\.2 MB/)).not.toBeOnTheScreen();
   });
 
   it('shows nothing when no partial download is staged', async () => {
