@@ -68,7 +68,14 @@ test("gemini gets reasoning_effort minimal and nothing else", async () => {
 test("gemini models without minimal get reasoning_effort low", async () => {
   const { suppressThinking } = await load();
 
-  for (const model of ["gemini-3.8-flash", "gemini-4-argon", "gemini-3.1-pro-preview"]) {
+  for (const model of [
+    "gemini-3.8-flash",
+    "gemini-4-carbon",
+    "gemini-4-neon",
+    "gemini-4-hydrogen",
+    "gemini-4-argon",
+    "gemini-3.1-pro-preview",
+  ]) {
     const body = {};
     suppressThinking(body, "gemini", model);
     assert.deepEqual(body, { reasoning_effort: "low" }, model);

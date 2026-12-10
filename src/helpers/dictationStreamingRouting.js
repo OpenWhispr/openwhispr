@@ -9,6 +9,7 @@ import { resolveSarvamMode, sarvamKeyterms } from "../utils/sarvam.js";
 import { getProviderLanguageHint } from "../utils/languageSupport.ts";
 import { isHostedSttStreaming, isSelfHostedTranscription } from "./selfHostedTranscription.js";
 import { isStreamingOnlySelection, resolveByokModel } from "./transcriptionRoute.ts";
+import { isElevenLabsRealtimeSelection } from "../models/appTranscriptionProviders.js";
 import { registryData as modelRegistryData, subscribeRegistry } from "../models/registryData.js";
 import bundledRegistryData from "../models/modelRegistryData.json" with { type: "json" };
 
@@ -184,6 +185,18 @@ export function isGeminiLiveSelection(settings) {
   );
 }
 
+export function isElevenLabsRealtimeDictationSelection(settings) {
+  return (
+    settings.cloudTranscriptionMode === "byok" &&
+    (isElevenLabsRealtimeSelection(
+      settings.cloudTranscriptionProvider,
+      settings.cloudTranscriptionModel
+    ) ||
+      (settings.cloudTranscriptionProvider === "elevenlabs" &&
+        isRegistryStreamingModel("elevenlabs", settings.cloudTranscriptionModel)))
+  );
+}
+
 export function defaultStreamingProviderName(context) {
   return context === "notes" ? "deepgram" : "openai-realtime";
 }
@@ -243,6 +256,9 @@ export function resolveStreamingProviderName({ settings, context, sttConfig, lan
     return "sarvam";
   if (isGeminiLiveSelection(settings)) {
     return "gemini";
+  }
+  if (context === "dictation" && isElevenLabsRealtimeDictationSelection(settings)) {
+    return "elevenlabs-realtime";
   }
   // Realtime-only providers have no batch endpoint (AssemblyAI's Dictation model
   // aside), so BYOK selection of a realtime model alone routes them, and their

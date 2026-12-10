@@ -216,11 +216,13 @@ const REALTIME_TOKEN_PROVIDERS = {
   },
 
   // OpenWhispr Cloud has no ElevenLabs session to mint, so the saved key is the
-  // credential in either mode. The server-side socket sends it as a header.
+  // credential for BYOK dictation and meeting transcription. The server-side socket sends it as a header.
   "elevenlabs-realtime": async ({ environmentManager }, options, streams) => {
-    if (options.purpose !== "meeting") {
+    const allowed =
+      options.purpose === "meeting" || (options.purpose === "dictation" && options.mode === "byok");
+    if (!allowed) {
       throw new Error(
-        "ElevenLabs realtime credentials are only available for meeting transcription."
+        "ElevenLabs realtime credentials are only available for BYOK dictation or meeting transcription."
       );
     }
     const apiKey = environmentManager.getElevenlabsKey();

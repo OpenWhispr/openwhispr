@@ -52,16 +52,17 @@ export function isByokAssemblyAiStream({ providerName, cloudTranscriptionMode })
   return providerName === "assemblyai" && cloudTranscriptionMode === "byok";
 }
 
-// OpenAI GPT-Live-Transcribe with the user's own key, scoped per capture.
-export function isByokOpenAiLiveStream({
+// Scoped per capture so buffered audio commits on stop and ElevenLabs never
+// runs an idle warm socket sending keep-alive silence between recordings.
+export function isByokLiveCaptureStream({
   providerName,
   cloudTranscriptionMode,
   cloudTranscriptionModel,
 }) {
   return (
-    providerName === "openai-realtime" &&
     cloudTranscriptionMode === "byok" &&
-    isOpenAiLiveTranscribeModel(cloudTranscriptionModel)
+    (providerName === "elevenlabs-realtime" ||
+      (providerName === "openai-realtime" && isOpenAiLiveTranscribeModel(cloudTranscriptionModel)))
   );
 }
 
@@ -75,7 +76,7 @@ export function holdsAudioUntilConnected({
   return (
     providerName === "sarvam" ||
     isManagedHostedSttStream({ providerName, cloudTranscriptionMode }) ||
-    isByokOpenAiLiveStream({ providerName, cloudTranscriptionMode, cloudTranscriptionModel })
+    isByokLiveCaptureStream({ providerName, cloudTranscriptionMode, cloudTranscriptionModel })
   );
 }
 

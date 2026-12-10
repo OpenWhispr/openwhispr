@@ -332,8 +332,10 @@ const {
   resolveGeminiLiveModel,
 } = require("./geminiLiveStreaming");
 const CortiStreaming = require("./cortiStreaming");
+const ElevenLabsStreaming = require("./elevenLabsStreaming");
 const OpenAIRealtimeStreaming = require("./openaiRealtimeStreaming");
 const { isOpenAiLiveTranscribeModel } = require("../models/appTranscriptionProviders.js");
+const { isByokLiveCaptureStream } = require("./transcriptionFallback.js");
 const {
   DEFAULT_OPENAI_REALTIME_MODEL,
   getCloudTranscriptionLanguageHint,
@@ -15010,8 +15012,11 @@ class IPCHandlers {
         // default lives here, at the boundary, so the token allowlist stays
         // fail-closed for genuinely unknown providers (#1624).
         const provider = options.provider ?? "openai-realtime";
-        const liveDictation =
-          !isCloud && provider === "openai-realtime" && isOpenAiLiveTranscribeModel(options.model);
+        const liveDictation = isByokLiveCaptureStream({
+          providerName: provider,
+          cloudTranscriptionMode: options.mode,
+          cloudTranscriptionModel: options.model,
+        });
         const streaming =
           provider === HOSTED_STT_PROVIDER
             ? new HostedSttStreaming(isCloud ? MANAGED_STREAM_OPTIONS : {})
@@ -15019,7 +15024,9 @@ class IPCHandlers {
               ? new ZoomScribeStreaming()
               : provider === "sarvam"
                 ? new SarvamRealtimeStreaming()
-                : new OpenAIRealtimeStreaming();
+                : provider === "elevenlabs-realtime"
+                  ? new ElevenLabsStreaming()
+                  : new OpenAIRealtimeStreaming();
         if (liveDictation) streaming.requiresLiveCapture = true;
         if (provider === HOSTED_STT_PROVIDER)
           streaming.onUsageError = (metadata) =>
@@ -15078,15 +15085,22 @@ class IPCHandlers {
             });
             return;
           }
+          if (provider === "elevenlabs-realtime" && isCloud) {
+            throw new Error("ElevenLabs dictation requires a personal API key");
+          }
           const model = dictationSessionModel(provider, options);
           const tokenOptions = {
             mode: options.mode,
             provider,
             purpose: "dictation",
-            // Cloud sessions are configured server-side when the secret is minted;
-            // the server also owns the managed model, so only the language is sent.
-            language:
-              OpenAIRealtimeStreaming.normalizeLanguage(options.language, model) ?? undefined,
+            ...(provider === "openai-realtime"
+              ? {
+                  // Cloud sessions are configured server-side when the secret is minted;
+                  // the server also owns the managed model, so only the language is sent.
+                  language:
+                    OpenAIRealtimeStreaming.normalizeLanguage(options.language, model) ?? undefined,
+                }
+              : {}),
           };
           const liveSignal =
             capture?.kind === "live" ? this._productRequestContext.getStore().signal : undefined;
@@ -15095,14 +15109,24 @@ class IPCHandlers {
             : await fetchRealtimeToken(event, tokenOptions);
           liveSignal?.throwIfAborted();
           ownProductStream(streaming);
-          if (provider === "tinfoil-realtime") {
-            const model = options.model || TINFOIL_REALTIME_MODEL;
+          if (provider === "elevenlabs-realtime") {
             await streaming.connect({
               apiKey,
               model,
+              language: options.language,
+              keyterms: options.keyterms,
+              sampleRate: options.sampleRate || 16000,
+              streamLabel: "mic",
+            });
+          } else if (provider === "tinfoil-realtime") {
+            const tinfoilModel = options.model || TINFOIL_REALTIME_MODEL;
+            await streaming.connect({
+              apiKey,
+              model: tinfoilModel,
               // The capture worklet emits 16kHz PCM; declare the true rate.
               inputRate: 16000,
-              createSocket: (signal) => createTinfoilRealtimeSocket({ model, apiKey, signal }),
+              createSocket: (signal) =>
+                createTinfoilRealtimeSocket({ model: tinfoilModel, apiKey, signal }),
             });
           } else {
             await streaming.connect({
@@ -15117,6 +15141,8 @@ class IPCHandlers {
         } catch (err) {
           if (provider === HOSTED_STT_PROVIDER || provider === "sarvam")
             await streaming.disconnect().catch(() => {});
+          else if (provider === "elevenlabs-realtime")
+            await streaming.disconnect({ commit: false }).catch(() => {});
           if (this._dictationStreaming === streaming) this._dictationStreaming = null;
           throw err;
         }
@@ -16451,8 +16477,10 @@ class IPCHandlers {
       streaming.connectionKey === dictationConnectionKey(options);
 
     const warmupDictationStreaming = async (event, options) => {
-      // Sarvam sessions are per recording. The renderer still warms its microphone and worklet.
-      if (options.provider === "sarvam") return { success: true };
+      // Sarvam and ElevenLabs open per-recording sockets (ElevenLabs keep-alives bill idle audio).
+      if (options.provider === "sarvam" || options.provider === "elevenlabs-realtime") {
+        return { success: true };
+      }
       await this._dictationConnectPromise?.catch(() => {});
       if (dictationRecordingOwner) return { success: true, alreadyWarm: true };
       if (!isUnusedHostedSttConnection(this._dictationStreaming, options)) {
@@ -16504,6 +16532,7 @@ class IPCHandlers {
         }
         if (
           options.provider === "sarvam" ||
+          options.provider === "elevenlabs-realtime" ||
           !this._dictationStreaming?.isConnected ||
           this._dictationStreaming.connectionKey !== dictationConnectionKey(options)
         ) {
@@ -16550,10 +16579,11 @@ class IPCHandlers {
     );
     ipcMain.handle("dictation-realtime-start", async (event, options = {}) => {
       if (liveDictationCapture) return { success: false, ...ipcErrorFields(cancelledDictation()) };
-      const liveModel =
-        (options.provider || "openai-realtime") === "openai-realtime" &&
-        options.mode === "byok" &&
-        isOpenAiLiveTranscribeModel(options.model);
+      const liveModel = isByokLiveCaptureStream({
+        providerName: options.provider || "openai-realtime",
+        cloudTranscriptionMode: options.mode,
+        cloudTranscriptionModel: options.model,
+      });
       if (liveModel) {
         if (
           typeof options.liveCaptureId !== "string" ||
@@ -16689,8 +16719,14 @@ class IPCHandlers {
           const result = await streaming.disconnect().catch(() => emptyLiveStop("failed"));
           if (!releaseLiveDictationCapture(capture)) return emptyLiveStop("aborted");
           rememberRetiredLiveCapture(capture.sender, capture.id);
-          const finalStatus = result.finalStatus || "failed";
-          return { ...result, success: finalStatus === "completed", finalStatus };
+          const finalStatus = result.finalStatus || streaming.lastFinalStatus || "failed";
+          const model = result.model || streaming.model;
+          return {
+            ...result,
+            ...(model ? { model } : {}),
+            success: finalStatus === "completed",
+            finalStatus,
+          };
         })();
         return capture.stopPromise;
       }

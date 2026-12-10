@@ -76,7 +76,6 @@ import {
 } from "../helpers/meetingTranscriptionRouting";
 import { STREAMING_ONLY_PROVIDERS } from "../helpers/transcriptionRoute";
 import {
-  isOpenAiLiveTranscribeSelection,
   isUploadOnlyTranscriptionModel,
   transcriptionModelsForContext,
 } from "../models/appTranscriptionProviders.js";
@@ -194,7 +193,6 @@ function transcriptionProviderModels(
   return transcriptionModelsForContext(providerId, models, context);
 }
 
-// A provider can offer a separate Note Recording model that dictation never selects.
 function canInheritDictationProviderForMeeting(providerId: string): boolean {
   return (
     MEETING_TRANSCRIPTION_POLICY_CATALOG.byokProviders.includes(providerId) &&
@@ -3127,12 +3125,15 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     );
     s.setTranscriptionMode(mode);
     const hasSelfHostedServer = mode === "self-hosted" && Boolean(remoteTranscriptionUrl.trim());
-    const uploadModel = isOpenAiLiveTranscribeSelection(
-      cloudTranscriptionProvider,
-      cloudTranscriptionModel
-    )
-      ? defaultTranscriptionModel(cloudTranscriptionProvider, "upload")
-      : cloudTranscriptionModel;
+    const uploadModel =
+      mode === "providers" &&
+      !transcriptionModelBelongsToProvider(
+        cloudTranscriptionProvider,
+        cloudTranscriptionModel,
+        "upload"
+      )
+        ? defaultTranscriptionModel(cloudTranscriptionProvider, "upload")
+        : cloudTranscriptionModel;
     const applyToMeeting =
       mode === "self-hosted"
         ? hasSelfHostedServer

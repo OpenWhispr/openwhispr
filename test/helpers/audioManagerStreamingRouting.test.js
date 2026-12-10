@@ -172,6 +172,20 @@ test("after Cloud onboarding, dictation follows the server's streaming configura
 
   manager.sttConfig = { dictation: { mode: "batch" }, streamingProvider: "deepgram" };
   assert.equal(manager.shouldUseStreaming(), false);
+
+  setSettings({
+    transcriptionMode: "openwhispr",
+    cloudTranscriptionMode: "openwhispr",
+    cloudTranscriptionProvider: "elevenlabs",
+    cloudTranscriptionModel: "scribe_v3_live",
+  });
+  manager.sttConfig = { dictation: { mode: "streaming" }, streamingProvider: "openai-realtime" };
+  assert.equal(
+    manager.shouldUseStreaming(),
+    true,
+    "leftover BYOK ElevenLabs selection must not disable OpenWhispr Cloud streaming"
+  );
+  assert.equal(manager.getStreamingProviderName(), "openai-realtime");
 });
 
 test("new BYOK streaming models never override managed cloud routing", async (t) => {

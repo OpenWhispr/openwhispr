@@ -134,7 +134,7 @@ import {
   holdsAudioUntilConnected,
   isSarvamAccountFailure,
   isByokAssemblyAiStream,
-  isByokOpenAiLiveStream,
+  isByokLiveCaptureStream,
   isTranscriptionPolicyRefusal,
   resolveStreamingFallbackTarget,
   resolveStreamingStartFallback,
@@ -230,6 +230,7 @@ import {
 import {
   isOpenAiRealtimeSelection,
   isGeminiLiveSelection,
+  isElevenLabsRealtimeDictationSelection,
   defaultStreamingProviderName,
   HOSTED_STT_MODEL,
   HOSTED_STT_PROVIDER,
@@ -621,6 +622,7 @@ const STREAMING_PROVIDERS = {
     onSessionEnd: (cb) => window.electronAPI.onAssemblyAiSessionEnd(cb),
   },
   "openai-realtime": makeDictationRealtimeProvider("openai-realtime"),
+  "elevenlabs-realtime": makeDictationRealtimeProvider("elevenlabs-realtime"),
   sarvam: {
     ...makeDictationRealtimeProvider("sarvam"),
     finalizeAcknowledged: true,
@@ -1449,8 +1451,8 @@ class AudioManager {
 
   getStreamingProvider(name) {
     const provider = STREAMING_PROVIDERS[name];
-    const liveCaptureId = this._activeStreamingConfig?.openAiLiveCaptureId;
-    if (name === "openai-realtime" && liveCaptureId) {
+    const liveCaptureId = this._activeStreamingConfig?.liveCapture?.id;
+    if ((name === "openai-realtime" || name === "elevenlabs-realtime") && liveCaptureId) {
       return {
         ...provider,
         send: (buffer) => window.electronAPI.dictationRealtimeSend(buffer, liveCaptureId),
@@ -5750,6 +5752,13 @@ class AudioManager {
       return !!(isSignedInOverride ?? s.isSignedIn);
     }
 
+    if (s.cloudTranscriptionMode === "byok" && s.cloudTranscriptionProvider === "elevenlabs") {
+      return (
+        isElevenLabsRealtimeDictationSelection(s) &&
+        Boolean(getTranscriptionApiKey("elevenlabs", s))
+      );
+    }
+
     // Realtime-only providers (BYOK) stream over their own WSS and have no batch
     // endpoint at all — transcriptionRoute fails those closed — so gate on the
     // key instead of letting them fall through to the HTTP path.
@@ -6158,15 +6167,17 @@ class AudioManager {
       const cancellationGeneration = this._streamingCancellationGeneration;
       startWasCancelled = () => cancellationGeneration !== this._streamingCancellationGeneration;
       const captureSettings = getSettings();
-      const isOpenAiLive = isByokOpenAiLiveStream({
+      const isLiveCapture = isByokLiveCaptureStream({
         providerName,
         cloudTranscriptionMode: captureSettings.cloudTranscriptionMode,
         cloudTranscriptionModel: captureSettings.cloudTranscriptionModel,
       });
-      if (isOpenAiLive) {
-        this._activeStreamingConfig.openAiLiveTranscriptionModel =
-          captureSettings.cloudTranscriptionModel;
-        this._activeStreamingConfig.openAiLiveCaptureId = crypto.randomUUID();
+      if (isLiveCapture) {
+        this._activeStreamingConfig.liveCapture = {
+          id: crypto.randomUUID(),
+          provider: captureSettings.cloudTranscriptionProvider || "openai",
+          model: captureSettings.cloudTranscriptionModel,
+        };
       }
       if (providerName === "sarvam") {
         const captureId = crypto.randomUUID();
@@ -6452,7 +6463,9 @@ class AudioManager {
         if (!sameOwner() || startWasCancelled())
           throw new DOMException("Transcription cancelled", "AbortError");
         const streamingSettings =
-          providerName === "openai-realtime" ? captureSettings : getSettings();
+          providerName === "openai-realtime" || providerName === "elevenlabs-realtime"
+            ? captureSettings
+            : getSettings();
         const { useLocalWhisper } = streamingSettings;
         const sessionOptions = buildStreamingSessionOptions({
           providerName,
@@ -6467,8 +6480,8 @@ class AudioManager {
         // Decided from the credentials this session opens with, so a mode
         // switch before stop cannot move its words in or out of Cloud usage.
         this._streamingMeteredByCloud = isCloudMeteredStream(sessionOptions);
-        if (isOpenAiLive)
-          sessionOptions.liveCaptureId = this._activeStreamingConfig.openAiLiveCaptureId;
+        if (isLiveCapture)
+          sessionOptions.liveCaptureId = this._activeStreamingConfig.liveCapture.id;
         if (providerName === "sarvam") {
           this._activeStreamingConfig.sarvamMode = sessionOptions.sarvamMode;
           sessionOptions.sarvamCaptureId = this._activeStreamingConfig.sarvamCaptureId;
@@ -6748,7 +6761,7 @@ class AudioManager {
   }
 
   stopStreamingCaptureDuringStart() {
-    const liveCaptureId = this._activeStreamingConfig?.openAiLiveCaptureId;
+    const liveCaptureId = this._activeStreamingConfig?.liveCapture?.id;
     if (!this.streamingStartInProgress || (!this._assemblyAiAudioQueue && !liveCaptureId))
       return false;
     if (!this.isRecording) {
@@ -6957,7 +6970,7 @@ class AudioManager {
 
     const providerName = this.getActiveStreamingProviderName();
     const provider = this.getStreamingProvider(providerName);
-    const openAiLiveTranscriptionModel = this._activeStreamingConfig?.openAiLiveTranscriptionModel;
+    const liveCapture = this._activeStreamingConfig?.liveCapture;
     const cancellationGeneration = this._streamingCancellationGeneration;
     const sameOwner = this._recordingOwner ?? captureInferenceOwner(DICTATION_INFERENCE_SCOPES);
     const wasCancelled = () =>
@@ -7006,7 +7019,7 @@ class AudioManager {
     };
 
     const stoppedCapture = this._earlyStreamingCaptureStop;
-    if (openAiLiveTranscriptionModel) {
+    if (liveCapture) {
       this._cancelPendingStreamingFinal = () => {
         this._cancelPendingStreamingFinal = null;
         this._streamingFlushResolve?.();
@@ -7062,7 +7075,7 @@ class AudioManager {
     let liveAudioFlushed = true;
     // The worklet emits PCM followed by "flushed" on the same message port.
     // IPC sends and the finalization invoke preserve that order in the main process.
-    if (openAiLiveTranscriptionModel) {
+    if (liveCapture) {
       try {
         const flush = await (this._connectingCaptureStop?.flush ?? this.flushStreamingWorklet());
         liveAudioFlushed = flush?.success !== false;
@@ -7137,7 +7150,7 @@ class AudioManager {
     //    still holds at once.
     if (this._assemblyAiAudioQueue) {
       this._assemblyAiAudioQueue.flush();
-    } else if (!provider.finalizeAcknowledged && !openAiLiveTranscriptionModel) {
+    } else if (!provider.finalizeAcknowledged && !liveCapture) {
       await new Promise((resolve) => setTimeout(resolve, 120));
     }
     if (wasCancelled()) return abandonFinalization();
@@ -7166,9 +7179,8 @@ class AudioManager {
       }
     } else if (provider.awaitsFinalTranscript) {
       provider.finalize?.();
-      // GPT-Live-Transcribe can only finalize after stop commits its audio.
-      if (!openAiLiveTranscriptionModel)
-        await this.awaitStreamingTextSettled(provider.finalCeilingMs);
+      // Live-capture streams finalize inside stop() when buffered audio is committed.
+      if (!liveCapture) await this.awaitStreamingTextSettled(provider.finalCeilingMs);
     } else {
       provider.finalize?.();
       await new Promise((resolve) => setTimeout(resolve, 300));
@@ -7182,8 +7194,8 @@ class AudioManager {
     });
     const tTerminate = performance.now();
 
-    const liveHadPreview = openAiLiveTranscriptionModel && !!this.streamingPartialText;
-    if (openAiLiveTranscriptionModel) {
+    const liveHadPreview = Boolean(liveCapture && this.streamingPartialText);
+    if (liveCapture) {
       this._cancelPendingStreamingFinal = null;
       finalAcknowledged =
         liveAudioFlushed && stopResult?.success === true && stopResult.finalStatus === "completed";
@@ -7216,7 +7228,7 @@ class AudioManager {
     this.cleanupStreamingListeners(sessionId);
     if (wasCancelled()) return keepFencedTranscript();
 
-    const sessionModel = stopResult?.model || openAiLiveTranscriptionModel || pipelineFinal?.model;
+    const sessionModel = stopResult?.model || liveCapture?.model || pipelineFinal?.model;
     const streamingSttModel =
       sessionModel || (providerName === "gemini" ? "gemini-3.5-transcribe-live" : "nova-3");
     logger.info(
@@ -7614,7 +7626,7 @@ class AudioManager {
     };
     if (this._activeStreamingConfig?.sarvamFailure) {
       failBatchFallback(this._activeStreamingConfig.sarvamFailure);
-    } else if (openAiLiveTranscriptionModel && !finalAcknowledged && !fallbackBlob?.size) {
+    } else if (liveCapture && !finalAcknowledged && !fallbackBlob?.size) {
       failBatchFallback(
         new Error("Live transcription ended before receiving the final transcript")
       );
@@ -7625,8 +7637,8 @@ class AudioManager {
     ) {
       const current = getSettings();
       const target = resolveStreamingFallbackTarget(current);
-      const captureRoute = openAiLiveTranscriptionModel
-        ? { provider: "openai", model: openAiLiveTranscriptionModel }
+      const captureRoute = liveCapture
+        ? { provider: liveCapture.provider, model: liveCapture.model }
         : providerName === "sarvam"
           ? { provider: "sarvam", model: this._activeStreamingConfig?.sarvamModel }
           : null;

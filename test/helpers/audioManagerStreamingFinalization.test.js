@@ -362,6 +362,100 @@ test("BYOK GPT Live skips settling before commit and delivers the committed text
   assert.equal(manager.lastAudioMetadata.model, "gpt-live-transcribe");
 });
 
+test("BYOK ElevenLabs Scribe v3 Live uses per-capture live lifecycle and delivers committed text", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  const stopped = Promise.withResolvers();
+  const final = Promise.withResolvers();
+  let startOptions;
+  const { manager, completions, partial } = createLiveDictation(t, AudioManager, {
+    dictationRealtimeStart: async (options) => {
+      startOptions = options;
+      return { success: true };
+    },
+    dictationRealtimeStop: (captureId) => {
+      stopped.resolve(captureId);
+      return final.promise;
+    },
+  });
+  Object.assign(globalThis.__streamingFinalizationSettings, {
+    cloudTranscriptionMode: "byok",
+    cloudTranscriptionProvider: "elevenlabs",
+    cloudTranscriptionModel: "scribe_v3_live",
+    elevenlabsApiKey: "xi-live-key",
+  });
+  let settleCalls = 0;
+  manager.awaitStreamingTextSettled = async () => {
+    settleCalls += 1;
+  };
+
+  assert.equal(await manager.startStreamingRecording(), true);
+  partial("Scribe live partial");
+
+  const stopping = manager.stopStreamingRecording();
+  const stopCaptureId = await stopped.promise;
+  final.resolve({
+    success: true,
+    finalStatus: "completed",
+    model: "scribe_v3_live",
+    text: "Scribe live final.",
+  });
+  assert.equal(await stopping, true);
+
+  assert.equal(startOptions.provider, "elevenlabs-realtime");
+  assert.equal(startOptions.mode, "byok");
+  assert.equal(startOptions.model, "scribe_v3_live");
+  assert.ok(startOptions.liveCaptureId);
+  assert.equal(stopCaptureId, startOptions.liveCaptureId);
+  assert.equal(settleCalls, 0);
+  assert.equal(completions[0].text, "Scribe live final.");
+  assert.equal(manager.lastAudioMetadata.model, "scribe_v3_live");
+});
+
+test("ElevenLabs Scribe v3 Live retries a failed commit on batch unless settings changed mid-capture", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  for (const mutateSettings of [false, true]) {
+    await t.test(mutateSettings ? "settings changed" : "same route", async (t) => {
+      const { manager, completions, partial } = createLiveDictation(t, AudioManager, {
+        dictationRealtimeStop: async () => ({
+          success: false,
+          finalStatus: "failed",
+          model: "scribe_v3_live",
+          text: "",
+        }),
+      });
+      Object.assign(globalThis.__streamingFinalizationSettings, {
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "elevenlabs",
+        cloudTranscriptionModel: "scribe_v3_live",
+        elevenlabsApiKey: "xi-live-key",
+      });
+      const batchCalls = [];
+      manager.processWithOpenAIAPI = async (audio) => {
+        batchCalls.push(await audio.text());
+        return { text: "Recovered via Scribe v3 batch.", source: "elevenlabs" };
+      };
+
+      assert.equal(await manager.startStreamingRecording(), true);
+      manager.recordingStartTime -= 5000;
+      partial("Uncommitted partial");
+      if (mutateSettings) {
+        globalThis.__streamingFinalizationSettings.cloudTranscriptionProvider = "openai";
+        globalThis.__streamingFinalizationSettings.cloudTranscriptionModel = "gpt-transcribe";
+      }
+      assert.equal(await manager.stopStreamingRecording(), true);
+
+      if (mutateSettings) {
+        assert.deepEqual(batchCalls, []);
+        assert.deepEqual(completions, []);
+      } else {
+        assert.deepEqual(batchCalls, ["opening words"]);
+        assert.equal(completions.length, 1);
+        assert.equal(completions[0].text, "Recovered via Scribe v3 batch.");
+      }
+    });
+  }
+});
+
 test("GPT Live retries a failed commit with the full recording, but trusts completed silence", async (t) => {
   const AudioManager = await loadManagerClass(t);
   for (const finalStatus of ["failed", "completed"]) {
