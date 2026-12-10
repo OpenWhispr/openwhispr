@@ -20092,6 +20092,42 @@ class IPCHandlers {
       }
     );
 
+    ipcMain.handle("delete-speaker-profile", async (_event, profileId) => {
+      try {
+        return this.databaseManager.deleteSpeakerProfile(profileId);
+      } catch (error) {
+        debugLogger.error("Failed to delete speaker profile", { error: error.message }, "speaker");
+        return { success: false, error: error.message };
+      }
+    });
+
+    ipcMain.handle("rename-speaker-profile", async (_event, profileId, displayName, email) => {
+      try {
+        const profile = this.databaseManager.renameSpeakerProfile(profileId, displayName, email);
+        if (email !== undefined) {
+          this._retroactiveMapping(profile);
+        }
+        return { success: true, profile: serializeSpeakerProfile(profile) };
+      } catch (error) {
+        debugLogger.error("Failed to rename speaker profile", { error: error.message }, "speaker");
+        return { success: false, error: error.message };
+      }
+    });
+
+    ipcMain.handle("merge-speaker-profiles", async (_event, targetProfileId, sourceProfileId) => {
+      try {
+        const profile = this.databaseManager.mergeSpeakerProfilesById(
+          targetProfileId,
+          sourceProfileId
+        );
+        this._retroactiveMapping(profile);
+        return { success: true, profile: serializeSpeakerProfile(profile) };
+      } catch (error) {
+        debugLogger.error("Failed to merge speaker profiles", { error: error.message }, "speaker");
+        return { success: false, error: error.message };
+      }
+    });
+
     ipcMain.handle("save-note-speaker-embeddings", async (_event, noteId, embeddingsObj) => {
       const buffers = {};
       for (const [speakerId, arr] of Object.entries(embeddingsObj)) {

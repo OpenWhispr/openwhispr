@@ -117,6 +117,47 @@ function insertProfile(raw, name, { email = null, samples = 1, value = 1 } = {})
   );
 }
 
+test("deleteSpeakerProfile removes profile and clears speaker_mappings FK without dropping display names", (t) => {
+  const { mgr, raw } = createSpeakerDb(t);
+  const noteId = insertNote(raw, "Weekly");
+  const profileId = insertProfile(raw, "Sarah", { email: "sarah@example.com", samples: 4 });
+  mgr.setSpeakerMapping(noteId, "speaker_0", profileId, "Sarah");
+
+  const res = mgr.deleteSpeakerProfile(profileId);
+  assert.deepEqual(res, { success: true, deleted: true });
+
+  assert.equal(mgr.getSpeakerProfiles().length, 0);
+  const mappings = mgr.getSpeakerMappings(noteId);
+  assert.equal(mappings.length, 1);
+  assert.equal(mappings[0].display_name, "Sarah");
+  assert.equal(mappings[0].profile_id, null);
+});
+
+test("renameSpeakerProfile updates display name, clears email when null, and merges on email collision", (t) => {
+  const { mgr, raw } = createSpeakerDb(t);
+  const noteId = insertNote(raw, "Roadmap");
+  const sarahId = insertProfile(raw, "Sarah", { email: "sarah@example.com", samples: 3, value: 1 });
+  const duplicateId = insertProfile(raw, "Sarah J", { email: null, samples: 1, value: 0 });
+  mgr.setSpeakerMapping(noteId, "speaker_0", sarahId, "Sarah");
+
+  const renamedOnly = mgr.renameSpeakerProfile(sarahId, "Sarah Chen");
+  assert.equal(renamedOnly.display_name, "Sarah Chen");
+  assert.equal(renamedOnly.email, "sarah@example.com");
+  assert.equal(mgr.getSpeakerMappings(noteId)[0].display_name, "Sarah Chen");
+
+  const merged = mgr.renameSpeakerProfile(duplicateId, "Sarah Chen (VP)", "SARAH@example.com");
+  assert.equal(merged.display_name, "Sarah Chen (VP)");
+  assert.equal(merged.email, "sarah@example.com");
+  assert.equal(merged.sample_count, 4);
+  assert.ok(Math.abs(valuesOf(merged)[0] - 0.75 / Math.sqrt(EMBEDDING_DIM)) < 1e-6);
+  assert.equal(mgr.getSpeakerProfiles().length, 1);
+  assert.equal(mgr.getSpeakerMappings(noteId)[0].display_name, "Sarah Chen (VP)");
+
+  const clearedEmail = mgr.renameSpeakerProfile(merged.id, "Sarah Chen", null);
+  assert.equal(clearedEmail.email, null);
+
+  assert.throws(() => mgr.renameSpeakerProfile(merged.id, "   "), /Display name is required/);
+});
 test("mergeSpeakerProfilesById blends embeddings, combines sample counts, and keeps target name", (t) => {
   const { mgr, raw } = createSpeakerDb(t);
   const noteId = insertNote(raw, "Sync");
@@ -138,6 +179,11 @@ test("mergeSpeakerProfilesById blends embeddings, combines sample counts, and ke
   const mappings = mgr.getSpeakerMappings(noteId);
   assert.equal(mappings[0].profile_id, merged.id);
   assert.equal(mappings[0].display_name, "Alex");
+  assert.throws(
+    () => mgr.mergeSpeakerProfilesById(merged.id, merged.id),
+    /Cannot merge a speaker profile with itself/
+  );
+  assert.throws(() => mgr.mergeSpeakerProfilesById(merged.id, 9999), /not found/);
 });
 
 test("mergeNoteSpeakers blends L2-normalized note embeddings, avoids double-counting merged profiles, and enforces account scope", (t) => {
@@ -190,4 +236,37 @@ test("mergeNoteSpeakers blends L2-normalized note embeddings, avoids double-coun
     .prepare("SELECT display_name FROM speaker_mappings WHERE note_id = ?")
     .get(foreignNoteId);
   assert.equal(foreignMapping.display_name, "Sarah Original");
+});
+
+test("renameSpeakerProfile and mergeSpeakerProfilesById only rewrite display names for the active account", (t) => {
+  const { mgr, raw } = createSpeakerDb(t, "acct-a");
+  const localNoteId = insertNote(raw, "Local Sync", { accountId: "acct-a", spaceId: 1 });
+  raw.prepare("INSERT INTO spaces (id, kind, account_id) VALUES (2, 'private', 'acct-b')").run();
+  const foreignNoteId = insertNote(raw, "Foreign Sync", { accountId: "acct-b", spaceId: 2 });
+
+  const targetId = insertProfile(raw, "Sarah", { samples: 2, value: 1 });
+  const sourceId = insertProfile(raw, "S. Chen", { samples: 1, value: 0 });
+  mgr.setSpeakerMapping(localNoteId, "speaker_0", sourceId, "S. Chen");
+  raw
+    .prepare(
+      "INSERT INTO speaker_mappings (note_id, speaker_id, profile_id, display_name) VALUES (?, 'speaker_0', ?, 'Foreign Sarah')"
+    )
+    .run(foreignNoteId, sourceId);
+
+  const merged = mgr.mergeSpeakerProfilesById(targetId, sourceId);
+  assert.equal(mgr.getSpeakerMappings(localNoteId)[0].display_name, "Sarah");
+
+  const foreignAfterMerge = raw
+    .prepare("SELECT profile_id, display_name FROM speaker_mappings WHERE note_id = ?")
+    .get(foreignNoteId);
+  assert.equal(foreignAfterMerge.profile_id, merged.id);
+  assert.equal(foreignAfterMerge.display_name, "Foreign Sarah");
+
+  mgr.renameSpeakerProfile(merged.id, "Sarah Updated");
+  assert.equal(mgr.getSpeakerMappings(localNoteId)[0].display_name, "Sarah Updated");
+
+  const foreignAfterRename = raw
+    .prepare("SELECT display_name FROM speaker_mappings WHERE note_id = ?")
+    .get(foreignNoteId);
+  assert.equal(foreignAfterRename.display_name, "Foreign Sarah");
 });

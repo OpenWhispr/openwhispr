@@ -635,6 +635,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
       targetDisplayName,
       targetProfileId
     ),
+  deleteSpeakerProfile: (profileId) => ipcRenderer.invoke("delete-speaker-profile", profileId),
+  renameSpeakerProfile: (profileId, displayName, email) =>
+    ipcRenderer.invoke("rename-speaker-profile", profileId, displayName, email),
+  mergeSpeakerProfiles: (targetProfileId, sourceProfileId) =>
+    ipcRenderer.invoke("merge-speaker-profiles", targetProfileId, sourceProfileId),
   saveNoteSpeakerEmbeddings: (noteId, embeddings) =>
     ipcRenderer.invoke("save-note-speaker-embeddings", noteId, embeddings),
 
