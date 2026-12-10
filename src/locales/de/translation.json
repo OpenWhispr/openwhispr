@@ -3712,11 +3712,11 @@
         "turbo_q5": "Turbo mit einem Drittel der Downloadgröße"
       },
       "transcription": {
-        "openai_gpt_transcribe": "Neueste, genaueste Transkription",
-        "openai_gpt_live_transcribe": "Live-Transkription für Diktate",
-        "openai_gpt_4o_mini_transcribe": "Schnelle und genaue Transkription",
-        "openai_gpt_4o_transcribe": "Genaueste Transkription",
-        "openai_whisper_1": "Originales Whisper-Modell",
+        "openai_gpt_transcribe": "Neuestes Transkriptionsmodell für Audioaufnahmen",
+        "openai_gpt_live_transcribe": "Neuestes Modell für Livetranskription",
+        "openai_gpt_4o_mini_transcribe": "Älteres Modell für Livetranskription",
+        "openai_gpt_4o_transcribe": "Älteres Modell für Livetranskription",
+        "openai_whisper_1": "Älteres Transkriptionsmodell",
         "groq_whisper_large_v3": "Hochpräzise Spracherkennung",
         "groq_whisper_large_v3_turbo": "216x Echtzeitgeschwindigkeit",
         "sarvam_v4": "22 indische Sprachen, weltweites Englisch und Wörterbuchhinweise",

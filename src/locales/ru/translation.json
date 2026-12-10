@@ -3714,11 +3714,11 @@
         "turbo_q5": "Turbo при трети объёма загрузки"
       },
       "transcription": {
-        "openai_gpt_transcribe": "Новейшая и самая точная транскрипция",
-        "openai_gpt_live_transcribe": "Транскрипция в реальном времени для диктовки",
-        "openai_gpt_4o_mini_transcribe": "Быстрая и точная транскрипция",
-        "openai_gpt_4o_transcribe": "Максимально точная транскрипция",
-        "openai_whisper_1": "Оригинальная модель Whisper",
+        "openai_gpt_transcribe": "Новейшая модель транскрибации аудиозаписей",
+        "openai_gpt_live_transcribe": "Новейшая модель транскрибации в реальном времени",
+        "openai_gpt_4o_mini_transcribe": "Предыдущая модель транскрибации в реальном времени",
+        "openai_gpt_4o_transcribe": "Предыдущая модель транскрибации в реальном времени",
+        "openai_whisper_1": "Предыдущая модель транскрибации",
         "groq_whisper_large_v3_turbo": "Скорость в 216 раз быстрее реального времени",
         "groq_whisper_large_v3": "Модель Large v3, быстрая и точная",
         "sarvam_v4": "22 индийских языка, международный английский и подсказки из словаря",

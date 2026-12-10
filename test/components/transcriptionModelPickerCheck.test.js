@@ -1154,7 +1154,7 @@ test("ElevenLabs shows the dictionary surcharge on dictation and Note Recording"
   assert.equal(notices().length, 0);
 });
 
-test("GPT-Live-Transcribe appears only in the OpenAI dictation picker", async (t) => {
+test("GPT-Live-Transcribe leads the OpenAI Dictation and Note Recording pickers", async (t) => {
   const selected = [];
   const panel = await mount(t, {
     overrides: {
@@ -1164,18 +1164,35 @@ test("GPT-Live-Transcribe appears only in the OpenAI dictation picker", async (t
     },
   });
   const model = "gpt-live-transcribe";
-  const modelIds = () =>
-    panel
-      .find((node) => typeof node.props?.onModelSelect === "function")[0]
-      .props.models.map((option) => option.value);
+  const options = () =>
+    panel.find((node) => typeof node.props?.onModelSelect === "function")[0].props.models;
+  const modelIds = () => options().map((option) => option.value);
+  const recordedAudioLabel = () => options().find(({ value }) => value === "gpt-transcribe").label;
+  assert.equal(recordedAudioLabel(), "GPT-Transcribe");
 
-  assert.ok(modelIds().includes(model));
+  const registry = await panel.vite.ssrLoadModule("/models/registryData.js");
+  const { data, manifestVersion } = registry.getRegistrySnapshot();
+  const openai = data.transcriptionProviders.find(({ id }) => id === "openai");
+  openai.models.find(({ id }) => id === "gpt-transcribe").name = "GPT Transcribe";
+  await act(() => registry.replaceRegistryData({ data, manifestVersion: manifestVersion + 1 }));
+  assert.equal(recordedAudioLabel(), "GPT-Transcribe");
+
+  assert.deepEqual(modelIds(), [
+    model,
+    "gpt-transcribe",
+    "gpt-4o-mini-transcribe",
+    "gpt-4o-transcribe",
+    "whisper-1",
+  ]);
   await panel.selectModel(model);
   assert.deepEqual(selected, [model]);
 
   await panel.setProps({ transcriptionContext: "meeting", streamingOnly: true });
-  assert.ok(!modelIds().includes(model));
+  assert.deepEqual(modelIds(), [model, "gpt-4o-mini-transcribe", "gpt-4o-transcribe"]);
+  await panel.selectModel(model);
+  assert.deepEqual(selected, [model, model]);
   await panel.setProps({ transcriptionContext: "upload", streamingOnly: false });
+  assert.equal(modelIds()[0], "gpt-transcribe");
   assert.ok(!modelIds().includes(model));
 });
 

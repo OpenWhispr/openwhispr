@@ -3668,11 +3668,11 @@
         "turbo_q5": "Turbo con un tercio de la descarga"
       },
       "transcription": {
-        "openai_gpt_transcribe": "Transcripción más reciente y precisa",
-        "openai_gpt_live_transcribe": "Transcripción en vivo para dictado",
-        "openai_gpt_4o_mini_transcribe": "Transcripción rápida y precisa",
-        "openai_gpt_4o_transcribe": "Transcripción más precisa",
-        "openai_whisper_1": "Modelo Whisper original",
+        "openai_gpt_transcribe": "Modelo de transcripción de audio grabado más reciente",
+        "openai_gpt_live_transcribe": "Modelo de transcripción en directo más reciente",
+        "openai_gpt_4o_mini_transcribe": "Modelo anterior de transcripción en directo",
+        "openai_gpt_4o_transcribe": "Modelo anterior de transcripción en directo",
+        "openai_whisper_1": "Modelo de transcripción anterior",
         "groq_whisper_large_v3": "Reconocimiento de voz de alta precisión",
         "groq_whisper_large_v3_turbo": "Velocidad 216x en tiempo real",
         "sarvam_v4": "22 idiomas de la India, inglés global y términos del diccionario",

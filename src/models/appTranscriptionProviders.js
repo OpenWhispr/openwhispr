@@ -143,7 +143,7 @@ export function isOpenAiLiveTranscribeModel(modelId) {
   return typeof modelId === "string" && /^gpt-live-transcribe(?:-|$)/.test(modelId);
 }
 
-export function isDictationOnlyTranscriptionModel(providerId, modelId) {
+export function isOpenAiLiveTranscribeSelection(providerId, modelId) {
   return providerId === "openai" && isOpenAiLiveTranscribeModel(modelId);
 }
 
@@ -158,19 +158,39 @@ export function isDictationOnlyTranscriptionModel(providerId, modelId) {
  * @returns {Model[]}
  */
 export function transcriptionModelsForContext(providerId, models, context) {
+  const normalized =
+    providerId === "openai"
+      ? models.map((model) =>
+          model.id === "gpt-transcribe" && model.name === "GPT Transcribe"
+            ? { ...model, name: "GPT-Transcribe" }
+            : model
+        )
+      : models;
+
   if (context === "meeting") {
-    return models.filter(
-      (model) => model.streaming && !isDictationOnlyTranscriptionModel(providerId, model.id)
+    const streaming = normalized.filter((model) => model.streaming);
+    if (providerId !== "openai") return streaming;
+    // Keep the existing fallback for users who have not selected GPT-Live-Transcribe.
+    return streaming.sort(
+      (a, b) =>
+        Number(isOpenAiLiveTranscribeModel(a.id)) - Number(isOpenAiLiveTranscribeModel(b.id))
     );
   }
-  const dictationAndUploadModels = models.filter(
+  const dictationAndUploadModels = normalized.filter(
     (model) => !isNoteRecordingOnlyTranscriptionModel(providerId, model.id)
   );
-  if (context === "dictation")
-    return dictationAndUploadModels.filter(
+  if (context === "dictation") {
+    const dictation = dictationAndUploadModels.filter(
       (model) => !isUploadOnlyTranscriptionModel(providerId, model.id)
     );
+    return providerId === "openai"
+      ? dictation.sort(
+          (a, b) =>
+            Number(isOpenAiLiveTranscribeModel(b.id)) - Number(isOpenAiLiveTranscribeModel(a.id))
+        )
+      : dictation;
+  }
   return dictationAndUploadModels.filter(
-    (model) => !isDictationOnlyTranscriptionModel(providerId, model.id)
+    (model) => !isOpenAiLiveTranscribeSelection(providerId, model.id)
   );
 }

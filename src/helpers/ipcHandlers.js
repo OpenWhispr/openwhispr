@@ -12588,9 +12588,12 @@ class IPCHandlers {
 
     // Labels the socket for field logs and, for system, swaps in the more
     // sensitive threshold (see MEETING_SYSTEM_VAD_THRESHOLD).
-    const withMeetingSourceConnectOpts = (connectOpts, source) => ({
+    const withMeetingSourceConnectOpts = (connectOpts, source, provider) => ({
       ...connectOpts,
       streamLabel: source,
+      ...(provider === "openai-realtime" &&
+        connectOpts.mode === "byok" &&
+        isOpenAiLiveTranscribeModel(connectOpts.model) && { manualMeetingTurns: true }),
       ...(source === "system" ? { vadThreshold: MEETING_SYSTEM_VAD_THRESHOLD } : {}),
     });
 
@@ -12854,7 +12857,7 @@ class IPCHandlers {
                       omitLanguage: secret.omitLanguage,
                     }
                   : { apiKey: secret, token: secret }),
-                ...withMeetingSourceConnectOpts(connectOpts, source),
+                ...withMeetingSourceConnectOpts(connectOpts, source, options.provider),
               })
             )
           );
@@ -13316,7 +13319,7 @@ class IPCHandlers {
                     omitLanguage: secret.omitLanguage,
                   }
                 : { apiKey: secret, token: secret }),
-              ...withMeetingSourceConnectOpts(connectOpts, source),
+              ...withMeetingSourceConnectOpts(connectOpts, source, options.provider),
             })
           )
         );
@@ -14668,7 +14671,8 @@ class IPCHandlers {
       const disconnectPromise = commit ? stream.disconnect() : stream.disconnect({ commit: false });
       const drained = disconnectPromise
         .then((result) => {
-          if (result?.partialTranscript) meetingTranscriptIncomplete = true;
+          if (result?.partialTranscript || result?.finalStatus === "failed")
+            meetingTranscriptIncomplete = true;
         })
         .catch(() => {});
       drainingMeetingStreams.set(stream, drained);

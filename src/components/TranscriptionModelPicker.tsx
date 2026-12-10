@@ -98,6 +98,7 @@ import { isGpuLaunchBlockedByWindows } from "../utils/whisperGpuFailureHint";
 import { pickWhisperGpuBackend } from "../utils/whisperGpuPack";
 import logger from "../utils/logger";
 import { isZoomScribeSingleLanguageModel } from "../helpers/zoomScribeProtocol.js";
+import { isOpenAiLiveTranscribeModel } from "../models/appTranscriptionProviders.js";
 import { isListedModel } from "../models/legacyModels";
 import type { LocalTranscriptionProvider, ParakeetCheckResult } from "../types/electron";
 
@@ -1818,6 +1819,13 @@ export default function TranscriptionModelPicker({
     const allowedModels = currentCloudProvider.models.filter((model) =>
       modelAllowed(displayedCloudProvider, model.id)
     );
+    // Promote GPT-Live in the picker independently of Note Recording's fallback order.
+    if (displayedCloudProvider === "openai") {
+      allowedModels.sort(
+        (a, b) =>
+          Number(isOpenAiLiveTranscribeModel(b.id)) - Number(isOpenAiLiveTranscribeModel(a.id))
+      );
+    }
     const standardZoomModel =
       allowedModels.find(
         (model) => model.id === displayedCloudModel && isZoomScribeSingleLanguageModel(model.id)
