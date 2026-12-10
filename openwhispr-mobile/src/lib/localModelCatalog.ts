@@ -1,24 +1,17 @@
 import registry from '@/config/languageRegistry.json';
 import {
-  COHERE_NANO_LANGUAGES,
   PARAKEET_V3_LANGUAGES,
   localModelKeyForParakeetVersion,
   preferredEngineForLanguages,
   type LocalEngineAvailability,
 } from '@/services/transcription/localEngine';
 
-export type LocalModelKey =
-  | 'openwhispr-ribbon-1'
-  | 'parakeet-v2'
-  | 'parakeet-v3'
-  | 'cohere-transcribe-2.0-nano'
-  | 'whisper-base';
+export type LocalModelKey = 'openwhispr-ribbon-1' | 'parakeet-v2' | 'parakeet-v3' | 'whisper-base';
 
 export const LOCAL_MODEL_TITLES: Record<LocalModelKey, string> = {
   'openwhispr-ribbon-1': 'OpenWhispr Ribbon 1',
   'parakeet-v2': 'Parakeet v2',
   'parakeet-v3': 'Parakeet v3',
-  'cohere-transcribe-2.0-nano': 'Cohere Transcribe 2 Nano',
   'whisper-base': 'Whisper base',
 };
 
@@ -36,7 +29,6 @@ export function localModelLanguages(model: LocalModelKey): ModelLanguage[] {
       if (model === 'whisper-base') return !!whisper;
       const base = code.split('-')[0];
       if (model === 'parakeet-v2') return base === 'en';
-      if (model === 'cohere-transcribe-2.0-nano') return COHERE_NANO_LANGUAGES.has(base);
       return PARAKEET_V3_LANGUAGES.has(base);
     })
     .map(({ code, label, flag }) => ({ code, label, flag }))
@@ -59,20 +51,18 @@ export function isLocalModelKey(value: unknown): value is LocalModelKey {
 
 /**
  * Nominal on-disk sizes shown before download and used for pre-download free-space checks.
- * Ribbon 1 CoreML unpacked size is ~635 MB (556 MB zip); Cohere Transcribe 2 Nano is ~482 MB
- * unpacked (285 MB packed download).
+ * Ribbon 1 CoreML unpacked size is ~635 MB (556 MB zip).
  */
 export const LOCAL_MODEL_SIZE_BYTES: Record<LocalModelKey, number> = {
   'openwhispr-ribbon-1': 635_483_233,
   'parakeet-v2': 443 * 1024 * 1024,
   'parakeet-v3': 461 * 1024 * 1024,
-  'cohere-transcribe-2.0-nano': 481_566_885,
   'whisper-base': 142 * 1024 * 1024,
 };
 
 export interface LocalModelCatalogEntry {
   key: LocalModelKey;
-  engineName: 'OpenWhispr' | 'Parakeet' | 'Cohere' | 'Whisper';
+  engineName: 'OpenWhispr' | 'Parakeet' | 'Whisper';
   title: string;
   description: string;
   languagesNote: string;
@@ -84,23 +74,19 @@ export interface LocalModelCatalogEntry {
 /** The model the user's language selection should download (drives onboarding + recommendations). */
 export function recommendedModelKey(
   languages: readonly string[],
-  availability?: Pick<LocalEngineAvailability, 'parakeetSupported' | 'cohereSupported'>,
+  availability?: Pick<LocalEngineAvailability, 'parakeetSupported'>,
 ): LocalModelKey {
   const preferred = preferredEngineForLanguages(languages);
   if (preferred.engine === 'parakeet') {
     if (availability && !availability.parakeetSupported) return 'whisper-base';
     return localModelKeyForParakeetVersion(preferred.version);
   }
-  if (preferred.engine === 'cohere') {
-    if (availability && !availability.cohereSupported) return 'whisper-base';
-    return 'cohere-transcribe-2.0-nano';
-  }
   return 'whisper-base';
 }
 
 /**
  * Display rows for the transcription-models screen: all installable engines with the one the
- * user's language selection routes to marked recommended (and listed first). Native CoreML/ONNX
+ * user's language selection routes to marked recommended (and listed first). Ribbon 1 and Parakeet
  * rows are omitted where their native module isn't linked (Android, Expo Go).
  */
 export function getLocalModelCatalog(
@@ -120,17 +106,6 @@ export function getLocalModelCatalog(
       sizeBytes: LOCAL_MODEL_SIZE_BYTES['openwhispr-ribbon-1'],
       recommended: recommended === 'openwhispr-ribbon-1',
       downloaded: !!availability.ribbon1Downloaded,
-    },
-    {
-      key: 'cohere-transcribe-2.0-nano',
-      engineName: 'Cohere',
-      title: LOCAL_MODEL_TITLES['cohere-transcribe-2.0-nano'],
-      description:
-        'Compact multilingual speech model with automatic language detection for CJK, Arabic, Vietnamese, and European languages.',
-      languagesNote: '14 languages incl. auto-detect',
-      sizeBytes: LOCAL_MODEL_SIZE_BYTES['cohere-transcribe-2.0-nano'],
-      recommended: recommended === 'cohere-transcribe-2.0-nano',
-      downloaded: !!availability.cohereNanoDownloaded,
     },
     {
       key: 'parakeet-v2',
@@ -167,9 +142,6 @@ export function getLocalModelCatalog(
   const visible = entries.filter((entry) => {
     if (entry.engineName === 'OpenWhispr' || entry.engineName === 'Parakeet') {
       return availability.parakeetSupported;
-    }
-    if (entry.engineName === 'Cohere') {
-      return !!availability.cohereSupported;
     }
     return true;
   });

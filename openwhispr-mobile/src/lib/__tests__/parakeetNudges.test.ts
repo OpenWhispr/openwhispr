@@ -103,42 +103,6 @@ describe('getParakeetNudge', () => {
     ).toBeNull();
   });
 
-  it('reports a missing model, whatever was dismissed, when Ribbon 1 is installed and the user switches to CJK/Arabic/Vietnamese without Whisper', () => {
-    for (const code of ['ja', 'zh', 'ko', 'ar', 'vi']) {
-      expect(
-        getParakeetNudge(
-          input({
-            languages: [code],
-            availability: availability({
-              ribbon1Downloaded: true,
-              cohereSupported: true,
-              cohereNanoDownloaded: false,
-              whisperDownloaded: false,
-            }),
-            config: { parakeetUpgradeNudgeDismissedAt: '2026-01-01' },
-          }),
-        ),
-      ).toEqual({ kind: 'missing-model', suggestedLanguageCode: code });
-    }
-  });
-
-  it('honors dismissal for Cohere when Whisper already covers the selected language', () => {
-    expect(
-      getParakeetNudge(
-        input({
-          languages: ['ja'],
-          availability: availability({
-            ribbon1Downloaded: true,
-            cohereSupported: true,
-            cohereNanoDownloaded: false,
-            whisperDownloaded: true,
-          }),
-          config: { parakeetUpgradeNudgeDismissedAt: '2026-01-01' },
-        }),
-      ),
-    ).toBeNull();
-  });
-
   it('reports a missing model when only Parakeet v2 is installed and the user switches to German without Whisper', () => {
     expect(
       getParakeetNudge(
@@ -158,10 +122,9 @@ describe('getParakeetNudge', () => {
     expect(
       getParakeetNudge(
         input({
-          languages: ['en', 'ja'],
+          languages: ['en', 'de'],
           availability: availability({
-            ribbon1Downloaded: true,
-            cohereSupported: true,
+            parakeetV2Downloaded: true,
             whisperDownloaded: false,
           }),
         }),

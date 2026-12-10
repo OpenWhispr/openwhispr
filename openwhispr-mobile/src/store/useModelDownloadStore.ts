@@ -2,7 +2,6 @@ import { Platform } from 'react-native';
 import { create } from 'zustand';
 import * as FileSystem from 'expo-file-system/legacy';
 import { LocalParakeetService } from '../services/transcription/LocalParakeetService';
-import { LocalCohereService } from '../services/transcription/LocalCohereService';
 import { LocalCleanupModelService } from '../services/reasoning/LocalCleanupModelService';
 import type { ParakeetVersion } from '../../modules/parakeet-asr/src';
 import { LOCAL_MODEL_SIZE_BYTES, type LocalModelKey } from '../lib/localModelCatalog';
@@ -24,8 +23,8 @@ export type { LocalModelKey } from '../lib/localModelCatalog';
 export type { LocalCleanupModelKey } from '../lib/localCleanupCatalog';
 export type DownloadableModelKey = LocalModelKey | LocalCleanupModelKey;
 
-// 'preparing' = post-download native load (CoreML ANE compile for Ribbon 1 / Parakeet, or ONNX
-// session warm-up for Cohere). Part of the download flow so a dictation tap never pays that wait.
+// 'preparing' = post-download native load (CoreML ANE compile for Ribbon 1 / Parakeet). Part of
+// the download flow so a dictation tap never pays that wait.
 export type ModelDownloadStatus = 'idle' | 'downloading' | 'preparing' | 'completed' | 'error';
 
 export interface ModelDownloadEntry {
@@ -53,7 +52,6 @@ const idleDownloads = (): Record<DownloadableModelKey, ModelDownloadEntry> => ({
   'openwhispr-ribbon-1': idleEntry(),
   'parakeet-v2': idleEntry(),
   'parakeet-v3': idleEntry(),
-  'cohere-transcribe-2.0-nano': idleEntry(),
   'whisper-base': idleEntry(),
   'openwhispr-text-edit-0.8b-v1-q8_0': idleEntry(),
   'openwhispr-text-edit-2b-v1-q4_k_m': idleEntry(),
@@ -65,10 +63,6 @@ const idleDownloads = (): Record<DownloadableModelKey, ModelDownloadEntry> => ({
 const FREE_SPACE_HEADROOM = 0.2;
 // Ribbon 1 stages archive.zip before streaming extraction into its unpacked CoreML folder.
 export const RIBBON_1_ZIP_BYTES = 556_001_729;
-// Cohere's packed download. A packed file stays in staging until its unpacked copy is verified, so
-// the peak is the files restored so far plus one packed file and its unpacked copy. Which file is
-// the largest is only known from the manifest, so the whole packed download bounds it.
-const COHERE_PACKED_BYTES = 285_000_000;
 
 function requiredFreeBytes(
   key: DownloadableModelKey,
@@ -77,9 +71,6 @@ function requiredFreeBytes(
 ): number {
   if (key === 'openwhispr-ribbon-1') {
     return Math.max(RIBBON_1_ZIP_BYTES - stagedBytes, 0) + nominalBytes * (1 + FREE_SPACE_HEADROOM);
-  }
-  if (key === 'cohere-transcribe-2.0-nano') {
-    return Math.max(nominalBytes + COHERE_PACKED_BYTES - stagedBytes, 0);
   }
   // Files a previous attempt already staged are reused, so they aren't needed a second time.
   // Demanding the full model size again would lock a phone with, say, 600 MB free out of ever
@@ -96,7 +87,6 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
     'openwhispr-ribbon-1': 0,
     'parakeet-v2': 0,
     'parakeet-v3': 0,
-    'cohere-transcribe-2.0-nano': 0,
     'whisper-base': 0,
     'openwhispr-text-edit-0.8b-v1-q8_0': 0,
     'openwhispr-text-edit-2b-v1-q4_k_m': 0,
@@ -135,12 +125,7 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
         [key]: { status: 'completed', progress: 1, error: undefined },
       },
     }));
-    if (
-      key === 'openwhispr-ribbon-1' ||
-      key === 'parakeet-v2' ||
-      key === 'parakeet-v3' ||
-      key === 'cohere-transcribe-2.0-nano'
-    ) {
+    if (key === 'openwhispr-ribbon-1' || key === 'parakeet-v2' || key === 'parakeet-v3') {
       // A completed fast local speech download answers the "faster model available" nudge. The
       // nudge honours the dismissal only while an installed model covers the user's languages.
       useConfigStore
@@ -235,39 +220,6 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
     }
   };
 
-  const downloadCohere = async (requestId: number): Promise<void> => {
-    const key: LocalModelKey = 'cohere-transcribe-2.0-nano';
-    if (!LocalCohereService.isAvailable()) {
-      patchEntry(
-        key,
-        {
-          status: 'error',
-          error:
-            'Cohere Transcribe 2 Nano needs a native iOS build. Run the app with `npx expo run:ios`.',
-        },
-        requestId,
-      );
-      return;
-    }
-    patchEntry(key, { status: 'downloading', progress: 0, error: undefined }, requestId);
-    try {
-      const nominalBytes = LOCAL_MODEL_SIZE_BYTES[key];
-      const stagedBytes = await LocalCohereService.stagedDownloadBytes().catch(() => 0);
-      if (!(await checkFreeSpace(key, nominalBytes, stagedBytes, requestId))) return;
-
-      await LocalCohereService.downloadModel((progress) =>
-        patchEntry(key, { progress }, requestId),
-      );
-      if (!isCurrentRequest(key, requestId)) return;
-      patchEntry(key, { status: 'preparing', progress: 1 }, requestId);
-      await LocalCohereService.prepare();
-      if (!isCurrentRequest(key, requestId)) return;
-      markCompleted(key, requestId);
-    } catch (error) {
-      patchEntry(key, { status: 'error', error: (error as Error).message }, requestId);
-    }
-  };
-
   const downloadCleanup = async (key: LocalCleanupModelKey, requestId: number): Promise<void> => {
     if (!LocalCleanupModelService.isAvailable()) {
       patchEntry(
@@ -318,10 +270,6 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
         await downloadWhisper(key, requestId);
         return;
       }
-      if (key === 'cohere-transcribe-2.0-nano') {
-        await downloadCohere(requestId);
-        return;
-      }
       const version = parakeetVersionForLocalModelKey(key);
       if (version) {
         await downloadParakeet(key, version, requestId);
@@ -343,13 +291,6 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
             await LocalCleanupModelService.cancelModelDownload(key);
           } else if (key === 'whisper-base') {
             await getLocalWhisperService().cancelModelDownload('base');
-          } else if (key === 'cohere-transcribe-2.0-nano') {
-            await LocalCohereService.cancelModelDownload();
-            // The transfer already completed and preparation started: remove the downloaded
-            // model as well, since choosing "Don't use Private" should reclaim that storage.
-            if (status === 'preparing') {
-              await LocalCohereService.deleteModel();
-            }
           } else {
             const version = parakeetVersionForLocalModelKey(key);
             if (version) {

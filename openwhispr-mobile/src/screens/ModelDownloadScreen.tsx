@@ -4,7 +4,6 @@ import { Text } from '@/components/ui/Text';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { LocalWhisperService } from '@/services/transcription/LocalWhisperService';
 import { LocalParakeetService } from '@/services/transcription/LocalParakeetService';
-import { LocalCohereService } from '@/services/transcription/LocalCohereService';
 import { LocalTranscriptionService } from '@/services/transcription/LocalTranscriptionService';
 import {
   getDeviceTotalMemoryBytes,
@@ -50,7 +49,6 @@ function partialDownloadMessage(key: DownloadableModelKey, staged: number): stri
   const reused =
     key === 'parakeet-v2' ||
     key === 'parakeet-v3' ||
-    key === 'cohere-transcribe-2.0-nano' ||
     (key === 'openwhispr-ribbon-1' && staged >= RIBBON_1_ZIP_BYTES);
   return reused
     ? `${formatBytes(staged)} saved from an earlier attempt will be reused.`
@@ -72,7 +70,7 @@ const INTROS: Record<ModelDownloadKind | 'all', string> = {
 
 const SPEECH_HELP =
   Platform.OS === 'ios'
-    ? 'One speech model is enough — Local Mode picks the right engine from your dictation language. OpenWhispr Ribbon 1 is the fastest and most accurate CoreML model for English and 24 European languages. Cohere Transcribe 2 Nano covers Chinese, Japanese, Korean, Arabic, Vietnamese, and 9 European languages. Whisper base covers everything else.'
+    ? 'One speech model is enough — Local Mode picks the right engine from your dictation language. OpenWhispr Ribbon 1 is the fastest and most accurate CoreML model for English and 24 European languages. Whisper base covers everything else.'
     : 'Whisper base runs offline speech recognition across ~99 languages.';
 const CLEANUP_HELP =
   'One OpenWhispr Text Edit model is enough. The recommended one suits this device’s memory; 0.8B is the fastest and 4B the most accurate.';
@@ -217,16 +215,14 @@ export default function ModelDownloadScreen() {
       LocalParakeetService.stagedDownloadBytes('ribbon-1'),
       LocalParakeetService.stagedDownloadBytes('v2'),
       LocalParakeetService.stagedDownloadBytes('v3'),
-      LocalCohereService.stagedDownloadBytes(),
       ...LOCAL_CLEANUP_MODEL_KEYS.map((key) => LocalCleanupModelService.stagedDownloadBytes(key)),
     ])
-      .then(([ribbon1, v2, v3, cohere, ...cleanupStaged]) => {
+      .then(([ribbon1, v2, v3, ...cleanupStaged]) => {
         if (stale) return;
         const next: Partial<Record<DownloadableModelKey, number>> = {
           'openwhispr-ribbon-1': ribbon1,
           'parakeet-v2': v2,
           'parakeet-v3': v3,
-          'cohere-transcribe-2.0-nano': cohere,
         };
         LOCAL_CLEANUP_MODEL_KEYS.forEach((key, index) => {
           next[key] = cleanupStaged[index] ?? 0;
@@ -301,8 +297,6 @@ export default function ModelDownloadScreen() {
               await LocalCleanupModelService.deleteModel(row.key);
             } else if (row.key === 'whisper-base') {
               await LocalWhisperService.deleteModel('base');
-            } else if (row.key === 'cohere-transcribe-2.0-nano') {
-              await LocalCohereService.deleteModel();
             } else {
               const version = parakeetVersionForLocalModelKey(row.key);
               if (version) await LocalParakeetService.deleteModel(version);

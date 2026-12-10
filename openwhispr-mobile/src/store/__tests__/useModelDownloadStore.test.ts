@@ -15,16 +15,6 @@ jest.mock('@/services/transcription/LocalParakeetService', () => ({
     stagedDownloadBytes: jest.fn(async () => 0),
   },
 }));
-jest.mock('@/services/transcription/LocalCohereService', () => ({
-  LocalCohereService: {
-    isAvailable: jest.fn(() => true),
-    downloadModel: jest.fn(async () => undefined),
-    cancelModelDownload: jest.fn(async () => undefined),
-    deleteModel: jest.fn(async () => undefined),
-    prepare: jest.fn(async () => undefined),
-    stagedDownloadBytes: jest.fn(async () => 0),
-  },
-}));
 jest.mock('@/services/reasoning/LocalCleanupModelService', () => ({
   LocalCleanupModelService: {
     isAvailable: jest.fn(() => true),
@@ -44,13 +34,11 @@ import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { LocalWhisperService } from '@/services/transcription/LocalWhisperService';
 import { LocalParakeetService } from '@/services/transcription/LocalParakeetService';
-import { LocalCohereService } from '@/services/transcription/LocalCohereService';
 import { LocalCleanupModelService } from '@/services/reasoning/LocalCleanupModelService';
 import { useModelDownloadStore } from '../useModelDownloadStore';
 
 const mockWhisper = LocalWhisperService as jest.Mocked<typeof LocalWhisperService>;
 const mockParakeet = LocalParakeetService as jest.Mocked<typeof LocalParakeetService>;
-const mockCohere = LocalCohereService as jest.Mocked<typeof LocalCohereService>;
 const mockCleanup = LocalCleanupModelService as jest.Mocked<typeof LocalCleanupModelService>;
 const mockGetFreeDiskStorage = FileSystem.getFreeDiskStorageAsync as jest.MockedFunction<
   typeof FileSystem.getFreeDiskStorageAsync
@@ -76,16 +64,11 @@ describe('useModelDownloadStore', () => {
     mockParakeet.downloadModel.mockResolvedValue(undefined);
     mockParakeet.cancelModelDownload.mockResolvedValue(undefined);
     mockParakeet.prepare.mockResolvedValue(undefined);
-    mockCohere.isAvailable.mockReturnValue(true);
-    mockCohere.downloadModel.mockResolvedValue(undefined);
-    mockCohere.cancelModelDownload.mockResolvedValue(undefined);
-    mockCohere.prepare.mockResolvedValue(undefined);
     mockCleanup.isAvailable.mockReturnValue(true);
     mockCleanup.downloadModel.mockResolvedValue(undefined);
     mockCleanup.cancelModelDownload.mockResolvedValue(undefined);
     mockGetFreeDiskStorage.mockResolvedValue(64 * 1024 * 1024 * 1024);
     mockParakeet.stagedDownloadBytes.mockResolvedValue(0);
-    mockCohere.stagedDownloadBytes.mockResolvedValue(0);
     mockCleanup.stagedDownloadBytes.mockResolvedValue(0);
   });
 
@@ -294,24 +277,6 @@ describe('useModelDownloadStore', () => {
     expect(mockParakeet.prepare).not.toHaveBeenCalled();
   });
 
-  it('does not run prepare when Cohere is cancelled right as download finishes', async () => {
-    let resolveDownload: (() => void) | undefined;
-    mockCohere.downloadModel.mockImplementation(
-      () => new Promise<void>((resolve) => (resolveDownload = resolve)),
-    );
-
-    const start = useModelDownloadStore.getState().startDownload('cohere-transcribe-2.0-nano');
-    await untilCalled(mockCohere.downloadModel);
-    await useModelDownloadStore.getState().cancelDownload('cohere-transcribe-2.0-nano');
-
-    resolveDownload?.();
-    await start;
-    expect(mockCohere.prepare).not.toHaveBeenCalled();
-    expect(useModelDownloadStore.getState().downloads['cohere-transcribe-2.0-nano'].status).toBe(
-      'idle',
-    );
-  });
-
   it('requires peak zip + unpacked space for Ribbon 1, and extraction space even when zip is staged', async () => {
     // 1 GB free is not enough from scratch (~1.32 GB peak needed for zip + extracted CoreML bundle).
     mockParakeet.stagedDownloadBytes.mockResolvedValue(0);
@@ -333,35 +298,6 @@ describe('useModelDownloadStore', () => {
     mockGetFreeDiskStorage.mockResolvedValue(900_000_000);
     await useModelDownloadStore.getState().startDownload('openwhispr-ribbon-1');
     expect(mockParakeet.downloadModel).toHaveBeenCalledWith('ribbon-1', expect.any(Function));
-  });
-
-  it('requires room for a packed Cohere file beside the unpacked model', async () => {
-    const cohere = 'cohere-transcribe-2.0-nano';
-    // The encoder unpacks with every other file already restored: about 703 MB in staging.
-    mockCohere.stagedDownloadBytes.mockResolvedValue(0);
-    mockGetFreeDiskStorage.mockResolvedValue(700_000_000);
-    await useModelDownloadStore.getState().startDownload(cohere);
-    expect(useModelDownloadStore.getState().downloads[cohere].status).toBe('error');
-    expect(mockCohere.downloadModel).not.toHaveBeenCalled();
-
-    // A resume holding 334 MB still unpacks the encoder next to its packed file (~369 MB more).
-    useModelDownloadStore.getState().reset(cohere);
-    mockCohere.stagedDownloadBytes.mockResolvedValue(334_000_000);
-    mockGetFreeDiskStorage.mockResolvedValue(350_000_000);
-    await useModelDownloadStore.getState().startDownload(cohere);
-    expect(useModelDownloadStore.getState().downloads[cohere].status).toBe('error');
-    expect(mockCohere.downloadModel).not.toHaveBeenCalled();
-
-    useModelDownloadStore.getState().reset(cohere);
-    mockGetFreeDiskStorage.mockResolvedValue(450_000_000);
-    await useModelDownloadStore.getState().startDownload(cohere);
-    expect(mockCohere.downloadModel).toHaveBeenCalledTimes(1);
-
-    useModelDownloadStore.getState().reset(cohere);
-    mockCohere.stagedDownloadBytes.mockResolvedValue(0);
-    mockGetFreeDiskStorage.mockResolvedValue(800_000_000);
-    await useModelDownloadStore.getState().startDownload(cohere);
-    expect(mockCohere.downloadModel).toHaveBeenCalledTimes(2);
   });
 
   it('frees the row at once when cancelled while preparing, and queues one cleanup', async () => {

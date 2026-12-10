@@ -48,9 +48,7 @@ const mockNotesState = {
   isDiarizerAvailable: jest.fn(async () => true),
   isDiarizerModelReady: jest.fn(async () => true),
   isLocalAsrModelReady: jest.fn(async () => true),
-  missingMeetingAsrModel: jest.fn(
-    async (): Promise<{ model: 'whisper-base'; onlyTimestampsMissing: boolean } | null> => null,
-  ),
+  missingMeetingAsrModel: jest.fn(async (): Promise<'openwhispr-ribbon-1' | null> => null),
   downloadDiarizerModel: jest.fn(async () => undefined),
   getNoteById: jest.fn((_id: number): Record<string, unknown> | null => null),
 };
@@ -505,13 +503,10 @@ describe('MeetingRecordScreen', () => {
     });
   });
 
-  it('names the model to download when the installed one cannot time words', async () => {
+  it('names the speech model a meeting needs downloaded', async () => {
     const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     mockNotesState.isLocalAsrModelReady.mockResolvedValueOnce(false);
-    mockNotesState.missingMeetingAsrModel.mockResolvedValueOnce({
-      model: 'whisper-base',
-      onlyTimestampsMissing: true,
-    });
+    mockNotesState.missingMeetingAsrModel.mockResolvedValueOnce('openwhispr-ribbon-1');
     render(<MeetingRecordScreen />);
 
     fireEvent.press(screen.getByTestId('speaker-count-submit'));
@@ -523,7 +518,7 @@ describe('MeetingRecordScreen', () => {
 
     expect(alertSpy).toHaveBeenCalledWith(
       'Speech model needed',
-      expect.stringMatching(/times each word.*Download Whisper base in Settings/),
+      expect.stringMatching(/^Download OpenWhispr Ribbon 1 in Settings/),
       expect.any(Array),
     );
     expect(mockSession.startLocal).not.toHaveBeenCalled();

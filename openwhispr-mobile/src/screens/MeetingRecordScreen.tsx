@@ -339,12 +339,10 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
     if (!(await isLocalAsrModelReady())) {
       const missing = await missingMeetingAsrModel();
       if (!mountedRef.current) return;
-      const title = missing ? LOCAL_MODEL_TITLES[missing.model] : 'a local speech model';
+      const title = missing ? LOCAL_MODEL_TITLES[missing] : 'a local speech model';
       Alert.alert(
         'Speech model needed',
-        missing?.onlyTimestampsMissing
-          ? `Meetings need a speech model that times each word, which your downloaded model doesn't. Download ${title} in Settings → AI Models → Dictation → Manage downloads, then try again.`
-          : `Download ${title} in Settings → AI Models → Dictation → Manage downloads, then try again.`,
+        `Download ${title} in Settings → AI Models → Dictation → Manage downloads, then try again.`,
         [
           { text: 'Not now', style: 'cancel' },
           { text: 'Download', onPress: () => router.push(modelDownloadHref('speech')) },

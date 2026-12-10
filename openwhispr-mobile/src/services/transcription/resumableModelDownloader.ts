@@ -2,8 +2,8 @@ import { AppState } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 
 /**
- * Shared background-session resumable file transfer primitive used by Parakeet/Ribbon 1,
- * Cohere Transcribe 2 Nano, and OpenWhispr Text Edit GGUF downloaders.
+ * Shared background-session resumable file transfer primitive used by the Parakeet/Ribbon 1 and
+ * OpenWhispr Text Edit GGUF downloaders.
  */
 
 /**

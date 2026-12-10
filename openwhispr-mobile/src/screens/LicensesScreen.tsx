@@ -28,13 +28,6 @@ const ENTRIES: LicenseEntry[] = [
     url: 'https://huggingface.co/OpenWhispr',
   },
   {
-    name: 'Cohere Transcribe 2 Nano',
-    license: 'Apache-2.0',
-    copyright: '© Cohere Labs',
-    note: 'On-device 14-language speech recognition model for CJK, Arabic, Vietnamese, and European languages.',
-    url: 'https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano',
-  },
-  {
     name: 'NVIDIA Parakeet TDT 0.6b (v2, v3)',
     license: 'CC-BY-4.0',
     copyright: '© NVIDIA Corporation',
@@ -68,13 +61,6 @@ const ENTRIES: LicenseEntry[] = [
     copyright: '© FluidInference',
     note: 'On-device ASR and speaker-diarization runtime.',
     url: 'https://github.com/FluidInference/FluidAudio',
-  },
-  {
-    name: 'ONNX Runtime',
-    license: 'MIT',
-    copyright: '© Microsoft Corporation',
-    note: 'On-device inference runtime for Cohere Transcribe 2 Nano.',
-    url: 'https://github.com/microsoft/onnxruntime',
   },
   {
     name: 'llama.cpp / llama.rn',

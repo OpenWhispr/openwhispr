@@ -36,19 +36,12 @@ function hasCoveringLocalModel(
   availability: LocalEngineAvailability,
 ): boolean {
   if (availability.whisperDownloaded) return true;
-  if (
+  return (
     availability.parakeetSupported &&
     ((!!availability.ribbon1Downloaded &&
       localModelCoversLanguages('openwhispr-ribbon-1', languages)) ||
       (availability.parakeetV3Downloaded && localModelCoversLanguages('parakeet-v3', languages)) ||
       (availability.parakeetV2Downloaded && localModelCoversLanguages('parakeet-v2', languages)))
-  ) {
-    return true;
-  }
-  return (
-    !!availability.cohereSupported &&
-    !!availability.cohereNanoDownloaded &&
-    localModelCoversLanguages('cohere-transcribe-2.0-nano', languages)
   );
 }
 
@@ -75,17 +68,14 @@ function modelNudge(
  */
 export function getParakeetNudge(input: ParakeetNudgeInput): ParakeetNudge | null {
   const { activeMode, languages, deviceLanguages, availability, config } = input;
-  if (
-    activeMode !== 'private' ||
-    (!availability.parakeetSupported && !availability.cohereSupported)
-  ) {
+  if (activeMode !== 'private' || !availability.parakeetSupported) {
     return null;
   }
 
   const preferred = preferredEngineForLanguages(languages);
   const covered = hasCoveringLocalModel(languages, availability);
 
-  if (preferred.engine === 'parakeet' && availability.parakeetSupported) {
+  if (preferred.engine === 'parakeet') {
     // Any installed CoreML TDT model covering the languages satisfies the faster-model nudge.
     const downloaded =
       preferred.version === 'ribbon-1'
@@ -99,22 +89,16 @@ export function getParakeetNudge(input: ParakeetNudgeInput): ParakeetNudge | nul
     return modelNudge(languages, covered, config);
   }
 
-  if (preferred.engine === 'cohere' && availability.cohereSupported) {
-    if (availability.cohereNanoDownloaded) return null;
-    return modelNudge(languages, covered, config);
-  }
-
-  // Selection routes to Whisper ('auto' or a set neither Ribbon/Parakeet nor Cohere covers).
-  // Suggest picking a language when the device's own languages would qualify.
+  // Selection routes to Whisper ('auto' or a set Ribbon/Parakeet can't cover). Suggest picking a
+  // language when the device's own languages would qualify.
   if (config.parakeetAutoLanguageNudgeDismissedAt) {
     return null;
   }
   const devicePreferred = preferredEngineForLanguages(deviceLanguages);
-  const qualifies =
-    (devicePreferred.engine === 'parakeet' && availability.parakeetSupported) ||
-    (devicePreferred.engine === 'cohere' && availability.cohereSupported);
   return {
     kind: 'pick-language',
-    ...(qualifies ? { suggestedLanguageCode: deviceLanguages[0]?.split('-')[0] } : {}),
+    ...(devicePreferred.engine === 'parakeet'
+      ? { suggestedLanguageCode: deviceLanguages[0]?.split('-')[0] }
+      : {}),
   };
 }
