@@ -191,6 +191,13 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
         defaults[0].resolve("F12");
       });
       assert.equal(container.querySelectorAll("[data-hotkey]").length, 4);
+      const escapeToggle = container.querySelector(
+        '[role="switch"][aria-label="settingsPage.general.hotkey.cancelWithEscape"]'
+      );
+      assert.equal(escapeToggle?.getAttribute("aria-checked"), "true");
+      await React.act(async () => escapeToggle.click());
+      assert.equal(observed.store.getState().escapeCancelsDictation, false);
+      assert.equal(escapeToggle.getAttribute("aria-checked"), "false");
       await update({ customDictionary: ["another word"], whisperVadThreshold: 0.8 });
       await update({ voiceAgentKey: "F9" });
       assert.equal(hotkey("voiceAgentHotkey").value, "F9");

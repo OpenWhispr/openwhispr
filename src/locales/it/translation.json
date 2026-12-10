@@ -2041,6 +2041,8 @@
       },
       "hotkey": {
         "activationMode": "Modalità di attivazione",
+        "cancelWithEscape": "Abilita Esc per annullare",
+        "cancelWithEscapeDescription": "Premi Esc per annullare una dettatura in corso",
         "gnomeHoldReleaseHint": "Se la registrazione non si ferma quando rilasci i tasti, rilascia prima {{key}}.",
         "gnomeHoldSetupTitle": "La registrazione può fermarsi qualunque sia l'ordine dei tasti",
         "gnomeHoldSetupDescription": "Con l'accesso ai dispositivi di input della tastiera, la registrazione si ferma qualunque tasto rilasci per primo.",

@@ -172,7 +172,7 @@ async function mountHook(t, route = MANAGED_HOSTED_STT, options) {
   });
   const { useAudioRecording } = await vite.ssrLoadModule("/hooks/useAudioRecording.js");
 
-  const hook = {};
+  const hook = { setEscapeCancelsDictation: useSettingsStore.getState().setEscapeCancelsDictation };
   function Harness() {
     // A stable identity: the hook rebuilds its AudioManager when the toast changes.
     const [toast, setToast] = React.useState(() => () => {});
@@ -223,6 +223,25 @@ for (const [name, route] of [
       await started;
     });
     assert.deepEqual(globalThis.__startEvents, STARTED, "must act once");
+  });
+}
+
+for (const [name, route] of [
+  ["streaming recording", MANAGED_ORUKEET],
+  ["batch recording", { streaming: false, provider: "deepgram", mode: "openwhispr" }],
+]) {
+  test(`${name} does not register Escape when cancellation is disabled`, async (t) => {
+    const hook = await mountHook(t, route);
+    hook.setEscapeCancelsDictation(false);
+    globalThis.__startOnStart = (manager) => {
+      manager.report({ ...RECORDING, isStreaming: route.streaming });
+      manager.finishStart(true);
+    };
+
+    await React.act(async () => {
+      assert.equal(await hook.api.startRecording(), true);
+    });
+    assert.deepEqual(globalThis.__startEvents, ["pause", "start"]);
   });
 }
 

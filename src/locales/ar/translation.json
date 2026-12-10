@@ -5925,6 +5925,8 @@
       },
       "hotkey": {
         "activationMode": "وضع التنشيط",
+        "cancelWithEscape": "تفعيل الإلغاء باستخدام Escape",
+        "cancelWithEscapeDescription": "اضغط على Escape لإلغاء الإملاء الجاري",
         "gnomeHoldReleaseHint": "إذا لم يتوقف التسجيل عند تحرير المفاتيح، فحرّر {{key}} قبل المفاتيح الأخرى.",
         "gnomeHoldSetupTitle": "يمكن أن يتوقف التسجيل أيًّا كان ترتيب تحرير المفاتيح",
         "gnomeHoldSetupDescription": "مع الوصول إلى أجهزة إدخال لوحة المفاتيح، يتوقف التسجيل أيًّا كان المفتاح الذي تحرّره أولًا.",

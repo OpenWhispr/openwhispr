@@ -2819,6 +2819,8 @@
       },
       "hotkey": {
         "activationMode": "Mode d'activation",
+        "cancelWithEscape": "Activer Échap pour annuler",
+        "cancelWithEscapeDescription": "Appuyez sur Échap pour annuler une dictée en cours",
         "gnomeHoldReleaseHint": "Si l'enregistrement ne s'arrête pas quand vous relâchez les touches, relâchez d'abord {{key}}.",
         "gnomeHoldSetupTitle": "L'enregistrement peut s'arrêter quel que soit l'ordre des touches",
         "gnomeHoldSetupDescription": "Avec l'accès aux périphériques de saisie clavier, l'enregistrement s'arrête quelle que soit la touche relâchée en premier.",

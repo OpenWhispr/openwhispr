@@ -2005,6 +2005,8 @@
       },
       "hotkey": {
         "activationMode": "Modo de ativação",
+        "cancelWithEscape": "Ativar Escape para cancelar",
+        "cancelWithEscapeDescription": "Pressione Escape para cancelar um ditado ativo",
         "gnomeHoldReleaseHint": "Se a gravação não parar ao soltar as teclas, solte {{key}} primeiro.",
         "gnomeHoldSetupTitle": "A gravação pode parar independentemente da ordem das teclas",
         "gnomeHoldSetupDescription": "Com acesso aos dispositivos de entrada do teclado, a gravação é interrompida, seja qual for a tecla que você soltar primeiro.",

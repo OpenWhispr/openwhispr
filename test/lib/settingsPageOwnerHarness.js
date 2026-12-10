@@ -41,6 +41,8 @@ const SPEECH_MOCKS = {
       isSignedIn: true, customDictionary: [], meetingDetectionIgnoredApps: [], activationMode: "tap",
       dictationKey: "F8", meetingKey: "F7", voiceAgentKey: "F6", translationKey: "F5",
       meetingHotkeyLayoutMode: "side-panel",
+      escapeCancelsDictation: true,
+      setEscapeCancelsDictation: value => set({ escapeCancelsDictation: value }),
       meetingMicChannel: 0,
       setMeetingMicChannel: value => set({ meetingMicChannel: value }),
       setActivationMode: value => set({activationMode: value}),

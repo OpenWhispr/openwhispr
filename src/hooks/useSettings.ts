@@ -80,6 +80,7 @@ export interface HotkeySettings {
   voiceAgentKey: string;
   meetingHotkeyLayoutMode: "side-panel" | "full-width";
   activationMode: "tap" | "push";
+  escapeCancelsDictation: boolean;
 }
 
 export interface OnboardingSettings {

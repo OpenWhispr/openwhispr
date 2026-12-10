@@ -2041,6 +2041,8 @@
       },
       "hotkey": {
         "activationMode": "激活模式",
+        "cancelWithEscape": "启用 Escape 取消",
+        "cancelWithEscapeDescription": "按 Escape 取消正在进行的听写",
         "gnomeHoldReleaseHint": "如果松开按键后录音没有停止，请先松开 {{key}}，再松开其他键。",
         "gnomeHoldSetupTitle": "无论按什么顺序松开按键都能停止录音",
         "gnomeHoldSetupDescription": "获得键盘输入设备的访问权限后，无论先松开哪个键，录音都会停止。",

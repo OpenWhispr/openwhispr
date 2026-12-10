@@ -2041,6 +2041,8 @@
       },
       "hotkey": {
         "activationMode": "起動モード",
+        "cancelWithEscape": "Escapeでキャンセルを有効化",
+        "cancelWithEscapeDescription": "Escapeを押して進行中の音声入力をキャンセル",
         "gnomeHoldReleaseHint": "キーを離しても録音が止まらない場合は、ほかのキーより先に {{key}} を離してください。",
         "gnomeHoldSetupTitle": "どの順番でキーを離しても止まるようにする",
         "gnomeHoldSetupDescription": "キーボード入力デバイスへのアクセス権があれば、どのキーを先に離しても録音が止まります。",

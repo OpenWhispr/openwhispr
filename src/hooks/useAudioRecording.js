@@ -497,7 +497,9 @@ export const useAudioRecording = (toast, options = {}) => {
           if (getSettings().pauseMediaOnDictation) {
             window.electronAPI?.pauseMediaPlayback?.();
           }
-          window.electronAPI?.registerCancelHotkey?.("Escape");
+          if (getSettings().escapeCancelsDictation) {
+            window.electronAPI?.registerCancelHotkey?.("Escape");
+          }
           void playStartCue();
         }
 
@@ -831,7 +833,9 @@ export const useAudioRecording = (toast, options = {}) => {
           if (getSettings().pauseMediaOnDictation) {
             window.electronAPI?.pauseMediaPlayback?.();
           }
-          window.electronAPI?.registerCancelHotkey?.("Escape");
+          if (getSettings().escapeCancelsDictation) {
+            window.electronAPI?.registerCancelHotkey?.("Escape");
+          }
           if (startCuePendingRef.current) {
             startCuePendingRef.current = false;
             void playStartCue();

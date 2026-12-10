@@ -17,7 +17,8 @@ import { HotkeyListInput } from "../ui/HotkeyListInput";
 import { ActivationModeSelector } from "../ui/ActivationModeSelector";
 import LinuxPttSetupInfo from "../ui/LinuxPttSetupInfo";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
-import { SettingsPanel, SettingsPanelRow, SectionHeader } from "../ui/SettingsSection";
+import { SettingsPanel, SettingsPanelRow, SettingsRow, SectionHeader } from "../ui/SettingsSection";
+import { Toggle } from "../ui/toggle";
 import { KeepAlive } from "./KeepAlive";
 
 interface Props {
@@ -45,6 +46,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
     setTranslationKey,
     activationMode,
     setActivationMode,
+    escapeCancelsDictation,
+    setEscapeCancelsDictation,
     meetingHotkeyLayoutMode,
     setMeetingHotkeyLayoutMode,
   } = useSettingsStore(
@@ -59,6 +62,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
       setTranslationKey: settings.setTranslationKey,
       activationMode: settings.activationMode,
       setActivationMode: settings.setActivationMode,
+      escapeCancelsDictation: settings.escapeCancelsDictation,
+      setEscapeCancelsDictation: settings.setEscapeCancelsDictation,
       meetingHotkeyLayoutMode: settings.meetingHotkeyLayoutMode,
       setMeetingHotkeyLayoutMode: settings.setMeetingHotkeyLayoutMode,
     }))
@@ -279,6 +284,18 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
               )}
             </SettingsPanelRow>
           )}
+          <SettingsPanelRow>
+            <SettingsRow
+              label={t("settingsPage.general.hotkey.cancelWithEscape")}
+              description={t("settingsPage.general.hotkey.cancelWithEscapeDescription")}
+            >
+              <Toggle
+                checked={escapeCancelsDictation}
+                onChange={setEscapeCancelsDictation}
+                ariaLabel={t("settingsPage.general.hotkey.cancelWithEscape")}
+              />
+            </SettingsRow>
+          </SettingsPanelRow>
         </SettingsPanel>
       </div>
 

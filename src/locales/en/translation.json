@@ -2813,6 +2813,8 @@
       },
       "hotkey": {
         "activationMode": "Activation Mode",
+        "cancelWithEscape": "Enable Escape to cancel",
+        "cancelWithEscapeDescription": "Press Escape to cancel an active dictation",
         "gnomeHoldReleaseHint": "If recording doesn't stop when you let go, release {{key}} before the other keys.",
         "gnomeHoldSetupTitle": "Recording can stop in any key order",
         "gnomeHoldSetupDescription": "With access to keyboard input devices, recording stops whichever key you release first.",

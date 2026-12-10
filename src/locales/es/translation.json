@@ -2093,6 +2093,8 @@
       },
       "hotkey": {
         "activationMode": "Modo de activación",
+        "cancelWithEscape": "Activar Escape para cancelar",
+        "cancelWithEscapeDescription": "Pulsa Escape para cancelar un dictado activo",
         "gnomeHoldReleaseHint": "Si la grabación no se detiene al soltar las teclas, suelta {{key}} antes que las demás.",
         "gnomeHoldSetupTitle": "La grabación puede detenerse sin importar el orden de las teclas",
         "gnomeHoldSetupDescription": "Con acceso a los dispositivos de entrada del teclado, la grabación se detiene sin importar qué tecla sueltes primero.",
