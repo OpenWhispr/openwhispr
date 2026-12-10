@@ -28,5 +28,9 @@ export function isUpdateSkipped(
   state: SidebarUpdateState,
   skippedVersion: string | null | undefined
 ): boolean {
+  if (!skippedVersion) return false;
+  // The status can arrive before the release's version. Until it does, a release
+  // that may be the skipped one stays hidden instead of flashing the button.
+  if (!state.version) return canSkipUpdate({ ...state, version: skippedVersion });
   return canSkipUpdate(state) && state.version === skippedVersion;
 }

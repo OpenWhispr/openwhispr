@@ -23,10 +23,21 @@ test("the skipped release stays hidden, and a newer one shows again", () => {
   assert.equal(isUpdateSkipped(available("1.12.3"), null), false);
 });
 
-test("a release with no version yet can't be skipped or hidden", () => {
+test("a release with no version yet can't be skipped", () => {
   assert.equal(canSkipUpdate(available(undefined)), false);
   assert.equal(canSkipUpdate(available(null)), false);
   assert.equal(isUpdateSkipped(available(undefined), undefined), false);
+  assert.equal(isUpdateSkipped(available(null), null), false);
+});
+
+// The status can arrive before the version; the button must not flash for a
+// release that turns out to be the skipped one.
+test("with a skipped version, a release waits for its version before showing", () => {
+  assert.equal(isUpdateSkipped(available(undefined), "1.12.3"), true);
+  assert.equal(isUpdateSkipped(available(null), "1.12.3"), true);
+  assert.equal(isUpdateSkipped(available(undefined, { updateAvailable: false }), "1.12.3"), false);
+  assert.equal(isUpdateSkipped(available(undefined, { isDownloading: true }), "1.12.3"), false);
+  assert.equal(isUpdateSkipped(available(undefined, { updateDownloaded: true }), "1.12.3"), false);
 });
 
 // Settings can still download a skipped release; from then on the sidebar shows
