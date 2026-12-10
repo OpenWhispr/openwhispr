@@ -78,14 +78,26 @@ function isAllowedGeminiGatewayUrl(rawUrl) {
   );
 }
 
-function resolveGeminiLiveModel({ model, mode } = {}) {
-  if (mode !== "byok" || typeof model !== "string") return GEMINI_LIVE_MODEL;
-  const selected = model.trim();
-  const registered = getRegistryData()
-    .transcriptionProviders.find((provider) => provider.id === "gemini")
-    ?.models.some((entry) => entry.id === selected && entry.streaming);
-  // Keep legacy Gemini IDs usable; new IDs are scoped to the verified catalog.
-  return registered || selected.startsWith("gemini-") ? selected : GEMINI_LIVE_MODEL;
+function isGeminiLiveModelId(candidate) {
+  if (typeof candidate !== "string") return false;
+  const trimmed = candidate.trim();
+  return trimmed.startsWith("gemini-") && /-live(?:-\d+)?$/i.test(trimmed);
+}
+
+function resolveGeminiLiveModel({ model, resolvedModel, mode } = {}) {
+  if (mode === "byok") {
+    if (typeof model !== "string") return GEMINI_LIVE_MODEL;
+    const selected = model.trim();
+    const registered = getRegistryData()
+      .transcriptionProviders.find((provider) => provider.id === "gemini")
+      ?.models.some((entry) => entry.id === selected && entry.streaming);
+    // Keep legacy Gemini IDs usable; new IDs are scoped to the verified catalog.
+    return registered || selected.startsWith("gemini-") ? selected : GEMINI_LIVE_MODEL;
+  }
+  for (const candidate of [resolvedModel, model]) {
+    if (isGeminiLiveModelId(candidate)) return candidate.trim();
+  }
+  return GEMINI_LIVE_MODEL;
 }
 
 const WS_BASE = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage";
@@ -295,7 +307,15 @@ class GeminiLiveStreaming {
     return buildGeminiLiveUrl(options);
   }
 
-  buildSetupMessage({ model, mode, language, targetLanguage, omitLanguage, keyterms } = {}) {
+  buildSetupMessage({
+    model,
+    resolvedModel,
+    mode,
+    language,
+    targetLanguage,
+    omitLanguage,
+    keyterms,
+  } = {}) {
     const customVocabulary = (keyterms || [])
       .map((term) => String(term).trim())
       .filter(Boolean)
@@ -312,7 +332,7 @@ class GeminiLiveStreaming {
 
     return {
       setup: {
-        model: `models/${resolveGeminiLiveModel({ model, mode })}`,
+        model: `models/${resolveGeminiLiveModel({ model, resolvedModel, mode })}`,
         generationConfig: { responseModalities: ["TEXT"] },
         inputAudioTranscription,
       },

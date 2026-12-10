@@ -162,13 +162,15 @@ subscribeRegistry(refreshRealtimeModels);
 // Gemini's live model routes on its own. Keying on the model id and not the
 // provider is required: the batch model on the same provider is HTTP-only.
 export const GEMINI_LIVE_MODEL = "gemini-3.5-transcribe-live";
+export const GEMINI_LIVE_MODELS = new Set([GEMINI_LIVE_MODEL, "gemini-transcribe-live-1"]);
 
 export function isGeminiLiveSelection(settings) {
   return (
     settings.cloudTranscriptionProvider === "gemini" &&
     (settings.cloudTranscriptionMode === "byok"
-      ? isRegistryStreamingModel("gemini", settings.cloudTranscriptionModel)
-      : settings.cloudTranscriptionModel === GEMINI_LIVE_MODEL)
+      ? GEMINI_LIVE_MODELS.has(settings.cloudTranscriptionModel) ||
+        isRegistryStreamingModel("gemini", settings.cloudTranscriptionModel)
+      : GEMINI_LIVE_MODELS.has(settings.cloudTranscriptionModel))
   );
 }
 

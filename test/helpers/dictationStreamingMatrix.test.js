@@ -90,11 +90,53 @@ const RESOLUTION_MATRIX = [
     "gemini",
   ],
   [
+    "gemini-transcribe-live-1 routes to gemini in managed mode",
+    {
+      settings: settingsWith({
+        cloudTranscriptionProvider: "gemini",
+        cloudTranscriptionModel: "gemini-transcribe-live-1",
+      }),
+    },
+    "gemini",
+  ],
+  [
+    "gemini-transcribe-live-1 routes to gemini in BYOK mode",
+    {
+      settings: settingsWith({
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "gemini",
+        cloudTranscriptionModel: "gemini-transcribe-live-1",
+      }),
+    },
+    "gemini",
+  ],
+  [
     "gemini's batch model keeps the dictation default (HTTP, not streaming)",
     {
       settings: settingsWith({
         cloudTranscriptionProvider: "gemini",
         cloudTranscriptionModel: "gemini-3.5-transcribe",
+      }),
+    },
+    "openai-realtime",
+  ],
+  [
+    "gemini-transcribe-1 batch model stays off gemini streaming in managed mode",
+    {
+      settings: settingsWith({
+        cloudTranscriptionProvider: "gemini",
+        cloudTranscriptionModel: "gemini-transcribe-1",
+      }),
+    },
+    "openai-realtime",
+  ],
+  [
+    "gemini-transcribe-1 batch model stays off gemini streaming in BYOK mode",
+    {
+      settings: settingsWith({
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "gemini",
+        cloudTranscriptionModel: "gemini-transcribe-1",
       }),
     },
     "openai-realtime",
