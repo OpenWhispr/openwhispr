@@ -36,6 +36,15 @@ private enum AudioTranscoder {
 
   static func fileUrl(from uri: String) -> URL? {
     if uri.hasPrefix("file://") {
+      if let parsed = URL(string: uri), FileManager.default.fileExists(atPath: parsed.path) {
+        return parsed
+      }
+      // Fallback for file:// URIs carrying unencoded spaces, '#', or Unicode characters.
+      let stripped = String(uri.dropFirst("file://".count))
+      let decoded = stripped.removingPercentEncoding ?? stripped
+      if !decoded.isEmpty {
+        return URL(fileURLWithPath: decoded)
+      }
       return URL(string: uri)
     }
     return URL(fileURLWithPath: uri)
@@ -43,24 +52,50 @@ private enum AudioTranscoder {
 
   static func transcodeToWav(inputUri: String) throws -> [String: Any] {
     let inputUrl = try resolveExistingFile(inputUri)
-    let outputUrl = makeTempUrl(suffix: "transcode", fileExtension: "wav")
+    let outputUrl = makeTempUrl(suffix: "transcode_\(UUID().uuidString)", fileExtension: "wav")
 
-    // Accumulate 16-bit PCM and write a canonical WAV directly. AVAudioFile
-    // emits a non-canonical WAV container that whisper.rn's parser rejects
-    // ("Invalid WAV file"), even though the audio itself is valid.
-    var pcm = Data()
-    var totalFrames = 0
-    try decodeToMonoFloat(inputUrl: inputUrl) { buffer in
-      appendInt16Pcm(from: buffer, into: &pcm)
-      totalFrames += Int(buffer.frameLength)
-    }
-    let wav = canonicalWavData(
-      pcm: pcm,
+    // Stream 16-bit PCM directly to disk with a canonical 44-byte WAV header.
+    // AVAudioFile emits a non-canonical WAV container that whisper.rn's parser rejects
+    // ("Invalid WAV file"), and buffering full PCM in memory risks Jetsam OOM on long calls.
+    let placeholderHeader = canonicalWavHeader(
+      dataSize: 0,
       sampleRate: UInt32(targetSampleRate),
       channels: 1,
       bitsPerSample: 16
     )
-    try wav.write(to: outputUrl, options: .atomic)
+    FileManager.default.createFile(atPath: outputUrl.path, contents: placeholderHeader)
+
+    var totalFrames = 0
+    var totalPcmBytes: UInt64 = 0
+    var sampleScratch: [Int16] = []
+
+    do {
+      let handle = try FileHandle(forWritingTo: outputUrl)
+      defer { try? handle.close() }
+      try handle.seekToEnd()
+
+      try decodeToMonoFloat(inputUrl: inputUrl) { buffer in
+        let written = try writeInt16Pcm(from: buffer, to: handle, scratch: &sampleScratch)
+        totalPcmBytes += UInt64(written)
+        totalFrames += Int(buffer.frameLength)
+      }
+
+      if totalPcmBytes > UInt64(UInt32.max - 36) {
+        throw AudioToolsError.conversionFailed("audio exceeds maximum WAV file size")
+      }
+
+      let finalHeader = canonicalWavHeader(
+        dataSize: UInt32(totalPcmBytes),
+        sampleRate: UInt32(targetSampleRate),
+        channels: 1,
+        bitsPerSample: 16
+      )
+      try handle.seek(toOffset: 0)
+      try handle.write(contentsOf: finalHeader)
+    } catch {
+      try? FileManager.default.removeItem(at: outputUrl)
+      throw error
+    }
 
     let durationMs = Int(Double(totalFrames) / targetSampleRate * 1000)
     return ["uri": outputUrl.absoluteString, "durationMs": durationMs]
@@ -118,6 +153,8 @@ private enum AudioTranscoder {
     guard let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
       throw AudioToolsError.conversionFailed("unsupported source format")
     }
+    // Mix all input channels into mono rather than discarding channels 1..N on stereo call recordings.
+    converter.downmix = true
 
     let resampleRatio = outputFormat.sampleRate / inputFormat.sampleRate
     let outputCapacity = AVAudioFrameCount(Double(inputFrameCapacity) * resampleRatio) + 1024
@@ -169,24 +206,39 @@ private enum AudioTranscoder {
     return URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(name)
   }
 
-  private static func appendInt16Pcm(from buffer: AVAudioPCMBuffer, into data: inout Data) {
-    guard let channel = buffer.floatChannelData?[0] else { return }
+  private static func writeInt16Pcm(
+    from buffer: AVAudioPCMBuffer,
+    to handle: FileHandle,
+    scratch: inout [Int16]
+  ) throws -> Int {
+    guard let channel = buffer.floatChannelData?[0] else { return 0 }
     let frames = Int(buffer.frameLength)
-    data.reserveCapacity(data.count + frames * 2)
+    guard frames > 0 else { return 0 }
+
+    if scratch.count < frames {
+      scratch = [Int16](repeating: 0, count: frames)
+    }
     for index in 0..<frames {
       let clamped = max(-1.0, min(1.0, channel[index]))
-      var sample = Int16(clamped * 32767.0).littleEndian
-      withUnsafeBytes(of: &sample) { data.append(contentsOf: $0) }
+      scratch[index] = Int16(clamped * 32767.0).littleEndian
     }
+    let byteCount = frames * MemoryLayout<Int16>.size
+    try scratch.withUnsafeBytes { rawBuffer in
+      if let base = rawBuffer.baseAddress {
+        try handle.write(contentsOf: Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: base), count: byteCount, deallocator: .none))
+      }
+    }
+    return byteCount
   }
 
-  private static func canonicalWavData(
-    pcm: Data,
+  private static func canonicalWavHeader(
+    dataSize: UInt32,
     sampleRate: UInt32,
     channels: UInt16,
     bitsPerSample: UInt16
   ) -> Data {
     var data = Data()
+    data.reserveCapacity(44)
     func appendLE32(_ value: UInt32) {
       var le = value.littleEndian
       withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
@@ -198,7 +250,6 @@ private enum AudioTranscoder {
 
     let byteRate = sampleRate * UInt32(channels) * UInt32(bitsPerSample / 8)
     let blockAlign = channels * (bitsPerSample / 8)
-    let dataSize = UInt32(pcm.count)
 
     data.append(Data("RIFF".utf8))
     appendLE32(36 + dataSize)
@@ -213,7 +264,6 @@ private enum AudioTranscoder {
     appendLE16(bitsPerSample)
     data.append(Data("data".utf8))
     appendLE32(dataSize)
-    data.append(pcm)
     return data
   }
 }

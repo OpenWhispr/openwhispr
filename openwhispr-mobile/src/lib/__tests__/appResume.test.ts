@@ -17,12 +17,17 @@ jest.mock('@/lib/notes/activeMeeting', () => ({
 jest.mock('@/lib/keyboardSettingsLink', () => ({
   isKeyboardSettingsLinkFresh: jest.fn(),
 }));
+jest.mock('@/lib/sharedCallImportLink', () => ({
+  isSharedImportLinkFresh: jest.fn(),
+  isSharedImportHolding: jest.fn(),
+}));
 
 import { useHandoffStore } from '@/store/useHandoffStore';
 import { useGoogleCalendarStore } from '@/store/useGoogleCalendarStore';
 import { useUsageStore } from '@/store/useUsageStore';
 import { isRecoveryDeepLinkFresh, isRecoveryHolding } from '@/store/useKeyboardRecoveryStore';
 import { isKeyboardSettingsLinkFresh } from '@/lib/keyboardSettingsLink';
+import { isSharedImportHolding, isSharedImportLinkFresh } from '@/lib/sharedCallImportLink';
 import { isMeetingActive } from '@/lib/notes/activeMeeting';
 import { resolveResumeAction } from '../appResume';
 
@@ -32,6 +37,8 @@ const usageState = useUsageStore.getState as jest.Mock;
 const recoveryHolding = isRecoveryHolding as jest.Mock;
 const recoveryDeepLinkFresh = isRecoveryDeepLinkFresh as jest.Mock;
 const keyboardSettingsLinkFresh = isKeyboardSettingsLinkFresh as jest.Mock;
+const sharedImportLinkFresh = isSharedImportLinkFresh as jest.Mock;
+const sharedImportHolding = isSharedImportHolding as jest.Mock;
 
 function setStores(overrides?: {
   handoffActive?: boolean;
@@ -41,6 +48,8 @@ function setStores(overrides?: {
   keyboardRecoveryActive?: boolean;
   keyboardRecoveryDeepLinkFresh?: boolean;
   keyboardSettingsLinkFresh?: boolean;
+  sharedImportLinkFresh?: boolean;
+  sharedImportHolding?: boolean;
   meetingActive?: boolean;
 }): void {
   handoffState.mockReturnValue({
@@ -56,6 +65,8 @@ function setStores(overrides?: {
   recoveryHolding.mockReturnValue(overrides?.keyboardRecoveryActive ?? false);
   recoveryDeepLinkFresh.mockReturnValue(overrides?.keyboardRecoveryDeepLinkFresh ?? false);
   keyboardSettingsLinkFresh.mockReturnValue(overrides?.keyboardSettingsLinkFresh ?? false);
+  sharedImportLinkFresh.mockReturnValue(overrides?.sharedImportLinkFresh ?? false);
+  sharedImportHolding.mockReturnValue(overrides?.sharedImportHolding ?? false);
   (isMeetingActive as jest.Mock).mockReturnValue(overrides?.meetingActive ?? false);
 }
 
@@ -128,6 +139,14 @@ describe('resolveResumeAction', () => {
 
   it('stays put while the keyboard has just opened Preferences', () => {
     setStores({ keyboardSettingsLinkFresh: true });
+    expect(resolveResumeAction(false)).toEqual({ resetToHome: false, refreshUsage: false });
+  });
+
+  it('stays put while the iOS Share Extension has just opened an imported call', () => {
+    setStores({ sharedImportLinkFresh: true });
+    expect(resolveResumeAction(false)).toEqual({ resetToHome: false, refreshUsage: false });
+
+    setStores({ sharedImportHolding: true });
     expect(resolveResumeAction(false)).toEqual({ resetToHome: false, refreshUsage: false });
   });
 });

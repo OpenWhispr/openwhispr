@@ -79,6 +79,7 @@
       "./plugins/storekit/withStoreKitConfiguration",
       "./plugins/keyboard-extension/withKeyboardExtension",
       "./plugins/activity-extension/withActivityExtension",
+      "./plugins/share-extension/withShareExtension",
       "./plugins/settings-bundle/withSettingsBundle",
       "./plugins/hotkey-dictation/withHotkeyDictation",
       "./plugins/speaker-diarization/withSpeakerDiarization",
@@ -126,6 +127,13 @@
                 {
                   "targetName": "OpenWhisprActivity",
                   "bundleIdentifier": "com.gizmolabs.openwhispr.activity",
+                  "entitlements": {
+                    "com.apple.security.application-groups": ["group.com.gizmolabs.openwhispr"]
+                  }
+                },
+                {
+                  "targetName": "OpenWhisprShare",
+                  "bundleIdentifier": "com.gizmolabs.openwhispr.share",
                   "entitlements": {
                     "com.apple.security.application-groups": ["group.com.gizmolabs.openwhispr"]
                   }

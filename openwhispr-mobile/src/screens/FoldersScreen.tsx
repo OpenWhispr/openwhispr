@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo, type ReactElement } from 'react';
-import { View, ScrollView, Alert, ActionSheetIOS, RefreshControl } from 'react-native';
+import { View, ScrollView, Alert, ActionSheetIOS, Platform, RefreshControl } from 'react-native';
 
 const SCROLL_PADDING = 16;
 import { router } from 'expo-router';
@@ -9,6 +9,7 @@ import { GroupedList } from '@/components/notes/GroupedList';
 import { FolderRow } from '@/components/notes/FolderRow';
 import { SectionHeader } from '@/components/notes/SectionHeader';
 import { NewFolderSheet } from '@/components/notes/NewFolderSheet';
+import { ImportCallSheet } from '@/components/notes/ImportCallSheet';
 import { SpacesSection } from '@/components/notes/SpacesSection';
 import { PrivateWorkspaceSwitcher } from '@/components/notes/PrivateWorkspaceSwitcher';
 import { safeHaptics } from '@/lib/utils';
@@ -28,6 +29,16 @@ import { useOpenMeetingNote } from '@/hooks/useOpenMeetingNote';
 const FAB_ACTIONS: FabAction[] = [
   { id: 'note', label: 'New Note', icon: 'square.and.pencil', mdIcon: 'SquarePen' },
   { id: 'meeting', label: 'Record meeting', icon: 'mic', mdIcon: 'Mic' },
+  ...(Platform.OS === 'ios'
+    ? [
+        {
+          id: 'import-call',
+          label: 'Import call',
+          icon: 'phone.arrow.down.left',
+          mdIcon: 'PhoneIncoming',
+        } satisfies FabAction,
+      ]
+    : []),
   { id: 'folder', label: 'New Folder', icon: 'folder.badge.plus', mdIcon: 'FolderPlus' },
 ];
 
@@ -51,6 +62,7 @@ export default function FoldersScreen(): ReactElement {
     deleteFolderSafe,
   } = useNotesStore();
   const [newFolderVisible, setNewFolderVisible] = useState(false);
+  const [importCallVisible, setImportCallVisible] = useState(false);
   const [connectSheetVisible, setConnectSheetVisible] = useState(false);
   const calendarCard = useCalendarConnectCard();
   const today = useTodaysMeetings();
@@ -149,6 +161,9 @@ export default function FoldersScreen(): ReactElement {
         handleCompose();
       } else if (id === 'meeting') {
         router.push('/(tabs)/(notes)/meeting-record');
+      } else if (id === 'import-call') {
+        safeHaptics('light');
+        setImportCallVisible(true);
       } else if (id === 'folder') {
         handleNewFolder();
       }
@@ -228,6 +243,10 @@ export default function FoldersScreen(): ReactElement {
         onClose={() => setNewFolderVisible(false)}
         onCreate={handleCreateFolder}
       />
+
+      {Platform.OS === 'ios' ? (
+        <ImportCallSheet visible={importCallVisible} onClose={() => setImportCallVisible(false)} />
+      ) : null}
     </View>
   );
 }

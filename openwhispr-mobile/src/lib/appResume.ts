@@ -5,6 +5,7 @@ import { useUsageStore } from '@/store/useUsageStore';
 import { isAffiliateArrivalFresh } from './affiliateLink';
 import { isMeetingActive } from './notes/activeMeeting';
 import { isKeyboardSettingsLinkFresh } from './keyboardSettingsLink';
+import { isSharedImportHolding, isSharedImportLinkFresh } from './sharedCallImportLink';
 
 export interface ResumeDecision {
   /** Reset the stack to Home — the default for a warm resume. */
@@ -41,6 +42,9 @@ export function resolveResumeAction(alreadyOnHome: boolean): ResumeDecision {
   // The keyboard's Keyboard Settings… just opened the Keyboard screen, ahead of `didBecomeActive`
   // as above.
   if (isKeyboardSettingsLinkFresh()) return STAY;
+
+  // The iOS Share Extension just opened import-call (or ImportCallScreen is mid-transcode).
+  if (isSharedImportHolding() || isSharedImportLinkFresh()) return STAY;
 
   if (useGoogleCalendarStore.getState().isAuthSessionActive) return STAY;
 
