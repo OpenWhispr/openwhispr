@@ -1,15 +1,21 @@
-const {
-  pcm16ToFloat32,
-  MEETING_MIC_ACTIVITY_RMS,
-  MEETING_SYSTEM_ACTIVITY_RMS,
-} = require("../utils/audioUtils");
+const { MEETING_MIC_ACTIVITY_RMS, MEETING_SYSTEM_ACTIVITY_RMS } = require("../utils/audioUtils");
 
 const SAMPLE_RATE = 24000;
-const MAX_SYSTEM_HISTORY_MS = 6000;
-const MAX_MIC_HISTORY_MS = 12000;
+const MAX_SYSTEM_PCM_HISTORY_MS = 6000;
+const MAX_SYSTEM_HISTORY_MS = 30000;
+const MAX_MIC_HISTORY_MS = 30000;
 const MIN_RMS = MEETING_MIC_ACTIVITY_RMS;
+const BLEED_CHECK_MIN_RMS = 0.003;
 const MIN_SYSTEM_RMS = MEETING_SYSTEM_ACTIVITY_RMS;
 const MAX_LAG_MS = 500;
+const MAX_SYSTEM_SAMPLES = Math.ceil(
+  ((MAX_SYSTEM_PCM_HISTORY_MS + MAX_LAG_MS) / 1000) * SAMPLE_RATE
+);
+const SYSTEM_GAP_RESET_MS = 250;
+const STALE_SYSTEM_RING_MS = 1000;
+const BLEED_RECENT_WINDOW_MS = 30_000;
+const CLEAN_SYSTEM_SPEECH_CLEAR_MS = 15_000;
+const SYSTEM_PROBE_MIN_MS = 1500;
 const COARSE_DOWNSAMPLE = 4;
 const FINE_REFINE_RADIUS_SAMPLES = 8;
 const TOP_COARSE_CANDIDATES = 3;
@@ -39,17 +45,17 @@ const DOUBLE_TALK_EXPLAINED = 0.3;
 const DOUBLE_TALK_RESIDUAL = 0.2;
 const DOUBLE_TALK_MIC_TO_SYSTEM_RATIO = 1.16;
 
-function computeRms(samples) {
-  if (!samples.length) {
+function computeRms(samples, length = samples.length) {
+  if (!length) {
     return 0;
   }
 
   let sumSq = 0;
-  for (let i = 0; i < samples.length; i += 1) {
+  for (let i = 0; i < length; i += 1) {
     sumSq += samples[i] * samples[i];
   }
 
-  return Math.sqrt(sumSq / samples.length);
+  return Math.sqrt(sumSq / length);
 }
 
 function downsample4x(samples) {
@@ -66,11 +72,103 @@ class MeetingEchoLeakDetector {
   constructor() {
     this.systemHistory = [];
     this.micHistory = [];
+    // Pre-allocated ring buffers avoid per-chunk Float32Array allocations.
+    this._systemPcmRing = new Float32Array(MAX_SYSTEM_SAMPLES);
+    this._systemPcmWritePos = 0;
+    this._systemPcmCount = 0;
+    this._lastSystemChunkEndMs = null;
+    this._scratchSamples = new Float32Array(4096);
+    this._scratchSystemWindow = new Float32Array(0);
+    this.lastBleedObservedAtMs = null;
+    this.lastTextEchoObservedAtMs = null;
+    this.cleanSystemSpeechSinceBleedMs = 0;
+    this._doubleTalkStreak = 0;
+    this.cumulativeSystemSpeechMs = 0;
+    this._lastAudibleSystemAtMs = null;
+  }
+
+  _resetSystemRings() {
+    this._systemPcmWritePos = 0;
+    this._systemPcmCount = 0;
   }
 
   reset() {
     this.systemHistory = [];
     this.micHistory = [];
+    this._resetSystemRings();
+    this._lastSystemChunkEndMs = null;
+    this.lastBleedObservedAtMs = null;
+    this.lastTextEchoObservedAtMs = null;
+    this.cleanSystemSpeechSinceBleedMs = 0;
+    this._doubleTalkStreak = 0;
+    this.cumulativeSystemSpeechMs = 0;
+    this._lastAudibleSystemAtMs = null;
+  }
+
+  recordConfirmedTextEcho(timestampMs = Date.now()) {
+    this._doubleTalkStreak = 0;
+    this.lastBleedObservedAtMs = timestampMs;
+    this.lastTextEchoObservedAtMs = timestampMs;
+    this.cleanSystemSpeechSinceBleedMs = 0;
+  }
+
+  hasRecentTextEcho(nowMs = Date.now(), windowMs = BLEED_RECENT_WINDOW_MS) {
+    if (this.lastTextEchoObservedAtMs === null) return false;
+    if (nowMs - this.lastTextEchoObservedAtMs > windowMs) return false;
+    if (
+      nowMs - this.lastTextEchoObservedAtMs > 2000 &&
+      this.cleanSystemSpeechSinceBleedMs >= CLEAN_SYSTEM_SPEECH_CLEAR_MS
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  hasRecentBleed(nowMs = Date.now(), windowMs = BLEED_RECENT_WINDOW_MS) {
+    if (this.lastBleedObservedAtMs === null) return false;
+    if (nowMs - this.lastBleedObservedAtMs > windowMs) return false;
+    if (
+      nowMs - this.lastBleedObservedAtMs > 2000 &&
+      this.cleanSystemSpeechSinceBleedMs >= CLEAN_SYSTEM_SPEECH_CLEAR_MS
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  hasProbedSystemAudio(minMs = SYSTEM_PROBE_MIN_MS) {
+    return this.cumulativeSystemSpeechMs >= minMs;
+  }
+
+  _decodePcm16IntoScratch(buffer) {
+    const sampleCount = buffer.length >> 1;
+    if (sampleCount <= 0) return 0;
+    if (this._scratchSamples.length < sampleCount) {
+      this._scratchSamples = new Float32Array(sampleCount);
+    }
+    const out = this._scratchSamples;
+    for (let i = 0; i < sampleCount; i += 1) {
+      out[i] = buffer.readInt16LE(i * 2) / 32768;
+    }
+    return sampleCount;
+  }
+
+  _appendSystemPcm(samples, count) {
+    const ring = this._systemPcmRing;
+    const cap = ring.length;
+    if (count >= cap) {
+      ring.set(samples.subarray(count - cap, count), 0);
+      this._systemPcmWritePos = 0;
+      this._systemPcmCount = cap;
+      return;
+    }
+    const firstPart = Math.min(count, cap - this._systemPcmWritePos);
+    ring.set(samples.subarray(0, firstPart), this._systemPcmWritePos);
+    if (firstPart < count) {
+      ring.set(samples.subarray(firstPart, count), 0);
+    }
+    this._systemPcmWritePos = (this._systemPcmWritePos + count) % cap;
+    this._systemPcmCount = Math.min(cap, this._systemPcmCount + count);
   }
 
   recordSystemChunk(buffer, timestampMs = Date.now()) {
@@ -78,16 +176,43 @@ class MeetingEchoLeakDetector {
       return;
     }
 
-    const samples = pcm16ToFloat32(buffer);
-    if (!samples.length) {
+    const sampleCount = this._decodePcm16IntoScratch(buffer);
+    if (!sampleCount) {
       return;
+    }
+
+    const samples = this._scratchSamples;
+    const rms = computeRms(samples, sampleCount);
+    const durationMs = (sampleCount / SAMPLE_RATE) * 1000;
+
+    if (
+      this._lastSystemChunkEndMs !== null &&
+      Math.abs(timestampMs - this._lastSystemChunkEndMs) > SYSTEM_GAP_RESET_MS
+    ) {
+      this._resetSystemRings();
+    }
+    this._appendSystemPcm(samples, sampleCount);
+    this._lastSystemChunkEndMs = timestampMs + durationMs;
+    if (rms >= MIN_SYSTEM_RMS) {
+      // After >=10s of remote silence, output routing may have changed (e.g.
+      // headphones unplugged), so re-probe with reference alignment on resumption.
+      if (
+        this._lastAudibleSystemAtMs !== null &&
+        timestampMs - this._lastAudibleSystemAtMs >= 10_000
+      ) {
+        this.cumulativeSystemSpeechMs = 0;
+      }
+      this._lastAudibleSystemAtMs = timestampMs;
+      this.cumulativeSystemSpeechMs += durationMs;
+      if (this.lastBleedObservedAtMs !== null) {
+        this.cleanSystemSpeechSinceBleedMs += durationMs;
+      }
     }
 
     this.systemHistory.push({
       timestampMs,
-      samples,
-      durationMs: (samples.length / SAMPLE_RATE) * 1000,
-      rms: computeRms(samples),
+      durationMs,
+      rms,
     });
 
     this._trimHistory(timestampMs);
@@ -98,15 +223,18 @@ class MeetingEchoLeakDetector {
       return null;
     }
 
-    const samples = pcm16ToFloat32(buffer);
-    if (!samples.length) {
+    const sampleCount = this._decodePcm16IntoScratch(buffer);
+    if (!sampleCount) {
       return null;
     }
 
-    const rms = computeRms(samples);
+    const samples = this._scratchSamples;
+    const rms = computeRms(samples, sampleCount);
+    const durationMs = (sampleCount / SAMPLE_RATE) * 1000;
+
     const analysis = {
       timestampMs,
-      durationMs: (samples.length / SAMPLE_RATE) * 1000,
+      durationMs,
       rms,
       correlation: 0,
       residualRatio: 1,
@@ -118,34 +246,131 @@ class MeetingEchoLeakDetector {
     };
 
     if (rms < MIN_RMS) {
+      if (
+        rms >= BLEED_CHECK_MIN_RMS &&
+        this.isSystemSpeaking(timestampMs - durationMs, timestampMs)
+      ) {
+        if (
+          this._lastSystemChunkEndMs !== null &&
+          timestampMs - this._lastSystemChunkEndMs > STALE_SYSTEM_RING_MS
+        ) {
+          this._resetSystemRings();
+        }
+        const maxLagSamples = this._maxLagSamples();
+        if (this._systemPcmCount >= sampleCount + maxLagSamples) {
+          const metrics = this._correlateRawPcmRing(samples, sampleCount, maxLagSamples);
+          const micToSystemRatio =
+            metrics.bestSystemRms > 0 ? metrics.micRms / metrics.bestSystemRms : null;
+          if (
+            this._isRenderBleedMetrics({
+              correlation: metrics.bestCorr,
+              residualRatio: metrics.bestResidualRatio,
+              explainedRatio: metrics.bestExplainedRatio,
+              systemRms: metrics.bestSystemRms,
+              micToSystemRatio,
+            })
+          ) {
+            this._doubleTalkStreak = 0;
+            this.lastBleedObservedAtMs = timestampMs;
+            this.cleanSystemSpeechSinceBleedMs = 0;
+          }
+        }
+      }
       this.micHistory.push(analysis);
       this._trimHistory(timestampMs);
       return analysis;
     }
 
-    const systemHistoryWindow = this._getSystemWindow();
+    if (
+      this._lastSystemChunkEndMs !== null &&
+      timestampMs - this._lastSystemChunkEndMs > STALE_SYSTEM_RING_MS
+    ) {
+      this._resetSystemRings();
+    }
+
     const maxLagSamples = this._maxLagSamples();
-    if (systemHistoryWindow.length < samples.length + maxLagSamples) {
+    if (this._systemPcmCount < sampleCount + maxLagSamples) {
       analysis.state = "awaiting_reference";
       this.micHistory.push(analysis);
       this._trimHistory(timestampMs);
       return analysis;
     }
 
-    const energyMic = this._computeEnergy(samples);
+    // Use raw PCM + voice-band correlation as primary: 5 ms energy envelopes
+    // false-trigger on independent two-talker speech with similar syllable cadence.
+    const metrics = this._correlateRawPcmRing(samples, sampleCount, maxLagSamples);
+
+    analysis.correlation = metrics.bestCorr;
+    analysis.residualRatio = metrics.bestResidualRatio;
+    analysis.explainedRatio = metrics.bestExplainedRatio;
+    analysis.systemRms = metrics.bestSystemRms;
+    analysis.micToSystemRatio =
+      metrics.bestSystemRms > 0 ? metrics.micRms / metrics.bestSystemRms : null;
+    analysis.state = this._resolveState(analysis);
+
+    if (analysis.state === "suspected_render_bleed") {
+      this._doubleTalkStreak = 0;
+      this.lastBleedObservedAtMs = timestampMs;
+      this.cleanSystemSpeechSinceBleedMs = 0;
+    } else if (analysis.state === "double_talk") {
+      this._doubleTalkStreak += 1;
+      if (this._doubleTalkStreak >= 3) {
+        this.lastBleedObservedAtMs = timestampMs;
+        this.cleanSystemSpeechSinceBleedMs = 0;
+      }
+    } else {
+      this._doubleTalkStreak = 0;
+    }
+
+    this.micHistory.push(analysis);
+    this._trimHistory(timestampMs);
+    analysis.shouldMute = this.shouldMuteMicChunk(analysis, timestampMs);
+    return analysis;
+  }
+
+  _extractSystemPcmWindow(windowLen) {
+    if (this._scratchSystemWindow.length < windowLen) {
+      this._scratchSystemWindow = new Float32Array(windowLen);
+    }
+    const out = this._scratchSystemWindow.subarray(0, windowLen);
+    const ring = this._systemPcmRing;
+    const cap = ring.length;
+    const startIdx = (this._systemPcmWritePos - windowLen + cap * 2) % cap;
+    const firstPart = Math.min(windowLen, cap - startIdx);
+    out.set(ring.subarray(startIdx, startIdx + firstPart), 0);
+    if (firstPart < windowLen) {
+      out.set(ring.subarray(0, windowLen - firstPart), firstPart);
+    }
+    return out;
+  }
+
+  _computeEnergy(samples) {
+    let energy = 0;
+    for (let i = 0; i < samples.length; i += 1) {
+      energy += samples[i] * samples[i];
+    }
+    return energy;
+  }
+
+  _correlateRawPcmRing(samples, sampleCount, maxLagSamples) {
+    const micSamples = samples.subarray(0, sampleCount);
+    const energyMic = this._computeEnergy(micSamples);
+    const micRms = Math.sqrt(energyMic / sampleCount);
+
     let bestCorr = 0;
     let bestResidualRatio = 1;
     let bestExplainedRatio = 0;
     let bestSystemRms = 0;
 
-    // Only the tail a lag can reach is searched.
-    const systemWindow = systemHistoryWindow.subarray(
-      systemHistoryWindow.length - samples.length - maxLagSamples
-    );
+    const windowLen = Math.min(this._systemPcmCount, sampleCount + maxLagSamples);
+    if (energyMic <= 0 || windowLen < sampleCount) {
+      return { bestCorr, bestResidualRatio, bestExplainedRatio, bestSystemRms, micRms };
+    }
+    const systemWindow = this._extractSystemPcmWindow(windowLen);
 
     // Stage 1: coarse lag search on a 4x-downsampled copy, one step per four
     // samples (0.17 ms), so no delay falls between search points.
-    const micLow = downsample4x(samples);
+    const micLow = downsample4x(micSamples);
     const sysLow = downsample4x(systemWindow);
     const maxLagLow = Math.min(
       Math.floor(maxLagSamples / COARSE_DOWNSAMPLE),
@@ -170,7 +395,7 @@ class MeetingEchoLeakDetector {
         for (let i = 0; i < micLow.length; i += 1) {
           dotLow += micLow[i] * sysLow[startLow + i];
         }
-        const corrLow = dotLow / Math.sqrt(energyMicLow * energySysLow);
+        const corrLow = Math.abs(dotLow) / Math.sqrt(energyMicLow * energySysLow);
         if (corrLow <= 0) continue;
 
         if (
@@ -193,25 +418,25 @@ class MeetingEchoLeakDetector {
       for (let lag = minLag; lag <= maxLag; lag += 1) {
         if (visitedLags.has(lag)) continue;
         visitedLags.add(lag);
-        const start = systemWindow.length - samples.length - lag;
+        const start = systemWindow.length - sampleCount - lag;
         if (start < 0) continue;
 
-        const candidate = systemWindow.subarray(start, start + samples.length);
+        const candidate = systemWindow.subarray(start, start + sampleCount);
         const energySystem = this._computeEnergy(candidate);
         if (energySystem <= 0) continue;
 
         let dot = 0;
-        for (let i = 0; i < samples.length; i += 1) {
-          dot += samples[i] * candidate[i];
+        for (let i = 0; i < sampleCount; i += 1) {
+          dot += micSamples[i] * candidate[i];
         }
 
-        const corr = dot / Math.sqrt(energyMic * energySystem);
+        const corr = Math.abs(dot) / Math.sqrt(energyMic * energySystem);
         if (corr <= bestCorr) continue;
 
         const alpha = dot / energySystem;
         let residualEnergy = 0;
-        for (let i = 0; i < samples.length; i += 1) {
-          const residual = samples[i] - alpha * candidate[i];
+        for (let i = 0; i < sampleCount; i += 1) {
+          const residual = micSamples[i] - alpha * candidate[i];
           residualEnergy += residual * residual;
         }
 
@@ -242,23 +467,19 @@ class MeetingEchoLeakDetector {
       bestExplainedRatio = Math.max(0, Math.min(1, 1 - bestResidualRatio));
       const fullStart = Math.max(
         0,
-        systemWindow.length - samples.length - peak.lagLow * COARSE_DOWNSAMPLE
+        systemWindow.length - sampleCount - peak.lagLow * COARSE_DOWNSAMPLE
       );
-      const fullCandidate = systemWindow.subarray(fullStart, fullStart + samples.length);
+      const fullCandidate = systemWindow.subarray(fullStart, fullStart + sampleCount);
       bestSystemRms = computeRms(fullCandidate);
     }
 
-    analysis.correlation = bestCorr;
-    analysis.residualRatio = bestResidualRatio;
-    analysis.explainedRatio = bestExplainedRatio;
-    analysis.systemRms = bestSystemRms;
-    analysis.micToSystemRatio = bestSystemRms > 0 ? rms / bestSystemRms : null;
-    analysis.state = this._resolveState(analysis);
-
-    this.micHistory.push(analysis);
-    this._trimHistory(timestampMs);
-    analysis.shouldMute = this.shouldMuteMicChunk(analysis, timestampMs);
-    return analysis;
+    return {
+      bestCorr,
+      bestResidualRatio,
+      bestExplainedRatio,
+      bestSystemRms,
+      micRms,
+    };
   }
 
   isMicProbablyRenderBleed(nowMs = Date.now()) {
@@ -452,6 +673,22 @@ class MeetingEchoLeakDetector {
     );
   }
 
+  _isRenderBleedMetrics({
+    correlation,
+    residualRatio,
+    explainedRatio,
+    systemRms,
+    micToSystemRatio,
+  }) {
+    return (
+      systemRms >= MIN_SYSTEM_RMS &&
+      correlation >= 0.6 &&
+      residualRatio <= 0.45 &&
+      explainedRatio >= 0.5 &&
+      (micToSystemRatio == null || micToSystemRatio <= 1.3)
+    );
+  }
+
   _resolveState(analysis) {
     const { correlation, residualRatio, explainedRatio, rms, systemRms, micToSystemRatio } =
       analysis;
@@ -460,12 +697,7 @@ class MeetingEchoLeakDetector {
       return "clean_local";
     }
 
-    if (
-      correlation >= 0.6 &&
-      residualRatio <= 0.45 &&
-      explainedRatio >= 0.5 &&
-      (micToSystemRatio == null || micToSystemRatio <= 1.3)
-    ) {
+    if (this._isRenderBleedMetrics(analysis)) {
       return "suspected_render_bleed";
     }
 
@@ -492,27 +724,6 @@ class MeetingEchoLeakDetector {
     while (this.micHistory.length > 0 && this.micHistory[0].timestampMs < micCutoff) {
       this.micHistory.shift();
     }
-  }
-
-  _getSystemWindow() {
-    const totalLength = this.systemHistory.reduce((sum, entry) => sum + entry.samples.length, 0);
-    const merged = new Float32Array(totalLength);
-    let offset = 0;
-
-    for (const entry of this.systemHistory) {
-      merged.set(entry.samples, offset);
-      offset += entry.samples.length;
-    }
-
-    return merged;
-  }
-
-  _computeEnergy(samples) {
-    let sumSq = 0;
-    for (let i = 0; i < samples.length; i += 1) {
-      sumSq += samples[i] * samples[i];
-    }
-    return sumSq;
   }
 
   _matchesBleedProfile(entry, correlationGate, residualGate, explainedGate) {

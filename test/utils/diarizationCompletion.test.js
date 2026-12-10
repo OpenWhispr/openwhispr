@@ -323,7 +323,7 @@ test("a name locked onto a live speaker stays only with the voice it went to", a
 
   assert.deepEqual(merged, [
     ["speaker_1", "Alice", true],
-    ["speaker_0", null, false],
+    ["speaker_0", undefined, false],
     ["speaker_2", "Bob", false],
   ]);
 });

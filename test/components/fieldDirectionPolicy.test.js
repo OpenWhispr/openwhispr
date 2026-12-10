@@ -80,6 +80,7 @@ const EXPECTED_SHARED_FIELD_DIRECTIONS = {
   "src/components/settings/EnterpriseAudioSettings.tsx": ["ltr"],
   "src/components/settings/EnterpriseCheckoutDialog.tsx": ["inherit"],
   "src/components/settings/ProfileSection.tsx": ["auto", "ltr", "ltr", "ltr"],
+  "src/components/settings/VoiceProfilesSection.tsx": ["auto", "ltr"],
   "src/components/settings/WhisperVadSettings.tsx": ["ltr", "ltr", "ltr", "ltr", "ltr", "ltr"],
   // Teamspace search: names in any script.
   "src/components/settings/TeamSpacesPanel.tsx": ["auto"],
@@ -127,7 +128,8 @@ const EXPECTED_NATIVE_FIELD_DIRECTIONS = {
   "src/components/chat/SkillApprovalCard.tsx": ["auto", "auto", "auto", "auto", "auto", "auto"],
   "src/components/notes/ActionManagerDialog.tsx": ["auto", "auto"],
   "src/components/notes/AddNotesToFolderDialog.tsx": ["auto"],
-  "src/components/notes/MeetingTranscriptChat.tsx": ["ltr", "auto"],
+  "src/components/notes/MeetingSpeakerControls.tsx": ["auto", "auto"],
+  "src/components/notes/MeetingTranscriptChat.tsx": ["ltr"],
   "src/components/notes/NoteEditor.tsx": ["auto", "auto"],
   "src/components/notes/NoteEventPicker.tsx": ["auto"],
   "src/components/notes/NoteParticipants.tsx": ["auto"],

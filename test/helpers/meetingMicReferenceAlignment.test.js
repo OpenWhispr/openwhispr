@@ -33,6 +33,7 @@ function harness({ aec, options = null } = {}) {
     Date: { now: () => now },
     ...micGate,
     meetingPendingMicChunks: [],
+    meetingPendingAnalysisMicChunks: [],
     meetingSystemAudioStrategy: null,
     meetingSystemChunkReceivedAt: null,
     meetingAecEnabled: !!aec,
@@ -41,6 +42,9 @@ function harness({ aec, options = null } = {}) {
     meetingLiveSpeakerActive: false,
     meetingDiarizationStream: { write() {} },
     meetingSystemAudioHeard: true,
+    clearMeetingSystemAudioSilenceTimer() {},
+    meetingSustainedSystemAudio: { recordChunk: () => false },
+    MEETING_PCM_BYTES_PER_MS: 48,
     meetingSystemAudioWatchdog: { recordChunk() {} },
     meetingEchoLeakDetector: {
       recordSystemChunk() {},
@@ -144,6 +148,87 @@ test("a fallback releases held mic even after the wall clock steps back", () => 
   assert.deepEqual(dispatched, ["a"]);
 });
 
+test("headphone auto-detection skips alignment once system audio is probed with no bleed, and re-enables if bleed appears", () => {
+  let probed = false;
+  let bleed = false;
+  let now = 1_000_000;
+  const dispatched = [];
+  const analyzed = [];
+  const context = {
+    effectivePolicyManager: { getCurrent: () => ({ success: true, managed: false }) },
+    app: { getVersion: () => "1.11.1" },
+    productOperationAllowed: require("../../src/helpers/productPolicy").productOperationAllowed,
+    meetingConnectionOptions: null,
+    Buffer,
+    _audioFeaturePolicy: { activeFailure: () => null },
+    Date: { now: () => now },
+    ...micGate,
+    meetingPendingMicChunks: [],
+    meetingPendingAnalysisMicChunks: [],
+    meetingSystemAudioStrategy: null,
+    meetingSystemChunkReceivedAt: null,
+    meetingAecEnabled: false,
+    meetingLocalMode: false,
+    meetingLiveSpeakerActive: false,
+    meetingDiarizationStream: { write() {} },
+    meetingClockByPcm: new WeakMap(),
+    ...require("../../src/helpers/meetingCaptureClock"),
+    meetingSystemAudioHeard: true,
+    clearMeetingSystemAudioSilenceTimer() {},
+    meetingSustainedSystemAudio: { recordChunk: () => false },
+    MEETING_PCM_BYTES_PER_MS: 48,
+    meetingSystemAudioWatchdog: { recordChunk() {} },
+    meetingEchoLeakDetector: {
+      recordSystemChunk() {},
+      analyzeMicChunk: (buf) => {
+        analyzed.push(String(buf));
+        return { shouldMute: false };
+      },
+      hasProbedSystemAudio: () => probed,
+      hasRecentBleed: () => bleed,
+    },
+    dispatchMeetingAudioBuffer: (buffer, source) => {
+      if (source === "mic") dispatched.push(String(buffer));
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    `
+    ${sliceBetween("const MEETING_MIC_REFERENCE_ALIGNMENT_MS =", "const MEETING_STARTUP_WARMUP_MS =")}
+    ${sliceBetween("const flushPendingMeetingMicChunks =", "const stopLiveSpeakerIdentification =")}
+    ${sliceBetween("const sendMeetingAudio =", "// The Windows helper reports capture_silent")}
+    globalThis.api = {
+      setStrategy: setMeetingSystemAudioStrategy,
+      system: () => sendMeetingAudio(Buffer.alloc(4), "system"),
+      mic: (text) => sendMeetingAudio(Buffer.from(text), "mic"),
+    };
+    `,
+    context
+  );
+
+  context.api.setStrategy("native");
+  context.api.system();
+
+  // Once probed with no bleed (headphones), mic dispatches immediately with 0 ms delay
+  // while still queueing analysisOnly so a later unplug is caught.
+  probed = true;
+  context.api.mic("headphone");
+  assert.deepEqual(dispatched, ["headphone"]);
+  assert.deepEqual(analyzed, []);
+
+  now += 320;
+  context.api.system();
+  assert.deepEqual(analyzed, ["headphone"]);
+
+  // If bleed appears later (user switched to speakers), alignment automatically re-enables.
+  bleed = true;
+  context.api.mic("speaker");
+  assert.deepEqual(dispatched, ["headphone"]);
+  now += 320;
+  context.api.system();
+  assert.deepEqual(dispatched, ["headphone", "speaker"]);
+});
+
 test("echo cancellation gets the mic only once its reference could have arrived", () => {
   const fed = [];
   const { api, dispatched, advance } = harness({
@@ -195,7 +280,7 @@ test("buffered startup mic audio releases at once under AEC and preserves captur
   const startupCapturedAt = now() - 3000;
   api.mic("startup", startupCapturedAt);
   assert.deepEqual(fed, ["startup"]);
-  assert.deepEqual(analyzed, [startupCapturedAt]);
+  assert.deepEqual(analyzed, []);
   assert.deepEqual(dispatched, []);
 
   // If the AEC helper refuses a buffered startup chunk, fallback keeps capturedAt.
@@ -207,6 +292,7 @@ test("buffered startup mic audio releases at once under AEC and preserves captur
   fallback.api.mic("fallback", startupCapturedAt);
   assert.deepEqual(fallback.dispatched, ["fallback"]);
   assert.deepEqual(fallback.dispatchedCapturedAt, [startupCapturedAt]);
+  assert.deepEqual(fallback.analyzed, [startupCapturedAt]);
 });
 
 test("Sarvam live mic chunks wait the full reference hold despite first-sample backdating", () => {
@@ -228,4 +314,89 @@ test("Sarvam live mic chunks wait the full reference hold despite first-sample b
   api.system();
   assert.equal(dispatched.length, 1);
   assert.deepEqual(dispatchedCapturedAt, [expectedFirstSampleAt]);
+});
+
+test("delayed analysisOnly chunks stay isolated and never block or reorder undispatched mic chunks", () => {
+  let probed = true;
+  let bleed = false;
+  let now = 1_000_000;
+  const dispatched = [];
+  const analyzed = [];
+  const context = {
+    effectivePolicyManager: { getCurrent: () => ({ success: true, managed: false }) },
+    app: { getVersion: () => "1.11.1" },
+    productOperationAllowed: require("../../src/helpers/productPolicy").productOperationAllowed,
+    meetingConnectionOptions: null,
+    Buffer,
+    _audioFeaturePolicy: { activeFailure: () => null },
+    Date: { now: () => now },
+    ...micGate,
+    meetingPendingMicChunks: [],
+    meetingPendingAnalysisMicChunks: [],
+    meetingSystemAudioStrategy: null,
+    meetingSystemChunkReceivedAt: null,
+    meetingAecEnabled: false,
+    meetingLocalMode: false,
+    meetingLiveSpeakerActive: false,
+    meetingDiarizationStream: { write() {} },
+    meetingClockByPcm: new WeakMap(),
+    ...require("../../src/helpers/meetingCaptureClock"),
+    meetingSystemAudioHeard: true,
+    clearMeetingSystemAudioSilenceTimer() {},
+    meetingSustainedSystemAudio: { recordChunk: () => false },
+    MEETING_PCM_BYTES_PER_MS: 48,
+    meetingSystemAudioWatchdog: { recordChunk() {} },
+    meetingEchoLeakDetector: {
+      recordSystemChunk() {},
+      analyzeMicChunk: (buf) => {
+        analyzed.push(String(buf));
+        return { shouldMute: false };
+      },
+      hasProbedSystemAudio: () => probed,
+      hasRecentBleed: () => bleed,
+    },
+    dispatchMeetingAudioBuffer: (buffer, source) => {
+      if (source === "mic") dispatched.push(String(buffer));
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    `
+    ${sliceBetween("const MEETING_MIC_REFERENCE_ALIGNMENT_MS =", "const MEETING_STARTUP_WARMUP_MS =")}
+    ${sliceBetween("const flushPendingMeetingMicChunks =", "const stopLiveSpeakerIdentification =")}
+    ${sliceBetween("const sendMeetingAudio =", "// The Windows helper reports capture_silent")}
+    globalThis.api = {
+      setStrategy: setMeetingSystemAudioStrategy,
+      system: () => sendMeetingAudio(Buffer.alloc(4), "system"),
+      mic: (text) => sendMeetingAudio(Buffer.from(text), "mic"),
+    };
+    `,
+    context
+  );
+
+  context.api.setStrategy("native");
+  context.api.system();
+
+  // 1. Headphone mode: "hp" dispatches immediately and waits in analysis queue for 320 ms.
+  context.api.mic("hp");
+  assert.deepEqual(dispatched, ["hp"]);
+  assert.deepEqual(analyzed, []);
+
+  // 2. Bleed appears briefly at t+100: "held" enters the real undispatched queue.
+  now += 100;
+  bleed = true;
+  context.api.mic("held");
+  assert.deepEqual(dispatched, ["hp"]);
+
+  // 3. Bleed clears at t+150 (before "hp" reaches 320 ms hold): "held" MUST flush BEFORE "after".
+  now += 50;
+  bleed = false;
+  context.api.mic("after");
+  assert.deepEqual(dispatched, ["hp", "held", "after"]);
+  // "hp" is still held for echo analysis until its 320 ms elapses, while "held" was analyzed on dispatch.
+  assert.deepEqual(analyzed, ["held"]);
+
+  now += 170;
+  context.api.system();
+  assert.deepEqual(analyzed, ["held", "hp"]);
 });

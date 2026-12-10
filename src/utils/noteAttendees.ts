@@ -1,5 +1,5 @@
 import { isValidEmailAddress } from "../helpers/connectors/emailCompose";
-import { isEventGuest } from "../helpers/eventAttendees";
+import { extractAttendeeNames, isEventGuest } from "../helpers/eventAttendees";
 import type { CalendarAttendee } from "../types/calendar";
 import type { NoteAttendee } from "../types/connectors";
 
@@ -20,6 +20,15 @@ export function parseNoteParticipants(raw: string | null | undefined): CalendarA
   } catch {
     return [];
   }
+}
+
+export function extractAttendeeKeytermNames(
+  participants?: string | readonly CalendarAttendee[] | null
+): string[] {
+  if (!participants) return [];
+  const attendees =
+    typeof participants === "string" ? parseNoteParticipants(participants) : participants;
+  return extractAttendeeNames(attendees);
 }
 
 /**
