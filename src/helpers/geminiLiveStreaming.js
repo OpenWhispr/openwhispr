@@ -3,6 +3,7 @@ const debugLogger = require("./debugLogger");
 const { computePcm16Rms } = require("../utils/audioUtils");
 const { createMeetingCaptureClock } = require("./meetingCaptureClock");
 const { PcmResampler } = require("./pcmResampler.js");
+const { findSentenceBoundaries, endsWithSentence } = require("./sentenceBoundaries.js");
 const { getRegistryData } = require("../models/registryData.js");
 const {
   closedBeforeReady,
@@ -42,6 +43,7 @@ const GATEWAY_MEETING_PREEMPT_MS = 55 * 60 * 1000;
 // Desktop orders keyterms oldest-first with newest entries and snippet triggers
 // last, so slicing from the tail preserves recent additions and triggers.
 const MAX_CUSTOM_VOCABULARY = 100;
+const MAX_SENTENCE_ANCHOR_TRAILING_CHARS = 32;
 // Trailing room noise in dictation recordings measures 0.003-0.010 RMS while
 // speech frames sit above ~0.0105, so only a frame at this level is a new
 // utterance rather than the tail of a turn the server already closed.
@@ -188,6 +190,8 @@ class GeminiLiveStreaming {
     this._sessionMaxMs = SESSION_ROTATE_AGE_MS;
     this._turnSpeechStartAt = null;
     this._turnSpeechEndAt = null;
+    this._turnSentenceAnchors = [];
+    this._turnAnchoredText = "";
     this.captureClock = null;
     this._resampler = null;
     this._audioStreamEndSentAt = null;
@@ -364,6 +368,7 @@ class GeminiLiveStreaming {
     this._sessionExpired = false;
     this._turnSpeechStartAt = null;
     this._turnSpeechEndAt = null;
+    this._resetTurnSentenceAnchors();
     this._turnSpeechStartStale = false;
     this._consecutiveSilentAudioMs = 0;
     this._audioStreamEndSentAt = null;
@@ -446,6 +451,47 @@ class GeminiLiveStreaming {
     return this.streamLabel ? { stream: this.streamLabel, ...extra } : extra;
   }
 
+  // Drop anchors beyond the unchanged prefix when a partial is revised.
+  _keepSentenceAnchorsWithin(text) {
+    const anchored = this._turnAnchoredText;
+    let shared = 0;
+    while (shared < anchored.length && anchored[shared] === text[shared]) shared += 1;
+    if (shared === anchored.length) return;
+    this._turnSentenceAnchors = this._turnSentenceAnchors.filter(
+      (anchor) => anchor.charEnd <= shared
+    );
+    this._turnAnchoredText = anchored.slice(0, this._turnSentenceAnchors.at(-1)?.charEnd ?? 0);
+  }
+
+  _recordPartialSentenceAnchors(openText) {
+    this._keepSentenceAnchorsWithin(openText);
+    const stamped = this._turnAnchoredText.length;
+    const ends = findSentenceBoundaries(openText.slice(stamped)).map((end) => stamped + end);
+    if (openText.length > stamped && endsWithSentence(openText)) ends.push(openText.length);
+    if (ends.length === 0) return;
+    const lastEnd = ends.at(-1);
+    this._turnAnchoredText = openText.slice(0, lastEnd);
+    // Skip stamping when a delayed burst or prefix revision already ran far past the boundary.
+    if (openText.length - lastEnd > MAX_SENTENCE_ANCHOR_TRAILING_CHARS) return;
+    const atMs = this._turnSpeechEndAt ?? this._now();
+    this._turnSentenceAnchors.push({ charEnd: lastEnd, atMs });
+  }
+
+  _resetTurnSentenceAnchors() {
+    this._turnSentenceAnchors = [];
+    this._turnAnchoredText = "";
+  }
+
+  _consumeTurnSentenceTimings(finalText) {
+    this._keepSentenceAnchorsWithin(finalText);
+    const anchors = this._turnSentenceAnchors;
+    this._resetTurnSentenceAnchors();
+    if (anchors.length === 0) return null;
+    const sentenceEnds = new Set(findSentenceBoundaries(finalText));
+    const sentenceTimings = anchors.filter((anchor) => sentenceEnds.has(anchor.charEnd));
+    return sentenceTimings.length > 0 ? sentenceTimings : null;
+  }
+
   _emitOpenTurnTail() {
     if (!this.meetingMode) return;
     const openTail = this._openTurnText();
@@ -456,13 +502,19 @@ class GeminiLiveStreaming {
       this._turnSpeechEndAt !== null && this._turnSpeechEndAt > timestamp
         ? this._turnSpeechEndAt
         : null;
+    const sentenceTimings = this._consumeTurnSentenceTimings(openTail);
     this._turnSpeechStartAt = null;
     this._turnSpeechEndAt = null;
     this.completedSegments.push(openTail);
     if (this.completedSegments.length > MAX_MEETING_COMPLETED_SEGMENTS) {
       this.completedSegments = this.completedSegments.slice(-MAX_MEETING_COMPLETED_SEGMENTS);
     }
-    this.onFinalTranscript?.(openTail, timestamp, endTimestamp);
+    this.onFinalTranscript?.(
+      openTail,
+      timestamp,
+      endTimestamp,
+      sentenceTimings ? { sentenceTimings } : null
+    );
   }
 
   _openSocket(options) {
@@ -575,7 +627,10 @@ class GeminiLiveStreaming {
         this._partialWaitResolve = null;
         if (this.meetingMode) {
           const openText = this._openTurnText();
-          if (openText) this.onPartialTranscript?.(openText);
+          if (openText) {
+            this._recordPartialSentenceAnchors(openText);
+            this.onPartialTranscript?.(openText);
+          }
         } else {
           this.onPartialTranscript?.(partial);
         }
@@ -616,6 +671,7 @@ class GeminiLiveStreaming {
           mappedEnd !== null ? mappedEnd : this.meetingMode ? this._turnSpeechEndAt : null;
         const finalEndTimestamp =
           rawEndTimestamp !== null && rawEndTimestamp > finalTimestamp ? rawEndTimestamp : null;
+        const sentenceTimings = this.meetingMode ? this._consumeTurnSentenceTimings(final) : null;
         this._turnSpeechStartAt = null;
         this._turnSpeechEndAt = null;
         this.completedSegments.push(final);
@@ -626,7 +682,12 @@ class GeminiLiveStreaming {
         this._partialWaitResolve?.(true);
         this._partialWaitResolve = null;
         if (this.meetingMode) {
-          this.onFinalTranscript?.(final, finalTimestamp, finalEndTimestamp);
+          this.onFinalTranscript?.(
+            final,
+            finalTimestamp,
+            finalEndTimestamp,
+            sentenceTimings ? { sentenceTimings } : null
+          );
           debugLogger.debug(
             "Gemini Live turn completed",
             this._logContext({
@@ -688,6 +749,7 @@ class GeminiLiveStreaming {
         this._reopenedLoudFrames = 0;
         this._turnSpeechStartAt = null;
         this._turnSpeechEndAt = null;
+        this._resetTurnSentenceAnchors();
         this._resolveTurnEnd();
       }
     } catch (err) {
@@ -831,6 +893,7 @@ class GeminiLiveStreaming {
           this.completedSegments.push(openTail);
           this.openTurnPartial = "";
         }
+        this._resetTurnSentenceAnchors();
         this.cleanup();
         if (this.isDisconnecting) return;
         this.bufferingAudio = true;
@@ -1225,6 +1288,7 @@ class GeminiLiveStreaming {
     const text = snapshot?.text ?? this.getFullTranscript();
     this.completedSegments = [];
     this.openTurnPartial = "";
+    this._resetTurnSentenceAnchors();
     this._finalizedSnapshot = null;
     this._gatewayCleanupResult = null;
     return { text };

@@ -1220,10 +1220,10 @@ test("R2-H3: splitLiveSpeakers does not unlock a user-locked row on explicit nul
   assert.equal(merged[1].speaker, "speaker_1");
   assert.equal(merged[1].speakerStatus, "confirmed");
 
-  // Main liveSpeakersSplit loop skips speakerless cleared rows instead of stamping "confirmed".
+  // Main offline-voice clearing loop skips speakerless cleared rows instead of stamping "confirmed".
   const ipcSource = fs.readFileSync(handlersModulePath, "utf8");
   assert.match(
     ipcSource,
-    /if \(liveSpeakersSplit\)\s*\{\s*for \(const segment of enrichedSegments\)\s*\{\s*if \(segment\.source === diarizedSource && segment\.speaker != null\)/
+    /if \(hasOfflineVoices\)\s*\{\s*for \(const segment of enrichedSegments\)\s*\{\s*if \(segment\.source !== diarizedSource \|\| segment\.speaker == null\) continue;[\s\S]*?if \(liveSpeakersSplit \|\| segment\.splitGroupId\)/
   );
 });

@@ -74,6 +74,7 @@ async function mountChat(t, props) {
 }
 
 const buttons = () => [...happyWindow.document.querySelectorAll("button")];
+const SPLIT_EDITOR = '[role="group"][aria-label="notes.speaker.splitTurnAction"]';
 
 test("roster bar displays representative quote, full attendees list without 5-item cap, and Merge with action", async (t) => {
   const merged = [];
@@ -288,17 +289,33 @@ test("H15 & L14: suggested speakers render ? in merge/split pickers, split prese
   );
   assert.ok(mergeTarget, "unmapped suggested merge target renders ? indicator");
 
-  // Open Split popover on seg-1: suggested candidate shows "Marcus?", preview doesn't bisect surrogate pairs.
+  // Open the split editor on seg-1: suggested candidate shows "Marcus?", preview doesn't bisect surrogate pairs.
   const splitBtn = buttons().find((b) => b.textContent.includes("notes.speaker.splitShort"));
   await act(() => splitBtn.click());
 
-  const dialog = happyWindow.document.querySelector('[role="dialog"]');
-  assert.ok(dialog.textContent.includes("Marcus?"), "suggested split candidate renders ?");
+  const editor = happyWindow.document.querySelector(SPLIT_EDITOR);
+  assert.ok(editor, "split editor renders in the transcript row");
+  assert.ok(editor.textContent.includes("Marcus?"), "suggested split candidate renders ?");
   assert.ok(
     !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(
-      dialog.textContent
+      editor.textContent
     ),
     "split point previews never contain unpaired surrogate halves"
+  );
+
+  // Every split point stays a button with aria-pressed so clicking a point keeps focus in the editor.
+  const splitPointButtons = [...editor.querySelectorAll("button[aria-label]")];
+  assert.equal(splitPointButtons.length, 2, "one button per split point");
+  assert.equal(splitPointButtons[0].getAttribute("aria-pressed"), "true");
+  assert.equal(splitPointButtons[1].getAttribute("aria-pressed"), "false");
+  await act(() => {
+    splitPointButtons[1].focus();
+    splitPointButtons[1].click();
+  });
+  assert.equal(splitPointButtons[1].getAttribute("aria-pressed"), "true");
+  assert.ok(
+    editor.contains(happyWindow.document.activeElement),
+    "activating a split point keeps focus inside the editor"
   );
 
   const confirmSplitBtn = buttons().find(
@@ -307,10 +324,168 @@ test("H15 & L14: suggested speakers render ? in merge/split pickers, split prese
   await act(() => confirmSplitBtn.click());
 
   assert.equal(splitCalls.length, 1);
+  assert.equal(
+    splitCalls[0][1],
+    emojiText.indexOf("Second sentence.") + "Second sentence.".length,
+    "the split is made at the chosen point"
+  );
   assert.equal(splitCalls[0][2].speakerId, "speaker_1");
   assert.equal(splitCalls[0][2].isMapped, false);
   assert.equal(splitCalls[0][2].suggestedName, "Marcus");
   assert.equal(splitCalls[0][2].suggestedProfileId, 12);
+});
+
+test("split editor manages focus from Split and SpeakerPicker, ignores IME Escape, and recovers from candidate changes", async (t) => {
+  const splitCalls = [];
+  const baseProps = {
+    segments: [
+      { id: "seg-0", text: "Let us get started.", source: "mic", timestamp: 5, speaker: "you" },
+      {
+        id: "seg-1",
+        text: "I will take the backend. And I will take the frontend. Then we verify.",
+        source: "system",
+        timestamp: 10,
+        speaker: "speaker_0",
+      },
+      { id: "seg-2", text: "Sounds good.", source: "system", timestamp: 20, speaker: "speaker_1" },
+    ],
+    speakerMappings: { speaker_1: "Bob" },
+    onMapSpeaker: () => {},
+    onSplitSegment: (...args) => splitCalls.push(args),
+  };
+  const { act, rerender } = await mountChat(t, baseProps);
+
+  const splitBtn = buttons().find((b) => b.textContent.includes("notes.speaker.splitShort"));
+  await act(() => splitBtn.click());
+
+  const editor = happyWindow.document.querySelector(SPLIT_EDITOR);
+  assert.ok(editor.contains(happyWindow.document.activeElement), "focus moves into the editor");
+
+  // On a remote bubble, another remote speaker ("Bob") is preselected ahead of "You".
+  const bobPill = [...editor.querySelectorAll("button[aria-pressed]")].find(
+    (b) => !b.hasAttribute("aria-label") && b.textContent.includes("Bob")
+  );
+  assert.equal(
+    bobPill?.getAttribute("aria-pressed"),
+    "true",
+    "remote candidate preselected over You"
+  );
+
+  // IME composition Escape must not cancel the editor.
+  await act(() => {
+    const ev = new happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true });
+    Object.defineProperty(ev, "isComposing", { value: true });
+    happyWindow.document.activeElement.dispatchEvent(ev);
+  });
+  assert.ok(happyWindow.document.querySelector(SPLIT_EDITOR), "composing Escape keeps editor open");
+
+  // Clicking another "|" split point keeps focus inside the editor so Escape still cancels.
+  const pointButtons = [...editor.querySelectorAll("button[aria-label]")];
+  await act(() => {
+    pointButtons[1].focus();
+    pointButtons[1].click();
+  });
+  assert.ok(editor.contains(happyWindow.document.activeElement));
+
+  // If the selected candidate speaker ("Bob") is renamed while open, the editor falls back cleanly instead of disabling Confirm.
+  await rerender({ ...baseProps, speakerMappings: { speaker_1: "Maya" } });
+  const mayaPill = [...editor.querySelectorAll("button[aria-pressed]")].find(
+    (b) => !b.hasAttribute("aria-label") && b.textContent.includes("Maya")
+  );
+  assert.ok(mayaPill, "renamed candidate pill renders");
+  assert.equal(mayaPill.getAttribute("aria-pressed"), "true");
+  const confirmBtn = [...editor.querySelectorAll("button")].find(
+    (b) => b.textContent.trim() === "notes.speaker.splitConfirm"
+  );
+  assert.equal(confirmBtn.disabled, false, "Confirm stays enabled after candidate key changes");
+
+  await act(() =>
+    happyWindow.document.activeElement.dispatchEvent(
+      new happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+    )
+  );
+  assert.equal(happyWindow.document.querySelector(SPLIT_EDITOR), null, "Escape closes the editor");
+  assert.equal(happyWindow.document.activeElement, splitBtn, "focus returns to the Split toggle");
+
+  // Opening via SpeakerPicker -> "Split this turn..." keeps focus in the editor after Radix popover close cleanup.
+  const speakerChip = buttons().find((b) => b.textContent.trim() === "notes.speaker.label");
+  assert.ok(speakerChip);
+  await act(() => speakerChip.click());
+  const splitMenuItem = buttons().find((b) =>
+    b.textContent.includes("notes.speaker.splitTurnAction")
+  );
+  assert.ok(splitMenuItem);
+  await act(() => splitMenuItem.click());
+  const editorFromMenu = happyWindow.document.querySelector(SPLIT_EDITOR);
+  assert.ok(editorFromMenu, "editor opens from speaker menu");
+  assert.ok(
+    editorFromMenu.contains(happyWindow.document.activeElement),
+    "focus stays in split editor after Radix popover unmount"
+  );
+
+  // While already in split mode, the speaker menu must not offer a redundant "Split this turn..." item.
+  await act(() => speakerChip.click());
+  const redundantSplitItem = buttons().find((b) =>
+    b.textContent.includes("notes.speaker.splitTurnAction")
+  );
+  assert.equal(redundantSplitItem, undefined, "Split menu item hidden while split editor is open");
+
+  // Confirming a 2-sentence split unmounts the Split trigger and hands focus to the outer row wrapper
+  // (outside .group), without making plain bubble text focusable on click.
+  const twoSentenceProps = {
+    segments: [
+      {
+        id: "seg-1",
+        text: "First part. Second part.",
+        source: "system",
+        timestamp: 10,
+        speaker: "speaker_0",
+      },
+      { id: "seg-2", text: "Reply.", source: "system", timestamp: 20, speaker: "speaker_1" },
+    ],
+    speakerMappings: { speaker_1: "Maya" },
+    onMapSpeaker: () => {},
+    onSplitSegment: (...args) => splitCalls.push(args),
+  };
+  await rerender(twoSentenceProps);
+  const confirmTwoBtn = [...happyWindow.document.querySelectorAll("button")].find(
+    (b) => b.textContent.trim() === "notes.speaker.splitConfirm"
+  );
+  assert.ok(confirmTwoBtn);
+  await act(async () => {
+    confirmTwoBtn.click();
+    await rerender({
+      ...twoSentenceProps,
+      segments: [
+        { id: "seg-1", text: "First part.", source: "system", timestamp: 10, speaker: "speaker_0" },
+        {
+          id: "seg-1b",
+          text: "Second part.",
+          source: "system",
+          timestamp: 15,
+          speaker: "speaker_1",
+        },
+        twoSentenceProps.segments[1],
+      ],
+    });
+    await new Promise((resolve) => happyWindow.requestAnimationFrame(resolve));
+  });
+  assert.equal(splitCalls.length, 1);
+  assert.notEqual(
+    happyWindow.document.activeElement,
+    happyWindow.document.body,
+    "focus does not drop to body when 2-sentence split unmounts Split trigger"
+  );
+  assert.equal(
+    happyWindow.document.activeElement.classList.contains("group"),
+    false,
+    "focus target stays outside .group so group-focus-within never sticks headers open"
+  );
+  assert.equal(
+    happyWindow.document.querySelector(".group")?.hasAttribute("tabindex"),
+    false,
+    ".group itself is never pointer-focusable"
+  );
 });
 
 test("H16, M12a & L14: sameSpeaker row stays expanded while popover is open, multi-cluster label routes to onRenameRosterEntry, radiogroup supports Arrow keys, and synthetic recording badge is non-interactive", async (t) => {
@@ -502,7 +677,7 @@ test("R3-L10: splitOpen and contactOpen reset when canSplit or canAddContact fli
   );
   const sameSpeakerWrapper = sarahButtons[1].closest(".grid");
 
-  // Open Split popover on the sameSpeaker row -> wrapper pins open.
+  // Open the split editor on the sameSpeaker row -> wrapper pins open.
   const splitBtn = [...sameSpeakerWrapper.querySelectorAll("button")].find((b) =>
     b.textContent.includes("notes.speaker.splitShort")
   );
@@ -510,7 +685,7 @@ test("R3-L10: splitOpen and contactOpen reset when canSplit or canAddContact fli
   await act(() => splitBtn.click());
   assert.ok(
     sameSpeakerWrapper.className.includes("grid-rows-[1fr] opacity-100 pointer-events-auto"),
-    "sameSpeaker row pins open while split popover is open"
+    "sameSpeaker row pins open while the split editor is open"
   );
 
   // Flip isRecording=true (so canSplit becomes false) -> label unpins immediately and resets splitOpen.
@@ -520,7 +695,7 @@ test("R3-L10: splitOpen and contactOpen reset when canSplit or canAddContact fli
     "sameSpeaker row unpins when canSplit flips to false"
   );
 
-  // Flip isRecording=false again -> split popover must remain closed (did not stay stuck open).
+  // Flip isRecording=false again -> the split editor must remain closed (did not stay stuck open).
   await rerender({ ...baseProps, isRecording: false });
   assert.ok(
     !sameSpeakerWrapper.className.includes("grid-rows-[1fr] opacity-100 pointer-events-auto"),

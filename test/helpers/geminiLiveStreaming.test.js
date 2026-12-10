@@ -1831,3 +1831,117 @@ test("L12 & R1-M5: connect 1011 retry and rotation clear stale targetLanguage/om
   assert.equal(cancelledOpenCount, 1, "must not open a second socket after disconnect");
   assert.equal(cancelledClient.bufferingAudio, false);
 });
+
+const meetingTurn = (now) => {
+  const streaming = new GeminiLiveStreaming({ now });
+  streaming.meetingMode = true;
+  streaming.sessionStartedAt = now();
+  const finals = [];
+  streaming.onFinalTranscript = (text, timestamp, endTimestamp, options) =>
+    finals.push({ text, sentenceTimings: options?.sentenceTimings ?? null });
+  const partial = (text) =>
+    streaming.handleMessage(
+      JSON.stringify({ serverContent: { interimInputTranscription: { text } } })
+    );
+  const final = (text) =>
+    streaming.handleMessage(JSON.stringify({ serverContent: { inputTranscription: { text } } }));
+  return { streaming, finals, partial, final };
+};
+
+test("meeting finals carry the time each sentence ended in the partials", () => {
+  let clock = 100_000;
+  const { streaming, finals, partial, final } = meetingTurn(() => clock);
+
+  // Audio capture time (_turnSpeechEndAt) takes precedence over wall-clock decode time.
+  clock = 101_500;
+  streaming._turnSpeechEndAt = 101_000;
+  partial("Hello there.");
+  clock = 105_000;
+  streaming._turnSpeechEndAt = 104_500;
+  partial("Hello there. How are");
+  clock = 107_600;
+  streaming._turnSpeechEndAt = 107_000;
+  partial("Hello there. How are you doing? Great");
+  clock = 115_000;
+  final("Hello there. How are you doing? Great thanks.");
+
+  assert.deepEqual(finals[0].sentenceTimings, [
+    // Stamped with audio time when the partial ended at the sentence, not wall clock.
+    { charEnd: "Hello there.".length, atMs: 101_000 },
+    { charEnd: "Hello there. How are you doing?".length, atMs: 107_000 },
+  ]);
+});
+
+test("a revised partial drops moved anchors without re-stamping buried sentences, and turns reset cleanly", () => {
+  let clock = 100_000;
+  const { streaming, finals, partial, final } = meetingTurn(() => clock);
+
+  partial("Yes. No. Maybe so");
+  clock = 103_000;
+  partial("Yes, no, maybe so. And then");
+  final("Yes, no, maybe so. And then we left.");
+  assert.deepEqual(finals[0].sentenceTimings, [{ charEnd: 18, atMs: 103_000 }]);
+
+  // "3." looked like a sentence end until the next partial; the final text says otherwise.
+  partial("It costs 3.");
+  partial("It costs 3.5 dollars today");
+  final("It costs 3.5 dollars today");
+  assert.equal(finals[1].sentenceTimings, null);
+
+  // A prefix revision late in a long turn must not re-stamp earlier sentences with current time.
+  clock = 104_000;
+  partial("first sentence here.");
+  clock = 108_000;
+  partial("first sentence here. Second sentence here.");
+  clock = 129_000;
+  partial(
+    "First sentence here. Second sentence here. And now the second speaker has been talking for a long time without stopping"
+  );
+  final(
+    "First sentence here. Second sentence here. And now the second speaker has been talking for a long time without stopping."
+  );
+  assert.equal(finals[2].sentenceTimings, null);
+
+  // Final text that diverges while keeping the exact same sentence-end offset (10)
+  // drops the stale anchor via _keepSentenceAnchorsWithin(finalText).
+  clock = 131_000;
+  partial("Alpha one.");
+  clock = 135_000;
+  partial("Alpha one. Delta two");
+  final("Bravo two. Charlie three.");
+  assert.equal(finals[3].sentenceTimings, null);
+
+  // generationComplete clears anchors even when the next turn starts with the exact same sentence.
+  clock = 140_000;
+  partial("Yes.");
+  partial("Yes. First turn.");
+  streaming.handleMessage(JSON.stringify({ serverContent: { generationComplete: true } }));
+  clock = 150_000;
+  partial("Yes.");
+  final("Yes. Second turn.");
+  assert.deepEqual(finals[4].sentenceTimings, [{ charEnd: 4, atMs: 150_000 }]);
+
+  // Unfinalized open turn flushed on disconnect still carries its recorded sentenceTimings.
+  clock = 160_000;
+  partial("Tail sentence one.");
+  clock = 164_000;
+  partial("Tail sentence one. Tail two");
+  streaming._emitOpenTurnTail();
+  assert.deepEqual(finals[5].sentenceTimings, [
+    { charEnd: "Tail sentence one.".length, atMs: 160_000 },
+  ]);
+});
+
+test("dictation finals carry no sentence times", () => {
+  const streaming = new GeminiLiveStreaming();
+  const calls = [];
+  streaming.onFinalTranscript = (...args) => calls.push(args);
+  streaming.handleMessage(
+    JSON.stringify({ serverContent: { interimInputTranscription: { text: "One. Two" } } })
+  );
+  streaming.handleMessage(
+    JSON.stringify({ serverContent: { inputTranscription: { text: "One. Two." } } })
+  );
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][3], undefined);
+});

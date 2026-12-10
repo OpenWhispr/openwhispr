@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Check, GitFork, Loader2, MicOff, Sparkles, Users, X } from "../icons";
@@ -30,9 +30,9 @@ import {
   type SpeakerMergeTarget,
 } from "../../utils/speakerRoster";
 import {
+  InlineSplitTurnEditor,
   MeetingSpeakerRosterBar,
   SpeakerPicker,
-  SplitTurnPopoverContent,
   type SpeakerProfileLite,
 } from "./MeetingSpeakerControls";
 
@@ -289,9 +289,16 @@ function SpeakerLabel({
   t: (key: string, opts?: Record<string, unknown>) => string;
 }) {
   const [open, setOpen] = useState(false);
+  const closingForSplitRef = useRef(false);
   const handleOpenChange = (next: boolean) => {
+    if (next) closingForSplitRef.current = false;
     setOpen(next);
     onOpenChange?.(next);
+  };
+  const handlePopoverCloseAutoFocus = (event: Event) => {
+    if (!closingForSplitRef.current) return;
+    event.preventDefault();
+    closingForSplitRef.current = false;
   };
   const speakerState =
     segment.speakerLocked || isTranscriptSpeakerLocked(segment)
@@ -396,7 +403,7 @@ function SpeakerLabel({
               </span>
             </button>
           </PopoverTrigger>
-          <PopoverContent className="w-72 p-0">
+          <PopoverContent className="w-72 p-0" onCloseAutoFocus={handlePopoverCloseAutoFocus}>
             <SpeakerPicker
               speakerProfiles={speakerProfiles}
               participants={participants}
@@ -425,6 +432,7 @@ function SpeakerLabel({
               onRequestSplit={
                 canSplit && onOpenSplit
                   ? () => {
+                      closingForSplitRef.current = true;
                       handleOpenChange(false);
                       onOpenSplit();
                     }
@@ -496,7 +504,7 @@ function SpeakerLabel({
           <span dir="auto">{displayLabel}</span>
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-72 p-0">
+      <PopoverContent className="w-72 p-0" onCloseAutoFocus={handlePopoverCloseAutoFocus}>
         <SpeakerPicker
           speakerProfiles={speakerProfiles}
           participants={participants}
@@ -509,6 +517,7 @@ function SpeakerLabel({
           onRequestSplit={
             canSplit && onOpenSplit
               ? () => {
+                  closingForSplitRef.current = true;
                   handleOpenChange(false);
                   onOpenSplit();
                 }
@@ -762,14 +771,6 @@ const SegmentRow = memo(function SegmentRow({
     [isRecording, onSplitSegment, segment.text]
   );
   const canSplit = splitPoints.length > 0 && !!onSplitSegment && !isRecording;
-  const currentDisplayLabel =
-    activeName ||
-    segment.speakerName ||
-    (isOriginallyYou || selfSide
-      ? segment.recorderName || recorderLabel
-      : segment.speaker
-        ? t("notes.speaker.label", { n: getSpeakerNumber(segment.speaker) })
-        : recorderLabel);
 
   // The user's own voice profile isn't a contact.
   const canAddContact =
@@ -780,6 +781,31 @@ const SegmentRow = memo(function SegmentRow({
     !!onAttachSpeakerEmail;
 
   const isSplitOpen = canSplit && splitOpen;
+  const rowRef = useRef<HTMLDivElement>(null);
+  const splitTriggerRef = useRef<HTMLButtonElement>(null);
+  // The editor's focused control unmounts with it: hand focus back to the
+  // toggle (or to the row if splitting a 2-sentence turn removed the toggle).
+  const closeSplit = () => {
+    setSplitOpen(false);
+    splitTriggerRef.current?.focus();
+  };
+  const confirmSplit = (
+    splitIndex: number,
+    secondSpeaker: Parameters<NonNullable<SegmentRowProps["onSplitSegment"]>>[2]
+  ) => {
+    onSplitSegment?.(segment.id, splitIndex, secondSpeaker);
+    setSplitOpen(false);
+    requestAnimationFrame(() => {
+      if (splitTriggerRef.current?.isConnected) {
+        splitTriggerRef.current.focus();
+      } else if (rowRef.current?.isConnected) {
+        const host = rowRef.current;
+        host.tabIndex = -1;
+        host.focus();
+        host.addEventListener("blur", () => host.removeAttribute("tabindex"), { once: true });
+      }
+    });
+  };
   const isContactOpen = canAddContact && contactOpen;
   const keepLabelVisible = isSplitOpen || speakerMenuOpen || isContactOpen;
 
@@ -796,39 +822,26 @@ const SegmentRow = memo(function SegmentRow({
   }, [canAddContact, contactOpen]);
 
   const splitTrigger = canSplit && (
-    <Popover open={isSplitOpen} onOpenChange={setSplitOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className={cn(
-            "inline-flex items-center gap-0.5 mb-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-medium outline-none cursor-pointer",
-            "text-secondary/75 hover:text-primary hover:bg-text-primary/5 active:scale-[0.98]",
-            "transition-opacity duration-150 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-focus",
-            keepLabelVisible
-              ? "opacity-100"
-              : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-          )}
-          title={t("notes.speaker.splitTurnAction")}
-        >
-          <GitFork size={10} />
-          <span>{t("notes.speaker.splitShort")}</span>
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align={selfSide ? "start" : "end"} className="w-72 p-0">
-        <SplitTurnPopoverContent
-          currentSpeakerLabel={currentDisplayLabel}
-          splitPoints={splitPoints}
-          rosterEntries={rosterEntries ?? []}
-          currentSpeakerId={segment.speaker}
-          onConfirmSplit={(splitIndex, secondSpeaker) => {
-            onSplitSegment?.(segment.id, splitIndex, secondSpeaker);
-            setSplitOpen(false);
-          }}
-          onCancel={() => setSplitOpen(false)}
-          t={t}
-        />
-      </PopoverContent>
-    </Popover>
+    <button
+      ref={splitTriggerRef}
+      type="button"
+      onClick={() => setSplitOpen((prev) => !prev)}
+      aria-pressed={isSplitOpen}
+      className={cn(
+        "inline-flex items-center gap-0.5 mb-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-medium outline-none cursor-pointer",
+        "transition-[color,background-color,opacity] duration-150 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-focus active:scale-[0.98]",
+        isSplitOpen
+          ? "bg-brand-solid/15 text-brand opacity-100"
+          : "text-secondary/75 hover:text-primary hover:bg-text-primary/5",
+        keepLabelVisible
+          ? "opacity-100"
+          : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+      )}
+      title={t("notes.speaker.splitTurnAction")}
+    >
+      <GitFork size={10} aria-hidden="true" />
+      <span>{t("notes.speaker.splitShort")}</span>
+    </button>
   );
 
   const effectiveClusterTurnCount =
@@ -857,7 +870,7 @@ const SegmentRow = memo(function SegmentRow({
           rosterEntry={rosterEntry}
           rosterEntries={rosterEntries}
           isRecording={isRecording}
-          canSplit={canSplit}
+          canSplit={canSplit && !isSplitOpen}
           onOpenSplit={() => setSplitOpen(true)}
           onOpenChange={setSpeakerMenuOpen}
           onMap={onMapSpeaker}
@@ -894,55 +907,71 @@ const SegmentRow = memo(function SegmentRow({
     ) : null;
 
   return (
-    <div
-      className={cn(
-        "group flex flex-col",
-        selfSide ? "items-start" : "items-end",
-        !sameSpeaker && !isFirst && "mt-2",
-        selectable && (selfSide ? "ps-6" : "pe-6")
-      )}
-      style={isNewest ? { animation: "agent-message-in 200ms ease-out both" } : undefined}
-    >
-      {labelElement && !sameSpeaker && labelElement}
-      {labelElement && sameSpeaker && (
-        <div
-          className={cn(
-            "grid transition-[grid-template-rows,opacity] duration-150 ease-out",
-            keepLabelVisible
-              ? "grid-rows-[1fr] opacity-100 pointer-events-auto"
-              : "grid-rows-[0fr] opacity-0 pointer-events-none group-hover:grid-rows-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-rows-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto"
-          )}
-        >
-          <div className="overflow-hidden">{labelElement}</div>
-        </div>
-      )}
-      <div className="relative max-w-[80%]">
-        <div
-          className={cn(
-            "px-3 py-1.5 cursor-default transition-colors",
-            "text-[13px] leading-relaxed",
-            selfSide
-              ? cn(
-                  "bg-brand-solid/90 text-on-solid",
-                  sameSpeaker ? "rounded-lg rounded-ss-sm" : "rounded-lg rounded-es-sm"
-                )
-              : cn(
-                  "bg-surface-primary border border-default/70 text-primary",
-                  sameSpeaker ? "rounded-lg rounded-se-sm" : "rounded-lg rounded-ee-sm",
-                  isSystemSpeaker && cn("border-s-2", SPEAKER_BORDER_COLORS[colorIdx])
-                ),
-            isSelected && "ring-2 ring-brand-solid/60"
-          )}
-        >
-          <span dir="auto">{segment.text}</span>
-        </div>
-        {selectable && (
-          <SelectCheckbox
-            isSelected={isSelected}
-            onToggle={() => onToggleSelect?.(segment.id)}
-            className={cn("absolute top-1.5", selfSide ? "-start-6" : "-end-6")}
-          />
+    <div ref={rowRef} className="outline-none">
+      <div
+        className={cn(
+          "group flex flex-col",
+          selfSide ? "items-start" : "items-end",
+          !sameSpeaker && !isFirst && "mt-2",
+          selectable && (selfSide ? "ps-6" : "pe-6")
         )}
+        style={isNewest ? { animation: "agent-message-in 200ms ease-out both" } : undefined}
+      >
+        {labelElement && !sameSpeaker && labelElement}
+        {labelElement && sameSpeaker && (
+          <div
+            className={cn(
+              "grid transition-[grid-template-rows,opacity] duration-150 ease-out",
+              keepLabelVisible
+                ? "grid-rows-[1fr] opacity-100 pointer-events-auto"
+                : "grid-rows-[0fr] opacity-0 pointer-events-none group-hover:grid-rows-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-rows-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto"
+            )}
+          >
+            <div className="overflow-hidden">{labelElement}</div>
+          </div>
+        )}
+        <div className="relative max-w-[80%]">
+          {isSplitOpen ? (
+            <InlineSplitTurnEditor
+              text={segment.text}
+              selfSide={selfSide}
+              splitPoints={splitPoints}
+              rosterEntries={rosterEntries ?? []}
+              currentRosterKey={rosterEntry?.key}
+              currentSpeakerId={segment.speaker}
+              onConfirmSplit={confirmSplit}
+              onCancel={closeSplit}
+              t={t}
+            />
+          ) : (
+            <div
+              className={cn(
+                "px-3 py-1.5 cursor-default transition-colors",
+                "text-[13px] leading-relaxed",
+                selfSide
+                  ? cn(
+                      "bg-brand-solid/90 text-on-solid",
+                      sameSpeaker ? "rounded-lg rounded-ss-sm" : "rounded-lg rounded-es-sm"
+                    )
+                  : cn(
+                      "bg-surface-primary border border-default/70 text-primary",
+                      sameSpeaker ? "rounded-lg rounded-se-sm" : "rounded-lg rounded-ee-sm",
+                      isSystemSpeaker && cn("border-s-2", SPEAKER_BORDER_COLORS[colorIdx])
+                    ),
+                isSelected && "ring-2 ring-brand-solid/60"
+              )}
+            >
+              <span dir="auto">{segment.text}</span>
+            </div>
+          )}
+          {selectable && !isSplitOpen && (
+            <SelectCheckbox
+              isSelected={isSelected}
+              onToggle={() => onToggleSelect?.(segment.id)}
+              className={cn("absolute top-1.5", selfSide ? "-start-6" : "-end-6")}
+            />
+          )}
+        </div>
       </div>
     </div>
   );

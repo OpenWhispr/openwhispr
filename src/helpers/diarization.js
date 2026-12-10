@@ -12,6 +12,7 @@ const { getModelsDirForService } = require("./modelDirUtils");
 const { convertToWav } = require("./ffmpegUtils");
 const { getSafeTempDir } = require("./safeTempDir");
 const { applyConfirmedSpeaker, isSpeakerLocked } = require("./speakerAssignmentPolicy");
+const { pickSpeakerForWindow, splitMultiSpeakerTurn } = require("./diarizationTurnSplit");
 const { buildSpeakerRenumber } = require("./speakerIndexBase");
 const sidecarPidFile = require("./sidecarPidFile");
 const {
@@ -546,7 +547,7 @@ class DiarizationManager {
       return null;
     };
 
-    return transcriptSegments.map((seg, index) => {
+    return transcriptSegments.flatMap((seg, index) => {
       const enriched = { ...seg };
 
       if (seg.source === "mic" && (diarizedSource !== "mic" || micSingleCluster)) {
@@ -554,7 +555,7 @@ class DiarizationManager {
           speaker: "you",
           speakerIsPlaceholder: false,
         });
-        return enriched;
+        return [enriched];
       }
 
       if (seg.source === diarizedSource && seg.timestamp != null) {
@@ -573,48 +574,29 @@ class DiarizationManager {
           segEnd =
             nextStart != null && nextStart > segStart ? Math.min(nextStart, spokenEnd) : spokenEnd;
         }
-        let bestSpeaker = null;
+        // Only a measured range says where in the audio each sentence was spoken.
+        const splitParts =
+          hasOwnRange &&
+          splitMultiSpeakerTurn(enriched, diarizationSegments, {
+            segStart,
+            segEnd,
+            speakerMap,
+            maxNearestDistance: MAX_NEAREST_SPEAKER_DISTANCE_SECONDS,
+          });
+        if (splitParts) {
+          return splitParts;
+        }
         // Skip segments that ended at or before diarization audio started (e.g.
         // pre-toggle speech) so they don't snap to the first diarized cluster.
-        if (segEnd > 0) {
-          const midpoint = segStart + (segEnd - segStart) / 2;
-          const overlapBySpeaker = new Map();
-          let overlapSpeaker = null;
-          let nearestSpeaker = null;
-          let bestOverlap = 0;
-          let bestDistance = Number.POSITIVE_INFINITY;
-
-          for (const dSeg of diarizationSegments) {
-            const overlap = Math.min(segEnd, dSeg.end) - Math.max(segStart, dSeg.start);
-            if (overlap > 0) {
-              const totalOverlap = (overlapBySpeaker.get(dSeg.speaker) || 0) + overlap;
-              overlapBySpeaker.set(dSeg.speaker, totalOverlap);
-              if (totalOverlap > bestOverlap) {
-                bestOverlap = totalOverlap;
-                overlapSpeaker = dSeg.speaker;
-              }
-            }
-
-            const distance =
-              midpoint < dSeg.start
-                ? dSeg.start - midpoint
-                : midpoint > dSeg.end
-                  ? midpoint - dSeg.end
-                  : 0;
-
-            if (distance < bestDistance) {
-              bestDistance = distance;
-              nearestSpeaker = dSeg.speaker;
-            }
-          }
-
-          // Tracked separately so the between-clusters fallback compares every
-          // distance instead of latching onto the first cluster it sees, capped
-          // so silent-gap segments don't snap to speakers minutes away.
-          bestSpeaker =
-            overlapSpeaker ??
-            (bestDistance <= MAX_NEAREST_SPEAKER_DISTANCE_SECONDS ? nearestSpeaker : null);
-        }
+        const bestSpeaker =
+          segEnd > 0
+            ? pickSpeakerForWindow(
+                segStart,
+                segEnd,
+                diarizationSegments,
+                MAX_NEAREST_SPEAKER_DISTANCE_SECONDS
+              ).speaker
+            : null;
 
         if (bestSpeaker) {
           applyConfirmedSpeaker(enriched, {
@@ -633,7 +615,7 @@ class DiarizationManager {
         }
       }
 
-      return enriched;
+      return [enriched];
     });
   }
 

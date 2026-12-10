@@ -11835,7 +11835,8 @@ class IPCHandlers {
       micSuppression = null,
       timestampIsSpeechStart = true,
       endTimestamp = null,
-      rawText = null
+      rawText = null,
+      sentenceTimings = null
     ) => {
       const segment = {
         text,
@@ -11844,6 +11845,9 @@ class IPCHandlers {
         timestamp,
         ...(timestampIsSpeechStart === false ? { timestampIsSpeechStart: false } : {}),
         ...(endTimestamp !== null ? { endTimestamp } : {}),
+        ...(Array.isArray(sentenceTimings) && sentenceTimings.length > 0
+          ? { sentenceTimings }
+          : {}),
         committedAt: Date.now(),
         suppressionReason: source === "mic" ? micSuppression?.reason || null : null,
         hasBleedEvidence: source === "mic" ? !!micSuppression?.hasBleedEvidence : false,
@@ -11965,6 +11969,7 @@ class IPCHandlers {
       timestamp,
       timestampIsSpeechStart = true,
       endTimestamp = null,
+      sentenceTimings = null,
       micSuppression = null,
       send = null,
       includeInLocalTranscript = false,
@@ -11980,7 +11985,8 @@ class IPCHandlers {
         micSuppression,
         timestampIsSpeechStart,
         endTimestamp,
-        rawText
+        rawText,
+        sentenceTimings
       );
 
       if (send) {
@@ -12095,6 +12101,7 @@ class IPCHandlers {
       rawText = null,
       timestamp,
       endTimestamp = null,
+      sentenceTimings = null,
       micSuppression,
       holdbackMs,
       emit,
@@ -12105,6 +12112,7 @@ class IPCHandlers {
         ...(rawText && rawText !== text ? { rawText } : {}),
         timestamp,
         endTimestamp,
+        sentenceTimings,
         micSuppression,
         holdbackMs,
         queuedAt: now,
@@ -12241,6 +12249,11 @@ class IPCHandlers {
           return;
         }
         const latestSegment = filterDecision.text;
+        // Sentence offsets only fit the text they were measured on.
+        const sentenceTimings =
+          latestSegment === rawSegment && Array.isArray(finalOptions?.sentenceTimings)
+            ? finalOptions.sentenceTimings
+            : null;
         const replaceText = finalOptions?.replaceText ?? null;
         if (replaceText) {
           if (source === "mic") {
@@ -12253,6 +12266,7 @@ class IPCHandlers {
                 entry.text = latestSegment;
                 entry.rawText = rawSegment;
                 if (endTimestamp !== null) entry.endTimestamp = endTimestamp;
+                entry.sentenceTimings = sentenceTimings;
                 return;
               }
             }
@@ -12293,6 +12307,8 @@ class IPCHandlers {
               seg.text = latestSegment;
               seg.rawText = rawSegment;
               if (endTimestamp !== null) seg.endTimestamp = endTimestamp;
+              if (sentenceTimings) seg.sentenceTimings = sentenceTimings;
+              else delete seg.sentenceTimings;
               send("meeting-transcription-segment", {
                 text: latestSegment,
                 source,
@@ -12414,6 +12430,7 @@ class IPCHandlers {
             rawText: rawSegment,
             timestamp,
             endTimestamp,
+            sentenceTimings,
             micSuppression,
             holdbackMs: STREAMING_RISKY_MIC_SEGMENT_HOLDBACK_MS,
             emit: (entry) =>
@@ -12423,6 +12440,7 @@ class IPCHandlers {
                 source,
                 timestamp: entry.timestamp,
                 endTimestamp: entry.endTimestamp ?? null,
+                sentenceTimings: entry.sentenceTimings ?? null,
                 timestampIsSpeechStart,
                 micSuppression,
                 send,
@@ -12437,6 +12455,7 @@ class IPCHandlers {
           source,
           timestamp,
           endTimestamp,
+          sentenceTimings,
           timestampIsSpeechStart,
           micSuppression,
           send,
@@ -20818,8 +20837,8 @@ class IPCHandlers {
       applyConfirmedSpeaker(segment, {
         speakerName: displayName,
         speakerIsPlaceholder: false,
-        suggestedName: undefined,
-        suggestedProfileId: undefined,
+        suggestedName: null,
+        suggestedProfileId: null,
       });
     }
   }
@@ -21012,6 +21031,14 @@ class IPCHandlers {
       id: seg.id || `segment-${index}`,
       timestamp: seg.timestamp != null ? toSeconds(seg.timestamp) : undefined,
       ...(seg.endTimestamp != null ? { endTimestamp: toSeconds(seg.endTimestamp) } : {}),
+      ...(Array.isArray(seg.sentenceTimings) && seg.sentenceTimings.length > 0
+        ? {
+            sentenceTimings: seg.sentenceTimings.map((anchor) => ({
+              charEnd: anchor.charEnd,
+              at: toSeconds(anchor.atMs),
+            })),
+          }
+        : {}),
     }));
 
     // Split before any send so diarized, skipped and failed runs drop the same
@@ -21039,6 +21066,7 @@ class IPCHandlers {
               endTimestamp: _endTimestamp,
               systemSpeaking: _systemSpeaking,
               recentTextEcho: _recentTextEcho,
+              sentenceTimings: _sentenceTimings,
               ...segment
             }) => segment
           ),
@@ -21233,21 +21261,24 @@ class IPCHandlers {
           }
         }
 
-        // Live identification names its speaker on every line it labels (here
-        // and in the renderer), and one live speaker can cover several remote
-        // voices. When the call holds more than one voice and more voices
-        // than live speakers, every line's name is cleared, and reconciliation
-        // and profile matching below name each voice. Without voices to match,
-        // the names stay. null, not undefined: the renderer keeps a line's old
-        // value for an undefined field.
+        // Clear live names/suggestions when offline voices split live speakers or any
+        // turn was split across voices, so reconciliation and profile matching name the
+        // matching voices. null (not undefined) signals the renderer to clear inherited names.
         const hasOfflineVoices = Object.keys(speakerEmbeddingsMap || {}).length > 0;
         const liveSpeakersSplit =
           hasOfflineVoices &&
           speakerSet.size > Math.max(1, Object.keys(liveSpeakerState || {}).length);
-        if (liveSpeakersSplit) {
+        let hasSplitParts = false;
+        if (hasOfflineVoices) {
           for (const segment of enrichedSegments) {
-            if (segment.source === diarizedSource && segment.speaker != null) {
-              applyConfirmedSpeaker(segment, { speakerName: null });
+            if (segment.source !== diarizedSource || segment.speaker == null) continue;
+            if (segment.splitGroupId) hasSplitParts = true;
+            if (liveSpeakersSplit || segment.splitGroupId) {
+              applyConfirmedSpeaker(segment, {
+                speakerName: null,
+                suggestedName: null,
+                suggestedProfileId: null,
+              });
             }
           }
         }
@@ -21257,6 +21288,36 @@ class IPCHandlers {
           speakerEmbeddingsMap,
           enrichedSegments
         );
+        // If a named live speaker missed voice reconciliation when liveSpeakersSplit is
+        // false, carry its unambiguous unsplit name onto its split parts before profile matching.
+        if (!liveSpeakersSplit && hasSplitParts) {
+          const namesBySpeaker = new Map();
+          for (const seg of enrichedSegments) {
+            if (seg.source !== diarizedSource || !seg.speaker || !seg.speakerName) continue;
+            const names = namesBySpeaker.get(seg.speaker) ?? new Set();
+            names.add(seg.speakerName);
+            namesBySpeaker.set(seg.speaker, names);
+          }
+          for (const seg of enrichedSegments) {
+            if (
+              seg.source !== diarizedSource ||
+              !seg.splitGroupId ||
+              !seg.speaker ||
+              seg.speakerName != null
+            ) {
+              continue;
+            }
+            const names = namesBySpeaker.get(seg.speaker);
+            if (names?.size === 1) {
+              applyConfirmedSpeaker(seg, {
+                speakerName: [...names][0],
+                speakerIsPlaceholder: false,
+                suggestedName: null,
+                suggestedProfileId: null,
+              });
+            }
+          }
+        }
         // A name the user gave a live speaker is locked, in the renderer, onto
         // the lines that speaker was heard in (not ones only carried onto them,
         // or local-model lines). After a split the renderer keeps that lock only
@@ -21293,8 +21354,8 @@ class IPCHandlers {
                   applyConfirmedSpeaker(seg, {
                     speakerName: match.profile.display_name,
                     speakerIsPlaceholder: false,
-                    suggestedName: undefined,
-                    suggestedProfileId: undefined,
+                    suggestedName: null,
+                    suggestedProfileId: null,
                   });
                 } else {
                   applySuggestedSpeaker(seg, {

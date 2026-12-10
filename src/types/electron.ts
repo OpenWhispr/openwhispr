@@ -4521,6 +4521,8 @@ declare global {
             speakerStatus?: "provisional" | "confirmed" | "suggested" | "locked";
             speakerLocked?: boolean;
             speakerLockSource?: "user" | "diarization" | "suggestion";
+            splitGroupId?: string;
+            splitParentText?: string;
           }>;
           speakerEmbeddings?: Record<string, number[]> | null;
           removedSegments?: RemovedTranscriptSegment[];
