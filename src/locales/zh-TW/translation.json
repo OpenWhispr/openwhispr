@@ -1020,6 +1020,10 @@
     "customInUseHint": "目前仍在使用你的自訂端點。選擇一個模型即可切換至 {{provider}}。",
     "customProvider": "自訂",
     "providerUnavailable": "此處無法使用 {{provider}}。選擇一個模型即可切換服務商。",
+    "languageUnsupported": "不支援{{languages}}",
+    "providerLanguageUnsupported": "{{provider}} 模型不支援{{languages}}。",
+    "noLocalLanguageSupport": "沒有支援{{languages}}的本機模型。",
+    "tryProvider": "試試 {{provider}}",
     "fallback": {
       "whisperModelDescription": "模型",
       "parakeetModelDescription": "NVIDIA Parakeet 模型"
