@@ -206,6 +206,15 @@ test("transcriptPartialEchoesSystem suppresses simultaneous live partial bleed w
     true
   );
 
+  // Verbatim 4-word opening phrase (even all stopwords like "To them, they are") is suppressed live.
+  assert.equal(
+    transcriptPartialEchoesSystem(
+      "To them, they are",
+      "To them, they are discovering something for the"
+    ),
+    true
+  );
+
   // Independent headphone double-talk and short unflagged backchannels are never suppressed.
   assert.equal(
     transcriptPartialEchoesSystem("Wait I actually disagree with that timeline", sysPartial),

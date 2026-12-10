@@ -50,7 +50,11 @@ function createMeetingPartialEchoTracker({
 
     for (const ctx of contexts) {
       if (transcriptPartialEchoesSystem(micText, ctx, { recentBleed: false })) {
-        onConfirmedTextEcho(now);
+        // Only record confirmed session bleed when meaningful content words matched,
+        // never on a stopword-only opening phrase like "To them, they are".
+        if (transcriptEchoesSystem(micText, ctx)) {
+          onConfirmedTextEcho(now);
+        }
         return true;
       }
     }

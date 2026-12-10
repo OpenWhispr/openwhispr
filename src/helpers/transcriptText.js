@@ -388,6 +388,9 @@ const transcriptPartialEchoesSystem = (micPartial, systemText, { recentBleed = f
   const micTokens = normalizedMic.split(" ").filter(Boolean);
   const systemTokens = normalizedSystem.split(" ").filter(Boolean);
   if (micTokens.length >= MIN_WORDS_FOR_UNFLAGGED_SYSTEM_ECHO) {
+    if (containsTokenSequence(systemTokens, micTokens, { allowTrailingPrefix: true })) {
+      return true;
+    }
     if (transcriptEchoesSystem(normalizedMic, normalizedSystem)) {
       return true;
     }
