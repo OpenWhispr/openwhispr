@@ -97,8 +97,12 @@ struct DirectDependencies {
   var isOtherAudioPlaying: () -> Bool = { false }
   /// A phone or VoIP call is active (`CXCallObserver`).
   var isCallActive: () -> Bool = { false }
-  /// Asks iOS to let the audio a take paused play again. WebKit ends its capture session
-  /// without telling the other app, which then stays paused.
+  /// Takes a non-mixable audio session of the keyboard's own just before capture starts while
+  /// other audio plays, so that session, not WebKit's, is what pauses it. iOS tells a paused
+  /// app it may play again only when the session that interrupted it ends.
+  var holdOtherAudio: () -> Void = {}
+  /// Ends the session `holdOtherAudio` took, telling the paused app it may play again. WebKit
+  /// ends its own capture session without that notice.
   var resumeOtherAudio: () -> Void = {}
   /// Cancels any already-dispatched audio-resume work before a new take starts.
   var cancelAudioResume: () -> Void = {}
@@ -449,7 +453,11 @@ final class DirectDictation {
     resumeAudioDeadlineMs = nil
     deps.cancelAudioResume()
     let otherPlaying = deps.isOtherAudioPlaying()
-    if otherPlaying { pausedOtherAudio = true }
+    if otherPlaying {
+      pausedOtherAudio = true
+      // Before capture: the keyboard's session must be the one that pauses the audio.
+      deps.holdOtherAudio()
+    }
     lastTakeStartedWithOtherAudio = pausedOtherAudio
     lastTakeStartedAtMs = deps.store.now()
     deps.capture.start()

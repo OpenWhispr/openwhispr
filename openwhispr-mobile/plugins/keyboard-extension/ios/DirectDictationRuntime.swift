@@ -132,6 +132,7 @@ final class DirectDictationRuntime {
         MainActor.assumeIsolated { !capture.isPrewarming } && AVAudioSession.sharedInstance().isOtherAudioPlaying
       },
       isCallActive: { callObserver.calls.contains { !$0.hasEnded } },
+      holdOtherAudio: { audioResumer.hold() },
       resumeOtherAudio: { audioResumer.resume() },
       cancelAudioResume: { audioResumer.invalidate() }
     ))
@@ -374,17 +375,46 @@ private struct WorkItemCancellable: DirectCancellable {
   func cancel() { item.cancel() }
 }
 
-/// WebKit ends its capture session without `.notifyOthersOnDeactivation`, so the app whose audio
-/// the take paused is never told it may play again. A session of the keyboard's own, started and
-/// ended at once with that option on a serial background queue, sends the notice instead. Nothing
-/// is done when audio already plays again (the user resumed it, or iOS did): starting a session
-/// would pause it once more. A generation token drops queued work if a new take starts first.
+/// Gets the user's audio playing again after a take paused it. WebKit's capture pauses other audio
+/// and ends its session without `.notifyOthersOnDeactivation`, and iOS tells a paused app it may
+/// play again only when the session that interrupted it ends with that option. So a take that
+/// starts while other audio plays first activates a non-mixable session of the keyboard's own
+/// (`hold`), which pauses the audio. WebKit's capture then interrupts that session; once capture
+/// has let go, `resume` takes it back and ends it with the notice. A session ended while
+/// interrupted sends nothing, which is why it is taken back first.
+///
+/// Checked on an iPhone 16 Pro (iOS 27.2) with Spotify: the song resumed within 1.5 s. Holding
+/// added about 0.75 s before capture started, only for takes that start while audio plays.
+/// A generation token drops queued work if a new take starts first.
 private final class AudioSessionResumer: @unchecked Sendable {
   private static let logger = Logger(subsystem: "com.gizmolabs.openwhispr.keyboard", category: "Audio")
 
   private let lock = NSLock()
   private var generation = 0
+  /// The keyboard's session paused other audio and hasn't been ended yet.
+  private var holding = false
+  /// Something (WebKit's capture) interrupted the keyboard's session while it was held.
+  private var interruptedWhileHolding = false
   private let queue = DispatchQueue(label: "com.gizmolabs.openwhispr.keyboard.audioResume", qos: .userInitiated)
+  private var interruptionObserver: NSObjectProtocol?
+
+  init() {
+    interruptionObserver = NotificationCenter.default.addObserver(
+      forName: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(), queue: nil
+    ) { [weak self] note in
+      guard let self,
+        let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+        AVAudioSession.InterruptionType(rawValue: raw) == .began
+      else { return }
+      self.lock.lock()
+      if self.holding { self.interruptedWhileHolding = true }
+      self.lock.unlock()
+    }
+  }
+
+  deinit {
+    if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
+  }
 
   func invalidate() {
     lock.lock()
@@ -392,19 +422,47 @@ private final class AudioSessionResumer: @unchecked Sendable {
     lock.unlock()
   }
 
+  /// Called on the main thread just before capture starts, so it completes first.
+  func hold() {
+    let session = AVAudioSession.sharedInstance()
+    do {
+      // Not mixable: it has to interrupt the other audio for iOS to notify it when it ends.
+      try session.setCategory(.playback)
+      try session.setActive(true)
+      lock.lock()
+      holding = true
+      interruptedWhileHolding = false
+      lock.unlock()
+    } catch {
+      logError("Failed to activate audio session before capture: \(error.localizedDescription)")
+    }
+  }
+
   func resume() {
     let token = currentGeneration()
     queue.async { [weak self] in
       guard let self, self.currentGeneration() == token else { return }
+      self.lock.lock()
+      let wasHolding = self.holding
+      let wasInterrupted = self.interruptedWhileHolding
+      self.holding = false
+      self.interruptedWhileHolding = false
+      self.lock.unlock()
+      // Without a held session there is nothing iOS would pass on as a notice.
+      guard wasHolding else { return }
       let session = AVAudioSession.sharedInstance()
-      guard !session.isOtherAudioPlaying else { return }
-      do {
-        // Not mixable: only a session that interrupts others notifies them when it ends.
-        try session.setCategory(.soloAmbient)
-        try session.setActive(true)
-      } catch {
-        self.logError("Failed to activate audio session for resume: \(error.localizedDescription)")
-        return
+      if wasInterrupted {
+        // The user (or iOS) already restarted the audio: taking the session back would pause it
+        // again, and an interrupted session ends with nothing to undo.
+        if session.isOtherAudioPlaying {
+          try? session.setActive(false)
+          return
+        }
+        do {
+          try session.setActive(true)
+        } catch {
+          self.logError("Failed to take the audio session back after capture: \(error.localizedDescription)")
+        }
       }
       do {
         try session.setActive(false, options: .notifyOthersOnDeactivation)

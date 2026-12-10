@@ -197,6 +197,7 @@ final class Harness {
   var callActive = false
   var audioResumes = 0
   var audioResumeCancels = 0
+  var audioHolds = 0
   var tone = "default"
   /// Runs after each `readTranslation`, to change the target between two reads.
   var afterTranslationRead: (() -> Void)?
@@ -248,6 +249,7 @@ final class Harness {
       },
       isOtherAudioPlaying: { [unowned self] in self.otherAudioPlaying },
       isCallActive: { [unowned self] in self.callActive },
+      holdOtherAudio: { [unowned self] in self.audioHolds += 1 },
       resumeOtherAudio: { [unowned self] in self.audioResumes += 1 },
       cancelAudioResume: { [unowned self] in self.audioResumeCancels += 1 }
     ))
@@ -1398,6 +1400,7 @@ extension DirectDictationTests {
       quiet.dictation.cancel()
       quiet.scheduler.advance(seconds: delay + 0.01)
       expect(quiet.audioResumes, 0, "resume audio: nothing was playing, nothing to resume")
+      expect(quiet.audioHolds, 0, "hold audio: nothing was playing, no session taken")
     }
 
     // Happy path confirm.
@@ -1407,7 +1410,11 @@ extension DirectDictationTests {
       h.configJSON = pausingConfig
       h.otherAudioPlaying = true
       expect(h.dictation.isEligible, true, "pause audio on: eligible while other audio plays")
+      var holdsAtCaptureStart = -1
+      h.capture.startHook = { holdsAtCaptureStart = h.audioHolds }
       h.record(seconds: 1)
+      // The keyboard's session must pause the audio, so it is taken before capture starts.
+      expect(holdsAtCaptureStart, 1, "hold audio: session taken before capture starts")
       // The take paused it, so iOS no longer reports it playing.
       h.otherAudioPlaying = false
       h.scheduler.advance(seconds: delay + 0.01)
