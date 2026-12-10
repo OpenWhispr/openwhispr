@@ -5633,7 +5633,9 @@
       "toggle_skillName": "Alternar habilidad",
       "toggle_skillStatus": "Actualizando habilidad…",
       "delete_skillName": "Eliminar habilidad",
-      "delete_skillStatus": "Eliminando habilidad…"
+      "delete_skillStatus": "Eliminando habilidad…",
+      "manageFolderName": "Gestionar carpeta",
+      "manageFolderStatus": "Actualizando carpetas"
     },
     "turn": {
       "reasoning": "Razonamiento",

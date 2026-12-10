@@ -5587,7 +5587,9 @@
       "toggle_skillName": "Alternar habilidade",
       "toggle_skillStatus": "Atualizando habilidade…",
       "delete_skillName": "Excluir habilidade",
-      "delete_skillStatus": "Excluindo habilidade…"
+      "delete_skillStatus": "Excluindo habilidade…",
+      "manageFolderName": "Gerenciar pasta",
+      "manageFolderStatus": "Atualizando pastas"
     },
     "turn": {
       "reasoning": "Raciocínio",

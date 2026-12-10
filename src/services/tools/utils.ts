@@ -252,6 +252,16 @@ export function resolveSpace(spaces: SpaceItem[], spaceName: string): ResolveSpa
   return { error: `Space "${normalized}" not found. Available spaces: ${available}` };
 }
 
+export function resolveScopedSpace(spaces: SpaceItem[], spaceName: string): ResolveSpaceResult {
+  const resolved = resolveSpace(spaces, spaceName);
+  if (!resolved.error) return resolved;
+  if (namesPrivate(spaceName)) {
+    const privateSpace = spaces.find((s) => s.kind === "private");
+    if (privateSpace) return { space: privateSpace };
+  }
+  return resolved;
+}
+
 type NoteByClientIdLookup = (
   clientNoteId: string
 ) => Promise<{ id: number; deleted_at?: string | null } | null>;

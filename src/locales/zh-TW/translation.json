@@ -5557,7 +5557,9 @@
       "toggle_skillName": "切換技能狀態",
       "toggle_skillStatus": "正在更新技能…",
       "delete_skillName": "刪除技能",
-      "delete_skillStatus": "正在刪除技能…"
+      "delete_skillStatus": "正在刪除技能…",
+      "manageFolderName": "管理資料夾",
+      "manageFolderStatus": "正在更新資料夾"
     },
     "turn": {
       "reasoning": "推理過程",

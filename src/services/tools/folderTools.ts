@@ -12,12 +12,11 @@ import {
   folderLabels,
   namesPrivate,
   resolveFolderId,
+  resolveScopedSpace,
   resolveSpace,
 } from "./utils";
 
-function failure(displayText: string): ToolResult {
-  return { success: false, data: null, displayText };
-}
+const failure = (displayText: string): ToolResult => ({ success: false, data: null, displayText });
 
 function resolveScopedFolder(
   folders: FolderItem[],
@@ -27,18 +26,12 @@ function resolveScopedFolder(
 ): { folder: FolderItem; space: SpaceItem | undefined; error?: undefined } | { error: string } {
   let candidateSpaces = spaces;
   if (spaceName?.trim()) {
-    const resolved = resolveSpace(spaces, spaceName);
-    if (!resolved.error) {
-      candidateSpaces =
-        resolved.space.kind === "private"
-          ? spaces.filter((s) => s.kind === "private")
-          : [resolved.space];
-    } else if (namesPrivate(spaceName)) {
-      candidateSpaces = spaces.filter((s) => s.kind === "private");
-      if (candidateSpaces.length === 0) return { error: resolved.error };
-    } else {
-      return { error: resolved.error };
-    }
+    const resolved = resolveScopedSpace(spaces, spaceName);
+    if (resolved.error) return { error: resolved.error };
+    candidateSpaces =
+      resolved.space.kind === "private"
+        ? spaces.filter((s) => s.kind === "private")
+        : [resolved.space];
   }
 
   const spaceIds = new Set(candidateSpaces.map((s) => s.id));
@@ -46,7 +39,6 @@ function resolveScopedFolder(
   const trimmed = folderName.trim();
   const normalized = trimmed.toLowerCase();
 
-  // Check for ambiguity across multiple spaces when space was omitted.
   if (!spaceName?.trim()) {
     const labeled = folderLabels(candidates);
     const exactMatches = candidates.filter((f) => f.name.toLowerCase() === normalized);
@@ -75,327 +67,6 @@ function resolveScopedFolder(
   };
 }
 
-export function createCreateFolderTool(scope: NoteScope): ToolDefinition {
-  const scopeSpaceIds = new Set(scope.spaceIds);
-  const activeWorkspaceId =
-    scope.privateWorkspaceId !== undefined ? scope.privateWorkspaceId : readActiveWorkspaceId();
-
-  return {
-    name: "create_folder",
-    description:
-      'Create a new note folder or subfolder (e.g. "Projects" or "Projects / Q1", or pass parent_folder). Call list_folders first to avoid creating near-duplicates. Omit space for Private; creating a folder in a teamspace asks the user to confirm first.',
-    parameters: {
-      type: "object",
-      properties: {
-        name: {
-          type: "string",
-          description:
-            'Name of the new folder, or "Parent / Child" to create a subfolder under an existing top-level folder',
-        },
-        parent_folder: {
-          type: "string",
-          description: "Optional existing top-level folder name to nest this subfolder under",
-        },
-        space: {
-          type: "string",
-          description: "Omit for Private, or pass a scoped teamspace name",
-        },
-      },
-      required: ["name"],
-      additionalProperties: false,
-    },
-    readOnly: false,
-
-    async execute(
-      args: Record<string, unknown>,
-      context?: ToolExecutionContext
-    ): Promise<ToolResult> {
-      const rawName = typeof args.name === "string" ? args.name.trim() : "";
-      const rawParent = typeof args.parent_folder === "string" ? args.parent_folder.trim() : "";
-      const spaceName = typeof args.space === "string" ? args.space.trim() : "";
-      if (!rawName) return failure("Folder name cannot be empty");
-
-      try {
-        const writeGuard = await captureNoteWriteGuard(scope);
-        if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
-
-        const allSpaces = (await window.electronAPI.getSpaces?.()) ?? [];
-        const scopedSpaces = allSpaces.filter((s) => scopeSpaceIds.has(s.id));
-        let targetSpaceId: number | null = null;
-        let teamSpace: SpaceItem | undefined;
-
-        if (spaceName) {
-          const teamspaces = scopedSpaces.filter((s) => s.kind === "team");
-          const resolved = resolveSpace(teamspaces, spaceName);
-          if (!resolved.error) {
-            teamSpace = resolved.space;
-            targetSpaceId = teamSpace.id;
-          } else if (!namesPrivate(spaceName)) {
-            return failure(resolved.error);
-          }
-        }
-
-        if (targetSpaceId == null) {
-          targetSpaceId = await activePrivateSpaceId(
-            activeWorkspaceId,
-            scopeSpaceIds,
-            scope.privateCreationAllowed
-          );
-          if (targetSpaceId == null) {
-            return failure("The turn's private note scope is unavailable");
-          }
-        }
-
-        const spaceFolders = await window.electronAPI.getFolders(targetSpaceId);
-        if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
-
-        const fullLabel = rawParent ? joinFolderPath(rawParent, rawName) : rawName;
-        const already = findFolder(spaceFolders, fullLabel);
-        if (already) {
-          return {
-            success: true,
-            data: { id: already.id, name: already.name, alreadyExisted: true },
-            displayText: `Folder "${fullLabel}" already exists`,
-          };
-        }
-
-        const split = rawParent
-          ? { parentName: rawParent, name: rawName }
-          : splitFolderPath(rawName);
-        if (split) {
-          const parent = spaceFolders.find(
-            (f) =>
-              f.parent_folder_id == null && f.name.toLowerCase() === split.parentName.toLowerCase()
-          );
-          if (!parent) {
-            return failure(
-              `Parent folder "${split.parentName}" not found. ${availableFolders(spaceFolders)}`
-            );
-          }
-        }
-
-        if (teamSpace) {
-          const refused = await confirmDestructiveAction(context, {
-            prompt: `Create folder "${fullLabel}" in teamspace "${teamSpace.name}" (visible to team members)?`,
-            confirmLabel: "Create folder",
-          });
-          if (refused) return refused;
-        }
-
-        const resolved = await resolveFolderId(
-          fullLabel,
-          {
-            createIfMissing: true,
-            writeGuard,
-            signal: context?.signal,
-            onNoteWrite: context?.onNoteWrite,
-          },
-          targetSpaceId
-        );
-        if (resolved.error) return failure(resolved.error);
-
-        syncService.debouncedPush("folder", resolved.folderId);
-        return {
-          success: true,
-          data: {
-            id: resolved.folderId,
-            label: fullLabel,
-            created: resolved.created,
-            space: teamSpace?.name ?? null,
-          },
-          displayText: resolved.created
-            ? `Created folder "${fullLabel}"${teamSpace ? ` in ${teamSpace.name}` : ""}`
-            : `Folder "${fullLabel}" already exists`,
-        };
-      } catch (error) {
-        return failure(`Failed to create folder: ${(error as Error).message}`);
-      }
-    },
-  };
-}
-
-export function createUpdateFolderTool(scope: NoteScope): ToolDefinition {
-  const scopeSpaceIds = new Set(scope.spaceIds);
-
-  return {
-    name: "update_folder",
-    description:
-      "Rename a note folder, nest it under a top-level parent folder, promote a subfolder to top-level (unparent: true), or move a folder to another space. Built-in default folders cannot be renamed or moved.",
-    parameters: {
-      type: "object",
-      properties: {
-        folder: {
-          type: "string",
-          description: 'Current folder name or "Parent / Child" label',
-        },
-        space: {
-          type: "string",
-          description: "Optional space name if needed to disambiguate the folder",
-        },
-        new_name: {
-          type: "string",
-          description: "New name for the folder",
-        },
-        parent_folder: {
-          type: "string",
-          description: "Top-level folder in the same space to nest this folder under",
-        },
-        unparent: {
-          type: "boolean",
-          description: "True to promote a subfolder to a top-level folder",
-        },
-        target_space: {
-          type: "string",
-          description:
-            "Target space name (e.g. Private or a teamspace) to move the folder and its notes into",
-        },
-      },
-      required: ["folder"],
-      additionalProperties: false,
-    },
-    readOnly: false,
-
-    async execute(
-      args: Record<string, unknown>,
-      context?: ToolExecutionContext
-    ): Promise<ToolResult> {
-      const folderArg = typeof args.folder === "string" ? args.folder.trim() : "";
-      const spaceArg = typeof args.space === "string" ? args.space.trim() : undefined;
-      const newName = typeof args.new_name === "string" ? args.new_name.trim() : "";
-      const parentArg = typeof args.parent_folder === "string" ? args.parent_folder.trim() : "";
-      const unparent = args.unparent === true;
-      const targetSpaceArg = typeof args.target_space === "string" ? args.target_space.trim() : "";
-
-      if (!folderArg) return failure("Provide the folder name to update");
-      if (parentArg && unparent) {
-        return failure("Pass either parent_folder or unparent: true, not both");
-      }
-      if (!newName && !parentArg && !unparent && !targetSpaceArg) {
-        return failure(
-          "Provide at least one change: new_name, parent_folder, unparent: true, or target_space"
-        );
-      }
-
-      try {
-        const writeGuard = await captureNoteWriteGuard(scope);
-        if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
-
-        const [allFolders, allSpaces] = await Promise.all([
-          window.electronAPI.getFolders(),
-          window.electronAPI.getSpaces?.() ?? Promise.resolve([]),
-        ]);
-        const scopedSpaces = allSpaces.filter((s) => scopeSpaceIds.has(s.id));
-        const scopedFolders = allFolders.filter((f) => scopeSpaceIds.has(f.space_id));
-
-        const located = resolveScopedFolder(scopedFolders, scopedSpaces, folderArg, spaceArg);
-        if ("error" in located) return failure(located.error);
-        const { folder, space: currentSpace } = located;
-
-        if (folder.is_default && (newName || targetSpaceArg)) {
-          return failure(
-            `"${folder.name}" is a built-in default folder and cannot be renamed or moved`
-          );
-        }
-
-        let destinationSpace: SpaceItem | undefined;
-        if (targetSpaceArg) {
-          const resolved = resolveSpace(scopedSpaces, targetSpaceArg);
-          if (!resolved.error) {
-            destinationSpace = resolved.space;
-          } else if (namesPrivate(targetSpaceArg)) {
-            destinationSpace = scopedSpaces.find((s) => s.kind === "private");
-            if (!destinationSpace) return failure(resolved.error);
-          } else {
-            return failure(resolved.error);
-          }
-        }
-
-        const touchesTeam = currentSpace?.kind === "team" || destinationSpace?.kind === "team";
-        if (touchesTeam) {
-          const summaryParts = [
-            newName ? `rename to "${newName}"` : "",
-            parentArg ? `nest under "${parentArg}"` : "",
-            unparent ? "promote to top-level" : "",
-            destinationSpace ? `move to "${destinationSpace.name}"` : "",
-          ].filter(Boolean);
-          const refused = await confirmDestructiveAction(context, {
-            prompt: `Update folder "${folder.name}" (${summaryParts.join(", ")})? Teamspace members will see this change.`,
-            confirmLabel: "Update folder",
-          });
-          if (refused) return refused;
-        }
-
-        const changesDone: string[] = [];
-        context?.onNoteWrite?.();
-
-        let activeSpaceId = folder.space_id;
-        if (destinationSpace && destinationSpace.id !== folder.space_id) {
-          const moved = await window.electronAPI.moveFolderToSpace(folder.id, destinationSpace.id);
-          if (!moved.success)
-            return failure(moved.error || "Could not move folder to target space");
-          activeSpaceId = destinationSpace.id;
-          changesDone.push(`moved to ${destinationSpace.name}`);
-        }
-
-        if (parentArg || unparent) {
-          let nextParentId: number | null = null;
-          if (parentArg) {
-            const spaceFolders = await window.electronAPI.getFolders(activeSpaceId);
-            const parent = spaceFolders.find(
-              (f) =>
-                f.id !== folder.id &&
-                f.parent_folder_id == null &&
-                f.name.toLowerCase() === parentArg.toLowerCase()
-            );
-            if (!parent) {
-              return failure(
-                `Top-level parent folder "${parentArg}" not found. ${availableFolders(spaceFolders)}`
-              );
-            }
-            nextParentId = parent.id;
-          }
-          const reparented = await window.electronAPI.setFolderParent(
-            folder.id,
-            nextParentId,
-            writeGuard
-          );
-          if (!reparented.success) {
-            return failure(reparented.error || "Could not update parent folder");
-          }
-          changesDone.push(parentArg ? `nested under "${parentArg}"` : "promoted to top-level");
-        }
-
-        let finalName = folder.name;
-        if (newName && newName !== folder.name) {
-          const renamed = await window.electronAPI.renameFolder(folder.id, newName);
-          if (!renamed.success) return failure(renamed.error || "Could not rename folder");
-          finalName = renamed.folder?.name ?? newName;
-          changesDone.push(`renamed "${folder.name}" → "${finalName}"`);
-        }
-
-        if (changesDone.length === 0) {
-          return {
-            success: true,
-            data: { id: folder.id, name: finalName, unchanged: true },
-            displayText: `Folder "${finalName}" is already up to date`,
-          };
-        }
-
-        if (destinationSpace) syncService.requestSyncAll("manual");
-        else syncService.debouncedPush("folder", folder.id);
-
-        return {
-          success: true,
-          data: { id: folder.id, name: finalName, changes: changesDone },
-          displayText: `Updated folder: ${changesDone.join("; ")}`,
-        };
-      } catch (error) {
-        return failure(`Failed to update folder: ${(error as Error).message}`);
-      }
-    },
-  };
-}
-
 async function relocateNotesBeforeFolderDelete(
   notes: NoteItem[],
   targetFolderId: number | null,
@@ -417,41 +88,65 @@ async function relocateNotesBeforeFolderDelete(
   return null;
 }
 
-export function createDeleteFolderTool(scope: NoteScope): ToolDefinition {
+export function createManageFolderTool(scope: NoteScope): ToolDefinition {
   const scopeSpaceIds = new Set(scope.spaceIds);
+  const activeWorkspaceId =
+    scope.privateWorkspaceId !== undefined ? scope.privateWorkspaceId : readActiveWorkspaceId();
 
   return {
-    name: "delete_folder",
+    name: "manage_folder",
     description:
-      "Delete a note folder (and any subfolders) after user confirmation. If the folder contains notes, you MUST specify how to handle them: unfile_notes: true to keep the notes at the space root, move_notes_to to relocate them into another folder first, or delete_contents: true only when the user wants every note inside permanently deleted too. Built-in default folders cannot be deleted.",
+      "Create, rename, nest/unparent, move across spaces, or delete a note folder. Call list_folders first to check existing folders and note_count. When action is delete and the folder contains notes, you MUST specify unfile_notes: true (keep notes at root), move_notes_to (relocate notes first), or delete_contents: true (permanently delete notes inside too). Built-in default folders cannot be renamed, moved, or deleted.",
     parameters: {
       type: "object",
       properties: {
+        action: {
+          type: "string",
+          enum: ["create", "update", "delete"],
+          description: "Folder operation to perform",
+        },
         folder: {
           type: "string",
-          description: 'Folder name or "Parent / Child" label to delete',
+          description:
+            'Target folder name or "Parent / Child" label (for create, the new folder name or path)',
         },
         space: {
           type: "string",
-          description: "Optional space name to disambiguate the folder",
+          description: "Optional space name (omit for Private, or pass a teamspace name)",
+        },
+        new_name: {
+          type: "string",
+          description: "For update: new name for the folder",
+        },
+        parent_folder: {
+          type: "string",
+          description: "For create or update: existing top-level folder to nest under",
+        },
+        unparent: {
+          type: "boolean",
+          description: "For update: true to promote a subfolder to top-level",
+        },
+        target_space: {
+          type: "string",
+          description: "For update: space name to move the folder and its notes into",
         },
         unfile_notes: {
           type: "boolean",
           description:
-            "True to keep notes inside the folder by moving them out to the space root before deleting the folder",
+            "For delete: true to preserve notes inside by moving them to the space root first",
         },
         move_notes_to: {
           type: "string",
           description:
-            "Existing or new folder in the same space to move the folder's notes into before deleting it",
+            "For delete: existing or new folder in the same space to relocate notes into first",
         },
         delete_contents: {
           type: "boolean",
           description:
-            "True ONLY when the user wants all notes inside the folder (and its subfolders) permanently deleted along with the folder",
+            "For delete: true ONLY when the user wants all notes inside permanently deleted too",
         },
       },
-      required: ["folder"],
+      required: ["action", "folder"],
       additionalProperties: false,
     },
     readOnly: false,
@@ -460,19 +155,15 @@ export function createDeleteFolderTool(scope: NoteScope): ToolDefinition {
       args: Record<string, unknown>,
       context?: ToolExecutionContext
     ): Promise<ToolResult> {
+      const action = typeof args.action === "string" ? args.action : "";
       const folderArg = typeof args.folder === "string" ? args.folder.trim() : "";
-      const spaceArg = typeof args.space === "string" ? args.space.trim() : undefined;
-      const unfileNotes = args.unfile_notes === true;
-      const moveNotesTo = typeof args.move_notes_to === "string" ? args.move_notes_to.trim() : "";
-      const deleteContents = args.delete_contents === true;
+      const spaceArg = typeof args.space === "string" ? args.space.trim() : "";
+      const parentArg = typeof args.parent_folder === "string" ? args.parent_folder.trim() : "";
 
-      if (!folderArg) return failure("Provide the folder name to delete");
-      const modeCount = Number(unfileNotes) + Number(Boolean(moveNotesTo)) + Number(deleteContents);
-      if (modeCount > 1) {
-        return failure(
-          "Pass at most one of unfile_notes: true, move_notes_to, or delete_contents: true"
-        );
+      if (action !== "create" && action !== "update" && action !== "delete") {
+        return failure('Invalid action: pass "create", "update", or "delete"');
       }
+      if (!folderArg) return failure("Folder name cannot be empty");
 
       try {
         const writeGuard = await captureNoteWriteGuard(scope);
@@ -482,20 +173,234 @@ export function createDeleteFolderTool(scope: NoteScope): ToolDefinition {
           window.electronAPI.getFolders(),
           window.electronAPI.getSpaces?.() ?? Promise.resolve([]),
         ]);
+        if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
+
         const scopedSpaces = allSpaces.filter((s) => scopeSpaceIds.has(s.id));
         const scopedFolders = allFolders.filter((f) => scopeSpaceIds.has(f.space_id));
 
-        const located = resolveScopedFolder(scopedFolders, scopedSpaces, folderArg, spaceArg);
+        if (action === "create") {
+          let targetSpaceId: number | null = null;
+          let teamSpace: SpaceItem | undefined;
+          if (spaceArg) {
+            const teamspaces = scopedSpaces.filter((s) => s.kind === "team");
+            const resolved = resolveSpace(teamspaces, spaceArg);
+            if (!resolved.error) {
+              teamSpace = resolved.space;
+              targetSpaceId = teamSpace.id;
+            } else if (!namesPrivate(spaceArg)) {
+              return failure(resolved.error);
+            }
+          }
+          if (targetSpaceId == null) {
+            targetSpaceId = await activePrivateSpaceId(
+              activeWorkspaceId,
+              scopeSpaceIds,
+              scope.privateCreationAllowed
+            );
+            if (targetSpaceId == null)
+              return failure("The turn's private note scope is unavailable");
+          }
+
+          const spaceFolders = scopedFolders.filter((f) => f.space_id === targetSpaceId);
+          const fullLabel = parentArg ? joinFolderPath(parentArg, folderArg) : folderArg;
+          const already = findFolder(spaceFolders, fullLabel);
+          if (already) {
+            return {
+              success: true,
+              data: { id: already.id, name: already.name, alreadyExisted: true },
+              displayText: `Folder "${fullLabel}" already exists`,
+            };
+          }
+
+          const split = parentArg
+            ? { parentName: parentArg, name: folderArg }
+            : splitFolderPath(folderArg);
+          if (split) {
+            const parent = spaceFolders.find(
+              (f) =>
+                f.parent_folder_id == null &&
+                f.name.toLowerCase() === split.parentName.toLowerCase()
+            );
+            if (!parent) {
+              return failure(
+                `Parent folder "${split.parentName}" not found. ${availableFolders(spaceFolders)}`
+              );
+            }
+          }
+
+          if (teamSpace) {
+            const refused = await confirmDestructiveAction(context, {
+              prompt: `Create folder "${fullLabel}" in teamspace "${teamSpace.name}" (visible to team members)?`,
+              confirmLabel: "Create folder",
+            });
+            if (refused) return refused;
+          }
+
+          const resolved = await resolveFolderId(
+            fullLabel,
+            {
+              createIfMissing: true,
+              writeGuard,
+              signal: context?.signal,
+              onNoteWrite: context?.onNoteWrite,
+            },
+            targetSpaceId
+          );
+          if (resolved.error) return failure(resolved.error);
+
+          syncService.debouncedPush("folder", resolved.folderId);
+          return {
+            success: true,
+            data: {
+              id: resolved.folderId,
+              label: fullLabel,
+              created: resolved.created,
+              space: teamSpace?.name ?? null,
+            },
+            displayText: resolved.created
+              ? `Created folder "${fullLabel}"${teamSpace ? ` in ${teamSpace.name}` : ""}`
+              : `Folder "${fullLabel}" already exists`,
+          };
+        }
+
+        const located = resolveScopedFolder(
+          scopedFolders,
+          scopedSpaces,
+          folderArg,
+          spaceArg || undefined
+        );
         if ("error" in located) return failure(located.error);
         const { folder, space } = located;
 
+        if (action === "update") {
+          const newName = typeof args.new_name === "string" ? args.new_name.trim() : "";
+          const unparent = args.unparent === true;
+          const targetSpaceArg =
+            typeof args.target_space === "string" ? args.target_space.trim() : "";
+
+          if (parentArg && unparent) {
+            return failure("Pass either parent_folder or unparent: true, not both");
+          }
+          if (!newName && !parentArg && !unparent && !targetSpaceArg) {
+            return failure(
+              "Provide at least one change: new_name, parent_folder, unparent: true, or target_space"
+            );
+          }
+          if (folder.is_default && (newName || targetSpaceArg)) {
+            return failure(
+              `"${folder.name}" is a built-in default folder and cannot be renamed or moved`
+            );
+          }
+
+          let destinationSpace: SpaceItem | undefined;
+          if (targetSpaceArg) {
+            const resolved = resolveScopedSpace(scopedSpaces, targetSpaceArg);
+            if (resolved.error) return failure(resolved.error);
+            destinationSpace = resolved.space;
+          }
+
+          if (space?.kind === "team" || destinationSpace?.kind === "team") {
+            const summaryParts = [
+              newName ? `rename to "${newName}"` : "",
+              parentArg ? `nest under "${parentArg}"` : "",
+              unparent ? "promote to top-level" : "",
+              destinationSpace ? `move to "${destinationSpace.name}"` : "",
+            ].filter(Boolean);
+            const refused = await confirmDestructiveAction(context, {
+              prompt: `Update folder "${folder.name}" (${summaryParts.join(", ")})? Teamspace members will see this change.`,
+              confirmLabel: "Update folder",
+            });
+            if (refused) return refused;
+          }
+
+          const changesDone: string[] = [];
+          context?.onNoteWrite?.();
+
+          let activeSpaceId = folder.space_id;
+          if (destinationSpace && destinationSpace.id !== folder.space_id) {
+            const moved = await window.electronAPI.moveFolderToSpace(
+              folder.id,
+              destinationSpace.id
+            );
+            if (!moved.success) {
+              return failure(moved.error || "Could not move folder to target space");
+            }
+            activeSpaceId = destinationSpace.id;
+            changesDone.push(`moved to ${destinationSpace.name}`);
+          }
+
+          if (parentArg || unparent) {
+            let nextParentId: number | null = null;
+            if (parentArg) {
+              const spaceFolders = await window.electronAPI.getFolders(activeSpaceId);
+              const parent = spaceFolders.find(
+                (f) =>
+                  f.id !== folder.id &&
+                  f.parent_folder_id == null &&
+                  f.name.toLowerCase() === parentArg.toLowerCase()
+              );
+              if (!parent) {
+                return failure(
+                  `Top-level parent folder "${parentArg}" not found. ${availableFolders(spaceFolders)}`
+                );
+              }
+              nextParentId = parent.id;
+            }
+            const reparented = await window.electronAPI.setFolderParent(
+              folder.id,
+              nextParentId,
+              writeGuard
+            );
+            if (!reparented.success) {
+              return failure(reparented.error || "Could not update parent folder");
+            }
+            changesDone.push(parentArg ? `nested under "${parentArg}"` : "promoted to top-level");
+          }
+
+          let finalName = folder.name;
+          if (newName && newName !== folder.name) {
+            const renamed = await window.electronAPI.renameFolder(folder.id, newName);
+            if (!renamed.success) return failure(renamed.error || "Could not rename folder");
+            finalName = renamed.folder?.name ?? newName;
+            changesDone.push(`renamed "${folder.name}" → "${finalName}"`);
+          }
+
+          if (changesDone.length === 0) {
+            return {
+              success: true,
+              data: { id: folder.id, name: finalName, unchanged: true },
+              displayText: `Folder "${finalName}" is already up to date`,
+            };
+          }
+
+          if (destinationSpace) syncService.requestSyncAll("manual");
+          else syncService.debouncedPush("folder", folder.id);
+
+          return {
+            success: true,
+            data: { id: folder.id, name: finalName, changes: changesDone },
+            displayText: `Updated folder: ${changesDone.join("; ")}`,
+          };
+        }
+
+        // action === "delete"
         if (folder.is_default) {
           return failure(`"${folder.name}" is a built-in default folder and cannot be deleted`);
         }
 
+        const unfileNotes = args.unfile_notes === true;
+        const moveNotesTo = typeof args.move_notes_to === "string" ? args.move_notes_to.trim() : "";
+        const deleteContents = args.delete_contents === true;
+        const modeCount =
+          Number(unfileNotes) + Number(Boolean(moveNotesTo)) + Number(deleteContents);
+        if (modeCount > 1) {
+          return failure(
+            "Pass at most one of unfile_notes: true, move_notes_to, or delete_contents: true"
+          );
+        }
+
         const subfolders = scopedFolders.filter((f) => f.parent_folder_id === folder.id);
         const affectedFolderIds = [folder.id, ...subfolders.map((s) => s.id)];
-
         const notesPerFolder = await Promise.all(
           affectedFolderIds.map((fid) =>
             window.electronAPI.getNotes(null, 100_000, fid, null, [folder.space_id])
@@ -513,16 +418,13 @@ export function createDeleteFolderTool(scope: NoteScope): ToolDefinition {
         if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
 
         if (notesInside.length > 0 && modeCount === 0) {
-          return {
-            success: false,
-            data: null,
-            displayText:
-              `Folder "${folder.name}" contains ${notesInside.length} ${notesInside.length === 1 ? "note" : "notes"}` +
+          return failure(
+            `Folder "${folder.name}" contains ${notesInside.length} ${notesInside.length === 1 ? "note" : "notes"}` +
               (subfolders.length > 0
                 ? ` across ${subfolders.length} ${subfolders.length === 1 ? "subfolder" : "subfolders"}`
                 : "") +
-              ". Deleting a folder directly deletes the notes inside it. Call delete_folder again with unfile_notes: true to keep the notes at the space root, move_notes_to to relocate them into another folder first, or delete_contents: true if the user wants the notes deleted too.",
-          };
+              '. Call manage_folder with action: "delete" and unfile_notes: true to keep the notes at the space root, move_notes_to to relocate them first, or delete_contents: true if the user wants the notes deleted too.'
+          );
         }
 
         if (
@@ -571,11 +473,7 @@ export function createDeleteFolderTool(scope: NoteScope): ToolDefinition {
           if (moveNotesTo) {
             const targetResolved = await resolveFolderId(
               moveNotesTo,
-              {
-                createIfMissing: true,
-                writeGuard: latestGuard,
-                signal: context?.signal,
-              },
+              { createIfMissing: true, writeGuard: latestGuard, signal: context?.signal },
               folder.space_id
             );
             if (targetResolved.error) return failure(targetResolved.error);
@@ -620,7 +518,7 @@ export function createDeleteFolderTool(scope: NoteScope): ToolDefinition {
           displayText: `Deleted folder "${folder.name}"${outcomeDetail}`,
         };
       } catch (error) {
-        return failure(`Failed to delete folder: ${(error as Error).message}`);
+        return failure(`Failed to ${action} folder: ${(error as Error).message}`);
       }
     },
   };

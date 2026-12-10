@@ -243,7 +243,7 @@ test("delete_note confirms before batch deletion and respects scope and cancella
   assert.deepEqual(confirmedRes.data, { deletedIds: [1, 2], count: 2 });
 });
 
-test("create_folder, update_folder, and delete_folder manage folders safely without losing notes", async () => {
+test("manage_folder creates, updates, and deletes folders safely without losing notes", async () => {
   const { answerWithText } = await import("../../src/stores/agentInteractionStore.ts");
 
   let folders = [
@@ -289,7 +289,7 @@ test("create_folder, update_folder, and delete_folder manage folders safely with
         folderId != null ? notes.filter((n) => n.folder_id === folderId) : notes,
       updateNote: async (id, updates) => {
         notes = notes.map((n) => (n.id === id ? { ...n, ...updates } : n));
-        return { success: true, note: notes.find((n) => n.id === id) };
+        return { success: true, note: notes.find((f) => f.id === id) };
       },
       deleteFolder: async (id) => {
         deletedFolders.push(id);
@@ -299,29 +299,27 @@ test("create_folder, update_folder, and delete_folder manage folders safely with
     },
   };
 
-  const { createCreateFolderTool, createDeleteFolderTool, createUpdateFolderTool } =
-    await import("../../src/services/tools/folderTools.ts");
-  const scope = { spaceIds: [1], privateWorkspaceId: null };
+  const { createManageFolderTool } = await import("../../src/services/tools/folderTools.ts");
+  const tool = createManageFolderTool({ spaceIds: [1], privateWorkspaceId: null });
   const nextCtx = makeTurnContext("msg-folder");
 
-  // 1. create_folder
-  const created = await createCreateFolderTool(scope).execute(
-    { name: "Q4", parent_folder: "Archive" },
+  // 1. action: "create"
+  const created = await tool.execute(
+    { action: "create", folder: "Q4", parent_folder: "Archive" },
     nextCtx()
   );
   assert.equal(created.success, true);
   assert.equal(folders.find((f) => f.name === "Q4").parent_folder_id, 3);
 
-  // 2. update_folder refuses default folder rename, renames & unparents user folder
-  const updateTool = createUpdateFolderTool(scope);
-  const defaultRefused = await updateTool.execute(
-    { folder: "Meetings", new_name: "Calls" },
+  // 2. action: "update" refuses default folder rename, renames & unparents user folder
+  const defaultRefused = await tool.execute(
+    { action: "update", folder: "Meetings", new_name: "Calls" },
     nextCtx()
   );
   assert.equal(defaultRefused.success, false);
 
-  const updated = await updateTool.execute(
-    { folder: "Archive / Q4", new_name: "2026 Q4", unparent: true },
+  const updated = await tool.execute(
+    { action: "update", folder: "Archive / Q4", new_name: "2026 Q4", unparent: true },
     nextCtx()
   );
   assert.equal(updated.success, true);
@@ -329,16 +327,15 @@ test("create_folder, update_folder, and delete_folder manage folders safely with
   assert.ok(q4);
   assert.equal(q4.parent_folder_id, null);
 
-  // 3. delete_folder refuses non-empty folder without explicit note handling
-  const deleteTool = createDeleteFolderTool(scope);
-  const unsafeDelete = await deleteTool.execute({ folder: "Temp" }, nextCtx());
+  // 3. action: "delete" refuses non-empty folder without explicit note handling
+  const unsafeDelete = await tool.execute({ action: "delete", folder: "Temp" }, nextCtx());
   assert.equal(unsafeDelete.success, false);
   assert.match(unsafeDelete.displayText, /contains 1 note/);
   assert.deepEqual(deletedFolders, []);
 
-  // 4. delete_folder with unfile_notes: true preserves notes at root and deletes folder
+  // 4. action: "delete" with unfile_notes: true preserves notes at root and deletes folder
   const ctxDel = nextCtx();
-  const safeDelete = deleteTool.execute({ folder: "Temp", unfile_notes: true }, ctxDel);
+  const safeDelete = tool.execute({ action: "delete", folder: "Temp", unfile_notes: true }, ctxDel);
   await new Promise((r) => setImmediate(r));
   answerWithText(`msg-folder::${ctxDel.toolCallId}`, "yes");
   const delRes = await safeDelete;

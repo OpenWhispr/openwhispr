@@ -5581,7 +5581,9 @@
       "toggle_skillName": "Attiva/disattiva abilità",
       "toggle_skillStatus": "Aggiornamento abilità…",
       "delete_skillName": "Elimina abilità",
-      "delete_skillStatus": "Eliminazione abilità…"
+      "delete_skillStatus": "Eliminazione abilità…",
+      "manageFolderName": "Gestisci cartella",
+      "manageFolderStatus": "Aggiornamento cartelle"
     },
     "turn": {
       "reasoning": "Ragionamento",

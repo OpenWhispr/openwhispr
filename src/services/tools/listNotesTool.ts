@@ -4,7 +4,7 @@ import type { NoteItem, SpaceItem } from "../../types/electron";
 import { withoutAttendeesFence } from "../../utils/noteAttendees";
 import type { NoteScope } from "./noteScope";
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "./ToolRegistry";
-import { availableFolders, findFolder, folderLabels, namesPrivate, resolveSpace } from "./utils";
+import { availableFolders, findFolder, folderLabels, resolveScopedSpace } from "./utils";
 
 const DEFAULT_LIST_LIMIT = 25;
 const MAX_LIST_LIMIT = 100;
@@ -119,19 +119,15 @@ export function createListNotesTool(options: ListNotesToolOptions): ToolDefiniti
           selectedSpace = spaces.find((s) => s.id === fixedScope.spaceId);
           targetSpaceIds = selectedSpace ? [selectedSpace.id] : [];
         } else if (spaceName) {
-          const resolved = resolveSpace(spaces, spaceName);
-          if (!resolved.error) {
-            selectedSpace = resolved.space;
-            targetSpaceIds =
-              selectedSpace.kind === "private"
-                ? spaces.filter((s) => s.kind === "private").map((s) => s.id)
-                : [selectedSpace.id];
-          } else if (namesPrivate(spaceName)) {
-            targetSpaceIds = spaces.filter((s) => s.kind === "private").map((s) => s.id);
-            selectedSpace = spaces.find((s) => s.kind === "private");
-          } else {
+          const resolved = resolveScopedSpace(spaces, spaceName);
+          if (resolved.error) {
             return { success: false, data: null, displayText: resolved.error };
           }
+          selectedSpace = resolved.space;
+          targetSpaceIds =
+            selectedSpace.kind === "private"
+              ? spaces.filter((s) => s.kind === "private").map((s) => s.id)
+              : [selectedSpace.id];
         } else {
           targetSpaceIds = [...scopeSpaceIds];
         }

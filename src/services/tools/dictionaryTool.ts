@@ -32,9 +32,6 @@ export const cleanWordList = (values: unknown): string[] =>
 
 const quoteList = (words: string[]) => words.map((word) => `"${word}"`).join(", ");
 
-const normalizeQuery = (value: unknown): string =>
-  typeof value === "string" ? value.trim().normalize("NFC").toLowerCase() : "";
-
 function parseReplacePairs(values: unknown): Array<{ from: string; to: string }> {
   if (!Array.isArray(values)) return [];
   const pairs: Array<{ from: string; to: string }> = [];
@@ -65,9 +62,9 @@ export function createListDictionaryTool(actions: DictionaryActions): ToolDefini
     readOnly: true,
 
     async execute(args: Record<string, unknown>): Promise<ToolResult> {
-      const query = normalizeQuery(args.query);
-      const matches = (word: string) =>
-        !query || word.normalize("NFC").toLowerCase().includes(query);
+      const rawQuery = typeof args.query === "string" ? args.query.trim() : "";
+      const query = key(rawQuery);
+      const matches = (word: string) => !query || key(word).includes(query);
 
       const personalAll = actions.getDictionary();
       const sharedEntries = (await actions.getSharedWords?.()) ?? [];
@@ -88,7 +85,6 @@ export function createListDictionaryTool(actions: DictionaryActions): ToolDefini
         (entry) => !entry.reachesPrompt
       ).length;
 
-      const rawQuery = typeof args.query === "string" ? args.query.trim() : "";
       const data = JSON.stringify({
         personalCount: personalAll.length,
         sharedCount: sharedByKey.size,

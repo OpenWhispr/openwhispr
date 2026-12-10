@@ -5925,7 +5925,9 @@
       "toggle_skillName": "Toggle skill",
       "toggle_skillStatus": "Updating skill…",
       "delete_skillName": "Delete skill",
-      "delete_skillStatus": "Deleting skill…"
+      "delete_skillStatus": "Deleting skill…",
+      "manageFolderName": "Manage folder",
+      "manageFolderStatus": "Updating folders"
     },
     "turn": {
       "reasoning": "Reasoning",

@@ -5955,7 +5955,9 @@
       "toggle_skillName": "Activer/désactiver la compétence",
       "toggle_skillStatus": "Mise à jour de la compétence…",
       "delete_skillName": "Supprimer la compétence",
-      "delete_skillStatus": "Suppression de la compétence…"
+      "delete_skillStatus": "Suppression de la compétence…",
+      "manageFolderName": "Gérer le dossier",
+      "manageFolderStatus": "Mise à jour des dossiers"
     },
     "turn": {
       "reasoning": "Raisonnement",

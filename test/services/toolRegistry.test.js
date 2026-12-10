@@ -1,9 +1,15 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-test("a turn that keeps notes unchanged omits note and folder mutation tools", async () => {
+const INTERACTIONS = {
+  connectionTargets: [],
+  missingKeyProviders: [],
+  screenAccess: false,
+};
+
+test("note and folder mutation tools respect keepNotesUnchanged, openNoteId, and interactions", async () => {
   const { createToolRegistry } = await import("../../src/services/tools/index.ts");
-  const settings = {
+  const base = {
     isSignedIn: false,
     calendarConnected: false,
     cloudBackupEnabled: false,
@@ -11,25 +17,41 @@ test("a turn that keeps notes unchanged omits note and folder mutation tools", a
     scopeSpaceIds: [1],
   };
 
-  const chat = createToolRegistry(settings);
-  const chatAction = createToolRegistry({ ...settings, keepNotesUnchanged: true });
+  const interactiveChat = createToolRegistry({ ...base, interactions: INTERACTIONS });
+  const chatAction = createToolRegistry({
+    ...base,
+    interactions: INTERACTIONS,
+    keepNotesUnchanged: true,
+  });
+  const embeddedNoteChat = createToolRegistry({ ...base, openNoteId: 42 });
 
-  for (const writeTool of [
-    "update_note",
-    "delete_note",
-    "create_folder",
-    "update_folder",
-    "delete_folder",
-  ]) {
-    assert.ok(chat.get(writeTool), `${writeTool} offered in normal chat`);
+  for (const writeTool of ["update_note", "delete_note", "manage_folder"]) {
+    assert.ok(interactiveChat.get(writeTool), `${writeTool} offered in interactive chat`);
     assert.equal(chatAction.get(writeTool), undefined, `${writeTool} omitted when unchanged`);
   }
   assert.ok(chatAction.get("get_note"), "a chat action can still read the note");
   assert.ok(chatAction.get("list_notes"), "a chat action can still list notes");
   assert.ok(chatAction.get("list_folders"), "a chat action can still list folders");
+
+  assert.ok(embeddedNoteChat.get("update_note"), "embedded note chat can edit the open note");
+  assert.equal(
+    embeddedNoteChat.get("list_notes"),
+    undefined,
+    "embedded note chat omits library-wide list_notes"
+  );
+  assert.equal(
+    embeddedNoteChat.get("delete_note"),
+    undefined,
+    "non-interactive surface omits delete_note"
+  );
+  assert.equal(
+    embeddedNoteChat.get("manage_folder"),
+    undefined,
+    "non-interactive surface omits manage_folder"
+  );
 });
 
-test("load_skill and update_skill register only when a skill is usable", async () => {
+test("skill tools gate by saved/usable state while propose_skill stays available with zero skills", async () => {
   const { createToolRegistry } = await import("../../src/services/tools/index.ts");
   const settings = {
     isSignedIn: false,
@@ -37,56 +59,61 @@ test("load_skill and update_skill register only when a skill is usable", async (
     cloudBackupEnabled: false,
     webSearchEnabled: false,
     scopeSpaceIds: [1],
+    interactions: INTERACTIONS,
   };
-  const skills = (usable, creatorAttached = false) => ({
+  const skills = (usable, all = usable) => ({
     usable,
+    all: () => all,
     activeNames: () => new Set(),
     read: async () => null,
     markUsed: () => {},
     maxTokens: 2_500,
-    creatorAttached,
   });
-  const meetingPrep = { name: "meeting-prep", displayName: "Meeting prep", description: "Preps." };
-
-  assert.equal(createToolRegistry(settings).get("load_skill"), undefined);
-  const none = createToolRegistry({ ...settings, skills: skills([]) });
-  assert.equal(none.get("load_skill"), undefined);
-  assert.equal(none.get("update_skill"), undefined);
-  const withSkill = createToolRegistry({ ...settings, skills: skills([meetingPrep]) });
-  assert.ok(withSkill.get("load_skill"));
-  assert.ok(withSkill.get("update_skill"));
-});
-
-test("skill management and creation tools are offered whenever skills are enabled", async () => {
-  const { createToolRegistry } = await import("../../src/services/tools/index.ts");
-  const settings = {
-    isSignedIn: false,
-    calendarConnected: false,
-    cloudBackupEnabled: false,
-    webSearchEnabled: false,
-    scopeSpaceIds: [1],
+  const meetingPrep = {
+    name: "meeting-prep",
+    displayName: "Meeting prep",
+    description: "Preps.",
+    enabled: true,
+    valid: true,
   };
-  const skills = (usable, creatorAttached = false) => ({
-    usable,
-    activeNames: () => new Set(),
-    read: async () => null,
-    markUsed: () => {},
-    maxTokens: 2_500,
-    creatorAttached,
-  });
+  const disabledOnly = { ...meetingPrep, enabled: false };
 
-  const disabled = createToolRegistry(settings);
-  assert.equal(disabled.get("propose_skill"), undefined);
-  assert.equal(disabled.get("list_skills"), undefined);
+  assert.equal(createToolRegistry(settings).get("propose_skill"), undefined);
 
-  const emptyLibrary = createToolRegistry({ ...settings, skills: skills([], false) });
-  for (const toolName of [
-    "propose_skill",
-    "list_skills",
+  // Zero saved skills: only propose_skill is registered (no dead inspect/toggle/delete bloat).
+  const empty = createToolRegistry({ ...settings, skills: skills([]) });
+  assert.ok(empty.get("propose_skill"));
+  assert.match(empty.get("propose_skill").description, /No skills are saved yet/);
+  for (const name of [
+    "load_skill",
+    "update_skill",
     "inspect_skill",
     "toggle_skill",
     "delete_skill",
   ]) {
-    assert.ok(emptyLibrary.get(toolName), `${toolName} offered even with zero saved skills`);
+    assert.equal(empty.get(name), undefined, `${name} omitted when 0 skills are saved`);
   }
+
+  // Disabled/invalid skill saved (0 usable): inspect/toggle/delete + propose_skill, no load/update.
+  const disabledLib = createToolRegistry({ ...settings, skills: skills([], [disabledOnly]) });
+  assert.ok(disabledLib.get("inspect_skill"));
+  assert.ok(disabledLib.get("toggle_skill"));
+  assert.ok(disabledLib.get("delete_skill"));
+  assert.equal(disabledLib.get("load_skill"), undefined);
+  assert.equal(disabledLib.get("update_skill"), undefined);
+
+  // Usable skill: full suite, and delete_skill omitted when interactions are unavailable.
+  const full = createToolRegistry({ ...settings, skills: skills([meetingPrep]) });
+  assert.ok(full.get("load_skill"));
+  assert.ok(full.get("update_skill"));
+  assert.ok(full.get("delete_skill"));
+
+  const noInteractions = createToolRegistry({
+    ...settings,
+    interactions: undefined,
+    skills: skills([meetingPrep]),
+  });
+  assert.equal(noInteractions.get("delete_skill"), undefined);
+  assert.ok(noInteractions.get("inspect_skill"));
+  assert.ok(noInteractions.get("toggle_skill"));
 });

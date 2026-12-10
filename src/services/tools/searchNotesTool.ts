@@ -7,9 +7,8 @@ import {
   availableFolders,
   findFolder,
   folderLabels,
-  namesPrivate,
   resolveLocalNoteId,
-  resolveSpace,
+  resolveScopedSpace,
 } from "./utils";
 import { withoutAttendeesFence } from "../../utils/noteAttendees";
 import { getValidatedAuthGeneration } from "../../lib/authRequestContext";
@@ -105,15 +104,9 @@ export function createSearchNotesTool(options: SearchToolOptions): ToolDefinitio
       if (fixedScope) {
         space = spaces.find((s) => s.id === fixedScope.spaceId);
       } else if (spaceName?.trim()) {
-        const resolved = resolveSpace(spaces, spaceName);
-        if (!resolved.error) {
-          space = resolved.space;
-        } else if (namesPrivate(spaceName)) {
-          space = spaces.find((s) => s.kind === "private");
-          if (!space) return { success: false, data: null, displayText: resolved.error };
-        } else {
-          return { success: false, data: null, displayText: resolved.error };
-        }
+        const resolved = resolveScopedSpace(spaces, spaceName);
+        if (resolved.error) return { success: false, data: null, displayText: resolved.error };
+        space = resolved.space;
       }
       let searchSpaceIds = spacesToSearch(space, spaces, scopeSpaceIds, !!fixedScope);
       let folderId = fixedScope?.folderId ?? null;

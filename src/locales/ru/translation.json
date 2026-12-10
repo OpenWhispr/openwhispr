@@ -5737,7 +5737,9 @@
       "toggle_skillName": "Переключить навык",
       "toggle_skillStatus": "Обновление навыка…",
       "delete_skillName": "Удалить навык",
-      "delete_skillStatus": "Удаление навыка…"
+      "delete_skillStatus": "Удаление навыка…",
+      "manageFolderName": "Управление папкой",
+      "manageFolderStatus": "Обновление папок"
     },
     "turn": {
       "reasoning": "Рассуждение",

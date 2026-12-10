@@ -5557,7 +5557,9 @@
       "toggle_skillName": "スキルの切り替え",
       "toggle_skillStatus": "スキルを更新中…",
       "delete_skillName": "スキルを削除",
-      "delete_skillStatus": "スキルを削除中…"
+      "delete_skillStatus": "スキルを削除中…",
+      "manageFolderName": "フォルダを管理",
+      "manageFolderStatus": "フォルダを更新中"
     },
     "turn": {
       "reasoning": "推論",

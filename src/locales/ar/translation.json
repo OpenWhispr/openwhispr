@@ -3076,7 +3076,9 @@
       "toggle_skillName": "تفعيل أو تعطيل المهارة",
       "toggle_skillStatus": "جارٍ تحديث المهارة…",
       "delete_skillName": "حذف المهارة",
-      "delete_skillStatus": "جارٍ حذف المهارة…"
+      "delete_skillStatus": "جارٍ حذف المهارة…",
+      "manageFolderName": "إدارة المجلد",
+      "manageFolderStatus": "جارٍ تحديث المجلدات"
     },
     "turn": {
       "reasoning": "الاستدلال",

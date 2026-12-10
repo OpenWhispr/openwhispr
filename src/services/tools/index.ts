@@ -7,22 +7,13 @@ import { createCreateNoteTool } from "./createNoteTool";
 import { createUpdateNoteTool } from "./updateNoteTool";
 import { createDeleteNoteTool } from "./deleteNoteTool";
 import { createListFoldersTool } from "./listFoldersTool";
-import {
-  createCreateFolderTool,
-  createDeleteFolderTool,
-  createUpdateFolderTool,
-} from "./folderTools";
+import { createManageFolderTool } from "./folderTools";
 import type { NoteScope } from "./noteScope";
 import { clipboardTool } from "./clipboardTool";
 import { webSearchTool } from "./webSearchTool";
 import { calendarTool } from "./calendarTool";
 import { calendarAvailabilityTool } from "./calendarAvailabilityTool";
-import {
-  createListSnippetsTool,
-  createSnippetTool,
-  createUpdateSnippetsTool,
-  type SnippetActions,
-} from "./snippetTool";
+import { createSnippetTool, createUpdateSnippetsTool, type SnippetActions } from "./snippetTool";
 import {
   createListDictionaryTool,
   createUpdateDictionaryTool,
@@ -40,7 +31,6 @@ import {
 import {
   createDeleteSkillTool,
   createInspectSkillTool,
-  createListSkillsTool,
   createLoadSkillTool,
   createProposeSkillTool,
   createToggleSkillTool,
@@ -97,6 +87,7 @@ export function createToolRegistry(settings: ToolRegistrySettings): ToolRegistry
     for (const tool of productHelpTools) registry.register(tool);
 
   const useCloudSearch = settings.isSignedIn && settings.cloudBackupEnabled;
+  const canConfirm = Boolean(settings.interactions);
   const noteScope: NoteScope = {
     spaceIds: settings.scopeSpaceIds,
     protectNotes: settings.protectNotes,
@@ -117,20 +108,22 @@ export function createToolRegistry(settings: ToolRegistrySettings): ToolRegistry
   );
   const getNoteTool = createGetNoteTool(noteScope);
   registry.register(getNoteTool);
-  registry.register(
-    createListNotesTool({
-      fixedScope: settings.searchScope,
-      scopeSpaceIds: noteScope.spaceIds,
-      protectNotes: settings.protectNotes,
-    })
-  );
+  if (settings.openNoteId == null) {
+    registry.register(
+      createListNotesTool({
+        fixedScope: settings.searchScope,
+        scopeSpaceIds: noteScope.spaceIds,
+        protectNotes: settings.protectNotes,
+      })
+    );
+  }
   registry.register(createCreateNoteTool(noteScope));
   if (!settings.keepNotesUnchanged) {
     registry.register(createUpdateNoteTool(noteScope));
-    registry.register(createDeleteNoteTool(noteScope));
-    registry.register(createCreateFolderTool(noteScope));
-    registry.register(createUpdateFolderTool(noteScope));
-    registry.register(createDeleteFolderTool(noteScope));
+    if (canConfirm && settings.openNoteId == null) {
+      registry.register(createDeleteNoteTool(noteScope));
+      registry.register(createManageFolderTool(noteScope));
+    }
   }
   registry.register(createListFoldersTool(noteScope));
   registry.register(clipboardTool);
@@ -138,7 +131,6 @@ export function createToolRegistry(settings: ToolRegistrySettings): ToolRegistry
   if (settings.vocabulary) {
     const snippets = settings.vocabulary.getSnippets();
     if (snippets.length > 0) registry.register(createSnippetTool(settings.vocabulary));
-    registry.register(createListSnippetsTool(settings.vocabulary));
     registry.register(createUpdateSnippetsTool(settings.vocabulary));
     registry.register(createListDictionaryTool(settings.vocabulary));
     registry.register(createUpdateDictionaryTool(settings.vocabulary));
@@ -166,18 +158,19 @@ export function createToolRegistry(settings: ToolRegistrySettings): ToolRegistry
     for (const tool of createInteractionTools(settings.interactions)) registry.register(tool);
   }
   if (settings.skills) {
-    const hasSkills = settings.skills.usable.length > 0;
-    registry.register(createListSkillsTool(settings.skills));
-    registry.register(createInspectSkillTool(settings.skills));
-    registry.register(createToggleSkillTool(settings.skills));
-    registry.register(createDeleteSkillTool(settings.skills));
-    if (hasSkills) {
+    const allSkills = settings.skills.all ? settings.skills.all() : settings.skills.usable;
+    const hasSavedSkills = allSkills.length > 0;
+    const hasUsableSkills = settings.skills.usable.length > 0;
+    if (hasSavedSkills) {
+      registry.register(createInspectSkillTool(settings.skills));
+      registry.register(createToggleSkillTool(settings.skills));
+      if (canConfirm) registry.register(createDeleteSkillTool(settings.skills));
+    }
+    if (hasUsableSkills) {
       registry.register(createLoadSkillTool(settings.skills));
       registry.register(createUpdateSkillTool(settings.skills.usable));
     }
-    // Always available on skill-enabled surfaces (including Voice Assistant), even when the user
-    // has no skills saved yet: a skill card writes locally after user approval on the card.
-    registry.register(createProposeSkillTool());
+    registry.register(createProposeSkillTool(hasSavedSkills));
   }
 
   return registry;

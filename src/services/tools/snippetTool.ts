@@ -2,6 +2,7 @@ import i18n from "../../i18n";
 import {
   MAX_SNIPPET_TRIGGER_LENGTH,
   SNIPPET_VARIABLE_NAMES,
+  dictionaryWordKey as normalizeTrigger,
   findTemplateVariables,
   resolveSnippetVariables,
   type Snippet,
@@ -15,17 +16,15 @@ export interface SnippetActions {
   setSnippets(snippets: Snippet[]): void;
 }
 
-const normalizeTrigger = (trigger: string) => trigger.trim().normalize("NFC").toLowerCase();
-
 const quoteList = (triggers: string[]) => triggers.map((t) => `"${t}"`).join(", ");
 
 const variableList = SNIPPET_VARIABLE_NAMES.map((name) => `{{${name}}}`).join(", ");
 
 /**
  * Snippet bodies stay out of the system prompt: they can run to paragraphs
- * and are only needed when a command names one. The trigger list rides in the
- * tool description so the model knows which snippets exist without a call,
- * while execute reads live snippets so edits made earlier in the turn resolve.
+ * and are only needed when a command names or audits them. The trigger list
+ * rides in the tool description so the model knows which snippets exist
+ * without a call, while execute reads live snippets for mid-turn updates.
  */
 export function createSnippetTool(
   source: Snippet[] | Pick<SnippetActions, "getSnippets">
@@ -35,24 +34,61 @@ export function createSnippetTool(
 
   return {
     name: "get_snippet",
-    description: `Fetch the exact saved text behind one of the user's snippets by its spoken trigger phrase. Any ${variableList} in it comes back filled in, as dictation fills it, and "template" then holds the text as saved. Saved triggers: ${initialTriggers}.`,
+    description: `Fetch one saved snippet by trigger (with ${variableList} filled in, plus raw "template" when dynamic), or omit trigger to list/search all saved snippets and their templates. Saved triggers: ${initialTriggers}.`,
     parameters: {
       type: "object",
       properties: {
         trigger: {
           type: "string",
-          description: "The snippet's trigger phrase, exactly as listed in the saved triggers",
+          description:
+            "Trigger phrase to expand. Omit when listing or searching all saved snippets.",
+        },
+        query: {
+          type: "string",
+          description:
+            "Optional case-insensitive filter across triggers and templates when listing snippets",
         },
       },
-      required: ["trigger"],
       additionalProperties: false,
     },
     readOnly: true,
 
     async execute(args: Record<string, unknown>): Promise<ToolResult> {
       const snippets = readSnippets();
+      const requested = typeof args.trigger === "string" ? args.trigger.trim() : "";
+
+      if (!requested) {
+        const rawQuery = typeof args.query === "string" ? args.query.trim() : "";
+        const query = normalizeTrigger(rawQuery);
+        const filtered = query
+          ? snippets.filter(
+              (s) =>
+                normalizeTrigger(s.trigger).includes(query) ||
+                normalizeTrigger(s.replacement).includes(query)
+            )
+          : snippets;
+        const data = JSON.stringify({
+          totalCount: snippets.length,
+          ...(rawQuery ? { query: rawQuery } : {}),
+          snippets: filtered.map((s) => {
+            const variables = [...findTemplateVariables(s.replacement)];
+            return {
+              trigger: s.trigger,
+              replacement: s.replacement,
+              ...(variables.length > 0 ? { variables } : {}),
+            };
+          }),
+        });
+        const displayText =
+          snippets.length === 0
+            ? "No saved snippets"
+            : rawQuery
+              ? `Found ${filtered.length} ${filtered.length === 1 ? "snippet" : "snippets"} matching "${rawQuery}"`
+              : `Listed ${snippets.length} ${snippets.length === 1 ? "snippet" : "snippets"}`;
+        return { success: true, data, displayText };
+      }
+
       const triggerList = quoteList(snippets.map((s) => s.trigger));
-      const requested = typeof args.trigger === "string" ? args.trigger : "";
       const wanted = normalizeTrigger(requested);
       const snippet = snippets.find((s) => normalizeTrigger(s.trigger) === wanted);
       if (!snippet) {
@@ -62,8 +98,6 @@ export function createSnippetTool(
           displayText: `No snippet with trigger "${requested}". Saved triggers: ${triggerList}`,
         };
       }
-      // Dictating the trigger fills these variables, so inserting it through
-      // the agent must too; the template lets an edit keep them.
       const context = await resolveSnippetRuntimeContext(
         findTemplateVariables(snippet.replacement),
         i18n.language
@@ -77,56 +111,6 @@ export function createSnippetTool(
             : { trigger: snippet.trigger, text, template: snippet.replacement },
         displayText: `Snippet "${snippet.trigger}"`,
       };
-    },
-  };
-}
-
-export function createListSnippetsTool(actions: SnippetActions): ToolDefinition {
-  return {
-    name: "list_snippets",
-    description: `List or search all of the user's saved voice snippets (spoken trigger phrases and their saved replacement templates). Templates may contain ${variableList}.`,
-    parameters: {
-      type: "object",
-      properties: {
-        query: {
-          type: "string",
-          description: "Optional case-insensitive filter across trigger phrases and replacements",
-        },
-      },
-      additionalProperties: false,
-    },
-    readOnly: true,
-
-    async execute(args: Record<string, unknown>): Promise<ToolResult> {
-      const current = actions.getSnippets();
-      const rawQuery = typeof args.query === "string" ? args.query.trim() : "";
-      const query = rawQuery.normalize("NFC").toLowerCase();
-      const filtered = query
-        ? current.filter(
-            (s) =>
-              s.trigger.normalize("NFC").toLowerCase().includes(query) ||
-              s.replacement.normalize("NFC").toLowerCase().includes(query)
-          )
-        : current;
-      const data = JSON.stringify({
-        totalCount: current.length,
-        ...(rawQuery ? { query: rawQuery } : {}),
-        snippets: filtered.map((s) => {
-          const variables = [...findTemplateVariables(s.replacement)];
-          return {
-            trigger: s.trigger,
-            replacement: s.replacement,
-            ...(variables.length > 0 ? { variables } : {}),
-          };
-        }),
-      });
-      const displayText =
-        current.length === 0
-          ? "No saved snippets"
-          : rawQuery
-            ? `Found ${filtered.length} ${filtered.length === 1 ? "snippet" : "snippets"} matching "${rawQuery}"`
-            : `Listed ${current.length} ${current.length === 1 ? "snippet" : "snippets"}`;
-      return { success: true, data, displayText };
     },
   };
 }
@@ -160,9 +144,10 @@ function parseSnippetRenames(values: unknown): Array<{ from: string; to: string 
 }
 
 export function createUpdateSnippetsTool(actions: SnippetActions): ToolDefinition {
+  const emptyNote = actions.getSnippets().length === 0 ? " Currently 0 saved snippets." : "";
   return {
     name: "update_snippets",
-    description: `Create, update/replace, rename, or delete the user's snippets. A snippet is a short spoken trigger phrase that expands into saved text during dictation. Adding a trigger that already exists replaces its saved text; pass rename to change a trigger phrase while keeping its saved text. Saved text may include ${variableList}, filled in each time the snippet is used.`,
+    description: `Create, update/replace, rename, or delete the user's snippets. A snippet is a short spoken trigger phrase that expands into saved text during dictation. Adding a trigger that already exists replaces its saved text; pass rename to change a trigger phrase while keeping its saved text. Saved text may include ${variableList}, filled in each time the snippet is used.${emptyNote}`,
     parameters: {
       type: "object",
       properties: {

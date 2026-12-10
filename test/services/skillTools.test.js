@@ -2,19 +2,13 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 let createLoadSkillTool;
-let createListSkillsTool;
 let createInspectSkillTool;
 let createToggleSkillTool;
 let createDeleteSkillTool;
 
 test.before(async () => {
-  ({
-    createLoadSkillTool,
-    createListSkillsTool,
-    createInspectSkillTool,
-    createToggleSkillTool,
-    createDeleteSkillTool,
-  } = await import("../../src/services/tools/skillTools.ts"));
+  ({ createLoadSkillTool, createInspectSkillTool, createToggleSkillTool, createDeleteSkillTool } =
+    await import("../../src/services/tools/skillTools.ts"));
 });
 
 const summary = (name, displayName) => ({
@@ -143,7 +137,7 @@ test("loading marks the skill used", async () => {
   assert.deepEqual(used, ["meeting-prep"], "a skill that couldn't be read isn't marked");
 });
 
-test("list_skills, inspect_skill, toggle_skill, and delete_skill provide full skill CRUD", async () => {
+test("inspect_skill, toggle_skill, and delete_skill provide full skill CRUD", async () => {
   const {
     answerQuestions,
     answerWithText,
@@ -195,16 +189,16 @@ test("list_skills, inspect_skill, toggle_skill, and delete_skill provide full sk
     },
   };
 
-  // 1. list_skills
-  const listed = await createListSkillsTool(deps).execute({});
+  // 1. inspect_skill with no name lists all saved skills (enabled, disabled, invalid)
+  const inspectTool = createInspectSkillTool(deps);
+  const listed = await inspectTool.execute({});
   assert.equal(listed.success, true);
   assert.equal(listed.displayText, "Skills (4): 2 enabled, 1 disabled, 1 needing fixes");
   const listData = JSON.parse(listed.data);
   assert.equal(listData.total, 4);
   assert.equal(listData.skills.find((s) => s.name === "meeting-prep").loadedInChat, true);
 
-  // 2. inspect_skill (reads even disabled/broken skills + text files, refuses binary)
-  const inspectTool = createInspectSkillTool(deps);
+  // 2. inspect_skill with name reads even disabled/broken skills + text files, refuses binary
   const inspectedDisabled = await inspectTool.execute({ name: "Standup draft" });
   assert.equal(inspectedDisabled.success, true);
   assert.match(JSON.parse(inspectedDisabled.data).markdown, /Raw instructions for Standup draft/);

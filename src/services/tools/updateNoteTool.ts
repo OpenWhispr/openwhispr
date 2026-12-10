@@ -173,7 +173,7 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
           success: false,
           data: null,
           displayText:
-            "No changes supplied. Blank fields are ignored; to empty content or summary (a requested clear, or a removal that leaves nothing), or to unfile from a folder, use clear_fields.",
+            'No changes supplied. Blank fields are ignored; to empty content or summary (a requested clear, or a removal that leaves nothing), use clear_fields (also accepts "folder" to unfile).',
         };
       }
 

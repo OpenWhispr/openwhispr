@@ -51,12 +51,7 @@ export function createdNoteFolder(name: string, data: unknown): boolean {
   );
 }
 
-const DIRECT_NOTE_FOLDER_WRITE_TOOLS = new Set([
-  "delete_note",
-  "create_folder",
-  "update_folder",
-  "delete_folder",
-]);
+const DIRECT_NOTE_FOLDER_WRITE_TOOLS = new Set(["delete_note", "manage_folder"]);
 
 /** Regeneration replaces the answer, but can't undo a note write or a folder creation. */
 export function wroteNoteOrFolder(call: ToolCallInfo): boolean {
