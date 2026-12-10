@@ -13,6 +13,7 @@ const IDLE_DOWNLOADS = (): Record<DownloadableModelKey, ModelDownloadEntry> => (
   'openwhispr-ribbon-1': { status: 'idle', progress: 0 },
   'parakeet-v2': { status: 'idle', progress: 0 },
   'parakeet-v3': { status: 'idle', progress: 0 },
+  'gigaam-v4-ctc': { status: 'idle', progress: 0 },
   'whisper-base': { status: 'idle', progress: 0 },
   'openwhispr-text-edit-0.8b-v1-q8_0': { status: 'idle', progress: 0 },
   'openwhispr-text-edit-2b-v1-q4_k_m': { status: 'idle', progress: 0 },
