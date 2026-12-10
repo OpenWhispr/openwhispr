@@ -960,6 +960,7 @@ export default function PersonalNotesView({
     state: actionProcessingState,
     actionName,
     progress: actionProgress,
+    runAction,
     cancel: cancelAction,
   } = useActionProcessing(activeNoteId ?? null);
 
@@ -1160,34 +1161,33 @@ export default function PersonalNotesView({
       ) {
         return;
       }
+      const contentHash = makeContentHash(`${noteContent}\n${rawTranscript}`);
+      const runOptions = {
+        isCloudMode,
+        modelId: effectiveModelId,
+        isMeetingNote,
+        hasPlainTranscript,
+        knownPeople,
+        fromSummary,
+        material,
+        allowTitleGeneration: isRegenerableNoteTitle(targetNote.title, [
+          t("notes.list.untitledNote"),
+          t("notes.list.newNote"),
+          t("notes.sidebar.newNote"),
+        ]),
+      };
+      if (targetNote.id === activeNoteId) {
+        runAction(action, input, contentHash, runOptions);
+        return;
+      }
       const translated = { ...action, name: getActionName(action, t) };
-      runBackgroundAction(
-        targetNote.id,
-        input,
-        makeContentHash(`${noteContent}\n${rawTranscript}`),
-        translated,
-        {
-          isCloudMode,
-          modelId: effectiveModelId,
-          isMeetingNote,
-          hasPlainTranscript,
-          knownPeople,
-          fromSummary,
-          material,
-          allowTitleGeneration: isRegenerableNoteTitle(targetNote.title, [
-            t("notes.list.untitledNote"),
-            t("notes.list.newNote"),
-            t("notes.sidebar.newNote"),
-          ]),
-        },
-        {
-          noModel: t("notes.actions.errors.noModel"),
-          noEndpoint: t("notes.actions.errors.noEndpoint"),
-          actionFailed: t("notes.actions.errors.actionFailed"),
-        }
-      );
+      runBackgroundAction(targetNote.id, input, contentHash, translated, runOptions, {
+        noModel: t("notes.actions.errors.noModel"),
+        noEndpoint: t("notes.actions.errors.noEndpoint"),
+        actionFailed: t("notes.actions.errors.actionFailed"),
+      });
     },
-    [effectiveModelId, isCloudMode, spaces, t, user]
+    [activeNoteId, effectiveModelId, isCloudMode, runAction, spaces, t, user]
   );
 
   const runNoteAction = useCallback(
