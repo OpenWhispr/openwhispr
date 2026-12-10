@@ -400,6 +400,94 @@ export function getSpeakerMergeTargets(
     }));
 }
 
+export function getAssignableUnnamedSpeakers(
+  entries: MeetingSpeakerRosterEntry[],
+  selectedSegments: TranscriptSegment[]
+): SpeakerMergeTarget[] {
+  return entries
+    .filter((entry) => {
+      if (entry.isMapped || entry.isSelf || isSyntheticSpeakerId(entry.speakerId)) {
+        return false;
+      }
+      if (selectedSegments.length > 0) {
+        const entryIds = new Set(
+          entry.speakerIds.length > 0 ? entry.speakerIds : [entry.speakerId]
+        );
+        if (selectedSegments.every((seg) => Boolean(seg.speaker && entryIds.has(seg.speaker)))) {
+          return false;
+        }
+      }
+      return true;
+    })
+    .map((entry) => ({
+      speakerId: entry.speakerId,
+      displayName: entry.displayName,
+      isMapped: entry.isMapped,
+      isSelf: entry.isSelf,
+      isSuggested: entry.isSuggested,
+      suggestedName: entry.suggestedName,
+      suggestedProfileId: entry.suggestedProfileId,
+      turnCount: entry.turnCount,
+      colorIdx: entry.colorIdx,
+    }));
+}
+
+export function applySpeakerTargetToSegment(
+  segment: TranscriptSegment,
+  target: {
+    speakerId: string;
+    displayName?: string;
+    isMapped: boolean;
+    isSuggested?: boolean;
+    suggestedName?: string;
+    suggestedProfileId?: number;
+  }
+): TranscriptSegment {
+  if (target.isMapped && target.displayName) {
+    return lockTranscriptSpeaker(segment, {
+      speaker: target.speakerId,
+      speakerName: target.displayName,
+      speakerIsPlaceholder: false,
+      suggestedName: undefined,
+      suggestedProfileId: undefined,
+    });
+  }
+  const preserveSuggestion =
+    !target.isMapped && Boolean(target.isSuggested && target.suggestedName);
+  return {
+    ...segment,
+    speaker: target.speakerId,
+    speakerName: undefined,
+    speakerNameFromUser: false,
+    speakerIsPlaceholder: false,
+    suggestedName: preserveSuggestion ? target.suggestedName : undefined,
+    suggestedProfileId: preserveSuggestion ? target.suggestedProfileId : undefined,
+    speakerLocked: false,
+    speakerLockSource: undefined,
+    speakerStatus: preserveSuggestion ? "suggested" : "confirmed",
+  };
+}
+
+export function assignSegmentsToSpeakerTarget(
+  segments: TranscriptSegment[],
+  targetSegmentIds: Set<string>,
+  target: {
+    speakerId: string;
+    displayName?: string;
+    isMapped: boolean;
+    isSuggested?: boolean;
+    suggestedName?: string;
+    suggestedProfileId?: number;
+  }
+): TranscriptSegment[] {
+  if (!targetSegmentIds.size || !target.speakerId) {
+    return segments;
+  }
+  return segments.map((segment) =>
+    targetSegmentIds.has(segment.id) ? applySpeakerTargetToSegment(segment, target) : segment
+  );
+}
+
 export function mergeSpeakerSegments(
   segments: TranscriptSegment[],
   sourceSpeakerId: string,
@@ -415,32 +503,9 @@ export function mergeSpeakerSegments(
   if (!sourceSpeakerId || !target.speakerId || sourceSpeakerId === target.speakerId) {
     return segments;
   }
-  const preserveSuggestion =
-    !target.isMapped && Boolean(target.isSuggested && target.suggestedName);
-  return segments.map((segment) => {
-    if (segment.speaker !== sourceSpeakerId) return segment;
-    if (target.isMapped && target.displayName) {
-      return lockTranscriptSpeaker(segment, {
-        speaker: target.speakerId,
-        speakerName: target.displayName,
-        speakerIsPlaceholder: false,
-        suggestedName: undefined,
-        suggestedProfileId: undefined,
-      });
-    }
-    return {
-      ...segment,
-      speaker: target.speakerId,
-      speakerName: undefined,
-      speakerNameFromUser: false,
-      speakerIsPlaceholder: false,
-      suggestedName: preserveSuggestion ? target.suggestedName : undefined,
-      suggestedProfileId: preserveSuggestion ? target.suggestedProfileId : undefined,
-      speakerLocked: false,
-      speakerLockSource: undefined,
-      speakerStatus: preserveSuggestion ? "suggested" : "confirmed",
-    };
-  });
+  return segments.map((segment) =>
+    segment.speaker === sourceSpeakerId ? applySpeakerTargetToSegment(segment, target) : segment
+  );
 }
 
 export function findSentenceSplitPoints(text: string): SentenceSplitPoint[] {

@@ -462,10 +462,9 @@ class DiarizationManager {
     const systemSegments = segments.filter((seg) => seg.source === "system" && seg.text);
     if (!systemSegments.length) return { kept: segments, removed: [] };
 
-    const kept = [];
-    const removed = [];
-    for (const seg of segments) {
-      const hasSystemSpeakingEchoRisk = !!seg.systemSpeaking && hasMultiWordEchoPhrase(seg.text);
+    const checkEcho = (seg, allowThreeWordVerbatim) => {
+      const hasSystemSpeakingEchoRisk =
+        !!seg.systemSpeaking && hasMultiWordEchoPhrase(seg.text, { allowThreeWordVerbatim });
       if (
         seg.source !== "mic" ||
         !seg.text ||
@@ -474,8 +473,7 @@ class DiarizationManager {
           !hasSystemSpeakingEchoRisk &&
           seg.suppressionReason !== "double_talk")
       ) {
-        kept.push(seg);
-        continue;
+        return false;
       }
 
       const matcher =
@@ -483,15 +481,36 @@ class DiarizationManager {
           ? transcriptsLooselyOverlap
           : seg.likelyRenderBleed || seg.hasBleedEvidence
             ? transcriptsOverlap
-            : transcriptEchoesSystem;
+            : (micText, sysText) =>
+                transcriptEchoesSystem(micText, sysText, { allowThreeWordVerbatim });
       const candidates = buildMergedCandidates({
         segments: systemSegments,
         timestamp: seg.timestamp,
+        endTimestamp: seg.endTimestamp ?? null,
         windowMs: ECHO_DUPLICATE_WINDOW_S,
         mergeLimit: ECHO_DUPLICATE_MERGE_LIMIT,
       });
-      const isEcho = candidates.some((candidateText) => matcher(seg.text, candidateText));
-      (isEcho ? removed : kept).push(seg);
+      return candidates.some((candidateText) => matcher(seg.text, candidateText));
+    };
+
+    const kept = [];
+    const removed = [];
+    for (const seg of segments) {
+      (checkEcho(seg, Boolean(seg.recentTextEcho)) ? removed : kept).push(seg);
+    }
+
+    // If this session already had confirmed speaker-bleed echo duplicates, also
+    // strip neighboring 3-word verbatim echo tails (e.g. "discovering divine secrets").
+    if (removed.length > 0) {
+      const finalKept = [];
+      for (const seg of kept) {
+        if (seg.source === "mic" && seg.systemSpeaking && checkEcho(seg, true)) {
+          removed.push(seg);
+        } else {
+          finalKept.push(seg);
+        }
+      }
+      return { kept: finalKept, removed };
     }
     return { kept, removed };
   }

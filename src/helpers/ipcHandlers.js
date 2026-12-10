@@ -387,6 +387,7 @@ const {
   selectRacingMicEntryIndices,
   partitionOverlappingPendingMicFinals,
 } = require("./meetingMicHoldback");
+const { createMeetingPartialEchoTracker } = require("./meetingPartialEchoTracker");
 const {
   fragmentFilterLanguages,
   createMeetingHallucinationGuard,
@@ -11717,7 +11718,7 @@ class IPCHandlers {
     const buildNearbyTranscriptCandidates = (
       targetSource,
       timestamp,
-      { extraSegment = null } = {}
+      { extraSegment = null, endTimestamp = null } = {}
     ) => {
       const relevant = meetingDiarizationSegments.filter(
         (candidate) =>
@@ -11727,6 +11728,7 @@ class IPCHandlers {
       return buildMergedCandidates({
         segments: relevant,
         timestamp,
+        endTimestamp,
         windowMs: DUPLICATE_TRANSCRIPT_WINDOW_MS,
         mergeLimit: DUPLICATE_TRANSCRIPT_MERGE_LIMIT,
         extraSegment,
@@ -11739,7 +11741,10 @@ class IPCHandlers {
       const matcher = options.relaxed
         ? transcriptsLooselyOverlap
         : options.unflaggedEcho
-          ? transcriptEchoesSystem
+          ? (micText, systemText) =>
+              transcriptEchoesSystem(micText, systemText, {
+                allowThreeWordVerbatim: Boolean(options.allowThreeWordVerbatim),
+              })
           : transcriptsOverlap;
       const candidates = buildNearbyTranscriptCandidates(targetSource, timestamp, options);
       for (const candidateText of candidates) {
@@ -11751,26 +11756,47 @@ class IPCHandlers {
       return false;
     };
 
-    const shouldSkipDuplicateMicSegment = (text, timestamp, suppression = null) =>
-      isDuplicateMicSegment({ text, timestamp, suppression, hasNearbyTranscriptMatch });
+    const shouldSkipDuplicateMicSegment = (
+      text,
+      timestamp,
+      suppression = null,
+      endTimestamp = null
+    ) =>
+      isDuplicateMicSegment({
+        text,
+        timestamp,
+        endTimestamp,
+        suppression,
+        allowThreeWordVerbatim: Boolean(
+          suppression?.recentTextEcho || meetingEchoLeakDetector.hasRecentTextEcho?.()
+        ),
+        hasNearbyTranscriptMatch,
+      });
 
     const isWithinMeetingStartupWarmup = () =>
       meetingStartedAt != null && Date.now() - meetingStartedAt < MEETING_STARTUP_WARMUP_MS;
 
-    const hasRiskyMicDuplicateProfile = (suppression = null) =>
+    const hasRiskyMicDuplicateProfile = (
+      suppression = null,
+      { echoesActiveSystemPartial = false } = {}
+    ) =>
       isRiskyMicDuplicateProfile({
         suppression,
         inStartupWarmup:
           isWithinMeetingStartupWarmup() && !meetingEchoLeakDetector.hasProbedSystemAudio?.(),
         aecEnabled: meetingAecEnabled,
         recentBleedObserved: !!meetingEchoLeakDetector.hasRecentBleed?.(),
+        recentTextEchoObserved: !!meetingEchoLeakDetector.hasRecentTextEcho?.(),
+        echoesActiveSystemPartial,
       });
 
-    const removeRacingMicEntriesFor = (systemText, systemTimestamp) => {
+    const removeRacingMicEntriesFor = (systemText, systemTimestamp, systemEndTimestamp = null) => {
       const indices = selectRacingMicEntryIndices({
         segments: meetingDiarizationSegments,
         systemText,
         systemTimestamp,
+        systemEndTimestamp,
+        recentTextEcho: !!meetingEchoLeakDetector.hasRecentTextEcho?.(),
         hasNearbyTranscriptMatch,
         duplicateWindowMs: DUPLICATE_TRANSCRIPT_WINDOW_MS,
         retractWindowMs: RACING_MIC_RETRACT_WINDOW_MS,
@@ -11823,6 +11849,7 @@ class IPCHandlers {
         hasBleedEvidence: source === "mic" ? !!micSuppression?.hasBleedEvidence : false,
         likelyRenderBleed: source === "mic" ? !!micSuppression?.likelyRenderBleed : false,
         systemSpeaking: source === "mic" && isSystemEchoCandidate(micSuppression),
+        recentTextEcho: source === "mic" && !!micSuppression?.recentTextEcho,
       };
       // Local decoding and cloud finals can both arrive after speaker identification.
       if (source === "system" && timestamp != null) {
@@ -11981,7 +12008,15 @@ class IPCHandlers {
         now: Date.now(),
         force,
         isDuplicate: (entry) =>
-          shouldSkipDuplicateMicSegment(entry.text, entry.timestamp, entry.micSuppression),
+          shouldSkipDuplicateMicSegment(
+            entry.text,
+            entry.timestamp,
+            entry.micSuppression,
+            entry.endTimestamp ?? null
+          ),
+        shouldDefer: this?._meetingPartialEchoTracker
+          ? (entry, now) => this._meetingPartialEchoTracker.shouldDeferPendingMicFinal(entry, now)
+          : null,
       });
 
       meetingPendingMicFinals = deferred;
@@ -12034,17 +12069,20 @@ class IPCHandlers {
 
     const resetPendingMicFinals = () => {
       meetingPendingMicFinals = [];
+      this._meetingPartialEchoTracker?.reset();
       if (meetingPendingMicFinalTimer) {
         clearTimeout(meetingPendingMicFinalTimer);
         meetingPendingMicFinalTimer = null;
       }
     };
 
-    const removePendingMicFinalsFor = (systemText, systemTimestamp) => {
+    const removePendingMicFinalsFor = (systemText, systemTimestamp, systemEndTimestamp = null) => {
       const { kept, removed } = partitionOverlappingPendingMicFinals({
         pending: meetingPendingMicFinals,
         systemText,
         systemTimestamp,
+        systemEndTimestamp,
+        recentTextEcho: !!meetingEchoLeakDetector.hasRecentTextEcho?.(),
         hasNearbyTranscriptMatch,
       });
       meetingPendingMicFinals = kept;
@@ -12061,6 +12099,7 @@ class IPCHandlers {
       holdbackMs,
       emit,
     }) => {
+      const now = Date.now();
       meetingPendingMicFinals.push({
         text,
         ...(rawText && rawText !== text ? { rawText } : {}),
@@ -12068,7 +12107,8 @@ class IPCHandlers {
         endTimestamp,
         micSuppression,
         holdbackMs,
-        releaseAt: Date.now() + holdbackMs,
+        queuedAt: now,
+        releaseAt: now + holdbackMs,
         emit,
       });
       meetingPendingMicFinals.sort((left, right) => left.releaseAt - right.releaseAt);
@@ -12159,7 +12199,20 @@ class IPCHandlers {
       };
 
       streaming.onPartialTranscript = (text) => {
-        if (source === "mic" && meetingEchoLeakDetector.isMicProbablyRenderBleed()) {
+        if (source === "system") {
+          send("meeting-transcription-segment", { text, source, type: "partial" });
+          const partialCheck = this?._meetingPartialEchoTracker?.onSystemPartial(text);
+          if (partialCheck?.shouldClearMicPartial) {
+            send("meeting-transcription-segment", { text: "", source: "mic", type: "partial" });
+          }
+          return;
+        }
+
+        if (
+          source === "mic" &&
+          (meetingEchoLeakDetector.isMicProbablyRenderBleed() ||
+            this?._meetingPartialEchoTracker?.onMicPartial(text).suppress)
+        ) {
           send("meeting-transcription-segment", { text: "", source, type: "partial" });
           return;
         }
@@ -12214,12 +12267,18 @@ class IPCHandlers {
               const displayedPreviousText = seg.text;
               if (
                 source === "mic" &&
-                shouldSkipDuplicateMicSegment(latestSegment, timestamp, {
-                  likelyRenderBleed: seg.likelyRenderBleed,
-                  hasBleedEvidence: seg.hasBleedEvidence,
-                  reason: seg.suppressionReason,
-                  systemSpeaking: seg.systemSpeaking,
-                })
+                shouldSkipDuplicateMicSegment(
+                  latestSegment,
+                  timestamp,
+                  {
+                    likelyRenderBleed: seg.likelyRenderBleed,
+                    hasBleedEvidence: seg.hasBleedEvidence,
+                    reason: seg.suppressionReason,
+                    systemSpeaking: seg.systemSpeaking,
+                    recentTextEcho: seg.recentTextEcho,
+                  },
+                  endTimestamp ?? seg.endTimestamp ?? null
+                )
               ) {
                 meetingDiarizationSegments.splice(i, 1);
                 meetingRetractedMicSegments.push(seg);
@@ -12243,8 +12302,8 @@ class IPCHandlers {
                 replaceText: displayedPreviousText,
               });
               if (source === "system") {
-                removePendingMicFinalsFor(latestSegment, timestamp);
-                const retracted = removeRacingMicEntriesFor(latestSegment, timestamp);
+                removePendingMicFinalsFor(latestSegment, timestamp, endTimestamp);
+                const retracted = removeRacingMicEntriesFor(latestSegment, timestamp, endTimestamp);
                 for (const stale of retracted) {
                   send("meeting-transcription-segment", {
                     text: stale.text,
@@ -12261,11 +12320,17 @@ class IPCHandlers {
           return;
         }
         let micSuppression = null;
+        let echoesActiveSystemPartial = false;
         if (source === "mic") {
+          const partialCheck = this?._meetingPartialEchoTracker?.onMicFinal(latestSegment);
+          echoesActiveSystemPartial = Boolean(partialCheck?.echoesActiveSystemPartial);
           micSuppression = shouldSuppressMicTranscriptSegment(
             timestamp,
             endTimestamp ?? Date.now()
           );
+          if (micSuppression && this?._meetingPartialEchoTracker?.hasRecentTextEcho()) {
+            micSuppression = { ...micSuppression, recentTextEcho: true };
+          }
           if (micSuppression.suppress) {
             debugLogger.debug("Suppressing contaminated mic segment", {
               reason: micSuppression.reason,
@@ -12276,7 +12341,10 @@ class IPCHandlers {
             send("meeting-transcription-segment", { text: "", source, type: "partial" });
             return;
           }
-          if (shouldSkipDuplicateMicSegment(latestSegment, timestamp, micSuppression)) {
+          if (
+            shouldSkipDuplicateMicSegment(latestSegment, timestamp, micSuppression, endTimestamp)
+          ) {
+            this?._meetingPartialEchoTracker?.recordConfirmedTextEcho();
             debugLogger.debug("Skipping duplicate mic segment that matches recent system audio", {
               text: latestSegment.slice(0, 80),
               averageCorrelation: micSuppression.averageCorrelation?.toFixed(3),
@@ -12288,15 +12356,28 @@ class IPCHandlers {
         }
 
         if (source === "system") {
-          const pending = removePendingMicFinalsFor(latestSegment, timestamp);
+          const partialCheck = this?._meetingPartialEchoTracker?.onSystemFinal(
+            latestSegment,
+            timestamp,
+            endTimestamp
+          );
+          if (partialCheck?.shouldClearMicPartial) {
+            send("meeting-transcription-segment", { text: "", source: "mic", type: "partial" });
+          }
+
+          const pending = removePendingMicFinalsFor(latestSegment, timestamp, endTimestamp);
           if (pending.length > 0) {
+            this?._meetingPartialEchoTracker?.recordConfirmedTextEcho();
             debugLogger.debug("Dropping buffered mic segments after system transcript arrived", {
               count: pending.length,
               text: latestSegment.slice(0, 80),
             });
           }
 
-          const retracted = removeRacingMicEntriesFor(latestSegment, timestamp);
+          const retracted = removeRacingMicEntriesFor(latestSegment, timestamp, endTimestamp);
+          if (retracted.length > 0) {
+            this?._meetingPartialEchoTracker?.recordConfirmedTextEcho();
+          }
           for (const stale of retracted) {
             send("meeting-transcription-segment", {
               text: stale.text,
@@ -12317,7 +12398,10 @@ class IPCHandlers {
           micLikelyRenderBleed: micSuppression?.likelyRenderBleed,
           systemSpeaking: micSuppression?.systemSpeaking,
         });
-        if (source === "mic" && hasRiskyMicDuplicateProfile(micSuppression)) {
+        if (
+          source === "mic" &&
+          hasRiskyMicDuplicateProfile(micSuppression, { echoesActiveSystemPartial })
+        ) {
           debugLogger.debug("Buffering risky mic segment before renderer commit", {
             text: latestSegment.slice(0, 80),
             holdbackMs: STREAMING_RISKY_MIC_SEGMENT_HOLDBACK_MS,
@@ -13304,6 +13388,16 @@ class IPCHandlers {
     let meetingSendCounts = { mic: 0, system: 0 };
     const meetingEchoLeakDetector = new MeetingEchoLeakDetector();
     this._meetingHallucinationGuard = createMeetingHallucinationGuard();
+    this._meetingPartialEchoTracker = createMeetingPartialEchoTracker({
+      getRecentSystemSegments: () =>
+        meetingDiarizationSegments.filter(
+          (candidate) =>
+            candidate.source === "system" && candidate.timestamp != null && candidate.text
+        ),
+      isRecentBleed: (now) => !!meetingEchoLeakDetector.hasRecentBleed?.(now),
+      isRecentTextEcho: (now) => !!meetingEchoLeakDetector.hasRecentTextEcho?.(now),
+      onConfirmedTextEcho: (now) => meetingEchoLeakDetector.recordConfirmedTextEcho?.(now),
+    });
     let meetingReconnectPromise = null;
     let cancelMeetingReconnect = null;
     const drainingMeetingStreams = new Map();
@@ -15296,6 +15390,7 @@ class IPCHandlers {
         const requestedConnectionKey = getMeetingConnectionKey(options);
         assertMeetingCredential(options, startingKey);
         meetingEchoLeakDetector.reset();
+        this._meetingPartialEchoTracker?.reset();
         const resetMeetingHallucinationGuard = () => {
           if (!this._meetingHallucinationGuard) return;
           const resolveDictionaryTerms = () => {
@@ -20943,6 +21038,7 @@ class IPCHandlers {
               timestampIsSpeechStart: _timestampIsSpeechStart,
               endTimestamp: _endTimestamp,
               systemSpeaking: _systemSpeaking,
+              recentTextEcho: _recentTextEcho,
               ...segment
             }) => segment
           ),

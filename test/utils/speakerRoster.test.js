@@ -709,3 +709,52 @@ test("R3-L11: replaceSpeakerNameInSummary prevents multi-pass double-replacement
   assert.equal(mentionSwap.content, "Alice met Bob and Bob.");
   assert.equal(mentionSwap.replacedCount, 3);
 });
+
+test("getAssignableUnnamedSpeakers and assignSegmentsToSpeakerTarget allow assigning rows to unnamed Speaker N clusters without locking placeholder names", async () => {
+  const {
+    extractMeetingSpeakerRoster,
+    getAssignableUnnamedSpeakers,
+    assignSegmentsToSpeakerTarget,
+  } = await loadRosterUtils();
+
+  const segments = [
+    { id: "m1", text: "My own line", source: "mic", speaker: "you", timestamp: 1 },
+    { id: "m2", text: "Misattributed line", source: "mic", speaker: "you", timestamp: 5 },
+    { id: "s1", text: "Remote unnamed turn", source: "system", speaker: "speaker_0", timestamp: 2 },
+    {
+      id: "s2",
+      text: "Remote named turn",
+      source: "system",
+      speaker: "speaker_1",
+      speakerName: "Alice",
+      timestamp: 8,
+    },
+    { id: "s3", text: "Unassigned remote", source: "system", timestamp: 10 },
+  ];
+
+  const roster = extractMeetingSpeakerRoster({
+    segments,
+    youLabel: "You",
+    recorderLabel: "You",
+    formatSpeakerNumber: (n) => `Speaker ${n}`,
+  });
+
+  // Selecting a "You" row offers unnamed Speaker 1, excluding You, mapped Alice, and synthetic unassigned_system.
+  const targetsForMic = getAssignableUnnamedSpeakers(roster.entries, [segments[1]]);
+  assert.equal(targetsForMic.length, 1);
+  assert.equal(targetsForMic[0].speakerId, "speaker_0");
+  assert.equal(targetsForMic[0].displayName, "Speaker 1");
+  assert.equal(targetsForMic[0].isMapped, false);
+
+  // Selecting only Speaker 1's own row excludes Speaker 1 itself.
+  assert.deepEqual(getAssignableUnnamedSpeakers(roster.entries, [segments[2]]), []);
+
+  // Assigning m2 to unnamed Speaker 1 moves it to speaker_0 without locking "Speaker 1" as speakerName.
+  const reassigned = assignSegmentsToSpeakerTarget(segments, new Set(["m2"]), targetsForMic[0]);
+  assert.equal(reassigned[0].speaker, "you");
+  assert.equal(reassigned[1].speaker, "speaker_0");
+  assert.equal(reassigned[1].speakerName, undefined);
+  assert.equal(reassigned[1].speakerNameFromUser, false);
+  assert.equal(reassigned[1].speakerLocked, false);
+  assert.equal(reassigned[1].speakerStatus, "confirmed");
+});

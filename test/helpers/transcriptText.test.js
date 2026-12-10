@@ -4,7 +4,10 @@ const assert = require("node:assert/strict");
 const {
   transcriptsOverlap,
   transcriptsLooselyOverlap,
+  buildMergedCandidates,
+  hasMultiWordEchoPhrase,
   transcriptEchoesSystem,
+  transcriptPartialEchoesSystem,
 } = require("../../src/helpers/transcriptText");
 
 test("transcriptsOverlap matches near-duplicate meeting transcripts", () => {
@@ -131,4 +134,88 @@ test("transcriptsOverlap and transcriptsLooselyOverlap handle Lao, Khmer, Myanma
     assert.equal(transcriptsOverlap(full, part), true, `${label} transcriptsOverlap`);
     assert.equal(transcriptsLooselyOverlap(full, part), true, `${label} transcriptsLooselyOverlap`);
   }
+});
+
+test("buildMergedCandidates uses [timestamp, endTimestamp] span so long system turns match mid-turn and tail echoes", () => {
+  const longSystemTurn = {
+    text: "To them, they're discovering something for the first time and discovering divine secrets, right?",
+    timestamp: 2000,
+    endTimestamp: 24000,
+  };
+  const distantSystemTurn = {
+    text: "Completely separate turn much later",
+    timestamp: 40000,
+    endTimestamp: 44000,
+  };
+
+  // Mic echo starts 11s after system turn started, still inside [2000, 24000].
+  const midTurn = buildMergedCandidates({
+    segments: [longSystemTurn, distantSystemTurn],
+    timestamp: 13000,
+    endTimestamp: 22000,
+    windowMs: 6000,
+    mergeLimit: 3,
+  });
+  assert.deepEqual(midTurn, [longSystemTurn.text]);
+
+  // Tail echo at 22s..24s also matches the 22s system turn, not the 40s turn.
+  const tailTurn = buildMergedCandidates({
+    segments: [longSystemTurn, distantSystemTurn],
+    timestamp: 22000,
+    endTimestamp: 24000,
+    windowMs: 6000,
+    mergeLimit: 3,
+  });
+  assert.deepEqual(tailTurn, [longSystemTurn.text]);
+});
+
+test("transcriptEchoesSystem supports 3-word verbatim tail matching only when allowThreeWordVerbatim is set", () => {
+  const remote = "And so to them they are discovering divine secrets, right?";
+  assert.equal(hasMultiWordEchoPhrase("discovering divine secrets"), false);
+  assert.equal(
+    hasMultiWordEchoPhrase("discovering divine secrets", { allowThreeWordVerbatim: true }),
+    true
+  );
+  assert.equal(transcriptEchoesSystem("discovering divine secrets", remote), false);
+  assert.equal(
+    transcriptEchoesSystem("discovering divine secrets", remote, { allowThreeWordVerbatim: true }),
+    true
+  );
+  // Short low-signal 3-word replies still never match even with allowThreeWordVerbatim.
+  assert.equal(
+    transcriptEchoesSystem("I am here", "I am here to talk about the roadmap", {
+      allowThreeWordVerbatim: true,
+    }),
+    false
+  );
+});
+
+test("transcriptPartialEchoesSystem suppresses simultaneous live partial bleed without affecting headphone double-talk", () => {
+  const sysPartial =
+    "believe that. They say like slaves built the pyramids. that and the other. He hears the first stories of how Khufu";
+  const micPartial =
+    "They say like slaves built the pyramids, this, that, and the other. Um, he hears the the first stories of how";
+  assert.equal(transcriptPartialEchoesSystem(micPartial, sysPartial), true);
+
+  // Mic slightly ahead of system partial still shares a 4-word contiguous phrase with >=2 meaningful words.
+  assert.equal(
+    transcriptPartialEchoesSystem(
+      "They say like slaves built the pyramids and temples",
+      "believe that. They say like slaves built"
+    ),
+    true
+  );
+
+  // Independent headphone double-talk and short unflagged backchannels are never suppressed.
+  assert.equal(
+    transcriptPartialEchoesSystem("Wait I actually disagree with that timeline", sysPartial),
+    false
+  );
+  assert.equal(
+    transcriptPartialEchoesSystem("They say", sysPartial, { recentBleed: false }),
+    false
+  );
+  // Once bleed is confirmed on speakers, 2-3 word verbatim fragments inside systemPartial are suppressed.
+  assert.equal(transcriptPartialEchoesSystem("They say", sysPartial, { recentBleed: true }), true);
+  assert.equal(transcriptPartialEchoesSystem("Hold on", sysPartial, { recentBleed: true }), false);
 });

@@ -1,13 +1,16 @@
 const { MEETING_MIC_ACTIVITY_RMS, MEETING_SYSTEM_ACTIVITY_RMS } = require("../utils/audioUtils");
 
 const SAMPLE_RATE = 24000;
-const MAX_SYSTEM_HISTORY_MS = 6000;
-const MAX_MIC_HISTORY_MS = 12000;
+const MAX_SYSTEM_PCM_HISTORY_MS = 6000;
+const MAX_SYSTEM_HISTORY_MS = 30000;
+const MAX_MIC_HISTORY_MS = 30000;
 const MIN_RMS = MEETING_MIC_ACTIVITY_RMS;
 const BLEED_CHECK_MIN_RMS = 0.003;
 const MIN_SYSTEM_RMS = MEETING_SYSTEM_ACTIVITY_RMS;
 const MAX_LAG_MS = 500;
-const MAX_SYSTEM_SAMPLES = Math.ceil(((MAX_SYSTEM_HISTORY_MS + MAX_LAG_MS) / 1000) * SAMPLE_RATE);
+const MAX_SYSTEM_SAMPLES = Math.ceil(
+  ((MAX_SYSTEM_PCM_HISTORY_MS + MAX_LAG_MS) / 1000) * SAMPLE_RATE
+);
 const SYSTEM_GAP_RESET_MS = 250;
 const STALE_SYSTEM_RING_MS = 1000;
 const BLEED_RECENT_WINDOW_MS = 30_000;
@@ -77,6 +80,7 @@ class MeetingEchoLeakDetector {
     this._scratchSamples = new Float32Array(4096);
     this._scratchSystemWindow = new Float32Array(0);
     this.lastBleedObservedAtMs = null;
+    this.lastTextEchoObservedAtMs = null;
     this.cleanSystemSpeechSinceBleedMs = 0;
     this._doubleTalkStreak = 0;
     this.cumulativeSystemSpeechMs = 0;
@@ -94,10 +98,30 @@ class MeetingEchoLeakDetector {
     this._resetSystemRings();
     this._lastSystemChunkEndMs = null;
     this.lastBleedObservedAtMs = null;
+    this.lastTextEchoObservedAtMs = null;
     this.cleanSystemSpeechSinceBleedMs = 0;
     this._doubleTalkStreak = 0;
     this.cumulativeSystemSpeechMs = 0;
     this._lastAudibleSystemAtMs = null;
+  }
+
+  recordConfirmedTextEcho(timestampMs = Date.now()) {
+    this._doubleTalkStreak = 0;
+    this.lastBleedObservedAtMs = timestampMs;
+    this.lastTextEchoObservedAtMs = timestampMs;
+    this.cleanSystemSpeechSinceBleedMs = 0;
+  }
+
+  hasRecentTextEcho(nowMs = Date.now(), windowMs = BLEED_RECENT_WINDOW_MS) {
+    if (this.lastTextEchoObservedAtMs === null) return false;
+    if (nowMs - this.lastTextEchoObservedAtMs > windowMs) return false;
+    if (
+      nowMs - this.lastTextEchoObservedAtMs > 2000 &&
+      this.cleanSystemSpeechSinceBleedMs >= CLEAN_SYSTEM_SPEECH_CLEAR_MS
+    ) {
+      return false;
+    }
+    return true;
   }
 
   hasRecentBleed(nowMs = Date.now(), windowMs = BLEED_RECENT_WINDOW_MS) {

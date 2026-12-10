@@ -14,7 +14,13 @@ const MAX_SYSTEM_ECHO_MIC_RATIO = 1.35;
  * with bleed flags can still be retracted when a matching system transcript
  * arrives late (see removeRacingMicEntriesFor in ipcHandlers.js).
  */
-const partitionPendingMicFinals = ({ pending, now, force = false, isDuplicate }) => {
+const partitionPendingMicFinals = ({
+  pending,
+  now,
+  force = false,
+  isDuplicate,
+  shouldDefer = null,
+}) => {
   const deferred = [];
   const duplicates = [];
   const releases = [];
@@ -27,6 +33,11 @@ const partitionPendingMicFinals = ({ pending, now, force = false, isDuplicate })
 
     if (isDuplicate(entry)) {
       duplicates.push(entry);
+      continue;
+    }
+
+    if (!force && shouldDefer && shouldDefer(entry, now)) {
+      deferred.push(entry);
       continue;
     }
 
@@ -46,15 +57,25 @@ const partitionPendingMicFinals = ({ pending, now, force = false, isDuplicate })
  * never be retracted: the confirming transcript always arrives more than
  * `holdback` away from the capture timestamp.
  */
-const isWithinRetractWindow = ({ candidate, systemTimestamp, windowMs }) => {
-  if (Math.abs(candidate.timestamp - systemTimestamp) <= windowMs) {
+const isWithinRetractWindow = ({
+  candidate,
+  systemTimestamp,
+  systemEndTimestamp = null,
+  windowMs,
+}) => {
+  const systemEnd =
+    systemEndTimestamp != null && systemEndTimestamp >= systemTimestamp
+      ? systemEndTimestamp
+      : systemTimestamp;
+  const candidateEnd = Math.max(candidate.timestamp, candidate.endTimestamp ?? candidate.timestamp);
+  if (Math.max(0, candidate.timestamp - systemEnd, systemTimestamp - candidateEnd) <= windowMs) {
     return true;
   }
 
   return (
     candidate.committedAt != null &&
-    systemTimestamp >= candidate.timestamp &&
-    Math.abs(candidate.committedAt - systemTimestamp) <= windowMs
+    systemEnd >= candidate.timestamp &&
+    Math.abs(candidate.committedAt - systemEnd) <= windowMs
   );
 };
 
@@ -72,6 +93,8 @@ const isRiskyMicDuplicateProfile = ({
   inStartupWarmup = false,
   aecEnabled = false,
   recentBleedObserved = false,
+  recentTextEchoObserved = false,
+  echoesActiveSystemPartial = false,
 } = {}) => {
   const hasActualBleed =
     !!suppression &&
@@ -80,7 +103,11 @@ const isRiskyMicDuplicateProfile = ({
       !!suppression.hasBleedEvidence ||
       !!suppression.likelyRenderBleed);
 
-  if (hasActualBleed) {
+  if (hasActualBleed || echoesActiveSystemPartial) {
+    return true;
+  }
+
+  if (suppression?.systemSpeaking && recentTextEchoObserved) {
     return true;
   }
 
@@ -114,27 +141,41 @@ const isSystemEchoCandidate = (suppression) =>
 const isDuplicateMicSegment = ({
   text,
   timestamp,
+  endTimestamp = null,
   suppression = null,
+  allowThreeWordVerbatim = false,
   hasNearbyTranscriptMatch,
 }) => {
+  const endOpt = endTimestamp != null ? { endTimestamp } : null;
   if (
     suppression?.likelyRenderBleed ||
     suppression?.hasBleedEvidence ||
     suppression?.reason === "render_bleed"
   ) {
-    if (hasNearbyTranscriptMatch("system", text, timestamp)) {
+    if (
+      endOpt
+        ? hasNearbyTranscriptMatch("system", text, timestamp, endOpt)
+        : hasNearbyTranscriptMatch("system", text, timestamp)
+    ) {
       return true;
     }
   } else if (
     isSystemEchoCandidate(suppression) &&
-    hasMultiWordEchoPhrase(text) &&
-    hasNearbyTranscriptMatch("system", text, timestamp, { unflaggedEcho: true })
+    hasMultiWordEchoPhrase(text, { allowThreeWordVerbatim }) &&
+    hasNearbyTranscriptMatch("system", text, timestamp, {
+      ...(endOpt ?? {}),
+      unflaggedEcho: true,
+      ...(allowThreeWordVerbatim ? { allowThreeWordVerbatim: true } : {}),
+    })
   ) {
     return true;
   }
 
   if (suppression?.reason === "double_talk") {
-    return hasNearbyTranscriptMatch("system", text, timestamp, { relaxed: true });
+    return hasNearbyTranscriptMatch("system", text, timestamp, {
+      ...(endOpt ?? {}),
+      relaxed: true,
+    });
   }
 
   return false;
@@ -149,6 +190,8 @@ const selectRacingMicEntryIndices = ({
   segments,
   systemText,
   systemTimestamp,
+  systemEndTimestamp = null,
+  recentTextEcho = false,
   hasNearbyTranscriptMatch,
   duplicateWindowMs,
   retractWindowMs,
@@ -162,23 +205,28 @@ const selectRacingMicEntryIndices = ({
       candidate.likelyRenderBleed ||
       candidate.suppressionReason === "render_bleed";
     const isDoubleTalk = candidate.suppressionReason === "double_talk";
+    const allowThreeWordVerbatim = Boolean(recentTextEcho || candidate.recentTextEcho);
     const hasSystemSpeakingEchoRisk =
-      !!candidate.systemSpeaking && hasMultiWordEchoPhrase(candidate.text);
+      !!candidate.systemSpeaking &&
+      hasMultiWordEchoPhrase(candidate.text, { allowThreeWordVerbatim });
     if (systemTimestamp != null) {
       const windowMs =
         hasBleedFlags || hasSystemSpeakingEchoRisk ? duplicateWindowMs : retractWindowMs;
-      if (!isWithinRetractWindow({ candidate, systemTimestamp, windowMs })) {
+      if (!isWithinRetractWindow({ candidate, systemTimestamp, systemEndTimestamp, windowMs })) {
         continue;
       }
     }
     const hasMicDuplicateRisk = hasBleedFlags || hasSystemSpeakingEchoRisk || isDoubleTalk;
     const overlapsSystem = hasNearbyTranscriptMatch("system", candidate.text, candidate.timestamp, {
+      endTimestamp: candidate.endTimestamp ?? null,
       extraSegment: {
         text: systemText,
         timestamp: systemTimestamp,
+        ...(systemEndTimestamp != null ? { endTimestamp: systemEndTimestamp } : {}),
       },
       relaxed: isDoubleTalk,
       unflaggedEcho: !isDoubleTalk && !hasBleedFlags,
+      allowThreeWordVerbatim,
     });
     if (hasMicDuplicateRisk && overlapsSystem) {
       removedIndices.push(i);
@@ -197,6 +245,8 @@ const partitionOverlappingPendingMicFinals = ({
   pending,
   systemText,
   systemTimestamp,
+  systemEndTimestamp = null,
+  recentTextEcho = false,
   hasNearbyTranscriptMatch,
 }) => {
   const kept = [];
@@ -209,22 +259,26 @@ const partitionOverlappingPendingMicFinals = ({
       suppression?.reason === "render_bleed"
     );
     const isDoubleTalk = suppression?.reason === "double_talk";
+    const allowThreeWordVerbatim = Boolean(recentTextEcho || suppression?.recentTextEcho);
     const isUnflaggedSystemHoldback =
       !hasBleedFlags && !isDoubleTalk && !!suppression?.systemSpeaking;
     if (
       isUnflaggedSystemHoldback &&
-      (!isSystemEchoCandidate(suppression) || !hasMultiWordEchoPhrase(candidate.text))
+      (!isSystemEchoCandidate(suppression) ||
+        !hasMultiWordEchoPhrase(candidate.text, { allowThreeWordVerbatim }))
     ) {
       kept.push(candidate);
       continue;
     }
     const overlapsSystem = hasNearbyTranscriptMatch("system", candidate.text, candidate.timestamp, {
+      endTimestamp: candidate.endTimestamp ?? null,
       extraSegment: {
         text: systemText,
         timestamp: systemTimestamp,
+        ...(systemEndTimestamp != null ? { endTimestamp: systemEndTimestamp } : {}),
       },
       relaxed: isDoubleTalk,
-      ...(isUnflaggedSystemHoldback ? { unflaggedEcho: true } : {}),
+      ...(isUnflaggedSystemHoldback ? { unflaggedEcho: true, allowThreeWordVerbatim } : {}),
     });
     (overlapsSystem ? removed : kept).push(candidate);
   }

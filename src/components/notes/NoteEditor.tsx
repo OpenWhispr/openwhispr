@@ -123,6 +123,7 @@ import {
   serializeTranscriptSegments,
 } from "../../utils/transcriptSpeakerState";
 import {
+  assignSegmentsToSpeakerTarget,
   getSpeakerNumber,
   mergeQueuedSpeakerRename,
   mergeSpeakerSegments,
@@ -1392,32 +1393,7 @@ export default function NoteEditor({
         return clusterSegments.length > 0 && clusterSegments.every((s) => targetIds.has(s.id));
       });
 
-      const preserveSuggestion =
-        !target.isMapped && Boolean(target.isSuggested && target.suggestedName);
-      const nextSegments = displaySegments.map((segment) => {
-        if (!targetIds.has(segment.id)) return segment;
-        if (target.isMapped && target.displayName) {
-          return lockTranscriptSpeaker(segment, {
-            speaker: target.speakerId,
-            speakerName: target.displayName,
-            speakerIsPlaceholder: false,
-            suggestedName: undefined,
-            suggestedProfileId: undefined,
-          });
-        }
-        return {
-          ...segment,
-          speaker: target.speakerId,
-          speakerName: undefined,
-          speakerNameFromUser: false,
-          speakerIsPlaceholder: false,
-          suggestedName: preserveSuggestion ? target.suggestedName : undefined,
-          suggestedProfileId: preserveSuggestion ? target.suggestedProfileId : undefined,
-          speakerLocked: false,
-          speakerLockSource: undefined,
-          speakerStatus: preserveSuggestion ? ("suggested" as const) : ("confirmed" as const),
-        };
-      });
+      const nextSegments = assignSegmentsToSpeakerTarget(displaySegments, targetIds, target);
 
       const targetProfile =
         target.isMapped && !scopeTargetSelf
@@ -1482,11 +1458,87 @@ export default function NoteEditor({
     ]
   );
 
+  const assignSegmentsCluster = useCallback(
+    async (targetSegmentIds: Set<string>, target: SpeakerMergeTarget) => {
+      if (!targetSegmentIds.size || isLiveTranscript || !target.speakerId) return;
+      markNoteEdited(note.id);
+      const hasOtherRecorders = displaySegments.some((segment) => segment.recorderName);
+      const scopeTargetSelf = target.speakerId === "you" && hasOtherRecorders;
+
+      const affectedSourceIds = new Set<string>();
+      for (const segment of displaySegments) {
+        if (
+          targetSegmentIds.has(segment.id) &&
+          segment.speaker &&
+          segment.speaker !== target.speakerId &&
+          !isSyntheticSpeakerId(segment.speaker)
+        ) {
+          affectedSourceIds.add(segment.speaker);
+        }
+      }
+      const fullySelectedSourceIds = Array.from(affectedSourceIds).filter((sourceId) => {
+        if (sourceId === "you" && hasOtherRecorders) return false;
+        const clusterSegments = displaySegments.filter((s) => s.speaker === sourceId);
+        return (
+          clusterSegments.length > 0 && clusterSegments.every((s) => targetSegmentIds.has(s.id))
+        );
+      });
+
+      const nextSegments = assignSegmentsToSpeakerTarget(displaySegments, targetSegmentIds, target);
+      if (fullySelectedSourceIds.length > 0) {
+        setSpeakerMappings((prev) => {
+          const next = { ...prev };
+          for (const sourceId of fullySelectedSourceIds) {
+            delete next[sourceId];
+          }
+          if (target.isMapped && !scopeTargetSelf) {
+            next[target.speakerId] = target.displayName;
+          }
+          return next;
+        });
+      }
+
+      const persisted = await persistDisplaySegments(nextSegments);
+      if (!persisted) {
+        if (fullySelectedSourceIds.length > 0) refreshSpeakerMappings();
+        return;
+      }
+      for (const sourceId of fullySelectedSourceIds) {
+        await window.electronAPI?.mergeNoteSpeakers?.(
+          note.id,
+          sourceId,
+          target.speakerId,
+          target.isMapped && !scopeTargetSelf ? target.displayName : null,
+          null
+        );
+      }
+      if (fullySelectedSourceIds.length > 0) {
+        refreshSpeakerMappings();
+        refreshSpeakerProfiles();
+      }
+    },
+    [
+      displaySegments,
+      isLiveTranscript,
+      note.id,
+      persistDisplaySegments,
+      refreshSpeakerMappings,
+      refreshSpeakerProfiles,
+    ]
+  );
+
   const handleAssignSegment = useCallback(
     async (segmentId: string, displayName: string, email?: string | null, profileId?: number) => {
       await assignSegmentsSpeaker(new Set([segmentId]), displayName, email, profileId);
     },
     [assignSegmentsSpeaker]
+  );
+
+  const handleAssignSegmentCluster = useCallback(
+    async (segmentId: string, target: SpeakerMergeTarget) => {
+      await assignSegmentsCluster(new Set([segmentId]), target);
+    },
+    [assignSegmentsCluster]
   );
 
   const handleBulkAssignName = useCallback(
@@ -1496,6 +1548,15 @@ export default function NoteEditor({
       handleClearSelection();
     },
     [assignSegmentsSpeaker, handleClearSelection, selectedSegmentIds]
+  );
+
+  const handleBulkAssignCluster = useCallback(
+    async (target: SpeakerMergeTarget) => {
+      if (!selectedSegmentIds.size) return;
+      await assignSegmentsCluster(selectedSegmentIds, target);
+      handleClearSelection();
+    },
+    [assignSegmentsCluster, handleClearSelection, selectedSegmentIds]
   );
 
   const handleMergeSpeakers = useCallback(
@@ -2426,6 +2487,7 @@ export default function NoteEditor({
                   onMapSpeaker={handleMapSpeaker}
                   onRenameRosterEntry={handleRenameRosterEntry}
                   onAssignSegment={handleAssignSegment}
+                  onAssignSegmentCluster={handleAssignSegmentCluster}
                   onMergeSpeakers={handleMergeSpeakers}
                   onMergeRosterEntry={handleMergeRosterEntry}
                   onSplitSegment={handleSplitSegment}
@@ -2508,10 +2570,13 @@ export default function NoteEditor({
                 speakerProfiles={knownSpeakers}
                 participants={parsedParticipants}
                 onAssignName={handleBulkAssignName}
+                onAssignCluster={handleBulkAssignCluster}
+                segments={displaySegments}
                 selectedSegments={displaySegments.filter((segment) =>
                   selectedSegmentIds.has(segment.id)
                 )}
                 speakerMappings={speakerMappings}
+                recorderLabel={recorderLabel}
                 t={t}
               />
             </div>

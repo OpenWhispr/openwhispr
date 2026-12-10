@@ -19,6 +19,7 @@ import {
 import {
   extractMeetingSpeakerRoster,
   findSentenceSplitPoints,
+  getAssignableUnnamedSpeakers,
   getEffectiveSpeakerKey,
   getSpeakerMergeTargets,
   getSpeakerNumber,
@@ -237,6 +238,7 @@ function SpeakerLabel({
   onMap,
   onRenameRosterEntry,
   onAssignSegment,
+  onAssignSegmentCluster,
   onMergeSpeakers,
   onMergeRosterEntry,
   onConfirm,
@@ -279,6 +281,7 @@ function SpeakerLabel({
     email?: string | null,
     profileId?: number
   ) => void;
+  onAssignSegmentCluster?: (segmentId: string, target: SpeakerMergeTarget) => void;
   onMergeSpeakers?: (sourceSpeakerId: string, target: SpeakerMergeTarget) => void;
   onMergeRosterEntry?: (entry: MeetingSpeakerRosterEntry, target: SpeakerMergeTarget) => void;
   onConfirm?: (speakerId: string, name: string, profileId: number, recorderName?: string) => void;
@@ -326,6 +329,18 @@ function SpeakerLabel({
       }
     : undefined;
 
+  const assignableSpeakers: SpeakerMergeTarget[] =
+    !isRecording && onAssignSegmentCluster && rosterEntries
+      ? getAssignableUnnamedSpeakers(rosterEntries, [segment])
+      : [];
+
+  const handleAssignCluster = onAssignSegmentCluster
+    ? (target: SpeakerMergeTarget) => {
+        onAssignSegmentCluster(segment.id, target);
+        handleOpenChange(false);
+      }
+    : undefined;
+
   const scopeControl =
     !isRecording && onAssignSegment && clusterTurnCount > 1
       ? {
@@ -334,6 +349,7 @@ function SpeakerLabel({
             onAssignSegment(segment.id, name, email, profileId);
             handleOpenChange(false);
           },
+          onSelectSingleCluster: handleAssignCluster,
         }
       : undefined;
 
@@ -384,6 +400,8 @@ function SpeakerLabel({
             <SpeakerPicker
               speakerProfiles={speakerProfiles}
               participants={participants}
+              assignableSpeakers={assignableSpeakers}
+              onSelectCluster={handleAssignCluster}
               speakerContext={speakerContext}
               suggestion={{
                 label: suggestedLabel,
@@ -482,6 +500,8 @@ function SpeakerLabel({
         <SpeakerPicker
           speakerProfiles={speakerProfiles}
           participants={participants}
+          assignableSpeakers={assignableSpeakers}
+          onSelectCluster={handleAssignCluster}
           speakerContext={speakerContext}
           scopeControl={scopeControl}
           mergeTargets={mergeTargets}
@@ -537,22 +557,41 @@ export function SelectionBar({
   speakerProfiles,
   participants,
   onAssignName,
+  onAssignCluster,
+  segments,
   selectedSegments,
   speakerMappings,
+  recorderLabel,
   t,
 }: {
   onClear: () => void;
   speakerProfiles?: SpeakerProfileLite[];
   participants?: Array<{ email: string; displayName: string | null }>;
   onAssignName: (name: string, email?: string | null, profileId?: number) => void;
+  onAssignCluster?: (target: SpeakerMergeTarget) => void;
+  segments?: TranscriptSegment[];
   selectedSegments: TranscriptSegment[];
   speakerMappings?: Record<string, string>;
+  recorderLabel?: string;
   t: (key: string, opts?: Record<string, unknown>) => string;
 }) {
   const [open, setOpen] = useState(false);
+  const youLabel = t("notes.speaker.you");
   const offerSelf = selectedSegments.some(
-    (segment) => !isSelfSideSegment(segment, speakerMappings, t("notes.speaker.you"))
+    (segment) => !isSelfSideSegment(segment, speakerMappings, youLabel)
   );
+  const assignableSpeakers = useMemo(() => {
+    if (!onAssignCluster || !segments?.length) return [];
+    const roster = extractMeetingSpeakerRoster({
+      segments,
+      speakerMappings,
+      youLabel,
+      recorderLabel: recorderLabel || youLabel,
+      formatSpeakerNumber: (n) => t("notes.speaker.label", { n }),
+      paletteSize: SPEAKER_COLORS.length,
+    });
+    return getAssignableUnnamedSpeakers(roster.entries, selectedSegments);
+  }, [onAssignCluster, segments, speakerMappings, youLabel, recorderLabel, t, selectedSegments]);
   return (
     <div
       className="flex items-center gap-3 rounded-md border border-default/70 bg-surface-primary/95 backdrop-blur px-3 py-1.5 text-xs shadow-lg"
@@ -575,6 +614,15 @@ export function SelectionBar({
           <SpeakerPicker
             speakerProfiles={speakerProfiles}
             participants={participants}
+            assignableSpeakers={assignableSpeakers}
+            onSelectCluster={
+              onAssignCluster
+                ? (target) => {
+                    onAssignCluster(target);
+                    setOpen(false);
+                  }
+                : undefined
+            }
             onSelectName={(name, email, profileId) => {
               onAssignName(name, email, profileId);
               setOpen(false);
@@ -632,6 +680,7 @@ interface SegmentRowProps {
     email?: string | null,
     profileId?: number
   ) => void;
+  onAssignSegmentCluster?: (segmentId: string, target: SpeakerMergeTarget) => void;
   onMergeSpeakers?: (sourceSpeakerId: string, target: SpeakerMergeTarget) => void;
   onMergeRosterEntry?: (entry: MeetingSpeakerRosterEntry, target: SpeakerMergeTarget) => void;
   onSplitSegment?: (
@@ -685,6 +734,7 @@ const SegmentRow = memo(function SegmentRow({
   onMapSpeaker,
   onRenameRosterEntry,
   onAssignSegment,
+  onAssignSegmentCluster,
   onMergeSpeakers,
   onMergeRosterEntry,
   onSplitSegment,
@@ -813,6 +863,7 @@ const SegmentRow = memo(function SegmentRow({
           onMap={onMapSpeaker}
           onRenameRosterEntry={onRenameRosterEntry}
           onAssignSegment={onAssignSegment}
+          onAssignSegmentCluster={onAssignSegmentCluster}
           onMergeSpeakers={hasSpeaker ? onMergeSpeakers : undefined}
           onMergeRosterEntry={hasSpeaker ? onMergeRosterEntry : undefined}
           onConfirm={onConfirmSuggestion}
@@ -934,6 +985,7 @@ interface MeetingTranscriptChatProps {
     email?: string | null,
     profileId?: number
   ) => void;
+  onAssignSegmentCluster?: (segmentId: string, target: SpeakerMergeTarget) => void;
   onMergeSpeakers?: (sourceSpeakerId: string, target: SpeakerMergeTarget) => void;
   onMergeRosterEntry?: (entry: MeetingSpeakerRosterEntry, target: SpeakerMergeTarget) => void;
   onSplitSegment?: (
@@ -987,6 +1039,7 @@ export function MeetingTranscriptChat({
   onMapSpeaker,
   onRenameRosterEntry,
   onAssignSegment,
+  onAssignSegmentCluster,
   onMergeSpeakers,
   onMergeRosterEntry,
   onSplitSegment,
@@ -1302,6 +1355,7 @@ export function MeetingTranscriptChat({
                     onMapSpeaker={onMapSpeaker}
                     onRenameRosterEntry={onRenameRosterEntry}
                     onAssignSegment={onAssignSegment}
+                    onAssignSegmentCluster={onAssignSegmentCluster}
                     onMergeSpeakers={onMergeSpeakers}
                     onMergeRosterEntry={onMergeRosterEntry}
                     onSplitSegment={onSplitSegment}

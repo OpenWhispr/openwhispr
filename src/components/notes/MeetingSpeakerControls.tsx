@@ -38,12 +38,15 @@ export interface SpeakerPickerSuggestion {
 export interface SpeakerPickerScopeControl {
   turnCount: number;
   onSelectSingle: (name: string, email?: string | null, profileId?: number) => void;
+  onSelectSingleCluster?: (target: SpeakerMergeTarget) => void;
 }
 
 export interface SpeakerPickerProps {
   speakerProfiles?: SpeakerProfileLite[];
   participants?: Array<{ email: string; displayName: string | null }>;
   onSelectName: (name: string, email?: string | null, profileId?: number) => void;
+  assignableSpeakers?: SpeakerMergeTarget[];
+  onSelectCluster?: (target: SpeakerMergeTarget) => void;
   // "offer": a voice that may be the user's gets a "This is me" row, which the
   // user's own voice profile folds into. "exclude": a call's remote voice is
   // never the user, so it can't be named after them.
@@ -61,6 +64,8 @@ export function SpeakerPicker({
   speakerProfiles,
   participants,
   onSelectName,
+  assignableSpeakers,
+  onSelectCluster,
   self,
   speakerContext,
   suggestion,
@@ -116,8 +121,24 @@ export function SpeakerPicker({
         (p.email && p.email.toLowerCase().includes(lower)))
   );
 
+  const activeClusterHandler =
+    scope === "single" && scopeControl?.onSelectSingleCluster
+      ? scopeControl.onSelectSingleCluster
+      : !scopeControl
+        ? onSelectCluster
+        : undefined;
+  const filteredAssignableSpeakers = activeClusterHandler
+    ? (assignableSpeakers || []).filter(
+        (target) => !search || target.displayName.toLowerCase().includes(lower)
+      )
+    : [];
+  const exactAssignableSpeaker = trimmed
+    ? filteredAssignableSpeakers.find((target) => target.displayName.toLowerCase() === trimmedLower)
+    : undefined;
+
   const hasExactMatch =
     matchesSelf ||
+    Boolean(exactAssignableSpeaker) ||
     filteredParticipants.some(
       (p) =>
         (p.displayName || "").toLowerCase() === trimmedLower ||
@@ -162,6 +183,10 @@ export function SpeakerPicker({
     if (showSelf && matchesSelf) {
       e.preventDefault();
       selectSelf();
+    } else if (exactAssignableSpeaker && activeClusterHandler) {
+      e.preventDefault();
+      activeClusterHandler(exactAssignableSpeaker);
+      setSearch("");
     } else if (canCreate) {
       e.preventDefault();
       submitCreate();
@@ -169,7 +194,11 @@ export function SpeakerPicker({
   };
 
   const isEmpty =
-    !showSelf && !filteredParticipants.length && !filteredProfiles.length && !canCreate;
+    !showSelf &&
+    !filteredAssignableSpeakers.length &&
+    !filteredParticipants.length &&
+    !filteredProfiles.length &&
+    !canCreate;
   const canShowMerge =
     scope === "all" && !!onMergeWith && !!mergeTargets && mergeTargets.length > 0;
 
@@ -294,6 +323,42 @@ export function SpeakerPicker({
                 {thisIsMe}
               </span>
             </button>
+          </div>
+        )}
+        {filteredAssignableSpeakers.length > 0 && activeClusterHandler && (
+          <div className="p-1 border-b border-default/70">
+            <div className="px-2 py-1 text-[11px] font-medium text-secondary">
+              {t("notes.speaker.rosterTitle")}
+            </div>
+            {filteredAssignableSpeakers.map((target) => (
+              <button
+                type="button"
+                key={`${target.speakerId}:${target.displayName}`}
+                onClick={() => activeClusterHandler(target)}
+                className="flex items-center gap-2 w-full px-2 py-1.5 rounded-md text-xs text-primary/80 hover:bg-text-primary/5 active:bg-text-primary/10 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "w-1.5 h-1.5 rounded-full shrink-0",
+                    SPEAKER_DOT_COLORS[target.colorIdx]
+                  )}
+                />
+                <span className="inline-flex items-center min-w-0 flex-1">
+                  <span dir="auto" className="truncate text-start">
+                    {target.displayName}
+                  </span>
+                  {target.isSuggested && !target.isMapped && (
+                    <span aria-hidden="true" className="text-amber font-semibold shrink-0">
+                      ?
+                    </span>
+                  )}
+                </span>
+                <span className="text-[10px] text-secondary/70 tabular-nums shrink-0">
+                  ({target.turnCount})
+                </span>
+              </button>
+            ))}
           </div>
         )}
         {filteredParticipants.length > 0 && (
