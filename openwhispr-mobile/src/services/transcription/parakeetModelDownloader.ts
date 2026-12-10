@@ -406,6 +406,8 @@ export async function cancelNativeModelDownload(
   const abort = run?.resumable?.cancelAsync().catch(() => undefined);
   const cleanup = withModelFiles(key, async () => {
     await abort;
+    // The watchdog may reject the transport before the cancelled native delegate settles.
+    await run?.nativeTransfer?.catch(() => undefined);
     await FileSystem.deleteAsync(await stagingDirectory(), { idempotent: true });
   });
   if (installingArchives.has(key)) {

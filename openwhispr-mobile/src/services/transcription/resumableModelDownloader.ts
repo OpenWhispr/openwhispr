@@ -29,6 +29,8 @@ export interface DownloadRun {
   cancelled: boolean;
   /** The transfer currently in flight, so a cancel can abort it. Null between files. */
   resumable: FileSystem.DownloadResumable | null;
+  /** Settles when the native delegate has finished with the destination, even after a timeout. */
+  nativeTransfer?: Promise<FileSystem.FileSystemDownloadResult | undefined>;
 }
 
 interface OneFileDownload {
@@ -97,7 +99,9 @@ async function transfer(
   stalled: Promise<never>,
 ): Promise<FileSystem.FileSystemDownloadResult | undefined | null> {
   try {
-    return await Promise.race([start(), stalled]);
+    const nativeTransfer = start();
+    run.nativeTransfer = nativeTransfer;
+    return await Promise.race([nativeTransfer, stalled]);
   } catch (error) {
     if (error instanceof DownloadStalledError) throw error;
     // A cancel deletes staging, so the native task can fail its final move instead of settling
