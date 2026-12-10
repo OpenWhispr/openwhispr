@@ -266,6 +266,7 @@ export default function ModelDownloadScreen() {
   );
 
   // A Download row in Settings opens this screen to start that model's download.
+  // Leave errored rows alone so the failure message stays visible until the user retries.
   useEffect(() => {
     if (isLoading || autoStartedRef.current || !params.download) return;
     autoStartedRef.current = true;
@@ -274,7 +275,9 @@ export default function ModelDownloadScreen() {
       ...(showCleanup ? cleanupCatalog.map(cleanupRow) : []),
     ];
     const row = rows.find((candidate) => candidate.key === params.download);
-    if (row && !row.downloaded && !anyBusy) handleDownload(row);
+    if (row && !row.downloaded && !anyBusy && downloads[row.key].status === 'idle') {
+      handleDownload(row);
+    }
   }, [
     isLoading,
     params.download,
@@ -283,6 +286,7 @@ export default function ModelDownloadScreen() {
     speechCatalog,
     cleanupCatalog,
     anyBusy,
+    downloads,
     handleDownload,
   ]);
 

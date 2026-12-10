@@ -200,14 +200,10 @@ function RootLayout() {
     }
   }, [isInitialized, onboardingFinished, user, isGuest]);
 
-  // Returning to a still-in-memory app (background→foreground) should land on
-  // Home, not wherever it was suspended (e.g. the Account screen). Cold launches
-  // go through app/index.tsx; warm resume never re-resolves "/", so it needs this
-  // explicit reset. Tracking an actual 'background' first keeps transient
-  // 'inactive' flickers (control center, notifications) from resetting it; those
-  // returns only re-read ATT. `resolveResumeAction`
-  // owns the guard list — flows that drive their own navigation (keyboard
-  // handoff, calendar auth, Stripe link-out) opt out of the reset there.
+  // Keep the current screen in place on warm resume (background→foreground),
+  // refreshing ATT and any in-flight billing session. Tracking an actual
+  // 'background' first keeps transient 'inactive' flickers (control center,
+  // notifications, StoreKit/Face ID sheets) to a lightweight ATT recheck.
   useEffect(() => {
     let backgrounded = false;
     const sub = AppState.addEventListener('change', (state) => {
@@ -229,13 +225,12 @@ function RootLayout() {
         // ATT can change in iOS Settings while the app is backgrounded. Reapply
         // that system decision before allowing any further attribution events.
         refreshAppsFlyerTrackingAuthorization().catch(reportAttError);
-        const { resetToHome, refreshUsage } = resolveResumeAction(homeRouteRef.current.onHome);
+        const { refreshUsage } = resolveResumeAction();
         if (refreshUsage) {
           const usageStore = useUsageStore.getState();
           usageStore.endBillingSession();
           usageStore.load(true);
         }
-        if (resetToHome) navigateHome(homeRouteRef.current.inTabs);
       }
     });
     return () => sub.remove();

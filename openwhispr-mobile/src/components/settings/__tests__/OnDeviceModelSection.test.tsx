@@ -11,6 +11,8 @@ let mockAvailability = {
   whisperDownloaded: false,
 };
 
+let mockDownloads: Record<string, { status: string; progress: number; error?: string }> = {};
+
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
 jest.mock('expo-router', () => ({
@@ -18,7 +20,8 @@ jest.mock('expo-router', () => ({
   useFocusEffect: (effect: () => void) => require('react').useEffect(effect, [effect]),
 }));
 jest.mock('@/store/useModelDownloadStore', () => ({
-  useModelDownloadStore: (selector: (state: unknown) => unknown) => selector({ completedCount: 0 }),
+  useModelDownloadStore: (selector: (state: unknown) => unknown) =>
+    selector({ completedCount: 0, downloads: mockDownloads }),
 }));
 jest.mock('@/lib/transcriptionLanguage', () => ({
   getPreferredTranscriptionLanguages: () => mockLanguages,
@@ -41,6 +44,7 @@ function isSelected(title: string): boolean {
 beforeEach(() => {
   jest.clearAllMocks();
   mockLanguages = ['en'];
+  mockDownloads = {};
   mockAvailability = {
     parakeetSupported: true,
     parakeetV2Downloaded: true,
@@ -157,4 +161,24 @@ it('explains the auto-detect limit when Automatic falls back to v3', async () =>
   await screen.findByText(/Using Parakeet v3\. Auto-detect is limited to 25 European languages\./);
   expect(isSelected('Automatic')).toBe(true);
   expect(screen.queryByText(/doesn't cover your languages/i)).toBeNull();
+});
+
+it('shows live download progress, preparing, and error states on non-downloaded rows', async () => {
+  mockAvailability = {
+    parakeetSupported: true,
+    parakeetV2Downloaded: false,
+    parakeetV3Downloaded: false,
+    whisperDownloaded: false,
+  };
+  mockDownloads = {
+    'openwhispr-ribbon-1': { status: 'downloading', progress: 0.42 },
+    'parakeet-v2': { status: 'preparing', progress: 1 },
+    'whisper-base': { status: 'error', progress: 0, error: 'Failed' },
+  };
+  render(<OnDeviceModelSection scope="dictation" picked={undefined} />);
+
+  expect(await screen.findByText('Downloading 42%')).toBeTruthy();
+  expect(screen.getByText('Preparing…')).toBeTruthy();
+  expect(screen.getByText('Download failed')).toBeTruthy();
+  expect(screen.getByText('Download')).toBeTruthy();
 });

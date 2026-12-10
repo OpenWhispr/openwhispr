@@ -111,3 +111,23 @@ it('says which unlisted model is downloading instead of starting another', async
   ).toBeTruthy();
   expect(mockStartDownload).not.toHaveBeenCalled();
 });
+
+it('keeps an errored download visible instead of auto-restarting when opened from Settings', async () => {
+  useModelDownloadStore.setState((state) => ({
+    downloads: {
+      ...state.downloads,
+      'openwhispr-ribbon-1': {
+        status: 'error',
+        progress: 0.95,
+        error: 'Corrupt ZIP archive: missing end-of-central-directory record',
+      },
+    },
+  }));
+  mockParams = { kind: 'speech', download: 'openwhispr-ribbon-1' };
+  await renderAsync(<ModelDownloadScreen />);
+
+  expect(
+    screen.getByText('Corrupt ZIP archive: missing end-of-central-directory record'),
+  ).toBeTruthy();
+  expect(mockStartDownload).not.toHaveBeenCalled();
+});

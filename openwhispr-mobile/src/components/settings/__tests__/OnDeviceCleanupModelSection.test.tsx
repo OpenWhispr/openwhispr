@@ -8,6 +8,8 @@ const mockPickLocalModel = jest.fn().mockResolvedValue(undefined);
 let mockAvailability: LocalCleanupAvailability;
 let mockAppleReadiness = { status: 'ready', tokenCounting: false };
 
+let mockDownloads: Record<string, { status: string; progress: number; error?: string }> = {};
+
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
 jest.mock('expo-router', () => ({
@@ -15,7 +17,8 @@ jest.mock('expo-router', () => ({
   useFocusEffect: (effect: () => void) => require('react').useEffect(effect, [effect]),
 }));
 jest.mock('@/store/useModelDownloadStore', () => ({
-  useModelDownloadStore: (selector: (state: unknown) => unknown) => selector({ completedCount: 0 }),
+  useModelDownloadStore: (selector: (state: unknown) => unknown) =>
+    selector({ completedCount: 0, downloads: mockDownloads }),
 }));
 jest.mock('@/services/reasoning/LocalCleanupModelService', () => ({
   resolveLocalCleanupChoice: async () => ({
@@ -44,6 +47,7 @@ afterEach(() => {
 beforeEach(() => {
   jest.clearAllMocks();
   Platform.OS = 'ios';
+  mockDownloads = {};
   mockAppleReadiness = { status: 'ready', tokenCounting: false };
   mockAvailability = {
     llamaSupported: true,
@@ -99,4 +103,15 @@ it('leaves Apple Intelligence out on Android', async () => {
   render(<OnDeviceCleanupModelSection picked={undefined} />);
   await screen.findByText('Automatic');
   expect(screen.queryByText(/Apple Intelligence/)).toBeNull();
+});
+
+it('shows live download progress and error states on non-downloaded cleanup rows', async () => {
+  mockDownloads = {
+    'openwhispr-text-edit-0.8b-v1-q8_0': { status: 'downloading', progress: 0.65 },
+    'openwhispr-text-edit-4b-v1-q4_k_m': { status: 'error', progress: 0, error: 'Failed' },
+  };
+  render(<OnDeviceCleanupModelSection picked={undefined} />);
+
+  expect(await screen.findByText('Downloading 65%')).toBeTruthy();
+  expect(screen.getByText('Download failed')).toBeTruthy();
 });
