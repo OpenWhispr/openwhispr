@@ -225,10 +225,44 @@
       "license": "Apache-2.0",
       "modelCardUrl": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano"
     },
+    "cohere-transcribe-2.0": {
+      "name": "Cohere Transcribe 2",
+      "description": "High-accuracy multilingual ASR with auto language detection and code-switching (14 languages, 2B)",
+      "descriptionKey": "models.descriptions.cohere.cohere_transcribe_2_0",
+      "minAppVersion": "1.12.6",
+      "size": "3.5GB",
+      "sizeMb": 3465,
+      "expectedSizeBytes": 2295561822,
+      "language": "multilingual",
+      "supportedLanguages": [
+        "ar",
+        "de",
+        "el",
+        "en",
+        "es",
+        "fr",
+        "it",
+        "ja",
+        "ko",
+        "nl",
+        "pl",
+        "pt",
+        "vi",
+        "zh"
+      ],
+      "downloadUrl": "https://huggingface.co/whisperian/cohere-transcribe-2.0-onnx/resolve/071338ee1b32442cd2d9b2af49a00eed86765284/config.json",
+      "extractDir": "cohere-transcribe-2.0",
+      "runtime": "offline",
+      "modelType": "cohere-transcribe-v2",
+      "sha256": "621e79bf763d438eb635d3500311f520db256026bdcf7e30226867ba5f7671f0",
+      "license": "Apache-2.0",
+      "modelCardUrl": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0"
+    },
     "cohere-transcribe-03-2026": {
       "name": "Cohere Transcribe 2B",
       "description": "Most accurate local ASR (5.42% avg WER, 14 languages). No auto language detection",
       "descriptionKey": "models.descriptions.cohere.cohere_transcribe_03_2026",
+      "legacy": true,
       "size": "2.7GB",
       "sizeMb": 2700,
       "expectedSizeBytes": 1699791751,
@@ -361,6 +395,7 @@
       ],
       "downloadUrl": "https://huggingface.co/OpenWhispr/ribbon-1/resolve/ba14e13d579ab6c5966abcd178a82bf4487cad90/onnx/sherpa-onnx-ribbon-1-int8.tar.bz2",
       "extractDir": "sherpa-onnx-ribbon-1-int8",
+      "manifestUrl": "https://huggingface.co/OpenWhispr/ribbon-1/resolve/a3feadd1ca72ec8b2224ee3968f44c861aaef714/config.json",
       "runtime": "offline",
       "sherpaModelType": "nemo_transducer",
       "recommended": true,
@@ -1173,6 +1208,14 @@
           "description": "Newest, most accurate transcription",
           "descriptionKey": "models.descriptions.transcription.openai_gpt_transcribe",
           "id": "gpt-transcribe"
+        },
+        {
+          "name": "GPT-Live-Transcribe",
+          "description": "Live transcription for dictation",
+          "descriptionKey": "models.descriptions.transcription.openai_gpt_live_transcribe",
+          "minAppVersion": "1.12.6",
+          "id": "gpt-live-transcribe",
+          "streaming": true
         },
         {
           "name": "GPT-4o Mini Transcribe",

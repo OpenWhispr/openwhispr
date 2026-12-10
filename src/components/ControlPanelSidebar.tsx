@@ -39,6 +39,9 @@ interface ControlPanelSidebarProps {
   settingsNavigation: SettingsNavigationStore;
   /** False when the layout has no room for it; the intro also waits while Settings is open. */
   workspaceIntroAllowed?: boolean;
+  joinableCount?: number;
+  actionableJoinableCount?: number;
+  onOpenJoinWorkspaces?: () => void;
 }
 
 export default function ControlPanelSidebar({
@@ -55,6 +58,9 @@ export default function ControlPanelSidebar({
   updateAction,
   settingsNavigation,
   workspaceIntroAllowed = false,
+  joinableCount = 0,
+  actionableJoinableCount = 0,
+  onOpenJoinWorkspaces,
 }: ControlPanelSidebarProps) {
   const { t } = useTranslation();
   // Subscribed here, not in ControlPanel, so opening Settings re-renders only the sidebar.
@@ -266,7 +272,12 @@ export default function ControlPanelSidebar({
         </button>
 
         <div className="pt-1">
-          <WorkspaceSwitcher introAllowed={workspaceIntroAllowed && !settingsOpen} />
+          <WorkspaceSwitcher
+            introAllowed={workspaceIntroAllowed && !settingsOpen}
+            joinableCount={joinableCount}
+            actionableJoinableCount={actionableJoinableCount}
+            onOpenJoinWorkspaces={onOpenJoinWorkspaces}
+          />
         </div>
       </div>
     </div>

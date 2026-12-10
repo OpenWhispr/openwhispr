@@ -45,7 +45,7 @@ import {
   type SharePolicyAction,
 } from "../../stores/policyRules";
 import { usePolicySnapshot } from "../../hooks/usePolicy";
-import { emailDomain, isPersonalEmailDomain } from "../../utils/personalEmailDomains";
+import { emailDomain, workEmailDomain } from "../../utils/personalEmailDomains";
 import { EMAIL_REGEX } from "../../utils/validation";
 import type {
   FolderItem,
@@ -198,7 +198,7 @@ export default function ShareNoteDialog({
   const policyState = usePolicySnapshot();
 
   const ownerDomain = useMemo(() => emailDomain(ownerEmail), [ownerEmail]);
-  const showDomainOption = Boolean(ownerDomain && !isPersonalEmailDomain(ownerDomain));
+  const showDomainOption = workEmailDomain(ownerEmail) !== null;
 
   const share = cached?.share ?? null;
   const access = cached?.access;

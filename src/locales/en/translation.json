@@ -1652,7 +1652,6 @@
       "description": "External microphones may cause latency or reduced transcription quality",
       "label": "Prefer Built-in Microphone"
     },
-    "selectPlaceholder": "Select a microphone",
     "systemDefault": "System Default",
     "unknownDevice": "Unknown Device",
     "using": "Using: {{device}}",
@@ -2169,7 +2168,24 @@
         "leaveTitle": "Leave workspace",
         "leaveDescription": "Remove yourself from this workspace. You'll lose access to its teamspaces.",
         "leave": "Leave workspace",
-        "leaving": "Leaving…"
+        "leaving": "Leaving…",
+        "discoveryTitle": "Domain discovery",
+        "discoverySubtitle": "Control whether teammates on your email domain can find this workspace and ask to join.",
+        "discoveryDomainLabel": "Discoverable by {{domain}}",
+        "discoveryDescription": "Anyone who signs up with an {{domain}} email can find this workspace and ask to join. Admins review requests in People → Members.",
+        "discoveryOtherDomain": "Discoverable by {{domain}}",
+        "discoveryOtherDescription": "Teammates with an {{domain}} email can find this workspace and ask to join.",
+        "discoveryDisable": "Disable",
+        "discoveryEnabled": "Domain discovery turned on",
+        "discoveryDisabled": "Domain discovery turned off",
+        "discoveryDomainRemoved": "Discovery turned off for {{domain}}",
+        "discoveryNotAllowed": "Discovery can only be turned on for your own verified work email domain.",
+        "discoverySsoEnforced": "This workspace requires SSO, so people join through your identity provider. Domain discovery can't be turned on.",
+        "discoveryConflict": "Discovery settings changed. Try again.",
+        "discoveryTooMany": "A workspace can be discoverable to at most 5 email domains.",
+        "discoveryDefaultWorkspace": "Your personal workspace can't be made discoverable.",
+        "discoverySsoRequired": "Sign in with your company's single sign-on to change domain discovery.",
+        "discoveryDisableDomain": "Disable discovery for {{domain}}"
       },
       "members": {
         "description": "{{count}} of {{seats}} seats used.",
@@ -3665,6 +3681,7 @@
     "descriptions": {
       "cohere": {
         "cohere_transcribe_2_0_nano": "Fast, compact multilingual ASR with auto language detection (14 languages, 450M)",
+        "cohere_transcribe_2_0": "High-accuracy multilingual ASR with auto language detection and code-switching (14 languages, 2B)",
         "cohere_transcribe_03_2026": "Most accurate local ASR (5.42% avg WER, 14 languages). No auto language detection"
       },
       "parakeet": {
@@ -3692,6 +3709,7 @@
       },
       "transcription": {
         "openai_gpt_transcribe": "Newest, most accurate transcription",
+        "openai_gpt_live_transcribe": "Live transcription for dictation",
         "openai_gpt_4o_mini_transcribe": "Fast and accurate transcription",
         "openai_gpt_4o_transcribe": "Most accurate transcription",
         "openai_whisper_1": "Original Whisper model",
@@ -4046,7 +4064,8 @@
       "workspaces": "Workspaces",
       "add": "Add workspace",
       "invitePeople": "Invite people",
-      "unavailable": "Workspaces aren't available right now."
+      "unavailable": "Workspaces aren't available right now.",
+      "join": "Join a workspace"
     },
     "create": {
       "title": "Create workspace",
@@ -4055,7 +4074,10 @@
       "namePlaceholder": "Acme Corp",
       "submit": "Create workspace",
       "submitting": "Creating…",
-      "errorTitle": "Couldn't create workspace"
+      "errorTitle": "Couldn't create workspace",
+      "discoverableLabel": "Let anyone with an {{domain}} email find this workspace",
+      "discoverableHint": "Teammates can ask to join. An admin must approve every request.",
+      "discoverableRefused": "Workspace created privately. Domain discovery is only available for verified work email domains."
     },
     "created": {
       "title": "Workspace created",
@@ -4143,9 +4165,10 @@
     },
     "join": {
       "title": "Join your team",
-      "domainTitle": "Your team is on OpenWhispr",
-      "description": "These workspaces have someone from your email domain.",
+      "domainTitle": "Workspaces for {{domain}}",
+      "description": "Admins made these workspaces discoverable to {{domain}}. Ask to join and an admin will review your request.",
       "invitedDescription": "You've been invited to a workspace.",
+      "mixedDescription": "You've been invited to a workspace. Admins also made others discoverable to {{domain}}: ask to join those and an admin will review your request.",
       "invitedBy": "Invited by {{inviter}} as {{role}}",
       "memberCount_one": "{{count}} member",
       "memberCount_other": "{{count}} members",
@@ -4158,7 +4181,8 @@
       "notNow": "Not now",
       "successTitle": "Joined",
       "successDescription": "You're now a member of {{workspace}}.",
-      "errorTitle": "Could not join"
+      "errorTitle": "Could not join",
+      "descriptionFallback": "Admins made these workspaces discoverable to your email domain. Ask to join and an admin will review your request."
     },
     "accept": {
       "title": "Join workspace",
@@ -4920,7 +4944,6 @@
       "description": "Transcriptions & structured summaries",
       "back": "Back",
       "restrictedByOrg": "Meeting transcription is restricted by your organization.",
-      "unsupportedSelfHosted": "Note Recording can't use a self-hosted endpoint yet. Open Settings and choose Local or a streaming provider.",
       "unsupportedProvider": "Note Recording can't use {{provider}} for live transcription. Open Settings and choose Local or a streaming provider.",
       "noProviderSelected": "No provider is selected for Note Recording. Open Settings and choose Local or a streaming provider.",
       "signInRequired": "Note Recording requires you to be signed in. Please sign in.",
@@ -4950,8 +4973,35 @@
       "externalAttendeesBlocked": "This meeting includes people outside your organization. Your organization doesn't allow transcribing it.",
       "externalAttendeesUnverifiable": "OpenWhispr couldn’t verify everyone on this invite. Your organization only allows transcription of internal meetings.",
       "externalAttendeesStopped": "Recording stopped because the invite includes someone outside your organization. You can keep taking notes.",
+      "participantNoticeRequired": "Tell everyone before recording",
+      "participantNoticeRefused": "Your organization requires telling everyone before recording. Start recording again to confirm.",
+      "participantNotice": "I’m using OpenWhispr to transcribe this meeting.",
+      "participantNoticeInstructions": "Read this notice aloud or send it in the meeting chat. Recording starts once you’ve told everyone.",
+      "copyParticipantNotice": "Copy notice",
+      "confirmParticipantNotice": "I’ve told everyone",
+      "participantNoticeCopied": "Notice copied. Paste it into the meeting chat and send it, or read it aloud. Recording starts once you’ve told everyone.",
+      "participantNoticeCopiedLimited": "Notice copied, but some apps may not be able to paste it. If pasting doesn’t work, read it aloud. Recording starts once you’ve told everyone.",
+      "participantNoticeCopyFailed": "Couldn’t copy the notice. Read it aloud instead. Recording starts once you’ve told everyone.",
+      "participantNoticeCopiedLabel": "Copied",
+      "retryParticipantNotice": "Try posting again",
+      "participantNoticePosted": "Participant notice posted in meeting chat",
+      "participantNoticePostedInClient": "Participant notice posted in {{client}} chat",
+      "participantNoticeReasons": {
+        "permissionDenied": "OpenWhispr couldn’t post automatically because Accessibility access isn’t granted. Grant Accessibility access in System Settings, or tell everyone yourself.",
+        "unsupportedPlatform": "Automatic chat notices aren’t available on this device yet. Tell everyone before recording.",
+        "unsupportedClient": "Automatic chat notices aren’t available for this meeting app yet. Tell everyone before recording.",
+        "noActiveMeeting": "No active Zoom or Microsoft Teams meeting was found. If you’re meeting in person or in another app, tell everyone before recording.",
+        "lobbyWaiting": "You still appear to be in the meeting lobby. Join the meeting first, or tell everyone once you’re in.",
+        "ambiguousMeeting": "More than one active meeting window is open, so OpenWhispr didn’t post automatically.",
+        "chatDisabled": "Meeting chat appears to be disabled, so OpenWhispr couldn’t post the notice.",
+        "privateChatOnly": "Meeting chat isn’t set to Everyone, so OpenWhispr didn’t post the notice.",
+        "draftPresent": "You have an unsent message in the meeting chat, so OpenWhispr didn’t overwrite it.",
+        "deliveryUncertain": "OpenWhispr couldn’t confirm whether the notice was sent in chat. Check the meeting chat before sending it again.",
+        "chatUnavailable": "OpenWhispr couldn’t post the notice in the meeting chat automatically."
+      },
       "internalAttendeesQuestion": "Is everyone in this meeting from your organization?",
       "internalAttendeesConfirm": "Yes, start",
+      "internalAttendeesContinue": "Yes, continue",
       "recordingDisabledByOrg": "Meeting recording is disabled by your organization.",
       "stoppedSarvamKeyChanged": "Recording stopped because the Sarvam API key changed.",
       "recordingInAnotherNote": "Another note is recording. Stop that recording before starting one here.",
@@ -5305,7 +5355,53 @@
         "signoffTrigger": "Sign off",
         "signoffText": "Best, Alex · alex@example.com"
       },
-      "addPlaceholder": "Add a trigger phrase — \"investor ask\", \"cal link\""
+      "addPlaceholder": "Add a trigger phrase — \"investor ask\", \"cal link\"",
+      "whenISay": "When I say",
+      "insertTextLabel": "Insert text",
+      "slashHint": "Type / to insert a variable",
+      "previewLabel": "Live preview",
+      "variablesCount_one": "{{count}} variable",
+      "variablesCount_other": "{{count}} variables",
+      "variables": {
+        "buttonLabel": "Variable",
+        "insertButton": "Insert variable",
+        "searchPlaceholder": "Search variables…",
+        "noResults": "No matching variables",
+        "emptyClipboard": "Clipboard is empty",
+        "signInToFill": "Sign in to fill",
+        "categories": {
+          "context": "Context",
+          "datetime": "Date & time",
+          "profile": "Your profile"
+        },
+        "items": {
+          "clipboard": "Clipboard",
+          "date": "Today's date",
+          "date_iso": "ISO date",
+          "date_long": "Long date",
+          "time": "Current time",
+          "datetime": "Date & time",
+          "weekday": "Day of week",
+          "timezone": "Timezone",
+          "name": "Your name",
+          "first_name": "First name",
+          "email": "Your email"
+        }
+      },
+      "presets": {
+        "label": "Try a preset",
+        "signoffLabel": "Email sign-off",
+        "signoffTrigger": "Sign off",
+        "signoffGreeting": "Best,",
+        "referralLabel": "Referral link",
+        "referralTrigger": "Share OpenWhispr",
+        "referralReplacement": "Try OpenWhispr — you'll get a free month with my link: {{link}}",
+        "quickLinkLabel": "Quick link",
+        "quickLinkTrigger": "Share link",
+        "quickLinkPrefix": "Check this out:"
+      },
+      "search": "Search snippets",
+      "searchPlaceholder": "Search snippets…"
     },
     "emptyTitle": "Add words to your dictionary",
     "emptyDescription": "Add words for {{agentName}} to always get right: names, tools, acronyms.",
@@ -6029,6 +6125,51 @@
         "label": "Cloud",
         "description": "Sync across machines using your API key.",
         "proRequired": "Upgrade to a paid plan to use the CLI in cloud mode."
+      },
+      "pathStatus": {
+        "found": "On PATH",
+        "notFound": "Not on PATH",
+        "refresh": "Refresh CLI and skill status"
+      },
+      "nodeRequirement": "Requires Node.js 20 or later. If openwhispr is not found after installing, add your npm global bin folder to PATH.",
+      "agentSkill": {
+        "label": "Agent skill",
+        "skillToggleLabel": "Choose skill to install",
+        "skills": {
+          "cli": "CLI skill",
+          "api": "API skill"
+        },
+        "cliDescription": "Install the OpenWhispr CLI skill so your coding agent knows how to read and manage your notes locally or in the cloud.",
+        "apiDescription": "Install the OpenWhispr API skill for agents that call the HTTP REST API or remote MCP server directly.",
+        "status": {
+          "installed": "Installed",
+          "updateAvailable": "Update available",
+          "notInstalled": "Not installed",
+          "symlink": "Managed via symlink",
+          "invalid": "Unsupported path"
+        },
+        "install": "Install",
+        "update": "Update",
+        "remove": "Remove",
+        "installAria": "Install skill for {{agent}}",
+        "updateAria": "Update skill for {{agent}}",
+        "removeAria": "Remove skill from {{agent}}",
+        "loadError": "Couldn't check agent skill status.",
+        "retry": "Retry",
+        "installedToast": "Installed skill for {{agent}}",
+        "updatedToast": "Updated skill for {{agent}}",
+        "removedToast": "Removed skill from {{agent}}",
+        "overwriteTitle": "Replace existing skill for {{agent}}?",
+        "overwriteDescription": "An existing SKILL.md was found in {{path}} that differs from the bundled version. Replace it?",
+        "overwriteConfirm": "Replace",
+        "errors": {
+          "permission": "Couldn't write to the agent skill folder (permission denied).",
+          "noSpace": "Couldn't install the skill because the disk is full.",
+          "symlink": "Refused to modify a symlinked skill file or folder.",
+          "invalidTarget": "Couldn't modify the skill because a non-file entry exists at that path.",
+          "unavailable": "The bundled skill file isn't available in this build.",
+          "unknown": "Couldn't complete the agent skill change. Try again."
+        }
       }
     },
     "plan": {

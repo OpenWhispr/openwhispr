@@ -258,7 +258,18 @@ test("an Intel Mac reads its graphics name through the active GPU", async () => 
   assert.equal(profile.nvidia, null);
 });
 
-test("reads a Windows laptop with an NVIDIA card", async () => {
+test("reads a Windows laptop with an NVIDIA card", async (t) => {
+  const originalModulePath = process.env.PSModulePath;
+  const originalExecPolicy = process.env.PSExecutionPolicyPreference;
+  process.env.PSModulePath = "C:\\Program Files\\PowerShell\\7\\Modules";
+  process.env.PSExecutionPolicyPreference = "AllSigned";
+  t.after(() => {
+    if (originalModulePath === undefined) delete process.env.PSModulePath;
+    else process.env.PSModulePath = originalModulePath;
+    if (originalExecPolicy === undefined) delete process.env.PSExecutionPolicyPreference;
+    else process.env.PSExecutionPolicyPreference = originalExecPolicy;
+  });
+
   let gpuAsked = false;
   const { deps, calls } = windowsDeps(
     {
@@ -298,6 +309,16 @@ test("reads a Windows laptop with an NVIDIA card", async () => {
   assert.equal(calls[0].file, "powershell.exe");
   assert.equal(calls[0].options.timeout, 15000);
   assert.equal(calls[0].options.windowsHide, true);
+  assert.equal(
+    Object.keys(calls[0].options.env).some((key) => key.toLowerCase() === "psmodulepath"),
+    false
+  );
+  assert.equal(
+    Object.keys(calls[0].options.env).some(
+      (key) => key.toLowerCase() === "psexecutionpolicypreference"
+    ),
+    false
+  );
 });
 
 test("an NVIDIA card Windows reports only by name has no memory figure", async () => {

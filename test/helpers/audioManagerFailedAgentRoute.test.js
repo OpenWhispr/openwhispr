@@ -138,6 +138,41 @@ test("an OpenWhispr Cloud transcript is kept under Cloud's client id when the ed
   assert.equal(options.clientTranscriptionId, "cloud-client-id");
 });
 
+test("a Cloud upload that never reached the server reaches the pill and History worded", async (t) => {
+  const onLine = Object.getOwnPropertyDescriptor(globalThis.navigator, "onLine");
+  Object.defineProperty(globalThis.navigator, "onLine", { value: true, configurable: true });
+  t.after(() => {
+    if (onLine) Object.defineProperty(globalThis.navigator, "onLine", onLine);
+    else delete globalThis.navigator.onLine;
+  });
+
+  const message = "Couldn't reach OpenWhispr. Check your connection.";
+  const { saved, errors } = await runAgentDictation(t, {
+    settings: { cloudTranscriptionMode: "openwhispr", isSignedIn: true },
+    electronAPI: {
+      // What main's cloud-transcribe returns for net::ERR_NAME_NOT_RESOLVED.
+      cloudTranscribe: async () => ({
+        success: false,
+        error: message,
+        code: "PROVIDER_UNREACHABLE",
+        messageKey: "providerErrors.unreachable",
+        messageParams: { provider: "OpenWhispr" },
+        technicalDetails: { underlyingError: "net::ERR_NAME_NOT_RESOLVED" },
+        surface: "transcription",
+      }),
+    },
+  });
+
+  assert.equal(errors[0]?.code, "PROVIDER_UNREACHABLE");
+  assert.equal(errors[0]?.messageKey, "providerErrors.unreachable");
+  assert.deepEqual(errors[0]?.messageParams, { provider: "OpenWhispr" });
+  assert.equal(saved.length, 1);
+  const [, , options] = saved[0];
+  assert.equal(options.status, "failed");
+  assert.equal(options.errorMessage, message);
+  assert.equal(options.errorCode, "PROVIDER_UNREACHABLE");
+});
+
 test("the kept transcript never serializes with the error", async (t) => {
   let thrown;
   await runAgentDictation(t, {

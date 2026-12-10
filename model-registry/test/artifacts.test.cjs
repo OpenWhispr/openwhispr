@@ -168,6 +168,37 @@ test("the Cohere ONNX manifest, packed asset digests and total size must all mat
   );
   tree[0].lfs.oid = sha;
   assert.match((await verifyArtifact(artifact, { fetch })).join("\n"), /sha256/i);
+
+  // Wrapped config.json manifests (Cohere Transcribe 2 2B) validate identically.
+  const configText = JSON.stringify({
+    model_type: "cohere_asr_v2",
+    onnx_bundle: JSON.parse(manifestText),
+  });
+  const configTree = [
+    ...tree
+      .slice(0, -1)
+      .map((entry, idx) =>
+        idx === 0
+          ? { ...entry, lfs: { ...entry.lfs, oid: filesMap[bundleFiles[0]].asset_sha256 } }
+          : entry
+      ),
+    { path: "config.json", size: Buffer.byteLength(configText) },
+  ];
+  const model2b = base.parakeetModels["cohere-transcribe-2.0"];
+  const configArtifact = {
+    key: "parakeetModels/cohere-transcribe-2.0",
+    kind: "cohere-onnx-manifest",
+    url: model2b.downloadUrl,
+    sha256: hash(configText),
+    size: totalPacked,
+  };
+  const fetchConfig = async (url) => {
+    const { pathname } = new URL(url);
+    if (pathname.includes("/api/models/")) return Response.json(configTree);
+    if (pathname.endsWith("/config.json")) return new Response(configText);
+    throw new Error(`unexpected fetch: ${url}`);
+  };
+  assert.deepEqual(await verifyArtifact(configArtifact, { fetch: fetchConfig }), []);
 });
 
 test("GitHub release assets are checked by digest, or downloaded and hashed", async () => {

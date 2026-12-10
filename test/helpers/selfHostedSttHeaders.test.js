@@ -16,16 +16,28 @@ const { createConnectionCheckCache } = require("../../src/helpers/connectionChec
 const rows = [{ name: "X-API-Key", value: "local-test-key" }];
 
 test("each server's headers survive storage; empty rows and garbage don't", () => {
-  const headers = { dictation: rows, upload: [{ name: "X-Upload", value: "u" }] };
+  const headers = {
+    dictation: rows,
+    upload: [{ name: "X-Upload", value: "u" }],
+    meeting: [{ name: "X-Meeting", value: "m" }],
+  };
   assert.deepEqual(parseSelfHostedSttHeaders(serializeSelfHostedSttHeaders(headers)), headers);
   assert.deepEqual(
     parseSelfHostedSttHeaders(
-      serializeSelfHostedSttHeaders({ dictation: [...rows, { name: " ", value: "" }], upload: [] })
+      serializeSelfHostedSttHeaders({
+        dictation: [...rows, { name: " ", value: "" }],
+        upload: [],
+        meeting: [],
+      })
     ),
-    { dictation: rows, upload: [] }
+    { dictation: rows, upload: [], meeting: [] }
   );
   for (const stored of ["", null, "invalid", "[]", '{"dictation":[{"name":4,"value":"x"}]}']) {
-    assert.deepEqual(parseSelfHostedSttHeaders(stored), { dictation: [], upload: [] });
+    assert.deepEqual(parseSelfHostedSttHeaders(stored), {
+      dictation: [],
+      upload: [],
+      meeting: [],
+    });
   }
 });
 

@@ -578,3 +578,143 @@ test("server-side warm close preserves the original idle deadline and default ti
     }
   });
 });
+
+test("formatted Turn updates signal in-place replacement with capture-clock word timings instead of duplicating turns", () => {
+  const streaming = new AssemblyAiStreaming();
+  streaming.sessionSampleRate = 24000;
+  streaming.beginConnecting();
+  streaming.ws = { readyState: 1, send() {} };
+  streaming.isConnected = true;
+
+  // 2 s of audio at t = 5_000, then a 30 s gap, then 3 s resumed at t = 37_000.
+  streaming.sendAudio(Buffer.alloc(96000, 1), 5000);
+  streaming.sendAudio(Buffer.alloc(144000, 1), 37000);
+
+  const finals = [];
+  streaming.onFinalTranscript = (text, startTs, endTs, opts) =>
+    finals.push({ text, startTs, endTs, opts: opts ?? null });
+
+  // Unformatted end_of_turn after the gap (audio offset 2200..3400 ms -> wall clock 37_200..38_400).
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      turn_order: 0,
+      end_of_turn: true,
+      turn_is_formatted: false,
+      transcript: "we shipped twenty three items",
+      words: [
+        { text: "we", start: 2200, end: 2400 },
+        { text: "items", start: 3100, end: 3400 },
+      ],
+    })
+  );
+
+  // Formatted variant changes words ("twenty three" -> "23") and adds punctuation on the same turn_order.
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      turn_order: 0,
+      end_of_turn: true,
+      turn_is_formatted: true,
+      transcript: "We shipped 23 items.",
+      words: [
+        { text: "We", start: 2200, end: 2400 },
+        { text: "items.", start: 3100, end: 3400 },
+      ],
+    })
+  );
+
+  assert.deepEqual(streaming.completedSegments, ["We shipped 23 items."]);
+  assert.deepEqual(finals, [
+    {
+      text: "we shipped twenty three items",
+      startTs: 37200,
+      endTs: 38400,
+      opts: null,
+    },
+    {
+      text: "We shipped 23 items.",
+      startTs: 37200,
+      endTs: 38400,
+      opts: { replaceText: "we shipped twenty three items" },
+    },
+  ]);
+});
+
+test("distinct turn_order keeps consecutive identical phrases and empty turns drain SpeechStarted", () => {
+  const streaming = new AssemblyAiStreaming();
+  streaming.sessionSampleRate = MEETING_SAMPLE_RATE;
+  streaming.captureClock.append(Buffer.alloc(48000), 10_000);
+
+  const finals = [];
+  streaming.onFinalTranscript = (_full, startTs, endTs, opts = null) => {
+    finals.push({
+      text: streaming.completedSegments[streaming.completedSegments.length - 1],
+      startTs,
+      endTs,
+      opts,
+    });
+  };
+
+  // Empty end_of_turn consumes its SpeechStarted so the next real turn gets its own timestamp.
+  streaming.handleMessage(JSON.stringify({ type: "SpeechStarted", timestamp: 100 }));
+  streaming.handleMessage(
+    JSON.stringify({ type: "Turn", turn_order: 0, end_of_turn: true, transcript: "   " })
+  );
+
+  streaming.handleMessage(JSON.stringify({ type: "SpeechStarted", timestamp: 500 }));
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      turn_order: 1,
+      end_of_turn: true,
+      turn_is_formatted: true,
+      transcript: "Okay.",
+    })
+  );
+
+  streaming.handleMessage(JSON.stringify({ type: "SpeechStarted", timestamp: 900 }));
+  streaming.handleMessage(
+    JSON.stringify({
+      type: "Turn",
+      turn_order: 2,
+      end_of_turn: true,
+      turn_is_formatted: true,
+      transcript: "Okay.",
+    })
+  );
+
+  assert.deepEqual(streaming.completedSegments, ["Okay.", "Okay."]);
+  assert.deepEqual(finals, [
+    { text: "Okay.", startTs: 10_500, endTs: null, opts: null },
+    { text: "Okay.", startTs: 10_900, endTs: null, opts: null },
+  ]);
+});
+
+test("without turn_order, a repeated phrase is a new turn and only its formatted copy replaces it", () => {
+  const streaming = new AssemblyAiStreaming();
+  const finals = [];
+  streaming.onFinalTranscript = (_full, _startTs, _endTs, opts = null) => {
+    finals.push({
+      text: streaming.completedSegments[streaming.completedSegments.length - 1],
+      opts,
+    });
+  };
+  const turn = (transcript, formatted) =>
+    streaming.handleMessage(
+      JSON.stringify({ type: "Turn", end_of_turn: true, turn_is_formatted: formatted, transcript })
+    );
+
+  turn("okay", false);
+  turn("Okay.", true);
+  turn("okay", false);
+  turn("Okay.", true);
+
+  assert.deepEqual(streaming.completedSegments, ["Okay.", "Okay."]);
+  assert.deepEqual(finals, [
+    { text: "okay", opts: null },
+    { text: "Okay.", opts: { replaceText: "okay" } },
+    { text: "okay", opts: null },
+    { text: "Okay.", opts: { replaceText: "okay" } },
+  ]);
+});

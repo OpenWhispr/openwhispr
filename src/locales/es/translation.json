@@ -1610,7 +1610,6 @@
       "description": "Los micrófonos externos pueden causar latencia o menor calidad de transcripción",
       "label": "Preferir micrófono integrado"
     },
-    "selectPlaceholder": "Selecciona un micrófono",
     "systemDefault": "Predeterminado del sistema",
     "unknownDevice": "Dispositivo desconocido",
     "using": "Usando: {{device}}",
@@ -2870,7 +2869,24 @@
         "leaveTitle": "Salir del espacio de trabajo",
         "leaveDescription": "Sal de este espacio de trabajo. Perderás el acceso a sus teamspaces.",
         "leave": "Salir del espacio de trabajo",
-        "leaving": "Saliendo…"
+        "leaving": "Saliendo…",
+        "discoveryTitle": "Visibilidad por dominio",
+        "discoverySubtitle": "Controla si los compañeros de tu dominio de correo pueden encontrar este espacio de trabajo y solicitar unirse.",
+        "discoveryDomainLabel": "Visible para {{domain}}",
+        "discoveryDescription": "Cualquier persona que se registre con un correo {{domain}} puede encontrar este espacio de trabajo y solicitar unirse. Los administradores revisan las solicitudes en Personas → Miembros.",
+        "discoveryOtherDomain": "Visible para {{domain}}",
+        "discoveryOtherDescription": "Los compañeros con un correo {{domain}} pueden encontrar este espacio de trabajo y solicitar unirse.",
+        "discoveryDisable": "Desactivar",
+        "discoveryEnabled": "Visibilidad por dominio activada",
+        "discoveryDisabled": "Visibilidad por dominio desactivada",
+        "discoveryDomainRemoved": "Visibilidad desactivada para {{domain}}",
+        "discoveryNotAllowed": "Solo puedes activar la visibilidad para el dominio de tu propio correo de trabajo verificado.",
+        "discoverySsoEnforced": "Este espacio de trabajo requiere SSO, así que las personas se unen a través de tu proveedor de identidad. No se puede activar la visibilidad por dominio.",
+        "discoveryConflict": "La configuración de visibilidad cambió. Inténtalo de nuevo.",
+        "discoveryTooMany": "Un espacio de trabajo puede ser visible para un máximo de 5 dominios de correo.",
+        "discoveryDefaultWorkspace": "Tu espacio de trabajo personal no puede hacerse visible.",
+        "discoverySsoRequired": "Inicia sesión con el inicio de sesión único de tu empresa para cambiar la visibilidad por dominio.",
+        "discoveryDisableDomain": "Desactivar visibilidad para {{domain}}"
       },
       "members": {
         "description": "{{count}} de {{seats}} asientos utilizados.",
@@ -3625,6 +3641,7 @@
     "descriptions": {
       "cohere": {
         "cohere_transcribe_2_0_nano": "ASR multilingüe rápido y compacto con detección automática de idioma (14 idiomas, 450M)",
+        "cohere_transcribe_2_0": "ASR multilingüe de alta precisión con detección automática de idioma y cambio de código (14 idiomas, 2B)",
         "cohere_transcribe_03_2026": "ASR local más preciso (5,42% WER promedio, 14 idiomas). Sin detección automática de idioma"
       },
       "parakeet": {
@@ -3648,6 +3665,7 @@
       },
       "transcription": {
         "openai_gpt_transcribe": "Transcripción más reciente y precisa",
+        "openai_gpt_live_transcribe": "Transcripción en vivo para dictado",
         "openai_gpt_4o_mini_transcribe": "Transcripción rápida y precisa",
         "openai_gpt_4o_transcribe": "Transcripción más precisa",
         "openai_whisper_1": "Modelo Whisper original",
@@ -4396,7 +4414,6 @@
       "description": "Transcripciones y resúmenes estructurados",
       "back": "Atrás",
       "restrictedByOrg": "La transcripción de reuniones está restringida por tu organización.",
-      "unsupportedSelfHosted": "La grabación de notas aún no puede usar un servidor propio. Abre Ajustes y elige Local o un proveedor de streaming.",
       "unsupportedProvider": "La grabación de notas no puede usar {{provider}} para transcripción en vivo. Abre Ajustes y elige Local o un proveedor de streaming.",
       "noProviderSelected": "No hay ningún proveedor seleccionado para la grabación de notas. Abre Ajustes y elige Local o un proveedor de streaming.",
       "signInRequired": "La grabación de notas requiere iniciar sesión. Por favor, inicia sesión.",
@@ -4426,8 +4443,35 @@
       "externalAttendeesBlocked": "En esta reunión participan personas ajenas a tu organización. Tu organización no permite transcribirla.",
       "externalAttendeesUnverifiable": "OpenWhispr no pudo verificar a todas las personas invitadas. Tu organización solo permite transcribir reuniones internas.",
       "externalAttendeesStopped": "La grabación se detuvo porque se ha invitado a una persona ajena a tu organización. Puedes seguir tomando notas.",
+      "participantNoticeRequired": "Avisa a todos antes de grabar",
+      "participantNoticeRefused": "Tu organización exige avisar a todos antes de grabar. Vuelve a iniciar la grabación para confirmarlo.",
+      "participantNotice": "Estoy usando OpenWhispr para transcribir esta reunión.",
+      "participantNoticeInstructions": "Lee el aviso en voz alta o envíalo al chat de la reunión. La grabación empezará cuando hayas avisado a todos.",
+      "copyParticipantNotice": "Copiar aviso",
+      "confirmParticipantNotice": "Ya he avisado a todos",
+      "participantNoticeCopied": "Aviso copiado. Pégalo en el chat de la reunión y envíalo, o léelo en voz alta. La grabación empezará cuando hayas avisado a todos.",
+      "participantNoticeCopiedLimited": "Aviso copiado, pero es posible que algunas apps no puedan pegarlo. Si no se pega, léelo en voz alta. La grabación empezará cuando hayas avisado a todos.",
+      "participantNoticeCopyFailed": "No se pudo copiar el aviso. Léelo en voz alta. La grabación empezará cuando hayas avisado a todos.",
+      "participantNoticeCopiedLabel": "Copiado",
+      "retryParticipantNotice": "Intentar publicar de nuevo",
+      "participantNoticePosted": "Aviso a los participantes publicado en el chat de la reunión",
+      "participantNoticePostedInClient": "Aviso a los participantes publicado en el chat de {{client}}",
+      "participantNoticeReasons": {
+        "permissionDenied": "OpenWhispr no pudo publicar automáticamente porque no tiene acceso de Accesibilidad. Concede acceso en Ajustes del Sistema o avisa a todos tú mismo.",
+        "unsupportedPlatform": "Los avisos automáticos por chat aún no están disponibles en este dispositivo. Avisa a todos antes de grabar.",
+        "unsupportedClient": "Los avisos automáticos por chat aún no están disponibles para esta aplicación de reuniones. Avisa a todos antes de grabar.",
+        "noActiveMeeting": "No se encontró ninguna reunión activa de Zoom o Microsoft Teams. Si te reúnes en persona o en otra aplicación, avisa a todos antes de grabar.",
+        "lobbyWaiting": "Parece que todavía estás en la sala de espera. Únete primero a la reunión o avisa a todos cuando entres.",
+        "ambiguousMeeting": "Hay más de una ventana de reunión activa abierta, por lo que OpenWhispr no publicó automáticamente.",
+        "chatDisabled": "El chat de la reunión parece estar desactivado, por lo que OpenWhispr no pudo publicar el aviso.",
+        "privateChatOnly": "El chat de la reunión no está configurado para Todos, por lo que OpenWhispr no pudo publicar el aviso.",
+        "draftPresent": "Tienes un mensaje sin enviar en el chat de la reunión, por lo que OpenWhispr no lo sobrescribió.",
+        "deliveryUncertain": "OpenWhispr no pudo confirmar si el aviso se envió en el chat. Revisa el chat antes de volver a enviarlo.",
+        "chatUnavailable": "OpenWhispr no pudo publicar el aviso automáticamente en el chat de la reunión."
+      },
       "internalAttendeesQuestion": "¿Todas las personas de esta reunión pertenecen a tu organización?",
       "internalAttendeesConfirm": "Sí, empezar",
+      "internalAttendeesContinue": "Sí, continuar",
       "recordingDisabledByOrg": "Tu organización ha desactivado la grabación de reuniones.",
       "stoppedSarvamKeyChanged": "La grabación se detuvo porque cambió la clave de API de Sarvam.",
       "recordingInAnotherNote": "Hay una grabación en curso en otra nota. Detén esa grabación antes de iniciar una aquí.",
@@ -4782,7 +4826,54 @@
         "signoffTrigger": "Despedida",
         "signoffText": "Saludos, Alex · alex@example.com"
       },
-      "addPlaceholder": "Añade una frase disparadora: \"mi agenda\", \"mi LinkedIn\""
+      "addPlaceholder": "Añade una frase disparadora: \"mi agenda\", \"mi LinkedIn\"",
+      "whenISay": "Cuando diga",
+      "insertTextLabel": "Insertar texto",
+      "slashHint": "Escribe / para insertar una variable",
+      "previewLabel": "Vista previa",
+      "variablesCount_one": "{{count}} variable",
+      "variablesCount_other": "{{count}} variables",
+      "variables": {
+        "buttonLabel": "Variable",
+        "insertButton": "Insertar variable",
+        "searchPlaceholder": "Buscar variables…",
+        "noResults": "No hay variables coincidentes",
+        "emptyClipboard": "El portapapeles está vacío",
+        "signInToFill": "Inicia sesión para completar",
+        "categories": {
+          "context": "Contexto",
+          "datetime": "Fecha y hora",
+          "profile": "Tu perfil"
+        },
+        "items": {
+          "clipboard": "Portapapeles",
+          "date": "Fecha de hoy",
+          "date_iso": "Fecha ISO",
+          "date_long": "Fecha larga",
+          "time": "Hora actual",
+          "datetime": "Fecha y hora",
+          "weekday": "Día de la semana",
+          "timezone": "Zona horaria",
+          "name": "Tu nombre",
+          "first_name": "Nombre",
+          "email": "Tu correo"
+        }
+      },
+      "presets": {
+        "label": "Prueba una plantilla",
+        "signoffLabel": "Despedida de correo",
+        "signoffTrigger": "Despedida",
+        "signoffGreeting": "Un saludo,",
+        "referralLabel": "Enlace de referido",
+        "referralTrigger": "Compartir OpenWhispr",
+        "referralReplacement": "Prueba OpenWhispr — obtendrás un mes gratis con mi enlace: {{link}}",
+        "quickLinkLabel": "Enlace rápido",
+        "quickLinkTrigger": "Compartir enlace",
+        "quickLinkPrefix": "Mira esto:"
+      },
+      "variablesCount_many": "{{count}} variables",
+      "search": "Buscar fragmentos",
+      "searchPlaceholder": "Buscar fragmentos…"
     },
     "emptyTitle": "Añade palabras a tu diccionario",
     "emptyDescription": "Añade palabras que {{agentName}} siempre debe reconocer: nombres, herramientas, siglas.",
@@ -5742,6 +5833,51 @@
         "label": "Nube",
         "description": "Sincroniza entre dispositivos con tu clave API.",
         "proRequired": "Actualiza a un plan de pago para usar la CLI en modo nube."
+      },
+      "pathStatus": {
+        "found": "En PATH",
+        "notFound": "No está en PATH",
+        "refresh": "Actualizar estado de CLI y skill"
+      },
+      "nodeRequirement": "Requiere Node.js 20 o superior. Si no se encuentra openwhispr tras instalarlo, añade tu carpeta bin global de npm a PATH.",
+      "agentSkill": {
+        "label": "Skill para agentes",
+        "skillToggleLabel": "Elegir skill para instalar",
+        "skills": {
+          "cli": "Skill CLI",
+          "api": "Skill API"
+        },
+        "cliDescription": "Instala la skill CLI de OpenWhispr para que tu agente de código sepa leer y gestionar tus notas en local o en la nube.",
+        "apiDescription": "Instala la skill API de OpenWhispr para agentes que llaman directamente a la API REST HTTP o al servidor MCP remoto.",
+        "status": {
+          "installed": "Instalada",
+          "updateAvailable": "Actualización disponible",
+          "notInstalled": "No instalada",
+          "symlink": "Gestionada por enlace simbólico",
+          "invalid": "Ruta no compatible"
+        },
+        "install": "Instalar",
+        "update": "Actualizar",
+        "remove": "Quitar",
+        "installAria": "Instalar skill para {{agent}}",
+        "updateAria": "Actualizar skill para {{agent}}",
+        "removeAria": "Quitar skill de {{agent}}",
+        "loadError": "No se pudo comprobar el estado de las skills del agente.",
+        "retry": "Reintentar",
+        "installedToast": "Skill instalada para {{agent}}",
+        "updatedToast": "Skill actualizada para {{agent}}",
+        "removedToast": "Skill quitada de {{agent}}",
+        "overwriteTitle": "¿Reemplazar la skill existente de {{agent}}?",
+        "overwriteDescription": "Se encontró un archivo SKILL.md en {{path}} que difiere de la versión incluida. ¿Reemplazarlo?",
+        "overwriteConfirm": "Reemplazar",
+        "errors": {
+          "permission": "No se pudo escribir en la carpeta de skills del agente (permiso denegado).",
+          "noSpace": "No se pudo instalar la skill porque el disco está lleno.",
+          "symlink": "Se rechazó modificar un archivo o carpeta de skill con enlace simbólico.",
+          "invalidTarget": "No se pudo modificar la skill porque existe una entrada que no es un archivo en esa ruta.",
+          "unavailable": "El archivo de skill incluido no está disponible en esta compilación.",
+          "unknown": "No se pudo completar el cambio en la skill del agente. Inténtalo de nuevo."
+        }
       }
     },
     "plan": {
@@ -6862,7 +6998,8 @@
       "workspaces": "Espacios de trabajo",
       "add": "Añadir espacio de trabajo",
       "invitePeople": "Invitar personas",
-      "unavailable": "Los espacios de trabajo no están disponibles en este momento."
+      "unavailable": "Los espacios de trabajo no están disponibles en este momento.",
+      "join": "Unirse a un espacio de trabajo"
     },
     "create": {
       "title": "Crear espacio de trabajo",
@@ -6871,7 +7008,10 @@
       "namePlaceholder": "Acme Corp",
       "submit": "Crear espacio de trabajo",
       "submitting": "Creando…",
-      "errorTitle": "No se pudo crear el espacio de trabajo"
+      "errorTitle": "No se pudo crear el espacio de trabajo",
+      "discoverableLabel": "Permitir que cualquier persona con correo {{domain}} encuentre este espacio de trabajo",
+      "discoverableHint": "Tus compañeros pueden solicitar unirse. Un administrador debe aprobar cada solicitud.",
+      "discoverableRefused": "Espacio de trabajo creado de forma privada. La visibilidad por dominio solo está disponible para dominios de correo laboral verificados."
     },
     "created": {
       "title": "Espacio de trabajo creado",
@@ -6959,9 +7099,10 @@
     },
     "join": {
       "title": "Únete a tu equipo",
-      "domainTitle": "Tu equipo ya está en OpenWhispr",
-      "description": "Estos espacios de trabajo tienen a alguien de tu dominio de correo.",
+      "domainTitle": "Espacios de trabajo para {{domain}}",
+      "description": "Los administradores hicieron visibles estos espacios de trabajo para {{domain}}. Solicita unirte y un administrador revisará tu solicitud.",
       "invitedDescription": "Te han invitado a un espacio de trabajo.",
+      "mixedDescription": "Te han invitado a un espacio de trabajo. Los administradores también hicieron visibles otros para {{domain}}: solicita unirte y un administrador revisará tu solicitud.",
       "invitedBy": "Invitado por {{inviter}} como {{role}}",
       "memberCount_one": "{{count}} miembro",
       "memberCount_other": "{{count}} miembros",
@@ -6974,7 +7115,8 @@
       "notNow": "Ahora no",
       "successTitle": "Te uniste",
       "successDescription": "Ya eres miembro de {{workspace}}.",
-      "errorTitle": "No se pudo unir"
+      "errorTitle": "No se pudo unir",
+      "descriptionFallback": "Los administradores hicieron visibles estos espacios de trabajo para tu dominio de correo. Solicita unirte y un administrador revisará tu solicitud."
     },
     "accept": {
       "title": "Unirse al espacio de trabajo",

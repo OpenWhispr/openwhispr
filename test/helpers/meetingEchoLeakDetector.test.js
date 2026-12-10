@@ -157,7 +157,7 @@ test("PCM: uncorrelated local speech reads clean_local with low correlation", ()
   assert.equal(analysis.shouldMute, false);
 });
 
-test("PCM (limitation): a bleed copy whose delay falls off the 5 ms lag grid is not detected", () => {
+test("PCM: a bleed copy whose delay falls off the 5 ms lag grid is detected and mutes", () => {
   const detector = new MeetingEchoLeakDetector();
   const reference = fx.makeSeededNoise({ durationMs: REF_MS, amplitude: 0.2, seed: 41 });
   feedReference(detector, reference);
@@ -165,12 +165,32 @@ test("PCM (limitation): a bleed copy whose delay falls off the 5 ms lag grid is 
 
   const analysis = detector.analyzeMicChunk(fx.toInt16Buffer(mic), REF_MS);
 
-  assert.equal(
-    analysis.state,
-    "clean_local",
-    "white-noise bleed 60 samples off-grid decorrelates completely"
-  );
-  assert.ok(analysis.correlation < 0.3, `corr ${analysis.correlation}`);
+  assert.equal(analysis.state, "suspected_render_bleed");
+  assert.ok(analysis.correlation > 0.95, `corr ${analysis.correlation}`);
+  assert.equal(analysis.shouldMute, true);
+});
+
+test("PCM: room-filtered bleed with scrambled high-frequency phase still registers via voice-band correlation", () => {
+  const detector = new MeetingEchoLeakDetector();
+  const reference = fx.makeSeededNoise({ durationMs: REF_MS, amplitude: 0.25, seed: 61 });
+  feedReference(detector, reference);
+  const rawSlice = delayedReferenceSlice(reference, 87.3, fx.dbToGain(-10));
+  // 4-tap moving-average low-pass simulates laptop speaker->room high-frequency rolloff.
+  const filtered = new Float32Array(rawSlice.length);
+  for (let i = 0; i < rawSlice.length; i++) {
+    let acc = 0;
+    let count = 0;
+    for (let k = 0; k < 4 && i - k >= 0; k++) {
+      acc += rawSlice[i - k];
+      count++;
+    }
+    filtered[i] = acc / count;
+  }
+
+  const analysis = detector.analyzeMicChunk(fx.toInt16Buffer(filtered), REF_MS);
+
+  assert.equal(analysis.state, "suspected_render_bleed");
+  assert.ok(analysis.correlation >= 0.62, `corr ${analysis.correlation}`);
 });
 
 test("PCM (limitation): a bleed copy below MIN_RMS is returned unanalyzed as clean_local", () => {

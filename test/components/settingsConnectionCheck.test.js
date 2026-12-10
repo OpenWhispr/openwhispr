@@ -62,8 +62,11 @@ test("the announcer is there from the start and says only what the check found",
 });
 
 test("Settings' sections and sub-tabs use the shared TabPanel", () => {
-  const settings = source("src/components/SettingsPage.tsx");
-  assert.match(settings, /import \{ TabPanel \} from "\.\/ui\/TabPanel";/);
-  assert.doesNotMatch(settings, /function TabPanel\(/);
-  assert.equal(settings.match(/<TabPanel active=/g).length, 10);
+  const keepAlive = source("src/components/settings/KeepAlive.tsx");
+  const speechTabs = source("src/components/settings/SpeechToTextTabs.tsx");
+  const llms = source("src/components/settings/LlmsSection.tsx");
+  assert.match(keepAlive, /import \{ TabPanel \} from "\.\.\/ui\/TabPanel";/);
+  assert.doesNotMatch(source("src/components/SettingsPage.tsx"), /function TabPanel\(/);
+  assert.equal(speechTabs.match(/<TabPanel active=/g).length, 3);
+  assert.equal(llms.match(/<TabPanel active=/g).length, 5);
 });

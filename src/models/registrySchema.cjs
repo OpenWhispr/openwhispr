@@ -90,7 +90,7 @@ function matchesNativeArtifact(model) {
       !!model.expectedSizeBytes &&
       !model.sherpaModelType &&
       isPinnedUrl(model.downloadUrl) &&
-      model.downloadUrl.endsWith("/manifest.json")
+      (model.downloadUrl.endsWith("/manifest.json") || model.downloadUrl.endsWith("/config.json"))
     );
   return model.downloadUrl.endsWith(".tar.bz2");
 }

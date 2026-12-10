@@ -59,6 +59,7 @@ export const SettingsGroup: React.FC<SettingsGroupProps> = ({
 
 interface SettingsRowProps {
   label: string;
+  htmlFor?: string;
   description?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
@@ -66,6 +67,7 @@ interface SettingsRowProps {
 
 export const SettingsRow: React.FC<SettingsRowProps> = ({
   label,
+  htmlFor,
   description,
   children,
   className = "",
@@ -79,7 +81,13 @@ export const SettingsRow: React.FC<SettingsRowProps> = ({
       } ${className}`}
     >
       <div className="min-w-0 flex-1">
-        <p className="text-xs font-medium text-primary">{label}</p>
+        {htmlFor ? (
+          <label htmlFor={htmlFor} className="block text-xs font-medium text-primary">
+            {label}
+          </label>
+        ) : (
+          <p className="text-xs font-medium text-primary">{label}</p>
+        )}
         {description && (
           <p className="text-xs text-secondary/80 mt-0.5 leading-relaxed">{description}</p>
         )}
@@ -129,13 +137,22 @@ export function SectionLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function SectionHeader({ title, description }: { title: string; description?: string }) {
+export function SectionHeader({
+  title,
+  description,
+  note,
+}: {
+  title: string;
+  description?: string;
+  note?: string;
+}) {
   return (
     <div className="mb-3">
       <h3 className="text-xs font-semibold text-primary tracking-tight">{title}</h3>
       {description && (
         <p className="text-xs text-secondary/80 mt-0.5 leading-relaxed">{description}</p>
       )}
+      {note && <p className="text-xs text-secondary/80 mt-0.5 leading-relaxed">{note}</p>}
     </div>
   );
 }

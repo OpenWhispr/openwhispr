@@ -3,7 +3,9 @@ const assert = require("node:assert/strict");
 
 const { registryData: registry } = require("../../src/models/registryData.js");
 const {
+  isDictationOnlyTranscriptionModel,
   isNoteRecordingOnlyTranscriptionModel,
+  transcriptionModelsForContext,
 } = require("../../src/models/appTranscriptionProviders.js");
 const load = () => import("../../src/helpers/transcriptionRoute.ts");
 
@@ -28,7 +30,7 @@ const PREFIX_VALIDATED_PROVIDERS = [
   "zoom",
 ];
 
-test("every shipping registry model resolves to itself or its provider's batch model", async () => {
+test("every shipping registry model resolves to itself or a compatible batch model", async () => {
   const { resolveByokModel } = await load();
 
   for (const providerId of PREFIX_VALIDATED_PROVIDERS) {
@@ -40,13 +42,45 @@ test("every shipping registry model resolves to itself or its provider's batch m
     for (const model of provider.models.filter(
       (m) => !isNoteRecordingOnlyTranscriptionModel(providerId, m.id)
     )) {
+      const expected = isDictationOnlyTranscriptionModel(providerId, model.id)
+        ? "gpt-transcribe"
+        : (model.streaming && provider.batchModel) || model.id;
       assert.equal(
         resolveByokModel(providerId, model.id),
-        model.streaming && provider.batchModel ? provider.batchModel : model.id,
+        expected,
         `${providerId}/${model.id} is offered by the picker but resolved to another model`
       );
     }
   }
+});
+
+test("GPT-Live-Transcribe is selectable for BYOK dictation and uses GPT Transcribe for batch retry", async () => {
+  const { resolveByokModel } = await load();
+  const { buildStreamingSessionOptions, isOpenAiRealtimeSelection, resolveStreamingProviderName } =
+    await import("../../src/helpers/dictationStreamingRouting.js");
+  const model = "gpt-live-transcribe";
+  const provider = registry.transcriptionProviders.find((p) => p.id === "openai");
+  const inContext = (context) =>
+    transcriptionModelsForContext(provider.id, provider.models, context).find(
+      (m) => m.id === model
+    );
+  assert.equal(inContext("dictation")?.streaming, true);
+  assert.equal(inContext("meeting"), undefined);
+  assert.equal(inContext("upload"), undefined);
+  const settings = {
+    cloudTranscriptionMode: "byok",
+    cloudTranscriptionProvider: "openai",
+    cloudTranscriptionModel: model,
+  };
+  const providerName = resolveStreamingProviderName({ settings, context: "dictation" });
+  assert.equal(providerName, "openai-realtime");
+  assert.equal(buildStreamingSessionOptions({ providerName, settings }).model, model);
+  assert.equal(
+    isOpenAiRealtimeSelection({ ...settings, cloudTranscriptionMode: "openwhispr" }),
+    false
+  );
+  assert.equal(resolveByokModel("openai", model), "gpt-transcribe");
+  assert.equal(resolveByokModel("openai", "gpt-live-transcribe-2026-08-21"), "gpt-transcribe");
 });
 
 test("each provider's fallback default is a model that provider actually offers", async () => {

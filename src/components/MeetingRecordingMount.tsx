@@ -1,5 +1,12 @@
 import { lazy, Suspense, useEffect, useRef, type ReactElement } from "react";
 import { useMeetingModelRecovery } from "../stores/meetingModelRecovery";
+import {
+  cancelActiveParticipantNoticePrompt,
+  dismissParticipantNoticePrompt,
+  showParticipantNoticePrompt,
+  updateParticipantNoticeStatus,
+  useMeetingParticipantNotice,
+} from "../stores/meetingParticipantNotice";
 import { useTranslation } from "react-i18next";
 import { useToast } from "./ui/useToast";
 import {
@@ -31,6 +38,12 @@ const MeetingModelRecoveryDialog = lazy(() =>
   }))
 );
 
+const MeetingParticipantNoticeDialog = lazy(() =>
+  import("./notes/MeetingParticipantNoticeDialog").then((module) => ({
+    default: module.MeetingParticipantNoticeDialog,
+  }))
+);
+
 const EMA_PREV = 0.5;
 const EMA_NEXT = 0.5;
 
@@ -49,6 +62,7 @@ const MEETING_ERROR_KEYS: Record<string, string> = {
   POLICY_MEETING_RECORDING_DISABLED: "notes.meeting.recordingDisabledByOrg",
   POLICY_EXTERNAL_ATTENDEES: "notes.meeting.externalAttendeesBlocked",
   POLICY_ATTENDEES_UNVERIFIABLE: "notes.meeting.externalAttendeesUnverifiable",
+  POLICY_PARTICIPANT_NOTIFICATION_REQUIRED: "notes.meeting.participantNoticeRefused",
   POLICY_EXTERNAL_ATTENDEES_STOPPED: "notes.meeting.externalAttendeesStopped",
   AUDIO_PURPOSE_REQUIRED: "notes.meeting.restrictedByOrg",
   POLICY_UNRESOLVABLE: "common.policyUnresolved",
@@ -61,7 +75,8 @@ const MEETING_ERROR_KEYS: Record<string, string> = {
   accountChanged: "notes.meeting.stoppedAccountChanged",
   // An enterprise recording ended because the active workspace changed.
   workspaceChanged: "notes.meeting.stoppedWorkspaceChanged",
-  unsupportedSelfHosted: "notes.meeting.unsupportedSelfHosted",
+  missingSelfHostedUrl: "notes.actions.errors.noEndpoint",
+  invalidSelfHostedUrl: "hooks.audioRecording.errorDescriptions.customEndpointInvalid",
   unsupportedProvider: "notes.meeting.unsupportedProvider",
   noProviderSelected: "notes.meeting.noProviderSelected",
   // The connection retries ran out while the note wasn't open to say so in place.
@@ -80,6 +95,7 @@ const openPlansBilling = () => void window.electronAPI?.openSettingsSection?.("p
 
 export default function MeetingRecordingMount(): ReactElement | null {
   const request = useMeetingModelRecovery((state) => state.request);
+  const participantNoticePrompt = useMeetingParticipantNotice((state) => state.prompt);
   const { t } = useTranslation();
   const { toast, dismiss } = useToast();
   const policy = usePolicySnapshot();
@@ -346,9 +362,56 @@ export default function MeetingRecordingMount(): ReactElement | null {
     };
   }, [isRecording]);
 
-  return request ? (
-    <Suspense fallback={null}>
-      <MeetingModelRecoveryDialog key={request.sessionId} request={request} />
-    </Suspense>
-  ) : null;
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  useEffect(() => {
+    const api = window.electronAPI;
+    const unsubscribePrompt = api?.onMeetingParticipantNoticePrompt?.((prompt) => {
+      showParticipantNoticePrompt(prompt);
+    });
+    const unsubscribeDismiss = api?.onMeetingParticipantNoticeDismiss?.(({ sessionId }) => {
+      dismissParticipantNoticePrompt(sessionId);
+    });
+    const unsubscribeStatus = api?.onMeetingParticipantNoticeStatus?.((status) => {
+      updateParticipantNoticeStatus(status);
+    });
+    const unsubscribePosted = api?.onMeetingParticipantNoticePosted?.(({ client }) => {
+      const clientLabel =
+        client === "zoom" ? "Zoom" : client === "teams" ? "Microsoft Teams" : null;
+      toastRef.current({
+        title: clientLabel
+          ? tRef.current("notes.meeting.participantNoticePostedInClient", { client: clientLabel })
+          : tRef.current("notes.meeting.participantNoticePosted"),
+        variant: "default",
+      });
+    });
+    return () => {
+      unsubscribePrompt?.();
+      unsubscribeDismiss?.();
+      unsubscribeStatus?.();
+      unsubscribePosted?.();
+      cancelActiveParticipantNoticePrompt();
+    };
+  }, []);
+
+  return (
+    <>
+      {request ? (
+        <Suspense fallback={null}>
+          <MeetingModelRecoveryDialog key={request.sessionId} request={request} />
+        </Suspense>
+      ) : null}
+      {participantNoticePrompt ? (
+        <Suspense fallback={null}>
+          <MeetingParticipantNoticeDialog
+            key={`${participantNoticePrompt.sessionId}:${participantNoticePrompt.reason}`}
+            prompt={participantNoticePrompt}
+          />
+        </Suspense>
+      ) : null}
+    </>
+  );
 }
