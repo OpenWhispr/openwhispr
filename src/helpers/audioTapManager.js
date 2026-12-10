@@ -11,12 +11,17 @@ const ARCH_CPU_TYPE = {
 
 const DEFAULT_SAMPLE_RATE = 24000;
 const DEFAULT_CHUNK_MS = 50;
-const START_TIMEOUT_MS = 10000;
+const START_TIMEOUT_MS = 3000;
+const PROMPT_START_TIMEOUT_MS = 15000;
 const REQUEST_TIMEOUT_MS = 60000;
 const STOP_TIMEOUT_MS = 5000;
 
 class AudioTapManager {
-  constructor({ startTimeoutMs = START_TIMEOUT_MS, requestTimeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+  constructor({
+    startTimeoutMs = START_TIMEOUT_MS,
+    promptStartTimeoutMs = PROMPT_START_TIMEOUT_MS,
+    requestTimeoutMs = REQUEST_TIMEOUT_MS,
+  } = {}) {
     this.process = null;
     this.stderrBuffer = "";
     this.onChunk = null;
@@ -24,6 +29,7 @@ class AudioTapManager {
     this.onWarning = null;
     this.isStopping = false;
     this._startTimeoutMs = startTimeoutMs;
+    this._promptStartTimeoutMs = promptStartTimeoutMs;
     this._requestTimeoutMs = requestTimeoutMs;
     this.permissionStatus = this._loadPermissionStatus();
     this._requestPromise = null;
@@ -146,10 +152,8 @@ class AudioTapManager {
     await new Promise((resolve, reject) => {
       let settled = false;
       let startAborted = false;
-      // First-time or reset System Audio TCC prompts block inside CoreAudio until
-      // the user responds, so give interactive grants the full request window.
       const startupTimeoutMs =
-        this.permissionStatus === "granted" ? this._startTimeoutMs : this._requestTimeoutMs;
+        this.permissionStatus === "unknown" ? this._promptStartTimeoutMs : this._startTimeoutMs;
       const timeout = setTimeout(() => {
         finish(
           reject,

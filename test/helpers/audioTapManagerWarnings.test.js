@@ -242,8 +242,12 @@ test("a device warning beside the replacement start acknowledgement triggers ano
   );
 });
 
-test("start waits for the interactive TCC grant window when permission is not yet granted", async () => {
-  const manager = createManager({ startTimeoutMs: 20, requestTimeoutMs: 250 });
+test("start uses promptStartTimeoutMs only while permission status is unknown", async () => {
+  const manager = createManager({
+    startTimeoutMs: 20,
+    promptStartTimeoutMs: 250,
+    requestTimeoutMs: 500,
+  });
   manager.permissionStatus = "unknown";
   const received = [];
 
@@ -251,7 +255,7 @@ test("start waits for the interactive TCC grant window when permission is not ye
   const child = lastChild;
 
   await new Promise((resolve) => setTimeout(resolve, 45));
-  assert.equal(child.killed, false, "interactive TCC prompt must not time out at startTimeoutMs");
+  assert.equal(child.killed, false);
 
   emitLine(child, { type: "capture-clock", hostMs: 500, epochMs: 1500 });
   emitLine(child, { type: "start", captureClock: true });
@@ -264,7 +268,11 @@ test("start waits for the interactive TCC grant window when permission is not ye
 });
 
 test("a timed-out start drops late PCM flushed during SIGTERM and awaits teardown on retry", async () => {
-  const manager = createManager({ startTimeoutMs: 20, requestTimeoutMs: 40 });
+  const manager = createManager({
+    startTimeoutMs: 20,
+    promptStartTimeoutMs: 40,
+    requestTimeoutMs: 40,
+  });
   manager.permissionStatus = "granted";
   const leaked = [];
 
@@ -279,8 +287,6 @@ test("a timed-out start drops late PCM flushed during SIGTERM and awaits teardow
   await assert.rejects(started, /Timed out starting macOS audio tap/);
   assert.equal(timedOutChild.killed, true);
 
-  // If the user approves TCC while SIGTERM is still draining on main, persist
-  // the grant for the next session without leaking PCM into a torn-down stream.
   manager.permissionStatus = "unknown";
   emitLine(timedOutChild, { type: "capture-clock", hostMs: 100, epochMs: 1000 });
   emitLine(timedOutChild, { type: "start", captureClock: true });
@@ -293,7 +299,7 @@ test("a timed-out start drops late PCM flushed during SIGTERM and awaits teardow
   holdExit();
   await new Promise((resolve) => setImmediate(resolve));
 
-  assert.notEqual(lastChild, timedOutChild, "retry must spawn a fresh helper after stop finishes");
+  assert.notEqual(lastChild, timedOutChild);
   emitLine(lastChild, { type: "start" });
   await retried;
   lastChild.stdout.emit("data", Buffer.alloc(2400));
