@@ -28,6 +28,7 @@ const PERSISTED_KEYS = [
   "VOICE_AGENT_KEY",
   "TRANSLATION_KEY",
   "MEETING_KEY",
+  "ANNOTATE_KEY",
   "ACTIVATION_MODE",
   "FLOATING_ICON_AUTO_HIDE",
   "PANEL_START_POSITION",
@@ -491,6 +492,16 @@ class EnvironmentManager {
 
   saveMeetingKey(key) {
     const result = this._saveKey("MEETING_KEY", key);
+    this.saveAllKeysToEnvFile().catch(() => {});
+    return result;
+  }
+
+  getAnnotateKey() {
+    return this._getKey("ANNOTATE_KEY");
+  }
+
+  saveAnnotateKey(key) {
+    const result = this._saveKey("ANNOTATE_KEY", key);
     this.saveAllKeysToEnvFile().catch(() => {});
     return result;
   }

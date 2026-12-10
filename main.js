@@ -322,6 +322,10 @@ const TextEditMonitor = require("./src/helpers/textEditMonitor");
 const SelectionManager = require("./src/helpers/selectionManager");
 const { PermissionGuideManager } = require("./src/helpers/permissionGuideManager");
 const { AgentWindowManager } = require("./src/helpers/agentWindowManager");
+const { AnnotateWindowManager } = require("./src/helpers/annotateWindowManager");
+const {
+  isScreenContextBlocked: isOrgScreenContextBlocked,
+} = require("./src/helpers/workspacePolicyManager");
 const WhisperCudaManager = require("./src/helpers/whisperCudaManager");
 const WhisperVulkanManager = require("./src/helpers/whisperVulkanManager");
 const {
@@ -745,6 +749,17 @@ function initializeCoreManagers() {
   windowManager.linuxKeyManager = linuxKeyManager;
   windowManager.permissionGuide = new PermissionGuideManager(windowManager);
   windowManager.agentWindow = new AgentWindowManager(windowManager);
+  windowManager.annotateWindow = new AnnotateWindowManager(windowManager, {
+    clipboardManager,
+    databaseManager,
+    isScreenContextBlocked: () => {
+      const held = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
+      if (!held) return false;
+      return (
+        held.status === "error" || held.status === "loading" || isOrgScreenContextBlocked(held)
+      );
+    },
+  });
   if (process.platform === "linux") {
     windowManager.hotkeyManager.nativeListenerProbe = (hotkey) =>
       linuxKeyManager.checkAvailability(hotkey);
@@ -1785,6 +1800,32 @@ async function startApp() {
     hotkeyManager.notifyRestoreFailures(savedTranslationKey, result);
   }
 
+  // Set up annotate hotkey (circle screen + dictate -> coding agent)
+  const isAnnotatePress = createHotkeyRepeatGate();
+  const annotateHotkeyCallback = () => {
+    if (!isAnnotatePress()) return;
+    windowManager.sendToggleAnnotate();
+  };
+  windowManager._annotateHotkeyCallback = annotateHotkeyCallback;
+
+  const savedAnnotateKey = environmentManager.getAnnotateKey?.() || "";
+  if (savedAnnotateKey) {
+    const result = await hotkeyManager.registerSlot(
+      "annotate",
+      savedAnnotateKey,
+      annotateHotkeyCallback
+    );
+    if (!result.success) {
+      debugLogger.warn("Failed to restore annotate hotkey", { hotkey: savedAnnotateKey }, "hotkey");
+    } else if (
+      !windowManager._onboardingActive &&
+      !windowManager.annotateWindow?.isScreenContextBlocked?.()
+    ) {
+      windowManager.annotateWindow?.prewarm();
+    }
+    hotkeyManager.notifyRestoreFailures(savedAnnotateKey, result);
+  }
+
   // Set up meeting mode hotkey
   const isMeetingPress = createHotkeyRepeatGate();
   const meetingHotkeyCallback = () => {
@@ -1999,13 +2040,22 @@ async function startApp() {
       const translationUsesGlobe = hotkeyManager
         .getSlotHotkeys("translation")
         .some(isGlobeLikeHotkey);
+      const annotateUsesGlobe = hotkeyManager.getSlotHotkeys("annotate").some(isGlobeLikeHotkey);
       if (voiceAgentUsesGlobe) {
         windowManager.sendToggleVoiceAgent();
       }
       if (translationUsesGlobe) {
         windowManager.sendToggleTranslation();
       }
-      if (!voiceAgentUsesGlobe && !translationUsesGlobe && !dictationUsesGlobe) {
+      if (annotateUsesGlobe) {
+        windowManager.sendToggleAnnotate();
+      }
+      if (
+        !voiceAgentUsesGlobe &&
+        !translationUsesGlobe &&
+        !annotateUsesGlobe &&
+        !dictationUsesGlobe
+      ) {
         debugLogger?.debug("[Globe] Ignored — hotkey is not GLOBE", { currentHotkey });
       }
     });
@@ -2087,6 +2137,9 @@ async function startApp() {
       if (hotkeyManager.slotHasHotkey("translation", modifier)) {
         windowManager.sendToggleTranslation();
       }
+      if (hotkeyManager.slotHasHotkey("annotate", modifier)) {
+        windowManager.sendToggleAnnotate();
+      }
 
       if (!hotkeyManager.slotHasHotkey("dictation", modifier)) return;
       if (!isLiveWindow(windowManager.mainWindow)) return;
@@ -2153,7 +2206,7 @@ async function startApp() {
       }
     });
 
-    const MAC_NATIVE_HOTKEY_SLOTS = ["dictation", "voiceAgent", "translation"];
+    const MAC_NATIVE_HOTKEY_SLOTS = ["dictation", "voiceAgent", "translation", "annotate"];
     const syncMacNativeHotkeyConfiguration = () => {
       globeKeyManager.setConfiguration(
         hotkeyManager.getMacNativeListenerConfig(MAC_NATIVE_HOTKEY_SLOTS)
@@ -2176,6 +2229,9 @@ async function startApp() {
       }
       if (hotkeyManager.slotHasHotkey("translation", button)) {
         windowManager.sendToggleTranslation();
+      }
+      if (hotkeyManager.slotHasHotkey("annotate", button)) {
+        windowManager.sendToggleAnnotate();
       }
 
       if (!hotkeyManager.slotHasHotkey("dictation", button)) return;
@@ -2330,6 +2386,8 @@ async function startApp() {
         windowManager.sendToggleTranslation();
       } else if (hotkeyManager.slotHasHotkey("meeting", key)) {
         windowManager.startManualMeeting({ activate: false, startSource: "hotkey" });
+      } else if (hotkeyManager.slotHasHotkey("annotate", key)) {
+        windowManager.sendToggleAnnotate();
       }
     };
 

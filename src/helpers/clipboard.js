@@ -1,4 +1,4 @@
-const { clipboard, systemPreferences } = require("electron");
+const { clipboard, nativeImage, systemPreferences } = require("electron");
 const { spawn, spawnSync } = require("child_process");
 const { randomUUID } = require("crypto");
 const { killProcess } = require("../utils/process");
@@ -168,6 +168,8 @@ class ClipboardManager {
     this.fastPasteChecked = false;
     this.winFastPastePath = null;
     this.winFastPasteChecked = false;
+    this.winAnnotateBinary = null;
+    this.winAnnotateChecked = false;
     this.linuxFastPastePath = null;
     this.linuxFastPasteChecked = false;
     this.portalDenied = false;
@@ -1873,9 +1875,14 @@ class ClipboardManager {
       return { pasted: false, reason: "modifiers-held", restoreComplete: Promise.resolve() };
     }
 
+    const forceCtrlV = options.forceCtrlV === true;
     // A guarded paste must use the focus the final probe approved. Restoring
     // a window detected before that probe could redirect it after focus moved.
-    const targetWindowId = options.validateTarget ? null : preDetectTargetWindow();
+    const targetWindowId = options.targetWindow
+      ? String(options.targetWindow)
+      : options.validateTarget
+        ? null
+        : preDetectTargetWindow();
     let detectedWindowClass = preDetectWindowClass(targetWindowId);
 
     if (!detectedWindowClass && isKde) {
@@ -1915,9 +1922,9 @@ class ClipboardManager {
     );
     const signalsMatch = (needle) => windowSignals.some((signal) => signal.includes(needle));
     const detectedIsKonsole = signalsMatch("konsole");
-    const isTerminalTarget = windowSignals.some((signal) =>
-      this.isLinuxTerminalWindowClass(signal)
-    );
+    const isTerminalTarget = forceCtrlV
+      ? false
+      : windowSignals.some((signal) => this.isLinuxTerminalWindowClass(signal));
 
     // Shift+Insert is the universal Linux paste shortcut — works in terminals and
     // GUI apps, and (unlike Ctrl+V) is not intercepted by TUI agents like Codex,
@@ -1927,13 +1934,15 @@ class ClipboardManager {
     // Shift+Insert on any desktop environment, even when their class is detected.
     // COSMIC names the focused app but not its process, so Electron apps look like any
     // other window there: only a known terminal leaves Shift+Insert.
-    const useShiftInsert =
-      // Match Omarchy's universal terminal paste, including Codex and Claude.
-      windowSignals.some(isOmarchyTerminalSignature) ||
-      detectedIsKonsole ||
-      detectedIsElectron ||
-      detectedIsVSCode ||
-      (isWayland && (windowSignals.length === 0 || (isCosmic && !isTerminalTarget)));
+    // Image pastes (forceCtrlV) must always send Ctrl+V because Shift+Insert reads
+    // the text-only X11 PRIMARY selection instead of CLIPBOARD images.
+    const useShiftInsert = forceCtrlV
+      ? false
+      : windowSignals.some(isOmarchyTerminalSignature) ||
+        detectedIsKonsole ||
+        detectedIsElectron ||
+        detectedIsVSCode ||
+        (isWayland && (windowSignals.length === 0 || (isCosmic && !isTerminalTarget)));
     const hyprlandShortcut = useShiftInsert
       ? { modifiers: "SHIFT", key: "Insert" }
       : isTerminalTarget
@@ -2827,6 +2836,280 @@ Would you like to open System Settings now?`;
       wlCopyMissing: requiresWlCopy && !this._wlCopyExists(),
       tools,
       recommendedInstall,
+    };
+  }
+  copyImageToClipboard(pngBuffer) {
+    const image = nativeImage.createFromBuffer(pngBuffer);
+    if (image.isEmpty()) {
+      throw new Error("Cannot copy empty PNG image to clipboard");
+    }
+    clipboard.writeImage(image);
+  }
+
+  async _sendRawPasteShortcut({ targetWindow } = {}) {
+    const platform = process.platform;
+    if (platform === "darwin") {
+      const fastPasteBinary = this.resolveFastPasteBinary();
+      const runCmd = (command, args) =>
+        new Promise((resolve, reject) => {
+          const proc = spawn(command, args, { stdio: "ignore" });
+          const timer = setTimeout(() => {
+            killProcess(proc, "SIGKILL");
+            reject(new Error("Image paste timed out"));
+          }, FAST_PASTE_TIMEOUT_MS);
+          proc.on("error", (err) => {
+            clearTimeout(timer);
+            reject(err);
+          });
+          proc.on("close", (code) => {
+            clearTimeout(timer);
+            if (code === 0) resolve();
+            else reject(new Error(`Image paste failed (code ${code})`));
+          });
+        });
+
+      if (fastPasteBinary) {
+        try {
+          await runCmd(fastPasteBinary, ["--force-paste-shortcut"]);
+          return { pasted: true };
+        } catch (error) {
+          if (!this.canPasteWithOsascript()) throw error;
+        }
+      }
+      if (!this.canPasteWithOsascript()) {
+        throw new Error("Paste helper unavailable and osascript paste is not permitted");
+      }
+      await runCmd("osascript", [
+        "-e",
+        'tell application "System Events" to key code 9 using command down',
+      ]);
+      return { pasted: true };
+    }
+
+    if (platform === "win32") {
+      const res = await this.pasteWindows(null, { targetWindow });
+      return { pasted: res?.pasted !== false, reason: res?.reason };
+    }
+
+    const res = await this.pasteLinux(null, { targetWindow, forceCtrlV: true });
+    return { pasted: res?.pasted !== false, reason: res?.reason };
+  }
+
+  resolveWindowsAnnotateBinary() {
+    if (this.winAnnotateChecked) return this.winAnnotateBinary;
+    this.winAnnotateChecked = true;
+    const binary = this.resolveWindowsFastPasteBinary();
+    if (!binary) return null;
+    try {
+      const result = spawnSync(binary, ["--capabilities"], {
+        timeout: 700,
+        windowsHide: true,
+      });
+      if (result.status === 0 && /\bannotate-v1\b/.test(result.stdout?.toString?.() || "")) {
+        this.winAnnotateBinary = binary;
+      }
+    } catch {}
+    return this.winAnnotateBinary;
+  }
+
+  async pressEnter() {
+    const platform = process.platform;
+    if (platform === "darwin") {
+      const fastPasteBinary = this.resolveFastPasteBinary();
+      if (!fastPasteBinary && !this.canPasteWithOsascript()) return false;
+      const command = fastPasteBinary || "osascript";
+      const args = fastPasteBinary
+        ? ["--press-enter"]
+        : ["-e", 'tell application "System Events" to key code 36'];
+      return await new Promise((resolve) => {
+        const proc = spawn(command, args, { stdio: "ignore" });
+        const timer = setTimeout(() => {
+          killProcess(proc, "SIGKILL");
+          resolve(false);
+        }, 1500);
+        proc.on("error", () => {
+          clearTimeout(timer);
+          resolve(false);
+        });
+        proc.on("close", (code) => {
+          clearTimeout(timer);
+          resolve(code === 0);
+        });
+      });
+    }
+
+    if (platform === "win32") {
+      const nativeBin = this.resolveWindowsAnnotateBinary();
+      if (nativeBin) {
+        const ok = await new Promise((resolve) => {
+          const proc = spawn(nativeBin, ["--press-enter"], {
+            stdio: "ignore",
+            windowsHide: true,
+          });
+          const timer = setTimeout(() => {
+            killProcess(proc, "SIGKILL");
+            resolve(false);
+          }, 1500);
+          proc.on("error", () => {
+            clearTimeout(timer);
+            resolve(false);
+          });
+          proc.on("close", (code) => {
+            clearTimeout(timer);
+            resolve(code === 0);
+          });
+        });
+        if (ok) return true;
+      }
+      return await new Promise((resolve) => {
+        const proc = spawn(
+          "powershell.exe",
+          [
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')",
+          ],
+          { stdio: "ignore", windowsHide: true }
+        );
+        const timer = setTimeout(() => {
+          killProcess(proc, "SIGKILL");
+          resolve(false);
+        }, 4000);
+        proc.on("error", () => {
+          clearTimeout(timer);
+          resolve(false);
+        });
+        proc.on("close", (code) => {
+          clearTimeout(timer);
+          resolve(code === 0);
+        });
+      });
+    }
+
+    if (this.commandExists("xdotool")) {
+      return await new Promise((resolve) => {
+        const proc = spawn("xdotool", ["key", "Return"], { stdio: "ignore" });
+        const timer = setTimeout(() => {
+          killProcess(proc, "SIGKILL");
+          resolve(false);
+        }, 1500);
+        proc.on("error", () => {
+          clearTimeout(timer);
+          resolve(false);
+        });
+        proc.on("close", (code) => {
+          clearTimeout(timer);
+          resolve(code === 0);
+        });
+      });
+    }
+    return false;
+  }
+
+  /**
+   * Two-step paste for rich desktop/web AI composers: writes PNG to clipboard,
+   * triggers raw paste (Cmd+V / Ctrl+V) so the app attaches the image, waits
+   * for ingestion, then pastes the optional transcript and restores the user's
+   * original clipboard.
+   */
+  async pasteImageAndText(options = {}) {
+    return this._runClipboardOperation(
+      () => this._pasteImageAndText(options),
+      (result) => result?.restoreComplete
+    );
+  }
+
+  async _pasteImageAndText({
+    pngBuffer,
+    transcript = "",
+    autoSubmit = false,
+    targetWindow,
+    restoreClipboard = true,
+    allowClipboardFallback = true,
+    imageSettleMs = 320,
+  } = {}) {
+    const platform = process.platform;
+    const originalClipboard = restoreClipboard ? this._saveClipboard() : null;
+    const image = nativeImage.createFromBuffer(pngBuffer);
+    if (image.isEmpty()) {
+      throw new Error("Cannot paste empty PNG image");
+    }
+
+    if (platform === "darwin") {
+      const hasPermissions = await this.checkAccessibilityPermissions(allowClipboardFallback);
+      if (!hasPermissions) {
+        clipboard.writeImage(image);
+        return {
+          pasted: false,
+          reason: "accessibility-missing",
+          restoreComplete: Promise.resolve(),
+        };
+      }
+    }
+
+    clipboard.writeImage(image);
+    const pasteDelay =
+      platform === "darwin"
+        ? PASTE_DELAYS.darwin
+        : platform === "win32"
+          ? this.resolveWindowsFastPasteBinary()
+            ? PASTE_DELAYS.win32_fast
+            : PASTE_DELAYS.win32_pwsh
+          : PASTE_DELAYS.linux;
+    await new Promise((r) => setTimeout(r, pasteDelay));
+
+    const imagePasteResult = await this._sendRawPasteShortcut({ targetWindow });
+    if (imagePasteResult?.pasted === false) {
+      return {
+        pasted: false,
+        reason: imagePasteResult.reason || "image-paste-held-back",
+        restoreComplete: Promise.resolve(),
+      };
+    }
+
+    const cleanTranscript = typeof transcript === "string" ? transcript.trim() : "";
+    let textPasted = true;
+    if (cleanTranscript) {
+      await new Promise((r) => setTimeout(r, imageSettleMs));
+      const textResult = await this._pasteText(cleanTranscript, {
+        restoreClipboard: false,
+        allowClipboardFallback,
+        silentAccessibilityCheck: true,
+        targetWindow,
+      });
+      // Wait for macOS Chromium unicode typing / keyUp to finish before pressing Enter.
+      await textResult?.restoreComplete;
+      if (textResult?.pasted === false) {
+        textPasted = false;
+      }
+    }
+
+    if (autoSubmit && textPasted) {
+      await new Promise((r) => setTimeout(r, 80));
+      await this.pressEnter();
+    }
+
+    const restoreDelay =
+      platform === "darwin"
+        ? RESTORE_DELAYS.darwin
+        : platform === "win32"
+          ? RESTORE_DELAYS.win32_pwsh
+          : RESTORE_DELAYS.linux;
+
+    return {
+      pasted: textPasted,
+      restoreComplete:
+        originalClipboard && textPasted
+          ? this._restoreClipboardAfterDelay(originalClipboard, {
+              delayMs: restoreDelay,
+              expectedText: cleanTranscript || undefined,
+            })
+          : Promise.resolve(),
     };
   }
 }

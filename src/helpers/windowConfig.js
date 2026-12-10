@@ -203,6 +203,35 @@ const MAIN_WINDOW_CONFIG = {
   type: OVERLAY_WINDOW_TYPES.main,
 };
 
+// Full-screen annotation overlay (`?annotate=true`): covers the active display
+// edge-to-edge with a frozen high-res screenshot so the user can circle UI
+// elements while dictating. Always focusable so Esc/Enter/1-7 shortcuts work.
+const ANNOTATE_WINDOW_CONFIG = {
+  title: "Annotate",
+  webPreferences: {
+    preload: path.join(__dirname, "..", "..", "preload.js"),
+    nodeIntegration: false,
+    contextIsolation: true,
+    sandbox: true,
+    backgroundThrottling: false,
+  },
+  frame: false,
+  alwaysOnTop: true,
+  resizable: false,
+  movable: false,
+  transparent: false,
+  backgroundColor: "#000000",
+  show: false,
+  skipTaskbar: true,
+  focusable: true,
+  visibleOnAllWorkspaces: process.platform !== "win32",
+  fullscreenable: false,
+  enableLargerThanScreen: true,
+  hasShadow: false,
+  acceptsFirstMouse: true,
+  type: process.platform === "darwin" ? "panel" : "normal",
+};
+
 // The assistant's own window: a pill, a composer above it, or a modal, sized to
 // whichever is shown (agentWindowPlacement.js). Web security stays on: it renders
 // model and tool output. Its focusability is per platform (agentWindowManager.js).
@@ -376,8 +405,8 @@ class WindowPositionUtil {
     );
   }
 
-  // `level` only applies on macOS; Windows and Linux already use the strongest
-  // level their window managers honor.
+  // `level` applies on macOS and for "screen-saver" on Windows; Linux already
+  // uses the strongest level each desktop honors.
   static setupAlwaysOnTop(window, { level = "floating" } = {}) {
     if (process.platform === "darwin") {
       // macOS: Use panel level for proper floating behavior
@@ -402,7 +431,7 @@ class WindowPositionUtil {
         window.setAlwaysOnTop(true, level, 1);
       }
     } else if (process.platform === "win32") {
-      window.setAlwaysOnTop(true, "pop-up-menu");
+      window.setAlwaysOnTop(true, level === "screen-saver" ? "screen-saver" : "pop-up-menu");
     } else if (usesGnomeOverlayPolicy(linuxSession)) {
       window.setAlwaysOnTop(true, "floating");
     } else {
@@ -415,6 +444,7 @@ class WindowPositionUtil {
 module.exports = {
   fitMeetingNotificationWindow,
   AGENT_WINDOW_CONFIG,
+  ANNOTATE_WINDOW_CONFIG,
   MAIN_WINDOW_CONFIG,
   CONTROL_PANEL_CONFIG,
   ONBOARDING_WINDOW_SIZES,

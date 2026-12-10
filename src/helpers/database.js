@@ -2624,7 +2624,34 @@ class DatabaseManager {
           scanned_through_transcription_id INTEGER NOT NULL DEFAULT 0
             CHECK (scanned_through_transcription_id >= 0)
         );
+        CREATE TABLE IF NOT EXISTS captures (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          account_id TEXT,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          image_path TEXT NOT NULL,
+          raw_image_path TEXT,
+          width INTEGER NOT NULL DEFAULT 0,
+          height INTEGER NOT NULL DEFAULT 0,
+          annotations_json TEXT,
+          transcript TEXT NOT NULL DEFAULT '',
+          source_app_name TEXT,
+          source_bundle_id TEXT,
+          source_url_host TEXT,
+          target_agent TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_captures_created_at
+          ON captures(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_captures_url_host
+          ON captures(source_url_host);
       `);
+      try {
+        this.db.exec("ALTER TABLE captures ADD COLUMN account_id TEXT");
+      } catch (err) {
+        if (!err.message.includes("duplicate column")) throw err;
+      }
+      this.db.exec(
+        "CREATE INDEX IF NOT EXISTS idx_captures_account_created ON captures(account_id, created_at DESC)"
+      );
       // Repair databases created before analytics deletion tombstones were
       // introduced. SQLite has no ADD COLUMN IF NOT EXISTS syntax.
       try {
@@ -6820,6 +6847,13 @@ class DatabaseManager {
         .prepare("DELETE FROM analytics_account_clear_state WHERE account_scope = ?")
         .run(accountId);
       this.db.prepare("DELETE FROM connector_actions WHERE account_id = ?").run(accountId);
+      const captureRows = this.db
+        .prepare("SELECT image_path, raw_image_path FROM captures WHERE account_id = ?")
+        .all(accountId);
+      const deletedCaptureFiles = captureRows
+        .flatMap((r) => [r.image_path, r.raw_image_path])
+        .filter(Boolean);
+      this.db.prepare("DELETE FROM captures WHERE account_id = ?").run(accountId);
       this._deleteCalendarLoginsOf(accountId);
       if (
         this.db
@@ -6867,7 +6901,13 @@ class DatabaseManager {
       }
     }
 
-    return { deletedNoteIds, deletedFolderIds, deletedTranscriptionIds, relocatedNotes };
+    return {
+      deletedNoteIds,
+      deletedFolderIds,
+      deletedTranscriptionIds,
+      deletedCaptureFiles,
+      relocatedNotes,
+    };
   }
 
   deleteFolder(id) {
@@ -15282,6 +15322,151 @@ class DatabaseManager {
       debugLogger.error("Error removing speaker mapping", { error: error.message }, "database");
       throw error;
     }
+  }
+
+  _captureAccountClause() {
+    return this.activeAccountId
+      ? { sql: "account_id = ?", params: [this.activeAccountId] }
+      : { sql: "account_id IS NULL", params: [] };
+  }
+
+  _hydrateCaptureRow(row) {
+    if (!row) return null;
+    let annotations = [];
+    if (typeof row.annotations_json === "string" && row.annotations_json) {
+      try {
+        const parsed = JSON.parse(row.annotations_json);
+        if (Array.isArray(parsed)) annotations = parsed;
+      } catch {}
+    }
+    return {
+      id: row.id,
+      created_at: row.created_at,
+      image_path: row.image_path,
+      raw_image_path: row.raw_image_path || null,
+      width: row.width,
+      height: row.height,
+      annotations,
+      transcript: row.transcript || "",
+      source_app_name: row.source_app_name || null,
+      source_bundle_id: row.source_bundle_id || null,
+      source_url_host: row.source_url_host || null,
+      target_agent: row.target_agent || null,
+    };
+  }
+
+  saveCapture({
+    imagePath,
+    rawImagePath = null,
+    width = 0,
+    height = 0,
+    annotations = [],
+    transcript = "",
+    sourceAppName = null,
+    sourceBundleId = null,
+    sourceUrlHost = null,
+    targetAgent = null,
+  }) {
+    if (!this.db) throw new Error("Database not initialized");
+    const annotationsJson = JSON.stringify(Array.isArray(annotations) ? annotations : []);
+    const info = this.db
+      .prepare(
+        `INSERT INTO captures (
+          account_id, image_path, raw_image_path, width, height, annotations_json,
+          transcript, source_app_name, source_bundle_id, source_url_host, target_agent
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        this.activeAccountId || null,
+        imagePath,
+        rawImagePath,
+        Math.round(Number(width) || 0),
+        Math.round(Number(height) || 0),
+        annotationsJson,
+        typeof transcript === "string" ? transcript : "",
+        sourceAppName,
+        sourceBundleId,
+        sourceUrlHost,
+        targetAgent
+      );
+    return this.getCapture(Number(info.lastInsertRowid));
+  }
+
+  getCaptures({ limit = 50, host = null } = {}) {
+    if (!this.db) throw new Error("Database not initialized");
+    const safeLimit = Math.max(1, Math.min(200, Math.round(Number(limit) || 50)));
+    const scope = this._captureAccountClause();
+    const rows = host
+      ? this.db
+          .prepare(
+            `SELECT * FROM captures WHERE ${scope.sql} AND source_url_host = ? ORDER BY created_at DESC, id DESC LIMIT ?`
+          )
+          .all(...scope.params, String(host), safeLimit)
+      : this.db
+          .prepare(
+            `SELECT * FROM captures WHERE ${scope.sql} ORDER BY created_at DESC, id DESC LIMIT ?`
+          )
+          .all(...scope.params, safeLimit);
+    return rows.map((row) => this._hydrateCaptureRow(row));
+  }
+
+  getCapturesCount() {
+    if (!this.db) throw new Error("Database not initialized");
+    const scope = this._captureAccountClause();
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS count FROM captures WHERE ${scope.sql}`)
+      .get(...scope.params);
+    return Number(row?.count) || 0;
+  }
+
+  getCapture(id) {
+    if (!this.db) throw new Error("Database not initialized");
+    const scope = this._captureAccountClause();
+    const row = this.db
+      .prepare(`SELECT * FROM captures WHERE id = ? AND ${scope.sql}`)
+      .get(id, ...scope.params);
+    return this._hydrateCaptureRow(row);
+  }
+
+  deleteCapture(id) {
+    if (!this.db) throw new Error("Database not initialized");
+    const existing = this.getCapture(id);
+    if (!existing) return { success: false, capture: null };
+    const scope = this._captureAccountClause();
+    const result = this.db
+      .prepare(`DELETE FROM captures WHERE id = ? AND ${scope.sql}`)
+      .run(id, ...scope.params);
+    return { success: result.changes > 0, capture: existing };
+  }
+
+  deleteAllCaptures() {
+    if (!this.db) throw new Error("Database not initialized");
+    const scope = this._captureAccountClause();
+    const rows = this.db
+      .prepare(`SELECT image_path, raw_image_path FROM captures WHERE ${scope.sql}`)
+      .all(...scope.params);
+    const files = rows.flatMap((r) => [r.image_path, r.raw_image_path]).filter(Boolean);
+    const result = this.db.prepare(`DELETE FROM captures WHERE ${scope.sql}`).run(...scope.params);
+    return { deleted: result.changes, files };
+  }
+
+  pruneExpiredCaptures(retentionDays) {
+    if (!this.db) throw new Error("Database not initialized");
+    const days = Math.round(Number(retentionDays));
+    if (!Number.isFinite(days) || days <= 0) return { deleted: 0, files: [] };
+    const scope = this._captureAccountClause();
+    const rows = this.db
+      .prepare(
+        `SELECT id, image_path, raw_image_path FROM captures WHERE ${scope.sql} AND created_at < datetime('now', ?)`
+      )
+      .all(...scope.params, `-${days} days`);
+    if (rows.length === 0) return { deleted: 0, files: [] };
+    const files = rows.flatMap((r) => [r.image_path, r.raw_image_path]).filter(Boolean);
+    const ids = rows.map((r) => r.id);
+    const result = this.db
+      .prepare("DELETE FROM captures WHERE id IN (SELECT value FROM json_each(?))")
+      .run(JSON.stringify(ids));
+    return { deleted: result.changes, files };
   }
 }
 

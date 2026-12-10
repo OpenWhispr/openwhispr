@@ -1920,6 +1920,72 @@ export type AgentWindowLayout = "pill" | "typing" | "standalone" | "modal";
 /** The agent window's voice take, which keeps dictation off the microphone while recording. */
 export type AgentVoiceState = "idle" | "recording" | "transcribing";
 
+export interface AnnotateTarget {
+  id: string;
+  label: string;
+  shortLabel: string;
+  sublabel: string;
+  running: boolean;
+  variant: "cli" | "desktop" | "web" | "ide" | "app" | "clipboard";
+  deliveryMode: "image-then-text" | "path-and-text" | "open-url-clipboard" | "clipboard-only";
+  launchUrl?: string;
+  pid: number | null;
+  windowId: string | null;
+  bundleId: string | null;
+  appName: string | null;
+  isTerminal: boolean;
+}
+
+export interface AnnotateOpenPayload {
+  sessionId: string;
+  screenshot: {
+    dataUrl: string;
+    width: number;
+    height: number;
+    scaleFactor: number;
+    displayBounds: { x: number; y: number; width: number; height: number };
+  };
+  targets: AnnotateTarget[];
+  sourceContext: {
+    appName: string | null;
+    bundleId: string | null;
+    urlHost: string | null;
+    displayId: number;
+  };
+}
+
+export interface AnnotateStrokeSummary {
+  tool: "circle" | "box" | "arrow";
+  color: string;
+  bounds: { x: number; y: number; width: number; height: number };
+}
+
+export interface AnnotateSubmitPayload {
+  sessionId: string;
+  pngBase64: string;
+  width?: number;
+  height?: number;
+  annotations?: AnnotateStrokeSummary[];
+  transcript: string;
+  targetId: string;
+  autoSubmit: boolean;
+  saveCapture?: boolean;
+  retentionDays?: number;
+}
+
+export interface AnnotateDeliveryResult {
+  success: boolean;
+  delivered?: boolean;
+  fallbackCopied?: boolean;
+  mode?: string;
+  targetLabel?: string;
+  filePath?: string;
+  captureId?: number;
+  transcript?: string;
+  reason?: string;
+  error?: string;
+}
+
 /** A conversational wake-word command, sent from the dictation window to the agent window. */
 export interface AgentWindowCommand {
   text: string;
@@ -1985,6 +2051,16 @@ declare global {
       onAgentWindowOpen?: (
         callback: (payload: { layout: AgentWindowLayout }) => void
       ) => () => void;
+      annotateWindowReady?: () => void;
+      annotateWindowSetVoiceState?: (state: AgentVoiceState, attempt: string) => Promise<boolean>;
+      annotateWindowCancel?: () => Promise<boolean>;
+      annotateWindowSubmit?: (payload: AnnotateSubmitPayload) => Promise<AnnotateDeliveryResult>;
+      openAnnotateWindow?: () => Promise<boolean>;
+      getSavedCapturesCount?: () => Promise<number>;
+      deleteAllSavedCaptures?: () => Promise<{ success: boolean; deleted: number }>;
+      onAnnotateWindowOpen?: (callback: (payload: AnnotateOpenPayload) => void) => () => void;
+      onAnnotateWindowConfirm?: (callback: () => void) => () => void;
+      onAnnotateWindowDismiss?: (callback: () => void) => () => void;
       onAgentWindowCommand?: (callback: (command: AgentWindowCommand) => void) => () => void;
       onAgentWindowDismiss?: (callback: () => void) => () => void;
       /** The dictation window's view of the agent's microphone: no dictation starts while it records. */
@@ -3928,6 +4004,8 @@ declare global {
       getVoiceAgentKey?: () => Promise<string>;
       updateTranslationHotkey?: (hotkey: string) => Promise<{ success: boolean; message?: string }>;
       getTranslationKey?: () => Promise<string>;
+      updateAnnotateHotkey?: (hotkey: string) => Promise<{ success: boolean; message?: string }>;
+      getAnnotateKey?: () => Promise<string>;
       createAgentConversation?: (
         title: string,
         noteId?: number | null,

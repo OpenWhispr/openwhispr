@@ -1,0 +1,166 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const Module = require("node:module");
+
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ow-captures-bridge-"));
+const origLoad = Module._load;
+
+Module._load = function (request, _parent, _isMain) {
+  if (request === "electron") {
+    return {
+      app: { getPath: () => tmpRoot },
+      nativeImage: {
+        createFromPath: (filePath) => {
+          const exists = fs.existsSync(filePath);
+          return {
+            isEmpty: () => !exists,
+            getSize: () => ({ width: 2000, height: 1000 }),
+            crop: (rect) => ({
+              toPNG: () => Buffer.from(`CROPPED:${rect.x},${rect.y},${rect.width},${rect.height}`),
+            }),
+          };
+        },
+      },
+    };
+  }
+  return origLoad.apply(this, arguments);
+};
+
+const { saveCaptureFiles, cropCaptureRegion } = require("../../src/helpers/captureStorage");
+const CliBridge = require("../../src/helpers/cliBridge");
+Module._load = origLoad;
+
+test.after(() => {
+  fs.rmSync(tmpRoot, { recursive: true, force: true });
+});
+
+test("captureStorage saves annotated and raw PNGs and clamps zoom crops", () => {
+  const { imagePath, rawImagePath } = saveCaptureFiles({
+    pngBuffer: Buffer.from("ANNOTATED_PNG"),
+    rawPngBuffer: Buffer.from("RAW_PNG"),
+    dir: path.join(tmpRoot, "captures"),
+  });
+  assert.equal(fs.existsSync(imagePath), true);
+  assert.equal(fs.existsSync(rawImagePath), true);
+
+  const cropped = cropCaptureRegion(
+    rawImagePath,
+    { x: 1800, y: 900, w: 500, h: 500 },
+    { outputDir: path.join(tmpRoot, "zoom-out") }
+  );
+  assert.equal(cropped.x, 1800);
+  assert.equal(cropped.y, 900);
+  assert.equal(cropped.width, 200);
+  assert.equal(cropped.height, 100);
+  assert.equal(fs.readFileSync(cropped.path, "utf8"), "CROPPED:1800,900,200,100");
+});
+
+test("CliBridge exposes /v1/captures list, get, zoom, and delete routes", async () => {
+  const { imagePath, rawImagePath } = saveCaptureFiles({
+    pngBuffer: Buffer.from("ANNOTATED_2"),
+    rawPngBuffer: Buffer.from("RAW_2"),
+    dir: path.join(tmpRoot, "captures"),
+  });
+
+  const rows = new Map([
+    [
+      1,
+      {
+        id: 1,
+        created_at: "2026-12-10 08:00:00",
+        image_path: imagePath,
+        raw_image_path: rawImagePath,
+        width: 2000,
+        height: 1000,
+        annotations: [
+          { tool: "circle", color: "#FF3B30", bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 } },
+        ],
+        transcript: "Fix the header button",
+        source_app_name: "Google Chrome",
+        source_bundle_id: "com.google.Chrome",
+        source_url_host: "localhost",
+        target_agent: "cursor",
+      },
+    ],
+  ]);
+
+  const fakeDb = {
+    getCaptures: ({ host }) =>
+      [...rows.values()].filter((r) => !host || r.source_url_host === host),
+    getCapture: (id) => rows.get(id) || null,
+    deleteCapture: (id) => {
+      const capture = rows.get(id) || null;
+      if (!capture) return { success: false, capture: null };
+      rows.delete(id);
+      return { success: true, capture };
+    },
+  };
+
+  const bridge = new CliBridge({ databaseManager: fakeDb });
+  const dispatch = async (method, pathname, { query = new URLSearchParams(), body = {} } = {}) => {
+    const route = bridge._matchRoute(method, pathname);
+    assert.ok(route, `Expected route for ${method} ${pathname}`);
+    return await route.handler({ params: route.params, query, body });
+  };
+
+  const listed = await dispatch("GET", "/v1/captures/list", {
+    query: new URLSearchParams("host=localhost"),
+  });
+  assert.equal(listed.data.length, 1);
+  assert.equal(listed.data[0].id, 1);
+
+  const single = await dispatch("GET", "/v1/captures/1");
+  assert.equal(single.data.transcript, "Fix the header button");
+
+  const zoomed = await dispatch("POST", "/v1/captures/1/zoom", {
+    body: { x: 100, y: 200, w: 300, h: 150, raw: true },
+  });
+  assert.equal(zoomed.data.capture_id, 1);
+  assert.equal(zoomed.data.raw, true);
+  assert.equal(zoomed.data.width, 300);
+  assert.equal(zoomed.data.height, 150);
+  assert.equal(fs.existsSync(zoomed.data.path), true);
+
+  // Rejects negative coords and coerced non-numbers (null, "", true).
+  await assert.rejects(
+    () => dispatch("POST", "/v1/captures/1/zoom", { body: { x: 0, y: 0, w: -5, h: 10 } }),
+    (err) => err.code === "VALIDATION"
+  );
+  await assert.rejects(
+    () => dispatch("POST", "/v1/captures/1/zoom", { body: { x: null, y: "", w: 10, h: 10 } }),
+    (err) => err.code === "VALIDATION"
+  );
+
+  // Rejects files outside the captures directory (path traversal / symlink containment).
+  const outsideFile = path.join(tmpRoot, "outside.png");
+  fs.writeFileSync(outsideFile, "SECRET");
+  assert.throws(
+    () => cropCaptureRegion(outsideFile, { x: 0, y: 0, w: 10, h: 10 }),
+    (err) => err.code === "NOT_FOUND"
+  );
+
+  // Org policy blocks capture read/zoom endpoints with DEVICE_POLICY_BLOCKED (HTTP 403).
+  const policyBridge = new CliBridge({
+    databaseManager: fakeDb,
+    effectivePolicyManager: {
+      getCurrent: () => ({
+        managed: true,
+        status: "managed",
+        policy: { features: { screenContextEnabled: false } },
+      }),
+    },
+  });
+  const listRoute = policyBridge._matchRoute("GET", "/v1/captures/list");
+  assert.throws(
+    () => listRoute.handler({ params: {}, query: new URLSearchParams(), body: {} }),
+    (err) => err.code === "DEVICE_POLICY_BLOCKED"
+  );
+
+  await dispatch("DELETE", "/v1/captures/1");
+  assert.equal(rows.size, 0);
+  assert.equal(fs.existsSync(imagePath), false);
+  assert.equal(fs.existsSync(rawImagePath), false);
+});

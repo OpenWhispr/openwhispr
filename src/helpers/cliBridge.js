@@ -9,6 +9,8 @@ const { broadcastToWindows } = require("./windowBroadcast");
 const { NOTE_TEXT_FIELDS } = require("./noteFieldSync");
 const { isAudioPolicyRefusal } = require("./audioPolicyRefusals");
 const { isLocalModelPolicyRefusal } = require("./localModelPolicyGate");
+const { isScreenContextBlocked } = require("./workspacePolicyManager");
+const { cropCaptureRegion, deleteCaptureFiles } = require("./captureStorage");
 
 const PORT_RANGE_START = 8200;
 const PORT_RANGE_END = 8219;
@@ -701,6 +703,107 @@ class CliBridge {
           provider: null,
           model: null,
         });
+        return NO_CONTENT;
+      }),
+      exact("GET", "/v1/captures/list", ({ query }) => {
+        const held = ipc.effectivePolicyManager?.getCurrent?.();
+        if (
+          held &&
+          (held.status === "error" || held.status === "loading" || isScreenContextBlocked(held))
+        ) {
+          const err = new Error("Screen captures are disabled by organization policy");
+          err.code = "DEVICE_POLICY_BLOCKED";
+          throw err;
+        }
+        const limit = parsePositiveIntQuery(query, "limit", 50);
+        const host = query.get("host") || null;
+        return {
+          data: db.getCaptures({ limit, host }),
+          has_more: false,
+          next_cursor: null,
+        };
+      }),
+      param("GET", "/v1/captures/", "", "id", ({ params }) => {
+        const held = ipc.effectivePolicyManager?.getCurrent?.();
+        if (
+          held &&
+          (held.status === "error" || held.status === "loading" || isScreenContextBlocked(held))
+        ) {
+          const err = new Error("Screen captures are disabled by organization policy");
+          err.code = "DEVICE_POLICY_BLOCKED";
+          throw err;
+        }
+        const id = requireId(params, "capture");
+        const capture = db.getCapture(id);
+        if (!capture) {
+          const err = new Error(`Capture ${id} not found`);
+          err.code = "NOT_FOUND";
+          throw err;
+        }
+        return { data: capture };
+      }),
+      param("POST", "/v1/captures/", "/zoom", "id", ({ params, body }) => {
+        const held = ipc.effectivePolicyManager?.getCurrent?.();
+        if (
+          held &&
+          (held.status === "error" || held.status === "loading" || isScreenContextBlocked(held))
+        ) {
+          const err = new Error("Screen captures are disabled by organization policy");
+          err.code = "DEVICE_POLICY_BLOCKED";
+          throw err;
+        }
+        const id = requireId(params, "capture");
+        const capture = db.getCapture(id);
+        if (!capture) {
+          const err = new Error(`Capture ${id} not found`);
+          err.code = "NOT_FOUND";
+          throw err;
+        }
+        const { x, y, w, h, raw } = body || {};
+        if (
+          typeof x !== "number" ||
+          typeof y !== "number" ||
+          typeof w !== "number" ||
+          typeof h !== "number" ||
+          !Number.isFinite(x) ||
+          !Number.isFinite(y) ||
+          !Number.isFinite(w) ||
+          !Number.isFinite(h) ||
+          x < 0 ||
+          y < 0 ||
+          w <= 0 ||
+          h <= 0
+        ) {
+          const err = new Error("Provide numeric non-negative x, y and positive w, h coordinates");
+          err.code = "VALIDATION";
+          throw err;
+        }
+        const usedRaw = raw === true && Boolean(capture.raw_image_path);
+        const sourcePath = usedRaw ? capture.raw_image_path : capture.image_path;
+        const cropped = cropCaptureRegion(sourcePath, { x, y, w, h });
+        return {
+          data: {
+            capture_id: id,
+            raw: usedRaw,
+            path: cropped.path,
+            x: cropped.x,
+            y: cropped.y,
+            width: cropped.width,
+            height: cropped.height,
+            source_width: cropped.sourceWidth,
+            source_height: cropped.sourceHeight,
+          },
+        };
+      }),
+      param("DELETE", "/v1/captures/", "", "id", ({ params }) => {
+        const id = requireId(params, "capture");
+        const result = db.deleteCapture(id);
+        if (!result?.success || !result.capture) {
+          const err = new Error(`Capture ${id} not found`);
+          err.code = "NOT_FOUND";
+          throw err;
+        }
+        deleteCaptureFiles([result.capture.image_path, result.capture.raw_image_path]);
         return NO_CONTENT;
       }),
     ];
