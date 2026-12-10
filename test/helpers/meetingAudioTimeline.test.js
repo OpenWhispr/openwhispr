@@ -185,7 +185,7 @@ test("the raw system audio spool is written to the private temp dir, readable by
   run.chunk(100);
   assert.equal(run.spools.length, 1);
   assert.equal(path.dirname(run.spools[0].spoolPath), privateTemp);
-  assert.match(path.basename(run.spools[0].spoolPath), /^ow-diarize-raw-\d+\.pcm$/);
+  assert.match(path.basename(run.spools[0].spoolPath), /^ow-diarize-raw-\d+-[a-z0-9]+\.pcm$/);
   assert.equal(run.spools[0].options?.mode, 0o600);
 });
 

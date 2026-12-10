@@ -41,6 +41,7 @@ export function VoiceProfilesSection() {
   const [mergeOpenId, setMergeOpenId] = useState<number | null>(null);
   const [confirmMerge, setConfirmMerge] = useState<PendingMergeConfirmation | null>(null);
   const loadGenRef = useRef(0);
+  const scopeGenRef = useRef(0);
 
   const loadProfiles = useCallback(
     async (options?: { silent?: boolean }) => {
@@ -87,6 +88,7 @@ export function VoiceProfilesSection() {
 
   useEffect(() => {
     const unsubscribe = window.electronAPI?.onDatabaseAccountScopeChanged?.(() => {
+      scopeGenRef.current += 1;
       setEditingId(null);
       setEditName("");
       setEditEmail("");
@@ -103,16 +105,28 @@ export function VoiceProfilesSection() {
   }, [loadProfiles]);
 
   useEffect(() => {
-    if (confirmDeleteId === null && confirmMerge === null) return;
+    return () => {
+      scopeGenRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!expanded || (confirmDeleteId === null && confirmMerge === null && editingId === null)) {
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
+      e.stopPropagation();
       setConfirmDeleteId(null);
       setConfirmMerge(null);
+      setEditingId(null);
+      setEditName("");
+      setEditEmail("");
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [confirmDeleteId, confirmMerge]);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [confirmDeleteId, confirmMerge, editingId, expanded]);
 
   const startEdit = (profile: StoredSpeakerProfile) => {
     setConfirmDeleteId(null);
@@ -144,6 +158,7 @@ export function VoiceProfilesSection() {
 
   const handleSaveEdit = async (profileId: number) => {
     if (busyId !== null || !canSaveEdit || !window.electronAPI?.renameSpeakerProfile) return;
+    const scopeGen = scopeGenRef.current;
     setBusyId(profileId);
     setError(null);
     try {
@@ -152,6 +167,7 @@ export function VoiceProfilesSection() {
         trimmedEditName,
         trimmedEditEmail ? normalizedEditEmail : null
       );
+      if (scopeGenRef.current !== scopeGen) return;
       if (!result?.success) {
         setError(result?.error || t("settings.meeting.voiceProfiles.actionError"));
         return;
@@ -159,38 +175,48 @@ export function VoiceProfilesSection() {
       cancelEdit();
       await loadProfiles({ silent: true });
     } catch {
+      if (scopeGenRef.current !== scopeGen) return;
       setError(t("settings.meeting.voiceProfiles.actionError"));
     } finally {
-      setBusyId(null);
+      if (scopeGenRef.current === scopeGen) {
+        setBusyId(null);
+      }
     }
   };
 
   const handleMerge = async (sourceId: number, targetId: number) => {
     if (busyId !== null || !window.electronAPI?.mergeSpeakerProfiles) return;
+    const scopeGen = scopeGenRef.current;
     setMergeOpenId(null);
     setConfirmMerge(null);
     setBusyId(sourceId);
     setError(null);
     try {
       const result = await window.electronAPI.mergeSpeakerProfiles(targetId, sourceId);
+      if (scopeGenRef.current !== scopeGen) return;
       if (!result?.success) {
         setError(result?.error || t("settings.meeting.voiceProfiles.actionError"));
         return;
       }
       await loadProfiles({ silent: true });
     } catch {
+      if (scopeGenRef.current !== scopeGen) return;
       setError(t("settings.meeting.voiceProfiles.actionError"));
     } finally {
-      setBusyId(null);
+      if (scopeGenRef.current === scopeGen) {
+        setBusyId(null);
+      }
     }
   };
 
   const handleDelete = async (profileId: number) => {
     if (busyId !== null || !window.electronAPI?.deleteSpeakerProfile) return;
+    const scopeGen = scopeGenRef.current;
     setBusyId(profileId);
     setError(null);
     try {
       const result = await window.electronAPI.deleteSpeakerProfile(profileId);
+      if (scopeGenRef.current !== scopeGen) return;
       if (!result?.success) {
         setError(result?.error || t("settings.meeting.voiceProfiles.actionError"));
         return;
@@ -198,9 +224,12 @@ export function VoiceProfilesSection() {
       setConfirmDeleteId(null);
       setProfiles((prev) => prev.filter((p) => p.id !== profileId));
     } catch {
+      if (scopeGenRef.current !== scopeGen) return;
       setError(t("settings.meeting.voiceProfiles.actionError"));
     } finally {
-      setBusyId(null);
+      if (scopeGenRef.current === scopeGen) {
+        setBusyId(null);
+      }
     }
   };
 
@@ -211,7 +240,17 @@ export function VoiceProfilesSection() {
       <SettingsPanelRow className="transition-colors hover:bg-text-primary/3">
         <button
           type="button"
-          onClick={() => setExpanded((v) => !v)}
+          onClick={() => {
+            setExpanded((v) => {
+              if (v) {
+                cancelEdit();
+                setConfirmDeleteId(null);
+                setMergeOpenId(null);
+                setConfirmMerge(null);
+              }
+              return !v;
+            });
+          }}
           aria-expanded={expanded}
           className="w-full flex items-center gap-3 text-start cursor-pointer outline-none rounded-md focus-visible:ring-1 focus-visible:ring-focus group"
         >
@@ -252,8 +291,9 @@ export function VoiceProfilesSection() {
               </p>
               <button
                 type="button"
+                disabled={anyBusy}
                 onClick={() => void loadProfiles()}
-                className="text-xs font-medium text-primary/75 hover:text-primary active:scale-[0.98] underline cursor-pointer outline-none rounded-sm focus-visible:ring-1 focus-visible:ring-focus"
+                className="text-xs font-medium text-primary/75 hover:text-primary active:scale-[0.98] underline cursor-pointer outline-none rounded-sm focus-visible:ring-1 focus-visible:ring-focus disabled:opacity-40 disabled:pointer-events-none"
               >
                 {t("settings.meeting.voiceProfiles.retry")}
               </button>
@@ -301,8 +341,6 @@ export function VoiceProfilesSection() {
                               ) {
                                 e.preventDefault();
                                 void handleSaveEdit(profile.id);
-                              } else if (e.key === "Escape") {
-                                cancelEdit();
                               }
                             }}
                             placeholder={t("settings.meeting.voiceProfiles.namePlaceholder")}
@@ -325,8 +363,6 @@ export function VoiceProfilesSection() {
                               ) {
                                 e.preventDefault();
                                 void handleSaveEdit(profile.id);
-                              } else if (e.key === "Escape") {
-                                cancelEdit();
                               }
                             }}
                             placeholder={t("settings.meeting.voiceProfiles.emailPlaceholder")}
@@ -418,15 +454,7 @@ export function VoiceProfilesSection() {
                       {isBusy ? (
                         <Loader2 size={13} className="animate-spin text-secondary shrink-0" />
                       ) : isConfirmingMerge && confirmMerge ? (
-                        <div
-                          className="flex items-center gap-1.5 shrink-0"
-                          onKeyDown={(e) => {
-                            if (e.key === "Escape") {
-                              e.stopPropagation();
-                              setConfirmMerge(null);
-                            }
-                          }}
-                        >
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <span className="text-[11px] text-secondary truncate max-w-40">
                             <BidiInterpolatedText
                               text={t("settings.meeting.voiceProfiles.confirmMergePrompt", {
@@ -456,15 +484,7 @@ export function VoiceProfilesSection() {
                           </button>
                         </div>
                       ) : isConfirmingDelete ? (
-                        <div
-                          className="flex items-center gap-1 shrink-0"
-                          onKeyDown={(e) => {
-                            if (e.key === "Escape") {
-                              e.stopPropagation();
-                              setConfirmDeleteId(null);
-                            }
-                          }}
-                        >
+                        <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
                             disabled={anyBusy}
@@ -502,6 +522,7 @@ export function VoiceProfilesSection() {
                               onOpenChange={(next) => {
                                 if (anyBusy) return;
                                 if (next) {
+                                  cancelEdit();
                                   setConfirmDeleteId(null);
                                   setConfirmMerge(null);
                                 }

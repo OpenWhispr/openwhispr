@@ -397,3 +397,191 @@ test("H17 & L14: VoiceProfilesSection reloads cleanly on account scope change, i
   assert.ok(host.textContent.includes("Zoe B"), "loads new account profiles");
   assert.ok(!host.textContent.includes("Alice A"), "clears previous account profiles");
 });
+
+test("R3-M5: capture-phase Escape stops propagation before document-level modal Escape listeners for delete, merge, and edit", async (t) => {
+  const { host, act } = await mountVoiceProfiles(t, {
+    getSpeakerProfiles: async () => [
+      {
+        id: 1,
+        display_name: "Sarah Chen",
+        email: "sarah@acme.com",
+        sample_count: 5,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-15T00:00:00Z",
+      },
+      {
+        id: 2,
+        display_name: "Bob Lee",
+        email: null,
+        sample_count: 2,
+        created_at: "2026-01-02T00:00:00Z",
+        updated_at: "2026-01-16T00:00:00Z",
+      },
+    ],
+  });
+
+  let documentCaptureSawEscape = 0;
+  const docListener = (e) => {
+    if (e.key === "Escape") documentCaptureSawEscape += 1;
+  };
+  happyWindow.document.addEventListener("keydown", docListener, true);
+  t.after(() => happyWindow.document.removeEventListener("keydown", docListener, true));
+
+  await act(() => host.querySelector("button[aria-expanded]").click());
+
+  // 1. Delete confirmation
+  const deleteBtn = host.querySelector(
+    'button[aria-label="settings.meeting.voiceProfiles.deleteAria"]'
+  );
+  await act(() => deleteBtn.click());
+  assert.ok(host.textContent.includes("settings.meeting.voiceProfiles.confirmDelete"));
+  await act(() =>
+    happyWindow.document.body.dispatchEvent(
+      new happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+    )
+  );
+  assert.ok(!host.textContent.includes("settings.meeting.voiceProfiles.confirmDelete"));
+  assert.equal(
+    documentCaptureSawEscape,
+    0,
+    "delete confirm Escape does not reach document listener"
+  );
+
+  // 2. Edit mode
+  const editBtn = host.querySelector(
+    'button[aria-label="settings.meeting.voiceProfiles.editAria"]'
+  );
+  await act(() => editBtn.click());
+  const nameInput = host.querySelector('input[type="email"]');
+  assert.ok(nameInput);
+  await act(() =>
+    nameInput.dispatchEvent(
+      new happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+    )
+  );
+  assert.equal(host.querySelector('input[type="email"]'), null, "Escape exits edit mode");
+  assert.equal(documentCaptureSawEscape, 0, "edit mode Escape does not reach document listener");
+
+  // 3. Merge confirmation
+  const mergeBtn = host.querySelector(
+    'button[aria-label="settings.meeting.voiceProfiles.mergeAria"]'
+  );
+  await act(() => mergeBtn.click());
+  const targetOption = [...happyWindow.document.querySelectorAll("button")].find((b) =>
+    b.textContent.includes("Bob Lee")
+  );
+  await act(() => targetOption.click());
+  assert.ok(host.textContent.includes("settings.meeting.voiceProfiles.confirmMergePrompt"));
+  await act(() =>
+    happyWindow.document.body.dispatchEvent(
+      new happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+    )
+  );
+  assert.ok(!host.textContent.includes("settings.meeting.voiceProfiles.confirmMergePrompt"));
+  assert.equal(
+    documentCaptureSawEscape,
+    0,
+    "merge confirm Escape does not reach document listener"
+  );
+
+  // 4. When no inline state is active, Escape DOES propagate to the document listener.
+  await act(() =>
+    happyWindow.document.body.dispatchEvent(
+      new happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+    )
+  );
+  assert.equal(
+    documentCaptureSawEscape,
+    1,
+    "Escape reaches document listener once inline modes are closed"
+  );
+});
+
+test("R3-M8: in-flight mutation from Account A is ignored after account scope change and cannot corrupt Account B UI", async (t) => {
+  let scopeListener = null;
+  let resolveDeleteA;
+  let rejectRenameA;
+  let currentAccount = "A";
+
+  const accountAProfiles = [
+    {
+      id: 1,
+      display_name: "Alice A",
+      email: "alice@a.com",
+      sample_count: 4,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-15T00:00:00Z",
+    },
+  ];
+  const accountBProfiles = [
+    {
+      // Same numeric SQLite id=1 as Account A!
+      id: 1,
+      display_name: "Zoe B",
+      email: "zoe@b.com",
+      sample_count: 3,
+      created_at: "2026-02-01T00:00:00Z",
+      updated_at: "2026-02-15T00:00:00Z",
+    },
+  ];
+
+  const { host, act } = await mountVoiceProfiles(t, {
+    getSpeakerProfiles: async () => (currentAccount === "A" ? accountAProfiles : accountBProfiles),
+    onDatabaseAccountScopeChanged: (cb) => {
+      scopeListener = cb;
+      return () => {
+        scopeListener = null;
+      };
+    },
+    deleteSpeakerProfile: () =>
+      new Promise((resolve) => {
+        resolveDeleteA = resolve;
+      }),
+    renameSpeakerProfile: () =>
+      new Promise((_resolve, reject) => {
+        rejectRenameA = reject;
+      }),
+  });
+
+  await act(() => host.querySelector("button[aria-expanded]").click());
+  assert.ok(host.textContent.includes("Alice A"));
+
+  // Start deleting profile id=1 in Account A (in flight).
+  await act(() =>
+    host.querySelector('button[aria-label="settings.meeting.voiceProfiles.deleteAria"]').click()
+  );
+  const confirmDeleteBtn = [...host.querySelectorAll("button")].find((b) =>
+    b.textContent.includes("settings.meeting.voiceProfiles.confirmDelete")
+  );
+  await act(() => confirmDeleteBtn.click());
+
+  // Switch to Account B while Account A's delete is still pending.
+  currentAccount = "B";
+  await act(() => scopeListener({ accountId: "account-b" }));
+  assert.ok(host.textContent.includes("Zoe B"));
+
+  // Now Account A's delete resolves with success — it must NOT remove Account B's id=1 profile!
+  await act(() => resolveDeleteA({ success: true, deleted: true }));
+  assert.ok(host.textContent.includes("Zoe B"), "Account B profile with same id=1 is untouched");
+  assert.equal(host.querySelector('[role="alert"]'), null, "no stale error banner shown");
+
+  // Also test stale rejected rename after switching back to Account A.
+  await act(() =>
+    host.querySelector('button[aria-label="settings.meeting.voiceProfiles.editAria"]').click()
+  );
+  const saveBtn = [...host.querySelectorAll("button")].find(
+    (b) => b.textContent.trim() === "notes.speaker.save"
+  );
+  await act(() => saveBtn.click());
+
+  currentAccount = "A";
+  await act(() => scopeListener({ accountId: "account-a" }));
+  assert.ok(host.textContent.includes("Alice A"));
+
+  await act(() => rejectRenameA(new Error("Account B stale failure")));
+  assert.equal(
+    host.querySelector('[role="alert"]'),
+    null,
+    "stale rejected mutation from previous account does not show error banner"
+  );
+});

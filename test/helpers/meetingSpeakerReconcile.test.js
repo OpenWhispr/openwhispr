@@ -1142,3 +1142,88 @@ test("mergeTranscriptSegments treats explicit null speaker fields as clear and n
   assert.equal(merged[2].speakerName, "Carol");
   assert.equal(merged[2].speakerStatus, "confirmed");
 });
+
+test("R2-H3: splitLiveSpeakers does not unlock a user-locked row on explicit null speaker clear, and main skips speakerless rows on split", async () => {
+  const { createServer } = require("vite");
+  const vite = await createServer({
+    root: path.resolve(__dirname, "../../src"),
+    server: { middlewareMode: true },
+    appType: "custom",
+    logLevel: "silent",
+    optimizeDeps: { noDiscovery: true },
+  });
+  let mergeTranscriptSegments;
+  try {
+    ({ mergeTranscriptSegments } = await vite.ssrLoadModule("/utils/transcriptSpeakerState.ts"));
+  } finally {
+    await vite.close();
+  }
+
+  const existing = [
+    {
+      id: "pre-toggle-locked",
+      source: "system",
+      timestamp: -2,
+      text: "locked before diarization started",
+      speaker: "speaker_0",
+      speakerName: "Alice",
+      speakerStatus: "locked",
+      speakerLocked: true,
+      speakerLockSource: "user",
+    },
+    {
+      id: "split-other-voice",
+      source: "system",
+      timestamp: 10,
+      text: "other voice under same live speaker",
+      speaker: "speaker_0",
+      speakerName: "Alice",
+      speakerStatus: "locked",
+      speakerLocked: true,
+      speakerLockSource: "user",
+    },
+  ];
+  const incoming = [
+    {
+      id: "pre-toggle-locked",
+      source: "system",
+      timestamp: -2,
+      text: "locked before diarization started",
+      speaker: null,
+      speakerName: null,
+      speakerStatus: null,
+      speakerIsPlaceholder: false,
+    },
+    {
+      id: "split-other-voice",
+      source: "system",
+      timestamp: 10,
+      text: "other voice under same live speaker",
+      speaker: "speaker_1",
+      speakerName: null,
+      speakerStatus: "confirmed",
+      speakerIsPlaceholder: false,
+    },
+  ];
+
+  const merged = mergeTranscriptSegments(existing, incoming, {
+    speaker_0: { speaker: "speaker_0", name: "Alice" },
+  });
+
+  // Explicit null clear must NOT trip the split unlock branch: lock + name survive.
+  assert.equal(merged[0].speakerLocked, true);
+  assert.equal(merged[0].speakerStatus, "locked");
+  assert.equal(merged[0].speakerName, "Alice");
+
+  // A real reassigned voice (speaker_1 !== speaker_0) still unlocks as intended.
+  assert.equal(merged[1].speakerLocked, false);
+  assert.equal(merged[1].speaker, "speaker_1");
+  assert.equal(merged[1].speakerStatus, "confirmed");
+
+  // Main liveSpeakersSplit loop skips speakerless cleared rows instead of stamping "confirmed".
+  const ipcSource = fs.readFileSync(handlersModulePath, "utf8");
+  assert.match(
+    ipcSource,
+    /if \(liveSpeakersSplit\)\s*\{\s*for \(const segment of enrichedSegments\)\s*\{\s*if \(segment\.source === diarizedSource && segment\.speaker != null\)/
+  );
+});

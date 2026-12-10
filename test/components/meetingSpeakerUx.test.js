@@ -68,7 +68,9 @@ async function mountChat(t, props) {
       await new Promise((resolve) => setTimeout(resolve, 30));
     });
   await act(() => root.render(React.createElement(mod.MeetingTranscriptChat, props)));
-  return { act, host };
+  const rerender = (nextProps) =>
+    act(() => root.render(React.createElement(mod.MeetingTranscriptChat, nextProps)));
+  return { act, host, rerender };
 }
 
 const buttons = () => [...happyWindow.document.querySelectorAll("button")];
@@ -402,5 +404,154 @@ test("H16, M12a & L14: sameSpeaker row stays expanded while popover is open, mul
   assert.ok(
     recHost.textContent.includes("(1)"),
     "synthetic-only roster chip still renders as badge"
+  );
+});
+
+test("R3-M7: multi-cluster SpeakerLabel merge invokes onMergeRosterEntry instead of single-cluster onMergeSpeakers", async (t) => {
+  const mergedEntries = [];
+  const mergedSingle = [];
+
+  const { act, host } = await mountChat(t, {
+    segments: [
+      {
+        id: "s1",
+        text: "First Sarah turn.",
+        source: "system",
+        timestamp: 1,
+        speaker: "speaker_0",
+        speakerName: "Sarah",
+      },
+      {
+        id: "s2",
+        text: "Second Sarah turn from override cluster.",
+        source: "system",
+        timestamp: 2,
+        speaker: "override_1",
+        speakerName: "Sarah",
+      },
+      {
+        id: "s3",
+        text: "Bob speaking here.",
+        source: "system",
+        timestamp: 3,
+        speaker: "speaker_2",
+        speakerName: "Bob",
+      },
+    ],
+    speakerMappings: {},
+    onMapSpeaker: () => {},
+    onMergeSpeakers: (...args) => mergedSingle.push(args),
+    onMergeRosterEntry: (...args) => mergedEntries.push(args),
+  });
+
+  // Open the inline bubble SpeakerLabel for Sarah (not the roster chip, which shows "(2)").
+  const sarahBubbleBtn = [...host.querySelectorAll("button")].find(
+    (b) => b.textContent.trim() === "Sarah"
+  );
+  assert.ok(sarahBubbleBtn, "inline SpeakerLabel renders for Sarah");
+  await act(() => sarahBubbleBtn.click());
+
+  const mergeBtn = buttons().find((b) => b.textContent.includes("notes.speaker.mergeWith"));
+  assert.ok(mergeBtn, "Merge with action renders inside inline SpeakerLabel popover");
+  await act(() => mergeBtn.click());
+
+  const bobTarget = [...happyWindow.document.querySelectorAll('[role="dialog"] button')].find(
+    (b) => b.textContent.includes("Bob") && b.textContent.includes("(1)")
+  );
+  assert.ok(bobTarget, "Bob appears as merge target");
+  await act(() => bobTarget.click());
+
+  assert.equal(mergedSingle.length, 0, "does not call single-cluster onMergeSpeakers");
+  assert.equal(mergedEntries.length, 1, "calls onMergeRosterEntry for multi-cluster label");
+  assert.deepEqual(mergedEntries[0][0].speakerIds.sort(), ["override_1", "speaker_0"]);
+  assert.equal(mergedEntries[0][1].speakerId, "speaker_2");
+});
+
+test("R3-L10: splitOpen and contactOpen reset when canSplit or canAddContact flips to false", async (t) => {
+  const baseProps = {
+    segments: [
+      {
+        id: "s1",
+        text: "First Sarah line.",
+        source: "system",
+        timestamp: 1,
+        speaker: "speaker_0",
+        speakerName: "Sarah",
+      },
+      {
+        id: "s2",
+        text: "Sentence one here. Sentence two here.",
+        source: "system",
+        timestamp: 2,
+        speaker: "speaker_0",
+        speakerName: "Sarah",
+      },
+    ],
+    speakerMappings: { speaker_0: "Sarah" },
+    speakerProfiles: [{ id: 10, display_name: "Sarah", email: null }],
+    isRecording: false,
+    onMapSpeaker: () => {},
+    onSplitSegment: () => {},
+    onAttachSpeakerEmail: () => {},
+  };
+
+  const { act, host, rerender } = await mountChat(t, baseProps);
+
+  const sarahButtons = [...host.querySelectorAll("button")].filter(
+    (b) => b.textContent.trim() === "Sarah"
+  );
+  const sameSpeakerWrapper = sarahButtons[1].closest(".grid");
+
+  // Open Split popover on the sameSpeaker row -> wrapper pins open.
+  const splitBtn = [...sameSpeakerWrapper.querySelectorAll("button")].find((b) =>
+    b.textContent.includes("notes.speaker.splitShort")
+  );
+  assert.ok(splitBtn);
+  await act(() => splitBtn.click());
+  assert.ok(
+    sameSpeakerWrapper.className.includes("grid-rows-[1fr] opacity-100 pointer-events-auto"),
+    "sameSpeaker row pins open while split popover is open"
+  );
+
+  // Flip isRecording=true (so canSplit becomes false) -> label unpins immediately and resets splitOpen.
+  await rerender({ ...baseProps, isRecording: true });
+  assert.ok(
+    !sameSpeakerWrapper.className.includes("grid-rows-[1fr] opacity-100 pointer-events-auto"),
+    "sameSpeaker row unpins when canSplit flips to false"
+  );
+
+  // Flip isRecording=false again -> split popover must remain closed (did not stay stuck open).
+  await rerender({ ...baseProps, isRecording: false });
+  assert.ok(
+    !sameSpeakerWrapper.className.includes("grid-rows-[1fr] opacity-100 pointer-events-auto"),
+    "splitOpen was reset so row stays unpinned when canSplit returns to true"
+  );
+
+  // Open Add contact popover on sameSpeaker row -> wrapper pins open.
+  const addContactBtn = [...sameSpeakerWrapper.querySelectorAll("button")].find((b) =>
+    b.textContent.includes("notes.speaker.addContact")
+  );
+  assert.ok(addContactBtn);
+  await act(() => addContactBtn.click());
+  assert.ok(
+    sameSpeakerWrapper.className.includes("grid-rows-[1fr] opacity-100 pointer-events-auto"),
+    "sameSpeaker row pins open while contact popover is open"
+  );
+
+  // Attach email (so canAddContact flips to false and AddContactButton unmounts) -> row unpins.
+  await rerender({
+    ...baseProps,
+    speakerProfiles: [{ id: 10, display_name: "Sarah", email: "sarah@acme.com" }],
+  });
+  assert.ok(
+    !sameSpeakerWrapper.className.includes("grid-rows-[1fr] opacity-100 pointer-events-auto"),
+    "sameSpeaker row unpins when canAddContact flips to false"
+  );
+
+  // If email is removed again, contactOpen was reset so row stays unpinned.
+  await rerender(baseProps);
+  assert.ok(
+    !sameSpeakerWrapper.className.includes("grid-rows-[1fr] opacity-100 pointer-events-auto"),
+    "contactOpen was reset so row stays unpinned when canAddContact returns to true"
   );
 });

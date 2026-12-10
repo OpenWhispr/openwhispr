@@ -1138,3 +1138,294 @@ test("prepareMeetingTranscription and meeting-transcription-cancel guard against
   assert.equal(blocked.success, false);
   assert.equal(connectCalls, 1);
 });
+
+test("R1-H3: stale prepare finishing connect does not tear down a newer prepare's warm sockets", async () => {
+  const prepareSlice = source.slice(
+    source.indexOf("const prepareMeetingTranscription ="),
+    source.indexOf('handleAudioFeature("meeting-transcription-prepare"')
+  );
+  const cancelStart = source.indexOf('ipcMain.handle("meeting-transcription-cancel"');
+  const cancelEnd = source.indexOf(
+    "// Tells the renderer that owns a starting meeting",
+    cancelStart
+  );
+  const cancelSlice = source.slice(cancelStart, cancelEnd);
+
+  const handlers = new Map();
+  let connectCount = 0;
+  let releaseFirstConnect = null;
+  const disconnectArgs = [];
+  const target = { _meetingMicStreaming: null, _meetingSystemStreaming: null };
+  const context = {
+    target,
+    AbortController,
+    AbortSignal,
+    setTimeout,
+    clearTimeout,
+    crypto: require("node:crypto"),
+    ALLOWED_MEETING_PROVIDERS: new Set(["deepgram-realtime"]),
+    MEETING_PREPARED_IDLE_TIMEOUT_MS: 30_000,
+    meetingStartedAt: null,
+    meetingLocalTimer: null,
+    meetingTranscriptionStartInProgress: false,
+    meetingTranscriptionPrepareInProgress: false,
+    meetingTranscriptionPreparePromise: null,
+    meetingPreparedIdleTimer: null,
+    meetingPreparedSessionId: null,
+    meetingConnectionKey: null,
+    clearMeetingPreparedIdleTimer() {},
+    getMeetingConnectionKey: (opts) => opts.provider,
+    resolveEnterpriseMeetingOptions: async (_e, opts) => opts,
+    getMeetingSystemAudioPlan: async () => ({ mode: "native", strategy: "native" }),
+    isCloudMeteredMeeting: () => false,
+    isMeetingStreamingConnected: () => false,
+    assertMeetingCredential() {},
+    toPolicyFailure: (err) => ({ success: false, error: err?.message || String(err) }),
+    debugLogger: { debug() {}, error() {} },
+    connectRealtimeStreaming: async () => {
+      connectCount += 1;
+      if (connectCount === 1) {
+        await new Promise((resolve) => {
+          releaseFirstConnect = resolve;
+        });
+      }
+      target._meetingMicStreaming = { isConnected: true, connectCount };
+    },
+    disconnectMeetingStreaming: async (opts) => {
+      disconnectArgs.push(opts);
+      target._meetingMicStreaming = null;
+    },
+    ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
+  };
+  const { prepare } = vm.runInNewContext(
+    `(function () {
+      ${prepareSlice}
+      ${cancelSlice}
+      return { prepare: prepareMeetingTranscription };
+    }).call(target)`,
+    context
+  );
+  const cancel = handlers.get("meeting-transcription-cancel");
+
+  // Prepare #1 enters connectRealtimeStreaming and suspends.
+  const p1 = prepare({ sender: {} }, { provider: "deepgram-realtime" });
+  await new Promise((r) => setImmediate(r));
+  assert.ok(releaseFirstConnect);
+
+  // Cancel arrives, then Prepare #2 immediately starts and enters connectRealtimeStreaming.
+  const cancelPromise = cancel();
+  const p2 = prepare({ sender: {} }, { provider: "deepgram-realtime" });
+
+  // Prepare #1 finishes connectRealtimeStreaming while Prepare #2 is in progress.
+  releaseFirstConnect();
+  const [res1, cancelRes, res2] = await Promise.all([p1, cancelPromise, p2]);
+  assert.equal(res1.success, false);
+  assert.equal(cancelRes.success, true);
+  assert.equal(res2.success, true);
+  assert.equal(disconnectArgs.length, 0, "stale prepare #1 must not disconnect newer prepare #2");
+  assert.equal(target._meetingMicStreaming?.isConnected, true);
+});
+
+test("R1-L1: disconnectMeetingStreaming forwards commit=false to stream.disconnect", async () => {
+  const startIdx = source.indexOf("const drainMeetingStream =");
+  const endIdx = source.indexOf("const clearMeetingSystemAudioSilenceTimer =", startIdx);
+  assert.ok(startIdx >= 0 && endIdx > startIdx);
+  const slice = source.slice(startIdx, endIdx);
+
+  const micCalls = [];
+  const sysCalls = [];
+  const makeStream = (calls) => ({
+    disconnect: async (...args) => {
+      calls.push(args);
+      return {};
+    },
+  });
+  const target = {
+    _meetingMicStreaming: makeStream(micCalls),
+    _meetingSystemStreaming: makeStream(sysCalls),
+    _meetingHallucinationGuard: { reset() {} },
+  };
+  const context = {
+    target,
+    setTimeout,
+    clearTimeout,
+    MEETING_STOP_REPLAY_TIMEOUT_MS: 1000,
+    drainingMeetingStreams: new Map(),
+    meetingTranscriptIncomplete: false,
+    meetingReconnectPromise: null,
+    cancelMeetingReconnect: null,
+    meetingReconnectAudioBytes: { mic: 0, system: 0 },
+    meetingConnectionOptions: null,
+    meetingSendCounts: { mic: 0, system: 0 },
+    meetingMicStatsLogCount: 0,
+    meetingLiveSpeakerTarget: null,
+    meetingLiveSpeakerStartedAt: null,
+    meetingPendingMicChunks: [],
+    meetingPendingAnalysisMicChunks: [],
+    meetingSystemChunkReceivedAt: null,
+    meetingAecEnabled: false,
+    meetingFatalErrorSent: false,
+    meetingReconnectCount: 0,
+    meetingReconnectedAt: 0,
+    meetingConnectionWin: null,
+    meetingConnectionKey: null,
+    meetingPreparedSessionId: null,
+    meetingEchoLeakDetector: { reset() {} },
+    stopMeetingReconnect() {},
+    flushPendingMicFinals() {},
+    resetPendingMicFinals() {},
+    resetMeetingReconnectAudio() {},
+  };
+  const { disconnectMeetingStreaming } = vm.runInNewContext(
+    `(function () {
+      ${slice}
+      return { disconnectMeetingStreaming };
+    }).call(target)`,
+    context
+  );
+
+  await disconnectMeetingStreaming({ commit: false });
+  assert.equal(micCalls.length, 1);
+  assert.equal(micCalls[0].length, 1);
+  assert.equal(micCalls[0][0].commit, false);
+  assert.equal(sysCalls.length, 1);
+  assert.equal(sysCalls[0].length, 1);
+  assert.equal(sysCalls[0][0].commit, false);
+
+  target._meetingMicStreaming = makeStream(micCalls);
+  target._meetingSystemStreaming = makeStream(sysCalls);
+  await disconnectMeetingStreaming();
+  assert.equal(micCalls[1].length, 0);
+  assert.equal(sysCalls[1].length, 0);
+});
+
+test("R2-H1: stopLiveSpeakerIdentification preserves _meetingLiveSpeakerClock until liveSpeakerIdentifier.stop() settles", async () => {
+  const startIdx = source.indexOf("const stopLiveSpeakerIdentification =");
+  const endIdx = source.indexOf("const startLiveSpeakerIdentification =", startIdx);
+  assert.ok(startIdx >= 0 && endIdx > startIdx);
+  const slice = source.slice(startIdx, endIdx);
+
+  const clock = { elapsedMs: () => 42 };
+  const target = { _meetingLiveSpeakerClock: clock };
+  let clockDuringStop = null;
+  let shouldThrow = false;
+  const context = {
+    target,
+    clearInterval,
+    meetingLiveSpeakerActive: true,
+    meetingReclusterTimer: null,
+    meetingLiveSpeakerState: null,
+    liveSpeakerIdentifier: {
+      stop: async () => {
+        clockDuringStop = target._meetingLiveSpeakerClock;
+        if (shouldThrow) throw new Error("stop failed");
+        return { speaker_0: { name: "Alice" } };
+      },
+    },
+  };
+  const stopLiveSpeakerIdentification = vm.runInNewContext(
+    `(function () {
+      ${slice}
+      return stopLiveSpeakerIdentification;
+    }).call(target)`,
+    context
+  );
+
+  const state = await stopLiveSpeakerIdentification();
+  assert.equal(clockDuringStop, clock, "clock must stay alive while stop() drains queued chunks");
+  assert.equal(target._meetingLiveSpeakerClock, null, "clock must clear after stop() resolves");
+  assert.deepEqual(state, { speaker_0: { name: "Alice" } });
+
+  // Also clears in finally when stop() throws.
+  context.meetingLiveSpeakerActive = true;
+  target._meetingLiveSpeakerClock = clock;
+  shouldThrow = true;
+  await assert.rejects(() => stopLiveSpeakerIdentification(), /stop failed/);
+  assert.equal(target._meetingLiveSpeakerClock, null, "clock must clear in finally on error");
+});
+
+test("R2-M4 & R2-L7: cleanupActiveDiarizationSpoolsSync latches shutdown, cleans pending-open streams, and openMeetingPcm uses random suffix", () => {
+  const EventEmitter = require("node:events");
+  const cleanupStart = source.indexOf("const cleanupMeetingSpoolSync =");
+  const cleanupEnd = source.indexOf("const resetMeetingLocalState =", cleanupStart);
+  const openStart = source.indexOf("const openMeetingPcm =");
+  const openEnd = source.indexOf("const writeMeetingPcm =", openStart);
+  assert.ok(
+    cleanupStart >= 0 && cleanupEnd > cleanupStart && openStart >= 0 && openEnd > openStart
+  );
+
+  const createdPaths = [];
+  const unlinkedPaths = [];
+  const pendingStream = Object.assign(new EventEmitter(), {
+    path: "/tmp/pending-spool.pcm",
+    fd: null,
+    destroyed: false,
+    destroy() {
+      this.destroyed = true;
+    },
+  });
+  const target = {};
+  const context = {
+    target,
+    path: require("node:path"),
+    fs: {
+      closeSync() {},
+      unlinkSync(p) {
+        unlinkedPaths.push(p);
+      },
+      createWriteStream(p) {
+        createdPaths.push(p);
+        return { path: p, on() {} };
+      },
+    },
+    getUserTempDir: () => "/tmp",
+    debugLogger: { warn() {} },
+    meetingClockByPcm: new Map(),
+    meetingDiarizationStream: pendingStream,
+    meetingMicDiarizationStream: null,
+    meetingDiarizationStartedAt: 1000,
+    meetingMicDiarizationStartedAt: null,
+    meetingDiarizationOpenFailed: false,
+    meetingMicDiarizationOpenFailed: false,
+    meetingDiarizationShuttingDown: false,
+  };
+  const { openMeetingPcm } = vm.runInNewContext(
+    `(function () {
+      ${source.slice(cleanupStart, cleanupEnd)}
+      ${source.slice(openStart, openEnd)}
+      return { openMeetingPcm };
+    }).call(target)`,
+    context
+  );
+
+  // Before shutdown: openMeetingPcm creates a path with a random suffix.
+  const before = openMeetingPcm("system");
+  assert.ok(before);
+  assert.match(createdPaths[0], /ow-diarize-raw-\d+-[a-z0-9]{6}\.pcm$/);
+
+  // Sync cleanup latches shutdown and attaches pending-open unlink handlers.
+  target.cleanupActiveDiarizationSpoolsSync();
+  assert.equal(context.meetingDiarizationShuttingDown, true);
+  assert.equal(context.meetingDiarizationOpenFailed, true);
+  assert.equal(context.meetingMicDiarizationOpenFailed, true);
+  assert.equal(pendingStream.destroyed, true);
+  const unlinksAfterSync = unlinkedPaths.length;
+  pendingStream.emit("open");
+  assert.equal(
+    unlinkedPaths.length,
+    unlinksAfterSync + 1,
+    "pending-open stream unlinks file when open fires"
+  );
+
+  // After shutdown latch: openMeetingPcm must refuse to open new spools.
+  assert.equal(openMeetingPcm("system"), null);
+  assert.equal(openMeetingPcm("mic"), null);
+  assert.equal(createdPaths.length, 1);
+});
+
+test("R1-H1: ipcHandlers restores pending meeting admission on MEETING_GEMINI_DISABLED / MEETING_GEMINI_UNAVAILABLE", () => {
+  assert.match(
+    source,
+    /const restorePending =\s*result\?\.code === "MEETING_GEMINI_DISABLED" \|\|\s*result\?\.code === "MEETING_GEMINI_UNAVAILABLE";\s*this\._meetingAdmission\.end\(sessionId, \{ restorePending \}\);/
+  );
+});

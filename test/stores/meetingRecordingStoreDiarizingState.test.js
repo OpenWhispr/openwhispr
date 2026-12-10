@@ -347,7 +347,7 @@ test("cancelPreparedTranscription(generation) ignores superseded preparations an
 
   releaseFirstPrepare();
   await Promise.all([p1, p2]);
-  assert.equal(cancelCalls, 1, "only superseded p1's own post-await cancel runs");
+  assert.equal(cancelCalls, 1, "superseded p1 cleans up its own warm sockets before p2 starts");
 
   // 2. Same-options reuse: gen3 reuses gen2's warm session, so gen2 must NOT cancel gen3.
   const p3 = store.prepareTranscription(["Bob"]);
@@ -363,6 +363,187 @@ test("cancelPreparedTranscription(generation) ignores superseded preparations an
   // 4. Null generation is always a no-op.
   store.cancelPreparedTranscription(null);
   assert.equal(cancelCalls, 2);
+});
+
+test("R1-M6: cancelPreparedTranscription keeps preparePromise so a subsequent prepare serializes behind the cancelled one", async (t) => {
+  const { api } = createElectronAPI();
+  const order = [];
+  let releaseFirst = null;
+  let firstEnteredResolve = null;
+  const firstEntered = new Promise((resolve) => {
+    firstEnteredResolve = resolve;
+  });
+  let prepareIndex = 0;
+  let cancelCalls = 0;
+  api.meetingTranscriptionPrepare = async () => {
+    const idx = ++prepareIndex;
+    order.push(`start-${idx}`);
+    if (idx === 1) {
+      firstEnteredResolve?.();
+      await new Promise((resolve) => {
+        releaseFirst = resolve;
+      });
+    }
+    order.push(`end-${idx}`);
+    return { success: true };
+  };
+  api.meetingTranscriptionCancel = () => {
+    cancelCalls += 1;
+    order.push("cancel");
+  };
+  const store = await loadStore(t, api);
+
+  const p1 = store.prepareTranscription(["Alice"]);
+  await firstEntered;
+  store.cancelPreparedTranscription(p1.generation);
+  assert.equal(cancelCalls, 1);
+
+  // Immediately kick off p2 while p1 is still resolving — p2 must wait for p1 to finish!
+  const p2 = store.prepareTranscription(["Alice"]);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.deepEqual(
+    order,
+    ["start-1", "cancel"],
+    "p2 must not enter IPC before cancelled p1 settles"
+  );
+
+  releaseFirst();
+  await Promise.all([p1, p2]);
+  assert.deepEqual(
+    order,
+    ["start-1", "cancel", "end-1", "cancel", "start-2", "end-2"],
+    "p2 serializes behind cancelled p1 and its cleanup cancel completes strictly before start-2"
+  );
+});
+
+test("R1-H2: cancel during Gemini fallback gap does not prematurely consume stopMainOnce and stops an accepted fallback", async (t) => {
+  const { api } = createElectronAPI();
+  let progressListener = null;
+  api.onMeetingTranscriptionStartProgress = (cb) => {
+    progressListener = cb;
+    return () => {
+      progressListener = null;
+    };
+  };
+  const startCalls = [];
+  const stopCalls = [];
+  let releaseFallback = null;
+  let fallbackEnteredResolve = null;
+  const fallbackEntered = new Promise((resolve) => {
+    fallbackEnteredResolve = resolve;
+  });
+  api.meetingTranscriptionStart = async (opts) => {
+    startCalls.push(opts);
+    if (opts.provider === "gemini-realtime") {
+      // Main accepts attempt 1 before Gemini fails with MEETING_GEMINI_UNAVAILABLE.
+      progressListener?.(opts.sessionId, "accepted");
+      return { success: false, code: "MEETING_GEMINI_UNAVAILABLE", error: "Gateway unavailable" };
+    }
+    fallbackEnteredResolve?.();
+    await new Promise((resolve) => {
+      releaseFallback = resolve;
+    });
+    return { success: true, systemAudioMode: "native", systemAudioStrategy: "native" };
+  };
+  api.meetingTranscriptionStop = async (sessionId, reason) => {
+    stopCalls.push({ sessionId, reason });
+    return { success: true };
+  };
+  api.getNoteRecordingConfig = async () => ({
+    success: true,
+    providers: [
+      {
+        id: "deepgram",
+        name: "Deepgram",
+        models: [{ id: "nova-3", name: "Nova 3", default: true }],
+      },
+    ],
+  });
+  installMicCaptureGlobals(t);
+  installBrowserGlobals(t, {
+    window: { electronAPI: api, setTimeout: (fn, ms) => setTimeout(fn, ms) },
+  });
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-gemini-cancel-race-test-",
+  });
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { useStreamingProvidersStore } = await vite.ssrLoadModule(
+    "/stores/streamingProvidersStore.ts"
+  );
+  const store = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
+  useSettingsStore.setState({
+    meetingTranscriptionMode: "openwhispr",
+    isSignedIn: true,
+  });
+  useStreamingProvidersStore.setState({
+    providers: [
+      { id: "gemini", name: "Gemini", models: ["gemini-3.5-transcribe-live"] },
+      { id: "deepgram", name: "Deepgram", models: ["nova-3"] },
+    ],
+    fetched: true,
+  });
+
+  const startPromise = store.startRecording(START_ARGS);
+  await fallbackEntered;
+  assert.equal(startCalls.length, 2);
+  assert.equal(startCalls[0].provider, "gemini-realtime");
+  assert.equal(startCalls[1].provider, "deepgram-realtime");
+  const fallbackSessionId = startCalls[1].sessionId;
+
+  // Cancel arrives BEFORE main emits the second "accepted" for the fallback start.
+  const cancelPromise = store.stopRecording();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(
+    stopCalls.length,
+    0,
+    "disarmed cancel must not prematurely consume stopMainOnce before fallback is accepted"
+  );
+
+  // Now main emits the second "accepted" -> stopMainOnce fires immediately for the fallback session.
+  progressListener?.(fallbackSessionId, "accepted");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(stopCalls.length, 1);
+  assert.equal(stopCalls[0].sessionId, fallbackSessionId);
+
+  // Even if fallback raced and resolved { success: true }, teardown guarantees stop is sent.
+  releaseFallback();
+  await Promise.all([startPromise, cancelPromise]);
+  assert.ok(
+    stopCalls.length >= 2,
+    "teardown must ensure a fallback that returned success:true after cancel is stopped"
+  );
+  assert.equal(stopCalls[stopCalls.length - 1].sessionId, fallbackSessionId);
+});
+
+test("R1-L4: Sarvam baseKeyterms filters empty entries consistently with personalCount", async (t) => {
+  const { api } = createElectronAPI();
+  const preparedOpts = [];
+  api.meetingTranscriptionPrepare = async (opts) => {
+    preparedOpts.push(opts);
+    return { success: true };
+  };
+  installMicCaptureGlobals(t);
+  installBrowserGlobals(t, {
+    window: { electronAPI: api, setTimeout: (fn, ms) => setTimeout(fn, ms) },
+  });
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-sarvam-keyterms-test-",
+  });
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const store = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
+  useSettingsStore.setState({
+    meetingTranscriptionMode: "providers",
+    meetingCloudTranscriptionProvider: "sarvam",
+    meetingCloudTranscriptionModel: "saaras:v4",
+    customDictionary: ["", "OpenWhispr", "  "],
+  });
+  await store.prepareTranscription(["Alice"]);
+  assert.equal(preparedOpts.length, 1);
+  assert.ok(Array.isArray(preparedOpts[0].keyterms) && preparedOpts[0].keyterms.length >= 2);
+  assert.ok(
+    preparedOpts[0].keyterms.every((term) => Boolean(term && String(term).trim())),
+    "Sarvam keyterms must not contain empty strings"
+  );
 });
 
 test("Gemini fallback checks cancellation after fetchProviders and keeps cloud mode on local-to-cloud recovery", async (t) => {

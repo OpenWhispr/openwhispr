@@ -37,7 +37,7 @@ const OTHER_SCRIPTS: Record<string, string[]> = {
 
 const LETTER = /\p{L}/gu;
 const UNSPACED_SCRIPT_RUN =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]+/gu;
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u30FC\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]+/gu;
 const DETECTABLE_SCRIPTS = [
   'Latin',
   'Cyrillic',
@@ -459,8 +459,9 @@ export function evaluateMeetingTranscript(
     const dictSet = options.dictionarySet ?? normalizeDictionarySet(options.dictionaryTerms);
     const tokens = normalized.split(' ').filter(Boolean);
     const allKnown =
-      tokens.length > 0 &&
-      tokens.every((token) => UNIVERSAL_LATIN_TOKENS.has(token) || dictSet.has(token));
+      dictSet.has(normalized) ||
+      (tokens.length > 0 &&
+        tokens.every((token) => UNIVERSAL_LATIN_TOKENS.has(token) || dictSet.has(token)));
     if (!allKnown) {
       return { action: 'drop', text: '', reason: 'non_latin_low_evidence_latin' };
     }

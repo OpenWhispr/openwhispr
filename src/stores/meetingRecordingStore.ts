@@ -303,9 +303,9 @@ const getMeetingTranscriptionOptions = (
     !cloudForThisRecording &&
     resolved.transcriptionMode === "providers" &&
     resolved.cloudTranscriptionProvider === "sarvam";
-  const baseKeyterms = isSarvam
-    ? getEffectiveDictionaryWords(state)
-    : getKeytermDictionaryWords(state).filter(Boolean);
+  const baseKeyterms = (
+    isSarvam ? getEffectiveDictionaryWords(state) : getKeytermDictionaryWords(state)
+  ).filter(Boolean);
   const personalCount = getPersonalDictionaryWords(state).filter(Boolean).length;
   const keyterms = mergeMeetingKeyterms(baseKeyterms, attendeeNames, {
     personalCount,
@@ -2064,8 +2064,11 @@ async function startRecordingAttempt(
       if (activeRecordingSessionId === sessionId) activeRecordingSessionId = null;
     };
     // A start that is no longer current was cancelled by a stop; otherwise its setup failed.
+    let mainStopCalled = false;
+    let fallbackStartAttempted = false;
     const stopScopedMainOnce = () =>
       startOperation.stopMainOnce(async () => {
+        mainStopCalled = true;
         await window.electronAPI
           ?.meetingTranscriptionStop?.(
             sessionId,
@@ -2324,6 +2327,7 @@ async function startRecordingAttempt(
         });
         if (fatalCleanup) ipcCleanups.push(fatalCleanup);
         let mainStopArmed = false;
+        let mainStopCancelRegistered = false;
         const progressCleanup = api?.onMeetingTranscriptionStartProgress?.(
           (progressSessionId, phase) => {
             if (progressSessionId !== sessionId) return;
@@ -2331,7 +2335,14 @@ async function startRecordingAttempt(
             // at once. One sent earlier would be discarded as stale.
             if (!mainStopArmed) {
               mainStopArmed = true;
-              startOperation.onCancel(() => void stopScopedMainOnce());
+              if (!mainStopCancelRegistered) {
+                mainStopCancelRegistered = true;
+                startOperation.onCancel(() => {
+                  if (mainStopArmed) void stopScopedMainOnce();
+                });
+              } else if (!startOperation.isCurrent()) {
+                void stopScopedMainOnce();
+              }
             }
             if (phase === "retrying" && isCurrentStart())
               useMeetingRecordingStore.setState({ connectionStartStatus: "retrying" });
@@ -2355,6 +2366,10 @@ async function startRecordingAttempt(
           (initialResult?.code === "MEETING_GEMINI_DISABLED" ||
             initialResult?.code === "MEETING_GEMINI_UNAVAILABLE")
         ) {
+          // Disarm until main registers the fallback session and emits a fresh "accepted",
+          // so a cancel in the gap won't consume stopMainOnce against an unregistered session.
+          mainStopArmed = false;
+          if (!isCurrentStart()) return initialResult;
           logger.warn(
             "Meeting Gemini gateway unavailable; refreshing providers and falling back",
             { code: initialResult.code },
@@ -2370,6 +2385,7 @@ async function startRecordingAttempt(
           }
           const fallbackOptions = getMeetingTranscriptionOptions(true, args.attendeeNames);
           if (fallbackOptions.provider !== "gemini-realtime") {
+            fallbackStartAttempted = true;
             return window.electronAPI?.meetingTranscriptionStart?.({
               ...fallbackOptions,
               noteId: args.noteId ?? null,
@@ -2394,10 +2410,23 @@ async function startRecordingAttempt(
       ] as const);
       const startResult = await mainStartPromise;
       if (automaticStartSuppressed || recordingDisabled) {
+        if (startResult?.success && fallbackStartAttempted && mainStopCalled) {
+          await window.electronAPI
+            ?.meetingTranscriptionStop?.(
+              sessionId,
+              startOperation.isCurrent() ? "error" : (startCancelReason ?? "user")
+            )
+            .catch(() => undefined);
+        }
         await endSuppressedStart();
         return;
       }
       if (!isCurrentStart()) {
+        if (startResult?.success && fallbackStartAttempted && mainStopCalled) {
+          await window.electronAPI
+            ?.meetingTranscriptionStop?.(sessionId, startCancelReason ?? "user")
+            .catch(() => undefined);
+        }
         await teardownStart();
         return;
       }
@@ -3624,7 +3653,6 @@ export function cancelPreparedTranscription(generation?: number | null): void {
   if (generation !== undefined && generation !== prepareRequestGeneration) return;
   prepareGeneration += 1;
   prepareRequestGeneration += 1;
-  preparePromise = null;
   preparedOptionsKey = null;
   preparedSessionIdValue = null;
   preparedExpiresAt = 0;

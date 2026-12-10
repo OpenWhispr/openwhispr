@@ -206,6 +206,7 @@ class GeminiLiveStreaming {
     this._connectOptions = null;
     this._finalizedSnapshot = null;
     this._disconnectPromise = null;
+    this._connectGeneration = 0;
   }
 
   // Starts buffering audio before the socket exists, covering the token fetch
@@ -378,14 +379,23 @@ class GeminiLiveStreaming {
     this._finalizedSnapshot = null;
     this._connectOptions = options;
 
+    const connectGen = this._connectGeneration;
     try {
       await this._openSocket(options);
     } catch (err) {
       const retryable = err.code === "AUTH_EXPIRED" || err.code === "TRANSIENT_CLOSE";
       if (!retryable || mode === "byok" || !refreshToken) throw err;
+      if (this._connectGeneration !== connectGen) {
+        this.bufferingAudio = false;
+        throw new Error("Realtime connection cancelled");
+      }
       debugLogger.debug("Gemini Live re-minting single-use token after 1011 close");
       this.bufferingAudio = true;
       const refreshed = await refreshToken();
+      if (this._connectGeneration !== connectGen) {
+        this.bufferingAudio = false;
+        throw new Error("Realtime connection cancelled");
+      }
       const refreshedGateway =
         refreshed && typeof refreshed === "object" ? resolveGatewayEndpoint(refreshed) : undefined;
       const nextPatch =
@@ -396,14 +406,20 @@ class GeminiLiveStreaming {
               websocketUrl: refreshedGateway,
               resolvedModel: refreshed.model,
               expectCleanup: Boolean(refreshed.cleanup),
-              ...(typeof refreshed.targetLanguage === "string"
-                ? { targetLanguage: refreshed.targetLanguage }
-                : {}),
-              ...(typeof refreshed.omitLanguage === "boolean"
-                ? { omitLanguage: refreshed.omitLanguage }
-                : {}),
+              targetLanguage:
+                typeof refreshed.targetLanguage === "string" ? refreshed.targetLanguage : undefined,
+              omitLanguage:
+                typeof refreshed.omitLanguage === "boolean" ? refreshed.omitLanguage : undefined,
             }
-          : { token: refreshed };
+          : {
+              token: refreshed,
+              gatewayUrl: undefined,
+              websocketUrl: undefined,
+              resolvedModel: undefined,
+              expectCleanup: false,
+              targetLanguage: undefined,
+              omitLanguage: undefined,
+            };
       const nextOptions = { ...options, ...nextPatch };
       const nextGateway = resolveGatewayEndpoint(nextOptions);
       this.currentModel =
@@ -839,12 +855,10 @@ class GeminiLiveStreaming {
               websocketUrl: refreshedGateway,
               resolvedModel: refreshed.model,
               expectCleanup: false,
-              ...(typeof refreshed.targetLanguage === "string"
-                ? { targetLanguage: refreshed.targetLanguage }
-                : {}),
-              ...(typeof refreshed.omitLanguage === "boolean"
-                ? { omitLanguage: refreshed.omitLanguage }
-                : {}),
+              targetLanguage:
+                typeof refreshed.targetLanguage === "string" ? refreshed.targetLanguage : undefined,
+              omitLanguage:
+                typeof refreshed.omitLanguage === "boolean" ? refreshed.omitLanguage : undefined,
             };
           } else {
             nextCreds = {
@@ -853,6 +867,8 @@ class GeminiLiveStreaming {
               websocketUrl: undefined,
               resolvedModel: undefined,
               expectCleanup: false,
+              targetLanguage: undefined,
+              omitLanguage: undefined,
             };
           }
         }
@@ -1076,6 +1092,7 @@ class GeminiLiveStreaming {
   }
 
   disconnect(options = {}) {
+    this._connectGeneration += 1;
     if (this._disconnectPromise) {
       if (options.commit === false) {
         if (this.pendingReject) {

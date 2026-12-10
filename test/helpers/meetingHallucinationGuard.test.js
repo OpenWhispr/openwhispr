@@ -492,3 +492,53 @@ test("evaluateFinal reuses reset dictionary terms when omitted or unchanged and 
     "non_latin_low_evidence_latin"
   );
 });
+
+test("R1-M4: boundsUncertain telemetry disables lowEnergy drops", () => {
+  const uncertainQuiet = {
+    observedMs: 800,
+    activeMs: 300,
+    maxRms: 0.002,
+    boundsUncertain: true,
+  };
+  assert.equal(
+    evaluateMeetingTranscript("Thank you.", {
+      languages: ["en"],
+      audioTelemetry: uncertainQuiet,
+    }).action,
+    "keep"
+  );
+  assert.equal(
+    evaluateMeetingTranscript("You.", {
+      languages: ["en"],
+      audioTelemetry: uncertainQuiet,
+    }).action,
+    "keep"
+  );
+  assert.equal(
+    evaluateMeetingTranscript("Thanks for watching our engineering demo and Q&A session today", {
+      languages: ["en"],
+      audioTelemetry: uncertainQuiet,
+    }).action,
+    "keep"
+  );
+});
+
+test("R1-L2: multi-word dictionary terms containing single-letter tokens survive pure non-Latin Rule 7", () => {
+  const quiet = { observedMs: 800, activeMs: 300, maxRms: 0.003 };
+  assert.equal(
+    evaluateMeetingTranscript("Model X", {
+      languages: ["ja"],
+      audioTelemetry: quiet,
+      dictionaryTerms: ["Model X"],
+    }).action,
+    "keep"
+  );
+  assert.equal(
+    evaluateMeetingTranscript("Model Y", {
+      languages: ["ja"],
+      audioTelemetry: quiet,
+      dictionaryTerms: ["Model X"],
+    }).reason,
+    "non_latin_low_evidence_latin"
+  );
+});

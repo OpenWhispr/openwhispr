@@ -548,3 +548,164 @@ test("M12b, M12c & M12f: mergeQueuedSpeakerRename rekeys absorbed entries, menti
   assert.equal(arPoints[0].before, "هل أنت متأكد؟");
   assert.equal(arPoints[0].after, "نعم بالتأكيد.");
 });
+
+test("R3-H2: mergeQueuedSpeakerRename drops stale source renames on unmapped/suggested merge and updates all absorbed keys on mapped multi-cluster rename", async () => {
+  const { mergeQueuedSpeakerRename, queueSpeakerRename, replaceSpeakerNameInSummary } =
+    await loadRosterUtils();
+
+  // Merging speaker_0 (renamed Speaker 1 -> Alice) into unmapped speaker_1 (no nextLabel)
+  // must DROP the stale Alice rename rather than rekeying it onto speaker_1.
+  let queue = queueSpeakerRename([], "Speaker 1", "Alice", null, "speaker_0");
+  queue = queueSpeakerRename(queue, "Speaker 3", "Carol", null, "speaker_2");
+  const afterUnmappedMerge = mergeQueuedSpeakerRename(queue, ["speaker_0"], "speaker_1");
+  assert.deepEqual(afterUnmappedMerge, [
+    { from: "Speaker 3", to: "Carol", speakerKey: "speaker_2" },
+  ]);
+
+  // Multi-cluster rename passes all absorbed speakerIds onto canonicalSpeakerKey so every
+  // absorbed cluster's queued rename chains to the new name.
+  let multiQueue = queueSpeakerRename([], "Speaker 1", "Alice", null, "speaker_0");
+  multiQueue = queueSpeakerRename(multiQueue, "Speaker 2", "Alice", null, "speaker_1");
+  multiQueue = mergeQueuedSpeakerRename(
+    multiQueue,
+    ["speaker_0", "speaker_1"],
+    "speaker_0",
+    "Alice",
+    "Alicia",
+    "alicia@acme.com"
+  );
+  const synced = replaceSpeakerNameInSummary("Speaker 1 agreed with Speaker 2.", multiQueue);
+  assert.equal(synced.content, "Alicia agreed with Alicia.");
+  assert.equal(synced.replacedCount, 2);
+});
+
+test("R3-H3: mixed CJK+Latin boundaries reject adjacent Latin letters, permit CJK neighbors, and never skip literal [@todo] prose", async () => {
+  const { replaceSpeakerNameInSummary, summaryMentionsSpeaker } = await loadRosterUtils();
+
+  // "話者A" -> "Bob" must NOT corrupt "話者Alice said hi".
+  assert.equal(summaryMentionsSpeaker("話者Alice said hi", "話者A"), false);
+  const noCorrupt = replaceSpeakerNameInSummary("話者Alice said hi", [
+    { from: "話者A", to: "Bob" },
+  ]);
+  assert.equal(noCorrupt.content, "話者Alice said hi");
+  assert.equal(noCorrupt.replacedCount, 0);
+
+  // "話者A" DOES match before space or CJK particle.
+  const validJa = replaceSpeakerNameInSummary("話者Aは同意した。話者A said ok.", [
+    { from: "話者A", to: "Bob" },
+  ]);
+  assert.equal(validJa.content, "Bobは同意した。Bob said ok.");
+  assert.equal(validJa.replacedCount, 2);
+
+  // "Aliceさん" -> "Bobさん" matches after CJK chars ("今日Aliceさんが話した", "日Aliceさん")
+  // while rejecting adjacent Latin ("BobAliceさん", "日xAliceさん").
+  assert.equal(summaryMentionsSpeaker("今日Aliceさんが話した", "Aliceさん"), true);
+  assert.equal(summaryMentionsSpeaker("日Aliceさん", "Aliceさん"), true);
+  assert.equal(summaryMentionsSpeaker("BobAliceさん", "Aliceさん"), false);
+  assert.equal(summaryMentionsSpeaker("日xAliceさん", "Aliceさん"), false);
+  const mixedReplaced = replaceSpeakerNameInSummary(
+    "今日Aliceさんが話した。日Aliceさんも確認。BobAliceさんと日xAliceさんは別。",
+    [{ from: "Aliceさん", to: "Bobさん" }]
+  );
+  assert.equal(
+    mixedReplaced.content,
+    "今日Bobさんが話した。日Bobさんも確認。BobAliceさんと日xAliceさんは別。"
+  );
+  assert.equal(mixedReplaced.replacedCount, 2);
+
+  // "話者 1" still does NOT match "話者 10".
+  assert.equal(summaryMentionsSpeaker("話者 10が発表。", "話者 1"), false);
+
+  // Literal prose starting with "[@todo]" is NOT a mention token and must not be skipped.
+  const todoSummary =
+    "[@todo] Speaker 1 will follow up with [@Sarah Chen](mention:sarah@acme.com).";
+  assert.equal(summaryMentionsSpeaker(todoSummary, "Speaker 1"), true);
+  assert.equal(summaryMentionsSpeaker(todoSummary, "Sarah"), false);
+  const todoReplaced = replaceSpeakerNameInSummary(todoSummary, [
+    { from: "Speaker 1", to: "Alex" },
+  ]);
+  assert.equal(
+    todoReplaced.content,
+    "[@todo] Alex will follow up with [@Sarah Chen](mention:sarah@acme.com)."
+  );
+  assert.equal(todoReplaced.replacedCount, 1);
+});
+
+test("R3-M4: merge into unmapped suggested target preserves suggestion metadata and roster updates displayName when later turn carries suggestion", async () => {
+  const { extractMeetingSpeakerRoster, getSpeakerMergeTargets, mergeSpeakerSegments } =
+    await loadRosterUtils();
+
+  // First turn of speaker_1 has no suggestion; second turn carries suggestion -> displayName updates.
+  const segments = [
+    {
+      id: "s0",
+      text: "Hello from cluster 0.",
+      source: "system",
+      speaker: "speaker_0",
+      timestamp: 1,
+    },
+    {
+      id: "s1",
+      text: "First turn without suggestion.",
+      source: "system",
+      speaker: "speaker_1",
+      timestamp: 2,
+    },
+    {
+      id: "s2",
+      text: "Second turn with suggestion.",
+      source: "system",
+      speaker: "speaker_1",
+      suggestedName: "Marcus",
+      suggestedProfileId: 42,
+      timestamp: 5,
+    },
+  ];
+
+  const roster = extractMeetingSpeakerRoster({
+    segments,
+    youLabel: "You",
+    recorderLabel: "You",
+    formatSpeakerNumber: (n) => `Speaker ${n}`,
+  });
+  const marcusEntry = roster.entries.find((e) => e.speakerId === "speaker_1");
+  assert.equal(marcusEntry.displayName, "Marcus");
+  assert.equal(marcusEntry.summaryLabel, "Speaker 2");
+  assert.equal(marcusEntry.isSuggested, true);
+  assert.equal(marcusEntry.suggestedName, "Marcus");
+  assert.equal(marcusEntry.suggestedProfileId, 42);
+
+  const targets = getSpeakerMergeTargets(roster.entries, "speaker_0", "system");
+  assert.equal(targets.length, 1);
+  assert.equal(targets[0].suggestedName, "Marcus");
+  assert.equal(targets[0].suggestedProfileId, 42);
+
+  const merged = mergeSpeakerSegments(segments, "speaker_0", targets[0]);
+  assert.equal(merged[0].speaker, "speaker_1");
+  assert.equal(merged[0].speakerName, undefined);
+  assert.equal(merged[0].suggestedName, "Marcus");
+  assert.equal(merged[0].suggestedProfileId, 42);
+  assert.equal(merged[0].speakerStatus, "suggested");
+  assert.equal(merged[0].speakerLocked, false);
+});
+
+test("R3-L11: replaceSpeakerNameInSummary prevents multi-pass double-replacement across pronoun, mention, and prose swaps", async () => {
+  const { replaceSpeakerNameInSummary } = await loadRosterUtils();
+
+  const pronounSwap = replaceSpeakerNameInSummary("**You:** Hello.\n**Alice:** Hi.", [
+    { from: "Alice", to: "Bob" },
+    { from: "You", to: "Alice" },
+  ]);
+  assert.equal(pronounSwap.content, "**Alice:** Hello.\n**Bob:** Hi.");
+  assert.equal(pronounSwap.replacedCount, 2);
+
+  const mentionSwap = replaceSpeakerNameInSummary(
+    "[@You](mention:you@acme.com) met Alice and [@Alice](mention:alice@acme.com).",
+    [
+      { from: "Alice", to: "Bob" },
+      { from: "You", to: "Alice" },
+    ]
+  );
+  assert.equal(mentionSwap.content, "Alice met Bob and Bob.");
+  assert.equal(mentionSwap.replacedCount, 3);
+});

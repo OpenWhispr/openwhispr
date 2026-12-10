@@ -36,6 +36,8 @@ export interface SpeakerMergeTarget {
   isMapped: boolean;
   isSelf: boolean;
   isSuggested?: boolean;
+  suggestedName?: string;
+  suggestedProfileId?: number;
   turnCount: number;
   colorIdx: number;
 }
@@ -304,6 +306,9 @@ export function extractMeetingSpeakerRoster({
         existing.isSuggested = true;
         existing.suggestedName = segment.suggestedName;
         existing.suggestedProfileId = segment.suggestedProfileId;
+        if (!existing.isMapped) {
+          existing.displayName = displayName;
+        }
       }
       if (segment.source === "system") {
         existing.source = "system";
@@ -388,6 +393,8 @@ export function getSpeakerMergeTargets(
       isMapped: other.isMapped,
       isSelf: other.isSelf,
       isSuggested: other.isSuggested,
+      suggestedName: other.suggestedName,
+      suggestedProfileId: other.suggestedProfileId,
       turnCount: other.turnCount,
       colorIdx: other.colorIdx,
     }));
@@ -400,11 +407,16 @@ export function mergeSpeakerSegments(
     speakerId: string;
     displayName?: string;
     isMapped: boolean;
+    isSuggested?: boolean;
+    suggestedName?: string;
+    suggestedProfileId?: number;
   }
 ): TranscriptSegment[] {
   if (!sourceSpeakerId || !target.speakerId || sourceSpeakerId === target.speakerId) {
     return segments;
   }
+  const preserveSuggestion =
+    !target.isMapped && Boolean(target.isSuggested && target.suggestedName);
   return segments.map((segment) => {
     if (segment.speaker !== sourceSpeakerId) return segment;
     if (target.isMapped && target.displayName) {
@@ -420,12 +432,13 @@ export function mergeSpeakerSegments(
       ...segment,
       speaker: target.speakerId,
       speakerName: undefined,
+      speakerNameFromUser: false,
       speakerIsPlaceholder: false,
-      suggestedName: undefined,
-      suggestedProfileId: undefined,
+      suggestedName: preserveSuggestion ? target.suggestedName : undefined,
+      suggestedProfileId: preserveSuggestion ? target.suggestedProfileId : undefined,
       speakerLocked: false,
       speakerLockSource: undefined,
-      speakerStatus: "confirmed",
+      speakerStatus: preserveSuggestion ? "suggested" : "confirmed",
     };
   });
 }
@@ -582,13 +595,18 @@ function toCaseInsensitiveRegExpPattern(label: string): string {
   return out;
 }
 
-const CJK_CHAR_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const CJK_SCRIPT_CLASS = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}";
+const CJK_CHAR_RE = new RegExp(`[${CJK_SCRIPT_CLASS}]`, "u");
 const DIGIT_CHAR_RE = /\p{N}/u;
+// Reject adjacent digits, underscores, and non-CJK letters while allowing CJK characters
+// (which have no spaces around words or particles).
+const NON_CJK_PREFIX = `(?<![\\p{N}_])(?<!(?![${CJK_SCRIPT_CLASS}])\\p{L})`;
+const NON_CJK_SUFFIX = `(?![\\p{N}_]|(?![${CJK_SCRIPT_CLASS}])\\p{L})`;
 const MENTION_TOKEN_RE = /^\[@([^\]]+)\]\((mention:[^)\s]+)\)$/;
 
 function buildBoundaryWrappedPattern(label: string, bodyPattern: string): string {
   if (!CJK_CHAR_RE.test(label)) {
-    return `(?<![\\p{L}\\p{N}_])${bodyPattern}(?![\\p{L}\\p{N}_])`;
+    return `${NON_CJK_PREFIX}${bodyPattern}${NON_CJK_SUFFIX}`;
   }
   const chars = Array.from(label);
   const firstChar = chars[0] ?? "";
@@ -597,12 +615,12 @@ function buildBoundaryWrappedPattern(label: string, bodyPattern: string): string
     ? ""
     : DIGIT_CHAR_RE.test(firstChar)
       ? "(?<![\\p{N}])"
-      : "(?<![\\p{L}\\p{N}_])";
+      : NON_CJK_PREFIX;
   const suffix = DIGIT_CHAR_RE.test(lastChar)
     ? "(?![\\p{N}])"
     : CJK_CHAR_RE.test(lastChar)
       ? ""
-      : "(?![\\p{N}_])";
+      : NON_CJK_SUFFIX;
   return `${prefix}${bodyPattern}${suffix}`;
 }
 
@@ -615,7 +633,7 @@ function isProtectedSummaryToken(part: string): boolean {
   return (
     (part.startsWith("<") && part.endsWith(">")) ||
     (part.startsWith("](") && part.endsWith(")")) ||
-    part.startsWith("[@")
+    MENTION_TOKEN_RE.test(part)
   );
 }
 
@@ -661,10 +679,9 @@ export function summaryMentionsSpeaker(summary: string, oldLabel: string): boole
   const trimmedLower = trimmed.toLowerCase();
   const regex = buildWordBoundaryPattern(trimmed);
   for (const part of splitSummaryProseSegments(summary)) {
-    if (part.startsWith("[@")) {
-      const match = part.match(MENTION_TOKEN_RE);
+    const match = part.match(MENTION_TOKEN_RE);
+    if (match) {
       if (
-        match &&
         match[2].startsWith(MENTION_HREF_PREFIX) &&
         match[1].trim().toLowerCase() === trimmedLower
       ) {
@@ -705,6 +722,31 @@ export function replaceSpeakerNameInSummary(
   }
   const ordered = Array.from(byFrom.values()).sort((a, b) => b.from.length - a.from.length);
 
+  // Stash replacements behind unique sentinels so later passes (e.g. prose rename
+  // after a mention or pronoun-prefix rename) never double-replace newly written names.
+  let sentinelStart = "\uE000";
+  while (
+    summary.includes(sentinelStart) ||
+    ordered.some((r) => r.from.includes(sentinelStart) || r.to.includes(sentinelStart))
+  ) {
+    sentinelStart += "\uE000";
+  }
+  const sentinelEnd = "\uE001";
+  const sentinelRe = new RegExp(
+    `(${escapeRegExp(sentinelStart)}\\d+${escapeRegExp(sentinelEnd)})`,
+    "g"
+  );
+  const placeholderMap = new Map<string, string>();
+  const stash = (value: string) => {
+    const token = `${sentinelStart}${placeholderMap.size}${sentinelEnd}`;
+    placeholderMap.set(token, value);
+    return token;
+  };
+  const restorePlaceholders = (text: string) =>
+    placeholderMap.size === 0
+      ? text
+      : text.replace(sentinelRe, (token) => placeholderMap.get(token) ?? token);
+
   let replacedCount = 0;
   const withUpdatedMentions = summary.replace(
     /\[@([^\]]+)\]\((mention:[^)\s]+)\)/g,
@@ -716,36 +758,52 @@ export function replaceSpeakerNameInSummary(
       // Never preserve the previous person's email on a renamed mention unless the caller
       // explicitly supplied the new speaker's email (or it matches the existing email).
       if (match.email) {
-        return buildMentionMarkdown({ name: match.to, email: match.email });
+        return stash(buildMentionMarkdown({ name: match.to, email: match.email }));
       }
       if (!oldEmail) {
-        return buildMentionMarkdown({ name: match.to, email: null });
+        return stash(buildMentionMarkdown({ name: match.to, email: null }));
       }
-      return match.to;
+      return stash(match.to);
     }
   );
 
   // Generic pronouns ("You") are only replaced at structured speaker prefixes (e.g. "**You:**"),
   // never inside arbitrary prose ("Thank You all").
-  let afterPronounPrefixes = withUpdatedMentions;
+  const pronounReplacements: SpeakerRenameRecord[] = [];
   const proseReplacements: SpeakerRenameRecord[] = [];
   for (const record of ordered) {
     if (isGenericProsePronoun(record.from)) {
-      const prefixRe = new RegExp(
-        `((?:^|\\n)(?:[-*]\\s+)?(?:\\*\\*)?)${escapeRegExp(record.from)}((?:\\*\\*)?[:：])`,
-        "gu"
-      );
-      afterPronounPrefixes = afterPronounPrefixes.replace(prefixRe, (_full, pre, post) => {
-        replacedCount += 1;
-        return `${pre}${record.to}${post}`;
-      });
+      pronounReplacements.push(record);
     } else {
       proseReplacements.push(record);
     }
   }
 
+  let afterPronounPrefixes = withUpdatedMentions;
+  if (pronounReplacements.length > 0) {
+    const pronounMap = new Map<string, string>();
+    const pronounPatterns: string[] = [];
+    for (const record of pronounReplacements) {
+      pronounMap.set(record.from, record.to);
+      pronounPatterns.push(escapeRegExp(record.from));
+    }
+    const pronounPrefixRe = new RegExp(
+      `((?:^|\\n)(?:[-*]\\s+)?(?:\\*\\*)?)(${pronounPatterns.join("|")})((?:\\*\\*)?[:：])`,
+      "gu"
+    );
+    afterPronounPrefixes = afterPronounPrefixes.replace(
+      pronounPrefixRe,
+      (_full, pre: string, matched: string, post: string) => {
+        const replacement = pronounMap.get(matched);
+        if (replacement == null) return _full;
+        replacedCount += 1;
+        return `${pre}${stash(replacement)}${post}`;
+      }
+    );
+  }
+
   if (proseReplacements.length === 0) {
-    return { content: afterPronounPrefixes, replacedCount };
+    return { content: restorePlaceholders(afterPronounPrefixes), replacedCount };
   }
 
   const exactMap = new Map<string, string>();
@@ -766,15 +824,22 @@ export function replaceSpeakerNameInSummary(
 
   const parts = splitSummaryProseSegments(afterPronounPrefixes).map((part) => {
     if (isProtectedSummaryToken(part)) return part;
-    return part.replace(combinedRegex, (matched) => {
-      const replacement = exactMap.get(matched) ?? caseInsensitiveMap.get(matched.toLowerCase());
-      if (replacement == null) return matched;
-      replacedCount += 1;
-      return replacement;
-    });
+    const subParts = placeholderMap.size > 0 ? part.split(sentinelRe) : [part];
+    return subParts
+      .map((subPart) => {
+        if (placeholderMap.has(subPart)) return subPart;
+        return subPart.replace(combinedRegex, (matched) => {
+          const replacement =
+            exactMap.get(matched) ?? caseInsensitiveMap.get(matched.toLowerCase());
+          if (replacement == null) return matched;
+          replacedCount += 1;
+          return replacement;
+        });
+      })
+      .join("");
   });
 
-  return { content: parts.join(""), replacedCount };
+  return { content: restorePlaceholders(parts.join("")), replacedCount };
 }
 
 export function queueSpeakerRename(
@@ -832,6 +897,22 @@ export function mergeQueuedSpeakerRename(
   const sourceKeys = new Set(
     (Array.isArray(sourceSpeakerKeys) ? sourceSpeakerKeys : [sourceSpeakerKeys]).filter(Boolean)
   );
+  const nextLabel = to?.trim() ?? "";
+  if (!nextLabel) {
+    let dropped = false;
+    const filtered = existing.filter((entry) => {
+      if (
+        entry.speakerKey &&
+        sourceKeys.has(entry.speakerKey) &&
+        entry.speakerKey !== targetSpeakerKey
+      ) {
+        dropped = true;
+        return false;
+      }
+      return true;
+    });
+    return dropped ? filtered : existing;
+  }
   let changed = false;
   const rekeyed = existing.map((entry) => {
     if (
@@ -845,8 +926,8 @@ export function mergeQueuedSpeakerRename(
     return entry;
   });
   const base = changed ? rekeyed : existing;
-  if (!from || !to) {
+  if (!from?.trim()) {
     return base;
   }
-  return queueSpeakerRename(base, from, to, email, targetSpeakerKey);
+  return queueSpeakerRename(base, from, nextLabel, email, targetSpeakerKey);
 }

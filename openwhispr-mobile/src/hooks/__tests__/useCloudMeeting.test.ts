@@ -879,6 +879,22 @@ describe('useCloudMeeting', () => {
     });
 
     expect(mockBuildEffectiveDictionaryWords).toHaveBeenCalledTimes(1);
+    expect(mockStart).toHaveBeenCalledWith(
+      expect.objectContaining({ keyterms: ['FluidAudio'] }),
+      expect.any(Object),
+    );
     expect(hook.result.current.utterances.map((u) => u.text)).toEqual(['FluidAudio']);
+  });
+
+  it('forwards explicit empty keyterms: [] consistently without invoking buildEffectiveDictionaryWords (R4-L4)', async () => {
+    mockBuildEffectiveDictionaryWords.mockReturnValue(['FluidAudio']);
+    renderHook(() => useCloudMeeting({ enabled: true, language: 'ja', keyterms: [] }));
+    await goLive();
+
+    expect(mockBuildEffectiveDictionaryWords).not.toHaveBeenCalled();
+    expect(mockStart).toHaveBeenCalledWith(
+      expect.objectContaining({ keyterms: [] }),
+      expect.any(Object),
+    );
   });
 });

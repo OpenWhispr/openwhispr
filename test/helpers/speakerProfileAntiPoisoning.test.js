@@ -723,3 +723,108 @@ test("mid-meeting Label Speakers toggle OFF discards active diarization spools i
   assert.equal(discarded, 1);
   assert.equal(started, 1);
 });
+
+test("R2-H2: set-speaker-mapping falls back to linkSpeakerProfile for zero/corrupt embeddings and catches errors", async () => {
+  const { bufferToFloat32, normalizeEmbedding } = require("../../src/helpers/speakerEmbeddings");
+  const source = fs.readFileSync(
+    path.resolve(__dirname, "../../src/helpers/ipcHandlers.js"),
+    "utf8"
+  );
+  const startIdx = source.indexOf('ipcMain.handle(\n      "set-speaker-mapping"');
+  const endIdx = source.indexOf('ipcMain.handle("remove-speaker-mapping"', startIdx);
+  assert.ok(startIdx >= 0 && endIdx > startIdx);
+  const slice = source.slice(startIdx, endIdx);
+
+  const handlers = new Map();
+  let upsertCalls = 0;
+  let linkCalls = 0;
+  let mappingCalls = 0;
+  let shouldThrow = false;
+  let storedEmbedding = Buffer.alloc(16); // all zeros -> invalid embedding
+
+  const target = {
+    _activeMeetingNoteId: null,
+    databaseManager: {
+      getNoteSpeakerEmbeddings: () => {
+        if (shouldThrow) throw new Error("db exploded");
+        return [{ speaker_id: "speaker_0", embedding: storedEmbedding }];
+      },
+      upsertSpeakerProfile: () => {
+        upsertCalls += 1;
+        return { id: 101 };
+      },
+      linkSpeakerProfile: () => {
+        linkCalls += 1;
+        return { id: 202 };
+      },
+      setSpeakerMapping: () => {
+        mappingCalls += 1;
+      },
+    },
+    broadcastUpdatedProfileNotes() {},
+    _retroactiveMapping() {},
+  };
+
+  vm.runInNewContext(`(function () { ${slice} }).call(target)`, {
+    target,
+    Buffer,
+    bufferToFloat32,
+    normalizeEmbedding,
+    liveSpeakerIdentifier: { getSpeakerEmbedding: () => null, mapSpeaker() {} },
+    debugLogger: { error() {} },
+    ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
+  });
+  const setSpeakerMapping = handlers.get("set-speaker-mapping");
+  assert.ok(setSpeakerMapping);
+
+  // Zero-norm embedding must bypass upsertSpeakerProfile and use linkSpeakerProfile.
+  const zeroRes = await setSpeakerMapping({}, 1, "speaker_0", "Alice", null, null);
+  assert.equal(zeroRes.success, true);
+  assert.equal(zeroRes.profileId, 202);
+  assert.equal(upsertCalls, 0);
+  assert.equal(linkCalls, 1);
+  assert.equal(mappingCalls, 1);
+
+  // NaN / corrupt byte-length embedding also falls through to linkSpeakerProfile.
+  storedEmbedding = vecBuf([NaN, 1, 0, 0]);
+  const nanRes = await setSpeakerMapping({}, 1, "speaker_0", "Alice", null, null);
+  assert.equal(nanRes.success, true);
+  assert.equal(nanRes.profileId, 202);
+  assert.equal(upsertCalls, 0);
+  assert.equal(linkCalls, 2);
+
+  // Valid embedding uses upsertSpeakerProfile.
+  storedEmbedding = vecBuf([1, 0, 0, 0]);
+  const validRes = await setSpeakerMapping({}, 1, "speaker_0", "Alice", null, null);
+  assert.equal(validRes.success, true);
+  assert.equal(validRes.profileId, 101);
+  assert.equal(upsertCalls, 1);
+
+  // Errors are caught and returned cleanly rather than rejecting IPC.
+  shouldThrow = true;
+  const errRes = await setSpeakerMapping({}, 1, "speaker_0", "Alice", null, null);
+  assert.equal(errRes.success, false);
+  assert.match(errRes.error, /db exploded/);
+});
+
+test("R2-M5: _diarizationClusterDurationsByNote skips null embeddings, caps at 32 notes, and cleans up on deleteNoteInternal", () => {
+  const source = fs.readFileSync(
+    path.resolve(__dirname, "../../src/helpers/ipcHandlers.js"),
+    "utf8"
+  );
+  assert.match(
+    source,
+    /if \(noteId != null && speakerEmbeddingsMap\)/,
+    "cluster durations must only be recorded when speakerEmbeddingsMap is non-null"
+  );
+  assert.match(
+    source,
+    /this\._diarizationClusterDurationsByNote\.size >= 32/,
+    "cluster durations map must evict oldest entry at cap 32"
+  );
+  const deleteStart = source.indexOf("deleteNoteInternal(id) {");
+  const deleteEnd = source.indexOf("module.exports = IPCHandlers;", deleteStart);
+  assert.ok(deleteStart >= 0 && deleteEnd > deleteStart);
+  const deleteSlice = source.slice(deleteStart, deleteEnd);
+  assert.match(deleteSlice, /this\._diarizationClusterDurationsByNote\?\.delete\(id\)/);
+});

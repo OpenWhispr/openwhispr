@@ -175,6 +175,49 @@ describe('meetingHallucinationFilter (mobile)', () => {
     expect(evaluateMeetingTranscript(longSentence).action).toBe('keep');
     expect(evaluateMeetingTranscript(longSentence, { avgLogprob: -1.2 }).action).toBe('drop');
   });
+
+  it('does not split Katakana words on prolonged sound mark ー (R4-L5)', () => {
+    // 7-char Katakana word with ー counts as 4 words (<= 4), so low logprob drops it as a fragment.
+    expect(
+      evaluateMeetingTranscript('サーバーエラー', {
+        languages: ['ja'],
+        avgLogprob: -1.5,
+      }),
+    ).toEqual({
+      action: 'drop',
+      text: '',
+      reason: 'low_logprob_fragment',
+    });
+    // Longer Katakana/Japanese sentence with ー counts as > 4 words and stays kept at -1.5.
+    expect(
+      evaluateMeetingTranscript('サーバーエラーが発生しました', {
+        languages: ['ja'],
+        avgLogprob: -1.5,
+      }).action,
+    ).toBe('keep');
+  });
+
+  it('preserves multi-word dictionary terms containing single-letter tokens under Rule 7 (R1-L2)', () => {
+    expect(
+      evaluateMeetingTranscript('Model X', {
+        languages: ['ja'],
+        avgLogprob: -1.1,
+        dictionaryTerms: ['Model X'],
+      }).action,
+    ).toBe('keep');
+    // Standalone single-letter token must still be dropped unless explicitly whitelisted.
+    expect(
+      evaluateMeetingTranscript('X', {
+        languages: ['ja'],
+        avgLogprob: -1.1,
+        dictionaryTerms: ['Model X'],
+      }),
+    ).toEqual({
+      action: 'drop',
+      text: '',
+      reason: 'non_latin_low_evidence_latin',
+    });
+  });
 });
 
 describe('LegCaptureTimeline and findQuietestOffsetMs', () => {

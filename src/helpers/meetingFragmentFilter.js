@@ -423,7 +423,8 @@ function evaluateMeetingTranscript(rawText, options = {}) {
       : null;
   const telemetry = options.audioTelemetry || null;
   const hasTelemetry = Boolean(telemetry && telemetry.observedMs >= ACTIVITY_MIN_OBSERVED_MS);
-  const lowEnergy = hasTelemetry && telemetry.maxRms < LOW_ENERGY_RMS_CEILING;
+  const lowEnergy =
+    hasTelemetry && !telemetry?.boundsUncertain && telemetry.maxRms < LOW_ENERGY_RMS_CEILING;
   const allowNoLocalSpeechDrop =
     options.allowNoLocalSpeechDrop !== false && !telemetry?.boundsUncertain;
 
@@ -493,8 +494,9 @@ function evaluateMeetingTranscript(rawText, options = {}) {
     const dictSet = options.dictionarySet || normalizeDictionarySet(options.dictionaryTerms);
     const tokens = normalized.split(" ").filter(Boolean);
     const allKnown =
-      tokens.length > 0 &&
-      tokens.every((token) => UNIVERSAL_LATIN_TOKENS.has(token) || dictSet.has(token));
+      dictSet.has(normalized) ||
+      (tokens.length > 0 &&
+        tokens.every((token) => UNIVERSAL_LATIN_TOKENS.has(token) || dictSet.has(token)));
     if (!allKnown) {
       return { action: "drop", text: "", reason: "non_latin_low_evidence_latin" };
     }

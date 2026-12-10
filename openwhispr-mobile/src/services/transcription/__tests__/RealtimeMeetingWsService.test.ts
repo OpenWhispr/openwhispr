@@ -2870,4 +2870,386 @@ describe('startRealtimeMeetingWs — Gemini Live 3.5 gateway & automatic fallbac
       delete apiWithGet.get;
     }
   });
+
+  it('does not promote geminiInterimText on mid-meeting cutovers or retracted interims, and waits on uncommitted speech during Stop drain (R4-H1)', async () => {
+    const apiWithGet = api as unknown as { get?: jest.Mock; post: jest.Mock };
+    apiWithGet.get = jest.fn().mockResolvedValue({
+      providers: [{ id: 'gemini', model: 'gemini-3.5-transcribe-live' }],
+    });
+    apiWithGet.post.mockResolvedValue({
+      gatewayUrl: 'wss://gateway.openwhispr.test/v1/gemini/live',
+      token: 'gw_tok_r4h1',
+      model: 'gemini-3.5-transcribe-live',
+    });
+
+    const partials: string[] = [];
+    try {
+      const startPromise = startRealtimeMeetingWs(
+        { sampleRate: 24000 },
+        { onPartial: (text) => partials.push(text) },
+        { wsFactory },
+      );
+      await flushMicro();
+      const leg1 = lastLeg();
+      leg1.open();
+      leg1.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+      const session = await startPromise;
+
+      // 1. Mid-meeting cutover: interim arrives on new upstream socket while retiring socket emits generationComplete.
+      leg1.onmessage?.({
+        data: JSON.stringify({
+          serverContent: {
+            interimInputTranscription: { text: 'Ship on Friday' },
+          },
+        }),
+      });
+      leg1.onmessage?.({
+        data: JSON.stringify({
+          serverContent: { generationComplete: true },
+        }),
+      });
+      expect(session.utterances()).toEqual([]);
+
+      // Real final arrives: must emit once (never double-emitting the earlier interim).
+      leg1.onmessage?.({
+        data: JSON.stringify({
+          serverContent: {
+            inputTranscription: {
+              text: 'Ship on Friday morning.',
+              speechStartOffsetMs: 0,
+              speechEndOffsetMs: 400,
+            },
+          },
+        }),
+      });
+      leg1.onmessage?.({
+        data: JSON.stringify({
+          serverContent: {
+            inputTranscription: {
+              text: 'Confirmed second turn.',
+              speechStartOffsetMs: 400,
+              speechEndOffsetMs: 800,
+            },
+          },
+        }),
+      });
+      expect(session.utterances().map((u) => u.text)).toEqual([
+        'Ship on Friday morning.',
+        'Confirmed second turn.',
+      ]);
+
+      // 2. Speculative filler retracted back to confirmed multi-segment prefix clears geminiInterimText and partial.
+      leg1.onmessage?.({
+        data: JSON.stringify({
+          serverContent: {
+            interimInputTranscription: {
+              text: 'Ship on Friday morning. Confirmed second turn. uh',
+            },
+          },
+        }),
+      });
+      expect(partials[partials.length - 1]).toBe('uh');
+      leg1.onmessage?.({
+        data: JSON.stringify({
+          serverContent: {
+            interimInputTranscription: { text: 'Ship on Friday morning. Confirmed second turn.' },
+          },
+        }),
+      });
+      expect(partials[partials.length - 1]).toBe('');
+
+      // Stopping now must NOT promote the retracted 'uh'.
+      await session.stop();
+      expect(session.utterances().map((u) => u.text)).toEqual([
+        'Ship on Friday morning.',
+        'Confirmed second turn.',
+      ]);
+
+      // 3. During Stop drain with substantial uncommitted speech (>500 ms >= 0.005 RMS), an intermediate
+      //    generationComplete must NOT promote geminiInterimText or close the socket prematurely.
+      const start2 = startRealtimeMeetingWs({ sampleRate: 24000 }, {}, { wsFactory });
+      await flushMicro();
+      const leg2 = lastLeg();
+      leg2.open();
+      leg2.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+      const session2 = await start2;
+
+      const oneSecSpeech = Buffer.alloc(48000);
+      for (let i = 0; i < 24000; i++) oneSecSpeech.writeInt16LE(1500, i * 2);
+      emitFrame([...oneSecSpeech]);
+      emitFrame([...oneSecSpeech]);
+      await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+
+      leg2.onmessage?.({
+        data: JSON.stringify({
+          serverContent: {
+            inputTranscription: {
+              text: 'First turn.',
+              speechStartOffsetMs: 0,
+              speechEndOffsetMs: 500,
+            },
+          },
+        }),
+      });
+      leg2.onmessage?.({
+        data: JSON.stringify({
+          serverContent: {
+            interimInputTranscription: { text: 'First turn. Draft second turn' },
+          },
+        }),
+      });
+
+      const progress2 = track(session2.stop());
+      await flushMicro();
+      // Retiring cutover generationComplete arrives before the real second turn final.
+      leg2.onmessage?.({
+        data: JSON.stringify({
+          serverContent: { generationComplete: true },
+        }),
+      });
+      await flushMicro();
+      expect(progress2.done()).toBe(false);
+      expect(leg2.closed).toBe(false);
+      expect(session2.utterances().map((u) => u.text)).toEqual(['First turn.']);
+
+      // Real final + terminal generationComplete settles cleanly without duplicating the draft interim.
+      leg2.onmessage?.({
+        data: JSON.stringify({
+          serverContent: {
+            inputTranscription: {
+              text: 'Final second turn.',
+              speechStartOffsetMs: 600,
+              speechEndOffsetMs: 1950,
+            },
+            generationComplete: true,
+          },
+        }),
+      });
+      await flushMicro();
+      expect(progress2.done()).toBe(true);
+      expect(leg2.closed).toBe(true);
+      expect(session2.utterances().map((u) => u.text)).toEqual([
+        'First turn.',
+        'Final second turn.',
+      ]);
+    } finally {
+      delete apiWithGet.get;
+    }
+  });
+
+  it('computes gatewaySpeech over the exact merged WS payload RMS rather than per-chunk max (R4-M2)', async () => {
+    const apiWithGet = api as unknown as { get?: jest.Mock; post: jest.Mock };
+    apiWithGet.get = jest.fn().mockResolvedValue({
+      providers: [{ id: 'gemini', model: 'gemini-3.5-transcribe-live' }],
+    });
+    apiWithGet.post.mockResolvedValue({
+      gatewayUrl: 'wss://gateway.openwhispr.test/v1/gemini/live',
+      token: 'gw_tok_r4m2',
+      model: 'gemini-3.5-transcribe-live',
+    });
+
+    try {
+      const start1 = startRealtimeMeetingWs({ sampleRate: 24000 }, {}, { wsFactory });
+      await flushMicro();
+      const leg1 = lastLeg();
+      leg1.open();
+      leg1.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+      const session1 = await start1;
+
+      // 500 ms real speech (~0.0458 RMS)
+      const speech500ms = Buffer.alloc(24000);
+      for (let i = 0; i < 12000; i++) speech500ms.writeInt16LE(1500, i * 2);
+      emitFrame([...speech500ms]);
+      await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+
+      leg1.onmessage?.({
+        data: JSON.stringify({
+          serverContent: {
+            inputTranscription: {
+              text: 'Initial speech.',
+              speechStartOffsetMs: 0,
+              speechEndOffsetMs: 500,
+            },
+          },
+        }),
+      });
+
+      // Two 450 ms payloads (900 ms > 500 ms grace), each containing one 20 ms click (~0.0107 RMS)
+      // plus 430 ms silence so the merged WS payload RMS is ~0.00225 (< 0.005 gateway threshold).
+      const click20ms = Buffer.alloc(960);
+      for (let i = 0; i < 480; i++) click20ms.writeInt16LE(350, i * 2);
+      const quiet430ms = Buffer.alloc(20640);
+      for (let p = 0; p < 2; p++) {
+        emitFrame([...click20ms]);
+        emitFrame([...quiet430ms]);
+        await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+      }
+
+      const progress1 = track(session1.stop());
+      await flushMicro();
+      leg1.onmessage?.({
+        data: JSON.stringify({ serverContent: { generationComplete: true } }),
+      });
+      await flushMicro();
+      expect(progress1.done()).toBe(true);
+      expect(leg1.closed).toBe(true);
+      expect(session1.droppedWindows()).toEqual([]);
+
+      // Contrast: a 900 ms tail whose merged payload RMS is >= 0.005 (~0.0061 RMS) MUST trip
+      // gatewaySpeech and wait past an early generationComplete.
+      const start2 = startRealtimeMeetingWs({ sampleRate: 24000 }, {}, { wsFactory });
+      await flushMicro();
+      const leg2 = lastLeg();
+      leg2.open();
+      leg2.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+      const session2 = await start2;
+
+      emitFrame([...speech500ms]);
+      await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+      leg2.onmessage?.({
+        data: JSON.stringify({
+          serverContent: {
+            inputTranscription: {
+              text: 'Initial speech.',
+              speechStartOffsetMs: 0,
+              speechEndOffsetMs: 500,
+            },
+          },
+        }),
+      });
+
+      const steadySpeech450ms = Buffer.alloc(21600);
+      for (let i = 0; i < 10800; i++) steadySpeech450ms.writeInt16LE(200, i * 2);
+      for (let p = 0; p < 2; p++) {
+        emitFrame([...steadySpeech450ms]);
+        await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+      }
+
+      const progress2 = track(session2.stop());
+      await flushMicro();
+      leg2.onmessage?.({
+        data: JSON.stringify({ serverContent: { generationComplete: true } }),
+      });
+      await flushMicro();
+      expect(progress2.done()).toBe(false);
+      expect(leg2.closed).toBe(false);
+
+      leg2.onmessage?.({
+        data: JSON.stringify({
+          serverContent: {
+            inputTranscription: {
+              text: 'Tail speech.',
+              speechStartOffsetMs: 550,
+              speechEndOffsetMs: 1350,
+            },
+            generationComplete: true,
+          },
+        }),
+      });
+      await flushMicro();
+      expect(progress2.done()).toBe(true);
+      expect(leg2.closed).toBe(true);
+      expect(session2.droppedWindows()).toEqual([]);
+    } finally {
+      delete apiWithGet.get;
+    }
+  });
+
+  it('does not schedule a dangling retry timer when stop() interrupts an in-flight connectLeg() or fallback fetch (R4-M3)', async () => {
+    const apiWithGet = api as unknown as { get?: jest.Mock; post: jest.Mock };
+    apiWithGet.get = jest.fn().mockResolvedValue({
+      providers: [{ id: 'gemini', model: 'gemini-3.5-transcribe-live' }],
+    });
+    apiWithGet.post.mockResolvedValue({
+      gatewayUrl: 'wss://gateway.openwhispr.test/v1/gemini/live',
+      token: 'gw_tok_r4m3',
+      model: 'gemini-3.5-transcribe-live',
+    });
+
+    const onReconnecting = jest.fn();
+    try {
+      // Case 1: stop() closes in-flight connectLeg() and socket emits onclose (1006).
+      const session1 = await startRealtimeMeetingWs(
+        { recordingUri: 'file:///docs/m-r4m3-1.wav' },
+        { onReconnecting },
+        { wsFactory },
+      );
+      await flushMicro();
+      expect(FakeWebSocket.instances).toHaveLength(1);
+      expect(apiWithGet.post).toHaveBeenCalledTimes(1);
+
+      const leg1 = lastLeg();
+      await session1.stop();
+      leg1.serverClose(1006);
+      await flushMicro();
+
+      expect(jest.getTimerCount()).toBe(0);
+      expect(onReconnecting).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(60_000);
+      await flushMicro();
+      expect(apiWithGet.post).toHaveBeenCalledTimes(1);
+      expect(FakeWebSocket.instances).toHaveLength(1);
+
+      // Case 2: stop() during connectLeg() when onclose never fires and connect timeout rejects.
+      const session2 = await startRealtimeMeetingWs(
+        { recordingUri: 'file:///docs/m-r4m3-2.wav' },
+        { onReconnecting },
+        { wsFactory },
+      );
+      await flushMicro();
+      expect(FakeWebSocket.instances).toHaveLength(2);
+      expect(apiWithGet.post).toHaveBeenCalledTimes(2);
+
+      await session2.stop();
+      await jest.advanceTimersByTimeAsync(CONNECT_TIMEOUT_MS + 1);
+      await flushMicro();
+
+      expect(jest.getTimerCount()).toBe(0);
+      expect(onReconnecting).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(60_000);
+      await flushMicro();
+      expect(apiWithGet.post).toHaveBeenCalledTimes(2);
+      expect(FakeWebSocket.instances).toHaveLength(2);
+
+      // Case 3: stop() during in-flight OpenAI fallback token fetch inside openLeg().
+      let resolveFallbackToken!: (val: unknown) => void;
+      apiWithGet.post.mockImplementation((path: string) => {
+        if (path === '/api/gemini-live-token') {
+          return Promise.resolve({
+            gatewayUrl: 'wss://gateway.openwhispr.test/v1/gemini/live',
+            token: 'gw_tok_r4m3_fb',
+            model: 'gemini-3.5-transcribe-live',
+          });
+        }
+        return new Promise((resolve) => {
+          resolveFallbackToken = resolve;
+        });
+      });
+
+      const session3 = await startRealtimeMeetingWs(
+        { recordingUri: 'file:///docs/m-r4m3-3.wav' },
+        { onReconnecting },
+        { wsFactory },
+      );
+      await flushMicro();
+      const leg3 = lastLeg();
+      // Gemini leg fails before open -> openLeg starts fetchOpenAiCredentials().
+      leg3.serverClose(1006);
+      await flushMicro();
+      const callsBeforeStop = apiWithGet.post.mock.calls.length;
+
+      await session3.stop();
+      resolveFallbackToken({ clientSecret: 'ek_late_fallback', model: 'gpt-4o-mini-transcribe' });
+      await flushMicro();
+
+      expect(jest.getTimerCount()).toBe(0);
+      expect(onReconnecting).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(60_000);
+      await flushMicro();
+      expect(apiWithGet.post).toHaveBeenCalledTimes(callsBeforeStop);
+      expect(FakeWebSocket.instances).toHaveLength(3);
+    } finally {
+      delete apiWithGet.get;
+    }
+  });
 });

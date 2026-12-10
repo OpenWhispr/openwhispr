@@ -840,9 +840,11 @@ export default function NoteEditor({
     const enriched = completedDiarization.segments;
     if (enriched.length === 0) return;
     const serialized = serializeTranscriptSegments(enriched);
-    trackSelfPersistedTranscript(serialized);
-    setDiarizedSegments(enriched);
     const storedNote = getNoteFromStore(note.id) ?? note;
+    if (serialized !== (getNoteFromStore(note.id)?.transcript ?? note.transcript)) {
+      trackSelfPersistedTranscript(serialized);
+    }
+    setDiarizedSegments(enriched);
     updateNoteInStore({ ...storedNote, transcript: serialized });
     // Diarization moves a live speaker's name to the voice it matched, whose id
     // can differ from the one the name was given to.
@@ -961,10 +963,9 @@ export default function NoteEditor({
       // Never queue an unconfirmed suggestion name (or unmapped cluster) into Summary Sync.
       const canQueueTargetRename = target.isMapped && !target.isSuggested;
       const trimmedRawNext = canQueueTargetRename ? target.displayName.trim() : "";
-      const resolvedTarget =
-        trimmedRawNext && trimmedPrev.toLowerCase() !== trimmedRawNext.toLowerCase()
-          ? resolveSummaryTargetIdentity(trimmedRawNext, email)
-          : null;
+      const resolvedTarget = trimmedRawNext
+        ? resolveSummaryTargetIdentity(trimmedRawNext, email)
+        : null;
       const trimmedNext = resolvedTarget?.label.trim() ?? "";
 
       setSummaryRenameState((prev) => {
@@ -980,7 +981,7 @@ export default function NoteEditor({
           sourceSpeakerKeys,
           targetSpeakerKey,
           canRecordRename ? trimmedPrev : undefined,
-          canRecordRename ? trimmedNext : undefined,
+          canQueueTargetRename ? trimmedNext : undefined,
           canRecordRename ? resolvedTarget?.email : undefined
         );
         if (nextRenames === base && prev.noteId === note.id) return prev;
@@ -1031,23 +1032,38 @@ export default function NoteEditor({
   );
 
   const persistDisplaySegments = useCallback(
-    async (nextSegments: TranscriptSegment[], updateOverlay = true) => {
+    async (nextSegments: TranscriptSegment[], updateOverlay = true): Promise<boolean> => {
+      const previousDiarized = diarizedSegments;
       if (updateOverlay) {
         setDiarizedSegments(nextSegments);
       }
       const serialized = serializeTranscriptSegments(nextSegments);
       trackSelfPersistedTranscript(serialized);
-      const result = await window.electronAPI?.updateNote(note.id, {
-        transcript: serialized,
-      });
-      if (result?.success === false) {
+      try {
+        const result = await window.electronAPI?.updateNote(note.id, {
+          transcript: serialized,
+        });
+        if (result?.success === false) {
+          selfPersistedTranscriptsRef.current.delete(serialized);
+          if (updateOverlay && prevNoteIdRef.current === note.id) {
+            setDiarizedSegments((current) =>
+              current === nextSegments ? previousDiarized : current
+            );
+          }
+          return false;
+        }
+        const storedNote = getNoteFromStore(note.id) ?? note;
+        updateNoteInStore(result?.note ?? { ...storedNote, transcript: serialized });
+        return true;
+      } catch {
         selfPersistedTranscriptsRef.current.delete(serialized);
-        return;
+        if (updateOverlay && prevNoteIdRef.current === note.id) {
+          setDiarizedSegments((current) => (current === nextSegments ? previousDiarized : current));
+        }
+        return false;
       }
-      const storedNote = getNoteFromStore(note.id) ?? note;
-      updateNoteInStore(result?.note ?? { ...storedNote, transcript: serialized });
     },
-    [note, trackSelfPersistedTranscript]
+    [diarizedSegments, note, trackSelfPersistedTranscript]
   );
 
   const handleMapSpeaker = useCallback(
@@ -1334,14 +1350,20 @@ export default function NoteEditor({
       await assignSegmentsSpeaker(targetIds, displayName, email, profileId, {
         recordSummaryRename: false,
       });
+      const sourceSpeakerKeys = [
+        ...entry.speakerIds.filter((id) => Boolean(id) && !isSyntheticSpeakerId(id)),
+        ...(!isSyntheticSpeakerId(entry.speakerId) ? [entry.speakerId] : []),
+        entry.key,
+      ];
       const canonicalSpeakerKey =
         entry.speakerIds.find((id) => !isSyntheticSpeakerId(id)) ??
         (!isSyntheticSpeakerId(entry.speakerId) ? entry.speakerId : entry.key);
-      recordSummarySpeakerRename(
+      recordSummarySpeakerMerge(
+        sourceSpeakerKeys,
+        canonicalSpeakerKey,
         entry.summaryLabel,
-        resolvedDisplayName,
-        email,
-        canonicalSpeakerKey
+        { displayName: resolvedDisplayName, isMapped: true, isSuggested: false },
+        email
       );
     },
     [
@@ -1349,7 +1371,7 @@ export default function NoteEditor({
       displaySegments,
       handleMapSpeaker,
       isLiveTranscript,
-      recordSummarySpeakerRename,
+      recordSummarySpeakerMerge,
       recordedByUser,
       t,
       user,
@@ -1370,6 +1392,8 @@ export default function NoteEditor({
         return clusterSegments.length > 0 && clusterSegments.every((s) => targetIds.has(s.id));
       });
 
+      const preserveSuggestion =
+        !target.isMapped && Boolean(target.isSuggested && target.suggestedName);
       const nextSegments = displaySegments.map((segment) => {
         if (!targetIds.has(segment.id)) return segment;
         if (target.isMapped && target.displayName) {
@@ -1387,11 +1411,11 @@ export default function NoteEditor({
           speakerName: undefined,
           speakerNameFromUser: false,
           speakerIsPlaceholder: false,
-          suggestedName: undefined,
-          suggestedProfileId: undefined,
+          suggestedName: preserveSuggestion ? target.suggestedName : undefined,
+          suggestedProfileId: preserveSuggestion ? target.suggestedProfileId : undefined,
           speakerLocked: false,
           speakerLockSource: undefined,
-          speakerStatus: "confirmed" as const,
+          speakerStatus: preserveSuggestion ? ("suggested" as const) : ("confirmed" as const),
         };
       });
 
@@ -1415,7 +1439,11 @@ export default function NoteEditor({
         });
       }
 
-      await persistDisplaySegments(nextSegments);
+      const persisted = await persistDisplaySegments(nextSegments);
+      if (!persisted) {
+        refreshSpeakerMappings();
+        return;
+      }
       for (const sourceId of fullySelectedSourceIds) {
         await window.electronAPI?.mergeNoteSpeakers?.(
           note.id,
@@ -1477,11 +1505,7 @@ export default function NoteEditor({
       const previousLabel = resolveCurrentClusterLabel(sourceSpeakerId, displaySegments);
       const hasOtherRecorders = displaySegments.some((segment) => segment.recorderName);
       const scopeTargetSelf = target.speakerId === "you" && hasOtherRecorders;
-      const nextSegments = mergeSpeakerSegments(displaySegments, sourceSpeakerId, {
-        speakerId: target.speakerId,
-        displayName: target.displayName,
-        isMapped: target.isMapped,
-      });
+      const nextSegments = mergeSpeakerSegments(displaySegments, sourceSpeakerId, target);
 
       const targetProfile =
         target.isMapped && !scopeTargetSelf
@@ -1499,7 +1523,11 @@ export default function NoteEditor({
         return next;
       });
 
-      await persistDisplaySegments(nextSegments);
+      const persisted = await persistDisplaySegments(nextSegments);
+      if (!persisted) {
+        refreshSpeakerMappings();
+        return;
+      }
       await window.electronAPI?.mergeNoteSpeakers?.(
         note.id,
         sourceSpeakerId,

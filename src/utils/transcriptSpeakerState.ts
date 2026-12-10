@@ -130,6 +130,7 @@ const mergeSpeakerFields = (
   const split = existing.speaker ? splitLiveSpeakers?.[existing.speaker] : undefined;
   if (
     split &&
+    incoming.speaker != null &&
     incoming.speaker !== split.speaker &&
     existing.speakerName === split.name &&
     isTranscriptSpeakerLocked(existing)

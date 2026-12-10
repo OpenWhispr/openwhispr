@@ -677,3 +677,43 @@ test("capSpeakerClustersByVoice skips centroid blending for low-similarity force
   const norm = Math.sqrt(blended.reduce((sum, v) => sum + v * v, 0));
   assert.ok(Math.abs(norm - 1) < 1e-6);
 });
+
+test("R2-M6: mergeWithTranscript preserves already-locked segments beyond nearest-speaker cap and before t=0", () => {
+  const manager = new DiarizationManager();
+  const merged = manager.mergeWithTranscript(
+    [
+      {
+        source: "system",
+        timestamp: -3,
+        endTimestamp: -1,
+        text: "locked pre-toggle segment",
+        speaker: "speaker_0",
+        speakerName: "Alice",
+        speakerStatus: "locked",
+        speakerLocked: true,
+        speakerLockSource: "user",
+      },
+      {
+        source: "system",
+        timestamp: 50,
+        text: "locked far-gap segment",
+        speaker: "speaker_1",
+        speakerName: "Bob",
+        speakerStatus: "locked",
+        speakerLocked: true,
+        speakerLockSource: "user",
+      },
+    ],
+    [{ start: 0, end: 5, speaker: "speaker_0" }]
+  );
+
+  assert.equal(merged[0].speaker, "speaker_0");
+  assert.equal(merged[0].speakerName, "Alice");
+  assert.equal(merged[0].speakerStatus, "locked");
+  assert.equal(merged[0].speakerLocked, true);
+
+  assert.equal(merged[1].speaker, "speaker_1");
+  assert.equal(merged[1].speakerName, "Bob");
+  assert.equal(merged[1].speakerStatus, "locked");
+  assert.equal(merged[1].speakerLocked, true);
+});

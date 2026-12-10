@@ -1696,7 +1696,7 @@ test("M2: meeting mic uses 0.008 RMS reopen threshold while dictation uses 0.012
   assert.equal(dictation._turnEnded, true, "dictation should stay closed at 0.0095 RMS");
 });
 
-test("L12: connect 1011 retry updates currentModel and preserves targetLanguage/omitLanguage; rotation updates gatewayUrl and websocketUrl", async () => {
+test("L12 & R1-M5: connect 1011 retry and rotation clear stale targetLanguage/omitLanguage/gateway fields and abort on disconnect", async () => {
   const retryClient = new GeminiLiveStreaming();
   const openCalls = [];
   retryClient._openSocket = async (opts) => {
@@ -1709,13 +1709,14 @@ test("L12: connect 1011 retry updates currentModel and preserves targetLanguage/
     }
   };
 
+  // Object refresh without targetLanguage/omitLanguage clears stale values from initial options.
   await retryClient.connect({
     mode: "openwhispr",
     token: "tok_1234567890123456",
     gatewayUrl: "wss://old.openwhispr.com/v1/gemini/live",
     resolvedModel: "gemini-3.5-transcribe-live",
     targetLanguage: "es",
-    omitLanguage: false,
+    omitLanguage: true,
     refreshToken: async () => ({
       token: "tok_refreshed_123456",
       gatewayUrl: "wss://new.openwhispr.com/v1/gemini/live",
@@ -1727,9 +1728,41 @@ test("L12: connect 1011 retry updates currentModel and preserves targetLanguage/
   assert.equal(retryClient.currentModel, "MAI-Transcribe-2-Streaming");
   assert.equal(openCalls[1].gatewayUrl, "wss://new.openwhispr.com/v1/gemini/live");
   assert.equal(openCalls[1].websocketUrl, "wss://new.openwhispr.com/v1/gemini/live");
-  assert.equal(openCalls[1].targetLanguage, "es");
-  assert.equal(openCalls[1].omitLanguage, false);
+  assert.equal(openCalls[1].targetLanguage, undefined);
+  assert.equal(openCalls[1].omitLanguage, undefined);
 
+  // String-token fallback clears gatewayUrl, websocketUrl, resolvedModel, expectCleanup, targetLanguage, omitLanguage.
+  const stringFallbackClient = new GeminiLiveStreaming();
+  const stringOpenCalls = [];
+  stringFallbackClient._openSocket = async (opts) => {
+    stringOpenCalls.push(opts);
+    if (stringOpenCalls.length === 1) {
+      throw Object.assign(new Error("transient"), { code: "AUTH_EXPIRED" });
+    }
+  };
+  await stringFallbackClient.connect({
+    mode: "openwhispr",
+    token: "tok_1234567890123456",
+    gatewayUrl: "wss://old.openwhispr.com/v1/gemini/live",
+    websocketUrl: "wss://old.openwhispr.com/v1/gemini/live",
+    resolvedModel: "MAI-Transcribe-2-Streaming",
+    expectCleanup: true,
+    targetLanguage: "es",
+    omitLanguage: true,
+    refreshToken: async () => "auth_tokens/direct_ephemeral_token",
+  });
+  assert.equal(stringOpenCalls.length, 2);
+  assert.equal(stringOpenCalls[1].token, "auth_tokens/direct_ephemeral_token");
+  assert.equal(stringOpenCalls[1].gatewayUrl, undefined);
+  assert.equal(stringOpenCalls[1].websocketUrl, undefined);
+  assert.equal(stringOpenCalls[1].resolvedModel, undefined);
+  assert.equal(stringOpenCalls[1].expectCleanup, false);
+  assert.equal(stringOpenCalls[1].targetLanguage, undefined);
+  assert.equal(stringOpenCalls[1].omitLanguage, undefined);
+  assert.equal(stringFallbackClient._isGatewaySession, false);
+  assert.equal(stringFallbackClient._expectGatewayCleanup, false);
+
+  // Rotation applies explicit targetLanguage/omitLanguage and clears stale ones when omitted.
   const rotateClient = new GeminiLiveStreaming();
   const connectCalls = [];
   rotateClient.connect = async (opts) => {
@@ -1757,4 +1790,44 @@ test("L12: connect 1011 retry updates currentModel and preserves targetLanguage/
   assert.equal(connectCalls[0].resolvedModel, "MAI-Transcribe-2-Streaming");
   assert.equal(connectCalls[0].targetLanguage, "fr");
   assert.equal(connectCalls[0].omitLanguage, true);
+
+  rotateClient._connectOptions = {
+    ...rotateClient._connectOptions,
+    targetLanguage: "fr",
+    omitLanguage: true,
+    refreshToken: async () => ({
+      token: "tok_rot_2_1234567890",
+      gatewayUrl: "wss://rotated2.openwhispr.com/v1/gemini/live",
+      model: "MAI-Transcribe-2-Streaming",
+    }),
+  };
+  await rotateClient._rotateBeforeSessionCap();
+  assert.equal(connectCalls.length, 2);
+  assert.equal(connectCalls[1].targetLanguage, undefined);
+  assert.equal(connectCalls[1].omitLanguage, undefined);
+
+  // Disconnect while refreshToken() is pending during 1011 retry aborts without opening an orphan socket.
+  const cancelledClient = new GeminiLiveStreaming();
+  let cancelledOpenCount = 0;
+  let resolveRefresh;
+  cancelledClient._openSocket = async () => {
+    cancelledOpenCount += 1;
+    if (cancelledOpenCount === 1) {
+      throw Object.assign(new Error("transient"), { code: "TRANSIENT_CLOSE" });
+    }
+  };
+  const pendingConnect = cancelledClient.connect({
+    mode: "openwhispr",
+    token: "tok_1234567890123456",
+    refreshToken: () =>
+      new Promise((resolve) => {
+        resolveRefresh = resolve;
+      }),
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  await cancelledClient.disconnect({ commit: false });
+  resolveRefresh({ token: "tok_late_123456789012" });
+  await assert.rejects(pendingConnect, /Realtime connection cancelled/);
+  assert.equal(cancelledOpenCount, 1, "must not open a second socket after disconnect");
+  assert.equal(cancelledClient.bufferingAudio, false);
 });

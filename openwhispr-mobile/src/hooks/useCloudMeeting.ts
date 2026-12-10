@@ -262,7 +262,7 @@ export function useCloudMeeting({
       {
         language,
         recordingUri,
-        ...(keyterms && keyterms.length > 0 ? { keyterms } : {}),
+        ...(dictionaryTerms !== undefined ? { keyterms: dictionaryTerms } : {}),
       },
       {
         onPartial: (text) => {

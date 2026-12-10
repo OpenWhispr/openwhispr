@@ -295,6 +295,28 @@ describe('backfillDroppedAudio', () => {
       },
     ]);
   });
+
+  it('falls back to raw text when structured segments contain only blank strings (R4-L6)', async () => {
+    const deps = makeDeps();
+    deps.transcribeSegments = jest.fn(async () => ({
+      text: 'Recovered fallback text.',
+      segments: [
+        { text: '', t0: 0, t1: 100 },
+        { text: '   ', t0: 100, t1: 200 },
+      ],
+    }));
+
+    const result = await backfillDroppedAudio(RECORDING, [{ startMs: 0, endMs: 10_000 }], deps);
+    expect(result.segments).toEqual([
+      {
+        text: 'Recovered fallback text.',
+        startMs: 0,
+        endMs: 10_000,
+        speakerLabel: null,
+        sortOrder: 0,
+      },
+    ]);
+  });
 });
 
 describe('mergeTranscript', () => {
@@ -469,5 +491,27 @@ describe('cloud transcription of a recording', () => {
       ],
     });
     await expect(transcribeRecordingToSegments(RECORDING, undefined)).resolves.toEqual([]);
+  });
+
+  it('falls back to raw text when whole-recording segments contain only blank strings (R4-L6)', async () => {
+    mockTranscribe.mockResolvedValue({
+      text: 'Whole recording fallback.',
+      duration: 5,
+      provider: 'cloud',
+      segments: [
+        { text: '', t0: 0, t1: 100 },
+        { text: '  \t ', t0: 100, t1: 200 },
+      ],
+    });
+    mockGetInfo.mockResolvedValue({ exists: true, size: 44 + 32 * 5000 });
+    await expect(transcribeRecordingToSegments(RECORDING, undefined)).resolves.toEqual([
+      {
+        text: 'Whole recording fallback.',
+        startMs: 0,
+        endMs: 5000,
+        speakerLabel: null,
+        sortOrder: 0,
+      },
+    ]);
   });
 });

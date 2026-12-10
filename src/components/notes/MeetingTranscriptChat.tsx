@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Check, GitFork, Loader2, MicOff, Sparkles, Users, X } from "../icons";
@@ -238,6 +238,7 @@ function SpeakerLabel({
   onRenameRosterEntry,
   onAssignSegment,
   onMergeSpeakers,
+  onMergeRosterEntry,
   onConfirm,
   onDismiss,
   t,
@@ -279,6 +280,7 @@ function SpeakerLabel({
     profileId?: number
   ) => void;
   onMergeSpeakers?: (sourceSpeakerId: string, target: SpeakerMergeTarget) => void;
+  onMergeRosterEntry?: (entry: MeetingSpeakerRosterEntry, target: SpeakerMergeTarget) => void;
   onConfirm?: (speakerId: string, name: string, profileId: number, recorderName?: string) => void;
   onDismiss?: (speakerId: string) => void;
   t: (key: string, opts?: Record<string, unknown>) => string;
@@ -302,13 +304,27 @@ function SpeakerLabel({
 
   const hasSuggestion = !!segment.suggestedName && !resolvedName;
 
+  const canMerge = Boolean(
+    onMergeSpeakers || (onMergeRosterEntry && rosterEntry && rosterEntry.speakerIds.length > 1)
+  );
   const mergeTargets: SpeakerMergeTarget[] =
-    !isRecording && onMergeSpeakers && rosterEntries
+    !isRecording && canMerge && rosterEntries
       ? getSpeakerMergeTargets(rosterEntries, speakerId, segment.source, {
           sourceKey: rosterEntry?.key,
           isSelfSpeaker: isOriginallyYou || rosterEntry?.isSelf,
         })
       : [];
+
+  const handleMergeWith = canMerge
+    ? (target: SpeakerMergeTarget) => {
+        if (onMergeRosterEntry && rosterEntry && rosterEntry.speakerIds.length > 1) {
+          onMergeRosterEntry(rosterEntry, target);
+        } else {
+          onMergeSpeakers?.(speakerId, target);
+        }
+        handleOpenChange(false);
+      }
+    : undefined;
 
   const scopeControl =
     !isRecording && onAssignSegment && clusterTurnCount > 1
@@ -387,14 +403,7 @@ function SpeakerLabel({
               }}
               scopeControl={scopeControl}
               mergeTargets={mergeTargets}
-              onMergeWith={
-                onMergeSpeakers
-                  ? (target) => {
-                      onMergeSpeakers(speakerId, target);
-                      handleOpenChange(false);
-                    }
-                  : undefined
-              }
+              onMergeWith={handleMergeWith}
               onRequestSplit={
                 canSplit && onOpenSplit
                   ? () => {
@@ -476,14 +485,7 @@ function SpeakerLabel({
           speakerContext={speakerContext}
           scopeControl={scopeControl}
           mergeTargets={mergeTargets}
-          onMergeWith={
-            onMergeSpeakers
-              ? (target) => {
-                  onMergeSpeakers(speakerId, target);
-                  handleOpenChange(false);
-                }
-              : undefined
-          }
+          onMergeWith={handleMergeWith}
           onRequestSplit={
             canSplit && onOpenSplit
               ? () => {
@@ -631,6 +633,7 @@ interface SegmentRowProps {
     profileId?: number
   ) => void;
   onMergeSpeakers?: (sourceSpeakerId: string, target: SpeakerMergeTarget) => void;
+  onMergeRosterEntry?: (entry: MeetingSpeakerRosterEntry, target: SpeakerMergeTarget) => void;
   onSplitSegment?: (
     segmentId: string,
     splitIndex: number,
@@ -683,6 +686,7 @@ const SegmentRow = memo(function SegmentRow({
   onRenameRosterEntry,
   onAssignSegment,
   onMergeSpeakers,
+  onMergeRosterEntry,
   onSplitSegment,
   onConfirmSuggestion,
   onDismissSuggestion,
@@ -693,7 +697,6 @@ const SegmentRow = memo(function SegmentRow({
   const [splitOpen, setSplitOpen] = useState(false);
   const [speakerMenuOpen, setSpeakerMenuOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
-  const keepLabelVisible = splitOpen || speakerMenuOpen || contactOpen;
   const hasSpeaker = !!segment.speaker;
   const isOriginallyYou = segment.speaker === "you";
   const isSystemSpeaker = hasSpeaker && !selfSide;
@@ -726,8 +729,24 @@ const SegmentRow = memo(function SegmentRow({
     !isYouSpeakerName(matchedProfile.display_name, t("notes.speaker.you")) &&
     !!onAttachSpeakerEmail;
 
+  const isSplitOpen = canSplit && splitOpen;
+  const isContactOpen = canAddContact && contactOpen;
+  const keepLabelVisible = isSplitOpen || speakerMenuOpen || isContactOpen;
+
+  useEffect(() => {
+    if (!canSplit && splitOpen) {
+      setSplitOpen(false);
+    }
+  }, [canSplit, splitOpen]);
+
+  useEffect(() => {
+    if (!canAddContact && contactOpen) {
+      setContactOpen(false);
+    }
+  }, [canAddContact, contactOpen]);
+
   const splitTrigger = canSplit && (
-    <Popover open={splitOpen} onOpenChange={setSplitOpen}>
+    <Popover open={isSplitOpen} onOpenChange={setSplitOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -795,6 +814,7 @@ const SegmentRow = memo(function SegmentRow({
           onRenameRosterEntry={onRenameRosterEntry}
           onAssignSegment={onAssignSegment}
           onMergeSpeakers={hasSpeaker ? onMergeSpeakers : undefined}
+          onMergeRosterEntry={hasSpeaker ? onMergeRosterEntry : undefined}
           onConfirm={onConfirmSuggestion}
           onDismiss={onDismissSuggestion}
           t={t}
@@ -1283,6 +1303,7 @@ export function MeetingTranscriptChat({
                     onRenameRosterEntry={onRenameRosterEntry}
                     onAssignSegment={onAssignSegment}
                     onMergeSpeakers={onMergeSpeakers}
+                    onMergeRosterEntry={onMergeRosterEntry}
                     onSplitSegment={onSplitSegment}
                     onConfirmSuggestion={onConfirmSuggestion}
                     onDismissSuggestion={onDismissSuggestion}

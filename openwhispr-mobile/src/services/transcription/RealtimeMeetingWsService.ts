@@ -81,8 +81,9 @@ const SILENCE_GATE_PREROLL_MS = 300;
 const MAX_RETAINED_CONVERSATION_ITEMS = 3;
 
 interface PcmAudibility {
+  sampleCount: number;
+  sumSquares: number;
   audible: boolean;
-  gatewaySpeech: boolean;
 }
 
 function computePcmStats(pcmBuffer: Buffer): PcmAudibility & { rms: number; peak: number } {
@@ -90,10 +91,11 @@ function computePcmStats(pcmBuffer: Buffer): PcmAudibility & { rms: number; peak
   if (sampleCount === 0) {
     const nonZero = pcmBuffer.some((byte) => byte !== 0);
     return {
+      sampleCount: 0,
+      sumSquares: 0,
       rms: nonZero ? AUDIBLE_COMMIT_RMS_FLOOR : 0,
       peak: nonZero ? AUDIBLE_COMMIT_PEAK_FLOOR : 0,
       audible: nonZero,
-      gatewaySpeech: false,
     };
   }
   let sumSquares = 0;
@@ -105,10 +107,11 @@ function computePcmStats(pcmBuffer: Buffer): PcmAudibility & { rms: number; peak
   }
   const rms = Math.sqrt(sumSquares / sampleCount);
   return {
+    sampleCount,
+    sumSquares,
     rms,
     peak,
     audible: rms >= AUDIBLE_COMMIT_RMS_FLOOR || peak >= AUDIBLE_COMMIT_PEAK_FLOOR,
-    gatewaySpeech: rms >= MEETING_MIC_SILENCE_RMS_THRESHOLD,
   };
 }
 
@@ -561,7 +564,7 @@ export async function startRealtimeMeetingWs(
     speechStoppedAtBytes: number | null;
     // Client-side silence suppression state (hangover + 300 ms onset pre-roll).
     silentRunMs: number;
-    preRollChunks: Array<{ buf: Buffer; startMs: number }>;
+    preRollChunks: Array<{ buf: Buffer; startMs: number; sampleCount: number; sumSquares: number }>;
     preRollBytes: number;
     // Raw (un-namespaced) completed server item_ids on this leg for context pruning.
     completedRawItemIds: string[];
@@ -648,7 +651,7 @@ export async function startRealtimeMeetingWs(
     callbacks.onClose?.();
   };
 
-  // Per-frame audibility computed once at enqueue so flush() avoids rescanning PCM bytes.
+  // Per-frame audibility and energy sums computed once at enqueue so flush() avoids rescanning PCM bytes.
   const pendingChunkAudibility = new WeakMap<Buffer, PcmAudibility>();
 
   const enqueuePcm = (buf: Buffer): void => {
@@ -660,8 +663,9 @@ export async function startRealtimeMeetingWs(
       callbacks.onAudioActivity({ startMs, endMs, rms: stats.rms, peak: stats.peak });
     }
     pendingChunkAudibility.set(buf, {
+      sampleCount: stats.sampleCount,
+      sumSquares: stats.sumSquares,
       audible: stats.audible,
-      gatewaySpeech: stats.gatewaySpeech,
     });
     pcmRing.push(buf, startMs);
   };
@@ -685,12 +689,13 @@ export async function startRealtimeMeetingWs(
     const merged = Buffer.concat(chunks);
     const meta = legMeta.get(ws);
     let audible = false;
-    let gatewaySpeech = false;
+    let totalSamples = 0;
+    let totalSumSquares = 0;
     for (const chunk of chunks) {
       const stats = pendingChunkAudibility.get(chunk) ?? computePcmStats(chunk);
       if (stats.audible) audible = true;
-      if (stats.gatewaySpeech) gatewaySpeech = true;
-      if (audible && gatewaySpeech) break;
+      totalSamples += stats.sampleCount;
+      totalSumSquares += stats.sumSquares;
     }
     if (meta) {
       if (audible) {
@@ -703,7 +708,12 @@ export async function startRealtimeMeetingWs(
             : reducer.openSpeechItemIds(legItemPrefix(meta.legIndex)).length > 0;
         if (!hasOpenSpeech && meta.silentRunMs > SILENCE_GATE_HANGOVER_MS) {
           // Retain a short rolling pre-roll so the next word's onset is never clipped.
-          meta.preRollChunks.push({ buf: merged, startMs });
+          meta.preRollChunks.push({
+            buf: merged,
+            startMs,
+            sampleCount: totalSamples,
+            sumSquares: totalSumSquares,
+          });
           meta.preRollBytes += merged.length;
           while (meta.preRollBytes > preRollMaxBytes && meta.preRollChunks.length > 1) {
             const dropped = meta.preRollChunks.shift();
@@ -718,10 +728,18 @@ export async function startRealtimeMeetingWs(
     let payloadStartMs = startMs;
     if (meta && meta.preRollChunks.length > 0) {
       payloadStartMs = meta.preRollChunks[0].startMs;
+      for (const entry of meta.preRollChunks) {
+        totalSamples += entry.sampleCount;
+        totalSumSquares += entry.sumSquares;
+      }
       payload = Buffer.concat([...meta.preRollChunks.map((entry) => entry.buf), merged]);
       meta.preRollChunks = [];
       meta.preRollBytes = 0;
     }
+
+    const gatewaySpeech =
+      totalSamples > 0 &&
+      Math.sqrt(totalSumSquares / totalSamples) >= MEETING_MIC_SILENCE_RMS_THRESHOLD;
 
     try {
       if (meta) {
@@ -1057,6 +1075,12 @@ export async function startRealtimeMeetingWs(
           interim,
           namespaceItemId(meta.legIndex, `g${meta.geminiTurnSeq + 1}`),
         );
+      } else {
+        meta.geminiInterimText = '';
+        if (!meta.geminiTurnText) {
+          meta.geminiOpenTurn = false;
+          callbacks.onPartial?.('', '');
+        }
       }
     }
 
@@ -1096,30 +1120,35 @@ export async function startRealtimeMeetingWs(
     }
 
     if (sc.turnComplete || sc.generationComplete) {
-      const pendingFinal = meta.geminiTurnText.trim() || meta.geminiInterimText.trim();
-      if (pendingFinal) {
-        emitGeminiFinalTurn(ws, meta, pendingFinal);
-      } else {
-        meta.geminiOpenTurn = false;
-        meta.geminiInterimText = '';
+      if (meta.geminiTurnText.trim()) {
+        emitGeminiFinalTurn(ws, meta, meta.geminiTurnText);
+        callbacks.onPartial?.('', '');
       }
-      callbacks.onPartial?.('', '');
       const hasDrainForWs = Array.from(drains).some((drain) => drain.ws === ws);
-      if (meta.geminiStreamEndSent && hasDrainForWs) {
-        const uncommittedGraceBytes = Math.round(
-          (GEMINI_UNCOMMITTED_AUDIBLE_THRESHOLD_MS * sampleRate * 2) / 1000,
-        );
-        const hasSubstantialUncommittedAudible =
-          meta.gatewaySpeechThroughBytes > meta.committedThroughBytes + uncommittedGraceBytes;
-        // When substantial newer audible speech (>500 ms above the gateway's 0.005 RMS floor)
-        // is still uncommitted (e.g., an earlier turn or retiring cutover socket emitted
-        // generationComplete first), let the 5.5 s GEMINI_STOP_FLUSH_TIMEOUT_MS wait for the
-        // gateway's follow-up final + generationComplete; if it never arrives, timeout closes
-        // uncleanly so droppedWindows recovers the tail.
-        if (!hasSubstantialUncommittedAudible) {
-          markDrainReply(ws);
-          settleDrains();
+      const uncommittedGraceBytes = Math.round(
+        (GEMINI_UNCOMMITTED_AUDIBLE_THRESHOLD_MS * sampleRate * 2) / 1000,
+      );
+      const hasSubstantialUncommittedAudible =
+        meta.gatewaySpeechThroughBytes > meta.committedThroughBytes + uncommittedGraceBytes;
+      // Only promote speculative interim text when the leg is actually settling its terminal
+      // Stop/rotation drain without substantial uncommitted speech (>500 ms above the gateway's
+      // 0.005 RMS floor). Never promote on mid-meeting or intermediate cutover generationComplete
+      // events, which would double-emit or prematurely close the drain before the real final lands.
+      const settlingDrain =
+        meta.geminiStreamEndSent && hasDrainForWs && !hasSubstantialUncommittedAudible;
+      if (settlingDrain) {
+        if (meta.geminiInterimText.trim()) {
+          emitGeminiFinalTurn(ws, meta, meta.geminiInterimText);
+        } else {
+          meta.geminiOpenTurn = false;
+          meta.geminiInterimText = '';
         }
+        callbacks.onPartial?.('', '');
+        markDrainReply(ws);
+        settleDrains();
+      } else if (!meta.geminiInterimText.trim()) {
+        meta.geminiOpenTurn = false;
+        callbacks.onPartial?.('', '');
       }
     }
   };
@@ -1374,13 +1403,13 @@ export async function startRealtimeMeetingWs(
     try {
       return await connectLeg(creds, createMeta(creds.transport, legIndex));
     } catch (error) {
-      if (terminated) throw error;
+      if (terminated) throw createStoppedError();
       if (creds.transport === 'gemini' && opts.provider !== 'gemini' && !geminiFallbackActive) {
         if (isPermanentGeminiUnavailableError(error)) {
           geminiFallbackActive = true;
         }
         const fallbackCreds = await fetchOpenAiCredentials();
-        if (terminated) throw error;
+        if (terminated) throw createStoppedError();
         legIndex += 1;
         return connectLeg(fallbackCreds, createMeta('openai', legIndex));
       }
@@ -1508,7 +1537,7 @@ export async function startRealtimeMeetingWs(
         maxRetries: RECONNECT_MAX_RETRIES,
         initialDelay: RECONNECT_INITIAL_DELAY_MS,
         maxDelay: RECONNECT_MAX_DELAY_MS,
-        shouldRetry: shouldRetryReconnect,
+        shouldRetry: (error) => !terminated && shouldRetryReconnect(error),
         onRetry: () => {
           if (announced || terminated) return;
           announced = true;

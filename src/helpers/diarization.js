@@ -11,7 +11,7 @@ const { resolveBinaryPath, gracefulStopProcess } = require("../utils/serverUtils
 const { getModelsDirForService } = require("./modelDirUtils");
 const { convertToWav } = require("./ffmpegUtils");
 const { getSafeTempDir } = require("./safeTempDir");
-const { applyConfirmedSpeaker } = require("./speakerAssignmentPolicy");
+const { applyConfirmedSpeaker, isSpeakerLocked } = require("./speakerAssignmentPolicy");
 const { buildSpeakerRenumber } = require("./speakerIndexBase");
 const sidecarPidFile = require("./sidecarPidFile");
 const {
@@ -602,7 +602,7 @@ class DiarizationManager {
             speaker: speakerMap.get(bestSpeaker) || bestSpeaker,
             speakerIsPlaceholder: false,
           });
-        } else {
+        } else if (!isSpeakerLocked(enriched)) {
           // Pre-diarization or beyond the nearest-speaker cap: explicitly null out
           // stale live speaker fields so the renderer clears them instead of keeping them.
           enriched.speaker = null;

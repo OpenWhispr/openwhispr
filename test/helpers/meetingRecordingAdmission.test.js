@@ -481,3 +481,70 @@ test("denyPendingFeature during resolveFeature or confirmInternal preserves the 
     code: "POLICY_MEETING_RECORDING_DISABLED",
   });
 });
+
+test("end(sessionId, { restorePending: true }) restores approved admission for fallback start while honoring revocations", async () => {
+  const owner = new EventEmitter();
+  let noticeCalls = 0;
+  let event = { attendees_count: 1, attendees: '[{"email":"a@acme.com"}]' };
+  const revoked = [];
+  const gate = createMeetingRecordingAdmission({
+    getPolicy: () => ({
+      externalAttendees: "blocked",
+      internalDomains: ["acme.com"],
+      participantNotification: "required",
+    }),
+    resolveFeature: async () => null,
+    getNote: () => ({ calendar_event_id: "evt-1" }),
+    getEvent: () => event,
+    generation: () => 1,
+    confirmInternal: async () => true,
+    confirmNotification: async () => {
+      noticeCalls += 1;
+      return "told-by-member";
+    },
+    onRevoked: (attempt, code, wasActive) =>
+      revoked.push({ sessionId: attempt.sessionId, code, wasActive }),
+  });
+
+  const prepared = await gate.prepare(owner, { noteId: 42, sessionId: "fallback-sess" });
+  assert.deepEqual(prepared, { success: true, notificationMethod: "told-by-member" });
+  assert.equal(noticeCalls, 1);
+
+  // Initial Gemini start consumes pending -> active.
+  const firstStart = gate.start(owner, { noteId: 42, sessionId: "fallback-sess" });
+  assert.deepEqual(firstStart, { success: true, notificationMethod: "told-by-member" });
+
+  // Gemini fails with transient unavailability -> restore pending for same owner + sessionId.
+  gate.end("fallback-sess", { restorePending: true });
+  assert.equal(gate.hasActive(owner), false);
+
+  // A mismatched sessionId is still refused.
+  assert.equal(gate.checkStart(owner, { noteId: 42, sessionId: "other-sess" }).success, false);
+
+  // Immediate fallback with same owner + sessionId + noteId succeeds without re-prompting.
+  const fallbackCheck = gate.checkStart(owner, { noteId: 42, sessionId: "fallback-sess" });
+  assert.equal(fallbackCheck.success, true);
+  const fallbackStart = gate.start(owner, { noteId: 42, sessionId: "fallback-sess" });
+  assert.deepEqual(fallbackStart, { success: true, notificationMethod: "told-by-member" });
+  assert.equal(noticeCalls, 1);
+
+  // Plain end() without restorePending does NOT restore pending.
+  gate.end("fallback-sess");
+  assert.equal(gate.checkStart(owner, { noteId: 42, sessionId: "fallback-sess" }).success, false);
+
+  // Restored pending attempt is still revoked if an external guest joins before fallback starts.
+  assert.deepEqual(await gate.prepare(owner, { noteId: 42, sessionId: "revoked-sess" }), {
+    success: true,
+    notificationMethod: "told-by-member",
+  });
+  assert.equal(gate.start(owner, { noteId: 42, sessionId: "revoked-sess" }).success, true);
+  gate.end("revoked-sess", { restorePending: true });
+  event = {
+    attendees_count: 2,
+    attendees: '[{"email":"a@acme.com"},{"email":"guest@external.com"}]',
+  };
+  gate.recheck(42);
+  assert.equal(revoked.length, 1);
+  assert.equal(revoked[0].sessionId, "revoked-sess");
+  assert.equal(gate.checkStart(owner, { noteId: 42, sessionId: "revoked-sess" }).success, false);
+});
