@@ -965,9 +965,10 @@ export class TranscriptionService {
       responseFormat: 'text+raw+timings',
     };
 
+    // Pass spoken language only; omit cleanupLocale (UI locale) so the API uses
+    // the default English base prompt.
     if (cleanupLanguage) {
       extraParameters.cleanupLanguage = cleanupLanguage;
-      extraParameters.cleanupLocale = cleanupLanguage;
     }
     // Teammates' words go in their own field, which the API quotes as data; a
     // personal-only request is what it always was.

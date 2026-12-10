@@ -136,8 +136,9 @@ export interface ReasoningRequest {
   maxTokens?: number;
   signal?: AbortSignal;
   timeoutMs?: number;
-  // When systemPrompt is omitted, the API resolves a localized cleanup prompt
-  // from these fields via openwhispr-api/lib/prompts.ts.
+  // When systemPrompt is omitted, the API resolves the cleanup prompt via
+  // openwhispr-api/lib/prompts.ts: `language` is the spoken dictation language,
+  // and `locale` is the UI locale (omitted on English-only Mobile).
   language?: string;
   locale?: string;
   customDictionary?: string[];
