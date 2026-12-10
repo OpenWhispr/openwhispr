@@ -142,7 +142,12 @@ class InsertionService : AccessibilityService() {
     focus.recycle()
     return inner
   }
-  /** The text box inside [container], read breadth first a few levels down; never descends into a text box. */
+  /**
+   * The text box inside [container]: first a few levels down, where an unambiguous box counts (Samsung Notes);
+   * then, when that finds none, further down for the one box marked focused. Jetpack Compose apps (Reddit's
+   * search and comment boxes) report their whole screen as the input-focused node, with the focused text box
+   * many levels below it. Never descends into a text box.
+   */
   private fun containedField(container: AccessibilityNodeInfo): AccessibilityNodeInfo? {
     val found = mutableListOf<AccessibilityNodeInfo>()
     var level = listOf(container)
@@ -160,7 +165,35 @@ class InsertionService : AccessibilityService() {
     level.forEach { if (it !== container) it.recycle() }
     val pick = BubblePolicy.containedField(found.map { it.isFocused })
     found.forEachIndexed { i, node -> if (i != pick) node.recycle() }
-    return pick?.let { found[it] }
+    if (pick != null) return found[pick]
+    val deep = focusedFieldBelow(container)
+    if (deep == null) DebugLog.event('I', "ins", "no_contained_field", "pkg" to container.packageName,
+      "container" to container.className, "boxes" to found.size)
+    return deep
+  }
+  /** The text box marked focused anywhere below [container], read breadth first up to [BubblePolicy.DEEP_FIELD_NODES] nodes. */
+  private fun focusedFieldBelow(container: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    val queue = ArrayDeque<AccessibilityNodeInfo>()
+    var read = 0
+    var pick: AccessibilityNodeInfo? = null
+    fun expand(node: AccessibilityNodeInfo) {
+      for (i in 0 until node.childCount) {
+        if (pick != null || read++ >= BubblePolicy.DEEP_FIELD_NODES) return
+        val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+        when {
+          !child.isEditable -> queue.addLast(child)
+          BubblePolicy.deepField(child.isFocused) -> pick = child
+          else -> child.recycle()
+        }
+      }
+    }
+    expand(container)
+    while (pick == null && queue.isNotEmpty() && read < BubblePolicy.DEEP_FIELD_NODES) {
+      val node = queue.removeFirst()
+      expand(node); node.recycle()
+    }
+    queue.forEach { it.recycle() }
+    return pick
   }
   /** Whether the input-focused node is a container around the text box (Samsung Notes' note body), not the box. */
   private fun focusIsContainer(): Boolean {

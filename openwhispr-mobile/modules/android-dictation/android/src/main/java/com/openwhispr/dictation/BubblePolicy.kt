@@ -141,6 +141,17 @@ object BubblePolicy {
   /** How far below a focused container that isn't a text box the service looks for one, and how many nodes it reads. */
   const val CONTAINED_FIELD_DEPTH = 3
   const val CONTAINED_FIELD_NODES = 64
+  /**
+   * How many nodes the service reads further down when the first look finds no box: Jetpack Compose apps
+   * (Reddit) report their whole screen as the input-focused node, with the text box deep inside it.
+   */
+  const val DEEP_FIELD_NODES = 600
+
+  /**
+   * Whether a text box found deep below a focused container takes the dictation. Far below the container a
+   * screen can hold many boxes, so only the one marked focused counts, never the only one there happens to be.
+   */
+  fun deepField(focused: Boolean) = focused
 
   /**
    * Which of the text boxes found inside a focused container takes the dictation, by index, or null. Samsung
