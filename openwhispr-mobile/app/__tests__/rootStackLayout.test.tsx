@@ -75,6 +75,13 @@ jest.mock('@/lib/keyboardDirectSync', () => ({ startKeyboardDirectSync: () => ()
 jest.mock('@/lib/keyboardDirectOutbox', () => ({
   startKeyboardDirectOutbox: () => () => undefined,
 }));
+jest.mock('@/lib/sharedCallImport', () => ({
+  isConfigHydrated: () => true,
+  startSharedCallImportOutbox: () => () => undefined,
+}));
+jest.mock('@/lib/sharedCallImportLink', () => ({
+  consumePendingSharedImportId: () => null,
+}));
 jest.mock('@/lib/keyboardFullAccessProbe', () => ({
   startKeyboardFullAccessProbe: () => () => undefined,
 }));
@@ -131,7 +138,7 @@ describe('RootStack horizontal safe-area delegation', () => {
       paddingRight: 76,
     });
 
-    for (const name of ['(tabs)', '(account)', 'auth', 'keyboard-full-access']) {
+    for (const name of ['(tabs)', '(account)', 'auth', 'keyboard-full-access', 'import-call']) {
       expect(resolvedOptions(name).contentStyle).toBeUndefined();
     }
   });

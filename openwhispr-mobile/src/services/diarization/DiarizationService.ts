@@ -66,6 +66,10 @@ export interface ProcessMeetingInput {
   modelName?: string;
   language?: string;
   minSegmentMs?: number;
+  /** Skip speaker separation (e.g. local call import when diarizer model is not downloaded). */
+  skipDiarization?: boolean;
+  /** Checked before persisting segments/speakers/status so deleted notes or account switches don't write orphan rows. */
+  shouldAbort?: () => boolean;
 }
 
 export interface ProcessMeetingResult {
@@ -89,13 +93,44 @@ export const processMeeting = async (
     current = next;
   };
 
+  let entered = false;
   try {
     advance('transcribing');
+    entered = true;
     const transcription = await deps.transcribe(wavUri, {
-      wordTimestamps: true,
+      wordTimestamps: !input.skipDiarization,
       modelName: input.modelName,
       language: input.language,
     });
+    if (input.shouldAbort?.()) {
+      return { speakerEmbeddingsByLabel: {} };
+    }
+
+    if (input.skipDiarization) {
+      const timedSegments: NewSegment[] = (transcription.segments ?? [])
+        .map((seg) => ({
+          noteId,
+          text: seg.text.trim(),
+          startMs: Math.max(0, seg.t0 * 10),
+          endMs: Math.max(seg.t0, seg.t1) * 10,
+          speakerLabel: null,
+        }))
+        .filter((seg) => seg.text.length > 0);
+      const fallbackText = transcription.text?.trim();
+      const segments: NewSegment[] =
+        timedSegments.length > 0
+          ? timedSegments
+          : fallbackText
+            ? [{ noteId, text: fallbackText, startMs: 0, endMs: 0, speakerLabel: null }]
+            : [];
+      if (segments.length === 0) {
+        throw new Error('No speech was detected in this recording.');
+      }
+      deps.repo.replaceSegments(noteId, segments);
+      advance('done');
+      return { speakerEmbeddingsByLabel: {} };
+    }
+
     const words = whisperSegmentsToWords(transcription.segments ?? []);
     if (words.length === 0) {
       // Guard: no word timestamps means we cannot build a speaker-labelled transcript.
@@ -107,6 +142,9 @@ export const processMeeting = async (
 
     advance('diarizing');
     const diarization = await deps.diarizer.diarize(wavUri, countHint);
+    if (input.shouldAbort?.()) {
+      return { speakerEmbeddingsByLabel: {} };
+    }
     const turns = diarizationToTurns(diarization);
     const speakerEmbeddingsByLabel = Object.fromEntries(
       Object.entries(diarization.embeddings).map(([id, embedding]) => [
@@ -135,9 +173,10 @@ export const processMeeting = async (
     advance('done');
     return { speakerEmbeddingsByLabel };
   } catch (error) {
-    // Record failure directly (not via advance): failure must always be recordable regardless of
-    // intermediate state, and must not mask the original error by re-running assertTransition.
-    deps.repo.setTranscriptionStatus(noteId, 'failed');
+    // Only mark failed if this run actually entered 'transcribing' and the note is still live.
+    if (entered && !input.shouldAbort?.()) {
+      deps.repo.setTranscriptionStatus(noteId, 'failed');
+    }
     throw error;
   }
 };
