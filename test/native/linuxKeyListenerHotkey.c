@@ -16,7 +16,7 @@ static const struct { int code; const char *name; } CODE_NAMES[] = {
     CODE(KEY_KPMINUS), CODE(KEY_KPASTERISK), CODE(KEY_KPSLASH),
     CODE(KEY_PLAYPAUSE), CODE(KEY_STOPCD), CODE(KEY_NEXTSONG), CODE(KEY_PREVIOUSSONG),
     CODE(KEY_D), CODE(KEY_SPACE), CODE(KEY_GRAVE), CODE(KEY_F8), CODE(KEY_F13),
-    CODE(KEY_RIGHTALT),
+    CODE(KEY_RIGHTALT), CODE(KEY_102ND),
 };
 
 static const char *code_name(int code) {
@@ -83,6 +83,7 @@ int main(void) {
     show("Control+D");
     show("Control+Shift+Space");
     show("`");
+    show("Super+<");
     show("F8");
     show("CommandOrControl+F13");
     show("RightAlt");
