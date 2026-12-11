@@ -1792,3 +1792,42 @@ test("resuming or draining a recording clears an earlier diarizedSegments overla
     await unmount();
   }
 });
+
+test("while post-call diarization is running, queued summary shows speaker-wait status and Generate now bypasses the wait", async (t) => {
+  const { render, latest, unmount, vite } = await loadNoteEditor(t);
+  const { useMeetingRecordingStore } = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
+
+  const runCalls = [];
+  const clearedIds = [];
+  const transcript = JSON.stringify([
+    { id: "s1", source: "system", speaker: "speaker_0", text: "Let us ship on Friday." },
+  ]);
+
+  useMeetingRecordingStore.setState({ diarizingNoteIds: { [String(NOTE.id)]: true } });
+  try {
+    await render(undefined, {
+      note: { ...NOTE, enhanced_content: null, transcript },
+      pendingSummaryAction: DEFAULT_TEMPLATE,
+      onClearPendingSummary: (id) => clearedIds.push(id),
+      onRunNoteAction: (action) => runCalls.push(action),
+    });
+
+    let overlay;
+    walk(latest(), (node) => {
+      if (node.props?.statusLabel === "notes.speaker.waitingForSpeakersBeforeSummary") {
+        overlay = node;
+      }
+    });
+    assert.ok(overlay, "overlay explains summary is waiting on speaker labels");
+    assert.equal(typeof overlay.props.onRunNow, "function", "overlay offers Generate now bypass");
+
+    await React.act(async () => {
+      overlay.props.onRunNow();
+    });
+    assert.deepEqual(clearedIds, [NOTE.id], "clears pending summary so completion will not rerun");
+    assert.deepEqual(runCalls, [DEFAULT_TEMPLATE], "starts note summary immediately");
+  } finally {
+    useMeetingRecordingStore.setState({ diarizingNoteIds: {} });
+    await unmount();
+  }
+});

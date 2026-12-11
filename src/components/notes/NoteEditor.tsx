@@ -2535,7 +2535,20 @@ export default function NoteEditor({
                 ? (getActionName(activePendingSummary, t) ?? actionName ?? null)
                 : (actionName ?? null)
             }
+            statusLabel={
+              isWaitingForSummaryDiarization
+                ? t("notes.speaker.waitingForSpeakersBeforeSummary")
+                : null
+            }
             progress={actionProgress ?? null}
+            onRunNow={
+              isWaitingForSummaryDiarization && activePendingSummary && canEditNote
+                ? () => {
+                    clearPendingSummaryForNote(note.id);
+                    onRunNoteAction?.(activePendingSummary);
+                  }
+                : undefined
+            }
             onCancel={
               isWaitingForSummaryDiarization
                 ? () => clearPendingSummaryForNote(note.id)

@@ -47,18 +47,40 @@ export function resolveLlmSpeakerLabel(
   return t("notes.speaker.them");
 }
 
+export interface BuildLlmTranscriptOptions {
+  coalesceTurns?: boolean;
+}
+
 export function buildLlmTranscript(
   segments: TranscriptSegment[],
   speakerMappings: Record<string, string>,
   selfLabel: string,
   t: Translate,
-  viewerLabel = selfLabel
+  viewerLabel = selfLabel,
+  options?: BuildLlmTranscriptOptions
 ): string {
-  return segments
-    .map(
-      (s) => `${resolveLlmSpeakerLabel(s, speakerMappings, selfLabel, t, viewerLabel)}: ${s.text}`
-    )
-    .join("\n");
+  if (!options?.coalesceTurns) {
+    return segments
+      .map(
+        (s) => `${resolveLlmSpeakerLabel(s, speakerMappings, selfLabel, t, viewerLabel)}: ${s.text}`
+      )
+      .join("\n");
+  }
+
+  const turns: Array<{ label: string; speakerKey: string; text: string }> = [];
+  for (const segment of segments) {
+    const text = segment.text.trim();
+    if (!text) continue;
+    const label = resolveLlmSpeakerLabel(segment, speakerMappings, selfLabel, t, viewerLabel);
+    const speakerKey = segment.speaker ?? segment.source;
+    const prev = turns[turns.length - 1];
+    if (prev && prev.label === label && prev.speakerKey === speakerKey) {
+      prev.text = `${prev.text} ${text}`;
+    } else {
+      turns.push({ label, speakerKey, text });
+    }
+  }
+  return turns.map((turn) => `${turn.label}: ${turn.text}`).join("\n");
 }
 
 const formatPerson = (name: string | null, email: string | null): string => {
