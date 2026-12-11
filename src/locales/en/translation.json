@@ -303,25 +303,36 @@
           "subject": "Coffee next week?",
           "senderName": "Maria Alvarez",
           "recipient": "to me",
-          "body": "Hi! It was great meeting you at the meetup yesterday. Would you be up for a quick coffee sometime next week? Let me know what works for you.\n\nMaria",
+          "body": "Hi! Great meeting you yesterday. Would you be up for a quick 30-minute coffee or call next week to talk through the launch? Let me know a few times that work for you.\n\nMaria",
           "reply": "Reply"
+        },
+        "followupEmail": {
+          "subject": "Quick check on the project update",
+          "senderName": "Alex Rivera",
+          "body": "Hi! Putting the final touches on the project update before I send it out. Quick check: should we share the full draft or just the highlights, and should I loop Sarah in for feedback?\n\nAlex"
+        },
+        "screenContext": {
+          "title": "Turn on Screen Context",
+          "description": "Say “reply to this” in Gmail, Slack, or any app without explaining who wrote to you or what they asked. Checked only when you press your shortcut, never saved.",
+          "relaunchTitle": "Restart to finish turning on Screen Context",
+          "relaunchDescription": "macOS needs a quick restart before the assistant can read your screen. You’ll come right back to this step."
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "Press {{hotkey}} and ask for a reply. The assistant reads the email on your screen and checks your calendar for free times.",
-            "prompt": "Try saying: “Reply and suggest a few times next week when I’m free.”"
+            "description": "Press {{hotkey}} and ask for a reply. OpenWhispr reads the email on your screen, checks your calendar, and writes back with times you’re free.",
+            "prompt": "Try saying: “Reply that I’d love to, and share a few times next week when I’m free.”"
           },
           "screen": {
-            "description": "Press {{hotkey}} and ask for a reply. The assistant reads the email right off your screen.",
-            "prompt": "Try saying: “Reply that I’d love to, and suggest Wednesday afternoon.”"
+            "description": "Press {{hotkey}} and answer in your own words. OpenWhispr reads the email on your screen and writes the full reply for you.",
+            "prompt": "Try saying: “Reply let’s share just the highlights for now, and yes, loop Sarah in.”"
           },
           "calendar": {
-            "description": "Press {{hotkey}} and ask for a reply. The assistant checks your calendar for free times and writes the answer.",
-            "prompt": "Try saying: “Reply to Maria and suggest a few times next week when I’m free.”"
+            "description": "Press {{hotkey}} and say what to write. OpenWhispr checks your calendar for open times and writes the full reply.",
+            "prompt": "Try saying: “Reply to Maria that I’d love to catch up on the launch, and share a few times next week when I’m free.”"
           },
           "general": {
-            "description": "Press {{hotkey}} and ask for a reply. The assistant writes it for you.",
-            "prompt": "Try saying: “Reply to Maria that I’d love to, and suggest Wednesday afternoon.”"
+            "description": "Press {{hotkey}} and say the gist of your answer. OpenWhispr turns a quick spoken thought into a ready-to-send reply.",
+            "prompt": "Try saying: “Reply to Alex that we should share just the highlights for now, and yes, loop Sarah in.”"
           }
         }
       },

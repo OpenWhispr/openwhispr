@@ -303,25 +303,36 @@
           "subject": "Kaffee nächste Woche?",
           "senderName": "Maria Alvarez",
           "recipient": "an mich",
-          "body": "Hallo! Es war schön, dich gestern beim Meetup kennenzulernen. Hättest du nächste Woche Zeit für einen kurzen Kaffee? Sag mir einfach, was dir passt.\n\nMaria",
+          "body": "Hallo! Schön, dich gestern kennengelernt zu haben. Hättest du nächste Woche Zeit für einen 30-minütigen Kaffee oder kurzen Anruf zum Launch? Sag mir gern ein paar Zeiten, die dir passen.\n\nMaria",
           "reply": "Antworten"
+        },
+        "followupEmail": {
+          "subject": "Kurze Rückfrage zum Projekt-Update",
+          "senderName": "Alex Rivera",
+          "body": "Hi! Ich gebe dem Projekt-Update gerade den letzten Schliff, bevor es rausgeht. Kurze Frage: Sollen wir den ganzen Entwurf teilen oder erstmal nur die wichtigsten Punkte, und soll ich Sarah für Feedback dazuholen?\n\nAlex"
+        },
+        "screenContext": {
+          "title": "Bildschirmkontext einschalten",
+          "description": "Sagen Sie in Gmail, Slack oder jeder anderen App einfach „antworte darauf“ – ohne zu erklären, wer geschrieben hat oder worum es geht. Wird nur beim Drücken Ihres Kurzbefehls erfasst und nie gespeichert.",
+          "relaunchTitle": "Neu starten, um Bildschirmkontext zu aktivieren",
+          "relaunchDescription": "macOS benötigt einen kurzen Neustart, bevor der Assistent Ihren Bildschirm lesen kann. Sie landen danach direkt wieder hier."
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "Drücken Sie {{hotkey}} und bitten Sie um eine Antwort. Der Assistent liest die E-Mail auf Ihrem Bildschirm und prüft Ihren Kalender auf freie Zeiten.",
-            "prompt": "Sagen Sie zum Beispiel: „Antworte und schlage ein paar freie Termine nächste Woche vor.“"
+            "description": "Drücken Sie {{hotkey}} und bitten Sie um eine Antwort. OpenWhispr liest die E-Mail auf Ihrem Bildschirm, prüft Ihren Kalender und schlägt freie Zeiten vor.",
+            "prompt": "Sagen Sie zum Beispiel: „Antworte, dass ich gern dabei bin, und nenne ein paar freie Zeiten nächste Woche.“"
           },
           "screen": {
-            "description": "Drücken Sie {{hotkey}} und bitten Sie um eine Antwort. Der Assistent liest die E-Mail direkt von Ihrem Bildschirm.",
-            "prompt": "Sagen Sie zum Beispiel: „Antworte, dass ich gern komme, und schlage Mittwochnachmittag vor.“"
+            "description": "Drücken Sie {{hotkey}} und antworten Sie in eigenen Worten. OpenWhispr liest die E-Mail auf Ihrem Bildschirm und formuliert die ganze Antwort.",
+            "prompt": "Sagen Sie zum Beispiel: „Antworte, dass wir erstmal nur die wichtigsten Punkte teilen, und ja, nimm Sarah gern dazu.“"
           },
           "calendar": {
-            "description": "Drücken Sie {{hotkey}} und bitten Sie um eine Antwort. Der Assistent prüft Ihren Kalender auf freie Zeiten und schreibt die Antwort.",
-            "prompt": "Sagen Sie zum Beispiel: „Antworte Maria und schlage ein paar freie Termine nächste Woche vor.“"
+            "description": "Drücken Sie {{hotkey}} und sagen Sie kurz, was drinstehen soll. OpenWhispr prüft Ihren Kalender auf freie Zeiten und schreibt die Antwort.",
+            "prompt": "Sagen Sie zum Beispiel: „Antworte Maria, dass ich gern über den Launch spreche, und nenne ein paar freie Zeiten nächste Woche.“"
           },
           "general": {
-            "description": "Drücken Sie {{hotkey}} und bitten Sie um eine Antwort. Der Assistent schreibt sie für Sie.",
-            "prompt": "Sagen Sie zum Beispiel: „Antworte Maria, dass ich gern komme, und schlage Mittwochnachmittag vor.“"
+            "description": "Drücken Sie {{hotkey}} und sagen Sie kurz, worum es geht. OpenWhispr macht aus einem gesprochenen Gedanken eine versandfertige Antwort.",
+            "prompt": "Sagen Sie zum Beispiel: „Antworte Alex, dass wir erstmal nur die wichtigsten Punkte teilen, und ja, nimm Sarah gern dazu.“"
           }
         }
       },

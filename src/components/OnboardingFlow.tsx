@@ -58,7 +58,11 @@ import {
 import { getValidationMessage } from "../utils/hotkeyValidator";
 import { validateHotkeyForSlot } from "../utils/hotkeyValidation";
 import { getPlatform } from "../utils/platform";
-import { ACCESSIBILITY_SKIPPED_KEY, areRequiredPermissionsMet } from "../utils/permissions";
+import {
+  ACCESSIBILITY_SKIPPED_KEY,
+  areRequiredPermissionsMet,
+  supportsOnboardingScreenContext,
+} from "../utils/permissions";
 import { cloudPost } from "../services/cloudApi";
 import { signOut } from "../lib/auth";
 import logger from "../utils/logger";
@@ -89,7 +93,10 @@ import {
   type GuidePermission,
 } from "./onboarding/permissionGuideController";
 import { discardPendingLocalSetup } from "./onboarding/pendingLocalModels";
-import { resolveAssistantDemoScenario } from "./onboarding/assistantDemoScenario";
+import {
+  resolveAssistantDemoEmailKey,
+  resolveAssistantDemoScenario,
+} from "./onboarding/assistantDemoScenario";
 import { ActivationModeSelector } from "./ui/ActivationModeSelector";
 import LinuxPttSetupInfo from "./ui/LinuxPttSetupInfo";
 import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "./ui/BidiInterpolatedText";
@@ -334,6 +341,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     settings.gcalAccounts.length > 0 ||
     settings.mcalAccounts.length > 0 ||
     (platform === "darwin" && settings.appleCalendarConnected);
+  const screenContextEligible = agentAllowed && screenContextAllowed;
 
   // The setting turns on only once the permission is actually granted, so an
   // Enable click whose System Settings grant is abandoned can't leave screen
@@ -361,17 +369,11 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   // complete the opt-in the Enable click started. A system grant alone must
   // not enable Screen Context without the user's explicit opt-in.
   useEffect(() => {
-    if (!screenRecordingGranted || !agentAllowed || !screenContextAllowed) return;
+    if (!screenRecordingGranted || !screenContextEligible) return;
     if (screenContextRequested) {
       applyScreenContext();
     }
-  }, [
-    agentAllowed,
-    applyScreenContext,
-    screenContextAllowed,
-    screenContextRequested,
-    screenRecordingGranted,
-  ]);
+  }, [applyScreenContext, screenContextEligible, screenContextRequested, screenRecordingGranted]);
 
   const requiredModels = useRequiredLocalModels();
   // Latched for the session once the step is entered (or resumed at), so a
@@ -452,8 +454,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   // Screen context only reaches the model once macOS has been relaunched after
   // the grant; until then the demo must not promise the assistant can see the card.
   const screenContextActive =
-    agentAllowed &&
-    screenContextAllowed &&
+    screenContextEligible &&
     settings.voiceAgentScreenContext &&
     screenRecordingGranted &&
     !screenRecordingNeedsRelaunch;
@@ -514,7 +515,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       },
       openSettings: openSettings(window.electronAPI.openSystemAudioSettings),
     });
-  if (agentAllowed && screenContextAllowed)
+  if (screenContextEligible)
     guideRows.push({
       id: "screen-context",
       request: async () => {
@@ -530,8 +531,10 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       openSettings: openSettings(window.electronAPI.openScreenRecordingSettings),
     });
   const guideReady = platform === "darwin" && systemAudio.loaded && screenRecordingLoaded;
+  const supportsPermissionGuide =
+    currentStepId === "permissions" || currentStepId === "assistant-demo";
   const permissionGuide = usePermissionGuide({
-    enabled: currentStepId === "permissions" && guideReady,
+    enabled: supportsPermissionGuide && guideReady,
     progress: session.permissionGuide,
     save: setPermissionGuide,
     // Dismissing the guide withdraws the Screen Context opt-in; enabling
@@ -539,10 +542,17 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     dismissed: () => setScreenContextRequested(false),
     rows: guideRows,
   });
+  const [enabledScreenContextInDemo, setEnabledScreenContextInDemo] = useState(false);
 
   useEffect(() => {
-    if (currentStepId !== "permissions" && session.permissionGuide) setPermissionGuide(null);
-  }, [currentStepId, session.permissionGuide, setPermissionGuide]);
+    if (!supportsPermissionGuide && session.permissionGuide) setPermissionGuide(null);
+  }, [session.permissionGuide, setPermissionGuide, supportsPermissionGuide]);
+
+  useEffect(() => {
+    if (currentStepId !== "assistant-demo" && enabledScreenContextInDemo) {
+      setEnabledScreenContextInDemo(false);
+    }
+  }, [currentStepId, enabledScreenContextInDemo]);
   const updateCurrentByokDraft = useCallback(
     (state: OnboardingByokDraft) => {
       if (currentStepId !== "byok-dictation" && currentStepId !== "byok-assistant") return;
@@ -1046,7 +1056,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
             guide={{ ...permissionGuide, ready: guideReady }}
             systemAudio={systemAudio}
             screenContext={
-              agentAllowed && screenContextAllowed
+              screenContextEligible
                 ? {
                     enabled: settings.voiceAgentScreenContext,
                     granted: screenRecordingGranted,
@@ -1215,10 +1225,22 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       case "dictation-demo":
       case "assistant-demo": {
         const assistant = currentStepId === "assistant-demo";
+        const emailKey = resolveAssistantDemoEmailKey(hasConnectedCalendar);
         const scenario = resolveAssistantDemoScenario({
           calendarConnected: hasConnectedCalendar,
           screenContextActive,
         });
+        const needsScreenContextRelaunch =
+          platform === "darwin" &&
+          settings.voiceAgentScreenContext &&
+          screenRecordingGranted &&
+          screenRecordingNeedsRelaunch;
+        const showScreenContextPrompt =
+          assistant &&
+          screenContextEligible &&
+          supportsOnboardingScreenContext(platform) &&
+          screenRecordingLoaded &&
+          (!screenContextActive || enabledScreenContextInDemo);
         const hotkeyInstruction = formatHotkeyInstruction(
           assistant ? assistantHotkey : dictationHotkey
         );
@@ -1233,7 +1255,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
           { hotkey: hotkeyInstruction }
         );
         return (
-          <div className="h-full w-full pt-2">
+          <div className={`h-full w-full ${assistant ? "pt-1" : "pt-2"}`}>
             <OnboardingStepHeader
               title={t(
                 assistant
@@ -1250,14 +1272,16 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
                     ]
               }
               wideTitle={assistant}
+              wideDescription={assistant}
               description={<DemoHotkeyDescription text={description} hotkey={hotkeyInstruction} />}
             />
             <DemoStep
               kind={assistant ? "assistant" : "dictation"}
+              emailKey={emailKey}
               initialSuccessful={assistant ? assistantDemoSuccess : dictationDemoSuccess}
               firstMessage={t(
                 assistant
-                  ? "onboarding.rehaul.assistantDemo.email.body"
+                  ? `onboarding.rehaul.assistantDemo.${emailKey}.body`
                   : "onboarding.rehaul.dictationDemo.founder"
               )}
               secondMessage={t(
@@ -1265,6 +1289,23 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
                   ? `onboarding.rehaul.assistantDemo.scenarios.${scenario}.prompt`
                   : "onboarding.rehaul.dictationDemo.prompt"
               )}
+              screenContextPrompt={
+                showScreenContextPrompt
+                  ? {
+                      active: screenContextActive,
+                      needsRelaunch: needsScreenContextRelaunch,
+                      onEnable: async () => {
+                        setEnabledScreenContextInDemo(true);
+                        if (guideReady && !permissionGuide.error) {
+                          await permissionGuide.start("screen-context");
+                        } else {
+                          await enableScreenContext();
+                        }
+                      },
+                      onRestart: () => window.electronAPI?.relaunchApp?.(),
+                    }
+                  : undefined
+              }
               placeholder={t("onboarding.rehaul.dictationDemo.placeholder")}
               listeningLabel={t("onboarding.rehaul.demo.listening")}
               processingLabel={t("onboarding.rehaul.demo.processing")}

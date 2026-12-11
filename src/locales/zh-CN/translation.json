@@ -303,25 +303,36 @@
           "subject": "下周喝杯咖啡？",
           "senderName": "Maria Alvarez",
           "recipient": "发送给我",
-          "body": "你好！很高兴昨天在聚会上认识你。下周有空一起喝杯咖啡吗？告诉我你什么时间方便。\n\nMaria",
+          "body": "你好！很高兴昨天见到你。下周方便约个 30 分钟喝杯咖啡或通个电话聊聊产品发布吗？告诉我几个你方便的时间吧。\n\nMaria",
           "reply": "回复"
+        },
+        "followupEmail": {
+          "subject": "关于项目进展同步的快速确认",
+          "senderName": "Alex Rivera",
+          "body": "你好！我正在给项目进展做最后润色，发出前快速确认一下：我们先发完整初稿还是只发重点摘要？另外需要把 Sarah 拉进来听听反馈吗？\n\nAlex"
+        },
+        "screenContext": {
+          "title": "开启屏幕上下文",
+          "description": "在 Gmail、Slack 或任何应用里只需说一句“回复这条消息”，无需重复是谁发的、问了什么。仅在按下快捷键时读取当前屏幕，绝不保存。",
+          "relaunchTitle": "重启以完成开启屏幕上下文",
+          "relaunchDescription": "macOS 需要快速重启一次，助手才能读取你的屏幕。重启后会直接回到这一步。"
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "按 {{hotkey}} 并请它回复。助手会读取屏幕上的邮件，并在你的日历中查找空闲时间。",
-            "prompt": "试着说：“回复并推荐几个我下周有空的时间。”"
+            "description": "按 {{hotkey}} 并请它回复。OpenWhispr 会读取屏幕上的邮件、查看你的日历，并用你有空的时间写好回复。",
+            "prompt": "试着说：“回复说我很乐意，并分享几个我下周有空的时间。”"
           },
           "screen": {
-            "description": "按 {{hotkey}} 并请它回复。助手会直接从你的屏幕读取这封邮件。",
-            "prompt": "试着说：“回复说我很愿意，并建议周三下午。”"
+            "description": "按 {{hotkey}} 用你自己的话回答。OpenWhispr 会读取屏幕上的邮件并为你写好完整回复。",
+            "prompt": "试着说：“回复说先只发重点摘要，另外把 Sarah 也拉进来吧。”"
           },
           "calendar": {
-            "description": "按 {{hotkey}} 并请它回复。助手会在你的日历中查找空闲时间并写好回复。",
-            "prompt": "试着说：“回复 Maria 并推荐几个我下周有空的时间。”"
+            "description": "按 {{hotkey}} 说出你想回复的内容。OpenWhispr 会检查你日历中的空闲时间并写好完整回复。",
+            "prompt": "试着说：“回复 Maria 说我很乐意聊聊发布的事，并分享几个我下周有空的时间。”"
           },
           "general": {
-            "description": "按 {{hotkey}} 并请它回复。助手会替你写好。",
-            "prompt": "试着说：“回复 Maria 说我很愿意，并建议周三下午。”"
+            "description": "按 {{hotkey}} 说出回复大意即可。OpenWhispr 会把简短口述整理成可直接发送的回复。",
+            "prompt": "试着说：“回复 Alex 说先只发重点摘要，另外把 Sarah 也拉进来吧。”"
           }
         }
       },
