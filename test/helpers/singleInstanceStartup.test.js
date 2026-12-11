@@ -37,6 +37,7 @@ function runStartup({ lockAvailable, hidden, extraArgs = [], expectExit = false 
     "./src/helpers/xwayland": {
       XWAYLAND_FLAG: "--ozone-platform=x11",
       shouldForceXWayland: () => false,
+      xwaylandLaunchFlags: () => ["--ozone-platform=x11"],
     },
     "./src/helpers/hotkeyRepeatGate": { createHotkeyRepeatGate() {} },
     "./src/helpers/linuxGpuCompositing": { shouldDisableGpuCompositing: () => false },
