@@ -230,4 +230,17 @@ class InsertionPlanTest {
     assertEquals(Insertion("Best hiking trails. Near Cape Town.", 35),
       InsertionPlan.plan("Best hiking trails.", 19, 19, "Best hiking trails.", 19, 19, "Near Cape Town."))
   }
+
+  @Test fun typedWordsGoInAWordAtATime() {
+    // Samsung Notes takes one long piece as a paste and adds a line break after it; a word at a time it doesn't.
+    assertEquals(listOf("A", " brand", " new", " note."), InsertionPlan.typingChunks("A brand new note."))
+    // The space before dictated words rides with the first word, and runs of spaces and line breaks stay as said.
+    assertEquals(listOf(" And", " then"), InsertionPlan.typingChunks(" And then"))
+    assertEquals(listOf("One.", "\n\nTwo", "  three"), InsertionPlan.typingChunks("One.\n\nTwo  three"))
+    assertEquals(listOf("word"), InsertionPlan.typingChunks("word"))
+    assertEquals(emptyList<String>(), InsertionPlan.typingChunks(""))
+    // Every piece together is exactly the words.
+    val long = "This is the first sentence. This is the second, with a comma.\nAnd a new line."
+    assertEquals(long, InsertionPlan.typingChunks(long).joinToString(""))
+  }
 }

@@ -1,6 +1,7 @@
 package com.openwhispr.dictation
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.InputMethod
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
@@ -300,6 +301,28 @@ class InsertionService : AccessibilityService() {
     return pasted
   }
 
+  /**
+   * Types [words] into the focused field through the service's own input connection, as a keyboard would
+   * (Android 13+, flagInputMethodEditor): over its selection or at its caret, like a paste, but without the
+   * clipboard, so Android shows no "Copied to clipboard" notice. A word at a time ([InsertionPlan.typingChunks]).
+   * False only when nothing was typed (no connection to a field of [pkg]), so the caller can paste instead;
+   * once a word has gone in, the verification judges the rest, since pasting then would repeat words.
+   */
+  private fun type(pkg: String, words: String): Boolean {
+    val connection = typingConnection(pkg) ?: return false
+    var typed = 0
+    runCatching { InsertionPlan.typingChunks(words).forEach { connection.commitText(it, 1, null); typed++ } }
+    return (typed > 0).also { DebugLog.event('I', "ins", "type", "ok" to it, "pieces" to typed) }
+  }
+
+  /** The service's own input connection to the focused field, when that field belongs to [pkg] (Android 13+). */
+  private fun typingConnection(pkg: String): InputMethod.AccessibilityInputConnection? {
+    if (Build.VERSION.SDK_INT < 33) return null
+    val input = runCatching { inputMethod }.getOrNull() ?: return null
+    if (!input.currentInputStarted || input.currentInputEditorInfo?.packageName != pkg) return null
+    return input.currentInputConnection
+  }
+
   private fun select(node: AccessibilityNodeInfo, start: Int, end: Int) =
     node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
       putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, start)
@@ -336,10 +359,16 @@ class InsertionService : AccessibilityService() {
       AccessibilityNodeInfo.ACTION_SET_TEXT in actions, AccessibilityNodeInfo.ACTION_PASTE in actions, partial,
     )
     // A field whose text may be partial and that takes no paste: writing it could delete what it doesn't show.
-    val write = method ?: run { current.recycle(); clearTarget(); return outcome(false, "partial_no_paste") }
+    val pasteOrSet = method ?: run { current.recycle(); clearTarget(); return outcome(false, "partial_no_paste") }
+    // A field that takes the words through the clipboard gets them typed instead when the service can, so the
+    // user sees no clipboard notice; paste stays for when it can't.
+    val words = InsertionPlan.pasted(plan, start)
+    val typed = pasteOrSet == InsertMethod.PASTE && type(pkg, words)
+    val write = if (typed) InsertMethod.TYPE else pasteOrSet
+    method = write
     val wordsStart = plan.cursor - (result.length - (currentText.length - (end - start)))
     // A paste into a paged note can fill the page and carry on onto a page accessibility doesn't show.
-    val paged = write == InsertMethod.PASTE && pkg in InsertionPlan.PAGED_NOTE_APPS &&
+    val paged = write != InsertMethod.SET_TEXT && pkg in InsertionPlan.PAGED_NOTE_APPS &&
       runCatching { focusIsContainer() }.getOrDefault(false)
     val inserted = when (write) {
       InsertMethod.SET_TEXT -> current.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
@@ -350,7 +379,8 @@ class InsertionService : AccessibilityService() {
         }
       }
       // The paste replaces the selection, or goes in at the caret, as typing would; the caret ends after it.
-      InsertMethod.PASTE -> paste(current, InsertionPlan.pasted(plan, start))
+      InsertMethod.PASTE -> paste(current, words)
+      InsertMethod.TYPE -> true
     }
     clearTarget()
     if (!inserted) { current.recycle(); return outcome(false, "${write.wire}_refused") }

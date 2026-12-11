@@ -3,7 +3,7 @@ package com.openwhispr.dictation
 /** What a finished dictation writes into the field it was started in. */
 data class Insertion(val text: String, val cursor: Int)
 
-enum class InsertMethod(val wire: String) { SET_TEXT("set_text"), PASTE("paste") }
+enum class InsertMethod(val wire: String) { SET_TEXT("set_text"), PASTE("paste"), TYPE("type") }
 
 /** A field's own text and selection, with any placeholder it shows read as empty. */
 data class Field(val text: String, val start: Int, val end: Int)
@@ -150,6 +150,22 @@ object InsertionPlan {
    * editors report the new text a moment late (Samsung Notes' note body after a paste).
    */
   val VERIFY_DELAYS_MS = longArrayOf(150L, 300L, 600L)
+
+  /**
+   * [words] in the pieces the service types them in: a word at a time with the space before it, as a keyboard
+   * sends them, never splitting a word. Samsung Notes takes one long piece as it takes a paste, and adds a line
+   * break after it.
+   */
+  fun typingChunks(words: String): List<String> {
+    if (words.isEmpty()) return emptyList()
+    val chunks = mutableListOf<String>()
+    var start = 0
+    for (i in 1 until words.length) {
+      if (words[i].isWhitespace() && !words[i - 1].isWhitespace()) { chunks += words.substring(start, i); start = i }
+    }
+    chunks += words.substring(start)
+    return chunks
+  }
 
   /** The words [insertion] adds where the field's selection started at [start]: what a paste must put in. */
   fun pasted(insertion: Insertion, start: Int) = insertion.text.substring(start, insertion.cursor)
