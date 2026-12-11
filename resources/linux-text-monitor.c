@@ -103,12 +103,28 @@ static void print_text_output(const char *name, const char *value) {
     fflush(stdout);
 }
 
-static AtspiAccessible *find_focused(AtspiAccessible *accessible) {
+/* A chat message can retain FOCUSED ahead of the actual editor in the same
+ * window. Only monitor writable text. The paste probe must still inspect the
+ * first focus itself, including a non-editable one. */
+static int is_monitor_target(AtspiAccessible *node, AtspiStateSet *states) {
+    if (!atspi_state_set_contains(states, ATSPI_STATE_EDITABLE) ||
+        atspi_state_set_contains(states, ATSPI_STATE_READ_ONLY)) return 0;
+    AtspiRole role = atspi_accessible_get_role(node, NULL);
+    if (role == ATSPI_ROLE_INVALID || role == ATSPI_ROLE_PASSWORD_TEXT ||
+        role == ATSPI_ROLE_TERMINAL) return 0;
+    AtspiText *text = atspi_accessible_get_text_iface(node);
+    if (!text) return 0;
+    g_object_unref(text);
+    return 1;
+}
+
+static AtspiAccessible *find_focused(AtspiAccessible *accessible, int monitor) {
     GError *error = NULL;
 
     AtspiStateSet *states = atspi_accessible_get_state_set(accessible);
     if (states) {
-        if (atspi_state_set_contains(states, ATSPI_STATE_FOCUSED)) {
+        if (atspi_state_set_contains(states, ATSPI_STATE_FOCUSED) &&
+            (!monitor || is_monitor_target(accessible, states))) {
             g_object_unref(states);
             return g_object_ref(accessible);
         }
@@ -130,7 +146,7 @@ static AtspiAccessible *find_focused(AtspiAccessible *accessible) {
         }
         if (!child) continue;
 
-        AtspiAccessible *result = find_focused(child);
+        AtspiAccessible *result = find_focused(child, monitor);
         g_object_unref(child);
         if (result) return result;
     }
@@ -141,11 +157,11 @@ static AtspiAccessible *find_focused(AtspiAccessible *accessible) {
 /* The editable probe vouches for the app a paste will reach, so it looks only
  * inside that process's first ACTIVE window. A FOCUSED state left behind in
  * another app must not count, even when the target window has nothing focused
- * or exposes no accessibility at all. A target_pid of 0 takes the first ACTIVE
- * window of any app: monitor mode has no pid, and a plain global search returns
- * whichever app is listed first with a FOCUSED node (on KDE, a plasmashell
- * button), never the field the paste went into (#3133). */
-static AtspiAccessible *find_focused_in_active_window(AtspiAccessible *desktop, gint target_pid) {
+ * or exposes no accessibility at all. Monitor mode (target_pid == 0) searches
+ * active windows across apps, without falling back to an inactive window
+ * when the active one exposes no editor (#3133). */
+static AtspiAccessible *find_focused_in_active_window(AtspiAccessible *desktop, gint target_pid,
+                                                      int *saw_active) {
     int app_count = atspi_accessible_get_child_count(desktop, NULL);
     for (int i = 0; i < app_count; i++) {
         AtspiAccessible *app = atspi_accessible_get_child_at_index(desktop, i, NULL);
@@ -170,7 +186,8 @@ static AtspiAccessible *find_focused_in_active_window(AtspiAccessible *desktop, 
             int active = states && atspi_state_set_contains(states, ATSPI_STATE_ACTIVE);
             if (states) g_object_unref(states);
             if (active) {
-                AtspiAccessible *focused = find_focused(win);
+                *saw_active = 1;
+                AtspiAccessible *focused = find_focused(win, target_pid == 0);
                 /* The probe answers for its pid's window alone; monitor mode
                  * goes on to the next ACTIVE window. */
                 if (focused || target_pid) {
@@ -190,8 +207,7 @@ static AtspiAccessible *find_focused_in_active_window(AtspiAccessible *desktop, 
 #define EMBEDDED_OBJECT_CHAR "\xEF\xBF\xBC"
 #define MAX_EMBED_DEPTH 12
 
-static int is_block_role(AtspiAccessible *accessible) {
-    AtspiRole role = atspi_accessible_get_role(accessible, NULL);
+static int is_block_role(AtspiRole role) {
     return role == ATSPI_ROLE_PARAGRAPH || role == ATSPI_ROLE_HEADING ||
            role == ATSPI_ROLE_LIST_ITEM || role == ATSPI_ROLE_SECTION ||
            role == ATSPI_ROLE_BLOCK_QUOTE;
@@ -215,7 +231,8 @@ static char *read_node_text(AtspiText *text) {
         g_error_free(error);
         return NULL;
     }
-    if (count <= 0) return g_strdup("");
+    if (count < 0) return NULL;
+    if (count == 0) return g_strdup("");
     int limit = count < MAX_OUTPUT_CHARS ? count : MAX_OUTPUT_CHARS;
     char *value = atspi_text_get_text(text, 0, limit, &error);
     if (error) {
@@ -230,38 +247,51 @@ static char *read_node_text(AtspiText *text) {
  * T3 Code's) report one U+FFFC per paragraph and keep the text in the embedded
  * children. Expand each U+FFFC of `value` into its object's text, one line per
  * block, so the monitor sees what the user edits instead of a constant
- * placeholder. A U+FFFC whose object can't be resolved stays as it is. Returns
- * 0 when a child's text can't be read, so the caller skips this poll instead of
- * reporting a field that only looks emptied. */
-static int append_expanded_text(AtspiAccessible *accessible, const char *value, GString *out, int depth) {
+ * placeholder. An incomplete read must never become a spurious correction.
+ * Defer the separator after a block until the next character, even across
+ * recursive calls, so the last paragraph has no trailing newline. */
+static int append_expanded_text(AtspiAccessible *accessible, const char *value, GString *out,
+                                int depth, int *pending_break) {
     AtspiHypertext *hypertext = NULL;
-    if (depth < MAX_EMBED_DEPTH && strstr(value, EMBEDDED_OBJECT_CHAR)) {
+    if (strstr(value, EMBEDDED_OBJECT_CHAR)) {
+        if (depth >= MAX_EMBED_DEPTH) return 0;
         hypertext = atspi_accessible_get_hypertext_iface(accessible);
+        if (!hypertext) return 0;
     }
 
     int ok = 1;
     int offset = 0;
     for (const char *p = value; ok && *p && out->len < MAX_OUTPUT_CHARS * 4; offset++) {
         const char *next = g_utf8_next_char(p);
-        AtspiAccessible *child = NULL;
         if (hypertext && strncmp(p, EMBEDDED_OBJECT_CHAR, 3) == 0) {
-            child = embedded_object_at(hypertext, offset);
-        }
-        if (child) {
+            AtspiAccessible *child = embedded_object_at(hypertext, offset);
+            if (!child) {
+                ok = 0;
+                break;
+            }
+            AtspiRole role = atspi_accessible_get_role(child, NULL);
             AtspiText *child_text = atspi_accessible_get_text_iface(child);
-            char *child_value = child_text ? read_node_text(child_text) : g_strdup("");
+            char *child_value = child_text ? read_node_text(child_text) : NULL;
             if (child_text) g_object_unref(child_text);
-            if (child_value) {
-                if (is_block_role(child) && out->len > 0 && out->str[out->len - 1] != '\n') {
+            if (child_value && role != ATSPI_ROLE_INVALID) {
+                int block = is_block_role(role);
+                /* Chromium exposes <p><br></p> as a newline. Keep that
+                 * newline in addition to the boundary before the block. */
+                if (block && out->len && out->str[out->len - 1] != '\n') {
                     g_string_append_c(out, '\n');
                 }
-                ok = append_expanded_text(child, child_value, out, depth + 1);
-                g_free(child_value);
+                ok = append_expanded_text(child, child_value, out, depth + 1, pending_break);
+                if (block) *pending_break = 1;
             } else {
                 ok = 0;
             }
+            g_free(child_value);
             g_object_unref(child);
         } else {
+            if (*pending_break && out->len && out->str[out->len - 1] != '\n' && *p != '\n') {
+                g_string_append_c(out, '\n');
+            }
+            *pending_break = 0;
             g_string_append_len(out, p, next - p);
         }
         p = next;
@@ -280,7 +310,8 @@ static char *read_text_value(AtspiAccessible *accessible, AtspiText *text_iface)
     if (!strstr(value, EMBEDDED_OBJECT_CHAR)) return value;
 
     GString *expanded = g_string_new(NULL);
-    int ok = append_expanded_text(accessible, value, expanded, 0);
+    int pending_break = 0;
+    int ok = append_expanded_text(accessible, value, expanded, 0, &pending_break);
     g_free(value);
     if (!ok) {
         g_string_free(expanded, TRUE);
@@ -354,9 +385,10 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    AtspiAccessible *focused = find_focused_in_active_window(desktop, probe_editable ? target_pid : 0);
-    if (!focused && !probe_editable) {
-        /* No ACTIVE window exposes a focused node: search across all applications */
+    int saw_active = 0;
+    AtspiAccessible *focused = find_focused_in_active_window(desktop, target_pid, &saw_active);
+    if (!focused && !probe_editable && !saw_active) {
+        /* Some desktops do not expose ACTIVE at all. */
         int app_count = atspi_accessible_get_child_count(desktop, &error);
         if (error) {
             g_error_free(error);
@@ -373,7 +405,7 @@ int main(int argc, char **argv) {
             }
             if (!app) continue;
 
-            focused = find_focused(app);
+            focused = find_focused(app, 1);
             g_object_unref(app);
         }
     }

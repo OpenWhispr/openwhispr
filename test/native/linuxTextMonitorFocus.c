@@ -69,14 +69,16 @@ static gchar *fixture_text(AtspiText *text, gint start, gint end, GError **error
   const char *to = g_utf8_offset_to_pointer(value, end);
   return g_strndup(from, to - from);
 }
-/* Embedded object i sits at character offset i, as in a field made only of
- * paragraphs. */
 static AtspiHypertext *fixture_hypertext_iface(AtspiAccessible *object) {
   return (AtspiHypertext *)g_object_ref(object);
 }
 static gint fixture_link_index(AtspiHypertext *hypertext, gint offset, GError **error) {
-  GPtrArray *children = g_object_get_data(G_OBJECT(hypertext), "children");
-  return (guint)offset < children->len ? offset : -1;
+  const char *text = g_object_get_data(G_OBJECT(hypertext), "text");
+  gint index = 0;
+  for (gint i = 0; i < offset; i++, text = g_utf8_next_char(text)) {
+    if (g_utf8_get_char(text) == 0xfffc) index++;
+  }
+  return g_utf8_get_char(text) == 0xfffc ? index : -1;
 }
 static AtspiHyperlink *fixture_link(AtspiHypertext *hypertext, gint index, GError **error) {
   return (AtspiHyperlink *)fixture_child((AtspiAccessible *)hypertext, index, error);
@@ -85,6 +87,8 @@ static AtspiAccessible *fixture_link_object(AtspiHyperlink *link, gint index, GE
   return (AtspiAccessible *)g_object_ref(link);
 }
 
+static int fixture_poll(useconds_t delay);
+#define usleep fixture_poll
 #define main text_monitor_main
 #define atspi_init fixture_atspi_init
 #define atspi_set_timeout fixture_atspi_set_timeout
@@ -103,25 +107,35 @@ static AtspiAccessible *fixture_link_object(AtspiHyperlink *link, gint index, GE
 #define atspi_hyperlink_get_object fixture_link_object
 #include "../../resources/linux-text-monitor.c"
 #undef main
+#undef usleep
 
-/* Runs monitor mode once (no polling) and returns its first stdout line. */
+/* Change a node between the initial read and a single deterministic poll. */
+static GObject *edit_target;
+static const char *edit_value;
+static int fixture_poll(useconds_t delay) {
+  node_set_text(edit_target, edit_value);
+  running = 0;
+  return 0;
+}
+
 static char *run_monitor(void) {
   char *argv[] = {"linux-text-monitor", NULL};
   FILE *captured = tmpfile();
   int saved = dup(STDOUT_FILENO);
   fflush(stdout);
   dup2(fileno(captured), STDOUT_FILENO);
-  running = 0;
+  running = edit_target != NULL;
   text_monitor_main(1, argv);
+  edit_target = NULL;
   fflush(stdout);
   dup2(saved, STDOUT_FILENO);
   close(saved);
   rewind(captured);
-  char line[512] = "";
-  if (!fgets(line, sizeof line, captured)) line[0] = '\0';
+  char lines[512];
+  size_t len = fread(lines, 1, sizeof lines - 1, captured);
+  lines[len] = '\0';
   fclose(captured);
-  line[strcspn(line, "\n")] = '\0';
-  return g_strdup(line);
+  return g_strdup(g_strchomp(lines));
 }
 
 static int expect(const char *what, const char *expected) {
@@ -175,6 +189,58 @@ int main(void) {
 
   node_set_text(composer, "plain field");
   valid &= expect("field without embedded objects", "INITIAL_VALUE:plain field");
+
+  /* A missing Text interface on a later read must not look like a deletion. */
+  node_set_text(composer, "Öffne \uFFFCWhispr");
+  g_object_set_data(first, "role", GINT_TO_POINTER(ATSPI_ROLE_LINK));
+  node_set_text(first, "Open");
+  edit_target = first;
+  edit_value = NULL;
+  valid &= expect("lost Text interface", "INITIAL_VALUE:Öffne OpenWhispr");
+  valid &= expect("missing Text interface at startup", "NO_VALUE");
+
+  /* Keep a separator when returning to inline text, including on edits. */
+  g_object_set_data(first, "role", GINT_TO_POINTER(ATSPI_ROLE_PARAGRAPH));
+  node_set_text(first, "team");
+  node_set_text(composer, "\uFFFCOpenWispr");
+  edit_target = composer;
+  edit_value = "\uFFFCOpenWhispr";
+  valid &= expect("block followed by inline text",
+                  "INITIAL_VALUE_B64:dGVhbQpPcGVuV2lzcHI=\nCHANGED_B64:dGVhbQpPcGVuV2hpc3By");
+
+  node_set_text(first, "first");
+  node_set_text(second, "\n");
+  node_set_text(composer, "\uFFFC\uFFFClast");
+  valid &= expect("blank paragraph", "INITIAL_VALUE_B64:Zmlyc3QKCmxhc3Q=");
+
+  /* A stale chat message can be FOCUSED in the very same window (#3133).
+   * Without a composer, never fall back to another app's stale text field. */
+  GObject *stale = node_new(ATSPI_ROLE_ENTRY);
+  node_set_state(stale, ATSPI_STATE_FOCUSED);
+  node_set_state(stale, ATSPI_STATE_EDITABLE);
+  node_set_text(stale, "inactive field");
+  node_add(panel_window, stale);
+  GPtrArray *children = g_object_get_data(editor_window, "children");
+  g_ptr_array_remove(children, composer);
+  GObject *message = node_new(ATSPI_ROLE_STATIC);
+  node_set_state(message, ATSPI_STATE_FOCUSED);
+  node_set_text(message, "stale message");
+  node_add(editor_window, message);
+  valid &= expect("no writable target in the active window", "NO_ELEMENT");
+  node_add(editor_window, g_object_ref(composer));
+  node_set_text(composer, "\uFFFC");
+  node_set_text(first, "hola Shunade");
+  edit_target = first;
+  edit_value = "hola Sinead";
+  valid &= expect("composer edit after stale focus", "INITIAL_VALUE:hola Shunade\nCHANGED:hola Sinead");
+  edit_target = message;
+  edit_value = "updated message";
+  valid &= expect("ignore a chat update", "INITIAL_VALUE:hola Sinead");
+
+  g_object_set_data(composer, "role", GINT_TO_POINTER(ATSPI_ROLE_PASSWORD_TEXT));
+  valid &= expect("password field", "NO_ELEMENT");
+  g_object_set_data(composer, "role", GINT_TO_POINTER(ATSPI_ROLE_TERMINAL));
+  valid &= expect("terminal", "NO_ELEMENT");
 
   g_object_unref(second);
   g_object_unref(composer);
