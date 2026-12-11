@@ -271,6 +271,26 @@ function throwIfRecordingCancelled(wasCancelled, transcript = "") {
   }
 }
 
+function isScreenContextRejection(error) {
+  if (error.name === "AbortError" || error.name === "TimeoutError") return false;
+  const status = error.status ?? error.statusCode ?? error.technicalDetails?.status;
+  if (status != null && ![400, 413, 415, 422].includes(status)) return false;
+  if (status === 413 || error.code === PROVIDER_ERROR_CODES.PAYLOAD_TOO_LARGE) return true;
+
+  // BYOK wraps the provider's response in a generic message. Cloud forwards
+  // just the error code and message.
+  const detail = error.technicalDetails?.underlyingError ?? error.message;
+  const reason = [error.code, detail].join("\n").replaceAll("_", " ");
+  return (
+    /\b(?:invalid|unsupported|rejected|doesn't support|does not support) (?:the )?(?:images?|vision|screen ?context)\b/i.test(
+      reason
+    ) ||
+    /\b(?:images?|vision|screen ?context)(?: inputs?| url)? (?:is |are )?(?:rejected|unsupported|not supported|too large|invalid|only supported)\b/i.test(
+      reason
+    )
+  );
+}
+
 function createAssemblyAiAudioQueue(send) {
   const frames = [];
   let state = "pending";
@@ -3473,14 +3493,15 @@ class AudioManager {
         stack: error.stack,
       });
 
-      // A screenshot the model or transport rejects must not cost the user
-      // their command — rerun it text-only, swapping in the pre-built prompt
+      // Only retry a rejected screenshot. A timeout or lost response may
+      // mean the command already ran. Swap in the pre-built prompt
       // that never had the screen-context suffix. Rebuilding from scratch
       // would drop the selection-edit instructions and completion marker.
       // rawScreenContext/selectionEditReachable are routing-only keys (see
       // processAgentCommand) — keep the retry config clean of them too.
       if (config?.screenContext) {
         throwIfRecordingCancelled(wasCancelled);
+        if (!isScreenContextRejection(error)) throw error;
         const {
           screenContext,
           rawScreenContext,
