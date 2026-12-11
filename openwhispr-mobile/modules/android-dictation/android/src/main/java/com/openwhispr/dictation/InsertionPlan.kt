@@ -23,6 +23,23 @@ object InsertionPlan {
     if (showingHint || (start == -1 && end == -1) || unflaggedPlaceholder(text, start, end, hint)) Field("", 0, 0)
     else Field(text, start, end)
 
+  /**
+   * The text a field holds when read back after a write, to check the words landed. A field with no caret or
+   * selection (-1, -1) reads as empty in [field], since some editors fill an unselected box with placeholder
+   * text; but Reddit's search box (Jetpack Compose) reports no caret even while it holds the words just
+   * written, so every read-back looked unchanged. Here only a hint shown as text counts as empty: a placeholder
+   * can't contain the dictated words, so it can't pass for them.
+   */
+  fun readBack(text: String, start: Int, end: Int, showingHint: Boolean, hint: String? = null): String =
+    if (!showingHint && start == -1 && end == -1) text else field(text, start, end, showingHint, hint).text
+
+  /**
+   * Whether a field shows text but reports no caret, which [field] reads as an empty placeholder. Jetpack
+   * Compose text boxes report no caret even with real text in them; the service then puts the caret at the end.
+   */
+  fun caretHidden(text: String, start: Int, end: Int, showingHint: Boolean) =
+    !showingHint && text.isNotEmpty() && start == -1 && end == -1
+
   private fun unflaggedPlaceholder(text: String, start: Int, end: Int, hint: String?): Boolean =
     hint.isNullOrEmpty() && start == end && start in 0..1 && text.length > 1 &&
       (text.endsWith("…") || text.endsWith("..."))
