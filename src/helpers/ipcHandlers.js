@@ -9211,13 +9211,10 @@ class IPCHandlers {
         Boolean(panel) && !panel.isDestroyed?.() && panel.isVisible() && !panel.isMinimized();
       const hidePanel = isFromWindow(event, panel) && panelVisible;
       const focused = hidePanel && panel.isFocused();
-      // During the onboarding demo, mainWindow captures while controlPanelWindow
-      // stays visible and displays the email card being answered.
-      const demoPanelBounds =
-        !hidePanel && panelVisible && this.windowManager.isOnboardingDemoActive?.() === true
-          ? panel.getBounds()
-          : null;
-      const panelBounds = hidePanel ? panel.getBounds() : demoPanelBounds;
+      // In the onboarding demo, mainWindow captures while controlPanelWindow shows the card.
+      const capturePanel =
+        hidePanel || (panelVisible && this.windowManager.isOnboardingDemoActive?.() === true);
+      const panelBounds = capturePanel ? panel.getBounds() : null;
       let restorePanel = hidePanel;
       const closed = () => {
         restorePanel = false;

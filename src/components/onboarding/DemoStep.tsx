@@ -225,9 +225,7 @@ interface DemoStepProps {
   kind: OnboardingDemoKind;
   firstMessage: string;
   secondMessage: string;
-  /** Assistant only: picks the scheduling or non-scheduling email header. */
   emailKey?: AssistantDemoEmailKey;
-  /** Assistant only: inline opt-in shown below the card when screen context is off. */
   screenContextPrompt?: AssistantScreenContextPrompt;
   /** Dictation only; the assistant card uses secondMessage as its placeholder. */
   placeholder?: string;
@@ -443,11 +441,6 @@ export default function DemoStep({
   );
 }
 
-/**
- * Plain-English opt-in underneath the assistant card when Screen Context isn't
- * active yet, explaining why letting the assistant see the current screen
- * makes replies effortless.
- */
 function ScreenContextCallout({
   prompt,
   busy,
@@ -492,24 +485,21 @@ function ScreenContextCallout({
           <CircleCheck className="size-3.5 shrink-0" aria-hidden="true" />
           {t("onboarding.rehaul.permissions.enabled")}
         </span>
-      ) : needsRelaunch ? (
-        <Button
-          type="button"
-          disabled={busy}
-          onClick={() => void onRestart?.()}
-          className="h-8 shrink-0 gap-1.5 rounded-full px-3.5 text-xs"
-        >
-          {t("onboarding.permissionGuide.restart")}
-        </Button>
       ) : (
         <Button
           type="button"
           disabled={busy}
-          onClick={() => void onEnable()}
+          onClick={() => void (needsRelaunch ? onRestart?.() : onEnable())}
           className="h-8 shrink-0 gap-1.5 rounded-full px-3.5 text-xs"
         >
           {busy && <Loader2 className="size-3.5 shrink-0 animate-spin" />}
-          {busy ? t("common.loading") : t("onboarding.rehaul.permissions.enable")}
+          {busy
+            ? t("common.loading")
+            : t(
+                needsRelaunch
+                  ? "onboarding.permissionGuide.restart"
+                  : "onboarding.rehaul.permissions.enable"
+              )}
         </Button>
       )}
     </section>
@@ -615,7 +605,6 @@ function VoiceSurface({
   transcript?: string;
   getLevel: () => number | null;
   agent?: boolean;
-  /** Tightens the embedded composer when the Screen Context callout sits below. */
   compact?: boolean;
   listeningLabel: string;
   processingLabel: string;
@@ -634,8 +623,6 @@ function VoiceSurface({
 
   return (
     <div
-      // The assistant variant runs taller so a few-sentence reply fits unscrolled,
-      // and tightens slightly when the Screen Context callout shares the column.
       className={`relative flex flex-col rounded-[14px] border border-[var(--onboarding-control-border)] bg-[var(--onboarding-surface)] p-3 ${
         embedded ? (compact ? "h-40 min-w-0 flex-1" : "h-48 min-w-0 flex-1") : "h-36"
       }`}

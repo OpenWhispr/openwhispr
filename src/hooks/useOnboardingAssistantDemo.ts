@@ -6,9 +6,8 @@ import { resolveChatStreamingInference } from "../helpers/dictationAgentInferenc
 import { providerSupportsImages } from "../services/ai/inferenceProviders";
 import { isScreenContextAllowed } from "../stores/policyRules";
 import { usePolicyStore } from "../stores/policyStore";
-import { getSettings } from "../stores/settingsStore";
+import { getSettings, selectCalendarConnected } from "../stores/settingsStore";
 import { buildAssistantDemoRequest } from "../utils/onboardingDemo";
-import { getPlatform } from "../utils/platform";
 import type { ChatImageAttachment, Message } from "../components/chat/types";
 import type { OnboardingDemoEvent } from "../types/electron";
 
@@ -56,10 +55,7 @@ export function useOnboardingAssistantDemo(publish: (event: DemoEventInput) => v
     (command: OnboardingAssistantCommand) => {
       repliedRef.current = false;
       const settings = getSettings();
-      const calendarConnected =
-        settings.gcalConnected ||
-        settings.mcalConnected ||
-        (getPlatform() === "darwin" && settings.appleCalendarConnected);
+      const calendarConnected = selectCalendarConnected(settings);
       const hasScreenContext =
         Boolean(command.attachment) &&
         isScreenContextAllowed(usePolicyStore.getState()) &&
