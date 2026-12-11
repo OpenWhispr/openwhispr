@@ -124,7 +124,7 @@ const LISTENER_KEY_NAMES = new Set([
   "volumemute",
 ]);
 
-const SINGLE_CHAR_KEY_PATTERN = /^[a-z0-9`\-=[\]\\;',./]$/i;
+const SINGLE_CHAR_KEY_PATTERN = /^[a-z0-9`\-=[\]\\;',./<]$/i;
 
 function isRecognizedHotkey(hotkey) {
   if (typeof hotkey !== "string" || hotkey.length === 0) return false;
