@@ -5,13 +5,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
 const OnnxCudaManager = require("../../src/helpers/onnxCudaManager");
-const {
-  PACK_VERSION,
-  REQUIRED_LIBRARIES,
-  PINNED_WHEELS,
-  isDirectMlBundled,
-  ensureSonameSymlinks,
-} = OnnxCudaManager;
+const { PACK_VERSION, REQUIRED_LIBRARIES, PINNED_WHEELS, isDirectMlBundled, ensureSonameSymlinks } =
+  OnnxCudaManager;
 
 function makeTempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-onnx-cuda-test-"));
@@ -109,12 +104,13 @@ test("download verifies sha256, extracts libs, creates symlinks, writes manifest
       opts.onProgress?.(data.length, data.length);
     },
     extractWheel: async (wheelPath, stagingDir) => {
-      if (wheelPath.endsWith("wheel_a.whl")) {
-        fs.writeFileSync(path.join(stagingDir, "libcudart.so.13.0.96"), "so");
-        return ["libcudart.so.13.0.96"];
-      }
-      fs.writeFileSync(path.join(stagingDir, "libcudnn.so.9.13.0"), "so");
-      return ["libcudnn.so.9.13.0"];
+      // A standard Windows account cannot create the Linux SONAME symlinks.
+      const [soname, version] = wheelPath.endsWith("wheel_a.whl")
+        ? ["libcudart.so.13", ".0.96"]
+        : ["libcudnn.so.9", ".13.0"];
+      const library = process.platform === "win32" ? soname : soname + version;
+      fs.writeFileSync(path.join(stagingDir, library), "so");
+      return [library];
     },
   });
 
@@ -320,7 +316,10 @@ test("download rejects insufficient disk space, respects .custom-build, supports
     downloadFile: async (_url, dest) => fs.writeFileSync(dest, payload),
     extractWheel: async () => [],
   });
-  await assert.rejects(() => missingLibManager.download(), /missing required libraries: libcudnn\.so\.9/);
+  await assert.rejects(
+    () => missingLibManager.download(),
+    /missing required libraries: libcudnn\.so\.9/
+  );
   assert.equal(fs.existsSync(missingLibManager.stagingDir), false);
 
   // .custom-build sentinel skips download unless FORCE_OVERWRITE_CUSTOM=1

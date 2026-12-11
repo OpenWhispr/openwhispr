@@ -1,0 +1,60 @@
+{
+  "source": "win-unpacked/resources/app.asar",
+  "electron": "43.8.3",
+  "arch": "x64",
+  "runs": [
+    {
+      "model": "cohere-transcribe-2.0",
+      "provider": "dml",
+      "fallbacks": [],
+      "selected": "dml",
+      "loadMs": 13423,
+      "workerPid": 14484,
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "elapsed": 2797,
+      "secondClip": {
+        "text": "A small green bird landed on the garden fence. It spread its wings and flew away.",
+        "elapsed": 3552,
+        "seconds": 6.02,
+        "workerPid": 14484
+      },
+      "status": {
+        "available": true,
+        "running": true,
+        "starting": false,
+        "port": null,
+        "modelName": "cohere-transcribe-2.0",
+        "backend": "onnx-runtime",
+        "gpuAccelerated": true,
+        "gpuBackend": "dml"
+      },
+      "engineTimeDelta100ns": {
+        "pid_14484_luid_0x00000000_0x0000D8F5_phys_0_eng_17_engtype_Security_1": 0,
+        "pid_14484_luid_0x00000000_0x0000D8F5_phys_0_eng_16_engtype_Copy": 0,
+        "pid_14484_luid_0x00000000_0x0000D8F5_phys_0_eng_15_engtype_Copy": 0,
+        "pid_14484_luid_0x00000000_0x0000D8F5_phys_0_eng_14_engtype_Copy": 0,
+        "pid_14484_luid_0x00000000_0x0000D8F5_phys_0_eng_13_engtype_Copy": 0,
+        "pid_14484_luid_0x00000000_0x0000D8F5_phys_0_eng_12_engtype_VR": 0,
+        "pid_14484_luid_0x00000000_0x0000D8F5_phys_0_eng_11_engtype_Compute_1": 0,
+        "pid_14484_luid_0x00000000_0x0000D8F5_phys_0_eng_10_engtype_Cuda": 0,
+        "pid_14484_luid_0x00000000_0x0000D8F5_phys_0_eng_9_engtype_Graphics_1": 11224018,
+        "pid_14484_luid_0x00000000_0x0000D8F5_phys_0_eng_8_engtype_VideoEncode": 0,
+        "pid_14484_luid_0x00000000_0x0000D8F5_phys_0_eng_7_engtype_Security": 0,
+        "pid_14484_luid_0x00000000_0x0000D8F5_phys_0_eng_6_engtype_Copy": 0,
+        "pid_14484_luid_0x00000000_0x0000D8F5_phys_0_eng_5_engtype_Copy": 12971,
+        "pid_14484_luid_0x00000000_0x0000D8F5_phys_0_eng_4_engtype_Copy": 0,
+        "pid_14484_luid_0x00000000_0x0000D8F5_phys_0_eng_3_engtype_VideoDecode": 0,
+        "pid_14484_luid_0x00000000_0x0000D8F5_phys_0_eng_2_engtype_LegacyOverlay": 0,
+        "pid_14484_luid_0x00000000_0x0000D8F5_phys_0_eng_1_engtype_Compute_0": 0,
+        "pid_14484_luid_0x00000000_0x0000D8F5_phys_0_eng_0_engtype_3D": 0
+      },
+      "passed": true
+    }
+  ],
+  "adapter": {
+    "available": true,
+    "deviceName": "NVIDIA GeForce RTX 2070 (0x00001F07) Direct3D11 vs_5_0 ps_5_0"
+  },
+  "bundled": true,
+  "runtime": "1.27.0"
+}

@@ -790,6 +790,16 @@ test("createCohereOnnxRunner discovers 8-layer 2B decoder from inputMetadata and
       true
     );
 
+    await runner.load({ modelDir: dir, provider: "dml" });
+    assert.deepEqual(sessionOptionsByStage.encoder.executionProviders, [
+      { name: "dml", deviceId: 0 },
+    ]);
+    assert.deepEqual(sessionOptionsByStage.cache_init.executionProviders, [
+      { name: "dml", deviceId: 0 },
+    ]);
+    assert.deepEqual(sessionOptionsByStage.decoder.executionProviders, [
+      { name: "dml", deviceId: 0 },
+    ]);
     await runner.unload();
   } finally {
     await fsp.rm(dir, { recursive: true, force: true });

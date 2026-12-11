@@ -1,8 +1,14 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
+const { createHash } = require("node:crypto");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
+const {
+  createDirectMlSession,
+  createPatchedSession,
+} = require("../../src/workers/cohereDirectMlSession");
 const {
   resolveSelfAttentionCacheSpec,
   buildSessionOptions,
@@ -10,6 +16,37 @@ const {
 const CohereOnnxServer = require("../../src/helpers/cohereOnnxServer");
 const { buildOnnxWorkerSpawnEnv } = CohereOnnxServer;
 const ParakeetManager = require("../../src/helpers/parakeet");
+
+test("DirectML applies a verified graph patch in memory and resolves weights by the original path", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cohere-dml-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "model.onnx");
+  // AttributeProto encoding of name="allowzero", i=1, type=INT.
+  const source = Buffer.from("0a09616c6c6f777a65726f1801a00102", "hex");
+  const corrected = Buffer.from("0a09616c6c6f777a65726f1800a00102", "hex");
+  const hash = (buffer) => createHash("sha256").update(buffer).digest("hex");
+  const patch = { offsets: [12], sha256: hash(corrected) };
+  fs.writeFileSync(file, source);
+  const calls = [];
+  const ort = { InferenceSession: { create: (...args) => calls.push(args) } };
+  const options = { executionProviders: [{ name: "dml", deviceId: 0 }] };
+  await createPatchedSession(ort, file, options, hash(source), patch);
+  assert.deepEqual(calls[0], [
+    corrected,
+    { ...options, extra: { session: { model_external_initializers_file_folder_path: dir } } },
+  ]);
+  assert.deepEqual(fs.readFileSync(file), source);
+  await assert.rejects(
+    createPatchedSession(ort, file, options, hash(corrected), patch),
+    /checksum/
+  );
+  await assert.rejects(
+    createPatchedSession(ort, file, options, hash(source), { ...patch, offsets: [] }),
+    /Invalid Cohere DirectML reshape patch/
+  );
+  await createDirectMlSession(ort, file, options, hash(source));
+  assert.deepEqual(calls.slice(1), [[file, options]]);
+});
 
 function makeFakeWorkerFactory(handler) {
   const spawns = [];
@@ -290,7 +327,10 @@ test("CohereOnnxServer emits gpu-status-changed on start/fallback/stop and selec
   });
   server._startedGpuKeys.add("dml||/models/2b");
   server.forgetGpuProofs("cuda");
-  assert.equal([...server._startedGpuKeys].some((k) => k.startsWith("cuda|")), false);
+  assert.equal(
+    [...server._startedGpuKeys].some((k) => k.startsWith("cuda|")),
+    false
+  );
   assert.equal(server._startedGpuKeys.has("dml||/models/2b"), true);
 
   await server.stop();

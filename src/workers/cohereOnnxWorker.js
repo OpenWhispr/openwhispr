@@ -18,6 +18,7 @@ const SELF_CACHE_KEY_RE = /^input\.cache\.self_attention_cache\.layers\.(\d+)\.k
 const intraOpNumThreads = Math.min(4, Math.max(2, Math.floor((os.cpus()?.length || 4) / 2)));
 
 const { normalizeOnnxProvider } = require("../helpers/onnxSpawnEnv");
+const { createDirectMlSession } = require("./cohereDirectMlSession");
 
 // Explicit EP lists without CPU fallback for GPU providers: if CUDA or DirectML
 // fails to initialize, ORT throws so CohereOnnxServer records the failure and
@@ -181,10 +182,21 @@ function createCohereOnnxRunner(getOrt) {
         ? { ...baseSessionOptions, enableCpuMemArena: true }
         : baseSessionOptions;
 
+    const createSession = (stage, options) => {
+      const file = path.join(modelDir, stage, "model.onnx");
+      if (nextProvider !== "dml") return ort.InferenceSession.create(file, options);
+      return createDirectMlSession(
+        ort,
+        file,
+        options,
+        nextManifest.files?.[`${stage}/model.onnx`]?.sha256
+      );
+    };
+
     const settled = await Promise.allSettled([
-      ort.InferenceSession.create(path.join(modelDir, "encoder", "model.onnx"), encInitOptions),
-      ort.InferenceSession.create(path.join(modelDir, "cache_init", "model.onnx"), encInitOptions),
-      ort.InferenceSession.create(path.join(modelDir, "decoder", "model.onnx"), decOptions),
+      createSession("encoder", encInitOptions),
+      createSession("cache_init", encInitOptions),
+      createSession("decoder", decOptions),
     ]);
     const rejected = settled.find((item) => item.status === "rejected");
     if (rejected) {

@@ -238,6 +238,7 @@ function createHandlers({
     get: (value, property) => (property in value ? value[property] : anything()),
   });
   IPCHandlers.prototype.setupHandlers.call(withDevicePolicy(context));
+  test.after(() => target.metaActivation?.dispose());
   context._attachCohereOnnxServerListeners(cohereServer);
 
   const senderEvents = [];
@@ -313,10 +314,7 @@ test("proven ONNX GPU fallback stays session-only, does not write .env, and over
   const status = await invoke("get-onnx-gpu-status");
   assert.equal(status.cuda.gpuFailed, true);
   assert.equal(status.cuda.gpuFailReason, "CUDA error: out of memory");
-  assert.equal(
-    broadcasts.filter((b) => b.channel === "onnx-gpu-fallback-notification").length,
-    2
-  );
+  assert.equal(broadcasts.filter((b) => b.channel === "onnx-gpu-fallback-notification").length, 2);
 });
 
 test("download-onnx-cuda-pack emits progress, clears cuda failure only, and restarts active Cohere model", async () => {
@@ -478,10 +476,7 @@ test("onnx-gpu-retry clears both persisted and session failures, resets proofs, 
   assert.equal(cohereServer._startedGpuKeys.size, 0);
   assert.equal(cohereServer._transcribedGpuKeys.size, 0);
   assert.deepEqual(restarts, ["cohere-transcribe-2.0"]);
-  assert.equal(
-    broadcasts.filter((b) => b.channel === "onnx-gpu-status-changed").length,
-    2
-  );
+  assert.equal(broadcasts.filter((b) => b.channel === "onnx-gpu-status-changed").length, 2);
   const status = await invoke("get-onnx-gpu-status");
   assert.equal(status.cuda.gpuFailed, false);
   assert.equal(status.cuda.gpuFailReason, null);
