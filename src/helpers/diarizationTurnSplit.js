@@ -2,7 +2,8 @@ const { applyConfirmedSpeaker, isSpeakerLocked } = require("./speakerAssignmentP
 const { findSentenceBoundaries } = require("./sentenceBoundaries.js");
 
 const MIN_TURN_DURATION_TO_SPLIT_SECONDS = 3.0;
-const MIN_MULTI_SPEAKER_OVERLAP_SECONDS = 1.0;
+const MIN_MULTI_SPEAKER_OVERLAP_SECONDS = 1.5;
+const MIN_SPAN_TIMED_OVERLAP_SECONDS = 1.0;
 const SHORT_FLIP_MAX_SECONDS = 0.8;
 const SHORT_FLIP_KEEP_RATIO = 0.35;
 const SAME_ARRIVAL_SECONDS = 0.05;
@@ -241,11 +242,16 @@ function splitMultiSpeakerTurn(
     }
   }
 
+  const hasSentenceTimings =
+    Array.isArray(segment.sentenceTimings) && segment.sentenceTimings.length > 0;
+  const minSpeakerOverlap = hasSentenceTimings
+    ? MIN_SPAN_TIMED_OVERLAP_SECONDS
+    : MIN_MULTI_SPEAKER_OVERLAP_SECONDS;
   const activeSpeakers = new Set();
   let namedSpeaker = null;
   let maxSpeakerSeconds = 0;
   for (const [speaker, seconds] of secondsBySpeaker) {
-    if (seconds >= MIN_MULTI_SPEAKER_OVERLAP_SECONDS) activeSpeakers.add(speaker);
+    if (seconds >= minSpeakerOverlap) activeSpeakers.add(speaker);
     if (seconds > maxSpeakerSeconds) {
       maxSpeakerSeconds = seconds;
       namedSpeaker = speaker;

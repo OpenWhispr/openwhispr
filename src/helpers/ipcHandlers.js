@@ -16960,8 +16960,11 @@ class IPCHandlers {
           diarizedSource,
           speakerIndexBaseSnapshot,
           retractedSegments,
-          captureClock ?? null,
-          gatewayOnlineDiarization ?? null
+          ...(gatewayOnlineDiarization
+            ? [captureClock ?? null, gatewayOnlineDiarization]
+            : captureClock
+              ? [captureClock]
+              : [])
         );
 
         return {
