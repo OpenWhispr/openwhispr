@@ -9207,9 +9207,17 @@ class IPCHandlers {
       const held = this.effectivePolicyManager.getCurrent();
       if (held.status === "error" || isScreenContextBlocked(held)) return null;
       const panel = this.windowManager.controlPanelWindow;
-      const hidePanel = isFromWindow(event, panel) && panel.isVisible() && !panel.isMinimized();
+      const panelVisible =
+        Boolean(panel) && !panel.isDestroyed?.() && panel.isVisible() && !panel.isMinimized();
+      const hidePanel = isFromWindow(event, panel) && panelVisible;
       const focused = hidePanel && panel.isFocused();
-      const panelBounds = hidePanel ? panel.getBounds() : null;
+      // During the onboarding demo, mainWindow captures while controlPanelWindow
+      // stays visible and displays the email card being answered.
+      const demoPanelBounds =
+        !hidePanel && panelVisible && this.windowManager.isOnboardingDemoActive?.() === true
+          ? panel.getBounds()
+          : null;
+      const panelBounds = hidePanel ? panel.getBounds() : demoPanelBounds;
       let restorePanel = hidePanel;
       const closed = () => {
         restorePanel = false;

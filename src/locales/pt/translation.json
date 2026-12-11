@@ -267,25 +267,36 @@
           "subject": "Café na semana que vem?",
           "senderName": "Maria Alvarez",
           "recipient": "para mim",
-          "body": "Oi! Foi ótimo te conhecer no meetup ontem. Que tal um café rápido na semana que vem? Me diz o que funciona para você.\n\nMaria",
+          "body": "Oi! Foi ótimo te conhecer ontem. Topa um café ou uma ligação rápida de 30 minutos na semana que vem para conversarmos sobre o lançamento? Me avise alguns horários bons para você.\n\nMaria",
           "reply": "Responder"
+        },
+        "followupEmail": {
+          "subject": "Dúvida rápida sobre a atualização do projeto",
+          "senderName": "Alex Rivera",
+          "body": "Oi! Estou dando os toques finais na atualização do projeto antes de enviar. Dúvida rápida: compartilhamos o rascunho completo ou só os destaques, e devo incluir a Sarah para dar feedback?\n\nAlex"
+        },
+        "screenContext": {
+          "title": "Ative o Contexto de Tela",
+          "description": "Basta dizer “responda a isto” no Gmail, Slack ou qualquer app sem precisar explicar quem escreveu ou o que perguntou. Verificado apenas quando você aperta o atalho e nunca salvo.",
+          "relaunchTitle": "Reinicie para concluir a ativação do Contexto de Tela",
+          "relaunchDescription": "O macOS precisa de uma reinicialização rápida antes que o assistente possa ler sua tela. Você voltará direto para esta etapa."
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "Pressione {{hotkey}} e peça uma resposta. O assistente lê o e-mail na sua tela e verifica horários livres no seu calendário.",
-            "prompt": "Tente dizer: “Responda e sugira alguns horários livres na semana que vem.”"
+            "description": "Pressione {{hotkey}} e peça uma resposta. O OpenWhispr lê o e-mail na sua tela, consulta seu calendário e responde com horários em que você está livre.",
+            "prompt": "Tente dizer: “Responda que eu adoraria e compartilhe alguns horários livres na semana que vem.”"
           },
           "screen": {
-            "description": "Pressione {{hotkey}} e peça uma resposta. O assistente lê o e-mail direto da sua tela.",
-            "prompt": "Tente dizer: “Responda que eu adoraria e sugira quarta à tarde.”"
+            "description": "Pressione {{hotkey}} e responda com suas próprias palavras. O OpenWhispr lê o e-mail na tela e escreve a resposta completa para você.",
+            "prompt": "Tente dizer: “Responda para enviarmos só os destaques por enquanto e sim, pode incluir a Sarah.”"
           },
           "calendar": {
-            "description": "Pressione {{hotkey}} e peça uma resposta. O assistente verifica horários livres no seu calendário e escreve a resposta.",
-            "prompt": "Tente dizer: “Responda à Maria e sugira alguns horários livres na semana que vem.”"
+            "description": "Pressione {{hotkey}} e diga o que escrever. O OpenWhispr verifica horários livres no seu calendário e redige a resposta completa.",
+            "prompt": "Tente dizer: “Responda para a Maria que eu adoraria falar sobre o lançamento e compartilhe alguns horários livres na semana que vem.”"
           },
           "general": {
-            "description": "Pressione {{hotkey}} e peça uma resposta. O assistente escreve para você.",
-            "prompt": "Tente dizer: “Responda à Maria que eu adoraria e sugira quarta à tarde.”"
+            "description": "Pressione {{hotkey}} e diga a ideia principal da resposta. O OpenWhispr transforma o que você falou em uma mensagem pronta para enviar.",
+            "prompt": "Tente dizer: “Responda para o Alex que devemos enviar só os destaques por enquanto e sim, pode incluir a Sarah.”"
           }
         }
       },

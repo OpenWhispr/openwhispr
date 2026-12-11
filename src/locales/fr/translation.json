@@ -303,25 +303,36 @@
           "subject": "Un café la semaine prochaine ?",
           "senderName": "Maria Alvarez",
           "recipient": "à moi",
-          "body": "Bonjour ! Ravie de vous avoir rencontré au meetup hier. Seriez-vous disponible pour un café rapide la semaine prochaine ? Dites-moi ce qui vous convient.\n\nMaria",
+          "body": "Bonjour ! Ravie de vous avoir rencontré hier. Seriez-vous partant pour un café ou un appel de 30 minutes la semaine prochaine afin de parler du lancement ? Dites-moi quels créneaux vous conviennent.\n\nMaria",
           "reply": "Répondre"
+        },
+        "followupEmail": {
+          "subject": "Petite question sur le point d’avancement",
+          "senderName": "Alex Rivera",
+          "body": "Bonjour ! Je finalise le point sur le projet avant de l’envoyer. Petite question : vaut-il mieux partager le brouillon complet ou seulement les grandes lignes, et dois-je ajouter Sarah pour avis ?\n\nAlex"
+        },
+        "screenContext": {
+          "title": "Activer le contexte d’écran",
+          "description": "Dites simplement « réponds à ça » dans Gmail, Slack ou n’importe quelle application sans répéter qui vous écrit ni ce qu’on vous demande. Consulté uniquement quand vous appuyez sur votre raccourci, jamais enregistré.",
+          "relaunchTitle": "Redémarrez pour activer le contexte d’écran",
+          "relaunchDescription": "macOS nécessite un bref redémarrage avant que l’assistant puisse lire votre écran. Vous reviendrez directement à cette étape."
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "Appuyez sur {{hotkey}} et demandez une réponse. L’assistant lit l’e-mail affiché à l’écran et cherche vos créneaux libres dans votre agenda.",
-            "prompt": "Essayez de dire : « Réponds en proposant quelques créneaux libres la semaine prochaine. »"
+            "description": "Appuyez sur {{hotkey}} et demandez une réponse. OpenWhispr lit l’e-mail à l’écran, vérifie votre agenda et répond avec vos créneaux libres.",
+            "prompt": "Essayez de dire : « Réponds que ce serait avec plaisir et propose quelques créneaux où je suis libre la semaine prochaine. »"
           },
           "screen": {
-            "description": "Appuyez sur {{hotkey}} et demandez une réponse. L’assistant lit l’e-mail directement sur votre écran.",
-            "prompt": "Essayez de dire : « Réponds que ce serait avec plaisir et propose mercredi après-midi. »"
+            "description": "Appuyez sur {{hotkey}} et répondez avec vos mots. OpenWhispr lit l’e-mail sur votre écran et rédige toute la réponse pour vous.",
+            "prompt": "Essayez de dire : « Réponds qu’on partage juste les grandes lignes pour l’instant, et oui, ajoute Sarah. »"
           },
           "calendar": {
-            "description": "Appuyez sur {{hotkey}} et demandez une réponse. L’assistant cherche vos créneaux libres dans votre agenda et rédige la réponse.",
-            "prompt": "Essayez de dire : « Réponds à Maria en proposant quelques créneaux libres la semaine prochaine. »"
+            "description": "Appuyez sur {{hotkey}} et dites quoi écrire. OpenWhispr vérifie vos disponibilités dans l’agenda et rédige toute la réponse.",
+            "prompt": "Essayez de dire : « Réponds à Maria que je parlerais volontiers du lancement et propose quelques créneaux libres la semaine prochaine. »"
           },
           "general": {
-            "description": "Appuyez sur {{hotkey}} et demandez une réponse. L’assistant la rédige pour vous.",
-            "prompt": "Essayez de dire : « Réponds à Maria que ce serait avec plaisir et propose mercredi après-midi. »"
+            "description": "Appuyez sur {{hotkey}} et donnez l’essentiel de votre réponse. OpenWhispr transforme une idée parlée en message prêt à envoyer.",
+            "prompt": "Essayez de dire : « Réponds à Alex qu’on partage juste les grandes lignes pour l’instant, et oui, ajoute Sarah. »"
           }
         }
       },

@@ -204,3 +204,49 @@ test("Control Panel capture hides only its caller and restores its prior visibil
     assert.equal(result === null, outcome === "failure" || outcome === "blocked", outcome);
   }
 });
+
+test("onboarding demo screen capture targets the visible onboarding panel without hiding it", async () => {
+  const panelBounds = { x: 140, y: 80, width: 1000, height: 740 };
+  const panel = Object.assign(new EventEmitter(), {
+    webContents: sender(10),
+    visible: true,
+    destroyed: false,
+    focused: true,
+    isVisible() {
+      return this.visible;
+    },
+    isDestroyed() {
+      return this.destroyed;
+    },
+    isMinimized: () => false,
+    isFocused() {
+      return this.focused;
+    },
+    getBounds: () => panelBounds,
+    hide() {
+      this.visible = false;
+    },
+  });
+  target.windowManager.controlPanelWindow = panel;
+  target.windowManager.isOnboardingDemoActive = () => true;
+  policyBlocked = false;
+  token = null;
+
+  let capturedBounds;
+  let visibleDuringCapture;
+  capture = async (bounds) => {
+    capturedBounds = bounds;
+    visibleDuringCapture = panel.visible;
+    return { data: "demo-screen", mediaType: "image/jpeg" };
+  };
+
+  try {
+    const result = await handlers.get("capture-screen-context")(event(sender(11)));
+    assert.equal(visibleDuringCapture, true);
+    assert.equal(panel.visible, true);
+    assert.deepEqual(capturedBounds, panelBounds);
+    assert.deepEqual(result, { data: "demo-screen", mediaType: "image/jpeg" });
+  } finally {
+    delete target.windowManager.isOnboardingDemoActive;
+  }
+});

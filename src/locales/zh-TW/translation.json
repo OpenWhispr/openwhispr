@@ -303,25 +303,36 @@
           "subject": "下週喝杯咖啡？",
           "senderName": "Maria Alvarez",
           "recipient": "寄給我",
-          "body": "嗨！很高興昨天在聚會上認識你。下週有空一起喝杯咖啡嗎？告訴我你什麼時間方便。\n\nMaria",
+          "body": "嗨！很高興昨天見到你。下週方便約個 30 分鐘喝杯咖啡或通個電話聊聊產品發表嗎？告訴我幾個你方便的時間吧。\n\nMaria",
           "reply": "回覆"
+        },
+        "followupEmail": {
+          "subject": "關於專案進度更新的快速確認",
+          "senderName": "Alex Rivera",
+          "body": "嗨！我正在為專案進度做最後整理，寄出前快速確認一下：我們要先分享完整草稿還是重點摘要就好？另外需要把 Sarah 加進來提供意見嗎？\n\nAlex"
+        },
+        "screenContext": {
+          "title": "開啟螢幕脈絡",
+          "description": "在 Gmail、Slack 或任何應用程式裡只要說聲「回覆這則訊息」，不必再解釋是誰寄的或問了什麼。僅在按下快捷鍵時讀取畫面，絕不儲存。",
+          "relaunchTitle": "重新啟動以完成開啟螢幕脈絡",
+          "relaunchDescription": "macOS 需要快速重新啟動一次，助理才能讀取你的螢幕。重新啟動後會直接回到這一步。"
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "按 {{hotkey}} 並請它回覆。助理會讀取螢幕上的郵件，並在你的行事曆中查找空閒時間。",
-            "prompt": "試著說：「回覆並建議幾個我下週有空的時間。」"
+            "description": "按 {{hotkey}} 並請它回覆。OpenWhispr 會讀取螢幕上的郵件、查看你的行事曆，並附上你有空的時間寫好回覆。",
+            "prompt": "試著說：「回覆說我很樂意，並分享幾個我下週有空的時間。」"
           },
           "screen": {
-            "description": "按 {{hotkey}} 並請它回覆。助理會直接從你的螢幕讀取這封郵件。",
-            "prompt": "試著說：「回覆說我很願意，並建議週三下午。」"
+            "description": "按 {{hotkey}} 用你自己的話回答。OpenWhispr 會讀取螢幕上的郵件並替你寫好完整回覆。",
+            "prompt": "試著說：「回覆說目前先分享重點摘要就好，然後把 Sarah 也加進來。」"
           },
           "calendar": {
-            "description": "按 {{hotkey}} 並請它回覆。助理會在你的行事曆中查找空閒時間並寫好回覆。",
-            "prompt": "試著說：「回覆 Maria 並建議幾個我下週有空的時間。」"
+            "description": "按 {{hotkey}} 說出要回覆的內容。OpenWhispr 會查看你行事曆中的空檔並寫好完整回覆。",
+            "prompt": "試著說：「回覆 Maria 說我很樂意聊聊發表的事，並分享幾個我下週有空的時間。」"
           },
           "general": {
-            "description": "按 {{hotkey}} 並請它回覆。助理會替你寫好。",
-            "prompt": "試著說：「回覆 Maria 說我很願意，並建議週三下午。」"
+            "description": "按 {{hotkey}} 說出回覆大意即可。OpenWhispr 會把簡短口述整理成可直接寄出的回覆。",
+            "prompt": "試著說：「回覆 Alex 說目前先分享重點摘要就好，然後把 Sarah 也加進來。」"
           }
         }
       },
