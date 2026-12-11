@@ -145,6 +145,63 @@ class InsertionPlanTest {
     assertEquals(InsertMethod.SET_TEXT, InsertionPlan.method(setText = false, paste = false))
   }
 
+  @Test fun aFieldWhoseTextMayBePartialIsNeverSet() {
+    // Obsidian's note (CodeMirror in a WebView) lists set-text and paste, but shows accessibility only its laid-out lines.
+    assertEquals(InsertMethod.PASTE, InsertionPlan.method(setText = true, paste = true, partial = true))
+    assertEquals(InsertMethod.PASTE, InsertionPlan.method(setText = false, paste = true, partial = true))
+    // No paste: nothing is written, rather than set-text over text it can't see.
+    assertNull(InsertionPlan.method(setText = true, paste = false, partial = true))
+    assertNull(InsertionPlan.method(setText = false, paste = false, partial = true))
+  }
+
+  @Test fun aMultiLineFieldInsideAWebViewReadsAsPartial() {
+    assertTrue(InsertionPlan.partialText(true, listOf("android.widget.EditText", "android.view.View", "android.webkit.WebView")))
+    assertTrue(InsertionPlan.partialText(true, listOf("android.webkit.WebView")))
+    // A single-line web box (a search box) reports its whole value.
+    assertFalse(InsertionPlan.partialText(false, listOf("android.widget.EditText", "android.webkit.WebView")))
+    // Native boxes report all their text.
+    assertFalse(InsertionPlan.partialText(true, listOf("android.widget.EditText", "android.widget.FrameLayout", null)))
+    assertFalse(InsertionPlan.partialText(true, emptyList()))
+  }
+
+  @Test fun aPartialReadWithItsLinesAndBlankLinesMissingIsNeverWrittenBack() {
+    // Allu's note, as Obsidian shows it to accessibility once paragraph 1 has scrolled away: paragraphs 2 to 5,
+    // their blank lines left out. Setting the field's text to the plan would delete paragraph 1 and every blank line.
+    val note = "P1.\n\nP2.\n\nP3.\n\nP4.\n\nP5 start. After this."
+    val shown = "P2.\nP3.\nP4.\nP5 start. After this."
+    val caret = shown.indexOf(" After")
+    val plan = InsertionPlan.plan(shown, caret, caret, shown, caret, caret, "This is a test.")!!
+    assertFalse(plan.text.contains("P1."))
+    assertFalse(plan.text.contains("\n\n"))
+    // So such a field is pasted into, and the paste carries the dictated words alone: nothing of the note is rewritten.
+    assertEquals(InsertMethod.PASTE, InsertionPlan.method(setText = true, paste = true, partial = true))
+    val pasted = InsertionPlan.pasted(plan, caret)
+    assertEquals(" This is a test.", pasted)
+    val after = note.replace("P5 start.", "P5 start.$pasted")
+    assertTrue(after.startsWith("P1.\n\nP2.\n\nP3.\n\nP4.\n\n"))
+  }
+
+  @Test fun aLongPasteIntoAPartialFieldCountsWhenItsEndIsShown() {
+    val words = (1..60).joinToString(" ") { "word$it" } + "."
+    // Obsidian shows the lines around the caret after the paste: the end of the words, not their start.
+    val before = "Paragraph 23 ends here."
+    val after = (40..60).joinToString(" ") { "word$it" } + ". Paragraph 23 ends here."
+    assertFalse(InsertionPlan.landed(before, after, words))
+    assertTrue(InsertionPlan.landedInPart(before, after, words))
+    // A field that didn't change, or shows none of the words, still hasn't taken them.
+    assertFalse(InsertionPlan.landedInPart(before, before, words))
+    assertFalse(InsertionPlan.landedInPart(before, "Something else.", words))
+  }
+
+  @Test fun aPastedListCountsWhenTheEditorHidesItsMarkdownMarks() {
+    val before = "Paragraph 23 ends here."
+    val words = "Plan for the week:\n- **Ship** the beta on Tuesday\n- Write the release notes\n- Check the crash rate daily"
+    // Obsidian's live preview reports the list items without "- " and "**".
+    val after = "Plan for the week:\nShip the beta on Tuesday\nWrite the release notes\nCheck the crash rate daily\nParagraph 23 ends here."
+    assertFalse(InsertionPlan.landed(before, after, words))
+    assertTrue(InsertionPlan.landedInPart(before, after, words))
+  }
+
   @Test fun aPasteCarriesOnlyTheDictatedWordsWithTheirLeadingSpace() {
     val atCaret = InsertionPlan.plan("Hello", 5, 5, "Hello", 5, 5, "world")!!
     assertEquals(" world", InsertionPlan.pasted(atCaret, 5))
@@ -172,5 +229,37 @@ class InsertionPlanTest {
     // Once the box takes a caret at its end, the words go after its text, not over it.
     assertEquals(Insertion("Best hiking trails. Near Cape Town.", 35),
       InsertionPlan.plan("Best hiking trails.", 19, 19, "Best hiking trails.", 19, 19, "Near Cape Town."))
+  }
+
+  @Test fun typedWordsGoInAWordAtATime() {
+    // Samsung Notes takes one long piece as a paste and adds a line break after it; a word at a time it doesn't.
+    assertEquals(listOf("A", " brand", " new", " note."), InsertionPlan.typingChunks("A brand new note."))
+    // The space before dictated words rides with the first word, and runs of spaces and line breaks stay as said.
+    assertEquals(listOf(" And", " then"), InsertionPlan.typingChunks(" And then"))
+    assertEquals(listOf("One.", "\n\nTwo", "  three"), InsertionPlan.typingChunks("One.\n\nTwo  three"))
+    assertEquals(listOf("word"), InsertionPlan.typingChunks("word"))
+    assertEquals(emptyList<String>(), InsertionPlan.typingChunks(""))
+    // Every piece together is exactly the words.
+    val long = "This is the first sentence. This is the second, with a comma.\nAnd a new line."
+    assertEquals(long, InsertionPlan.typingChunks(long).joinToString(""))
+  }
+
+  @Test fun typingGoesOnlyWhereTheWordsWerePlanned() {
+    val note = Field("Hi team,\n\nLunch is on Friday.", 29, 29)
+    // The connection's caret sits where accessibility read it.
+    assertTrue(InsertionPlan.sameCaret(note, "Hi team,\n\nLunch is on Friday.", ""))
+    // It shows only the end of a long field's text: still the same place.
+    assertTrue(InsertionPlan.sameCaret(note, "nch is on Friday.", ""))
+    // Obsidian's live preview hides Markdown marks from accessibility; letters still match.
+    assertTrue(InsertionPlan.sameCaret(Field("Plan\nShip it", 12, 12), "# Plan\n- **Ship** it", ""))
+    // Another window of the same app, or a caret somewhere else: no typing.
+    assertFalse(InsertionPlan.sameCaret(note, "Groceries: milk, eggs.", ""))
+    assertFalse(InsertionPlan.sameCaret(note, "Hi team,\n\nLunch is", ""))
+    // A selection must be the same words.
+    val selected = Field("I'm inviting you all to lunch this Friday.", 24, 29)
+    assertTrue(InsertionPlan.sameCaret(selected, "I'm inviting you all to ", "lunch"))
+    assertFalse(InsertionPlan.sameCaret(selected, "I'm inviting you all to ", ""))
+    // An empty field can't be told from another: counts as the same.
+    assertTrue(InsertionPlan.sameCaret(Field("", 0, 0), "", ""))
   }
 }
