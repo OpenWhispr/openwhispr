@@ -13631,7 +13631,8 @@ class IPCHandlers {
       source,
       synthetic = false,
       capturedAt = null,
-      receivedAt = null
+      receivedAt = null,
+      echoAnalysis = null
     ) => {
       if (meetingLocalMode) {
         // Local STT timestamps each batch with wall time, not a sample cursor.
@@ -13678,6 +13679,8 @@ class IPCHandlers {
           sampleCount,
           isSystemSpeaking: () => systemSpeaking,
           bleedObserved: !!meetingEchoLeakDetector.hasRecentBleed?.(at),
+          echoAnalysis,
+          localSpeechActive: !!meetingEchoLeakDetector.hasRecentLocalSpeech?.(at),
         });
         if (verdict.action === "zero") {
           outbound = Buffer.alloc(buffer.length);
@@ -13776,10 +13779,11 @@ class IPCHandlers {
             const at = captureClock?.firstSampleAt;
             const capturedAt = at == null ? null : at + captureClock.elapsedMs(outputBytes / 48);
             outputBytes += chunk.length;
-            if (typeof meetingEchoLeakDetector !== "undefined") {
-              meetingEchoLeakDetector.analyzeMicChunk(chunk, capturedAt ?? Date.now());
-            }
-            dispatchMeetingAudioBuffer(chunk, "mic", false, capturedAt);
+            const analysis =
+              typeof meetingEchoLeakDetector !== "undefined"
+                ? meetingEchoLeakDetector.analyzeMicChunk(chunk, capturedAt ?? Date.now())
+                : null;
+            dispatchMeetingAudioBuffer(chunk, "mic", false, capturedAt, null, analysis);
           },
           onError: (error) => {
             debugLogger.warn("Meeting AEC helper disabled", { error: error.message }, "meeting");
@@ -13839,7 +13843,7 @@ class IPCHandlers {
           continue;
         }
 
-        dispatchMeetingAudioBuffer(next.buffer, "mic", false, capturedAt, next.queuedAt);
+        dispatchMeetingAudioBuffer(next.buffer, "mic", false, capturedAt, next.queuedAt, analysis);
       }
 
       const analysisHoldMs = force ? 0 : strategyHoldMs;
@@ -13853,13 +13857,17 @@ class IPCHandlers {
       }
     };
 
-    const meetingMicNeedsReferenceAlignment = () =>
-      Object.hasOwn(MEETING_MIC_REFERENCE_ALIGNMENT_MS, meetingSystemAudioStrategy) &&
-      meetingSystemChunkReceivedAt !== null &&
-      Date.now() - meetingSystemChunkReceivedAt < MEETING_MIC_REFERENCE_RECENT_MS &&
-      (meetingAecEnabled ||
-        !meetingEchoLeakDetector.hasProbedSystemAudio?.() ||
-        !!meetingEchoLeakDetector.hasRecentBleed?.());
+    const meetingMicNeedsReferenceAlignment = () => {
+      const now = Date.now();
+      return (
+        Object.hasOwn(MEETING_MIC_REFERENCE_ALIGNMENT_MS, meetingSystemAudioStrategy) &&
+        meetingSystemChunkReceivedAt !== null &&
+        now - meetingSystemChunkReceivedAt < MEETING_MIC_REFERENCE_RECENT_MS &&
+        (meetingAecEnabled ||
+          !meetingEchoLeakDetector.hasProbedSystemAudio?.() ||
+          !!meetingEchoLeakDetector.hasRecentBleed?.(now))
+      );
+    };
 
     const setMeetingSystemAudioStrategy = (strategy) => {
       meetingSystemAudioStrategy = strategy;
@@ -14085,6 +14093,7 @@ class IPCHandlers {
       const pcm16k = downsample24kTo16k(pcm24k);
 
       const { rms, peak, sampleCount } = computeChunkStats(pcm16k);
+      const now = Date.now();
       const verdict = resolveMicChunkAction({
         mode: "local",
         source,
@@ -14092,11 +14101,15 @@ class IPCHandlers {
         peak,
         sampleCount,
         isSystemSpeaking: () =>
-          meetingEchoLeakDetector.isSystemSpeaking(Date.now() - LOCAL_MEETING_CHUNK_INTERVAL_MS),
+          meetingEchoLeakDetector.isSystemSpeaking(now - LOCAL_MEETING_CHUNK_INTERVAL_MS, now),
         bleedObserved:
           typeof meetingEchoLeakDetector !== "undefined"
-            ? !!meetingEchoLeakDetector.hasRecentBleed?.()
+            ? !!meetingEchoLeakDetector.hasRecentBleed?.(now)
             : true,
+        localSpeechActive:
+          typeof meetingEchoLeakDetector !== "undefined"
+            ? !!meetingEchoLeakDetector.hasRecentLocalSpeech?.(now, LOCAL_MEETING_CHUNK_INTERVAL_MS)
+            : false,
       });
       if (verdict.action === "skip") {
         debugLogger.debug(
@@ -15809,7 +15822,7 @@ class IPCHandlers {
               }
               return;
             }
-            dispatchMeetingAudioBuffer(outboundBuffer, "mic", false, capturedAt, now);
+            dispatchMeetingAudioBuffer(outboundBuffer, "mic", false, capturedAt, now, analysis);
           }
           return;
         }

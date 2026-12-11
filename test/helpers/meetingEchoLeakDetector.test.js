@@ -377,3 +377,137 @@ test("M13: uncorrelated low-volume mic noise or system silence does not trip las
   assert.ok(ultraQuietAnalysis.rms < 0.003, `rms ${ultraQuietAnalysis.rms}`);
   assert.equal(ultraQuietDetector.lastBleedObservedAtMs, null);
 });
+
+test("PCM: un-AGC'd near-end speech (0.009–0.014 RMS) over loudspeaker bleed arms hangover and clears on pure bleed", () => {
+  const gate = require("../../src/helpers/meetingMicGate");
+  const detector = new MeetingEchoLeakDetector();
+  const reference = fx.makeSeededNoise({ durationMs: 2400, amplitude: 0.14, seed: 701 });
+  feedReference(detector, reference);
+
+  const actionAt = (buf, at) => {
+    const echoAnalysis = detector.analyzeMicChunk(buf, at);
+    return gate.resolveMicChunkAction({
+      mode: "streaming",
+      source: "mic",
+      ...gate.computeChunkStats(buf),
+      isSystemSpeaking: () => true,
+      bleedObserved: detector.hasRecentBleed(at),
+      echoAnalysis,
+      localSpeechActive: detector.hasRecentLocalSpeech(at),
+    });
+  };
+
+  const bleedBuf = fx.toInt16Buffer(delayedReferenceSlice(reference, 95, 0.12));
+  assert.equal(actionAt(bleedBuf, 2400).action, "zero");
+  assert.equal(detector.hasRecentBleed(2400), true);
+  assert.equal(detector.hasRecentLocalSpeech(2400), false);
+
+  const faintBleed = delayedReferenceSlice(reference, 95, 0.035);
+  const userVoice = fx.makeSeededNoise({
+    durationMs: (CHUNK * 1000) / 24000,
+    amplitude: 0.019,
+    seed: 702,
+  });
+  const overlapBuf = fx.toInt16Buffer(fx.mix(faintBleed, userVoice));
+  const overlapStats = gate.computeChunkStats(overlapBuf);
+  assert.ok(overlapStats.rms >= 0.008 && overlapStats.rms < gate.MEETING_MIC_BLEED_RMS_CEILING);
+  assert.equal(actionAt(overlapBuf, 2433).action, "send");
+  assert.equal(detector.hasRecentLocalSpeech(2433), true);
+
+  const dipBuf = fx.toInt16Buffer(
+    fx.makeSeededNoise({ durationMs: (CHUNK * 1000) / 24000, amplitude: 0.007, seed: 703 })
+  );
+  assert.ok(gate.computeChunkStats(dipBuf).rms < 0.006);
+  assert.equal(actionAt(dipBuf, 2533).action, "send");
+
+  assert.equal(actionAt(bleedBuf, 2600).action, "zero");
+  assert.equal(detector.hasRecentLocalSpeech(2600), false);
+});
+
+test("isolated double_talk blips separated by sub-floor silence do not latch local-speech hangover", () => {
+  const detector = new MeetingEchoLeakDetector();
+  const reference = fx.makeSeededNoise({ durationMs: REF_MS, amplitude: 0.2, seed: 21 });
+  feedReference(detector, reference);
+
+  const blip = fx.toInt16Buffer(
+    fx.mix(
+      delayedReferenceSlice(reference, 100, 1.2),
+      fx.scale(
+        fx.makeSeededNoise({ durationMs: (CHUNK * 1000) / 24000, amplitude: 0.2, seed: 99 }),
+        0.9
+      )
+    )
+  );
+  const silence = Buffer.alloc(CHUNK * 2);
+
+  assert.equal(detector.analyzeMicChunk(blip, REF_MS).state, "double_talk");
+  assert.equal(detector.hasRecentLocalSpeech(REF_MS), false);
+
+  detector.analyzeMicChunk(silence, REF_MS + 33);
+  assert.equal(detector.analyzeMicChunk(blip, REF_MS + 66).state, "double_talk");
+  assert.equal(detector.hasRecentLocalSpeech(REF_MS + 66), false);
+
+  assert.equal(detector.analyzeMicChunk(blip, REF_MS + 99).state, "double_talk");
+  assert.equal(detector.hasRecentLocalSpeech(REF_MS + 99), true);
+});
+
+test("shouldSuppressMicSegment preserves bleed-flanked clean_local speech while keeping headphone speech holdback-free", () => {
+  const { isRiskyMicDuplicateProfile } = require("../../src/helpers/meetingMicHoldback");
+  const detector = new MeetingEchoLeakDetector();
+  const nowMs = 20_000;
+  const localChunks = [400, 320, 240, 160].map((ago) => ({
+    timestampMs: nowMs - ago,
+    durationMs: 80,
+    rms: 0.012,
+    correlation: 0.22,
+    residualRatio: 0.95,
+    explainedRatio: 0.05,
+    systemRms: 0.06,
+    micToSystemRatio: 0.2,
+    state: "clean_local",
+  }));
+
+  detector.systemHistory = [{ timestampMs: nowMs - 400, durationMs: 400, rms: 0.06 }];
+  detector.micHistory = localChunks;
+  const headphoneResult = detector.shouldSuppressMicSegment(nowMs - 420, nowMs - 60);
+  assert.equal(headphoneResult.suppress, false);
+  assert.equal(headphoneResult.reason, "mixed_signal");
+  assert.equal(
+    isRiskyMicDuplicateProfile({ suppression: headphoneResult, recentBleedObserved: false }),
+    false
+  );
+
+  detector.micHistory = [
+    {
+      timestampMs: nowMs - 480,
+      durationMs: 80,
+      rms: 0.01,
+      correlation: 0.82,
+      residualRatio: 0.32,
+      explainedRatio: 0.68,
+      systemRms: 0.06,
+      micToSystemRatio: 0.16,
+      state: "suspected_render_bleed",
+    },
+    ...localChunks,
+    {
+      timestampMs: nowMs - 80,
+      durationMs: 80,
+      rms: 0.01,
+      correlation: 0.8,
+      residualRatio: 0.36,
+      explainedRatio: 0.64,
+      systemRms: 0.06,
+      micToSystemRatio: 0.16,
+      state: "suspected_render_bleed",
+    },
+  ];
+
+  const speakerResult = detector.shouldSuppressMicSegment(nowMs - 420, nowMs - 60);
+  assert.equal(speakerResult.suppress, false);
+  assert.equal(speakerResult.hasBleedEvidence, true);
+  assert.equal(
+    isRiskyMicDuplicateProfile({ suppression: speakerResult, recentBleedObserved: true }),
+    true
+  );
+});
