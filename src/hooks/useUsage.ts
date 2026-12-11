@@ -108,29 +108,15 @@ async function fetchUsageResponse(): Promise<UsageResponse> {
   });
 }
 
-export function useUsage(): UseUsageResult | null {
-  const { isSignedIn, isLoaded, user } = useAuth();
-  const snapshot = useSyncExternalStore(subscribeUsage, getUsageState);
-  const [checkoutLoading, setCheckoutLoading] = useState(false);
-  const checkoutInFlightRef = useRef(false);
-  const checkoutReturnGeneration = useRef<number | null>(null);
+let checkoutReturnGeneration: number | null = null;
+let listenerUsers = 0;
+let stopListeners: (() => void) | null = null;
 
-  const accountId = isSignedIn ? (user?.id ?? null) : null;
-  const state = snapshot.accountId === accountId ? snapshot : null;
-
-  useEffect(() => {
-    if (!isLoaded) return;
-    setUsageAccount(accountId);
-  }, [isLoaded, accountId]);
-
-  useEffect(() => {
-    if (!isLoaded || !accountId) return;
-
-    void loadUsage(fetchUsageResponse);
-
+function retainUsageListeners(): () => void {
+  if (listenerUsers++ === 0) {
     const handleFocus = () => {
-      const generation = checkoutReturnGeneration.current;
-      checkoutReturnGeneration.current = null;
+      const generation = checkoutReturnGeneration;
+      checkoutReturnGeneration = null;
       if (generation !== null && generation === getValidatedAuthGeneration()) {
         void loadUsage(fetchUsageResponse, { force: true });
       }
@@ -147,12 +133,40 @@ export function useUsage(): UseUsageResult | null {
     const unsubscribeSyncEvent = window.electronAPI?.onSyncEvent?.(({ name }) => {
       if (name === "usage-changed") handleUsageChanged();
     });
-    return () => {
+    stopListeners = () => {
       window.removeEventListener("focus", handleFocus);
       window.removeEventListener("usage-changed", handleUsageChanged);
       window.removeEventListener("upgrade-success", handleUpgradeSuccess);
       unsubscribeSyncEvent?.();
     };
+  }
+  return () => {
+    if (--listenerUsers === 0) {
+      stopListeners?.();
+      stopListeners = null;
+    }
+  };
+}
+
+export function useUsage(): UseUsageResult | null {
+  const { isSignedIn, isLoaded, user } = useAuth();
+  const snapshot = useSyncExternalStore(subscribeUsage, getUsageState);
+  const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const checkoutInFlightRef = useRef(false);
+
+  const accountId = isSignedIn ? (user?.id ?? null) : null;
+  const state = snapshot.accountId === accountId ? snapshot : null;
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    setUsageAccount(accountId);
+  }, [isLoaded, accountId]);
+
+  useEffect(() => {
+    if (!isLoaded || !accountId) return;
+
+    void loadUsage(fetchUsageResponse);
+    return retainUsageListeners();
   }, [isLoaded, accountId]);
 
   const refetch = useCallback(() => loadUsage(fetchUsageResponse, { force: true }), []);
@@ -179,7 +193,7 @@ export function useUsage(): UseUsageResult | null {
         const result = await window.electronAPI.cloudCheckout(opts, generation);
         if (generation !== getValidatedAuthGeneration()) return UNCONFIRMED_SESSION;
         if (result.success && result.url) {
-          checkoutReturnGeneration.current = generation;
+          checkoutReturnGeneration = generation;
           await window.electronAPI.openExternal(result.url);
           return { success: true };
         }
