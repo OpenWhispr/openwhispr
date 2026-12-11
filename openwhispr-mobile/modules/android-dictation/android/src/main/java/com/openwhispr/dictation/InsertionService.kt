@@ -1,7 +1,6 @@
 package com.openwhispr.dictation
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.InputMethod
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
@@ -302,25 +301,15 @@ class InsertionService : AccessibilityService() {
   }
 
   /**
-   * Types [words] into the focused field through the service's own input connection, as a keyboard would
-   * (Android 13+, flagInputMethodEditor): over its selection or at its caret, like a paste, but without the
-   * clipboard, so Android shows no "Copied to clipboard" notice. A word at a time ([InsertionPlan.typingChunks]).
-   * False only when nothing was typed (no connection to a field of [pkg]), so the caller can paste instead;
-   * once a word has gone in, the verification judges the rest, since pasting then would repeat words.
+   * Types [words] into the focused field instead of pasting them (Android 13+, [ServiceTyping]), so Android
+   * shows no "Copied to clipboard" notice and the clipboard is left alone. False only when nothing was typed,
+   * so the caller can paste instead; once a word has gone in, the verification judges the rest, since pasting
+   * then would repeat words.
    */
-  private fun type(pkg: String, words: String): Boolean {
-    val connection = typingConnection(pkg) ?: return false
-    var typed = 0
-    runCatching { InsertionPlan.typingChunks(words).forEach { connection.commitText(it, 1, null); typed++ } }
-    return (typed > 0).also { DebugLog.event('I', "ins", "type", "ok" to it, "pieces" to typed) }
-  }
-
-  /** The service's own input connection to the focused field, when that field belongs to [pkg] (Android 13+). */
-  private fun typingConnection(pkg: String): InputMethod.AccessibilityInputConnection? {
-    if (Build.VERSION.SDK_INT < 33) return null
-    val input = runCatching { inputMethod }.getOrNull() ?: return null
-    if (!input.currentInputStarted || input.currentInputEditorInfo?.packageName != pkg) return null
-    return input.currentInputConnection
+  private fun type(pkg: String, field: Field, words: String): Boolean {
+    if (Build.VERSION.SDK_INT < 33) return false
+    val pieces = ServiceTyping.type(this, pkg, field, words)
+    return (pieces > 0).also { DebugLog.event('I', "ins", "type", "ok" to it, "pieces" to pieces) }
   }
 
   private fun select(node: AccessibilityNodeInfo, start: Int, end: Int) =
@@ -363,7 +352,7 @@ class InsertionService : AccessibilityService() {
     // A field that takes the words through the clipboard gets them typed instead when the service can, so the
     // user sees no clipboard notice; paste stays for when it can't.
     val words = InsertionPlan.pasted(plan, start)
-    val typed = pasteOrSet == InsertMethod.PASTE && type(pkg, words)
+    val typed = pasteOrSet == InsertMethod.PASTE && type(pkg, Field(currentText, start, end), words)
     val write = if (typed) InsertMethod.TYPE else pasteOrSet
     method = write
     val wordsStart = plan.cursor - (result.length - (currentText.length - (end - start)))

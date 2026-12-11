@@ -243,4 +243,23 @@ class InsertionPlanTest {
     val long = "This is the first sentence. This is the second, with a comma.\nAnd a new line."
     assertEquals(long, InsertionPlan.typingChunks(long).joinToString(""))
   }
+
+  @Test fun typingGoesOnlyWhereTheWordsWerePlanned() {
+    val note = Field("Hi team,\n\nLunch is on Friday.", 29, 29)
+    // The connection's caret sits where accessibility read it.
+    assertTrue(InsertionPlan.sameCaret(note, "Hi team,\n\nLunch is on Friday.", ""))
+    // It shows only the end of a long field's text: still the same place.
+    assertTrue(InsertionPlan.sameCaret(note, "nch is on Friday.", ""))
+    // Obsidian's live preview hides Markdown marks from accessibility; letters still match.
+    assertTrue(InsertionPlan.sameCaret(Field("Plan\nShip it", 12, 12), "# Plan\n- **Ship** it", ""))
+    // Another window of the same app, or a caret somewhere else: no typing.
+    assertFalse(InsertionPlan.sameCaret(note, "Groceries: milk, eggs.", ""))
+    assertFalse(InsertionPlan.sameCaret(note, "Hi team,\n\nLunch is", ""))
+    // A selection must be the same words.
+    val selected = Field("I'm inviting you all to lunch this Friday.", 24, 29)
+    assertTrue(InsertionPlan.sameCaret(selected, "I'm inviting you all to ", "lunch"))
+    assertFalse(InsertionPlan.sameCaret(selected, "I'm inviting you all to ", ""))
+    // An empty field can't be told from another: counts as the same.
+    assertTrue(InsertionPlan.sameCaret(Field("", 0, 0), "", ""))
+  }
 }
