@@ -136,8 +136,8 @@ test("per-provider transcription model memory", async (t) => {
       state().setMeetingCloudTranscriptionModel("");
 
       // The picker reconciles via the individual setters when the saved choice is unavailable.
-      state().setCloudTranscriptionProvider("elevenlabs");
-      state().setCloudTranscriptionModel("scribe_v3");
+      state().setCloudTranscriptionProvider("groq");
+      state().setCloudTranscriptionModel("whisper-large-v3-turbo");
 
       assert.equal(state().meetingCloudTranscriptionProvider, "openai");
       assert.equal(state().meetingCloudTranscriptionModel, "gpt-4o-transcribe");
@@ -174,7 +174,7 @@ test("per-provider transcription model memory", async (t) => {
     assert.equal(state().transcriptionModelByProvider["dictation:openai"], "gpt-4o-transcribe");
   });
 
-  await t.test("onboarding assigns GPT-Live-Transcribe only to dictation", () => {
+  await t.test("onboarding assigns GPT-Live-Transcribe to dictation and note recording", () => {
     state().setCloudTranscriptionForAllScopes({
       useLocalWhisper: false,
       cloudTranscriptionMode: "byok",
@@ -183,13 +183,60 @@ test("per-provider transcription model memory", async (t) => {
     });
 
     assert.equal(state().cloudTranscriptionModel, "gpt-live-transcribe");
-    assert.equal(state().meetingCloudTranscriptionModel, "gpt-4o-mini-transcribe");
+    assert.equal(state().meetingCloudTranscriptionModel, "gpt-live-transcribe");
     assert.equal(state().uploadCloudTranscriptionModel, "gpt-transcribe");
     const memory = state().transcriptionModelByProvider;
     assert.equal(memory["dictation:openai"], "gpt-live-transcribe");
-    assert.equal(memory["meeting:openai"], "gpt-4o-mini-transcribe");
+    assert.equal(memory["meeting:openai"], "gpt-live-transcribe");
     assert.equal(memory["upload:openai"], "gpt-transcribe");
   });
+
+  await t.test(
+    "onboarding assigns Scribe v3 Live to dictation and meeting and Scribe v3 to upload",
+    () => {
+      state().setCloudTranscriptionForAllScopes({
+        useLocalWhisper: false,
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "elevenlabs",
+        cloudTranscriptionModel: "scribe_v3_live",
+      });
+
+      assert.equal(state().cloudTranscriptionModel, "scribe_v3_live");
+      assert.equal(state().meetingCloudTranscriptionModel, "scribe_v3_live");
+      assert.equal(state().uploadCloudTranscriptionModel, "scribe_v3");
+      const memory = state().transcriptionModelByProvider;
+      assert.equal(memory["dictation:elevenlabs"], "scribe_v3_live");
+      assert.equal(memory["meeting:elevenlabs"], "scribe_v3_live");
+      assert.equal(memory["upload:elevenlabs"], "scribe_v3");
+    }
+  );
+});
+
+test("an explicitly saved GPT-Live Note Recording model survives a provider switch and return", async (t) => {
+  installBrowserGlobals(t, {
+    initialStorage: {
+      _providerSettingsMigrated: "1",
+      uploadTranscriptionMigrated: "true",
+      meetingFollowsTranscription: "false",
+      cloudTranscriptionProvider: "openai",
+      cloudTranscriptionModel: "gpt-transcribe",
+      meetingTranscriptionMode: "providers",
+      meetingCloudTranscriptionMode: "byok",
+      meetingCloudTranscriptionProvider: "openai",
+      meetingCloudTranscriptionModel: "gpt-live-transcribe",
+    },
+  });
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-meeting-model-memory-test-",
+  });
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const state = () => useSettingsStore.getState();
+
+  assert.equal(state().meetingCloudTranscriptionModel, "gpt-live-transcribe");
+  state().switchCloudTranscriptionProvider("meeting", "assemblyai");
+  state().switchCloudTranscriptionProvider("meeting", "openai");
+  assert.equal(state().meetingCloudTranscriptionModel, "gpt-live-transcribe");
+  assert.equal(state().cloudTranscriptionModel, "gpt-transcribe");
 });
 
 test("unset upload/meeting local providers inherit dictation, and onboarding mirrors them", async (t) => {
@@ -277,7 +324,7 @@ test("explicit model click commits the clicked model, not the remembered one", a
 
 // The rule goes by capability, not by provider: Groq and Mistral have no streaming
 // Note Recording models, so switching dictation to them preserves Note Recording's
-// inherited provider. ElevenLabs is covered above.
+// inherited provider.
 for (const batchOnly of ["groq", "mistral"]) {
   test(`dictation moving to ${batchOnly} leaves Note Recording on the provider it inherited`, async (t) => {
     installBrowserGlobals(t, {

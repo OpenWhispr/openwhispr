@@ -13,8 +13,15 @@ const {
 } = require("../models/registryData.js");
 const { isLocalModelPolicyRefusal } = require("./localModelPolicyGate");
 const { transcribeWithDictionary } = require("./localWhisperDictionary");
-const { OrukeetStreaming, MANAGED_STREAM_OPTIONS } = require("./orukeetStreaming");
-const { connectManagedOrukeet, relayCleanupUsage } = require("./orukeetCloudSession");
+const { HostedSttStreaming, MANAGED_STREAM_OPTIONS } = require("./hostedSttStreaming");
+const { connectHostedSttSession, relayCleanupUsage } = require("./hostedSttSession");
+const {
+  HOSTED_STT_PROVIDER,
+  HOSTED_STT_WIRE_PROVIDER,
+  HOSTED_STT_WIRE_PIPELINE_FIELD,
+  HOSTED_STT_WIRE_LANGUAGE_ROUTING_FIELD,
+  HOSTED_STT_WIRE_CLEANUP_FIELD,
+} = require("./hostedSttProtocol");
 const { WARM_IDLE_TIMEOUT_MS } = require("./warmConnectionIdleTimer");
 const {
   ipcMain,
@@ -226,6 +233,12 @@ function withoutOtherAccountsNotes(result, field = "relocatedNotes") {
   return reply;
 }
 
+function runHotkeyExclusive(hotkeyManager, run) {
+  return typeof hotkeyManager?._exclusiveQueue?.then === "function"
+    ? hotkeyManager.runExclusive(run)
+    : run();
+}
+
 // Mirrors include inactive accounts; their speaker names need the same scope.
 function mirrorSpeakerMappings(db, noteId) {
   return Object.fromEntries(
@@ -325,8 +338,10 @@ const {
   resolveGeminiLiveModel,
 } = require("./geminiLiveStreaming");
 const CortiStreaming = require("./cortiStreaming");
+const ElevenLabsStreaming = require("./elevenLabsStreaming");
 const OpenAIRealtimeStreaming = require("./openaiRealtimeStreaming");
 const { isOpenAiLiveTranscribeModel } = require("../models/appTranscriptionProviders.js");
+const { isByokLiveCaptureStream } = require("./transcriptionFallback.js");
 const {
   DEFAULT_OPENAI_REALTIME_MODEL,
   getCloudTranscriptionLanguageHint,
@@ -2225,7 +2240,7 @@ class IPCHandlers {
         this.parakeetManager.refreshHotwordsSoon();
 
         // Show the overlay so the toast is visible (it may have been hidden after dictation)
-        this.windowManager.showDictationPanel();
+        this.windowManager.showDictationPanel({ reposition: true, useLastTarget: true });
         broadcastToWindows("corrections-learned", corrections);
         debugLogger.debug("[AutoLearn] Saved corrections", { corrections });
       }
@@ -7140,9 +7155,11 @@ class IPCHandlers {
       };
     });
 
-    ipcMain.handle("update-hotkey", async (event, hotkey) => {
-      return await this.windowManager.updateHotkey(hotkey);
-    });
+    ipcMain.handle("update-hotkey", async (_event, hotkey) =>
+      runHotkeyExclusive(this.windowManager.hotkeyManager, () =>
+        this.windowManager.updateHotkey(hotkey)
+      )
+    );
 
     ipcMain.handle("set-hotkey-listening-mode", async (event, enabled) => {
       if (enabled) {
@@ -7154,188 +7171,253 @@ class IPCHandlers {
           focusWindowsHotkeyCaptureWindow(captureWindow);
         }
       }
-      if (this._hotkeyCaptureMode === enabled) return { success: true, skipped: true };
-      this._hotkeyCaptureMode = enabled;
-      if (enabled && (process.platform === "win32" || process.platform === "linux")) {
-        // Retired listeners cannot release an active Hold. End it before capture
-        // mode blocks the stop event sent to the recording renderer.
-        this.windowManager.resetWindowsPushState();
-      }
-      this.windowManager.setHotkeyListeningMode(enabled);
-      ipcMain.emit("hotkey-listening-mode-changed", null, enabled);
+
       const hotkeyManager = this.windowManager.hotkeyManager;
-
-      // Restore from slot state only. A freshly captured hotkey is registered by
-      // its own update IPC (invoked before this one); re-binding it here would
-      // overwrite the primary on DE backends or leak untracked registrations.
-      const effectiveHotkey = hotkeyManager.getCurrentHotkey();
-
-      const {
-        isGlobeLikeHotkey,
-        isModifierOnlyHotkey,
-        isRightSideModifier,
-        isMouseButtonHotkey,
-      } = require("./hotkeyManager");
-      const usesNativeListener = (hotkey) =>
-        !hotkey ||
-        isGlobeLikeHotkey(hotkey) ||
-        isMouseButtonHotkey(hotkey) ||
-        isModifierOnlyHotkey(hotkey) ||
-        isRightSideModifier(hotkey);
-
-      if (enabled) {
-        // Entering capture mode — unregister ALL slots so none intercept keypresses.
-        // Dictation is always active; meeting and agent may or may not be set.
-        const allSlots = hotkeyManager.slots;
-        for (const [slot, info] of allSlots) {
-          // Native-listener entries (null accelerator) are handled by stopping
-          // the key listeners below.
-          for (const accel of info?.accelerators || []) {
-            if (!accel) continue;
-            debugLogger.log(
-              `[IPC] Unregistering globalShortcut "${accel}" (slot "${slot}") for capture mode`
-            );
-            const { globalShortcut } = require("electron");
-            try {
-              globalShortcut.unregister(accel);
-            } catch {}
-          }
+      const runCaptureTransition = async () => {
+        if (this._hotkeyCaptureMode === enabled) return { success: true, skipped: true };
+        this._hotkeyCaptureMode = enabled;
+        if (enabled && (process.platform === "win32" || process.platform === "linux")) {
+          // Retired listeners cannot release an active Hold. End it before capture
+          // mode blocks the stop event sent to the recording renderer.
+          this.windowManager.resetWindowsPushState();
         }
+        this.windowManager.setHotkeyListeningMode(enabled);
+        ipcMain.emit("hotkey-listening-mode-changed", null, enabled);
 
-        // On Windows, stop the Windows key listener
-        if (process.platform === "win32" && this.windowsKeyManager) {
-          debugLogger.log("[IPC] Stopping Windows key listener for hotkey capture mode");
-          this.windowsKeyManager.stop();
-        }
+        // Restore from slot state only. A freshly captured hotkey is registered by
+        // its own update IPC (invoked before this one); re-binding it here would
+        // overwrite the primary on DE backends or leak untracked registrations.
+        const effectiveHotkey = hotkeyManager.getCurrentHotkey();
 
-        // On Linux, stop the Linux key listener
-        if (process.platform === "linux" && this.linuxKeyManager) {
-          debugLogger.log("[IPC] Stopping Linux key listener for hotkey capture mode");
-          this.linuxKeyManager.stop();
-        }
+        const {
+          isGlobeLikeHotkey,
+          isModifierOnlyHotkey,
+          isRightSideModifier,
+          isMouseButtonHotkey,
+        } = require("./hotkeyManager");
+        const usesNativeListener = (hotkey) =>
+          !hotkey ||
+          isGlobeLikeHotkey(hotkey) ||
+          isMouseButtonHotkey(hotkey) ||
+          isModifierOnlyHotkey(hotkey) ||
+          isRightSideModifier(hotkey);
 
-        // On GNOME, unregister all native keybindings during capture
-        if (hotkeyManager.isUsingGnome() && hotkeyManager.gnomeManager) {
-          await hotkeyManager.gnomeManager.unregisterPushToTalk();
-          for (const slot of [...hotkeyManager.gnomeManager.registeredSlots]) {
-            debugLogger.log(
-              `[IPC] Unregistering GNOME keybinding (slot "${slot}") for capture mode`
-            );
-            await hotkeyManager.gnomeManager.unregisterKeybinding(slot).catch((err) => {
-              debugLogger.warn(`[IPC] Failed to unregister GNOME slot "${slot}":`, err.message);
-            });
-          }
-        }
-
-        // On Hyprland Wayland, unregister the keybinding during capture
-        if (hotkeyManager.isUsingHyprland() && hotkeyManager.hyprlandManager) {
-          debugLogger.log("[IPC] Unregistering Hyprland keybinding for hotkey capture mode");
-          const unregistered = await hotkeyManager.hyprlandManager
-            .unregisterKeybinding()
-            .catch((err) => {
-              debugLogger.warn("[IPC] Failed to unregister Hyprland keybinding:", err.message);
-              return false;
-            });
-          if (!unregistered) {
-            debugLogger.warn("[IPC] Hyprland keybinding remained active during capture");
-          }
-        }
-      } else {
-        // Exiting capture mode - re-register globalShortcut if not already registered
-        // Skip for KDE/GNOME/Hyprland — updateHotkey handles re-registration via native path
-        const usesNativePath =
-          hotkeyManager.isUsingKDE() ||
-          hotkeyManager.isUsingGnome() ||
-          hotkeyManager.isUsingHyprland();
-        if (!usesNativePath) {
-          const { globalShortcut } = require("electron");
-          // Re-register every globalShortcut-backed dictation hotkey (the slot
-          // may hold several).
-          for (const hk of hotkeyManager.getSlotHotkeys("dictation")) {
-            if (!hk || usesNativeListener(hk)) continue;
-            const accelerator = hk;
-            if (!globalShortcut.isRegistered(accelerator)) {
+        if (enabled) {
+          // Entering capture mode — unregister ALL slots so none intercept keypresses.
+          // Dictation is always active; meeting and agent may or may not be set.
+          const allSlots = hotkeyManager.slots;
+          for (const [slot, info] of allSlots) {
+            // Native-listener entries (null accelerator) are handled by stopping
+            // the key listeners below.
+            for (const accel of info?.accelerators || []) {
+              if (!accel) continue;
               debugLogger.log(
-                `[IPC] Re-registering globalShortcut "${accelerator}" after capture mode`
+                `[IPC] Unregistering globalShortcut "${accel}" (slot "${slot}") for capture mode`
               );
-              const callback = this.windowManager.createHotkeyCallback();
-              const registered = hotkeyManager.registerGlobalShortcut(accelerator, hk, callback);
-              if (!registered) {
-                debugLogger.warn(
-                  `[IPC] Failed to re-register globalShortcut "${accelerator}" after capture mode`
+              const { globalShortcut } = require("electron");
+              try {
+                globalShortcut.unregister(accel);
+              } catch {}
+            }
+          }
+
+          // On Windows, stop the Windows key listener
+          if (process.platform === "win32" && this.windowsKeyManager) {
+            debugLogger.log("[IPC] Stopping Windows key listener for hotkey capture mode");
+            this.windowsKeyManager.stop();
+          }
+
+          // On Linux, stop the Linux key listener
+          if (process.platform === "linux" && this.linuxKeyManager) {
+            debugLogger.log("[IPC] Stopping Linux key listener for hotkey capture mode");
+            this.linuxKeyManager.stop();
+          }
+
+          // On GNOME, unregister all native keybindings during capture
+          if (hotkeyManager.isUsingGnome() && hotkeyManager.gnomeManager) {
+            await hotkeyManager.gnomeManager.unregisterPushToTalk();
+            for (const slot of [...hotkeyManager.gnomeManager.registeredSlots]) {
+              debugLogger.log(
+                `[IPC] Unregistering GNOME keybinding (slot "${slot}") for capture mode`
+              );
+              await hotkeyManager.gnomeManager.unregisterKeybinding(slot).catch((err) => {
+                debugLogger.warn(`[IPC] Failed to unregister GNOME slot "${slot}":`, err.message);
+              });
+            }
+          }
+
+          // On Hyprland Wayland, unregister the keybinding during capture
+          if (hotkeyManager.isUsingHyprland() && hotkeyManager.hyprlandManager) {
+            debugLogger.log("[IPC] Unregistering Hyprland keybinding for hotkey capture mode");
+            const unregistered = await hotkeyManager.hyprlandManager
+              .unregisterKeybinding()
+              .catch((err) => {
+                debugLogger.warn("[IPC] Failed to unregister Hyprland keybinding:", err.message);
+                return false;
+              });
+            if (!unregistered) {
+              debugLogger.warn("[IPC] Hyprland keybinding remained active during capture");
+            }
+          }
+
+          // On KDE, unregister active KGlobalAccel slots during capture (#3075)
+          if (hotkeyManager.isUsingKDE() && hotkeyManager.kdeManager) {
+            for (const slot of [...(hotkeyManager.kdeManager.registeredSlots || [])]) {
+              debugLogger.log(
+                `[IPC] Unregistering KDE keybinding (slot "${slot}") for capture mode`
+              );
+              await hotkeyManager.kdeManager.unregisterKeybinding(slot).catch((err) => {
+                debugLogger.warn(`[IPC] Failed to unregister KDE slot "${slot}":`, err.message);
+              });
+            }
+          }
+
+          // On COSMIC, unregister custom shortcut entries during capture
+          if (hotkeyManager.isUsingCosmic?.() && hotkeyManager.cosmicManager) {
+            for (const slot of [...hotkeyManager.cosmicManager.registeredSlots.keys()]) {
+              debugLogger.log(
+                `[IPC] Unregistering COSMIC keybinding (slot "${slot}") for capture mode`
+              );
+              await hotkeyManager.cosmicManager.unregisterKeybinding(slot).catch((err) => {
+                debugLogger.warn(`[IPC] Failed to unregister COSMIC slot "${slot}":`, err.message);
+              });
+            }
+          }
+        } else {
+          // Exiting capture mode - re-register globalShortcut if not already registered
+          // Skip for KDE/GNOME/Hyprland/COSMIC — native path handles re-registration
+          const usesNativePath =
+            hotkeyManager.isUsingKDE() ||
+            hotkeyManager.isUsingGnome() ||
+            hotkeyManager.isUsingHyprland() ||
+            Boolean(hotkeyManager.isUsingCosmic?.());
+          if (!usesNativePath) {
+            const { globalShortcut } = require("electron");
+            const dictationSlot = hotkeyManager.slots.get("dictation");
+            const dictationHotkeys = dictationSlot?.hotkeys || [];
+            const dictationAccels = dictationSlot?.accelerators || [];
+            // Re-register every globalShortcut-backed dictation hotkey (entries
+            // with a null accelerator belong to the native key listener).
+            for (let i = 0; i < dictationHotkeys.length; i++) {
+              const hk = dictationHotkeys[i];
+              const accelerator = dictationAccels.length > i ? dictationAccels[i] : hk;
+              if (!hk || !accelerator || usesNativeListener(hk)) continue;
+              if (!globalShortcut.isRegistered(accelerator)) {
+                debugLogger.log(
+                  `[IPC] Re-registering globalShortcut "${accelerator}" after capture mode`
                 );
+                const callback = this.windowManager.createHotkeyCallback();
+                const registered = hotkeyManager.registerGlobalShortcut(accelerator, hk, callback);
+                if (!registered) {
+                  debugLogger.warn(
+                    `[IPC] Failed to re-register globalShortcut "${accelerator}" after capture mode`
+                  );
+                }
               }
+            }
+          }
+
+          // Re-sync native key listeners (Windows/Linux) across all hotkey slots now
+          // that capture is done. Idempotent — reads the current slot hotkeys.
+          this.windowManager.reconcileNativeKeyListeners();
+
+          // On GNOME, re-register the keybinding with the effective hotkey
+          if (hotkeyManager.isUsingGnome() && hotkeyManager.gnomeManager && effectiveHotkey) {
+            debugLogger.log(
+              `[IPC] Re-registering GNOME keybinding "${effectiveHotkey}" after capture mode`
+            );
+            await hotkeyManager.registerGnomeDictationHotkey(
+              effectiveHotkey,
+              this.windowManager.createHotkeyCallback()
+            );
+          }
+
+          // On Hyprland Wayland, re-register the keybinding with the effective hotkey
+          if (hotkeyManager.isUsingHyprland() && hotkeyManager.hyprlandManager && effectiveHotkey) {
+            debugLogger.log(
+              `[IPC] Re-registering Hyprland keybinding "${effectiveHotkey}" after capture mode`
+            );
+            await hotkeyManager.hyprlandManager.registerKeybinding(
+              effectiveHotkey,
+              this.windowManager.getActivationMode() === "push"
+            );
+          }
+
+          // On KDE (X11 or Wayland), re-register the keybinding with the effective hotkey
+          if (hotkeyManager.isUsingKDE() && hotkeyManager.kdeManager && effectiveHotkey) {
+            debugLogger.log(
+              `[IPC] Re-registering KDE keybinding "${effectiveHotkey}" after capture mode`
+            );
+            const callback = this.windowManager.createHotkeyCallback();
+            const result = await hotkeyManager.kdeManager.registerKeybinding(
+              effectiveHotkey,
+              "dictation",
+              callback,
+              this.windowManager.getActivationMode() === "push"
+            );
+            if (result !== true) {
+              debugLogger.warn(
+                `[IPC] Failed to re-register KDE keybinding "${effectiveHotkey}" after capture mode`,
+                { result }
+              );
+            }
+          }
+
+          // On COSMIC (Tap mode), re-register the custom shortcut with the effective hotkey
+          if (
+            hotkeyManager.isUsingCosmic?.() &&
+            hotkeyManager.cosmicManager &&
+            effectiveHotkey &&
+            this.windowManager.getActivationMode() !== "push"
+          ) {
+            debugLogger.log(
+              `[IPC] Re-registering COSMIC keybinding "${effectiveHotkey}" after capture mode`
+            );
+            const callback = this.windowManager.createHotkeyCallback();
+            const result = await hotkeyManager.cosmicManager.registerKeybinding(
+              effectiveHotkey,
+              "dictation",
+              callback
+            );
+            if (result !== true) {
+              debugLogger.warn(
+                `[IPC] Failed to re-register COSMIC keybinding "${effectiveHotkey}" after capture mode`,
+                { result }
+              );
+            }
+          }
+
+          // Re-register non-dictation slots (meeting, agent, translation) that were unregistered on capture enter
+          for (const [slot, info] of hotkeyManager.slots) {
+            const hotkeys = info?.hotkeys || [];
+            if (
+              slot === "dictation" ||
+              slot === "cancel" ||
+              hotkeys.length === 0 ||
+              !info?.callback
+            )
+              continue;
+            debugLogger.log(
+              `[IPC] Re-registering slot "${slot}" ("${hotkeys.join(", ")}") after capture mode`
+            );
+            const result = await hotkeyManager
+              .registerSlot(slot, hotkeys, info.callback)
+              .catch((err) => {
+                debugLogger.warn(`[IPC] Failed to re-register slot "${slot}":`, err.message);
+                return { success: false };
+              });
+            if (!result.success) {
+              debugLogger.warn(`[IPC] Slot "${slot}" was not restored after capture`);
             }
           }
         }
 
-        // Re-sync native key listeners (Windows/Linux) across all hotkey slots now
-        // that capture is done. Idempotent — reads the current slot hotkeys.
-        this.windowManager.reconcileNativeKeyListeners();
+        return { success: true };
+      };
 
-        // On GNOME, re-register the keybinding with the effective hotkey
-        if (hotkeyManager.isUsingGnome() && hotkeyManager.gnomeManager && effectiveHotkey) {
-          debugLogger.log(
-            `[IPC] Re-registering GNOME keybinding "${effectiveHotkey}" after capture mode`
-          );
-          await hotkeyManager.registerGnomeDictationHotkey(
-            effectiveHotkey,
-            this.windowManager.createHotkeyCallback()
-          );
-        }
-
-        // On Hyprland Wayland, re-register the keybinding with the effective hotkey
-        if (hotkeyManager.isUsingHyprland() && hotkeyManager.hyprlandManager && effectiveHotkey) {
-          debugLogger.log(
-            `[IPC] Re-registering Hyprland keybinding "${effectiveHotkey}" after capture mode`
-          );
-          await hotkeyManager.hyprlandManager.registerKeybinding(
-            effectiveHotkey,
-            this.windowManager.getActivationMode() === "push"
-          );
-        }
-
-        // On KDE (X11 or Wayland), re-register the keybinding with the effective hotkey
-        if (hotkeyManager.isUsingKDE() && hotkeyManager.kdeManager && effectiveHotkey) {
-          debugLogger.log(
-            `[IPC] Re-registering KDE keybinding "${effectiveHotkey}" after capture mode`
-          );
-          const callback = this.windowManager.createHotkeyCallback();
-          const result = await hotkeyManager.kdeManager.registerKeybinding(
-            effectiveHotkey,
-            "dictation",
-            callback,
-            this.windowManager.getActivationMode() === "push"
-          );
-          if (result !== true) {
-            debugLogger.warn(
-              `[IPC] Failed to re-register KDE keybinding "${effectiveHotkey}" after capture mode`,
-              { result }
-            );
-          }
-        }
-
-        // Re-register non-dictation slots (meeting, agent) that were unregistered on capture enter
-        for (const [slot, info] of hotkeyManager.slots) {
-          const hotkeys = info?.hotkeys || [];
-          if (slot === "dictation" || slot === "cancel" || hotkeys.length === 0 || !info?.callback)
-            continue;
-          debugLogger.log(
-            `[IPC] Re-registering slot "${slot}" ("${hotkeys.join(", ")}") after capture mode`
-          );
-          const result = await hotkeyManager
-            .registerSlot(slot, hotkeys, info.callback)
-            .catch((err) => {
-              debugLogger.warn(`[IPC] Failed to re-register slot "${slot}":`, err.message);
-              return { success: false };
-            });
-          if (!result.success) {
-            debugLogger.warn(`[IPC] Slot "${slot}" was not restored after capture`);
-          }
-        }
-      }
-
-      return { success: true };
+      return typeof hotkeyManager?._exclusiveQueue?.then === "function"
+        ? await hotkeyManager.runExclusive(runCaptureTransition)
+        : await runCaptureTransition();
     });
 
     ipcMain.handle("get-hotkey-mode-info", async (_event, requestedHotkey) => {
@@ -7362,6 +7444,10 @@ class IPCHandlers {
         // backends see their own hotkeys, so access matters only without one.
         linuxInputAccessDenied:
           hotkeyManager.reliesOnLinuxKeyListener() && holdFailure?.reason === "input_access_denied",
+        waylandXWaylandOnly: hotkeyManager.isWaylandXWaylandOnly?.(primaryHotkey) ?? false,
+        compositorBindCommand:
+          require("./linuxCliControl").resolveLinuxCompositorBindCommand?.() ||
+          "open-whispr --toggle-dictation",
       };
     });
 
@@ -7376,6 +7462,7 @@ class IPCHandlers {
     const releaseCancelHotkey = () => {
       this._cancelHotkeyOwner = null;
       this.windowManager.hotkeyManager.unregisterSlot("cancel");
+      this.windowManager.reconcileNativeKeyListeners?.();
     };
     const watchedCancelOwners = new WeakSet();
     const watchCancelOwner = (owner) => {
@@ -7395,9 +7482,11 @@ class IPCHandlers {
       const owner = event.sender;
       this._cancelHotkeyOwner = owner;
       watchCancelOwner(owner);
-      return hotkeyManager.registerSlot("cancel", key, () => {
+      const result = await hotkeyManager.registerSlot("cancel", key, () => {
         if (!owner.isDestroyed()) owner.send("cancel-hotkey-pressed");
       });
+      this.windowManager.reconcileNativeKeyListeners?.();
+      return result;
     });
 
     ipcMain.handle("unregister-cancel-hotkey", async (event) => {
@@ -7937,7 +8026,7 @@ class IPCHandlers {
 
     // Headers and redirect mode for a request to the self-hosted speech server of `surface`
     // ("dictation", "upload" or "meeting"), with the custom key for a route that takes one
-    // (Orukeet's).
+    // (Hosted STT's).
     const selfHostedRequest = (surface, route) => {
       const key =
         route?.auth.keyRef === "custom" ? this.environmentManager.getCustomTranscriptionKey() : "";
@@ -9200,9 +9289,14 @@ class IPCHandlers {
       const held = this.effectivePolicyManager.getCurrent();
       if (held.status === "error" || isScreenContextBlocked(held)) return null;
       const panel = this.windowManager.controlPanelWindow;
-      const hidePanel = isFromWindow(event, panel) && panel.isVisible() && !panel.isMinimized();
+      const panelVisible =
+        Boolean(panel) && !panel.isDestroyed?.() && panel.isVisible() && !panel.isMinimized();
+      const hidePanel = isFromWindow(event, panel) && panelVisible;
       const focused = hidePanel && panel.isFocused();
-      const panelBounds = hidePanel ? panel.getBounds() : null;
+      // In the onboarding demo, mainWindow captures while controlPanelWindow shows the card.
+      const capturePanel =
+        hidePanel || (panelVisible && this.windowManager.isOnboardingDemoActive?.() === true);
+      const panelBounds = capturePanel ? panel.getBounds() : null;
       let restorePanel = hidePanel;
       const closed = () => {
         restorePanel = false;
@@ -10976,6 +11070,24 @@ class IPCHandlers {
       )
         ? config.optionalBatchModelAccount
         : null;
+    const wireSttProvider = (provider) =>
+      provider === HOSTED_STT_PROVIDER ? HOSTED_STT_WIRE_PROVIDER : provider;
+    const normalizeSttConfig = (config) => {
+      if (!config || typeof config !== "object") return config;
+      const normalized = { ...config };
+      if (normalized.streamingProvider === HOSTED_STT_WIRE_PROVIDER) {
+        normalized.streamingProvider = HOSTED_STT_PROVIDER;
+      }
+      if (Object.hasOwn(normalized, HOSTED_STT_WIRE_PIPELINE_FIELD)) {
+        normalized.hostedSttPipeline ??= normalized[HOSTED_STT_WIRE_PIPELINE_FIELD];
+        delete normalized[HOSTED_STT_WIRE_PIPELINE_FIELD];
+      }
+      if (Object.hasOwn(normalized, HOSTED_STT_WIRE_LANGUAGE_ROUTING_FIELD)) {
+        normalized.hostedSttLanguageRouting ??= normalized[HOSTED_STT_WIRE_LANGUAGE_ROUTING_FIELD];
+        delete normalized[HOSTED_STT_WIRE_LANGUAGE_ROUTING_FIELD];
+      }
+      return normalized;
+    };
     const handleSttConfigRequest = async (event) => {
       const fetchedFor = bearerAccountId(await getAuthHeader(event));
       const config = await fetchSttConfig(event);
@@ -10990,7 +11102,7 @@ class IPCHandlers {
           at: Date.now(),
         };
       }
-      return config;
+      return normalizeSttConfig(config);
     };
     const fourierDictationFields = (accountId, language, authHeader, event) => {
       if (!accountId) return {};
@@ -11060,10 +11172,12 @@ class IPCHandlers {
           sttDetectedLanguageConfidence: opts.sttDetectedLanguageConfidence,
           sttDetectedLanguageAudioSeconds: opts.sttDetectedLanguageAudioSeconds,
           sttDetectedLanguageStatus: opts.sttDetectedLanguageStatus,
-          orukeetLanguageRouting: opts.orukeetLanguageRouting
-            ? JSON.stringify(opts.orukeetLanguageRouting)
+          [HOSTED_STT_WIRE_LANGUAGE_ROUTING_FIELD]: opts.hostedSttLanguageRouting
+            ? JSON.stringify(opts.hostedSttLanguageRouting)
             : undefined,
-          orukeetCleanup: opts.orukeetCleanup ? JSON.stringify(opts.orukeetCleanup) : undefined,
+          [HOSTED_STT_WIRE_CLEANUP_FIELD]: opts.hostedSttCleanup
+            ? JSON.stringify(opts.hostedSttCleanup)
+            : undefined,
         };
 
         debugLogger.debug("Cloud transcribe request", { audioSize: audioData.length }, "cloud-api");
@@ -12561,9 +12675,12 @@ class IPCHandlers {
 
     // Labels the socket for field logs and, for system, swaps in the more
     // sensitive threshold (see MEETING_SYSTEM_VAD_THRESHOLD).
-    const withMeetingSourceConnectOpts = (connectOpts, source) => ({
+    const withMeetingSourceConnectOpts = (connectOpts, source, provider) => ({
       ...connectOpts,
       streamLabel: source,
+      ...(provider === "openai-realtime" &&
+        connectOpts.mode === "byok" &&
+        isOpenAiLiveTranscribeModel(connectOpts.model) && { manualMeetingTurns: true }),
       ...(source === "system" ? { vadThreshold: MEETING_SYSTEM_VAD_THRESHOLD } : {}),
     });
 
@@ -12827,7 +12944,7 @@ class IPCHandlers {
                       omitLanguage: secret.omitLanguage,
                     }
                   : { apiKey: secret, token: secret }),
-                ...withMeetingSourceConnectOpts(connectOpts, source),
+                ...withMeetingSourceConnectOpts(connectOpts, source, options.provider),
               })
             )
           );
@@ -13289,7 +13406,7 @@ class IPCHandlers {
                     omitLanguage: secret.omitLanguage,
                   }
                 : { apiKey: secret, token: secret }),
-              ...withMeetingSourceConnectOpts(connectOpts, source),
+              ...withMeetingSourceConnectOpts(connectOpts, source, options.provider),
             })
           )
         );
@@ -13596,7 +13713,8 @@ class IPCHandlers {
       source,
       synthetic = false,
       capturedAt = null,
-      receivedAt = null
+      receivedAt = null,
+      echoAnalysis = null
     ) => {
       if (meetingLocalMode) {
         // Local STT timestamps each batch with wall time, not a sample cursor.
@@ -13643,6 +13761,8 @@ class IPCHandlers {
           sampleCount,
           isSystemSpeaking: () => systemSpeaking,
           bleedObserved: !!meetingEchoLeakDetector.hasRecentBleed?.(at),
+          echoAnalysis,
+          localSpeechActive: !!meetingEchoLeakDetector.hasRecentLocalSpeech?.(at),
         });
         if (verdict.action === "zero") {
           outbound = Buffer.alloc(buffer.length);
@@ -13741,10 +13861,11 @@ class IPCHandlers {
             const at = captureClock?.firstSampleAt;
             const capturedAt = at == null ? null : at + captureClock.elapsedMs(outputBytes / 48);
             outputBytes += chunk.length;
-            if (typeof meetingEchoLeakDetector !== "undefined") {
-              meetingEchoLeakDetector.analyzeMicChunk(chunk, capturedAt ?? Date.now());
-            }
-            dispatchMeetingAudioBuffer(chunk, "mic", false, capturedAt);
+            const analysis =
+              typeof meetingEchoLeakDetector !== "undefined"
+                ? meetingEchoLeakDetector.analyzeMicChunk(chunk, capturedAt ?? Date.now())
+                : null;
+            dispatchMeetingAudioBuffer(chunk, "mic", false, capturedAt, null, analysis);
           },
           onError: (error) => {
             debugLogger.warn("Meeting AEC helper disabled", { error: error.message }, "meeting");
@@ -13804,7 +13925,7 @@ class IPCHandlers {
           continue;
         }
 
-        dispatchMeetingAudioBuffer(next.buffer, "mic", false, capturedAt, next.queuedAt);
+        dispatchMeetingAudioBuffer(next.buffer, "mic", false, capturedAt, next.queuedAt, analysis);
       }
 
       const analysisHoldMs = force ? 0 : strategyHoldMs;
@@ -13818,13 +13939,17 @@ class IPCHandlers {
       }
     };
 
-    const meetingMicNeedsReferenceAlignment = () =>
-      Object.hasOwn(MEETING_MIC_REFERENCE_ALIGNMENT_MS, meetingSystemAudioStrategy) &&
-      meetingSystemChunkReceivedAt !== null &&
-      Date.now() - meetingSystemChunkReceivedAt < MEETING_MIC_REFERENCE_RECENT_MS &&
-      (meetingAecEnabled ||
-        !meetingEchoLeakDetector.hasProbedSystemAudio?.() ||
-        !!meetingEchoLeakDetector.hasRecentBleed?.());
+    const meetingMicNeedsReferenceAlignment = () => {
+      const now = Date.now();
+      return (
+        Object.hasOwn(MEETING_MIC_REFERENCE_ALIGNMENT_MS, meetingSystemAudioStrategy) &&
+        meetingSystemChunkReceivedAt !== null &&
+        now - meetingSystemChunkReceivedAt < MEETING_MIC_REFERENCE_RECENT_MS &&
+        (meetingAecEnabled ||
+          !meetingEchoLeakDetector.hasProbedSystemAudio?.() ||
+          !!meetingEchoLeakDetector.hasRecentBleed?.(now))
+      );
+    };
 
     const setMeetingSystemAudioStrategy = (strategy) => {
       meetingSystemAudioStrategy = strategy;
@@ -14050,6 +14175,7 @@ class IPCHandlers {
       const pcm16k = downsample24kTo16k(pcm24k);
 
       const { rms, peak, sampleCount } = computeChunkStats(pcm16k);
+      const now = Date.now();
       const verdict = resolveMicChunkAction({
         mode: "local",
         source,
@@ -14057,11 +14183,15 @@ class IPCHandlers {
         peak,
         sampleCount,
         isSystemSpeaking: () =>
-          meetingEchoLeakDetector.isSystemSpeaking(Date.now() - LOCAL_MEETING_CHUNK_INTERVAL_MS),
+          meetingEchoLeakDetector.isSystemSpeaking(now - LOCAL_MEETING_CHUNK_INTERVAL_MS, now),
         bleedObserved:
           typeof meetingEchoLeakDetector !== "undefined"
-            ? !!meetingEchoLeakDetector.hasRecentBleed?.()
+            ? !!meetingEchoLeakDetector.hasRecentBleed?.(now)
             : true,
+        localSpeechActive:
+          typeof meetingEchoLeakDetector !== "undefined"
+            ? !!meetingEchoLeakDetector.hasRecentLocalSpeech?.(now, LOCAL_MEETING_CHUNK_INTERVAL_MS)
+            : false,
       });
       if (verdict.action === "skip") {
         debugLogger.debug(
@@ -14641,7 +14771,8 @@ class IPCHandlers {
       const disconnectPromise = commit ? stream.disconnect() : stream.disconnect({ commit: false });
       const drained = disconnectPromise
         .then((result) => {
-          if (result?.partialTranscript) meetingTranscriptIncomplete = true;
+          if (result?.partialTranscript || result?.finalStatus === "failed")
+            meetingTranscriptIncomplete = true;
         })
         .catch(() => {});
       drainingMeetingStreams.set(stream, drained);
@@ -14815,13 +14946,13 @@ class IPCHandlers {
       if (streaming.requiresLiveCapture && capture?.kind !== "live") return;
       const ownsCallbacks =
         capture?.kind === "live" ||
-        streaming instanceof OrukeetStreaming ||
+        streaming instanceof HostedSttStreaming ||
         streaming instanceof SarvamRealtimeStreaming;
       const canNotify = () =>
         !event.sender.isDestroyed?.() &&
         (!ownsCallbacks || this._dictationStreaming === streaming) &&
         (capture?.kind !== "live" || liveDictationCapture === capture);
-      if (streaming instanceof OrukeetStreaming) {
+      if (streaming instanceof HostedSttStreaming) {
         streaming.onClose?.();
         const ownerGone = () => {
           streaming.disconnect().catch(() => {});
@@ -14860,9 +14991,9 @@ class IPCHandlers {
     };
 
     const DICTATION_IDLE_TIMEOUT_MS = WARM_IDLE_TIMEOUT_MS;
-    const ORUKEET_IDLE_TIMEOUT_MS = 60 * 1000;
+    const HOSTED_STT_IDLE_TIMEOUT_MS = 60 * 1000;
 
-    // A managed Orukeet start owns the connection until its stop. Warmups are for
+    // A managed Hosted STT start owns the connection until its stop. Warmups are for
     // the next recording, so they neither replace this one's connection nor expire
     // it as idle. Other routes cue the user only once connected, so they keep
     // redialling over a warmup.
@@ -14891,8 +15022,8 @@ class IPCHandlers {
       clearDictationIdleTimer();
       if (dictationRecordingOwner) return;
       const idleTimeoutMs =
-        this._dictationStreaming instanceof OrukeetStreaming
-          ? ORUKEET_IDLE_TIMEOUT_MS
+        this._dictationStreaming instanceof HostedSttStreaming
+          ? HOSTED_STT_IDLE_TIMEOUT_MS
           : this._dictationStreaming instanceof ZoomScribeStreaming
             ? ZOOM_SCRIBE_WARM_IDLE_MS
             : DICTATION_IDLE_TIMEOUT_MS;
@@ -14927,7 +15058,7 @@ class IPCHandlers {
         options.mode,
         model,
         options.baseUrl,
-        provider === "orukeet" ? options.transcriptionMode : null,
+        provider === HOSTED_STT_PROVIDER ? options.transcriptionMode : null,
         options.pipelineOptions,
         readsSavedKey ? credentialGeneration : null,
         provider === "openai-realtime"
@@ -14979,18 +15110,23 @@ class IPCHandlers {
         // default lives here, at the boundary, so the token allowlist stays
         // fail-closed for genuinely unknown providers (#1624).
         const provider = options.provider ?? "openai-realtime";
-        const liveDictation =
-          !isCloud && provider === "openai-realtime" && isOpenAiLiveTranscribeModel(options.model);
+        const liveDictation = isByokLiveCaptureStream({
+          providerName: provider,
+          cloudTranscriptionMode: options.mode,
+          cloudTranscriptionModel: options.model,
+        });
         const streaming =
-          provider === "orukeet"
-            ? new OrukeetStreaming(isCloud ? MANAGED_STREAM_OPTIONS : {})
+          provider === HOSTED_STT_PROVIDER
+            ? new HostedSttStreaming(isCloud ? MANAGED_STREAM_OPTIONS : {})
             : provider === "zoom-realtime"
               ? new ZoomScribeStreaming()
               : provider === "sarvam"
                 ? new SarvamRealtimeStreaming()
-                : new OpenAIRealtimeStreaming();
+                : provider === "elevenlabs-realtime"
+                  ? new ElevenLabsStreaming()
+                  : new OpenAIRealtimeStreaming();
         if (liveDictation) streaming.requiresLiveCapture = true;
-        if (provider === "orukeet")
+        if (provider === HOSTED_STT_PROVIDER)
           streaming.onUsageError = (metadata) =>
             debugLogger.error("Combined cleanup usage could not be recorded", metadata);
         if (capture) capture.streaming = streaming;
@@ -15014,9 +15150,9 @@ class IPCHandlers {
             });
             return;
           }
-          if (provider === "orukeet") {
+          if (provider === HOSTED_STT_PROVIDER) {
             if (isCloud) {
-              await connectManagedOrukeet({
+              await connectHostedSttSession({
                 streaming,
                 getApiUrl,
                 proxyFetch,
@@ -15047,15 +15183,22 @@ class IPCHandlers {
             });
             return;
           }
+          if (provider === "elevenlabs-realtime" && isCloud) {
+            throw new Error("ElevenLabs dictation requires a personal API key");
+          }
           const model = dictationSessionModel(provider, options);
           const tokenOptions = {
             mode: options.mode,
             provider,
             purpose: "dictation",
-            // Cloud sessions are configured server-side when the secret is minted;
-            // the server also owns the managed model, so only the language is sent.
-            language:
-              OpenAIRealtimeStreaming.normalizeLanguage(options.language, model) ?? undefined,
+            ...(provider === "openai-realtime"
+              ? {
+                  // Cloud sessions are configured server-side when the secret is minted;
+                  // the server also owns the managed model, so only the language is sent.
+                  language:
+                    OpenAIRealtimeStreaming.normalizeLanguage(options.language, model) ?? undefined,
+                }
+              : {}),
           };
           const liveSignal =
             capture?.kind === "live" ? this._productRequestContext.getStore().signal : undefined;
@@ -15064,14 +15207,24 @@ class IPCHandlers {
             : await fetchRealtimeToken(event, tokenOptions);
           liveSignal?.throwIfAborted();
           ownProductStream(streaming);
-          if (provider === "tinfoil-realtime") {
-            const model = options.model || TINFOIL_REALTIME_MODEL;
+          if (provider === "elevenlabs-realtime") {
             await streaming.connect({
               apiKey,
               model,
+              language: options.language,
+              keyterms: options.keyterms,
+              sampleRate: options.sampleRate || 16000,
+              streamLabel: "mic",
+            });
+          } else if (provider === "tinfoil-realtime") {
+            const tinfoilModel = options.model || TINFOIL_REALTIME_MODEL;
+            await streaming.connect({
+              apiKey,
+              model: tinfoilModel,
               // The capture worklet emits 16kHz PCM; declare the true rate.
               inputRate: 16000,
-              createSocket: (signal) => createTinfoilRealtimeSocket({ model, apiKey, signal }),
+              createSocket: (signal) =>
+                createTinfoilRealtimeSocket({ model: tinfoilModel, apiKey, signal }),
             });
           } else {
             await streaming.connect({
@@ -15084,8 +15237,10 @@ class IPCHandlers {
             });
           }
         } catch (err) {
-          if (provider === "orukeet" || provider === "sarvam")
+          if (provider === HOSTED_STT_PROVIDER || provider === "sarvam")
             await streaming.disconnect().catch(() => {});
+          else if (provider === "elevenlabs-realtime")
+            await streaming.disconnect({ commit: false }).catch(() => {});
           if (this._dictationStreaming === streaming) this._dictationStreaming = null;
           throw err;
         }
@@ -15773,7 +15928,7 @@ class IPCHandlers {
               }
               return;
             }
-            dispatchMeetingAudioBuffer(outboundBuffer, "mic", false, capturedAt, now);
+            dispatchMeetingAudioBuffer(outboundBuffer, "mic", false, capturedAt, now, analysis);
           }
           return;
         }
@@ -16407,12 +16562,12 @@ class IPCHandlers {
       return result;
     };
 
-    // Every managed Orukeet connection spends a single-use GPU token, and both
+    // Every managed Hosted STT connection spends a single-use GPU token, and both
     // post-dictation re-warm paths fire together. Warmups run one at a time so
     // the second finds the first's fresh socket and reuses it rather than
     // discarding it and minting another.
-    const isUnusedOrukeetConnection = (streaming, options) =>
-      streaming instanceof OrukeetStreaming &&
+    const isUnusedHostedSttConnection = (streaming, options) =>
+      streaming instanceof HostedSttStreaming &&
       streaming.isConnected &&
       !streaming.failure &&
       !streaming.finalPromise &&
@@ -16420,11 +16575,13 @@ class IPCHandlers {
       streaming.connectionKey === dictationConnectionKey(options);
 
     const warmupDictationStreaming = async (event, options) => {
-      // Sarvam sessions are per recording. The renderer still warms its microphone and worklet.
-      if (options.provider === "sarvam") return { success: true };
+      // Sarvam and ElevenLabs open per-recording sockets (ElevenLabs keep-alives bill idle audio).
+      if (options.provider === "sarvam" || options.provider === "elevenlabs-realtime") {
+        return { success: true };
+      }
       await this._dictationConnectPromise?.catch(() => {});
       if (dictationRecordingOwner) return { success: true, alreadyWarm: true };
-      if (!isUnusedOrukeetConnection(this._dictationStreaming, options)) {
+      if (!isUnusedHostedSttConnection(this._dictationStreaming, options)) {
         await connectDictationStreaming(event, options);
         startDictationIdleTimer();
         return { success: true };
@@ -16448,7 +16605,7 @@ class IPCHandlers {
       const ownsConnection =
         capture?.kind === "live" ||
         options.provider === "sarvam" ||
-        (options.provider === "orukeet" && options.mode !== "byok");
+        (options.provider === HOSTED_STT_PROVIDER && options.mode !== "byok");
       const stopGeneration = dictationStopGeneration;
       const owner = capture ?? { sender: event.sender };
       if (ownsConnection) {
@@ -16473,6 +16630,7 @@ class IPCHandlers {
         }
         if (
           options.provider === "sarvam" ||
+          options.provider === "elevenlabs-realtime" ||
           !this._dictationStreaming?.isConnected ||
           this._dictationStreaming.connectionKey !== dictationConnectionKey(options)
         ) {
@@ -16519,10 +16677,11 @@ class IPCHandlers {
     );
     ipcMain.handle("dictation-realtime-start", async (event, options = {}) => {
       if (liveDictationCapture) return { success: false, ...ipcErrorFields(cancelledDictation()) };
-      const liveModel =
-        (options.provider || "openai-realtime") === "openai-realtime" &&
-        options.mode === "byok" &&
-        isOpenAiLiveTranscribeModel(options.model);
+      const liveModel = isByokLiveCaptureStream({
+        providerName: options.provider || "openai-realtime",
+        cloudTranscriptionMode: options.mode,
+        cloudTranscriptionModel: options.model,
+      });
       if (liveModel) {
         if (
           typeof options.liveCaptureId !== "string" ||
@@ -16658,8 +16817,14 @@ class IPCHandlers {
           const result = await streaming.disconnect().catch(() => emptyLiveStop("failed"));
           if (!releaseLiveDictationCapture(capture)) return emptyLiveStop("aborted");
           rememberRetiredLiveCapture(capture.sender, capture.id);
-          const finalStatus = result.finalStatus || "failed";
-          return { ...result, success: finalStatus === "completed", finalStatus };
+          const finalStatus = result.finalStatus || streaming.lastFinalStatus || "failed";
+          const model = result.model || streaming.model;
+          return {
+            ...result,
+            ...(model ? { model } : {}),
+            success: finalStatus === "completed",
+            finalStatus,
+          };
         })();
         return capture.stopPromise;
       }
@@ -16967,7 +17132,7 @@ class IPCHandlers {
               appVersion: app.getVersion(),
               clientVersion: app.getVersion(),
               streamingFallbackReason: opts.streamingFallbackReason,
-              sttProvider: opts.sttProvider,
+              sttProvider: wireSttProvider(opts.sttProvider),
               sttModel: opts.sttModel,
               sttProcessingMs: opts.sttProcessingMs,
               sttWordCount: opts.sttWordCount,
@@ -16976,8 +17141,8 @@ class IPCHandlers {
               sttDetectedLanguageConfidence: opts.sttDetectedLanguageConfidence,
               sttDetectedLanguageAudioSeconds: opts.sttDetectedLanguageAudioSeconds,
               sttDetectedLanguageStatus: opts.sttDetectedLanguageStatus,
-              orukeetLanguageRouting: opts.orukeetLanguageRouting,
-              orukeetCleanup: opts.orukeetCleanup,
+              [HOSTED_STT_WIRE_LANGUAGE_ROUTING_FIELD]: opts.hostedSttLanguageRouting,
+              [HOSTED_STT_WIRE_CLEANUP_FIELD]: opts.hostedSttCleanup,
               audioDurationMs: opts.audioDurationMs,
               audioSizeBytes: opts.audioSizeBytes,
               audioFormat: opts.audioFormat,
@@ -17274,7 +17439,7 @@ class IPCHandlers {
               clientType: "desktop",
               appVersion: app.getVersion(),
               clientVersion: app.getVersion(),
-              sttProvider: opts.sttProvider,
+              sttProvider: wireSttProvider(opts.sttProvider),
               sttModel: opts.sttModel,
               sttProcessingMs: opts.sttProcessingMs,
               sttLanguage: opts.sttLanguage,
@@ -17282,8 +17447,8 @@ class IPCHandlers {
               sttDetectedLanguageConfidence: opts.sttDetectedLanguageConfidence,
               sttDetectedLanguageAudioSeconds: opts.sttDetectedLanguageAudioSeconds,
               sttDetectedLanguageStatus: opts.sttDetectedLanguageStatus,
-              orukeetLanguageRouting: opts.orukeetLanguageRouting,
-              orukeetCleanup: opts.orukeetCleanup,
+              [HOSTED_STT_WIRE_LANGUAGE_ROUTING_FIELD]: opts.hostedSttLanguageRouting,
+              [HOSTED_STT_WIRE_CLEANUP_FIELD]: opts.hostedSttCleanup,
               audioSizeBytes: opts.audioSizeBytes,
               audioFormat: opts.audioFormat,
               clientTotalMs: opts.clientTotalMs,
@@ -19144,8 +19309,17 @@ class IPCHandlers {
         streaming.connectionKey = geminiConnectionKey(options);
         streaming.cleanupOptions = isManaged ? options.pipelineOptions : undefined;
         streaming.authFence = fence;
+        const resolveAcquiredLivePartials = (value) =>
+          value && typeof value === "object"
+            ? typeof value.supportsLivePartials === "boolean"
+              ? value.supportsLivePartials
+              : typeof value.routedBackend === "string"
+                ? value.routedBackend === "vertex-gemini-live"
+                : true
+            : true;
         const acquired = await fetchRealtimeToken(event, tokenOptions);
         ownProductStream(streaming);
+        streaming.supportsLivePartials = resolveAcquiredLivePartials(acquired);
         const connectCreds =
           acquired && typeof acquired === "object"
             ? {
@@ -19162,10 +19336,14 @@ class IPCHandlers {
           ...options,
           ...connectCreds,
           model: geminiConnectionModel(options),
-          refreshToken: ({ rotated = false } = {}) => {
-            if (!rotated || !isManaged) return fetchRealtimeToken(event, tokenOptions);
-            const { cleanupOptions: _omit, ...rotatedTokenOptions } = tokenOptions;
-            return fetchRealtimeToken(event, rotatedTokenOptions);
+          refreshToken: async ({ rotated = false } = {}) => {
+            const nextTokenOptions =
+              !rotated || !isManaged
+                ? tokenOptions
+                : (({ cleanupOptions: _omit, ...rest }) => rest)(tokenOptions);
+            const refreshed = await fetchRealtimeToken(event, nextTokenOptions);
+            streaming.supportsLivePartials = resolveAcquiredLivePartials(refreshed);
+            return refreshed;
           },
         });
       })().finally(() => {
@@ -19244,7 +19422,11 @@ class IPCHandlers {
         for (const buffer of geminiStartAudio) streaming.sendAudio(buffer);
         geminiSendDropCount = 0;
         debugLogger.debug("Gemini streaming started", { usedWarmConnection }, "streaming");
-        return { success: true, usedWarmConnection };
+        return {
+          success: true,
+          usedWarmConnection,
+          supportsLivePartials: streaming.supportsLivePartials !== false,
+        };
       } catch (error) {
         geminiRecordingActive = false;
         debugLogger.error("Gemini streaming start error", { error: error.message });
@@ -19521,67 +19703,76 @@ class IPCHandlers {
     });
 
     // Agent mode handlers
-    ipcMain.handle("update-voice-agent-hotkey", async (_event, hotkey) => {
-      const hotkeyManager = this.windowManager.hotkeyManager;
-      const voiceAgentCallback = this.windowManager._voiceAgentHotkeyCallback;
-      if (!voiceAgentCallback) {
-        return { success: false };
-      }
+    ipcMain.handle("update-voice-agent-hotkey", async (_event, hotkey) =>
+      runHotkeyExclusive(this.windowManager.hotkeyManager, async () => {
+        const hotkeyManager = this.windowManager.hotkeyManager;
+        const voiceAgentCallback = this.windowManager._voiceAgentHotkeyCallback;
+        if (!voiceAgentCallback) {
+          return { success: false };
+        }
 
-      if (!hotkey) {
-        const removed = await hotkeyManager.unregisterSlot("voiceAgent");
-        if (removed === false) return { success: false };
-        this.environmentManager.saveVoiceAgentKey?.("");
+        if (!hotkey) {
+          const removed = await hotkeyManager.unregisterSlot("voiceAgent");
+          if (removed === false) return { success: false };
+          this.environmentManager.saveVoiceAgentKey?.("");
+          this.windowManager.reconcileNativeKeyListeners();
+          this._notifyHotkeyChanged("");
+          return { success: true, message: "Voice agent hotkey cleared" };
+        }
+
+        const result = await hotkeyManager.registerSlot("voiceAgent", hotkey, voiceAgentCallback, {
+          atomic: true,
+        });
         this.windowManager.reconcileNativeKeyListeners();
-        this._notifyHotkeyChanged("");
-        return { success: true, message: "Voice agent hotkey cleared" };
-      }
+        if (result.success) {
+          this.environmentManager.saveVoiceAgentKey?.(hotkey);
+          this._notifyHotkeyChanged(hotkey);
+          return { success: true, message: `Voice agent hotkey updated to: ${hotkey}` };
+        }
 
-      const result = await hotkeyManager.registerSlot("voiceAgent", hotkey, voiceAgentCallback, {
-        atomic: true,
-      });
-      this.windowManager.reconcileNativeKeyListeners();
-      if (result.success) {
-        this.environmentManager.saveVoiceAgentKey?.(hotkey);
-        this._notifyHotkeyChanged(hotkey);
-        return { success: true, message: `Voice agent hotkey updated to: ${hotkey}` };
-      }
-
-      return { success: false, message: result.error };
-    });
+        return { success: false, message: result.error };
+      })
+    );
 
     ipcMain.handle("get-voice-agent-key", async () => {
       return this.environmentManager.getVoiceAgentKey?.() || "";
     });
 
-    ipcMain.handle("update-translation-hotkey", async (_event, hotkey) => {
-      const hotkeyManager = this.windowManager.hotkeyManager;
-      const translationCallback = this.windowManager._translationHotkeyCallback;
-      if (!translationCallback) {
-        return { success: false };
-      }
+    ipcMain.handle("update-translation-hotkey", async (_event, hotkey) =>
+      runHotkeyExclusive(this.windowManager.hotkeyManager, async () => {
+        const hotkeyManager = this.windowManager.hotkeyManager;
+        const translationCallback = this.windowManager._translationHotkeyCallback;
+        if (!translationCallback) {
+          return { success: false };
+        }
 
-      if (!hotkey) {
-        const removed = await hotkeyManager.unregisterSlot("translation");
-        if (removed === false) return { success: false };
-        this.environmentManager.saveTranslationKey?.("");
+        if (!hotkey) {
+          const removed = await hotkeyManager.unregisterSlot("translation");
+          if (removed === false) return { success: false };
+          this.environmentManager.saveTranslationKey?.("");
+          this.windowManager.reconcileNativeKeyListeners();
+          this._notifyHotkeyChanged("");
+          return { success: true, message: "Translation hotkey cleared" };
+        }
+
+        const result = await hotkeyManager.registerSlot(
+          "translation",
+          hotkey,
+          translationCallback,
+          {
+            atomic: true,
+          }
+        );
         this.windowManager.reconcileNativeKeyListeners();
-        this._notifyHotkeyChanged("");
-        return { success: true, message: "Translation hotkey cleared" };
-      }
+        if (result.success) {
+          this.environmentManager.saveTranslationKey?.(hotkey);
+          this._notifyHotkeyChanged(hotkey);
+          return { success: true, message: `Translation hotkey updated to: ${hotkey}` };
+        }
 
-      const result = await hotkeyManager.registerSlot("translation", hotkey, translationCallback, {
-        atomic: true,
-      });
-      this.windowManager.reconcileNativeKeyListeners();
-      if (result.success) {
-        this.environmentManager.saveTranslationKey?.(hotkey);
-        this._notifyHotkeyChanged(hotkey);
-        return { success: true, message: `Translation hotkey updated to: ${hotkey}` };
-      }
-
-      return { success: false, message: result.error };
-    });
+        return { success: false, message: result.error };
+      })
+    );
 
     ipcMain.handle("get-translation-key", async () => {
       return this.environmentManager.getTranslationKey?.() || "";

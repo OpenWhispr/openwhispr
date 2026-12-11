@@ -1,19 +1,15 @@
 import { useRegistryVersion } from "../../hooks/useRegistryVersion";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
-  BanknoteCheck,
+  AudioLines,
   Brain,
+  Check,
   ChevronRight,
-  GalleryVerticalEnd,
   KeyRound,
-  Laptop,
-  MonitorSmartphone,
+  Minus,
   Server,
-  ShieldCheck,
-  WandSparkles,
-  WifiOff,
-  Zap,
+  Video,
 } from "../icons";
 import { useTranslation } from "react-i18next";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../ui/dialog";
@@ -24,7 +20,9 @@ import {
   getTranscriptionProviders,
   modelRegistry,
 } from "../../models/ModelRegistry";
+import { normalizeLanguageTags } from "../../config/localSetup";
 import type { OnboardingSetupMode } from "./flow";
+import { localSetupLanguageLabel } from "./localSetupLabels";
 import { getOnboardingSetupAvailability, hasAvailableOnboardingSetup } from "./setupEligibility";
 import { BrandMark } from "./OnboardingShell";
 import { LocalModelPolicyNotice } from "../ui/LocalModelPolicyNotice";
@@ -36,16 +34,18 @@ import apiSetupHero from "../../assets/onboarding-api-setup-hero.webp";
 type SetupMode = Exclude<OnboardingSetupMode, null>;
 
 // What the Local card quotes until OnboardingFlow has worked out the local setup.
-const DEFAULT_LOCAL_SPACE_GB = 2;
+const DEFAULT_LOCAL_SPACE_GB = 1;
+const BRAND_BADGE_CLASS =
+  "flex size-9 items-center justify-center rounded-full bg-gradient-to-b from-[#4079ed] to-[#244587] text-white";
+const FOCUS_RING_CLASS =
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--onboarding-accent)_35%,transparent)]";
 
 interface SetupChoiceStepProps {
   isSignedIn: boolean;
   agentAllowed: boolean;
-  /**
-   * Free space the local setup needs at least, in whole GB: dictation alone (the
-   * optional rows turn off to fit), with the room its download reserves to unpack.
-   */
+  /** Minimum disk space the local setup needs for dictation, in whole GB. */
   localSpaceGb?: number;
+  spokenLanguages?: string[];
   onSelect: (mode: SetupMode, options?: { selfHosted?: boolean }) => void;
   onRequestAuthentication: () => void;
 }
@@ -57,65 +57,118 @@ interface MoreSetupOption {
   description: string;
 }
 
-// Figma "Frame 49"–"Frame 52": row, gap 8, a 14px mark beside 14/140% body.
-// The mark is tertiary grey on the self-serve cards and the brand accent on the
-// cloud card, which is the only visual weighting between them.
-//
-// strokeWidth stays at the icon set's default 2 rather than the 1.16667 the
-// export shows. Both describe the same line: Figma exports these at viewBox
-// 0 0 14 14, so its 1.16667 is already in 14px space, while the icons draw in a
-// 24 viewBox scaled down to 14 — 2 x (14/24) = 1.1667 device px, exactly the
-// spec. Passing 1.167 here applies the scale twice and renders a 0.68px hairline.
-function Feature({
-  icon: Icon,
+type AccuracyContext =
+  | { kind: "unset" }
+  | { kind: "english" }
+  | { kind: "singleNonEnglish"; language: string }
+  | { kind: "multilingual" };
+
+function resolveSetupChoiceAccuracyContext(
+  spokenLanguages: string[] | undefined,
+  uiLanguage: string
+): AccuracyContext {
+  const tags = normalizeLanguageTags(spokenLanguages ?? []);
+  if (tags.length === 0) return { kind: "unset" };
+  const nonEnglish = tags.filter((tag) => tag.split("-")[0].toLowerCase() !== "en");
+  if (nonEnglish.length === 0) return { kind: "english" };
+  if (nonEnglish.length === 1) {
+    return {
+      kind: "singleNonEnglish",
+      language: localSetupLanguageLabel(nonEnglish, uiLanguage),
+    };
+  }
+  return { kind: "multilingual" };
+}
+
+function PointRow({
+  kind,
   accent = false,
+  tabular = false,
   children,
 }: {
-  icon: typeof Zap;
+  kind: "pro" | "tradeoff";
   accent?: boolean;
+  tabular?: boolean;
   children: string;
 }) {
+  const Icon = kind === "pro" ? Check : Minus;
+  const iconClass =
+    kind === "pro"
+      ? accent
+        ? "text-[var(--onboarding-accent)]"
+        : "text-[var(--onboarding-text-secondary)]"
+      : "text-[var(--onboarding-text-tertiary)]";
+
   return (
-    <li className="flex items-center gap-1.5 text-xs leading-[1.4] text-[var(--onboarding-text-primary)]">
-      <Icon
-        className={`size-3 shrink-0 ${accent ? "text-[var(--onboarding-accent)]" : "text-[var(--onboarding-text-tertiary)]"}`}
-      />
-      {children}
+    <li
+      className={cn(
+        "flex items-center gap-2 text-xs leading-[1.4]",
+        kind === "tradeoff"
+          ? "text-[var(--onboarding-text-secondary)]"
+          : "text-[var(--onboarding-text-primary)]",
+        tabular && "tabular-nums"
+      )}
+    >
+      <Icon className={cn("size-3.5 shrink-0", iconClass)} strokeWidth={2} />
+      <span className="min-w-0 truncate">{children}</span>
     </li>
   );
 }
 
-// Compact setup card: content stays pinned to the top and the action to the bottom.
-function SetupCard({ children }: { children: React.ReactNode }) {
+function SetupCard({
+  featured = false,
+  children,
+}: {
+  featured?: boolean;
+  children: React.ReactNode;
+}) {
   return (
-    <section className="relative flex h-[350px] w-68 shrink-0 flex-col justify-between overflow-hidden rounded-2xl border border-[var(--onboarding-control-border)] bg-[var(--onboarding-surface)] px-4 pb-5 pt-4 text-start">
+    <section
+      className={cn(
+        "relative flex min-h-[380px] w-[356px] shrink-0 flex-col justify-between gap-3.5 overflow-hidden rounded-2xl border bg-[var(--onboarding-surface)] px-4 pb-3.5 pt-4 text-start",
+        featured
+          ? "border-[color-mix(in_srgb,var(--onboarding-accent)_35%,var(--onboarding-control-border))]"
+          : "border-[var(--onboarding-control-border)]"
+      )}
+    >
       {children}
     </section>
   );
 }
 
-// Figma "Frame 25": pad 8 20, radius 38, 14/140% medium. Brand fill or stroke.
 function CardAction({
   brand = false,
+  caption,
   onClick,
   children,
 }: {
   brand?: boolean;
+  caption?: string;
   onClick: () => void;
   children: string;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`onboarding-pressable relative z-10 w-full rounded-[38px] px-4 py-1.5 text-xs font-medium leading-[1.4] ${
-        brand
-          ? "bg-[var(--onboarding-accent)] text-[var(--onboarding-accent-foreground)] hover:brightness-95"
-          : "border border-[var(--onboarding-control-border)] text-[var(--onboarding-text-primary)] hover:bg-[var(--onboarding-surface-hover)]"
-      }`}
-    >
-      {children}
-    </button>
+    <div className="relative z-10 flex flex-col items-center gap-1.5">
+      <button
+        type="button"
+        onClick={onClick}
+        className={cn(
+          "onboarding-pressable w-full rounded-[38px] px-4 py-2 text-xs font-medium leading-[1.4]",
+          FOCUS_RING_CLASS,
+          brand
+            ? "bg-[var(--onboarding-accent)] text-[var(--onboarding-accent-foreground)] hover:bg-[var(--onboarding-accent-hover)]"
+            : "border border-[var(--onboarding-control-border)] text-[var(--onboarding-text-primary)] hover:bg-[var(--onboarding-surface-hover)]"
+        )}
+      >
+        {children}
+      </button>
+      <span
+        aria-hidden={caption ? undefined : true}
+        className="h-3.5 text-center text-[11px] leading-[1.2] text-[var(--onboarding-text-tertiary)]"
+      >
+        {caption ?? "\u00a0"}
+      </span>
+    </div>
   );
 }
 
@@ -123,11 +176,13 @@ export default function SetupChoiceStep({
   isSignedIn,
   agentAllowed,
   localSpaceGb = DEFAULT_LOCAL_SPACE_GB,
+  spokenLanguages,
   onSelect,
   onRequestAuthentication,
 }: SetupChoiceStepProps) {
   const registryVersion = useRegistryVersion();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const uiLanguage = i18n?.language ?? "en";
   const policy = usePolicySnapshot();
   // Unknown counts as supported, or a Parakeet-only policy would flash "unavailable"
   // on every device while the check runs.
@@ -145,6 +200,33 @@ export default function SetupChoiceStep({
     };
   }, []);
   const [showMore, setShowMore] = useState(false);
+
+  const accuracyContext = useMemo(
+    () => resolveSetupChoiceAccuracyContext(spokenLanguages, uiLanguage),
+    [spokenLanguages, uiLanguage]
+  );
+
+  const cloudAccuracyLine =
+    accuracyContext.kind === "singleNonEnglish"
+      ? t("onboarding.rehaul.setupChoice.cloud.pros.accuracyLanguage", {
+          language: accuracyContext.language,
+        })
+      : accuracyContext.kind === "multilingual"
+        ? t("onboarding.rehaul.setupChoice.cloud.pros.accuracyMultilingual")
+        : accuracyContext.kind === "english"
+          ? t("onboarding.rehaul.setupChoice.cloud.pros.accuracyEnglish")
+          : t("onboarding.rehaul.setupChoice.cloud.pros.accuracyUnset");
+
+  const localAccuracyTradeoff =
+    accuracyContext.kind === "singleNonEnglish"
+      ? t("onboarding.rehaul.setupChoice.local.tradeoffs.accuracyLanguage", {
+          language: accuracyContext.language,
+        })
+      : accuracyContext.kind === "multilingual"
+        ? t("onboarding.rehaul.setupChoice.local.tradeoffs.accuracyMultilingual")
+        : accuracyContext.kind === "english"
+          ? t("onboarding.rehaul.setupChoice.local.tradeoffs.accuracyEnglish")
+          : t("onboarding.rehaul.setupChoice.local.tradeoffs.accuracyUnset");
 
   const availability = getOnboardingSetupAvailability({
     policy,
@@ -208,19 +290,115 @@ export default function SetupChoiceStep({
   }
 
   return (
-    // Figma "Frame 2147259042": column, gap 32, centred — the card row above the
-    // Show More Options pill.
-    <div className="mx-auto mt-5 flex w-full flex-col items-center gap-4">
+    <div className="mx-auto mt-4 flex w-full flex-col items-center gap-3">
       {!localAllowed && <LocalModelPolicyNotice scope="transcription" hasSupportedModel={false} />}
-      {/* Frame 60: row, gap 16. */}
-      <div className="onboarding-stagger flex items-start justify-center gap-3">
+      <div className="onboarding-stagger flex items-stretch justify-center gap-3.5">
+        {cloudAllowed && (
+          <SetupCard featured>
+            <div
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-[196px] bg-gradient-to-t from-[color-mix(in_srgb,var(--onboarding-accent)_9%,transparent)] to-transparent"
+              aria-hidden="true"
+            />
+            <div className="relative z-10 flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <span className={BRAND_BADGE_CLASS}>
+                  <BrandMark className="size-6" />
+                </span>
+                <span className="rounded-[47px] bg-[var(--onboarding-accent)] px-[9px] py-1 text-[10px] font-medium leading-[1.4] text-[var(--onboarding-accent-foreground)]">
+                  {t("common.recommended")}
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <h2 className="onboarding-card-title truncate text-[var(--onboarding-text-primary)]">
+                  {t("onboarding.rehaul.setupChoice.cloud.title")}
+                </h2>
+                <p className="truncate text-[13px] leading-[1.4] text-[var(--onboarding-text-secondary)]">
+                  {t("onboarding.rehaul.setupChoice.cloud.description")}
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-2.5">
+                <ul className="flex flex-col gap-1.5">
+                  <PointRow kind="pro" accent tabular>
+                    {cloudAccuracyLine}
+                  </PointRow>
+                  <PointRow kind="pro" accent>
+                    {t(
+                      agentAllowed
+                        ? "onboarding.rehaul.setupChoice.cloud.features.assistant"
+                        : "onboarding.rehaul.setupChoice.cloud.features.screenAware"
+                    )}
+                  </PointRow>
+                  <PointRow kind="pro" accent>
+                    {t("onboarding.rehaul.setupChoice.cloud.features.fast")}
+                  </PointRow>
+                  <PointRow kind="pro" accent>
+                    {t("onboarding.rehaul.setupChoice.cloud.features.sync")}
+                  </PointRow>
+                  <PointRow kind="pro" accent>
+                    {t("onboarding.rehaul.setupChoice.cloud.features.privacy")}
+                  </PointRow>
+                </ul>
+
+                <div className="border-t border-[color-mix(in_srgb,var(--onboarding-accent)_18%,var(--onboarding-control-border))] pt-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--onboarding-accent)]">
+                    {t("onboarding.rehaul.setupChoice.cloud.freePlan.heading")}
+                  </p>
+                  <ul className="mt-1.5 flex flex-col gap-1.5 text-xs leading-[1.4] text-[var(--onboarding-text-primary)] tabular-nums">
+                    <li className="flex items-center gap-2">
+                      <AudioLines
+                        className="size-3.5 shrink-0 text-[var(--onboarding-accent)]"
+                        strokeWidth={2}
+                      />
+                      <span className="min-w-0 truncate">
+                        {t("onboarding.rehaul.setupChoice.cloud.freePlan.dictation")}
+                      </span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Video
+                        className="size-3.5 shrink-0 text-[var(--onboarding-accent)]"
+                        strokeWidth={2}
+                      />
+                      <span className="min-w-0 truncate">
+                        {t("onboarding.rehaul.setupChoice.cloud.freePlan.meetings")}
+                      </span>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+            <CardAction
+              brand
+              caption={t("onboarding.rehaul.setupChoice.cloud.noCardRequired")}
+              onClick={chooseCloud}
+            >
+              {isSignedIn
+                ? t("onboarding.rehaul.setupChoice.cloud.continue")
+                : t("onboarding.rehaul.setupChoice.cloud.signIn")}
+            </CardAction>
+          </SetupCard>
+        )}
+
         {localAllowed && (
           <SetupCard>
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-3">
               <div className="flex items-center justify-between">
-                {/* NVIDIA and OpenWhispr fill their chips. The other marks sit inside them. */}
                 <span className="flex -space-x-2" aria-hidden="true">
                   {getLocalASROrganizations(registryVersion).map(({ id }) => {
+                    if (id === "openwhispr") {
+                      return (
+                        <span
+                          key={id}
+                          className={cn(
+                            BRAND_BADGE_CLASS,
+                            "ring-[1.33px] ring-[var(--onboarding-surface)]"
+                          )}
+                        >
+                          <BrandMark className="size-6" />
+                        </span>
+                      );
+                    }
                     const icon = getProviderIcon(id);
                     return (
                       <span
@@ -234,9 +412,7 @@ export default function SetupChoiceStep({
                             decoding="async"
                             draggable={false}
                             className={cn(
-                              id === "nvidia" || id === "openwhispr"
-                                ? "size-full object-cover"
-                                : "size-4",
+                              id === "nvidia" ? "size-full object-cover" : "size-4",
                               isMonochromeProvider(id) && "invert dark:invert-0"
                             )}
                           />
@@ -247,148 +423,100 @@ export default function SetupChoiceStep({
                     );
                   })}
                 </span>
-                {/* Frame 49: pad 4 9, radius 47, surface-tertiary, 10/140%. */}
-                <span className="rounded-[47px] bg-[var(--onboarding-surface-tertiary)] px-[9px] py-1 text-[10px] leading-[1.4] text-[var(--onboarding-text-primary)]">
+                <span className="rounded-[47px] bg-[var(--onboarding-surface-tertiary)] px-[9px] py-1 text-[10px] font-medium leading-[1.4] text-[var(--onboarding-text-primary)]">
                   {t("onboarding.rehaul.setupChoice.local.badge")}
                 </span>
               </div>
 
-              <div className="flex flex-col gap-4">
-                <div className="flex flex-col gap-1.5">
-                  <h2 className="onboarding-card-title text-[var(--onboarding-text-primary)]">
-                    {t("onboarding.rehaul.setupChoice.local.title")}
-                  </h2>
-                  <p className="text-sm leading-[1.4] text-[var(--onboarding-text-secondary)]">
-                    {t("onboarding.rehaul.setupChoice.local.description", {
-                      minimumSpace: localSpaceGb,
-                    })}
-                  </p>
-                </div>
-                <ul className="flex flex-col gap-2">
-                  <Feature icon={Laptop}>
-                    {t("onboarding.rehaul.setupChoice.local.features.device")}
-                  </Feature>
-                  <Feature icon={WifiOff}>
-                    {t("onboarding.rehaul.setupChoice.local.features.offline")}
-                  </Feature>
-                  <Feature icon={GalleryVerticalEnd}>
-                    {t("onboarding.rehaul.setupChoice.local.features.setup")}
-                  </Feature>
-                  <Feature icon={BanknoteCheck}>
+              <div className="flex flex-col gap-1">
+                <h2 className="onboarding-card-title truncate text-[var(--onboarding-text-primary)]">
+                  {t("onboarding.rehaul.setupChoice.local.title")}
+                </h2>
+                <p className="truncate text-[13px] leading-[1.4] text-[var(--onboarding-text-secondary)]">
+                  {t("onboarding.rehaul.setupChoice.local.description")}
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-2.5">
+                <ul className="flex flex-col gap-1.5">
+                  <PointRow kind="pro">
                     {t("onboarding.rehaul.setupChoice.local.features.free")}
-                  </Feature>
+                  </PointRow>
+                  <PointRow kind="pro">
+                    {t("onboarding.rehaul.setupChoice.local.features.flagshipModels")}
+                  </PointRow>
+                  <PointRow kind="pro">
+                    {t("onboarding.rehaul.setupChoice.local.features.device")}
+                  </PointRow>
+                  <PointRow kind="pro">
+                    {t("onboarding.rehaul.setupChoice.local.features.offline")}
+                  </PointRow>
                 </ul>
+
+                <div className="border-t border-[var(--onboarding-control-border)] pt-2.5">
+                  <ul className="flex flex-col gap-1.5">
+                    <PointRow kind="tradeoff">
+                      {t(
+                        agentAllowed
+                          ? "onboarding.rehaul.setupChoice.local.tradeoffs.assistant"
+                          : "onboarding.rehaul.setupChoice.local.tradeoffs.screenAware"
+                      )}
+                    </PointRow>
+                    <PointRow kind="tradeoff" tabular>
+                      {localAccuracyTradeoff}
+                    </PointRow>
+                    <PointRow kind="tradeoff" tabular>
+                      {t("onboarding.rehaul.setupChoice.local.tradeoffs.space", {
+                        minimumSpace: localSpaceGb,
+                      })}
+                    </PointRow>
+                    <PointRow kind="tradeoff">
+                      {t("onboarding.rehaul.setupChoice.local.tradeoffs.battery")}
+                    </PointRow>
+                  </ul>
+                </div>
               </div>
             </div>
-            {/* Straight to the local setup step: it shows what will download and how
-                big it is before anything starts. */}
             <CardAction onClick={() => onSelect("local")}>
               {t("onboarding.rehaul.setupChoice.local.download")}
             </CardAction>
           </SetupCard>
         )}
-
-        {cloudAllowed && (
-          <SetupCard>
-            {/* "Vector 1": a 343x183 wash pinned to the bottom of the cloud card.
-                Approximated with a gradient — the Figma vector was not exported. */}
-            <div
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-[183px] bg-gradient-to-t from-[color-mix(in_srgb,var(--onboarding-accent)_12%,transparent)] to-transparent"
-              aria-hidden="true"
-            />
-            <div className="relative z-10 flex flex-col gap-4">
-              <div className="flex items-center justify-between">
-                {/* Frame 48: 40px mark on the brand gradient. */}
-                <span className="flex size-9 items-center justify-center rounded-full bg-gradient-to-b from-[#4079ed] to-[#244587] text-white">
-                  <BrandMark className="size-6" />
-                </span>
-                {/* Frame 49: the "Recommended" chip. Figma has white text on a
-                    glass fill over the card's background artwork ("Vector 1",
-                    which was not exported) — on plain white that would be
-                    invisible, so it takes the brand fill until the art lands. */}
-                <span className="rounded-[47px] bg-[var(--onboarding-accent)] px-[9px] py-1 text-[10px] leading-[1.4] text-[var(--onboarding-accent-foreground)]">
-                  {t("common.recommended")}
-                </span>
-              </div>
-
-              <div className="flex flex-col gap-4">
-                <div className="flex flex-col gap-1.5">
-                  <h2 className="onboarding-card-title text-[var(--onboarding-text-primary)]">
-                    {t("onboarding.rehaul.setupChoice.cloud.title")}
-                  </h2>
-                  <p className="text-sm leading-[1.4] text-[var(--onboarding-text-secondary)]">
-                    {t("onboarding.rehaul.setupChoice.cloud.description")}
-                  </p>
-                </div>
-                <ul className="flex flex-col gap-2">
-                  <Feature icon={Zap} accent>
-                    {t("onboarding.rehaul.setupChoice.cloud.features.fast")}
-                  </Feature>
-                  <Feature icon={ShieldCheck} accent>
-                    {t("onboarding.rehaul.setupChoice.cloud.features.privacy")}
-                  </Feature>
-                  <Feature icon={MonitorSmartphone} accent>
-                    {t("onboarding.rehaul.setupChoice.cloud.features.sync")}
-                  </Feature>
-                  <Feature icon={WandSparkles} accent>
-                    {t("onboarding.rehaul.setupChoice.cloud.features.features")}
-                  </Feature>
-                </ul>
-              </div>
-            </div>
-            <CardAction brand onClick={chooseCloud}>
-              {isSignedIn
-                ? t("onboarding.rehaul.setupChoice.cloud.continue")
-                : t("onboarding.rehaul.setupChoice.cloud.signIn")}
-            </CardAction>
-          </SetupCard>
-        )}
       </div>
 
-      {/* Frame 25: BYOK and self-hosted are not cards in the spec — they live
-          behind this pill, which opens the "Choose your API setup" modal. Hidden
-          entirely when policy disallows both options. */}
       {moreOptionsAllowed && (
         <button
           type="button"
           onClick={() => setShowMore(true)}
-          className="onboarding-pressable rounded-[38px] border border-[var(--onboarding-control-border)] px-4 py-1.5 text-xs font-medium leading-[1.4] text-[var(--onboarding-text-primary)] hover:bg-[var(--onboarding-surface-hover)]"
+          className={cn(
+            "onboarding-pressable rounded-[38px] border border-[var(--onboarding-control-border)] px-4 py-1.5 text-xs font-medium leading-[1.4] text-[var(--onboarding-text-secondary)] hover:bg-[var(--onboarding-surface-hover)] hover:text-[var(--onboarding-text-primary)]",
+            FOCUS_RING_CLASS
+          )}
         >
           {t("onboarding.rehaul.setupChoice.showMore")}
         </button>
       )}
 
-      {/* Figma "Frame 2147258999": 460 wide, radius 28, pad 24/20/32/20, col gap
-          32, over a 20% black scrim at backdrop-blur(11). Picking a row goes
-          straight to that setup step. */}
       <Dialog open={showMore} onOpenChange={(open) => !open && setShowMore(false)}>
         <DialogContent
           overlayClassName="bg-[var(--onboarding-scrim)]! backdrop-blur-[11px]"
           className="w-full max-w-sm gap-6 rounded-3xl border-0 bg-[var(--onboarding-surface)] px-4 pb-6 pt-5 text-start [&>button]:hidden"
         >
-          {/* Frame 2147258979: 238 tall, radius 20, image fill. Source is 840x477,
-              so it lands at ~2x for the 420x238 slot. */}
           <div
             className="flex h-[190px] items-center justify-center rounded-2xl bg-cover bg-center"
             style={{ backgroundImage: `url(${apiSetupHero})` }}
           >
-            {/* Frame 35: pad 10 20, gap 7, radius 38, 16/140% medium. */}
             <span className="inline-flex items-center gap-1.5 rounded-[38px] border border-[var(--onboarding-control-border)] bg-[var(--onboarding-surface)] px-4 py-2 text-sm font-medium leading-[1.4] text-[var(--onboarding-text-primary)]">
               <KeyRound
                 className="size-5 shrink-0 text-[var(--onboarding-accent)]"
                 strokeWidth={1.667}
               />
-              {/* Illustrative sample, not copy — deliberately not translated. */}
               sk*********Jkn
             </span>
           </div>
 
-          {/* Frame 2147259001: col gap 20. */}
           <div className="flex flex-col gap-4">
             <div className="flex flex-col items-center gap-2 text-center">
-              {/* Important modifiers are load-bearing: DialogTitle renders an h2, and both
-                  its own shadcn classes and the global h1–h6 rule set weight 600 and a
-                  tighter tracking that a plain utility loses to. */}
               <DialogTitle className="text-xl! font-medium! leading-[1.4]! tracking-normal! text-[var(--onboarding-text-primary)]">
                 {t("onboarding.rehaul.setupChoice.moreOptions.title")}
               </DialogTitle>
@@ -397,8 +525,6 @@ export default function SetupChoiceStep({
               </DialogDescription>
             </div>
 
-            {/* Frame 16: pad 20 16, surface-secondary, radius 20. Rows follow the
-                shared rhythm — nothing above the first, divider between. */}
             <div className="rounded-2xl bg-[var(--onboarding-surface-secondary)] px-3.5 py-4">
               {moreSetupOptions.map((row, index) => (
                 <button
@@ -406,13 +532,13 @@ export default function SetupChoiceStep({
                   type="button"
                   onClick={() => {
                     setShowMore(false);
-                    // Both rows land on the BYOK step; self-hosted differs only in
-                    // starting it with the self-hosted field set on.
                     onSelect("byok", { selfHosted: row.id === "self-hosted" });
                   }}
-                  className={`onboarding-pressable flex w-full items-center gap-[14px] text-start ${
+                  className={cn(
+                    "onboarding-pressable flex w-full items-center gap-[14px] text-start",
+                    FOCUS_RING_CLASS,
                     index === 0 ? "pb-4" : "border-t border-[var(--onboarding-control-border)] pt-4"
-                  }`}
+                  )}
                 >
                   <span className="flex size-10 shrink-0 items-center justify-center rounded-full border-[1.47px] border-[var(--onboarding-control-border)] text-[var(--onboarding-accent)]">
                     <row.icon className="size-[18px]" strokeWidth={1.667} />
@@ -425,7 +551,6 @@ export default function SetupChoiceStep({
                       {row.description}
                     </span>
                   </span>
-                  {/* Frame 25: 32px surface-tertiary disc with a tertiary chevron. */}
                   <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--onboarding-surface-tertiary)] text-[var(--onboarding-text-tertiary)]">
                     <ChevronRight className="size-4 rtl:rotate-180" strokeWidth={1.667} />
                   </span>

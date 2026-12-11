@@ -35,13 +35,9 @@ export function getLinuxPasteInstallCommands(
       ];
 }
 
-// wtype is the paste tool on wlroots. On COSMIC other apps paste without it, but
-// terminals only receive Ctrl+Shift+V through wtype.
+// wtype is the paste tool on wlroots compositors.
 export function needsWtype(pasteTools: PasteToolsResult) {
-  return (
-    !pasteTools.hasWtype &&
-    (!!pasteTools.isWlroots || (!!pasteTools.isCosmic && pasteTools.available))
-  );
+  return !pasteTools.hasWtype && !!pasteTools.isWlroots;
 }
 
 export function needsLinuxPasteToolGuidance(pasteTools: PasteToolsResult) {

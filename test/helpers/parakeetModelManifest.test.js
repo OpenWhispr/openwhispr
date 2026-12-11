@@ -402,7 +402,7 @@ test("CoreML fresh install fetches manifest once, validates CoreML artifact meta
     archive_sha256: ribbonInfo.sha256,
     artifacts: {
       coreml: {
-        verbatim: {
+        [ribbonSpec.manifestArtifact]: {
           archive: path.posix.basename(new URL(ribbonSpec.archiveUrl).pathname),
           extract_dir: ribbonSpec.archiveRoot,
           archive_bytes: ribbonSpec.expectedSizeBytes,
@@ -423,7 +423,7 @@ test("CoreML fresh install fetches manifest once, validates CoreML artifact meta
   assert.equal(result.backend, "coreml-ane");
   assert.deepEqual(h.calls.events, ["downloaded-coreml", "warm", "manifest"]);
   assert.equal(h.calls.manifests.length, 1);
-  assert.equal(h.calls.manifests[0].url, ribbonInfo.manifestUrl);
+  assert.equal(h.calls.manifests[0].url, ribbonSpec.manifestUrl ?? ribbonInfo.manifestUrl);
   assert.equal(h.calls.manifests[0].init.credentials, "omit");
   assert.equal(h.calls.manifests[0].init.cache, "no-store");
   assert.deepEqual(
@@ -456,7 +456,7 @@ test("CoreML install skips manifest when cancelled, failed, mismatched, or not o
   const badShaConfig = {
     artifacts: {
       coreml: {
-        verbatim: {
+        [ribbonSpec.manifestArtifact]: {
           archive: path.posix.basename(new URL(ribbonSpec.archiveUrl).pathname),
           extract_dir: ribbonSpec.archiveRoot,
           archive_bytes: ribbonSpec.expectedSizeBytes,

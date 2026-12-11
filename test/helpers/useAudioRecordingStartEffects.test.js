@@ -109,7 +109,7 @@ export const resumeContextIfNeeded = async () => null;
 const RECORDING = { isRecording: true, isProcessing: false, isStreaming: true };
 const IDLE = { isRecording: false, isProcessing: false, isStreaming: false };
 
-const MANAGED_ORUKEET = { streaming: true, provider: "orukeet", mode: "openwhispr" };
+const MANAGED_HOSTED_STT = { streaming: true, provider: "hosted-stt", mode: "openwhispr" };
 const SARVAM = { streaming: true, provider: "sarvam", mode: "byok" };
 const BYOK_GPT_LIVE = {
   streaming: true,
@@ -118,7 +118,7 @@ const BYOK_GPT_LIVE = {
   model: "gpt-live-transcribe",
 };
 
-async function mountHook(t, route = MANAGED_ORUKEET, options) {
+async function mountHook(t, route = MANAGED_HOSTED_STT, options) {
   let root = null;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
@@ -196,7 +196,7 @@ async function settle() {
 const STARTED = ["pause", "register", "start"];
 
 for (const [name, route] of [
-  ["managed Orukeet", MANAGED_ORUKEET],
+  ["managed Hosted STT", MANAGED_HOSTED_STT],
   ["Sarvam", SARVAM],
   ["BYOK GPT-Live-Transcribe", BYOK_GPT_LIVE],
 ]) {
@@ -462,7 +462,7 @@ test("recording state outside a start, such as mic recovery, changes nothing", a
 
 for (const [name, route] of [
   ["another streaming provider", { streaming: true, provider: "deepgram", mode: "openwhispr" }],
-  ["Orukeet with the user's own key", { streaming: true, provider: "orukeet", mode: "byok" }],
+  ["Hosted STT with the user's own key", { streaming: true, provider: "hosted-stt", mode: "byok" }],
   ["batch recording", { streaming: false, provider: "deepgram", mode: "openwhispr" }],
 ]) {
   test(`${name} keeps acting when the start resolves`, async (t) => {

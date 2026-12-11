@@ -60,32 +60,6 @@
         "description": "麦克风在音频接口上插入的输入口。如果笔记录音听不到接在第二个输入口的麦克风，请选择输入 2。",
         "input1": "输入 1",
         "input2": "输入 2"
-      },
-      "voiceProfiles": {
-        "title": "已识别的声音",
-        "description": "在标注发言人时自动学习声音特征，不存储任何录音文件。",
-        "loading": "正在加载已识别的声音…",
-        "loadError": "无法加载已识别的声音。",
-        "actionError": "无法更新声音档案。",
-        "retry": "重试",
-        "empty": "暂无已识别的声音。在会议记录中标注发言人后，系统会自动识别他们。",
-        "namePlaceholder": "显示名称",
-        "emailPlaceholder": "邮箱（可选）",
-        "samples_one": "{{count}} 场会议",
-        "samples_other": "{{count}} 场会议",
-        "updated": "更新于 {{date}}",
-        "confirmDelete": "删除",
-        "editAria": "编辑 {{name}}",
-        "editTooltip": "编辑名称或邮箱",
-        "mergeAria": "将 {{name}} 与其他声音合并",
-        "mergeTooltip": "与其他声音合并",
-        "mergeInto": "将 {{name}} 合并到…",
-        "deleteAria": "删除 {{name}}",
-        "deleteTooltip": "删除声音档案",
-        "confirmMerge": "合并",
-        "confirmMergePrompt": "合并到 {{name}}？",
-        "emailMergeWarning": "此邮箱属于 {{name}}。保存后将合并这两个声音。",
-        "mergeAndSave": "合并并保存"
       }
     }
   },
@@ -165,7 +139,8 @@
       "windowsKeyListenerMissing": "\"{{hotkey}}\" 需要 Windows 按键监听器，但此安装中缺少该组件。请选择包含普通按键的快捷键。",
       "updateFailedCheckFormat": "无法将快捷键更新为 \"{{hotkey}}\"，请检查格式是否有效。",
       "trySuggestions": "建议尝试：{{suggestions}}",
-      "slotConflict": "此快捷键已用于{{slot}}。"
+      "slotConflict": "此快捷键已用于{{slot}}。",
+      "cosmicConfigReadOnly": "OpenWhispr 无法将快捷键保存到 COSMIC 配置中。请检查 ~/.config/cosmic 是否可写。"
     }
   },
   "systemSettings": {
@@ -304,7 +279,26 @@
         "title": "设置 OpenWhispr Assistant",
         "titleLineOne": "设置",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "说出你的请求，OpenWhispr Assistant 会为你写好结果。"
+        "description": "用专属快捷键唤醒能读懂屏幕、深度思考、改写文字并付诸行动的 AI。",
+        "highlights": {
+          "models": {
+            "title": "更强大的深度思考 AI 模型",
+            "description": "知道想说什么却不知怎么措辞？随口说出大意即可起草或回复。"
+          },
+          "screen": {
+            "title": "屏幕感知与选中即改",
+            "description": "读取当前屏幕内容，或直接改写你选中、写下或口述的任何文字。"
+          },
+          "context": {
+            "title": "查看你的日历与会议纪要",
+            "description": "查询下周空闲时间，或从最近的通话纪要中提取跟进事项。"
+          },
+          "tools": {
+            "title": "直接在你常用的工具中执行操作",
+            "description": "用语音创建 Linear 或 GitHub 事项，并直接更新 Salesforce。"
+          }
+        },
+        "comingSoon": "更多集成即将推出"
       },
       "hotkey": {
         "capture": "请按下你想使用的按键",
@@ -329,25 +323,36 @@
           "subject": "下周喝杯咖啡？",
           "senderName": "Maria Alvarez",
           "recipient": "发送给我",
-          "body": "你好！很高兴昨天在聚会上认识你。下周有空一起喝杯咖啡吗？告诉我你什么时间方便。\n\nMaria",
+          "body": "你好！很高兴昨天见到你。下周方便约个 30 分钟喝杯咖啡或通个电话聊聊产品发布吗？告诉我几个你方便的时间吧。\n\nMaria",
           "reply": "回复"
+        },
+        "followupEmail": {
+          "subject": "关于项目进展同步的快速确认",
+          "senderName": "Alex Rivera",
+          "body": "你好！我正在给项目进展做最后润色，发出前快速确认一下：我们先发完整初稿还是只发重点摘要？另外需要把 Sarah 拉进来听听反馈吗？\n\nAlex"
+        },
+        "screenContext": {
+          "title": "开启屏幕上下文",
+          "description": "在 Gmail、Slack 或任何应用里只需说一句“回复这条消息”，无需重复是谁发的、问了什么。仅在按下快捷键时读取当前屏幕，绝不保存。",
+          "relaunchTitle": "重启以完成开启屏幕上下文",
+          "relaunchDescription": "macOS 需要快速重启一次，助手才能读取你的屏幕。重启后会直接回到这一步。"
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "按 {{hotkey}} 并请它回复。助手会读取屏幕上的邮件，并在你的日历中查找空闲时间。",
-            "prompt": "试着说：“回复并推荐几个我下周有空的时间。”"
+            "description": "按 {{hotkey}} 说出你想回复的意思。OpenWhispr 会读取屏幕、查看你的日历，并把口头想法整理成带空闲时间的回复。",
+            "prompt": "试着说：“回复说我很乐意，并分享几个我下周有空的时间。”"
           },
           "screen": {
-            "description": "按 {{hotkey}} 并请它回复。助手会直接从你的屏幕读取这封邮件。",
-            "prompt": "试着说：“回复说我很愿意，并建议周三下午。”"
+            "description": "按 {{hotkey}} 说出你想回复的意思，不必斟酌措辞。OpenWhispr 会读取屏幕上的邮件并为你写好回复。",
+            "prompt": "试着说：“回复说先只发重点摘要，另外把 Sarah 也拉进来吧。”"
           },
           "calendar": {
-            "description": "按 {{hotkey}} 并请它回复。助手会在你的日历中查找空闲时间并写好回复。",
-            "prompt": "试着说：“回复 Maria 并推荐几个我下周有空的时间。”"
+            "description": "按 {{hotkey}} 说出你想回复的意思。OpenWhispr 会查看日历中的空闲时间，把口头想法整理成可直接发送的邮件。",
+            "prompt": "试着说：“回复 Maria 说我很乐意聊聊发布的事，并分享几个我下周有空的时间。”"
           },
           "general": {
-            "description": "按 {{hotkey}} 并请它回复。助手会替你写好。",
-            "prompt": "试着说：“回复 Maria 说我很愿意，并建议周三下午。”"
+            "description": "按 {{hotkey}} 说出你想回复的意思，不必斟酌措辞。OpenWhispr 会把随口一说整理成可直接发送的邮件。",
+            "prompt": "试着说：“回复 Alex 说先只发重点摘要，另外把 Sarah 也拉进来吧。”"
           }
         }
       },
@@ -390,15 +395,28 @@
         },
         "cloud": {
           "title": "OpenWhispr Cloud",
-          "description": "每周获得 2,000 个免费字数。你的设置会在各设备间保持同步。",
+          "description": "我们最快、最准确的语音转写体验。",
           "continue": "免费继续",
-          "signIn": "登录以使用云端",
+          "signIn": "免费登录",
           "features": {
-            "fast": "最快，无需设置",
-            "privacy": "Privacy-focused processing",
-            "sync": "设置在各设备间同步",
-            "features": "面向笔记和操作的 AI 功能"
-          }
+            "fast": "即刻可用，无需占用磁盘空间",
+            "privacy": "默认私密 · SOC 2、HIPAA 与 ISO 27001",
+            "sync": "跨设备同步你的笔记与转写内容",
+            "assistant": "高级语音助手与屏幕感知听写",
+            "screenAware": "识别屏幕人名与上下文的智能听写"
+          },
+          "pros": {
+            "accuracyLanguage": "{{language}}识别准确率最高提升 50%",
+            "accuracyMultilingual": "所选语言识别准确率最高提升 50%",
+            "accuracyEnglish": "人名与口音识别错误减少多达一半",
+            "accuracyUnset": "支持 100+ 种语言，准确率最高提升 50%"
+          },
+          "freePlan": {
+            "heading": "免费版包含",
+            "dictation": "每周 2,000 词云端听写额度",
+            "meetings": "每月 5 小时会议记录"
+          },
+          "noCardRequired": "无需绑定信用卡"
         },
         "byok": {
           "title": "自带密钥",
@@ -406,14 +424,24 @@
         },
         "local": {
           "title": "在你的设备上",
-          "description": "私密的离线转录。至少需要 {{minimumSpace}} GB 可用空间。",
-          "badge": "免费",
+          "description": "私密、免费的离线语音转写。",
+          "badge": "离线",
           "download": "下载模型",
           "features": {
-            "device": "在你的设备上运行",
-            "offline": "设置完成后可离线使用",
-            "setup": "为这台电脑量身设置",
-            "free": "永久免费使用"
+            "device": "音频 100% 留在本地电脑，完全私密",
+            "offline": "设置完成后随时随地离线可用",
+            "free": "行业领先的本地模型，100% 免费",
+            "flagshipModels": "包含 OpenWhispr Ribbon 1、Cohere Transcribe 2 等"
+          },
+          "tradeoffs": {
+            "space": "至少需要 {{minimumSpace}} GB 磁盘空间",
+            "accuracyLanguage": "{{language}}准确率最多低 50%",
+            "accuracyMultilingual": "多语言准确率最多低 50%",
+            "accuracyEnglish": "人名、口音和专业词汇错误较多",
+            "accuracyUnset": "非英语准确率最多低 50%",
+            "battery": "听写时会轻微增加电池耗电",
+            "assistant": "基础语音助手，不支持屏幕感知听写",
+            "screenAware": "不支持屏幕感知听写"
           }
         },
         "showMore": "显示更多选项",
@@ -484,8 +512,8 @@
       },
       "localSetup": {
         "title": "我们推荐以下设置",
-        "subtitle": "根据你的 {{computer}} 和 {{language}} 挑选。这些模型在这台设备上运行。",
-        "subtitleOrganizationText": "根据你的 {{computer}} 和 {{language}} 挑选。听写在这台设备上运行；聊天和 AI 笔记使用你的组织选择的服务。",
+        "subtitle": "根据你的设备配置和语言偏好，我们推荐以下模型以获得最佳速度与准确率。",
+        "subtitleOrganizationText": "根据你的设备配置和语言偏好推荐。听写在本地运行，聊天和笔记使用你所在组织的服务。",
         "computer": {
           "chip": "芯片",
           "processor": "处理器",
@@ -533,7 +561,8 @@
           "download": "下载模型",
           "downloading": "正在下载",
           "proceed": "继续",
-          "noSpace": "可用空间不足"
+          "noSpace": "可用空间不足",
+          "useCloud": "改用 OpenWhispr Cloud"
         },
         "retry": "重试",
         "retryRow": "重试{{row}}",
@@ -1627,7 +1656,6 @@
     "waylandClipboardTitle": "Wayland 上的剪贴板模式",
     "windowsReady": "Windows 原生支持自动粘贴，无需额外设置！",
     "withoutToolPrefix": "如果不安装此工具，OpenWhispr 会将文本复制到剪贴板，你可以使用 Ctrl+V 手动粘贴。",
-    "wtypeCosmicTerminalsDescription": "在 COSMIC 上，Warp 等终端只能通过 wtype 接收粘贴的文本。其他应用无需 wtype 即可粘贴。",
     "wtypeFallbackDescription": "wtype 是此 wlroots 合成器上的首选自动粘贴方式。有备用方案可用，但可能不太可靠。",
     "xwaylandAppsOnly": "自动粘贴仅适用于 XWayland 应用",
     "wlClipboardTitle": "安装 wl-clipboard 以粘贴到 Wayland 应用",
@@ -1840,7 +1868,8 @@
           "annualEquivalent": "$20",
           "cta": "联系销售",
           "upgradeCta": "升级到 Enterprise",
-          "askOwner": "请 {{name}} 升级您的工作区。"
+          "askOwner": "请 {{name}} 升级您的工作区。",
+          "startingPrice": "$24 起"
         },
         "yourWorkspacePlan": "你的工作区方案",
         "manage": "管理",
@@ -1861,6 +1890,10 @@
           "yr": "年",
           "cancel": "取消",
           "confirm": "确认"
+        },
+        "planAnnualToggle": "{{plan}} 年付账单",
+        "free": {
+          "price": "$0"
         }
       },
       "user": "用户",
@@ -2080,7 +2113,10 @@
         "linuxPttSetupNote": "运行命令后，请退出 Linux 用户会话，然后重新登录。",
         "hyprlandConfigWriteWarningTitle": "Hyprland 键绑定不会持久保存",
         "hyprlandConfigWriteWarningDescription": "OpenWhispr 无法写入 {{path}}，因此键绑定不会在 Hyprland 配置重新加载后保留。请确保该文件存在且可写。",
-        "hyprlandUnbindDescription": "在 Hyprland 上，OpenWhispr 会占用所选快捷键。OpenWhispr 注册快捷键时，任何使用相同组合键的现有 Hyprland 绑定都会被解除。"
+        "hyprlandUnbindDescription": "在 Hyprland 上，OpenWhispr 会占用所选快捷键。OpenWhispr 注册快捷键时，任何使用相同组合键的现有 Hyprland 绑定都会被解除。",
+        "waylandXWaylandOnlyTitle": "Wayland 应用需要配置合成器快捷键或授予输入权限",
+        "waylandXWaylandOnlyDescription": "在此 Wayland 桌面上，OpenWhispr 仅在 XWayland 窗口聚焦时才能捕获快捷键。请在合成器配置中绑定以下命令以便在任意应用中听写：",
+        "waylandInputGroupOption": "或者授予键盘输入设备访问权限，让 OpenWhispr 的轻按和按住快捷键直接生效（执行后需注销并重新登录）："
       },
       "meetingHotkey": {
         "title": "会议模式快捷键",
@@ -3277,7 +3313,8 @@
             "connectors": "Gmail、Slack、Linear 和 GitHub 连接器",
             "apiMcp": "个人 API、MCP 和远程 CLI",
             "emailSupport": "邮件支持"
-          }
+          },
+          "callout": "∞ 无限云端语音听写"
         },
         "business": {
           "includes": "包含 Pro 全部功能，另加",
@@ -3287,27 +3324,48 @@
             "workspaceApi": "工作区 API 访问",
             "sharedDictionary": "共享词典和片段",
             "groupsPolicies": "群组和工作区策略",
-            "hipaaBaa": "为你的工作区签署 BAA，符合 HIPAA",
+            "hipaaBaa": "符合 HIPAA 并提供签署的 BAA",
             "prioritySupport": "优先支持"
-          }
+          },
+          "callout": "∞ 无限云端会议转写"
         },
         "enterprise": {
           "includes": "包含 Business 全部功能，另加",
           "features": {
             "ssoScim": "SSO 和 SCIM 预配",
             "auditMdm": "审计日志和托管部署（MDM）",
-            "orgHipaa": "全组织签署 BAA，符合 HIPAA",
+            "orgHipaa": "SOC 2 Type II、HIPAA 与 ISO 27001",
             "adminControls": "共享和 API 访问的管理控制",
             "modelControls": "模型控制，包括仅限本地",
             "hostedModels": "托管在 Azure、Bedrock 或 Vertex 上的模型",
             "retention": "全组织数据保留和自动删除",
             "analyticsSupport": "使用分析和专属支持",
             "freeAdminSeats": "IT 管理员免费席位"
-          }
+          },
+          "subline": "按年计费 · 支持阶梯折扣",
+          "callout": "企业级安全与管理控制"
         },
         "pricePerMember": "{{price}} / 成员 / 月",
         "pricePerMemberYearly": "{{price}} / 成员 / 月，按年计费",
-        "forWorkspace": "{{workspace}}：每月 {{amount}}"
+        "forWorkspace": "{{workspace}}：每月 {{amount}}",
+        "currentPlanBadge": "当前方案",
+        "perMonthUnit": "/ 月",
+        "perSeatUnit": "/ 席 / 月",
+        "perMemberUnit": "/ 人 / 月",
+        "savingWithAnnual": "年付立省 17%",
+        "billedMonthly": "按月计费",
+        "free": {
+          "subline": "永久免费 · 无需绑卡",
+          "includes": "免费包含",
+          "features": {
+            "localDictation": "电脑端无限量本地语音听写",
+            "cloudWords": "每周 2,000 词云端语音听写",
+            "meetingHours": "每月 5 小时云端会议转写",
+            "syncAndAi": "跨设备同步、AI 对话与语音助手",
+            "byokDictionary": "自定义词典与自有 API 密钥"
+          },
+          "callout": "本地听写，永久免费"
+        }
       },
       "personal": {
         "blocks": {
@@ -3549,12 +3607,6 @@
         }
       },
       "workspacePlan": {
-        "tags": {
-          "free": "本地听写，永久免费",
-          "pro": "无限云端听写",
-          "business": "无限会议转写",
-          "enterprise": "SSO 与管理控制"
-        },
         "everyone": "{{workspace}} 中的每个人都享有 {{plan}}。",
         "everyoneJustYou": "{{workspace}} 中的每个人都享有 {{plan}}。目前只有你一人。",
         "yourPlan": {
@@ -3641,20 +3693,22 @@
         "turbo_q5": "下载大小仅为三分之一的 Turbo"
       },
       "transcription": {
-        "openai_gpt_transcribe": "最新、最准确的转录",
-        "openai_gpt_live_transcribe": "用于听写的实时转录",
-        "openai_gpt_4o_mini_transcribe": "快速且准确的转录",
-        "openai_gpt_4o_transcribe": "最准确的转录",
-        "openai_whisper_1": "原始 Whisper 模型",
+        "openai_gpt_transcribe": "适用于录制音频的最新转录模型",
+        "openai_gpt_live_transcribe": "最新实时转录模型",
+        "openai_gpt_4o_mini_transcribe": "旧版实时转录模型",
+        "openai_gpt_4o_transcribe": "旧版实时转录模型",
+        "openai_whisper_1": "旧版转录模型",
         "groq_whisper_large_v3_turbo": "216 倍实时速度",
         "groq_whisper_large_v3": "Large v3 模型，快速且精准",
         "sarvam_v4": "支持 22 种印度语言、全球英语口音和词典提示",
         "sarvam_v3": "支持 22 种印度语言和印度英语",
         "mistral_voxtral_mini_latest": "快速多语言转录",
+        "gemini_transcribe_1": "Google 最精准的语音转文字，支持 88 种语言",
+        "gemini_transcribe_live_1": "低延迟实时流式语音转文字，支持 88 种语言",
         "gemini_3_5_transcribe": "Google Gemini 语音转文字",
         "elevenlabs_scribe_v3": "最精准的多语言转录",
         "elevenlabs_scribe_v2": "精准的多语言转录",
-        "elevenlabs_scribe_v3_live": "用于笔记录音的实时转录",
+        "elevenlabs_scribe_v3_live": "实时多语言转录",
         "cohere_transcribe_2_0": "高精度多语言转录（14种语言，自动检测）",
         "cohere_transcribe_2_0_nano": "快速轻量多语言转录（14种语言，自动检测）",
         "gemini_3_5_transcribe_live": "实时流式语音转文字",
@@ -3667,8 +3721,8 @@
         "assemblyai_dictation": "一次调用完成转录和整理，支持 32 种语言",
         "assemblyai_universal_3_5_pro": "最高精度实时转录，支持 18 种语言",
         "assemblyai_universal_3_6_pro": "最高精度实时转录，支持 32 种语言",
-        "mistral_voxtral_mini_transcribe_3_0": "支持 50 多种语言的快速转录（预览版）",
-        "mistral_voxtral_small_transcribe_3_0": "最准确的 Voxtral，支持 50 多种语言（预览版）",
+        "mistral_voxtral_mini_transcribe_3_0": "支持 50 多种语言的快速转录",
+        "mistral_voxtral_small_transcribe_3_0": "最精准的 Voxtral 模型，支持 50 多种语言",
         "openrouter_mistralai_voxtral_mini_transcribe_3_0": "Mistral 的快速、精准多语言转录",
         "openrouter_nvidia_nemotron_3_5_transcribe": "NVIDIA 的低成本转录，支持 40 种语言",
         "openrouter_deepgram_nova_3": "Deepgram 的快速多语言转录",
@@ -3679,7 +3733,17 @@
         "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA 成本最低的多语言转录",
         "zoom_scribe_multilingual": "支持 10 种语言的实时和文件转写，可自动检测语言",
         "zoom_scribe_single_language": "指定语种的实时和文件转写",
-        "zoom_scribe_en_pro": "英文最高精度，需要 Zoom Scribe 高级模型权限。"
+        "zoom_scribe_en_pro": "英文最高精度，需要 Zoom Scribe 高级模型权限。",
+        "deepgram_nova_3_medical": "临床与医疗实时转录",
+        "assemblyai_stt_3_7_realtime": "最新高精度实时转录，支持 32 种语言",
+        "assemblyai_stt_3_7_realtime_agent": "面向听写与语音代理的低延迟轮次检测，32 种语言",
+        "openrouter_openai_gpt_transcribe": "OpenAI 的高精准多语言转录",
+        "openrouter_google_gemini_3_5_transcribe": "Google Gemini 语音转文字",
+        "openrouter_cohere_transcribe_2": "Cohere 的高精度多语言转录",
+        "openrouter_cohere_transcribe_2_nano": "Cohere 的快速轻量多语言转录",
+        "openrouter_microsoft_mai_transcribe_2_5": "Microsoft 的高精度多语言转录",
+        "openrouter_x_ai_grok_stt_2_0": "xAI 的快速精准语音识别",
+        "openrouter_qwen_audio_3_1_asr_flash": "Qwen 的快速多语言语音识别"
       },
       "cloud": {
         "openai_gpt_5_2": "强大的推理模型",
@@ -3687,7 +3751,7 @@
         "openai_gpt_5_nano": "超快速、低延迟",
         "openai_gpt_4_1": "稳定基准，1M 上下文",
         "openai_gpt_4_1_mini": "精简版 GPT-4.1",
-        "anthropic_claude_fable_5_1": "Anthropic 最强大的模型，Mythos 级",
+        "anthropic_claude_fable_5_1": "Mythos 级别旗舰模型，1M 上下文",
         "anthropic_claude_fable_5": "上一代 Mythos 级旗舰模型",
         "anthropic_claude_opus_5_5": "最新 Opus 模型，适合复杂推理，1M 上下文",
         "anthropic_claude_sonnet_5_5": "最新 Sonnet：快速强大，适合日常工作，1M 上下文",
@@ -3707,7 +3771,7 @@
         "groq_openai_gpt_oss_120b": "OpenAI 开源旗舰，500 T/秒",
         "groq_qwen_qwen3_8_27b": "快速 Qwen 模型，450 T/秒，131K 上下文",
         "groq_openai_gpt_oss_20b": "快速开源模型，1000 T/秒",
-        "openai_gpt_6_astra": "OpenAI 最强大的模型，适用于编码与研究",
+        "openai_gpt_6_astra": "上一代 Astra 旗舰编程、电脑操作与研究模型，1M 上下文",
         "openai_gpt_5_6_sol": "旗舰 GPT-5.6，适用于复杂编码与研究",
         "openai_gpt_5_6_terra": "均衡的 GPT-5.6，适合日常工作",
         "openai_gpt_5_6_luna": "速度最快、成本最低的 GPT-5.6",
@@ -3731,11 +3795,18 @@
         "gemini_gemini_3_8_flash": "最强 Flash 模型",
         "gemini_gemini_4_argon": "Google 前沿推理模型",
         "tinfoil_kimi_k3": "私密的 Moonshot 旗舰模型，原生推理与视觉能力，256K 上下文",
-        "tinfoil_kimi_k3_1_pro": "私密的 Moonshot 旗舰模型，适合长周期编程与智能体任务，256K 上下文",
-        "tinfoil_deepseek_v4_1_flash": "私密的快速 DeepSeek 模型，可选推理，1M 上下文"
+        "tinfoil_kimi_k3_1_pro": "面向长周期编程与智能体工作的私密 Moonshot 旗舰，1M 上下文",
+        "tinfoil_deepseek_v4_1_flash": "私密的快速 DeepSeek 模型，可选推理，1M 上下文",
+        "openai_gpt_6_2_astra": "OpenAI 最强大的编程、电脑操作与研究模型，1M 上下文",
+        "openai_gpt_6_2_sol": "以更低成本提供接近 Astra 的对话与智能体能力，1M 上下文",
+        "openai_gpt_6_1_terra": "兼顾能力、速度与成本的 GPT-6.1 模型，1M 上下文",
+        "anthropic_claude_fable_5_2": "Anthropic 最强模型，Mythos 级别，1M 上下文",
+        "gemini_gemini_4_carbon": "Google 前沿推理模型，1M 上下文",
+        "gemini_gemini_4_neon": "面向复杂编程与推理的前沿 Gemini 4，1M 上下文",
+        "gemini_gemini_4_hydrogen": "面向日常编程与智能体工作的快速高效 Gemini 4，1M 上下文"
       },
       "enterprise": {
-        "bedrock_claude_fable_5": "最强大的 Claude 模型。最适合最具挑战性的助手任务。",
+        "bedrock_claude_fable_5": "上一代面向复杂助手任务的 Mythos 级别 Claude 模型。",
         "bedrock_claude_haiku_4_5": "上一代 Haiku。快速且低成本，适合文本清理。",
         "bedrock_claude_sonnet_5": "上一代 Sonnet。快速强大，适合助手任务。",
         "bedrock_claude_opus_4_8": "最高智能。适用于复杂的助手任务。",
@@ -3747,7 +3818,13 @@
         "bedrock_claude_opus_5_5": "最高智能。最适合复杂的助手任务。",
         "vertex_gemini_3_8_flash": "通过 Vertex 提供的最强 Flash 模型",
         "vertex_gemini_3_5_flash_lite": "通过 Vertex 提供的速度最快、成本最低的模型",
-        "vertex_gemini_4_argon": "通过 Vertex 提供的 Google 前沿推理模型"
+        "vertex_gemini_4_argon": "通过 Vertex 提供的 Google 前沿推理模型",
+        "bedrock_claude_fable_5_2": "最强 Mythos 级别 Claude 模型，适合最复杂的助手任务。",
+        "bedrock_claude_fable_5_1": "面向复杂助手任务的 Mythos 级别 Claude 旗舰模型。",
+        "vertex_gemini_3_6_flash": "通过 Vertex 提供的快速高能力 Flash 模型",
+        "vertex_gemini_4_carbon": "通过 Vertex 提供的 Google 前沿推理模型",
+        "vertex_gemini_4_neon": "通过 Vertex 提供的复杂编程与推理前沿 Gemini 4",
+        "vertex_gemini_4_hydrogen": "通过 Vertex 提供的快速高效编程与智能体 Gemini 4"
       },
       "local": {
         "qwen_qwen3_5_9b_q4_k_m": "强大的混合模型",
@@ -5561,7 +5638,32 @@
       "salesforce_update_fieldsName": "Salesforce字段更新",
       "salesforce_update_fieldsStatus": "正在准备Salesforce字段更新…",
       "salesforce_present_briefingName": "简报结论",
-      "salesforce_present_briefingStatus": "正在选择简报依据…"
+      "salesforce_present_briefingStatus": "正在选择简报依据…",
+      "list_notesName": "列出笔记",
+      "list_notesStatus": "正在列出笔记...",
+      "delete_noteName": "删除笔记",
+      "delete_noteStatus": "正在删除笔记...",
+      "list_foldersStatus": "正在读取文件夹...",
+      "create_folderName": "创建文件夹",
+      "create_folderStatus": "正在创建文件夹...",
+      "update_folderName": "更新文件夹",
+      "update_folderStatus": "正在更新文件夹...",
+      "delete_folderName": "删除文件夹",
+      "delete_folderStatus": "正在删除文件夹...",
+      "list_dictionaryName": "查看词典",
+      "list_dictionaryStatus": "正在读取词典...",
+      "list_snippetsName": "查看快捷短语",
+      "list_snippetsStatus": "正在读取快捷短语...",
+      "list_skillsName": "列出技能",
+      "list_skillsStatus": "正在读取技能列表…",
+      "inspect_skillName": "查看技能文件",
+      "inspect_skillStatus": "正在读取技能文件…",
+      "toggle_skillName": "切换技能状态",
+      "toggle_skillStatus": "正在更新技能…",
+      "delete_skillName": "删除技能",
+      "delete_skillStatus": "正在删除技能…",
+      "manageFolderName": "管理文件夹",
+      "manageFolderStatus": "正在更新文件夹"
     },
     "turn": {
       "reasoning": "推理过程",

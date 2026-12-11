@@ -11,7 +11,10 @@ const {
   MEETING_SYSTEM_ACTIVITY_RMS,
   computePcm16Rms,
 } = require("../utils/audioUtils");
-const { sanitizeElevenLabsKeyterms } = require("../utils/elevenLabsKeyterms.js");
+const {
+  normalizeElevenLabsLanguage,
+  sanitizeElevenLabsKeyterms,
+} = require("../utils/elevenLabsKeyterms.js");
 const { SCRIBE_SILENCE_MARKER } = require("../utils/scribeSilence.js");
 
 const REALTIME_URL = "wss://api.elevenlabs.io/v1/speech-to-text/realtime";
@@ -163,6 +166,8 @@ class ElevenLabsStreaming {
     this.commitSentAt = null;
     this.emptyCommits = 0;
     this.sampleRate = SAMPLE_RATE;
+    this.model = REALTIME_MODEL;
+    this.lastFinalStatus = null;
     this.keepAliveInterval = null;
     this.lastSendAt = 0;
     // Server message counts by type, logged when the session ends.
@@ -177,8 +182,9 @@ class ElevenLabsStreaming {
       vad_silence_threshold_secs: String(VAD_SILENCE_SECS),
       include_timestamps: "true",
     });
-    if (options.language && options.language !== "auto") {
-      params.set("language_code", options.language);
+    const languageCode = normalizeElevenLabsLanguage(options.language);
+    if (languageCode) {
+      params.set("language_code", languageCode);
     }
     const keyterms = sanitizeElevenLabsKeyterms(
       options.keyterms,
@@ -225,6 +231,7 @@ class ElevenLabsStreaming {
     this.emptyCommits = 0;
     this.unsentAudio = [];
     this.sampleRate = options.sampleRate || SAMPLE_RATE;
+    this.model = options.model || REALTIME_MODEL;
     this.pauseRms = PAUSE_RMS[options.streamLabel] ?? PAUSE_RMS.mic;
 
     const url = this.buildWebSocketUrl(options);
@@ -762,7 +769,7 @@ class ElevenLabsStreaming {
         break;
       }
     }
-    if (!this.isConnected) return;
+    if (!this.isConnected) return false;
     for (let sent = 0; sent < STOP_COMMITS; sent++) {
       this.queueCommit();
       this.sendNext();
@@ -771,8 +778,11 @@ class ElevenLabsStreaming {
     const deadline = Date.now() + timeoutMs;
     while (this.isConnected && !(endsOnEmptyCommits && this.emptyCommits >= STOP_COMMITS - 1)) {
       const remaining = deadline - Date.now();
-      if (remaining <= 0 || !(await this.waitForCommit(remaining))) return;
+      if (remaining <= 0 || !(await this.waitForCommit(remaining))) {
+        return !endsOnEmptyCommits && this.isConnected && this.commitSentAt === null;
+      }
     }
+    return this.isConnected;
   }
 
   startKeepAlive() {
@@ -825,8 +835,10 @@ class ElevenLabsStreaming {
 
   async disconnect({ commit = true } = {}) {
     const cancelled = new Error("ElevenLabs streaming was stopped before it started");
+    const finalStatus = (completed) => (!commit ? "aborted" : completed ? "completed" : "failed");
     if (!this.ws) {
       // A stop before the socket exists must not leave the start's held audio behind.
+      this.lastFinalStatus = finalStatus(false);
       this.cleanup();
       this.rejectPending(cancelled);
       return { text: this.accumulatedText };
@@ -840,9 +852,16 @@ class ElevenLabsStreaming {
       try {
         // A VAD response acknowledges a segment, not all audio sent before it arrived.
         // Commit even without a partial, since the last samples may still be in flight.
-        if (this.currentPartial || this.audioBytesSent > 0) await this.finalize();
-        else if (this.pendingPlainCommit) await this.waitForCommit(PLAIN_COMMIT_GRACE_MS);
+        const hadWork = Boolean(this.currentPartial) || this.audioBytesSent > 0;
+        const finalized = hadWork ? await this.finalize() : true;
+        if (!hadWork && this.pendingPlainCommit) {
+          await this.waitForCommit(PLAIN_COMMIT_GRACE_MS);
+        }
+        const hadUncommittedPartial = Boolean(this.currentPartial.trim());
         this.emitOpenPartial();
+        this.lastFinalStatus = finalStatus(
+          finalized && !hadUncommittedPartial && this.isConnected && !this.connectionLossNotified
+        );
         const result = { text: this.accumulatedText };
         this.onSessionEnd?.(result);
         return result;
@@ -854,6 +873,7 @@ class ElevenLabsStreaming {
 
     // A caller that asked for no commit takes nothing more from this session.
     if (commit) this.emitPendingPlainCommit();
+    this.lastFinalStatus = finalStatus(false);
     const result = { text: this.accumulatedText };
     this.cleanup();
     this.rejectPending(cancelled);

@@ -3,10 +3,27 @@ const fs = require("fs");
 const fsPromises = require("fs").promises;
 const path = require("path");
 const { downloadFile, verifyFileSha256, fetchJson } = require("./downloadUtils");
-const { getCoreMlModelDir } = require("./parakeetCoreMlCatalog");
+const { getCoreMlModelDir, INSTALL_RECEIPT_FILE } = require("./parakeetCoreMlCatalog");
 const debugLogger = require("./debugLogger");
 
 const HUGGINGFACE_BASE_URL = "https://huggingface.co";
+
+async function swapDirectoryAtomically(stagedDir, targetDir, backupDir) {
+  await fsPromises.rm(backupDir, { recursive: true, force: true });
+  const hadExisting = fs.existsSync(targetDir);
+  if (hadExisting) {
+    await fsPromises.rename(targetDir, backupDir);
+  }
+  try {
+    await fsPromises.rename(stagedDir, targetDir);
+  } catch (error) {
+    if (hadExisting && !fs.existsSync(targetDir) && fs.existsSync(backupDir)) {
+      await fsPromises.rename(backupDir, targetDir).catch(() => {});
+    }
+    throw error;
+  }
+  await fsPromises.rm(backupDir, { recursive: true, force: true }).catch(() => {});
+}
 
 function runUnzip(zipPath, destDir, signal) {
   return new Promise((resolve, reject) => {
@@ -64,9 +81,17 @@ async function listHfFilesForEntries(hfRepo, requiredEntries, signal) {
   return files;
 }
 
-async function downloadZipCoreMl({ modelName, modelDir, spec, signal, onProgress }) {
+async function downloadZipCoreMl({
+  modelName,
+  modelDir,
+  spec,
+  signal,
+  onProgress,
+  beforeActivate,
+}) {
   const coreMlDir = getCoreMlModelDir(modelDir);
   const stagingDir = path.join(modelDir, ".coreml-staging");
+  const backupDir = path.join(modelDir, ".coreml-previous");
   const zipPath = path.join(modelDir, `${modelName}-coreml.zip`);
 
   await fsPromises.mkdir(modelDir, { recursive: true });
@@ -104,19 +129,39 @@ async function downloadZipCoreMl({ modelName, modelDir, spec, signal, onProgress
       );
     }
 
-    await fsPromises.rm(coreMlDir, { recursive: true, force: true });
-    await fsPromises.rename(extractedRoot, coreMlDir);
+    if (spec.sha256) {
+      await fsPromises.writeFile(
+        path.join(extractedRoot, INSTALL_RECEIPT_FILE),
+        JSON.stringify({ sha256: spec.sha256 }) + "\n"
+      );
+    }
+
+    await beforeActivate?.();
+    if (signal?.aborted) {
+      throw Object.assign(new Error("Download cancelled"), { isAbort: true });
+    }
+
+    await swapDirectoryAtomically(extractedRoot, coreMlDir, backupDir);
     debugLogger.info("Installed CoreML zip bundle", { modelName, coreMlDir });
     return coreMlDir;
   } finally {
     await fsPromises.unlink(zipPath).catch(() => {});
     await fsPromises.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+    await fsPromises.rm(backupDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
-async function downloadHfTreeCoreMl({ modelName, modelDir, spec, signal, onProgress }) {
+async function downloadHfTreeCoreMl({
+  modelName,
+  modelDir,
+  spec,
+  signal,
+  onProgress,
+  beforeActivate,
+}) {
   const coreMlDir = getCoreMlModelDir(modelDir);
   const stagingDir = path.join(modelDir, ".coreml-staging");
+  const backupDir = path.join(modelDir, ".coreml-previous");
 
   await fsPromises.mkdir(modelDir, { recursive: true });
   await fsPromises.rm(stagingDir, { recursive: true, force: true });
@@ -162,12 +207,17 @@ async function downloadHfTreeCoreMl({ modelName, modelDir, spec, signal, onProgr
       );
     }
 
-    await fsPromises.rm(coreMlDir, { recursive: true, force: true });
-    await fsPromises.rename(stagingDir, coreMlDir);
+    await beforeActivate?.();
+    if (signal?.aborted) {
+      throw Object.assign(new Error("Download cancelled"), { isAbort: true });
+    }
+
+    await swapDirectoryAtomically(stagingDir, coreMlDir, backupDir);
     debugLogger.info("Installed CoreML HF bundle", { modelName, coreMlDir, files: files.length });
     return coreMlDir;
   } catch (error) {
     await fsPromises.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+    await fsPromises.rm(backupDir, { recursive: true, force: true }).catch(() => {});
     throw error;
   }
 }
@@ -186,4 +236,5 @@ async function downloadCoreMlModel(options) {
 module.exports = {
   downloadCoreMlModel,
   listHfFilesForEntries,
+  swapDirectoryAtomically,
 };

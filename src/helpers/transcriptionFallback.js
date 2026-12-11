@@ -1,4 +1,4 @@
-import { isDictationOnlyTranscriptionModel } from "../models/appTranscriptionProviders.js";
+import { isOpenAiLiveTranscribeModel } from "../models/appTranscriptionProviders.js";
 
 // Where a streaming session's batch fallback goes. "skip" keeps a signed-out
 // cloud user's audio from being diverted to a leftover BYOK provider.
@@ -42,9 +42,9 @@ export function isTranscriptionPolicyRefusal(error) {
   return typeof error?.code === "string" && /^(DEVICE_)?POLICY_/.test(error.code);
 }
 
-// Orukeet over OpenWhispr Cloud sessions, as opposed to a self-hosted server.
-export function isManagedOrukeetStream({ providerName, cloudTranscriptionMode }) {
-  return providerName === "orukeet" && cloudTranscriptionMode === "openwhispr";
+// Hosted STT over OpenWhispr Cloud sessions, as opposed to a self-hosted server.
+export function isManagedHostedSttStream({ providerName, cloudTranscriptionMode }) {
+  return providerName === "hosted-stt" && cloudTranscriptionMode === "openwhispr";
 }
 
 // AssemblyAI with the user's own key, whose opening audio waits in the renderer.
@@ -52,16 +52,17 @@ export function isByokAssemblyAiStream({ providerName, cloudTranscriptionMode })
   return providerName === "assemblyai" && cloudTranscriptionMode === "byok";
 }
 
-// OpenAI GPT-Live-Transcribe with the user's own key, scoped per capture.
-export function isByokOpenAiLiveStream({
+// Scoped per capture so buffered audio commits on stop and ElevenLabs never
+// runs an idle warm socket sending keep-alive silence between recordings.
+export function isByokLiveCaptureStream({
   providerName,
   cloudTranscriptionMode,
   cloudTranscriptionModel,
 }) {
   return (
-    providerName === "openai-realtime" &&
     cloudTranscriptionMode === "byok" &&
-    isDictationOnlyTranscriptionModel("openai", cloudTranscriptionModel)
+    (providerName === "elevenlabs-realtime" ||
+      (providerName === "openai-realtime" && isOpenAiLiveTranscribeModel(cloudTranscriptionModel)))
   );
 }
 
@@ -74,8 +75,8 @@ export function holdsAudioUntilConnected({
 }) {
   return (
     providerName === "sarvam" ||
-    isManagedOrukeetStream({ providerName, cloudTranscriptionMode }) ||
-    isByokOpenAiLiveStream({ providerName, cloudTranscriptionMode, cloudTranscriptionModel })
+    isManagedHostedSttStream({ providerName, cloudTranscriptionMode }) ||
+    isByokLiveCaptureStream({ providerName, cloudTranscriptionMode, cloudTranscriptionModel })
   );
 }
 
@@ -89,7 +90,7 @@ export function resolveStreamingStartFallback({ providerName, cloudTranscription
     // A missing or refused key, or a spent budget, would fail the batch upload too.
     return isSarvamAccountFailure(result) ? null : "session_unavailable";
   }
-  if (!isManagedOrukeetStream({ providerName, cloudTranscriptionMode })) return null;
+  if (!isManagedHostedSttStream({ providerName, cloudTranscriptionMode })) return null;
   if (result.code === "FEATURE_NOT_ENABLED") return "feature_disabled";
   if (result.code === "RATE_LIMITED") return "rate_limited";
   return "session_unavailable";

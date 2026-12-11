@@ -76,7 +76,6 @@ import {
 } from "../helpers/meetingTranscriptionRouting";
 import { STREAMING_ONLY_PROVIDERS } from "../helpers/transcriptionRoute";
 import {
-  isDictationOnlyTranscriptionModel,
   isUploadOnlyTranscriptionModel,
   transcriptionModelsForContext,
 } from "../models/appTranscriptionProviders.js";
@@ -194,7 +193,6 @@ function transcriptionProviderModels(
   return transcriptionModelsForContext(providerId, models, context);
 }
 
-// A provider can offer a separate Note Recording model that dictation never selects.
 function canInheritDictationProviderForMeeting(providerId: string): boolean {
   return (
     MEETING_TRANSCRIPTION_POLICY_CATALOG.byokProviders.includes(providerId) &&
@@ -574,6 +572,16 @@ function initializeAutoUpdatesDefault() {
 }
 
 initializeAutoUpdatesDefault();
+
+// Live transcription preview defaults on for new installs only. Existing
+// installs that already finished onboarding keep it off unless opted in.
+export function initializeTranscriptionPreviewDefault() {
+  if (!isBrowser || localStorage.getItem("showTranscriptionPreview") !== null) return;
+  const isExistingInstall = localStorage.getItem("onboardingCompleted") === "true";
+  localStorage.setItem("showTranscriptionPreview", String(!isExistingInstall));
+}
+
+initializeTranscriptionPreviewDefault();
 
 const BOOLEAN_SETTINGS = new Set([
   "useLocalWhisper",
@@ -3127,13 +3135,14 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     );
     s.setTranscriptionMode(mode);
     const hasSelfHostedServer = mode === "self-hosted" && Boolean(remoteTranscriptionUrl.trim());
-    const dictationOnlyModel = isDictationOnlyTranscriptionModel(
-      cloudTranscriptionProvider,
-      cloudTranscriptionModel
-    );
-    const mirroredModel = (context: "meeting" | "upload") =>
-      dictationOnlyModel
-        ? defaultTranscriptionModel(cloudTranscriptionProvider, context)
+    const uploadModel =
+      mode === "providers" &&
+      !transcriptionModelBelongsToProvider(
+        cloudTranscriptionProvider,
+        cloudTranscriptionModel,
+        "upload"
+      )
+        ? defaultTranscriptionModel(cloudTranscriptionProvider, "upload")
         : cloudTranscriptionModel;
     const applyToMeeting =
       mode === "self-hosted"
@@ -3145,7 +3154,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       s.setMeetingLocalTranscriptionProvider(localTranscriptionProvider);
       s.setMeetingCloudTranscriptionMode(cloudTranscriptionMode);
       s.setMeetingCloudTranscriptionProvider(cloudTranscriptionProvider);
-      s.setMeetingCloudTranscriptionModel(mirroredModel("meeting"));
+      s.setMeetingCloudTranscriptionModel(cloudTranscriptionModel);
       if (hasSelfHostedServer) {
         s.setMeetingRemoteTranscriptionUrl(remoteTranscriptionUrl);
         s.setMeetingRemoteTranscriptionModel(remoteTranscriptionModel);
@@ -3161,7 +3170,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     s.setUploadLocalTranscriptionProvider(localTranscriptionProvider);
     s.setUploadCloudTranscriptionMode(cloudTranscriptionMode);
     s.setUploadCloudTranscriptionProvider(cloudTranscriptionProvider);
-    s.setUploadCloudTranscriptionModel(mirroredModel("upload"));
+    s.setUploadCloudTranscriptionModel(uploadModel);
     if (hasSelfHostedServer) {
       s.setUploadRemoteTranscriptionUrl(remoteTranscriptionUrl);
       s.setUploadRemoteTranscriptionModel(remoteTranscriptionModel);
@@ -3173,7 +3182,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       for (const { context } of TRANSCRIPTION_CONTEXT_KEYS) {
         if (context !== "meeting" || applyToMeeting) {
           memory[`${context}:${cloudTranscriptionProvider}`] =
-            context === "dictation" ? cloudTranscriptionModel : mirroredModel(context);
+            context === "upload" ? uploadModel : cloudTranscriptionModel;
         }
       }
       persistTranscriptionModelMemory(memory);

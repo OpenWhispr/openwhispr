@@ -20,7 +20,7 @@ import {
   matchesHost,
 } from "../utils/urlUtils.ts";
 import {
-  isOrukeetEndpoint,
+  isHostedSttEndpoint,
   isSelfHostedTranscription,
   resolveSelfHostedTranscriptionModel,
 } from "./selfHostedTranscription.js";
@@ -40,8 +40,8 @@ import {
 import type { ManagedEnterpriseRequestContext } from "../types/enterpriseIdentity.ts";
 import { getRegistryData } from "../models/registryData.js";
 import {
-  isDictationOnlyTranscriptionModel,
-  isNoteRecordingOnlyTranscriptionModel,
+  isOpenAiLiveTranscribeSelection,
+  isElevenLabsRealtimeSelection,
 } from "../models/appTranscriptionProviders.js";
 import { retiredReplacement } from "../models/modelLifecycle.js";
 import { ZOOM_SCRIBE_BODY_LIMIT_BYTES, ZOOM_SCRIBE_DEFAULT_MODEL } from "./zoomScribeProtocol.js";
@@ -321,15 +321,16 @@ export const ASSEMBLYAI_DICTATION_LANGUAGES = new Set([
 export function resolveByokModel(provider: string, configuredModel?: string): string {
   const trimmed = (configuredModel || "").trim();
   if (provider === "custom") return trimmed || "whisper-1";
-  // A Note Recording-only model has no batch endpoint, so it takes the provider's default.
-  if (trimmed && !isNoteRecordingOnlyTranscriptionModel(provider, trimmed)) {
+  if (trimmed) {
     const catalogProvider = getRegistryData().transcriptionProviders.find((p) => p.id === provider);
     const replacement = retiredReplacement("transcriptionProviders", provider, trimmed);
     const selectedId = replacement ?? trimmed;
     const listed = catalogProvider?.models.find((model) => model.id === selectedId);
-    const batchModel = isDictationOnlyTranscriptionModel(provider, selectedId)
+    const batchModel = isOpenAiLiveTranscribeSelection(provider, selectedId)
       ? "gpt-transcribe"
-      : listed?.streaming && catalogProvider?.batchModel;
+      : isElevenLabsRealtimeSelection(provider, selectedId)
+        ? catalogProvider?.batchModel || "scribe_v3"
+        : listed?.streaming && catalogProvider?.batchModel;
     if (batchModel) {
       // A catalog update can retire the bundled batch ID while leaving the alias intact.
       const batchProviders = catalogProvider && [
@@ -353,12 +354,15 @@ export function resolveByokModel(provider: string, configuredModel?: string): st
       acceptsUnlistedTranscriptionModel(provider, trimmed) ||
       (provider === "mistral" && trimmed.startsWith("voxtral-")) ||
       (provider === "corti" && trimmed.startsWith("corti-")) ||
-      (provider === "gemini" && trimmed.startsWith("gemini-")) ||
+      (provider === "gemini" &&
+        trimmed.startsWith("gemini-") &&
+        !/-live(?:-\d+)?$/i.test(trimmed)) ||
       (provider === "elevenlabs" && trimmed.startsWith("scribe_")) ||
       (provider === "cohere" && trimmed.startsWith("transcribe-")) ||
       (provider === "deepgram" && (trimmed.startsWith("nova-") || trimmed.startsWith("flux-"))) ||
       (provider === "assemblyai" &&
         (trimmed.startsWith("universal-") ||
+          trimmed.startsWith("assemblyai-stt-") ||
           trimmed.startsWith("slam-") ||
           trimmed === ASSEMBLYAI_DICTATION_MODEL)) ||
       (provider === "zoom" && trimmed.startsWith("zoom-scribe-"));
@@ -369,7 +373,7 @@ export function resolveByokModel(provider: string, configuredModel?: string): st
   if (provider === "sarvam") return "saaras:v4";
   if (provider === "mistral") return "voxtral-mini-latest";
   if (provider === "corti") return "corti-transcribe";
-  if (provider === "gemini") return "gemini-3.5-transcribe";
+  if (provider === "gemini") return "gemini-transcribe-1";
   if (provider === "elevenlabs") return "scribe_v3";
   if (provider === "cohere") return "transcribe-2.0";
   if (provider === "deepgram") return "nova-3";
@@ -490,7 +494,7 @@ export function resolveTranscriptionRoute({
         provider: "self-hosted",
         endpoint: buildBatchEndpoint(rawUrl, base, selfHostedModel),
         model: selfHostedModel,
-        auth: isOrukeetEndpoint(s)
+        auth: isHostedSttEndpoint(s)
           ? { scheme: "bearer", keyRef: "custom" }
           : { scheme: "none", keyRef: null },
         sizeCapBytes: null,
