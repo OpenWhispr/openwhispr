@@ -1,9 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-
-const read = (relativePath) => fs.readFileSync(path.join(__dirname, "../..", relativePath), "utf8");
+const { readSource: read } = require("../helpers/harness/sourceText");
 
 test("syncing analytics never adopts unattributed counters", () => {
   assert.equal(
