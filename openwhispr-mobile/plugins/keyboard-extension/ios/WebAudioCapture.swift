@@ -34,14 +34,29 @@ final class WebAudioCapture: NSObject {
   var onStarted: (() -> Void)?
   var onAudio: ((Data, Float) -> Void)?
   var onEnded: ((String) -> Void)?
+  var onAudioReleased: ((Bool) -> Void)?
+  var isBluetoothRoute: (() -> Bool)?
 
   private weak var containerView: UIView?
   private var webView: WKWebView?
   private var isReady = false
   private var isCapturing = false
+  private var hasDispatchedJSCapture = false
+  private(set) var isPrewarming = false
+  private(set) var isReleasingAudio = false
+  private var prewarmStarted = false
+  private var prewarmAudio: [(Data, Float)] = []
+  private var prewarmTimer: Timer?
+  private var releaseTimer: Timer?
   private var startWhenReady = false
   private var activeCaptureId = 0
+  private var lastCaptureId = 0
   private var heartbeat: Timer?
+
+  private static let prewarmTimeoutSeconds: TimeInterval = 2.0
+  private static let releaseTimeoutSeconds: TimeInterval = 1.5
+  private static let teardownReleaseSeconds: TimeInterval = 0.5
+  private static let maxPrewarmAudioChunks = 25
 
   /// The web view must live in the keyboard's view hierarchy for WebKit to capture. It is made
   /// on the first attach, so a keyboard that never dictates this way never loads WebKit.
@@ -55,8 +70,50 @@ final class WebAudioCapture: NSObject {
     }
   }
 
+  func prewarm() {
+    guard !isCapturing, !isPrewarming else { return }
+    if webView == nil, let containerView {
+      attach(to: containerView)
+    }
+    guard webView != nil else { return }
+    isPrewarming = true
+    prewarmStarted = false
+    prewarmAudio.removeAll()
+    let timer = Timer(timeInterval: Self.prewarmTimeoutSeconds, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated { self?.cancelPrewarm() }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    prewarmTimer = timer
+    guard isReady else {
+      startWhenReady = true
+      return
+    }
+    beginCapture()
+  }
+
+  func cancelPrewarm() {
+    guard isPrewarming else { return }
+    stop()
+  }
+
   func start() {
     guard !isCapturing else { return }
+    if isPrewarming {
+      prewarmTimer?.invalidate()
+      prewarmTimer = nil
+      isPrewarming = false
+      isCapturing = true
+      if prewarmStarted {
+        prewarmStarted = false
+        let buffered = prewarmAudio
+        prewarmAudio.removeAll()
+        onStarted?()
+        for (data, rms) in buffered where isCapturing {
+          onAudio?(data, rms)
+        }
+      }
+      return
+    }
     if webView == nil, let containerView {
       attach(to: containerView)
     }
@@ -73,9 +130,14 @@ final class WebAudioCapture: NSObject {
   }
 
   func stop() {
-    startWhenReady = false
-    guard isCapturing else { return }
-    webView?.evaluateJavaScript("stopCapture(); 0", completionHandler: nil)
+    guard isCapturing || isPrewarming else {
+      startWhenReady = false
+      return
+    }
+    if hasDispatchedJSCapture, let webView {
+      markReleasingAudio(timeout: Self.releaseTimeoutSeconds)
+      webView.evaluateJavaScript("if (window.stopCapture) stopCapture(); 0", completionHandler: nil)
+    }
     finish(reason: "stopped", resetWebView: false)
   }
 
@@ -87,6 +149,8 @@ final class WebAudioCapture: NSObject {
 
   deinit {
     heartbeat?.invalidate()
+    prewarmTimer?.invalidate()
+    releaseTimer?.invalidate()
   }
 
   private func makeWebView() -> WKWebView {
@@ -116,9 +180,13 @@ final class WebAudioCapture: NSObject {
   }
 
   private func beginCapture() {
+    clearReleasingAudio()
+    hasDispatchedJSCapture = true
+    heartbeat?.invalidate()
     startWhenReady = false
     activeCaptureId += 1
     let captureId = activeCaptureId
+    lastCaptureId = captureId
     let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
       // Scheduled on the main run loop, so this already runs on the main actor.
       MainActor.assumeIsolated {
@@ -128,11 +196,12 @@ final class WebAudioCapture: NSObject {
     RunLoop.main.add(timer, forMode: .common)
     heartbeat = timer
     let processing = Self.voiceProcessing ? "true" : "false"
-    webView?.evaluateJavaScript("startCapture({ id: \(captureId), processing: \(processing) }); 0") {
+    let bluetooth = isBluetoothRoute?() == true ? "true" : "false"
+    webView?.evaluateJavaScript("startCapture({ id: \(captureId), processing: \(processing), bluetooth: \(bluetooth) }); 0") {
       [weak self] _, error in
       guard let error else { return }
       MainActor.assumeIsolated {
-        guard let self, self.isCapturing, self.activeCaptureId == captureId else { return }
+        guard let self, (self.isCapturing || self.isPrewarming), self.activeCaptureId == captureId else { return }
         self.finish(reason: "failed: \(error.localizedDescription)", resetWebView: true)
       }
     }
@@ -141,22 +210,38 @@ final class WebAudioCapture: NSObject {
   private func finish(reason: String, resetWebView: Bool) {
     heartbeat?.invalidate()
     heartbeat = nil
+    prewarmTimer?.invalidate()
+    prewarmTimer = nil
     startWhenReady = false
     let wasCapturing = isCapturing
+    let hadJSCapture = hasDispatchedJSCapture
     isCapturing = false
+    hasDispatchedJSCapture = false
+    isPrewarming = false
+    prewarmStarted = false
+    prewarmAudio.removeAll()
     // Invalidate any in-flight callbacks from the finished capture attempt.
     activeCaptureId += 1
     if resetWebView {
       // A wedged WebKit audio context/session survives keyboard dismissals because the extension
       // process stays alive; discard this web view so the next attempt gets a fresh WebContent
       // process and audio session.
-      teardownWebView()
+      teardownWebView(wasCapturingJS: hadJSCapture)
     }
     guard wasCapturing else { return }
     onEnded?(reason)
   }
 
-  private func teardownWebView() {
+  private func teardownWebView(wasCapturingJS: Bool = false) {
+    let shouldHoldReleaseWindow = (wasCapturingJS || hasDispatchedJSCapture || isReleasingAudio) && webView != nil
+    hasDispatchedJSCapture = false
+    if shouldHoldReleaseWindow {
+      // The script message handler is removed below, so `released` cannot arrive; hold a short
+      // bounded window while WebKit's GPU process asynchronously releases its audio session.
+      markReleasingAudio(timeout: Self.teardownReleaseSeconds)
+    } else {
+      clearReleasingAudio()
+    }
     guard let webView else { return }
     webView.evaluateJavaScript("if (window.stopCapture) stopCapture(); 0", completionHandler: nil)
     webView.stopLoading()
@@ -173,25 +258,62 @@ final class WebAudioCapture: NSObject {
     guard let message = body as? [String: Any], let type = message["type"] as? String else { return }
     if type == "ready" {
       isReady = true
-      if startWhenReady && isCapturing { beginCapture() }
+      if startWhenReady && (isCapturing || isPrewarming) { beginCapture() }
+      return
+    }
+    if type == "released" {
+      guard !isCapturing, !isPrewarming,
+        let id = (message["id"] as? NSNumber)?.intValue, id == lastCaptureId
+      else { return }
+      clearReleasingAudio()
+      onAudioReleased?((message["late"] as? Bool) == true)
       return
     }
     // Drop stale callbacks from an earlier capture attempt or a torn-down page.
-    guard isCapturing, let id = (message["id"] as? NSNumber)?.intValue, id == activeCaptureId else { return }
+    guard (isCapturing || isPrewarming), let id = (message["id"] as? NSNumber)?.intValue, id == activeCaptureId else {
+      return
+    }
     switch type {
     case "started":
-      onStarted?()
+      if isPrewarming {
+        prewarmStarted = true
+      } else {
+        onStarted?()
+      }
     case "audio":
       guard let base64 = message["data"] as? String, let data = Data(base64Encoded: base64) else {
         return
       }
       let rms = (message["rms"] as? NSNumber)?.floatValue ?? 0
-      onAudio?(data, rms)
+      if isPrewarming {
+        if prewarmAudio.count >= Self.maxPrewarmAudioChunks {
+          prewarmAudio.removeFirst()
+        }
+        prewarmAudio.append((data, rms))
+      } else {
+        onAudio?(data, rms)
+      }
     case "interrupted", "failed":
       finish(reason: "\(type): \(message["reason"] as? String ?? "unknown")", resetWebView: true)
     default:
       break
     }
+  }
+
+  private func markReleasingAudio(timeout: TimeInterval) {
+    releaseTimer?.invalidate()
+    isReleasingAudio = true
+    let timer = Timer(timeInterval: timeout, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated { self?.clearReleasingAudio() }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    releaseTimer = timer
+  }
+
+  private func clearReleasingAudio() {
+    releaseTimer?.invalidate()
+    releaseTimer = nil
+    isReleasingAudio = false
   }
 
   private static let page = """
@@ -212,9 +334,34 @@ final class WebAudioCapture: NSObject {
       stopCapture();
       const id = options.id ?? 0;
       const processing = options.processing === true;
-      let stopping = false, started = false, stream, track, context, source, processor, sink, watchdog;
+      const bluetooth = options.bluetooth === true;
+      let stopping = false, pendingGetUserMedia = false, released = false;
+      let started = false, lastLiveAudio = 0, lastAudioCallback = 0, graphStartedAt = 0, mutedSince = 0;
+      let stream, track, context, source, processor, sink, watchdog;
+      const mutedLimitMs = 1500;
+      const stallLimitMs = 1500;
+      // Built-in/wired raw ADC always produces thermal floor noise; Bluetooth HFP/DTX headsets
+      // and voiceProcessing can legitimately emit digital zeros during natural speech pauses.
+      const zeroAudioLimitMs = (bluetooth || processing) ? 8000 : 1500;
+      // A mute has its own limit, so the time it lasted doesn't count against the zero-audio one.
+      const trackMute = (muted, now) => {
+        if (muted) {
+          if (mutedSince === 0) mutedSince = now;
+        } else if (mutedSince !== 0) {
+          lastLiveAudio += now - mutedSince;
+          mutedSince = 0;
+        }
+      };
       const audioSession = navigator.audioSession;
       const previousType = audioSession?.type ?? 'auto';
+      const emitReleased = late => {
+        if (released) return;
+        released = true;
+        post({ type: 'released', id, late });
+      };
+      const restoreAudioSession = () => {
+        if (processing) { try { if (audioSession) audioSession.type = previousType; } catch (_) {} }
+      };
       const cleanup = () => {
         if (stopping) return;
         stopping = true;
@@ -225,8 +372,10 @@ final class WebAudioCapture: NSObject {
         try { source?.disconnect(); } catch (_) {}
         try { sink?.disconnect(); } catch (_) {}
         stream?.getTracks().forEach(t => t.stop());
-        context?.close().catch(() => {});
-        if (processing) { try { if (audioSession) audioSession.type = previousType; } catch (_) {} }
+        if (pendingGetUserMedia) return;
+        restoreAudioSession();
+        const closing = context ? context.close().catch(() => {}) : Promise.resolve();
+        closing.then(() => emitReleased(false));
       };
       const interrupted = reason => {
         if (stopping) return;
@@ -236,10 +385,17 @@ final class WebAudioCapture: NSObject {
       stopCapture = cleanup;
       try {
         if (processing) { try { if (audioSession) audioSession.type = 'play-and-record'; } catch (_) {} }
+        pendingGetUserMedia = true;
         stream = await navigator.mediaDevices.getUserMedia({
           audio: { channelCount: 1, echoCancellation: processing, noiseSuppression: processing, autoGainControl: processing },
         });
-        if (stopping) { stream.getTracks().forEach(t => t.stop()); return; }
+        pendingGetUserMedia = false;
+        if (stopping) {
+          stream.getTracks().forEach(t => t.stop());
+          restoreAudioSession();
+          emitReleased(true);
+          return;
+        }
         track = stream.getAudioTracks()[0];
         if (!track || track.readyState !== 'live') {
           interrupted('track-not-live');
@@ -266,35 +422,84 @@ final class WebAudioCapture: NSObject {
         source = context.createMediaStreamSource(stream);
         source.connect(processor);
         context.onstatechange = () => { if (context.state !== 'running') interrupted('context-' + context.state); };
-        lastHeartbeat = performance.now();
-        // A dead-man's switch: if the keyboard stops calling in (dismissed, suspended,
-        // crashed), the page stops the microphone itself.
-        watchdog = setInterval(() => { if (performance.now() - lastHeartbeat > 3000) interrupted('native-heartbeat-expired'); }, 500);
+        const graphNow = performance.now();
+        lastHeartbeat = graphNow;
+        lastAudioCallback = graphNow;
+        graphStartedAt = graphNow;
+        // A dead-man's switch: stops the mic if the keyboard stops calling in, fails fast on a
+        // wedged/muted built-in session before started, and catches mid-take mutes or stalls.
+        watchdog = setInterval(() => {
+          const now = performance.now();
+          trackMute(track.muted, now);
+          if (now - lastHeartbeat > 3000) {
+            interrupted('native-heartbeat-expired');
+          } else if (started) {
+            if (track.muted && (now - mutedSince >= mutedLimitMs || now - lastAudioCallback > stallLimitMs)) {
+              interrupted('track-muted');
+            } else if (now - lastAudioCallback > stallLimitMs) {
+              interrupted('audio-stalled');
+            } else if (!track.muted && now - lastLiveAudio > zeroAudioLimitMs) {
+              interrupted('zero-audio');
+            }
+          } else if (!bluetooth && now - graphStartedAt > mutedLimitMs) {
+            interrupted(track.muted ? 'track-muted' : 'zero-audio');
+          }
+        }, 250);
         const step = context.sampleRate / targetRate;
         let position = 0, sum = 0, count = 0;
         processor.onaudioprocess = event => {
           if (stopping) return;
-          // Report started only once audio actually flows so a wedged AudioContext fails in
-          // .starting instead of flashing .recording -> "No speech".
-          if (!started) {
-            started = true;
-            post({ type: 'started', id, sampleRate: context.sampleRate });
-          }
+          const now = performance.now();
+          lastAudioCallback = now;
           const input = event.inputBuffer.getChannelData(0);
+          const muted = Boolean(track.muted);
+          trackMute(muted, now);
+          let rawEnergy = 0;
+          if (!muted) {
+            for (let i = 0; i < input.length; i++) rawEnergy += input[i] * input[i];
+          }
+          const isLive = !muted && rawEnergy > 0;
+          // Report started only once unmuted, non-zero mic audio flows: a wedged WebKit session
+          // or muted track outputs all-zero buffers while context.state === 'running', which
+          // would otherwise cancel startTimer and loop on "No speech" without resetting WebKit.
+          if (!started) {
+            if (!isLive) return;
+            started = true;
+            lastLiveAudio = now;
+            post({ type: 'started', id, sampleRate: context.sampleRate });
+          } else if (isLive) {
+            lastLiveAudio = now;
+          }
           const output = new Int16Array(Math.ceil(input.length / step) + 1);
-          let written = 0, energy = 0;
-          for (const sample of input) {
-            energy += sample * sample; sum += sample; count += 1; position += 1;
+          let written = 0;
+          for (let i = 0; i < input.length; i++) {
+            const sample = muted ? 0 : input[i];
+            sum += sample; count += 1; position += 1;
             if (position >= step) {
               position -= step;
               output[written++] = Math.max(-1, Math.min(1, sum / count)) * 32767;
               sum = 0; count = 0;
             }
           }
-          if (written > 0) post({ type: 'audio', id, data: encode(output.subarray(0, written)), rms: Math.sqrt(energy / input.length) });
+          if (written > 0) {
+            post({
+              type: 'audio',
+              id,
+              data: encode(output.subarray(0, written)),
+              rms: isLive ? Math.sqrt(rawEnergy / input.length) : 0,
+            });
+          }
         };
       } catch (error) {
-        if (stopping) return;
+        const wasPending = pendingGetUserMedia;
+        pendingGetUserMedia = false;
+        if (stopping) {
+          if (wasPending) {
+            restoreAudioSession();
+            emitReleased(false);
+          }
+          return;
+        }
         cleanup();
         post({ type: 'failed', id, reason: (error?.name ?? 'Error') + ': ' + (error?.message ?? String(error)) });
       }

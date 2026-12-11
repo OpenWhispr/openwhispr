@@ -1,5 +1,6 @@
 import React, { Suspense, useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { useShallow } from "zustand/react/shallow";
 import { useStore } from "zustand";
 import type { SettingsNavigationStore } from "../stores/settingsNavigationStore";
 import { Button } from "./ui/button";
@@ -20,6 +21,7 @@ import { updatePolicyMessageKey } from "../utils/updatePolicyMessage";
 import { recordingRecorderName } from "../utils/noteRecorder";
 import { useAuth } from "../hooks/useAuth";
 import { useJoinableWorkspaces } from "../hooks/useJoinableWorkspaces";
+import { workEmailDomain } from "../utils/personalEmailDomains";
 import { useUsage } from "../hooks/useUsage";
 import { decideUpsell } from "../lib/upsell";
 import { useCollapsibleSidebar } from "../hooks/useCollapsibleSidebar";
@@ -70,11 +72,14 @@ import {
   getManagedTranscriptionResolution,
 } from "../services/managedTranscription";
 import {
+  cancelPreparedTranscription,
   getActiveRecordingSessionId,
+  prepareTranscription,
   useIsMeetingMode,
   useIsNarrowWindow,
   useMeetingRecordingStore,
 } from "../stores/meetingRecordingStore";
+import { extractAttendeeKeytermNames } from "../utils/noteAttendees";
 import {
   captureInferenceOwner,
   DICTATION_INFERENCE_SCOPES,
@@ -197,6 +202,10 @@ export default function ControlPanel({
   const [integrationsSection, setIntegrationsSection] = useState<IntegrationsSection>(
     DEFAULT_INTEGRATIONS_SECTION
   );
+  const [vocabularyTabRequest, setVocabularyTabRequest] = useState<{
+    id: number;
+    tab: "dictionary" | "snippets";
+  } | null>(null);
   const openCalendarIntegrations = useCallback(() => {
     setIntegrationsSection("calendars");
     setActiveView("integrations");
@@ -232,18 +241,58 @@ export default function ControlPanel({
   const { hotkey } = useHotkey();
   const { toast } = useToast();
   const useCleanupModel = useSettingsStore((settings) => settings.useCleanupModel);
-  const { isSignedIn, isLoaded: authLoaded, user } = useAuth();
+  const { isSignedIn, isOfflineAccount, isLoaded: authLoaded, user } = useAuth();
   const canAutoStartMeeting = useMeetingAutoTranscriptionCheck({
     isLoaded: authLoaded,
     isSignedIn,
   });
-  // Suppressed while a deep-linked invitation is open so the two never stack.
+  // Derived values only, so a workspace list refresh doesn't re-render the whole panel.
+  const { workspacesLoaded, workspacesReady, activeWorkspaceId, suppressDomainAutoPrompt } =
+    useWorkspaceStore(
+      useShallow((state) => ({
+        workspacesLoaded: state.loaded,
+        // Wait for a post-validation refresh if we only have an offline-cached error snapshot.
+        workspacesReady: state.loaded && !(state.error && state.loading),
+        activeWorkspaceId: state.activeWorkspaceId,
+        // Already in a team (or membership unknown): domain matches wait for the switcher entry.
+        suppressDomainAutoPrompt:
+          state.error || state.workspaces.some((workspace) => !workspace.is_account_default),
+      }))
+    );
+  const memberWorkspaceIds = useWorkspaceStore(
+    useShallow((state) => state.workspaces.map((workspace) => workspace.id))
+  );
+  const [manualJoinOpen, setManualJoinOpen] = useState(false);
+  // Suppressed until auth is validated, email is verified, and no deep-linked invitation is open.
   const {
     joinable,
+    allJoinable,
+    actionableCount: actionableJoinableCount,
     pending: joinablePending,
     dismiss: dismissJoinable,
+    closePrompt: closeJoinPrompt,
     markRequested,
-  } = useJoinableWorkspaces(user?.id ?? null, isSignedIn && !invitationToken);
+    removeEntry: removeJoinableEntry,
+    reload: reloadJoinable,
+  } = useJoinableWorkspaces(
+    user?.id ?? null,
+    isSignedIn && !isOfflineAccount && !invitationToken && user?.emailVerified !== false,
+    {
+      suppressDomainAutoPrompt,
+      workspacesReady,
+      memberWorkspaceIds,
+    }
+  );
+  // The dialog closes without a dismissal when its list empties (an invitation link opened,
+  // the account changed, the last entry was joined), so the manual flag must follow, or the
+  // dialog would reopen on its own once the list comes back.
+  const hasJoinable = allJoinable.length > 0;
+  useEffect(() => {
+    if (!hasJoinable) setManualJoinOpen(false);
+  }, [hasJoinable]);
+  useEffect(() => {
+    setManualJoinOpen(false);
+  }, [isSignedIn, user?.id]);
   useModalGate("joinYourTeamPending", joinablePending);
   const usage = useUsage();
   const upsell = decideUpsell({
@@ -267,8 +316,6 @@ export default function ControlPanel({
     [openSettings]
   );
   useSignInCloudNudge(isSignedIn, openTranscriptionSettings);
-  const workspacesLoaded = useWorkspaceStore((state) => state.loaded);
-  const activeWorkspaceId = useWorkspaceStore((state) => state.activeWorkspaceId);
   const [audioTestLink, setAudioTestLink] = useState<EnterpriseAudioTestLink | null>(null);
   useEffect(() => {
     const claim = (): void => {
@@ -531,6 +578,14 @@ export default function ControlPanel({
       }
       if (data.noteSessionId)
         meetingNoteSession.current = { id: data.noteSessionId, noteId: data.noteId };
+      const prewarming = !useMeetingRecordingStore.getState().isRecording;
+      let prepareGen: number | null = null;
+      if (prewarming) {
+        const attendeeNames = extractAttendeeKeytermNames(
+          getNoteFromStore(data.noteId)?.participants ?? data.event?.attendees
+        );
+        prepareGen = prepareTranscription(attendeeNames)?.generation ?? null;
+      }
       closeOverlays();
       setActiveView("personal-notes");
       await navigateAndLoadMeetingNote(data.noteId, data.spaceId, data.folderId);
@@ -540,6 +595,9 @@ export default function ControlPanel({
         !getNoteFromStore(data.noteId) ||
         (data.noteSessionId && meetingNoteSession.current?.id !== data.noteSessionId)
       ) {
+        if (prewarming && isCurrent() && prepareGen !== null) {
+          cancelPreparedTranscription(prepareGen);
+        }
         if (data.noteSessionId) void window.electronAPI?.meetingNoteClosed?.(data.noteSessionId);
         return;
       }
@@ -649,20 +707,30 @@ export default function ControlPanel({
     setIntegrationsSection(section as IntegrationsSection);
     setActiveView("integrations");
   }, []);
+  const openVocabulary = useCallback((tab: "dictionary" | "snippets") => {
+    setVocabularyTabRequest({ id: Date.now(), tab });
+    setActiveView("dictionary");
+  }, []);
   // The dictation panel's Upgrade: the limit dialog, whether or not it showed this session.
   const openUpgradePrompt = useCallback(() => {
     hasShownUpgradePrompt.current = true;
     setShowUpgradePrompt(true);
   }, []);
   useEffect(() => {
-    settingsNavigation.setState({ openTeamspace, openIntegrations, openUpgradePrompt });
+    settingsNavigation.setState({
+      openTeamspace,
+      openIntegrations,
+      openVocabulary,
+      openUpgradePrompt,
+    });
     return () =>
       settingsNavigation.setState({
         openTeamspace: null,
         openIntegrations: null,
+        openVocabulary: null,
         openUpgradePrompt: null,
       });
-  }, [settingsNavigation, openTeamspace, openIntegrations, openUpgradePrompt]);
+  }, [settingsNavigation, openTeamspace, openIntegrations, openVocabulary, openUpgradePrompt]);
   const openNoteInNotes = useCallback(
     (noteId: number, folderId: number | null, spaceId?: number | null) => {
       if (folderId != null) setActiveFolderId(folderId);
@@ -1272,11 +1340,23 @@ export default function ControlPanel({
       />
 
       <JoinYourTeamModal
-        joinable={joinable}
-        domain={user?.email?.split("@")[1] ?? null}
-        onDismiss={dismissJoinable}
+        joinable={manualJoinOpen ? allJoinable : joinable}
+        domain={workEmailDomain(user?.email)}
+        manual={manualJoinOpen}
+        onDismiss={() => {
+          if (manualJoinOpen) {
+            setManualJoinOpen(false);
+            if (joinable.length > 0) dismissJoinable();
+          } else {
+            dismissJoinable();
+          }
+        }}
         onRequested={markRequested}
-        onJoined={() => {
+        onReload={reloadJoinable}
+        onJoined={({ workspaceId }) => {
+          removeJoinableEntry(workspaceId);
+          closeJoinPrompt();
+          setManualJoinOpen(false);
           setNotesHandOff(true);
           setActiveView("personal-notes");
         }}
@@ -1331,6 +1411,12 @@ export default function ControlPanel({
             settingsNavigation={settingsNavigation}
             // The side-panel layout (a meeting, or a narrow window with a note open) has no room for it.
             workspaceIntroAllowed={!isSidePanelLayout}
+            joinableCount={allJoinable.length}
+            actionableJoinableCount={actionableJoinableCount}
+            onOpenJoinWorkspaces={() => {
+              reloadJoinable();
+              setManualJoinOpen(true);
+            }}
             updateAction={
               updateStatus.updateMode !== "it_managed" &&
               !updateStatus.isDevelopment &&
@@ -1498,7 +1584,10 @@ export default function ControlPanel({
               )}
               {activeView === "dictionary" && (
                 <Suspense fallback={null}>
-                  <DictionaryView onUpgrade={() => openSettings("plansBilling")} />
+                  <DictionaryView
+                    onUpgrade={() => openSettings("plansBilling")}
+                    requestedTab={vocabularyTabRequest}
+                  />
                 </Suspense>
               )}
               {activeView === "upload" && policyActionsAllowed && (

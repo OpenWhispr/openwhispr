@@ -50,7 +50,7 @@ const MOCKS = {
     export const transcribeFileWithSpeakers = async () => ({});
     export const resolveDiarizationSettings = async () => ({});
     export const shouldUseByokDiarize = () => false;
-    export const getTranscriptionApiKey = () => "";
+    export const getTranscriptionApiKey = (provider, keys) => keys[provider + "ApiKey"] ?? "";
   `,
   // Its reasoning service starts a cleanup interval when it loads, which would keep the
   // test process alive; titles are only generated after a transcription.
@@ -200,6 +200,39 @@ test("the upload drop zone is a keyboard button that browses on Enter and Space"
 
   assert.equal(calls.browses.length, 3);
   assert.deepEqual(calls.browses[0], { multiple: true });
+});
+
+test("the upload badge names the batch model used for a realtime selection", async (t) => {
+  const { container, vite } = await renderUploadAudio(t, {
+    mocks: {
+      "/stores/enterpriseIdentityStore": `export const useManagedScopeResolution = () => ({ kind: "manual" });`,
+      "/services/managedTranscription": `export const isManagedTranscriptionActive = () => false;`,
+    },
+  });
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore");
+
+  for (const [provider, configured, label] of [
+    ["openai", "gpt-live-transcribe", "Openai · gpt-transcribe"],
+    ["openai", "gpt-4o-mini-transcribe", "Openai · gpt-4o-mini-transcribe"],
+    ["elevenlabs", "scribe_v3_live", "Elevenlabs · scribe_v3"],
+    ["tinfoil", "voxtral-mini-4b-realtime", "Tinfoil · voxtral-small-24b"],
+  ]) {
+    await React.act(async () =>
+      useSettingsStore.setState({
+        openaiApiKey: "fixture-key",
+        elevenlabsApiKey: "fixture-key",
+        tinfoilApiKey: "fixture-key",
+        uploadRoute: {
+          cloudTranscriptionProvider: provider,
+          cloudTranscriptionModel: configured,
+          cloudTranscriptionMode: "byok",
+          transcriptionMode: "providers",
+        },
+      })
+    );
+    await settle();
+    assert.ok(container.textContent.includes(label), container.textContent);
+  }
 });
 
 test("dragging over shows Drop to upload and the pulse, and leaving clears it", async (t) => {

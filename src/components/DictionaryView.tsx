@@ -36,6 +36,7 @@ import SnippetsView from "./SnippetsView";
 import DictionaryEmptyIllustration from "./DictionaryEmptyIllustration";
 import { DictionaryListPicker } from "./dictionary/DictionaryListPicker";
 import { DictionaryToolbar } from "./dictionary/DictionaryToolbar";
+import { SnippetsToolbar } from "./dictionary/SnippetsToolbar";
 import {
   DictionaryAddField,
   type AddTarget,
@@ -176,18 +177,30 @@ const sameWord = (left: string, right: string): boolean =>
 interface DictionaryViewProps {
   // Opens Plans & Billing from a Shared list's upsell.
   onUpgrade: () => void;
+  requestedTab?: { id: number; tab: "dictionary" | "snippets" } | null;
 }
 
 // Remounted when the personal lists start belonging to another account, which
 // closes any open editor or selection; an edit from the old instance carries
 // its owner and is refused.
-export default function DictionaryView({ onUpgrade }: DictionaryViewProps): ReactElement {
+export default function DictionaryView({
+  onUpgrade,
+  requestedTab,
+}: DictionaryViewProps): ReactElement {
   const listsOwner = useListsOwnerRevision();
-  return <DictionaryPage key={listsOwner} listsOwner={listsOwner} onUpgrade={onUpgrade} />;
+  return (
+    <DictionaryPage
+      key={listsOwner}
+      listsOwner={listsOwner}
+      onUpgrade={onUpgrade}
+      requestedTab={requestedTab}
+    />
+  );
 }
 
 function DictionaryPage({
   onUpgrade,
+  requestedTab,
   listsOwner,
 }: DictionaryViewProps & { listsOwner: number }): ReactElement {
   const { t, i18n } = useTranslation();
@@ -219,9 +232,11 @@ function DictionaryPage({
   const lastSyncedAt = useSharedDictionaryStore((state) => state.lastSyncedAt);
   const requestedList = useSharedDictionaryStore((state) => state.requestedList);
 
-  const [tab, setTab] = useState("dictionary");
+  const [tab, setTab] = useState<string>(requestedTab?.tab ?? "dictionary");
   const [list, setList] = useState<ListKey>(requestedList ?? "all");
   const [search, setSearch] = useState("");
+  const [snippetSearch, setSnippetSearch] = useState("");
+  const [createSnippetRequest, setCreateSnippetRequest] = useState(0);
   const [sort, setSort] = useState<SortKey>(readSort);
   const [rememberedTarget, setRememberedTarget] = useState<RememberedTarget | undefined>(
     readRememberedTarget
@@ -307,6 +322,10 @@ function DictionaryPage({
     setSearch("");
     useSharedDictionaryStore.getState().setRequestedList(null);
   }, [requestedList]);
+
+  useEffect(() => {
+    if (requestedTab) setTab(requestedTab.tab);
+  }, [requestedTab]);
 
   const access = resolveSharedAccessState({
     status,
@@ -933,6 +952,13 @@ function DictionaryPage({
             onSync={() => void actions.sync()}
           />
         )}
+        {tab === "snippets" && snippets.length > 0 && (
+          <SnippetsToolbar
+            search={snippetSearch}
+            onSearchChange={setSnippetSearch}
+            onNewSnippet={() => setCreateSnippetRequest((count) => count + 1)}
+          />
+        )}
       </div>
 
       <TabsContent
@@ -1113,7 +1139,7 @@ function DictionaryPage({
       </TabsContent>
 
       <TabsContent value="snippets" className="flex-1 min-h-0 mt-0 overflow-y-auto">
-        <SnippetsView />
+        <SnippetsView search={snippetSearch} createRequest={createSnippetRequest} />
       </TabsContent>
     </Tabs>
   );

@@ -178,6 +178,7 @@ export default function NotesOnboarding({ onComplete }: NotesOnboardingProps) {
                 </p>
 
                 <ReasoningModelSelector
+                  selectionScope="dictationCleanup"
                   reasoningModel={cleanupConfig.model}
                   setReasoningModel={setCleanupModel}
                   localReasoningProvider={cleanupConfig.provider}

@@ -17,6 +17,7 @@ import {
 } from '@/lib/notes/meetingCapture';
 import { reportCaptureInterrupted, reportSessionEnded } from '@/lib/meetingCaptureTelemetry';
 import { WAV_HEADER_BYTES } from '@/lib/notes/wavRange';
+import { createMeetingHallucinationGuard } from '@/lib/notes/meetingHallucinationFilter';
 
 export type { CloudMeetingStatus, MeetingStartFailure } from '@/lib/notes/meetingCapture';
 
@@ -88,6 +89,7 @@ export function useCloudMeeting({
   enabled,
   retained = true,
   language,
+  keyterms,
   recordingUri,
   onUtterance,
 }: {
@@ -99,6 +101,7 @@ export function useCloudMeeting({
    */
   retained?: boolean;
   language?: string;
+  keyterms?: string[];
   /** Where the capture module also writes the meeting's audio; none means no recording. */
   recordingUri?: string;
   onUtterance?: (utterance: RealtimeUtterance, index: number, capturedMs: number) => void;
@@ -188,6 +191,8 @@ export function useCloudMeeting({
   const connectedRef = useRef(true);
   const onUtteranceRef = useRef(onUtterance);
   onUtteranceRef.current = onUtterance;
+  const droppedItemIdsRef = useRef<Set<string>>(new Set());
+  const trimmedTextsRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
     if (!enabled) return;
@@ -200,6 +205,8 @@ export function useCloudMeeting({
     const fresh = initialCloudMeetingSession(Date.now());
     stoppedRef.current = false;
     utteranceCountRef.current = fresh.utteranceCount;
+    droppedItemIdsRef.current = new Set();
+    trimmedTextsRef.current = new Map();
     clockRef.current = fresh.clock;
     micCapturingRef.current = fresh.capturing;
     captureLostReasonRef.current = null;
@@ -238,20 +245,56 @@ export function useCloudMeeting({
       setFailed(true);
       reportEnded();
     };
+    let dictionaryTerms = keyterms;
+    if (dictionaryTerms === undefined) {
+      try {
+        /* eslint-disable @typescript-eslint/no-var-requires */
+        const { buildEffectiveDictionaryWords } =
+          require('@/lib/dictationHints') as typeof import('@/lib/dictationHints');
+        /* eslint-enable @typescript-eslint/no-var-requires */
+        dictionaryTerms = buildEffectiveDictionaryWords();
+      } catch {
+        dictionaryTerms = undefined;
+      }
+    }
+    const hallucinationGuard = createMeetingHallucinationGuard({ language, dictionaryTerms });
     const start = startRealtimeMeetingWs(
-      { language, recordingUri },
+      {
+        language,
+        recordingUri,
+        ...(dictionaryTerms !== undefined ? { keyterms: dictionaryTerms } : {}),
+      },
       {
         onPartial: (text) => {
           if (isLive()) setPartialText(text);
         },
+        onAudioActivity: ({ startMs, endMs, rms, peak }) => {
+          if (!isCurrent()) return;
+          hallucinationGuard.recordAudioActivity(startMs, endMs, rms, peak);
+        },
         onUtterance: (utterance) => {
           // Still delivered while Stop drains the last turn, so it is saved too.
           if (!isCurrent()) return;
+          const decision = hallucinationGuard.evaluateFinal(utterance.text, {
+            startMs: utterance.startMs,
+            endMs: utterance.endMs,
+            avgLogprob: utterance.avgLogprob,
+          });
+          if (decision.action === 'drop') {
+            droppedItemIdsRef.current.add(utterance.itemId);
+            setPartialText('');
+            return;
+          }
+          if (decision.action === 'trim') {
+            trimmedTextsRef.current.set(utterance.itemId, decision.text);
+          }
+          const cleanUtterance =
+            decision.action === 'trim' ? { ...utterance, text: decision.text } : utterance;
           const index = utteranceCountRef.current;
           utteranceCountRef.current += 1;
-          setUtterances((prev) => [...prev, utterance]);
+          setUtterances((prev) => [...prev, cleanUtterance]);
           setPartialText('');
-          onUtteranceRef.current?.(utterance, index, liveSession?.capturedMs() ?? 0);
+          onUtteranceRef.current?.(cleanUtterance, index, liveSession?.capturedMs() ?? 0);
         },
         onError: (e) => {
           // Recorded for display only: the reducer forwards non-fatal server errors too, and
@@ -411,8 +454,14 @@ export function useCloudMeeting({
       await session.stop();
       // Read after the stop settles: the stop itself can add dropped windows or fail the file.
       const usable = !!uri && (!recordingFailedRef.current || (await recordingHoldsAudio(uri)));
+      const droppedIds = droppedItemIdsRef.current;
+      const trimmedTexts = trimmedTextsRef.current;
+      const filteredUtterances = session
+        .utterances()
+        .filter((u) => !droppedIds.has(u.itemId))
+        .map((u) => (trimmedTexts.has(u.itemId) ? { ...u, text: trimmedTexts.get(u.itemId)! } : u));
       return {
-        utterances: session.utterances(),
+        utterances: filteredUtterances,
         droppedWindows: session.droppedWindows(),
         recordingUri: uri && usable ? uri : null,
       };

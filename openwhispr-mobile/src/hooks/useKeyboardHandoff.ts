@@ -20,6 +20,7 @@ import {
   isLocalModelMissingError,
 } from '@/services/transcription/TranscriptionService';
 import { cleanupTranscript } from '@/lib/cleanupTranscript';
+import { prewarmLocalCleanup } from '@/lib/prewarmLocalCleanup';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
 import { snapshotKeyboardTone, readKeyboardToneSnapshot } from '@/lib/keyboardToneSync';
 import {
@@ -31,7 +32,6 @@ import {
   translationFailureReason,
   withTranslationWarning,
 } from '@/lib/keyboardTranslation';
-import { KEYBOARD_SETTINGS_ROUTE, markKeyboardSettingsLink } from '@/lib/keyboardSettingsLink';
 import { translateTranscript } from '@/lib/translateTranscript';
 import {
   snapshotKeyboardAgentRequest,
@@ -71,8 +71,8 @@ const NO_SPEECH_DISPLAY_MS = 2200;
 
 const KEYBOARD_DICTATION_ROUTE = 'keyboard-dictation';
 // Opened by the keyboard's "Turn on Full Access" pill. Navigation is expo-router's
-// (app/keyboard-full-access.tsx); this handler only stamps the recovery store so a
-// concurrent warm resume can't bounce the screen, and must never start a job.
+// (app/keyboard-full-access.tsx); this handler only records the deep link in case
+// AuthScreen is currently mounted, and must never start a job.
 const KEYBOARD_FULL_ACCESS_ROUTE = 'keyboard-full-access';
 const HANDOFF_THROTTLE_MS = 45_000;
 // How long an Activate tap recorded by the keyboard stays actionable. Covers a
@@ -290,14 +290,26 @@ export function useKeyboardHandoff(
       }
     };
 
-    const prepareLocalModelIfNeeded = () => {
+    const prepareLocalModelIfNeeded = (options?: { prewarmCleanup?: boolean }) => {
       const { activeMode } = useProcessingModeStore.getState();
-      if (activeMode !== 'private') return;
-      TranscriptionService.prepareLocal(getPreferredTranscriptionLanguage()).catch((error) => {
-        if (__DEV__) {
-          console.warn('[keyboard-handoff] local model warm-up failed', error);
+      const shouldPrewarmCleanup =
+        options?.prewarmCleanup === true && AppState.currentState === 'active';
+      const runCleanupPrewarm = () => {
+        if (shouldPrewarmCleanup && AppState.currentState === 'active') {
+          prewarmLocalCleanup({ context: 'keyboard' }).catch(() => undefined);
         }
-      });
+      };
+      if (activeMode === 'private') {
+        TranscriptionService.prepareLocal(getPreferredTranscriptionLanguage())
+          .catch((error) => {
+            if (__DEV__) {
+              console.warn('[keyboard-handoff] local model warm-up failed', error);
+            }
+          })
+          .finally(runCleanupPrewarm);
+        return;
+      }
+      runCleanupPrewarm();
     };
 
     const markTiming = (name: string) => {
@@ -648,17 +660,11 @@ export function useKeyboardHandoff(
         return;
       }
       // expo-router navigates to the recovery screen on its own, so there is no
-      // recording and no handoff state to set up. The stamp is the one thing that
-      // must happen here rather than in the screen: the warm-resume reset runs off
-      // `didBecomeActive` and would otherwise replace the screen with Home before
-      // its mount effect could claim it.
+      // recording and no handoff state to set up. Record the link in case
+      // AuthScreen is currently rendered instead of the navigator, so the
+      // post-auth effect can route there once sign-in finishes.
       if (route === KEYBOARD_FULL_ACCESS_ROUTE) {
         useKeyboardRecoveryStore.getState().markRecoveryDeepLink();
-        return;
-      }
-      // Navigation is expo-router's too; the stamp keeps the warm resume from bouncing it to Home.
-      if (route === KEYBOARD_SETTINGS_ROUTE) {
-        markKeyboardSettingsLink();
         return;
       }
       if (route !== KEYBOARD_DICTATION_ROUTE) return;
@@ -739,7 +745,9 @@ export function useKeyboardHandoff(
       }
       clearPendingTranscriptState();
       setKeyboardStatus('recording');
-      prepareLocalModelIfNeeded();
+      prepareLocalModelIfNeeded({
+        prewarmCleanup: selfHosted && intent !== 'agent-recording' && !agentJob,
+      });
 
       const trimmedReturn = returnScheme?.trim();
       if (trimmedReturn) AppGroupStorage.setItem('keyboard_return_url', trimmedReturn);
@@ -1274,8 +1282,8 @@ export function useKeyboardHandoff(
       if (__DEV__) {
         console.warn('[keyboard-handoff] onRecordingError:', message);
       }
-      // Native already stamped the structured error status/detail and posted Darwin;
-      // only clean up JS session state and any pending agent job here.
+      // Native already stamped the terminal keyboard status (error or idle on pre-speech cancel)
+      // and posted Darwin; only clean up JS session state and any pending agent job here.
       const activeJobId = readActiveJobId();
       if (activeJobId && readKeyboardAgentJob(activeJobId)) {
         clearKeyboardAgentJob();
@@ -1286,13 +1294,14 @@ export function useKeyboardHandoff(
     const bgStartedSub = addBackgroundRecordingStartedListener(() => {
       const bgJobId = readActiveJobId();
       begin(bgJobId);
+      let bgAgentJob: KeyboardAgentJob | null = null;
       if (bgJobId) {
         captureDictationForJob(bgJobId);
         snapshotKeyboardTone(bgJobId);
         snapshotKeyboardTranslation(bgJobId, accountForJob());
         // Mirror the tone snapshot: capture a pending agent request for this
         // job. No-op (null) when none is pending; idempotent per jobId.
-        snapshotKeyboardAgentRequest(bgJobId);
+        bgAgentJob = snapshotKeyboardAgentRequest(bgJobId);
         try {
           if (!readKeyboardInferenceRoute(bgJobId)) snapshotKeyboardInferenceRoute(bgJobId);
         } catch {
@@ -1314,7 +1323,9 @@ export function useKeyboardHandoff(
       if (AppState.currentState === 'active') {
         LiveActivity.startSession();
       }
-      prepareLocalModelIfNeeded();
+      prepareLocalModelIfNeeded({
+        prewarmCleanup: AppState.currentState === 'active' && !bgAgentJob,
+      });
     });
 
     const statusSub = addKeyboardStatusChangedListener((event) => {

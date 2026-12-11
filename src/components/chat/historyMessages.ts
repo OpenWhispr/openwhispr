@@ -40,12 +40,17 @@ const ECHOED_TRACE = /^\s*\[Tools used:[^\]\n]*\]\s*/;
 const TRACE_ARGUMENT: Record<string, string> = {
   web_search: "query",
   search_notes: "query",
+  list_notes: "folder",
   linear_search_issues: "query",
   github_search_issues: "query",
   find_contact: "name",
   create_note: "title",
+  manage_folder: "folder",
   slack_send_message: "destination",
   load_skill: "name",
+  inspect_skill: "name",
+  toggle_skill: "name",
+  delete_skill: "name",
 };
 
 // A connector action's or skill card's status (its saved result), as the model reads

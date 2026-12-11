@@ -7,8 +7,9 @@ import type { LocalModelKey } from '@/lib/localModelCatalog';
  */
 
 export interface LocalEngineAvailability {
-  /** Native module linked (iOS dev/prod build; false on Android and Expo Go). */
+  /** Native CoreML/FluidAudio module linked (iOS dev/prod build; false on Android and Expo Go). */
   parakeetSupported: boolean;
+  ribbon1Downloaded?: boolean;
   parakeetV2Downloaded: boolean;
   parakeetV3Downloaded: boolean;
   whisperDownloaded: boolean;
@@ -17,12 +18,14 @@ export interface LocalEngineAvailability {
 export type LocalEngineChoice =
   | { engine: 'parakeet'; version: ParakeetVersion }
   | { engine: 'whisper' }
-  | { engine: 'none'; preferred: 'parakeet-v2' | 'parakeet-v3' | 'whisper' };
+  | {
+      engine: 'none';
+      preferred: 'openwhispr-ribbon-1' | 'parakeet-v2' | 'parakeet-v3' | 'whisper';
+    };
 
 /**
- * The 25 languages of NVIDIA parakeet-tdt-0.6b-v3 (per the official model card). FluidAudio
- * 0.15.4's `Language` enum (Sources/FluidAudio/Shared/TokenLanguageFilter.swift) is a superset —
- * every code here has an enum case, so the per-language decoder hint works for all of them.
+ * The 25 European languages covered by OpenWhispr Ribbon 1 and NVIDIA parakeet-tdt-0.6b-v3.
+ * FluidAudio's `Language` enum covers every code here for per-language decoder filtering.
  */
 export const PARAKEET_V3_LANGUAGES: ReadonlySet<string> = new Set([
   'bg',
@@ -52,6 +55,8 @@ export const PARAKEET_V3_LANGUAGES: ReadonlySet<string> = new Set([
   'uk',
 ]);
 
+export const RIBBON_1_LANGUAGES: ReadonlySet<string> = PARAKEET_V3_LANGUAGES;
+
 /** Region-stripped, deduped base ISO codes with 'auto'/empties removed. */
 function normalizeLanguages(languages: readonly string[]): string[] {
   const normalized = languages
@@ -60,11 +65,30 @@ function normalizeLanguages(languages: readonly string[]): string[] {
   return [...new Set(normalized)];
 }
 
+export function localModelKeyForParakeetVersion(
+  version: ParakeetVersion,
+): 'openwhispr-ribbon-1' | 'parakeet-v2' | 'parakeet-v3' {
+  if (version === 'ribbon-1') return 'openwhispr-ribbon-1';
+  return version === 'v2' ? 'parakeet-v2' : 'parakeet-v3';
+}
+
+export function parakeetVersionForLocalModelKey(key: LocalModelKey): ParakeetVersion | null {
+  switch (key) {
+    case 'openwhispr-ribbon-1':
+      return 'ribbon-1';
+    case 'parakeet-v2':
+      return 'v2';
+    case 'parakeet-v3':
+      return 'v3';
+    default:
+      return null;
+  }
+}
+
 /**
  * The engine the user's language selection *should* use, ignoring what's downloaded:
- * - exactly English → Parakeet v2 (fastest and most accurate for English)
- * - one or more languages, all inside v3's set → Parakeet v3 (auto language ID across them)
- * - empty ('auto') or anything outside v3's coverage → Whisper (attempts all ~99 languages)
+ * - one or more languages, all inside Ribbon 1's 25 languages (incl. English) → OpenWhispr Ribbon 1
+ * - empty ('auto') or anything outside that set → Whisper (attempts all ~99 languages)
  *
  * Per-recording engine routing is impossible — the spoken language isn't known before
  * transcription — so a mixed selection like en+he must go to Whisper for everything.
@@ -76,11 +100,8 @@ export function preferredEngineForLanguages(
   if (normalized.length === 0) {
     return { engine: 'whisper' };
   }
-  if (normalized.length === 1 && normalized[0] === 'en') {
-    return { engine: 'parakeet', version: 'v2' };
-  }
-  if (normalized.every((code) => PARAKEET_V3_LANGUAGES.has(code))) {
-    return { engine: 'parakeet', version: 'v3' };
+  if (normalized.every((code) => RIBBON_1_LANGUAGES.has(code))) {
+    return { engine: 'parakeet', version: 'ribbon-1' };
   }
   return { engine: 'whisper' };
 }
@@ -101,43 +122,53 @@ export function localModelCoversLanguages(
 }
 
 /**
- * Whether a model the user picked runs for their languages. As localModelCoversLanguages, except
- * that Parakeet v3 also takes auto-detect: it identifies the language itself across its 25. A
- * pick must win there even with Whisper base downloaded, or the keyboard, which runs Parakeet
- * only, hands every take to the app. v2 is English-only, so it never takes auto-detect.
+ * Whether a model the user picked runs for their languages. Multilingual auto-ID models
+ * (Ribbon 1, Parakeet v3) also take auto-detect when explicitly picked so the keyboard and app
+ * respect the user's choice even if Whisper base is installed.
  */
 export function localModelTakesPick(model: LocalModelKey, languages: readonly string[]): boolean {
   if (localModelCoversLanguages(model, languages)) return true;
-  return model === 'parakeet-v3' && normalizeLanguages(languages).length === 0;
+  if (normalizeLanguages(languages).length !== 0) return false;
+  return model === 'openwhispr-ribbon-1' || model === 'parakeet-v3';
 }
 
 function isInstalled(model: LocalModelKey, availability: LocalEngineAvailability): boolean {
   if (model === 'whisper-base') return availability.whisperDownloaded;
   if (!availability.parakeetSupported) return false;
+  if (model === 'openwhispr-ribbon-1') return !!availability.ribbon1Downloaded;
   return model === 'parakeet-v2'
     ? availability.parakeetV2Downloaded
     : availability.parakeetV3Downloaded;
 }
 
-// Automatic takes the first downloaded model here that covers every selected language. Each
-// Parakeet is the most accurate for what it covers (v2 for English, v3 for its 25 languages), and
-// Whisper base covers the rest.
-const AUTOMATIC_ORDER: readonly LocalModelKey[] = ['parakeet-v2', 'parakeet-v3', 'whisper-base'];
+// Automatic takes the first downloaded model here that covers every selected language.
+// Ribbon 1 leads for English and 24 other European languages; existing Parakeet v2/v3 downloads still
+// run seamlessly when Ribbon 1 isn't installed; Whisper base covers the rest.
+const AUTOMATIC_ORDER: readonly LocalModelKey[] = [
+  'openwhispr-ribbon-1',
+  'parakeet-v2',
+  'parakeet-v3',
+  'whisper-base',
+];
+
 // With nothing downloaded that covers the languages, a model that misses some still beats no
-// transcription; v3 covers more of them than v2. Whisper base never gets here, it covers all.
-const UNCOVERED_FALLBACK_ORDER: readonly LocalModelKey[] = ['parakeet-v3', 'parakeet-v2'];
+// transcription. Whisper base never gets here since it covers all.
+const UNCOVERED_FALLBACK_ORDER: readonly LocalModelKey[] = [
+  'openwhispr-ribbon-1',
+  'parakeet-v3',
+  'parakeet-v2',
+];
 
 function choiceFor(model: LocalModelKey): Exclude<LocalEngineChoice, { engine: 'none' }> {
-  return model === 'whisper-base'
-    ? { engine: 'whisper' }
-    : { engine: 'parakeet', version: model === 'parakeet-v2' ? 'v2' : 'v3' };
+  const version = parakeetVersionForLocalModelKey(model);
+  return version ? { engine: 'parakeet', version } : { engine: 'whisper' };
 }
 
 /**
  * Resolve the engine against what's actually installed: the picked model (when it takes the
- * languages, see localModelTakesPick), else the first entry
- * of AUTOMATIC_ORDER that is downloaded and covers the languages, else any downloaded model.
- * 'none' (caller surfaces a download prompt) only when nothing is downloaded.
+ * languages, see localModelTakesPick), else the first entry of AUTOMATIC_ORDER that is downloaded
+ * and covers the languages, else any downloaded model. 'none' (caller surfaces a download prompt)
+ * when nothing usable is downloaded.
  */
 export function selectLocalEngine(
   languages: readonly string[],
@@ -157,11 +188,8 @@ export function selectLocalEngine(
   if (model) return choiceFor(model);
 
   const preferred = preferredEngineForLanguages(languages);
-  return {
-    engine: 'none',
-    preferred:
-      preferred.engine === 'parakeet' && availability.parakeetSupported
-        ? `parakeet-${preferred.version}`
-        : 'whisper',
-  };
+  if (preferred.engine === 'parakeet' && availability.parakeetSupported) {
+    return { engine: 'none', preferred: localModelKeyForParakeetVersion(preferred.version) };
+  }
+  return { engine: 'none', preferred: 'whisper' };
 }

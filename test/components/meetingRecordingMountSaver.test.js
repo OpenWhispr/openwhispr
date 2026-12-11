@@ -6,6 +6,7 @@ const { audioFeatureFailure } = require("../../src/helpers/audioFeaturePolicy");
 const { i18nMain, changeLanguage } = require("../../src/helpers/i18nMain");
 const esTranslation = require("../../src/locales/es/translation.json");
 const { deferred } = require("../helpers/harness/deferred");
+const { registerUiTranslationBundles } = require("../lib/uiTranslationFixtures");
 const {
   createRendererServer,
   installBrowserGlobals,
@@ -81,7 +82,6 @@ async function setup(t, { language = "en" } = {}) {
     onMeetingAutoEndRequested: capture("autoEnd"),
   };
   installBrowserGlobals(t, {
-    initialStorage: { uiLanguage: language },
     window: { electronAPI: api, setTimeout: (fn, ms) => setTimeout(fn, ms) },
   });
   installMicCaptureGlobals(t);
@@ -92,6 +92,9 @@ async function setup(t, { language = "en" } = {}) {
     cachePrefix: "openwhispr-meeting-mount-saver-test-",
     mockModules: { "/ui/useToast": TOAST_MOCK },
   });
+  const { default: i18n } = await vite.ssrLoadModule("/i18n.ts");
+  registerUiTranslationBundles(i18n, [language]);
+  await i18n.changeLanguage(language);
   const { default: Mount } = await vite.ssrLoadModule("/components/MeetingRecordingMount.tsx");
   const { toasts } = await vite.ssrLoadModule("/ui/useToast");
   store = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");

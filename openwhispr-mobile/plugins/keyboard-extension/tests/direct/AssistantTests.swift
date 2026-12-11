@@ -40,6 +40,7 @@ extension DirectDictationTests {
     assistantReviewRecovery()
     assistantDeadline()
     assistantNeedsItsBlock()
+    assistantPauseAudio()
     assistantEdgeCases()
   }
 
@@ -713,8 +714,38 @@ extension DirectDictationTests {
       defer { a.h.cleanup() }
       expect(a.h.dictation.startAssistant(field: .empty, followUpOf: nil) == nil, true, "start before capture fail")
       a.h.capture.ended("error")
+      expect(a.h.state, .starting, "first capture failure retries on fresh web view")
+      a.h.capture.ended("error")
       expect(a.h.state, .failed(.captureUnavailable), "capture failure reported")
       expect(a.h.dictation.assistantNeedsSignIn, false, "captureUnavailable does not set assistantNeedsSignIn")
+    }
+
+    // Assistant instruction recovers on fresh web view retry and skips retry if credentials are revoked.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      expect(a.h.dictation.startAssistant(field: .empty, followUpOf: nil) == nil, true, "assistant retry: starts")
+      a.h.capture.ended("failed: web content process terminated")
+      expect(a.h.state, .starting, "assistant retry: retries once on fresh web view")
+      a.h.capture.started()
+      a.h.feed(a.h.loud(seconds: 1))
+      a.h.dictation.confirm()
+      a.h.transport.uploads.last?.complete(200, #"{"text":"write hello"}"#)
+      a.h.transport.sends.last?.complete(200, stream(["Hello!"]))
+      expect(a.results.last?.versions, ["Hello!"], "assistant retry: completes stream after retry")
+
+      let revoked = AssistantHarness()
+      defer { revoked.h.cleanup() }
+      revoked.h.configJSON = assistantConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":true"#)
+      revoked.h.otherAudioPlaying = true
+      expect(revoked.h.dictation.startAssistant(field: .empty, followUpOf: nil) == nil, true, "assistant revoked: starts")
+      revoked.h.otherAudioPlaying = false
+      revoked.h.cookie = nil
+      revoked.h.capture.ended("failed: track-muted")
+      expect(revoked.h.state, .idle, "assistant revoked: cancels instead of retrying")
+      expect(revoked.h.capture.startCount, 1, "assistant revoked: does not reopen mic")
+      revoked.h.scheduler.advance(seconds: DirectAudioRoute.resumeOtherAudioDelay + 0.01)
+      expect(revoked.h.audioResumes, 1, "assistant revoked: still resumes paused audio")
     }
 
     // Failures arriving while hidden surface on return within 15s and expire after 15s or account switch.
@@ -788,6 +819,73 @@ extension DirectDictationTests {
       a.h.dictation.keyboardWillDisappear()
       a.h.dictation.keyboardDidAppear()
       expect(a.h.dictation.assistantResult == nil, true, "negative age drops restore draft")
+    }
+  }
+
+  static func assistantPauseAudio() {
+    let delay = DirectAudioRoute.resumeOtherAudioDelay
+    let pausingAssistantConfig = assistantConfig.replacingOccurrences(
+      of: #","futureField":1"#,
+      with: #","pauseOtherAudio":true"#
+    )
+
+    // Blocked when other audio is playing and pauseOtherAudio is false.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.h.otherAudioPlaying = true
+      expect(a.h.dictation.canAssist, false, "assistant pause off: canAssist false while other audio plays")
+      expect(a.h.dictation.startAssistant(field: .empty, followUpOf: nil), .tryAgain,
+             "assistant pause off: startAssistant refused while other audio plays")
+      expect(a.h.capture.startCount, 0, "assistant pause off: no capture started")
+    }
+
+    // Blocked when a call is active even with pauseOtherAudio true.
+    do {
+      let a = AssistantHarness(config: pausingAssistantConfig)
+      defer { a.h.cleanup() }
+      a.h.otherAudioPlaying = true
+      a.h.callActive = true
+      expect(a.h.dictation.canAssist, false, "assistant active call: canAssist false")
+      expect(a.h.dictation.startAssistant(field: .empty, followUpOf: nil), .tryAgain,
+             "assistant active call: startAssistant refused")
+      expect(a.h.capture.startCount, 0, "assistant active call: no capture started")
+    }
+
+    // Allowed with pauseOtherAudio true: pauses & resumes on initial instruction, follow-up,
+    // and regenerateAssistant does not cancel a pending audio resume.
+    do {
+      let a = AssistantHarness(config: pausingAssistantConfig)
+      defer { a.h.cleanup() }
+      a.h.otherAudioPlaying = true
+      expect(a.h.dictation.canAssist, true, "assistant pause on: canAssist true while other audio plays")
+
+      // Initial instruction.
+      a.instruct("draft an email")
+      a.h.otherAudioPlaying = false
+      a.h.transport.sends.last?.complete(200, stream(["Hello v1"]))
+      let sessionId = a.results.last?.sessionId ?? ""
+      expect(sessionId.isEmpty, false, "assistant pause on: got session id")
+      expect(a.h.audioResumes, 0, "assistant pause on: waits delay before resuming")
+
+      // Regenerate does not capture and must not cancel the pending audio resume.
+      let cancelsBeforeRegenerate = a.h.audioResumeCancels
+      expect(a.h.dictation.regenerateAssistant(sessionId: sessionId) == nil, true,
+             "assistant regenerate: started")
+      expect(a.h.audioResumeCancels, cancelsBeforeRegenerate,
+             "assistant regenerate: does not cancel pending audio resume")
+      a.h.scheduler.advance(seconds: delay + 0.01)
+      expect(a.h.audioResumes, 1, "assistant regenerate: pending resume still fires")
+      a.h.transport.sends.last?.complete(200, stream(["Hello v2"]))
+
+      // Follow-up instruction also pauses and resumes audio.
+      a.h.otherAudioPlaying = true
+      a.instruct("make it shorter", followUpOf: sessionId)
+      a.h.otherAudioPlaying = false
+      a.h.scheduler.advance(seconds: delay + 0.01)
+      expect(a.h.audioResumes, 2, "assistant follow-up: resumes paused audio")
+      a.h.transport.sends.last?.complete(200, stream(["Short v3"]))
+      expect(a.results.last?.versions.count, 3, "assistant follow-up: version appended")
     }
   }
 }

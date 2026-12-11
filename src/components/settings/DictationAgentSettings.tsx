@@ -67,6 +67,7 @@ export default function DictationAgentSettings() {
             }
           >
             <Toggle
+              ariaLabel={t("dictationAgent.enabled")}
               checked={useDictationAgent}
               onChange={setUseDictationAgent}
               disabled={!agentAllowed}
@@ -99,6 +100,7 @@ export default function DictationAgentSettings() {
                 }
               >
                 <Toggle
+                  ariaLabel={t("dictationAgent.screenContext.enable")}
                   checked={screenContextActive}
                   onChange={handleScreenContextToggle}
                   disabled={!screenSupported || !screenContextAllowed}
@@ -112,6 +114,7 @@ export default function DictationAgentSettings() {
                   description={t("dictationAgent.screenContext.visionModelDescription")}
                 >
                   <Toggle
+                    ariaLabel={t("dictationAgent.screenContext.visionModel")}
                     checked={useDictationAgentVisionModel}
                     onChange={setUseDictationAgentVisionModel}
                   />

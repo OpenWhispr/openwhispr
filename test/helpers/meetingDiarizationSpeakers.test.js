@@ -42,9 +42,13 @@ let voices = new Map();
 let voicesUnreadable = false;
 let embeddingModelAvailable = false;
 let profiles = [];
+let extractCentroidCalls = 0;
+const { bufferToFloat32 } = require("../../src/helpers/speakerEmbeddings");
 const speakerEmbeddingsStub = {
+  bufferToFloat32,
   isAvailable: () => embeddingModelAvailable,
   extractClusterCentroids: async () => {
+    extractCentroidCalls += 1;
     if (voicesUnreadable) throw new Error("ONNX worker crashed");
     return voices;
   },
@@ -146,13 +150,15 @@ function diarizeMeeting(
   }));
 }
 
-const speakersOf = (lines) => [...new Set(lines.map((line) => line.speaker))].sort();
+const speakersOf = (lines) =>
+  [...new Set(lines.map((line) => line.speaker).filter(Boolean))].sort();
 
 test.beforeEach(() => {
   voices = new Map();
   voicesUnreadable = false;
   embeddingModelAvailable = false;
   profiles = [];
+  extractCentroidCalls = 0;
 });
 
 // #2641: with the count left at its default, every remote voice ended up as
@@ -538,6 +544,29 @@ test("with a count, a cluster without a readable voice doesn't take a voice's pl
 
   assert.equal(speakersOf(lines).length, 2);
   assert.notEqual(speakerAt(lines, 600), speakerAt(lines, 0));
+});
+
+test("CAM++ cluster centroids are extracted only once per meeting (reused across merge/cap/renumber)", async () => {
+  embeddingModelAvailable = true;
+  voices = new Map([
+    ["speaker_00", [1, 0]],
+    ["speaker_01", [0.99, 0.14]],
+    ["speaker_02", [0, 1]],
+  ]);
+  const output = [
+    ...turns(["speaker_00"], 10, 6),
+    ...startingAt(200, turns(["speaker_01"], 5, 6)),
+    ...startingAt(320, turns(["speaker_02"], 10, 6)),
+  ];
+
+  const { lines } = await diarizeMeeting(output);
+
+  assert.equal(
+    extractCentroidCalls,
+    1,
+    "Pass 2 must reuse Pass 1 centroids without re-running CAM++"
+  );
+  assert.equal(speakersOf(lines).length, 2);
 });
 
 // With no count a one-on-one is the likeliest call. A sliver clustering splits
