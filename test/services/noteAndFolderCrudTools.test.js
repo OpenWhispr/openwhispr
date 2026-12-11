@@ -345,8 +345,10 @@ test("manage_folder creates, updates, and deletes folders safely without losing 
 });
 
 test("confirmation cards localize prompts, buttons, and cancel outcomes while keeping LLM data in English", async () => {
+  const { registerUiTranslationBundles } = require("../lib/uiTranslationFixtures");
   const i18nMod = await import("../../src/i18n.ts");
   const i18n = i18nMod.default?.default ?? i18nMod.default;
+  registerUiTranslationBundles(i18n, ["ja"]);
   const { answerQuestions, updateInteractionDraft, useAgentInteractionStore } =
     await import("../../src/stores/agentInteractionStore.ts");
   const { createDeleteNoteTool } = await import("../../src/services/tools/deleteNoteTool.ts");

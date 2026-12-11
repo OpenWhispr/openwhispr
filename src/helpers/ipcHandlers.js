@@ -8688,12 +8688,13 @@ class IPCHandlers {
     });
 
     ipcMain.handle("set-ui-language", async (event, language) => {
-      const result = this.environmentManager.saveUiLanguage(language);
-      process.env.UI_LANGUAGE = result.language;
+      const result = await this.environmentManager.saveUiLanguage(language);
+      if (!result.success) return result;
       changeLanguage(result.language);
       this.windowManager?.refreshLocalizedUi?.();
       this.getTrayManager?.()?.updateTrayMenu?.();
-      return { success: true, language: result.language };
+      broadcastToWindows("setting-updated", { key: "uiLanguage", value: result.language });
+      return result;
     });
 
     ipcMain.handle("save-all-keys-to-env", async () => {

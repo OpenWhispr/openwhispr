@@ -9,7 +9,7 @@ import { create } from "zustand";
 import { resolveSarvamMode, type SarvamMode } from "../utils/sarvam.js";
 import { GENERATE_NOTES_KEY } from "../helpers/builtinActions";
 import { API_ENDPOINTS } from "../config/constants";
-import i18n, { normalizeUiLanguage } from "../i18n";
+import { selectUiLanguage } from "../locales/uiLanguageRuntime";
 import { readStoredAccountScopeUserId } from "../lib/authAccountScope";
 import { ensureAgentNameInDictionary } from "../utils/agentName";
 import { chooseDictionaryStartupAction } from "../helpers/dictionaryStartup";
@@ -1941,9 +1941,7 @@ export const MAX_TRANSLATION_TARGETS = 5;
 
 export const useSettingsStore = create<SettingsState>()((set, get) => ({
   agentName: readString("agentName", "OpenWhispr").trim() || "OpenWhispr",
-  uiLanguage: normalizeUiLanguage(
-    isBrowser ? localStorage.getItem("uiLanguage") || i18n.language : null
-  ),
+  uiLanguage: "en",
   useLocalWhisper: readBoolean("useLocalWhisper", false),
   whisperModel: readString("whisperModel", "base"),
   localTranscriptionProvider: readLocalProvider("localTranscriptionProvider"),
@@ -2693,21 +2691,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     set({ snippets });
   },
 
-  setUiLanguage: (language: string) => {
-    const normalized = normalizeUiLanguage(language);
-    if (isBrowser) localStorage.setItem("uiLanguage", normalized);
-    set({ uiLanguage: normalized });
-    void i18n.changeLanguage(normalized);
-    if (isBrowser && window.electronAPI?.setUiLanguage) {
-      window.electronAPI.setUiLanguage(normalized).catch((err) => {
-        logger.warn(
-          "Failed to sync UI language to main process",
-          { error: (err as Error).message },
-          "settings"
-        );
-      });
-    }
-  },
+  setUiLanguage: selectUiLanguage,
 
   setOpenaiApiKey: createSecretSetter("openaiApiKey", "openai"),
   setAnthropicApiKey: createSecretSetter("anthropicApiKey", "anthropic"),
@@ -4772,24 +4756,6 @@ export async function initializeSettings(): Promise<void> {
       );
     }
 
-    // Sync UI language from main process
-    try {
-      const envLanguage = await window.electronAPI.getUiLanguage?.();
-      const resolved = normalizeUiLanguage(envLanguage || state.uiLanguage);
-      if (resolved !== state.uiLanguage) {
-        if (isBrowser) localStorage.setItem("uiLanguage", resolved);
-        useSettingsStore.setState({ uiLanguage: resolved });
-      }
-      await i18n.changeLanguage(resolved);
-    } catch (err) {
-      logger.warn(
-        "Failed to sync UI language on startup",
-        { error: (err as Error).message },
-        "settings"
-      );
-      void i18n.changeLanguage(normalizeUiLanguage(state.uiLanguage));
-    }
-
     const migratedLang = isBrowser ? localStorage.getItem("preferredLanguage") : null;
     if (migratedLang && migratedLang !== state.preferredLanguage) {
       useSettingsStore.setState({ preferredLanguage: migratedLang });
@@ -4994,7 +4960,7 @@ export async function initializeSettings(): Promise<void> {
       return;
 
     const { key, newValue } = event;
-    if (key === "gcalAccounts" || key === "mcalAccounts") return;
+    if (key === "gcalAccounts" || key === "mcalAccounts" || key === "uiLanguage") return;
 
     if (key.startsWith("customPrompt.")) {
       const kind = key.slice("customPrompt.".length) as PromptKind;
@@ -5050,10 +5016,6 @@ export async function initializeSettings(): Promise<void> {
     }
 
     useSettingsStore.setState({ [key]: value });
-
-    if (key === "uiLanguage" && typeof value === "string") {
-      void i18n.changeLanguage(value);
-    }
   });
 
   void window.electronAPI
@@ -5081,6 +5043,7 @@ export async function initializeSettings(): Promise<void> {
 
   // Sync settings pushed from main process (e.g., hotkey changed in control panel)
   window.electronAPI?.onSettingUpdated?.((data) => {
+    if (data.key === "uiLanguage") return;
     const state = useSettingsStore.getState();
     if (
       data.key in state &&

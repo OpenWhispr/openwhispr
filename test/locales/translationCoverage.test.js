@@ -162,6 +162,14 @@ function registryDescriptionKeys(node, out = []) {
   return out;
 }
 
+test("packaged UI dictionaries contain only string leaves", () => {
+  for (const language of languages) {
+    for (const [key, value] of flatten(load(language, "translation"))) {
+      assert.equal(typeof value, "string", `${language}: ${key}`);
+    }
+  }
+});
+
 test("every t() key referenced in source resolves in en", () => {
   const keys = new Set();
   for (const namespace of NAMESPACES) {
