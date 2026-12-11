@@ -240,6 +240,21 @@ test("strips trailing dictionary prompt recitals after real speech", async () =>
   assert.equal(mDiscard.calls.length, 1);
 });
 
+test("a stripped recital takes the segments that still hold it with it", async () => {
+  const manager = fakeManager([
+    {
+      success: true,
+      text: "Thanks for joining today. OpenWhispr, Parakeet.",
+      segments: [
+        { start: 0, end: 1, text: "Thanks for joining today." },
+        { start: 1, end: 2, text: "OpenWhispr, Parakeet." },
+      ],
+    },
+  ]);
+  const result = await transcribeWithDictionary(manager, "buf", { segments: true }, DICT);
+  assert.deepEqual(result, { success: true, text: "Thanks for joining today." });
+});
+
 test("aborted signal skips echo retry", async () => {
   const controller = new AbortController();
   const calls = [];
