@@ -1,26 +1,23 @@
 import { useTranslation } from "react-i18next";
 import { FileText } from "../icons";
 import { getPlatform } from "../../utils/platform";
-import appleCalendarIcon from "../../assets/icons/apple-calendar.svg";
+import appleCalendarIcon from "../../assets/icons/apple-calendar.webp";
 import chatgptIcon from "../../assets/icons/apps/chatgpt.svg";
 import claudeIcon from "../../assets/icons/apps/claude.svg";
 import gmailIcon from "../../assets/icons/apps/gmail.svg";
+import linearIcon from "../../assets/icons/apps/linear.svg";
 import notionIcon from "../../assets/icons/apps/notion.svg";
 import slackIcon from "../../assets/icons/apps/slack.svg";
+import githubIcon from "../../assets/icons/github.svg";
 import googleCalendarIcon from "../../assets/icons/google-calendar.svg";
-import microsoftCalendarIcon from "../../assets/icons/microsoft-calendar.svg";
+import microsoftCalendarIcon from "../../assets/icons/microsoft-calendar.webp";
 import geminiIcon from "../../assets/icons/providers/gemini.svg";
+import salesforceIcon from "../../assets/icons/salesforce.svg";
 
 type BadgeSpec =
   | { id: string; kind: "full"; src: string }
   | { id: string; kind: "framed"; src: string; glyphClassName: string }
   | { id: string; kind: "notes" };
-
-const DRAFT_BADGES: readonly BadgeSpec[] = [
-  { id: "gmail", kind: "full", src: gmailIcon },
-  { id: "slack", kind: "full", src: slackIcon },
-  { id: "notion", kind: "full", src: notionIcon },
-];
 
 const MODEL_BADGES: readonly BadgeSpec[] = [
   { id: "claude", kind: "full", src: claudeIcon },
@@ -28,7 +25,28 @@ const MODEL_BADGES: readonly BadgeSpec[] = [
   { id: "gemini", kind: "framed", src: geminiIcon, glyphClassName: "size-4" },
 ];
 
-function BadgeCluster({ badges }: { badges: readonly BadgeSpec[] }) {
+const SCREEN_BADGES: readonly BadgeSpec[] = [
+  { id: "gmail", kind: "full", src: gmailIcon },
+  { id: "slack", kind: "full", src: slackIcon },
+  { id: "notion", kind: "full", src: notionIcon },
+];
+
+const INTEGRATION_BADGES: readonly BadgeSpec[] = [
+  { id: "linear", kind: "full", src: linearIcon },
+  { id: "github", kind: "framed", src: githubIcon, glyphClassName: "size-3.5" },
+  { id: "salesforce", kind: "framed", src: salesforceIcon, glyphClassName: "size-4" },
+];
+
+function BadgeCluster({
+  badges,
+  compact = false,
+}: {
+  badges: readonly BadgeSpec[];
+  compact?: boolean;
+}) {
+  const tileSize = compact ? "size-6" : "size-7";
+  const pxSize = compact ? 24 : 28;
+
   return (
     <div className="flex shrink-0 items-center gap-1.5" aria-hidden="true">
       {badges.map((badge) => {
@@ -36,7 +54,7 @@ function BadgeCluster({ badges }: { badges: readonly BadgeSpec[] }) {
           return (
             <span
               key={badge.id}
-              className="flex size-7 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--onboarding-accent)_12%,var(--onboarding-surface))] text-[var(--onboarding-accent)] ring-1 ring-[var(--onboarding-control-border)]"
+              className={`flex ${tileSize} items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--onboarding-accent)_12%,var(--onboarding-surface))] text-[var(--onboarding-accent)] ring-1 ring-[var(--onboarding-control-border)]`}
             >
               <FileText className="size-3.5" />
             </span>
@@ -47,7 +65,7 @@ function BadgeCluster({ badges }: { badges: readonly BadgeSpec[] }) {
           return (
             <span
               key={badge.id}
-              className="flex size-7 items-center justify-center rounded-full bg-white ring-1 ring-[var(--onboarding-control-border)]"
+              className={`flex ${tileSize} items-center justify-center rounded-full bg-white ring-1 ring-[var(--onboarding-control-border)]`}
             >
               <img
                 src={badge.src}
@@ -65,13 +83,13 @@ function BadgeCluster({ badges }: { badges: readonly BadgeSpec[] }) {
         return (
           <span
             key={badge.id}
-            className="flex size-7 items-center justify-center overflow-hidden rounded-full ring-1 ring-[var(--onboarding-control-border)]"
+            className={`flex ${tileSize} items-center justify-center overflow-hidden rounded-full ring-1 ring-[var(--onboarding-control-border)]`}
           >
             <img
               src={badge.src}
               alt=""
-              width={28}
-              height={28}
+              width={pxSize}
+              height={pxSize}
               decoding="async"
               draggable={false}
               className="size-full select-none object-cover"
@@ -112,10 +130,16 @@ export default function AssistantHotkeyPreview() {
 
   const highlights = [
     {
-      id: "drafts",
-      title: t("onboarding.rehaul.assistantHotkey.highlights.drafts.title"),
-      description: t("onboarding.rehaul.assistantHotkey.highlights.drafts.description"),
-      badges: DRAFT_BADGES,
+      id: "models",
+      title: t("onboarding.rehaul.assistantHotkey.highlights.models.title"),
+      description: t("onboarding.rehaul.assistantHotkey.highlights.models.description"),
+      badges: MODEL_BADGES,
+    },
+    {
+      id: "screen",
+      title: t("onboarding.rehaul.assistantHotkey.highlights.screen.title"),
+      description: t("onboarding.rehaul.assistantHotkey.highlights.screen.description"),
+      badges: SCREEN_BADGES,
     },
     {
       id: "context",
@@ -123,36 +147,42 @@ export default function AssistantHotkeyPreview() {
       description: t("onboarding.rehaul.assistantHotkey.highlights.context.description"),
       badges: contextBadges,
     },
-    {
-      id: "models",
-      title: t("onboarding.rehaul.assistantHotkey.highlights.models.title"),
-      description: t("onboarding.rehaul.assistantHotkey.highlights.models.description"),
-      badges: MODEL_BADGES,
-    },
   ];
 
   return (
-    <ul className="mx-auto mt-3.5 w-full max-w-lg shrink-0 rounded-2xl border border-[var(--onboarding-control-border)] bg-[var(--onboarding-surface-secondary)] px-4 py-2.5">
-      {highlights.map((item, index) => (
-        <li
-          key={item.id}
-          className={`flex items-center justify-between gap-4 ${
-            index === 0
-              ? "pb-2.5"
-              : "border-t border-[var(--onboarding-control-border)] py-2.5 last:pb-0"
-          }`}
-        >
-          <div className="min-w-0 flex-1 text-start">
-            <p className="text-[13px] font-medium leading-[1.35] text-[var(--onboarding-text-primary)]">
-              {item.title}
-            </p>
-            <p className="mt-0.5 text-xs leading-[1.38] text-[var(--onboarding-text-secondary)]">
-              {item.description}
-            </p>
-          </div>
-          <BadgeCluster badges={item.badges} />
-        </li>
-      ))}
-    </ul>
+    <section className="mx-auto mt-3.5 w-full max-w-lg shrink-0 overflow-hidden rounded-2xl border border-[var(--onboarding-control-border)] bg-[var(--onboarding-surface-secondary)]">
+      <ul className="px-4 py-2.5">
+        {highlights.map((item, index) => (
+          <li
+            key={item.id}
+            className={`flex items-center justify-between gap-3.5 ${
+              index === 0
+                ? "pb-2"
+                : "border-t border-[var(--onboarding-control-border)] py-2 last:pb-0"
+            }`}
+          >
+            <div className="min-w-0 flex-1 text-start">
+              <p className="text-[13px] font-medium leading-[1.32] text-[var(--onboarding-text-primary)]">
+                {item.title}
+              </p>
+              <p className="mt-0.5 text-xs leading-[1.35] text-[var(--onboarding-text-secondary)]">
+                {item.description}
+              </p>
+            </div>
+            <BadgeCluster badges={item.badges} />
+          </li>
+        ))}
+      </ul>
+
+      <div className="flex items-center justify-between gap-3 border-t border-[var(--onboarding-control-border)] bg-[var(--onboarding-surface)] px-4 py-2 text-start">
+        <p className="min-w-0 text-xs leading-[1.35] text-[var(--onboarding-text-secondary)]">
+          <span className="font-medium text-[var(--onboarding-text-primary)]">
+            {t("onboarding.rehaul.assistantHotkey.integrations.title")}
+          </span>{" "}
+          · {t("onboarding.rehaul.assistantHotkey.integrations.subtitle")}
+        </p>
+        <BadgeCluster badges={INTEGRATION_BADGES} compact />
+      </div>
+    </section>
   );
 }

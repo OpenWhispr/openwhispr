@@ -279,20 +279,24 @@
         "title": "Set up OpenWhispr Assistant",
         "titleLineOne": "Set up",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "Use a second shortcut whenever you want more powerful AI models to help you write, reply, or check your calendar and meeting notes.",
+        "description": "Your shortcut for screen-aware AI that thinks deeper, edits text, and takes action.",
         "highlights": {
-          "drafts": {
-            "title": "Work on drafts and replies",
-            "description": "Know what you want to say, just not how to say it? Speak it rough and get a clear, ready-to-send message."
-          },
-          "context": {
-            "title": "Checks your calendar and meeting notes",
-            "description": "Ask when you’re free next week or pull follow-ups from a recent call without switching apps."
-          },
           "models": {
             "title": "More powerful AI models for deeper thinking",
-            "description": "Brainstorm ideas, ask questions, or rewrite highlighted text right where you’re working."
+            "description": "Know what to say, just not how? Speak rough to draft or reply."
+          },
+          "screen": {
+            "title": "Screen-aware & select-to-edit",
+            "description": "Reads your screen, or rewrites any text you select or dictate."
+          },
+          "context": {
+            "title": "Calendars, notes & OpenWhispr control",
+            "description": "Check open times, recap calls, or update dictionary & snippets."
           }
+        },
+        "integrations": {
+          "title": "More integrations coming soon",
+          "subtitle": "Getting better every release"
         }
       },
       "hotkey": {

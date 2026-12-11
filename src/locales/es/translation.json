@@ -279,20 +279,24 @@
         "title": "Configura OpenWhispr Assistant",
         "titleLineOne": "Configura",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "Usa un segundo atajo cuando quieras modelos de IA más potentes para redactar, responder o consultar tu calendario y notas de reuniones.",
+        "description": "Tu atajo para una IA que ve tu pantalla, piensa más a fondo, edita texto y actúa.",
         "highlights": {
-          "drafts": {
-            "title": "Trabaja en borradores y respuestas",
-            "description": "¿Sabes qué quieres decir, pero no cómo decirlo? Dilo en bruto y obtén un mensaje claro y listo para enviar."
-          },
-          "context": {
-            "title": "Consulta tu calendario y notas de reuniones",
-            "description": "Pregunta cuándo tienes hueco la semana que viene o saca pendientes de una llamada reciente sin cambiar de app."
-          },
           "models": {
             "title": "Modelos de IA más potentes para pensar a fondo",
-            "description": "Genera ideas, haz preguntas o reescribe texto seleccionado directamente donde estés trabajando."
+            "description": "¿Sabes qué decir, pero no cómo? Dilo en bruto para redactar o responder."
+          },
+          "screen": {
+            "title": "Contexto de pantalla y seleccionar para editar",
+            "description": "Lee tu pantalla o reescribe cualquier texto seleccionado o dictado."
+          },
+          "context": {
+            "title": "Calendarios, notas y control de OpenWhispr",
+            "description": "Mira huecos libres, resume llamadas o actualiza diccionario y fragmentos."
           }
+        },
+        "integrations": {
+          "title": "Más integraciones próximamente",
+          "subtitle": "Mejor con cada versión"
         }
       },
       "hotkey": {

@@ -279,20 +279,24 @@
         "title": "设置 OpenWhispr Assistant",
         "titleLineOne": "设置",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "设置第二个快捷键，随时调用更强大的 AI 模型帮你起草内容、回复消息，或查看日历与会议纪要。",
+        "description": "用专属快捷键唤醒能读懂屏幕、深度思考、改写文字并付诸行动的 AI。",
         "highlights": {
-          "drafts": {
-            "title": "打磨草稿与回复",
-            "description": "知道想说什么、却不知怎么措辞？随口说出大意，即可生成清晰得体、可直接发送的消息。"
+          "models": {
+            "title": "更强大的深度思考 AI 模型",
+            "description": "知道想说什么却不知怎么措辞？随口说出大意即可起草或回复。"
+          },
+          "screen": {
+            "title": "屏幕感知与选中即改",
+            "description": "读取当前屏幕内容，或直接改写你选中、写下或口述的任何文字。"
           },
           "context": {
-            "title": "查看你的日历与会议纪要",
-            "description": "无需切换应用，就能询问下周空闲时间，或从最近的通话纪要中提取跟进事项。"
-          },
-          "models": {
-            "title": "调用更强大的深度思考 AI 模型",
-            "description": "在当前工作界面直接头脑风暴、提问，或改写选中的文字。"
+            "title": "日历、会议纪要与操控 OpenWhispr",
+            "description": "查询空闲时间、总结通话，或用语音更新词典与快捷短语。"
           }
+        },
+        "integrations": {
+          "title": "更多集成即将推出",
+          "subtitle": "随每次版本更新持续进化"
         }
       },
       "hotkey": {

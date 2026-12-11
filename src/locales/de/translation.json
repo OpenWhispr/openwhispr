@@ -279,20 +279,24 @@
         "title": "OpenWhispr Assistant einrichten",
         "titleLineOne": "Einrichten:",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "Nutzen Sie ein zweites Tastenkürzel für stärkere KI-Modelle, die beim Schreiben, Antworten sowie mit Kalender und Meeting-Notizen helfen.",
+        "description": "Ihr Kurzbefehl für bildschirmbewusste KI, die tiefer mitdenkt, Text bearbeitet und handelt.",
         "highlights": {
-          "drafts": {
-            "title": "Entwürfe und Antworten ausarbeiten",
-            "description": "Sie wissen, was Sie sagen wollen, aber nicht wie? Sprechen Sie es grob ein und erhalten Sie eine klare Nachricht."
-          },
-          "context": {
-            "title": "Prüft Kalender und Meeting-Notizen",
-            "description": "Fragen Sie nach freien Zeiten nächste Woche oder holen Sie nächste Schritte aus einem Gespräch."
-          },
           "models": {
             "title": "Stärkere KI-Modelle für tieferes Mitdenken",
-            "description": "Ideen sammeln, Fragen stellen oder markierten Text direkt in jeder App umschreiben."
+            "description": "Sie wissen, was Sie sagen wollen, nicht wie? Grob sprechen, klar senden."
+          },
+          "screen": {
+            "title": "Bildschirmkontext & Markieren zum Bearbeiten",
+            "description": "Liest Ihren Bildschirm oder schreibt markierten und diktierten Text um."
+          },
+          "context": {
+            "title": "Kalender, Notizen & OpenWhispr steuern",
+            "description": "Freie Zeiten prüfen, Calls zusammenfassen oder Wörterbuch & Snippets pflegen."
           }
+        },
+        "integrations": {
+          "title": "Weitere Integrationen folgen bald",
+          "subtitle": "Wird mit jedem Update besser"
         }
       },
       "hotkey": {

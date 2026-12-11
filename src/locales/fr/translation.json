@@ -279,20 +279,24 @@
         "title": "Configurer OpenWhispr Assistant",
         "titleLineOne": "Configurez",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "Utilisez un second raccourci pour faire appel à des modèles d’IA plus puissants afin de rédiger, répondre ou consulter votre agenda et vos notes de réunion.",
+        "description": "Votre raccourci vers une IA qui voit votre écran, réfléchit mieux, édite et agit.",
         "highlights": {
-          "drafts": {
-            "title": "Travaillez vos brouillons et vos réponses",
-            "description": "Vous savez quoi dire, mais pas comment le formuler ? Dites l’idée en vrac et obtenez un message clair, prêt à envoyer."
-          },
-          "context": {
-            "title": "Consulte votre agenda et vos notes de réunion",
-            "description": "Demandez vos créneaux libres la semaine prochaine ou retrouvez les suites d’un appel récent sans changer d’application."
-          },
           "models": {
             "title": "Des modèles d’IA plus puissants pour approfondir",
-            "description": "Trouvez des idées, posez des questions ou réécrivez un passage sélectionné directement là où vous travaillez."
+            "description": "Vous savez quoi dire, pas comment ? Parlez brut pour rédiger ou répondre."
+          },
+          "screen": {
+            "title": "Lecture d’écran et édition sur sélection",
+            "description": "Lit votre écran ou réécrit tout texte sélectionné ou dicté."
+          },
+          "context": {
+            "title": "Agendas, notes et contrôle d’OpenWhispr",
+            "description": "Vérifiez vos créneaux, résumez un appel ou gérez dictionnaire et extraits."
           }
+        },
+        "integrations": {
+          "title": "Plus d’intégrations bientôt",
+          "subtitle": "Toujours meilleur à chaque version"
         }
       },
       "hotkey": {

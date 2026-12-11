@@ -279,20 +279,24 @@
         "title": "OpenWhispr Assistant を設定",
         "titleLineOne": "セットアップ",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "文章作成や返信、カレンダーや会議メモの確認をより高性能な AI モデルに任せたいときのために、2つ目のショートカットを設定しましょう。",
+        "description": "画面を理解し、深く考え、文章を整えて操作までこなす AI のショートカット。",
         "highlights": {
-          "drafts": {
-            "title": "下書きや返信を一緒に仕上げる",
-            "description": "言いたいことはあるのに言葉が出てこないときも、ざっくり話すだけですぐ送れる文章に整えます。"
-          },
-          "context": {
-            "title": "カレンダーと会議メモを参照",
-            "description": "アプリを切り替えずに、来週の空き時間を確認したり直近の打ち合わせから次の対応を抜き出したりできます。"
-          },
           "models": {
             "title": "深く考えられる高性能な AI モデル",
-            "description": "作業中の画面のまま、アイデア出しや質問、選択した文章の書き換えを頼めます。"
+            "description": "言いたいことはあるのに言葉が出ないときも、ざっくり話すだけで下書きや返信に。"
+          },
+          "screen": {
+            "title": "画面認識と選択テキストの編集",
+            "description": "表示中の画面を読み取るほか、選択した文章や話した内容を書き換えます。"
+          },
+          "context": {
+            "title": "カレンダー・会議メモ・OpenWhispr 操作",
+            "description": "空き時間の確認、会議の要約、辞書やスニペットの更新まで声で完結。"
           }
+        },
+        "integrations": {
+          "title": "さらに多くの連携を順次追加",
+          "subtitle": "アップデートごとに進化中"
         }
       },
       "hotkey": {

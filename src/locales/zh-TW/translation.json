@@ -279,20 +279,24 @@
         "title": "設定 OpenWhispr Assistant",
         "titleLineOne": "設定",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "設定第二組快捷鍵，隨時呼叫更強大的 AI 模型幫你起草內容、回覆訊息，或查看行事曆與會議紀錄。",
+        "description": "用專屬快捷鍵喚醒能讀懂螢幕、深度思考、改寫文字並付諸行動的 AI。",
         "highlights": {
-          "drafts": {
-            "title": "處理草稿與回覆",
-            "description": "知道想說什麼、卻不知怎麼措辭？隨口說出大意，就能獲得清楚得體、可直接寄出的訊息。"
+          "models": {
+            "title": "更強大的深度思考 AI 模型",
+            "description": "知道想說什麼卻不知怎麼措辭？隨口說出大意即可起草或回覆。"
+          },
+          "screen": {
+            "title": "螢幕感知與選取即改",
+            "description": "讀取目前螢幕內容，或直接改寫你選取、寫下或口述的任何文字。"
           },
           "context": {
-            "title": "查看你的行事曆與會議紀錄",
-            "description": "不必切換應用程式，就能詢問下週空檔，或從最近的通話紀錄整理待辦事項。"
-          },
-          "models": {
-            "title": "呼叫更強大的深度思考 AI 模型",
-            "description": "在目前工作畫面直接腦力激盪、提問，或改寫選取的文字。"
+            "title": "行事曆、會議紀錄與操控 OpenWhispr",
+            "description": "查詢空檔時間、整理通話重點，或用語音更新詞典與常用片段。"
           }
+        },
+        "integrations": {
+          "title": "更多整合即將推出",
+          "subtitle": "每次更新都更強大"
         }
       },
       "hotkey": {
