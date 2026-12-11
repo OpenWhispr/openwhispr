@@ -376,15 +376,26 @@
         },
         "cloud": {
           "title": "OpenWhispr Cloud",
-          "description": "毎週 2,000 語を無料で利用できます。設定はデバイス間で同期されます。",
+          "description": "最速かつ最も正確な音声文字起こし。",
           "continue": "無料で続ける",
-          "signIn": "サインインしてクラウドを使う",
+          "signIn": "無料でサインイン",
           "features": {
-            "fast": "最速、セットアップ不要",
-            "privacy": "Privacy-focused processing",
-            "sync": "設定をデバイス間で同期",
-            "features": "ノートとアクションの AI 機能"
-          }
+            "fast": "すぐに使えて、空き容量も不要",
+            "privacy": "プライベート · SOC 2 / HIPAA / ISO 27001",
+            "sync": "ノートと文字起こしをすべての端末で同期"
+          },
+          "pros": {
+            "accuracyLanguage": "{{language}}で最大50%高精度",
+            "accuracyMultilingual": "選択した言語で最大50%高精度",
+            "accuracyEnglish": "固有名詞やアクセントの誤認識が最大半分に",
+            "accuracyUnset": "100以上の言語で最大50%高精度"
+          },
+          "freePlan": {
+            "heading": "無料プランに含まれる内容",
+            "dictation": "週2,000語のクラウド音声入力",
+            "meetings": "月5時間の会議文字起こし"
+          },
+          "noCardRequired": "クレジットカード不要"
         },
         "byok": {
           "title": "自前のキー",
@@ -392,14 +403,22 @@
         },
         "local": {
           "title": "デバイス上で実行",
-          "description": "プライベートなオフライン文字起こし。空き容量が {{minimumSpace}} GB 以上必要です。",
-          "badge": "無料",
+          "description": "プライベートで無料のオフライン文字起こし。",
+          "badge": "オフライン",
           "download": "モデルをダウンロード",
           "features": {
-            "device": "デバイス上で動作",
-            "offline": "設定後はオフラインで動作",
-            "setup": "このコンピュータに合わせて設定",
-            "free": "ずっと無料で使える"
+            "device": "音声は100%このPC内で処理され外部に出ません",
+            "offline": "セットアップ後はどこでもオフラインで動作",
+            "free": "業界最高水準のローカルモデルが完全無料",
+            "flagshipModels": "OpenWhispr Ribbon 1、Cohere Transcribe 2 など多数"
+          },
+          "tradeoffs": {
+            "space": "最低{{minimumSpace}} GBの空き容量が必要",
+            "accuracyLanguage": "{{language}}の精度は最大50%低下",
+            "accuracyMultilingual": "多言語の精度は最大50%低下",
+            "accuracyEnglish": "固有名詞や専門用語で誤認識が増えやすい",
+            "accuracyUnset": "英語以外の精度は最大50%低下",
+            "battery": "音声入力中にバッテリーを少し消費"
           }
         },
         "showMore": "その他のオプションを表示",
@@ -470,8 +489,8 @@
       },
       "localSetup": {
         "title": "おすすめの設定",
-        "subtitle": "お使いの {{computer}} と {{language}} に合わせて選びました。これらのモデルはこのデバイス上で動作します。",
-        "subtitleOrganizationText": "お使いの {{computer}} と {{language}} に合わせて選びました。ディクテーションはこのデバイス上で動作し、チャットと AI ノートは組織が選んだサービスを使います。",
+        "subtitle": "お使いの端末と言語設定に合わせて、速度と精度のバランスが最適なモデルを選択しました。",
+        "subtitleOrganizationText": "お使いの端末と言語設定に合わせて選択しました。音声入力はこの端末で動作し、チャットとノートは組織のサービスを使用します。",
         "computer": {
           "chip": "チップ",
           "processor": "プロセッサ",
@@ -519,7 +538,8 @@
           "download": "モデルをダウンロード",
           "downloading": "ダウンロード中",
           "proceed": "次へ進む",
-          "noSpace": "空き容量が不足しています"
+          "noSpace": "空き容量が不足しています",
+          "useCloud": "代わりに OpenWhispr Cloud を使う"
         },
         "retry": "再試行",
         "retryRow": "{{row}}を再試行",
@@ -1805,7 +1825,8 @@
           "annualEquivalent": "$20",
           "cta": "営業に問い合わせる",
           "upgradeCta": "Enterpriseにアップグレード",
-          "askOwner": "{{name}}さんにワークスペースのアップグレードを依頼してください。"
+          "askOwner": "{{name}}さんにワークスペースのアップグレードを依頼してください。",
+          "startingPrice": "$24〜"
         },
         "yourWorkspacePlan": "ワークスペースのプラン",
         "manage": "管理",
@@ -1826,6 +1847,10 @@
           "yr": "yr",
           "cancel": "キャンセル",
           "confirm": "確認"
+        },
+        "planAnnualToggle": "{{plan}} の年払い",
+        "free": {
+          "price": "$0"
         }
       },
       "signOut": {
@@ -3265,7 +3290,8 @@
             "connectors": "Gmail・Slack・Linear・GitHub のコネクタ",
             "apiMcp": "個人 API、MCP、リモート CLI",
             "emailSupport": "メールサポート"
-          }
+          },
+          "callout": "∞ 無制限のクラウド音声入力"
         },
         "business": {
           "includes": "Pro の全機能に加えて",
@@ -3275,27 +3301,48 @@
             "workspaceApi": "ワークスペース API アクセス",
             "sharedDictionary": "共有辞書とスニペット",
             "groupsPolicies": "グループとワークスペースのポリシー",
-            "hipaaBaa": "ワークスペース単位の署名済み BAA による HIPAA 対応",
+            "hipaaBaa": "署名済み BAA 付き HIPAA 準拠",
             "prioritySupport": "優先サポート"
-          }
+          },
+          "callout": "∞ 無制限のクラウド会議記録"
         },
         "enterprise": {
           "includes": "Business の全機能に加えて",
           "features": {
             "ssoScim": "SSO と SCIM プロビジョニング",
             "auditMdm": "監査ログと管理配布（MDM）",
-            "orgHipaa": "組織全体の署名済み BAA による HIPAA 対応",
+            "orgHipaa": "SOC 2 Type II・HIPAA・ISO 27001",
             "adminControls": "共有と API アクセスの管理者コントロール",
             "modelControls": "モデルの管理（ローカル限定を含む）",
             "hostedModels": "Azure・Bedrock・Vertex 上のホスト型モデル",
             "retention": "組織全体の保持期間と自動削除",
             "analyticsSupport": "利用状況の分析と専任サポート",
             "freeAdminSeats": "IT 管理者の無料シート"
-          }
+          },
+          "subline": "年払いのみ · ボリューム割引あり",
+          "callout": "高度なセキュリティと管理"
         },
         "pricePerMember": "{{price}} / メンバー / 月",
         "pricePerMemberYearly": "{{price}} / メンバー / 月（年払い）",
-        "forWorkspace": "{{workspace}} の場合: 月額 {{amount}}"
+        "forWorkspace": "{{workspace}} の場合: 月額 {{amount}}",
+        "currentPlanBadge": "現在のプラン",
+        "perMonthUnit": "/ 月",
+        "perSeatUnit": "/ 席 / 月",
+        "perMemberUnit": "/ 名 / 月",
+        "savingWithAnnual": "年払いで 17% お得",
+        "billedMonthly": "月払い",
+        "free": {
+          "subline": "ずっと無料 · カード不要",
+          "includes": "無料で含まれる機能",
+          "features": {
+            "localDictation": "PC 上での無制限のローカル音声入力",
+            "cloudWords": "週 2,000 語のクラウド音声入力",
+            "meetingHours": "月 5 時間のクラウド会議文字起こし",
+            "syncAndAi": "デバイス間同期、AI チャット、音声アシスタント",
+            "byokDictionary": "カスタム辞書と独自の API キー"
+          },
+          "callout": "ローカル音声入力・ずっと無料"
+        }
       },
       "personal": {
         "blocks": {
@@ -3537,12 +3584,6 @@
         }
       },
       "workspacePlan": {
-        "tags": {
-          "free": "ローカルディクテーション、ずっと無料",
-          "pro": "クラウドディクテーション無制限",
-          "business": "会議の文字起こし無制限",
-          "enterprise": "SSO と管理機能"
-        },
         "everyone": "{{workspace}} の全員が {{plan}} を利用できます。",
         "everyoneJustYou": "{{workspace}} の全員が {{plan}} を利用できます。今のところメンバーはあなただけです。",
         "yourPlan": {

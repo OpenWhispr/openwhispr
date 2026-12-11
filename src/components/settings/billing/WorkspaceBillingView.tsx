@@ -42,6 +42,7 @@ export function WorkspaceBillingView({
           workspace={view.workspace}
           yearly={yearly}
           onYearlyChange={onYearlyChange}
+          onRefreshEntitlement={onRefreshEntitlement}
         />
       </Suspense>
     ) : (

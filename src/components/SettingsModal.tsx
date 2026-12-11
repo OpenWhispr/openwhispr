@@ -131,6 +131,7 @@ export default function SettingsModal({
     <SidebarModal<SettingsSectionType>
       open
       onOpenChange={onOpenChange}
+      wide={activeSection === "plansBilling"}
       title={t("settingsModal.title")}
       sidebarItems={sidebarItems}
       activeSection={activeSection}

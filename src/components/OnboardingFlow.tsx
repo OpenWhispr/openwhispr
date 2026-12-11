@@ -13,13 +13,8 @@ import DemoStep from "./onboarding/DemoStep";
 import CalendarConnectionsStep from "./onboarding/CalendarConnectionsStep";
 import SetupChoiceStep from "./onboarding/SetupChoiceStep";
 import { ByokProviderStep } from "./onboarding/ProviderSetupStep";
-import {
-  LocalSetupStep,
-  LocalSetupStepPlaceholder,
-  LocalSetupSubtitlePlaceholder,
-} from "./onboarding/LocalSetupStep";
+import { LocalSetupStep, LocalSetupStepPlaceholder } from "./onboarding/LocalSetupStep";
 import { planLocalSetup, proceedWithLocalSetup } from "./onboarding/localSetupFlow";
-import { localSetupComputerName, localSetupLanguageLabel } from "./onboarding/localSetupLabels";
 import { useLocalSetupSpace } from "./onboarding/useLocalSetupSpace";
 import { RequiredModelDownloadStep } from "./onboarding/RequiredModelDownloadStep";
 import { AlertDialog } from "./ui/dialog";
@@ -438,17 +433,15 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   );
   const currentStepId = reconcileStepWithRoute(session.currentStepId, route);
 
-  // The space the Local card quotes: dictation alone, with the room its download
-  // reserves to unpack. Undefined until both reads land; the card has a default.
-  // Read once as onboarding opens, so the card's figure is ready when it shows; it
-  // is read again on focus only around the choice, not on every onboarding step.
-  const { space: localSetupSpace } = useLocalSetupSpace(
+  // Warms the free-space cache before the user enters local-setup, refreshing on
+  // focus only around setup-choice and local-setup rather than every step.
+  useLocalSetupSpace(
     currentStepId === "setup-choice" || currentStepId === "local-setup"
   );
-  const localSpaceGb = useMemo(() => {
-    if (!localSetupPlan || !localSetupSpace) return undefined;
-    return localSetupMinimumSpaceGb(localSetupPlan, localSetupSpace.factors);
-  }, [localSetupPlan, localSetupSpace]);
+  const localSpaceGb = useMemo(
+    () => (localSetupPlan ? localSetupMinimumSpaceGb(localSetupPlan) : undefined),
+    [localSetupPlan]
+  );
   const compact = COMPACT_STEPS.has(currentStepId);
   const windowMode = getOnboardingWindowMode(currentStepId);
   const setupDecisionPending =
@@ -887,6 +880,16 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       settings,
     ]
   );
+
+  const requestCloudSetup = useCallback(() => {
+    if (isSignedIn) {
+      void handleSetupSelection("cloud");
+      return;
+    }
+    setSetupMode("cloud");
+    setAuthPath(null);
+    goTo("auth");
+  }, [goTo, handleSetupSelection, isSignedIn, setAuthPath, setSetupMode]);
 
   const continueFromCurrentStep = useCallback(async () => {
     // An error from an earlier failed attempt must not outlive the retry.
@@ -1369,12 +1372,9 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
               isSignedIn={isSignedIn}
               agentAllowed={agentAllowed}
               localSpaceGb={localSpaceGb}
+              spokenLanguages={session.authPath === "guest" ? [] : settings.spokenLanguages}
               onSelect={(mode, options) => void handleSetupSelection(mode, options)}
-              onRequestAuthentication={() => {
-                setSetupMode("cloud");
-                setAuthPath(null);
-                goTo("auth");
-              }}
+              onRequestAuthentication={requestCloudSetup}
             />
           </div>
         );
@@ -1413,20 +1413,15 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
             <OnboardingStepHeader
               title={t("onboarding.rehaul.localSetup.title")}
               wideTitle
+              wideDescription
               description={
-                localSetupPlan ? (
-                  t(
-                    localSetupPlan.organizationRunsText
+                <span className="mx-auto block max-w-md">
+                  {t(
+                    localSetupPlan?.organizationRunsText
                       ? "onboarding.rehaul.localSetup.subtitleOrganizationText"
-                      : "onboarding.rehaul.localSetup.subtitle",
-                    {
-                      computer: localSetupComputerName(localSetupPlan.profile, t),
-                      language: localSetupLanguageLabel(localSetupPlan.languageTags, i18n.language),
-                    }
-                  )
-                ) : (
-                  <LocalSetupSubtitlePlaceholder />
-                )
+                      : "onboarding.rehaul.localSetup.subtitle"
+                  )}
+                </span>
               }
             />
             {/* The computer and policy reads finish long before anyone gets
@@ -1436,6 +1431,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
               <LocalSetupStep
                 plan={localSetupPlan}
                 onProceed={(handOff) => void proceedLocalSetup(handOff)}
+                onUseCloud={requestCloudSetup}
               />
             ) : (
               <LocalSetupStepPlaceholder

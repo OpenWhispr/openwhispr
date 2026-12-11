@@ -627,7 +627,7 @@ test("SetupChoiceStep sends Local straight to its step, with no warning dialog",
   assert.doesNotMatch(source, /warnings\.local|warnings\.\$\{/);
   assert.doesNotMatch(source, /onboarding-setup-warning-hero/);
   assert.match(source, /onClick=\{\(\) => onSelect\("local"\)\}/);
-  assert.match(source, /setupChoice\.local\.features\.setup/);
+  assert.match(source, /setupChoice\.local\.tradeoffs\.space/);
   assert.doesNotMatch(source, /setupChoice\.local\.features\.models/);
 });
 

@@ -27,6 +27,7 @@ import {
   translationParams,
 } from "./billing/billingFormat";
 import { PlansGrid, type BusinessCardAction, type EnterpriseCardAction } from "./billing/PlansGrid";
+import { billingIntervalChoice, type BillingIntervalChoice } from "./billing/personalGridHandlers";
 import { useBillingSummary } from "../../hooks/useBillingSummary";
 import { useBillingRefreshOnReturn } from "../../hooks/useBillingRefreshOnReturn";
 import { useToast } from "../ui/useToast";
@@ -244,9 +245,9 @@ export default function WorkspaceBillingCard({
     return error instanceof Error ? error.message : t("common.unknownError");
   }
 
-  function startBusinessCheckout(): void {
+  function startBusinessCheckout(interval: BillingIntervalChoice = billingIntervalChoice(yearly)): void {
     void openBilling("checkout", () =>
-      WorkspacesService.billingCheckout(workspace.id, yearly ? "annual" : "monthly", {
+      WorkspacesService.billingCheckout(workspace.id, interval, {
         tier: "business",
       })
     );
@@ -271,7 +272,7 @@ export default function WorkspaceBillingCard({
         variant={variant}
         busy={busy === "checkout"}
         disabled={billingDisabled}
-        onClick={startBusinessCheckout}
+        onClick={() => startBusinessCheckout()}
       >
         {t("settingsPage.billing.free.upgradeToBusiness")}
       </PillButton>
@@ -663,8 +664,8 @@ export default function WorkspaceBillingCard({
             onYearlyChange={onYearlyChange}
             business={gridBusiness}
             businessDowngrade={null}
-            onBusinessAction={(action) => {
-              if (action.kind === "checkout") startBusinessCheckout();
+            onBusinessAction={(action, interval) => {
+              if (action.kind === "checkout") startBusinessCheckout(interval);
             }}
             enterprise={{ action: gridEnterprise, manage: null, entitled: false }}
             onEnterprise={runGridEnterprise}
