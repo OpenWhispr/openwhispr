@@ -131,7 +131,7 @@ describe('buildKeyboardDirectConfig', () => {
       }
       expect(
         assemble(assistant!.prompt, 'casual', [
-          'REWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. The instruction says how to transform it.\n\nOld draft',
+          'REWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. Apply the instruction to the entire selected text from start to finish without omitting later sentences or paragraphs unless asked, and preserve paragraph breaks unless the instruction asks to change them; ignore the 1–3 sentence default above.\n\nOld draft',
           "FIELD CONTEXT:\nThe following is text near the cursor — match its tone and thread, don't repeat it.\nBefore cursor: Hi Sam\nAfter cursor: Thanks",
         ]),
       ).toBe(
@@ -148,7 +148,7 @@ describe('buildKeyboardDirectConfig', () => {
         'utf8',
       );
       expect(swift).toContain(
-        'REWRITE TARGET:\\nThe following text is selected in the field — your output replaces it exactly. The instruction says how to transform it.\\n\\n\\(selectedText)',
+        'REWRITE TARGET:\\nThe following text is selected in the field — your output replaces it exactly. Apply the instruction to the entire selected text from start to finish without omitting later sentences or paragraphs unless asked, and preserve paragraph breaks unless the instruction asks to change them; ignore the 1–3 sentence default above.\\n\\n\\(selectedText)',
       );
       expect(swift).toContain(
         "The following is text near the cursor — match its tone and thread, don't repeat it.",

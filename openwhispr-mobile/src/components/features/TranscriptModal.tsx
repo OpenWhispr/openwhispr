@@ -20,11 +20,11 @@ export function TranscriptModal({ transcript, visible, onClose }: TranscriptModa
 
   if (!transcript) return null;
 
-  const hasReasonedText = !!(
-    transcript.reasonedText && transcript.reasonedText !== transcript.text
+  const hasOriginalComparison = Boolean(
+    transcript.originalText && transcript.originalText !== transcript.text,
   );
   const displayText =
-    hasReasonedText && activeTab === 'original'
+    hasOriginalComparison && activeTab === 'original'
       ? (transcript.originalText ?? transcript.text)
       : transcript.text;
 
@@ -75,7 +75,7 @@ export function TranscriptModal({ transcript, visible, onClose }: TranscriptModa
           <Text className="mx-6 mb-2 text-sm text-secondaryLabel">{transcript.cleanupWarning}</Text>
         ) : null}
 
-        {hasReasonedText && (
+        {hasOriginalComparison && (
           <View className="mx-6 mb-2 flex-row bg-tertiarySystemFill rounded-lg p-0.5">
             <Pressable
               onPress={() => setActiveTab('cleaned')}

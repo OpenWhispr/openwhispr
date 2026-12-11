@@ -69,7 +69,7 @@ enum DirectAssistantRequests {
     var parts = [assistant.promptPrefix]
     if !selectedText.isEmpty {
       parts.append(
-        "REWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. The instruction says how to transform it.\n\n\(selectedText)"
+        "REWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. Apply the instruction to the entire selected text from start to finish without omitting later sentences or paragraphs unless asked, and preserve paragraph breaks unless the instruction asks to change them; ignore the 1–3 sentence default above.\n\n\(selectedText)"
       )
     }
     if !contextBefore.isEmpty || !contextAfter.isEmpty {
