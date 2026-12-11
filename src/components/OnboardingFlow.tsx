@@ -99,6 +99,7 @@ import {
 } from "./onboarding/assistantDemoScenario";
 import { ActivationModeSelector } from "./ui/ActivationModeSelector";
 import LinuxPttSetupInfo from "./ui/LinuxPttSetupInfo";
+import WaylandShortcutSetupInfo from "./ui/WaylandShortcutSetupInfo";
 import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "./ui/BidiInterpolatedText";
 
 interface OnboardingFlowProps {
@@ -292,6 +293,8 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     gnomeHoldInputAccessDenied,
     pushToTalkUnavailableReason,
     linuxInputAccessDenied,
+    waylandXWaylandOnly,
+    compositorBindCommand,
     loaded: hotkeyModeLoaded,
   } = useHotkeyModeInfo("onboarding", dictationHotkey);
   const { activationMode, setActivationMode } = settings;
@@ -1210,9 +1213,14 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
                     {pushToTalkUnavailableReason}
                   </p>
                 )}
-                {platform === "linux" && (activationMode === "push" || linuxInputAccessDenied) && (
-                  <LinuxPttSetupInfo isAvailable={!linuxInputAccessDenied} />
+                {platform === "linux" && waylandXWaylandOnly && (
+                  <WaylandShortcutSetupInfo command={compositorBindCommand} />
                 )}
+                {platform === "linux" &&
+                  !waylandXWaylandOnly &&
+                  (activationMode === "push" || linuxInputAccessDenied) && (
+                    <LinuxPttSetupInfo isAvailable={!linuxInputAccessDenied} />
+                  )}
                 {activationMode === "push" && gnomeHoldInputAccessDenied && (
                   <LinuxPttSetupInfo isAvailable={false} releaseOrder />
                 )}

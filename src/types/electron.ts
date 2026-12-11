@@ -3170,6 +3170,8 @@ declare global {
         supportsPushToTalk: boolean;
         pushToTalkUnavailableReason: string | null;
         linuxInputAccessDenied?: boolean;
+        waylandXWaylandOnly?: boolean;
+        compositorBindCommand?: string;
       }>;
       getHyprlandConfigStatus?: () => Promise<{ canWrite: boolean; path: string } | null>;
 

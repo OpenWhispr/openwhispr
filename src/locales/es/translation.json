@@ -139,7 +139,8 @@
       "windowsKeyListenerMissing": "\"{{hotkey}}\" necesita el detector de teclas de Windows, que falta en esta instalación. Elige un atajo con una tecla normal.",
       "updateFailedCheckFormat": "No se pudo actualizar el atajo a \"{{hotkey}}\". Comprueba que el formato sea válido.",
       "trySuggestions": "Prueba: {{suggestions}}",
-      "slotConflict": "Este atajo ya está asignado a {{slot}}."
+      "slotConflict": "Este atajo ya está asignado a {{slot}}.",
+      "cosmicConfigReadOnly": "OpenWhispr no pudo guardar tu atajo en la configuración de COSMIC. Comprueba que ~/.config/cosmic tenga permisos de escritura."
     }
   },
   "systemSettings": {
@@ -1664,7 +1665,6 @@
     "waylandClipboardTitle": "Modo portapapeles en Wayland",
     "windowsReady": "Windows es compatible con el pegado automático de forma nativa. ¡No se requiere configuración!",
     "withoutToolPrefix": "Sin esta herramienta, OpenWhispr copiará el texto al portapapeles. Luego puedes pegarlo manualmente con Ctrl+V.",
-    "wtypeCosmicTerminalsDescription": "En COSMIC, las terminales como Warp solo reciben el texto pegado mediante wtype. En las demás aplicaciones ya se pega sin él.",
     "wtypeFallbackDescription": "wtype es el método de pegado automático preferido para este compositor wlroots. Hay una alternativa disponible, pero puede ser menos fiable.",
     "xwaylandAppsOnly": "el pegado automático funciona solo en apps XWayland",
     "wlClipboardTitle": "Instala wl-clipboard para pegar en apps de Wayland",
@@ -2117,7 +2117,10 @@
         "linuxPttSetupNote": "Después de ejecutar el comando, cierra la sesión de tu cuenta de usuario de Linux y vuelve a iniciarla.",
         "hyprlandConfigWriteWarningTitle": "Los atajos de Hyprland no se conservarán",
         "hyprlandConfigWriteWarningDescription": "OpenWhispr no puede escribir en {{path}}, así que los atajos no sobrevivirán a una recarga de la configuración de Hyprland. Asegúrate de que el archivo exista y se pueda escribir.",
-        "hyprlandUnbindDescription": "En Hyprland, OpenWhispr reserva el atajo seleccionado. Cualquier atajo existente de Hyprland que use la misma combinación de teclas se desvinculará cuando OpenWhispr registre su atajo."
+        "hyprlandUnbindDescription": "En Hyprland, OpenWhispr reserva el atajo seleccionado. Cualquier atajo existente de Hyprland que use la misma combinación de teclas se desvinculará cuando OpenWhispr registre su atajo.",
+        "waylandXWaylandOnlyTitle": "Las aplicaciones Wayland necesitan un atajo del compositor o acceso de entrada",
+        "waylandXWaylandOnlyDescription": "En este escritorio Wayland, OpenWhispr solo detecta los atajos mientras una ventana XWayland tiene el foco. Asigna este comando en la configuración de tu compositor para dictar en cualquier aplicación:",
+        "waylandInputGroupOption": "O concede acceso a los dispositivos de entrada del teclado para que los atajos de pulsar y mantener de OpenWhispr funcionen directamente (cierra sesión y vuelve a entrar después):"
       },
       "meetingHotkey": {
         "title": "Atajo modo reunión",

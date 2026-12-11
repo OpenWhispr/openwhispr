@@ -233,6 +233,12 @@ function withoutOtherAccountsNotes(result, field = "relocatedNotes") {
   return reply;
 }
 
+function runHotkeyExclusive(hotkeyManager, run) {
+  return typeof hotkeyManager?._exclusiveQueue?.then === "function"
+    ? hotkeyManager.runExclusive(run)
+    : run();
+}
+
 // Mirrors include inactive accounts; their speaker names need the same scope.
 function mirrorSpeakerMappings(db, noteId) {
   return Object.fromEntries(
@@ -7149,9 +7155,11 @@ class IPCHandlers {
       };
     });
 
-    ipcMain.handle("update-hotkey", async (event, hotkey) => {
-      return await this.windowManager.updateHotkey(hotkey);
-    });
+    ipcMain.handle("update-hotkey", async (_event, hotkey) =>
+      runHotkeyExclusive(this.windowManager.hotkeyManager, () =>
+        this.windowManager.updateHotkey(hotkey)
+      )
+    );
 
     ipcMain.handle("set-hotkey-listening-mode", async (event, enabled) => {
       if (enabled) {
@@ -7163,188 +7171,253 @@ class IPCHandlers {
           focusWindowsHotkeyCaptureWindow(captureWindow);
         }
       }
-      if (this._hotkeyCaptureMode === enabled) return { success: true, skipped: true };
-      this._hotkeyCaptureMode = enabled;
-      if (enabled && (process.platform === "win32" || process.platform === "linux")) {
-        // Retired listeners cannot release an active Hold. End it before capture
-        // mode blocks the stop event sent to the recording renderer.
-        this.windowManager.resetWindowsPushState();
-      }
-      this.windowManager.setHotkeyListeningMode(enabled);
-      ipcMain.emit("hotkey-listening-mode-changed", null, enabled);
+
       const hotkeyManager = this.windowManager.hotkeyManager;
-
-      // Restore from slot state only. A freshly captured hotkey is registered by
-      // its own update IPC (invoked before this one); re-binding it here would
-      // overwrite the primary on DE backends or leak untracked registrations.
-      const effectiveHotkey = hotkeyManager.getCurrentHotkey();
-
-      const {
-        isGlobeLikeHotkey,
-        isModifierOnlyHotkey,
-        isRightSideModifier,
-        isMouseButtonHotkey,
-      } = require("./hotkeyManager");
-      const usesNativeListener = (hotkey) =>
-        !hotkey ||
-        isGlobeLikeHotkey(hotkey) ||
-        isMouseButtonHotkey(hotkey) ||
-        isModifierOnlyHotkey(hotkey) ||
-        isRightSideModifier(hotkey);
-
-      if (enabled) {
-        // Entering capture mode — unregister ALL slots so none intercept keypresses.
-        // Dictation is always active; meeting and agent may or may not be set.
-        const allSlots = hotkeyManager.slots;
-        for (const [slot, info] of allSlots) {
-          // Native-listener entries (null accelerator) are handled by stopping
-          // the key listeners below.
-          for (const accel of info?.accelerators || []) {
-            if (!accel) continue;
-            debugLogger.log(
-              `[IPC] Unregistering globalShortcut "${accel}" (slot "${slot}") for capture mode`
-            );
-            const { globalShortcut } = require("electron");
-            try {
-              globalShortcut.unregister(accel);
-            } catch {}
-          }
+      const runCaptureTransition = async () => {
+        if (this._hotkeyCaptureMode === enabled) return { success: true, skipped: true };
+        this._hotkeyCaptureMode = enabled;
+        if (enabled && (process.platform === "win32" || process.platform === "linux")) {
+          // Retired listeners cannot release an active Hold. End it before capture
+          // mode blocks the stop event sent to the recording renderer.
+          this.windowManager.resetWindowsPushState();
         }
+        this.windowManager.setHotkeyListeningMode(enabled);
+        ipcMain.emit("hotkey-listening-mode-changed", null, enabled);
 
-        // On Windows, stop the Windows key listener
-        if (process.platform === "win32" && this.windowsKeyManager) {
-          debugLogger.log("[IPC] Stopping Windows key listener for hotkey capture mode");
-          this.windowsKeyManager.stop();
-        }
+        // Restore from slot state only. A freshly captured hotkey is registered by
+        // its own update IPC (invoked before this one); re-binding it here would
+        // overwrite the primary on DE backends or leak untracked registrations.
+        const effectiveHotkey = hotkeyManager.getCurrentHotkey();
 
-        // On Linux, stop the Linux key listener
-        if (process.platform === "linux" && this.linuxKeyManager) {
-          debugLogger.log("[IPC] Stopping Linux key listener for hotkey capture mode");
-          this.linuxKeyManager.stop();
-        }
+        const {
+          isGlobeLikeHotkey,
+          isModifierOnlyHotkey,
+          isRightSideModifier,
+          isMouseButtonHotkey,
+        } = require("./hotkeyManager");
+        const usesNativeListener = (hotkey) =>
+          !hotkey ||
+          isGlobeLikeHotkey(hotkey) ||
+          isMouseButtonHotkey(hotkey) ||
+          isModifierOnlyHotkey(hotkey) ||
+          isRightSideModifier(hotkey);
 
-        // On GNOME, unregister all native keybindings during capture
-        if (hotkeyManager.isUsingGnome() && hotkeyManager.gnomeManager) {
-          await hotkeyManager.gnomeManager.unregisterPushToTalk();
-          for (const slot of [...hotkeyManager.gnomeManager.registeredSlots]) {
-            debugLogger.log(
-              `[IPC] Unregistering GNOME keybinding (slot "${slot}") for capture mode`
-            );
-            await hotkeyManager.gnomeManager.unregisterKeybinding(slot).catch((err) => {
-              debugLogger.warn(`[IPC] Failed to unregister GNOME slot "${slot}":`, err.message);
-            });
-          }
-        }
-
-        // On Hyprland Wayland, unregister the keybinding during capture
-        if (hotkeyManager.isUsingHyprland() && hotkeyManager.hyprlandManager) {
-          debugLogger.log("[IPC] Unregistering Hyprland keybinding for hotkey capture mode");
-          const unregistered = await hotkeyManager.hyprlandManager
-            .unregisterKeybinding()
-            .catch((err) => {
-              debugLogger.warn("[IPC] Failed to unregister Hyprland keybinding:", err.message);
-              return false;
-            });
-          if (!unregistered) {
-            debugLogger.warn("[IPC] Hyprland keybinding remained active during capture");
-          }
-        }
-      } else {
-        // Exiting capture mode - re-register globalShortcut if not already registered
-        // Skip for KDE/GNOME/Hyprland — updateHotkey handles re-registration via native path
-        const usesNativePath =
-          hotkeyManager.isUsingKDE() ||
-          hotkeyManager.isUsingGnome() ||
-          hotkeyManager.isUsingHyprland();
-        if (!usesNativePath) {
-          const { globalShortcut } = require("electron");
-          // Re-register every globalShortcut-backed dictation hotkey (the slot
-          // may hold several).
-          for (const hk of hotkeyManager.getSlotHotkeys("dictation")) {
-            if (!hk || usesNativeListener(hk)) continue;
-            const accelerator = hk;
-            if (!globalShortcut.isRegistered(accelerator)) {
+        if (enabled) {
+          // Entering capture mode — unregister ALL slots so none intercept keypresses.
+          // Dictation is always active; meeting and agent may or may not be set.
+          const allSlots = hotkeyManager.slots;
+          for (const [slot, info] of allSlots) {
+            // Native-listener entries (null accelerator) are handled by stopping
+            // the key listeners below.
+            for (const accel of info?.accelerators || []) {
+              if (!accel) continue;
               debugLogger.log(
-                `[IPC] Re-registering globalShortcut "${accelerator}" after capture mode`
+                `[IPC] Unregistering globalShortcut "${accel}" (slot "${slot}") for capture mode`
               );
-              const callback = this.windowManager.createHotkeyCallback();
-              const registered = hotkeyManager.registerGlobalShortcut(accelerator, hk, callback);
-              if (!registered) {
-                debugLogger.warn(
-                  `[IPC] Failed to re-register globalShortcut "${accelerator}" after capture mode`
+              const { globalShortcut } = require("electron");
+              try {
+                globalShortcut.unregister(accel);
+              } catch {}
+            }
+          }
+
+          // On Windows, stop the Windows key listener
+          if (process.platform === "win32" && this.windowsKeyManager) {
+            debugLogger.log("[IPC] Stopping Windows key listener for hotkey capture mode");
+            this.windowsKeyManager.stop();
+          }
+
+          // On Linux, stop the Linux key listener
+          if (process.platform === "linux" && this.linuxKeyManager) {
+            debugLogger.log("[IPC] Stopping Linux key listener for hotkey capture mode");
+            this.linuxKeyManager.stop();
+          }
+
+          // On GNOME, unregister all native keybindings during capture
+          if (hotkeyManager.isUsingGnome() && hotkeyManager.gnomeManager) {
+            await hotkeyManager.gnomeManager.unregisterPushToTalk();
+            for (const slot of [...hotkeyManager.gnomeManager.registeredSlots]) {
+              debugLogger.log(
+                `[IPC] Unregistering GNOME keybinding (slot "${slot}") for capture mode`
+              );
+              await hotkeyManager.gnomeManager.unregisterKeybinding(slot).catch((err) => {
+                debugLogger.warn(`[IPC] Failed to unregister GNOME slot "${slot}":`, err.message);
+              });
+            }
+          }
+
+          // On Hyprland Wayland, unregister the keybinding during capture
+          if (hotkeyManager.isUsingHyprland() && hotkeyManager.hyprlandManager) {
+            debugLogger.log("[IPC] Unregistering Hyprland keybinding for hotkey capture mode");
+            const unregistered = await hotkeyManager.hyprlandManager
+              .unregisterKeybinding()
+              .catch((err) => {
+                debugLogger.warn("[IPC] Failed to unregister Hyprland keybinding:", err.message);
+                return false;
+              });
+            if (!unregistered) {
+              debugLogger.warn("[IPC] Hyprland keybinding remained active during capture");
+            }
+          }
+
+          // On KDE, unregister active KGlobalAccel slots during capture (#3075)
+          if (hotkeyManager.isUsingKDE() && hotkeyManager.kdeManager) {
+            for (const slot of [...(hotkeyManager.kdeManager.registeredSlots || [])]) {
+              debugLogger.log(
+                `[IPC] Unregistering KDE keybinding (slot "${slot}") for capture mode`
+              );
+              await hotkeyManager.kdeManager.unregisterKeybinding(slot).catch((err) => {
+                debugLogger.warn(`[IPC] Failed to unregister KDE slot "${slot}":`, err.message);
+              });
+            }
+          }
+
+          // On COSMIC, unregister custom shortcut entries during capture
+          if (hotkeyManager.isUsingCosmic?.() && hotkeyManager.cosmicManager) {
+            for (const slot of [...hotkeyManager.cosmicManager.registeredSlots.keys()]) {
+              debugLogger.log(
+                `[IPC] Unregistering COSMIC keybinding (slot "${slot}") for capture mode`
+              );
+              await hotkeyManager.cosmicManager.unregisterKeybinding(slot).catch((err) => {
+                debugLogger.warn(`[IPC] Failed to unregister COSMIC slot "${slot}":`, err.message);
+              });
+            }
+          }
+        } else {
+          // Exiting capture mode - re-register globalShortcut if not already registered
+          // Skip for KDE/GNOME/Hyprland/COSMIC — native path handles re-registration
+          const usesNativePath =
+            hotkeyManager.isUsingKDE() ||
+            hotkeyManager.isUsingGnome() ||
+            hotkeyManager.isUsingHyprland() ||
+            Boolean(hotkeyManager.isUsingCosmic?.());
+          if (!usesNativePath) {
+            const { globalShortcut } = require("electron");
+            const dictationSlot = hotkeyManager.slots.get("dictation");
+            const dictationHotkeys = dictationSlot?.hotkeys || [];
+            const dictationAccels = dictationSlot?.accelerators || [];
+            // Re-register every globalShortcut-backed dictation hotkey (entries
+            // with a null accelerator belong to the native key listener).
+            for (let i = 0; i < dictationHotkeys.length; i++) {
+              const hk = dictationHotkeys[i];
+              const accelerator = dictationAccels.length > i ? dictationAccels[i] : hk;
+              if (!hk || !accelerator || usesNativeListener(hk)) continue;
+              if (!globalShortcut.isRegistered(accelerator)) {
+                debugLogger.log(
+                  `[IPC] Re-registering globalShortcut "${accelerator}" after capture mode`
                 );
+                const callback = this.windowManager.createHotkeyCallback();
+                const registered = hotkeyManager.registerGlobalShortcut(accelerator, hk, callback);
+                if (!registered) {
+                  debugLogger.warn(
+                    `[IPC] Failed to re-register globalShortcut "${accelerator}" after capture mode`
+                  );
+                }
               }
+            }
+          }
+
+          // Re-sync native key listeners (Windows/Linux) across all hotkey slots now
+          // that capture is done. Idempotent — reads the current slot hotkeys.
+          this.windowManager.reconcileNativeKeyListeners();
+
+          // On GNOME, re-register the keybinding with the effective hotkey
+          if (hotkeyManager.isUsingGnome() && hotkeyManager.gnomeManager && effectiveHotkey) {
+            debugLogger.log(
+              `[IPC] Re-registering GNOME keybinding "${effectiveHotkey}" after capture mode`
+            );
+            await hotkeyManager.registerGnomeDictationHotkey(
+              effectiveHotkey,
+              this.windowManager.createHotkeyCallback()
+            );
+          }
+
+          // On Hyprland Wayland, re-register the keybinding with the effective hotkey
+          if (hotkeyManager.isUsingHyprland() && hotkeyManager.hyprlandManager && effectiveHotkey) {
+            debugLogger.log(
+              `[IPC] Re-registering Hyprland keybinding "${effectiveHotkey}" after capture mode`
+            );
+            await hotkeyManager.hyprlandManager.registerKeybinding(
+              effectiveHotkey,
+              this.windowManager.getActivationMode() === "push"
+            );
+          }
+
+          // On KDE (X11 or Wayland), re-register the keybinding with the effective hotkey
+          if (hotkeyManager.isUsingKDE() && hotkeyManager.kdeManager && effectiveHotkey) {
+            debugLogger.log(
+              `[IPC] Re-registering KDE keybinding "${effectiveHotkey}" after capture mode`
+            );
+            const callback = this.windowManager.createHotkeyCallback();
+            const result = await hotkeyManager.kdeManager.registerKeybinding(
+              effectiveHotkey,
+              "dictation",
+              callback,
+              this.windowManager.getActivationMode() === "push"
+            );
+            if (result !== true) {
+              debugLogger.warn(
+                `[IPC] Failed to re-register KDE keybinding "${effectiveHotkey}" after capture mode`,
+                { result }
+              );
+            }
+          }
+
+          // On COSMIC (Tap mode), re-register the custom shortcut with the effective hotkey
+          if (
+            hotkeyManager.isUsingCosmic?.() &&
+            hotkeyManager.cosmicManager &&
+            effectiveHotkey &&
+            this.windowManager.getActivationMode() !== "push"
+          ) {
+            debugLogger.log(
+              `[IPC] Re-registering COSMIC keybinding "${effectiveHotkey}" after capture mode`
+            );
+            const callback = this.windowManager.createHotkeyCallback();
+            const result = await hotkeyManager.cosmicManager.registerKeybinding(
+              effectiveHotkey,
+              "dictation",
+              callback
+            );
+            if (result !== true) {
+              debugLogger.warn(
+                `[IPC] Failed to re-register COSMIC keybinding "${effectiveHotkey}" after capture mode`,
+                { result }
+              );
+            }
+          }
+
+          // Re-register non-dictation slots (meeting, agent, translation) that were unregistered on capture enter
+          for (const [slot, info] of hotkeyManager.slots) {
+            const hotkeys = info?.hotkeys || [];
+            if (
+              slot === "dictation" ||
+              slot === "cancel" ||
+              hotkeys.length === 0 ||
+              !info?.callback
+            )
+              continue;
+            debugLogger.log(
+              `[IPC] Re-registering slot "${slot}" ("${hotkeys.join(", ")}") after capture mode`
+            );
+            const result = await hotkeyManager
+              .registerSlot(slot, hotkeys, info.callback)
+              .catch((err) => {
+                debugLogger.warn(`[IPC] Failed to re-register slot "${slot}":`, err.message);
+                return { success: false };
+              });
+            if (!result.success) {
+              debugLogger.warn(`[IPC] Slot "${slot}" was not restored after capture`);
             }
           }
         }
 
-        // Re-sync native key listeners (Windows/Linux) across all hotkey slots now
-        // that capture is done. Idempotent — reads the current slot hotkeys.
-        this.windowManager.reconcileNativeKeyListeners();
+        return { success: true };
+      };
 
-        // On GNOME, re-register the keybinding with the effective hotkey
-        if (hotkeyManager.isUsingGnome() && hotkeyManager.gnomeManager && effectiveHotkey) {
-          debugLogger.log(
-            `[IPC] Re-registering GNOME keybinding "${effectiveHotkey}" after capture mode`
-          );
-          await hotkeyManager.registerGnomeDictationHotkey(
-            effectiveHotkey,
-            this.windowManager.createHotkeyCallback()
-          );
-        }
-
-        // On Hyprland Wayland, re-register the keybinding with the effective hotkey
-        if (hotkeyManager.isUsingHyprland() && hotkeyManager.hyprlandManager && effectiveHotkey) {
-          debugLogger.log(
-            `[IPC] Re-registering Hyprland keybinding "${effectiveHotkey}" after capture mode`
-          );
-          await hotkeyManager.hyprlandManager.registerKeybinding(
-            effectiveHotkey,
-            this.windowManager.getActivationMode() === "push"
-          );
-        }
-
-        // On KDE (X11 or Wayland), re-register the keybinding with the effective hotkey
-        if (hotkeyManager.isUsingKDE() && hotkeyManager.kdeManager && effectiveHotkey) {
-          debugLogger.log(
-            `[IPC] Re-registering KDE keybinding "${effectiveHotkey}" after capture mode`
-          );
-          const callback = this.windowManager.createHotkeyCallback();
-          const result = await hotkeyManager.kdeManager.registerKeybinding(
-            effectiveHotkey,
-            "dictation",
-            callback,
-            this.windowManager.getActivationMode() === "push"
-          );
-          if (result !== true) {
-            debugLogger.warn(
-              `[IPC] Failed to re-register KDE keybinding "${effectiveHotkey}" after capture mode`,
-              { result }
-            );
-          }
-        }
-
-        // Re-register non-dictation slots (meeting, agent) that were unregistered on capture enter
-        for (const [slot, info] of hotkeyManager.slots) {
-          const hotkeys = info?.hotkeys || [];
-          if (slot === "dictation" || slot === "cancel" || hotkeys.length === 0 || !info?.callback)
-            continue;
-          debugLogger.log(
-            `[IPC] Re-registering slot "${slot}" ("${hotkeys.join(", ")}") after capture mode`
-          );
-          const result = await hotkeyManager
-            .registerSlot(slot, hotkeys, info.callback)
-            .catch((err) => {
-              debugLogger.warn(`[IPC] Failed to re-register slot "${slot}":`, err.message);
-              return { success: false };
-            });
-          if (!result.success) {
-            debugLogger.warn(`[IPC] Slot "${slot}" was not restored after capture`);
-          }
-        }
-      }
-
-      return { success: true };
+      return typeof hotkeyManager?._exclusiveQueue?.then === "function"
+        ? await hotkeyManager.runExclusive(runCaptureTransition)
+        : await runCaptureTransition();
     });
 
     ipcMain.handle("get-hotkey-mode-info", async (_event, requestedHotkey) => {
@@ -7371,6 +7444,10 @@ class IPCHandlers {
         // backends see their own hotkeys, so access matters only without one.
         linuxInputAccessDenied:
           hotkeyManager.reliesOnLinuxKeyListener() && holdFailure?.reason === "input_access_denied",
+        waylandXWaylandOnly: hotkeyManager.isWaylandXWaylandOnly?.(primaryHotkey) ?? false,
+        compositorBindCommand:
+          require("./linuxCliControl").resolveLinuxCompositorBindCommand?.() ||
+          "open-whispr --toggle-dictation",
       };
     });
 
@@ -7385,6 +7462,7 @@ class IPCHandlers {
     const releaseCancelHotkey = () => {
       this._cancelHotkeyOwner = null;
       this.windowManager.hotkeyManager.unregisterSlot("cancel");
+      this.windowManager.reconcileNativeKeyListeners?.();
     };
     const watchedCancelOwners = new WeakSet();
     const watchCancelOwner = (owner) => {
@@ -7404,9 +7482,11 @@ class IPCHandlers {
       const owner = event.sender;
       this._cancelHotkeyOwner = owner;
       watchCancelOwner(owner);
-      return hotkeyManager.registerSlot("cancel", key, () => {
+      const result = await hotkeyManager.registerSlot("cancel", key, () => {
         if (!owner.isDestroyed()) owner.send("cancel-hotkey-pressed");
       });
+      this.windowManager.reconcileNativeKeyListeners?.();
+      return result;
     });
 
     ipcMain.handle("unregister-cancel-hotkey", async (event) => {
@@ -19623,67 +19703,76 @@ class IPCHandlers {
     });
 
     // Agent mode handlers
-    ipcMain.handle("update-voice-agent-hotkey", async (_event, hotkey) => {
-      const hotkeyManager = this.windowManager.hotkeyManager;
-      const voiceAgentCallback = this.windowManager._voiceAgentHotkeyCallback;
-      if (!voiceAgentCallback) {
-        return { success: false };
-      }
+    ipcMain.handle("update-voice-agent-hotkey", async (_event, hotkey) =>
+      runHotkeyExclusive(this.windowManager.hotkeyManager, async () => {
+        const hotkeyManager = this.windowManager.hotkeyManager;
+        const voiceAgentCallback = this.windowManager._voiceAgentHotkeyCallback;
+        if (!voiceAgentCallback) {
+          return { success: false };
+        }
 
-      if (!hotkey) {
-        const removed = await hotkeyManager.unregisterSlot("voiceAgent");
-        if (removed === false) return { success: false };
-        this.environmentManager.saveVoiceAgentKey?.("");
+        if (!hotkey) {
+          const removed = await hotkeyManager.unregisterSlot("voiceAgent");
+          if (removed === false) return { success: false };
+          this.environmentManager.saveVoiceAgentKey?.("");
+          this.windowManager.reconcileNativeKeyListeners();
+          this._notifyHotkeyChanged("");
+          return { success: true, message: "Voice agent hotkey cleared" };
+        }
+
+        const result = await hotkeyManager.registerSlot("voiceAgent", hotkey, voiceAgentCallback, {
+          atomic: true,
+        });
         this.windowManager.reconcileNativeKeyListeners();
-        this._notifyHotkeyChanged("");
-        return { success: true, message: "Voice agent hotkey cleared" };
-      }
+        if (result.success) {
+          this.environmentManager.saveVoiceAgentKey?.(hotkey);
+          this._notifyHotkeyChanged(hotkey);
+          return { success: true, message: `Voice agent hotkey updated to: ${hotkey}` };
+        }
 
-      const result = await hotkeyManager.registerSlot("voiceAgent", hotkey, voiceAgentCallback, {
-        atomic: true,
-      });
-      this.windowManager.reconcileNativeKeyListeners();
-      if (result.success) {
-        this.environmentManager.saveVoiceAgentKey?.(hotkey);
-        this._notifyHotkeyChanged(hotkey);
-        return { success: true, message: `Voice agent hotkey updated to: ${hotkey}` };
-      }
-
-      return { success: false, message: result.error };
-    });
+        return { success: false, message: result.error };
+      })
+    );
 
     ipcMain.handle("get-voice-agent-key", async () => {
       return this.environmentManager.getVoiceAgentKey?.() || "";
     });
 
-    ipcMain.handle("update-translation-hotkey", async (_event, hotkey) => {
-      const hotkeyManager = this.windowManager.hotkeyManager;
-      const translationCallback = this.windowManager._translationHotkeyCallback;
-      if (!translationCallback) {
-        return { success: false };
-      }
+    ipcMain.handle("update-translation-hotkey", async (_event, hotkey) =>
+      runHotkeyExclusive(this.windowManager.hotkeyManager, async () => {
+        const hotkeyManager = this.windowManager.hotkeyManager;
+        const translationCallback = this.windowManager._translationHotkeyCallback;
+        if (!translationCallback) {
+          return { success: false };
+        }
 
-      if (!hotkey) {
-        const removed = await hotkeyManager.unregisterSlot("translation");
-        if (removed === false) return { success: false };
-        this.environmentManager.saveTranslationKey?.("");
+        if (!hotkey) {
+          const removed = await hotkeyManager.unregisterSlot("translation");
+          if (removed === false) return { success: false };
+          this.environmentManager.saveTranslationKey?.("");
+          this.windowManager.reconcileNativeKeyListeners();
+          this._notifyHotkeyChanged("");
+          return { success: true, message: "Translation hotkey cleared" };
+        }
+
+        const result = await hotkeyManager.registerSlot(
+          "translation",
+          hotkey,
+          translationCallback,
+          {
+            atomic: true,
+          }
+        );
         this.windowManager.reconcileNativeKeyListeners();
-        this._notifyHotkeyChanged("");
-        return { success: true, message: "Translation hotkey cleared" };
-      }
+        if (result.success) {
+          this.environmentManager.saveTranslationKey?.(hotkey);
+          this._notifyHotkeyChanged(hotkey);
+          return { success: true, message: `Translation hotkey updated to: ${hotkey}` };
+        }
 
-      const result = await hotkeyManager.registerSlot("translation", hotkey, translationCallback, {
-        atomic: true,
-      });
-      this.windowManager.reconcileNativeKeyListeners();
-      if (result.success) {
-        this.environmentManager.saveTranslationKey?.(hotkey);
-        this._notifyHotkeyChanged(hotkey);
-        return { success: true, message: `Translation hotkey updated to: ${hotkey}` };
-      }
-
-      return { success: false, message: result.error };
-    });
+        return { success: false, message: result.error };
+      })
+    );
 
     ipcMain.handle("get-translation-key", async () => {
       return this.environmentManager.getTranslationKey?.() || "";

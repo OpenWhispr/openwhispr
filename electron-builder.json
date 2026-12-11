@@ -222,7 +222,8 @@
       "--filesystem=xdg-documents",
       "--filesystem=xdg-download",
       "--talk-name=org.freedesktop.Notifications",
-      "--talk-name=org.freedesktop.portal.Desktop"
+      "--talk-name=org.freedesktop.portal.Desktop",
+      "--own-name=com.openwhispr.App"
     ]
   },
   "deb": {
@@ -252,6 +253,8 @@
       "_build_id_links none",
       "--rpm-tag",
       "Recommends: ydotool",
+      "--rpm-tag",
+      "Recommends: dbus-tools",
       "--rpm-tag",
       "Requires: libpipewire-0.3.so.0()(64bit)",
       "--rpm-tag",

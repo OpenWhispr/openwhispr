@@ -1051,15 +1051,21 @@ test("failed wtype continues to native Shift+Insert uinput", async () => {
   assert.deepEqual(spawnCalls[1].args, ["--uinput", "--shift-insert"]);
 });
 
-// Warp binds paste to Ctrl+Shift+V only, and COSMIC's own app ids must not read as the
-// "st" terminal ("system76").
+// cosmic-comp drops virtual-keyboard modifiers over wtype (pop-os/cosmic-comp#2945),
+// so COSMIC terminals paste via uinput instead: Shift+Insert for COSMIC Terminal / Ghostty,
+// Ctrl+Shift+V (--terminal) for Warp, and COSMIC's own app ids must not read as "st".
 for (const [appId, expected] of [
   [
+    "com.system76.CosmicTerm",
+    { command: "/tmp/linux-fast-paste", args: ["--uinput", "--shift-insert"] },
+  ],
+  [
+    "com.mitchellh.ghostty",
+    { command: "/tmp/linux-fast-paste", args: ["--uinput", "--shift-insert"] },
+  ],
+  [
     "dev.warp.warp",
-    {
-      command: "wtype",
-      args: ["-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"],
-    },
+    { command: "/tmp/linux-fast-paste", args: ["--uinput", "--terminal"] },
   ],
   [
     "com.system76.cosmicedit",
@@ -1107,9 +1113,8 @@ test("COSMIC ignores xdotool and keeps Shift+Insert for a window that is not a t
   );
 });
 
-// On COSMIC wtype only pastes into terminals, so it is reported for the guidance
-// without becoming the paste method.
-test("COSMIC reports wtype without making it the paste method", async (t) => {
+// COSMIC never uses or recommends wtype because cosmic-comp ignores virtual-keyboard modifiers.
+test("COSMIC ignores wtype and reports uinput as the paste method", async (t) => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
   Object.defineProperty(process, "platform", { value: "linux" });
   t.after(() => Object.defineProperty(process, "platform", platform));
@@ -1118,11 +1123,11 @@ test("COSMIC reports wtype without making it the paste method", async (t) => {
   manager.resolveLinuxFastPasteBinary = () => "/tmp/linux-fast-paste";
   manager._canAccessUinput = () => true;
 
-  for (const hasWtype of [true, false]) {
-    manager.commandExists = (command) => hasWtype && command === "wtype";
+  for (const wtypeInstalled of [true, false]) {
+    manager.commandExists = (command) => wtypeInstalled && command === "wtype";
     const status = await withWaylandEnvironment("COSMIC", () => manager.checkPasteTools());
     assert.equal(status.isCosmic, true);
-    assert.equal(status.hasWtype, hasWtype);
+    assert.equal(status.hasWtype, false);
     assert.equal(status.method, "uinput");
     assert.deepEqual(status.tools, []);
   }
