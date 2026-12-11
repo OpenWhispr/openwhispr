@@ -37,16 +37,16 @@ export const VOICE_PILL_GROW_EASING = "cubic-bezier(0.2, 0, 0, 1)";
 export const VOICE_PILL_GROW_TRANSITION = `${LISTENING_ENTRANCE_TIMING.expansionMs}ms ${VOICE_PILL_GROW_EASING}`;
 
 export const LIVE_TRANSCRIPT_ENTRANCE_TIMING = Object.freeze({
-  encapsulateMs: 180,
-  encapsulateHoldMs: 140,
-  horizontalMs: 320,
-  controlsDelayMs: 70,
-  controlsRevealMs: 200,
-  contentDelayMs: 110,
-  measurementSettleMs: 220,
-  panelExpansionMs: 320,
-  contentRevealDelayMs: 80,
-  contentSettleMs: 280,
+  encapsulateMs: 90,
+  encapsulateHoldMs: 15,
+  horizontalMs: 160,
+  controlsDelayMs: 10,
+  controlsRevealMs: 20,
+  contentDelayMs: 10,
+  measurementSettleMs: 20,
+  panelExpansionMs: 160,
+  contentRevealDelayMs: 10,
+  contentSettleMs: 150,
 });
 
 export function getLiveTranscriptEntranceTimeline(timing = LIVE_TRANSCRIPT_ENTRANCE_TIMING) {

@@ -1116,6 +1116,92 @@ test("gemini: a warm socket never crosses between managed and BYOK", async (t) =
   result = await invoke("gemini-streaming-start", { mode: "openwhispr" });
   assert.equal(result.usedWarmConnection, false);
   assert.equal(target.geminiStreaming.token, "token-Bearer account");
+  await invoke("gemini-streaming-stop");
+});
+
+test("gemini: warmup only vouches for live-partial capability when the warm socket matches the requested language", async (t) => {
+  withManagedApi(t);
+  target.geminiStreaming = null;
+  const originalFetch = electron.net.fetch;
+  t.after(async () => {
+    electron.net.fetch = originalFetch;
+    await invoke("gemini-streaming-stop");
+  });
+  electron.net.fetch = async (url, init) => {
+    if (url.endsWith("/api/gemini-live-token")) {
+      const body = JSON.parse(init.body || "{}");
+      const batched = body.language === "ru";
+      return {
+        ok: true,
+        json: async () => ({
+          token: `tok-${body.language || "auto"}`,
+          websocketUrl: "wss://gateway.openwhispr.test/v1/live",
+          supportsLivePartials: !batched,
+        }),
+      };
+    }
+    return originalFetch(url, init);
+  };
+
+  const enWarm = await invoke("gemini-streaming-warmup", { mode: "openwhispr", language: "en" });
+  assert.equal(enWarm.success, true);
+  assert.equal(enWarm.supportsLivePartials, true);
+
+  const enRepeat = await invoke("gemini-streaming-warmup", { mode: "openwhispr", language: "en" });
+  assert.equal(enRepeat.alreadyWarm, true);
+  assert.equal(enRepeat.supportsLivePartials, true);
+
+  const ruWarm = await invoke("gemini-streaming-warmup", { mode: "openwhispr", language: "ru" });
+  assert.equal(ruWarm.alreadyWarm, true);
+  assert.equal(ruWarm.supportsLivePartials, undefined);
+
+  const ruStart = await invoke("gemini-streaming-start", { mode: "openwhispr", language: "ru" });
+  assert.equal(ruStart.usedWarmConnection, false);
+  assert.equal(ruStart.supportsLivePartials, false);
+});
+
+test("gemini: stopping during a cold token mint aborts the start immediately without dialing a socket", async (t) => {
+  withManagedApi(t);
+  target.geminiStreaming = null;
+  const originalFetch = electron.net.fetch;
+  const mintEntered = deferred();
+  const mintGate = deferred();
+  let connected = false;
+  const originalConnect = FakeStreaming.prototype.connect;
+  t.after(() => {
+    electron.net.fetch = originalFetch;
+    FakeStreaming.prototype.connect = originalConnect;
+    mintGate.resolve();
+  });
+  FakeStreaming.prototype.connect = async function (options) {
+    connected = true;
+    return originalConnect.call(this, options);
+  };
+  electron.net.fetch = async (url, init) => {
+    if (url.endsWith("/api/gemini-live-token")) {
+      mintEntered.resolve();
+      await mintGate.promise;
+      return {
+        ok: true,
+        json: async () => ({
+          token: "late-token",
+          websocketUrl: "wss://gateway.openwhispr.test/v1/live",
+        }),
+      };
+    }
+    return originalFetch(url, init);
+  };
+
+  const starting = invoke("gemini-streaming-start", { mode: "openwhispr", language: "en" });
+  await mintEntered.promise;
+  await invoke("gemini-streaming-stop");
+  const startRes = await starting;
+  mintGate.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(startRes.success, false);
+  assert.equal(startRes.code, "TRANSCRIPTION_CANCELLED");
+  assert.equal(connected, false);
 });
 
 for (const inFlight of [false, true]) {

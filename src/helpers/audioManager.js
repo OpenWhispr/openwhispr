@@ -131,6 +131,7 @@ import {
   resolveSelfHostedTranscriptionModel,
 } from "./selfHostedTranscription";
 import {
+  failsOverStreamingSession,
   holdsAudioUntilConnected,
   isSarvamAccountFailure,
   isByokAssemblyAiStream,
@@ -972,6 +973,7 @@ class AudioManager {
     this.streamingFinalText = "";
     this.streamingPartialText = "";
     this.streamingSupportsLivePartials = true;
+    this._geminiLivePartialsByLanguage = new Map();
     this.streamingTextBump = null;
     this.streamingTextDebounce = null;
     this.cachedMicDeviceId = null;
@@ -1448,6 +1450,34 @@ class AudioManager {
     this.sttConfig = null;
     this.sttConfigFetchedAt = null;
     this.sttConfigGeneration += 1;
+    this._geminiLivePartialsByLanguage?.clear();
+  }
+
+  _geminiLivePartialsLanguageKey(settings = getSettings()) {
+    const normalized = buildStreamingSessionOptions({
+      providerName: "gemini",
+      settings,
+      language: this.getEffectiveSttLanguage(settings),
+    }).language;
+    return normalized || "auto";
+  }
+
+  _resolveInitialStreamingPreviewSupport(providerName, settings) {
+    if (!shouldDisplayDictationPreview(settings.showTranscriptionPreview, this.voiceAgentRequested))
+      return "disabled";
+    if (providerName === "tinfoil-realtime") return "disabled";
+    if (providerName === HOSTED_STT_PROVIDER) return "unsupported";
+    if (settings.cloudTranscriptionMode === "byok") return "supported";
+    if (settings.cloudTranscriptionMode === "openwhispr") {
+      if (providerName !== "gemini") return "supported";
+      const cached = this._geminiLivePartialsByLanguage?.get(
+        this._geminiLivePartialsLanguageKey(settings)
+      );
+      if (cached === true) return "supported";
+      if (cached === false) return "unsupported";
+      return "pending";
+    }
+    return "disabled";
   }
 
   getStreamingProvider(name) {
@@ -5839,31 +5869,31 @@ class AudioManager {
     try {
       const providerName = this.getStreamingProviderName();
       const provider = STREAMING_PROVIDERS[providerName];
+      let warmupSessionOptions = null;
       const [, wsResult] = await Promise.all([
         this.cacheMicrophoneDeviceId(),
         withSessionRefresh(async () => {
           const settings = getSettings();
-          const res = await provider.warmup(
-            buildStreamingSessionOptions({
-              providerName,
-              settings,
-              language: settings.preferredLanguage,
-              keyterms: this.getKeyterms(),
-              voiceAgentRequested: this.voiceAgentRequested,
-              // Warmup runs while idle, so the socket is for an ordinary
-              // dictation into the app the last start learned in time (Tone &
-              // Style). With no app known, a start whose cleanup takes a tone
-              // mints no combined cleanup, so neither does warmup.
-              pipelineOptions:
-                this.cleanupTakesTone(settings) && !this.lastToneAppCategory
-                  ? undefined
-                  : this.getPipelineCleanupOptions(settings, {
-                      voiceAgentRequested: false,
-                      translationRequested: false,
-                      appCategory: this.lastToneAppCategory,
-                    }),
-            })
-          );
+          warmupSessionOptions = buildStreamingSessionOptions({
+            providerName,
+            settings,
+            language: settings.preferredLanguage,
+            keyterms: this.getKeyterms(),
+            voiceAgentRequested: this.voiceAgentRequested,
+            // Warmup runs while idle, so the socket is for an ordinary
+            // dictation into the app the last start learned in time (Tone &
+            // Style). With no app known, a start whose cleanup takes a tone
+            // mints no combined cleanup, so neither does warmup.
+            pipelineOptions:
+              this.cleanupTakesTone(settings) && !this.lastToneAppCategory
+                ? undefined
+                : this.getPipelineCleanupOptions(settings, {
+                    voiceAgentRequested: false,
+                    translationRequested: false,
+                    appCategory: this.lastToneAppCategory,
+                  }),
+          });
+          const res = await provider.warmup(warmupSessionOptions);
           // Throw error to trigger retry if AUTH_EXPIRED
           if (!res.success && res.code) {
             const err = new Error(res.error || "Warmup failed");
@@ -5875,6 +5905,16 @@ class AudioManager {
       ]);
 
       if (wsResult.success) {
+        if (
+          providerName === "gemini" &&
+          warmupSessionOptions?.mode === "openwhispr" &&
+          typeof wsResult.supportsLivePartials === "boolean"
+        ) {
+          (this._geminiLivePartialsByLanguage ??= new Map()).set(
+            warmupSessionOptions.language || "auto",
+            wsResult.supportsLivePartials
+          );
+        }
         // Pre-load AudioWorklet module so first recording is faster
         try {
           const audioContext = await this.getOrCreateAudioContext();
@@ -6072,8 +6112,9 @@ class AudioManager {
       });
       return { needsFallback: true };
     }
+    const activeProvider = this.getActiveStreamingProviderName();
     const fallbackReason = resolveStreamingStartFallback({
-      providerName: this.getActiveStreamingProviderName(),
+      providerName: activeProvider,
       cloudTranscriptionMode: getSettings().cloudTranscriptionMode,
       result: res,
     });
@@ -6081,7 +6122,10 @@ class AudioManager {
       // The cached config advertised a route the server no longer grants: drop
       // it so the next recording refetches instead of retrying a denied route.
       if (res.code === "FEATURE_NOT_ENABLED") this.invalidateSttConfig();
-      this.streamingFallbackReason = fallbackReason;
+      if (activeProvider === HOSTED_STT_PROVIDER) {
+        this.streamingFallbackReason = fallbackReason;
+      }
+      this._streamingStartFallbackReason = fallbackReason;
       logger.warn(
         "Streaming session unavailable, falling back to batch recording",
         { code: res.code, status: res.status, reason: fallbackReason, error: res.error },
@@ -6126,6 +6170,7 @@ class AudioManager {
     let usedPreparedCapture = false;
     let sessionId = null;
     let providerName = null;
+    let streamingPreviewOpened = false;
     let startWasCancelled = () => false;
     this._startInProgress = true;
     try {
@@ -6157,6 +6202,7 @@ class AudioManager {
       sessionId = (this._streamingSessionGeneration || 0) + 1;
       this._streamingSessionGeneration = sessionId;
       this.streamingFallbackReason = null;
+      this._streamingStartFallbackReason = null;
       this._streamingFailoverReason = null;
       this._streamingSpeechGateState = createLocalSpeechGateState();
       this._activeStreamingSessionId = sessionId;
@@ -6306,7 +6352,13 @@ class AudioManager {
         cloudTranscriptionMode: captureSettings.cloudTranscriptionMode,
         cloudTranscriptionModel: captureSettings.cloudTranscriptionModel,
       });
-      const failsOver = Boolean(this.streamingFallbackRecorder) && holdUntilConnected;
+      const failsOver =
+        Boolean(this.streamingFallbackRecorder) &&
+        failsOverStreamingSession({
+          providerName,
+          cloudTranscriptionMode: captureSettings.cloudTranscriptionMode,
+          cloudTranscriptionModel: captureSettings.cloudTranscriptionModel,
+        });
       // These routes cue the user before their session exists, and main can drop
       // what reaches a connection it replaces (a warmup for another route, a failed
       // one, a session retry). So the audio waits here until the session has started.
@@ -6424,6 +6476,30 @@ class AudioManager {
       this.isRecording = true;
       this.recordingStartTime = Date.now();
       this.onStateChange?.({ isRecording: true, isProcessing: false, isStreaming: true });
+      const openStreamingPreview = () => {
+        if (streamingPreviewOpened) return;
+        streamingPreviewOpened = true;
+        void window.electronAPI
+          ?.updateDictationPreview?.("", { openSession: true })
+          ?.catch((error) =>
+            logger.warn("Failed to open streaming transcription preview", {
+              error: error?.message,
+            })
+          );
+      };
+      const initialPreviewSupport = this._resolveInitialStreamingPreviewSupport(
+        providerName,
+        captureSettings
+      );
+      if (initialPreviewSupport === "supported") {
+        this.streamingSupportsLivePartials = true;
+        if (!this.stopRequestedDuringStreamingStart) {
+          openStreamingPreview();
+        }
+      } else if (initialPreviewSupport === "unsupported") {
+        this.streamingSupportsLivePartials = false;
+        window.electronAPI?.hideDictationPreview?.();
+      }
       await this.beginMicRecovery(stream);
 
       // A combined cleanup's prompt is fixed when its session is minted, so when
@@ -6435,7 +6511,7 @@ class AudioManager {
       // cleanup: /api/reason cleans up in its tone at stop.
       const pipelineSettings = getSettings();
       if (
-        providerName === HOSTED_STT_PROVIDER &&
+        (providerName === HOSTED_STT_PROVIDER || providerName === "gemini") &&
         this.cleanupTakesTone(pipelineSettings) &&
         this.getPipelineCleanupOptions(pipelineSettings)
       ) {
@@ -6488,9 +6564,28 @@ class AudioManager {
           sessionOptions.sarvamCaptureId = this._activeStreamingConfig.sarvamCaptureId;
         }
         const res = await provider.start(sessionOptions);
-        this.streamingSupportsLivePartials = res?.supportsLivePartials !== false;
+        if (providerName === HOSTED_STT_PROVIDER) {
+          this.streamingSupportsLivePartials = false;
+        } else {
+          this.streamingSupportsLivePartials = res?.supportsLivePartials !== false;
+        }
+        if (providerName === "gemini" && sessionOptions.mode === "openwhispr" && res?.success) {
+          (this._geminiLivePartialsByLanguage ??= new Map()).set(
+            sessionOptions.language || "auto",
+            this.streamingSupportsLivePartials
+          );
+        }
         if (!this.streamingSupportsLivePartials) {
-          window.electronAPI?.hideDictationPreview?.();
+          if (streamingPreviewOpened || captureSettings.showTranscriptionPreview) {
+            window.electronAPI?.hideDictationPreview?.();
+          }
+        } else if (
+          (initialPreviewSupport === "pending" || initialPreviewSupport === "unsupported") &&
+          res?.success &&
+          !startWasCancelled() &&
+          !this.stopRequestedDuringStreamingStart
+        ) {
+          openStreamingPreview();
         }
         // The user is gone: no upgrade prompt, session refresh or retry for this answer.
         if (startWasCancelled()) return res;
@@ -6505,14 +6600,20 @@ class AudioManager {
         return false;
       }
 
+      if (result.needsFallback && streamingPreviewOpened) {
+        window.electronAPI?.hideDictationPreview?.();
+      }
+
+      const startFallbackReason =
+        this._streamingStartFallbackReason || this.streamingFallbackReason;
+      this._streamingStartFallbackReason = null;
       // Even after release, the fallback recorder holds the original capture.
       // Reopening the microphone would lose it and record past the hotkey.
       if (
         result.needsFallback &&
-        (this._connectingCaptureStop ||
-          (this.streamingFallbackReason && this.streamingFallbackRecorder))
+        (this._connectingCaptureStop || (startFallbackReason && this.streamingFallbackRecorder))
       ) {
-        this._streamingFailoverReason = this.streamingFallbackReason || "session_unavailable";
+        this._streamingFailoverReason = startFallbackReason || "session_unavailable";
         this.streamingFallbackReason = null;
         heldFrames = null;
         logger.info(
@@ -6572,6 +6673,10 @@ class AudioManager {
       this._cancelActivationCapture(this._takeActivationCapture());
       this._settleStreamingStart();
       this.stopRequestedDuringStreamingStart = false;
+      if (streamingPreviewOpened) {
+        streamingPreviewOpened = false;
+        window.electronAPI?.hideDictationPreview?.();
+      }
 
       // A stream the pipeline never took ownership of would leak the device
       // (and, when prepared, keep the mic indicator lit) — release it here.
@@ -6806,7 +6911,8 @@ class AudioManager {
     if (this.streamingStartInProgress) {
       if (this.stopStreamingCaptureDuringStart()) return true;
       this.stopRequestedDuringStreamingStart = true;
-      if (this.isRecording && this.getActiveStreamingProviderName() === "sarvam") {
+      const activeProvider = this.getActiveStreamingProviderName();
+      if (this.isRecording && (activeProvider === "sarvam" || activeProvider === "gemini")) {
         this.stopConnectingCapture();
       }
       logger.debug("Streaming stop requested while start is in progress", {}, "streaming");
@@ -7091,6 +7197,7 @@ class AudioManager {
       }
       if (wasCancelled()) return abandonFinalization();
     } else if (
+      !this._streamingFailoverReason &&
       provider.finalizeAcknowledged &&
       (this.streamingProcessor || this._connectingCaptureStop?.flush)
     ) {
@@ -7132,6 +7239,7 @@ class AudioManager {
     const tAudioCleanup = performance.now();
 
     if (delivery.batchFallback) {
+      window.electronAPI?.dismissDictationPreview?.();
       this.isStreaming = false;
       this.cleanupStreamingListeners(sessionId);
       await (provider.abort ? provider.abort() : provider.stop()).catch((error) => {
@@ -7166,7 +7274,10 @@ class AudioManager {
 
     // 3. Finalize tells the provider to process any buffered audio and send final results.
     //    Wait for the transcript to settle before disconnecting.
-    if (provider.finalizeAcknowledged) {
+    if (this._streamingFailoverReason) {
+      // Mid-recording socket failover already stopped forwarding audio; skip
+      // provider finalization so the full fallback capture is transcribed.
+    } else if (provider.finalizeAcknowledged) {
       const result = await (acknowledgedFinal || finalizeAcknowledgedStream());
       finalAcknowledged = result?.success === true;
       if (
@@ -7212,6 +7323,9 @@ class AudioManager {
       // A partial or an earlier utterance omits the tail when the socket drops.
       finalText = finalAcknowledged ? this.streamingFinalText : "";
       if (!finalAcknowledged) this._streamingFailoverReason ??= "stream_no_final";
+    } else if (this._streamingFailoverReason) {
+      // Discard any partial pre-drop transcript so the full fallback recording is uploaded.
+      finalText = "";
     } else {
       finalText =
         (provider.preferStopTranscript && stopResult?.text) || this.streamingFinalText || "";
@@ -7682,10 +7796,8 @@ class AudioManager {
                     durationSeconds,
                     analyticsOccurredAt: analyticsOccurredAt.toISOString(),
                     // The tag feeds the Hosted STT rollout's fallback rate; other
-                    // providers still fall back, just untagged. Only managed
-                    // Hosted STT fails over, and its reason outlives the cached
-                    // config a refused start drops.
-                    ...(failoverReason || isHostedSttStream
+                    // providers still fall back, just untagged.
+                    ...(isHostedSttStream
                       ? { streamingFallbackReason: failoverReason || "stream_no_final" }
                       : {}),
                   },

@@ -16970,9 +16970,13 @@ class IPCHandlers {
       })
     );
 
-    ipcMain.handle("update-dictation-preview", (_event, text) =>
+    ipcMain.handle("update-dictation-preview", (_event, text, options = {}) =>
       queueDictationPreviewOperation(async () => {
-        if (typeof text !== "string" || !text.trim()) {
+        if (typeof text !== "string") {
+          return { success: true };
+        }
+        const trimmed = text.trim();
+        if (!trimmed && !options?.openSession) {
           return { success: true };
         }
         if (!dictationPreviewSessionActive) {
@@ -16980,7 +16984,7 @@ class IPCHandlers {
           dictationPreviewSessionActive = true;
           dictationPreviewDisplay = true;
         }
-        await this.windowManager.showTranscriptionPreview(text);
+        await this.windowManager.showTranscriptionPreview(trimmed);
         return { success: true };
       })
     );
@@ -19245,6 +19249,13 @@ class IPCHandlers {
     // report success while the warmup's handshake (and its failure) were still
     // pending on a promise nobody read.
     let geminiConnectInFlight = null;
+    let geminiStopGeneration = 0;
+    let geminiConnectAbortController = null;
+    let geminiStartAbortController = null;
+    const raceGeminiAbort = (promise, signal) => {
+      Promise.resolve(promise).catch(() => {});
+      return runAbortableOperation(() => promise, signal);
+    };
 
     // Re-bound on every warmup/start so a warm socket promoted by a different
     // window can never emit into the window that opened it.
@@ -19292,6 +19303,14 @@ class IPCHandlers {
 
     const connectGeminiStreaming = (event, options) => {
       if (geminiConnectInFlight) return geminiConnectInFlight;
+      const stopGeneration = geminiStopGeneration;
+      const controller = new AbortController();
+      geminiConnectAbortController = controller;
+      const assertConnectActive = () => {
+        if (stopGeneration !== geminiStopGeneration || controller.signal.aborted) {
+          throw cancelledDictation();
+        }
+      };
       geminiConnectInFlight = (async () => {
         const streaming = ensureGeminiStreaming(event);
         const isManaged = options.mode !== "byok";
@@ -19327,8 +19346,12 @@ class IPCHandlers {
               : typeof value.routedBackend === "string"
                 ? value.routedBackend === "vertex-gemini-live"
                 : true
-            : true;
-        const acquired = await fetchRealtimeToken(event, tokenOptions);
+            : undefined;
+        const acquired = await raceGeminiAbort(
+          fetchRealtimeToken(event, tokenOptions, { signal: controller.signal }),
+          controller.signal
+        );
+        assertConnectActive();
         ownProductStream(streaming);
         streaming.supportsLivePartials = resolveAcquiredLivePartials(acquired);
         const connectCreds =
@@ -19343,21 +19366,33 @@ class IPCHandlers {
         if (isManaged && options.pipelineOptions && !connectCreds.expectCleanup) {
           streaming.cleanupOptions = undefined;
         }
-        await streaming.connect({
-          ...options,
-          ...connectCreds,
-          model: geminiConnectionModel(options),
-          refreshToken: async ({ rotated = false } = {}) => {
-            const nextTokenOptions =
-              !rotated || !isManaged
-                ? tokenOptions
-                : (({ cleanupOptions: _omit, ...rest }) => rest)(tokenOptions);
-            const refreshed = await fetchRealtimeToken(event, nextTokenOptions);
-            streaming.supportsLivePartials = resolveAcquiredLivePartials(refreshed);
-            return refreshed;
-          },
-        });
+        await raceGeminiAbort(
+          streaming.connect({
+            ...options,
+            ...connectCreds,
+            model: geminiConnectionModel(options),
+            refreshToken: async ({ rotated = false } = {}) => {
+              const nextTokenOptions =
+                !rotated || !isManaged
+                  ? tokenOptions
+                  : (({ cleanupOptions: _omit, ...rest }) => rest)(tokenOptions);
+              const refreshed = await fetchRealtimeToken(event, nextTokenOptions, {
+                signal: controller.signal,
+              });
+              streaming.supportsLivePartials = resolveAcquiredLivePartials(refreshed);
+              return refreshed;
+            },
+          }),
+          controller.signal
+        );
+        if (stopGeneration !== geminiStopGeneration || controller.signal.aborted) {
+          await streaming.disconnect({ commit: false }).catch(() => {});
+          throw cancelledDictation();
+        }
       })().finally(() => {
+        if (geminiConnectAbortController === controller) {
+          geminiConnectAbortController = null;
+        }
         geminiConnectInFlight = null;
       });
       return geminiConnectInFlight;
@@ -19388,19 +19423,32 @@ class IPCHandlers {
 
     handleRemoteProduct("gemini-streaming-warmup", async (event, options = {}) => {
       try {
+        const isManaged = options.mode !== "byok";
         const current = ownProductStream(this.geminiStreaming);
         if (isGeminiSocketWarm(current)) {
           ensureGeminiStreaming(event);
           startGeminiIdleTimer(options.idleTimeoutMs);
           debugLogger.debug("Gemini Live connection already warm", {}, "streaming");
-          return { success: true, alreadyWarm: true };
+          const matchesRoute = current.connectionKey === geminiConnectionKey(options);
+          return {
+            success: true,
+            alreadyWarm: true,
+            ...(isManaged && matchesRoute && typeof current.supportsLivePartials === "boolean"
+              ? { supportsLivePartials: current.supportsLivePartials }
+              : {}),
+          };
         }
         if (!geminiRecordingActive && current?.isConnected) {
           await current.disconnect({ commit: false }).catch(() => {});
         }
         await connectGeminiStreaming(event, options);
         startGeminiIdleTimer(options.idleTimeoutMs);
-        return { success: true };
+        return {
+          success: true,
+          ...(isManaged && typeof this.geminiStreaming?.supportsLivePartials === "boolean"
+            ? { supportsLivePartials: this.geminiStreaming.supportsLivePartials }
+            : {}),
+        };
       } catch (error) {
         debugLogger.error("Gemini streaming warmup error", { error: error.message });
         return toPolicyFailure(error);
@@ -19413,6 +19461,14 @@ class IPCHandlers {
         return { success: false, error: "Operation in progress" };
       }
 
+      const stopGeneration = geminiStopGeneration;
+      const startController = new AbortController();
+      geminiStartAbortController = startController;
+      const assertStartActive = () => {
+        if (stopGeneration !== geminiStopGeneration || startController.signal.aborted) {
+          throw cancelledDictation();
+        }
+      };
       geminiStreamingStartInProgress = true;
       geminiRecordingActive = true;
       clearGeminiIdleTimer();
@@ -19420,7 +19476,10 @@ class IPCHandlers {
       geminiStartAudioBytes = 0;
       try {
         const streaming = ensureGeminiStreaming(event);
-        if (geminiConnectInFlight) await geminiConnectInFlight;
+        if (geminiConnectInFlight) {
+          await raceGeminiAbort(geminiConnectInFlight, startController.signal);
+        }
+        assertStartActive();
         ownProductStream(streaming);
         const usedWarmConnection =
           isGeminiSocketWarm(streaming) &&
@@ -19428,8 +19487,10 @@ class IPCHandlers {
           streaming.connectionKey === geminiConnectionKey(options);
         if (!usedWarmConnection) {
           if (streaming.isConnected) await streaming.disconnect({ commit: false });
-          await connectGeminiStreaming(event, options);
+          assertStartActive();
+          await raceGeminiAbort(connectGeminiStreaming(event, options), startController.signal);
         }
+        assertStartActive();
         for (const buffer of geminiStartAudio) streaming.sendAudio(buffer);
         geminiSendDropCount = 0;
         debugLogger.debug("Gemini streaming started", { usedWarmConnection }, "streaming");
@@ -19446,6 +19507,9 @@ class IPCHandlers {
         }
         return streamingStartFailure(error);
       } finally {
+        if (geminiStartAbortController === startController) {
+          geminiStartAbortController = null;
+        }
         geminiStreamingStartInProgress = false;
         geminiStartAudio = [];
         geminiStartAudioBytes = 0;
@@ -19571,6 +19635,10 @@ class IPCHandlers {
     });
 
     ipcMain.handle("gemini-streaming-stop", async () => {
+      const wasStarting = geminiStreamingStartInProgress;
+      geminiStopGeneration += 1;
+      geminiStartAbortController?.abort(cancelledDictation());
+      geminiConnectAbortController?.abort(cancelledDictation());
       geminiRecordingActive = false;
       clearGeminiIdleTimer();
       try {
@@ -19579,7 +19647,7 @@ class IPCHandlers {
         const audioBytesSent = streaming?.audioBytesSent || 0;
         let result = { text: "" };
         if (streaming) {
-          result = await streaming.disconnect();
+          result = await streaming.disconnect(wasStarting ? { commit: false } : undefined);
         }
 
         return {

@@ -548,8 +548,8 @@ export default function App() {
               variant={panelOpen ? "panel" : "floating"}
               state={commonPillState}
               expanded={!panelOpen && isCompactPill}
-              collapseToLogo={listeningEntrance.collapseToLogo}
-              waveformVisible={listeningEntrance.waveformVisible}
+              collapseToLogo={!panelOpen && listeningEntrance.collapseToLogo}
+              waveformVisible={panelOpen || listeningEntrance.waveformVisible}
               waveformOnlyWhileRecording={panelMounted}
               integratedWithPanel={liveTranscript.open}
               liquidFused={cancelSkinActive}
