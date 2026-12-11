@@ -376,15 +376,28 @@
         },
         "cloud": {
           "title": "OpenWhispr Cloud",
-          "description": "Get 2,000 free words each week. Your settings stay synced across devices.",
+          "description": "Our fastest and most accurate transcription.",
           "continue": "Continue for free",
-          "signIn": "Sign in to use Cloud",
+          "signIn": "Sign in for free",
           "features": {
-            "fast": "Fastest, no setup required",
-            "privacy": "Clear privacy and zero data-retention",
-            "sync": "Settings sync across devices",
-            "features": "AI features for notes and actions"
-          }
+            "fast": "Instant setup, no disk space required",
+            "privacy": "Private · SOC 2, HIPAA & ISO 27001",
+            "sync": "Sync your notes and transcripts across devices",
+            "assistant": "Advanced voice assistant & screen-aware dictation",
+            "screenAware": "Screen-aware dictation for names and context"
+          },
+          "pros": {
+            "accuracyLanguage": "Up to 50% more accurate in {{language}}",
+            "accuracyMultilingual": "Up to 50% more accurate across your languages",
+            "accuracyEnglish": "Up to 2x fewer mistakes on names and accents",
+            "accuracyUnset": "Up to 50% more accurate across 100+ languages"
+          },
+          "freePlan": {
+            "heading": "Free plan includes",
+            "dictation": "2,000 words a week for Cloud dictation",
+            "meetings": "5 meeting hours per month"
+          },
+          "noCardRequired": "No credit card required"
         },
         "byok": {
           "title": "Bring your own key",
@@ -392,14 +405,24 @@
         },
         "local": {
           "title": "On your device",
-          "description": "Private offline transcription. Needs at least {{minimumSpace}} GB free space.",
-          "badge": "Free",
+          "description": "Private, free offline transcription.",
+          "badge": "Offline",
           "download": "Download models",
           "features": {
-            "device": "Runs on your device",
-            "offline": "Works offline after setup",
-            "setup": "Set up for this computer",
-            "free": "Forever free to use"
+            "device": "Audio stays 100% private on your computer",
+            "offline": "Works offline anywhere after setup",
+            "free": "Industry-leading on-device models, 100% free",
+            "flagshipModels": "OpenWhispr Ribbon 1, Cohere Transcribe 2 & more"
+          },
+          "tradeoffs": {
+            "space": "Needs at least {{minimumSpace}} GB of disk space",
+            "accuracyLanguage": "Up to 50% less accurate in {{language}}",
+            "accuracyMultilingual": "Up to 50% less accurate across languages",
+            "accuracyEnglish": "More mistakes on names, accents, and terms",
+            "accuracyUnset": "Up to 50% less accurate outside English",
+            "battery": "Small drain on battery life while dictating",
+            "assistant": "Basic voice assistant, no screen-aware dictation",
+            "screenAware": "No screen-aware dictation context"
           }
         },
         "showMore": "Show More Options",
@@ -470,8 +493,8 @@
       },
       "localSetup": {
         "title": "We recommend these settings",
-        "subtitle": "Picked for your {{computer}} and {{language}}. These models run on this device.",
-        "subtitleOrganizationText": "Picked for your {{computer}} and {{language}}. Dictation runs on this device; chat and AI notes use the service your organization chose.",
+        "subtitle": "Based on your device and language preferences, we picked these models for the best speed and accuracy.",
+        "subtitleOrganizationText": "Based on your device and language preferences. Dictation runs on this computer, while chat and notes use your organization's service.",
         "computer": {
           "chip": "Chip",
           "processor": "Processor",
@@ -519,7 +542,8 @@
           "download": "Download models",
           "downloading": "Downloading",
           "proceed": "Proceed",
-          "noSpace": "Not enough free space"
+          "noSpace": "Not enough free space",
+          "useCloud": "Use OpenWhispr Cloud instead"
         },
         "retry": "Retry",
         "retryRow": "Retry {{row}}",
@@ -2577,7 +2601,8 @@
           "annualEquivalent": "$20",
           "cta": "Contact Sales",
           "upgradeCta": "Upgrade to Enterprise",
-          "askOwner": "Ask {{name}} to upgrade your workspace."
+          "askOwner": "Ask {{name}} to upgrade your workspace.",
+          "startingPrice": "From $24"
         },
         "yourWorkspacePlan": "Your workspace's plan",
         "manage": "Manage",
@@ -2598,6 +2623,10 @@
           "yr": "yr",
           "cancel": "Cancel",
           "confirm": "Confirm"
+        },
+        "planAnnualToggle": "{{plan}} annual billing",
+        "free": {
+          "price": "$0"
         }
       },
       "signOut": {
@@ -3359,7 +3388,8 @@
             "connectors": "Connectors for Gmail, Slack, Linear and GitHub",
             "apiMcp": "Personal API, MCP and the remote CLI",
             "emailSupport": "Email support"
-          }
+          },
+          "callout": "∞ Unlimited cloud dictation"
         },
         "business": {
           "includes": "Everything in Pro, plus",
@@ -3369,27 +3399,48 @@
             "workspaceApi": "Workspace API access",
             "sharedDictionary": "Shared dictionary and snippets",
             "groupsPolicies": "Groups and workspace policies",
-            "hipaaBaa": "HIPAA with a signed BAA for your workspace",
+            "hipaaBaa": "HIPAA compliant with signed BAA",
             "prioritySupport": "Priority support"
-          }
+          },
+          "callout": "∞ Unlimited cloud meetings"
         },
         "enterprise": {
           "includes": "Everything in Business, plus",
           "features": {
             "ssoScim": "SSO and SCIM provisioning",
             "auditMdm": "Audit logs and managed deployment (MDM)",
-            "orgHipaa": "Org-wide HIPAA with a signed BAA",
+            "orgHipaa": "SOC 2 Type II, HIPAA & ISO 27001",
             "adminControls": "Admin controls for sharing and API access",
             "modelControls": "Model controls, including local-only",
             "hostedModels": "Hosted models on Azure, Bedrock or Vertex",
             "retention": "Org-wide retention and auto-deletion",
             "analyticsSupport": "Usage analytics and dedicated support",
             "freeAdminSeats": "Free IT admin seats"
-          }
+          },
+          "subline": "Billed annually · Volume pricing",
+          "callout": "Security & org controls"
         },
         "pricePerMember": "{{price}} / member / month",
         "pricePerMemberYearly": "{{price}} / member / month, billed yearly",
-        "forWorkspace": "For {{workspace}}: {{amount}} a month"
+        "forWorkspace": "For {{workspace}}: {{amount}} a month",
+        "currentPlanBadge": "Current plan",
+        "perMonthUnit": "/ mo",
+        "perSeatUnit": "/ seat / mo",
+        "perMemberUnit": "/ member / mo",
+        "savingWithAnnual": "Saving 17% with annual",
+        "billedMonthly": "Billed monthly",
+        "free": {
+          "subline": "Free forever · No card",
+          "includes": "Included for free",
+          "features": {
+            "localDictation": "Unlimited local dictation on your computer",
+            "cloudWords": "2,000 cloud dictation words a week",
+            "meetingHours": "5 hours of cloud meeting transcription a month",
+            "syncAndAi": "Cross-device sync, AI chat, and voice assistant",
+            "byokDictionary": "Custom dictionary and your own API keys"
+          },
+          "callout": "Local dictation, free forever"
+        }
       },
       "personal": {
         "blocks": {
@@ -3631,12 +3682,6 @@
         }
       },
       "workspacePlan": {
-        "tags": {
-          "free": "Local dictation, free forever",
-          "pro": "Unlimited cloud dictation",
-          "business": "Unlimited meeting transcription",
-          "enterprise": "SSO and admin controls"
-        },
         "everyone": "Everyone in {{workspace}} has {{plan}}.",
         "everyoneJustYou": "Everyone in {{workspace}} has {{plan}}. Right now that's just you.",
         "yourPlan": {

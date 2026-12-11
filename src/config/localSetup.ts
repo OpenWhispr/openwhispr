@@ -189,7 +189,7 @@ function languageTag(code: string): string {
   return /^(tw|hk|mo|hant)$/i.test(region) ? "zh-Hant" : "zh-Hans";
 }
 
-function normalizeLanguageTags(codes: string[]): string[] {
+export function normalizeLanguageTags(codes: string[]): string[] {
   const out: string[] = [];
   for (const code of codes) {
     if (typeof code !== "string" || !code || baseCode(code) === "auto") continue;
@@ -504,20 +504,18 @@ export function localSetupRequiredBytes(
 const TRIM_ORDER: Array<keyof LocalSetupSwitches> = ["assistant", "cleanup"];
 
 /**
- * The least free space Local can start with, in whole GB: dictation alone, since
- * the step turns the optional rows off to fit and Proceed only waits for dictation.
+ * The least disk space Local needs for dictation alone, in whole GB (at least 1 GB),
+ * since optional rows turn off to fit and Proceed only waits for dictation.
  * Undefined when dictation won't download here, so the card keeps its default
  * rather than claiming nothing is needed.
  */
-export function localSetupMinimumSpaceGb(
-  plan: LocalSetupPlan,
-  factors: LocalSetupFactors
-): number | undefined {
+export function localSetupMinimumSpaceGb(plan: LocalSetupPlan): number | undefined {
   const items = enabledDownloads(plan, { cleanup: false, assistant: false }).flatMap(
     (row) => row.items
   );
   if (items.length === 0) return undefined;
-  return Math.ceil(localSetupRequiredBytes(items, factors) / 1e9);
+  const installedBytes = items.reduce((sum, item) => sum + item.bytes, 0);
+  return Math.max(1, Math.ceil(installedBytes / 1e9));
 }
 
 /**

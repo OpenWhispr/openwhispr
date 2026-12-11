@@ -16,6 +16,7 @@ async function render(t, { workspace, usage = USAGE, summary, workspaces = [] } 
     summary,
     workspaces,
     portals: [],
+    checkouts: [],
     opened: [],
     personalPortals: 0,
     upgrades: [],
@@ -70,6 +71,10 @@ async function render(t, { workspace, usage = USAGE, summary, workspaces = [] } 
           globalThis.__planCardTest.portals.push(args);
           return "https://billing.stripe.test/portal";
         },
+        billingCheckout: async (...args) => {
+          globalThis.__planCardTest.checkouts.push(args);
+          return "https://checkout.stripe.test/session";
+        },
       };`,
       "/ui/useToast":
         "export const useToast = () => ({ toast: (value) => globalThis.__planCardTest.toasts.push(value) });",
@@ -96,17 +101,20 @@ async function render(t, { workspace, usage = USAGE, summary, workspaces = [] } 
       React.createElement(WorkspacePlanCard, { workspace, yearly: true, onYearlyChange: () => {} })
     )
   );
-  // An icon's SVG adds whitespace before a label.
-  const buttons = () => [...container.querySelectorAll("button")].map((b) => b.textContent.trim());
-  const button = (name) =>
-    [...container.querySelectorAll("button")].find((b) => b.textContent.trim() === name);
-  const click = (name) =>
+  const actionButtons = (scope = container) => [
+    ...scope.querySelectorAll('button:not([role="switch"])'),
+  ];
+  const buttons = (scope = container) => actionButtons(scope).map((b) => b.textContent.trim());
+  const button = (name, scope = container) =>
+    actionButtons(scope).find((b) => b.textContent.trim() === name);
+  const card = (plan) => container.querySelector(`[data-plan="${plan}"]`);
+  const click = (name, scope = container) =>
     React.act(async () => {
-      const element = button(name);
+      const element = button(name, scope);
       assert.ok(element, `no ${name} button`);
       element.click();
     });
-  return { state, container, buttons, click, text: () => container.textContent };
+  return { state, container, card, buttons, click, text: () => container.textContent };
 }
 
 const USAGE = {
@@ -154,38 +162,50 @@ const PRO = {
   current_period_end: "2027-01-05T12:00:00.000Z",
 };
 
-test("a Free workspace's owner gets one Upgrade and the plans priced for everyone", async (t) => {
-  const { state, buttons, click, text } = await render(t, { workspace: FREE });
+test("a Free workspace's owner sees Usage at top and all four plans with per-plan annual toggles", async (t) => {
+  const { state, card, click, text } = await render(t, { workspace: FREE });
 
-  // A Free workspace has no bill to read.
+  // A Free workspace has no bill to read, and no separate Current Plan section.
   assert.deepEqual([...new Set(state.summaryReads)], [false]);
-
-  assert.match(text(), /FreeLocal dictation, free forever/);
-  // Free states no price and doesn't say who has it.
-  assert.doesNotMatch(text(), /Everyone in Acme/);
-  assert.doesNotMatch(text(), /\$0/);
-  assert.deepEqual(
-    buttons().filter((label) => label === "Upgrade"),
-    ["Upgrade"]
-  );
-  assert.match(text(), /\$6\.67 \/ member \/ month, billed yearly/);
-  // Billed yearly: what everyone costs a month at the yearly price.
-  assert.match(text(), /For Acme: \$40\.00 a month/);
-  assert.match(text(), /For Acme: \$80\.00 a month/);
+  assert.doesNotMatch(text(), /Current Plan/);
+  assert.ok(text().indexOf("Usage") < text().indexOf("Plans"), "Usage renders above Plans");
   assert.match(text(), /1,240 \/ 2,000 words/);
   assert.match(text(), /2 \/ 5 hours/);
-  // Enterprise is sold by sales, at its list price per member and with no workspace total.
-  assert.match(text(), /\$20 \/ member \/ month, billed yearly/);
-  assert.doesNotMatch(text(), /For Acme: \$120/);
 
-  await click("Upgrade");
-  assert.deepEqual(state.upgrades, ["plansBilling"]);
-  await click("Contact Sales");
-  assert.deepEqual(state.opened, ["https://openwhispr.com/contact-sales"]);
+  // Free is marked Current plan; Pro, Business, and Enterprise sit alongside it.
+  assert.equal(card("free").getAttribute("data-current"), "true");
+  assert.match(card("free").textContent, /Current plan/);
+  assert.match(card("free").textContent, /\$0\/ mo/);
+  assert.match(card("pro").textContent, /\$6\.67\/ member \/ mo/);
+  assert.match(card("pro").textContent, /Saving 17% with annual/);
+  assert.match(card("pro").textContent, /For Acme: \$40\.00 a month/);
+  assert.match(card("business").textContent, /\$13\.33\/ member \/ mo/);
+  assert.match(card("business").textContent, /Saving 17% with annual/);
+  assert.match(card("business").textContent, /For Acme: \$80\.00 a month/);
+  assert.match(card("enterprise").textContent, /From \$24/);
+
+  // Toggling Pro's Annual switch off updates Pro to monthly while Business stays annual.
+  await React.act(async () => card("pro").querySelector('[role="switch"]').click());
+  assert.match(card("pro").textContent, /\$8\/ member \/ mo/);
+  assert.match(card("pro").textContent, /For Acme: \$48\.00 a month/);
+  assert.match(card("business").textContent, /\$13\.33\/ member \/ mo/);
+
+  await click("Upgrade to Pro", card("pro"));
+  await click("Upgrade to Business", card("business"));
+  await click("Contact Sales", card("enterprise"));
+  assert.deepEqual(state.checkouts, [
+    ["w1", "monthly", { tier: "pro", billing: "members" }],
+    ["w1", "annual", { tier: "business", billing: "members" }],
+  ]);
+  assert.deepEqual(state.opened, [
+    "https://checkout.stripe.test/session",
+    "https://checkout.stripe.test/session",
+    "https://openwhispr.com/contact-sales",
+  ]);
 });
 
 test("someone with their own Pro sees it covers them in another Free workspace", async (t) => {
-  const { state, buttons, click, text } = await render(t, {
+  const { state, card, click, text } = await render(t, {
     workspace: FREE,
     usage: {
       ...USAGE,
@@ -197,13 +217,8 @@ test("someone with their own Pro sees it covers them in another Free workspace",
     },
   });
 
-  assert.match(text(), /FreeLocal dictation, free forever/);
+  assert.equal(card("free").getAttribute("data-current"), "true");
   assert.match(text(), /You have Pro on your own plan\./);
-  // The workspace can still be upgraded for everyone; the person's own plan is managed beside it.
-  assert.deepEqual(
-    buttons().filter((label) => label === "Upgrade" || label === "Manage billing"),
-    ["Upgrade", "Manage billing"]
-  );
   await click("Manage billing");
   assert.equal(state.personalPortals, 1);
 });
@@ -224,22 +239,23 @@ test("a plan from another workspace says which workspace covers the person", asy
   assert.match(text(), /You have Business through Globex\./);
 });
 
-test("a member of a Free workspace asks whoever manages billing, and sees no plans", async (t) => {
-  const { state, buttons, click, text } = await render(t, {
+test("a member of a Free workspace asks whoever manages billing, with no member-total pricing", async (t) => {
+  const { state, card, buttons, click, text } = await render(t, {
     workspace: { ...FREE, role: "member" },
   });
 
   assert.match(text(), /Maya Rao manages Acme's billing\./);
-  assert.ok(!buttons().includes("Upgrade"));
+  assert.ok(!buttons().includes("Upgrade to Pro"));
+  assert.ok(!buttons().includes("Upgrade to Business"));
   assert.doesNotMatch(text(), /per member|\/ member \//);
 
-  await click("Ask Maya Rao");
+  await click("Ask Maya Rao", card("pro"));
   assert.equal(state.opened.length, 1);
   assert.match(state.opened[0], /^mailto:maya@acme\.co\?subject=Upgrade%20Acme%3F/);
 });
 
-test("at the weekly limit the banner holds the one Upgrade", async (t) => {
-  const { buttons, text } = await render(t, {
+test("at the weekly limit the banner holds Upgrade alongside the plan cards", async (t) => {
+  const { state, buttons, click, text } = await render(t, {
     workspace: FREE,
     usage: { ...USAGE, isOverLimit: true, wordsUsed: 2000, wordsRemaining: 0 },
   });
@@ -250,10 +266,12 @@ test("at the weekly limit the banner holds the one Upgrade", async (t) => {
     buttons().filter((label) => label === "Upgrade"),
     ["Upgrade"]
   );
+  await click("Upgrade");
+  assert.deepEqual(state.upgrades, ["plansBilling"]);
 });
 
-test("an owner of a Pro workspace sees the bill, Change plan and Manage billing", async (t) => {
-  const { state, buttons, click, text } = await render(t, {
+test("an owner of a Pro workspace can downgrade to Free, manage Pro, or upgrade to Business", async (t) => {
+  const { state, card, click, text } = await render(t, {
     workspace: PRO,
     usage: { ...USAGE, plan: "pro", isSubscribed: true },
     summary: {
@@ -264,31 +282,48 @@ test("an owner of a Pro workspace sees the bill, Change plan and Manage billing"
     },
   });
 
-  assert.match(text(), /ProUnlimited cloud dictation/);
+  assert.equal(card("pro").getAttribute("data-current"), "true");
+  assert.match(card("pro").textContent, /Current plan/);
   assert.match(text(), /Everyone in Acme has Pro\./);
   assert.match(text(), /\$240\.00 a year3 members × \$80\.00 · renews Dec 5, 2027/);
   assert.match(text(), /Cloud dictationUnlimited/);
-  assert.deepEqual(
-    buttons().filter((label) => ["Change plan", "Manage billing"].includes(label)),
-    ["Change plan", "Manage billing"]
-  );
-  assert.doesNotMatch(text(), /For Acme/);
 
-  await click("Manage billing");
-  assert.deepEqual(state.portals, [["w1", 7]]);
-  assert.deepEqual(state.opened, ["https://billing.stripe.test/portal"]);
+  await click("Manage billing", card("pro"));
+  await click("Downgrade", card("free"));
+  assert.deepEqual(state.portals, [
+    ["w1", 7],
+    ["w1", 7],
+  ]);
 
-  await click("Change plan");
+  await click("Upgrade to Business", card("business"));
   assert.deepEqual(state.planChanges, ["pro"]);
 });
 
-test("an admin of a paid workspace changes the plan but leaves billing to the owner", async (t) => {
-  const { buttons, text } = await render(t, { workspace: { ...PRO, role: "admin" } });
+test("an owner of a Business workspace can downgrade to Pro or Free and manage Business", async (t) => {
+  const { state, card, click } = await render(t, {
+    workspace: { ...PRO, plan: "business" },
+    usage: { ...USAGE, plan: "business", isSubscribed: true },
+  });
 
-  assert.ok(buttons().includes("Change plan"));
+  assert.equal(card("business").getAttribute("data-current"), "true");
+  await click("Downgrade", card("pro"));
+  assert.deepEqual(state.planChanges, ["business"]);
+  await click("Downgrade", card("free"));
+  assert.deepEqual(state.portals, [["w1", 7]]);
+});
+
+test("an admin of a paid workspace changes the plan on Business but leaves billing to the owner", async (t) => {
+  const { state, card, buttons, click, text } = await render(t, {
+    workspace: { ...PRO, role: "admin" },
+  });
+
+  assert.ok(buttons(card("business")).includes("Upgrade to Business"));
   assert.ok(!buttons().includes("Manage billing"));
-  // Until the summary answers, the members and the date say what the bill counts.
+  assert.ok(!buttons(card("free")).includes("Downgrade"));
   assert.match(text(), /6 members · renews Jan 5, 2027/);
+
+  await click("Upgrade to Business", card("business"));
+  assert.deepEqual(state.planChanges, ["pro"]);
 });
 
 test("an admin of a paid workspace reads the bill, as the owner does", async (t) => {
@@ -312,30 +347,34 @@ test("a member of a paid workspace never asks for the bill", async (t) => {
 });
 
 test("a member of a paid workspace reads the plan and who manages it", async (t) => {
-  const { buttons, text } = await render(t, {
+  const { card, buttons, text } = await render(t, {
     workspace: { ...PRO, plan: "business", role: "member" },
   });
 
+  assert.equal(card("business").getAttribute("data-current"), "true");
   assert.match(text(), /Everyone in Acme has Business\./);
   assert.match(text(), /Maya Rao manages Acme's billing\./);
   assert.deepEqual(
-    buttons().filter((label) => ["Change plan", "Manage billing", "Upgrade"].includes(label)),
+    buttons().filter((label) =>
+      ["Manage billing", "Upgrade to Pro", "Upgrade to Business", "Downgrade"].includes(label)
+    ),
     []
   );
 });
 
 test("a failed payment keeps the plan and offers the owner Update payment", async (t) => {
-  const { state, click, text } = await render(t, {
+  const { state, card, click, text } = await render(t, {
     workspace: { ...PRO, status: "past_due" },
   });
 
+  assert.match(card("pro").textContent, /Past due/);
   assert.match(text(), /Payment failed/);
   assert.match(text(), /Update the payment to keep Pro for everyone in Acme\./);
   await click("Update payment");
   assert.deepEqual(state.portals, [["w1", 7]]);
 });
 
-test("a personal Pro on the user's own workspace is billed to them, managed as today", async (t) => {
+test("a personal Pro on the user's own workspace is billed to them and supports downgrading", async (t) => {
   const own = { ...FREE, is_default: true, member_count: 1 };
   const stripe = await render(t, {
     workspace: own,
@@ -347,15 +386,16 @@ test("a personal Pro on the user's own workspace is billed to them, managed as t
       workspaceScope: { workspaceId: "w1", plan: "pro", source: "personal" },
     },
   });
-  assert.match(stripe.text(), /ProUnlimited cloud dictation/);
+  assert.equal(stripe.card("pro").getAttribute("data-current"), "true");
   assert.match(stripe.text(), /Billed to you/);
   assert.doesNotMatch(stripe.text(), /Everyone in/);
-  await stripe.click("Manage billing");
-  assert.equal(stripe.state.personalPortals, 1);
+  await stripe.click("Manage billing", stripe.card("pro"));
+  await stripe.click("Downgrade", stripe.card("free"));
+  assert.equal(stripe.state.personalPortals, 2);
 });
 
-test("a trial with no card shows its days left and the plans to keep it, never the portal", async (t) => {
-  const { state, buttons, click, text } = await render(t, {
+test("a trial with no card shows its days left on Pro and offers checkout, never the portal", async (t) => {
+  const { state, card, buttons, click, text } = await render(t, {
     workspace: { ...FREE, is_default: true, member_count: 1 },
     usage: {
       ...USAGE,
@@ -368,18 +408,17 @@ test("a trial with no card shows its days left and the plans to keep it, never t
     },
   });
 
-  assert.match(text(), /ProUnlimited cloud dictation/);
-  assert.match(text(), /Trial · 5 days left/);
+  assert.equal(card("pro").getAttribute("data-current"), "true");
+  assert.match(card("pro").textContent, /Trial · 5 days left/);
   assert.doesNotMatch(text(), /Billed to you/);
   assert.ok(!buttons().includes("Manage billing"));
-  assert.match(text(), /For Acme: \$6\.67 a month/);
-  await click("Upgrade");
-  assert.deepEqual(state.upgrades, ["plansBilling"]);
+  await click("Upgrade to Pro", card("pro"));
+  assert.deepEqual(state.checkouts, [["w1", "annual", { tier: "pro", billing: "members" }]]);
   assert.equal(state.personalPortals, 0);
 });
 
 test("a store Pro is managed in the store, never the portal", async (t) => {
-  const { state, click, text } = await render(t, {
+  const { state, card, click, text } = await render(t, {
     workspace: { ...FREE, is_default: true },
     usage: {
       ...USAGE,
@@ -391,7 +430,7 @@ test("a store Pro is managed in the store, never the portal", async (t) => {
   });
 
   assert.match(text(), /Billed to you through the App Store/);
-  await click("Manage in App Store");
+  await click("Manage in App Store", card("pro"));
   assert.equal(state.opened.length, 1);
   assert.deepEqual(state.portals, []);
 });
@@ -409,9 +448,9 @@ test("the user's own workspace waits for its own usage, since it may carry a per
 });
 
 test("another workspace shows its own plan while only the meters wait", async (t) => {
-  const { text } = await render(t, { workspace: FREE, usage: ELSEWHERE });
-  assert.match(text(), /FreeLocal dictation, free forever/);
-  assert.doesNotMatch(text(), /words/);
+  const { card, text } = await render(t, { workspace: FREE, usage: ELSEWHERE });
+  assert.equal(card("free").getAttribute("data-current"), "true");
+  assert.doesNotMatch(text(), /1,240 \/ 2,000 words/);
 });
 
 test("usage that settled for another workspace says the plan is unavailable, with Retry", async (t) => {

@@ -155,14 +155,15 @@ import { settingsWorkspace } from "../lib/workspaceSwitcher";
 import { showsCreatorLink, type PersonalAction } from "../lib/personalPlanState";
 import { PersonalPlanView } from "./settings/billing/PersonalPlanView";
 import { formatBillingDate } from "./settings/billing/billingFormat";
-import { PlansGrid, type ProCardAction } from "./settings/billing/PlansGrid";
+import { PlansGrid } from "./settings/billing/PlansGrid";
 import {
   billingIntervalChoice,
   personalBusyAction,
-  personalProCardKind,
+  personalPlanGridCards,
   runBusinessTileAction,
   runEnterpriseTileAction,
   runPersonalAction,
+  type BillingIntervalChoice,
   type PersonalPlanHandlers,
 } from "./settings/billing/personalGridHandlers";
 import { PlansBillingPicker } from "./settings/billing/PlansBillingPicker";
@@ -1603,25 +1604,28 @@ export default function SettingsPage({
     }
   }, [switchPreview, usage, toast, t]);
 
-  const subscribePro = useCallback(async () => {
-    if (!usage) return;
-    setProCheckoutOpening(true);
-    try {
-      const result = await usage.openCheckout({
-        plan: billingIntervalChoice(yearlyBilling),
-        tier: "pro",
-      });
-      if (!result.success) {
-        toast({
-          title: t("settingsPage.account.checkout.couldNotOpenTitle"),
-          description: t(checkoutErrorDescriptionKey(result.code)),
-          variant: "destructive",
+  const subscribePro = useCallback(
+    async (interval?: BillingIntervalChoice) => {
+      if (!usage) return;
+      setProCheckoutOpening(true);
+      try {
+        const result = await usage.openCheckout({
+          plan: interval ?? billingIntervalChoice(yearlyBilling),
+          tier: "pro",
         });
+        if (!result.success) {
+          toast({
+            title: t("settingsPage.account.checkout.couldNotOpenTitle"),
+            description: t(checkoutErrorDescriptionKey(result.code)),
+            variant: "destructive",
+          });
+        }
+      } finally {
+        setProCheckoutOpening(false);
       }
-    } finally {
-      setProCheckoutOpening(false);
-    }
-  }, [usage, yearlyBilling, toast, t]);
+    },
+    [usage, yearlyBilling, toast, t]
+  );
 
   // One plan per workspace: the active workspace's plan, in place of the Personal view and picker.
   const planView = isSignedIn
@@ -1672,21 +1676,20 @@ export default function SettingsPage({
     isOpeningBilling,
     portalAction,
   });
-  const proCardKind = personalProCardKind({
+  const personalGrid = personalPlanGridCards({
     signedIn: Boolean(isSignedIn),
     state: personalState,
     usage: usage ?? null,
+    businessTile,
+    busyAction,
+    proCheckoutOpening,
+    previewLoading,
+    t,
+    formatDate: formatPersonalBillingDate,
+    onPersonalAction: handlePersonalAction,
+    onSubscribePro: (interval) => void subscribePro(interval),
+    onDowngradePro: (interval) => void handleSwitchPlan(interval, "pro"),
   });
-  const proCardAction: ProCardAction =
-    proCardKind === "subscribe"
-      ? { kind: "subscribe", busy: proCheckoutOpening, onClick: () => void subscribePro() }
-      : proCardKind === "downgrade"
-        ? {
-            kind: "downgrade",
-            busy: previewLoading || Boolean(usage?.checkoutLoading),
-            onClick: () => void handleSwitchPlan(billingIntervalChoice(yearlyBilling), "pro"),
-          }
-        : { kind: proCardKind };
 
   const deletionGeneration = useRef<number | null>(null);
   const handleDeleteAccount = useCallback(() => {
@@ -1978,10 +1981,13 @@ export default function SettingsPage({
                         <PlansGrid
                           isSignedIn={isSignedIn}
                           onSignIn={requestSignIn}
+                          currentTier={personalGrid.currentTier}
+                          currentBadge={personalGrid.currentBadge}
+                          free={personalGrid.free}
                           yearly={yearlyBilling}
                           onYearlyChange={setYearlyBilling}
-                          pro={proCardAction}
-                          business={businessTile}
+                          pro={personalGrid.pro}
+                          business={personalGrid.business}
                           businessDowngrade={businessAction}
                           onBusinessAction={(action) =>
                             runBusinessTileAction(action, personalHandlers)
@@ -1995,7 +2001,7 @@ export default function SettingsPage({
                             runEnterpriseTileAction(action, personalHandlers)
                           }
                           onRefreshEntitlement={usage?.refetch}
-                          columns={isCompact ? 2 : 3}
+                          columns={isCompact ? 2 : 4}
                         />
                       }
                     />

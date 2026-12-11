@@ -376,15 +376,28 @@
         },
         "cloud": {
           "title": "OpenWhispr Cloud",
-          "description": "每週獲得 2,000 個免費字數。你的設定會在各裝置間保持同步。",
+          "description": "我們最快、最準確的語音轉寫體驗。",
           "continue": "免費繼續",
-          "signIn": "登入以使用雲端",
+          "signIn": "免費登入",
           "features": {
-            "fast": "最快，無需設定",
-            "privacy": "Privacy-focused processing",
-            "sync": "設定在各裝置間同步",
-            "features": "為筆記與動作提供的 AI 功能"
-          }
+            "fast": "即刻可用，無需佔用磁碟空間",
+            "privacy": "預設私密 · SOC 2、HIPAA 與 ISO 27001",
+            "sync": "跨裝置同步你的筆記與轉寫內容",
+            "assistant": "進階語音助理與螢幕感知聽寫",
+            "screenAware": "辨識螢幕人名與上下文的智慧聽寫"
+          },
+          "pros": {
+            "accuracyLanguage": "{{language}}辨識準確率最高提升 50%",
+            "accuracyMultilingual": "所選語言辨識準確率最高提升 50%",
+            "accuracyEnglish": "人名與口音辨識錯誤減少多達一半",
+            "accuracyUnset": "支援 100+ 種語言，準確率最高提升 50%"
+          },
+          "freePlan": {
+            "heading": "免費版包含",
+            "dictation": "每週 2,000 字雲端聽寫額度",
+            "meetings": "每月 5 小時會議記錄"
+          },
+          "noCardRequired": "無需綁定信用卡"
         },
         "byok": {
           "title": "自備金鑰",
@@ -392,14 +405,24 @@
         },
         "local": {
           "title": "在你的裝置上",
-          "description": "私密的離線逐字稿。至少需要 {{minimumSpace}} GB 可用空間。",
-          "badge": "免費",
+          "description": "私密、免費的離線語音轉寫。",
+          "badge": "離線",
           "download": "下載模型",
           "features": {
-            "device": "在你的裝置上執行",
-            "offline": "設定完成後可離線使用",
-            "setup": "為這台電腦量身設定",
-            "free": "永久免費使用"
+            "device": "音訊 100% 留在本機電腦，完全私密",
+            "offline": "設定完成後隨時隨地離線可用",
+            "free": "業界領先的本機模型，100% 免費",
+            "flagshipModels": "包含 OpenWhispr Ribbon 1、Cohere Transcribe 2 等"
+          },
+          "tradeoffs": {
+            "space": "至少需要 {{minimumSpace}} GB 磁碟空間",
+            "accuracyLanguage": "{{language}}準確率最多低 50%",
+            "accuracyMultilingual": "多語言準確率最多低 50%",
+            "accuracyEnglish": "人名、口音和專業詞彙錯誤較多",
+            "accuracyUnset": "非英語準確率最多低 50%",
+            "battery": "聽寫時會輕微增加電池耗電",
+            "assistant": "基礎語音助理，不支援螢幕感知聽寫",
+            "screenAware": "不支援螢幕感知聽寫"
           }
         },
         "showMore": "顯示更多選項",
@@ -470,8 +493,8 @@
       },
       "localSetup": {
         "title": "我們推薦以下設定",
-        "subtitle": "根據你的 {{computer}} 和 {{language}} 挑選。這些模型在這台裝置上執行。",
-        "subtitleOrganizationText": "根據你的 {{computer}} 和 {{language}} 挑選。聽寫在這台裝置上執行；聊天和 AI 筆記使用你的組織選擇的服務。",
+        "subtitle": "根據你的裝置配置與語言偏好，我們推薦以下模型以獲得最佳速度與準確率。",
+        "subtitleOrganizationText": "根據你的裝置配置與語言偏好推薦。聽寫在本機執行，聊天與筆記使用你所在組織的服務。",
         "computer": {
           "chip": "晶片",
           "processor": "處理器",
@@ -519,7 +542,8 @@
           "download": "下載模型",
           "downloading": "正在下載",
           "proceed": "繼續",
-          "noSpace": "可用空間不足"
+          "noSpace": "可用空間不足",
+          "useCloud": "改用 OpenWhispr Cloud"
         },
         "retry": "重試",
         "retryRow": "重試{{row}}",
@@ -1825,7 +1849,8 @@
           "annualEquivalent": "$20",
           "cta": "聯繫銷售",
           "upgradeCta": "升級至 Enterprise",
-          "askOwner": "請 {{name}} 升級您的工作區。"
+          "askOwner": "請 {{name}} 升級您的工作區。",
+          "startingPrice": "$24 起"
         },
         "yourWorkspacePlan": "你的工作區方案",
         "manage": "管理",
@@ -1846,6 +1871,10 @@
           "yr": "年",
           "cancel": "取消",
           "confirm": "確認"
+        },
+        "planAnnualToggle": "{{plan}} 年繳計費",
+        "free": {
+          "price": "$0"
         }
       },
       "user": "使用者",
@@ -3265,7 +3294,8 @@
             "connectors": "Gmail、Slack、Linear 和 GitHub 連接器",
             "apiMcp": "個人 API、MCP 和遠端 CLI",
             "emailSupport": "電子郵件支援"
-          }
+          },
+          "callout": "∞ 無限雲端語音聽寫"
         },
         "business": {
           "includes": "包含 Pro 全部功能，另加",
@@ -3275,27 +3305,48 @@
             "workspaceApi": "工作區 API 存取",
             "sharedDictionary": "共用字典和片段",
             "groupsPolicies": "群組和工作區政策",
-            "hipaaBaa": "為你的工作區簽署 BAA，符合 HIPAA",
+            "hipaaBaa": "符合 HIPAA 並提供簽署的 BAA",
             "prioritySupport": "優先支援"
-          }
+          },
+          "callout": "∞ 無限雲端會議轉寫"
         },
         "enterprise": {
           "includes": "包含 Business 全部功能，另加",
           "features": {
             "ssoScim": "SSO 和 SCIM 佈建",
             "auditMdm": "稽核記錄和受管部署（MDM）",
-            "orgHipaa": "全組織簽署 BAA，符合 HIPAA",
+            "orgHipaa": "SOC 2 Type II、HIPAA 與 ISO 27001",
             "adminControls": "共用和 API 存取的管理控制",
             "modelControls": "模型控制，包括僅限本機",
             "hostedModels": "託管於 Azure、Bedrock 或 Vertex 的模型",
             "retention": "全組織資料保留和自動刪除",
             "analyticsSupport": "使用分析和專屬支援",
             "freeAdminSeats": "IT 管理員免費席位"
-          }
+          },
+          "subline": "按年計費 · 支援階梯折扣",
+          "callout": "企業級安全與管理控制"
         },
         "pricePerMember": "{{price}} / 成員 / 月",
         "pricePerMemberYearly": "{{price}} / 成員 / 月，按年計費",
-        "forWorkspace": "{{workspace}}：每月 {{amount}}"
+        "forWorkspace": "{{workspace}}：每月 {{amount}}",
+        "currentPlanBadge": "目前方案",
+        "perMonthUnit": "/ 月",
+        "perSeatUnit": "/ 席 / 月",
+        "perMemberUnit": "/ 人 / 月",
+        "savingWithAnnual": "年繳現省 17%",
+        "billedMonthly": "按月計費",
+        "free": {
+          "subline": "永久免費 · 無需綁卡",
+          "includes": "免費包含",
+          "features": {
+            "localDictation": "電腦端無限量本機語音聽寫",
+            "cloudWords": "每週 2,000 字雲端語音聽寫",
+            "meetingHours": "每月 5 小時雲端會議轉寫",
+            "syncAndAi": "跨裝置同步、AI 對話與語音助理",
+            "byokDictionary": "自訂詞典與自有 API 金鑰"
+          },
+          "callout": "本機聽寫，永久免費"
+        }
       },
       "personal": {
         "blocks": {
@@ -3537,12 +3588,6 @@
         }
       },
       "workspacePlan": {
-        "tags": {
-          "free": "本機聽寫，永久免費",
-          "pro": "無限雲端聽寫",
-          "business": "無限會議轉錄",
-          "enterprise": "SSO 與管理控制"
-        },
         "everyone": "{{workspace}} 中的每個人都享有 {{plan}}。",
         "everyoneJustYou": "{{workspace}} 中的每個人都享有 {{plan}}。目前只有你一人。",
         "yourPlan": {
