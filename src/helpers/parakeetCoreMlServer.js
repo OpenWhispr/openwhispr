@@ -358,9 +358,9 @@ class ParakeetCoreMlServer {
   _startHealthCheck() {
     this._clearHealthCheck();
     this.healthCheckInterval = setInterval(async () => {
-      if (!this.ready || !this.process) return;
+      if (!this.ready || !this.process || this.activeTranscriptions.size > 0) return;
       const ok = await this._checkHealth();
-      if (!ok) {
+      if (!ok && this.activeTranscriptions.size === 0) {
         debugLogger.warn("parakeet-coreml health check failed; marking not ready");
         this.ready = false;
       }
@@ -410,6 +410,7 @@ class ParakeetCoreMlServer {
           path: `/transcribe${query}`,
           method: "POST",
           timeout: timeoutMs,
+          agent: false,
           headers: {
             "Content-Type": "application/octet-stream",
             "Content-Length": pcmBuffer.length,

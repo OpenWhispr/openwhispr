@@ -204,7 +204,7 @@ class ParakeetServerManager {
     return getRequiredModelFiles(modelName).every((file) => fileExists(path.join(modelDir, file)));
   }
 
-  async _ensureWav(audioBuffer) {
+  async _ensureWav(audioBuffer, { signal } = {}) {
     if (isPcm16Mono16kWav(audioBuffer)) return audioBuffer;
     const format = parseWavFormat(audioBuffer);
     if (format) debugLogger.debug("WAV input needs normalization", { format });
@@ -217,7 +217,7 @@ class ParakeetServerManager {
     }
 
     debugLogger.debug("Converting audio to WAV", { inputSize: audioBuffer.length });
-    return convertBufferToWav(audioBuffer);
+    return convertBufferToWav(audioBuffer, { signal });
   }
 
   async transcribe(audioBuffer, options = {}) {
@@ -238,7 +238,7 @@ class ParakeetServerManager {
 
   async _policyAllowedTranscribe(audioBuffer, options = {}) {
     // Aborting stops scheduling further segments — the in-flight one finishes server-side.
-    const { modelName = "parakeet-tdt-0.6b-v3", language, signal } = options;
+    const { modelName = "parakeet-tdt-0.6b-v3", language, signal, onProgress } = options;
     const throwIfAborted = () => {
       if (signal?.aborted) throw createAbortError("Parakeet transcription cancelled");
     };
@@ -266,7 +266,7 @@ class ParakeetServerManager {
         : this.wsServer;
     const releaseTranscription = activeServer.reserveTranscription();
     try {
-      const wavBuffer = await this._ensureWav(audioBuffer);
+      const wavBuffer = await this._ensureWav(audioBuffer, { signal });
       throwIfAborted();
       const runtime = getModelRuntime(modelName);
       if (useCohereOnnx) {
@@ -340,10 +340,16 @@ class ParakeetServerManager {
         shortestSegmentSeconds: shortestSegmentBytes / BYTES_PER_SAMPLE / SAMPLE_RATE,
       });
 
+      let completedSegments = 0;
+      onProgress?.({ chunksCompleted: 0, chunksTotal: segments.length });
+
       const decodeSegment = async (segment, segmentIndex) => {
         throwIfAborted();
         const first = await activeServer.transcribe(segment, SAMPLE_RATE, transcribeOpts);
-        if (first.text || computeFloat32RMS(segment) < SILENCE_RMS_THRESHOLD) return first;
+        if (first.text || computeFloat32RMS(segment) < SILENCE_RMS_THRESHOLD) {
+          onProgress?.({ chunksCompleted: ++completedSegments, chunksTotal: segments.length });
+          return first;
+        }
         throwIfAborted();
         // An empty decode of audible audio silently amputates the transcript
         // (#1435: dictation openings dropped); retry once before conceding.
@@ -357,6 +363,7 @@ class ParakeetServerManager {
             segmentIndex,
           });
         }
+        onProgress?.({ chunksCompleted: ++completedSegments, chunksTotal: segments.length });
         // Only the retry's truncation counts; the discarded attempt's dies with it.
         return {
           ...retry,

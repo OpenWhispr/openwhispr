@@ -31,6 +31,16 @@ const MOCKS = {
     export const getSettings = useSettingsStore.getState;
     export const selectPolicyEffectiveSettings = (settings) => settings;
     export const selectIsCloudCleanupMode = () => false;
+    export const selectIsCloudNoteFormattingMode = () => false;
+    export const selectResolvedNoteFormatting = () => ({
+      provider: "",
+      model: "",
+      mode: "local",
+      cloudMode: "",
+      cloudBaseUrl: "",
+      remoteUrl: "",
+      customApiKey: "",
+    });
     export const selectResolvedUploadTranscription = (settings) => ({
       useLocalWhisper: false,
       cloudTranscriptionMode: "openwhispr",
