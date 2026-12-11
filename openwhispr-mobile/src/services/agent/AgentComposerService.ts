@@ -50,6 +50,7 @@ const REGENERATE_INSTRUCTION = 'Write a different version of the same request.';
 export interface AgentSession {
   inferenceRoute?: InferenceSelection;
   sessionId: string;
+  selectedText?: string;
   messages: AgentMessage[];
   versions: string[];
   /** Unix ms of the last completed generation. Used for TTL pruning. */
@@ -70,6 +71,7 @@ export interface AgentSession {
 export interface PersistedAgentSession {
   inferenceRoute?: InferenceSelection;
   sessionId: string;
+  selectedText?: string;
   messages: AgentMessage[];
   versions: string[];
   lastActivityAtMs: number;
@@ -117,6 +119,7 @@ function toPersisted(session: AgentSession): PersistedAgentSession {
   return {
     sessionId: session.sessionId,
     inferenceRoute: session.inferenceRoute,
+    ...(session.selectedText !== undefined && { selectedText: session.selectedText }),
     messages: session.messages,
     versions: session.versions,
     lastActivityAtMs: session.lastActivityAtMs,
@@ -178,10 +181,16 @@ function getSession(sessionId: string): AgentSession | null {
   return session;
 }
 
-function createSession(sessionId: string, inferenceRoute: InferenceSelection): AgentSession {
+function createSession(
+  sessionId: string,
+  inferenceRoute: InferenceSelection,
+  selectedText?: string,
+): AgentSession {
+  const trimmedSelected = selectedText?.trim();
   const session: AgentSession = {
     sessionId,
     inferenceRoute: { ...inferenceRoute },
+    ...(trimmedSelected ? { selectedText: trimmedSelected } : {}),
     messages: [],
     versions: [],
     lastActivityAtMs: Date.now(),
@@ -374,7 +383,7 @@ export async function generateForJob(
     }
     // compose always gets a fresh session (idempotent: overwrite any stale one).
     sessions.get(sessionId)?.inFlightController?.abort();
-    session = createSession(sessionId, agentRoute);
+    session = createSession(sessionId, agentRoute, selectedText);
   } else {
     const existing = getSession(sessionId);
     if (!existing) {
@@ -394,7 +403,7 @@ export async function generateForJob(
     ...resolveDictionary(),
     contextBefore,
     contextAfter,
-    selectedText,
+    selectedText: selectedText ?? session.selectedText,
     language: resolveLanguage(),
   });
 
@@ -451,6 +460,7 @@ export async function handleAgentAction(
   const systemPrompt = buildComposerSystemPrompt({
     tone: undefined,
     ...resolveDictionary(),
+    selectedText: session.selectedText,
     language: resolveLanguage(),
   });
 

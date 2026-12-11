@@ -180,6 +180,7 @@ final class DirectDictation {
   private struct AssistantSession {
     let sessionId: String
     let owner: AssistantOwner
+    var selectedText: String? = nil
     var messages: [DirectAssistantMessage]
     var versions: [String]
     var lastActivityAtMs: Int64
@@ -1358,10 +1359,13 @@ final class DirectDictation {
       config: config, jobId: deps.makeJobId(), tone: "default", cookie: cookie, translationTarget: nil,
       translationLabel: nil, isAssistantInstruction: true
     )
-    // As the app: another version is asked for without the tone or the field.
+    // As the app: another version keeps any rewrite target without the tone or cursor context.
     generate(
       session: session, userMessage: .user(DirectAssistantRequests.regenerateInstruction),
-      systemPrompt: DirectAssistantRequests.systemPrompt(assistant, tone: nil, field: .empty), context: context
+      systemPrompt: DirectAssistantRequests.systemPrompt(
+        assistant, tone: nil, field: DirectAssistantField(selectedText: session.selectedText)
+      ),
+      context: context
     )
     if case let .failed(failure) = state { return failure }
     return nil
@@ -1406,16 +1410,18 @@ final class DirectDictation {
         state = .failed(.sessionExpired)
         return
       }
-      // As the app: a change keeps the tone and drops the field, which the first request carried.
+      // As the app: a change keeps the tone and any rewrite target while dropping cursor context.
       generate(
         session: session, userMessage: .user(DirectAssistantRequests.followUpInstruction(instruction)),
-        systemPrompt: DirectAssistantRequests.systemPrompt(assistant, tone: context.tone, field: .empty),
+        systemPrompt: DirectAssistantRequests.systemPrompt(
+          assistant, tone: context.tone, field: DirectAssistantField(selectedText: session.selectedText)
+        ),
         context: context
       )
       return
     }
     let session = AssistantSession(
-      sessionId: deps.makeJobId(), owner: owner, messages: [], versions: [],
+      sessionId: deps.makeJobId(), owner: owner, selectedText: take.field.selectedText, messages: [], versions: [],
       lastActivityAtMs: deps.store.now()
     )
     generate(

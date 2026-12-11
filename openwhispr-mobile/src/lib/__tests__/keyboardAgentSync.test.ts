@@ -496,7 +496,18 @@ describe('writeKeyboardAgentResult', () => {
     expect(stored.activeIndex).toBeLessThanOrEqual(stored.versions.length - 1);
   });
 
-  it('trims oversized version strings', () => {
+  it('trims oversized version strings while preserving multi-paragraph rewrites up to 6,000 chars', () => {
+    const multiParagraph = 'Paragraph one.\n\n'.repeat(300); // 4,800 chars
+    writeKeyboardAgentResult({
+      sessionId: 's',
+      jobId: 'j',
+      versions: [multiParagraph],
+      activeIndex: 0,
+    });
+    expect((JSON.parse(store.keyboard_agent_result) as KeyboardAgentResult).versions[0]).toBe(
+      multiParagraph,
+    );
+
     const longVersion = 'x'.repeat(10_000);
     writeKeyboardAgentResult({
       sessionId: 's',
@@ -506,7 +517,7 @@ describe('writeKeyboardAgentResult', () => {
     });
 
     const stored = JSON.parse(store.keyboard_agent_result) as KeyboardAgentResult;
-    expect(stored.versions[0].length).toBeLessThan(10_000);
+    expect(stored.versions[0].length).toBe(6_000);
   });
 
   it('round-trips through JSON correctly', () => {
@@ -526,9 +537,9 @@ describe('writeKeyboardAgentResult', () => {
   });
 
   it('safety-trim loop keeps activeIndex in bounds', () => {
-    // Create a payload that exceeds MAX_PAYLOAD_CHARS (8000) so the trim loop fires.
-    // Five versions each ~2000 chars → total payload ~10 KB → triggers trim.
-    const bigVersion = 'y'.repeat(1_900);
+    // Create a payload that exceeds MAX_PAYLOAD_CHARS (18000) so the trim loop fires.
+    // Five versions each ~4500 chars → total payload ~22.5 KB → triggers trim.
+    const bigVersion = 'y'.repeat(4_500);
     writeKeyboardAgentResult({
       sessionId: 's',
       jobId: 'j',
