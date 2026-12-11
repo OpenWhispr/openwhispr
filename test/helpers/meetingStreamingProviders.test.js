@@ -292,13 +292,13 @@ test("elevenlabs-realtime resolves to the ElevenLabs client and Note Recording o
   const dictation = getDictationTranscriptionProviders().find((p) => p.id === "elevenlabs");
   assert.deepEqual(
     dictation?.models.map((m) => m.id),
-    ["scribe_v3", "scribe_v2"],
-    "the realtime model has nothing to run outside Note Recording"
+    ["scribe_v3", "scribe_v3_live", "scribe_v2"]
   );
   const upload = getUploadTranscriptionProviders().find((p) => p.id === "elevenlabs");
   assert.deepEqual(
     upload?.models.map((m) => m.id),
-    ["scribe_v3", "scribe_v2"]
+    ["scribe_v3", "scribe_v2"],
+    "the realtime model has no batch upload endpoint"
   );
 
   // The saved key is the socket's credential, so a key save makes a new connection.

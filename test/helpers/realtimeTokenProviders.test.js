@@ -557,7 +557,7 @@ test("elevenlabs uses the saved key for both streams and fails without one", asy
   );
 });
 
-test("ElevenLabs credentials are read only for a meeting", async () => {
+test("ElevenLabs credentials are read only for BYOK dictation or a meeting", async () => {
   const { fetchRealtimeTokenForProvider } = await load();
   let reads = 0;
   const credentials = deps({
@@ -568,13 +568,26 @@ test("ElevenLabs credentials are read only for a meeting", async () => {
       },
     },
   });
-  for (const purpose of ["dictation", "upload", undefined]) {
+  for (const options of [
+    { mode: "openwhispr", purpose: "dictation" },
+    { mode: "byok", purpose: "upload" },
+    { mode: "byok", purpose: undefined },
+  ]) {
     await assert.rejects(
-      fetchRealtimeTokenForProvider("elevenlabs-realtime", credentials, { mode: "byok", purpose }),
-      /meeting/i
+      fetchRealtimeTokenForProvider("elevenlabs-realtime", credentials, options),
+      /BYOK dictation or meeting/i
     );
   }
   assert.equal(reads, 0);
+
+  assert.equal(
+    await fetchRealtimeTokenForProvider("elevenlabs-realtime", credentials, {
+      mode: "byok",
+      purpose: "dictation",
+    }),
+    "test-key"
+  );
+  assert.equal(reads, 1);
 });
 
 test("gemini meeting mint sends gatewayVersion:1 + streams + meetingSessionId and unpacks dual gateway tokens", async () => {

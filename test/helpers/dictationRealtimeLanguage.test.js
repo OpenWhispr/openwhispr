@@ -99,6 +99,20 @@ Module._load = function loadWithMocks(request, parent, isMain) {
       return { transcribeWithSarvam: async () => ({ text: "batch transcript" }) };
     }
     if (request === "./openaiRealtimeStreaming") return FakeRealtimeStreaming;
+    if (request === "./elevenLabsStreaming") {
+      return class FakeElevenLabsStreaming extends FakeRealtimeStreaming {
+        async connect(options) {
+          this.model = options.model || "scribe_v3_live";
+          return super.connect(options);
+        }
+        async disconnect({ commit = true } = {}) {
+          this.isConnected = false;
+          calls.disconnects.push({ id: this.id, commit });
+          this.lastFinalStatus = commit ? "completed" : "aborted";
+          return { text: "" };
+        }
+      };
+    }
     if (request === "./realtimeTokenProviders") {
       return {
         ...originalLoad.call(this, request, parent, isMain),
@@ -764,4 +778,43 @@ test("cancelling a Sarvam reservation leaves the previous provider's idle socket
   assert.deepEqual(calls.audio, []);
   assert.equal(target._dictationStreaming, idle);
   assert.equal(idle.isConnected, true);
+});
+
+test("elevenlabs-realtime skips warmup socket creation and runs scoped per liveCaptureId", async (t) => {
+  const s = scenario(t);
+  const elevenLabsOpts = (liveCaptureId) => ({
+    provider: "elevenlabs-realtime",
+    mode: "byok",
+    model: "scribe_v3_live",
+    language: "es",
+    keyterms: ["OpenWhispr"],
+    sampleRate: 16000,
+    liveCaptureId,
+  });
+
+  const warmup = await s.invoke("dictation-realtime-warmup", elevenLabsOpts());
+  assert.deepEqual(warmup, { success: true });
+  assert.equal(calls.connects.length, 0, "warmup must not open an idle keepalive socket");
+
+  assert.equal((await s.invoke("dictation-realtime-start", elevenLabsOpts())).success, false);
+  assert.deepEqual(await s.invoke("dictation-realtime-start", elevenLabsOpts("el-1")), {
+    success: true,
+  });
+  assert.equal(calls.connects.length, 1);
+  assert.deepEqual(calls.connects[0].options, {
+    apiKey: "secret",
+    model: "scribe_v3_live",
+    language: "es",
+    keyterms: ["OpenWhispr"],
+    sampleRate: 16000,
+    streamLabel: "mic",
+  });
+  s.sendAudio("el-1");
+  assert.equal(calls.audio.length, 1);
+  assert.deepEqual(await s.invoke("dictation-realtime-stop", "el-1"), {
+    success: true,
+    text: "",
+    model: "scribe_v3_live",
+    finalStatus: "completed",
+  });
 });

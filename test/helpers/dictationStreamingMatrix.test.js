@@ -21,6 +21,7 @@ const RENDERER_STREAMING_PROVIDERS = [
   "assemblyai",
   "openai-realtime",
   "hosted-stt",
+  "elevenlabs-realtime",
   "gemini",
   "sarvam",
   "corti",
@@ -29,7 +30,11 @@ const RENDERER_STREAMING_PROVIDERS = [
 
 // Providers that share the dictation-realtime-* IPC channels and therefore
 // need a fetchRealtimeToken entry under exactly their renderer name.
-const SHARED_CHANNEL_PROVIDERS = ["openai-realtime", "tinfoil-realtime"];
+const SHARED_CHANNEL_PROVIDERS = [
+  "openai-realtime",
+  "elevenlabs-realtime",
+  "tinfoil-realtime",
+];
 
 const SETTINGS_DEFAULTS = {
   cloudTranscriptionProvider: "openai",
@@ -138,6 +143,38 @@ const RESOLUTION_MATRIX = [
         cloudTranscriptionMode: "byok",
         cloudTranscriptionProvider: "gemini",
         cloudTranscriptionModel: "gemini-transcribe-1",
+      }),
+    },
+    "openai-realtime",
+  ],
+  [
+    "elevenlabs Scribe v3 Live in BYOK mode streams over elevenlabs-realtime",
+    {
+      settings: settingsWith({
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "elevenlabs",
+        cloudTranscriptionModel: "scribe_v3_live",
+      }),
+    },
+    "elevenlabs-realtime",
+  ],
+  [
+    "elevenlabs batch Scribe v3 stays off elevenlabs-realtime",
+    {
+      settings: settingsWith({
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "elevenlabs",
+        cloudTranscriptionModel: "scribe_v3",
+      }),
+    },
+    "openai-realtime",
+  ],
+  [
+    "elevenlabs Scribe v3 Live on OpenWhispr Cloud stays on the managed path",
+    {
+      settings: settingsWith({
+        cloudTranscriptionProvider: "elevenlabs",
+        cloudTranscriptionModel: "scribe_v3_live",
       }),
     },
     "openai-realtime",
