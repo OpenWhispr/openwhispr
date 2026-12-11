@@ -468,6 +468,19 @@ test("a note is written at its full path and found there", (t) => {
   assert.equal(frontmatter.folder, "General");
 });
 
+test("a note title with control characters gets a file name every file system takes", (t) => {
+  const basePath = tempMirror(t);
+
+  markdownMirror.writeNote(
+    { id: 52, title: "line\u0001one\ttab\u001f", content: "Body" },
+    placement("Private notes", "Mine")
+  );
+
+  const notePath = path.join(basePath, "Private notes", "Mine", "52-line-one-tab-.md");
+  assert.equal(markdownMirror.getNotePath(52), notePath);
+  assert.ok(fs.existsSync(notePath));
+});
+
 test("moving a note between nested folders leaves one copy", (t) => {
   const basePath = tempMirror(t);
   const note = { id: 51, title: "Moves", content: "Body" };
