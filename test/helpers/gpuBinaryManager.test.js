@@ -247,10 +247,9 @@ test("#3767: pinned GPU packs download directly from github.com release CDN with
     );
     assert.match(
       state.downloads[0].url,
-      new RegExp(
-        `^https://github\\.com/.+/releases/download/.+/${assetName.replace(/\./g, "\\.")}$`
-      )
+      /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\/[^/]+\//
     );
+    assert.ok(state.downloads[0].url.endsWith(`/${assetName}`));
     assert.ok(
       state.downloads[0].opts.expectedSize > 0,
       `${manager.config.name} passes pinned size`
