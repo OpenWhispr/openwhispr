@@ -1,4 +1,3 @@
-import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "./button";
 import { AlertCircle } from "../icons";
@@ -32,53 +31,38 @@ export default function MicPermissionWarning({
   onOpenPrivacySettings,
 }: MicPermissionWarningProps) {
   const { t } = useTranslation();
-  const config = useMemo(() => {
-    const platformConfig: Record<
-      Platform,
-      { message: string; soundLabel: string; privacyLabel: string; showPrivacyButton: boolean }
-    > = {
-      darwin: {
-        message: t("hooks.permissions.warning.messages.macos"),
-        soundLabel: t("hooks.permissions.warning.soundLabel"),
-        privacyLabel: t("hooks.permissions.warning.privacyLabel"),
-        showPrivacyButton: true,
-      },
-      win32: {
-        message: t("hooks.permissions.warning.messages.windows"),
-        soundLabel: t("hooks.permissions.warning.soundLabel"),
-        privacyLabel: t("hooks.permissions.warning.privacyLabel"),
-        showPrivacyButton: true,
-      },
-      linux: {
-        message: t("hooks.permissions.warning.messages.linux"),
-        soundLabel: t("hooks.permissions.warning.soundLabel"),
-        privacyLabel: "",
-        showPrivacyButton: false,
-      },
-    };
-    return platformConfig[getPlatform()];
-  }, [t]);
+  const platform = getPlatform();
+  const config = {
+    message: t(
+      {
+        darwin: "hooks.permissions.warning.messages.macos",
+        win32: "hooks.permissions.warning.messages.windows",
+        linux: "hooks.permissions.warning.messages.linux",
+      }[platform]
+    ),
+    soundLabel: t("hooks.permissions.warning.soundLabel"),
+    privacyLabel: t("hooks.permissions.warning.privacyLabel"),
+    showPrivacyButton: platform !== "linux",
+  };
 
   return (
     <div
       className={cn(
         "rounded-md p-2.5 border",
-        "bg-warning/8 border-warning/20 dark:bg-warning/10 dark:border-warning/20"
+        "bg-amber-solid/8 border-amber-solid/20 dark:bg-amber-solid/10"
       )}
     >
       <div className="flex items-center gap-2.5">
-        <div className="w-6 h-6 rounded-md bg-warning/15 flex items-center justify-center shrink-0">
-          <AlertCircle className="w-3.5 h-3.5 text-amber-600 dark:text-warning" />
+        <div className="w-6 h-6 rounded-md bg-amber-solid/15 flex items-center justify-center shrink-0">
+          <AlertCircle className="w-3.5 h-3.5 text-amber" />
         </div>
-        <p className="flex-1 text-xs text-amber-700 dark:text-warning/90 leading-snug">
-          {error || config.message}
-        </p>
+        <p className="flex-1 text-xs text-amber leading-snug">{error || config.message}</p>
         <div className="flex items-center gap-1 shrink-0">
           <Button
             variant="ghost"
             size="sm"
             onClick={onOpenSoundSettings}
-            className="h-6 px-2 text-xs text-amber-700 hover:text-amber-800 hover:bg-amber-100 dark:text-warning dark:hover:text-warning dark:hover:bg-warning/10"
+            className="h-6 px-2 text-xs text-amber hover:bg-amber-surface"
           >
             {config.soundLabel}
           </Button>
@@ -87,7 +71,7 @@ export default function MicPermissionWarning({
               variant="ghost"
               size="sm"
               onClick={onOpenPrivacySettings}
-              className="h-6 px-2 text-xs text-amber-700 hover:text-amber-800 hover:bg-amber-100 dark:text-warning dark:hover:text-warning dark:hover:bg-warning/10"
+              className="h-6 px-2 text-xs text-amber hover:bg-amber-surface"
             >
               {config.privacyLabel}
             </Button>

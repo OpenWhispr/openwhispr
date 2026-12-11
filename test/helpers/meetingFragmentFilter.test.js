@@ -14,9 +14,11 @@ const {
 const {
   fragmentFilterLanguages,
   isWrongScriptFragment,
+  createMeetingHallucinationGuard,
 } = require("../../src/helpers/meetingFragmentFilter");
 const { pickIdentificationForPoint } = require("../../src/helpers/speakerRangeMatch");
 const { localBufferEntry, describeLocalChunk } = require("../../src/helpers/meetingLocalChunk");
+const { isSystemEchoCandidate } = require("../../src/helpers/meetingMicHoldback");
 const { createMeetingUsageMeter } = require("../../src/helpers/meetingUsageMeter");
 
 test("a short fragment in a script the meeting language doesn't use is dropped", () => {
@@ -122,9 +124,12 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
     pickIdentificationForPoint,
     meetingConnectionOptions: { language, spokenLanguages },
     fragmentFilterLanguages,
-    isWrongScriptFragment,
+    _meetingHallucinationGuard: createMeetingHallucinationGuard({
+      languages: fragmentFilterLanguages({ language, spokenLanguages }),
+    }),
     debugLogger: { debug() {} },
     meetingEchoLeakDetector: { isMicProbablyRenderBleed: () => false },
+    isSystemEchoCandidate,
     shouldSuppressMicTranscriptSegment: () => noSuppression,
     shouldSkipDuplicateMicSegment: () => false,
     hasRiskyMicDuplicateProfile: () => false,
@@ -183,10 +188,12 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
     get finals() {
       return accepted.map((segment) => segment.text);
     },
+    guard: context._meetingHallucinationGuard,
     finish,
     finishOnStop(source, text) {
       const streaming = streams[source];
       streaming.audioBytesSent = 1;
+      streaming._audibleThroughBytes = 1;
       streaming.ws = {
         readyState: 1,
         send() {
@@ -285,7 +292,10 @@ test("valid speech finalized during disconnect still reaches the saved note", as
   streaming.finishOnStop("mic", "One last thing.");
   await store.stopRecording();
   assert.equal(store.useMeetingRecordingStore.getState().transcript, "One last thing.");
-  assert.equal(writes.at(-1).patch.transcript, "One last thing.");
+  assert.deepEqual(
+    JSON.parse(writes.at(-1).patch.transcript).map(({ text, source }) => ({ text, source })),
+    [{ text: "One last thing.", source: "mic" }]
+  );
 });
 
 test("a wrong-script final arriving during disconnect is not saved", async (t) => {
@@ -308,16 +318,19 @@ function localHarness({ language, text }) {
       _resolveWhisperVadOptions: () => ({}),
       _getDictionaryTiers: () => [],
       whisperManager: { transcribeLocalWhisper: async () => ({ success: true, text }) },
+      _meetingHallucinationGuard: createMeetingHallucinationGuard({
+        languages: fragmentFilterLanguages({ language }),
+      }),
     },
     meetingConnectionOptions: { language },
     fragmentFilterLanguages,
-    isWrongScriptFragment,
     Buffer,
     describeLocalChunk,
     meetingLocalBuffers: {
       mic: [localBufferEntry(Buffer.alloc(4800), { capturedAt: 0 })],
       system: [localBufferEntry(Buffer.alloc(4800), { capturedAt: 0 })],
     },
+    isSystemEchoCandidate,
     shouldSuppressMicTranscriptSegment: () => ({ suppress: false }),
     shouldSkipDuplicateMicSegment: () => false,
     hasRiskyMicDuplicateProfile: () => false,
@@ -361,4 +374,14 @@ test("a locally transcribed row in an expected script is kept", async () => {
   const run = localHarness({ language: "en", text: "OK." });
   await run.transcribe("system");
   assert.deepEqual(run.finals, ["OK."]);
+});
+
+test("streamed finals without end timestamps are not dropped by local-silence cross-check", () => {
+  const run = streamingHarness({ language: "en" });
+  const now = Date.now();
+  for (let t = now - 2000; t < now + 2000; t += 100) {
+    run.guard.recordAudioActivity("system", t, t + 100, 0.0004, 0.002);
+  }
+  run.finish("system", "Let's finalize the schedule today.");
+  assert.deepEqual(run.finals, ["Let's finalize the schedule today."]);
 });

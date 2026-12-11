@@ -59,6 +59,63 @@ test("the assistant demo stages the request as a mail thread with a voice reply"
     /<textarea[^>]*dir="auto"[^>]*placeholder="Try saying: “Reply and suggest a few times\.”"/
   );
   assert.match(markup, /aria-label="onboarding\.rehaul\.assistantDemo\.email\.reply"/);
+  assert.doesNotMatch(markup, /assistantDemo\.screenContext/);
+});
+
+test("the assistant demo switches to the non-calendar email and offers plain-English Screen Context opt-in", async (t) => {
+  const DemoStep = await loadDemoStep(t);
+  const markup = renderToStaticMarkup(
+    React.createElement(DemoStep, {
+      ...labels,
+      kind: "assistant",
+      emailKey: "followupEmail",
+      firstMessage: "Should we share the full draft or just the highlights?",
+      secondMessage: "Try saying: “Reply to Alex that we should share just the highlights.”",
+      screenContextPrompt: {
+        active: false,
+        needsRelaunch: false,
+        onEnable: async () => {},
+      },
+    })
+  );
+
+  assert.match(markup, /onboarding\.rehaul\.assistantDemo\.followupEmail\.subject/);
+  assert.match(markup, /onboarding\.rehaul\.assistantDemo\.followupEmail\.senderName/);
+  assert.match(markup, /onboarding\.rehaul\.assistantDemo\.screenContext\.title/);
+  assert.match(markup, /onboarding\.rehaul\.assistantDemo\.screenContext\.description/);
+  assert.match(markup, />onboarding\.rehaul\.permissions\.enable<\/button>/);
+});
+
+test("the assistant demo Screen Context callout surfaces macOS restart and confirmed states", async (t) => {
+  const DemoStep = await loadDemoStep(t);
+  const renderCallout = (screenContextPrompt) =>
+    renderToStaticMarkup(
+      React.createElement(DemoStep, {
+        ...labels,
+        kind: "assistant",
+        firstMessage: "Body",
+        secondMessage: "Prompt",
+        screenContextPrompt,
+      })
+    );
+
+  const relaunch = renderCallout({
+    active: false,
+    needsRelaunch: true,
+    onEnable: async () => {},
+    onRestart: () => {},
+  });
+  assert.match(relaunch, /onboarding\.rehaul\.assistantDemo\.screenContext\.relaunchTitle/);
+  assert.match(relaunch, /onboarding\.rehaul\.assistantDemo\.screenContext\.relaunchDescription/);
+  assert.match(relaunch, />onboarding\.permissionGuide\.restart<\/button>/);
+
+  const enabled = renderCallout({
+    active: true,
+    needsRelaunch: false,
+    onEnable: async () => {},
+  });
+  assert.match(enabled, /onboarding\.rehaul\.permissions\.enabled/);
+  assert.doesNotMatch(enabled, />onboarding\.rehaul\.permissions\.enable<\/button>/);
 });
 
 test("the dictation demo keeps its chat bubbles and no mail chrome", async (t) => {

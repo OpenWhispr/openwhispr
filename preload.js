@@ -272,6 +272,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   clearSkillCloudId: (name) => ipcRenderer.invoke("skills-clear-cloud-id", name),
   broadcastSkillsUpdated: () => ipcRenderer.invoke("skills-broadcast-updated"),
   onSkillsChanged: registerListener("skills-changed", (callback) => () => callback()),
+  agentSkillsStatus: (options) => ipcRenderer.invoke("agent-skills-status", options),
+  agentSkillsInstall: (agentId, skillId, options) =>
+    ipcRenderer.invoke("agent-skills-install", agentId, skillId, options),
+  agentSkillsRemove: (agentId, skillId) =>
+    ipcRenderer.invoke("agent-skills-remove", agentId, skillId),
   setAutoLearnEnabled: (enabled) => ipcRenderer.send("auto-learn-changed", enabled),
   onCorrectionsLearned: registerListener(
     "corrections-learned",
@@ -437,6 +442,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
   onNoteUpdated: registerListener("note-updated", (callback) => (_event, note) => callback(note)),
   onNoteDeleted: registerListener("note-deleted", (callback) => (_event, data) => callback(data)),
   onNoteSynced: registerListener("note-synced", (callback) => (_event, note) => callback(note)),
+  onFolderCreated: registerListener(
+    "folder-created",
+    (callback) => (_event, folder) => callback(folder)
+  ),
+  onFolderRenamed: registerListener(
+    "folder-renamed",
+    (callback) => (_event, folder) => callback(folder)
+  ),
   onFolderSynced: registerListener(
     "folder-synced",
     (callback) => (_event, folder) => callback(folder)
@@ -615,6 +628,26 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getSpeakerProfiles: () => ipcRenderer.invoke("get-speaker-profiles"),
   attachSpeakerEmail: (profileId, email) =>
     ipcRenderer.invoke("attach-speaker-email", profileId, email),
+  mergeNoteSpeakers: (
+    noteId,
+    sourceSpeakerId,
+    targetSpeakerId,
+    targetDisplayName,
+    targetProfileId
+  ) =>
+    ipcRenderer.invoke(
+      "merge-note-speakers",
+      noteId,
+      sourceSpeakerId,
+      targetSpeakerId,
+      targetDisplayName,
+      targetProfileId
+    ),
+  deleteSpeakerProfile: (profileId) => ipcRenderer.invoke("delete-speaker-profile", profileId),
+  renameSpeakerProfile: (profileId, displayName, email) =>
+    ipcRenderer.invoke("rename-speaker-profile", profileId, displayName, email),
+  mergeSpeakerProfiles: (targetProfileId, sourceProfileId) =>
+    ipcRenderer.invoke("merge-speaker-profiles", targetProfileId, sourceProfileId),
   saveNoteSpeakerEmbeddings: (noteId, embeddings) =>
     ipcRenderer.invoke("save-note-speaker-embeddings", noteId, embeddings),
 
@@ -922,6 +955,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "auth-token-state-changed",
     (callback) => (_event, state) => callback(state)
   ),
+  onBrowserSignInStatus: registerListener(
+    "auth-browser-sign-in-status",
+    (callback) => (_event, status) => callback(status)
+  ),
 
   // OpenWhispr Cloud API
   cloudHealthCheck: () => ipcRenderer.invoke("cloud-health-check"),
@@ -1072,6 +1109,24 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "meeting-recording-admission-revoked",
     (callback) => (_event, data) => callback(data)
   ),
+  onMeetingParticipantNoticePrompt: registerListener(
+    "meeting-participant-notice-prompt",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onMeetingParticipantNoticeDismiss: registerListener(
+    "meeting-participant-notice-dismiss",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onMeetingParticipantNoticePosted: registerListener(
+    "meeting-participant-notice-posted",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onMeetingParticipantNoticeStatus: registerListener(
+    "meeting-participant-notice-status",
+    (callback) => (_event, data) => callback(data)
+  ),
+  answerMeetingParticipantNotice: (sessionId, action) =>
+    ipcRenderer.send("answer-meeting-participant-notice", { sessionId, action }),
   onMeetingLimitReached: registerListener("meeting-limit-reached", (callback) => () => callback()),
   isMeetingRecordingDisabled: () => ipcRenderer.invoke("is-meeting-recording-disabled"),
   meetingRecordingRefused: (details) => ipcRenderer.invoke("meeting-recording-refused", details),
@@ -1139,6 +1194,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   dictationRealtimeFinalize: (captureId) =>
     ipcRenderer.invoke("dictation-realtime-finalize", captureId),
   dictationRealtimeStop: (captureId) => ipcRenderer.invoke("dictation-realtime-stop", captureId),
+  dictationRealtimeAbort: (captureId) => ipcRenderer.invoke("dictation-realtime-abort", captureId),
   onDictationRealtimePartial: registerListener(
     "dictation-realtime-partial",
     (callback) => (_event, data) => callback(data)
@@ -1269,7 +1325,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   startDictationPreview: (opts) => ipcRenderer.invoke("start-dictation-preview", opts),
   stopDictationPreview: (opts) => ipcRenderer.invoke("stop-dictation-preview", opts),
   dismissDictationPreview: () => ipcRenderer.invoke("dismiss-dictation-preview"),
-  updateDictationPreview: (text) => ipcRenderer.invoke("update-dictation-preview", text),
+  updateDictationPreview: (text, opts) =>
+    ipcRenderer.invoke("update-dictation-preview", text, opts),
   completeDictationPreview: (payload) => ipcRenderer.invoke("complete-dictation-preview", payload),
   hideDictationPreview: () => ipcRenderer.invoke("hide-dictation-preview"),
   sendDictationPreviewAudio: (data) => ipcRenderer.send("dictation-preview-audio", data),

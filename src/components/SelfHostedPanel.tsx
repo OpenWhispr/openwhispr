@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { ORUKEET_MODEL } from "../helpers/dictationStreamingRouting";
+import { HOSTED_STT_MODEL } from "../helpers/dictationStreamingRouting";
 import { selfHostedSttHeaderProblem } from "../helpers/selfHostedSttHeaders.js";
 import { useConnectionAutoCheck } from "../hooks/useConnectionAutoCheck";
 import { useCredentialDraft } from "../hooks/useCredentialDraft";
@@ -67,7 +67,7 @@ export default function SelfHostedPanel({
       Boolean(onModelChange && url.trim() && trimmedModel) &&
       // The app sends this model's server a key this panel has no field for, so a check
       // could only ask without it.
-      trimmedModel !== ORUKEET_MODEL &&
+      trimmedModel !== HOSTED_STT_MODEL &&
       // A header no server takes is shown on its row instead.
       problems.every((problem) => !problem) &&
       // A hidden panel is not ready to ask; a shown one asks again, and the main process
@@ -92,13 +92,13 @@ export default function SelfHostedPanel({
 
   return (
     <div
-      className="border border-border rounded-lg p-3 space-y-2.5"
+      className="border border-default rounded-lg p-3 space-y-2.5"
       onFocus={editing.onFocus}
       onBlur={editing.onBlur}
     >
       <ConnectionCheckAnnouncer announcement={check.announcement} />
       <div className="space-y-1.5">
-        <label className="block text-xs font-medium text-foreground">
+        <label className="block text-xs font-medium text-primary">
           {t("settingsPage.selfHosted.serverUrl")}
         </label>
         <ProviderCheckField
@@ -114,7 +114,7 @@ export default function SelfHostedPanel({
       </div>
       {onModelChange && (
         <div className="space-y-1.5">
-          <label className="block text-xs font-medium text-foreground">{t("common.model")}</label>
+          <label className="block text-xs font-medium text-primary">{t("common.model")}</label>
           <ProviderCheckField
             aria-label={t("common.model")}
             check={check}
@@ -139,12 +139,8 @@ export default function SelfHostedPanel({
       )}
       {onHeadersChange && (
         <div className="space-y-2">
-          <p className="text-xs font-medium text-foreground">
-            {t("settingsPage.selfHosted.headers")}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {t("settingsPage.selfHosted.headersHelp")}
-          </p>
+          <p className="text-xs font-medium text-primary">{t("settingsPage.selfHosted.headers")}</p>
+          <p className="text-xs text-secondary">{t("settingsPage.selfHosted.headersHelp")}</p>
           {rows.map((header, index) => {
             const problem = problems[index];
             return (

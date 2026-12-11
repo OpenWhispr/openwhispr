@@ -215,7 +215,7 @@ export default class FakeAudioManager {
   setVoiceAgentRequested() {}
   setTranslationRequested() {}
   shouldUseStreaming() { return globalThis.__limitGateStreaming === true; }
-  getStreamingProviderName() { return "orukeet"; }
+  getStreamingProviderName() { return "hosted-stt"; }
   isSttConfigStale() { return false; }
   prepareMicCapture() {}
   cancelPreparedMicCapture() {}

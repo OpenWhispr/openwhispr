@@ -260,9 +260,13 @@ async function buildDesktopOAuthCallbackUrl(): Promise<string> {
     window.electronAPI?.getOAuthProtocol?.(),
     window.electronAPI?.beginDesktopOAuthSignIn?.(),
   ]);
+  if (!attempt?.state || !attempt?.codeChallenge) {
+    throw new Error(i18n.t("auth.errors.generic"));
+  }
   const callbackUrl = new URL(DESKTOP_OAUTH_CALLBACK_URL);
   callbackUrl.searchParams.set("protocol", protocol || "openwhispr");
-  if (attempt?.state) callbackUrl.searchParams.set("desktop_state", attempt.state);
+  callbackUrl.searchParams.set("code_challenge", attempt.codeChallenge);
+  callbackUrl.searchParams.set("state", attempt.state);
   return callbackUrl.toString();
 }
 

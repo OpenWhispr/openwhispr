@@ -82,6 +82,13 @@ test("whisper-server srt for silence is no audio, not an engine failure", () => 
   });
 });
 
+test("a JSON body on an srt request keeps its meaning instead of reading as silence", () => {
+  assert.deepEqual(parseSrtResponse('{"text":" Hallo."}'), { text: " Hallo." });
+  assert.deepEqual(parseSrtResponse('\n{"error":"failed to process audio"}'), {
+    error: "failed to process audio",
+  });
+});
+
 test("whisper: a response with neither text nor transcription is an engine failure, not silence", () => {
   const result = whisper.parseWhisperResult({ status: "loading" });
   assert.equal(result.success, false);

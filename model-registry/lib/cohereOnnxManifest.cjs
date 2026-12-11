@@ -24,13 +24,35 @@ function isSafeRelativePath(value) {
   return parts.every((part) => part !== "" && part !== "." && part !== "..");
 }
 
+function unwrapCohereOnnxManifest(parsed) {
+  if (
+    parsed &&
+    typeof parsed === "object" &&
+    !Array.isArray(parsed) &&
+    parsed.onnx_bundle &&
+    typeof parsed.onnx_bundle === "object" &&
+    !Array.isArray(parsed.onnx_bundle)
+  ) {
+    return {
+      ...parsed.onnx_bundle,
+      ...(parsed.decoder_config &&
+      typeof parsed.decoder_config === "object" &&
+      !Array.isArray(parsed.decoder_config)
+        ? { decoder_config: parsed.decoder_config }
+        : {}),
+    };
+  }
+  return parsed;
+}
+
 function parseCohereOnnxManifest(text) {
-  let manifest;
+  let parsed;
   try {
-    manifest = JSON.parse(text);
+    parsed = JSON.parse(text);
   } catch {
     throw new Error("Invalid Cohere ONNX bundle manifest JSON");
   }
+  const manifest = unwrapCohereOnnxManifest(parsed);
   if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
     throw new Error("Invalid Cohere ONNX bundle manifest");
   }
@@ -91,4 +113,10 @@ function parseCohereOnnxManifest(text) {
   return { manifest, entries };
 }
 
-module.exports = { MAX_MANIFEST_BYTES, bundleFiles, files, parseCohereOnnxManifest };
+module.exports = {
+  MAX_MANIFEST_BYTES,
+  bundleFiles,
+  files,
+  unwrapCohereOnnxManifest,
+  parseCohereOnnxManifest,
+};

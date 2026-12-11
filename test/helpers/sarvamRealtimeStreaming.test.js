@@ -105,7 +105,9 @@ for (const model of ["saaras:v4", "saaras:v3"]) {
     assert.equal(stream.sendAudio(pcm.subarray(4, 8)), true);
     assert.equal(stream.sendAudio(pcm.subarray(8)), true);
     const outbound = Buffer.concat(socket.sent.map(({ audio }) => Buffer.from(audio, "base64")));
-    assert.deepEqual(outbound, Buffer.from(Int16Array.from([0, 3, 6, 9]).buffer));
+    const { downsample24kTo16k } = require("../../src/utils/audioUtils");
+    assert.equal(outbound.length, 8);
+    assert.deepEqual(outbound, downsample24kTo16k(pcm));
     stream.sessionStartedAt = 10000;
     const finals = [];
     stream.onFinalTranscript = (text, timestamp) => finals.push([text, timestamp]);

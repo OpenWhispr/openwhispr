@@ -122,6 +122,7 @@ export interface WhisperModelInfo {
   sha256?: string;
   downloadUrl: string;
   recommended?: boolean;
+  legacy?: boolean;
 }
 
 export interface WhisperModelConfig {
@@ -151,6 +152,7 @@ export interface ParakeetModelInfo {
   license?: string;
   modelCardUrl?: string;
   recommended?: boolean;
+  legacy?: boolean;
   downloadUrl: string;
   extractDir: string;
   sha256?: string;
@@ -418,8 +420,7 @@ export function getModelProvider(modelId: string): string {
     if (storedProvider === "tinfoil") return "tinfoil";
     if (modelId.includes("claude")) return "anthropic";
     if (modelId.includes("gemini") && !modelId.includes("gemma")) return "gemini";
-    if ((modelId.includes("gpt-4") || modelId.includes("gpt-5")) && !modelId.includes("gpt-oss"))
-      return "openai";
+    if (/gpt-[456]/.test(modelId) && !modelId.includes("gpt-oss")) return "openai";
     if (
       modelId.includes("qwen/") ||
       modelId.includes("openai/") ||
@@ -470,9 +471,7 @@ export function getStreamingTranscriptionProviders(): TranscriptionProviderData[
     .filter((p) => p.models.length > 0);
 }
 
-// Dictation's list (the Settings picker's and onboarding's): Upload is the
-// only screen that offers upload-only models, and Note Recording the only one
-// that offers its realtime-only models.
+// Dictation and onboarding picker list (excludes upload-only models).
 export function getDictationTranscriptionProviders(): TranscriptionProviderData[] {
   return modelRegistry.getTranscriptionProviders().map((p) => ({
     ...p,

@@ -35,6 +35,7 @@ const ICONS = [
   "Cloud",
   "Code2",
   "Cpu",
+  "CreditCard",
   "KeyRound",
   "Mail",
   "MessageCircle",
@@ -43,6 +44,7 @@ const ICONS = [
   "Shield",
   "ShieldCheck",
   "Sliders",
+  "User",
   "UserSettings",
   "Users",
   "Video",
@@ -168,7 +170,13 @@ async function setup(t) {
 const card = (container, plan) => container.querySelector(`[data-plan="${plan}"]`);
 
 function findButton(scope, key) {
-  return [...scope.querySelectorAll("button")].find((button) => button.textContent === key);
+  return [...scope.querySelectorAll('button:not([role="switch"])')].find(
+    (button) => button.textContent === key
+  );
+}
+
+function actionButtons(scope) {
+  return [...scope.querySelectorAll('button:not([role="switch"])')];
 }
 
 // PillButton names its variant "primary"; a ui Button (WorkspacePlanActionButton) calls it "default".
@@ -390,7 +398,7 @@ test("Manage and Business Downgrade are full-width h-8 secondary pills", async (
   const downgrade = findButton(card(container, "business"), pricingKey("downgrade"));
   for (const button of [manage, downgrade]) {
     const classes = button.className.split(/\s+/);
-    for (const expected of ["h-8", "w-full", "rounded-full", "bg-surface-3", "text-xs"]) {
+    for (const expected of ["h-8", "w-full", "rounded-full", "bg-surface-tertiary", "text-xs"]) {
       assert.equal(classes.includes(expected), true, `missing ${expected}`);
     }
     assert.equal(classes.includes("h-6"), false);
@@ -408,7 +416,7 @@ test("WorkspacePlanActionButton keeps its default look without a className", asy
   const classes = container.querySelector("button").className.split(/\s+/);
   assert.equal(classes.includes("h-6"), true);
   assert.equal(classes.includes("text-[10px]"), true);
-  assert.equal(classes.includes("bg-surface-3"), false);
+  assert.equal(classes.includes("bg-surface-tertiary"), false);
 });
 
 test("workspace plan actions keep console/sales separate and recover from portal errors", async (t) => {
@@ -481,21 +489,24 @@ test("Business tile: a covering Business workspace shows the workspace label and
   await render(propsFor([], { business: { kind: "workspacePlan" } }));
   const businessCard = card(container, "business");
   assert.equal(businessCard.textContent.includes(pricingKey("yourWorkspacePlan")), true);
-  assert.equal(businessCard.querySelectorAll("button").length, 0);
+  assert.equal(actionButtons(businessCard).length, 0);
 });
 
-test("signed out: Pro's Sign in is the only primary button, and Business still signs in", async (t) => {
+test("signed out: Pro's Sign in is the only primary button, and Free and Business sign in too", async (t) => {
   const { container, propsFor, signedOut, render, state } = await setup(t);
   await render(propsFor([], signedOut));
-  const primaries = [...container.querySelectorAll("button")].filter(isPrimary);
+  const primaries = actionButtons(container).filter(isPrimary);
   assert.equal(primaries.length, 1);
   assert.equal(card(container, "pro").contains(primaries[0]), true);
   assert.equal(primaries[0].textContent, "common.signIn");
   await React.act(async () => primaries[0].click());
+  const freeButton = findButton(card(container, "free"), "common.signIn");
+  assert.equal(isPrimary(freeButton), false);
+  await React.act(async () => freeButton.click());
   const businessButton = findButton(card(container, "business"), pricingKey("business.cta"));
   assert.equal(isPrimary(businessButton), false);
   await React.act(async () => businessButton.click());
-  assert.equal(state.signIns, 2);
+  assert.equal(state.signIns, 3);
   assert.deepEqual(state.businessActions, []);
 });
 
@@ -524,44 +535,46 @@ test("Pro card: subscribe starts checkout, busy disables it, current and covered
   assert.equal(state.proClicks, 1);
 
   await render(propsFor([], { pro: { kind: "subscribe", busy: true, onClick: () => {} } }));
-  const busy = card(container, "pro").querySelector("button");
+  const busy = actionButtons(card(container, "pro"))[0];
   assert.equal(busy.disabled, true);
 
   await render(propsFor([], { pro: { kind: "current" } }));
-  assert.equal(card(container, "pro").querySelectorAll("button").length, 0);
+  assert.equal(actionButtons(card(container, "pro")).length, 0);
   assert.equal(
     card(container, "pro").textContent.includes("settingsPage.billing.plans.yourPlan"),
     true
   );
 
   await render(propsFor([], { pro: { kind: "covered" } }));
-  assert.equal(card(container, "pro").querySelectorAll("button").length, 0);
+  assert.equal(actionButtons(card(container, "pro")).length, 0);
   assert.equal(card(container, "pro").textContent.includes(pricingKey("coveredByWorkspace")), true);
 });
 
 test("Pro card: a personal Business subscriber gets a secondary Downgrade", async (t) => {
   const { container, propsFor, render } = await setup(t);
-  let downgrades = 0;
+  const downgrades = [];
   await render(
-    propsFor([], { pro: { kind: "downgrade", busy: false, onClick: () => downgrades++ } })
+    propsFor([], {
+      pro: { kind: "downgrade", busy: false, onClick: (interval) => downgrades.push(interval) },
+    })
   );
   const proCard = card(container, "pro");
-  assert.equal(proCard.querySelectorAll("button").length, 1);
+  assert.equal(actionButtons(proCard).length, 1);
   const downgrade = findButton(proCard, pricingKey("downgrade"));
   assert.equal(isPrimary(downgrade), false);
   assert.equal(downgrade.disabled, false);
   await React.act(async () => downgrade.click());
-  assert.equal(downgrades, 1);
+  assert.deepEqual(downgrades, ["annual"]);
 
   await render(propsFor([], { pro: { kind: "downgrade", busy: true, onClick: () => {} } }));
-  assert.equal(card(container, "pro").querySelector("button").disabled, true);
+  assert.equal(actionButtons(card(container, "pro"))[0].disabled, true);
 });
 
 test("Pro card: an unknown plan state shows no button and no label", async (t) => {
   const { container, propsFor, render } = await setup(t);
   await render(propsFor([], { pro: { kind: "none" } }));
   const proCard = card(container, "pro");
-  assert.equal(proCard.querySelectorAll("button").length, 0);
+  assert.equal(actionButtons(proCard).length, 0);
   for (const key of [
     "settingsPage.billing.plans.yourPlan",
     pricingKey("coveredByWorkspace"),
@@ -573,44 +586,47 @@ test("Pro card: an unknown plan state shows no button and no label", async (t) =
   assert.equal(proCard.textContent.includes(pricingKey("pro.name")), true);
 });
 
-test("the yearly switch sits in the Plans header and picks the yearly or monthly prices", async (t) => {
-  const { container, propsFor, render, state } = await setup(t);
-  await render(propsFor([]));
-  const switches = container.querySelectorAll('[role="switch"]');
-  assert.equal(switches.length, 1);
-  assert.equal(switches[0].getAttribute("aria-checked"), "true");
-  assert.equal(switches[0].getAttribute("aria-label"), pricingKey("billedYearly"));
-  const label = switches[0].closest("label");
-  assert.ok(label, "the switch sits in a label");
-  assert.equal(label.textContent, pricingKey("billedYearly"));
-  assert.equal(card(container, "pro").contains(switches[0]), false);
+test("Pro and Business cards each have an independent Annual switch defaulting on with 17% savings", async (t) => {
+  const { container, propsFor, render } = await setup(t);
+  const intervals = [];
+  await render(
+    propsFor([], {
+      pro: { kind: "subscribe", busy: false, onClick: (interval) => intervals.push(interval) },
+    })
+  );
+  const proCard = card(container, "pro");
+  const businessCard = card(container, "business");
+  const proSwitch = proCard.querySelector('[role="switch"]');
+  const businessSwitch = businessCard.querySelector('[role="switch"]');
+  assert.ok(proSwitch, "Pro has its own Annual switch");
+  assert.ok(businessSwitch, "Business has its own Annual switch");
+  assert.equal(card(container, "free").querySelector('[role="switch"]'), null);
+  assert.equal(card(container, "enterprise").querySelector('[role="switch"]'), null);
+  assert.equal(proSwitch.getAttribute("aria-checked"), "true");
+  assert.equal(businessSwitch.getAttribute("aria-checked"), "true");
+  assert.equal(proCard.textContent.includes(pricingKey("pro.annualEquivalent")), true);
   assert.equal(
-    card(container, "pro").textContent.includes("settingsPage.billing.plans.pricePerMonthYearly"),
+    proCard.textContent.includes("settingsPage.billing.plans.savingWithAnnual"),
     true
   );
+  assert.equal(businessCard.textContent.includes(pricingKey("business.annualEquivalent")), true);
   assert.equal(
-    card(container, "business").textContent.includes(
-      "settingsPage.billing.plans.pricePerSeatYearly"
-    ),
+    businessCard.textContent.includes("settingsPage.billing.plans.savingWithAnnual"),
     true
   );
-  await React.act(async () => switches[0].click());
-  assert.deepEqual(state.yearlyChanges, [false]);
 
-  await render(propsFor([], { yearly: false }));
-  assert.equal(container.querySelector('[role="switch"]').getAttribute("aria-checked"), "false");
-  assert.equal(
-    card(container, "pro").textContent.includes("settingsPage.billing.plans.pricePerMonth"),
-    true
+  // Toggling Pro off switches Pro to monthly while Business stays annual.
+  await React.act(async () => proSwitch.click());
+  assert.equal(proSwitch.getAttribute("aria-checked"), "false");
+  assert.equal(businessSwitch.getAttribute("aria-checked"), "true");
+  assert.equal(proCard.textContent.includes(pricingKey("pro.monthlyPrice")), true);
+  assert.equal(proCard.textContent.includes("settingsPage.billing.plans.billedMonthly"), true);
+  assert.equal(businessCard.textContent.includes(pricingKey("business.annualEquivalent")), true);
+
+  await React.act(async () =>
+    findButton(proCard, "settingsPage.account.checkout.upgradeToPro").click()
   );
-  assert.equal(
-    card(container, "pro").textContent.includes("settingsPage.billing.plans.pricePerMonthYearly"),
-    false
-  );
-  assert.equal(
-    card(container, "business").textContent.includes("settingsPage.billing.plans.pricePerSeat"),
-    true
-  );
+  assert.deepEqual(intervals, ["monthly"]);
 });
 
 test("a workspace's plans are priced per member, with the total for everyone and no buttons", async (t) => {
@@ -631,20 +647,23 @@ test("a workspace's plans are priced per member, with the total for everyone and
   await render(props(true));
   for (const plan of ["pro", "business"]) {
     const text = card(container, plan).textContent;
-    assert.equal(text.includes("settingsPage.billing.plans.pricePerMemberYearly"), true, plan);
+    assert.equal(text.includes(pricingKey(`${plan}.annualEquivalent`)), true, plan);
+    assert.equal(text.includes("settingsPage.billing.plans.perMemberUnit"), true, plan);
     assert.equal(text.includes("settingsPage.billing.plans.forWorkspace"), true, plan);
-    assert.equal(card(container, plan).querySelectorAll("button").length, 0, plan);
+    assert.equal(actionButtons(card(container, plan)).length, 0, plan);
   }
   assert.equal(card(container, "enterprise"), null);
 
   await render(props(false));
   const pro = card(container, "pro").textContent;
-  assert.equal(pro.includes("settingsPage.billing.plans.pricePerMember"), true);
+  assert.equal(pro.includes(pricingKey("pro.monthlyPrice")), true);
+  assert.equal(pro.includes("settingsPage.billing.plans.perMemberUnit"), true);
   assert.equal(pro.includes("settingsPage.billing.plans.forWorkspace"), true);
 });
 
-test("Pro states its 20 cloud meeting hours and Business unlimited meetings, the only hour figure", async (t) => {
+test("Free states 5 meeting hours, Pro 20, and Business unlimited meetings", async (t) => {
   const { container, propsFor, signedOut, render } = await setup(t);
+  const freeHours = "settingsPage.billing.plans.free.features.meetingHours";
   const proHours = "settingsPage.billing.plans.pro.features.meetingHours";
   const businessMeetings = "settingsPage.billing.plans.business.features.unlimitedMeetings";
   for (const props of [propsFor([]), propsFor([], signedOut), propsFor([enterprise()])]) {
@@ -656,12 +675,14 @@ test("Pro states its 20 cloud meeting hours and Business unlimited meetings, the
     }
     assert.deepEqual(
       texts.filter((key) => /hour/i.test(resolve(en, key))),
-      [proHours],
-      "only Pro states an hour figure"
+      [freeHours, proHours],
+      "Free and Pro state their monthly hour figures"
     );
+    assert.equal(card(container, "free").textContent.includes(freeHours), true);
     assert.equal(card(container, "pro").textContent.includes(proHours), true);
     assert.equal(card(container, "business").textContent.includes(businessMeetings), true);
   }
+  assert.equal(resolve(en, freeHours), "5 hours of cloud meeting transcription a month");
   assert.equal(resolve(en, proHours), "20 hours of cloud meeting transcription a month");
   assert.match(resolve(de, proHours), /20 Stunden/);
 });
@@ -684,19 +705,13 @@ test("Business and Enterprise grid switches Business billing cadence in its own 
   await render(workspaceGridProps({ yearly: true, onYearlyChange: change }));
   assert.equal(card(container, "pro"), null);
   assert.ok(card(container, "enterprise"));
-  assert.ok(
-    card(container, "business").textContent.includes(
-      "settingsPage.billing.plans.pricePerSeatYearly"
-    )
-  );
+  assert.ok(card(container, "business").textContent.includes(pricingKey("business.annualEquivalent")));
   await React.act(async () => container.querySelector('[role="switch"]').click());
   assert.deepEqual(state.yearlyChanges, [false]);
   await render(workspaceGridProps({ yearly: false, onYearlyChange: change }));
   assert.equal(
-    card(container, "business").textContent.includes(
-      "settingsPage.billing.plans.pricePerSeatYearly"
-    ),
-    false
+    card(container, "business").textContent.includes(pricingKey("business.monthlyPrice")),
+    true
   );
 });
 
@@ -711,7 +726,7 @@ test("cards: Business checkout is secondary, and spins while busy", async (t) =>
   assert.equal(state.businessActions[0].kind, "checkout");
 
   await render(workspaceGridProps({ business: { kind: "checkout", busy: true, disabled: true } }));
-  const busy = card(container, "business").querySelector("button");
+  const busy = actionButtons(card(container, "business"))[0];
   assert.equal(busy.disabled, true);
   assert.equal(busy.getAttribute("aria-busy"), "true");
   assert.equal(busy.getAttribute("data-variant"), "secondary");

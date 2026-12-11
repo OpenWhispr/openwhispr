@@ -28,9 +28,9 @@ export function ApiAccessNotice({
           ]
         : [null, t("models.policy.unresolved")];
   return (
-    <div role="status" className="space-y-1 rounded-lg border border-border p-3 text-xs">
+    <div role="status" className="space-y-1 rounded-lg border border-default p-3 text-xs">
       {title && <p className="font-medium">{title}</p>}
-      <p className="text-muted-foreground">{message}</p>
+      <p className="text-secondary">{message}</p>
     </div>
   );
 }

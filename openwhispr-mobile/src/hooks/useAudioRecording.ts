@@ -8,6 +8,7 @@ import {
   type TranscriptionJobRoute,
 } from '../lib/inferenceRouting';
 import { transcribeAndCleanup } from '../lib/transcribeAndCleanup';
+import { prewarmLocalCleanup } from '../lib/prewarmLocalCleanup';
 import { isLocalModelMissingError } from '../services/transcription/TranscriptionService';
 import { analyzeSpeechActivity, createNoSpeechError } from '../lib/speechActivity';
 import {
@@ -234,6 +235,13 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       await recorder.record();
       recordingStartedAtRef.current = Date.now();
       openRef.current = true;
+
+      if (cleanup && !allowsBackgroundRecording) {
+        prewarmLocalCleanup({
+          cleanupRoute: jobRouteRef.current?.cleanupRoute,
+          context: 'recording',
+        }).catch(() => undefined);
+      }
 
       setIsRecording(true);
       setCurrentText('');

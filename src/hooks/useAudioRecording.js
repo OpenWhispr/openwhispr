@@ -13,7 +13,7 @@ import AudioManager from "../helpers/audioManager";
 import logger from "../utils/logger";
 import { playStartCue, playStopCue } from "../utils/dictationCues";
 import { getSettings } from "../stores/settingsStore";
-import { expandSnippets, snippetLocale } from "../utils/snippets";
+import { expandSnippetsWithRuntimeContext } from "../utils/snippetRuntimeContext";
 import { getRecordingErrorTitle, getRecordingErrorDescription } from "../utils/recordingErrors";
 import { providerErrorActions, providerErrorToastProps } from "../utils/describeProviderError";
 import {
@@ -43,7 +43,7 @@ import { usePolicyStore } from "../stores/policyStore";
 import { getOnboardingDemoKind } from "../utils/onboardingDemo";
 import {
   buildLiveTranscriptionPreview,
-  shouldShowByokStreamingPreview,
+  shouldShowStreamingPreview,
 } from "../utils/transcriptionPreview";
 import { canStartDictation } from "../utils/dictationReadiness";
 import { recordCleanupFailure } from "../stores/cleanupFailureStore";
@@ -440,10 +440,17 @@ export const useAudioRecording = (toast, options = {}) => {
           if (limit === "clear") cloudLimitSeenRef.current = false;
         }
         const providerName = usesStreaming ? manager.getStreamingProviderName?.() : null;
-        if (providerName === "sarvam" && stopRequestedDuringStartRef.current) return false;
+        if (
+          (providerName === "sarvam" || providerName === "gemini") &&
+          stopRequestedDuringStartRef.current
+        ) {
+          return false;
+        }
+        const settings = getSettings();
         const streamRoute = {
           providerName,
-          cloudTranscriptionMode: getSettings().cloudTranscriptionMode,
+          cloudTranscriptionMode: settings.cloudTranscriptionMode,
+          cloudTranscriptionModel: settings.cloudTranscriptionModel,
         };
         const connectsPerRecording =
           usesStreaming &&
@@ -528,9 +535,10 @@ export const useAudioRecording = (toast, options = {}) => {
       setIsStopping(true);
       const manager = audioManagerRef.current;
       const state = manager?.getState();
+      const activeProvider = manager?.getActiveStreamingProviderName?.();
       if (
         state?.isStreamingStartInProgress &&
-        manager.getActiveStreamingProviderName() === "sarvam"
+        (activeProvider === "sarvam" || activeProvider === "gemini")
       ) {
         if (!state.isRecording) return manager.cancelStreamingRecording();
         void playStopCue();
@@ -792,6 +800,32 @@ export const useAudioRecording = (toast, options = {}) => {
       });
     };
 
+    const syncStreamingPreview = (partialText = "") => {
+      const settings = getSettings();
+      const activeProvider =
+        audioManagerRef.current?.getActiveStreamingProviderName?.() ??
+        audioManagerRef.current?.getStreamingProviderName?.();
+      if (
+        activeProvider !== "tinfoil-realtime" &&
+        shouldShowStreamingPreview(
+          settings.showTranscriptionPreview,
+          settings.cloudTranscriptionMode,
+          !!audioManagerRef.current?.voiceAgentRequested,
+          audioManagerRef.current?.streamingSupportsLivePartials !== false
+        )
+      ) {
+        const previewText = buildLiveTranscriptionPreview(
+          audioManagerRef.current?.streamingFinalText,
+          partialText
+        );
+        window.electronAPI
+          ?.updateDictationPreview?.(previewText)
+          ?.catch((error) =>
+            logger.warn("Failed to update transcription preview", { error: error?.message })
+          );
+      }
+    };
+
     audioManagerRef.current.setCallbacks({
       onStateChange: ({
         isRecording,
@@ -941,25 +975,10 @@ export const useAudioRecording = (toast, options = {}) => {
       onPartialTranscript: (text) => {
         onDemoEventRef.current?.({ kind: demoKindRef.current, status: "partial", text });
         setPartialTranscript(text);
-        const settings = getSettings();
-        if (
-          audioManagerRef.current?.getStreamingProviderName?.() !== "tinfoil-realtime" &&
-          shouldShowByokStreamingPreview(
-            settings.showTranscriptionPreview,
-            settings.cloudTranscriptionMode,
-            !!audioManagerRef.current?.voiceAgentRequested
-          )
-        ) {
-          const previewText = buildLiveTranscriptionPreview(
-            audioManagerRef.current?.streamingFinalText,
-            text
-          );
-          window.electronAPI
-            ?.updateDictationPreview?.(previewText)
-            .catch((error) =>
-              logger.warn("Failed to update transcription preview", { error: error?.message })
-            );
-        }
+        syncStreamingPreview(text);
+      },
+      onStreamingCommit: () => {
+        syncStreamingPreview("");
       },
       onTranscriptionComplete: async (result, sameOwner) => {
         if (result.success) {
@@ -1009,9 +1028,11 @@ export const useAudioRecording = (toast, options = {}) => {
           // expansion is a dictation convenience and can otherwise mutate a
           // legitimate replacement that happens to contain a snippet trigger.
           if (!result.selectionEdit?.sessionId && !outlivedAccount) {
-            result.text = expandSnippets(result.text, getSettings().snippets, {
-              locale: snippetLocale(getSettings().uiLanguage),
-            });
+            result.text = await expandSnippetsWithRuntimeContext(
+              result.text,
+              getSettings().snippets,
+              getSettings().uiLanguage
+            );
           }
 
           setTranscript(result.text);
@@ -1041,9 +1062,11 @@ export const useAudioRecording = (toast, options = {}) => {
             window.electronAPI?.hideDictationPreview?.();
             const { screenContext, transcript, selectedContext } = result.assistantConversation;
             const command = {
-              text: expandSnippets(transcript, getSettings().snippets, {
-                locale: snippetLocale(getSettings().uiLanguage),
-              }),
+              text: await expandSnippetsWithRuntimeContext(
+                transcript,
+                getSettings().snippets,
+                getSettings().uiLanguage
+              ),
               attachment: screenContext
                 ? { image: screenContext.data, mediaType: screenContext.mediaType }
                 : null,
@@ -1481,8 +1504,8 @@ export const useAudioRecording = (toast, options = {}) => {
       });
     };
     loadAndWarmSttConfig();
-    // The config is per account (the Orukeet rollout and its Gemma pipeline pick
-    // accounts), so a sign-in, sign-out or account switch fetches it again
+    // The config is per account (the Hosted STT rollout and its combined cleanup
+    // pipeline pick accounts), so a sign-in, sign-out or account switch fetches it again
     // instead of keeping the previous account's copy for the rest of its TTL.
     // An account change is no reason to open the mic.
     const unsubscribeAuthBoundary = subscribeAuthBoundary(() => {

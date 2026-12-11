@@ -38,7 +38,7 @@ OpenWhispr turns your voice into text, notes, and actions from your desktop. Pre
 | Windows               | [`.exe`](https://github.com/OpenWhispr/openwhispr/releases/latest)                                                                                                                                                                                                                        |
 | Linux                 | [`.AppImage`](https://github.com/OpenWhispr/openwhispr/releases/latest) / [`.deb`](https://github.com/OpenWhispr/openwhispr/releases/latest) / [`.rpm`](https://github.com/OpenWhispr/openwhispr/releases/latest) / [`.tar.gz`](https://github.com/OpenWhispr/openwhispr/releases/latest) |
 
-\* On Intel Macs, Cohere Transcribe 2 Nano, live speaker identification, and voice fingerprinting are unavailable: they depend on ONNX Runtime, which [stopped shipping macOS x86_64 binaries in 1.24](https://github.com/microsoft/onnxruntime/releases/tag/v1.24.1). Meetings still record and transcribe normally, other local speech models still run on macOS 15.5+ (or Whisper on earlier macOS), and notes search falls back to keyword matching instead of semantic search.
+\* On Intel Macs, Cohere Transcribe 2 and 2 Nano, live speaker identification, and voice fingerprinting are unavailable: they depend on ONNX Runtime, which [stopped shipping macOS x86_64 binaries in 1.24](https://github.com/microsoft/onnxruntime/releases/tag/v1.24.1). Meetings still record and transcribe normally, other local speech models still run on macOS 15.5+ (or Whisper on earlier macOS), and notes search falls back to keyword matching instead of semantic search.
 
 On macOS or x86_64 Linux, you can also install the community-maintained [Homebrew cask](https://formulae.brew.sh/cask/openwhispr):
 
@@ -50,7 +50,7 @@ brew install --cask openwhispr
 
 - **Voice dictation** — global hotkey to dictate into any app with automatic pasting
 - **Dictation translation** — dedicated hotkey to dictate in one language and paste the text in another
-- **AI assistant** — talk to GPT-5, Claude, Gemini, Groq, Tinfoil, OpenRouter, or local models with the built-in voice assistant
+- **AI assistant** — talk to GPT-6, Claude, Gemini, Groq, Tinfoil, Corti, OpenRouter, or local models with the built-in voice assistant
 - **Voice Assistant hotkey** — dedicated hotkey that sends what you say straight to your AI assistant as a command with no cleanup pass; highlighted text is edited in place. With auto-paste enabled, answers paste at a focused text cursor or stream into a floating panel and copy to the clipboard when no writable cursor is available. You can also opt in to sending a screenshot of your current screen as context
 - **Meeting transcription** — auto-detect Zoom, Teams, and FaceTime calls with live speaker diarization, voice fingerprinting, and Google, Microsoft, or Apple Calendar integration
 - **Local speaker diarization** — on-device speaker labelling with voice fingerprint recognition across meetings, no cloud required

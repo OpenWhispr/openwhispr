@@ -468,6 +468,30 @@ test("on Windows the window sits above the whole dictation window, which takes e
   assert.equal(win.bounds.y + win.bounds.height, 768);
 });
 
+test("Windows nudges the pill's size on every show so button presses reach it again", async () => {
+  for (const [platform, expected] of [
+    ["win32", 2],
+    ["darwin", 0],
+    ["linux", 0],
+  ]) {
+    cursor = { x: 100, y: 100 };
+    const { manager, win } = await openedManager({ platform });
+    const shown = { ...win.bounds };
+    assert.equal(manager.hide(fromAgent(win)), true);
+    win.calls.length = 0;
+
+    // Shown again at the same bounds: nothing else resizes it (#3723).
+    manager.handleHotkey();
+    await new Promise((resolve) => setImmediate(resolve));
+    const setBounds = win.calls.filter(([name]) => name === "setBounds").map(([, b]) => b);
+    assert.equal(setBounds.length, expected, platform);
+    if (expected) {
+      assert.deepEqual(setBounds, [{ ...shown, width: shown.width + 1 }, shown]);
+    }
+    assert.deepEqual(win.bounds, shown, platform);
+  }
+});
+
 test("Ask assistant opens on the cursor's display, not the last dictation target's", async () => {
   cursor = { x: 100, y: 100 };
   created.length = 0;

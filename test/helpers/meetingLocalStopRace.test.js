@@ -121,6 +121,8 @@ function harness({
     let meetingConnectionOptions = null;
     let meetingConnectionWin = null;
     let meetingConnectionKey = null;
+    let meetingPreparedSessionId = null;
+    const isCloudMeteredMeeting = () => false;
     let meetingReconnectCount = 0;
     let meetingFatalErrorSent = false;
     let meetingTranscriptionPreparePromise = null;

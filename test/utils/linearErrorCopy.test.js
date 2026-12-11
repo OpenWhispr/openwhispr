@@ -1,4 +1,5 @@
 const test = require("node:test");
+const { registerUiTranslationBundles } = require("../lib/uiTranslationFixtures");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -48,6 +49,7 @@ test.before(async () => {
   ]);
   ({ connectorErrorText } = copy);
   i18n = i18nModule.default.default ?? i18nModule.default;
+  registerUiTranslationBundles(i18n, LOCALES);
   ({ LINEAR_ERROR_CODES } = connector);
 });
 

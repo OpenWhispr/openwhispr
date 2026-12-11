@@ -1,13 +1,11 @@
-import type { ComponentType, ReactElement, ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Building2, CreditCard, User, Zap } from "../../icons";
+import { CreditCard } from "../../icons";
 import { Skeleton } from "../../ui/skeleton";
 import type {
   PersonalAction,
-  PersonalBanner,
   PersonalDetail,
   PersonalPlanState,
-  PersonalTier,
 } from "../../../lib/personalPlanState";
 import {
   BillingBanner,
@@ -16,9 +14,8 @@ import {
   BillingRow,
   DetailRows,
   PillButton,
-  PlanName,
 } from "./BillingUi";
-import { formatBillingInvoice, translationParams } from "./billingFormat";
+import { formatBillingInvoice, storeManageLabelKey, translationParams } from "./billingFormat";
 import { CloudUsageBlock } from "./CloudUsageBlock";
 import { isPortalAction } from "./personalGridHandlers";
 
@@ -33,20 +30,12 @@ interface PersonalPlanViewProps {
 
 const P = "settingsPage.billing.personal";
 
-const TIER_ICONS: Record<PersonalTier, ComponentType<{ className?: string }>> = {
-  free: User,
-  pro: Zap,
-  business: Building2,
-};
-
 type Translate = ReturnType<typeof useTranslation>["t"];
 
 function actionLabel(t: Translate, action: PersonalAction): string {
   switch (action.kind) {
     case "manageInStore":
-      return action.store === "play_store"
-        ? t("settingsPage.account.billing.manageInGooglePlay")
-        : t("settingsPage.account.billing.manageInAppStore");
+      return t(storeManageLabelKey(action.store));
     case "keepPlan":
       return t(`${P}.actions.keepPlan`, { plan: action.plan });
     case "signIn":
@@ -62,7 +51,7 @@ function actionLabel(t: Translate, action: PersonalAction): string {
   }
 }
 
-function CurrentPlanMessage({
+function StatusMessage({
   title,
   body,
   action,
@@ -75,10 +64,10 @@ function CurrentPlanMessage({
     <BillingBox>
       <BillingRow>
         <div className="flex min-w-0 flex-col gap-1">
-          <p dir="auto" className="text-base font-medium text-foreground">
+          <p dir="auto" className="text-base font-medium text-primary">
             {title}
           </p>
-          <p dir="auto" className="text-xs text-muted-foreground">
+          <p dir="auto" className="text-xs text-secondary">
             {body}
           </p>
         </div>
@@ -113,8 +102,6 @@ export function PersonalPlanView({
 }: PersonalPlanViewProps): ReactElement {
   const { t, i18n } = useTranslation();
   const language = i18n?.language;
-  const currentPlanTitle = t(`${P}.blocks.currentPlan`);
-  // The card and a banner can both show a portal button; they share one request.
   const portalOpening = isPortalAction(busyAction);
 
   const planOptions = (
@@ -124,10 +111,10 @@ export function PersonalPlanView({
     </div>
   );
 
-  const actionButton = (action: PersonalAction, primary = false): ReactElement => (
+  const actionButton = (action: PersonalAction): ReactElement => (
     <PillButton
       key={action.kind === "business" ? `business-${action.action.kind}` : action.kind}
-      variant={primary ? "primary" : "secondary"}
+      variant="secondary"
       icon={action.kind === "manageBilling" ? CreditCard : undefined}
       busy={busyAction === action.kind}
       disabled={portalOpening && isPortalAction(action.kind)}
@@ -140,13 +127,11 @@ export function PersonalPlanView({
   if (state.kind === "signedOut") {
     return (
       <div className="flex flex-col gap-5">
-        <BillingBlock title={currentPlanTitle}>
-          <CurrentPlanMessage
-            title={t(`${P}.signedOut.title`)}
-            body={t(`${P}.signedOut.body`)}
-            action={actionButton({ kind: "signIn" })}
-          />
-        </BillingBlock>
+        <StatusMessage
+          title={t(`${P}.signedOut.title`)}
+          body={t(`${P}.signedOut.body`)}
+          action={actionButton({ kind: "signIn" })}
+        />
         {planOptions}
       </div>
     );
@@ -155,13 +140,11 @@ export function PersonalPlanView({
   if (state.kind === "failed") {
     return (
       <div className="flex flex-col gap-5">
-        <BillingBlock title={currentPlanTitle}>
-          <CurrentPlanMessage
-            title={t(`${P}.failed.title`)}
-            body={t(`${P}.failed.body`)}
-            action={actionButton({ kind: "retry" })}
-          />
-        </BillingBlock>
+        <StatusMessage
+          title={t(`${P}.failed.title`)}
+          body={t(`${P}.failed.body`)}
+          action={actionButton({ kind: "retry" })}
+        />
         {planOptions}
       </div>
     );
@@ -170,16 +153,10 @@ export function PersonalPlanView({
   if (state.kind === "loading") {
     return (
       <div className="flex flex-col gap-5">
-        {/* Busy on the skeletons only: the grid below is already usable. */}
+        {/* Busy on the skeleton only: the grid below is already usable. */}
         <div aria-busy="true">
           <div aria-hidden="true" className="flex flex-col gap-5">
-            <BillingBlock title={currentPlanTitle}>
-              <SkeletonBox rows={1} />
-            </BillingBlock>
             <BillingBlock title={t(`${P}.blocks.usage`)}>
-              <SkeletonBox rows={1} />
-            </BillingBlock>
-            <BillingBlock title={t(`${P}.blocks.billingDetails`)}>
               <SkeletonBox rows={2} />
             </BillingBlock>
           </div>
@@ -198,8 +175,6 @@ export function PersonalPlanView({
     return t(`${P}.stores.unknown`);
   };
 
-  const [firstAction, ...otherActions] = state.actions;
-
   return (
     <div className="flex flex-col gap-5">
       {state.banners.map((banner) => {
@@ -215,46 +190,9 @@ export function PersonalPlanView({
         );
       })}
 
-      <BillingBlock title={currentPlanTitle}>
-        <BillingBox>
-          <BillingRow>
-            <div className="flex min-w-0 flex-col gap-1">
-              <PlanName
-                icon={state.tier ? TIER_ICONS[state.tier] : User}
-                name={
-                  state.tier
-                    ? t(`settingsPage.account.planLabels.${state.tier}`)
-                    : t("settingsPage.billing.picker.personal")
-                }
-                badge={
-                  state.badge
-                    ? {
-                        label: t(
-                          `${P}.${state.badge.key}`,
-                          translationParams(state.badge.params, formatDate)
-                        ),
-                        tone: state.badge.tone,
-                      }
-                    : undefined
-                }
-              />
-              {state.price && (
-                <p dir="auto" className="text-xs text-muted-foreground">
-                  {t(`${P}.${state.price.key}`, translationParams(state.price.params, formatDate))}
-                </p>
-              )}
-            </div>
-            {firstAction && (
-              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-                {actionButton(firstAction, firstAction.kind === "subscribePro")}
-                {otherActions.map((action) => actionButton(action))}
-              </div>
-            )}
-          </BillingRow>
-        </BillingBox>
-      </BillingBlock>
-
       <CloudUsageBlock rows={state.usage} formatDate={formatDate} />
+
+      {planOptions}
 
       {state.details.length > 0 && (
         <BillingBlock title={t(`${P}.blocks.billingDetails`)}>
@@ -268,8 +206,6 @@ export function PersonalPlanView({
           </BillingBox>
         </BillingBlock>
       )}
-
-      {planOptions}
     </div>
   );
 }

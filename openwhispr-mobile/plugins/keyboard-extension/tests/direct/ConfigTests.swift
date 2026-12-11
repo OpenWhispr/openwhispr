@@ -42,6 +42,19 @@ extension DirectDictationTests {
     expect(DirectDictationConfig.decode(sparse)?.language == nil, true, "language optional")
     expect(DirectDictationConfig.decode(sparse)?.cleanup.toneApplies, false, "toneApplies defaults false")
     expect(DirectDictationConfig.decode(sparse)?.dictionary.prompt, "", "prompt defaults empty")
+    // Pausing other audio is the user's choice: absent, false, or null keeps the handoff.
+    expect(config?.pausesOtherAudio, false, "pauseOtherAudio defaults false")
+    let pausingFalse = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":false"#)
+    expect(DirectDictationConfig.decode(pausingFalse)?.pausesOtherAudio, false, "pauseOtherAudio false decodes")
+    let pausingNull = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":null"#)
+    expect(DirectDictationConfig.decode(pausingNull)?.pausesOtherAudio, false, "pauseOtherAudio null decodes false")
+    let pausingTrue = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":true"#)
+    expect(DirectDictationConfig.decode(pausingTrue)?.pausesOtherAudio, true, "pauseOtherAudio true decodes")
+    let localPausing = localConfig.replacingOccurrences(
+      of: #""snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#,
+      with: #""snippets":[{"trigger":"my email","replacement":"a@b.co"}],"pauseOtherAudio":true}"#
+    )
+    expect(DirectDictationConfig.decode(localPausing)?.pausesOtherAudio, true, "local pauseOtherAudio true decodes")
     // Snapshots written before translation have no "translation": it decodes as off.
     expect(config?.translation, .init(enabled: false, prompt: ""), "translation missing decodes as off")
     expect(DirectDictationConfig.decode(sparse)?.translation, .init(enabled: false, prompt: ""), "sparse translation off")
@@ -64,6 +77,11 @@ extension DirectDictationTests {
     let v2 = localConfig.replacingOccurrences(of: "parakeet-v3", with: "parakeet-v2")
       .replacingOccurrences(of: #""languageHint":"de""#, with: #""languageHint":null"#)
     expect(DirectDictationConfig.decode(v2)?.engine, .local(model: .parakeetV2, languageHint: nil), "local: v2, no hint")
+    let ribbon1 = localConfig.replacingOccurrences(of: "parakeet-v3", with: "openwhispr-ribbon-1")
+    expect(DirectDictationConfig.decode(ribbon1)?.engine, .local(model: .ribbon1, languageHint: "de"), "local: ribbon-1, hint")
+    let ribbon1Auto = ribbon1.replacingOccurrences(of: #""languageHint":"de""#, with: #""languageHint":null"#)
+    expect(DirectDictationConfig.decode(ribbon1Auto)?.engine, .local(model: .ribbon1, languageHint: nil), "local: ribbon-1, no hint")
+    expect(DirectLocalModel.ribbon1.folderName, "openwhispr-ribbon-1", "ribbon-1 folder")
     expect(DirectLocalModel.parakeetV2.folderName, "parakeet-tdt-0.6b-v2", "v2 folder")
     expect(DirectLocalModel.parakeetV3.folderName, "parakeet-tdt-0.6b-v3", "v3 folder")
   }

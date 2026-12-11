@@ -194,6 +194,9 @@ Module._load = function loadWithMocks(request, parent, isMain) {
         getState: () => ({ ...tokenState }),
       };
     }
+    // Chunk retries back off for seconds; the tests only need them to happen.
+    if (request === "./cloudChunkPolicy")
+      return { ...originalLoad.call(this, request, parent, isMain), chunkRetryDelayMs: () => 0 };
     if (request === "./accountScopeBinding")
       return {
         ...originalLoad.call(this, request, parent, isMain),
@@ -852,6 +855,21 @@ test("retry: no speech from OpenWhispr Cloud is translated like a local engine's
   assert.equal(textUpdates.length, 0);
 });
 
+test("retry: OpenWhispr Cloud out of reach is worded, not shown as net::ERR_*", async (t) => {
+  const result = await withCloudResponse(
+    t,
+    () => {
+      throw new Error("net::ERR_NAME_NOT_RESOLVED");
+    },
+    7
+  );
+  assert.equal(result.success, false);
+  assert.equal(result.code, "PROVIDER_UNREACHABLE");
+  assert.equal(result.messageKey, "providerErrors.unreachable");
+  assert.deepEqual(result.messageParams, { provider: "OpenWhispr" });
+  assert.equal(textUpdates.length, 0);
+});
+
 test("retry: an empty answer from a BYOK engine is no speech, not a missing engine", async (t) => {
   const originalFetchResponse = fetchResponse;
   const originalCortiBehavior = cortiBehavior;
@@ -1007,6 +1025,36 @@ test("retry: a chunked cloud retry that lost a chunk saves the rest and returns 
   assert.equal(result.warning, "1 of 4 chunks failed");
   assert.equal(textUpdates.length, 1);
   assert.match(textUpdates[0].text, /part/);
+});
+
+test("retry: a long recording whose pieces never reach OpenWhispr Cloud is worded", async (t) => {
+  const result = await withCloudResponse(
+    t,
+    () => {
+      throw new Error("net::ERR_INTERNET_DISCONNECTED");
+    },
+    9
+  );
+  assert.equal(result.success, false);
+  assert.equal(result.code, "PROVIDER_UNREACHABLE");
+  assert.equal(result.messageKey, "providerErrors.unreachable");
+  assert.deepEqual(result.messageParams, { provider: "OpenWhispr" });
+  assert.equal(textUpdates.length, 0);
+});
+
+test("retry: a long recording the cloud answered with errors is not called out of reach", async (t) => {
+  const result = await withCloudResponse(
+    t,
+    (init) => {
+      if (init.body.includes("chunk-001.mp3")) throw new Error("net::ERR_INTERNET_DISCONNECTED");
+      return { status: 400, body: { error: "Bad chunk" } };
+    },
+    9
+  );
+  assert.equal(result.success, false);
+  assert.notEqual(result.code, "PROVIDER_UNREACHABLE");
+  assert.equal(result.messageKey, undefined);
+  assert.match(result.error, /All chunks failed/);
 });
 
 test("retry: a clean chunked cloud retry reports no warning", async (t) => {

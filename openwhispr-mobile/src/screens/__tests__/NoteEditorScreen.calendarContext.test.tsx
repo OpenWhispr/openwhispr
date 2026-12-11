@@ -651,6 +651,23 @@ describe('NoteEditorScreen generated meeting context', () => {
     expect(request.text).not.toContain('Unknown speaker');
   });
 
+  it('sends no participant hints and adds the unlabeled rule when the transcript names no speaker', async () => {
+    mockSegments = [segment({ text: 'Ship the onboarding fix.', speakerLabel: null })];
+    mockSpeakers = [];
+
+    const { getByTestId } = render(<NoteEditorScreen />);
+
+    await act(async () => {
+      fireEvent.press(getByTestId('run-action-1'));
+    });
+
+    await waitFor(() => expect(ReasoningService.processText).toHaveBeenCalledTimes(1));
+    const request = (ReasoningService.processText as jest.Mock).mock.calls[0][0];
+    expect(request.text).toContain('Event title: Customer Planning');
+    expect(request.text).not.toContain('Possible participant hints:');
+    expect(request.systemPrompt).toContain('This transcript has no speaker labels');
+  });
+
   it('offers enable local AI alongside cloud once when local intelligence is disabled', async () => {
     mockProcessingModeState.activeMode = 'private';
     mockNote = note({ isPrivate: 1 });

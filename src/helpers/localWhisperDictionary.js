@@ -34,6 +34,12 @@ function normalizeTiers(dictionary) {
   });
 }
 
+// Per-segment text (meeting chunks) would still hold what was stripped, so a
+// changed result goes without it.
+function withText({ segments: _segments, ...result }, text) {
+  return { ...result, text };
+}
+
 function omitInitialPrompt(options) {
   if (!options || !("initialPrompt" in options)) return options;
   const { initialPrompt: _ignored, ...rest } = options;
@@ -121,10 +127,10 @@ async function transcribeWithDictionary(
 
   if (onEcho === "discard") {
     if ((strictEcho && !singleTerm) || fragment.isPromptFragment) {
-      return { ...result, text: "" };
+      return withText(result, "");
     }
     const stripped = stripTrailingDictionaryEcho(result.text, spec.prompt, spec.dictionaryWords);
-    return stripped === result.text ? result : { ...result, text: stripped };
+    return stripped === result.text ? result : withText(result, stripped);
   }
 
   if (strictEcho || isFragmentEcho) {
@@ -161,7 +167,7 @@ async function transcribeWithDictionary(
   }
 
   const stripped = stripTrailingDictionaryEcho(result.text, spec.prompt, spec.dictionaryWords);
-  return stripped === result.text ? result : { ...result, text: stripped };
+  return stripped === result.text ? result : withText(result, stripped);
 }
 
 // ---- Meeting chunks -------------------------------------------------------

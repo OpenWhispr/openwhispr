@@ -106,13 +106,18 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
         let models = try await Task.detached(priority: .utility) {
           try Self.loadModels(from: directory, model: model)
         }.value
-        let asr = AsrManager(config: ASRConfig(parallelChunkConcurrency: 1))
+        // Ribbon 1 loads as v3 with a longer vocabulary, so its blank ID follows the vocabulary.
+        let blankId =
+          model == .ribbon1 ? (models.vocabulary.keys.max() ?? -1) + 1 : models.version.blankId
+        let asr = AsrManager(
+          config: ASRConfig(tdtConfig: TdtConfig(blankId: blankId), parallelChunkConcurrency: 1)
+        )
         try await asr.loadModels(models)
         let rise = Self.memory().neural - baseline.neural
         if rise >= Self.neuralRiseThreshold {
           outcome = .success((asr, true, String(format: "neural +%.0f MB", Self.mb(rise))))
         } else {
-          let share = await Task.detached(priority: .utility) { await Self.encoderNeuralShare(in: directory) }.value
+          let share = await Task.detached(priority: .utility) { await Self.encoderNeuralShare(in: directory, model: model) }.value
           // A plan that can't be read says nothing about where the model runs: treat it as a
           // failed load (retried later), never as proof that the model is off the Neural Engine.
           guard let share else {
@@ -140,8 +145,9 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
       log?(String(format: "transcription refused: available %.0f MB", Self.mb(memory.available)))
       return Self.failLater(.noRoom, completion)
     }
-    // v2 is English only and takes no hint; v3 uses it to keep tokens in the language's script.
-    let language = model == .parakeetV3 ? DirectLocalLanguage.code(from: languageHint).flatMap { Language(rawValue: $0) } : nil
+    // v2 is English only and takes no hint; v3 and Ribbon 1 use it to keep tokens in the language's script.
+    let supportsLanguageHint = model == .parakeetV3 || model == .ribbon1
+    let language = supportsLanguageHint ? DirectLocalLanguage.code(from: languageHint).flatMap { Language(rawValue: $0) } : nil
     residency.transcriptionStarted()
     let started = Self.uptime
     let task = Task { [weak self] in
@@ -294,17 +300,29 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
 
   nonisolated private static func fileNames(for model: DirectLocalModel) -> (encoder: String, joint: String, version: AsrModelVersion) {
     switch model {
+    case .ribbon1: return (ModelNames.ASR.encoderFile, ModelNames.ASR.jointV3File, .v3)
     case .parakeetV2: return (ModelNames.ASR.encoderFile, ModelNames.ASR.jointFile, .v2)
     // The app downloads v3's int8 encoder (ParakeetASRModule's encoderPrecision).
     case .parakeetV3: return (ParakeetEncoderPrecision.int8.encoderFileName, ModelNames.ASR.jointV3File, .v3)
     }
   }
 
-  /// FluidAudio's own check (read-only: `fileExists` only), with the int8 encoder the app
-  /// downloads. The app swaps a model in by deleting the folder and renaming a complete staging
-  /// folder into place, so files that are present are never half-written.
+  /// Read-only presence check (`fileExists` only: FluidAudio's own check now reads every bundle,
+  /// too slow for each eligibility read). The app swaps a model in by deleting the folder and
+  /// renaming a complete staging folder into place, so files that are present are never
+  /// half-written.
   private static func modelFilesPresent(in directory: URL, model: DirectLocalModel) -> Bool {
-    AsrModels.modelsExist(at: directory, version: fileNames(for: model).version, encoderPrecision: .int8)
+    let names = fileNames(for: model)
+    let required = [
+      ModelNames.ASR.preprocessorFile,
+      names.encoder,
+      ModelNames.ASR.decoderFile,
+      names.joint,
+      ModelNames.ASR.vocabularyFile,
+    ]
+    return required.allSatisfy {
+      FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
+    }
   }
 
   nonisolated private static func loadModels(from directory: URL, model: DirectLocalModel) throws -> AsrModels {
@@ -341,10 +359,10 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
 
   /// The share of the encoder's estimated cost Core ML plans on the Neural Engine; nil when the
   /// plan can't be read or carries no costs.
-  nonisolated private static func encoderNeuralShare(in directory: URL) async -> Double? {
+  nonisolated private static func encoderNeuralShare(in directory: URL, model: DirectLocalModel) async -> Double? {
     let configuration = AsrModels.defaultConfiguration()
     configuration.computeUnits = .cpuAndNeuralEngine
-    let encoder = directory.appendingPathComponent(ModelNames.ASR.encoderFile)
+    let encoder = directory.appendingPathComponent(fileNames(for: model).encoder)
     guard let plan = try? await MLComputePlan.load(contentsOf: encoder, configuration: configuration),
       case let .program(program) = plan.modelStructure
     else { return nil }

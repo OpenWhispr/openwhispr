@@ -122,6 +122,17 @@ describe('LocalParakeetService.transcribe', () => {
     expect(mockNative.prepare).toHaveBeenCalledTimes(2);
   });
 
+  it('re-prepares the previous version after a failed switch to another one', async () => {
+    await LocalParakeetService.transcribe('file://a.wav', { version: 'v3' });
+    mockNative.prepare.mockRejectedValueOnce(new Error('load failed'));
+    await expect(
+      LocalParakeetService.transcribe('file://b.wav', { version: 'ribbon-1' }),
+    ).rejects.toThrow('load failed');
+
+    await LocalParakeetService.transcribe('file://c.wav', { version: 'v3' });
+    expect(mockNative.prepare.mock.calls).toEqual([['v3'], ['ribbon-1'], ['v3']]);
+  });
+
   it('releases before deleting the currently-loaded version', async () => {
     await LocalParakeetService.transcribe('file://a.wav', { version: 'v2' });
     await LocalParakeetService.deleteModel('v2');

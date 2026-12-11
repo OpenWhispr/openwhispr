@@ -191,3 +191,20 @@ test("voices of different lengths are never similar", () => {
   assert.equal(speakerEmbeddings.cosineSimilarity(new Float32Array(512).fill(1), current), 0);
   assert.ok(Math.abs(speakerEmbeddings.cosineSimilarity(current, current) - 1) < 1e-6);
 });
+
+test("overlap intervals from another speaker are excluded before extracting cluster centroids", async () => {
+  // Region 0 (0..10 s) has level 0.25, region 1 (10..20 s) has level 0.5.
+  // speaker_a talks across 0..14 s, but speaker_b overlaps 10..14 s; speaker_a's
+  // clean solo span is 0..10 s (level 0.25), excluding the overlapped region.
+  const overlappingSegments = [
+    { start: 0, end: 14, speaker: "speaker_a" },
+    { start: 10, end: 14, speaker: "speaker_b" },
+  ];
+  const centroids = await speakerEmbeddings.extractClusterCentroids(wavPath, overlappingSegments);
+
+  // speaker_a extracted from clean solo 0..10 s (last 8 s = 2..10 s, level 0.25),
+  // not 6..14 s which would end inside the overlapped region 1 (level 0.5).
+  assert.ok(Math.abs(centroids.get("speaker_a")[0] - 0.25) < 1e-4);
+  // speaker_b had no solo span >= 1.5 s, so it gracefully falls back to its raw span.
+  assert.ok(Math.abs(centroids.get("speaker_b")[0] - 0.5) < 1e-4);
+});

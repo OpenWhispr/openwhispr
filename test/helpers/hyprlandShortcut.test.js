@@ -99,9 +99,17 @@ test("exports every Hyprland D-Bus toggle", async () => {
     manager.callbacks.translation = () => calls.push("translation");
 
     assert.deepEqual(Object.keys(exported.iface.methods).sort(), [
+      "Cancel",
+      "CancelDictation",
+      "GetStatus",
       "PttDown",
       "PttUp",
+      "Start",
+      "StartDictation",
+      "Stop",
+      "StopDictation",
       "Toggle",
+      "ToggleDictation",
       "ToggleMeeting",
       "ToggleTranslation",
       "ToggleVoiceAgent",

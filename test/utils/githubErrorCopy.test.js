@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { registerUiTranslationBundles } = require("../lib/uiTranslationFixtures");
 
 const LOCALES = ["ar", "de", "en", "es", "fr", "it", "ja", "pt", "ru", "zh-CN", "zh-TW"];
 // Foundation spec §5.5: the codes every connector must word itself.
@@ -45,6 +46,7 @@ test.before(async () => {
   // tsx loads the ESM default export through CommonJS interop.
   const mod = await import("../../src/i18n.ts");
   i18n = mod.default.default ?? mod.default;
+  registerUiTranslationBundles(i18n, LOCALES);
 });
 
 test("GitHub's required codes read GitHub's own copy on the card and the tool step, in every locale", () => {
