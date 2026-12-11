@@ -108,10 +108,6 @@ test("Linux CLI control flag forwards silently when running and exits 1 when not
   );
   assert.deepEqual(
     runStartup({ lockAvailable: true, extraArgs: ["--toggle-dictation"], expectExit: true }),
-    [
-      ["lock"],
-      ["stderr", "OpenWhispr is not running.\n"],
-      ["exit", 1],
-    ]
+    [["lock"], ["stderr", "OpenWhispr is not running.\n"], ["exit", 1]]
   );
 });
