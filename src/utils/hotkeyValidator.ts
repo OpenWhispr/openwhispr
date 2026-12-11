@@ -318,7 +318,7 @@ const LINUX_EXAMPLES = [
 ] as const;
 
 export const VALIDATION_RULES = [
-  "Uses three keys or fewer",
+  "Uses three keys or fewer (up to five on macOS)",
   "Includes at least one modifier or non-alphanumeric key",
   "Does not mix left and right versions of the same modifier",
   "Is not reserved by the system",
@@ -614,13 +614,14 @@ export function validateHotkey(
     .map((part) => part.trim())
     .filter(Boolean);
 
-  if (parts.length > 5 || (parts.length > 3 && platform !== "darwin")) {
+  const maxKeys = platform === "darwin" ? 5 : 3;
+  if (parts.length > maxKeys) {
     return {
       valid: false,
       error:
-        platform !== "darwin"
-          ? "Shortcuts are limited to three keys."
-          : "Shortcuts are limited to five keys.",
+        platform === "darwin"
+          ? "Shortcuts are limited to five keys."
+          : "Shortcuts are limited to three keys.",
       errorCode: "TOO_MANY_KEYS",
     };
   }
@@ -670,7 +671,7 @@ export function validateHotkey(
     return {
       valid: false,
       error:
-        "Two-modifier shortcuts are not supported on macOS. Use a right-side modifier on its own (e.g. RightOption), or add a regular key.",
+        "Modifier-only shortcuts are not supported on macOS. Use a right-side modifier on its own (e.g. RightOption), or add a regular key.",
       errorCode: "MODIFIER_ONLY_UNSUPPORTED",
     };
   }
