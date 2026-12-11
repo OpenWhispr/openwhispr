@@ -106,6 +106,12 @@ struct DirectDependencies {
   var resumeOtherAudio: () -> Void = {}
   /// Cancels any already-dispatched audio-resume work before a new take starts.
   var cancelAudioResume: () -> Void = {}
+  /// True when `holdOtherAudio()` still owns a paused-audio interruption that has not yet been
+  /// deactivated by `resumeOtherAudio()`.
+  var isHoldingOtherAudio: () -> Bool = { false }
+  /// Releases a held audio session without notifying other apps to resume (used when a resume
+  /// expired across suspension or a phone call became active).
+  var dropHeldOtherAudio: () -> Void = {}
 }
 
 /// A dictation the keyboard records and transcribes itself when the app isn't running: uploaded
@@ -219,6 +225,7 @@ final class DirectDictation {
     var meter = SpeechActivityMeter()
     var hasLiveSignal = false
     var startedAtMs: Int64 = 0
+    var captureRetries = 0
     var attempt = 0
     var durationMs = 0
     /// Set for a spoken instruction: its text goes to the assistant and is never typed.
@@ -412,6 +419,7 @@ final class DirectDictation {
     jobId: String, config: DirectDictationConfig, engine: JobEngine, recordEngine: String, documentID: UUID,
     tone: String, translation: (code: String, label: String)?, assistant: AssistantTake?
   ) {
+    let token: Int
     do {
       // The record first, so audio on disk always has an owner, and says which engine it is
       // for, so a Local take left behind is never resumed as an upload.
@@ -420,16 +428,18 @@ final class DirectDictation {
         translationTarget: translation?.code, translationLabel: translation?.label
       )
       let writer = try PcmFileWriter(url: deps.store.pcmURL(jobId: jobId))
-      nextToken += 1
-      job = Job(
-        token: nextToken, jobId: jobId, config: config, engine: engine, documentID: documentID,
-        contextBefore: readContextBefore?(), writer: writer, startedAtMs: deps.store.now(), assistant: assistant
-      )
-      // A dictation waiting for its place gives way to a newer dictation, not to an instruction.
+      // Clear any waiting dictation before installing `job`, so a re-entrant `onHeldChange`
+      // callback cannot tear down the job we are about to start.
       if assistant == nil {
         undeliveredText = nil
         suspendedTake = nil
       }
+      nextToken += 1
+      token = nextToken
+      job = Job(
+        token: token, jobId: jobId, config: config, engine: engine, documentID: documentID,
+        contextBefore: readContextBefore?(), writer: writer, startedAtMs: deps.store.now(), assistant: assistant
+      )
     } catch {
       deps.capture.cancelPrewarm()
       deps.store.cancel(jobId: jobId)
@@ -439,13 +449,7 @@ final class DirectDictation {
     let portTypes = deps.readRoutePortTypes()
     isStartingOverBluetooth = DirectAudioRoute.hasBluetoothPort(portTypes)
     state = .starting
-    let token = nextToken
-    let startTimeout = DirectAudioRoute.startTimeout(portTypes: portTypes)
-    startTimer = deps.scheduler.after(startTimeout) { [weak self] in
-      guard self?.job?.token == token else { return }
-      self?.onCaptureLog?("start timeout after \(Int(startTimeout))s")
-      self?.captureUnavailable()
-    }
+    guard state == .starting, job?.token == token else { return }
     // Read before the microphone opens, which is what pauses it. A resume still waiting (or
     // already dispatched) would interrupt this take, so cancel it until this take ends.
     resumeAudioTimer?.cancel()
@@ -457,10 +461,31 @@ final class DirectDictation {
       pausedOtherAudio = true
       // Before capture: the keyboard's session must be the one that pauses the audio.
       deps.holdOtherAudio()
+      guard state == .starting, job?.token == token else {
+        resumeOtherAudioSoon()
+        return
+      }
+    } else if deps.isHoldingOtherAudio() {
+      // A previous take's audio resume was cancelled before deactivation, so this take inherits
+      // responsibility for resuming the paused audio once it finishes.
+      pausedOtherAudio = true
     }
+    let captureStartedAtMs = deps.store.now()
+    job?.startedAtMs = captureStartedAtMs
     lastTakeStartedWithOtherAudio = pausedOtherAudio
-    lastTakeStartedAtMs = deps.store.now()
+    lastTakeStartedAtMs = captureStartedAtMs
+    armStartTimer(for: token, retry: 0, portTypes: portTypes)
     deps.capture.start()
+  }
+
+  private func armStartTimer(for token: Int, retry: Int, portTypes: [String]) {
+    startTimer?.cancel()
+    let startTimeout = DirectAudioRoute.startTimeout(portTypes: portTypes)
+    startTimer = deps.scheduler.after(startTimeout) { [weak self] in
+      guard self?.state == .starting, self?.job?.token == token, self?.job?.captureRetries == retry else { return }
+      self?.onCaptureLog?("start timeout after \(Int(startTimeout))s")
+      self?.captureUnavailable()
+    }
   }
 
   func confirm() {
@@ -548,6 +573,7 @@ final class DirectDictation {
       resumeAudioDeadlineMs = nil
       pausedOtherAudio = false
       lastTakeStartedWithOtherAudio = false
+      deps.dropHeldOtherAudio()
     }
     if let context = generation?.context { _ = validateInstruction(context) }
     var failedOverdueGeneration = false
@@ -777,14 +803,26 @@ final class DirectDictation {
   }
 
   private func captureEnded(_ reason: String) {
-    resumeOtherAudioSoon()
     // "stopped" is the echo of our own stop().
-    guard reason != "stopped" else { return }
+    guard reason != "stopped" else {
+      resumeOtherAudioSoon()
+      return
+    }
     switch state {
     case .starting:
       onCaptureLog?("ended state=\(state) ms=0 reason=\(reason)")
+      if let current = job, case let .cloud(context) = current.engine, !validateInstruction(context) {
+        resumeOtherAudioSoon()
+        return
+      }
+      if let current = job, shouldRetryCaptureStart(reason: reason, job: current) {
+        retryCaptureStart(current)
+        return
+      }
+      resumeOtherAudioSoon()
       captureUnavailable()
     case .recording:
+      resumeOtherAudioSoon()
       let capturedMs = job?.writer?.durationMs ?? 0
       onCaptureLog?("ended state=\(state) ms=\(capturedMs) reason=\(reason)")
       let gain = DirectGain.factor(peakSample: job?.meter.representativePeakSample() ?? 0)
@@ -796,8 +834,46 @@ final class DirectDictation {
       } else {
         captureUnavailable()
       }
-    default: break
+    default:
+      resumeOtherAudioSoon()
     }
+  }
+
+  /// A stale or jetsam'd WKWebView frequently fails once on wake before a fresh WebContent process
+  /// succeeds. Retry once on a clean web view before falling back to opening the app, skipping
+  /// errors that rebuilding the web view cannot fix and never grabbing the mic from an active call
+  /// or meeting recording.
+  private func shouldRetryCaptureStart(reason: String, job: Job) -> Bool {
+    guard job.captureRetries == 0, !deps.isCallActive(), !deps.isMeetingRecording() else { return false }
+    if reason == "failed: not attached" { return false }
+    if reason.contains("NotAllowedError") || reason.contains("NotFoundError")
+      || reason.contains("SecurityError") || reason.contains("OverconstrainedError")
+    {
+      return false
+    }
+    return true
+  }
+
+  private func retryCaptureStart(_ current: Job) {
+    let nextRetry = current.captureRetries + 1
+    job?.captureRetries = nextRetry
+    onCaptureLog?("retrying capture on fresh web view")
+    startTimer?.cancel()
+    startTimer = nil
+    deps.capture.reset()
+    // Defensive against any DirectCapture whose reset() emits "stopped" or re-enters state.
+    resumeAudioTimer?.cancel()
+    resumeAudioTimer = nil
+    resumeAudioDeadlineMs = nil
+    deps.cancelAudioResume()
+    guard state == .starting, job?.token == current.token else { return }
+    let portTypes = deps.readRoutePortTypes()
+    isStartingOverBluetooth = DirectAudioRoute.hasBluetoothPort(portTypes)
+    let retryStartedAtMs = deps.store.now()
+    job?.startedAtMs = retryStartedAtMs
+    lastTakeStartedAtMs = retryStartedAtMs
+    armStartTimer(for: current.token, retry: nextRetry, portTypes: portTypes)
+    deps.capture.start()
   }
 
   /// WebKit closes its `AudioContext` and stops tracks asynchronously after `stop()` returns.
@@ -835,14 +911,16 @@ final class DirectDictation {
     resumeAudioTimer = nil
     let deadline = resumeAudioDeadlineMs
     resumeAudioDeadlineMs = nil
-    guard pausedOtherAudio else { return }
+    guard pausedOtherAudio, state != .starting && state != .recording else { return }
     pausedOtherAudio = false
     if let deadline, deps.store.now() > deadline {
       lastTakeStartedWithOtherAudio = false
+      deps.dropHeldOtherAudio()
       return
     }
     guard !deps.isCallActive() else {
       lastTakeStartedWithOtherAudio = false
+      deps.dropHeldOtherAudio()
       return
     }
     deps.resumeOtherAudio()

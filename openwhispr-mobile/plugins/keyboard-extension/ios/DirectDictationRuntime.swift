@@ -127,14 +127,18 @@ final class DirectDictationRuntime {
       },
       isOtherAudioPlaying: { [capture] in
         // Touch-down prewarm already verified no other audio was playing before starting WebKit's
-        // AudioContext in WebKit's GPU process; re-checking isOtherAudioPlaying while prewarming
-        // can see our own warming session, dropping touchUpInside or falsely marking audio paused.
-        MainActor.assumeIsolated { !capture.isPrewarming } && AVAudioSession.sharedInstance().isOtherAudioPlaying
+        // AudioContext in WebKit's GPU process, and right after stop() WebKit's GPU process is
+        // still asynchronously closing that session; re-checking isOtherAudioPlaying in either
+        // window can see our own session, falsely marking audio paused or tripping handoff.
+        MainActor.assumeIsolated { !capture.isPrewarming && !capture.isReleasingAudio }
+          && AVAudioSession.sharedInstance().isOtherAudioPlaying
       },
       isCallActive: { callObserver.calls.contains { !$0.hasEnded } },
       holdOtherAudio: { audioResumer.hold() },
       resumeOtherAudio: { audioResumer.resume() },
-      cancelAudioResume: { audioResumer.invalidate() }
+      cancelAudioResume: { audioResumer.invalidate() },
+      isHoldingOtherAudio: { audioResumer.isHolding },
+      dropHeldOtherAudio: { audioResumer.releaseWithoutNotifying() }
     ))
     #if canImport(FluidAudio)
     parakeet.log = { [weak self] line in
@@ -395,8 +399,16 @@ private final class AudioSessionResumer: @unchecked Sendable {
   private var holding = false
   /// Something (WebKit's capture) interrupted the keyboard's session while it was held.
   private var interruptedWhileHolding = false
+  /// True while `resume()` is executing AVAudioSession work on `queue`.
+  private var resumingOnQueue = false
   private let queue = DispatchQueue(label: "com.gizmolabs.openwhispr.keyboard.audioResume", qos: .userInitiated)
   private var interruptionObserver: NSObjectProtocol?
+
+  var isHolding: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return holding
+  }
 
   init() {
     interruptionObserver = NotificationCenter.default.addObserver(
@@ -419,51 +431,118 @@ private final class AudioSessionResumer: @unchecked Sendable {
   func invalidate() {
     lock.lock()
     generation += 1
+    let inFlight = resumingOnQueue
     lock.unlock()
+    if inFlight {
+      // Wait only when `resume()` is mid-flight on `queue`, so it finishes before the new take
+      // inspects `isHolding` / `isOtherAudioPlaying` or starts WebKit capture.
+      queue.sync {}
+    }
   }
 
-  /// Called on the main thread just before capture starts, so it completes first.
+  /// Called on the main thread just before capture starts, so it completes first. Serialized on
+  /// `queue` after bumping `generation` so it never races an in-flight `resume()`.
   func hold() {
-    let session = AVAudioSession.sharedInstance()
-    do {
-      // Not mixable: it has to interrupt the other audio for iOS to notify it when it ends.
-      try session.setCategory(.playback)
-      try session.setActive(true)
-      lock.lock()
-      holding = true
-      interruptedWhileHolding = false
-      lock.unlock()
-    } catch {
-      logError("Failed to activate audio session before capture: \(error.localizedDescription)")
+    lock.lock()
+    generation += 1
+    lock.unlock()
+    queue.sync {
+      self.lock.lock()
+      self.holding = true
+      self.interruptedWhileHolding = false
+      self.lock.unlock()
+      let session = AVAudioSession.sharedInstance()
+      do {
+        // Not mixable: it has to interrupt the other audio for iOS to notify it when it ends.
+        try session.setCategory(.playback)
+        try session.setActive(true)
+      } catch {
+        self.lock.lock()
+        self.holding = false
+        self.interruptedWhileHolding = false
+        self.lock.unlock()
+        self.logError("Failed to activate audio session before capture: \(error.localizedDescription)")
+      }
+    }
+  }
+
+  /// Drops a held session without telling other apps to play again (used when a resume expired
+  /// across suspension or a phone call started before the resume fired).
+  func releaseWithoutNotifying() {
+    let token: Int
+    lock.lock()
+    generation += 1
+    token = generation
+    let wasHolding = holding
+    lock.unlock()
+    guard wasHolding else { return }
+    queue.async { [weak self] in
+      guard let self else { return }
+      self.lock.lock()
+      guard self.generation == token, self.holding else {
+        self.lock.unlock()
+        return
+      }
+      self.holding = false
+      self.interruptedWhileHolding = false
+      self.lock.unlock()
+      try? AVAudioSession.sharedInstance().setActive(false)
     }
   }
 
   func resume() {
     let token = currentGeneration()
     queue.async { [weak self] in
-      guard let self, self.currentGeneration() == token else { return }
+      guard let self else { return }
       self.lock.lock()
-      let wasHolding = self.holding
+      guard self.generation == token, self.holding else {
+        self.lock.unlock()
+        return
+      }
+      self.resumingOnQueue = true
       let wasInterrupted = self.interruptedWhileHolding
-      self.holding = false
-      self.interruptedWhileHolding = false
       self.lock.unlock()
-      // Without a held session there is nothing iOS would pass on as a notice.
-      guard wasHolding else { return }
+      defer {
+        self.lock.lock()
+        self.resumingOnQueue = false
+        self.lock.unlock()
+      }
       let session = AVAudioSession.sharedInstance()
       if wasInterrupted {
         // The user (or iOS) already restarted the audio: taking the session back would pause it
         // again, and an interrupted session ends with nothing to undo.
         if session.isOtherAudioPlaying {
+          self.lock.lock()
+          guard self.generation == token else {
+            self.lock.unlock()
+            return
+          }
+          self.holding = false
+          self.interruptedWhileHolding = false
+          self.lock.unlock()
           try? session.setActive(false)
           return
         }
+        guard self.currentGeneration() == token else { return }
         do {
           try session.setActive(true)
+          self.lock.lock()
+          self.interruptedWhileHolding = false
+          self.lock.unlock()
         } catch {
           self.logError("Failed to take the audio session back after capture: \(error.localizedDescription)")
         }
       }
+      self.lock.lock()
+      guard self.generation == token else {
+        // A new take invalidated this resume; leave `holding` intact so the new take adopts it
+        // via `isHolding` and resumes the audio when it finishes.
+        self.lock.unlock()
+        return
+      }
+      self.holding = false
+      self.interruptedWhileHolding = false
+      self.lock.unlock()
       do {
         try session.setActive(false, options: .notifyOthersOnDeactivation)
       } catch {
