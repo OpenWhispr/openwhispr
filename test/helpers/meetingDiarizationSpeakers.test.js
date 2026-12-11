@@ -769,3 +769,251 @@ test("a voice live identification split in two is still one speaker after the ca
   assert.equal(speakersOf(lines).length, 2);
   assert.equal(speakerAt(lines, 13), speakerAt(lines, 0));
 });
+
+test("splitLiveSpeakers is populated when 2 live speakers map to 2 offline speakers with a moved turn", async () => {
+  embeddingModelAvailable = true;
+  voices = new Map([
+    ["speaker_00", [1, 0]],
+    ["speaker_01", [0, 1]],
+  ]);
+  const diarizationManager = Object.assign(new DiarizationManager(), {
+    isAvailable: () => true,
+    convertRawPcmToWav: async () => {
+      const wavPath = path.join(tmpDir, `meeting-moved-${Date.now()}.wav`);
+      fs.writeFileSync(wavPath, Buffer.alloc(32000 * 60));
+      return wavPath;
+    },
+    diarize: async () => [
+      { start: 0, end: 8, speaker: "speaker_00" },
+      { start: 10, end: 18, speaker: "speaker_01" },
+      { start: 20, end: 28, speaker: "speaker_01" },
+    ],
+  });
+  const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
+    diarizationManager,
+    speakerDiarizationEnabled: true,
+    databaseManager: {
+      getNote: () => null,
+      getGoogleAccounts: () => [],
+      getSpeakerProfiles: () => [],
+    },
+    _diarizationSpeakerReservations: new Map(),
+  });
+
+  // 2 live speakers ("speaker_0" = Josh, "speaker_1" = Bea) and 2 offline speakers:
+  // turn 2 was mislabeled "speaker_0" live, and offline diarization moved it to speaker_1!
+  const transcript = [
+    {
+      id: "t1",
+      text: "Hey Chad, ready?",
+      source: "system",
+      timestamp: START_MS + 1000,
+      endTimestamp: START_MS + 7000,
+      speaker: "speaker_0",
+      speakerName: "Josh",
+    },
+    {
+      id: "t2",
+      text: "Yeah, push it.",
+      source: "system",
+      timestamp: START_MS + 11000,
+      endTimestamp: START_MS + 17000,
+      speaker: "speaker_0",
+      speakerName: "Josh",
+    },
+    {
+      id: "t3",
+      text: "Awesome, deploying now.",
+      source: "system",
+      timestamp: START_MS + 21000,
+      endTimestamp: START_MS + 27000,
+      speaker: "speaker_1",
+      speakerName: "Bea",
+    },
+  ];
+  const liveSpeakerState = {
+    speaker_0: { displayName: "Josh", embedding: [1, 0] },
+    speaker_1: { displayName: "Bea", embedding: [0, 1] },
+  };
+
+  const payload = await new Promise((resolve) => {
+    handlers._startOrSkipDiarization(
+      "session-2x2-split",
+      path.join(tmpDir, "meeting.pcm"),
+      START_MS,
+      transcript,
+      { isDestroyed: () => false, webContents: { send: (_channel, data) => resolve(data) } },
+      liveSpeakerState,
+      null,
+      null,
+      "system"
+    );
+  });
+
+  assert.ok(
+    payload.splitLiveSpeakers,
+    "splitLiveSpeakers must be populated even when 2 live -> 2 offline"
+  );
+  assert.deepEqual(payload.splitLiveSpeakers.speaker_0, { speaker: "speaker_0", name: "Josh" });
+  assert.equal(payload.segments[0].speaker, "speaker_0");
+  assert.equal(payload.segments[0].speakerName, "Josh");
+  assert.equal(payload.segments[1].speaker, "speaker_1");
+  assert.equal(payload.segments[1].speakerName, "Bea");
+});
+
+test("online gemini-gateway diarization finalizes in 0 ms without spawning sherpa-onnx-diarize and splits rapid handoff turns", async () => {
+  let diarizeSpawned = false;
+  const savedEmbeddings = [];
+  const diarizationManager = Object.assign(new DiarizationManager(), {
+    isAvailable: () => false, // Even without local sherpa-onnx binary/models, gateway online finalizes!
+    convertRawPcmToWav: async () => {
+      diarizeSpawned = true;
+      throw new Error("should not convert raw PCM when gateway online diarization succeeded");
+    },
+    diarize: async () => {
+      diarizeSpawned = true;
+      return [];
+    },
+  });
+  const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
+    diarizationManager,
+    speakerDiarizationEnabled: true,
+    databaseManager: {
+      getNote: () => null,
+      getGoogleAccounts: () => [],
+      getSpeakerProfiles: () => [
+        {
+          id: 5,
+          display_name: "Chad",
+          email: "chad@acme.com",
+          embedding: Buffer.from(new Float32Array([0, 1]).buffer),
+        },
+      ],
+      getSpeakerMappings: () => [],
+      remapSpeakers: () => {},
+      saveNoteSpeakerEmbeddings: (noteId, buffers) => savedEmbeddings.push({ noteId, buffers }),
+    },
+    _diarizationSpeakerReservations: new Map(),
+  });
+
+  const transcript = [
+    {
+      id: "rapid-1",
+      text: "Ready to ship? Yeah, push it.",
+      source: "system",
+      timestamp: START_MS,
+      endTimestamp: START_MS + 4500,
+      sentenceTimings: [
+        { text: "Ready to ship?", startOffsetMs: 0, endOffsetMs: 2100 },
+        { text: "Yeah, push it.", startOffsetMs: 2200, endOffsetMs: 4500 },
+      ],
+    },
+  ];
+  const gatewayOnlineDiarization = {
+    turns: [
+      { speaker: "speaker_0", startMs: START_MS, endMs: START_MS + 2100, tentative: false },
+      { speaker: "speaker_1", startMs: START_MS + 2200, endMs: START_MS + 4500, tentative: false },
+    ],
+    speakerEmbeddings: {
+      speaker_0: [1, 0],
+      speaker_1: [0, 1],
+    },
+    speakerDurations: { speaker_0: 2.1, speaker_1: 2.3 },
+    liveSpeakerState: {
+      speaker_0: { displayName: "Josh", profileId: 1, noteId: 77, embedding: [1, 0] },
+      speaker_1: { displayName: null, profileId: null, noteId: 77, embedding: [0, 1] },
+    },
+  };
+
+  let sentSynchronously = null;
+  handlers._startOrSkipDiarization(
+    "session-gateway-0ms",
+    null,
+    START_MS,
+    transcript,
+    {
+      isDestroyed: () => false,
+      webContents: {
+        send: (_ch, data) => {
+          sentSynchronously = data;
+        },
+      },
+    },
+    gatewayOnlineDiarization.liveSpeakerState,
+    { enabled: true },
+    77,
+    "system",
+    0,
+    [],
+    null,
+    gatewayOnlineDiarization
+  );
+
+  assert.equal(diarizeSpawned, false, "must not spawn local sherpa-onnx-diarize");
+  assert.ok(sentSynchronously, "finalizes synchronously in 0 ms");
+  assert.equal(
+    sentSynchronously.segments.length,
+    2,
+    "rapid 4.5s two-speaker turn split into 2 parts"
+  );
+  assert.equal(sentSynchronously.segments[0].text, "Ready to ship?");
+  assert.equal(sentSynchronously.segments[0].speaker, "speaker_0");
+  assert.equal(sentSynchronously.segments[0].speakerName, "Josh");
+  assert.equal(sentSynchronously.segments[1].text, "Yeah, push it.");
+  assert.equal(sentSynchronously.segments[1].speaker, "speaker_1");
+  assert.equal(sentSynchronously.segments[1].speakerName, "Chad");
+  assert.equal(savedEmbeddings.length, 1);
+  assert.deepEqual(Object.keys(savedEmbeddings[0].buffers).sort(), ["speaker_0", "speaker_1"]);
+});
+
+test("dev-mode diarization model lookup requires all required files from speakerDetection.json so partial folders never shadow cache", () => {
+  const {
+    EMBEDDING_MODEL_FILE,
+    SEGMENTATION_MODEL_FILE,
+    SILERO_VAD_MODEL_FILE,
+  } = require("../../src/constants/speakerDetection.json");
+  const { SpeakerEmbeddings } = require("../../src/helpers/speakerEmbeddings");
+
+  const partialDevDir = fs.mkdtempSync(path.join(tmpDir, "dev-models-partial-"));
+  const completeDevDir = fs.mkdtempSync(path.join(tmpDir, "dev-models-complete-"));
+  const cacheDir = fs.mkdtempSync(path.join(tmpDir, "cache-models-"));
+
+  // Partial folder only has silero_vad.onnx + segmentation, missing EMBEDDING_MODEL_FILE.
+  fs.mkdirSync(path.join(partialDevDir, path.dirname(SEGMENTATION_MODEL_FILE)), {
+    recursive: true,
+  });
+  fs.writeFileSync(path.join(partialDevDir, SEGMENTATION_MODEL_FILE), "seg");
+  fs.writeFileSync(path.join(partialDevDir, SILERO_VAD_MODEL_FILE), "vad");
+
+  // Complete folder has all 3 required files.
+  for (const rel of [SEGMENTATION_MODEL_FILE, EMBEDDING_MODEL_FILE, SILERO_VAD_MODEL_FILE]) {
+    const full = path.join(completeDevDir, ...rel.split("/"));
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, "ok");
+  }
+
+  const manager = new DiarizationManager();
+  manager.getBundledModelsDir = () => null;
+
+  manager.getDevModelsDir = () => partialDevDir;
+  assert.equal(
+    manager.getVadModelPath(),
+    path.join(manager.getModelsDir(), SILERO_VAD_MODEL_FILE),
+    "partial dev folder must not shadow user cache directory"
+  );
+
+  manager.getDevModelsDir = () => completeDevDir;
+  assert.equal(
+    manager.getVadModelPath(),
+    path.join(completeDevDir, SILERO_VAD_MODEL_FILE),
+    "complete dev folder resolves diarization models in dev mode"
+  );
+  assert.equal(manager.isModelDownloaded(), true);
+
+  const embeddings = new SpeakerEmbeddings();
+  embeddings.getDevModelsDir = () => partialDevDir;
+  assert.notEqual(embeddings.getModelPath(), path.join(partialDevDir, EMBEDDING_MODEL_FILE));
+  embeddings.getDevModelsDir = () => completeDevDir;
+  assert.equal(embeddings.getModelPath(), path.join(completeDevDir, EMBEDDING_MODEL_FILE));
+  void cacheDir;
+});

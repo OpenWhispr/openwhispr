@@ -623,6 +623,16 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getSpeakerMappings: (noteId) => ipcRenderer.invoke("get-speaker-mappings", noteId),
   setSpeakerMapping: (noteId, speakerId, displayName, email, profileId) =>
     ipcRenderer.invoke("set-speaker-mapping", noteId, speakerId, displayName, email, profileId),
+  lockLiveMeetingSegment: (noteId, segmentId, displayName, profileId, email, meta) =>
+    ipcRenderer.invoke(
+      "lock-live-meeting-segment",
+      noteId,
+      segmentId,
+      displayName,
+      profileId,
+      email,
+      meta
+    ),
   removeSpeakerMapping: (noteId, speakerId) =>
     ipcRenderer.invoke("remove-speaker-mapping", noteId, speakerId),
   getSpeakerProfiles: () => ipcRenderer.invoke("get-speaker-profiles"),

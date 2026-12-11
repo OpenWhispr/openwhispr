@@ -1,8 +1,8 @@
 const { applyConfirmedSpeaker, isSpeakerLocked } = require("./speakerAssignmentPolicy");
 const { findSentenceBoundaries } = require("./sentenceBoundaries.js");
 
-const MIN_TURN_DURATION_TO_SPLIT_SECONDS = 8.0;
-const MIN_MULTI_SPEAKER_OVERLAP_SECONDS = 1.5;
+const MIN_TURN_DURATION_TO_SPLIT_SECONDS = 3.0;
+const MIN_MULTI_SPEAKER_OVERLAP_SECONDS = 1.0;
 const SHORT_FLIP_MAX_SECONDS = 0.8;
 const SHORT_FLIP_KEEP_RATIO = 0.35;
 const SAME_ARRIVAL_SECONDS = 0.05;
@@ -22,9 +22,132 @@ function splitIntoSentenceSpans(text) {
   return spans;
 }
 
-function estimateSentenceTimeRanges(sentences, totalLength, segStart, segEnd, sentenceTimings) {
+function isSpanTimingEntry(timing) {
+  return Boolean(
+    timing &&
+    (Number.isFinite(timing.startTime) ||
+      Number.isFinite(timing.endTime) ||
+      Number.isFinite(timing.startOffsetMs) ||
+      Number.isFinite(timing.endOffsetMs))
+  );
+}
+
+function resolveSpanTimingSeconds(timing, segStart, segEnd) {
+  const hasExplicitSeconds = Number.isFinite(timing?.startTime) || Number.isFinite(timing?.endTime);
+  const hasOffsetMs =
+    Number.isFinite(timing?.startOffsetMs) || Number.isFinite(timing?.endOffsetMs);
+  if (!hasExplicitSeconds && !hasOffsetMs) return null;
+
+  let start = Number.isFinite(timing?.startTime)
+    ? Number(timing.startTime)
+    : Number.isFinite(timing?.startOffsetMs)
+      ? Number(timing.startOffsetMs) / 1000
+      : null;
+  let end = Number.isFinite(timing?.endTime)
+    ? Number(timing.endTime)
+    : Number.isFinite(timing?.endOffsetMs)
+      ? Number(timing.endOffsetMs) / 1000
+      : null;
+
+  if (!hasExplicitSeconds && hasOffsetMs && segStart > 0.5) {
+    const turnDuration = segEnd - segStart;
+    const rawStart = start ?? 0;
+    const rawEnd = end ?? turnDuration;
+    const fitsStreamOffset = rawStart >= segStart - 0.5 && rawEnd <= segEnd + 0.5;
+    const fitsTurnRelative = rawStart >= -0.05 && rawEnd <= turnDuration + 0.5;
+    if (!fitsStreamOffset && fitsTurnRelative) {
+      if (start !== null) start += segStart;
+      if (end !== null) end += segStart;
+    }
+  }
+
+  if (start === null || end === null || !(end > start)) return null;
+  const clampedStart = Math.max(segStart, Math.min(segEnd, start));
+  const clampedEnd = Math.max(segStart, Math.min(segEnd, end));
+  return clampedEnd > clampedStart ? { start: clampedStart, end: clampedEnd } : null;
+}
+
+function allocateSentenceWindows(sentences, totalLength, segStart, segEnd, sentenceTimings) {
+  const timings = Array.isArray(sentenceTimings) ? sentenceTimings : [];
+  if (sentences.length > 0 && timings.some(isSpanTimingEntry)) {
+    const matchedByIndex = new Map();
+    let searchFrom = 0;
+    let prevEnd = segStart;
+
+    for (let tIdx = 0; tIdx < timings.length && searchFrom < sentences.length; tIdx += 1) {
+      const timing = timings[tIdx];
+      if (!isSpanTimingEntry(timing)) continue;
+      const range = resolveSpanTimingSeconds(timing, segStart, segEnd);
+      if (!range) continue;
+
+      const trimmedTimingText = typeof timing.text === "string" ? timing.text.trim() : "";
+      let matchedIndex = -1;
+      if (trimmedTimingText) {
+        for (let sIdx = searchFrom; sIdx < sentences.length; sIdx += 1) {
+          if (sentences[sIdx].text === trimmedTimingText) {
+            matchedIndex = sIdx;
+            break;
+          }
+        }
+      } else if (timings.length === sentences.length && tIdx >= searchFrom) {
+        matchedIndex = tIdx;
+      }
+      if (matchedIndex === -1) continue;
+
+      const adjustedStart = Math.max(range.start, prevEnd);
+      if (range.end <= adjustedStart) continue;
+
+      matchedByIndex.set(matchedIndex, { start: adjustedStart, end: range.end });
+      prevEnd = range.end;
+      searchFrom = matchedIndex + 1;
+    }
+
+    if (matchedByIndex.size === sentences.length) {
+      return sentences.map((_, idx) => matchedByIndex.get(idx));
+    }
+
+    if (matchedByIndex.size > 0) {
+      const anchors = [{ charPos: 0, time: segStart }];
+      for (const [idx, range] of matchedByIndex) {
+        const sentence = sentences[idx];
+        const last = anchors[anchors.length - 1];
+        if (sentence.start > last.charPos && range.start >= last.time && range.start < segEnd) {
+          anchors.push({ charPos: sentence.start, time: range.start });
+        }
+        const afterStart = anchors[anchors.length - 1];
+        if (
+          sentence.end > afterStart.charPos &&
+          sentence.end < totalLength &&
+          range.end > afterStart.time &&
+          range.end < segEnd
+        ) {
+          anchors.push({ charPos: sentence.end, time: range.end });
+        }
+      }
+      anchors.push({ charPos: totalLength, time: segEnd });
+
+      const timeAt = (charPos) => {
+        const right = anchors.findIndex((anchor, i) => i > 0 && charPos <= anchor.charPos);
+        const from = anchors[right - 1];
+        const to = anchors[right];
+        return (
+          from.time +
+          ((charPos - from.charPos) / (to.charPos - from.charPos)) * (to.time - from.time)
+        );
+      };
+
+      return sentences.map(
+        (sentence, idx) =>
+          matchedByIndex.get(idx) ?? {
+            start: timeAt(sentence.start),
+            end: timeAt(sentence.end),
+          }
+      );
+    }
+  }
+
   const anchors = [{ charPos: 0, time: segStart }];
-  for (const timing of Array.isArray(sentenceTimings) ? sentenceTimings : []) {
+  for (const timing of timings) {
     const charPos = Number(timing?.charEnd);
     const time = Number(timing?.at);
     const prev = anchors[anchors.length - 1];
@@ -54,6 +177,8 @@ function estimateSentenceTimeRanges(sentences, totalLength, segStart, segEnd, se
     end: timeAt(sentence.end),
   }));
 }
+
+const estimateSentenceTimeRanges = allocateSentenceWindows;
 
 function overlapSeconds(start, end, turn) {
   return Math.max(0, Math.min(end, turn.end) - Math.max(start, turn.start));
@@ -131,7 +256,7 @@ function splitMultiSpeakerTurn(
   // Only speakers heard at length in this turn can take a sentence.
   const activeTurns = diarizationSegments.filter((turn) => activeSpeakers.has(turn.speaker));
 
-  const ranges = estimateSentenceTimeRanges(
+  const ranges = allocateSentenceWindows(
     sentences,
     trimmed.length,
     segStart,
@@ -205,7 +330,10 @@ function splitMultiSpeakerTurn(
 }
 
 module.exports = {
+  MIN_TURN_DURATION_TO_SPLIT_SECONDS,
+  MIN_MULTI_SPEAKER_OVERLAP_SECONDS,
   splitIntoSentenceSpans,
+  allocateSentenceWindows,
   estimateSentenceTimeRanges,
   pickSpeakerForWindow,
   splitMultiSpeakerTurn,
