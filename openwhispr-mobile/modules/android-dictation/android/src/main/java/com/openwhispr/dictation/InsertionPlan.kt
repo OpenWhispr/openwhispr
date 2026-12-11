@@ -80,9 +80,12 @@ object InsertionPlan {
    */
   fun landedInPart(before: String, after: String, dictated: String): Boolean {
     if (landed(before, after, dictated)) return true
-    val words = squash(dictated)
-    return words.isNotEmpty() && after != before && squash(after).contains(words.takeLast(PARTIAL_TAIL))
+    // Letters and digits only: a live-preview editor (Obsidian) hides Markdown marks such as "-", "*" and "#" in what it reports.
+    val words = letters(dictated)
+    return words.isNotEmpty() && after != before && letters(after).contains(words.takeLast(PARTIAL_TAIL))
   }
+
+  private fun letters(text: String) = text.filter { it.isLetterOrDigit() }
 
   private const val PARTIAL_TAIL = 80
 

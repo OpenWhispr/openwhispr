@@ -193,6 +193,15 @@ class InsertionPlanTest {
     assertFalse(InsertionPlan.landedInPart(before, "Something else.", words))
   }
 
+  @Test fun aPastedListCountsWhenTheEditorHidesItsMarkdownMarks() {
+    val before = "Paragraph 23 ends here."
+    val words = "Plan for the week:\n- **Ship** the beta on Tuesday\n- Write the release notes\n- Check the crash rate daily"
+    // Obsidian's live preview reports the list items without "- " and "**".
+    val after = "Plan for the week:\nShip the beta on Tuesday\nWrite the release notes\nCheck the crash rate daily\nParagraph 23 ends here."
+    assertFalse(InsertionPlan.landed(before, after, words))
+    assertTrue(InsertionPlan.landedInPart(before, after, words))
+  }
+
   @Test fun aPasteCarriesOnlyTheDictatedWordsWithTheirLeadingSpace() {
     val atCaret = InsertionPlan.plan("Hello", 5, 5, "Hello", 5, 5, "world")!!
     assertEquals(" world", InsertionPlan.pasted(atCaret, 5))
