@@ -38,17 +38,28 @@ export function textDefault(provider: string, task: string): string | undefined 
 }
 
 /**
- * Models OpenAI has announced it will shut down (Feb 26, 2027). Hidden on Android, so nobody
- * new picks them. Live meetings keep `gpt-4o-transcribe` for now: its replacement takes no
- * server turn detection, which the meeting connection relies on.
+ * Models OpenAI has announced it will shut down (Feb 26, 2027; the Mar 2025 mini snapshot on
+ * Jan 20, 2027). Hidden on Android, so nobody new picks them. Live meetings keep
+ * `gpt-4o-transcribe` for now: `gpt-live-transcribe` takes no server turn detection, and the
+ * meeting connection waits for the server to end each turn.
  */
-export const RETIRING = new Set(['gpt-4o-transcribe', 'gpt-4o-mini-transcribe', 'whisper-1']);
+export const RETIRING = new Set([
+  'gpt-4o-transcribe',
+  'gpt-4o-mini-transcribe',
+  'gpt-4o-mini-transcribe-2025-03-20',
+  'gpt-4o-mini-transcribe-2025-12-15',
+  'gpt-4o-transcribe-diarize',
+  'whisper-1',
+]);
 
 /** A saved model that's gone or going, and what it becomes, per provider. */
 const REPLACED: Record<string, Record<string, string>> = {
   openrouter: { 'openai/gpt-4.1-mini': 'openai/gpt-6-luna' },
   openai: {
     'gpt-4o-mini-transcribe': 'gpt-transcribe',
+    'gpt-4o-mini-transcribe-2025-03-20': 'gpt-transcribe',
+    'gpt-4o-mini-transcribe-2025-12-15': 'gpt-transcribe',
+    'gpt-4o-transcribe-diarize': 'gpt-transcribe',
     'whisper-1': 'gpt-transcribe',
   },
   assemblyai: {

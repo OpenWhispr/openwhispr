@@ -213,6 +213,37 @@ describe('ProviderExecution batch transcription adapters', () => {
     },
   );
 
+  test('gpt-transcribe gets languages[] instead of language, and the dictionary as keywords[]', async () => {
+    const fileRequests: FileRequest[] = [];
+    const execution = createProviderExecution(
+      makeDependencies([jsonResponse({ text: 'words' })], [], fileRequests),
+    );
+    await execution.transcribeWithProvider({
+      route: route({ scope: 'dictation', modelId: 'gpt-transcribe' }),
+      audioUri: 'file:///recording.m4a',
+      language: 'fr',
+      prompt: 'OpenWhispr, <AC-42>, two\nlines, openwhispr, , Kubernetes',
+    });
+    expect(fileRequests[0]?.parameters).toEqual({
+      model: 'gpt-transcribe',
+      'languages[]': ['fr'],
+      'keywords[]': ['OpenWhispr', 'AC-42', 'two lines', 'Kubernetes'],
+    });
+  });
+
+  test('gpt-transcribe on auto sends neither language field, and no empty keywords', async () => {
+    const fileRequests: FileRequest[] = [];
+    const execution = createProviderExecution(
+      makeDependencies([jsonResponse({ text: 'words' })], [], fileRequests),
+    );
+    await execution.transcribeWithProvider({
+      route: route({ scope: 'upload', modelId: 'gpt-transcribe' }),
+      audioUri: 'file:///recording.m4a',
+      language: 'auto',
+    });
+    expect(fileRequests[0]?.parameters).toEqual({ model: 'gpt-transcribe' });
+  });
+
   test('reports an empty transcript as no speech rather than a provider failure', async () => {
     const execution = createProviderExecution(makeDependencies([jsonResponse({ text: ' ' })], []));
     await expect(
