@@ -127,8 +127,8 @@ test("denials the user must act on do not fall back", async () => {
   }
 });
 
-test("self-hosted Hosted STT and managed Deepgram keep their session failures", async () => {
-  const { resolveStreamingStartFallback } =
+test("self-hosted Hosted STT, BYOK Gemini, and managed Deepgram keep their session failures", async () => {
+  const { failsOverStreamingSession, holdsAudioUntilConnected, resolveStreamingStartFallback } =
     await import("../../src/helpers/transcriptionFallback.js");
   const result = { success: false, status: 503 };
   assert.equal(
@@ -141,9 +141,69 @@ test("self-hosted Hosted STT and managed Deepgram keep their session failures", 
   );
   assert.equal(
     resolveStreamingStartFallback({
+      providerName: "gemini",
+      cloudTranscriptionMode: "byok",
+      result,
+    }),
+    null
+  );
+  assert.equal(
+    resolveStreamingStartFallback({
       providerName: "deepgram",
       cloudTranscriptionMode: "openwhispr",
       result,
+    }),
+    null
+  );
+  assert.equal(
+    holdsAudioUntilConnected({
+      providerName: "gemini",
+      cloudTranscriptionMode: "openwhispr",
+    }),
+    true
+  );
+  assert.equal(
+    holdsAudioUntilConnected({
+      providerName: "gemini",
+      cloudTranscriptionMode: "byok",
+    }),
+    true
+  );
+  assert.equal(
+    failsOverStreamingSession({
+      providerName: "gemini",
+      cloudTranscriptionMode: "openwhispr",
+    }),
+    true
+  );
+  assert.equal(
+    failsOverStreamingSession({
+      providerName: "gemini",
+      cloudTranscriptionMode: "byok",
+    }),
+    false
+  );
+  assert.equal(
+    resolveStreamingStartFallback({
+      providerName: "gemini",
+      cloudTranscriptionMode: "openwhispr",
+      result,
+    }),
+    "session_unavailable"
+  );
+  assert.equal(
+    resolveStreamingStartFallback({
+      providerName: "gemini",
+      cloudTranscriptionMode: "openwhispr",
+      result: { success: false, code: "RATE_LIMITED", status: 429 },
+    }),
+    "rate_limited"
+  );
+  assert.equal(
+    resolveStreamingStartFallback({
+      providerName: "gemini",
+      cloudTranscriptionMode: "openwhispr",
+      result: { success: false, code: "AUTH_EXPIRED", status: 401 },
     }),
     null
   );

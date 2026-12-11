@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Cloud and BYOK transcription & AI models
 
-- **Live preview on OpenWhispr Cloud.** Cloud dictation streams live partial words into the dictation pill as you speak, enabled by default for new installs. (#3742, #3748)
+- **Live preview on OpenWhispr Cloud.** Cloud dictation opens the `"Listening..."` pill surface immediately when you press the shortcut, buffers opening words across cold WebSocket handshakes, and streams live partial words smoothly as you speak (enabled by default for new installs). (#3742, #3748)
 - **OpenAI GPT-Live-Transcribe.** Realtime WebSocket dictation and Note Recording with `gpt-live-transcribe`, plus `GPT-6.2` and `GPT-5.4` across cleanup and reasoning. (#3672, #3719, #3746, thanks @nikhilmaddirala-openai)
 - **Gemini Transcribe 1 and Transcribe Live 1.** Bring your own Gemini key for `gemini-transcribe-1` batch transcription and `gemini-transcribe-live-1` realtime dictation and Note Recording, alongside `Gemini 4` (`Argon` & `Carbon`) and `Gemini 3.8 Flash` for cleanup and chat, and regional Cloud Gemini Live streaming with turn-end truncation guards. (#3701, #3710, #3741, #3745, #3746)
 - **ElevenLabs Scribe v3 Live dictation and refreshed provider catalogs.** Stream live dictation and voice drafts with `scribe_v3_live`, and pick `AssemblyAI Universal-3.7 Realtime`, `Deepgram Nova-3 Medical`, `Anthropic Claude Fable 5.2` / `Sonnet 5.5` / `Opus 5.5`, `Qwen 3.6 Plus` on Groq, and updated OpenRouter defaults. (#3746)

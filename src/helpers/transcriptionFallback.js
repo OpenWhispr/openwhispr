@@ -47,6 +47,11 @@ export function isManagedHostedSttStream({ providerName, cloudTranscriptionMode 
   return providerName === "hosted-stt" && cloudTranscriptionMode === "openwhispr";
 }
 
+// Gemini Live over OpenWhispr Cloud gateway sessions, as opposed to a personal API key.
+export function isManagedGeminiStream({ providerName, cloudTranscriptionMode }) {
+  return providerName === "gemini" && cloudTranscriptionMode === "openwhispr";
+}
+
 // AssemblyAI with the user's own key, whose opening audio waits in the renderer.
 export function isByokAssemblyAiStream({ providerName, cloudTranscriptionMode }) {
   return providerName === "assemblyai" && cloudTranscriptionMode === "byok";
@@ -75,7 +80,23 @@ export function holdsAudioUntilConnected({
 }) {
   return (
     providerName === "sarvam" ||
+    providerName === "gemini" ||
     isManagedHostedSttStream({ providerName, cloudTranscriptionMode }) ||
+    isByokLiveCaptureStream({ providerName, cloudTranscriptionMode, cloudTranscriptionModel })
+  );
+}
+
+// Routes whose live capture has a batch fallback path when the socket drops
+// mid-recording instead of cutting off the user's dictation.
+export function failsOverStreamingSession({
+  providerName,
+  cloudTranscriptionMode,
+  cloudTranscriptionModel,
+}) {
+  return (
+    providerName === "sarvam" ||
+    isManagedHostedSttStream({ providerName, cloudTranscriptionMode }) ||
+    isManagedGeminiStream({ providerName, cloudTranscriptionMode }) ||
     isByokLiveCaptureStream({ providerName, cloudTranscriptionMode, cloudTranscriptionModel })
   );
 }
@@ -90,7 +111,12 @@ export function resolveStreamingStartFallback({ providerName, cloudTranscription
     // A missing or refused key, or a spent budget, would fail the batch upload too.
     return isSarvamAccountFailure(result) ? null : "session_unavailable";
   }
-  if (!isManagedHostedSttStream({ providerName, cloudTranscriptionMode })) return null;
+  if (
+    !isManagedHostedSttStream({ providerName, cloudTranscriptionMode }) &&
+    !isManagedGeminiStream({ providerName, cloudTranscriptionMode })
+  ) {
+    return null;
+  }
   if (result.code === "FEATURE_NOT_ENABLED") return "feature_disabled";
   if (result.code === "RATE_LIMITED") return "rate_limited";
   return "session_unavailable";

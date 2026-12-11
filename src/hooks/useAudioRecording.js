@@ -440,7 +440,12 @@ export const useAudioRecording = (toast, options = {}) => {
           if (limit === "clear") cloudLimitSeenRef.current = false;
         }
         const providerName = usesStreaming ? manager.getStreamingProviderName?.() : null;
-        if (providerName === "sarvam" && stopRequestedDuringStartRef.current) return false;
+        if (
+          (providerName === "sarvam" || providerName === "gemini") &&
+          stopRequestedDuringStartRef.current
+        ) {
+          return false;
+        }
         const settings = getSettings();
         const streamRoute = {
           providerName,
@@ -530,9 +535,10 @@ export const useAudioRecording = (toast, options = {}) => {
       setIsStopping(true);
       const manager = audioManagerRef.current;
       const state = manager?.getState();
+      const activeProvider = manager?.getActiveStreamingProviderName?.();
       if (
         state?.isStreamingStartInProgress &&
-        manager.getActiveStreamingProviderName() === "sarvam"
+        (activeProvider === "sarvam" || activeProvider === "gemini")
       ) {
         if (!state.isRecording) return manager.cancelStreamingRecording();
         void playStopCue();
@@ -794,6 +800,32 @@ export const useAudioRecording = (toast, options = {}) => {
       });
     };
 
+    const syncStreamingPreview = (partialText = "") => {
+      const settings = getSettings();
+      const activeProvider =
+        audioManagerRef.current?.getActiveStreamingProviderName?.() ??
+        audioManagerRef.current?.getStreamingProviderName?.();
+      if (
+        activeProvider !== "tinfoil-realtime" &&
+        shouldShowStreamingPreview(
+          settings.showTranscriptionPreview,
+          settings.cloudTranscriptionMode,
+          !!audioManagerRef.current?.voiceAgentRequested,
+          audioManagerRef.current?.streamingSupportsLivePartials !== false
+        )
+      ) {
+        const previewText = buildLiveTranscriptionPreview(
+          audioManagerRef.current?.streamingFinalText,
+          partialText
+        );
+        window.electronAPI
+          ?.updateDictationPreview?.(previewText)
+          ?.catch((error) =>
+            logger.warn("Failed to update transcription preview", { error: error?.message })
+          );
+      }
+    };
+
     audioManagerRef.current.setCallbacks({
       onStateChange: ({
         isRecording,
@@ -943,26 +975,10 @@ export const useAudioRecording = (toast, options = {}) => {
       onPartialTranscript: (text) => {
         onDemoEventRef.current?.({ kind: demoKindRef.current, status: "partial", text });
         setPartialTranscript(text);
-        const settings = getSettings();
-        if (
-          audioManagerRef.current?.getStreamingProviderName?.() !== "tinfoil-realtime" &&
-          shouldShowStreamingPreview(
-            settings.showTranscriptionPreview,
-            settings.cloudTranscriptionMode,
-            !!audioManagerRef.current?.voiceAgentRequested,
-            audioManagerRef.current?.streamingSupportsLivePartials !== false
-          )
-        ) {
-          const previewText = buildLiveTranscriptionPreview(
-            audioManagerRef.current?.streamingFinalText,
-            text
-          );
-          window.electronAPI
-            ?.updateDictationPreview?.(previewText)
-            .catch((error) =>
-              logger.warn("Failed to update transcription preview", { error: error?.message })
-            );
-        }
+        syncStreamingPreview(text);
+      },
+      onStreamingCommit: () => {
+        syncStreamingPreview("");
       },
       onTranscriptionComplete: async (result, sameOwner) => {
         if (result.success) {
