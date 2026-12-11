@@ -92,8 +92,7 @@ export type PlanCardId = "free" | "pro" | "business" | "enterprise";
 
 // Signed out, sign-up buttons lead to onSignIn, so it is required then.
 type PlansGridAuth =
-  | { isSignedIn: true; onSignIn?: () => void }
-  | { isSignedIn: false; onSignIn: () => void };
+  { isSignedIn: true; onSignIn?: () => void } | { isSignedIn: false; onSignIn: () => void };
 
 type PlansGridCards =
   | {
@@ -427,7 +426,12 @@ export function PlansGrid({
   );
 
   const resolvedFree: FreeCardAction =
-    free ?? (isSignedIn ? (currentTier === "free" ? { kind: "current" } : { kind: "none" }) : { kind: "signIn" });
+    free ??
+    (isSignedIn
+      ? currentTier === "free"
+        ? { kind: "current" }
+        : { kind: "none" }
+      : { kind: "signIn" });
 
   const freeActions =
     resolvedFree.kind === "current" ? (
@@ -607,9 +611,7 @@ export function PlansGrid({
               label={t(`${PRICING}.manage`)}
             />
           ) : (
-            currentTier === "enterprise" && (
-              <PlanLabel>{t(`${PLANS}.yourPlan`)}</PlanLabel>
-            )
+            currentTier === "enterprise" && <PlanLabel>{t(`${PLANS}.yourPlan`)}</PlanLabel>
           )}
         </>
       )}

@@ -382,7 +382,9 @@
           "features": {
             "fast": "即刻可用，無需佔用磁碟空間",
             "privacy": "預設私密 · SOC 2、HIPAA 與 ISO 27001",
-            "sync": "跨裝置同步你的筆記與轉寫內容"
+            "sync": "跨裝置同步你的筆記與轉寫內容",
+            "assistant": "進階語音助理與螢幕感知聽寫",
+            "screenAware": "辨識螢幕人名與上下文的智慧聽寫"
           },
           "pros": {
             "accuracyLanguage": "{{language}}辨識準確率最高提升 50%",
@@ -418,7 +420,9 @@
             "accuracyMultilingual": "多語言準確率最多低 50%",
             "accuracyEnglish": "人名、口音和專業詞彙錯誤較多",
             "accuracyUnset": "非英語準確率最多低 50%",
-            "battery": "聽寫時會輕微增加電池耗電"
+            "battery": "聽寫時會輕微增加電池耗電",
+            "assistant": "基礎語音助理，不支援螢幕感知聽寫",
+            "screenAware": "不支援螢幕感知聽寫"
           }
         },
         "showMore": "顯示更多選項",

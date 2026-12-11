@@ -124,7 +124,7 @@ function SetupCard({
   return (
     <section
       className={cn(
-        "relative flex min-h-[380px] w-[356px] shrink-0 flex-col justify-between overflow-hidden rounded-2xl border bg-[var(--onboarding-surface)] px-4 pb-3.5 pt-4 text-start",
+        "relative flex min-h-[380px] w-[356px] shrink-0 flex-col justify-between gap-3.5 overflow-hidden rounded-2xl border bg-[var(--onboarding-surface)] px-4 pb-3.5 pt-4 text-start",
         featured
           ? "border-[color-mix(in_srgb,var(--onboarding-accent)_35%,var(--onboarding-control-border))]"
           : "border-[var(--onboarding-control-border)]"
@@ -323,6 +323,13 @@ export default function SetupChoiceStep({
                     {cloudAccuracyLine}
                   </PointRow>
                   <PointRow kind="pro" accent>
+                    {t(
+                      agentAllowed
+                        ? "onboarding.rehaul.setupChoice.cloud.features.assistant"
+                        : "onboarding.rehaul.setupChoice.cloud.features.screenAware"
+                    )}
+                  </PointRow>
+                  <PointRow kind="pro" accent>
                     {t("onboarding.rehaul.setupChoice.cloud.features.fast")}
                   </PointRow>
                   <PointRow kind="pro" accent>
@@ -440,13 +447,20 @@ export default function SetupChoiceStep({
 
                 <div className="border-t border-[var(--onboarding-control-border)] pt-2.5">
                   <ul className="flex flex-col gap-1.5">
+                    <PointRow kind="tradeoff">
+                      {t(
+                        agentAllowed
+                          ? "onboarding.rehaul.setupChoice.local.tradeoffs.assistant"
+                          : "onboarding.rehaul.setupChoice.local.tradeoffs.screenAware"
+                      )}
+                    </PointRow>
+                    <PointRow kind="tradeoff" tabular>
+                      {localAccuracyTradeoff}
+                    </PointRow>
                     <PointRow kind="tradeoff" tabular>
                       {t("onboarding.rehaul.setupChoice.local.tradeoffs.space", {
                         minimumSpace: localSpaceGb,
                       })}
-                    </PointRow>
-                    <PointRow kind="tradeoff" tabular>
-                      {localAccuracyTradeoff}
                     </PointRow>
                     <PointRow kind="tradeoff">
                       {t("onboarding.rehaul.setupChoice.local.tradeoffs.battery")}

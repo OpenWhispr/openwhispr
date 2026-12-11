@@ -382,7 +382,9 @@
           "features": {
             "fast": "Installation immédiate, aucun espace requis",
             "privacy": "Privé · SOC 2, HIPAA et ISO 27001",
-            "sync": "Synchronisez notes et transcriptions sur vos appareils"
+            "sync": "Synchronisez notes et transcriptions sur vos appareils",
+            "assistant": "Assistant vocal avancé et dictée contextuelle",
+            "screenAware": "Dictée consciente de l’écran et du contexte"
           },
           "pros": {
             "accuracyLanguage": "Jusqu'à 50 % plus précis en {{language}}",
@@ -418,7 +420,9 @@
             "accuracyMultilingual": "Jusqu'à 50 % moins précis selon la langue",
             "accuracyEnglish": "Plus d'erreurs sur les noms et les accents",
             "accuracyUnset": "Jusqu'à 50 % moins précis hors anglais",
-            "battery": "Légère consommation de batterie à la dictée"
+            "battery": "Légère consommation de batterie à la dictée",
+            "assistant": "Assistant vocal basique, sans contexte d’écran",
+            "screenAware": "Pas de contexte d’écran à la dictée"
           }
         },
         "showMore": "Afficher plus d’options",

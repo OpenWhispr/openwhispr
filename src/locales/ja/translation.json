@@ -382,7 +382,9 @@
           "features": {
             "fast": "すぐに使えて、空き容量も不要",
             "privacy": "プライベート · SOC 2 / HIPAA / ISO 27001",
-            "sync": "ノートと文字起こしをすべての端末で同期"
+            "sync": "ノートと文字起こしをすべての端末で同期",
+            "assistant": "高度な音声アシスタントと画面認識ディクテーション",
+            "screenAware": "画面上の名前や文脈を認識するディクテーション"
           },
           "pros": {
             "accuracyLanguage": "{{language}}で最大50%高精度",
@@ -418,7 +420,9 @@
             "accuracyMultilingual": "多言語の精度は最大50%低下",
             "accuracyEnglish": "固有名詞や専門用語で誤認識が増えやすい",
             "accuracyUnset": "英語以外の精度は最大50%低下",
-            "battery": "音声入力中にバッテリーを少し消費"
+            "battery": "音声入力中にバッテリーを少し消費",
+            "assistant": "基本的な音声アシスタントのみ（画面認識なし）",
+            "screenAware": "画面認識ディクテーションには非対応"
           }
         },
         "showMore": "その他のオプションを表示",

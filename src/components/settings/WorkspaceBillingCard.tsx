@@ -245,7 +245,9 @@ export default function WorkspaceBillingCard({
     return error instanceof Error ? error.message : t("common.unknownError");
   }
 
-  function startBusinessCheckout(interval: BillingIntervalChoice = billingIntervalChoice(yearly)): void {
+  function startBusinessCheckout(
+    interval: BillingIntervalChoice = billingIntervalChoice(yearly)
+  ): void {
     void openBilling("checkout", () =>
       WorkspacesService.billingCheckout(workspace.id, interval, {
         tier: "business",

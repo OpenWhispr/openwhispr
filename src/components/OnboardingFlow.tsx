@@ -435,9 +435,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
 
   // Warms the free-space cache before the user enters local-setup, refreshing on
   // focus only around setup-choice and local-setup rather than every step.
-  useLocalSetupSpace(
-    currentStepId === "setup-choice" || currentStepId === "local-setup"
-  );
+  useLocalSetupSpace(currentStepId === "setup-choice" || currentStepId === "local-setup");
   const localSpaceGb = useMemo(
     () => (localSetupPlan ? localSetupMinimumSpaceGb(localSetupPlan) : undefined),
     [localSetupPlan]

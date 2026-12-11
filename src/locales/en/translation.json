@@ -382,7 +382,9 @@
           "features": {
             "fast": "Instant setup, no disk space required",
             "privacy": "Private · SOC 2, HIPAA & ISO 27001",
-            "sync": "Sync your notes and transcripts across devices"
+            "sync": "Sync your notes and transcripts across devices",
+            "assistant": "Advanced voice assistant & screen-aware dictation",
+            "screenAware": "Screen-aware dictation for names and context"
           },
           "pros": {
             "accuracyLanguage": "Up to 50% more accurate in {{language}}",
@@ -418,7 +420,9 @@
             "accuracyMultilingual": "Up to 50% less accurate across languages",
             "accuracyEnglish": "More mistakes on names, accents, and terms",
             "accuracyUnset": "Up to 50% less accurate outside English",
-            "battery": "Small drain on battery life while dictating"
+            "battery": "Small drain on battery life while dictating",
+            "assistant": "Basic voice assistant, no screen-aware dictation",
+            "screenAware": "No screen-aware dictation context"
           }
         },
         "showMore": "Show More Options",

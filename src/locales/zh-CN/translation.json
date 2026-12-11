@@ -382,7 +382,9 @@
           "features": {
             "fast": "即刻可用，无需占用磁盘空间",
             "privacy": "默认私密 · SOC 2、HIPAA 与 ISO 27001",
-            "sync": "跨设备同步你的笔记与转写内容"
+            "sync": "跨设备同步你的笔记与转写内容",
+            "assistant": "高级语音助手与屏幕感知听写",
+            "screenAware": "识别屏幕人名与上下文的智能听写"
           },
           "pros": {
             "accuracyLanguage": "{{language}}识别准确率最高提升 50%",
@@ -418,7 +420,9 @@
             "accuracyMultilingual": "多语言准确率最多低 50%",
             "accuracyEnglish": "人名、口音和专业词汇错误较多",
             "accuracyUnset": "非英语准确率最多低 50%",
-            "battery": "听写时会轻微增加电池耗电"
+            "battery": "听写时会轻微增加电池耗电",
+            "assistant": "基础语音助手，不支持屏幕感知听写",
+            "screenAware": "不支持屏幕感知听写"
           }
         },
         "showMore": "显示更多选项",

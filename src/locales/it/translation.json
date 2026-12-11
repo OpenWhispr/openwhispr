@@ -382,7 +382,9 @@
           "features": {
             "fast": "Configurazione istantanea, zero spazio richiesto",
             "privacy": "Privato · SOC 2, HIPAA e ISO 27001",
-            "sync": "Sincronizza note e trascrizioni tra i dispositivi"
+            "sync": "Sincronizza note e trascrizioni tra i dispositivi",
+            "assistant": "Assistente vocale avanzato e dettatura a schermo",
+            "screenAware": "Dettatura consapevole dello schermo e contesto"
           },
           "pros": {
             "accuracyLanguage": "Fino al 50% più preciso in {{language}}",
@@ -418,7 +420,9 @@
             "accuracyMultilingual": "Fino al 50% meno preciso tra le lingue",
             "accuracyEnglish": "Più errori su nomi, accenti e termini",
             "accuracyUnset": "Fino al 50% meno preciso oltre l'inglese",
-            "battery": "Leggero consumo di batteria durante il dettato"
+            "battery": "Leggero consumo di batteria durante il dettato",
+            "assistant": "Assistente vocale base, senza contesto schermo",
+            "screenAware": "Nessun contesto dello schermo durante il dettato"
           }
         },
         "showMore": "Mostra altre opzioni",

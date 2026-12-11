@@ -382,7 +382,9 @@
           "features": {
             "fast": "Sofort einsatzbereit, kein Speicherplatz nötig",
             "privacy": "Privat · SOC 2, HIPAA & ISO 27001",
-            "sync": "Notizen und Transkripte geräteübergreifend synchronisieren"
+            "sync": "Notizen und Transkripte geräteübergreifend synchronisieren",
+            "assistant": "Starker Sprachassistent & Bildschirmdiktat",
+            "screenAware": "Bildschirmbewusstes Diktat für Namen & Kontext"
           },
           "pros": {
             "accuracyLanguage": "Bis zu 50 % genauer auf {{language}}",
@@ -418,7 +420,9 @@
             "accuracyMultilingual": "Bis zu 50 % ungenauer über Sprachen hinweg",
             "accuracyEnglish": "Mehr Fehler bei Namen, Akzenten und Begriffen",
             "accuracyUnset": "Bis zu 50 % ungenauer außerhalb von Englisch",
-            "battery": "Leichter Akkuverbrauch beim Diktieren"
+            "battery": "Leichter Akkuverbrauch beim Diktieren",
+            "assistant": "Einfacher Assistent, kein Bildschirmdiktat",
+            "screenAware": "Kein bildschirmbewusstes Diktat"
           }
         },
         "showMore": "Weitere Optionen anzeigen",

@@ -427,6 +427,12 @@ test("the Local card quotes the space its setup needs and offers no warning", as
     markup.indexOf("setupChoice.cloud.title") < markup.indexOf("setupChoice.local.title"),
     "OpenWhispr Cloud renders first so users read the recommended option before Local"
   );
+  assert.match(markup, /setupChoice\.cloud\.features\.assistant/);
+  assert.match(markup, /setupChoice\.local\.tradeoffs\.assistant/);
+  assert.match(
+    render({ agentAllowed: false }),
+    /setupChoice\.cloud\.features\.screenAware[\s\S]*setupChoice\.local\.tradeoffs\.screenAware/
+  );
   assert.match(markup, /setupChoice\.local\.features\.flagshipModels/);
   assert.doesNotMatch(markup, /warnings\.|features\.models/);
   // Bilingual English + non-English still highlights the non-English accuracy delta.
