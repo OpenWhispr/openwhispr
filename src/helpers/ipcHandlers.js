@@ -12391,14 +12391,20 @@ class IPCHandlers {
 
       if (source === "system") {
         const onGatewayReady = () => {
-          activateGatewayOnlineDiarization();
+          if (typeof activateGatewayOnlineDiarization === "function") {
+            activateGatewayOnlineDiarization();
+          }
         };
         streaming.onGatewaySpeakerDiarizationReady = onGatewayReady;
         streaming.onSpeakerIdentification = (event) => {
-          handleGatewaySpeakerIdentification(event, win);
+          if (typeof handleGatewaySpeakerIdentification === "function") {
+            handleGatewaySpeakerIdentification(event, win);
+          }
         };
         streaming.onSpeakerSummary = (summary) => {
-          handleGatewaySpeakerSummary(summary);
+          if (typeof handleGatewaySpeakerSummary === "function") {
+            handleGatewaySpeakerSummary(summary);
+          }
         };
         if (streaming.gatewaySpeakerDiarizationActive) {
           onGatewayReady();
@@ -12772,10 +12778,16 @@ class IPCHandlers {
     };
 
     const buildGatewaySpeakerDiarizationOptions = () => {
-      if (!resolveDiarizationEnabled()) return undefined;
-      const limit = resolveSessionSpeakerLimit();
+      if (typeof resolveDiarizationEnabled === "function" && !resolveDiarizationEnabled()) {
+        return undefined;
+      }
+      const limit =
+        typeof resolveSessionSpeakerLimit === "function" ? resolveSessionSpeakerLimit() : null;
       const streamSeeds = this._meetingSystemStreaming?.getSeedSpeakers?.() || [];
-      const fallbackSeeds = !streamSeeds.length ? getActiveGatewaySeedSpeakers() : [];
+      const fallbackSeeds =
+        !streamSeeds.length && typeof getActiveGatewaySeedSpeakers === "function"
+          ? getActiveGatewaySeedSpeakers()
+          : [];
       const seedSpeakers = streamSeeds.length ? streamSeeds : fallbackSeeds;
       return {
         enabled: true,
@@ -15176,7 +15188,9 @@ class IPCHandlers {
       meetingDiarizationSegments = [];
       meetingLiveIdentifications = [];
       meetingRetractedMicSegments = [];
-      resetGatewayOnlineDiarizationState();
+      if (typeof resetGatewayOnlineDiarizationState === "function") {
+        resetGatewayOnlineDiarizationState();
+      }
       meetingLocalWin = null;
       meetingConnectionOptions = null;
       meetingConnectionWin = null;
