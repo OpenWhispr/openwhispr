@@ -26,21 +26,18 @@ test("no legacy model is recommended", () => {
     ...modelData.enterpriseProviders.flatMap((provider) => provider.models),
     ...modelData.transcriptionProviders.flatMap((provider) => provider.models),
     ...modelData.localProviders.flatMap((provider) => provider.models),
+    ...Object.entries(modelData.whisperModels).map(([id, model]) => ({ id, ...model })),
+    ...Object.entries(modelData.parakeetModels).map(([id, model]) => ({ id, ...model })),
   ];
   for (const model of models) {
     if (model.legacy) assert.notEqual(model.recommended, true, model.id);
   }
 });
 
-// The Whisper and Parakeet pickers don't read the flag, so marking one legacy
-// would silently keep offering it to everyone.
-test("no local speech-to-text model is legacy until its pickers honor the flag", () => {
-  for (const [id, model] of Object.entries({
-    ...modelData.whisperModels,
-    ...modelData.parakeetModels,
-  })) {
-    assert.notEqual(model.legacy, true, id);
-  }
+test("Cohere Transcribe v1 is marked legacy now that Cohere Transcribe 2 and Nano are available", () => {
+  assert.equal(modelData.parakeetModels["cohere-transcribe-03-2026"].legacy, true);
+  assert.equal(modelData.parakeetModels["cohere-transcribe-2.0-nano"].legacy, undefined);
+  assert.equal(modelData.parakeetModels["cohere-transcribe-2.0"].legacy, undefined);
 });
 
 test("a legacy model is listed only while selected or still downloaded", async () => {

@@ -172,3 +172,74 @@ test("fetchLatestRelease lets the process exit after a request timeout", async (
     assert.match(result.output, /\{"stalled":null\}/);
   });
 });
+
+test("copyLibraries preserves relative symlinks and respects optional filter", (t) => {
+  const { copyLibraries } = require(DOWNLOAD_UTILS);
+  const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), "download-utils-src-"));
+  const destDir = fs.mkdtempSync(path.join(os.tmpdir(), "download-utils-dest-"));
+  t.after(() => {
+    fs.rmSync(srcDir, { recursive: true, force: true });
+    fs.rmSync(destDir, { recursive: true, force: true });
+  });
+
+  fs.writeFileSync(path.join(srcDir, "libllama.0.9.0.dylib"), "binary-payload");
+  fs.writeFileSync(path.join(srcDir, "libllama-bench-impl.dylib"), "unused-bench");
+  if (process.platform !== "win32") {
+    fs.symlinkSync("libllama.0.9.0.dylib", path.join(srcDir, "libllama.0.dylib"));
+    fs.symlinkSync("libllama.0.dylib", path.join(srcDir, "libllama.dylib"));
+  }
+
+  const copied = copyLibraries(srcDir, destDir, "*.dylib", {
+    filter: (name) => !name.includes("bench-impl"),
+  });
+
+  assert.ok(!copied.includes("libllama-bench-impl.dylib"));
+  assert.ok(!fs.existsSync(path.join(destDir, "libllama-bench-impl.dylib")));
+  assert.equal(
+    fs.readFileSync(path.join(destDir, "libllama.0.9.0.dylib"), "utf8"),
+    "binary-payload"
+  );
+  if (process.platform !== "win32") {
+    assert.equal(fs.lstatSync(path.join(destDir, "libllama.0.dylib")).isSymbolicLink(), true);
+    assert.equal(fs.readlinkSync(path.join(destDir, "libllama.0.dylib")), "libllama.0.9.0.dylib");
+    assert.equal(fs.lstatSync(path.join(destDir, "libllama.dylib")).isSymbolicLink(), true);
+    assert.equal(fs.readlinkSync(path.join(destDir, "libllama.dylib")), "libllama.0.dylib");
+  }
+});
+
+// Minimal valid zip: single file "test-file.txt" containing "hello from test\n".
+const ZIP_FIXTURE_B64 =
+  "UEsDBAoAAAAAAEwFr1xBZFoiEAAAABAAAAANABwAdGVzdC1maWxlLnR4dFVUCQADz08G" +
+  "as9PBmp1eAsAAQToAwAABOgDAABoZWxsbyBmcm9tIHRlc3QKUEsBAh4DCgAAAAAATAWv" +
+  "XEFkWiIQAAAAEAAAAA0AGAAAAAAAAQAAAKSBAAAAAHRlc3QtZmlsZS50eHRVVAUAA89P" +
+  "Bmp1eAsAAQToAwAABOgDAABQSwUGAAAAAAEAAQBTAAAAVwAAAAAA";
+
+test("extractArchive extracts .zip and .tar.gz into $VAR and apostrophe paths without shell expansion", async (t) => {
+  const { extractArchive } = require(DOWNLOAD_UTILS);
+  const tar = require("tar");
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "download-utils-extract-"));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+
+  const zipPath = path.join(base, "fixture.zip");
+  fs.writeFileSync(zipPath, Buffer.from(ZIP_FIXTURE_B64, "base64"));
+
+  const payloadDir = path.join(base, "payload");
+  fs.mkdirSync(payloadDir);
+  fs.writeFileSync(path.join(payloadDir, "test-file.txt"), "hello from test\n");
+  const tarPath = path.join(base, "fixture.tar.gz");
+  await tar.c({ gzip: true, file: tarPath, cwd: payloadDir }, ["test-file.txt"]);
+
+  for (const archivePath of [zipPath, tarPath]) {
+    for (const dirName of ["cache_$HOME_bin", "O'Brien out"]) {
+      const subBase = fs.mkdtempSync(path.join(base, "case-"));
+      const dest = path.join(subBase, dirName);
+      fs.mkdirSync(dest);
+
+      await extractArchive(archivePath, dest);
+
+      assert.deepEqual(fs.readdirSync(dest), ["test-file.txt"]);
+      assert.equal(fs.readFileSync(path.join(dest, "test-file.txt"), "utf8"), "hello from test\n");
+      assert.equal(fs.existsSync(path.join(subBase, "cache_")), false);
+    }
+  }
+});

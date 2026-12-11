@@ -1,5 +1,6 @@
 const fs = require("fs");
 const fsPromises = require("fs").promises;
+const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
 const { pipeline } = require("node:stream/promises");
@@ -7,17 +8,24 @@ const debugLogger = require("./debugLogger");
 const { runSystemTar } = require("./systemTar");
 const { removeExtractDir, resetExtractDir } = require("./extractDirReset");
 const { downloadFile, createDownloadSignal, checkDiskSpace } = require("./downloadUtils");
-const { resolveBinaryPath, gracefulStopProcess } = require("../utils/serverUtils");
+const {
+  resolveBinaryPath,
+  gracefulStopProcess,
+  getAvailableParallelism,
+} = require("../utils/serverUtils");
 const { getModelsDirForService } = require("./modelDirUtils");
 const { convertToWav } = require("./ffmpegUtils");
 const { getSafeTempDir } = require("./safeTempDir");
-const { applyConfirmedSpeaker } = require("./speakerAssignmentPolicy");
+const { applyConfirmedSpeaker, isSpeakerLocked } = require("./speakerAssignmentPolicy");
+const { pickSpeakerForWindow, splitMultiSpeakerTurn } = require("./diarizationTurnSplit");
 const { buildSpeakerRenumber } = require("./speakerIndexBase");
 const sidecarPidFile = require("./sidecarPidFile");
 const {
   transcriptsOverlap,
   transcriptsLooselyOverlap,
   buildMergedCandidates,
+  hasMultiWordEchoPhrase,
+  transcriptEchoesSystem,
 } = require("./transcriptText");
 const {
   computeTranscriptionTimeoutMs,
@@ -34,6 +42,9 @@ const ECHO_DUPLICATE_MERGE_LIMIT = 3;
 // speech runs near 2.5 words a second).
 const SECONDS_PER_SPOKEN_WORD = 0.4;
 const MIN_ROW_SECONDS = 1;
+// Maximum distance (seconds) for nearest-speaker fallback when a transcript row
+// falls in a gap between diarization clusters; prevents snapping across long silences.
+const MAX_NEAREST_SPEAKER_DISTANCE_SECONDS = 5.0;
 const wordSegmenter = new Intl.Segmenter("und", { granularity: "word" });
 
 function spokenSeconds(text) {
@@ -326,10 +337,13 @@ class DiarizationManager {
 
     const segPath = this._resolveModelPath(SEGMENTATION_ONNX);
     const embPath = this._resolveModelPath(EMBEDDING_ONNX);
+    const numThreads = Math.min(4, Math.max(1, Math.floor(getAvailableParallelism() / 2)));
 
     const args = [
       `--segmentation.pyannote-model=${segPath}`,
+      `--segmentation.num-threads=${numThreads}`,
       `--embedding.model=${embPath}`,
+      `--embedding.num-threads=${numThreads}`,
       // Clustering always picks the count: a forced one splits short utterances
       // from long ones instead of one voice from another (#2021).
       "--clustering.num-clusters=-1",
@@ -365,6 +379,14 @@ class DiarizationManager {
         windowsHide: true,
         detached: process.platform !== "win32",
       });
+
+      if (Number.isInteger(proc.pid) && proc.pid > 0) {
+        try {
+          os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+        } catch {
+          // Best-effort background priority so diarization yields to UI and audio.
+        }
+      }
 
       this._processes.add(proc);
       sidecarPidFile.write("diarization", proc.pid);
@@ -457,28 +479,55 @@ class DiarizationManager {
     const systemSegments = segments.filter((seg) => seg.source === "system" && seg.text);
     if (!systemSegments.length) return { kept: segments, removed: [] };
 
-    const kept = [];
-    const removed = [];
-    for (const seg of segments) {
+    const checkEcho = (seg, allowThreeWordVerbatim) => {
+      const hasSystemSpeakingEchoRisk =
+        !!seg.systemSpeaking && hasMultiWordEchoPhrase(seg.text, { allowThreeWordVerbatim });
       if (
         seg.source !== "mic" ||
         !seg.text ||
-        (!seg.likelyRenderBleed && !seg.hasBleedEvidence && seg.suppressionReason !== "double_talk")
+        (!seg.likelyRenderBleed &&
+          !seg.hasBleedEvidence &&
+          !hasSystemSpeakingEchoRisk &&
+          seg.suppressionReason !== "double_talk")
       ) {
-        kept.push(seg);
-        continue;
+        return false;
       }
 
       const matcher =
-        seg.suppressionReason === "double_talk" ? transcriptsLooselyOverlap : transcriptsOverlap;
+        seg.suppressionReason === "double_talk"
+          ? transcriptsLooselyOverlap
+          : seg.likelyRenderBleed || seg.hasBleedEvidence
+            ? transcriptsOverlap
+            : (micText, sysText) =>
+                transcriptEchoesSystem(micText, sysText, { allowThreeWordVerbatim });
       const candidates = buildMergedCandidates({
         segments: systemSegments,
         timestamp: seg.timestamp,
+        endTimestamp: seg.endTimestamp ?? null,
         windowMs: ECHO_DUPLICATE_WINDOW_S,
         mergeLimit: ECHO_DUPLICATE_MERGE_LIMIT,
       });
-      const isEcho = candidates.some((candidateText) => matcher(seg.text, candidateText));
-      (isEcho ? removed : kept).push(seg);
+      return candidates.some((candidateText) => matcher(seg.text, candidateText));
+    };
+
+    const kept = [];
+    const removed = [];
+    for (const seg of segments) {
+      (checkEcho(seg, Boolean(seg.recentTextEcho)) ? removed : kept).push(seg);
+    }
+
+    // If this session already had confirmed speaker-bleed echo duplicates, also
+    // strip neighboring 3-word verbatim echo tails (e.g. "discovering divine secrets").
+    if (removed.length > 0) {
+      const finalKept = [];
+      for (const seg of kept) {
+        if (seg.source === "mic" && seg.systemSpeaking && checkEcho(seg, true)) {
+          removed.push(seg);
+        } else {
+          finalKept.push(seg);
+        }
+      }
+      return { kept: finalKept, removed };
     }
     return { kept, removed };
   }
@@ -514,7 +563,7 @@ class DiarizationManager {
       return null;
     };
 
-    return transcriptSegments.map((seg, index) => {
+    return transcriptSegments.flatMap((seg, index) => {
       const enriched = { ...seg };
 
       if (seg.source === "mic" && (diarizedSource !== "mic" || micSingleCluster)) {
@@ -522,7 +571,7 @@ class DiarizationManager {
           speaker: "you",
           speakerIsPlaceholder: false,
         });
-        return enriched;
+        return [enriched];
       }
 
       if (seg.source === diarizedSource && seg.timestamp != null) {
@@ -541,45 +590,48 @@ class DiarizationManager {
           segEnd =
             nextStart != null && nextStart > segStart ? Math.min(nextStart, spokenEnd) : spokenEnd;
         }
-        const midpoint = segStart + (segEnd - segStart) / 2;
-        let overlapSpeaker = null;
-        let nearestSpeaker = null;
-        let bestOverlap = 0;
-        let bestDistance = Number.POSITIVE_INFINITY;
-
-        for (const dSeg of diarizationSegments) {
-          const overlap = Math.min(segEnd, dSeg.end) - Math.max(segStart, dSeg.start);
-          if (overlap > bestOverlap) {
-            bestOverlap = overlap;
-            overlapSpeaker = dSeg.speaker;
-          }
-
-          const distance =
-            midpoint < dSeg.start
-              ? dSeg.start - midpoint
-              : midpoint > dSeg.end
-                ? midpoint - dSeg.end
-                : 0;
-
-          if (distance < bestDistance) {
-            bestDistance = distance;
-            nearestSpeaker = dSeg.speaker;
-          }
+        // Only a measured range says where in the audio each sentence was spoken.
+        const splitParts =
+          hasOwnRange &&
+          splitMultiSpeakerTurn(enriched, diarizationSegments, {
+            segStart,
+            segEnd,
+            speakerMap,
+            maxNearestDistance: MAX_NEAREST_SPEAKER_DISTANCE_SECONDS,
+          });
+        if (splitParts) {
+          return splitParts;
         }
-
-        // Tracked separately so the between-clusters fallback compares every
-        // distance instead of latching onto the first cluster it sees.
-        const bestSpeaker = overlapSpeaker ?? nearestSpeaker;
+        // Skip segments that ended at or before diarization audio started (e.g.
+        // pre-toggle speech) so they don't snap to the first diarized cluster.
+        const bestSpeaker =
+          segEnd > 0
+            ? pickSpeakerForWindow(
+                segStart,
+                segEnd,
+                diarizationSegments,
+                MAX_NEAREST_SPEAKER_DISTANCE_SECONDS
+              ).speaker
+            : null;
 
         if (bestSpeaker) {
           applyConfirmedSpeaker(enriched, {
             speaker: speakerMap.get(bestSpeaker) || bestSpeaker,
             speakerIsPlaceholder: false,
           });
+        } else if (!isSpeakerLocked(enriched)) {
+          // Pre-diarization or beyond the nearest-speaker cap: explicitly null out
+          // stale live speaker fields so the renderer clears them instead of keeping them.
+          enriched.speaker = null;
+          enriched.speakerName = null;
+          enriched.speakerStatus = null;
+          enriched.speakerIsPlaceholder = false;
+          enriched.suggestedName = null;
+          enriched.suggestedProfileId = null;
         }
       }
 
-      return enriched;
+      return [enriched];
     });
   }
 

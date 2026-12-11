@@ -32,12 +32,31 @@ test("mouse button hotkeys are macOS-only and cannot combine with keyboard keys"
   assert.equal(validateHotkey("Control+MouseButton4", "darwin").valid, false);
 });
 
-test("shortcuts with more than three keys are rejected", async () => {
+test("shortcuts enforce platform key limits (five on macOS, three on Windows/Linux)", async () => {
   const { validateHotkey } = await load();
 
-  const result = validateHotkey("Ctrl+Alt+Shift+K", "win32");
-  assert.equal(result.valid, false);
-  assert.equal(result.errorCode, "TOO_MANY_KEYS");
+  assert.equal(validateHotkey("Command+Option+Shift+K", "darwin").valid, true);
+  assert.equal(validateHotkey("Command+Option+Control+Shift+K", "darwin").valid, true);
+  assert.equal(validateHotkey("GLOBE,Command+Option+Control+Shift+K", "darwin").valid, true);
+
+  const macTooMany = validateHotkey("Command+Option+Control+Shift+F8+K", "darwin");
+  assert.equal(macTooMany.valid, false);
+  assert.equal(macTooMany.error, "Shortcuts are limited to five keys.");
+  assert.equal(macTooMany.errorCode, "TOO_MANY_KEYS");
+
+  for (const [chord, platform] of [
+    ["Ctrl+Alt+Shift+K", "win32"],
+    ["Control+Super+Alt+K", "linux"],
+  ]) {
+    const result = validateHotkey(chord, platform);
+    assert.equal(result.valid, false, platform);
+    assert.equal(result.error, "Shortcuts are limited to three keys.");
+    assert.equal(result.errorCode, "TOO_MANY_KEYS", platform);
+  }
+
+  const macHyperOnly = validateHotkey("Command+Option+Control+Shift", "darwin");
+  assert.equal(macHyperOnly.valid, false);
+  assert.equal(macHyperOnly.errorCode, "MODIFIER_ONLY_UNSUPPORTED");
 });
 
 test("a bare letter needs a modifier — otherwise typing that letter anywhere would trigger dictation", async () => {

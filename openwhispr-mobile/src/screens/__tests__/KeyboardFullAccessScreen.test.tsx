@@ -84,7 +84,10 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
 }));
 
 import KeyboardFullAccessScreen from '../KeyboardFullAccessScreen';
-import { useKeyboardRecoveryStore } from '@/store/useKeyboardRecoveryStore';
+import {
+  consumeRecoveryDeepLink,
+  useKeyboardRecoveryStore,
+} from '@/store/useKeyboardRecoveryStore';
 
 // Onboarding's list has five steps and starts with "Enable OpenWhispr". A user
 // who reaches recovery has already done that, so this screen must show three.
@@ -118,7 +121,7 @@ beforeEach(() => {
   }) as never);
   mockCanGoBack.mockReturnValue(true);
   mockGetItem.mockReturnValue(null);
-  useKeyboardRecoveryStore.getState().setRecoveryActive(false);
+  useKeyboardRecoveryStore.setState({ deepLinkAtMs: null });
   openSettingsSpy = jest.spyOn(Linking, 'openSettings').mockResolvedValue(undefined);
 });
 
@@ -275,13 +278,12 @@ describe('KeyboardFullAccessScreen', () => {
     expect(mockRouterReplace).toHaveBeenCalledWith('/(tabs)/(record)');
   });
 
-  // Lifetime-scoped: the resume guard reads this flag, and a stranded `true`
-  // would pin the app to whatever screen happens to be showing.
-  it('flags recovery for exactly as long as it is mounted', () => {
-    const view = render(<KeyboardFullAccessScreen />);
-    expect(useKeyboardRecoveryStore.getState().isRecoveryActive).toBe(true);
+  // Mounting claims any pending recovery deep link so a signed-in link can't
+  // linger and hijack a future sign-in into /keyboard-full-access.
+  it('claims any pending recovery deep link on mount', () => {
+    useKeyboardRecoveryStore.getState().markRecoveryDeepLink();
+    render(<KeyboardFullAccessScreen />);
 
-    view.unmount();
-    expect(useKeyboardRecoveryStore.getState().isRecoveryActive).toBe(false);
+    expect(consumeRecoveryDeepLink()).toBe(false);
   });
 });

@@ -877,6 +877,7 @@ export function createChatTurnEngine(
           skills: skillsEnabled
             ? {
                 usable: offeredSkills,
+                all: () => useSkillsStore.getState().skills,
                 activeNames: () => carriedSkillNames,
                 read: (ref) =>
                   window.electronAPI?.skillsReadForModel?.(ref) ?? Promise.resolve(null),
@@ -1651,7 +1652,7 @@ export function createChatTurnEngine(
 
         const hasDeliverableContent = fullContent.trim().length > 0;
         // Visible text or a tool call of this stream; one with neither still ends in a reply.
-        const responseShown = Boolean(fullContent) || toolCalls.length > carriedCallCount;
+        const responseShown = hasDeliverableContent || toolCalls.length > carriedCallCount;
         if (!responseShown) {
           // The stream ended without a visible token or tool call (think-only
           // local model, empty completion). Show that as a reply so every

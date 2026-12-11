@@ -1,11 +1,14 @@
 import {
   buildStreamingSessionOptions,
-  evaluateOrukeetLanguageRouting,
+  evaluateHostedSttLanguageRouting,
+  hostedSttDetectedLanguageFields,
+  HOSTED_STT_PROVIDER,
   isCloudMeteredStream,
+  isElevenLabsRealtimeDictationSelection,
   isGeminiLiveSelection,
   isOpenAiRealtimeSelection,
   isRegistryStreamingModel,
-  orukeetDetectedLanguageFields,
+  resolveHostedSttLanguageRoutingMode,
   resolveStreamingProviderName,
 } from "./dictationStreamingRouting";
 import {
@@ -13,7 +16,8 @@ import {
   getLocalSpeechGateDecision,
   recordPcm16SpeechWindow,
 } from "./localSpeechGate";
-import { isOrukeetStreaming, isSelfHostedTranscription } from "./selfHostedTranscription";
+import { isHostedSttStreaming, isSelfHostedTranscription } from "./selfHostedTranscription";
+import { isByokLiveCaptureStream } from "./transcriptionFallback";
 import { isStreamingOnlySelection } from "./transcriptionRoute";
 import { getTranscriptionApiKey } from "../services/fileTranscription";
 import { isManagedTranscriptionActive } from "../services/managedTranscription";
@@ -46,9 +50,11 @@ interface StreamingAdapter {
     success: boolean;
     text?: string;
     model?: string;
+    finalStatus?: "completed" | "failed" | "aborted";
     audioBytesSent?: number;
     asrFinalMs?: number;
   }>;
+  abort?: () => Promise<{ success: boolean }> | void;
   onPartial?: (cb: (text: string) => void) => () => void;
   onFinal?: (cb: (text: string) => void) => () => void;
   onError?: (cb: (error: unknown) => void) => () => void;
@@ -94,7 +100,11 @@ export async function ensureVoiceDraftSttConfig(): Promise<SttConfigSnapshot | n
   return request;
 }
 
-function getStreamingAdapter(providerName: string, captureId?: string): StreamingAdapter | null {
+function getStreamingAdapter(
+  providerName: string,
+  captureId?: string,
+  { isLiveCapture = false }: { isLiveCapture?: boolean } = {}
+): StreamingAdapter | null {
   const api = window.electronAPI;
   if (!api) return null;
 
@@ -170,15 +180,16 @@ function getStreamingAdapter(providerName: string, captureId?: string): Streamin
   }
 
   if (
-    providerName === "orukeet" ||
+    providerName === HOSTED_STT_PROVIDER ||
     providerName === "openai-realtime" ||
+    providerName === "elevenlabs-realtime" ||
     providerName === "sarvam" ||
     providerName === "tinfoil-realtime"
   ) {
     if (!api.dictationRealtimeStart || !api.dictationRealtimeSend || !api.dictationRealtimeStop) {
       return null;
     }
-    const acknowledge = providerName === "orukeet" || providerName === "sarvam";
+    const acknowledge = providerName === HOSTED_STT_PROVIDER || providerName === "sarvam";
     return {
       finalizeAcknowledged: acknowledge,
       start: (opts) => {
@@ -186,12 +197,17 @@ function getStreamingAdapter(providerName: string, captureId?: string): Streamin
         return api.dictationRealtimeStart!({
           ...opts,
           provider: providerName,
-          ...(captureId ? { sarvamCaptureId: captureId } : {}),
+          ...(isLiveCapture && captureId
+            ? { liveCaptureId: captureId }
+            : captureId
+              ? { sarvamCaptureId: captureId }
+              : {}),
         } as never);
       },
       send: (buf) => api.dictationRealtimeSend!(buf, captureId),
       finalize: acknowledge ? () => api.dictationRealtimeFinalize?.(captureId) : undefined,
       stop: () => api.dictationRealtimeStop!(captureId),
+      abort: isLiveCapture && captureId ? () => api.dictationRealtimeAbort?.(captureId) : undefined,
       onPartial: api.onDictationRealtimePartial,
       onFinal: api.onDictationRealtimeFinal,
       onError: api.onDictationRealtimeError as StreamingAdapter["onError"],
@@ -238,7 +254,9 @@ function resolveEligibleStreamingProvider(
   if (settings.useLocalWhisper || isManagedTranscriptionActive()) return null;
 
   if (isSelfHostedTranscription(settings)) {
-    return isOrukeetStreaming(settings) && getStreamingAdapter("orukeet") ? "orukeet" : null;
+    return isHostedSttStreaming(settings) && getStreamingAdapter(HOSTED_STT_PROVIDER)
+      ? HOSTED_STT_PROVIDER
+      : null;
   }
 
   const language = getBaseLanguageCode(settings.preferredLanguage) || "auto";
@@ -266,6 +284,12 @@ function resolveEligibleStreamingProvider(
         ? Boolean(settings.geminiApiKey)
         : Boolean(settings.isSignedIn);
     return allowed && getStreamingAdapter("gemini") ? "gemini" : null;
+  }
+
+  if (isElevenLabsRealtimeDictationSelection(settings)) {
+    return settings.elevenlabsApiKey && getStreamingAdapter("elevenlabs-realtime")
+      ? "elevenlabs-realtime"
+      : null;
   }
 
   if (
@@ -354,6 +378,7 @@ export function startVoiceDraftStream(
   let partialText = "";
   let activeProviderName: string | null = null;
   let activeAdapter: StreamingAdapter | null = null;
+  let activeIsLiveCapture = false;
   let activeSttConfig: SttConfigSnapshot | null = cachedSttConfig;
   let meteredByCloud = false;
   const heldFrames: ArrayBuffer[] = [];
@@ -444,12 +469,19 @@ export function startVoiceDraftStream(
       const providerName = resolveEligibleStreamingProvider(currentSettings, activeSttConfig);
       if (!providerName) return false;
 
-      const captureId = providerName === "sarvam" ? crypto.randomUUID() : undefined;
-      const adapter = getStreamingAdapter(providerName, captureId);
+      const isLiveCapture = isByokLiveCaptureStream({
+        providerName,
+        cloudTranscriptionMode: currentSettings.cloudTranscriptionMode,
+        cloudTranscriptionModel: currentSettings.cloudTranscriptionModel,
+      });
+      const captureId =
+        providerName === "sarvam" || isLiveCapture ? crypto.randomUUID() : undefined;
+      const adapter = getStreamingAdapter(providerName, captureId, { isLiveCapture });
       if (!adapter) return false;
 
       activeProviderName = providerName;
       activeAdapter = adapter;
+      activeIsLiveCapture = isLiveCapture;
 
       if (adapter.onPartial) {
         cleanupListeners.push(
@@ -555,7 +587,7 @@ export function startVoiceDraftStream(
       activeAdapter = null;
       adapter?.release?.();
       if (adapter) {
-        void adapter.stop().catch(() => {});
+        void Promise.resolve((adapter.abort ?? adapter.stop)()).catch(() => {});
       }
     },
 
@@ -601,7 +633,7 @@ export function startVoiceDraftStream(
       if (aborted || !ready || failed || !connected || !adapter || !providerName) {
         detachListeners();
         adapter?.release?.();
-        if (adapter) void adapter.stop().catch(() => {});
+        if (adapter) void Promise.resolve((adapter.abort ?? adapter.stop)()).catch(() => {});
         if (!hasFallbackBlob && failureMessage) {
           throw new Error(failureMessage);
         }
@@ -623,7 +655,8 @@ export function startVoiceDraftStream(
           }
         } else {
           await adapter.finalize?.();
-          await awaitTextSettled();
+          // Live-capture streams finalize inside stop() when buffered audio is committed.
+          if (!activeIsLiveCapture) await awaitTextSettled();
         }
       } catch {
         failed = true;
@@ -633,6 +666,7 @@ export function startVoiceDraftStream(
         success: false,
         text: undefined,
         model: undefined,
+        finalStatus: undefined,
         audioBytesSent: undefined,
         asrFinalMs: undefined,
       }));
@@ -641,24 +675,35 @@ export function startVoiceDraftStream(
 
       if (aborted) return null;
 
+      if (
+        activeIsLiveCapture &&
+        (stopResult?.success !== true || stopResult.finalStatus !== "completed")
+      ) {
+        failed = true;
+      }
+
       if (failed) {
         if (!hasFallbackBlob && failureMessage) throw new Error(failureMessage);
         return null;
       }
 
+      if (activeIsLiveCapture) {
+        return { text: (stopResult.text || "").trim() };
+      }
+
       const settingsSnapshot = getSettings();
       const requestedLang = getBaseLanguageCode(settingsSnapshot.preferredLanguage) || "auto";
 
-      // Orukeet auto-language guard: fall back to Cloud batch if an unsupported language was spoken.
+      // Hosted STT auto-language guard: fall back to Cloud batch if an unsupported language was spoken.
       if (
-        providerName === "orukeet" &&
+        providerName === HOSTED_STT_PROVIDER &&
         hasFallbackBlob &&
         settingsSnapshot.cloudTranscriptionMode === "openwhispr"
       ) {
-        const routing = evaluateOrukeetLanguageRouting({
+        const routing = evaluateHostedSttLanguageRouting({
           language: requestedLang,
           final: finalizeResult,
-          mode: activeSttConfig?.orukeetLanguageRouting,
+          mode: resolveHostedSttLanguageRoutingMode(activeSttConfig),
         });
         if (routing.fallback) {
           return null;
@@ -698,7 +743,9 @@ export function startVoiceDraftStream(
             ? finalizeResult.audioBytesSent
             : undefined);
         const detectedLanguageFields = (
-          providerName === "orukeet" ? orukeetDetectedLanguageFields(finalizeResult) : {}
+          providerName === HOSTED_STT_PROVIDER
+            ? hostedSttDetectedLanguageFields(finalizeResult)
+            : {}
         ) as Parameters<NonNullable<Window["electronAPI"]["cloudStreamingUsage"]>>[2];
 
         void window.electronAPI
@@ -715,7 +762,11 @@ export function startVoiceDraftStream(
           })
           .then((res) => {
             if (res?.success) {
-              window.dispatchEvent?.(new Event("usage-changed"));
+              if (window.electronAPI?.emitSyncEvent) {
+                void window.electronAPI.emitSyncEvent("usage-changed").catch(() => {});
+              } else {
+                window.dispatchEvent?.(new Event("usage-changed"));
+              }
             }
           })
           .catch(() => {});

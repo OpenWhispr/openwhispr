@@ -21,3 +21,25 @@ export function keyboardDirectDictationSupported(): boolean {
 export function keyboardDirectDictationEnabled(config: UserConfig | null): boolean {
   return keyboardDirectDictationSupported() && (config?.keyboardDirectDictation ?? true);
 }
+
+/**
+ * Pausing other audio from the keyboard requires a native build whose keyboard extension reads
+ * `pauseOtherAudio` and sends `.notifyOthersOnDeactivation` after capture ends (an OTA update
+ * can land on an older build that doesn't).
+ */
+export function keyboardDirectPauseAudioSupported(): boolean {
+  return keyboardDirectDictationSupported() && AppGroupStorage.supportsKeyboardDirectPauseAudio;
+}
+
+/**
+ * The keyboard may record while other audio plays, pausing it for the take and asking iOS to
+ * resume it afterwards. On unless the user turned it off, which hands those takes to the app,
+ * whose recording plays along with the audio instead of pausing it.
+ */
+export function keyboardDirectPauseAudioEnabled(config: UserConfig | null): boolean {
+  return (
+    keyboardDirectPauseAudioSupported() &&
+    keyboardDirectDictationEnabled(config) &&
+    (config?.keyboardDirectPauseAudio ?? true)
+  );
+}

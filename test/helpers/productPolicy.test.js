@@ -14,6 +14,7 @@ test("generic cloud routes enforce backup and sharing policy while permitting er
     "/api/transcriptions/batch-create",
     "/api/transcriptions/create",
     "/api/snippets/batch-create",
+    "/api/skills/batch-create",
     "/api/conversations/messages",
     "/api/analytics/events/batch",
     "/api/activation/device",
@@ -24,6 +25,7 @@ test("generic cloud routes enforce backup and sharing policy while permitting er
   ])
     assert.equal(allowed(path, "POST", {}), false, path);
   assert.equal(allowed("/api/dictionary/update", "PATCH", {}), false);
+  assert.equal(allowed("/api/skills/update", "PATCH", {}), false);
   assert.equal(allowed("/api/v1/snippets/snippet-id", "PATCH", {}), false);
   assert.equal(allowed("/api/notes/note/share", "PATCH", { visibility: "link" }), false);
   assert.equal(allowed("/api/notes/note/share", "PATCH", { visibility: "private" }), true);
@@ -208,6 +210,20 @@ test("policy judges a saved-key provider as bring-your-own-key whatever mode the
       provider
     );
   }
+});
+
+test("Zoom Fast proxy enforces the Zoom BYOK provider policy", () => {
+  const policy = defaultDevicePolicy();
+  policy.transcription.allowedModes = ["providers"];
+  policy.transcription.allowedByokProviders = [];
+  const snapshot = { success: true, managed: true, policy };
+  const allowed = () =>
+    productOperationAllowed(snapshot, "1.12.3", "proxy-zoom-scribe-transcription", [
+      { model: "zoom-scribe-zh" },
+    ]);
+  assert.equal(allowed(), false);
+  policy.transcription.allowedByokProviders = ["zoom"];
+  assert.equal(allowed(), true);
 });
 
 test("an Anthropic-only workspace blocks platform web search and gates screenshots on both text channels", () => {

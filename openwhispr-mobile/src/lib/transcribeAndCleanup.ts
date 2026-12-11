@@ -15,8 +15,9 @@ import { cleanupTranscript } from './cleanupTranscript';
 import { isDictationContext } from './dictationHints';
 import { isToneApplicable } from './keyboardTone';
 import { shouldTranslate, withTranslationWarning } from './keyboardTranslation';
-import { getLocalReasoningReadiness } from './localReasoning';
+import { isLocalCleanupOptionKey } from './localCleanupCatalog';
 import { isNoSpeechError } from './permissions';
+import { resolveLocalCleanupChoice } from '@/services/reasoning/LocalCleanupModelService';
 import { withRetry, type RetryOptions } from './retry';
 import { expandSnippets } from './snippets';
 import { translateTranscript } from './translateTranscript';
@@ -76,16 +77,23 @@ function cleansLocalTranscript(request: TranscriptionRequest): boolean {
 
 // Cleanup runs On-Device without the user having saved On-Device for it: unset or held on Cloud in
 // Local Mode, or held there automatically (pinnedInference), which a dictation change keeps in any
-// mode. When Apple Intelligence can't run, AI Models already says that cleanup is skipped, so it is
-// skipped quietly rather than warning on every transcript the user never asked to clean. The cached
-// readiness outlives a fix in iOS Settings, so it is checked again before skipping.
+// mode. When neither OpenWhispr Text Edit nor Apple Intelligence can run, AI Models already says
+// that cleanup is skipped, so it is skipped quietly rather than warning on every transcript the
+// user never asked to clean. The cached Apple Intelligence readiness outlives a fix in iOS
+// Settings, so it is checked again before skipping.
 async function skipsLocalModeCleanup(request: TranscriptionRequest): Promise<boolean> {
   if (request.cleanupRoute?.mode !== 'local') return false;
   const config = useConfigStore.getState().config;
   if (config?.inference?.cleanup?.mode === 'local' && !config.pinnedInference?.includes('cleanup'))
     return false;
-  if ((await getLocalReasoningReadiness()).status === 'ready') return false;
-  return (await getLocalReasoningReadiness({ refresh: true })).status !== 'ready';
+  const picked = isLocalCleanupOptionKey(request.cleanupRoute.modelId)
+    ? request.cleanupRoute.modelId
+    : undefined;
+  let { choice } = await resolveLocalCleanupChoice(picked);
+  if (choice.engine === 'none') {
+    ({ choice } = await resolveLocalCleanupChoice(picked, { refreshAppleReadiness: true }));
+  }
+  return choice.engine === 'none';
 }
 
 // Tones are a Cloud cleanup option: On-Device cleanup never takes one, and in Private mode the

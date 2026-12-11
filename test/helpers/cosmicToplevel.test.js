@@ -88,28 +88,41 @@ function startCompositor(t, { globals, toplevels }) {
   );
 }
 
-test("returns the activated toplevel's app id from a version 1 bind", async (t) => {
-  const { env, binds } = await startCompositor(t, {
-    globals: ["wl_seat", "zcosmic_toplevel_info_v1"],
-    toplevels: [
-      { appId: "com.system76.CosmicEdit", states: [0] },
-      { appId: "dev.warp.Warp", states: [0, 2] },
-    ],
-  });
+// On Windows, net.Server#listen(path) takes only named pipes, so the fake
+// compositor cannot open a Wayland Unix socket there. COSMIC is Linux-only.
+const compositorSkip =
+  process.platform === "win32" && "a Wayland Unix socket cannot be listened on on Windows";
 
-  assert.equal(await getCosmicActiveAppId(env), "dev.warp.warp");
-  assert.deepEqual(binds, [{ interfaceName: "zcosmic_toplevel_info_v1", version: 1 }]);
-});
+test(
+  "returns the activated toplevel's app id from a version 1 bind",
+  { skip: compositorSkip },
+  async (t) => {
+    const { env, binds } = await startCompositor(t, {
+      globals: ["wl_seat", "zcosmic_toplevel_info_v1"],
+      toplevels: [
+        { appId: "com.system76.CosmicEdit", states: [0] },
+        { appId: "dev.warp.Warp", states: [0, 2] },
+      ],
+    });
 
-test("returns null when the compositor has no COSMIC toplevel info", async (t) => {
-  const { env, binds } = await startCompositor(t, {
-    globals: ["wl_seat"],
-    toplevels: [{ appId: "dev.warp.Warp", states: [2] }],
-  });
+    assert.equal(await getCosmicActiveAppId(env), "dev.warp.warp");
+    assert.deepEqual(binds, [{ interfaceName: "zcosmic_toplevel_info_v1", version: 1 }]);
+  }
+);
 
-  assert.equal(await getCosmicActiveAppId(env), null);
-  assert.deepEqual(binds, []);
-});
+test(
+  "returns null when the compositor has no COSMIC toplevel info",
+  { skip: compositorSkip },
+  async (t) => {
+    const { env, binds } = await startCompositor(t, {
+      globals: ["wl_seat"],
+      toplevels: [{ appId: "dev.warp.Warp", states: [2] }],
+    });
+
+    assert.equal(await getCosmicActiveAppId(env), null);
+    assert.deepEqual(binds, []);
+  }
+);
 
 test("returns null without a Wayland socket", async () => {
   const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-cosmic-"));

@@ -44,7 +44,16 @@ test("isAppleSiliconMac only enables CoreML on darwin-arm64", () => {
   assert.equal(isAppleSiliconMac("linux", "arm64"), false);
 });
 
-test("CoreML catalog covers Parakeet Unified EN, Parakeet v3, Orukeet, and Parakeet 110M, and excludes non-CoreML models", () => {
+test("CoreML catalog covers Ribbon 1, Parakeet Unified EN, Parakeet v3, Orukeet, and Parakeet 110M, and excludes non-CoreML models", () => {
+  const ribbon1 = getCoreMlModelSpec("openwhispr-ribbon-1");
+  assert.equal(ribbon1.kind, "zip");
+  assert.equal(ribbon1.version, "v3");
+  assert.equal(ribbon1.precision, "int8");
+  assert.match(ribbon1.sha256, /^[a-f0-9]{64}$/);
+  assert.ok(ribbon1.requiredEntries.includes("Encoder.mlmodelc"));
+  assert.ok(ribbon1.requiredEntries.includes("JointDecisionv3.mlmodelc"));
+  assert.ok(ribbon1.requiredEntries.includes("parakeet_vocab.json"));
+
   const unified = getCoreMlModelSpec("parakeet-unified-en-0.6b");
   assert.equal(unified.kind, "hf-tree");
   assert.equal(unified.version, "unified");
@@ -329,6 +338,67 @@ test("ParakeetCoreMlServer health check disables connection pooling (agent: fals
     assert.equal(await server._checkHealth(), true);
     assert.equal(seenOptions.length, 1);
     assert.equal(seenOptions[0].agent, false);
+  } finally {
+    Module._load = realLoad;
+  }
+});
+
+test("ParakeetCoreMlServer transcribe disables connection pooling and suppresses health checks while busy", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const seenRequests = [];
+  const realLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === "electron") {
+      return { app: { getPath: () => os.tmpdir(), isPackaged: false } };
+    }
+    if (request === "http") {
+      return {
+        ...realLoad.call(this, request, parent, isMain),
+        request(options, cb) {
+          seenRequests.push(options);
+          const EventEmitter = require("events");
+          const req = new EventEmitter();
+          req.end = () => {
+            const res = new EventEmitter();
+            res.statusCode = 200;
+            cb(res);
+            res.emit("data", Buffer.from(JSON.stringify({ text: "bonjour", processingMs: 8 })));
+            res.emit("end");
+          };
+          req.destroy = () => {};
+          return req;
+        },
+      };
+    }
+    return realLoad.call(this, request, parent, isMain);
+  };
+  try {
+    const resolved = require.resolve("../../src/helpers/parakeetCoreMlServer.js");
+    delete require.cache[resolved];
+    const ParakeetCoreMlServer = require(resolved);
+    const server = new ParakeetCoreMlServer();
+    server.port = 6030;
+    server.ready = true;
+    server.process = {};
+    let healthProbes = 0;
+    server._checkHealth = async () => {
+      healthProbes++;
+      return false;
+    };
+
+    const release = server.reserveTranscription();
+    server._startHealthCheck();
+    t.mock.timers.tick(30_000);
+    await new Promise(setImmediate);
+    assert.equal(healthProbes, 0);
+    assert.equal(server.ready, true);
+
+    release();
+    const res = await server.transcribe(Buffer.alloc(16000 * 4), 16000, { language: "fr" });
+    assert.equal(res.text, "bonjour");
+    assert.equal(seenRequests.length, 1);
+    assert.equal(seenRequests[0].agent, false);
+    server._clearHealthCheck();
   } finally {
     Module._load = realLoad;
   }

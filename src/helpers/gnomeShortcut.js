@@ -2,12 +2,11 @@ const { execFileSync } = require("child_process");
 const debugLogger = require("./debugLogger");
 const GnomeGlobalShortcutsPortal = require("./gnomeGlobalShortcutsPortal");
 const cancelShortcutApproval = require("./gnomeCancelShortcutApproval");
+const LinuxDbusService = require("./linuxDbusService");
+const { ELECTRON_TO_XKB_KEY_MAP, SHIFTED_PUNCTUATION_TO_XKB_KEY_MAP } = require("./linuxKeysyms");
 
 const { REGISTRATION } = GnomeGlobalShortcutsPortal;
-
-const DBUS_SERVICE_NAME = "com.openwhispr.App";
-const DBUS_OBJECT_PATH = "/com/openwhispr/App";
-const DBUS_INTERFACE = "com.openwhispr.App";
+const { DBUS_SERVICE_NAME, DBUS_OBJECT_PATH, DBUS_INTERFACE } = LinuxDbusService;
 
 // Per-slot gsettings paths and display names
 const SLOT_CONFIG = {
@@ -44,74 +43,6 @@ const PORTAL_MODIFIER_NAMES = new Set([
 // Modifiers are case-insensitive (GTK normalizes them), keysyms are exact.
 const VALID_SHORTCUT_PATTERN =
   /^(<(Control|Alt|Shift|Super)>)*(F([1-9]|1[0-9]|2[0-4])|comma|period|slash|plus|minus|equal|semicolon|apostrophe|backslash|bracketleft|bracketright|asciitilde|exclam|at|numbersign|dollar|percent|asciicircum|ampersand|asterisk|parenleft|parenright|underscore|braceleft|braceright|bar|colon|quotedbl|less|greater|question|[a-z0-9]|space|Escape|Tab|BackSpace|grave|Pause|Scroll_Lock|Insert|Delete|Home|End|Page_Up|Page_Down|Up|Down|Left|Right|Return|Print)$/;
-
-// Map Electron key names (lowercased) to X11 keysym names (case-sensitive).
-// Source: X11/keysymdef.h, lookup via XStringToKeysym(3).
-const ELECTRON_TO_GNOME_KEY_MAP = {
-  space: "space",
-  tab: "Tab",
-  escape: "Escape",
-  backspace: "BackSpace",
-  delete: "Delete",
-  return: "Return",
-  enter: "Return",
-  home: "Home",
-  end: "End",
-  insert: "Insert",
-  pause: "Pause",
-  print: "Print",
-  printscreen: "Print",
-  pageup: "Page_Up",
-  pagedown: "Page_Down",
-  scrolllock: "Scroll_Lock",
-  arrowup: "Up",
-  arrowdown: "Down",
-  arrowleft: "Left",
-  arrowright: "Right",
-  up: "Up",
-  down: "Down",
-  left: "Left",
-  right: "Right",
-  // Punctuation must be X11 keysyms; a literal "," fails VALID_SHORTCUT_PATTERN.
-  ",": "comma",
-  ".": "period",
-  "/": "slash",
-  "-": "minus",
-  "=": "equal",
-  ";": "semicolon",
-  "'": "apostrophe",
-  "[": "bracketleft",
-  "]": "bracketright",
-  "\\": "backslash",
-  plus: "plus",
-  "+": "plus",
-};
-
-// HotkeyInput stores physical US-QWERTY keys, so Shift must be folded into
-// the keysym GNOME matches rather than retained as a separate modifier.
-const SHIFTED_PUNCTUATION_TO_GNOME_KEY_MAP = {
-  "`": "asciitilde",
-  1: "exclam",
-  2: "at",
-  3: "numbersign",
-  4: "dollar",
-  5: "percent",
-  6: "asciicircum",
-  7: "ampersand",
-  8: "asterisk",
-  9: "parenleft",
-  0: "parenright",
-  "-": "underscore",
-  "=": "plus",
-  "[": "braceleft",
-  "]": "braceright",
-  "\\": "bar",
-  ";": "colon",
-  "'": "quotedbl",
-  ",": "less",
-  ".": "greater",
-  "/": "question",
-};
 
 // F13-F24 at the end of a GNOME accelerator ("<Control>F16") or a portal trigger ("CTRL+F16").
 const EXTENDED_FUNCTION_KEY = /(?<=^|[>+])F(1[3-9]|2[0-4])$/;
@@ -155,19 +86,6 @@ function normalizeAccelerator(accelerator) {
   return mods.map((m) => `<${m}>`).join("") + key.toLowerCase();
 }
 
-let dbus = null;
-
-function getDBus() {
-  if (dbus) return dbus;
-  try {
-    dbus = require("@homebridge/dbus-native");
-    return dbus;
-  } catch (err) {
-    debugLogger.log("[GnomeShortcut] Failed to load dbus-native:", err.message);
-    return null;
-  }
-}
-
 function getSlotConfig(slotName) {
   const config = SLOT_CONFIG[slotName];
   if (!config) {
@@ -177,8 +95,9 @@ function getSlotConfig(slotName) {
 }
 
 class GnomeShortcutManager {
-  constructor() {
-    this.bus = null;
+  constructor({ dbusService = null } = {}) {
+    this.dbusService = dbusService;
+    this._ownsDbusService = !dbusService;
     this.dictationCallback = null;
     this.meetingCallback = null;
     this.voiceAgentCallback = null;
@@ -199,6 +118,14 @@ class GnomeShortcutManager {
     this.onHotkeyEvent = null;
   }
 
+  get bus() {
+    return this.dbusService?.bus ?? null;
+  }
+
+  set bus(value) {
+    if (this.dbusService) this.dbusService.bus = value;
+  }
+
   static isGnome() {
     const desktop = process.env.XDG_CURRENT_DESKTOP || "";
     return (
@@ -214,16 +141,19 @@ class GnomeShortcutManager {
 
   setMeetingCallback(callback) {
     this.meetingCallback = callback;
+    this.dbusService?.setSlotCallback("meeting", callback);
     debugLogger.log("[GnomeShortcut] Meeting callback registered");
   }
 
   setVoiceAgentCallback(callback) {
     this.voiceAgentCallback = callback;
+    this.dbusService?.setSlotCallback("voiceAgent", callback);
     debugLogger.log("[GnomeShortcut] Voice agent callback registered");
   }
 
   setTranslationCallback(callback) {
     this.translationCallback = callback;
+    this.dbusService?.setSlotCallback("translation", callback);
     debugLogger.log("[GnomeShortcut] Translation callback registered");
   }
 
@@ -257,71 +187,30 @@ class GnomeShortcutManager {
 
   async initDBusService(dictationCallback) {
     this.dictationCallback = dictationCallback;
-
-    const dbusModule = getDBus();
-    if (!dbusModule) {
-      return false;
+    if (!this.dbusService) {
+      this.dbusService = new LinuxDbusService();
+      this._ownsDbusService = true;
+    }
+    if (this._ownsDbusService) {
+      this.dbusService.onHotkeyEvent = (slotName, action) => this.onHotkeyEvent?.(slotName, action);
+    }
+    this.dbusService.setSlotCallback("dictation", dictationCallback);
+    if (this.meetingCallback) this.dbusService.setSlotCallback("meeting", this.meetingCallback);
+    if (this.voiceAgentCallback) {
+      this.dbusService.setSlotCallback("voiceAgent", this.voiceAgentCallback);
+    }
+    if (this.translationCallback) {
+      this.dbusService.setSlotCallback("translation", this.translationCallback);
     }
 
-    try {
-      this.bus = dbusModule.sessionBus();
-      // Without a listener, async socket errors (e.g. a stale
-      // DBUS_SESSION_BUS_ADDRESS) crash the process as an unhandled
-      // "error" event — sessionBus() returns before connecting.
-      this.bus.connection.on("error", (err) => {
-        debugLogger.log("[GnomeShortcut] D-Bus connection error:", err.message);
-      });
-      this.bus.requestName(DBUS_SERVICE_NAME, 0);
-      this.bus.exportInterface(
-        {
-          Toggle: () => {
-            this.onHotkeyEvent?.("dictation", "press");
-            if (this.dictationCallback) {
-              this.dictationCallback();
-            }
-          },
-          ToggleMeeting: () => {
-            this.onHotkeyEvent?.("meeting", "press");
-            if (this.meetingCallback) {
-              this.meetingCallback();
-            }
-          },
-          ToggleVoiceAgent: () => {
-            this.onHotkeyEvent?.("voiceAgent", "press");
-            if (this.voiceAgentCallback) {
-              this.voiceAgentCallback();
-            }
-          },
-          ToggleTranslation: () => {
-            this.onHotkeyEvent?.("translation", "press");
-            if (this.translationCallback) {
-              this.translationCallback();
-            }
-          },
-        },
-        DBUS_OBJECT_PATH,
-        {
-          name: DBUS_INTERFACE,
-          methods: {
-            Toggle: ["", ""],
-            ToggleMeeting: ["", ""],
-            ToggleVoiceAgent: ["", ""],
-            ToggleTranslation: ["", ""],
-          },
-        }
-      );
-
-      debugLogger.log("[GnomeShortcut] D-Bus service initialized successfully");
-      this.removeRetiredAgentKeybinding();
-      return true;
-    } catch (err) {
-      debugLogger.log("[GnomeShortcut] Failed to initialize D-Bus service:", err.message);
-      if (this.bus) {
-        this.bus.connection.end();
-        this.bus = null;
-      }
+    const ok = await this.dbusService.start();
+    if (!ok) {
+      debugLogger.log("[GnomeShortcut] Failed to initialize D-Bus service");
       return false;
     }
+    debugLogger.log("[GnomeShortcut] D-Bus service initialized successfully");
+    this.removeRetiredAgentKeybinding();
+    return true;
   }
 
   async initGlobalShortcutsPortal() {
@@ -702,7 +591,7 @@ class GnomeShortcutManager {
     const key = parts.pop();
     const keyLower = key.toLowerCase();
     const shiftedPunctuationKey = parts.some((mod) => mod.toLowerCase() === "shift")
-      ? SHIFTED_PUNCTUATION_TO_GNOME_KEY_MAP[keyLower]
+      ? SHIFTED_PUNCTUATION_TO_XKB_KEY_MAP[keyLower]
       : undefined;
     const modifiers = parts
       .map((mod) => {
@@ -724,8 +613,8 @@ class GnomeShortcutManager {
       gnomeKey = "grave";
     } else if (key === " ") {
       gnomeKey = "space";
-    } else if (ELECTRON_TO_GNOME_KEY_MAP[keyLower]) {
-      gnomeKey = ELECTRON_TO_GNOME_KEY_MAP[keyLower];
+    } else if (ELECTRON_TO_XKB_KEY_MAP[keyLower]) {
+      gnomeKey = ELECTRON_TO_XKB_KEY_MAP[keyLower];
     } else if (/^F\d+$/i.test(key)) {
       gnomeKey = key.toUpperCase();
     } else {
@@ -769,8 +658,8 @@ class GnomeShortcutManager {
       portalKey = "grave";
     } else if (key === " ") {
       portalKey = "space";
-    } else if (ELECTRON_TO_GNOME_KEY_MAP[keyLower]) {
-      portalKey = ELECTRON_TO_GNOME_KEY_MAP[keyLower];
+    } else if (ELECTRON_TO_XKB_KEY_MAP[keyLower]) {
+      portalKey = ELECTRON_TO_XKB_KEY_MAP[keyLower];
     } else if (/^F\d+$/i.test(key)) {
       portalKey = key.toUpperCase();
     } else {
@@ -783,9 +672,8 @@ class GnomeShortcutManager {
   async close() {
     await this.globalShortcutsPortal.close();
     await this.cancelShortcutsPortal.close();
-    if (this.bus) {
-      this.bus.connection.end();
-      this.bus = null;
+    if (this._ownsDbusService && this.dbusService) {
+      this.dbusService.close();
     }
   }
 }

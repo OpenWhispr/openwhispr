@@ -1,46 +1,47 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 
-jest.mock('@react-native-async-storage/async-storage', () =>
-  require('@react-native-async-storage/async-storage/jest/async-storage-mock'),
-);
 let mockUser: { id: string } | null = { id: 'user-1' };
 jest.mock('@/store/useAuthStore', () => ({
   useAuthStore: (selector: (state: unknown) => unknown) => selector({ user: mockUser }),
 }));
 let mockAccounts: unknown[] = [];
-const mockLoad = jest.fn(async () => undefined);
-jest.mock('@/store/useGoogleCalendarStore', () => ({
-  useGoogleCalendarStore: (selector: (state: unknown) => unknown) =>
-    selector({ accounts: mockAccounts, load: mockLoad }),
-}));
+let mockError: string | null = null;
+const mockLoad = jest.fn<Promise<void>, []>(async () => undefined);
+jest.mock('@/store/useGoogleCalendarStore', () => {
+  const getState = () => ({ accounts: mockAccounts, error: mockError, load: mockLoad });
+  const useGoogleCalendarStore = (selector: (state: unknown) => unknown) => selector(getState());
+  useGoogleCalendarStore.getState = getState;
+  return { useGoogleCalendarStore };
+});
 jest.mock('react-native', () => {
   const actual = jest.requireActual('react-native');
   actual.Platform.OS = 'ios';
   return actual;
 });
 
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { calendarCardDismissedKey, useCalendarConnectCard } from '../useCalendarConnectCard';
+import { useCalendarConnectCard } from '../useCalendarConnectCard';
 
-beforeEach(async () => {
+beforeEach(() => {
   mockUser = { id: 'user-1' };
   mockAccounts = [];
-  mockLoad.mockClear();
-  await AsyncStorage.clear();
+  mockError = null;
+  mockLoad.mockReset();
+  mockLoad.mockResolvedValue(undefined);
 });
 
-it('shows to a signed-in user with no calendar once everything is read', async () => {
+it('shows to a signed-in user with no calendar once accounts are read', async () => {
   const { result } = renderHook(() => useCalendarConnectCard());
   expect(result.current.visible).toBe(false);
   await waitFor(() => expect(result.current.visible).toBe(true));
   expect(mockLoad).toHaveBeenCalled();
 });
 
-it('stays hidden while a Google account is connected', async () => {
+it('stays hidden while a Google account is connected and hides once connected', async () => {
+  const { result, rerender } = renderHook(() => useCalendarConnectCard());
+  await waitFor(() => expect(result.current.visible).toBe(true));
+
   mockAccounts = [{ id: 1, ownerUserId: 'user-1' }];
-  const { result } = renderHook(() => useCalendarConnectCard());
-  await waitFor(() => expect(mockLoad).toHaveBeenCalled());
-  await act(async () => undefined);
+  rerender({});
   expect(result.current.visible).toBe(false);
 });
 
@@ -52,22 +53,67 @@ it('stays hidden when signed out', async () => {
   expect(mockLoad).not.toHaveBeenCalled();
 });
 
-it('remembers a dismissal for that user only', async () => {
-  const { result, unmount } = renderHook(() => useCalendarConnectCard());
+it('ignores accounts belonging to another user', async () => {
+  mockAccounts = [{ id: 1, ownerUserId: 'user-2' }];
+  const { result } = renderHook(() => useCalendarConnectCard());
   await waitFor(() => expect(result.current.visible).toBe(true));
-  act(() => result.current.dismiss());
-  expect(result.current.visible).toBe(false);
-  await waitFor(async () =>
-    expect(await AsyncStorage.getItem(calendarCardDismissedKey('user-1'))).toBe('1'),
+});
+
+it('never flashes when switching accounts before the new account loads', async () => {
+  const { result, rerender } = renderHook(() => useCalendarConnectCard());
+  await waitFor(() => expect(result.current.visible).toBe(true));
+
+  let resolveSecondLoad!: () => void;
+  mockLoad.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveSecondLoad = resolve;
+      }),
   );
-  unmount();
-
-  const again = renderHook(() => useCalendarConnectCard());
-  await act(async () => undefined);
-  expect(again.result.current.visible).toBe(false);
-  again.unmount();
-
   mockUser = { id: 'user-2' };
-  const other = renderHook(() => useCalendarConnectCard());
-  await waitFor(() => expect(other.result.current.visible).toBe(true));
+  mockAccounts = [];
+  rerender({});
+
+  expect(result.current.visible).toBe(false);
+
+  mockAccounts = [{ id: 2, ownerUserId: 'user-2' }];
+  await act(async () => {
+    resolveSecondLoad();
+  });
+  expect(result.current.visible).toBe(false);
+});
+
+it('waits to reload after sign-out and sign-in as the same user', async () => {
+  const { result, rerender } = renderHook(() => useCalendarConnectCard());
+  await waitFor(() => expect(result.current.visible).toBe(true));
+
+  mockUser = null;
+  rerender({});
+  expect(result.current.visible).toBe(false);
+
+  let resolveSignInLoad!: () => void;
+  mockLoad.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveSignInLoad = resolve;
+      }),
+  );
+  mockUser = { id: 'user-1' };
+  rerender({});
+  expect(result.current.visible).toBe(false);
+
+  await act(async () => {
+    resolveSignInLoad();
+  });
+  await waitFor(() => expect(result.current.visible).toBe(true));
+});
+
+it('stays hidden when loading calendar accounts fails', async () => {
+  mockLoad.mockImplementationOnce(async () => {
+    mockError = 'Failed to load Google Calendar';
+  });
+  const { result } = renderHook(() => useCalendarConnectCard());
+  await waitFor(() => expect(mockLoad).toHaveBeenCalled());
+  await act(async () => undefined);
+  expect(result.current.visible).toBe(false);
 });

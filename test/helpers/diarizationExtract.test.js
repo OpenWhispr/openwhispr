@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const DiarizationManager = require("../../src/helpers/diarization");
+const { dirLinkType } = require("./harness/symlinks");
 
 function fixture(t, base64) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diarization-extract-"));
@@ -57,7 +58,7 @@ test("system tar unpacks into a new, empty folder whose contents are moved into 
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), "diarization-outside-"));
   t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
   // What an earlier run could leave in the models folder: a link out of it.
-  fs.symlinkSync(outside, path.join(dir, "keep"));
+  fs.symlinkSync(outside, path.join(dir, "keep"), dirLinkType);
   fs.writeFileSync(path.join(dir, "embedding.onnx"), "kept");
 
   const manager = new DiarizationManager();

@@ -219,14 +219,19 @@ class EnvironmentManager {
     );
   }
 
-  _writeEnvFileAtomic(envPath) {
+  _writeEnvFileAtomic(envPath, uiLanguage) {
     // Concurrent write+rename pairs share the same .env.tmp path, and the
     // loser's rename throws ENOENT (#903).
-    envWriteQueue = envWriteQueue.catch(() => {}).then(() => this._writeEnvFile(envPath));
+    envWriteQueue = envWriteQueue
+      .catch(() => {})
+      .then(async () => {
+        await this._writeEnvFile(envPath, uiLanguage);
+        if (uiLanguage) process.env.UI_LANGUAGE = uiLanguage;
+      });
     return envWriteQueue;
   }
 
-  async _writeEnvFile(envPath) {
+  async _writeEnvFile(envPath, uiLanguage) {
     // Only strip plaintext secrets once migration has fully completed —
     // otherwise a partial-migration recovery can lose unencrypted secrets.
     const stripSecrets =
@@ -234,11 +239,11 @@ class EnvironmentManager {
     let envContent = "# OpenWhispr Environment Variables\n";
     for (const key of PERSISTED_KEYS) {
       if (stripSecrets && SECRET_KEY_SET.has(key)) continue;
-      if (!process.env[key]) continue;
-      let value =
-        key === "SELF_HOSTED_STT_HEADERS" && !process.env[key].startsWith("base64:")
-          ? `base64:${Buffer.from(process.env[key], "utf8").toString("base64")}`
-          : process.env[key];
+      let value = key === "UI_LANGUAGE" ? (uiLanguage ?? process.env[key]) : process.env[key];
+      if (!value) continue;
+      if (key === "SELF_HOSTED_STT_HEADERS" && !value.startsWith("base64:")) {
+        value = `base64:${Buffer.from(value, "utf8").toString("base64")}`;
+      }
       // A trailing line break (a pasted key) was always dropped when read back.
       value = value.replace(/[\r\n]+$/, "");
       if (!value) continue;
@@ -547,11 +552,15 @@ class EnvironmentManager {
     return language ? normalizeUiLanguage(language) : "";
   }
 
-  saveUiLanguage(language) {
+  async saveUiLanguage(language) {
     const normalized = normalizeUiLanguage(language);
-    const result = this._saveKey("UI_LANGUAGE", normalized);
-    this.saveAllKeysToEnvFile().catch(() => {});
-    return { ...result, language: normalized };
+    try {
+      await this._writeEnvFileAtomic(path.join(app.getPath("userData"), ".env"), normalized);
+      return { success: true, language: normalized };
+    } catch (error) {
+      debugLogger.warn("Failed to save UI language", { error }, "environment");
+      return { success: false, language: normalized };
+    }
   }
 
   async saveAllKeysToEnvFile() {

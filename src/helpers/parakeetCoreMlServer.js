@@ -358,9 +358,9 @@ class ParakeetCoreMlServer {
   _startHealthCheck() {
     this._clearHealthCheck();
     this.healthCheckInterval = setInterval(async () => {
-      if (!this.ready || !this.process) return;
+      if (!this.ready || !this.process || this.activeTranscriptions.size > 0) return;
       const ok = await this._checkHealth();
-      if (!ok) {
+      if (!ok && this.activeTranscriptions.size === 0) {
         debugLogger.warn("parakeet-coreml health check failed; marking not ready");
         this.ready = false;
       }
@@ -410,6 +410,7 @@ class ParakeetCoreMlServer {
           path: `/transcribe${query}`,
           method: "POST",
           timeout: timeoutMs,
+          agent: false,
           headers: {
             "Content-Type": "application/octet-stream",
             "Content-Length": pcmBuffer.length,
@@ -462,12 +463,50 @@ class ParakeetCoreMlServer {
     }
   }
 
-  async stop() {
-    if (this.stoppingPromise) return this.stoppingPromise;
-    const startup = this.startupPromise;
-    this.stopController.abort(createAbortError("parakeet-coreml server stopped"));
-    this.stopController = new AbortController();
-    this.activeTranscriptions.clear();
+  async reload(modelName, coreMlDir) {
+    const stopSignal = this.stopSignal;
+    return runLocalModelOperation(
+      this,
+      "transcription",
+      modelName,
+      () =>
+        this._policyAllowedReload(
+          modelName,
+          coreMlDir,
+          localModelOperationSignal(this, stopSignal)
+        ),
+      { onAbort: () => !stopSignal.aborted && this.stop() }
+    );
+  }
+
+  async _policyAllowedReload(modelName, coreMlDir, stopSignal) {
+    if (stopSignal.aborted) {
+      throw createAbortError("Parakeet CoreML server stopped");
+    }
+    if (this.stoppingPromise || this.startupPromise || this.activeTranscriptions.size > 0) {
+      return false;
+    }
+    if (!this.ready || this.modelName !== modelName) {
+      return false;
+    }
+
+    this.starting = { modelName, modelDir: coreMlDir };
+    this.startupPromise = (async () => {
+      try {
+        await this._stopProcess();
+        stopSignal.throwIfAborted();
+        await this._doStart(modelName, coreMlDir, stopSignal);
+        return true;
+      } finally {
+        this.startupPromise = null;
+        this.starting = null;
+      }
+    })();
+
+    return this.startupPromise;
+  }
+
+  async _stopProcess() {
     this._clearHealthCheck();
     const proc = this.process;
     this.process = null;
@@ -475,10 +514,19 @@ class ParakeetCoreMlServer {
     this.port = null;
     this.modelName = null;
     this.modelDir = null;
+    await this._killProcess(proc);
+  }
+
+  async stop() {
+    if (this.stoppingPromise) return this.stoppingPromise;
+    const startup = this.startupPromise;
+    this.stopController.abort(createAbortError("parakeet-coreml server stopped"));
+    this.stopController = new AbortController();
+    this.activeTranscriptions.clear();
 
     this.stoppingPromise = (async () => {
       try {
-        await this._killProcess(proc);
+        await this._stopProcess();
       } finally {
         this.stoppingPromise = null;
       }

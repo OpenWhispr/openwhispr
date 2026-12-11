@@ -1,7 +1,7 @@
 const https = require("https");
 const fs = require("fs");
 const path = require("path");
-const { execSync } = require("child_process");
+const { execFileSync } = require("child_process");
 
 const REQUEST_TIMEOUT = 30000;
 const MAX_RETRIES = 3;
@@ -318,12 +318,12 @@ async function extractZip(zipPath, destDir) {
       .pipe(unzipper.Extract({ path: destDir }))
       .promise();
   } else {
-    execSync(`unzip -o "${zipPath}" -d "${destDir}"`, { stdio: "inherit" });
+    execFileSync("unzip", ["-o", zipPath, "-d", destDir], { stdio: "inherit" });
   }
 }
 
 function extractTarGz(tarPath, destDir) {
-  execSync(`tar -xzf "${tarPath}" -C "${destDir}"`, { stdio: "inherit" });
+  execFileSync("tar", ["-xzf", tarPath, "-C", destDir], { stdio: "inherit" });
 }
 
 async function extractArchive(archivePath, destDir) {
@@ -426,15 +426,39 @@ function findLibrariesInDir(dir, pattern, options = {}, currentDepth = 0) {
   return results;
 }
 
-function copyLibraries(extractDir, destDir, pattern) {
+function copyLibraries(extractDir, destDir, pattern, { filter = null } = {}) {
   const copied = [];
+  const symlinks = [];
+
   for (const libPath of findLibrariesInDir(extractDir, pattern)) {
     const libName = path.basename(libPath);
+    if (filter && !filter(libName)) continue;
+
+    if (fs.lstatSync(libPath).isSymbolicLink()) {
+      symlinks.push({ libPath, libName });
+      continue;
+    }
+
     const destPath = path.join(destDir, libName);
+    fs.rmSync(destPath, { force: true });
     fs.copyFileSync(libPath, destPath);
     setExecutable(destPath);
     copied.push(libName);
   }
+
+  for (const { libPath, libName } of symlinks) {
+    const target = fs.readlinkSync(libPath);
+    const destPath = path.join(destDir, libName);
+    fs.rmSync(destPath, { force: true });
+    if (!path.isAbsolute(target) && path.dirname(target) === ".") {
+      fs.symlinkSync(target, destPath);
+    } else {
+      fs.copyFileSync(libPath, destPath);
+      setExecutable(destPath);
+    }
+    copied.push(libName);
+  }
+
   return copied;
 }
 

@@ -17,6 +17,7 @@ import {
   type StoreBilling,
   type UsageResponse,
   type UsageState,
+  type WorkspaceScope,
 } from "../lib/usageStore";
 
 export interface UseUsageResult {
@@ -55,6 +56,11 @@ export interface UseUsageResult {
   resetAt: string | null;
   /** Cloud meeting transcription this month; `null` while unknown or from an older API. */
   meeting: MeetingUsage | null;
+  /**
+   * The workspace the plan and limits describe (main asks in the active workspace); `null` when
+   * the request named none or the API predates it, and the plan is account-wide.
+   */
+  workspaceScope: WorkspaceScope | null;
   /** Any Stripe action — checkout, switch-plan or portal — is in flight; they share one guard. */
   checkoutLoading: boolean;
   openCheckout: (opts?: {
@@ -102,29 +108,15 @@ async function fetchUsageResponse(): Promise<UsageResponse> {
   });
 }
 
-export function useUsage(): UseUsageResult | null {
-  const { isSignedIn, isLoaded, user } = useAuth();
-  const snapshot = useSyncExternalStore(subscribeUsage, getUsageState);
-  const [checkoutLoading, setCheckoutLoading] = useState(false);
-  const checkoutInFlightRef = useRef(false);
-  const checkoutReturnGeneration = useRef<number | null>(null);
+let checkoutReturnGeneration: number | null = null;
+let listenerUsers = 0;
+let stopListeners: (() => void) | null = null;
 
-  const accountId = isSignedIn ? (user?.id ?? null) : null;
-  const state = snapshot.accountId === accountId ? snapshot : null;
-
-  useEffect(() => {
-    if (!isLoaded) return;
-    setUsageAccount(accountId);
-  }, [isLoaded, accountId]);
-
-  useEffect(() => {
-    if (!isLoaded || !accountId) return;
-
-    void loadUsage(fetchUsageResponse);
-
+function retainUsageListeners(): () => void {
+  if (listenerUsers++ === 0) {
     const handleFocus = () => {
-      const generation = checkoutReturnGeneration.current;
-      checkoutReturnGeneration.current = null;
+      const generation = checkoutReturnGeneration;
+      checkoutReturnGeneration = null;
       if (generation !== null && generation === getValidatedAuthGeneration()) {
         void loadUsage(fetchUsageResponse, { force: true });
       }
@@ -138,11 +130,43 @@ export function useUsage(): UseUsageResult | null {
     window.addEventListener("focus", handleFocus);
     window.addEventListener("usage-changed", handleUsageChanged);
     window.addEventListener("upgrade-success", handleUpgradeSuccess);
-    return () => {
+    const unsubscribeSyncEvent = window.electronAPI?.onSyncEvent?.(({ name }) => {
+      if (name === "usage-changed") handleUsageChanged();
+    });
+    stopListeners = () => {
       window.removeEventListener("focus", handleFocus);
       window.removeEventListener("usage-changed", handleUsageChanged);
       window.removeEventListener("upgrade-success", handleUpgradeSuccess);
+      unsubscribeSyncEvent?.();
     };
+  }
+  return () => {
+    if (--listenerUsers === 0) {
+      stopListeners?.();
+      stopListeners = null;
+    }
+  };
+}
+
+export function useUsage(): UseUsageResult | null {
+  const { isSignedIn, isLoaded, user } = useAuth();
+  const snapshot = useSyncExternalStore(subscribeUsage, getUsageState);
+  const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const checkoutInFlightRef = useRef(false);
+
+  const accountId = isSignedIn ? (user?.id ?? null) : null;
+  const state = snapshot.accountId === accountId ? snapshot : null;
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    setUsageAccount(accountId);
+  }, [isLoaded, accountId]);
+
+  useEffect(() => {
+    if (!isLoaded || !accountId) return;
+
+    void loadUsage(fetchUsageResponse);
+    return retainUsageListeners();
   }, [isLoaded, accountId]);
 
   const refetch = useCallback(() => loadUsage(fetchUsageResponse, { force: true }), []);
@@ -169,7 +193,7 @@ export function useUsage(): UseUsageResult | null {
         const result = await window.electronAPI.cloudCheckout(opts, generation);
         if (generation !== getValidatedAuthGeneration()) return UNCONFIRMED_SESSION;
         if (result.success && result.url) {
-          checkoutReturnGeneration.current = generation;
+          checkoutReturnGeneration = generation;
           await window.electronAPI.openExternal(result.url);
           return { success: true };
         }
@@ -319,6 +343,7 @@ export function useUsage(): UseUsageResult | null {
     isApproachingLimit,
     resetAt: data?.resetAt ?? null,
     meeting: data?.meeting ?? null,
+    workspaceScope: data?.workspaceScope ?? null,
     checkoutLoading,
     openCheckout,
     openBillingPortal,

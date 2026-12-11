@@ -8,6 +8,7 @@ const {
   DEFAULT_AUTH_URL,
   captureShellEnv,
   forgetRendererEnvFiles,
+  getDesktopSignInTokenUrl,
   getRendererAuthUrl,
   getSessionUrl,
   resolveRendererAuthUrl,
@@ -67,6 +68,33 @@ test("main and the Better Auth client request the same session URL", async () =>
     await client.getSession();
     assert.equal(getSessionUrl(baseURL), requestedUrl, baseURL);
   }
+});
+
+test("desktop sign-in token URL preserves deployment prefixes and strips query/hash", () => {
+  const origin = "https://auth.example.com";
+  for (const [basePath, expectedPrefix] of [
+    ["", ""],
+    ["/", ""],
+    ["/api/auth", ""],
+    ["/tenant/api/auth/", "/tenant"],
+    ["/tenant/", "/tenant"],
+  ]) {
+    const authUrl = `${origin}${basePath}`;
+    assert.equal(
+      getDesktopSignInTokenUrl(authUrl),
+      `${origin}${expectedPrefix}/api/desktop-signin/token`,
+      authUrl
+    );
+  }
+
+  assert.equal(
+    getDesktopSignInTokenUrl("https://auth.example.com/tenant/api/auth/?foo=bar#section"),
+    "https://auth.example.com/tenant/api/desktop-signin/token"
+  );
+  assert.equal(
+    getDesktopSignInTokenUrl("https://auth.example.com/?x=1#top"),
+    "https://auth.example.com/api/desktop-signin/token"
+  );
 });
 
 test("a packaged app asks the auth server built into its renderer", () => {

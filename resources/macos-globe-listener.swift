@@ -194,6 +194,8 @@ if launchOptions.restoreLeftoverPreferenceOnly {
     exit(0)
 }
 
+let fnKeyCode: UInt16 = 63
+
 let rightModifiers: [(UInt16, NSEvent.ModifierFlags, String)] = [
     (61, .option, "RightOption"),
     (54, .command, "RightCommand"),
@@ -288,8 +290,11 @@ func updateMouseEventTap() {
 guard let monitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: { event in
     let flags = event.modifierFlags
     let containsFn = flags.contains(.function)
+    let keyCode = event.keyCode
 
-    if containsFn && !fnIsDown {
+    // Arrow/navigation and remote-injected modifier events can carry `.function`
+    // on non-Fn keys; only the Fn key itself may start a press.
+    if containsFn && !fnIsDown && keyCode == fnKeyCode {
         fnIsDown = true
         fnInterrupted = false
         emit("FN_DOWN")
@@ -299,7 +304,6 @@ guard let monitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, h
         emit("FN_UP")
     }
 
-    let keyCode = event.keyCode
     for (code, flag, name) in rightModifiers {
         if keyCode == code {
             emit(flags.contains(flag) ? "RIGHT_MOD_DOWN:\(name)" : "RIGHT_MOD_UP:\(name)")

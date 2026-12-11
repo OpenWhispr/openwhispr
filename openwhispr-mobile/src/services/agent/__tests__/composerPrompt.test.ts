@@ -76,9 +76,12 @@ describe('selectedText block', () => {
   });
 
   it('is present and contains the text when selectedText is non-empty', () => {
-    const prompt = buildComposerSystemPrompt({ selectedText: 'Hello world' });
+    const prompt = buildComposerSystemPrompt({ selectedText: 'Hello world\n\nSecond paragraph' });
     expect(prompt).toMatch(/rewrite target|selected text/i);
-    expect(prompt).toContain('Hello world');
+    expect(prompt).toContain('Hello world\n\nSecond paragraph');
+    expect(prompt).toMatch(/entire selected text from start to finish/i);
+    expect(prompt).toMatch(/preserve paragraph breaks/i);
+    expect(prompt).toMatch(/ignore the 1–3 sentence default/i);
   });
 });
 

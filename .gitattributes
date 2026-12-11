@@ -5,6 +5,9 @@ patches/*.patch text eol=lf
 model-registry/** text=auto eol=lf
 src/models/modelRegistryData.json text eol=lf
 src/models/registry* text eol=lf
+# theme-tokens.css is compared verbatim against LF output in test/scripts/themeTokens.test.js.
+design/tokens/colors.json text eol=lf
+src/styles/theme-tokens.css text eol=lf
 # The emoji catalog stores exact byte lengths in its header and the frozen keyboard
 # benchmarks are SHA-256 checked, so CRLF conversion would break both on Windows.
 openwhispr-mobile/plugins/keyboard-extension/ios/Resources/emoji.bin text eol=lf

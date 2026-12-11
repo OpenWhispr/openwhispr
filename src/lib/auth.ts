@@ -51,6 +51,10 @@ export const authClient = createAuthClient({
   },
 });
 
+export function refreshSession(): void {
+  authClient.$store.notify("$sessionSignal");
+}
+
 let authRefetchTimer: ReturnType<typeof setTimeout> | null = null;
 window.electronAPI?.onAuthTokenStateChanged?.((state) => {
   observeAuthTokenStateEvent(state);
@@ -60,7 +64,7 @@ window.electronAPI?.onAuthTokenStateChanged?.((state) => {
   if (authRefetchTimer) clearTimeout(authRefetchTimer);
   authRefetchTimer = setTimeout(() => {
     authRefetchTimer = null;
-    authClient.$store.notify("$sessionSignal");
+    refreshSession();
   }, 0);
 });
 
@@ -256,9 +260,13 @@ async function buildDesktopOAuthCallbackUrl(): Promise<string> {
     window.electronAPI?.getOAuthProtocol?.(),
     window.electronAPI?.beginDesktopOAuthSignIn?.(),
   ]);
+  if (!attempt?.state || !attempt?.codeChallenge) {
+    throw new Error(i18n.t("auth.errors.generic"));
+  }
   const callbackUrl = new URL(DESKTOP_OAUTH_CALLBACK_URL);
   callbackUrl.searchParams.set("protocol", protocol || "openwhispr");
-  if (attempt?.state) callbackUrl.searchParams.set("desktop_state", attempt.state);
+  callbackUrl.searchParams.set("code_challenge", attempt.codeChallenge);
+  callbackUrl.searchParams.set("state", attempt.state);
   return callbackUrl.toString();
 }
 

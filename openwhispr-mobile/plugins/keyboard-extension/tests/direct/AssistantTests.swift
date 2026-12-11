@@ -40,6 +40,7 @@ extension DirectDictationTests {
     assistantReviewRecovery()
     assistantDeadline()
     assistantNeedsItsBlock()
+    assistantPauseAudio()
     assistantEdgeCases()
   }
 
@@ -68,7 +69,7 @@ extension DirectDictationTests {
         assistantParts, tone: "formal",
         field: DirectAssistantField(selectedText: " old text ", contextBefore: "Hi Sam ", contextAfter: "  ")
       ),
-      "BASE\n\nREWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. The instruction says how to transform it.\n\nold text\n\nFIELD CONTEXT:\nThe following is text near the cursor — match its tone and thread, don't repeat it.\nBefore cursor: Hi Sam\n\nBe formal.\n\nOutput in language code: en",
+      "BASE\n\nREWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. Apply the instruction to the entire selected text from start to finish without omitting later sentences or paragraphs unless asked, and preserve paragraph breaks unless the instruction asks to change them; ignore the 1–3 sentence default above.\n\nold text\n\nFIELD CONTEXT:\nThe following is text near the cursor — match its tone and thread, don't repeat it.\nBefore cursor: Hi Sam\n\nBe formal.\n\nOutput in language code: en",
       "prompt: selection, context before, tone"
     )
     let bare = DirectDictationConfig.Assistant(promptPrefix: "BASE", promptSuffix: "", tones: [:])
@@ -254,7 +255,7 @@ extension DirectDictationTests {
     expect(h.transport.sends.first?.request.url?.path, "/api/agent/stream", "assistant happy: agent endpoint")
     expect(sentMessages(h.transport.sends.first), ["user|write a hello"], "assistant happy: the instruction, trimmed")
     expect(sent["systemPrompt"] as? String,
-           "BASE\n\nREWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. The instruction says how to transform it.\n\nold\n\nOutput in language code: en",
+           "BASE\n\nREWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. Apply the instruction to the entire selected text from start to finish without omitting later sentences or paragraphs unless asked, and preserve paragraph breaks unless the instruction asks to change them; ignore the 1–3 sentence default above.\n\nold\n\nOutput in language code: en",
            "assistant happy: prompt carries the selection")
     h.transport.sends.first?.complete(200, stream(["Hello", "!"]))
     expect(h.state, .idle, "assistant happy: idle")
@@ -323,6 +324,27 @@ extension DirectDictationTests {
            "assistant: expired session, change")
     expect(h.state, .idle, "assistant: a refused start changes nothing")
     expect(h.dictation.regenerateAssistant(sessionId: "another"), .sessionExpired, "assistant: unknown session")
+
+    // Multi-paragraph selected text stays attached across regenerate and follow-up.
+    let s = AssistantHarness()
+    defer { s.h.cleanup() }
+    s.instruct("translate to french", field: DirectAssistantField(selectedText: "First paragraph.\n\nSecond paragraph."))
+    s.h.transport.sends.last?.complete(200, stream([#"Premier.\n\nDeuxieme."#]))
+    let selSession = s.results.last?.sessionId ?? ""
+    _ = s.h.dictation.regenerateAssistant(sessionId: selSession)
+    expect(
+      (sentJSON(s.h.transport.sends.last)["systemPrompt"] as? String)?.contains("First paragraph.\n\nSecond paragraph."),
+      true,
+      "assistant regenerate: keeps selectedText rewrite target"
+    )
+    s.h.transport.sends.last?.complete(200, stream([#"Alt premier.\n\nAlt deuxieme."#]))
+    s.instruct("make it formal", followUpOf: selSession)
+    expect(
+      (sentJSON(s.h.transport.sends.last)["systemPrompt"] as? String)?.contains("First paragraph.\n\nSecond paragraph."),
+      true,
+      "assistant follow-up: keeps selectedText rewrite target"
+    )
+    s.h.transport.sends.last?.complete(200, stream([#"Formel."#]))
   }
 
   static func assistantFailures() {
@@ -399,6 +421,38 @@ extension DirectDictationTests {
       a.instruct("   ")
       expect(a.h.state, .failed(.noSpeech), "assistant empty instruction: no speech")
       expect(a.h.transport.sends.count, 0, "assistant empty instruction: assistant never asked")
+    }
+    // Capture dying without usable speech trips fallback instead of flashing "No speech",
+    // while keeping an open session's mic-free Regenerate working during the capture cooldown.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      _ = a.h.dictation.startAssistant(field: .empty, followUpOf: nil)
+      a.h.capture.started()
+      a.h.capture.ended("interrupted: context-interrupted")
+      expect(a.h.state, .failed(.captureUnavailable), "assistant immediate capture death: capture unavailable")
+      expect(a.h.capture.resetCount, 1, "assistant immediate capture death: capture reset")
+      expect(a.h.dictation.canAssist, false, "assistant immediate capture death: path off")
+      expect(a.h.dictation.assistantNeedsSignIn, false, "assistant immediate capture death: not sign-in")
+      expect(a.h.files(), [], "assistant immediate capture death: no record left")
+      a.h.clock.ms += DirectDictation.captureRefusalWindowMs
+      expect(a.h.dictation.canAssist, true, "assistant immediate capture death: recovers after cooldown")
+    }
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.instruct("write a hello")
+      a.h.transport.sends.last?.complete(200, stream(["Hi there!"]))
+      let sessionId = a.h.dictation.assistantResult?.sessionId ?? ""
+      _ = a.h.dictation.startAssistant(field: .empty, followUpOf: sessionId)
+      a.h.capture.started()
+      a.h.feed(a.h.silence(seconds: 0.4))
+      a.h.capture.ended("interrupted: track-ended")
+      expect(a.h.state, .failed(.captureUnavailable), "assistant follow-up silent death: capture unavailable")
+      expect(a.h.dictation.assistantResult?.versions, ["Hi there!"], "assistant follow-up silent death: versions kept")
+      let regenFailure = a.h.dictation.regenerateAssistant(sessionId: sessionId)
+      expect(regenFailure, nil, "assistant regenerate: still works during capture cooldown")
+      expect(a.h.state, .writing, "assistant regenerate: enters writing state")
     }
   }
 
@@ -681,8 +735,38 @@ extension DirectDictationTests {
       defer { a.h.cleanup() }
       expect(a.h.dictation.startAssistant(field: .empty, followUpOf: nil) == nil, true, "start before capture fail")
       a.h.capture.ended("error")
+      expect(a.h.state, .starting, "first capture failure retries on fresh web view")
+      a.h.capture.ended("error")
       expect(a.h.state, .failed(.captureUnavailable), "capture failure reported")
       expect(a.h.dictation.assistantNeedsSignIn, false, "captureUnavailable does not set assistantNeedsSignIn")
+    }
+
+    // Assistant instruction recovers on fresh web view retry and skips retry if credentials are revoked.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      expect(a.h.dictation.startAssistant(field: .empty, followUpOf: nil) == nil, true, "assistant retry: starts")
+      a.h.capture.ended("failed: web content process terminated")
+      expect(a.h.state, .starting, "assistant retry: retries once on fresh web view")
+      a.h.capture.started()
+      a.h.feed(a.h.loud(seconds: 1))
+      a.h.dictation.confirm()
+      a.h.transport.uploads.last?.complete(200, #"{"text":"write hello"}"#)
+      a.h.transport.sends.last?.complete(200, stream(["Hello!"]))
+      expect(a.results.last?.versions, ["Hello!"], "assistant retry: completes stream after retry")
+
+      let revoked = AssistantHarness()
+      defer { revoked.h.cleanup() }
+      revoked.h.configJSON = assistantConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":true"#)
+      revoked.h.otherAudioPlaying = true
+      expect(revoked.h.dictation.startAssistant(field: .empty, followUpOf: nil) == nil, true, "assistant revoked: starts")
+      revoked.h.otherAudioPlaying = false
+      revoked.h.cookie = nil
+      revoked.h.capture.ended("failed: track-muted")
+      expect(revoked.h.state, .idle, "assistant revoked: cancels instead of retrying")
+      expect(revoked.h.capture.startCount, 1, "assistant revoked: does not reopen mic")
+      revoked.h.scheduler.advance(seconds: DirectAudioRoute.resumeOtherAudioDelay + 0.01)
+      expect(revoked.h.audioResumes, 1, "assistant revoked: still resumes paused audio")
     }
 
     // Failures arriving while hidden surface on return within 15s and expire after 15s or account switch.
@@ -756,6 +840,73 @@ extension DirectDictationTests {
       a.h.dictation.keyboardWillDisappear()
       a.h.dictation.keyboardDidAppear()
       expect(a.h.dictation.assistantResult == nil, true, "negative age drops restore draft")
+    }
+  }
+
+  static func assistantPauseAudio() {
+    let delay = DirectAudioRoute.resumeOtherAudioDelay
+    let pausingAssistantConfig = assistantConfig.replacingOccurrences(
+      of: #","futureField":1"#,
+      with: #","pauseOtherAudio":true"#
+    )
+
+    // Blocked when other audio is playing and pauseOtherAudio is false.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.h.otherAudioPlaying = true
+      expect(a.h.dictation.canAssist, false, "assistant pause off: canAssist false while other audio plays")
+      expect(a.h.dictation.startAssistant(field: .empty, followUpOf: nil), .tryAgain,
+             "assistant pause off: startAssistant refused while other audio plays")
+      expect(a.h.capture.startCount, 0, "assistant pause off: no capture started")
+    }
+
+    // Blocked when a call is active even with pauseOtherAudio true.
+    do {
+      let a = AssistantHarness(config: pausingAssistantConfig)
+      defer { a.h.cleanup() }
+      a.h.otherAudioPlaying = true
+      a.h.callActive = true
+      expect(a.h.dictation.canAssist, false, "assistant active call: canAssist false")
+      expect(a.h.dictation.startAssistant(field: .empty, followUpOf: nil), .tryAgain,
+             "assistant active call: startAssistant refused")
+      expect(a.h.capture.startCount, 0, "assistant active call: no capture started")
+    }
+
+    // Allowed with pauseOtherAudio true: pauses & resumes on initial instruction, follow-up,
+    // and regenerateAssistant does not cancel a pending audio resume.
+    do {
+      let a = AssistantHarness(config: pausingAssistantConfig)
+      defer { a.h.cleanup() }
+      a.h.otherAudioPlaying = true
+      expect(a.h.dictation.canAssist, true, "assistant pause on: canAssist true while other audio plays")
+
+      // Initial instruction.
+      a.instruct("draft an email")
+      a.h.otherAudioPlaying = false
+      a.h.transport.sends.last?.complete(200, stream(["Hello v1"]))
+      let sessionId = a.results.last?.sessionId ?? ""
+      expect(sessionId.isEmpty, false, "assistant pause on: got session id")
+      expect(a.h.audioResumes, 0, "assistant pause on: waits delay before resuming")
+
+      // Regenerate does not capture and must not cancel the pending audio resume.
+      let cancelsBeforeRegenerate = a.h.audioResumeCancels
+      expect(a.h.dictation.regenerateAssistant(sessionId: sessionId) == nil, true,
+             "assistant regenerate: started")
+      expect(a.h.audioResumeCancels, cancelsBeforeRegenerate,
+             "assistant regenerate: does not cancel pending audio resume")
+      a.h.scheduler.advance(seconds: delay + 0.01)
+      expect(a.h.audioResumes, 1, "assistant regenerate: pending resume still fires")
+      a.h.transport.sends.last?.complete(200, stream(["Hello v2"]))
+
+      // Follow-up instruction also pauses and resumes audio.
+      a.h.otherAudioPlaying = true
+      a.instruct("make it shorter", followUpOf: sessionId)
+      a.h.otherAudioPlaying = false
+      a.h.scheduler.advance(seconds: delay + 0.01)
+      expect(a.h.audioResumes, 2, "assistant follow-up: resumes paused audio")
+      a.h.transport.sends.last?.complete(200, stream(["Short v3"]))
+      expect(a.results.last?.versions.count, 3, "assistant follow-up: version appended")
     }
   }
 }

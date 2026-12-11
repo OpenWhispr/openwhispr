@@ -6,12 +6,14 @@ import { SystemIcon } from '@/components/ui/SystemIcon';
 import { OpenWhisprMark } from '@/components/ui/OpenWhisprMark';
 import { BRAND } from '@/config/colors';
 import { useOnboardingStep } from '@/hooks/useOnboardingStep';
+import { WORKFLOW_LABELS } from '@/lib/aiWorkflows';
 import {
   canRunLocalReasoning,
   getLocalReasoningLanguageNote,
   getLocalReasoningReadiness,
 } from '@/lib/localReasoning';
 import { chooseOnboardingMode } from '@/lib/onboardingMode';
+import { LocalCleanupModelService } from '@/services/reasoning/LocalCleanupModelService';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useModelDownloadStore } from '@/store/useModelDownloadStore';
 import { useOnboardingStore } from '@/store/useOnboardingStore';
@@ -20,6 +22,9 @@ import type { InferenceMode, LocalReasoningReadiness } from '@/types';
 type ModeChoice = 'cloud' | 'private';
 
 type CleanupLine = { included: boolean; text: string; hint?: string };
+
+// Tapping On-Device there opens the model list when no cleanup model is downloaded.
+const TEXT_EDIT_PATH = `OpenWhispr Text Edit in Settings → AI Models → ${WORKFLOW_LABELS.cleanup}`;
 
 // What cleanup does once Local Mode is chosen here: a provider saved for it keeps cleaning, and
 // otherwise it runs on Apple Intelligence or not at all (holdOnDeviceConfig). On an iPhone the
@@ -35,7 +40,15 @@ function privateCleanupLine(
       hint: 'Your transcription is sent to the provider you chose in AI Models.',
     };
   }
+  const canDownloadTextEdit = LocalCleanupModelService.isAvailable();
   if (Platform.OS !== 'ios') {
+    if (canDownloadTextEdit) {
+      return {
+        included: false,
+        text: 'Optional on-device cleanup',
+        hint: `Download ${TEXT_EDIT_PATH}, or use raw transcription.`,
+      };
+    }
     return {
       included: false,
       text: 'No automatic cleanup',
@@ -48,13 +61,24 @@ function privateCleanupLine(
       text: 'Cleanup with Apple Intelligence',
       hint:
         readiness?.status === 'appleIntelligenceOff'
-          ? 'Starts once it’s on in Settings → Apple Intelligence & Siri.'
+          ? canDownloadTextEdit
+            ? `Starts once it’s on in Settings → Apple Intelligence & Siri, or download ${TEXT_EDIT_PATH}.`
+            : 'Starts once it’s on in Settings → Apple Intelligence & Siri.'
           : readiness?.status === 'unsupportedLanguage'
-            ? `${getLocalReasoningLanguageNote(readiness)} Starts once that's changed in Settings.`
+            ? canDownloadTextEdit
+              ? `${getLocalReasoningLanguageNote(readiness)} Or download ${TEXT_EDIT_PATH}.`
+              : `${getLocalReasoningLanguageNote(readiness)} Starts once that's changed in Settings.`
             : undefined,
     };
   }
   if (readiness?.status === 'unsupportedDevice') {
+    if (canDownloadTextEdit) {
+      return {
+        included: false,
+        text: 'Optional on-device cleanup',
+        hint: `Download ${TEXT_EDIT_PATH}. Until then, you’ll get the raw transcription.`,
+      };
+    }
     return {
       included: false,
       text: 'No cleanup on this iPhone',
@@ -62,6 +86,13 @@ function privateCleanupLine(
     };
   }
   if (readiness?.status === 'unsupportedOS') {
+    if (canDownloadTextEdit) {
+      return {
+        included: false,
+        text: 'Optional on-device cleanup',
+        hint: `Download ${TEXT_EDIT_PATH}, or update to iOS 26 for Apple Intelligence.`,
+      };
+    }
     return {
       included: false,
       text: 'No cleanup on this iPhone yet',
@@ -141,7 +172,7 @@ export function PrivacyModeStep(): ReactElement {
           <Bullet text="Dictation works offline" />
           {cleanupLine ? <Bullet {...cleanupLine} /> : null}
           <Text className="mt-2 text-[12px] text-tertiaryLabel">
-            One-time ~140–461 MB download, depending on language
+            One-time download, ~140–606 MB on disk, depending on language
           </Text>
         </ModeCard>
       </ScrollView>

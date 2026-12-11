@@ -134,3 +134,106 @@ export function splitWindows(windows: AudioWindow[], maxMs: number, minMs: numbe
   }
   return pieces;
 }
+
+const SILENCE_SNAP_WINDOW_MS = 10_000;
+const SILENCE_FRAME_MS = 200;
+
+/**
+ * Finds the quietest 200 ms valley inside a PCM16 mono 16 kHz buffer and returns its
+ * offset in ms relative to the start of the buffer.
+ */
+export function findQuietestOffsetMs(pcmData: Buffer): number | null {
+  const frameBytes = Math.floor((SILENCE_FRAME_MS * SAMPLE_RATE) / 1000) * BYTES_PER_SAMPLE;
+  const frameCount = Math.floor(pcmData.length / frameBytes);
+  if (frameCount === 0) return null;
+  let bestFrame = 0;
+  let bestEnergy = Number.POSITIVE_INFINITY;
+  const samplesPerFrame = frameBytes / BYTES_PER_SAMPLE;
+  for (let f = 0; f < frameCount; f++) {
+    const base = f * frameBytes;
+    let sumSq = 0;
+    for (let s = 0; s < samplesPerFrame; s++) {
+      const sample = pcmData.readInt16LE(base + s * 2) / 0x7fff;
+      sumSq += sample * sample;
+    }
+    const rms = Math.sqrt(sumSq / samplesPerFrame);
+    if (rms < bestEnergy) {
+      bestEnergy = rms;
+      bestFrame = f;
+    }
+  }
+  return bestFrame * SILENCE_FRAME_MS + SILENCE_FRAME_MS / 2;
+}
+
+/**
+ * Splits long backfill windows near `maxMs` boundaries, snapping each cut to the
+ * quietest local pause in the WAV (`[target - 10 s, target]`) so words are not
+ * sliced mid-syllable while keeping every piece at most `maxMs`.
+ * Falls back cleanly to uniform `splitWindows` if the WAV cannot be probed.
+ */
+export async function splitWindowsAtSilence(
+  sourceUri: string,
+  windows: AudioWindow[],
+  maxMs: number,
+  minMs: number,
+): Promise<AudioWindow[]> {
+  if (!(maxMs > 0)) return [];
+  let fileBytes = 0;
+  try {
+    const info = await FileSystem.getInfoAsync(sourceUri);
+    fileBytes = info.exists && 'size' in info && typeof info.size === 'number' ? info.size : 0;
+  } catch {
+    return splitWindows(windows, maxMs, minMs);
+  }
+  if (fileBytes <= WAV_HEADER_BYTES) {
+    return splitWindows(windows, maxMs, minMs);
+  }
+
+  const pieces: AudioWindow[] = [];
+  for (const window of windows) {
+    if (!Number.isFinite(window.startMs) || !Number.isFinite(window.endMs)) continue;
+    let cursor = window.startMs;
+    while (cursor < window.endMs) {
+      if (window.endMs - cursor <= maxMs) {
+        if (window.endMs - cursor >= minMs) {
+          pieces.push({ startMs: cursor, endMs: window.endMs });
+        }
+        break;
+      }
+      const target = cursor + maxMs;
+      const searchStart = Math.max(
+        cursor + Math.floor(maxMs * 0.5),
+        target - SILENCE_SNAP_WINDOW_MS,
+      );
+      const searchEnd = Math.min(window.endMs - minMs, target);
+      let cutMs = target;
+      if (searchEnd - searchStart >= SILENCE_FRAME_MS * 2) {
+        try {
+          const { offset, length } = wavByteRange(searchStart, searchEnd, fileBytes);
+          if (length >= SILENCE_FRAME_MS * (BYTES_PER_SECOND / 1000)) {
+            const base64 = await FileSystem.readAsStringAsync(sourceUri, {
+              encoding: FileSystem.EncodingType.Base64,
+              position: offset,
+              length,
+            });
+            const pcm = Buffer.from(base64, 'base64');
+            const quietOffset = findQuietestOffsetMs(pcm);
+            if (quietOffset !== null) {
+              cutMs = Math.min(
+                target,
+                Math.max(searchStart, Math.round(searchStart + quietOffset)),
+              );
+            }
+          }
+        } catch {
+          // Probe failure falls back to the nominal boundary.
+        }
+      }
+      if (cutMs - cursor >= minMs) {
+        pieces.push({ startMs: cursor, endMs: cutMs });
+      }
+      cursor = cutMs;
+    }
+  }
+  return pieces;
+}

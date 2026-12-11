@@ -99,9 +99,17 @@ test("exports every Hyprland D-Bus toggle", async () => {
     manager.callbacks.translation = () => calls.push("translation");
 
     assert.deepEqual(Object.keys(exported.iface.methods).sort(), [
+      "Cancel",
+      "CancelDictation",
+      "GetStatus",
       "PttDown",
       "PttUp",
+      "Start",
+      "StartDictation",
+      "Stop",
+      "StopDictation",
       "Toggle",
+      "ToggleDictation",
       "ToggleMeeting",
       "ToggleTranslation",
       "ToggleVoiceAgent",
@@ -575,7 +583,7 @@ test(
     fs.mkdirSync(configDir, { recursive: true });
     fs.writeFileSync(
       luaPath,
-      `-- lua config\ndofile("${bindsPath}")\nreturn {}\n-- trailing comment\n`
+      `-- lua config\ndofile(${JSON.stringify(bindsPath)})\nreturn {}\n-- trailing comment\n`
     );
     const hyprctl = successfulHyprctl("lua");
     const HyprlandShortcutManager = loadManager(hyprctl.execFileSync);
@@ -586,7 +594,7 @@ test(
     );
 
     const content = fs.readFileSync(luaPath, "utf8");
-    const existingLoader = `dofile("${bindsPath}")`;
+    const existingLoader = `dofile(${JSON.stringify(bindsPath)})`;
     assert.match(content, /dofile\(/);
     assert.equal((content.match(/openwhispr-binds\.lua/g) || []).length, 1);
     assert.ok(content.indexOf(existingLoader) < content.indexOf("return {}"));

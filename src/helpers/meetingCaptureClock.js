@@ -1,7 +1,10 @@
 // A 24 kHz mono PCM16 meeting track carries 48 bytes per millisecond.
 const captureStartFromDelivery = (buffer, deliveredAt) => deliveredAt - buffer.length / 48;
 
-function createMeetingCaptureClock() {
+// bytesPerMs may be a function for a stream whose rate is only known once its
+// session opens.
+function createMeetingCaptureClock(bytesPerMs = 48) {
+  const resolveRate = typeof bytesPerMs === "function" ? bytesPerMs : () => bytesPerMs;
   let bytes = 0;
   let firstSampleAt = null;
   let skippedMs = 0;
@@ -12,7 +15,7 @@ function createMeetingCaptureClock() {
     },
     append(buffer, capturedAt) {
       firstSampleAt ??= capturedAt;
-      const offsetMs = bytes / 48;
+      const offsetMs = bytes / resolveRate();
       const observedSkip = capturedAt - firstSampleAt - offsetMs;
       if (observedSkip > skippedMs + 250) {
         skippedMs = observedSkip;

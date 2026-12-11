@@ -1,7 +1,17 @@
 const rules = require("../stores/policyRules.ts");
+const {
+  HOSTED_STT_PROVIDER,
+  HOSTED_STT_SESSION_PATH,
+  HOSTED_STT_PIPELINE_SESSION_PATH,
+} = require("./hostedSttProtocol");
 
 // These authenticate with saved credentials whatever the mode says.
-const SAVED_KEY_PROVIDERS = new Set(["corti-realtime", "tinfoil-realtime", "elevenlabs-realtime"]);
+const SAVED_KEY_PROVIDERS = new Set([
+  "corti-realtime",
+  "tinfoil-realtime",
+  "elevenlabs-realtime",
+  "zoom-realtime",
+]);
 
 // A verdict still on its way for an identity nothing says is managed (no
 // device policy, no server calling the policy unresolvable) restricts no
@@ -33,12 +43,13 @@ function policyRefusalKey(snapshot) {
 
 function realtimeSelection(options = {}, provider = options.provider ?? "openai-realtime") {
   if (provider === "local") return { mode: "local", provider };
+  if (provider === "self-hosted") return { mode: "self-hosted", provider: "self-hosted" };
   if (provider === "enterprise-realtime")
     return { mode: "enterprise", provider: options.managedContext?.provider };
   const byok = options.mode === "byok" || SAVED_KEY_PROVIDERS.has(provider);
   return {
     mode: byok ? "providers" : "openwhispr",
-    provider: provider === "orukeet" ? "custom" : provider.replace(/-realtime$/, ""),
+    provider: provider === HOSTED_STT_PROVIDER ? "custom" : provider.replace(/-realtime$/, ""),
   };
 }
 
@@ -84,7 +95,7 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
     // uploads follow the API's existing exception to the backup restriction.
     const backupOnly =
       (!["GET", "DELETE"].includes(method) &&
-        (/^\/api\/(transcriptions|dictionary|snippets|conversations)\/(create|batch-create|update|messages)$/.test(
+        (/^\/api\/(transcriptions|dictionary|snippets|skills|conversations)\/(create|batch-create|update|messages)$/.test(
           path
         ) ||
           /^\/api\/v1\/(dictionary|snippets)\/(create|[^/]+)$/.test(path) ||
@@ -115,8 +126,8 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
                   "/api/deepgram-streaming-token",
                   "/api/gemini-live-token",
                   "/api/openai-realtime-token",
-                  "/api/stt/orukeet/session",
-                  "/api/stt/orukeet/pipeline-session",
+                  HOSTED_STT_SESSION_PATH,
+                  HOSTED_STT_PIPELINE_SESSION_PATH,
                 ].includes(path)
               ? "cloud-transcribe"
               : null;
@@ -170,6 +181,8 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
       rules.isAssemblyAiRewriteAllowedByPolicy(state)
     );
   }
+  if (channel === "proxy-zoom-scribe-transcription")
+    return transcription({ mode: "providers", provider: "zoom" });
   const proxy =
     /^proxy-(xai|mistral|corti|tinfoil|gemini|elevenlabs|sarvam|cohere)-transcription$/.exec(
       channel

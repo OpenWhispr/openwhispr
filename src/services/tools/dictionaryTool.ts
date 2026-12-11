@@ -32,11 +32,89 @@ export const cleanWordList = (values: unknown): string[] =>
 
 const quoteList = (words: string[]) => words.map((word) => `"${word}"`).join(", ");
 
+function parseReplacePairs(values: unknown): Array<{ from: string; to: string }> {
+  if (!Array.isArray(values)) return [];
+  const pairs: Array<{ from: string; to: string }> = [];
+  for (const entry of values) {
+    const raw = entry as { from?: unknown; to?: unknown } | null;
+    const from = typeof raw?.from === "string" ? raw.from.trim() : "";
+    const to = typeof raw?.to === "string" ? raw.to.trim() : "";
+    if (from && to && from !== to) pairs.push({ from, to });
+  }
+  return pairs;
+}
+
+export function createListDictionaryTool(actions: DictionaryActions): ToolDefinition {
+  return {
+    name: "list_dictionary",
+    description:
+      "List or search the user's custom dictionary (personal words and active team-shared words, separate from snippet triggers), including duplicate and prompt-cap diagnostics.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description: "Optional case-insensitive substring to filter dictionary entries",
+        },
+      },
+      additionalProperties: false,
+    },
+    readOnly: true,
+
+    async execute(args: Record<string, unknown>): Promise<ToolResult> {
+      const rawQuery = typeof args.query === "string" ? args.query.trim() : "";
+      const query = key(rawQuery);
+      const matches = (word: string) => !query || key(word).includes(query);
+
+      const personalAll = actions.getDictionary();
+      const sharedEntries = (await actions.getSharedWords?.()) ?? [];
+
+      const sharedByKey = new Map<string, { word: string; reachesPrompt: boolean }>();
+      for (const entry of sharedEntries) {
+        const wordKey = key(entry.word);
+        const existing = sharedByKey.get(wordKey);
+        if (!existing || (!existing.reachesPrompt && entry.reachesPrompt)) {
+          sharedByKey.set(wordKey, { word: entry.word, reachesPrompt: entry.reachesPrompt });
+        }
+      }
+
+      const personal = personalAll.filter(matches);
+      const shared = [...sharedByKey.values()].filter((entry) => matches(entry.word));
+      const overlappingWithShared = personal.filter((word) => sharedByKey.has(key(word)));
+      const excludedByPromptCapCount = [...sharedByKey.values()].filter(
+        (entry) => !entry.reachesPrompt
+      ).length;
+
+      const data = JSON.stringify({
+        personalCount: personalAll.length,
+        sharedCount: sharedByKey.size,
+        excludedByPromptCapCount,
+        ...(rawQuery ? { query: rawQuery } : {}),
+        personal,
+        shared: shared.map((entry) => ({
+          word: entry.word,
+          reachesPrompt: entry.reachesPrompt,
+        })),
+        ...(overlappingWithShared.length > 0 ? { overlappingWithShared } : {}),
+      });
+
+      const total = personal.length + shared.length;
+      const displayText = rawQuery
+        ? `Found ${total} dictionary ${total === 1 ? "word" : "words"} matching "${rawQuery}"`
+        : sharedByKey.size > 0
+          ? `Dictionary: ${personalAll.length} personal, ${sharedByKey.size} team shared`
+          : `Dictionary: ${personalAll.length} ${personalAll.length === 1 ? "word" : "words"}`;
+
+      return { success: true, data, displayText };
+    },
+  };
+}
+
 export function createUpdateDictionaryTool(actions: DictionaryActions): ToolDefinition {
   return {
     name: "update_dictionary",
     description:
-      "Add words to or remove words from the user's custom dictionary: the names, jargon, and terms transcription must spell exactly. To fix a spelling, remove the old word and add the corrected one in the same call. Words a teammate shared with the team are not the user's to delete: removing one only hides it for the user.",
+      "Add, edit/replace, or remove words in the user's custom dictionary: the names, jargon, and terms transcription must spell exactly. Pass replace (or remove + add together) to fix an existing entry's spelling or casing. Words a teammate shared with the team are not the user's to delete: removing or replacing one hides the shared word for the user.",
     parameters: {
       type: "object",
       properties: {
@@ -49,6 +127,19 @@ export function createUpdateDictionaryTool(actions: DictionaryActions): ToolDefi
           type: "array",
           items: { type: "string" },
           description: "Existing dictionary words to remove",
+        },
+        replace: {
+          type: "array",
+          description: "Existing dictionary entries to edit or respell in place",
+          items: {
+            type: "object",
+            properties: {
+              from: { type: "string", description: "Existing word in the dictionary" },
+              to: { type: "string", description: "Updated spelling or phrase" },
+            },
+            required: ["from", "to"],
+            additionalProperties: false,
+          },
         },
       },
       additionalProperties: false,
@@ -77,8 +168,18 @@ export function createUpdateDictionaryTool(actions: DictionaryActions): ToolDefi
       const inShared = (word: string) => sharedIdsByWord.has(key(word));
       const has = (word: string) => inPersonal(word) || inShared(word);
 
-      const requestedAdd = cleanWordList(args.add);
-      const requestedRemove = cleanWordList(args.remove);
+      const replacePairs = parseReplacePairs(args.replace);
+      const matchedReplaces = replacePairs.filter((pair) => has(pair.from));
+      const missingReplaces = replacePairs.filter((pair) => !has(pair.from)).map((p) => p.from);
+
+      const requestedAdd = cleanWordList([
+        ...(Array.isArray(args.add) ? args.add : []),
+        ...matchedReplaces.map((pair) => pair.to),
+      ]);
+      const requestedRemove = cleanWordList([
+        ...(Array.isArray(args.remove) ? args.remove : []),
+        ...matchedReplaces.map((pair) => pair.from),
+      ]);
       const remove = [
         ...new Set(
           requestedRemove.filter(inPersonal).flatMap((word) => storedByKey.get(key(word)) ?? [])
@@ -86,7 +187,10 @@ export function createUpdateDictionaryTool(actions: DictionaryActions): ToolDefi
       ];
       // Independent of Personal: a shared copy keeps applying after the Personal one goes.
       const hidden = requestedRemove.filter(inShared);
-      const notFound = requestedRemove.filter((word) => !has(word));
+      const notFound = cleanWordList([
+        ...requestedRemove.filter((word) => !has(word)),
+        ...missingReplaces,
+      ]);
       // Removals apply first, so a respelling in one call ("Acme" → "ACME") adds
       // the new spelling. Added words always land in Personal; one a teammate
       // still shares counts as present only if it reaches a prompt.

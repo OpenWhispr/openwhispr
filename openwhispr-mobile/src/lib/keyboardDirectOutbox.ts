@@ -4,6 +4,7 @@ import { requiresRealAccount } from '@/lib/accountAccess';
 import { captureDictationContext, recordDictationCompleted } from '@/lib/productEvents';
 import { translationFailureReason } from '@/lib/keyboardTranslation';
 import { countSpokenWords } from '@/lib/wordCount';
+import { normalizeSpokenDurationMs } from '@/lib/dictationStats';
 import { useAuthStore } from '@/store/useAuthStore';
 import {
   useTranscriptStore,
@@ -43,7 +44,7 @@ interface DirectDictationRecord {
   text?: string | null;
   originalText?: string | null;
   cleanupApplied?: boolean | null;
-  /** "cloud", "parakeet-v2" or "parakeet-v3"; none on records from before Local existed. */
+  /** "cloud", "openwhispr-ribbon-1", "parakeet-v2" or "parakeet-v3"; none on records from before Local existed. */
   engine?: string;
   /** The keyboard's target when the dictation started. */
   translationTarget?: string | null;
@@ -170,6 +171,7 @@ export async function drainKeyboardDirectOutbox(
     const provider: TranscriptionProvider = isLocalTake(record) ? 'local' : 'cloud';
     if (record.status === 'completed' && record.text) {
       const occurredAt = record.completedAtMs ?? record.startedAtMs;
+      const spokenDurationMs = normalizeSpokenDurationMs(record.durationMs);
       await deps.addTranscript(
         {
           id: record.jobId,
@@ -186,6 +188,7 @@ export async function drainKeyboardDirectOutbox(
               ? translationFailureReason(record.translationTarget)
               : undefined,
           duration: durationSeconds(record),
+          ...(spokenDurationMs !== undefined ? { spokenDurationMs } : {}),
           createdAt: occurredAt,
         },
         mayWrite,
@@ -212,6 +215,9 @@ export async function drainKeyboardDirectOutbox(
       result.dropped += 1;
       continue;
     }
+    const failedSpokenDurationMs =
+      normalizeSpokenDurationMs(record.durationMs) ??
+      normalizeSpokenDurationMs(audio.duration ? audio.duration * 1000 : undefined);
     await deps.addFailedTranscript(
       {
         id: record.jobId,
@@ -220,6 +226,9 @@ export async function drainKeyboardDirectOutbox(
         audioFileName: audio.name,
         audioMimeType: audio.mimeType,
         duration: durationSeconds(record) ?? audio.duration,
+        ...(failedSpokenDurationMs !== undefined
+          ? { spokenDurationMs: failedSpokenDurationMs }
+          : {}),
         provider,
         ...(provider === 'local' ? { localOnly: true } : {}),
         requestContext: 'keyboard',

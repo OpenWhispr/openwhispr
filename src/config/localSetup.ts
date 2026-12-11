@@ -33,7 +33,7 @@ export type MachineType =
   | "mac-16-plus" // the cautious row for unread chips
   | `mac-m${number}` // base chip, e.g. "mac-m4"
   | `mac-m${number}-${"pro" | "max"}`; // e.g. "mac-m4-pro"; an Ultra takes its Max row
-export type LanguageGroup = "english" | "european" | "hindi" | "other";
+export type LanguageGroup = "english" | "european" | "hindi" | "cohere" | "other";
 export interface LocalSetupDownload {
   kind: LocalSetupDownloadKind;
   id: string;
@@ -48,8 +48,8 @@ export type LocalSetupLine =
 export interface LocalSetupRow {
   id: LocalSetupRowId;
   modelId: string;
-  modelName: string; // registry name, e.g. "Parakeet Unified EN 0.6B"
-  providerIcon: string; // ProviderIcon id: "nvidia" | "oruk" | "openai" | "qwen"
+  modelName: string; // registry name, e.g. "Ribbon 1"
+  providerIcon: string; // ProviderIcon id: "openwhispr" | "openwhispr-local" | "nvidia" | "oruk" | "openai" | "qwen"
   download: LocalSetupDownload;
   label: LocalSetupLabel | null; // null only for an organisation-required model
   /** organization: dictation only, when no model the allow-list approves runs on this computer. */
@@ -189,7 +189,7 @@ function languageTag(code: string): string {
   return /^(tw|hk|mo|hant)$/i.test(region) ? "zh-Hant" : "zh-Hans";
 }
 
-function normalizeLanguageTags(codes: string[]): string[] {
+export function normalizeLanguageTags(codes: string[]): string[] {
   const out: string[] = [];
   for (const code of codes) {
     if (typeof code !== "string" || !code || baseCode(code) === "auto") continue;
@@ -215,11 +215,22 @@ const whisperLanguages = new Set(
 const europeanLanguages = new Set(
   parakeetModels[table.models.dictation.european]?.supportedLanguages ?? []
 );
+const cohereLanguages = new Set(
+  parakeetModels[table.models.dictation.cohere]?.supportedLanguages ?? []
+);
 
 const transcribedLocally = (code: string): boolean =>
-  europeanLanguages.has(code) || code === "hi" || whisperLanguages.has(code);
+  europeanLanguages.has(code) ||
+  cohereLanguages.has(code) ||
+  code === "hi" ||
+  whisperLanguages.has(code);
 
-function languageGroup(languages: string[]): LanguageGroup {
+// onnxruntime-node ships no darwin/x64 prebuilt binding since 1.24.
+function isCohereOnnxSupported(profile: ComputerProfile): boolean {
+  return !(profile.platform === "darwin" && profile.arch === "x64");
+}
+
+function languageGroup(languages: string[], cohereSupported: boolean): LanguageGroup {
   // No language at all reads as English. One no local model knows goes to Whisper,
   // which detects the language rather than forcing another model's onto it, even
   // beside languages a narrower model covers (a guest on en-IN and bn-IN).
@@ -229,6 +240,7 @@ function languageGroup(languages: string[]): LanguageGroup {
     return "hindi";
   }
   if (languages.every((code) => europeanLanguages.has(code))) return "european";
+  if (cohereSupported && languages.every((code) => cohereLanguages.has(code))) return "cohere";
   return "other";
 }
 
@@ -237,7 +249,9 @@ export function pickDictationModel(
   profile: ComputerProfile
 ): { modelId: string; group: LanguageGroup | "olderMac" } {
   const group =
-    profile.parakeetSupported === false ? "olderMac" : languageGroup(normalizeLanguages(languages));
+    profile.parakeetSupported === false
+      ? "olderMac"
+      : languageGroup(normalizeLanguages(languages), isCohereOnnxSupported(profile));
   return { modelId: table.models.dictation[group], group };
 }
 
@@ -297,6 +311,16 @@ function dictationRow(
   };
 }
 
+function isSpeechModelSupportedOnProfile(id: string, profile: ComputerProfile): boolean {
+  const parakeet = registryData.parakeetModels[id] as { modelType?: string } | undefined;
+  if (!parakeet) return Boolean(registryData.whisperModels[id]);
+  if (profile.parakeetSupported === false) return false;
+  if (parakeet.modelType === "cohere-transcribe-v2" && !isCohereOnnxSupported(profile)) {
+    return false;
+  }
+  return true;
+}
+
 /** The first model an allow-list approves that this computer can run, for these languages if one fits. */
 function firstApprovedSpeechModel(
   policy: PolicyDecisionSnapshot,
@@ -304,8 +328,7 @@ function firstApprovedSpeechModel(
   languages: string[]
 ): string | undefined {
   const runnable = (allowedLocalModelIds(policy, "transcription") ?? []).filter(
-    (id) =>
-      speechInfo(id) && !(registryData.parakeetModels[id] && profile.parakeetSupported === false)
+    (id) => speechInfo(id) && isSpeechModelSupportedOnProfile(id, profile)
   );
   const fitsLanguages = (id: string): boolean => {
     const supported = speechInfo(id)?.supportedLanguages;
@@ -481,20 +504,18 @@ export function localSetupRequiredBytes(
 const TRIM_ORDER: Array<keyof LocalSetupSwitches> = ["assistant", "cleanup"];
 
 /**
- * The least free space Local can start with, in whole GB: dictation alone, since
- * the step turns the optional rows off to fit and Proceed only waits for dictation.
+ * The least disk space Local needs for dictation alone, in whole GB (at least 1 GB),
+ * since optional rows turn off to fit and Proceed only waits for dictation.
  * Undefined when dictation won't download here, so the card keeps its default
  * rather than claiming nothing is needed.
  */
-export function localSetupMinimumSpaceGb(
-  plan: LocalSetupPlan,
-  factors: LocalSetupFactors
-): number | undefined {
+export function localSetupMinimumSpaceGb(plan: LocalSetupPlan): number | undefined {
   const items = enabledDownloads(plan, { cleanup: false, assistant: false }).flatMap(
     (row) => row.items
   );
   if (items.length === 0) return undefined;
-  return Math.ceil(localSetupRequiredBytes(items, factors) / 1e9);
+  const installedBytes = items.reduce((sum, item) => sum + item.bytes, 0);
+  return Math.max(1, Math.ceil(installedBytes / 1e9));
 }
 
 /**

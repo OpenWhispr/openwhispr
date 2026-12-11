@@ -471,8 +471,90 @@ class CliBridge {
       }
     };
 
+    const requireWindowManager = () => {
+      const wm = ipc.windowManager;
+      if (!wm) {
+        throw new Error("Desktop window manager is not ready");
+      }
+      return wm;
+    };
+
+    const dictationStatusPayload = (wm) => {
+      const state = wm.getDictationLifecycleState?.() ?? "idle";
+      return { state, recording: state === "recording" };
+    };
+
+    const waitForDictationState = async (wm, previousState, shouldWait, fallbackState) => {
+      const immediate = wm.getDictationLifecycleState?.() ?? "idle";
+      if (!shouldWait || immediate !== previousState) return immediate;
+      const deadline = Date.now() + 120;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        const next = wm.getDictationLifecycleState?.() ?? "idle";
+        if (next !== previousState) return next;
+      }
+      return fallbackState ?? wm.getDictationLifecycleState?.() ?? "idle";
+    };
+
     return [
       exact("GET", "/v1/health", () => ({ data: { ok: true, version: 1 } })),
+      exact("GET", "/v1/dictation/status", () => {
+        const wm = requireWindowManager();
+        return { data: dictationStatusPayload(wm) };
+      }),
+      exact("POST", "/v1/dictation/toggle", async () => {
+        const wm = requireWindowManager();
+        const before = dictationStatusPayload(wm).state;
+        wm.sendToggleDictation();
+        const state = await waitForDictationState(wm, before, Boolean(wm.mainWindow));
+        return { data: { action: "toggle", state } };
+      }),
+      exact("POST", "/v1/dictation/start", async () => {
+        const wm = requireWindowManager();
+        const before = dictationStatusPayload(wm).state;
+        const accepted = wm.startDictationExternal();
+        const state = await waitForDictationState(
+          wm,
+          before,
+          Boolean(accepted && before === "idle" && wm.mainWindow),
+          accepted && before === "idle" ? "preparing" : undefined
+        );
+        return { data: { action: "start", state } };
+      }),
+      exact("POST", "/v1/dictation/stop", async () => {
+        const wm = requireWindowManager();
+        const before = dictationStatusPayload(wm).state;
+        const accepted = wm.stopDictationExternal();
+        const state = await waitForDictationState(wm, before, Boolean(accepted && wm.mainWindow));
+        return { data: { action: "stop", state } };
+      }),
+      exact("POST", "/v1/dictation/cancel", async () => {
+        const wm = requireWindowManager();
+        const before = dictationStatusPayload(wm).state;
+        const accepted = wm.cancelDictationExternal();
+        const state = await waitForDictationState(
+          wm,
+          before,
+          Boolean(accepted && before !== "idle" && wm.mainWindow),
+          accepted ? "idle" : undefined
+        );
+        return { data: { action: "cancel", state } };
+      }),
+      exact("POST", "/v1/voice-agent/toggle", () => {
+        const wm = requireWindowManager();
+        wm.sendToggleVoiceAgent();
+        return { data: { action: "toggle", target: "voice-agent" } };
+      }),
+      exact("POST", "/v1/translation/toggle", () => {
+        const wm = requireWindowManager();
+        wm.sendToggleTranslation();
+        return { data: { action: "toggle", target: "translation" } };
+      }),
+      exact("POST", "/v1/meeting/toggle", async () => {
+        const wm = requireWindowManager();
+        await wm.startManualMeeting({ activate: false, startSource: "hotkey" });
+        return { data: { action: "toggle", target: "meeting" } };
+      }),
       exact("GET", "/v1/notes/list", ({ query }) => {
         const noteType = query.get("note_type") || null;
         const limit = parsePositiveIntQuery(query, "limit", 100);

@@ -28,6 +28,7 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { useHandoffStore } from '@/store/useHandoffStore';
 import { useAppInit } from '@/hooks/useAppInit';
 import { TranscriptionService } from '@/services/transcription/TranscriptionService';
+import { prewarmLocalCleanup } from '@/lib/prewarmLocalCleanup';
 import { getPrivateModeReadiness, promptLocalModelFallback } from '@/lib/privateMode';
 import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
 import { accountRequiredForCloud, showAccountRequiredAlert } from '@/lib/accountAccess';
@@ -52,6 +53,7 @@ import { KeyboardFullAccessBanner } from '@/components/features/KeyboardFullAcce
 import { KeyboardHandoffReturnView } from '@/components/features/KeyboardHandoffReturnView';
 import { returnToHost, selectHandoffView } from '@/lib/handoffReturn';
 import { HardwareKeyboardNudgeBanner } from '@/components/features/HardwareKeyboardNudgeBanner';
+import { DictationAnalyticsCarousel } from '@/components/features/DictationAnalyticsCarousel';
 import { SwipeableCard } from '@/components/ui/SwipeableCard';
 import { Glass } from '@/components/ui/Glass';
 import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
@@ -134,6 +136,7 @@ export default function HomeScreen() {
   const handoffReturnHostName = useHandoffStore((s) => s.returnHostName);
   const { register: registerSuperwallGate } = useSuperwallGate();
   const transcripts = useTranscriptStore((state) => state.transcripts);
+  const transcriptsPending = useTranscriptStore((state) => state.isLoaded === false);
   const deleteTranscript = useTranscriptStore((state) => state.deleteTranscript);
   const retryTranscript = useTranscriptStore((state) => state.retryTranscript);
   const activeMode = useProcessingModeStore((state) => state.activeMode);
@@ -214,6 +217,18 @@ export default function HomeScreen() {
       }
     });
   }, [activeMode, localModelStatus]);
+
+  useEffect(() => {
+    if (
+      activeMode !== 'private' ||
+      localModelStatus !== 'ready' ||
+      isKeyboardHandoffSession ||
+      !dictatesInApp
+    ) {
+      return;
+    }
+    prewarmLocalCleanup({ context: 'recording' }).catch(() => undefined);
+  }, [activeMode, localModelStatus, isKeyboardHandoffSession, dictatesInApp]);
 
   const handleCancelHandoffRecording = () => {
     if (handoffTranscribing) return;
@@ -477,8 +492,14 @@ export default function HomeScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[readableColumn, { paddingBottom: insets.bottom + 16 }]}
       >
+        <DictationAnalyticsCarousel
+          transcripts={transcripts}
+          dictatesInApp={dictatesInApp}
+          hideEmptyState={!keyboardInstalled || transcriptsPending}
+        />
+
         {keyboardInstalled ? (
-          <View className="mt-3 items-center gap-2">
+          <View className="mt-4 items-center gap-2">
             <Pressable
               testID="home-upload-button"
               onPress={handleFileUpload}

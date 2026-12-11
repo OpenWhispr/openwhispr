@@ -15,7 +15,7 @@ function getLinuxSessionInfo(environment = process.env) {
   const isGnome = isWayland && desktopEnv.includes("gnome");
   const isKde = isWayland && desktopEnv.includes("kde");
   const isHyprland = isWayland && !!environment.HYPRLAND_INSTANCE_SIGNATURE;
-  const isCosmic = isWayland && desktopEnv.includes("cosmic");
+  const isCosmic = isWayland && !isGnome && desktopEnv.includes("cosmic");
   // SWAYSOCK can survive a compositor switch, so trust it only when no desktop
   // metadata identifies the current session.
   const isSway =

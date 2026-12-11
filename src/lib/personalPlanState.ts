@@ -327,20 +327,30 @@ function meetingRow({ usedSeconds, limitSeconds, resetAt }: MeetingUsage): Perso
   return { kind: "meetingHours", usedSeconds, limitSeconds, resetAt, tone };
 }
 
-function resolveUsage({ usage, covered }: Facts): PersonalUsageRow[] {
+/** Cloud dictation, and cloud meeting hours from APIs that meter them. */
+export function cloudUsageRows(
+  usage: Pick<
+    PersonalUsage,
+    "isOverLimit" | "isApproachingLimit" | "wordsUsed" | "limit" | "wordsRemaining" | "meeting"
+  >,
+  unlimitedDictation: boolean
+): PersonalUsageRow[] {
   const tone = usage.isOverLimit ? "destructive" : usage.isApproachingLimit ? "warning" : "normal";
-  const dictation: PersonalUsageRow =
-    covered || (usage.isSubscribed && !usage.isPastDue)
-      ? { kind: "unlimited" }
-      : {
-          kind: "words",
-          used: usage.wordsUsed,
-          limit: usage.limit,
-          remaining: usage.wordsRemaining,
-          tone,
-        };
-  // The API resolves the meeting limit from every seat, so it holds for covered members too.
+  const dictation: PersonalUsageRow = unlimitedDictation
+    ? { kind: "unlimited" }
+    : {
+        kind: "words",
+        used: usage.wordsUsed,
+        limit: usage.limit,
+        remaining: usage.wordsRemaining,
+        tone,
+      };
   return usage.meeting ? [dictation, meetingRow(usage.meeting)] : [dictation];
+}
+
+function resolveUsage({ usage, covered }: Facts): PersonalUsageRow[] {
+  // The API resolves the meeting limit from every seat, so it holds for covered members too.
+  return cloudUsageRows(usage, covered || (usage.isSubscribed && !usage.isPastDue));
 }
 
 function dateDetail(labelKey: string, iso: string | null): PersonalDetail[] {

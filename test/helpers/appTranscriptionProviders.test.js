@@ -3,7 +3,8 @@ const assert = require("node:assert/strict");
 const { acceptCatalog } = require("../../src/models/registrySchema.cjs");
 const {
   withAppTranscriptionProviders,
-  isNoteRecordingOnlyTranscriptionModel,
+  isElevenLabsRealtimeSelection,
+  transcriptionModelsForContext,
 } = require("../../src/models/appTranscriptionProviders.js");
 const { bundledRegistryData: bundled } = require("../../src/models/registryData.js");
 const vendored = require("../../src/models/modelRegistryData.json");
@@ -48,7 +49,7 @@ test("ElevenLabs survives a live catalog that does not list it", () => {
 
   assert.deepEqual(
     elevenLabs(applied).models.map((model) => model.id),
-    ["scribe_v3", "scribe_v2", "scribe_v3_live"]
+    ["scribe_v3", "scribe_v3_live", "scribe_v2"]
   );
   assert.equal(elevenLabs(applied).defaultModel, "scribe_v3");
   assert.equal(elevenLabs(applied).batchModel, "scribe_v3");
@@ -56,8 +57,7 @@ test("ElevenLabs survives a live catalog that does not list it", () => {
   assert.equal(realtime.streaming, true);
 });
 
-test("the Note Recording-only rule holds when a publication lists the model", () => {
-  // A publication can carry no such field, so its copy of the model arrives without one.
+test("ElevenLabs realtime rule offers Scribe Live in dictation and meeting, and hides it in upload", () => {
   const published = {
     ...vendored,
     transcriptionProviders: [
@@ -76,16 +76,28 @@ test("the Note Recording-only rule holds when a publication lists the model", ()
     ],
   };
   const applied = acceptCatalog(published, bundled, "1.11.1");
-  const live = applied.transcriptionProviders
-    .find((provider) => provider.id === "elevenlabs")
-    .models.find((model) => model.id === "scribe_v3_live");
+  const models = applied.transcriptionProviders.find(
+    (provider) => provider.id === "elevenlabs"
+  ).models;
+  const live = models.find((model) => model.id === "scribe_v3_live");
 
   assert.deepEqual(Object.keys(live).sort(), ["description", "id", "name", "streaming"]);
-  assert.equal(isNoteRecordingOnlyTranscriptionModel("elevenlabs", live.id), true);
-  // The rule goes by the id, so it holds for a realtime model published later too.
-  assert.equal(isNoteRecordingOnlyTranscriptionModel("elevenlabs", "scribe_v4_live"), true);
-  assert.equal(isNoteRecordingOnlyTranscriptionModel("elevenlabs", "scribe_v3"), false);
-  assert.equal(isNoteRecordingOnlyTranscriptionModel("gemini", "scribe_v3_live"), false);
+  assert.equal(isElevenLabsRealtimeSelection("elevenlabs", live.id), true);
+  assert.equal(isElevenLabsRealtimeSelection("elevenlabs", "scribe_v4_live"), true);
+  assert.equal(isElevenLabsRealtimeSelection("elevenlabs", "scribe_v3"), false);
+  assert.equal(isElevenLabsRealtimeSelection("gemini", "scribe_v3_live"), false);
+  assert.deepEqual(
+    transcriptionModelsForContext("elevenlabs", models, "dictation").map((m) => m.id),
+    ["scribe_v3", "scribe_v3_live", "scribe_v2"]
+  );
+  assert.deepEqual(
+    transcriptionModelsForContext("elevenlabs", models, "meeting").map((m) => m.id),
+    ["scribe_v3_live"]
+  );
+  assert.deepEqual(
+    transcriptionModelsForContext("elevenlabs", models, "upload").map((m) => m.id),
+    ["scribe_v3", "scribe_v2"]
+  );
 });
 
 test("Cohere survives a live catalog that does not list it and stays batch-only", () => {
@@ -99,5 +111,18 @@ test("Cohere survives a live catalog that does not list it and stays batch-only"
   assert.equal(cohere(applied).defaultModel, "transcribe-2.0");
   for (const model of cohere(applied).models) {
     assert.equal(model.streaming, undefined, `${model.id} must stay batch-only`);
+  }
+});
+
+test("Zoom Scribe survives a live catalog that does not list it and exposes its default streaming model", () => {
+  const zoom = (catalog) => catalog.transcriptionProviders.find((p) => p.id === "zoom");
+  assert.equal(zoom(vendored), undefined, "sync the catalog, then drop the app's entry");
+  const applied = acceptCatalog(vendored, bundled, "1.12.3");
+
+  assert.equal(zoom(applied).defaultModel, "zoom-scribe-multilingual");
+  assert.ok(zoom(applied).models.some((model) => model.id === "zoom-scribe-en"));
+  assert.ok(zoom(applied).models.some((model) => model.id === "zoom-scribe-en-pro"));
+  for (const model of zoom(applied).models) {
+    assert.equal(model.streaming, true, `${model.id} must advertise streaming`);
   }
 });
