@@ -54,6 +54,7 @@ import { MeetingTranscriptChat, SelectionBar } from "./MeetingTranscriptChat";
 import type { SpeakerMergeTarget } from "./MeetingSpeakerControls";
 import {
   dismissConnectionStartFailure,
+  hydratePendingDiarizationJobs,
   useIsNoteDiarizing,
   useMeetingRecordingStore,
   watchConnectionStartStatus,
@@ -355,6 +356,9 @@ export default function NoteEditor({
   const [isCreatingFolder, setIsCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const isDiarizing = useIsNoteDiarizing(note.id);
+  const diarizationProgress = useMeetingRecordingStore(
+    (s) => s.diarizationProgressByNote[note.id] ?? null
+  );
   const [localPendingSummariesByNote, setLocalPendingSummariesByNote] = useState<
     Record<number, ActionItem>
   >({});
@@ -830,6 +834,12 @@ export default function NoteEditor({
       titleRef.current.textContent = note.title || "";
     }
   }, [note.title]);
+
+  useEffect(() => {
+    if (!isRecording) {
+      void hydratePendingDiarizationJobs();
+    }
+  }, [note.id, isRecording]);
 
   // Persistence happens in meetingRecordingStore's module-level listener
   // (#1495); this only mirrors a published result into the rendered note's UI.
@@ -2429,6 +2439,7 @@ export default function NoteEditor({
                   speakerProfiles={speakerProfiles}
                   participants={parsedParticipants}
                   isDiarizing={isDiarizing}
+                  diarizationProgress={diarizationProgress}
                   sessionDiarizationEnabled={sessionDiarizationEnabled}
                   sessionExpectedCount={sessionExpectedCount}
                   userTouchedStepper={userTouchedStepper}
@@ -2449,6 +2460,7 @@ export default function NoteEditor({
                   speakerProfiles={knownSpeakers}
                   participants={parsedParticipants}
                   isDiarizing={isDiarizing}
+                  diarizationProgress={diarizationProgress}
                   sessionDiarizationEnabled={sessionDiarizationEnabled}
                   sessionExpectedCount={sessionExpectedCount}
                   userTouchedStepper={userTouchedStepper}

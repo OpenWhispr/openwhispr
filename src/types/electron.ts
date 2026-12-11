@@ -120,6 +120,24 @@ export type AgentSkillRemoveResult =
 
 export type LocalTranscriptionProvider = "whisper" | "nvidia" | "cohere";
 
+export type DiarizationProgressStage =
+  "queued" | "preparing" | "segmenting" | "embedding" | "clustering" | "matching" | "finalizing";
+
+export interface MeetingDiarizationProgress {
+  jobId?: string;
+  sessionId?: string;
+  noteId?: number | null;
+  stage: DiarizationProgressStage | string;
+  percent: number;
+  resumed?: boolean;
+}
+
+export interface PendingDiarizationJob extends MeetingDiarizationProgress {
+  status: "queued" | "running" | "pending";
+  createdAt?: number;
+  attempts?: number;
+}
+
 export interface MainWindowInputRegion {
   viewportWidth: number;
   viewportHeight: number;
@@ -4542,6 +4560,14 @@ declare global {
           reconciledLiveSpeakerIds?: Record<string, string>;
         }) => void
       ) => () => void;
+      onMeetingDiarizationProgress?: (
+        callback: (data: MeetingDiarizationProgress) => void
+      ) => () => void;
+      getPendingDiarizationJobs?: () => Promise<{
+        success: boolean;
+        jobs: PendingDiarizationJob[];
+        error?: string;
+      }>;
 
       // Speaker name mapping
       getSpeakerMappings?: (noteId: number) => Promise<

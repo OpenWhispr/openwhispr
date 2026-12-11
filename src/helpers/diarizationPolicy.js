@@ -53,6 +53,14 @@ const COLLAPSED_MAX_MEAN_SEGMENT_SECONDS = 2.2;
 // 0.5 gave the right count on 12 of 15 recordings of 1-4 voices (0.55: 10,
 // 0.6: 7).
 const VOICE_MERGE_SIMILARITY = 0.5;
+// ONNX offline diarization already runs global complete-linkage AHC over clean
+// overlap-excluded CAM++ embeddings; a higher post-AHC merge bar keeps distinct
+// sequential speakers apart while still merging split fragments of one voice.
+const ONNX_VOICE_MERGE_SIMILARITY = 0.65;
+// Safety margin above the recording's own known-different (cannot-link) speaker
+// similarity so shared studio/broadcast channel floors never fold sequential
+// guests together.
+const CANNOT_LINK_FLOOR_MARGIN = 0.12;
 // Once no more voices are left than the user counted, two of them are merged
 // only when they are near certain to be one person: under 1 % of voices had a
 // different speaker at 0.7 or more (the live recluster bar).
@@ -151,7 +159,25 @@ function isCollapsedDiarization(segments) {
 // are. `countedVoices` is how many voices the user said there are: down to that
 // many, only pairs at CERTAIN_VOICE_MERGE_SIMILARITY still merge, so two of
 // the people counted aren't folded into one for sounding alike.
-function mergeClustersByVoice(segments, centroids, similarity, countedVoices = 0) {
+function pairCannotLink(groupA, groupB, cannotLinkPairs) {
+  if (!cannotLinkPairs || cannotLinkPairs.size === 0) return false;
+  for (const a of groupA.members) {
+    for (const b of groupB.members) {
+      const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+      if (cannotLinkPairs.has(key)) return true;
+    }
+  }
+  return false;
+}
+
+function mergeClustersByVoice(
+  segments,
+  centroids,
+  similarity,
+  countedVoices = 0,
+  cannotLinkPairs = null,
+  { minMergeSimilarity = VOICE_MERGE_SIMILARITY } = {}
+) {
   const { clusters } = summarizeClusters(segments);
   const groups = [...clusters]
     .filter(([speaker]) => centroids.has(speaker))
@@ -162,14 +188,44 @@ function mergeClustersByVoice(segments, centroids, similarity, countedVoices = 0
       members: [speaker],
     }));
 
+  // Calibrate the non-cooccurring merge floor from cannot-link pairs in this
+  // recording: on broadcast/podcast audio with shared EQ/compression, even
+  // different-gender speakers can score ~0.55+, so sequential guests that never
+  // share a 10 s window must not merge below the recording's inter-speaker floor.
+  let maxDistinctCannotLinkSim = 0;
+  if (cannotLinkPairs && cannotLinkPairs.size > 0) {
+    for (let i = 0; i < groups.length; i += 1) {
+      for (let j = i + 1; j < groups.length; j += 1) {
+        if (!pairCannotLink(groups[i], groups[j], cannotLinkPairs)) continue;
+        const score = similarity(groups[i].voice, groups[j].voice);
+        if (score < CERTAIN_VOICE_MERGE_SIMILARITY && score > maxDistinctCannotLinkSim) {
+          maxDistinctCannotLinkSim = score;
+        }
+      }
+    }
+  }
+  const adaptiveFloor =
+    maxDistinctCannotLinkSim > 0
+      ? Math.min(
+          CERTAIN_VOICE_MERGE_SIMILARITY,
+          maxDistinctCannotLinkSim + CANNOT_LINK_FLOOR_MARGIN
+        )
+      : 0;
+  const effectiveMinMerge = Math.max(minMergeSimilarity, adaptiveFloor);
+
   for (;;) {
-    const mergeSimilarity =
-      groups.length > countedVoices ? VOICE_MERGE_SIMILARITY : CERTAIN_VOICE_MERGE_SIMILARITY;
+    const baseMergeSimilarity =
+      groups.length > countedVoices ? effectiveMinMerge : CERTAIN_VOICE_MERGE_SIMILARITY;
     let closest = null;
     for (let i = 0; i < groups.length; i += 1) {
       for (let j = i + 1; j < groups.length; j += 1) {
+        // Two speakers Pyannote repeatedly separated inside the same 10 s windows
+        // must clear CERTAIN_VOICE_MERGE_SIMILARITY before being folded together.
+        const pairThreshold = pairCannotLink(groups[i], groups[j], cannotLinkPairs)
+          ? CERTAIN_VOICE_MERGE_SIMILARITY
+          : baseMergeSimilarity;
         const score = similarity(groups[i].voice, groups[j].voice);
-        if (score >= mergeSimilarity && (!closest || score > closest.score)) {
+        if (score >= pairThreshold && (!closest || score > closest.score)) {
           closest = { i, j, score };
         }
       }
@@ -316,6 +372,8 @@ module.exports = {
   THRESHOLD_RAMP_START_SECONDS,
   THRESHOLD_RAMP_END_SECONDS,
   MIN_CLUSTER_TOTAL_SECONDS,
+  VOICE_MERGE_SIMILARITY,
+  ONNX_VOICE_MERGE_SIMILARITY,
   VOICE_MATCH_SIMILARITY,
   clusterThresholdForDuration,
   resolveClusterThreshold,

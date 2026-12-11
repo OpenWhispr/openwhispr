@@ -1946,6 +1946,13 @@ async function startApp() {
     });
   }
 
+  // Resume any post-recording diarization jobs interrupted by an app quit or crash.
+  ipcHandlers?.resumePendingDiarizationJobs?.().catch((err) => {
+    debugLogger.debug("Pending diarization resume error (non-fatal)", {
+      error: err.message,
+    });
+  });
+
   const QdrantManager = require("./src/helpers/qdrantManager");
   const SemanticSearchLifecycle = require("./src/helpers/semanticSearchLifecycle");
   const localEmbeddings = require("./src/helpers/localEmbeddings");

@@ -114,6 +114,7 @@ function createHarness({ killExitCode = 0 } = {}) {
             (message, meta) => logs.push({ level, message, meta }),
           ])
         );
+      if (name === "./onnxSpawnEnv") return require("../../src/helpers/onnxSpawnEnv");
       return require(name);
     },
   });

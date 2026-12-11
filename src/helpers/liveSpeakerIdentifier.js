@@ -2,6 +2,14 @@ const fs = require("fs");
 const debugLogger = require("./debugLogger");
 const speakerEmbeddings = require("./speakerEmbeddings");
 const { MAX_EMBEDDING_SECONDS, bufferToFloat32 } = speakerEmbeddings;
+const onnxWorkerClient = require("./onnxWorkerClient");
+const {
+  WINDOW_SAMPLES: PYANNOTE_WINDOW_SAMPLES,
+  decodePowersetWindow,
+  extractCleanSpeakerAudio,
+  extractTurnsFromDecoded,
+  assignLocalToGlobalSpeakers,
+} = require("./pyannoteSegmentation");
 const {
   createDownsample24kTo16kState,
   downsample24kTo16k,
@@ -89,6 +97,28 @@ const DEFAULT_CANDIDATE_RULE = Object.freeze({
   soloSeconds: CANDIDATE_SOLO_SECONDS,
   matchThreshold: AUTO_MATCH_THRESHOLD,
 });
+// Diart-style streaming pyannote segmentation parameters. Running pyannote
+// on a rolling 10 s ring buffer separates speakers even during continuous
+// overlapping panels with 0 ms of silence.
+const PYANNOTE_GPU_STEP_SECONDS = 1.5;
+const PYANNOTE_CPU_STEP_SECONDS = 2.0;
+const PYANNOTE_GPU_STEP_SAMPLES = Math.round(SAMPLE_RATE * PYANNOTE_GPU_STEP_SECONDS);
+const PYANNOTE_CPU_STEP_SAMPLES = Math.round(SAMPLE_RATE * PYANNOTE_CPU_STEP_SECONDS);
+const PYANNOTE_RIGHT_CONTEXT_SECONDS = 0.5;
+const PYANNOTE_MIN_CLEAN_SECONDS = 0.75;
+const PYANNOTE_MIN_CLEAN_SAMPLES = Math.round(SAMPLE_RATE * PYANNOTE_MIN_CLEAN_SECONDS);
+const PYANNOTE_CENTROID_MIN_CLEAN_SECONDS = 1.5;
+const PYANNOTE_CENTROID_MIN_SIMILARITY = 0.68;
+const PYANNOTE_AUTO_MATCH_THRESHOLD = 0.58;
+const PYANNOTE_CANDIDATE_MATCH_THRESHOLD = 0.52;
+const PYANNOTE_CANDIDATE_RULE = Object.freeze({
+  minSegments: 2,
+  minSeconds: 3.0,
+  soloSeconds: 4.5,
+  matchThreshold: PYANNOTE_AUTO_MATCH_THRESHOLD,
+});
+const SILENCE_BOUNDARY_WINDOWS = 14; // ~448 ms pause triggers a clean local ASR boundary
+const SEGMENTATION_IDLE_UNLOAD_MS = 5 * 60 * 1000;
 const LIVE_WINDOW_PADDING_SECONDS = 0.75;
 // The 24 kHz -> 16 kHz resampler restarts on every buffer and only divides
 // evenly on whole groups of 3 input samples (6 bytes). Capture buffers come in
@@ -208,8 +238,61 @@ function normalizeVadStateName(name) {
     .toLowerCase();
 }
 
+function readInputMetadata(session, name) {
+  const meta = session?.inputMetadata;
+  if (!meta) return null;
+  if (Array.isArray(meta)) {
+    return meta.find((entry) => entry?.name === name) || null;
+  }
+  return meta[name] || null;
+}
+
+function matchVadStateOutput(inputName, outputNames) {
+  if (!Array.isArray(outputNames)) return null;
+  const expected = normalizeVadStateName(inputName);
+  if (!expected) return null;
+  return (
+    outputNames.find((out) => {
+      const norm = normalizeVadStateName(out);
+      return (
+        norm === expected ||
+        norm === `new${expected}` ||
+        norm === `out${expected}` ||
+        norm === `${expected}out` ||
+        norm === `${expected}n` ||
+        norm.startsWith(expected)
+      );
+    }) || null
+  );
+}
+
 function getBufferFloat32View(buffer) {
   return bufferToFloat32(buffer);
+}
+
+function mergeContiguousWindows(windows, maxGapSec = 0.6) {
+  if (!Array.isArray(windows) || windows.length <= 1) return windows || [];
+  const sorted = windows.slice().sort((a, b) => a.startTime - b.startTime);
+  const merged = [{ ...sorted[0] }];
+  for (let i = 1; i < sorted.length; i += 1) {
+    const prev = merged[merged.length - 1];
+    const curr = sorted[i];
+    if (
+      curr.startTime - prev.endTime <= maxGapSec &&
+      Boolean(prev.rejudged) === Boolean(curr.rejudged)
+    ) {
+      prev.endTime = Math.max(prev.endTime, curr.endTime);
+      if (prev.speechStartTime != null && curr.speechStartTime != null) {
+        prev.speechStartTime = Math.min(prev.speechStartTime, curr.speechStartTime);
+      }
+      if (prev.speechEndTime != null && curr.speechEndTime != null) {
+        prev.speechEndTime = Math.max(prev.speechEndTime, curr.speechEndTime);
+      }
+    } else {
+      merged.push({ ...curr });
+    }
+  }
+  return merged;
 }
 
 class LiveSpeakerIdentifier {
@@ -218,6 +301,7 @@ class LiveSpeakerIdentifier {
     this.running = false;
     this.queue = Promise.resolve();
     this.onSpeakerIdentified = null;
+    this.onSpeakerBoundary = null;
     this.getSpeakerProfiles = null;
     this.pcmRemainder = Buffer.alloc(0);
     this.resampleState = createDownsample24kTo16kState();
@@ -254,6 +338,30 @@ class LiveSpeakerIdentifier {
     this.stopping = false;
 
     this.enabledFromSample = 0;
+    this._customCandidateRule = false;
+    this._ringBuffer = new Float32Array(PYANNOTE_WINDOW_SAMPLES);
+    this._ringWritePos = 0;
+    this._ringFilled = 0;
+    this._samplesSincePyannoteStep = 0;
+    this._stepHasSpeech = false;
+    this._pyannoteLoadedGeneration = null;
+    this._pyannoteLoadPromise = null;
+    this._segmentationFailed = false;
+    this._segmentationIdleTimer = null;
+    this._lastSettledEndSec = 0;
+    this._lastSpeechSec = 0;
+    this._lastTurnEndSec = null;
+    this._lastTurnSpeakerId = null;
+    this._lastLocalTurnSpeakerKey = null;
+    this._nextCandidateId = 1;
+    this._consecutiveSilenceWindows = 0;
+    this._seenSpeechSinceSilence = false;
+    this._silenceBoundaryEmitted = false;
+  }
+
+  getSettledTimeSec() {
+    if (!this._isPyannoteLiveEnabled() || this._lastSettledEndSec <= 0) return null;
+    return this._lastSettledEndSec;
   }
 
   setDiarizationManager(manager) {
@@ -293,6 +401,7 @@ class LiveSpeakerIdentifier {
       typeof options === "function" ? { onSpeakerIdentified: options, ...extraOptions } : options;
     const {
       onSpeakerIdentified = null,
+      onSpeakerBoundary = null,
       getSpeakerProfiles = null,
       maxSpeakers = MAX_SPEAKER_COUNT,
       enabled = true,
@@ -303,9 +412,11 @@ class LiveSpeakerIdentifier {
 
     this.onSpeakerIdentified =
       typeof onSpeakerIdentified === "function" ? onSpeakerIdentified : null;
+    this.onSpeakerBoundary = typeof onSpeakerBoundary === "function" ? onSpeakerBoundary : null;
     this.getSpeakerProfiles = typeof getSpeakerProfiles === "function" ? getSpeakerProfiles : null;
     this.maxSpeakers = clampMaxSpeakers(maxSpeakers);
     this.gated = gated === true;
+    this._customCandidateRule = Boolean(candidateRule);
     this.candidateRule = { ...DEFAULT_CANDIDATE_RULE, ...candidateRule };
     this.enabled = enabled !== false;
     this._resetMeetingState();
@@ -331,18 +442,35 @@ class LiveSpeakerIdentifier {
     try {
       await this.queue;
 
-      if (this.speechActive && this.audioRemainder.length > 0) {
-        this.speechChunks.push(this.audioRemainder);
-        this.audioRemainder = new Float32Array(0);
-      }
+      if (this._isPyannoteLiveEnabled()) {
+        if (this.audioRemainder.length > 0) {
+          this._appendToRing(this.audioRemainder);
+          this.sampleCursor += this.audioRemainder.length;
+          this._samplesSincePyannoteStep += this.audioRemainder.length;
+          this.audioRemainder = new Float32Array(0);
+        }
+        if (
+          this.enabled &&
+          this.sampleCursor >= MIN_SEGMENT_SAMPLES &&
+          (this._stepHasSpeech || this._samplesSincePyannoteStep > 0)
+        ) {
+          await this._runPyannoteStep({ flushTail: true });
+        }
+      } else {
+        if (this.speechActive && this.audioRemainder.length > 0) {
+          this.speechChunks.push(this.audioRemainder);
+          this.audioRemainder = new Float32Array(0);
+        }
 
-      if (this.speechActive) {
-        await this._finalizeSpeechSegment();
+        if (this.speechActive) {
+          await this._finalizeSpeechSegment();
+        }
       }
 
       const transientState = this.getTransientState();
       this._resetMeetingState();
       this.onSpeakerIdentified = null;
+      this.onSpeakerBoundary = null;
       this.getSpeakerProfiles = null;
       return transientState;
     } finally {
@@ -506,6 +634,17 @@ class LiveSpeakerIdentifier {
       this.speechChunks = [];
       this.currentSegmentSpeakerId = null;
       this.currentSegmentForced = false;
+      this._ringWritePos = 0;
+      this._ringFilled = 0;
+      this._samplesSincePyannoteStep = 0;
+      this._stepHasSpeech = false;
+      this._lastSettledEndSec = this.sampleCursor / SAMPLE_RATE;
+      this._lastTurnSpeakerId = null;
+      this._lastLocalTurnSpeakerKey = null;
+      this._consecutiveSilenceWindows = 0;
+      this._seenSpeechSinceSilence = false;
+      this._silenceBoundaryEmitted = false;
+      this._lowSimilarityChecks = 0;
       this.divergentLiveWindows = 0;
       this.firstDivergentSample = 0;
       this.divergentSpeakerId = null;
@@ -602,6 +741,21 @@ class LiveSpeakerIdentifier {
     this.divergentEmbedding = null;
     this.lastSplitSample = 0;
     this.lastLiveIdentificationSample = 0;
+    this._ringBuffer = new Float32Array(PYANNOTE_WINDOW_SAMPLES);
+    this._ringWritePos = 0;
+    this._ringFilled = 0;
+    this._samplesSincePyannoteStep = 0;
+    this._stepHasSpeech = false;
+    this._segmentationFailed = false;
+    this._lastSettledEndSec = 0;
+    this._lastSpeechSec = 0;
+    this._lastTurnEndSec = null;
+    this._lastTurnSpeakerId = null;
+    this._lastLocalTurnSpeakerKey = null;
+    this._nextCandidateId = 1;
+    this._consecutiveSilenceWindows = 0;
+    this._seenSpeechSinceSilence = false;
+    this._silenceBoundaryEmitted = false;
     this._resetVadRuntimeState();
   }
 
@@ -613,7 +767,7 @@ class LiveSpeakerIdentifier {
     }
 
     for (const name of this.vadStateInputs) {
-      const metadata = this.session.inputMetadata?.[name];
+      const metadata = readInputMetadata(this.session, name);
       const shape = normalizeVadShape(metadata?.dimensions || metadata?.shape);
       const size = shape.reduce((total, dim) => total * dim, 1);
       this.vadStates.set(name, new Float32Array(size));
@@ -649,9 +803,685 @@ class LiveSpeakerIdentifier {
     }
   }
 
+  _isPyannoteLiveEnabled() {
+    if (this._segmentationFailed) return false;
+    return Boolean(
+      this._diarizationManager?.isSegmentationModelDownloaded?.() &&
+      this._diarizationManager?.getSegmentationModelPath?.()
+    );
+  }
+
+  _appendToRing(samples) {
+    const cap = PYANNOTE_WINDOW_SAMPLES;
+    if (samples.length >= cap) {
+      const tail = samples.subarray(samples.length - cap);
+      this._ringBuffer.set(tail, 0);
+      this._ringWritePos = 0;
+      this._ringFilled = cap;
+      return;
+    }
+    const firstPart = Math.min(samples.length, cap - this._ringWritePos);
+    this._ringBuffer.set(samples.subarray(0, firstPart), this._ringWritePos);
+    const remaining = samples.length - firstPart;
+    if (remaining > 0) {
+      this._ringBuffer.set(samples.subarray(firstPart), 0);
+    }
+    this._ringWritePos = (this._ringWritePos + samples.length) % cap;
+    this._ringFilled = Math.min(cap, this._ringFilled + samples.length);
+  }
+
+  _readRingWindow() {
+    const cap = PYANNOTE_WINDOW_SAMPLES;
+    const validLen = this._ringFilled;
+    const windowSamples = new Float32Array(cap);
+    if (validLen === 0) return { windowSamples, validLen: 0 };
+    if (validLen < cap) {
+      windowSamples.set(this._ringBuffer.subarray(0, validLen), 0);
+      return { windowSamples, validLen };
+    }
+    const firstPart = cap - this._ringWritePos;
+    windowSamples.set(this._ringBuffer.subarray(this._ringWritePos, cap), 0);
+    if (this._ringWritePos > 0) {
+      windowSamples.set(this._ringBuffer.subarray(0, this._ringWritePos), firstPart);
+    }
+    return { windowSamples, validLen: cap };
+  }
+
+  _clearSegmentationIdleTimer() {
+    if (this._segmentationIdleTimer !== null) {
+      clearTimeout(this._segmentationIdleTimer);
+      this._segmentationIdleTimer = null;
+    }
+  }
+
+  _armSegmentationIdleTimer() {
+    this._clearSegmentationIdleTimer();
+    this._segmentationIdleTimer = setTimeout(() => {
+      this._segmentationIdleTimer = null;
+      this._pyannoteLoadPromise = null;
+      this._pyannoteLoadedGeneration = null;
+      onnxWorkerClient
+        .request("segmentation.unload", {})
+        .then(() => onnxWorkerClient.releaseIfIdle())
+        .catch((err) =>
+          debugLogger.warn("Live pyannote segmentation idle unload failed", {
+            error: err?.message,
+          })
+        );
+    }, SEGMENTATION_IDLE_UNLOAD_MS);
+    this._segmentationIdleTimer.unref?.();
+  }
+
+  async _ensurePyannoteLoaded() {
+    if (
+      this._pyannoteLoadPromise &&
+      this._pyannoteLoadedGeneration === onnxWorkerClient.generation
+    ) {
+      return this._pyannoteLoadPromise;
+    }
+    const modelPath = this._diarizationManager?.getSegmentationModelPath?.();
+    if (!modelPath || !fs.existsSync(modelPath)) {
+      throw new Error(`Pyannote segmentation model not found at ${modelPath}`);
+    }
+    this._pyannoteLoadedGeneration = onnxWorkerClient.generation;
+    this._pyannoteLoadPromise = onnxWorkerClient
+      .request("segmentation.load", { modelPath })
+      .catch((err) => {
+        this._pyannoteLoadPromise = null;
+        this._pyannoteLoadedGeneration = null;
+        throw err;
+      });
+    return this._pyannoteLoadPromise;
+  }
+
+  _pyannoteStepSamples() {
+    return onnxWorkerClient.getActiveProvider?.() !== "cpu"
+      ? PYANNOTE_GPU_STEP_SAMPLES
+      : PYANNOTE_CPU_STEP_SAMPLES;
+  }
+
+  _pyannoteCandidateRule() {
+    return this._customCandidateRule ? this.candidateRule : PYANNOTE_CANDIDATE_RULE;
+  }
+
+  async _runPyannoteStep({ flushTail = false } = {}) {
+    if (!this.enabled || this._ringFilled < MIN_SEGMENT_SAMPLES) return;
+
+    this._clearSegmentationIdleTimer();
+    try {
+      await this._ensurePyannoteLoaded();
+      const { windowSamples, validLen } = this._readRingWindow();
+      const windowEndSample = this.sampleCursor;
+      const windowStartSample = Math.max(0, windowEndSample - validLen);
+      const windowStartSec = windowStartSample / SAMPLE_RATE;
+      const windowEndSec = windowEndSample / SAMPLE_RATE;
+
+      const samplesBuffer = windowSamples.buffer.slice(
+        windowSamples.byteOffset,
+        windowSamples.byteOffset + windowSamples.byteLength
+      );
+      const response = await onnxWorkerClient.request("segmentation.run", { samplesBuffer });
+      const numFrames = response?.numFrames || response?.dims?.[1] || 0;
+      if (!this.enabled || !response?.logitsBuffer || !numFrames) return;
+
+      const decoded = decodePowersetWindow(new Float32Array(response.logitsBuffer), numFrames);
+
+      const rightContextSec = flushTail ? 0 : PYANNOTE_RIGHT_CONTEXT_SECONDS;
+      const sliceEndSec = Math.max(windowStartSec, windowEndSec - rightContextSec);
+      const sliceStartSec = Math.max(windowStartSec, this._lastSettledEndSec);
+      if (sliceEndSec <= sliceStartSec) return;
+
+      const { turns: settledTurns } = extractTurnsFromDecoded(decoded, windowStartSec, {
+        minDurationOn: 0.3,
+        minDurationOff: 0.25,
+        sliceStartSec,
+        sliceEndSec,
+      });
+
+      const cleanSpeakers = extractCleanSpeakerAudio(windowSamples.subarray(0, validLen), decoded, {
+        minCleanSeconds: PYANNOTE_MIN_CLEAN_SECONDS,
+      });
+
+      const localEmbeddings = new Map();
+      const cleanSecondsByLocal = new Map();
+      for (const [localIdx, info] of cleanSpeakers.entries()) {
+        const embedding = await speakerEmbeddings.extractEmbeddingFromSamples(info.samples, {
+          minSamples: PYANNOTE_MIN_CLEAN_SAMPLES,
+        });
+        if (!this.enabled) return;
+        if (embedding) {
+          localEmbeddings.set(localIdx, embedding);
+          cleanSecondsByLocal.set(localIdx, info.cleanSeconds);
+        }
+      }
+
+      // Accumulate newly settled duration per local speaker inside [sliceStartSec, sliceEndSec]
+      // so overlapping 10 s rolling windows never double-count speech for candidate promotion.
+      const stepDurationByLocal = new Map();
+      const stepWindowsByLocal = new Map();
+      for (const turn of settledTurns) {
+        const dur = Math.max(0, turn.endSec - turn.startSec);
+        stepDurationByLocal.set(
+          turn.localSpeaker,
+          (stepDurationByLocal.get(turn.localSpeaker) || 0) + dur
+        );
+        if (!stepWindowsByLocal.has(turn.localSpeaker)) {
+          stepWindowsByLocal.set(turn.localSpeaker, []);
+        }
+        stepWindowsByLocal.get(turn.localSpeaker).push({
+          startTime: Math.max(this.enabledFromSample / SAMPLE_RATE, turn.startSec),
+          endTime: turn.endSec,
+          speechStartTime: turn.startSec,
+          speechEndTime: turn.endSec,
+        });
+      }
+
+      const globalCentroids = new Map(this._eligibleSpeakers());
+      const pyannoteRule = this._pyannoteCandidateRule();
+      const matchThreshold = this.gated ? pyannoteRule.matchThreshold : MATCH_THRESHOLD;
+      const assignmentMap = assignLocalToGlobalSpeakers(
+        localEmbeddings,
+        globalCentroids,
+        speakerEmbeddings.cosineSimilarity,
+        { matchThreshold, margin: MATCH_MARGIN }
+      );
+
+      const assignments = new Map();
+      const unmatched = [];
+      for (const [localIdx, match] of assignmentMap.entries()) {
+        if (match?.speakerId) {
+          assignments.set(localIdx, match);
+        } else {
+          unmatched.push(localIdx);
+        }
+      }
+
+      const localToGlobal = new Map();
+      const usedGlobalIds = new Set();
+      const matchedLocals = [];
+
+      for (const [localIdx, match] of assignments.entries()) {
+        const embedding = localEmbeddings.get(localIdx);
+        const cleanSec = cleanSecondsByLocal.get(localIdx) || 0;
+        let speakerId = match.speakerId;
+        let similarity = match.similarity;
+        let displayName = this.transientDisplayNames.get(speakerId) || null;
+        let forced = false;
+
+        // If gated match was weak (< MATCH_THRESHOLD), let an enrolled stored profile take precedence.
+        if (this.gated && similarity < MATCH_THRESHOLD) {
+          const matchedProfile = this._findStoredProfileMatch(embedding);
+          if (matchedProfile) {
+            const profileSpeakerId = this._findTransientSpeakerForProfile(matchedProfile.id);
+            if (profileSpeakerId && !usedGlobalIds.has(profileSpeakerId)) {
+              speakerId = profileSpeakerId;
+              displayName = matchedProfile.display_name;
+              similarity = MATCH_THRESHOLD;
+            } else if (!profileSpeakerId && this.transientEmbeddings.size < this.maxSpeakers) {
+              speakerId = this._assignSpeakerId(embedding);
+              this.transientProfileIds.set(speakerId, matchedProfile.id);
+              this.transientDisplayNames.set(speakerId, matchedProfile.display_name);
+              displayName = matchedProfile.display_name;
+              similarity = 1;
+            }
+          }
+        }
+
+        usedGlobalIds.add(speakerId);
+        // Centroid purity guard: only update centroid from clean, high-confidence spans.
+        const labelOnly =
+          this.gated &&
+          similarity < MATCH_THRESHOLD &&
+          this.transientEmbeddings.size >= this.maxSpeakers;
+        if (
+          !labelOnly &&
+          cleanSec >= PYANNOTE_CENTROID_MIN_CLEAN_SECONDS &&
+          similarity >= PYANNOTE_CENTROID_MIN_SIMILARITY
+        ) {
+          this._updateCentroid(speakerId, embedding);
+        }
+
+        const entry = { speakerId, displayName, forced, backfill: [] };
+        localToGlobal.set(localIdx, entry);
+        matchedLocals.push(entry);
+      }
+
+      // Process unmatched local speakers before candidate backfill so a candidate
+      // actively accumulating evidence in this window is never absorbed by a
+      // co-occurring global speaker before its own turn is counted.
+      const activeUnmatchedEmbeddings = [];
+      for (const localIdx of unmatched) {
+        const embedding = localEmbeddings.get(localIdx);
+        const stepSec = stepDurationByLocal.get(localIdx) || 0;
+        const stepWindows = stepWindowsByLocal.get(localIdx) || [];
+
+        // Pyannote occasionally splits one speaker into two local slots in the same
+        // 10 s window. If the unmatched slot reaches RECLUSTER_THRESHOLD (>= 0.70)
+        // against a co-occurring global speaker, label it directly instead of
+        // spawning a phantom candidate.
+        if (usedGlobalIds.size > 0) {
+          let splitSpeakerId = null;
+          let splitSim = -Infinity;
+          for (const gid of usedGlobalIds) {
+            const centroid = this.transientEmbeddings.get(gid);
+            if (!centroid) continue;
+            const sim = speakerEmbeddings.cosineSimilarity(embedding, centroid);
+            if (sim > splitSim) {
+              splitSim = sim;
+              splitSpeakerId = gid;
+            }
+          }
+          if (splitSpeakerId && splitSim >= RECLUSTER_THRESHOLD) {
+            localToGlobal.set(localIdx, {
+              speakerId: splitSpeakerId,
+              displayName: this.transientDisplayNames.get(splitSpeakerId) || null,
+              forced: false,
+              backfill: [],
+            });
+            continue;
+          }
+        }
+
+        const matchedProfile = this._findStoredProfileMatch(embedding);
+        if (matchedProfile) {
+          let speakerId = this._findTransientSpeakerForProfile(matchedProfile.id);
+          let forced = false;
+          if (speakerId && usedGlobalIds.has(speakerId)) {
+            speakerId = null;
+          }
+          if (!speakerId) {
+            ({ speakerId, forced } = this._assignOrForceClusterExcluding(embedding, usedGlobalIds));
+          } else if (cleanSecondsByLocal.get(localIdx) >= PYANNOTE_CENTROID_MIN_CLEAN_SECONDS) {
+            this._updateCentroid(speakerId, embedding);
+          }
+          usedGlobalIds.add(speakerId);
+          if (!forced) {
+            this.transientProfileIds.set(speakerId, matchedProfile.id);
+            this.transientDisplayNames.set(speakerId, matchedProfile.display_name);
+          }
+          const backfill =
+            this._candidates.length > 0
+              ? this._takePyannoteCandidatesMatching(speakerId, matchThreshold, [])
+              : [];
+          localToGlobal.set(localIdx, {
+            speakerId,
+            displayName: forced
+              ? this.transientDisplayNames.get(speakerId) || null
+              : matchedProfile.display_name,
+            forced,
+            backfill,
+          });
+          continue;
+        }
+
+        if (
+          this.gated &&
+          this.transientEmbeddings.size > 0 &&
+          this.transientEmbeddings.size < this.maxSpeakers
+        ) {
+          activeUnmatchedEmbeddings.push(embedding);
+          if (stepSec > 0 && stepWindows.length > 0) {
+            const firstWin = stepWindows[0];
+            const lastWin = stepWindows[stepWindows.length - 1];
+            const resolved = this._holdPyannoteCandidate(
+              embedding,
+              {
+                seconds: stepSec,
+                startTime: firstWin.startTime,
+                endTime: lastWin.endTime,
+                speechStartTime: firstWin.speechStartTime,
+                speechEndTime: lastWin.speechEndTime,
+              },
+              pyannoteRule,
+              usedGlobalIds
+            );
+            if (resolved?.speakerId) {
+              usedGlobalIds.add(resolved.speakerId);
+              localToGlobal.set(localIdx, resolved);
+            } else if (resolved?.candidateId) {
+              localToGlobal.set(localIdx, resolved);
+            }
+          }
+          continue;
+        }
+
+        const { speakerId, forced } = this._assignOrForceClusterExcluding(embedding, usedGlobalIds);
+        usedGlobalIds.add(speakerId);
+        const backfill =
+          this._candidates.length > 0
+            ? forced
+              ? this._takeCandidateWindows(embedding)
+              : this._takePyannoteCandidatesMatching(speakerId, matchThreshold, [])
+            : [];
+        localToGlobal.set(localIdx, {
+          speakerId,
+          displayName: this.transientDisplayNames.get(speakerId) || null,
+          forced,
+          backfill,
+        });
+      }
+
+      if (this._candidates.length > 0) {
+        for (const entry of matchedLocals) {
+          const backfill = this._takePyannoteCandidatesMatching(
+            entry.speakerId,
+            matchThreshold,
+            activeUnmatchedEmbeddings
+          );
+          if (backfill.length > 0) {
+            entry.backfill = backfill;
+          }
+        }
+      }
+
+      // Emit settled turns and speaker-change boundaries in chronological order.
+      for (const turn of settledTurns) {
+        const mapped = localToGlobal.get(turn.localSpeaker);
+        const turnKey = mapped?.speakerId || mapped?.candidateId || `local_${turn.localSpeaker}`;
+        const samePromotedSpeaker =
+          Boolean(mapped?.promotedFromCandidateId) &&
+          mapped.promotedFromCandidateId === this._lastLocalTurnSpeakerKey;
+
+        if (
+          this._lastLocalTurnSpeakerKey &&
+          this._lastLocalTurnSpeakerKey !== turnKey &&
+          !samePromotedSpeaker
+        ) {
+          const gap = this._lastTurnEndSec != null ? turn.startSec - this._lastTurnEndSec : 0;
+          const boundarySec =
+            this._lastTurnEndSec != null && gap > 0 && gap <= 2.0
+              ? (this._lastTurnEndSec + turn.startSec) / 2
+              : turn.startSec;
+          this.onSpeakerBoundary?.({
+            boundarySec,
+            reason: "speaker_change",
+            speakerId: mapped?.speakerId || null,
+            prevSpeakerId: this._lastTurnSpeakerId,
+          });
+        }
+        this._lastLocalTurnSpeakerKey = turnKey;
+        this._lastTurnEndSec = turn.endSec;
+
+        if (!mapped?.speakerId) continue;
+
+        if (mapped.backfill?.length) {
+          const earlierWindows = mergeContiguousWindows(mapped.backfill);
+          mapped.backfill = [];
+          for (const earlier of earlierWindows) {
+            this.onSpeakerIdentified?.({
+              speakerId: mapped.speakerId,
+              displayName: mapped.displayName || null,
+              ...earlier,
+              retroactive: true,
+            });
+          }
+        }
+
+        this.onSpeakerIdentified?.({
+          speakerId: mapped.speakerId,
+          displayName: mapped.displayName || null,
+          startTime: Math.max(this.enabledFromSample / SAMPLE_RATE, turn.startSec),
+          endTime: turn.endSec,
+          speechStartTime: turn.startSec,
+          speechEndTime: turn.endSec,
+          finalized: true,
+        });
+        this._lastTurnSpeakerId = mapped.speakerId;
+      }
+
+      this._lastSettledEndSec = Math.max(this._lastSettledEndSec, sliceEndSec);
+    } catch (error) {
+      this._segmentationFailed = true;
+      debugLogger.warn("Live pyannote segmentation failed — falling back to VAD-only speaker ID", {
+        error: error.message,
+      });
+    } finally {
+      this._armSegmentationIdleTimer();
+    }
+  }
+
+  _assignOrForceClusterExcluding(embedding, excludedIds) {
+    if (this.transientEmbeddings.size >= this.maxSpeakers) {
+      let bestId = null;
+      let bestSim = -Infinity;
+      for (const [speakerId, centroid] of this._eligibleSpeakers()) {
+        if (excludedIds?.has(speakerId)) continue;
+        const sim = speakerEmbeddings.cosineSimilarity(embedding, centroid);
+        if (sim > bestSim) {
+          bestSim = sim;
+          bestId = speakerId;
+        }
+      }
+      if (!bestId) bestId = this._findNearestTransient(embedding);
+      if (bestId) return { speakerId: bestId, forced: true };
+    }
+    return { speakerId: this._assignSpeakerId(embedding), forced: false };
+  }
+
+  _takePyannoteCandidatesMatching(speakerId, matchThreshold, activeUnmatchedEmbeddings = []) {
+    const windows = [];
+    const candidateGroupThreshold = this._customCandidateRule
+      ? matchThreshold
+      : Math.min(matchThreshold, PYANNOTE_CANDIDATE_MATCH_THRESHOLD);
+
+    for (const candidate of [...this._candidates]) {
+      // Never absorb a candidate that matches a co-occurring unmatched speaker in
+      // the current Pyannote window.
+      let activeInWindow = false;
+      for (const emb of activeUnmatchedEmbeddings) {
+        if (
+          speakerEmbeddings.cosineSimilarity(emb, candidate.centroid) >= candidateGroupThreshold
+        ) {
+          activeInWindow = true;
+          break;
+        }
+      }
+      if (activeInWindow) continue;
+
+      let bestSpeakerId = null;
+      let bestSim = 0;
+      let secondSim = 0;
+      for (const [gid, centroid] of this._eligibleSpeakers()) {
+        const sim = speakerEmbeddings.cosineSimilarity(candidate.centroid, centroid);
+        if (sim > bestSim) {
+          secondSim = bestSim;
+          bestSim = sim;
+          bestSpeakerId = gid;
+        } else if (sim > secondSim) {
+          secondSim = sim;
+        }
+      }
+      if (bestSpeakerId !== speakerId) continue;
+
+      // A candidate previously separated by Pyannote in the same window as speakerId
+      // can only be absorbed back into speakerId if it reaches RECLUSTER_THRESHOLD.
+      const requiredThreshold = candidate.cannotLinkSpeakers?.has(speakerId)
+        ? RECLUSTER_THRESHOLD
+        : matchThreshold;
+      if (bestSim < requiredThreshold || bestSim - secondSim < MATCH_MARGIN) continue;
+
+      this._removeCandidate(candidate);
+      this._logGate("absorbed", { speakerId, lines: candidate.windows.length });
+      windows.push(...candidate.windows);
+    }
+    return windows;
+  }
+
+  _holdPyannoteCandidate(embedding, segment, rule, excludedGlobalIds) {
+    const candidateGroupThreshold = this._customCandidateRule
+      ? rule.matchThreshold
+      : Math.min(rule.matchThreshold, PYANNOTE_CANDIDATE_MATCH_THRESHOLD);
+    let bestCandidate = null;
+    let bestSimilarity = -Infinity;
+    for (const candidate of this._candidates) {
+      const similarity = speakerEmbeddings.cosineSimilarity(embedding, candidate.centroid);
+      if (similarity > bestSimilarity) {
+        bestSimilarity = similarity;
+        bestCandidate = candidate;
+      }
+    }
+    let candidate = bestSimilarity >= candidateGroupThreshold ? bestCandidate : null;
+
+    if (candidate) {
+      candidate.centroid = addToRunningMean(candidate.centroid, candidate.count, embedding);
+      candidate.count += 1;
+      if (!candidate.cannotLinkSpeakers) candidate.cannotLinkSpeakers = new Set();
+    } else {
+      if (this._candidates.length >= MAX_CANDIDATES) this._dropWeakestCandidate();
+      candidate = {
+        id: `cand_${this._nextCandidateId++}`,
+        centroid: l2NormalizeEmbedding(embedding),
+        count: 1,
+        seconds: 0,
+        windows: [],
+        cannotLinkSpeakers: new Set(),
+      };
+      this._candidates.push(candidate);
+    }
+    if (!candidate.id) candidate.id = `cand_${this._nextCandidateId++}`;
+    if (excludedGlobalIds) {
+      for (const gid of excludedGlobalIds) candidate.cannotLinkSpeakers.add(gid);
+    }
+    candidate.seconds += segment.seconds;
+
+    // Check if settled candidate centroid now clearly matches a non-conflicting global speaker.
+    let bestGlobal = null;
+    let bestGlobalSim = 0;
+    let secondGlobalSim = 0;
+    for (const [speakerId, centroid] of this._eligibleSpeakers()) {
+      if (excludedGlobalIds?.has(speakerId)) continue;
+      const sim = speakerEmbeddings.cosineSimilarity(candidate.centroid, centroid);
+      if (sim > bestGlobalSim) {
+        secondGlobalSim = bestGlobalSim;
+        bestGlobalSim = sim;
+        bestGlobal = speakerId;
+      } else if (sim > secondGlobalSim) {
+        secondGlobalSim = sim;
+      }
+    }
+    const requiredAbsorbThreshold =
+      bestGlobal && candidate.cannotLinkSpeakers?.has(bestGlobal)
+        ? RECLUSTER_THRESHOLD
+        : rule.matchThreshold;
+    if (
+      bestGlobal &&
+      bestGlobalSim >= requiredAbsorbThreshold &&
+      bestGlobalSim - secondGlobalSim >= MATCH_MARGIN
+    ) {
+      if (bestGlobalSim >= PYANNOTE_CENTROID_MIN_SIMILARITY) {
+        this._updateCentroid(bestGlobal, candidate.centroid);
+      }
+      this._removeCandidate(candidate);
+      this._logGate("absorbed", { speakerId: bestGlobal, lines: candidate.windows.length });
+      return {
+        speakerId: bestGlobal,
+        displayName: this.transientDisplayNames.get(bestGlobal) || null,
+        forced: false,
+        backfill: candidate.windows,
+        promotedFromCandidateId: candidate.id,
+      };
+    }
+
+    if (
+      (candidate.count >= rule.minSegments && candidate.seconds >= rule.minSeconds) ||
+      segment.seconds >= rule.soloSeconds ||
+      candidate.seconds >= rule.soloSeconds
+    ) {
+      const speakerId = this._assignSpeakerId(candidate.centroid, candidate.count);
+      this._removeCandidate(candidate);
+      this._logGate("promoted", {
+        speakerId,
+        segments: candidate.count,
+        seconds: candidate.seconds.toFixed(1),
+        lines: candidate.windows.length,
+      });
+      return {
+        speakerId,
+        displayName: null,
+        forced: false,
+        backfill: candidate.windows,
+        promotedFromCandidateId: candidate.id,
+      };
+    }
+
+    const { seconds: _seconds, ...window } = segment;
+    candidate.windows.push(window);
+    this._logGate("held", {
+      segments: candidate.count,
+      seconds: candidate.seconds.toFixed(1),
+      nearest: this._nearestTransientSimilarity(embedding),
+    });
+    return {
+      speakerId: null,
+      candidateId: candidate.id,
+      displayName: null,
+      forced: false,
+      backfill: [],
+    };
+  }
+
   async _processWindow(window, windowStartSample, windowEndSample) {
     if (!this.enabled) return;
     const probability = await this._getVadProbability(window);
+
+    if (this._isPyannoteLiveEnabled()) {
+      this._appendToRing(window);
+      this._samplesSincePyannoteStep += window.length;
+
+      if (probability >= SPEECH_THRESHOLD) {
+        this._stepHasSpeech = true;
+        this._lastSpeechSec = Math.max(this._lastSpeechSec, windowEndSample / SAMPLE_RATE);
+        this._seenSpeechSinceSilence = true;
+        this._consecutiveSilenceWindows = 0;
+        this._silenceBoundaryEmitted = false;
+      } else if (probability < SILENCE_THRESHOLD) {
+        this._consecutiveSilenceWindows += 1;
+        if (
+          this._seenSpeechSinceSilence &&
+          !this._silenceBoundaryEmitted &&
+          this._consecutiveSilenceWindows >= SILENCE_BOUNDARY_WINDOWS
+        ) {
+          this._silenceBoundaryEmitted = true;
+          this._seenSpeechSinceSilence = false;
+          // Settle any pending pre-pause speech first so a speaker change right
+          // before the pause splits the buffer before the silence boundary flushes.
+          if (
+            this._ringFilled >= MIN_SEGMENT_SAMPLES &&
+            this._lastSettledEndSec < this._lastSpeechSec
+          ) {
+            this._samplesSincePyannoteStep = 0;
+            this._stepHasSpeech = false;
+            await this._runPyannoteStep({ flushTail: true });
+          }
+          this.onSpeakerBoundary?.({
+            boundarySec: windowEndSample / SAMPLE_RATE,
+            reason: "silence",
+            speakerId: this._lastTurnSpeakerId,
+            prevSpeakerId: this._lastTurnSpeakerId,
+          });
+        }
+      }
+
+      if (
+        this._samplesSincePyannoteStep >= this._pyannoteStepSamples() &&
+        this.sampleCursor >= MIN_SEGMENT_SAMPLES
+      ) {
+        this._samplesSincePyannoteStep = 0;
+        if (this._stepHasSpeech || this._lastSettledEndSec < this._lastSpeechSec) {
+          this._stepHasSpeech = false;
+          await this._runPyannoteStep({ flushTail: false });
+        } else {
+          // Advance the settled horizon across pure silence so local ASR never
+          // stalls waiting on Pyannote while nobody is speaking.
+          const silentHorizon = Math.max(
+            0,
+            this.sampleCursor / SAMPLE_RATE - PYANNOTE_RIGHT_CONTEXT_SECONDS
+          );
+          this._lastSettledEndSec = Math.max(this._lastSettledEndSec, silentHorizon);
+        }
+      }
+      return;
+    }
 
     if (this.speechActive) {
       this.speechChunks.push(cloneFloat32Array(window));
@@ -666,7 +1496,15 @@ class LiveSpeakerIdentifier {
 
       this.silenceWindows += 1;
       if (this.silenceWindows >= SILENCE_WINDOWS_TO_END) {
+        const boundarySec = windowEndSample / SAMPLE_RATE;
+        const prevSpeakerId = this.currentSegmentSpeakerId;
         await this._finalizeSpeechSegment();
+        this.onSpeakerBoundary?.({
+          boundarySec,
+          reason: "silence",
+          speakerId: null,
+          prevSpeakerId,
+        });
       }
       return;
     }
@@ -718,7 +1556,7 @@ class LiveSpeakerIdentifier {
     }
 
     for (const stateName of this.vadStateInputs) {
-      const metadata = this.session.inputMetadata?.[stateName];
+      const metadata = readInputMetadata(this.session, stateName);
       const shape = normalizeVadShape(metadata?.dimensions || metadata?.shape);
       const state =
         this.vadStates.get(stateName) || new Float32Array(shape.reduce((a, b) => a * b, 1));
@@ -744,10 +1582,7 @@ class LiveSpeakerIdentifier {
     }
 
     for (const inputName of this.vadStateInputs) {
-      const expectedName = normalizeVadStateName(inputName);
-      const matchingOutput = this.vadStateOutputs.find((outputName) =>
-        normalizeVadStateName(outputName).startsWith(expectedName)
-      );
+      const matchingOutput = matchVadStateOutput(inputName, this.vadStateOutputs);
       const output = (matchingOutput && results[matchingOutput]) || results[inputName];
 
       if (output?.data) {
@@ -847,6 +1682,7 @@ class LiveSpeakerIdentifier {
   async _splitActiveSpeechSegment(allSamples) {
     // The buffer keeps only the latest audio of a long segment, so its first sample is not
     // the segment's start.
+    const prevSpeakerId = this.currentSegmentSpeakerId;
     const bufferStartSample = this.segmentEndSample - allSamples.length;
     const prefixLength = Math.max(
       0,
@@ -861,6 +1697,13 @@ class LiveSpeakerIdentifier {
       this.segmentEndSample = splitSample;
       await this._finalizeSpeechSegment();
     }
+
+    this.onSpeakerBoundary?.({
+      boundarySec: splitSample / SAMPLE_RATE,
+      reason: "speaker_change",
+      speakerId: this.divergentSpeakerId || null,
+      prevSpeakerId,
+    });
 
     // Even when the prefix is too short to finalize on its own (or embedding returns null),
     // advance the segment start past the previous speaker's audio so the new speaker never
@@ -1348,6 +2191,8 @@ class LiveSpeakerIdentifier {
 const instance = new LiveSpeakerIdentifier();
 module.exports = instance;
 module.exports.LiveSpeakerIdentifier = LiveSpeakerIdentifier;
+module.exports.readInputMetadata = readInputMetadata;
+module.exports.matchVadStateOutput = matchVadStateOutput;
 module.exports.CANDIDATE_MIN_SEGMENTS = CANDIDATE_MIN_SEGMENTS;
 module.exports.CANDIDATE_MIN_SECONDS = CANDIDATE_MIN_SECONDS;
 module.exports.CANDIDATE_SOLO_SECONDS = CANDIDATE_SOLO_SECONDS;

@@ -3,7 +3,7 @@ import {
   mergeTranscriptSegments,
   type IncomingDiarizedSegment,
   type SplitLiveSpeakers,
-} from "./transcriptSpeakerState";
+} from "./transcriptSpeakerState.ts";
 
 // Routing rules for meeting-diarization-complete events (issue #1495): a result
 // must be persisted to the note that owns the recording session, never to

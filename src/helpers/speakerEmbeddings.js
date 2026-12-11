@@ -127,13 +127,58 @@ class SpeakerEmbeddings {
     });
   }
 
-  async extractEmbeddingFromSamples(samples) {
-    if (samples.length < MIN_SEGMENT_SAMPLES) return null;
+  async extractEmbeddingFromSamples(samples, { minSamples = MIN_SEGMENT_SAMPLES } = {}) {
+    if (!samples || samples.length < minSamples) return null;
     const capped =
       samples.length > MAX_EMBEDDING_SAMPLES
         ? samples.subarray(samples.length - MAX_EMBEDDING_SAMPLES)
         : samples;
     return this._extractEmbeddingFromSamples(capped);
+  }
+
+  extractEmbeddingsBatch(
+    sampleArrays,
+    { minSamples = Math.round(SAMPLE_RATE * 0.5), timeoutMs = 120_000 } = {}
+  ) {
+    if (!Array.isArray(sampleArrays) || sampleArrays.length === 0) {
+      return Promise.resolve([]);
+    }
+    this._clearIdleTimer();
+    return this._enqueue(async () => {
+      try {
+        await this._ensureLoaded();
+        const validIndices = [];
+        const samplesBuffers = [];
+        for (let i = 0; i < sampleArrays.length; i += 1) {
+          const raw = sampleArrays[i];
+          if (!raw || raw.length < minSamples) continue;
+          const capped =
+            raw.length > MAX_EMBEDDING_SAMPLES
+              ? raw.subarray(raw.length - MAX_EMBEDDING_SAMPLES)
+              : raw;
+          validIndices.push(i);
+          samplesBuffers.push(
+            capped.buffer.slice(capped.byteOffset, capped.byteOffset + capped.byteLength)
+          );
+        }
+        const results = new Array(sampleArrays.length).fill(null);
+        if (samplesBuffers.length === 0) return results;
+
+        const { embeddingBuffers } = await onnxWorkerClient.request(
+          "speaker.extractBatch",
+          { samplesBuffers },
+          undefined,
+          { timeoutMs }
+        );
+        for (let i = 0; i < validIndices.length; i += 1) {
+          const buf = embeddingBuffers?.[i];
+          results[validIndices[i]] = buf ? new Float32Array(buf) : null;
+        }
+        return results;
+      } finally {
+        this._armIdleTimer();
+      }
+    });
   }
 
   // Subtracts intervals overlapped by any other speaker so cluster centroids are

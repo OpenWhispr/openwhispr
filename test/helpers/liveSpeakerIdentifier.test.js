@@ -45,6 +45,9 @@ function loadIdentifier(options = {}) {
         extractEmbeddingFromSamples: options.extractEmbeddingFromSamples || (async () => null),
       };
     }
+    if (options.onnxWorkerClient && request === "./onnxWorkerClient") {
+      return options.onnxWorkerClient;
+    }
     if (interceptsOrt && request === "onnxruntime-node") {
       return options.ort();
     }
@@ -56,8 +59,14 @@ function loadIdentifier(options = {}) {
   };
 
   try {
-    const { LiveSpeakerIdentifier } = require(identifierModulePath);
-    return { LiveSpeakerIdentifier, warnings, restore };
+    const mod = require(identifierModulePath);
+    return {
+      LiveSpeakerIdentifier: mod.LiveSpeakerIdentifier,
+      readInputMetadata: mod.readInputMetadata,
+      matchVadStateOutput: mod.matchVadStateOutput,
+      warnings,
+      restore,
+    };
   } finally {
     // The ort hook must outlive module load: the identifier requires
     // onnxruntime-node lazily, from inside the test body.
@@ -1216,6 +1225,459 @@ test("an enrolled overflow voice cannot train the weakly matching speaker it is 
   await speak(enrolledVoice);
   assert.deepEqual(identifier.getSpeakerEmbedding("speaker_0"), voiceA);
   assert.equal(identifier.getConfirmedSpeakerCount(), 2);
+});
+
+test("Silero VAD metadata helper supports ORT 1.27 Array inputMetadata and object maps", () => {
+  const { readInputMetadata, matchVadStateOutput } = loadIdentifier();
+  const arraySession = {
+    inputMetadata: [
+      { name: "input", shape: [1, 512] },
+      { name: "h", shape: [2, 1, 64] },
+      { name: "c", shape: [2, 1, 64] },
+    ],
+  };
+  assert.deepEqual(readInputMetadata(arraySession, "h"), { name: "h", shape: [2, 1, 64] });
+  assert.deepEqual(readInputMetadata(arraySession, "c"), { name: "c", shape: [2, 1, 64] });
+  assert.equal(readInputMetadata(arraySession, "missing"), null);
+
+  const mapSession = { inputMetadata: { state: { dimensions: [2, 1, 128] } } };
+  assert.deepEqual(readInputMetadata(mapSession, "state"), { dimensions: [2, 1, 128] });
+
+  assert.equal(matchVadStateOutput("h", ["output", "new_h", "new_c"]), "new_h");
+  assert.equal(matchVadStateOutput("c", ["output", "new_h", "new_c"]), "new_c");
+  assert.equal(matchVadStateOutput("state", ["output", "stateN"]), "stateN");
+  assert.equal(matchVadStateOutput("h", ["output", "h_out", "c_out"]), "h_out");
+});
+
+test("Silero VAD carries new_h and new_c LSTM state across frames with Array inputMetadata", async (t) => {
+  const seenH = [];
+  const seenC = [];
+  let frame = 0;
+
+  class FakeTensor {
+    constructor(type, data, dims) {
+      this.type = type;
+      this.data = data;
+      this.dims = dims;
+    }
+  }
+
+  const fakeSession = {
+    inputNames: ["input", "sr", "h", "c"],
+    outputNames: ["output", "new_h", "new_c"],
+    inputMetadata: [
+      { name: "input", shape: [1, 512] },
+      { name: "sr", shape: [1] },
+      { name: "h", shape: [2, 1, 4] },
+      { name: "c", shape: [2, 1, 4] },
+    ],
+    run: async (feeds) => {
+      seenH.push(feeds.h.data[0]);
+      seenC.push(feeds.c.data[0]);
+      frame += 1;
+      return {
+        output: { data: new Float32Array([0.9]) },
+        new_h: { data: new Float32Array(8).fill(frame * 10) },
+        new_c: { data: new Float32Array(8).fill(frame * 100) },
+      };
+    },
+  };
+
+  const { LiveSpeakerIdentifier, restore } = loadIdentifier({
+    ort: () => ({
+      Tensor: FakeTensor,
+      InferenceSession: { create: async () => fakeSession },
+    }),
+  });
+  t.after(restore);
+
+  const identifier = new LiveSpeakerIdentifier();
+  stubDownloadedModels(identifier);
+  await identifier.start(() => {}, {});
+
+  await identifier._getVadProbability(new Float32Array(512));
+  await identifier._getVadProbability(new Float32Array(512));
+  await identifier._getVadProbability(new Float32Array(512));
+
+  assert.deepEqual(seenH, [0, 10, 20], "new_h must carry into the next frame's h tensor");
+  assert.deepEqual(seenC, [0, 100, 200], "new_c must carry into the next frame's c tensor");
+});
+
+test("rolling pyannote segmentation separates 2 continuous speakers with 0ms silence and emits boundaries", async () => {
+  const NUM_FRAMES = 589;
+  const NUM_CLASSES = 7;
+  // Build synthetic logits for any 10s window based on absolute timeline:
+  // [0..4s) -> speaker 0 (amplitude +0.5), [4..10s) -> speaker 1 (amplitude -0.5).
+  function makeLogitsForWindow(samples) {
+    const logits = new Float32Array(NUM_FRAMES * NUM_CLASSES).fill(-5);
+    for (let f = 0; f < NUM_FRAMES; f++) {
+      const center = Math.min(samples.length - 1, Math.round((0.03097 + f * 0.016875) * 16000));
+      const val = samples[center];
+      const cls = val > 0.1 ? 1 : val < -0.1 ? 2 : 0;
+      logits[f * NUM_CLASSES + cls] = 5;
+    }
+    return logits;
+  }
+
+  const workerStub = {
+    generation: 1,
+    getActiveProvider: () => "cuda",
+    request: async (method, payload) => {
+      if (method === "segmentation.load" || method === "segmentation.unload") return { ok: true };
+      if (method === "segmentation.run") {
+        const samples = new Float32Array(payload.samplesBuffer);
+        const logits = makeLogitsForWindow(samples);
+        return { logitsBuffer: logits.buffer, numFrames: NUM_FRAMES };
+      }
+      return {};
+    },
+    releaseIfIdle: async () => {},
+  };
+
+  const { LiveSpeakerIdentifier } = loadIdentifier({
+    onnxWorkerClient: workerStub,
+    extractEmbeddingFromSamples: async (samples) => {
+      let sum = 0;
+      for (let i = 0; i < samples.length; i++) sum += samples[i];
+      return sum / samples.length >= 0 ? voiceA : voiceB;
+    },
+  });
+
+  const identifier = new LiveSpeakerIdentifier();
+  identifier.setDiarizationManager({
+    isVadModelDownloaded: () => true,
+    getVadModelPath: () => __filename,
+    isSegmentationModelDownloaded: () => true,
+    getSegmentationModelPath: () => __filename,
+  });
+  identifier.session = {};
+  identifier.running = true;
+  identifier.setSpeakerLimit({ maxSpeakers: 7, gated: true });
+  identifier._getVadProbability = async () => 0.95; // Continuous speech: 0 ms silence!
+
+  const identified = [];
+  const boundaries = [];
+  identifier.onSpeakerIdentified = (ev) => identified.push(ev);
+  identifier.onSpeakerBoundary = (ev) => boundaries.push(ev);
+
+  // Feed 9 seconds of 16 kHz audio: 0..4s speaker A (+0.5), 4..9s speaker B (-0.5)
+  const totalWindows = Math.ceil((16000 * 9) / 512);
+  let cursor = 0;
+  for (let i = 0; i < totalWindows; i++) {
+    const val = cursor < 16000 * 4 ? 0.5 : -0.5;
+    const win = new Float32Array(512).fill(val);
+    identifier.sampleCursor = cursor + 512;
+    await identifier._processWindow(win, cursor, cursor + 512);
+    cursor += 512;
+  }
+  await identifier.stop();
+
+  const speakerIds = new Set(identified.map((ev) => ev.speakerId));
+  assert.ok(speakerIds.has("speaker_0"), "first speaker must be identified");
+  assert.ok(
+    speakerIds.has("speaker_1"),
+    "second speaker must be promoted during continuous speech with 0ms silence"
+  );
+  assert.ok(
+    boundaries.some(
+      (b) => b.reason === "speaker_change" && b.boundarySec >= 3.5 && b.boundarySec <= 4.5
+    ),
+    "onSpeakerBoundary must fire near the 4s speaker transition"
+  );
+});
+
+test("rolling pyannote emits a silence boundary after ~450ms pause following speech", async () => {
+  const workerStub = {
+    generation: 1,
+    getActiveProvider: () => "cuda",
+    request: async () => ({ ok: true }),
+    releaseIfIdle: async () => {},
+  };
+  const { LiveSpeakerIdentifier } = loadIdentifier({ onnxWorkerClient: workerStub });
+  const identifier = new LiveSpeakerIdentifier();
+  identifier.setDiarizationManager({
+    isVadModelDownloaded: () => true,
+    getVadModelPath: () => __filename,
+    isSegmentationModelDownloaded: () => true,
+    getSegmentationModelPath: () => __filename,
+  });
+  identifier.session = {};
+  identifier.running = true;
+
+  let prob = 0.95;
+  identifier._getVadProbability = async () => prob;
+  const boundaries = [];
+  identifier.onSpeakerBoundary = (ev) => boundaries.push(ev);
+
+  let cursor = 0;
+  for (let i = 0; i < 10; i++) {
+    identifier.sampleCursor = cursor + 512;
+    await identifier._processWindow(new Float32Array(512), cursor, cursor + 512);
+    cursor += 512;
+  }
+  prob = 0.01;
+  for (let i = 0; i < 16; i++) {
+    identifier.sampleCursor = cursor + 512;
+    await identifier._processWindow(new Float32Array(512), cursor, cursor + 512);
+    cursor += 512;
+  }
+
+  assert.equal(
+    boundaries.filter((b) => b.reason === "silence").length,
+    1,
+    "a single silence boundary must fire after >= 14 silent windows following speech"
+  );
+});
+
+test("rolling pyannote promotes a similar second co-host instead of absorbing their candidate every step", async () => {
+  const NUM_FRAMES = 589;
+  const NUM_CLASSES = 7;
+  // Two similar male co-hosts with cosine ~0.52 (below PYANNOTE_AUTO_MATCH_THRESHOLD 0.58,
+  // but above legacy VAD AUTO_MATCH_THRESHOLD 0.45 that previously caused a candidate death loop).
+  const hostA = new Float32Array([1, 0, 0, 0]);
+  const hostB = new Float32Array([0.52, Math.sqrt(1 - 0.52 * 0.52), 0, 0]);
+
+  function makeLogitsForWindow(samples) {
+    const logits = new Float32Array(NUM_FRAMES * NUM_CLASSES).fill(-5);
+    for (let f = 0; f < NUM_FRAMES; f++) {
+      const center = Math.min(samples.length - 1, Math.round((0.03097 + f * 0.016875) * 16000));
+      const val = samples[center];
+      const cls = val > 0.1 ? 1 : val < -0.1 ? 2 : 0;
+      logits[f * NUM_CLASSES + cls] = 5;
+    }
+    return logits;
+  }
+
+  const workerStub = {
+    generation: 1,
+    getActiveProvider: () => "cuda",
+    request: async (method, payload) => {
+      if (method === "segmentation.load" || method === "segmentation.unload") return { ok: true };
+      if (method === "segmentation.run") {
+        const samples = new Float32Array(payload.samplesBuffer);
+        const logits = makeLogitsForWindow(samples);
+        return { logitsBuffer: logits.buffer, numFrames: NUM_FRAMES };
+      }
+      return {};
+    },
+    releaseIfIdle: async () => {},
+  };
+
+  const { LiveSpeakerIdentifier } = loadIdentifier({
+    onnxWorkerClient: workerStub,
+    extractEmbeddingFromSamples: async (samples) => {
+      let sum = 0;
+      for (let i = 0; i < samples.length; i++) sum += samples[i];
+      return sum / samples.length >= 0 ? hostA : hostB;
+    },
+  });
+
+  const identifier = new LiveSpeakerIdentifier();
+  identifier.setDiarizationManager({
+    isVadModelDownloaded: () => true,
+    getVadModelPath: () => __filename,
+    isSegmentationModelDownloaded: () => true,
+    getSegmentationModelPath: () => __filename,
+  });
+  identifier.session = {};
+  identifier.running = true;
+  identifier.setSpeakerLimit({ maxSpeakers: 6, gated: true });
+  identifier._getVadProbability = async () => 0.95;
+
+  const identified = [];
+  identifier.onSpeakerIdentified = (ev) => identified.push(ev);
+
+  // 0..3.5s host A, then 3.5..9.5s host B (overlapping in the rolling 10s window with host A)
+  const totalWindows = Math.ceil((16000 * 9.5) / 512);
+  let cursor = 0;
+  for (let i = 0; i < totalWindows; i++) {
+    const val = cursor < 16000 * 3.5 ? 0.5 : -0.5;
+    const win = new Float32Array(512).fill(val);
+    identifier.sampleCursor = cursor + 512;
+    await identifier._processWindow(win, cursor, cursor + 512);
+    cursor += 512;
+  }
+  await identifier.stop();
+
+  const speakerIds = new Set(identified.map((ev) => ev.speakerId));
+  assert.ok(speakerIds.has("speaker_0"), "host A must be speaker_0");
+  assert.ok(
+    speakerIds.has("speaker_1"),
+    "similar co-host B (cos 0.52) must promote to speaker_1 instead of being absorbed"
+  );
+});
+
+test("rolling pyannote maps high-similarity self-splits (>= 0.70) back to the active speaker without phantom candidates", async () => {
+  const NUM_FRAMES = 589;
+  const NUM_CLASSES = 7;
+  // Same person split by pyannote into two local slots with cosine 0.80 >= RECLUSTER_THRESHOLD (0.70)
+  const voiceMain = new Float32Array([1, 0, 0, 0]);
+  const voiceSplit = new Float32Array([0.8, 0.6, 0, 0]);
+
+  function makeLogitsForWindow(samples) {
+    const logits = new Float32Array(NUM_FRAMES * NUM_CLASSES).fill(-5);
+    for (let f = 0; f < NUM_FRAMES; f++) {
+      const center = Math.min(samples.length - 1, Math.round((0.03097 + f * 0.016875) * 16000));
+      const val = samples[center];
+      const cls = val > 0.1 ? 1 : val < -0.1 ? 2 : 0;
+      logits[f * NUM_CLASSES + cls] = 5;
+    }
+    return logits;
+  }
+
+  const workerStub = {
+    generation: 1,
+    getActiveProvider: () => "cuda",
+    request: async (method, payload) => {
+      if (method === "segmentation.load" || method === "segmentation.unload") return { ok: true };
+      if (method === "segmentation.run") {
+        const samples = new Float32Array(payload.samplesBuffer);
+        const logits = makeLogitsForWindow(samples);
+        return { logitsBuffer: logits.buffer, numFrames: NUM_FRAMES };
+      }
+      return {};
+    },
+    releaseIfIdle: async () => {},
+  };
+
+  const { LiveSpeakerIdentifier } = loadIdentifier({
+    onnxWorkerClient: workerStub,
+    extractEmbeddingFromSamples: async (samples) => {
+      let sum = 0;
+      for (let i = 0; i < samples.length; i++) sum += samples[i];
+      return sum / samples.length >= 0 ? voiceMain : voiceSplit;
+    },
+  });
+
+  const identifier = new LiveSpeakerIdentifier();
+  identifier.setDiarizationManager({
+    isVadModelDownloaded: () => true,
+    getVadModelPath: () => __filename,
+    isSegmentationModelDownloaded: () => true,
+    getSegmentationModelPath: () => __filename,
+  });
+  identifier.session = {};
+  identifier.running = true;
+  identifier.setSpeakerLimit({ maxSpeakers: 6, gated: true });
+  identifier._getVadProbability = async () => 0.95;
+
+  const identified = [];
+  identifier.onSpeakerIdentified = (ev) => identified.push(ev);
+
+  const totalWindows = Math.ceil((16000 * 9.5) / 512);
+  let cursor = 0;
+  for (let i = 0; i < totalWindows; i++) {
+    const val = cursor < 16000 * 3.5 ? 0.5 : -0.5;
+    const win = new Float32Array(512).fill(val);
+    identifier.sampleCursor = cursor + 512;
+    await identifier._processWindow(win, cursor, cursor + 512);
+    cursor += 512;
+  }
+  await identifier.stop();
+
+  const speakerIds = new Set(identified.map((ev) => ev.speakerId));
+  assert.deepEqual([...speakerIds], ["speaker_0"], "self-split at cos 0.80 must stay speaker_0");
+});
+
+test("live Pyannote tracks settled horizon, merges contiguous candidate backfill, and skips fake mid-sentence boundary on promotion", async () => {
+  const NUM_FRAMES = 589;
+  const NUM_CLASSES = 7;
+  const voiceA = new Float32Array([1, 0, 0, 0]);
+  const voiceB = new Float32Array([0, 1, 0, 0]);
+
+  function makeLogitsForWindow(samples) {
+    const logits = new Float32Array(NUM_FRAMES * NUM_CLASSES).fill(-5);
+    for (let f = 0; f < NUM_FRAMES; f++) {
+      const center = Math.min(samples.length - 1, Math.round((0.03097 + f * 0.016875) * 16000));
+      const val = samples[center];
+      const cls = val > 0.1 ? 1 : val < -0.1 ? 2 : 0;
+      logits[f * NUM_CLASSES + cls] = 5;
+    }
+    return logits;
+  }
+
+  const workerStub = {
+    generation: 1,
+    getActiveProvider: () => "cuda",
+    request: async (method, payload) => {
+      if (method === "segmentation.load" || method === "segmentation.unload") return { ok: true };
+      if (method === "segmentation.run") {
+        const samples = new Float32Array(payload.samplesBuffer);
+        const logits = makeLogitsForWindow(samples);
+        return { logitsBuffer: logits.buffer, numFrames: NUM_FRAMES };
+      }
+      return {};
+    },
+    releaseIfIdle: async () => {},
+  };
+
+  const { LiveSpeakerIdentifier } = loadIdentifier({
+    onnxWorkerClient: workerStub,
+    extractEmbeddingFromSamples: async (samples) => {
+      let sum = 0;
+      for (let i = 0; i < samples.length; i++) sum += samples[i];
+      return sum / samples.length >= 0 ? voiceA : voiceB;
+    },
+  });
+
+  const identifier = new LiveSpeakerIdentifier();
+  identifier.setDiarizationManager({
+    isVadModelDownloaded: () => true,
+    getVadModelPath: () => __filename,
+    isSegmentationModelDownloaded: () => true,
+    getSegmentationModelPath: () => __filename,
+  });
+  identifier.session = {};
+  identifier.running = true;
+  identifier.setSpeakerLimit({ maxSpeakers: 6, gated: true });
+  identifier._getVadProbability = async () => 0.95;
+
+  const identified = [];
+  const boundaries = [];
+  identifier.onSpeakerIdentified = (ev) => identified.push(ev);
+  identifier.onSpeakerBoundary = (ev) => boundaries.push(ev);
+
+  assert.equal(
+    identifier.getSettledTimeSec(),
+    null,
+    "settled horizon starts null before first step"
+  );
+
+  // Speaker A: 0..3.0s (+0.5), brief 0.2s pause 3.0..3.2s (0), Speaker B: 3.2..9.0s (-0.5)
+  const totalWindows = Math.ceil((16000 * 9.0) / 512);
+  let cursor = 0;
+  for (let i = 0; i < totalWindows; i++) {
+    const tSec = cursor / 16000;
+    const val = tSec < 3.0 ? 0.5 : tSec >= 3.2 ? -0.5 : 0;
+    const win = new Float32Array(512).fill(val);
+    identifier.sampleCursor = cursor + 512;
+    await identifier._processWindow(win, cursor, cursor + 512);
+    cursor += 512;
+  }
+  assert.ok(
+    identifier.getSettledTimeSec() >= 7.0,
+    `expected settled horizon >= 7.0s, got ${identifier.getSettledTimeSec()}`
+  );
+  await identifier.stop();
+
+  const speakerChanges = boundaries.filter((b) => b.reason === "speaker_change");
+  assert.equal(
+    speakerChanges.length,
+    1,
+    `expected exactly 1 speaker_change boundary (no fake split on candidate promotion), got ${JSON.stringify(speakerChanges)}`
+  );
+  assert.ok(
+    speakerChanges[0].boundarySec >= 2.95 && speakerChanges[0].boundarySec <= 3.25,
+    `expected boundary near pause midpoint [2.95, 3.25], got ${speakerChanges[0].boundarySec}`
+  );
+
+  const retroSpeaker1 = identified.filter((ev) => ev.speakerId === "speaker_1" && ev.retroactive);
+  assert.ok(
+    retroSpeaker1.length <= 1,
+    "contiguous candidate windows must merge into 1 retroactive backfill range"
+  );
+  const allSpeakerIds = new Set(identified.map((ev) => ev.speakerId));
+  assert.deepEqual([...allSpeakerIds].sort(), ["speaker_0", "speaker_1"]);
 });
 
 test("ad-hoc strictMatch profiles require 0.68 similarity and 0.06 margin", () => {

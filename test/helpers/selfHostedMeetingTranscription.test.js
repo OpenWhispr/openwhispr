@@ -542,6 +542,7 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
     win,
     ALLOWED_MEETING_PROVIDERS: new Set(["local", "self-hosted"]),
     LOCAL_MEETING_CHUNK_INTERVAL_MS: 5000,
+    ...require("../../src/helpers/meetingLocalChunk"),
     localBufferEntry,
     describeLocalChunk,
     pcm16ToWav,
@@ -573,6 +574,10 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
     let meetingLocalTimer = null;
     let meetingLocalWin = null;
     let meetingLocalBuffers = { mic: [], system: [] };
+    let meetingLocalChunkQueue = [];
+    let meetingLocalBufferAgeMs = { mic: 0, system: 0 };
+    let meetingLiveLastSpeakerId = null;
+    let meetingLiveSpeakerActive = false;
     let meetingLocalTranscript = "";
     let meetingLocalProvider = null;
     let meetingLocalModel = null;
