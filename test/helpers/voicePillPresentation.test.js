@@ -51,6 +51,14 @@ test("Live Transcript entrance beats land strictly after one another", async () 
   assert.ok(timeline.panelAtMs > timeline.prepareAtMs);
   assert.ok(timeline.contentAtMs > timeline.panelAtMs);
   assert.ok(timeline.streamAtMs > timeline.contentAtMs);
+  assert.ok(
+    timeline.contentAtMs <= 600,
+    `expected Live Transcript content reveal within 600ms, got ${timeline.contentAtMs}ms`
+  );
+  assert.ok(
+    timeline.streamAtMs <= 650,
+    `expected Live Transcript streaming start within 650ms, got ${timeline.streamAtMs}ms`
+  );
 });
 
 test("Live Transcript keeps an adaptive surface instead of entering at Agent height", async () => {

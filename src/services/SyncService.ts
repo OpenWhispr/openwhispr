@@ -1540,6 +1540,26 @@ export class SyncService {
         void this.syncSharedDictionaryNow();
       }
     });
+    window.electronAPI?.onSyncEvent?.(({ name, payload }) => {
+      if (name !== "local-write-sync" || !hasValidatedAuthContext()) return;
+      const record = payload as
+        { method?: unknown; entityType?: unknown; entityId?: unknown } | undefined;
+      const method = record?.method;
+      if (
+        method === "syncDictionaryNow" ||
+        method === "syncSnippetsNow" ||
+        method === "syncSkillsNow"
+      ) {
+        if (this.canSync()) void this[method]();
+      } else if (method === "requestSyncAllManual") {
+        this.requestSyncAll("manual");
+      } else if (
+        (record?.entityType === "note" || record?.entityType === "folder") &&
+        typeof record.entityId === "number"
+      ) {
+        this.debouncedPush(record.entityType, record.entityId);
+      }
+    });
     setInterval(() => this.requestSyncAll("interval"), AUTO_SYNC_INTERVAL_MS);
   }
 
@@ -1701,7 +1721,20 @@ export class SyncService {
   requestSyncAll(
     reason: "start" | "focus" | "interval" | "online" | "manual" | "team-push" | "retry"
   ): void {
-    if (!this.canSync() && !this.canSyncSharedNotes()) return;
+    if (!this.canSync() && !this.canSyncSharedNotes()) {
+      if (
+        reason === "manual" &&
+        !hasValidatedAuthContext() &&
+        typeof window !== "undefined" &&
+        typeof localStorage !== "undefined" &&
+        localStorage.getItem("isSignedIn") === "true"
+      ) {
+        void window.electronAPI
+          ?.emitSyncEvent?.("local-write-sync", { method: "requestSyncAllManual" })
+          ?.catch(() => {});
+      }
+      return;
+    }
     const waitForLock = reason === "manual" || reason === "retry";
     // An older client may have just stamped the global sync time without ever
     // probing team spaces. The upgrade's first probe must bypass that throttle;
@@ -1838,7 +1871,20 @@ export class SyncService {
       entityType === "note"
         ? this.canSyncSharedNotes()
         : entityType === "folder" && this.canSyncTeamSpaces();
-    if (!this.canSync() && !canPushWithoutBackup) return;
+    if (!this.canSync() && !canPushWithoutBackup) {
+      if (
+        (entityType === "note" || entityType === "folder") &&
+        !hasValidatedAuthContext() &&
+        typeof window !== "undefined" &&
+        typeof localStorage !== "undefined" &&
+        localStorage.getItem("isSignedIn") === "true"
+      ) {
+        void window.electronAPI
+          ?.emitSyncEvent?.("local-write-sync", { entityType, entityId })
+          ?.catch(() => {});
+      }
+      return;
+    }
     const key = `${entityType}:${entityId}`;
     const existing = this.pushTimers.get(key);
     if (existing) clearTimeout(existing);

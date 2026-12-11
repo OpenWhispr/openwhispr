@@ -24,6 +24,21 @@ describe('buildActionSystemPrompt', () => {
     expect(prompt).toContain('Never output "Unknown speaker" or any equivalent placeholder');
     expect(prompt).toContain('Do not infer ownership from the attendee list alone');
     expect(prompt).toContain('Do not list attendees just because they were provided.');
+    expect(prompt).not.toContain('This transcript has no speaker labels');
+  });
+
+  it('adds the unlabeled-transcript rule among the content rules, ahead of the instructions', () => {
+    const prompt = buildActionSystemPrompt({
+      actionPrompt: 'Transform this meeting into notes.',
+      inputKind: 'meeting-transcript',
+      isDefaultGenerateNotesAction: true,
+      hasSpeakerLabels: false,
+    });
+
+    expect(prompt).toMatch(
+      /action owner\.\n- This transcript has no speaker labels; [^\n]+\n- Use calendar participants/,
+    );
+    expect(prompt.endsWith('Instructions: Transform this meeting into notes.')).toBe(true);
   });
 });
 

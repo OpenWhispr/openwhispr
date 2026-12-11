@@ -8,8 +8,18 @@ const path = require("node:path");
 const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
 const originalLoad = Module._load;
 
+const mockSpeakerEmbeddings = {
+  isAvailable: () => false,
+  extractClusterCentroids: async () => new Map(),
+  cosineSimilarity: (a, b) => {
+    let dot = 0;
+    for (let i = 0; i < a.length; i += 1) dot += a[i] * b[i];
+    return dot;
+  },
+};
+
 // ipcHandlers and diarization.js reach for electron at load time; speaker
-// embeddings stay off so the diarized path needs no ONNX worker.
+// embeddings stay off by default so the diarized path needs no ONNX worker.
 Module._load = function loadWithMocks(request, parent, isMain) {
   if (request === "electron") {
     return {
@@ -41,11 +51,7 @@ Module._load = function loadWithMocks(request, parent, isMain) {
     };
   }
   if (parent?.filename === handlersModulePath && request === "./speakerEmbeddings") {
-    return {
-      isAvailable: () => false,
-      extractClusterCentroids: async () => new Map(),
-      cosineSimilarity: () => 0,
-    };
+    return mockSpeakerEmbeddings;
   }
   return originalLoad.call(this, request, parent, isMain);
 };
@@ -78,6 +84,9 @@ const runMainDiarization = (
     diarizedSource = "system",
     captureClock = null,
     diarizationSegments = [{ start: 0, end: 120, speaker: "speaker_00" }],
+    liveSpeakerState = null,
+    profileVoices = [],
+    reconcileLiveSpeakerState = null,
     onMerge = null,
   } = {}
 ) =>
@@ -108,7 +117,8 @@ const runMainDiarization = (
       // A count, as a note with attendees gives: these recordings have no
       // readable voices, and with no count that leaves one speaker.
       _resolveSpeakerCap: () => 2,
-      _reconcileLiveSpeakerState: () => new Map(),
+      _speakerProfileVoices: () => profileVoices,
+      _reconcileLiveSpeakerState: reconcileLiveSpeakerState ?? (() => new Map()),
     });
     const win = {
       isDestroyed: () => false,
@@ -121,7 +131,7 @@ const runMainDiarization = (
       START_MS,
       mainSegments,
       win,
-      null,
+      liveSpeakerState,
       null,
       1,
       diarizedSource,
@@ -436,4 +446,115 @@ test("the merge receives a ranged row's end in seconds", async () => {
   );
 
   assert.deepEqual([mergedRows[0].timestamp, mergedRows[0].endTimestamp], [0.2, 4.8]);
+});
+
+test("epoch sentenceTimings normalize to seconds for turn splitting and are stripped from payloads", async () => {
+  const text = "Alpha one two. Bravo one two. Delta one two. Gamma one two.";
+  const firstEnd = "Alpha one two.".length;
+  const row = {
+    source: "system",
+    text,
+    timestamp: START_MS,
+    endTimestamp: START_MS + 20_000,
+    sentenceTimings: [{ charEnd: firstEnd, atMs: START_MS + 15_000 }],
+  };
+
+  const payload = await runMainDiarization([row], {
+    diarizationSegments: [
+      { start: 0, end: 15, speaker: "speaker_00" },
+      { start: 15, end: 20, speaker: "speaker_01" },
+    ],
+  });
+
+  // With atMs normalized to 15 s, only sentence 1 lands on speaker_0 (proportional would take 3).
+  assert.deepEqual(
+    payload.segments.map((seg) => [seg.speaker, seg.text]),
+    [
+      ["speaker_0", "Alpha one two."],
+      ["speaker_1", "Bravo one two. Delta one two. Gamma one two."],
+    ]
+  );
+  for (const seg of payload.segments) {
+    assert.equal("sentenceTimings" in seg, false);
+  }
+
+  const skipped = await runMainDiarization([row], { outcome: "skipped" });
+  assert.equal("sentenceTimings" in skipped.segments[0], false);
+});
+
+test("split parts clear live names under offline voices so reconciliation and profile matching name each speaker", async (t) => {
+  const aliceVec = new Float32Array([1, 0]);
+  const bobVec = new Float32Array([0, 1]);
+  const origIsAvailable = mockSpeakerEmbeddings.isAvailable;
+  const origExtract = mockSpeakerEmbeddings.extractClusterCentroids;
+  mockSpeakerEmbeddings.isAvailable = () => true;
+  mockSpeakerEmbeddings.extractClusterCentroids = async () =>
+    new Map([
+      ["speaker_00", aliceVec],
+      ["speaker_01", bobVec],
+    ]);
+  t.after(() => {
+    mockSpeakerEmbeddings.isAvailable = origIsAvailable;
+    mockSpeakerEmbeddings.extractClusterCentroids = origExtract;
+  });
+
+  // 2 live speakers (Alice named live, Bob unnamed) + 2 offline voices => liveSpeakersSplit is false.
+  // A 20 s turn labeled live "Alice" has Alice for 8 s and Bob for 12 s (longer).
+  const text = "Alice speaks first here. Bob replies with a much longer explanation right after.";
+  const payload = await runMainDiarization(
+    [
+      {
+        source: "system",
+        text,
+        timestamp: START_MS,
+        endTimestamp: START_MS + 20_000,
+        speaker: "speaker_0",
+        speakerName: "Alice",
+        suggestedName: "Stale",
+        suggestedProfileId: 99,
+      },
+    ],
+    {
+      diarizationSegments: [
+        { start: 0, end: 8, speaker: "speaker_00" },
+        { start: 8, end: 20, speaker: "speaker_01" },
+      ],
+      liveSpeakerState: {
+        speaker_0: { displayName: "Alice", embedding: Array.from(aliceVec) },
+        speaker_1: { displayName: null, embedding: Array.from(bobVec) },
+      },
+      profileVoices: [{ profile: { id: 42, display_name: "Bob" }, voice: bobVec }],
+      reconcileLiveSpeakerState(liveState, embMap, segments) {
+        return IPCHandlers.prototype._reconcileLiveSpeakerState.call(
+          this,
+          liveState,
+          embMap,
+          segments
+        );
+      },
+    }
+  );
+
+  assert.deepEqual(
+    payload.segments.map((seg) => ({
+      speaker: seg.speaker,
+      speakerName: seg.speakerName,
+      suggestedName: seg.suggestedName,
+      suggestedProfileId: seg.suggestedProfileId,
+    })),
+    [
+      {
+        speaker: "speaker_0",
+        speakerName: "Alice",
+        suggestedName: null,
+        suggestedProfileId: null,
+      },
+      {
+        speaker: "speaker_1",
+        speakerName: "Bob",
+        suggestedName: null,
+        suggestedProfileId: null,
+      },
+    ]
+  );
 });

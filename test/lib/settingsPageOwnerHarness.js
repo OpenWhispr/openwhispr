@@ -59,7 +59,7 @@ const SPEECH_MOCKS = {
       },
       transcriptionMode: "local", localTranscriptionProvider: "whisper", whisperModel: "base",
       useLocalWhisper: true, showTranscriptionPreview: false,
-      selfHostedSttHeaders: { dictation: [], upload: [] },
+      selfHostedSttHeaders: { dictation: [], upload: [], meeting: [] },
       meetingTranscriptionMode: "local", meetingLocalTranscriptionProvider: "whisper", meetingWhisperModel: "base",
       meetingParakeetModel: "", meetingCohereModel: "",
       uploadTranscriptionMode: "local", uploadLocalTranscriptionProvider: "whisper", uploadWhisperModel: "base",
@@ -123,6 +123,7 @@ const SPEECH_MOCKS = {
     }
   `,
   "/ui/LinuxPttSetupInfo": `export default function Info(props) { globalThis.__settingsPageOwner.ptt = props; return null; }`,
+  "/ui/WaylandShortcutSetupInfo": `export default function WaylandInfo(props) { globalThis.__settingsPageOwner.waylandShortcut = props; return null; }`,
   "/ui/button": `import React from "react"; export function Button(props) { globalThis.__settingsPageOwner.buttons.push(props); return React.createElement("button", {onClick: props.onClick, disabled: props.disabled}, props.children); }`,
   "/ui/dialog": `export const ConfirmDialog = props => { if (props.title === "settingsPage.account.deleteAccount.title") {globalThis.__settingsPageOwner.deleteDialog = props; return props.open ? props.children : null;} return null; }; export const AlertDialog = ConfirmDialog; export const Dialog = ConfirmDialog; export const DialogContent = ConfirmDialog; export const DialogHeader = ConfirmDialog; export const DialogTitle = ConfirmDialog; export const DialogDescription = ConfirmDialog; export const DialogFooter = ConfirmDialog;`,
   "/ui/popover": `export const Popover = ({children}) => children; export const PopoverTrigger = Popover; export const PopoverContent = () => null;`,

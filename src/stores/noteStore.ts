@@ -432,11 +432,31 @@ function ensureIpcListeners() {
       if (note) {
         addNote(note);
         loadFolders();
+        const spaceKind = useNoteStore.getState().spaces.find((s) => s.id === note.space_id)?.kind;
+        if (syncService.canSync() || spaceKind === "team") {
+          syncService.debouncedPush("note", note.id);
+        }
       }
     });
     if (typeof dispose === "function") {
       disposers.push(dispose);
     }
+  }
+
+  for (const subscribe of [
+    window.electronAPI.onFolderCreated,
+    window.electronAPI.onFolderRenamed,
+  ]) {
+    if (!subscribe) continue;
+    const dispose = subscribe((folder) => {
+      if (!folder) return;
+      void loadFolders();
+      const spaceKind = useNoteStore.getState().spaces.find((s) => s.id === folder.space_id)?.kind;
+      if (syncService.canSync() || spaceKind === "team") {
+        syncService.debouncedPush("folder", folder.id);
+      }
+    });
+    if (typeof dispose === "function") disposers.push(dispose);
   }
 
   if (window.electronAPI.onNoteUpdated) {

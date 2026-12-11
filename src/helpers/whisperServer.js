@@ -28,6 +28,7 @@ const { getSafeTempDir } = require("./safeTempDir");
 const { convertToWav, isPcm16Mono16kWav } = require("./ffmpegUtils");
 const { createAbortError } = require("./abortError");
 const sidecarPidFile = require("./sidecarPidFile");
+const { lowerWindowsInferencePriority } = require("./windowsInferencePriority");
 const { BIN_SUBDIR: CUDA_BIN_SUBDIR } = require("./whisperCudaManager");
 const { BIN_SUBDIR: VULKAN_BIN_SUBDIR } = require("./whisperVulkanManager");
 const { sanitizeWhisperVadConfig, DEFAULT_WHISPER_VAD_CONFIG } = require("./whisperVadConfig");
@@ -763,6 +764,7 @@ class WhisperServerManager extends EventEmitter {
         cwd: serverBinaryDir,
         detached: process.platform !== "win32",
       });
+      lowerWindowsInferencePriority(this.process?.pid);
     } catch (error) {
       launchError = error;
       this.process = null;

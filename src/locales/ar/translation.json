@@ -273,6 +273,7 @@
     "descriptions": {
       "cohere": {
         "cohere_transcribe_2_0_nano": "التعرف الصوتي السريع والمدمج متعدد اللغات مع الكشف التلقائي عن اللغة (14 لغة، 450M)",
+        "cohere_transcribe_2_0": "التعرف الصوتي عالي الدقة متعدد اللغات مع الكشف التلقائي عن اللغة والتبديل بين اللغات (14 لغة، 2B)",
         "cohere_transcribe_03_2026": "أدق نموذج محلي للتعرف على الكلام (متوسط معدل خطأ الكلمة 5.42%، 14 لغة). بدون اكتشاف تلقائي للغة"
       },
       "parakeet": {
@@ -299,19 +300,22 @@
         "turbo_q5": "Turbo بثلث حجم التنزيل"
       },
       "transcription": {
-        "openai_gpt_transcribe": "الأحدث والأكثر دقة في التفريغ",
-        "openai_gpt_4o_mini_transcribe": "تفريغ سريع ودقيق",
-        "openai_gpt_4o_transcribe": "التفريغ الأكثر دقة",
-        "openai_whisper_1": "نموذج Whisper الأصلي",
+        "openai_gpt_transcribe": "أحدث نموذج لنسخ الصوت المسجّل",
+        "openai_gpt_live_transcribe": "أحدث نموذج للنسخ المباشر",
+        "openai_gpt_4o_mini_transcribe": "نموذج قديم للنسخ المباشر",
+        "openai_gpt_4o_transcribe": "نموذج قديم للنسخ المباشر",
+        "openai_whisper_1": "نموذج نسخ قديم",
         "groq_whisper_large_v3": "تعرف على الكلام بدقة عالية",
         "groq_whisper_large_v3_turbo": "أسرع من الوقت الفعلي بـ216 ضعفًا",
         "sarvam_v4": "22 لغة هندية والإنجليزية العالمية وتلميحات القاموس",
         "sarvam_v3": "22 لغة هندية والإنجليزية الهندية",
         "mistral_voxtral_mini_latest": "تفريغ سريع متعدد اللغات",
+        "gemini_transcribe_1": "أدق نموذج لتحويل الكلام إلى نص من Google بـ 88 لغة",
+        "gemini_transcribe_live_1": "تحويل الكلام إلى نص بالبث الفوري منخفض الكمون بـ 88 لغة",
         "gemini_3_5_transcribe": "تحويل الكلام إلى نص من Google Gemini",
         "elevenlabs_scribe_v3": "أدق تفريغ متعدد اللغات",
         "elevenlabs_scribe_v2": "تفريغ دقيق متعدد اللغات",
-        "elevenlabs_scribe_v3_live": "تفريغ مباشر لتسجيل الملاحظات",
+        "elevenlabs_scribe_v3_live": "تفريغ متعدد اللغات في الوقت الفعلي",
         "cohere_transcribe_2_0": "نسخ صوتي متعدد اللغات عالي الدقة (14 لغة، اكتشاف تلقائي)",
         "cohere_transcribe_2_0_nano": "نسخ صوتي متعدد اللغات سريع وخفيف (14 لغة، اكتشاف تلقائي)",
         "gemini_3_5_transcribe_live": "تحويل الكلام إلى نص بالبث في الوقت الفعلي",
@@ -324,8 +328,8 @@
         "assemblyai_dictation": "التفريغ والتنظيف في طلب واحد، 32 لغة",
         "assemblyai_universal_3_5_pro": "أعلى دقة في الوقت الفعلي، 18 لغة",
         "assemblyai_universal_3_6_pro": "أعلى دقة في الوقت الفعلي، 32 لغة",
-        "mistral_voxtral_mini_transcribe_3_0": "تفريغ سريع بأكثر من 50 لغة (معاينة)",
-        "mistral_voxtral_small_transcribe_3_0": "Voxtral الأكثر دقة، أكثر من 50 لغة (معاينة)",
+        "mistral_voxtral_mini_transcribe_3_0": "تفريغ سريع بأكثر من 50 لغة",
+        "mistral_voxtral_small_transcribe_3_0": "أدق نموذج Voxtral، بأكثر من 50 لغة",
         "openrouter_mistralai_voxtral_mini_transcribe_3_0": "تفريغ سريع ودقيق متعدد اللغات من Mistral",
         "openrouter_nvidia_nemotron_3_5_transcribe": "تفريغ منخفض التكلفة من NVIDIA بـ 40 لغة",
         "openrouter_deepgram_nova_3": "تفريغ سريع متعدد اللغات من Deepgram",
@@ -336,7 +340,17 @@
         "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "أقل تفريغ متعدد اللغات تكلفةً من NVIDIA",
         "zoom_scribe_multilingual": "نسخ فوري وللملفات بـ 10 لغات، مع الكشف التلقائي عن اللغة",
         "zoom_scribe_single_language": "نسخ فوري ونسخ الملفات بلغة محددة",
-        "zoom_scribe_en_pro": "أعلى دقة للغة الإنجليزية. يتطلب إمكانية الوصول إلى نماذج Zoom Scribe المميزة."
+        "zoom_scribe_en_pro": "أعلى دقة للغة الإنجليزية. يتطلب إمكانية الوصول إلى نماذج Zoom Scribe المميزة.",
+        "deepgram_nova_3_medical": "تفريغ سريري وطبي في الوقت الفعلي",
+        "assemblyai_stt_3_7_realtime": "أحدث تحويل صوت إلى نص فوري عالي الدقة، 32 لغة",
+        "assemblyai_stt_3_7_realtime_agent": "اكتشاف الأدوار بزمن استجابة منخفض للإملاء والوكلاء الصوتيين، 32 لغة",
+        "openrouter_openai_gpt_transcribe": "تفريغ دقيق متعدد اللغات من OpenAI",
+        "openrouter_google_gemini_3_5_transcribe": "تحويل الكلام إلى نص Gemini من Google",
+        "openrouter_cohere_transcribe_2": "تفريغ عالي الدقة متعدد اللغات من Cohere",
+        "openrouter_cohere_transcribe_2_nano": "تفريغ سريع وخفيف متعدد اللغات من Cohere",
+        "openrouter_microsoft_mai_transcribe_2_5": "تفريغ عالي الدقة متعدد اللغات من Microsoft",
+        "openrouter_x_ai_grok_stt_2_0": "تعرف سريع ودقيق على الكلام من xAI",
+        "openrouter_qwen_audio_3_1_asr_flash": "تعرف سريع متعدد اللغات على الكلام من Qwen"
       },
       "cloud": {
         "openai_gpt_5_2": "نموذج استنتاج قوي",
@@ -344,7 +358,7 @@
         "openai_gpt_5_nano": "فائق السرعة، زمن انتقال منخفض",
         "openai_gpt_4_1": "أساس قوي، سياق 1 مليون",
         "openai_gpt_4_1_mini": "نموذج GPT-4.1 أصغر",
-        "anthropic_claude_fable_5_1": "نموذج Anthropic الأكثر قدرة، فئة Mythos",
+        "anthropic_claude_fable_5_1": "نموذج رائد من فئة Mythos، بسياق 1M",
         "anthropic_claude_fable_5": "الرائد السابق من فئة Mythos",
         "anthropic_claude_opus_5_5": "أحدث نموذج Opus للاستنتاج المعقد، سياق 1 مليون",
         "anthropic_claude_sonnet_5_5": "أحدث Sonnet: سريع وقادر للعمل اليومي، سياق 1 مليون",
@@ -364,7 +378,7 @@
         "groq_openai_gpt_oss_120b": "نموذج OpenAI مفتوح المصدر الرائد، 500 رمز/ثانية",
         "groq_qwen_qwen3_8_27b": "نموذج Qwen سريع، 450 رمز/ثانية، سياق 131K",
         "groq_openai_gpt_oss_20b": "نموذج سريع مفتوح المصدر، 1000 رمز/ثانية",
-        "openai_gpt_6_astra": "نموذج OpenAI الأكثر قدرة للبرمجة والبحث",
+        "openai_gpt_6_astra": "رائد Astra السابق للبرمجة واستخدام الحاسوب والبحث، بسياق 1M",
         "openai_gpt_5_6_sol": "GPT-5.6 الرائد للبرمجة والبحوث المعقدة",
         "openai_gpt_5_6_terra": "GPT-5.6 متوازن للعمل اليومي",
         "openai_gpt_5_6_luna": "GPT-5.6 الأسرع والأقل تكلفة",
@@ -388,11 +402,18 @@
         "gemini_gemini_3_8_flash": "نموذج Flash الأكثر قدرة",
         "gemini_gemini_4_argon": "نموذج الاستنتاج الرائد من Google",
         "tinfoil_kimi_k3": "نموذج Moonshot الرائد الخاص مع استنتاج أصلي ورؤية، سياق 256K",
-        "tinfoil_kimi_k3_1_pro": "نموذج Moonshot الرائد الخاص للبرمجة طويلة المدى والعمل الوكيلي، سياق 256K",
-        "tinfoil_deepseek_v4_1_flash": "نموذج DeepSeek خاص وسريع مع استنتاج اختياري، سياق 1M"
+        "tinfoil_kimi_k3_1_pro": "نموذج Moonshot الخاص الرائد للبرمجة طويلة الأمد والوكلاء، بسياق 1M",
+        "tinfoil_deepseek_v4_1_flash": "نموذج DeepSeek خاص وسريع مع استنتاج اختياري، سياق 1M",
+        "openai_gpt_6_2_astra": "أقوى نموذج من OpenAI للبرمجة واستخدام الحاسوب والبحث، بسياق 1M",
+        "openai_gpt_6_2_sol": "قدرات تقارب Astra للمحادثة والوكلاء بتكلفة أقل، بسياق 1M",
+        "openai_gpt_6_1_terra": "توازن بين القدرة والسرعة والتكلفة في GPT-6.1، بسياق 1M",
+        "anthropic_claude_fable_5_2": "أقوى نموذج من Anthropic من فئة Mythos، بسياق 1M",
+        "gemini_gemini_4_carbon": "نموذج الاستدلال الرائد من Google، بسياق 1M",
+        "gemini_gemini_4_neon": "نموذج Gemini 4 الرائد للبرمجة والاستدلال المعقد، بسياق 1M",
+        "gemini_gemini_4_hydrogen": "نموذج Gemini 4 سريع وفعّال للبرمجة والوكلاء اليوميين، بسياق 1M"
       },
       "enterprise": {
-        "bedrock_claude_fable_5": "نموذج Claude الأكثر قدرة. الأفضل لأصعب مهام المساعد.",
+        "bedrock_claude_fable_5": "نموذج Claude السابق من فئة Mythos لمهام المساعد المعقدة.",
         "bedrock_claude_haiku_4_5": "إصدار Haiku السابق. سريع ورخيص لتنظيف النص.",
         "bedrock_claude_sonnet_5": "إصدار Sonnet السابق. سريع وقادر لمهام المساعد.",
         "bedrock_claude_opus_4_8": "أقصى درجات الذكاء. الأفضل لمهام المساعد المعقدة.",
@@ -404,7 +425,13 @@
         "bedrock_claude_opus_5_5": "أقصى درجات الذكاء. الأفضل لمهام المساعد المعقدة.",
         "vertex_gemini_3_8_flash": "نموذج Flash الأكثر قدرة عبر Vertex",
         "vertex_gemini_3_5_flash_lite": "النموذج الأسرع والأقل تكلفة عبر Vertex",
-        "vertex_gemini_4_argon": "نموذج الاستنتاج الرائد من Google عبر Vertex"
+        "vertex_gemini_4_argon": "نموذج الاستنتاج الرائد من Google عبر Vertex",
+        "bedrock_claude_fable_5_2": "أقوى نموذج Claude من فئة Mythos. الأفضل لأصعب مهام المساعد.",
+        "bedrock_claude_fable_5_1": "نموذج Claude الرائد من فئة Mythos لمهام المساعد المعقدة.",
+        "vertex_gemini_3_6_flash": "نموذج Flash سريع وعالي القدرة عبر Vertex",
+        "vertex_gemini_4_carbon": "نموذج الاستدلال الرائد من Google عبر Vertex",
+        "vertex_gemini_4_neon": "نموذج Gemini 4 الرائد للبرمجة والاستدلال المعقد عبر Vertex",
+        "vertex_gemini_4_hydrogen": "نموذج Gemini 4 سريع وفعّال للبرمجة والوكلاء عبر Vertex"
       },
       "local": {
         "qwen_qwen3_5_9b_q4_k_m": "نموذج هجين قوي",
@@ -842,6 +869,51 @@
         "label": "سحابي (Cloud)",
         "description": "المزامنة عبر الأجهزة باستخدام مفتاح API الخاص بك.",
         "proRequired": "قم بالترقية إلى خطة مدفوعة لاستخدام CLI في الوضع السحابي."
+      },
+      "pathStatus": {
+        "found": "ضمن PATH",
+        "notFound": "غير موجود في PATH",
+        "refresh": "تحديث حالة CLI والمهارة"
+      },
+      "nodeRequirement": "يتطلب Node.js 20 أو أحدث. إذا لم يتم العثور على openwhispr بعد التثبيت، فأضف مجلد bin العام لـ npm إلى PATH.",
+      "agentSkill": {
+        "label": "مهارة الوكيل",
+        "skillToggleLabel": "اختر المهارة للتثبيت",
+        "skills": {
+          "cli": "مهارة CLI",
+          "api": "مهارة API"
+        },
+        "cliDescription": "ثبّت مهارة OpenWhispr CLI حتى يعرف وكيل البرمجة كيفية قراءة ملاحظاتك وإدارتها محليًا أو في السحابة.",
+        "apiDescription": "ثبّت مهارة OpenWhispr API للوكلاء الذين يستدعون واجهة HTTP REST API أو خادم MCP البعيد مباشرةً.",
+        "status": {
+          "installed": "مثبّتة",
+          "updateAvailable": "يتوفر تحديث",
+          "notInstalled": "غير مثبّتة",
+          "symlink": "مُدارة عبر رابط رمزي",
+          "invalid": "مسار غير مدعوم"
+        },
+        "install": "تثبيت",
+        "update": "تحديث",
+        "remove": "إزالة",
+        "installAria": "تثبيت المهارة لـ {{agent}}",
+        "updateAria": "تحديث المهارة لـ {{agent}}",
+        "removeAria": "إزالة المهارة من {{agent}}",
+        "loadError": "تعذّر التحقق من حالة مهارات الوكيل.",
+        "retry": "إعادة المحاولة",
+        "installedToast": "تم تثبيت المهارة لـ {{agent}}",
+        "updatedToast": "تم تحديث المهارة لـ {{agent}}",
+        "removedToast": "تمت إزالة المهارة من {{agent}}",
+        "overwriteTitle": "استبدال المهارة الحالية لـ {{agent}}؟",
+        "overwriteDescription": "تم العثور على ملف SKILL.md حالي في {{path}} يختلف عن النسخة المضمّنة. هل تريد استبداله؟",
+        "overwriteConfirm": "استبدال",
+        "errors": {
+          "permission": "تعذّرت الكتابة إلى مجلد مهارات الوكيل (تم رفض الإذن).",
+          "noSpace": "تعذّر تثبيت المهارة لأن القرص ممتلئ.",
+          "symlink": "تم رفض تعديل ملف أو مجلد مهارة عبارة عن رابط رمزي.",
+          "invalidTarget": "تعذّر تعديل المهارة لأن المسار يحتوي على عنصر ليس ملفًا.",
+          "unavailable": "ملف المهارة المضمّن غير متوفر في هذا الإصدار.",
+          "unknown": "تعذّر إكمال التغيير على مهارة الوكيل. حاول مرة أخرى."
+        }
       }
     },
     "plan": {
@@ -2322,8 +2394,8 @@
       "slashHint": "اكتب / لإدراج متغير",
       "previewLabel": "معاينة مباشرة",
       "variablesCount_zero": "{{count}} متغير",
-      "variablesCount_one": "{{count}} متغير",
-      "variablesCount_two": "{{count}} متغيران",
+      "variablesCount_one": "متغير واحد ({{count}})",
+      "variablesCount_two": "متغيران ({{count}})",
       "variablesCount_few": "{{count}} متغيرات",
       "variablesCount_many": "{{count}} متغيرًا",
       "variablesCount_other": "{{count}} متغير",
@@ -3006,7 +3078,32 @@
       "salesforce_update_fieldsName": "تحديثات حقول Salesforce",
       "salesforce_update_fieldsStatus": "جارٍ إعداد تحديثات حقول Salesforce…",
       "salesforce_present_briefingName": "نتائج الملخص",
-      "salesforce_present_briefingStatus": "جارٍ اختيار أدلة الملخص…"
+      "salesforce_present_briefingStatus": "جارٍ اختيار أدلة الملخص…",
+      "list_notesName": "عرض الملاحظات",
+      "list_notesStatus": "جارٍ عرض الملاحظات...",
+      "delete_noteName": "حذف الملاحظة",
+      "delete_noteStatus": "جارٍ حذف الملاحظة...",
+      "list_foldersStatus": "جارٍ قراءة المجلدات...",
+      "create_folderName": "إنشاء مجلد",
+      "create_folderStatus": "جارٍ إنشاء المجلد...",
+      "update_folderName": "تحديث المجلد",
+      "update_folderStatus": "جارٍ تحديث المجلد...",
+      "delete_folderName": "حذف المجلد",
+      "delete_folderStatus": "جارٍ حذف المجلد...",
+      "list_dictionaryName": "عرض القاموس",
+      "list_dictionaryStatus": "جارٍ قراءة القاموس...",
+      "list_snippetsName": "عرض المقتطفات",
+      "list_snippetsStatus": "جارٍ قراءة المقتطفات...",
+      "list_skillsName": "عرض المهارات",
+      "list_skillsStatus": "جارٍ عرض المهارات…",
+      "inspect_skillName": "فحص المهارة",
+      "inspect_skillStatus": "جارٍ قراءة ملفات المهارة…",
+      "toggle_skillName": "تفعيل أو تعطيل المهارة",
+      "toggle_skillStatus": "جارٍ تحديث المهارة…",
+      "delete_skillName": "حذف المهارة",
+      "delete_skillStatus": "جارٍ حذف المهارة…",
+      "manageFolderName": "إدارة المجلد",
+      "manageFolderStatus": "جارٍ تحديث المجلدات"
     },
     "turn": {
       "reasoning": "الاستدلال",
@@ -3119,6 +3216,91 @@
       "folderCreated": "تم إنشاء المجلد «{{folder}}».",
       "failed": "تعذّر حفظ الملاحظة.",
       "notSaved": "لم يتم حفظ أي شيء."
+    },
+    "confirmation": {
+      "deleteRequiresChat": "يتطلب الحذف تأكيد المستخدم في محادثة نشطة",
+      "actionRequiresChat": "يتطلب التأكيد محادثة نشطة",
+      "deletionCancelled": "تم إلغاء الحذف",
+      "actionCancelled": "تم إلغاء الإجراء",
+      "untitledNote": "ملاحظة بدون عنوان #{{id}}",
+      "titlesAndMore": "{{titles}} و{{more}} أخرى",
+      "deleteNoteSinglePrompt": "هل تريد حذف \"{{title}}\" نهائياً؟",
+      "deleteNoteSingleSharedPrompt": "هل تريد حذف \"{{title}}\" نهائياً (مشتركة/مساحة الفريق — سيؤدي ذلك إلى إزالة صلاحية وصول الآخرين أيضاً)؟",
+      "deleteNoteSingleConfirm": "حذف الملاحظة",
+      "deleteNotesBatchPrompt_zero": "هل تريد حذف الملاحظات نهائياً ({{count}}: {{titles}})؟",
+      "deleteNotesBatchPrompt_one": "هل تريد حذف ملاحظة واحدة نهائياً ({{count}}: {{titles}})؟",
+      "deleteNotesBatchPrompt_two": "هل تريد حذف ملاحظتين نهائياً ({{count}}: {{titles}})؟",
+      "deleteNotesBatchPrompt_few": "هل تريد حذف {{count}} ملاحظات نهائياً ({{titles}})؟",
+      "deleteNotesBatchPrompt_many": "هل تريد حذف {{count}} ملاحظة نهائياً ({{titles}})؟",
+      "deleteNotesBatchPrompt_other": "هل تريد حذف {{count}} ملاحظة نهائياً ({{titles}})؟",
+      "deleteNotesBatchAllSharedPrompt_zero": "هل تريد حذف الملاحظات نهائياً ({{count}}: {{titles}}) (مشتركة/مساحة الفريق — يزيل وصول الآخرين أيضاً)؟",
+      "deleteNotesBatchAllSharedPrompt_one": "هل تريد حذف ملاحظة واحدة نهائياً ({{count}}: {{titles}}) (مشتركة/مساحة الفريق — يزيل وصول الآخرين أيضاً)؟",
+      "deleteNotesBatchAllSharedPrompt_two": "هل تريد حذف ملاحظتين نهائياً ({{count}}: {{titles}}) (مشتركة/مساحة الفريق — يزيل وصول الآخرين أيضاً)؟",
+      "deleteNotesBatchAllSharedPrompt_few": "هل تريد حذف {{count}} ملاحظات نهائياً ({{titles}}) (مشتركة/مساحة الفريق — يزيل وصول الآخرين أيضاً)؟",
+      "deleteNotesBatchAllSharedPrompt_many": "هل تريد حذف {{count}} ملاحظة نهائياً ({{titles}}) (مشتركة/مساحة الفريق — يزيل وصول الآخرين أيضاً)؟",
+      "deleteNotesBatchAllSharedPrompt_other": "هل تريد حذف {{count}} ملاحظة نهائياً ({{titles}}) (مشتركة/مساحة الفريق — يزيل وصول الآخرين أيضاً)؟",
+      "deleteNotesBatchSomeSharedPrompt_zero": "هل تريد حذف الملاحظات نهائياً ({{count}}: {{titles}}) (منها {{sharedCount}} مشتركة/مساحة الفريق)؟",
+      "deleteNotesBatchSomeSharedPrompt_one": "هل تريد حذف ملاحظة واحدة نهائياً ({{count}}: {{titles}}) (منها {{sharedCount}} مشتركة/مساحة الفريق)؟",
+      "deleteNotesBatchSomeSharedPrompt_two": "هل تريد حذف ملاحظتين نهائياً ({{count}}: {{titles}}) (منها {{sharedCount}} مشتركة/مساحة الفريق)؟",
+      "deleteNotesBatchSomeSharedPrompt_few": "هل تريد حذف {{count}} ملاحظات نهائياً ({{titles}}) (منها {{sharedCount}} مشتركة/مساحة الفريق)؟",
+      "deleteNotesBatchSomeSharedPrompt_many": "هل تريد حذف {{count}} ملاحظة نهائياً ({{titles}}) (منها {{sharedCount}} مشتركة/مساحة الفريق)؟",
+      "deleteNotesBatchSomeSharedPrompt_other": "هل تريد حذف {{count}} ملاحظة نهائياً ({{titles}}) (منها {{sharedCount}} مشتركة/مساحة الفريق)؟",
+      "deleteNotesBatchConfirm_zero": "حذف الملاحظات ({{count}})",
+      "deleteNotesBatchConfirm_one": "حذف ملاحظة واحدة ({{count}})",
+      "deleteNotesBatchConfirm_two": "حذف ملاحظتين ({{count}})",
+      "deleteNotesBatchConfirm_few": "حذف {{count}} ملاحظات",
+      "deleteNotesBatchConfirm_many": "حذف {{count}} ملاحظة",
+      "deleteNotesBatchConfirm_other": "حذف {{count}} ملاحظة",
+      "deleteSkillPrompt": "هل تريد حذف المهارة \"{{displayName}}\" ({{name}}) وجميع ملفاتها نهائياً؟",
+      "deleteSkillConfirm": "حذف \"{{displayName}}\"",
+      "createFolderTeamspacePrompt": "هل تريد إنشاء المجلد \"{{folder}}\" في مساحة الفريق \"{{space}}\" (مرئي لأعضاء الفريق)؟",
+      "createFolderConfirm": "إنشاء المجلد",
+      "folderChangeRename": "إعادة التسمية إلى \"{{name}}\"",
+      "folderChangeNest": "وضع داخل \"{{parent}}\"",
+      "folderChangeUnparent": "نقل إلى المستوى الأعلى",
+      "folderChangeMoveSpace": "نقل إلى \"{{space}}\"",
+      "updateFolderTeamspacePrompt": "هل تريد تحديث المجلد \"{{folder}}\" ({{changes}})؟ سيرى أعضاء مساحة الفريق هذا التغيير.",
+      "updateFolderConfirm": "تحديث المجلد",
+      "folderTargetSimple": "المجلد \"{{folder}}\"",
+      "folderTargetTeam": "المجلد \"{{folder}}\" في مساحة الفريق \"{{space}}\"",
+      "folderTargetSubfolders_zero": "المجلد \"{{folder}}\" والمجلدات الفرعية ({{count}})",
+      "folderTargetSubfolders_one": "المجلد \"{{folder}}\" ومجلد فرعي واحد ({{count}})",
+      "folderTargetSubfolders_two": "المجلد \"{{folder}}\" ومجلدين فرعيين ({{count}})",
+      "folderTargetSubfolders_few": "المجلد \"{{folder}}\" و{{count}} مجلدات فرعية",
+      "folderTargetSubfolders_many": "المجلد \"{{folder}}\" و{{count}} مجلداً فرعياً",
+      "folderTargetSubfolders_other": "المجلد \"{{folder}}\" و{{count}} مجلد فرعي",
+      "folderTargetSubfoldersTeam_zero": "المجلد \"{{folder}}\" والمجلدات الفرعية ({{count}}) في مساحة الفريق \"{{space}}\"",
+      "folderTargetSubfoldersTeam_one": "المجلد \"{{folder}}\" ومجلد فرعي واحد ({{count}}) في مساحة الفريق \"{{space}}\"",
+      "folderTargetSubfoldersTeam_two": "المجلد \"{{folder}}\" ومجلدين فرعيين ({{count}}) في مساحة الفريق \"{{space}}\"",
+      "folderTargetSubfoldersTeam_few": "المجلد \"{{folder}}\" و{{count}} مجلدات فرعية في مساحة الفريق \"{{space}}\"",
+      "folderTargetSubfoldersTeam_many": "المجلد \"{{folder}}\" و{{count}} مجلداً فرعياً في مساحة الفريق \"{{space}}\"",
+      "folderTargetSubfoldersTeam_other": "المجلد \"{{folder}}\" و{{count}} مجلد فرعي في مساحة الفريق \"{{space}}\"",
+      "deleteFolderEmptyPrompt": "هل تريد حذف {{target}} (فارغ)؟",
+      "deleteFolderAndNotesPrompt_zero": "هل تريد حذف {{target}} وحذف الملاحظات بداخله نهائياً ({{count}})؟",
+      "deleteFolderAndNotesPrompt_one": "هل تريد حذف {{target}} وحذف ملاحظة واحدة بداخله نهائياً ({{count}})؟",
+      "deleteFolderAndNotesPrompt_two": "هل تريد حذف {{target}} وحذف ملاحظتين بداخله نهائياً ({{count}})؟",
+      "deleteFolderAndNotesPrompt_few": "هل تريد حذف {{target}} وحذف {{count}} ملاحظات بداخله نهائياً؟",
+      "deleteFolderAndNotesPrompt_many": "هل تريد حذف {{target}} وحذف {{count}} ملاحظة بداخله نهائياً؟",
+      "deleteFolderAndNotesPrompt_other": "هل تريد حذف {{target}} وحذف {{count}} ملاحظة بداخله نهائياً؟",
+      "deleteFolderMoveNotesPrompt_zero": "هل تريد حذف {{target}} (مع نقل الملاحظات ({{count}}) إلى \"{{destination}}\" أولاً)؟",
+      "deleteFolderMoveNotesPrompt_one": "هل تريد حذف {{target}} (مع نقل ملاحظة واحدة ({{count}}) إلى \"{{destination}}\" أولاً)؟",
+      "deleteFolderMoveNotesPrompt_two": "هل تريد حذف {{target}} (مع نقل ملاحظتين ({{count}}) إلى \"{{destination}}\" أولاً)؟",
+      "deleteFolderMoveNotesPrompt_few": "هل تريد حذف {{target}} (مع نقل {{count}} ملاحظات إلى \"{{destination}}\" أولاً)؟",
+      "deleteFolderMoveNotesPrompt_many": "هل تريد حذف {{target}} (مع نقل {{count}} ملاحظة إلى \"{{destination}}\" أولاً)؟",
+      "deleteFolderMoveNotesPrompt_other": "هل تريد حذف {{target}} (مع نقل {{count}} ملاحظة إلى \"{{destination}}\" أولاً)؟",
+      "deleteFolderUnfileNotesPrompt_zero": "هل تريد حذف {{target}} (مع الإبقاء على الملاحظات ({{count}}) غير مصنفة في الجذر)؟",
+      "deleteFolderUnfileNotesPrompt_one": "هل تريد حذف {{target}} (مع الإبقاء على ملاحظة واحدة ({{count}}) غير مصنفة في الجذر)؟",
+      "deleteFolderUnfileNotesPrompt_two": "هل تريد حذف {{target}} (مع الإبقاء على ملاحظتين ({{count}}) غير مصنفتين في الجذر)؟",
+      "deleteFolderUnfileNotesPrompt_few": "هل تريد حذف {{target}} (مع الإبقاء على {{count}} ملاحظات غير مصنفة في الجذر)؟",
+      "deleteFolderUnfileNotesPrompt_many": "هل تريد حذف {{target}} (مع الإبقاء على {{count}} ملاحظة غير مصنفة في الجذر)؟",
+      "deleteFolderUnfileNotesPrompt_other": "هل تريد حذف {{target}} (مع الإبقاء على {{count}} ملاحظة غير مصنفة في الجذر)؟",
+      "deleteFolderConfirm": "حذف المجلد",
+      "deleteFolderWithNotesConfirm_zero": "حذف المجلد والملاحظات ({{count}})",
+      "deleteFolderWithNotesConfirm_one": "حذف المجلد وملاحظة واحدة ({{count}})",
+      "deleteFolderWithNotesConfirm_two": "حذف المجلد وملاحظتين ({{count}})",
+      "deleteFolderWithNotesConfirm_few": "حذف المجلد و{{count}} ملاحظات",
+      "deleteFolderWithNotesConfirm_many": "حذف المجلد و{{count}} ملاحظة",
+      "deleteFolderWithNotesConfirm_other": "حذف المجلد و{{count}} ملاحظة"
     }
   },
   "agentWindow": {
@@ -3862,7 +4044,6 @@
         "switch": "التحويل إلى المدخل 2",
         "keep": "الإبقاء على المدخل 1"
       },
-      "unsupportedSelfHosted": "لا يمكن لتسجيل الملاحظات استخدام نقطة نهاية مستضافة ذاتيًا بعد. افتح الإعدادات واختر «محلي» أو مزودًا يدعم البث.",
       "unsupportedProvider": "لا يمكن لتسجيل الملاحظات استخدام {{provider}} للتفريغ المباشر. افتح الإعدادات واختر «محلي» أو مزودًا يدعم البث.",
       "noProviderSelected": "لم يتم اختيار أي مزود لتسجيل الملاحظات. افتح الإعدادات واختر «محلي» أو مزودًا يدعم البث.",
       "signInRequired": "يتطلب تسجيل الملاحظات تسجيل الدخول. يرجى تسجيل الدخول.",
@@ -3882,8 +4063,35 @@
       "externalAttendeesBlocked": "يضم هذا الاجتماع أشخاصًا من خارج مؤسستك. لا تسمح مؤسستك بتحويل هذا الاجتماع إلى نص.",
       "externalAttendeesUnverifiable": "تعذّر على OpenWhispr التحقق من جميع المدعوين. لا تسمح مؤسستك بتحويل الاجتماعات إلى نص إلا إذا كانت داخلية.",
       "externalAttendeesStopped": "توقف التسجيل لأن قائمة المدعوين تضم شخصًا من خارج مؤسستك. يمكنك متابعة تدوين الملاحظات.",
+      "participantNoticeRequired": "أخبر الجميع قبل التسجيل",
+      "participantNoticeRefused": "تتطلب مؤسستك إخبار الجميع قبل التسجيل. ابدأ التسجيل مجدداً للتأكيد.",
+      "participantNotice": "أستخدم OpenWhispr لتحويل هذا الاجتماع إلى نص.",
+      "participantNoticeInstructions": "اقرأ الإشعار بصوت عالٍ أو أرسله في دردشة الاجتماع. يبدأ التسجيل بعد أن تخبر الجميع.",
+      "copyParticipantNotice": "نسخ الإشعار",
+      "confirmParticipantNotice": "أخبرت الجميع",
+      "participantNoticeCopied": "تم نسخ الإشعار. ألصقه في دردشة الاجتماع وأرسله، أو اقرأه بصوت عالٍ. يبدأ التسجيل بعد أن تخبر الجميع.",
+      "participantNoticeCopiedLimited": "تم نسخ الإشعار، لكن قد لا تتمكن بعض التطبيقات من لصقه. إذا لم ينجح اللصق، فاقرأه بصوت عالٍ. يبدأ التسجيل بعد أن تخبر الجميع.",
+      "participantNoticeCopyFailed": "تعذّر نسخ الإشعار. اقرأه بصوت عالٍ بدلًا من ذلك. يبدأ التسجيل بعد أن تخبر الجميع.",
+      "participantNoticeCopiedLabel": "تم النسخ",
+      "retryParticipantNotice": "إعادة المحاولة",
+      "participantNoticePosted": "تم إرسال إشعار المشاركين في دردشة الاجتماع",
+      "participantNoticePostedInClient": "تم إرسال إشعار المشاركين في دردشة {{client}}",
+      "participantNoticeReasons": {
+        "permissionDenied": "تعذّر على OpenWhispr الإرسال تلقائيًا لعدم منح إذن تسهيلات الاستخدام. امنح الإذن في إعدادات النظام أو أخبر الجميع بنفسك.",
+        "unsupportedPlatform": "إشعارات الدردشة التلقائية غير متوفرة على هذا الجهاز بعد. أخبر الجميع قبل التسجيل.",
+        "unsupportedClient": "إشعارات الدردشة التلقائية غير متوفرة لتطبيق الاجتماع هذا بعد. أخبر الجميع قبل التسجيل.",
+        "noActiveMeeting": "لم يتم العثور على اجتماع نشط في Zoom أو Microsoft Teams. إذا كان الاجتماع حضوريًا أو في تطبيق آخر، فأخبر الجميع قبل التسجيل.",
+        "lobbyWaiting": "يبدو أنك لا تزال في غرفة الانتظار. انضم إلى الاجتماع أولًا أو أخبر الجميع عند الدخول.",
+        "ambiguousMeeting": "توجد أكثر من نافذة اجتماع نشطة مفتوحة، لذلك لم يرسل OpenWhispr الإشعار تلقائيًا.",
+        "chatDisabled": "يبدو أن دردشة الاجتماع معطّلة، لذلك تعذّر على OpenWhispr إرسال الإشعار.",
+        "privateChatOnly": "دردشة الاجتماع غير مضبوطة على الجميع، لذلك لم يرسل OpenWhispr الإشعار.",
+        "draftPresent": "لديك رسالة غير مرسلة في دردشة الاجتماع، لذلك لم يقم OpenWhispr باستبدالها.",
+        "deliveryUncertain": "تعذّر على OpenWhispr تأكيد إرسال الإشعار في الدردشة. تحقّق من دردشة الاجتماع قبل إرساله مرة أخرى.",
+        "chatUnavailable": "تعذّر على OpenWhispr إرسال الإشعار تلقائيًا في دردشة الاجتماع."
+      },
       "internalAttendeesQuestion": "هل ينتمي جميع المشاركين في هذا الاجتماع إلى مؤسستك؟",
       "internalAttendeesConfirm": "نعم، ابدأ",
+      "internalAttendeesContinue": "نعم، تابع",
       "recordingDisabledByOrg": "تم تعطيل تسجيل الاجتماعات بواسطة مؤسستك.",
       "stoppedSarvamKeyChanged": "توقف التسجيل لأن مفتاح واجهة برمجة التطبيقات لخدمة Sarvam قد تغيّر.",
       "recordingInAnotherNote": "يجري التسجيل في ملاحظة أخرى. أوقف ذلك التسجيل قبل بدء تسجيل هنا.",
@@ -4149,7 +4357,40 @@
         "incAria": "زيادة عدد المتحدثين المتوقع",
         "decAria": "تقليل عدد المتحدثين المتوقع"
       },
-      "consentNotice": "احصل دائمًا على الموافقة عند تسجيل الآخرين"
+      "consentNotice": "احصل دائمًا على الموافقة عند تسجيل الآخرين",
+      "rosterTitle": "المتحدثون",
+      "unmappedCount": "{{count}} بلا اسم",
+      "turnCount_zero": "{{count}} مداخلات",
+      "turnCount_one": "مداخلة واحدة ({{count}})",
+      "turnCount_two": "مداخلتان ({{count}})",
+      "turnCount_few": "{{count}} مداخلات",
+      "turnCount_many": "{{count}} مداخلة",
+      "turnCount_other": "{{count}} مداخلة",
+      "firstAt": "أول ظهور عند {{time}}",
+      "confirmSuggestion": "تأكيد {{name}}",
+      "dismissSuggestion": "تجاهل الاقتراح",
+      "scopeAria": "تطبيق اسم المتحدث على",
+      "scopeAllTurns_zero": "جميع المداخلات ({{count}})",
+      "scopeAllTurns_one": "مداخلة واحدة ({{count}})",
+      "scopeAllTurns_two": "كلتا المداخلتين ({{count}})",
+      "scopeAllTurns_few": "جميع المداخلات ({{count}})",
+      "scopeAllTurns_many": "جميع المداخلات ({{count}})",
+      "scopeAllTurns_other": "جميع المداخلات ({{count}})",
+      "scopeThisTurn": "هذه المداخلة فقط",
+      "mergeWith": "دمج مع…",
+      "splitTurnAction": "تقسيم هذه المداخلة…",
+      "splitShort": "تقسيم",
+      "splitPointLabel": "التقسيم بعد «{{sentence}}»",
+      "splitSecondSpeaker": "المتحدث الثاني",
+      "splitAssignSecondTo": "تعيين الجزء الثاني إلى",
+      "splitOtherSpeaker": "آخر…",
+      "splitConfirm": "تقسيم",
+      "waitingForSpeakersBeforeSummary": "في انتظار تحديد المتحدثين قبل إنشاء الملخص…",
+      "generateNow": "إنشاء الآن",
+      "summaryOutOfSyncBanner": "تم تحديث أسماء المتحدثين",
+      "summaryUpdated": "تم تحديث الملخص بأسماء المتحدثين الجديدة",
+      "updateSummaryAction": "تحديث الملخص",
+      "regenerateSummaryAction": "إعادة الإنشاء"
     },
     "overview": {
       "subtitle": {
@@ -4240,7 +4481,26 @@
         "title": "قم بإعداد OpenWhispr Assistant",
         "titleLineOne": "قم بإعداد",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "قل طلبك، وسيكتب OpenWhispr Assistant النتيجة لك."
+        "description": "اختصارك لذكاء اصطناعي يفهم شاشتك، ويفكر بعمق، ويحرر النصوص، وينفّذ المهام.",
+        "highlights": {
+          "models": {
+            "title": "نماذج ذكاء اصطناعي أقوى لتفكير أعمق",
+            "description": "تعرف ما تريد قوله لا كيف تصيغه؟ تحدث عفويًا لكتابة مسودة أو رد."
+          },
+          "screen": {
+            "title": "وعي بالشاشة وتحديد النص لتعديله",
+            "description": "يقرأ شاشتك أو يعيد صياغة أي نص تحدده أو تمليه."
+          },
+          "context": {
+            "title": "يراجع تقويمك وملاحظات اجتماعاتك",
+            "description": "اعثر على أوقاتك المتاحة الأسبوع المقبل أو استخرج المتابعات من مكالمة أخيرة."
+          },
+          "tools": {
+            "title": "ينفّذ المهام في الأدوات التي تستخدمها",
+            "description": "أنشئ مهام في Linear أو GitHub وحدّث Salesforce بصوتك."
+          }
+        },
+        "comingSoon": "المزيد من التكاملات قريبًا"
       },
       "hotkey": {
         "capture": "اضغط على المفتاح الذي تريد استخدامه",
@@ -4265,25 +4525,36 @@
           "subject": "قهوة الأسبوع المقبل؟",
           "senderName": "ماريا ألفاريز",
           "recipient": "إليّ",
-          "body": "مرحبًا! سعدت بلقائك في الملتقى أمس. هل تودّ أن نلتقي لاحتساء قهوة سريعة في وقت ما من الأسبوع المقبل؟ أخبرني بما يناسبك.\n\nماريا",
+          "body": "مرحبًا! سعدت بلقائك أمس. هل يناسبك لقاء سريع على القهوة أو مكالمة لمدة 30 دقيقة الأسبوع المقبل للحديث عن الإطلاق؟ أخبرني ببعض الأوقات المناسبة لك.\n\nماريا",
           "reply": "رد"
+        },
+        "followupEmail": {
+          "subject": "سؤال سريع حول تحديث المشروع",
+          "senderName": "أليكس ريفيرا",
+          "body": "مرحبًا! أضع اللمسات الأخيرة على تحديث المشروع قبل إرساله. سؤال سريع: هل نشارك المسودة الكاملة أم أبرز النقاط فقط، وهل أُشرك سارة لأخذ ملاحظاتها؟\n\nأليكس"
+        },
+        "screenContext": {
+          "title": "تفعيل سياق الشاشة",
+          "description": "قل فقط «رد على هذا» في Gmail أو Slack أو أي تطبيق دون شرح من راسلك أو ماذا سأل. يُقرأ محتوى الشاشة عند ضغط الاختصار فقط ولا يُحفظ أبدًا.",
+          "relaunchTitle": "أعد التشغيل لإكمال تفعيل سياق الشاشة",
+          "relaunchDescription": "يحتاج macOS إلى إعادة تشغيل سريعة ليتمكن المساعد من قراءة شاشتك. ستعود مباشرةً إلى هذه الخطوة."
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "اضغط على {{hotkey}} واطلب ردًا. سيقرأ المساعد البريد الإلكتروني الظاهر على شاشتك ويتحقق من تقويمك بحثًا عن الأوقات المتاحة.",
-            "prompt": "جرب قول: “رد واقترح بعض الأوقات المتاحة لي الأسبوع المقبل.”"
+            "description": "اضغط على {{hotkey}} وقل ما تريد الرد به. يقرأ OpenWhispr شاشتك، ويتحقق من تقويمك، ويحوّل فكرتك السريعة إلى رد يتضمن أوقاتك المتاحة.",
+            "prompt": "جرب قول: “رد بأنني أرحّب بذلك، وشارك بعض الأوقات المتاحة لي الأسبوع المقبل.”"
           },
           "screen": {
-            "description": "اضغط على {{hotkey}} واطلب ردًا. سيقرأ المساعد البريد الإلكتروني مباشرة من شاشتك.",
-            "prompt": "جرب قول: “رد بأنني أرحّب بذلك، واقترح بعد ظهر الأربعاء.”"
+            "description": "اضغط على {{hotkey}} وقل ما تريد الرد به، حتى لو لم تعرف كيف تصيغه. يقرأ OpenWhispr الرسالة على شاشتك ويكتبها لك.",
+            "prompt": "جرب قول: “رد بأن نشارك أبرز النقاط فقط حاليًا، ونعم، أشرك سارة.”"
           },
           "calendar": {
-            "description": "اضغط على {{hotkey}} واطلب ردًا. سيتحقق المساعد من تقويمك بحثًا عن الأوقات المتاحة ويكتب الرد.",
-            "prompt": "جرب قول: “رد على ماريا واقترح بعض الأوقات المتاحة لي الأسبوع المقبل.”"
+            "description": "اضغط على {{hotkey}} وقل ما تريد الرد به. يتحقق OpenWhispr من الأوقات المتاحة في تقويمك ويحوّل فكرتك إلى بريد جاهز للإرسال.",
+            "prompt": "جرب قول: “رد على ماريا بأنني أرحّب بالحديث عن الإطلاق، وشارك بعض الأوقات المتاحة لي الأسبوع المقبل.”"
           },
           "general": {
-            "description": "اضغط على {{hotkey}} واطلب ردًا. سيكتبه المساعد لك.",
-            "prompt": "جرب قول: “رد على ماريا بأنني أرحّب بذلك، واقترح بعد ظهر الأربعاء.”"
+            "description": "اضغط على {{hotkey}} وقل ما تريد الرد به، حتى لو لم تعرف كيف تصيغه. يحوّل OpenWhispr فكرتك السريعة إلى بريد جاهز للإرسال.",
+            "prompt": "جرب قول: “رد على أليكس بأن نشارك أبرز النقاط فقط حاليًا، ونعم، أشرك سارة.”"
           }
         }
       },
@@ -4326,15 +4597,28 @@
         },
         "cloud": {
           "title": "OpenWhispr Cloud",
-          "description": "احصل على 2,000 كلمة مجانية كل أسبوع. تظل إعداداتك متزامنة عبر الأجهزة.",
+          "description": "أسرع وأدق تحويل للصوت إلى نص لدينا.",
           "continue": "المتابعة مجانًا",
-          "signIn": "تسجيل الدخول لاستخدام السحابة",
+          "signIn": "سجّل الدخول مجاناً",
           "features": {
-            "fast": "الأسرع، لا يتطلب إعدادًا",
-            "privacy": "خصوصية واضحة وعدم الاحتفاظ بأي بيانات",
-            "sync": "مزامنة الإعدادات عبر الأجهزة",
-            "features": "ميزات الذكاء الاصطناعي للملاحظات والإجراءات"
-          }
+            "fast": "إعداد فوري دون الحاجة لمساحة تخزين",
+            "privacy": "خاص · SOC 2 و HIPAA و ISO 27001",
+            "sync": "مزامنة ملاحظاتك ونصوصك عبر جميع أجهزتك",
+            "assistant": "مساعد صوتي متقدم وإملاء واعٍ بمحتوى الشاشة",
+            "screenAware": "إملاء واعٍ بالأسماء والسياق على الشاشة"
+          },
+          "pros": {
+            "accuracyLanguage": "أدق بما يصل إلى 50% في {{language}}",
+            "accuracyMultilingual": "أدق بما يصل إلى 50% عبر لغاتك",
+            "accuracyEnglish": "أخطاء أقل بمرتين في الأسماء واللهجات",
+            "accuracyUnset": "أدق بما يصل إلى 50% في أكثر من 100 لغة"
+          },
+          "freePlan": {
+            "heading": "تشمل الخطة المجانية",
+            "dictation": "2,000 كلمة أسبوعياً للإملاء السحابي",
+            "meetings": "5 ساعات اجتماعات شهرياً"
+          },
+          "noCardRequired": "لا يلزم وجود بطاقة ائتمان"
         },
         "byok": {
           "title": "إحضار مفتاحك الخاص",
@@ -4342,14 +4626,24 @@
         },
         "local": {
           "title": "على جهازك",
-          "description": "تفريغ محلي خاص بدون إنترنت. يتطلب مساحة خالية تبلغ {{minimumSpace}} غيغابايت على الأقل.",
-          "badge": "مجاني",
+          "description": "نسخ صوتي خاص ومجاني دون إنترنت.",
+          "badge": "دون إنترنت",
           "download": "تنزيل النماذج",
           "features": {
-            "device": "يعمل على جهازك",
-            "offline": "يعمل بدون إنترنت بعد الإعداد",
-            "setup": "إعداد مخصّص لهذا الحاسوب",
-            "free": "مجاني للاستخدام إلى الأبد"
+            "device": "يبقى الصوت خاصاً 100% على جهازك",
+            "offline": "يعمل دون إنترنت في أي مكان بعد الإعداد",
+            "free": "نماذج محلية رائدة ومجانية بالكامل",
+            "flagshipModels": "يشمل OpenWhispr Ribbon 1 و Cohere Transcribe 2 والمزيد"
+          },
+          "tradeoffs": {
+            "space": "يتطلب مساحة تخزين لا تقل عن {{minimumSpace}} غيغابايت",
+            "accuracyLanguage": "أقل دقة بما يصل إلى 50% في {{language}}",
+            "accuracyMultilingual": "أقل دقة بما يصل إلى 50% عبر اللغات",
+            "accuracyEnglish": "أخطاء أكثر في الأسماء واللهجات والمصطلحات",
+            "accuracyUnset": "أقل دقة بما يصل إلى 50% خارج الإنجليزية",
+            "battery": "استهلاك طفيف للبطارية أثناء الإملاء",
+            "assistant": "مساعد صوتي أساسي، بدون وعي بمحتوى الشاشة",
+            "screenAware": "لا يدعم الإملاء الواعي بمحتوى الشاشة"
           }
         },
         "showMore": "إظهار المزيد من الخيارات",
@@ -4420,8 +4714,8 @@
       },
       "localSetup": {
         "title": "نوصي بهذه الإعدادات",
-        "subtitle": "اخترناها لجهاز {{computer}} وللغة {{language}}. تعمل هذه النماذج على هذا الجهاز.",
-        "subtitleOrganizationText": "اخترناها لجهاز {{computer}} وللغة {{language}}. يعمل الإملاء على هذا الجهاز، أما الدردشة والملاحظات الذكية فتستخدم الخدمة التي اختارتها مؤسستك.",
+        "subtitle": "بناءً على جهازك وتفضيلات اللغة لديك، اخترنا هذه النماذج لمنحك أفضل سرعة ودقة.",
+        "subtitleOrganizationText": "بناءً على جهازك وتفضيلات اللغة لديك. يعمل الإملاء محلياً، بينما تستخدم الملاحظات والدردشة خدمة مؤسستك.",
         "computer": {
           "chip": "الشريحة",
           "processor": "المعالج",
@@ -4469,7 +4763,8 @@
           "download": "تنزيل النماذج",
           "downloading": "جارٍ التنزيل",
           "proceed": "متابعة",
-          "noSpace": "المساحة الحرة غير كافية"
+          "noSpace": "المساحة الحرة غير كافية",
+          "useCloud": "استخدام OpenWhispr Cloud بدلاً من ذلك"
         },
         "retry": "إعادة المحاولة",
         "retryRow": "إعادة محاولة {{row}}",
@@ -5546,7 +5841,8 @@
           "annualEquivalent": "$20",
           "cta": "اتصل بالمبيعات",
           "upgradeCta": "الترقية إلى Enterprise",
-          "askOwner": "اطلب من {{name}} ترقية مساحة العمل الخاصة بك."
+          "askOwner": "اطلب من {{name}} ترقية مساحة العمل الخاصة بك.",
+          "startingPrice": "من $24"
         },
         "yourWorkspacePlan": "خطة مساحة العمل الخاصة بك",
         "manage": "إدارة",
@@ -5567,6 +5863,10 @@
           "yr": "سنة",
           "cancel": "إلغاء",
           "confirm": "تأكيد"
+        },
+        "planAnnualToggle": "فوترة سنوية لخطة {{plan}}",
+        "free": {
+          "price": "$0"
         }
       },
       "signOut": {
@@ -5806,7 +6106,10 @@
         "linuxPttSetupNote": "بعد تشغيل الأمر، سجّل الخروج من حساب مستخدم Linux الخاص بك، ثم سجّل الدخول مجددًا.",
         "hyprlandConfigWriteWarningTitle": "لن يتم حفظ اختصارات Hyprland بشكل دائم",
         "hyprlandConfigWriteWarningDescription": "لا يمكن لـ OpenWhispr الكتابة إلى {{path}}، لذلك لن تبقى الاختصارات بعد إعادة تحميل تكوين Hyprland. تأكد من وجود الملف وقابليته للكتابة.",
-        "hyprlandUnbindDescription": "في Hyprland، يستحوذ OpenWhispr على الاختصار المحدد. سيتم فك أي ارتباط Hyprland موجود يستخدم مجموعة المفاتيح نفسها عندما يسجل OpenWhispr اختصاره."
+        "hyprlandUnbindDescription": "في Hyprland، يستحوذ OpenWhispr على الاختصار المحدد. سيتم فك أي ارتباط Hyprland موجود يستخدم مجموعة المفاتيح نفسها عندما يسجل OpenWhispr اختصاره.",
+        "waylandXWaylandOnlyTitle": "تحتاج تطبيقات Wayland إلى اختصار في مدير النوافذ (Compositor) أو صلاحية الوصول للإدخال",
+        "waylandXWaylandOnlyDescription": "على سطح مكتب Wayland هذا، لا يلتقط OpenWhispr الاختصارات إلا عندما تكون نافذة XWayland في موضع التركيز. اربط هذا الأمر في إعدادات مدير النوافذ للإملاء في أي تطبيق:",
+        "waylandInputGroupOption": "أو امنح صلاحية الوصول إلى أجهزة إدخال لوحة المفاتيح لكي تعمل اختصارات الضغط والضغط المطوّل في OpenWhispr مباشرةً (سجّل الخروج ثم ادخل مجددًا بعد التنفيذ):"
       },
       "meetingHotkey": {
         "title": "مفتاح اختصار وضع الاجتماع",
@@ -6355,7 +6658,8 @@
             "connectors": "موصلات لـ Gmail وSlack وLinear وGitHub",
             "apiMcp": "API شخصية وMCP وواجهة CLI عن بُعد",
             "emailSupport": "دعم عبر البريد الإلكتروني"
-          }
+          },
+          "callout": "∞ إملاء سحابي غير محدود"
         },
         "business": {
           "includes": "كل ما في Pro، بالإضافة إلى",
@@ -6365,27 +6669,48 @@
             "workspaceApi": "وصول إلى API مساحة العمل",
             "sharedDictionary": "قاموس ومقتطفات مشتركة",
             "groupsPolicies": "المجموعات وسياسات مساحة العمل",
-            "hipaaBaa": "HIPAA مع اتفاقية BAA موقّعة لمساحة عملك",
+            "hipaaBaa": "متوافق مع HIPAA مع اتفاقية BAA موقّعة",
             "prioritySupport": "دعم ذو أولوية"
-          }
+          },
+          "callout": "∞ اجتماعات سحابية غير محدودة"
         },
         "enterprise": {
           "includes": "كل ما في Business، بالإضافة إلى",
           "features": {
             "ssoScim": "SSO وتوفير المستخدمين عبر SCIM",
             "auditMdm": "سجلات التدقيق والنشر المُدار (MDM)",
-            "orgHipaa": "HIPAA على مستوى المؤسسة مع اتفاقية BAA موقّعة",
+            "orgHipaa": "SOC 2 Type II و HIPAA و ISO 27001",
             "adminControls": "عناصر تحكم المسؤول في المشاركة والوصول إلى API",
             "modelControls": "التحكم في النماذج، بما في ذلك المحلية فقط",
             "hostedModels": "نماذج مستضافة على Azure أو Bedrock أو Vertex",
             "retention": "الاحتفاظ والحذف التلقائي على مستوى المؤسسة",
             "analyticsSupport": "تحليلات الاستخدام ودعم مخصص",
             "freeAdminSeats": "مقاعد مجانية لمسؤولي تقنية المعلومات"
-          }
+          },
+          "subline": "فوترة سنوية · خصومات للكميات",
+          "callout": "الأمان والتحكم للمؤسسات"
         },
         "pricePerMember": "{{price}} / عضو / شهر",
         "pricePerMemberYearly": "{{price}} / عضو / شهر، تُدفع سنويًا",
-        "forWorkspace": "لـ {{workspace}}: {{amount}} شهريًا"
+        "forWorkspace": "لـ {{workspace}}: {{amount}} شهريًا",
+        "currentPlanBadge": "الخطة الحالية",
+        "perMonthUnit": "/ شهر",
+        "perSeatUnit": "/ مقعد / شهر",
+        "perMemberUnit": "/ عضو / شهر",
+        "savingWithAnnual": "توفير 17% سنويًا",
+        "billedMonthly": "فوترة شهرية",
+        "free": {
+          "subline": "مجاني · بدون بطاقة",
+          "includes": "متضمن مجانًا",
+          "features": {
+            "localDictation": "إملاء محلي غير محدود على جهازك",
+            "cloudWords": "2,000 كلمة إملاء سحابي أسبوعيًا",
+            "meetingHours": "5 ساعات شهريًا لتفريغ الاجتماعات سحابيًا",
+            "syncAndAi": "مزامنة عبر الأجهزة ودردشة الذكاء الاصطناعي والمساعد",
+            "byokDictionary": "قاموس مخصص ومفاتيح API الخاصة بك"
+          },
+          "callout": "إملاء محلي مجاني للأبد"
+        }
       },
       "personal": {
         "blocks": {
@@ -6643,12 +6968,6 @@
         }
       },
       "workspacePlan": {
-        "tags": {
-          "free": "إملاء محلي، مجاني دائمًا",
-          "pro": "إملاء سحابي غير محدود",
-          "business": "تفريغ غير محدود للاجتماعات",
-          "enterprise": "SSO وأدوات تحكم للمسؤولين"
-        },
         "everyone": "كل من في {{workspace}} لديه {{plan}}.",
         "everyoneJustYou": "كل من في {{workspace}} لديه {{plan}}. حاليًا أنت فقط.",
         "yourPlan": {
@@ -6847,7 +7166,8 @@
       "windowsKeyListenerMissing": "يحتاج \"{{hotkey}}\" إلى مستمع مفاتيح Windows، وهو غير موجود في هذا التثبيت. اختر اختصارًا يتضمن مفتاحًا عاديًا.",
       "updateFailedCheckFormat": "فشل تحديث الاختصار إلى \"{{hotkey}}\". تأكد من أن التنسيق صالح.",
       "trySuggestions": "جرّب: {{suggestions}}",
-      "slotConflict": "هذا الاختصار مستخدم بالفعل لـ {{slot}}."
+      "slotConflict": "هذا الاختصار مستخدم بالفعل لـ {{slot}}.",
+      "cosmicConfigReadOnly": "تعذّر على OpenWhispr حفظ الاختصار في إعدادات COSMIC. تحقّق من إمكانية الكتابة في ~/.config/cosmic."
     }
   },
   "systemSettings": {
@@ -6997,6 +7317,10 @@
     "customInUseHint": "لا تزال نقطة النهاية المخصصة الخاصة بك قيد الاستخدام. اختر نموذجًا للتبديل إلى {{provider}}.",
     "customProvider": "مخصص",
     "providerUnavailable": "لا يمكن استخدام {{provider}} هنا. اختر نموذجًا للتبديل إلى مزود آخر.",
+    "languageUnsupported": "لا يدعم {{languages}}",
+    "providerLanguageUnsupported": "نماذج {{provider}} لا تدعم {{languages}}.",
+    "noLocalLanguageSupport": "لا توجد نماذج محلية تدعم {{languages}}.",
+    "tryProvider": "جرّب {{provider}}",
     "fallback": {
       "whisperModelDescription": "النموذج",
       "parakeetModelDescription": "نموذج NVIDIA Parakeet"
@@ -7187,7 +7511,6 @@
     "waylandClipboardTitle": "وضع الحافظة في Wayland",
     "windowsReady": "نظام Windows يدعم اللصق التلقائي بشكل افتراضي. لا يتطلب أي إعداد!",
     "withoutToolPrefix": "بدون هذه الأداة، سيقوم OpenWhispr بنسخ النص إلى الحافظة الخاصة بك. يمكنك بعد ذلك اللصق يدويًا باستخدام Ctrl+V.",
-    "wtypeCosmicTerminalsDescription": "على COSMIC، لا تستقبل الطرفيات مثل Warp النص الملصق إلا عبر wtype. أما التطبيقات الأخرى فيعمل فيها اللصق بدونه.",
     "wtypeFallbackDescription": "يُعد wtype الطريقة المفضلة للصق التلقائي في مركب wlroots هذا. يتوفر بديل آخر، ولكنه قد يكون أقل موثوقية.",
     "xwaylandAppsOnly": "اللصق التلقائي يعمل مع تطبيقات XWayland فقط",
     "wlClipboardTitle": "ثبّت wl-clipboard للصق في تطبيقات Wayland",

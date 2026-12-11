@@ -149,7 +149,29 @@ test("a requested speaker count still clusters automatically", async () => {
   assert.equal(result.success, true);
   assert.equal(diarizeCalls.length, 1);
   assert.deepEqual(speakersOf(result.segments), ["speaker_01", "speaker_06"]);
-  assert.equal(centroidCalls.length, 0, "voices are only read when clusters exceed the cap");
+  assert.equal(centroidCalls.length, 1, "voices are extracted once to check for voice merging");
+});
+
+test("upload diarization runs mergeClustersByVoice before capping", async () => {
+  diarizerOutput = [
+    ...cluster("speaker_0", 60, 6),
+    ...cluster("speaker_1", 50, 6),
+    ...cluster("speaker_2", 40, 6),
+  ];
+  // speaker_0 and speaker_1 share the same voice; merging reduces 3 -> 2 without capping.
+  clusterCentroids = async () =>
+    new Map([
+      ["speaker_0", [1, 0]],
+      ["speaker_1", [0.99, 0.14]],
+      ["speaker_2", [0, 1]],
+    ]);
+
+  const result = await handler({}, audioPath, {});
+
+  assert.equal(result.success, true);
+  assert.equal(centroidCalls.length, 1);
+  assert.deepEqual(speakersOf(result.segments), ["speaker_0", "speaker_2"]);
+  assert.equal(result.segments.filter((s) => s.speaker === "speaker_0").length, 110);
 });
 
 test("a collapsed run returns no segments, so the plain transcript is kept", async () => {
@@ -239,4 +261,30 @@ test("a request for one speaker labels one speaker instead of discarding the run
 
   assert.equal(result.segments.length, 200);
   assert.deepEqual(speakersOf(result.segments), ["speaker_01"]);
+});
+
+test("diarize-audio-file uses a unique random suffix for its temporary WAV path", async () => {
+  const seenWavPaths = [];
+  const origDiarize = diarizerOutput;
+  diarizerOutput = [...cluster("speaker_0", 60, 6), ...cluster("speaker_1", 60, 6)];
+  const origDateNow = Date.now;
+  Date.now = () => 1_700_000_000_000;
+  try {
+    // Capture WAV paths passed into extractClusterCentroids on two same-ms invocations.
+    clusterCentroids = async (wavPath) => {
+      seenWavPaths.push(path.basename(wavPath));
+      return new Map();
+    };
+    await handler({}, audioPath, {});
+    await handler({}, audioPath, {});
+  } finally {
+    Date.now = origDateNow;
+    diarizerOutput = origDiarize;
+  }
+
+  assert.equal(seenWavPaths.length, 2);
+  for (const name of seenWavPaths) {
+    assert.match(name, /^ow-diarize-1700000000000-[a-z0-9]+\.wav$/);
+  }
+  assert.notEqual(seenWavPaths[0], seenWavPaths[1]);
 });

@@ -65,6 +65,8 @@ const CERTAIN_VOICE_MERGE_SIMILARITY = 0.7;
 // a live speaker reuses the similarity; that pairing wasn't measured.
 const VOICE_MATCH_SIMILARITY = 0.6;
 const PROFILE_MATCH_LEAD = 0.03;
+const STRICT_VOICE_MATCH_SIMILARITY = 0.68;
+const STRICT_PROFILE_MATCH_LEAD = 0.06;
 // A closest profile short of a match is only offered for the user to confirm.
 // Carried over from the previous embedding model, not measured for this one.
 const PROFILE_SUGGESTION_SIMILARITY = 0.5;
@@ -179,11 +181,17 @@ function mergeClustersByVoice(segments, centroids, similarity, countedVoices = 0
         ? [groups[closest.i], groups[closest.j]]
         : [groups[closest.j], groups[closest.i]];
     const total = keep.total + extra.total;
-    keep.voice = keep.voice.map(
+    const blended = keep.voice.map(
       (value, k) => (value * keep.total + extra.voice[k] * extra.total) / total
     );
+    let normSq = 0;
+    for (let k = 0; k < blended.length; k += 1) normSq += blended[k] * blended[k];
+    const norm = Math.sqrt(normSq);
+    keep.voice = norm > 0 ? blended.map((value) => value / norm) : blended;
     keep.total = total;
     keep.members.push(...extra.members);
+    centroids.set(keep.speaker, keep.voice);
+    centroids.delete(extra.speaker);
     groups.splice(groups.indexOf(extra), 1);
   }
 
@@ -204,21 +212,25 @@ function mergeClustersByVoice(segments, centroids, similarity, countedVoices = 0
 // `profileVoices` pairs each profile with its voice.
 function matchVoiceToProfile(voice, profileVoices, similarity) {
   let best = null;
+  let bestStrict = false;
   let bestScore = 0;
   let runnerUpScore = 0;
-  for (const { profile, voice: profileVoice } of profileVoices) {
+  for (const entry of profileVoices) {
+    const { profile, voice: profileVoice } = entry;
     const score = similarity(voice, profileVoice);
     if (score > bestScore) {
       runnerUpScore = bestScore;
       bestScore = score;
       best = profile;
+      bestStrict = Boolean(entry.strictMatch || profile?.strictMatch);
     } else if (score > runnerUpScore) {
       runnerUpScore = score;
     }
   }
   if (!best || bestScore <= PROFILE_SUGGESTION_SIMILARITY) return null;
-  const confirmed =
-    bestScore > VOICE_MATCH_SIMILARITY && bestScore - runnerUpScore >= PROFILE_MATCH_LEAD;
+  const matchThreshold = bestStrict ? STRICT_VOICE_MATCH_SIMILARITY : VOICE_MATCH_SIMILARITY;
+  const matchLead = bestStrict ? STRICT_PROFILE_MATCH_LEAD : PROFILE_MATCH_LEAD;
+  const confirmed = bestScore > matchThreshold && bestScore - runnerUpScore >= matchLead;
   return { profile: best, confirmed };
 }
 
@@ -241,6 +253,11 @@ function dropVoicelessClustersOverCap(segments, cap, centroids) {
   return segments.filter((s) => !dropped.has(s.speaker));
 }
 
+// Minimum cosine similarity required before folding a forced-cap cluster's
+// centroid into the target speaker; lower-similarity forced folds relabel only
+// so distinct voices don't poison the surviving voiceprint.
+const CAP_CENTROID_BLEND_MIN_SIMILARITY = 0.45;
+
 // Keeps the `cap` largest clusters and relabels each extra one to the kept
 // speaker whose voice centroid it is most similar to. Folding extras into the
 // largest cluster handed one person's turns to the other whenever clustering
@@ -252,6 +269,7 @@ function capSpeakerClustersByVoice(segments, cap, centroids, similarity) {
 
   const ranked = [...clusters].sort((a, b) => b[1].total - a[1].total).map(([speaker]) => speaker);
   const kept = ranked.slice(0, cap);
+  const totals = new Map([...clusters].map(([speaker, { total }]) => [speaker, total]));
   const relabel = new Map();
   for (const extra of ranked.slice(cap)) {
     const voice = centroids.get(extra);
@@ -267,6 +285,23 @@ function capSpeakerClustersByVoice(segments, cap, centroids, similarity) {
           target = speaker;
         }
       }
+      if (bestSimilarity >= CAP_CENTROID_BLEND_MIN_SIMILARITY) {
+        const targetVoice = centroids.get(target);
+        const targetTotal = totals.get(target) || 1;
+        const extraTotal = totals.get(extra) || 1;
+        if (targetVoice && targetVoice.length === voice.length) {
+          const combinedTotal = targetTotal + extraTotal;
+          const blended = targetVoice.map(
+            (value, k) => (value * targetTotal + voice[k] * extraTotal) / combinedTotal
+          );
+          let normSq = 0;
+          for (let k = 0; k < blended.length; k += 1) normSq += blended[k] * blended[k];
+          const norm = Math.sqrt(normSq);
+          centroids.set(target, norm > 0 ? blended.map((value) => value / norm) : blended);
+          totals.set(target, combinedTotal);
+        }
+      }
+      centroids.delete(extra);
     }
     relabel.set(extra, target);
   }

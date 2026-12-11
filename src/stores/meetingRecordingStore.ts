@@ -11,20 +11,34 @@ import {
 } from "./meetingModelRecovery";
 import i18n from "../i18n";
 import { getSettings, selectResolvedMeetingTranscription, useSettingsStore } from "./settingsStore";
-import { useStreamingProvidersStore } from "./streamingProvidersStore";
+import { fetchProviders, useStreamingProvidersStore } from "./streamingProvidersStore";
 import { getMeetingStreamingTranscriptionProviders } from "../models/ModelRegistry";
-import { resolveMeetingTranscriptionOptions } from "../helpers/meetingTranscriptionRouting";
+import {
+  mergeMeetingKeyterms,
+  resolveMeetingTranscriptionOptions,
+} from "../helpers/meetingTranscriptionRouting";
+import {
+  blocksExternalAttendees,
+  isValidParticipantNoticeMethod,
+  requiresMeetingAdmission,
+  requiresParticipantNotification,
+} from "../helpers/meetingRecordingPolicy";
 import { followsSystemDefaultMic } from "../helpers/micSelectionRecovery";
 import { resolvePreferredMicrophone } from "../helpers/microphoneSelection";
 import { ActiveMicRecoveryController } from "../helpers/activeMicRecovery";
 import { getBaseLanguageCode, getProviderLanguageHint } from "../utils/languageSupport";
-import { getEffectiveDictionaryWords, getKeytermDictionaryWords } from "../utils/snippets";
+import {
+  getEffectiveDictionaryWords,
+  getKeytermDictionaryWords,
+  getPersonalDictionaryWords,
+} from "../utils/snippets";
 import { describeProviderError } from "../utils/describeProviderError";
 import {
   resolveInitialSpeakerCountOverride,
   resolveParticipantSpeakerCountSync,
 } from "../utils/participants";
 import type {
+  MeetingRecordingAdmissionResult,
   MeetingStartSource,
   MeetingStopReason,
   MeetingSystemAudioInterruption,
@@ -33,6 +47,7 @@ import type {
   SystemAudioStrategy,
 } from "../types/electron";
 import type { CalendarAttendee } from "../types/calendar";
+import type { OrgPolicy } from "../types/policy";
 import {
   DEFAULT_SYSTEM_AUDIO_ACCESS,
   getDisplayCaptureModeForStrategy,
@@ -159,6 +174,8 @@ interface MeetingRecordingState {
   systemPartialSpeakerId: string | null;
   systemPartialSpeakerName: string | null;
   diarizationSessionId: string | null;
+  /** Notes currently awaiting post-recording speaker diarization, keyed by String(noteId). */
+  diarizingNoteIds: Record<string, boolean>;
   /** Latest diarization result published for UI mirroring; consumed (nulled) by the editor that applies it. */
   completedDiarization: { noteId: number; segments: TranscriptSegment[] } | null;
   sessionDiarizationEnabled: boolean;
@@ -202,7 +219,7 @@ const MEETING_MIC_PRIMARY_AUDIO_CONSTRAINTS = {
   autoGainControl: false,
 } as const;
 
-const SYSTEM_SPEAKER_CARRY_FORWARD_MS = 8_000;
+const SYSTEM_SPEAKER_CARRY_FORWARD_MS = 2_500;
 
 const buildTranscriptText = (segments: TranscriptSegment[]) =>
   segments
@@ -248,7 +265,12 @@ const describeMeetingSetupError = (err: unknown): string => {
   return message || error || "Failed to start meeting transcription";
 };
 
-const getMeetingTranscriptionOptions = (cloudForThisRecording = false) => {
+const MAX_MEETING_KEYTERMS = 100;
+
+const getMeetingTranscriptionOptions = (
+  cloudForThisRecording = false,
+  attendeeNames?: readonly string[]
+) => {
   const { accountId, authGeneration } = usePolicyStore.getState();
   const workspaceId = useWorkspaceStore.getState().activeWorkspaceId;
   const enterpriseIdentity =
@@ -277,6 +299,18 @@ const getMeetingTranscriptionOptions = (cloudForThisRecording = false) => {
   const state = getSettings();
   const resolved = selectResolvedMeetingTranscription(state);
   const language = getBaseLanguageCode(state.preferredLanguage);
+  const isSarvam =
+    !cloudForThisRecording &&
+    resolved.transcriptionMode === "providers" &&
+    resolved.cloudTranscriptionProvider === "sarvam";
+  const baseKeyterms = (
+    isSarvam ? getEffectiveDictionaryWords(state) : getKeytermDictionaryWords(state)
+  ).filter(Boolean);
+  const personalCount = getPersonalDictionaryWords(state).filter(Boolean).length;
+  const keyterms = mergeMeetingKeyterms(baseKeyterms, attendeeNames, {
+    personalCount,
+    cap: isSarvam ? Infinity : MAX_MEETING_KEYTERMS,
+  });
 
   return {
     ...resolveMeetingTranscriptionOptions({
@@ -288,15 +322,14 @@ const getMeetingTranscriptionOptions = (cloudForThisRecording = false) => {
       cohereModel: resolved.cohereModel,
       selectedProvider: resolved.cloudTranscriptionProvider,
       selectedModel: resolved.cloudTranscriptionModel,
+      remoteTranscriptionUrl: resolved.remoteTranscriptionUrl,
+      remoteTranscriptionModel: resolved.remoteTranscriptionModel,
       byokProviders: getMeetingStreamingTranscriptionProviders(),
       managedProviders: useStreamingProvidersStore.getState().providers,
       sarvamMode: state.meetingSarvamMode,
       cortiEnvironment: state.cortiEnvironment,
       cortiTenant: state.cortiTenant,
-      keyterms:
-        resolved.cloudTranscriptionProvider === "sarvam"
-          ? getEffectiveDictionaryWords(state)
-          : getKeytermDictionaryWords(state).filter(Boolean),
+      keyterms,
     }),
     // A model revoked mid-start stays blank for main to refuse, not the default chosen above.
     ...(!cloudForThisRecording && state.policyBlockedLocalScopes?.includes("meeting")
@@ -601,7 +634,9 @@ interface DiarizationSeed {
 }
 const seedByDiarizationSession = new Map<string, DiarizationSeed>();
 const enqueueDiarizationCompletion = createSerialQueue();
-let preparePromise: Promise<void> | null = null;
+const DIARIZATION_SAFETY_TIMEOUT_MS = 120_000;
+const diarizationTimeoutsByNoteId = new Map<string, ReturnType<typeof setTimeout>>();
+let preparePromise: Promise<number | null> | null = null;
 interface PendingMeetingStart {
   args: StartRecordingArgs;
   background: boolean;
@@ -614,7 +649,8 @@ let awaitingMeetingAdmission: {
 } | null = null;
 let ipcCleanups: Array<() => void> = [];
 let speakerIdentifications: SpeakerIdentification[] = [];
-// Local-model rows arrive after the identifications that heard them, so each one
+// Ranged rows (local-model rows, and cloud rows whose provider times the end of
+// speech) can arrive after the identifications that heard them, so each one
 // keeps the end of its audio range (it starts at the row's timestamp) and is picked
 // again from the kept identifications whenever a new one hears part of it.
 const segmentRangeEnds = new Map<string, number>();
@@ -659,6 +695,7 @@ export const useMeetingRecordingStore = create<MeetingRecordingState>()(() => ({
   systemPartialSpeakerId: null,
   systemPartialSpeakerName: null,
   diarizationSessionId: null,
+  diarizingNoteIds: {},
   completedDiarization: null,
   sessionDiarizationEnabled:
     (getSettings() as { speakerDiarizationEnabled?: boolean }).speakerDiarizationEnabled ?? true,
@@ -679,12 +716,66 @@ export const useMeetingRecordingStore = create<MeetingRecordingState>()(() => ({
   recordingCopy: null,
 }));
 
+export function setNoteDiarizing(noteId: number, active: boolean): void {
+  const key = String(noteId);
+  const existingTimer = diarizationTimeoutsByNoteId.get(key);
+  if (existingTimer) {
+    clearTimeout(existingTimer);
+    diarizationTimeoutsByNoteId.delete(key);
+  }
+  const current = useMeetingRecordingStore.getState().diarizingNoteIds;
+  if (active) {
+    if (!current[key]) {
+      useMeetingRecordingStore.setState({
+        diarizingNoteIds: { ...current, [key]: true },
+      });
+    }
+    const timer = setTimeout(() => {
+      diarizationTimeoutsByNoteId.delete(key);
+      const latest = useMeetingRecordingStore.getState().diarizingNoteIds;
+      if (!latest[key]) return;
+      const next = { ...latest };
+      delete next[key];
+      useMeetingRecordingStore.setState({ diarizingNoteIds: next });
+    }, DIARIZATION_SAFETY_TIMEOUT_MS);
+    if (
+      typeof timer === "object" &&
+      timer &&
+      "unref" in timer &&
+      typeof timer.unref === "function"
+    ) {
+      timer.unref();
+    }
+    diarizationTimeoutsByNoteId.set(key, timer);
+  } else if (current[key]) {
+    const next = { ...current };
+    delete next[key];
+    useMeetingRecordingStore.setState({ diarizingNoteIds: next });
+  }
+}
+
+function clearDiarizingIfNoPending(noteId: number | null | undefined): void {
+  if (noteId == null) return;
+  for (const pending of seedByDiarizationSession.values()) {
+    if (pending.noteId === noteId) return;
+  }
+  setNoteDiarizing(noteId, false);
+}
+
+export function useIsNoteDiarizing(noteId: number | null | undefined): boolean {
+  return useMeetingRecordingStore((s) =>
+    noteId != null ? Boolean(s.diarizingNoteIds[String(noteId)]) : false
+  );
+}
+
 function setSessionSystemAudioActive(active: boolean): void {
   sessionSystemAudioActive = active;
   if (!active && useMeetingRecordingStore.getState().liveSpeakerDetectionActive) {
     useMeetingRecordingStore.setState({ liveSpeakerDetectionActive: false });
   }
 }
+
+const PARTICIPANT_NOTICE_REQUIRED = "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED";
 
 // Org-policy refusals: the main process's own sentinel and the refusal codes it
 // forwards. Each ends the recording; MeetingRecordingMount explains it.
@@ -694,6 +785,7 @@ const MEETING_POLICY_REFUSALS = new Set([
   "AUDIO_PURPOSE_REQUIRED",
   "POLICY_EXTERNAL_ATTENDEES",
   "POLICY_ATTENDEES_UNVERIFIABLE",
+  PARTICIPANT_NOTICE_REQUIRED,
   "POLICY_UNRESOLVABLE",
   "POLICY_MODEL_BLOCKED",
   "POLICY_LOCAL_MODE_BLOCKED",
@@ -742,6 +834,27 @@ function isMeetingAllowedByPolicy(policy: PolicyDecisionSnapshot): boolean {
   );
 }
 
+const PROVIDER_FETCH_DEADLINE_MS = 1_500;
+
+async function ensureCloudMeetingProvidersLoaded(cloudForThisRecording = false): Promise<void> {
+  if (useStreamingProvidersStore.getState().providers !== null) return;
+  if (!window.electronAPI?.getNoteRecordingConfig) return;
+  const resolved = selectResolvedMeetingTranscription(getSettings());
+  if (!cloudForThisRecording && resolved.transcriptionMode !== "openwhispr") return;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    await Promise.race([
+      fetchProviders(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, PROVIDER_FETCH_DEADLINE_MS);
+        (timer as unknown as { unref?: () => void })?.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
 async function resolveReadyMeetingStart(
   operation: MeetingRecordingStartOperation,
   pending: PendingMeetingStart,
@@ -751,7 +864,9 @@ async function resolveReadyMeetingStart(
   args: StartRecordingArgs;
 } | null> {
   const { args } = pending;
-  const options = getMeetingTranscriptionOptions();
+  await ensureCloudMeetingProvidersLoaded(false);
+  if (!operation.isCurrent()) return null;
+  const options = getMeetingTranscriptionOptions(false, args.attendeeNames);
   const start = { args, options };
   if (options.provider !== "local" || !("localProvider" in options)) return start;
 
@@ -787,13 +902,18 @@ async function resolveReadyMeetingStart(
   const cloud = choice.mode === "cloud";
   if (cloud ? !canUseMeetingRecoveryCloud() : !isMeetingAllowedByPolicy(usePolicyStore.getState()))
     return null;
-  const confirmed = getMeetingTranscriptionOptions(cloud);
+  const nextArgs = choice.note
+    ? { ...args, seedSegments: undefined, ...getMeetingNoteRecordingArgs(choice.note) }
+    : args;
+  if (cloud) {
+    await ensureCloudMeetingProvidersLoaded(true);
+    if (!operation.isCurrent()) return null;
+  }
+  const confirmed = getMeetingTranscriptionOptions(cloud, nextArgs.attendeeNames);
   if (cloud ? confirmed.mode !== "openwhispr" : confirmed.provider !== "local") return null;
   return {
     options: confirmed,
-    args: choice.note
-      ? { ...args, seedSegments: undefined, ...getMeetingNoteRecordingArgs(choice.note) }
-      : args,
+    args: nextArgs,
   };
 }
 
@@ -1038,7 +1158,7 @@ function applySpeakerIdentification(
 // A system row this session hasn't confirmed was only carried onto its speaker,
 // so it shows the user's name for them but stays movable until an identification
 // confirms it. So does a row given a tentative label or heard through padding alone, until
-// its speaker is heard in the row's own audio. A local-model row is never locked either, even once confirmed: it
+// its speaker is heard in the row's own audio. A ranged row is never locked either, even once confirmed: it
 // is picked from whichever identifications overlap it so far, and a new voice
 // answering inside the previous speaker's window is picked for them until its own
 // (retroactive) window arrives; the re-pick keeps or drops the name. Other
@@ -1164,7 +1284,6 @@ function assignProvisionalSpeaker(segment: TranscriptSegment): TranscriptSegment
     return normalizeTranscriptSegment({
       ...segment,
       speaker: previousSystemSegment.speaker,
-      speakerName: previousSystemSegment.speakerName,
       speakerIsPlaceholder: true,
       speakerStatus: "provisional",
     });
@@ -1246,53 +1365,130 @@ async function cleanup(): Promise<void> {
     clearTimeout(pushConfigTimeout);
     pushConfigTimeout = null;
   }
+  prepareRequestGeneration += 1;
   isPrepared = false;
+  preparedOptionsKey = null;
+  preparedSessionIdValue = null;
+  preparedExpiresAt = 0;
   isRecordingFlag = false;
   isStartingFlag = false;
   setSessionSystemAudioActive(false);
 }
 
-export async function prepareTranscription(): Promise<void> {
-  if (isPrepared || isRecordingFlag || isStartingFlag || isStoppingFlag) return;
-  if (!isMeetingAllowedByPolicy(usePolicyStore.getState())) return;
-  if (preparePromise) return preparePromise;
+const PREPARED_TRANSCRIPTION_TTL_MS = 28_000;
+let prepareGeneration = 0;
+let prepareRequestGeneration = 0;
+let preparedOptionsKey: string | null = null;
+let preparedSessionIdValue: string | null = null;
+let preparedExpiresAt = 0;
+
+export type PrepareTranscriptionResult = Promise<number | null> & {
+  generation: number | null;
+};
+
+export function prepareTranscription(
+  attendeeNames?: readonly string[]
+): PrepareTranscriptionResult {
+  const noop = (): PrepareTranscriptionResult =>
+    Object.assign(Promise.resolve(null), { generation: null });
+
+  if (isRecordingFlag || isStartingFlag || isStoppingFlag || awaitingMeetingAdmission) {
+    return noop();
+  }
+  if (!isMeetingAllowedByPolicy(usePolicyStore.getState())) return noop();
   if (
     getSettings().meetingTranscriptionMode === "local" &&
     getSettings().meetingRemovedLocalModel &&
     !getManagedTranscriptionResolution("realtime")
   )
-    return;
+    return noop();
 
-  logger.info("Meeting transcription preparing (pre-warming WebSockets)...", {}, "meeting");
+  const initialOptionsKey = JSON.stringify(getMeetingTranscriptionOptions(false, attendeeNames));
+  if (
+    isPrepared &&
+    preparedOptionsKey === initialOptionsKey &&
+    preparedSessionIdValue &&
+    Date.now() < preparedExpiresAt
+  ) {
+    const requestGen = ++prepareRequestGeneration;
+    return Object.assign(Promise.resolve(requestGen), { generation: requestGen });
+  }
+  if (preparePromise && preparedOptionsKey === initialOptionsKey) {
+    const requestGen = ++prepareRequestGeneration;
+    return Object.assign(
+      preparePromise.then(() => requestGen),
+      { generation: requestGen }
+    );
+  }
 
-  const promise = (async () => {
+  const prevPromise = preparePromise;
+  const generation = ++prepareGeneration;
+  const requestGen = ++prepareRequestGeneration;
+  isPrepared = false;
+  preparedOptionsKey = initialOptionsKey;
+  const sessionId = createMeetingRecordingSessionId();
+  preparedSessionIdValue = sessionId;
+
+  const promise = (async (): Promise<number | null> => {
     try {
-      const options = getMeetingTranscriptionOptions();
-      const result = await window.electronAPI?.meetingTranscriptionPrepare?.(options);
+      if (prevPromise) {
+        await prevPromise.catch(() => {});
+        if (generation !== prepareGeneration) return requestGen;
+        if (isRecordingFlag || isStoppingFlag) return requestGen;
+      }
+
+      await ensureCloudMeetingProvidersLoaded(false);
+      if (generation !== prepareGeneration) return requestGen;
+      if (isRecordingFlag || isStoppingFlag) return requestGen;
+
+      const options = getMeetingTranscriptionOptions(false, attendeeNames);
+      preparedOptionsKey = JSON.stringify(options);
+      logger.info("Meeting transcription preparing (pre-warming WebSockets)...", {}, "meeting");
+      const result = await window.electronAPI?.meetingTranscriptionPrepare?.({
+        ...options,
+        sessionId,
+      });
+
+      if (generation !== prepareGeneration) {
+        if (result?.success && !isRecordingFlag && !isStartingFlag && !awaitingMeetingAdmission) {
+          await window.electronAPI?.meetingTranscriptionCancel?.();
+        }
+        return requestGen;
+      }
 
       if (result?.success) {
         isPrepared = true;
+        preparedExpiresAt = Date.now() + PREPARED_TRANSCRIPTION_TTL_MS;
         logger.info(
           "Meeting transcription prepared",
           { alreadyPrepared: result.alreadyPrepared },
           "meeting"
         );
       } else {
+        preparedOptionsKey = null;
+        preparedSessionIdValue = null;
         logger.error("Meeting transcription prepare failed", { error: result?.error }, "meeting");
       }
     } catch (err) {
+      if (generation === prepareGeneration) {
+        preparedOptionsKey = null;
+        preparedSessionIdValue = null;
+      }
       logger.error(
         "Meeting transcription prepare error",
         { error: (err as Error).message },
         "meeting"
       );
     } finally {
-      preparePromise = null;
+      if (preparePromise === promise) {
+        preparePromise = null;
+      }
     }
+    return requestGen;
   })();
 
   preparePromise = promise;
-  await promise;
+  return Object.assign(promise, { generation: requestGen });
 }
 
 export interface StartRecordingArgs {
@@ -1305,6 +1501,7 @@ export interface StartRecordingArgs {
   diarizationEnabled?: boolean | null;
   expectedCount?: number | null;
   expectedCountIsExplicit?: boolean;
+  attendeeNames?: string[];
   autoEndEligible: boolean;
   startSource?: MeetingStartSource;
   noteSessionId?: string;
@@ -1381,7 +1578,16 @@ async function startRecordingAttempt(
     void meetingRecordingStartCoordinator.cancelActiveStart(sessionId);
   }
   const pending: PendingMeetingStart = { args: { ...args }, background, choosingModel: false };
-  const sessionId = createMeetingRecordingSessionId();
+  const reusablePreparedSessionId =
+    preparedSessionIdValue &&
+    (preparePromise !== null || (isPrepared && Date.now() < preparedExpiresAt))
+      ? preparedSessionIdValue
+      : null;
+  const sessionId = reusablePreparedSessionId ?? createMeetingRecordingSessionId();
+  if (reusablePreparedSessionId) {
+    preparedSessionIdValue = null;
+    prepareRequestGeneration += 1;
+  }
   const isResumingNote =
     args.noteId != null &&
     (useMeetingRecordingStore.getState().recordingNoteId === args.noteId ||
@@ -1475,10 +1681,86 @@ async function startRecordingAttempt(
     }
     if (isRecordingFlag || isStartingFlag) return acceptExistingRecording(pending.args.noteId);
     const api = window.electronAPI;
+    // When retrying after a mid-start missing-model failure (#3502), let the user pick
+    // a replacement model before re-prompting for a fresh participant notice.
+    const isRecoveryRetry = Boolean(previousIssue);
+    let recoveredCloud = false;
+    const meetingsPolicy = (): OrgPolicy["meetings"] => usePolicyStore.getState().policy?.meetings;
+    // Avoid prematurely posting a public chat notice when a local model is already
+    // missing on initial start (skip preflight if externalAttendees is blocked so
+    // main-process attendee refusal still runs before any model chooser).
+    try {
+      if (
+        !previousIssue &&
+        requiresParticipantNotification(meetingsPolicy()) &&
+        !blocksExternalAttendees(meetingsPolicy())
+      ) {
+        const initialOptions = getMeetingTranscriptionOptions(false);
+        if (initialOptions.provider === "local" && "localProvider" in initialOptions) {
+          const removed = getSettings().meetingRemovedLocalModel;
+          const modelId = removed || initialOptions.localModel;
+          const modelProvider = removed ? undefined : initialOptions.localProvider;
+          if (modelId) {
+            const missingIssue = await checkMeetingModel(modelProvider, modelId);
+            if (missingIssue) {
+              previousIssue = missingIssue;
+            } else if (removed) {
+              previousIssue = { modelId, inventoryError: false, modelAvailable: true };
+            }
+          }
+        }
+      }
+      while (previousIssue && startOperation.isCurrent()) {
+        const requested = pending.args;
+        if (requested.canAutoStart?.() === false) {
+          automaticStartSuppressed = true;
+          return;
+        }
+        if (requested !== policyCheckedRequest && refuseBlockedMeeting()) return;
+        pending.choosingModel = false;
+        const isCurrent = (): boolean => startOperation.isCurrent() && pending.args === requested;
+        const recovered = await resolveReadyMeetingStart(
+          { ...startOperation, isCurrent },
+          pending,
+          previousIssue
+        );
+        if (!isCurrent()) {
+          previousIssue = undefined;
+          break;
+        }
+        if (requested.canAutoStart?.() === false) {
+          automaticStartSuppressed = true;
+          return;
+        }
+        if (!recovered) {
+          automaticStartCancelled = true;
+          return;
+        }
+        recoveredCloud =
+          recovered.options.mode === "openwhispr" &&
+          getSettings().meetingTranscriptionMode === "local";
+        pending.args = recovered.args;
+        args = recovered.args;
+        previousIssue = undefined;
+      }
+    } catch (error) {
+      reportMeetingError(describeMeetingSetupError(error));
+      releaseNoteAfterStart = true;
+      return;
+    }
+    if (!startOperation.isCurrent()) {
+      automaticStartCancelled = true;
+      return;
+    }
+    if (pending.args.canAutoStart?.() === false) {
+      automaticStartSuppressed = true;
+      return;
+    }
     const releaseAdmission = (): void => api?.releaseMeetingRecordingStart?.(sessionId);
     startOperation.onCancel(releaseAdmission);
     const unsubscribeAdmission = api?.onMeetingRecordingAdmissionRevoked?.((notice) => {
       if (notice.sessionId !== sessionId) return;
+      if (notice.code !== "AUDIO_OPERATION_CANCELLED") recordingDisabled = true;
       const code =
         notice.code === "POLICY_EXTERNAL_ATTENDEES" && isRecordingFlag
           ? "POLICY_EXTERNAL_ATTENDEES_STOPPED"
@@ -1488,35 +1770,57 @@ async function startRecordingAttempt(
     });
     // Main owns the invite and the native confirmation. A restricted desktop with
     // an unavailable bridge must keep the microphone off.
-    const required =
-      (usePolicyStore.getState().policy?.meetings?.externalAttendees ?? "allowed") !== "allowed";
-    const admission = api?.checkMeetingRecordingStart
-      ? await api
-          .checkMeetingRecordingStart({ noteId: pending.args.noteId, sessionId })
-          .catch(() => ({ success: false as const, code: "POLICY_ATTENDEES_UNVERIFIABLE" }))
-      : required
-        ? { success: false as const, code: "POLICY_ATTENDEES_UNVERIFIABLE" }
-        : { success: true as const };
-    if (
-      admission.success === false ||
-      !startOperation.isCurrent() ||
-      pending.args.canAutoStart?.() === false
-    ) {
+    const meetings = (): OrgPolicy["meetings"] => usePolicyStore.getState().policy?.meetings;
+    const unavailableAdmission = (): { success: false; code: string } => ({
+      success: false,
+      code: requiresParticipantNotification(meetings())
+        ? PARTICIPANT_NOTICE_REQUIRED
+        : "POLICY_ATTENDEES_UNVERIFIABLE",
+    });
+    let admission: MeetingRecordingAdmissionResult;
+    try {
+      if (api?.checkMeetingRecordingStart) {
+        admission =
+          (await api.checkMeetingRecordingStart({
+            noteId: pending.args.noteId,
+            sessionId,
+            ...(isRecoveryRetry ? { reuseRecentNotice: true } : {}),
+          })) ?? unavailableAdmission();
+      } else {
+        admission = requiresMeetingAdmission(meetings())
+          ? unavailableAdmission()
+          : { success: true };
+      }
+    } catch {
+      admission = unavailableAdmission();
+    }
+    const missingNotice = (): boolean =>
+      requiresParticipantNotification(meetings()) &&
+      !(
+        admission?.success === true && isValidParticipantNoticeMethod(admission.notificationMethod)
+      );
+    const refusalCode =
+      admission?.success !== true
+        ? (admission?.success === false && admission.code) || unavailableAdmission().code
+        : missingNotice()
+          ? PARTICIPANT_NOTICE_REQUIRED
+          : null;
+    const refuseAdmission = (reason: string): void => {
+      recordingDisabled = true;
+      reportMeetingError(reason);
+      void api?.meetingRecordingRefused?.({
+        noteId: pending.args.noteId,
+        startSource: pending.args.startSource,
+        reason,
+      });
+    };
+    if (refusalCode || !startOperation.isCurrent() || pending.args.canAutoStart?.() === false) {
       unsubscribeAdmission?.();
       releaseAdmission();
-      if (
-        !startOperation.isCurrent() ||
-        (admission.success === false && admission.code === "AUDIO_OPERATION_CANCELLED")
-      ) {
+      if (!startOperation.isCurrent() || refusalCode === "AUDIO_OPERATION_CANCELLED") {
         automaticStartCancelled = true;
-      } else if (admission.success === false) {
-        recordingDisabled = true;
-        reportMeetingError(admission.code);
-        void api?.meetingRecordingRefused?.({
-          noteId: pending.args.noteId,
-          startSource: pending.args.startSource,
-          reason: admission.code,
-        });
+      } else if (refusalCode) {
+        refuseAdmission(refusalCode);
       } else {
         automaticStartSuppressed = true;
       }
@@ -1526,6 +1830,10 @@ async function startRecordingAttempt(
       if (!startOperation.isCurrent()) return false;
       if (args.canAutoStart && !args.canAutoStart()) {
         automaticStartSuppressed = true;
+        return false;
+      }
+      if (missingNotice()) {
+        refuseAdmission(PARTICIPANT_NOTICE_REQUIRED);
         return false;
       }
       if (awaitingMeetingAdmission?.sessionId === sessionId) awaitingMeetingAdmission = null;
@@ -1668,12 +1976,21 @@ async function startRecordingAttempt(
         if (requested !== policyCheckedRequest && refuseBlockedMeeting()) break;
         pending.choosingModel = false;
         const isCurrent = (): boolean => startOperation.isCurrent() && pending.args === requested;
-        const resolved = await resolveReadyMeetingStart(
-          { ...startOperation, isCurrent },
-          pending,
-          previousIssue
-        );
+        const confirmedCloud =
+          recoveredCloud && canUseMeetingRecoveryCloud()
+            ? getMeetingTranscriptionOptions(true)
+            : null;
+        const resolved = recoveredCloud
+          ? confirmedCloud?.mode === "openwhispr"
+            ? { options: confirmedCloud, args: requested }
+            : null
+          : await resolveReadyMeetingStart(
+              { ...startOperation, isCurrent },
+              pending,
+              previousIssue
+            );
         if (!isCurrent()) {
+          recoveredCloud = false;
           previousIssue = undefined;
           continue;
         }
@@ -1717,7 +2034,11 @@ async function startRecordingAttempt(
     const beginCapture = (): boolean => {
       if (!captureStarted && args.canAutoStart && !args.canAutoStart())
         automaticStartSuppressed = true;
-      if (automaticStartSuppressed || !isCurrentStart()) return false;
+      if (automaticStartSuppressed || recordingDisabled || !isCurrentStart()) return false;
+      if (!captureStarted && missingNotice()) {
+        refuseAdmission(PARTICIPANT_NOTICE_REQUIRED);
+        return false;
+      }
       captureStarted = true;
       return true;
     };
@@ -1743,8 +2064,11 @@ async function startRecordingAttempt(
       if (activeRecordingSessionId === sessionId) activeRecordingSessionId = null;
     };
     // A start that is no longer current was cancelled by a stop; otherwise its setup failed.
+    let mainStopCalled = false;
+    let fallbackStartAttempted = false;
     const stopScopedMainOnce = () =>
       startOperation.stopMainOnce(async () => {
+        mainStopCalled = true;
         await window.electronAPI
           ?.meetingTranscriptionStop?.(
             sessionId,
@@ -1761,6 +2085,14 @@ async function startRecordingAttempt(
       isStartingFlag = false;
       useMeetingRecordingStore.setState((state) => ({
         micMuted: false,
+        ...(recordingDisabled && {
+          isRecording: false,
+          isTranscribing: false,
+          recordingNoteId: null,
+          recordingNoteTitle: null,
+          recordingFolderId: null,
+          recordingStartedAt: null,
+        }),
         // Only an exhausted connection leaves a notice; any other end of setup clears progress.
         ...(state.connectionStartStatus === "retrying" && { connectionStartStatus: null }),
       }));
@@ -1995,6 +2327,7 @@ async function startRecordingAttempt(
         });
         if (fatalCleanup) ipcCleanups.push(fatalCleanup);
         let mainStopArmed = false;
+        let mainStopCancelRegistered = false;
         const progressCleanup = api?.onMeetingTranscriptionStartProgress?.(
           (progressSessionId, phase) => {
             if (progressSessionId !== sessionId) return;
@@ -2002,7 +2335,14 @@ async function startRecordingAttempt(
             // at once. One sent earlier would be discarded as stale.
             if (!mainStopArmed) {
               mainStopArmed = true;
-              startOperation.onCancel(() => void stopScopedMainOnce());
+              if (!mainStopCancelRegistered) {
+                mainStopCancelRegistered = true;
+                startOperation.onCancel(() => {
+                  if (mainStopArmed) void stopScopedMainOnce();
+                });
+              } else if (!startOperation.isCurrent()) {
+                void stopScopedMainOnce();
+              }
             }
             if (phase === "retrying" && isCurrentStart())
               useMeetingRecordingStore.setState({ connectionStartStatus: "retrying" });
@@ -2010,7 +2350,7 @@ async function startRecordingAttempt(
         );
         if (progressCleanup) ipcCleanups.push(progressCleanup);
         startOperation.markMainStartAttempted();
-        return window.electronAPI?.meetingTranscriptionStart?.({
+        const initialResult = await window.electronAPI?.meetingTranscriptionStart?.({
           ...meetingTranscriptionOptions,
           noteId: args.noteId ?? null,
           sessionId,
@@ -2019,6 +2359,45 @@ async function startRecordingAttempt(
           speakerIndexBase: sessionSpeakerIndexBase,
           startSource: args.startSource,
         });
+        if (
+          !initialResult?.success &&
+          meetingTranscriptionOptions.provider === "gemini-realtime" &&
+          meetingTranscriptionOptions.mode === "openwhispr" &&
+          (initialResult?.code === "MEETING_GEMINI_DISABLED" ||
+            initialResult?.code === "MEETING_GEMINI_UNAVAILABLE")
+        ) {
+          // Disarm until main registers the fallback session and emits a fresh "accepted",
+          // so a cancel in the gap won't consume stopMainOnce against an unregistered session.
+          mainStopArmed = false;
+          if (!isCurrentStart()) return initialResult;
+          logger.warn(
+            "Meeting Gemini gateway unavailable; refreshing providers and falling back",
+            { code: initialResult.code },
+            "meeting"
+          );
+          await fetchProviders().catch(() => null);
+          if (!isCurrentStart()) return initialResult;
+          const currentProviders = useStreamingProvidersStore.getState().providers;
+          if (currentProviders?.some((p) => p.id === "gemini")) {
+            useStreamingProvidersStore.setState({
+              providers: currentProviders.filter((p) => p.id !== "gemini"),
+            });
+          }
+          const fallbackOptions = getMeetingTranscriptionOptions(true, args.attendeeNames);
+          if (fallbackOptions.provider !== "gemini-realtime") {
+            fallbackStartAttempted = true;
+            return window.electronAPI?.meetingTranscriptionStart?.({
+              ...fallbackOptions,
+              noteId: args.noteId ?? null,
+              sessionId,
+              autoEndEligible: args.autoEndEligible,
+              aecEnabled: getSettings().meetingAecEnabled,
+              speakerIndexBase: sessionSpeakerIndexBase,
+              startSource: args.startSource,
+            });
+          }
+        }
+        return initialResult;
       })();
       // Observe device failures while main connects. A refusal can finish before either
       // permission prompt, and a stream granted afterward belongs to the failed session.
@@ -2030,11 +2409,24 @@ async function startRecordingAttempt(
         }),
       ] as const);
       const startResult = await mainStartPromise;
-      if (automaticStartSuppressed) {
+      if (automaticStartSuppressed || recordingDisabled) {
+        if (startResult?.success && fallbackStartAttempted && mainStopCalled) {
+          await window.electronAPI
+            ?.meetingTranscriptionStop?.(
+              sessionId,
+              startOperation.isCurrent() ? "error" : (startCancelReason ?? "user")
+            )
+            .catch(() => undefined);
+        }
         await endSuppressedStart();
         return;
       }
       if (!isCurrentStart()) {
+        if (startResult?.success && fallbackStartAttempted && mainStopCalled) {
+          await window.electronAPI
+            ?.meetingTranscriptionStop?.(sessionId, startCancelReason ?? "user")
+            .catch(() => undefined);
+        }
         await teardownStart();
         return;
       }
@@ -2057,7 +2449,8 @@ async function startRecordingAttempt(
         }
         recordingDisabled =
           startResult?.code === "POLICY_EXTERNAL_ATTENDEES" ||
-          startResult?.code === "POLICY_ATTENDEES_UNVERIFIABLE";
+          startResult?.code === "POLICY_ATTENDEES_UNVERIFIABLE" ||
+          startResult?.code === PARTICIPANT_NOTICE_REQUIRED;
         logger.error(
           "Meeting transcription IPC start failed",
           { error: startResult?.error, code: startResult?.code },
@@ -2221,6 +2614,16 @@ async function startRecordingAttempt(
 
           const seg = reduction.inserted;
           segmentsRefValue = reduction.state.segments;
+          if (reduction.replaced) {
+            if (data.endTimestamp != null && seg.source === "system") {
+              segmentRangeEnds.set(seg.id, data.endTimestamp);
+            }
+            useMeetingRecordingStore.setState({
+              segments: reduction.state.segments,
+              transcript: buildTranscriptText(reduction.state.segments),
+            });
+            return;
+          }
           // Only the cleared partial goes in the payload (spreading both partial fields would add a
           // key the pre-reducer code never wrote), so derive it from the inserted segment's source.
           const partialPatch = seg.source === "mic" ? { micPartial: "" } : { systemPartial: "" };
@@ -2482,8 +2885,8 @@ async function startRecordingAttempt(
         }
       }
 
-      // Main sends this when a native helper reports it is capturing silence
-      // while audio is really playing, which activation success cannot detect.
+      // Main sends this when the Windows helper reports it can't capture any
+      // output device, which activation success cannot detect.
       // Main keeps the helper until this loopback hears audio the helper misses.
       if (systemAudioHandledInMain) {
         const degradedCleanup = window.electronAPI?.onMeetingSystemAudioDegraded?.(() => {
@@ -2658,8 +3061,9 @@ async function startRecordingAttempt(
         if (awaitingMeetingAdmission || isStartingFlag || isRecordingFlag) return "cancelled";
         return startRecordingAttempt(args, failedLocalStart);
       }
+      if (recordingDisabled) return false;
       if (automaticStartCancelled) return "cancelled";
-      return existingRecordingResult ?? (!recordingDisabled && !automaticStartSuppressed);
+      return existingRecordingResult ?? !automaticStartSuppressed;
     })
     .finally(() => {
       if (awaitingMeetingAdmission?.sessionId === sessionId) awaitingMeetingAdmission = null;
@@ -2713,6 +3117,7 @@ export function markRecordingNoteDeletedByUser(noteId: number): () => void {
 // The recording's note was deleted, on its own or with its folder. Saves to it stop at
 // once; unless the user deleted it here, the recording goes on in a copy.
 function noteLeftRecording(noteId: number): void {
+  setNoteDiarizing(noteId, false);
   if (awaitingMeetingAdmission?.pending.args.noteId === noteId) {
     void meetingRecordingStartCoordinator.cancelActiveStart(awaitingMeetingAdmission.sessionId);
   }
@@ -3089,6 +3494,9 @@ export async function stopRecording(
             if (result?.diarizationSessionId) {
               stoppedDiarizationSessionId = result.diarizationSessionId;
               seedByDiarizationSession.set(stoppedDiarizationSessionId, seed);
+              if (seed.noteId != null) {
+                setNoteDiarizing(seed.noteId, true);
+              }
               useMeetingRecordingStore.setState({
                 diarizationSessionId: stoppedDiarizationSessionId,
               });
@@ -3163,9 +3571,14 @@ export async function stopRecording(
         // The stop write can create a recording copy while main drains the session.
         // Its transcript starts with this session's speech, without the old note's seed.
         if (seed.noteId !== current.recordingNoteId) {
+          const previousNoteId = seed.noteId;
           seed.noteId = current.recordingNoteId;
           seed.seedLength = sessionSeedLength;
           seed.savedRowCount = current.segments.length - sessionSeedLength;
+          clearDiarizingIfNoPending(previousNoteId);
+          if (seed.noteId != null) {
+            setNoteDiarizing(seed.noteId, true);
+          }
         }
         if (stopWriteFailed) seed.savedRowCount = null;
       }
@@ -3235,7 +3648,15 @@ export function lockSpeaker(speakerId: string, displayName: string, recorderName
   }
 }
 
-export function cancelPreparedTranscription(): void {
+export function cancelPreparedTranscription(generation?: number | null): void {
+  if (generation === null) return;
+  if (generation !== undefined && generation !== prepareRequestGeneration) return;
+  prepareGeneration += 1;
+  prepareRequestGeneration += 1;
+  preparedOptionsKey = null;
+  preparedSessionIdValue = null;
+  preparedExpiresAt = 0;
+  isPrepared = false;
   window.electronAPI?.meetingTranscriptionCancel?.();
 }
 
@@ -3281,9 +3702,23 @@ if (typeof window !== "undefined") {
         }
       };
 
+      const clearTargetDiarizing = () => {
+        clearDiarizingIfNoPending(targetNoteId);
+        if (payloadNoteId != null && payloadNoteId !== targetNoteId) {
+          clearDiarizingIfNoPending(payloadNoteId);
+        }
+      };
+
       if (!data?.segments?.length) {
         await meetingRecordingStopBarrier.waitForPendingStop();
+        const seedNoteId = data?.sessionId
+          ? seedByDiarizationSession.get(data.sessionId)?.noteId
+          : null;
         if (data?.sessionId) seedByDiarizationSession.delete(data.sessionId);
+        clearTargetDiarizing();
+        if (seedNoteId != null && seedNoteId !== targetNoteId && seedNoteId !== payloadNoteId) {
+          clearDiarizingIfNoPending(seedNoteId);
+        }
         publish([]);
         return;
       }
@@ -3316,8 +3751,12 @@ if (typeof window !== "undefined") {
       // would resurrect its tombstone in the sidebar, cloud mirror, and vector
       // index.
       if (!persisted || persisted.deleted_at) {
-        if (data.sessionId && (persisted === null || persisted?.deleted_at)) {
+        if (data.sessionId) {
           seedByDiarizationSession.delete(data.sessionId);
+        }
+        clearTargetDiarizing();
+        if (seed?.noteId != null && seed.noteId !== targetNoteId && seed.noteId !== payloadNoteId) {
+          clearDiarizingIfNoPending(seed.noteId);
         }
         publish([]);
         return;
@@ -3370,31 +3809,48 @@ if (typeof window !== "undefined") {
       );
       let saved = false;
       try {
-        // Awaited so the next queued completion's getNote is guaranteed to
-        // read this write — without it the ordering depends on db-update-note
-        // staying synchronous ahead of its first await.
-        const result = await window.electronAPI?.updateNote?.(targetNoteId, {
-          transcript: serializeTranscriptSegments(enriched),
-        });
-        if (result && !result.success) throw new Error(result.error || "Failed to save transcript");
-        saved = true;
-      } catch (error) {
-        publish([]);
-        throw error;
-      } finally {
-        // A resumed recording already owns this merge and retries it on its
-        // next save. Otherwise retain the old boundaries if the write failed.
-        if (saved || resumedRecording) {
-          if (data.sessionId) seedByDiarizationSession.delete(data.sessionId);
-          for (const pending of laterSeeds) pending.seedLength -= removedCount;
+        try {
+          // Awaited so the next queued completion's getNote is guaranteed to
+          // read this write — without it the ordering depends on db-update-note
+          // staying synchronous ahead of its first await.
+          const result = await window.electronAPI?.updateNote?.(targetNoteId, {
+            transcript: serializeTranscriptSegments(enriched),
+          });
+          if (result && !result.success) {
+            throw new Error(result.error || "Failed to save transcript");
+          }
+          saved = true;
+        } catch (error) {
+          publish([]);
+          throw error;
+        } finally {
+          // A resumed recording already owns this merge and retries it on its
+          // next save. Otherwise retain the old boundaries if the write failed.
+          if (saved || resumedRecording) {
+            if (data.sessionId) seedByDiarizationSession.delete(data.sessionId);
+            for (const pending of laterSeeds) pending.seedLength -= removedCount;
+          }
         }
-      }
-      publish(enriched, seed?.sequence);
+        publish(enriched, seed?.sequence);
 
-      if (data.speakerEmbeddings) {
-        await window.electronAPI?.saveNoteSpeakerEmbeddings?.(targetNoteId, data.speakerEmbeddings);
+        if (data.speakerEmbeddings) {
+          await window.electronAPI?.saveNoteSpeakerEmbeddings?.(
+            targetNoteId,
+            data.speakerEmbeddings
+          );
+        }
+      } finally {
+        clearTargetDiarizing();
       }
     }).catch((error) => {
+      const seedNoteId = data?.sessionId
+        ? seedByDiarizationSession.get(data.sessionId)?.noteId
+        : null;
+      if (data?.sessionId) seedByDiarizationSession.delete(data.sessionId);
+      if (seedNoteId != null) clearDiarizingIfNoPending(seedNoteId);
+      if (data?.noteId != null && data.noteId !== seedNoteId) {
+        clearDiarizingIfNoPending(data.noteId);
+      }
       logger.error(
         "Diarization completion handling failed",
         { error: (error as Error).message },

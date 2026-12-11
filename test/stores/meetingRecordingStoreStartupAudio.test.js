@@ -1308,3 +1308,212 @@ test("a duplicate shares the pending confirmation and a different note supersede
   assert.deepEqual(prompts, [1, 2]);
   assert.equal(starts, 0);
 });
+
+async function noticeStartup(t) {
+  const captures = [];
+  installMicCaptureGlobals(t);
+  navigator.mediaDevices.getUserMedia = async () => {
+    captures.push("mic");
+  };
+  navigator.mediaDevices.getDisplayMedia = async () => {
+    captures.push("display");
+  };
+  const api = {
+    checkSystemAudioAccess: async () => {
+      captures.push("access");
+      return LOOPBACK;
+    },
+    meetingTranscriptionStart: async () => {
+      captures.push("main");
+      return { success: false };
+    },
+  };
+  installBrowserGlobals(t, { window: { electronAPI: api } });
+  const vite = await createRendererServer(t, { cachePrefix: "meeting-notice-bridge-" });
+  const { startRecording, useMeetingRecordingStore } = await vite.ssrLoadModule(
+    "/stores/meetingRecordingStore.ts"
+  );
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const { defaultDevicePolicy } = require("../../src/helpers/managedDevicePolicy");
+  const policy = defaultDevicePolicy();
+  const setMode = (participantNotification) =>
+    usePolicyStore.setState({
+      status: "managed",
+      policy: { ...policy, meetings: { participantNotification } },
+    });
+  setMode("required");
+  return { api, captures, setMode, startRecording, useMeetingRecordingStore };
+}
+
+test("required notice keeps capture off with an absent, failing or outdated admission bridge", async (t) => {
+  const { api, captures, setMode, startRecording, useMeetingRecordingStore } =
+    await noticeStartup(t);
+  const refused = async (bridge, code) => {
+    api.checkMeetingRecordingStart = bridge;
+    useMeetingRecordingStore.setState({ error: null });
+    assert.equal(await startRecording(START_ARGS), false);
+    assert.equal(useMeetingRecordingStore.getState().error, code);
+    assert.equal(useMeetingRecordingStore.getState().isRecording, false);
+    assert.equal(useMeetingRecordingStore.getState().recordingStartedAt, null);
+    assert.deepEqual(captures, []);
+  };
+  for (const bridge of [
+    undefined,
+    async () => {
+      throw new Error("unavailable");
+    },
+    async () => ({ success: true }),
+    async () => ({ success: false }),
+    async () => ({}),
+  ])
+    await refused(bridge, "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED");
+  // A refusal without a code or a malformed payload fails closed even when no notice is required.
+  setMode("off");
+  await refused(async () => ({ success: false }), "POLICY_ATTENDEES_UNVERIFIABLE");
+  await refused(async () => ({}), "POLICY_ATTENDEES_UNVERIFIABLE");
+});
+
+test("cancelling a required participant notice returns cancelled with no error or refusal audit", async (t) => {
+  const { api, captures, startRecording, useMeetingRecordingStore } = await noticeStartup(t);
+  const refusals = [];
+  api.meetingRecordingRefused = (payload) => refusals.push(payload);
+  api.checkMeetingRecordingStart = async () => ({
+    success: false,
+    code: "AUDIO_OPERATION_CANCELLED",
+  });
+  useMeetingRecordingStore.setState({ error: null });
+  assert.equal(await startRecording(START_ARGS), "cancelled");
+  assert.equal(useMeetingRecordingStore.getState().error, null);
+  assert.equal(useMeetingRecordingStore.getState().isRecording, false);
+  assert.equal(useMeetingRecordingStore.getState().recordingStartedAt, null);
+  assert.deepEqual(refusals, []);
+  assert.deepEqual(captures, []);
+});
+
+test("a notice newly required before capture releases the note whether renderer or main observes it first", async (t) => {
+  const { api, captures, setMode, startRecording, useMeetingRecordingStore } =
+    await noticeStartup(t);
+  setMode("off");
+  api.checkMeetingRecordingStart = async () => ({ success: true });
+  api.checkSystemAudioAccess = async () => {
+    setMode("required");
+    return LOOPBACK;
+  };
+  useMeetingRecordingStore.setState({ error: null });
+  assert.equal(await startRecording(START_ARGS), false);
+  assert.equal(
+    useMeetingRecordingStore.getState().error,
+    "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED"
+  );
+  assert.equal(useMeetingRecordingStore.getState().isRecording, false);
+  assert.equal(useMeetingRecordingStore.getState().recordingStartedAt, null);
+  assert.deepEqual(captures, []);
+
+  const checking = Promise.withResolvers();
+  const access = Promise.withResolvers();
+  let revoke;
+  let sessionId;
+  api.onMeetingRecordingAdmissionRevoked = (callback) => {
+    revoke = callback;
+    return () => {};
+  };
+  api.checkMeetingRecordingStart = (options) => {
+    sessionId = options.sessionId;
+    return Promise.resolve({ success: true });
+  };
+  setMode("off");
+  api.checkSystemAudioAccess = () => {
+    checking.resolve();
+    return access.promise;
+  };
+  useMeetingRecordingStore.setState({ error: null });
+  const revoked = startRecording(START_ARGS);
+  await checking.promise;
+  revoke({ sessionId, code: "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED" });
+  access.resolve(LOOPBACK);
+  assert.equal(await revoked, false, "a revoked start must release its note");
+  assert.equal(
+    useMeetingRecordingStore.getState().error,
+    "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED"
+  );
+  assert.equal(useMeetingRecordingStore.getState().isRecording, false);
+  assert.equal(useMeetingRecordingStore.getState().recordingStartedAt, null);
+  assert.deepEqual(captures, []);
+});
+
+test("a required notice keeps the timer and capture off until the member confirms and requires fresh confirmation on restart", async (t) => {
+  const { api, captures, startRecording, useMeetingRecordingStore } = await noticeStartup(t);
+  const requested = Promise.withResolvers();
+  const answer = Promise.withResolvers();
+  const sessions = [];
+  api.checkMeetingRecordingStart = (options) => {
+    sessions.push(options.sessionId);
+    if (sessions.length === 1) {
+      requested.resolve();
+      return answer.promise;
+    }
+    return Promise.resolve({ success: false, code: "AUDIO_OPERATION_CANCELLED" });
+  };
+  const starting = startRecording(START_ARGS);
+  await requested.promise;
+  assert.equal(useMeetingRecordingStore.getState().recordingStartedAt, null);
+  assert.deepEqual(captures, []);
+  answer.resolve({ success: true, notificationMethod: "told-by-member" });
+  await starting;
+  assert.ok(captures.includes("main"));
+  assert.ok(captures.includes("display"));
+
+  // A restart on the same note must request a fresh confirmation with a new sessionId.
+  captures.length = 0;
+  assert.equal(await startRecording(START_ARGS), "cancelled");
+  assert.equal(sessions.length, 2);
+  assert.notEqual(sessions[0], sessions[1]);
+  assert.deepEqual(captures, []);
+});
+
+test("superseded prepareTranscription awaits meetingTranscriptionCancel before the next prepare starts", async (t) => {
+  const events = [];
+  const firstPrepare = Promise.withResolvers();
+  const firstCancel = Promise.withResolvers();
+  const secondPrepareStarted = Promise.withResolvers();
+  let prepareCalls = 0;
+
+  installMicCaptureGlobals(t);
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        meetingTranscriptionPrepare: () => {
+          prepareCalls += 1;
+          const callNum = prepareCalls;
+          events.push(`prepare-start-${callNum}`);
+          if (callNum === 1) return firstPrepare.promise;
+          secondPrepareStarted.resolve();
+          return Promise.resolve({ success: true });
+        },
+        meetingTranscriptionCancel: () => {
+          events.push("cancel-start");
+          return firstCancel.promise.then(() => {
+            events.push("cancel-done");
+          });
+        },
+      },
+    },
+  });
+
+  const vite = await createRendererServer(t, { cachePrefix: "meeting-prepare-cancel-order-" });
+  const { prepareTranscription } = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
+
+  const p1 = prepareTranscription(["Alice"]);
+  // Wait for first prepare IPC to start
+  while (prepareCalls < 1) await new Promise((r) => setTimeout(r, 5));
+
+  // Supersede with different attendeeNames -> must wait for p1 AND p1's cancel to finish before prepare-start-2
+  const p2 = prepareTranscription(["Bob"]);
+  firstPrepare.resolve({ success: true });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(events, ["prepare-start-1", "cancel-start"]);
+
+  firstCancel.resolve();
+  await Promise.all([p1, p2, secondPrepareStarted.promise]);
+  assert.deepEqual(events, ["prepare-start-1", "cancel-start", "cancel-done", "prepare-start-2"]);
+});

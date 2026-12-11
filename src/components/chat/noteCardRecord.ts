@@ -51,8 +51,16 @@ export function createdNoteFolder(name: string, data: unknown): boolean {
   );
 }
 
+const DIRECT_NOTE_FOLDER_WRITE_TOOLS = new Set(["delete_note", "manage_folder"]);
+
 /** Regeneration replaces the answer, but can't undo a note write or a folder creation. */
 export function wroteNoteOrFolder(call: ToolCallInfo): boolean {
+  if (DIRECT_NOTE_FOLDER_WRITE_TOOLS.has(call.name)) {
+    const meta = Array.isArray(call.metadata) ? undefined : call.metadata;
+    return (
+      call.status === "completed" && !call.failed && meta != null && typeof meta.status !== "string"
+    );
+  }
   if (!NOTE_CARD_TOOLS.has(call.name)) return false;
   const card = readNoteCardRecord(call);
   if (card) return card.status === "saved" || Boolean(card.createdFolder);

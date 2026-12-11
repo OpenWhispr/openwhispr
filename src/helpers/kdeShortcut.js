@@ -73,11 +73,24 @@ const QT_KEYS = {
   f10: 0x01000039,
   f11: 0x0100003a,
   f12: 0x0100003b,
+  f13: 0x0100003c,
+  f14: 0x0100003d,
+  f15: 0x0100003e,
+  f16: 0x0100003f,
+  f17: 0x01000040,
+  f18: 0x01000041,
+  f19: 0x01000042,
+  f20: 0x01000043,
+  f21: 0x01000044,
+  f22: 0x01000045,
+  f23: 0x01000046,
+  f24: 0x01000047,
   space: 0x20,
   tab: 0x01000001,
   escape: 0x01000000,
   backspace: 0x01000003,
-  enter: 0x01000005,
+  // HotkeyInput stores the main Enter key as "Enter" (Qt::Key_Return = 0x01000004).
+  enter: 0x01000004,
   return: 0x01000004,
   insert: 0x01000006,
   delete: 0x01000007,
@@ -108,15 +121,57 @@ const QT_KEYS = {
   pause: 0x01000008,
 };
 
+const QT_MODIFIER_MASK = 0xfe000000;
+const KDE_DBUS_CALL_TIMEOUT_MS = 5000;
+
+// Qt::Key_Shift/Control/Meta/Alt -> Qt::KeyboardModifier bit.
+// kglobalacceld 6.8+ normalizes modifier-only chords into "modifiers + one modifier key"
+// (e.g. Control+Super 0x14000000 -> MetaModifier | Qt::Key_Control 0x11000021).
+const QT_MODIFIER_KEYS = {
+  0x01000020: 0x02000000,
+  0x01000021: 0x04000000,
+  0x01000022: 0x10000000,
+  0x01000023: 0x08000000,
+};
+
+function normalizeQtKeyCode(qtKey) {
+  const modifierBit = QT_MODIFIER_KEYS[qtKey & ~QT_MODIFIER_MASK];
+  return modifierBit ? (qtKey & QT_MODIFIER_MASK) | modifierBit : qtKey;
+}
+
+function callWithTimeout(label, timeoutMs, invoke) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (err, result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve(result);
+    };
+    const timer = setTimeout(
+      () => finish(new Error(`KGlobalAccel call "${label}" timed out`)),
+      timeoutMs
+    );
+    timer.unref?.();
+    try {
+      invoke(finish);
+    } catch (err) {
+      finish(err);
+    }
+  });
+}
+
 const COMPONENT_NAME = "openwhispr";
 
 class KDEShortcutManager {
-  constructor() {
+  constructor({ callTimeoutMs = KDE_DBUS_CALL_TIMEOUT_MS } = {}) {
     this.bus = null;
     this.kglobalaccel = null;
     this.componentProxy = null;
     this.callbacks = new Map();
     this.registeredSlots = new Set();
+    this.callTimeoutMs = callTimeoutMs;
     // Set by HotkeyManager to debug-log each press and release: (slotName, action).
     this.onHotkeyEvent = null;
   }
@@ -164,13 +219,10 @@ class KDEShortcutManager {
       this.bus.connection.on("error", (err) => {
         debugLogger.log("[KDEShortcut] D-Bus connection error:", err.message);
       });
-      this.kglobalaccel = await new Promise((resolve, reject) => {
+      this.kglobalaccel = await callWithTimeout("getInterface", this.callTimeoutMs, (done) => {
         this.bus
           .getService("org.kde.kglobalaccel")
-          .getInterface("/kglobalaccel", "org.kde.KGlobalAccel", (err, iface) => {
-            if (err) return reject(err);
-            resolve(iface);
-          });
+          .getInterface("/kglobalaccel", "org.kde.KGlobalAccel", done);
       });
 
       debugLogger.log("[KDEShortcut] Connected to KGlobalAccel D-Bus");
@@ -188,13 +240,10 @@ class KDEShortcutManager {
 
     try {
       const componentPath = `/component/${COMPONENT_NAME}`;
-      const iface = await new Promise((resolve, reject) => {
+      const iface = await callWithTimeout("getComponentInterface", this.callTimeoutMs, (done) => {
         this.bus
           .getService("org.kde.kglobalaccel")
-          .getInterface(componentPath, "org.kde.kglobalaccel.Component", (err, ifc) => {
-            if (err) return reject(err);
-            resolve(ifc);
-          });
+          .getInterface(componentPath, "org.kde.kglobalaccel.Component", done);
       });
 
       iface.on("globalShortcutPressed", (componentUnique, shortcutUnique, timestamp) => {
@@ -257,7 +306,6 @@ class KDEShortcutManager {
     // Modifier-only shortcuts (e.g. Control+Super) don't work on X11.
     // KWin accepts them on Wayland, but emits press and release together after
     // the first modifier is released, so they cannot represent push-to-talk.
-    const QT_MODIFIER_MASK = 0xfe000000;
     const isModifierOnly = (qtKey & ~QT_MODIFIER_MASK) === 0;
     const modifierOnlyUnsupported =
       isModifierOnly &&
@@ -276,43 +324,48 @@ class KDEShortcutManager {
     const actionId = [COMPONENT_NAME, slotName, "OpenWhispr", `OpenWhispr ${slotName}`];
 
     try {
-      // Pre-registration conflict check via low-level D-Bus call
+      // Pre-registration conflict check via low-level D-Bus call.
+      // Use single-key `getGlobalShortcutsByKey(i)` compatibility method (Plasma 6.8
+      // changed `globalShortcutsByKey` to struct args). KGlobalShortcutInfo's 3rd
+      // element (`info[2]`) is componentUnique; legacy 4-string tuples had `info[0]`.
       try {
         const dbusModule = getDBus();
-        // The invoke callback receives the unwrapped first return value (the
-        // aas list of owner actionIds), not a message object with a body.
-        const owners = await new Promise((resolve, reject) => {
-          this.bus.invoke(
-            {
-              type: dbusModule.messageType.methodCall,
-              destination: "org.kde.kglobalaccel",
-              path: "/kglobalaccel",
-              interface: "org.kde.KGlobalAccel",
-              member: "globalShortcutsByKey",
-              signature: "aii",
-              body: [[qtKey], 0],
-            },
-            (err, result) => {
-              if (err) return reject(err);
-              resolve(result);
-            }
-          );
-        });
+        const owners = await callWithTimeout(
+          "getGlobalShortcutsByKey",
+          this.callTimeoutMs,
+          (done) => {
+            this.bus.invoke(
+              {
+                type: dbusModule.messageType.methodCall,
+                destination: "org.kde.kglobalaccel",
+                path: "/kglobalaccel",
+                interface: "org.kde.KGlobalAccel",
+                member: "getGlobalShortcutsByKey",
+                signature: "i",
+                body: [qtKey],
+              },
+              done
+            );
+          }
+        );
         if (Array.isArray(owners) && owners.length > 0) {
-          const otherOwners = owners.filter(
-            (aid) => Array.isArray(aid) && aid[0] !== COMPONENT_NAME
-          );
+          const componentOf = (info) =>
+            Array.isArray(info) ? (info.length >= 6 ? info[2] : info[0]) : null;
+          const otherOwners = owners.filter((info) => {
+            const owner = componentOf(info);
+            return owner && owner !== COMPONENT_NAME;
+          });
           if (otherOwners.length > 0) {
             debugLogger.log("[KDEShortcut] Shortcut conflict — key owned by another component", {
               slot: slotName,
               hotkey: electronHotkey,
-              owners: otherOwners.map((a) => a[0]),
+              owners: otherOwners.map(componentOf),
             });
             return "conflict";
           }
         }
       } catch (checkErr) {
-        // globalShortcutsByKey may not exist on older KDE — proceed without check
+        // Best-effort check; post-registration assignedKey comparison still guards conflicts.
         debugLogger.log(
           "[KDEShortcut] Could not check for conflicts, proceeding:",
           checkErr.message
@@ -322,42 +375,30 @@ class KDEShortcutManager {
       // Clear stale registration, then register with flag 0x02 (SetPresent).
       // Flag 0x02 overwrites any saved binding; flag 0 preserves stale values.
       try {
-        await new Promise((resolve, reject) => {
-          this.kglobalaccel.unRegister(actionId, (err) => {
-            if (err) return reject(err);
-            resolve();
-          });
-        });
+        await callWithTimeout("unRegister", this.callTimeoutMs, (done) =>
+          this.kglobalaccel.unRegister(actionId, done)
+        );
       } catch {}
-      await new Promise((resolve, reject) => {
-        this.kglobalaccel.doRegister(actionId, (err) => {
-          if (err) return reject(err);
-          resolve();
-        });
-      });
-      const result = await new Promise((resolve, reject) => {
-        this.kglobalaccel.setShortcut(actionId, [qtKey], 0x02, (err, res) => {
-          if (err) return reject(err);
-          resolve(res);
-        });
-      });
+      await callWithTimeout("doRegister", this.callTimeoutMs, (done) =>
+        this.kglobalaccel.doRegister(actionId, done)
+      );
+      const result = await callWithTimeout("setShortcut", this.callTimeoutMs, (done) =>
+        this.kglobalaccel.setShortcut(actionId, [qtKey], 0x02, done)
+      );
 
       // Post-registration conflict check: if setShortcut assigned a different key,
-      // another component owns it.
+      // another component owns it. Normalize modifier-only chords for Plasma 6.8+.
       const assignedKey = Array.isArray(result) && result.length > 0 ? result[0] : null;
-      if (assignedKey !== null && assignedKey !== qtKey) {
+      if (assignedKey !== null && normalizeQtKeyCode(assignedKey) !== normalizeQtKeyCode(qtKey)) {
         debugLogger.log("[KDEShortcut] Shortcut conflict — setShortcut assigned different key", {
           slot: slotName,
           requested: `0x${qtKey.toString(16)}`,
           assigned: `0x${assignedKey.toString(16)}`,
         });
         try {
-          await new Promise((resolve, reject) => {
-            this.kglobalaccel.unRegister(actionId, (err) => {
-              if (err) return reject(err);
-              resolve();
-            });
-          });
+          await callWithTimeout("unRegister", this.callTimeoutMs, (done) =>
+            this.kglobalaccel.unRegister(actionId, done)
+          );
         } catch {}
         return "conflict";
       }
@@ -400,12 +441,9 @@ class KDEShortcutManager {
     const actionId = [COMPONENT_NAME, slotName, "OpenWhispr", `OpenWhispr ${slotName}`];
 
     try {
-      await new Promise((resolve, reject) => {
-        this.kglobalaccel.unRegister(actionId, (err) => {
-          if (err) return reject(err);
-          resolve();
-        });
-      });
+      await callWithTimeout("unRegister", this.callTimeoutMs, (done) =>
+        this.kglobalaccel.unRegister(actionId, done)
+      );
       this.callbacks.delete(slotName);
       this.registeredSlots.delete(slotName);
       debugLogger.log("[KDEShortcut] Unregistered", { slot: slotName });
@@ -454,3 +492,4 @@ class KDEShortcutManager {
 }
 
 module.exports = KDEShortcutManager;
+module.exports.normalizeQtKeyCode = normalizeQtKeyCode;

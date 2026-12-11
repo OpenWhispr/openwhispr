@@ -8,6 +8,8 @@ import {
   useActiveContext,
 } from "../stores/noteStore";
 import {
+  cancelPreparedTranscription,
+  prepareTranscription,
   startRecording,
   useMeetingRecordingStore,
   type StartRecordingResult,
@@ -45,6 +47,10 @@ export function useCreateNote(canAutoStart: () => boolean) {
 
   const createNoteIn = useCallback(
     async (spaceId: number | null, folderId: number | null) => {
+      const willAutoRecord = recordingAllowed && !isRecording && canAutoStart();
+      if (willAutoRecord) {
+        void prepareTranscription();
+      }
       const result = await window.electronAPI.saveNote(
         t("notes.list.untitledNote"),
         "",
@@ -54,12 +60,17 @@ export function useCreateNote(canAutoStart: () => boolean) {
         folderId,
         spaceId
       );
-      if (!result.success || !result.note) return;
+      if (!result.success || !result.note) {
+        if (willAutoRecord) cancelPreparedTranscription();
+        return;
+      }
       setActiveContext(result.note.space_id, result.note.folder_id);
       revealContainer(result.note.space_id, result.note.folder_id);
       setActiveNoteId(result.note.id);
       if (recordingAllowed && !isRecording && canAutoStart()) {
         void startRecordingForNote(result.note, undefined, "new-note", canAutoStart);
+      } else if (willAutoRecord) {
+        cancelPreparedTranscription();
       }
     },
     [t, recordingAllowed, isRecording, canAutoStart]

@@ -1,5 +1,5 @@
 import { useRegistryVersion } from "../../hooks/useRegistryVersion";
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { Button } from "./button";
@@ -68,6 +68,13 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
   const [testResult, setTestResult] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const testRequest = useRef(0);
+  const bindStudio = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    return () => {
+      ++testRequest.current;
+    };
+  }, []);
 
   const { alertDialog, showAlertDialog, hideAlertDialog } = useDialogs();
   const { agentName } = useAgentName();
@@ -76,42 +83,69 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
   const managedCleanup = useManagedScopeResolution("dictationCleanup", enterpriseSetupMode);
   const managedAgent = useManagedScopeResolution("dictationAgent", enterpriseSetupMode);
   const managedTranslation = useManagedScopeResolution("dictationTranslation", enterpriseSetupMode);
-  const effectiveSettings = useSettingsStore(
-    useShallow((settings) => selectPolicyEffectiveSettings(settings, policyState))
-  );
-  const uiLanguage = effectiveSettings.uiLanguage;
-
-  const isCloudMode = selectIsCloudCleanupMode(effectiveSettings);
-  const useCleanupModel = effectiveSettings.useCleanupModel;
-  const cleanupModel =
-    managedCleanup.kind === "managed" ? managedCleanup.model : effectiveSettings.cleanupModel;
-
-  const isCloudDictationAgent = selectIsCloudDictationAgentMode(effectiveSettings);
-  const useDictationAgent = effectiveSettings.useDictationAgent;
-  const dictationAgentMode = effectiveSettings.dictationAgentMode;
-  const dictationAgentProvider = effectiveSettings.dictationAgentProvider;
-  const dictationAgentModel = effectiveSettings.dictationAgentModel;
-
-  const isCloudTranslation = selectIsCloudTranslationMode(effectiveSettings);
-  const useDictationTranslation = effectiveSettings.useDictationTranslation;
-  const translationMode = effectiveSettings.translationMode;
-  const translationProvider = effectiveSettings.translationProvider;
-  const translationModel = effectiveSettings.translationModel;
-  const translationRemoteUrl = effectiveSettings.translationRemoteUrl;
-  const translationTargetLanguage = effectiveSettings.translationTargetLanguage;
-
   const isTranslate = kind === "translate";
   const isAgent = kind === "dictationAgent";
+  const {
+    uiLanguage,
+    testIsCloud,
+    testModel,
+    configuredMode,
+    configuredProvider,
+    useCleanupModel,
+    useDictationAgent,
+    translationTargetLanguage,
+  } = useSettingsStore(
+    useShallow((settings) => {
+      const effective = selectPolicyEffectiveSettings(settings, policyState);
+      return {
+        uiLanguage: effective.uiLanguage,
+        testIsCloud: isTranslate
+          ? selectIsCloudTranslationMode(effective)
+          : isAgent
+            ? selectIsCloudDictationAgentMode(effective)
+            : selectIsCloudCleanupMode(effective),
+        testModel: isTranslate
+          ? managedTranslation.kind === "managed"
+            ? managedTranslation.model
+            : effective.translationModel
+          : isAgent
+            ? managedAgent.kind === "managed"
+              ? managedAgent.model
+              : effective.dictationAgentModel
+            : managedCleanup.kind === "managed"
+              ? managedCleanup.model
+              : effective.cleanupModel,
+        configuredMode: isTranslate
+          ? effective.translationMode
+          : isAgent
+            ? effective.dictationAgentMode
+            : "",
+        configuredProvider: isTranslate
+          ? effective.translationProvider
+          : isAgent
+            ? effective.dictationAgentProvider
+            : "",
+        useCleanupModel: !isTranslate && !isAgent && effective.useCleanupModel,
+        useDictationAgent: isAgent && effective.useDictationAgent,
+        translationTargetLanguage: isTranslate ? effective.translationTargetLanguage : "",
+      };
+    })
+  );
 
   const customPrompt = useSettingsStore((s) => s.customPrompts[kind]);
   const setCustomPrompt = useSettingsStore((s) => s.setCustomPrompt);
   const defaultPrompt = getDefaultPromptText(kind, uiLanguage);
-  const [editedPrompt, setEditedPrompt] = useState(customPrompt || defaultPrompt);
+  const currentPrompt = customPrompt || defaultPrompt;
+  // Untouched text is derived, not an old snapshot of a default or saved prompt.
+  // Only actual edits survive external changes and hidden retained mounting.
+  const [draft, setDraft] = useState<{ kind: PromptKind; text: string } | null>(null);
+  const editedPrompt = draft?.kind === kind ? draft.text : currentPrompt;
 
   const savePrompt = () => {
     // Saving the unedited default is not a customization; keep resolving the
     // shipped default so future prompt updates still reach this install.
     setCustomPrompt(kind, editedPrompt === defaultPrompt ? "" : editedPrompt);
+    setDraft(null);
     showAlertDialog({
       title: t("promptStudio.dialogs.saved.title"),
       description: t("promptStudio.dialogs.saved.description"),
@@ -119,8 +153,8 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
   };
 
   const resetToDefault = () => {
-    setEditedPrompt(defaultPrompt);
     setCustomPrompt(kind, "");
+    setDraft(null);
     showAlertDialog({
       title: t("promptStudio.dialogs.reset.title"),
       description: t("promptStudio.dialogs.reset.description"),
@@ -134,19 +168,45 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
   };
 
   const testPrompt = async () => {
-    if (!testText.trim()) return;
+    if (!testText.trim() || isLoading) return;
+    const request = ++testRequest.current;
+    const publishResult = (result: string) => {
+      if (request === testRequest.current) setTestResult(result);
+    };
 
     setIsLoading(true);
     setTestResult("");
 
     try {
+      // Test-only credentials, endpoints, dictionary and sampling settings are
+      // read on the action, not subscribed to by every retained prompt editor.
+      const effectiveSettings = selectPolicyEffectiveSettings(
+        useSettingsStore.getState(),
+        policyState
+      );
+      const {
+        uiLanguage: effectiveUiLanguage,
+        useCleanupModel: cleanupEnabled,
+        useDictationAgent: agentEnabled,
+        useDictationTranslation,
+        translationMode,
+        translationRemoteUrl,
+        translationTargetLanguage: effectiveTargetLanguage,
+      } = effectiveSettings;
+      const cleanupModel =
+        managedCleanup.kind === "managed" ? managedCleanup.model : effectiveSettings.cleanupModel;
+      const isCloudMode = selectIsCloudCleanupMode(effectiveSettings);
+      const isCloudDictationAgent = selectIsCloudDictationAgentMode(effectiveSettings);
+      const isCloudTranslation = selectIsCloudTranslationMode(effectiveSettings);
+      const promptOverride = editedPrompt === defaultPrompt ? "" : editedPrompt;
+
       if (isTranslate) {
         if (!useDictationTranslation) {
-          setTestResult(t("promptStudio.test.translationDisabled"));
+          publishResult(t("promptStudio.test.translationDisabled"));
           return;
         }
-        if (!translationTargetLanguage.trim()) {
-          setTestResult(t("promptStudio.test.noTargetLanguage"));
+        if (!effectiveTargetLanguage.trim()) {
+          publishResult(t("promptStudio.test.noTargetLanguage"));
           return;
         }
 
@@ -155,44 +215,34 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
         });
         if (!translation.reachable) {
           if (translationMode === "self-hosted" && !translationRemoteUrl.trim()) {
-            setTestResult(t("notes.actions.errors.noEndpoint"));
+            publishResult(t("notes.actions.errors.noEndpoint"));
             return;
           }
-          setTestResult(t("promptStudio.test.noModelSelected"));
+          publishResult(t("promptStudio.test.noModelSelected"));
           return;
         }
 
-        const previous = customPrompt;
-        setCustomPrompt(kind, editedPrompt);
-        try {
-          const result = await ReasoningService.processText(
-            testText,
-            translation.model,
+        const result = await ReasoningService.processText(testText, translation.model, agentName, {
+          ...translation.config,
+          systemPrompt: resolvePrompt("translate", {
             agentName,
-            {
-              ...translation.config,
-              systemPrompt: resolvePrompt("translate", {
-                agentName,
-                targetLanguageLabel: getLanguageLabel(translationTargetLanguage),
-                customDictionary: getLlmDictionaryWords(effectiveSettings, {
-                  includeTriggers: true,
-                }),
-                uiLanguage,
-              }),
-            }
-          );
-          setTestResult(result);
-        } finally {
-          setCustomPrompt(kind, previous);
-        }
+            targetLanguageLabel: getLanguageLabel(effectiveTargetLanguage),
+            customDictionary: getLlmDictionaryWords(effectiveSettings, {
+              includeTriggers: true,
+            }),
+            uiLanguage: effectiveUiLanguage,
+            promptTemplate: promptOverride,
+          }),
+        });
+        publishResult(result);
         return;
       }
 
       // The agent runs on its own inference scope; falling through to the cleanup
       // branch would test the cleanup provider with the cleanup prompt.
       if (isAgent) {
-        if (!useDictationAgent) {
-          setTestResult(t("promptStudio.test.agentDisabled"));
+        if (!agentEnabled) {
+          publishResult(t("promptStudio.test.agentDisabled"));
           return;
         }
 
@@ -202,28 +252,23 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
         });
 
         if (!agent.reachable) {
-          setTestResult(t("promptStudio.test.noModelSelected"));
+          publishResult(t("promptStudio.test.noModelSelected"));
           return;
         }
 
-        const previous = customPrompt;
-        setCustomPrompt(kind, editedPrompt);
-        try {
-          const result = await ReasoningService.processText(testText, agent.model, agentName, {
-            ...agent.config,
-            inferenceScope: "dictationAgent",
-            requiresAgent: true,
-            systemPrompt: resolvePrompt("dictationAgent", {
-              agentName,
-              language: settings.preferredLanguage,
-              customDictionary: getLlmDictionaryWords(settings, { includeTriggers: true }),
-              uiLanguage,
-            }),
-          });
-          setTestResult(result);
-        } finally {
-          setCustomPrompt(kind, previous);
-        }
+        const result = await ReasoningService.processText(testText, agent.model, agentName, {
+          ...agent.config,
+          inferenceScope: "dictationAgent",
+          requiresAgent: true,
+          systemPrompt: resolvePrompt("dictationAgent", {
+            agentName,
+            language: settings.preferredLanguage,
+            customDictionary: getLlmDictionaryWords(settings, { includeTriggers: true }),
+            uiLanguage: effectiveUiLanguage,
+            promptTemplate: promptOverride,
+          }),
+        });
+        publishResult(result);
         return;
       }
 
@@ -234,7 +279,7 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
       logger.debug(
         "PromptStudio test starting",
         {
-          useCleanupModel,
+          useCleanupModel: cleanupEnabled,
           isCloudMode,
           cleanupModel,
           cleanupProvider,
@@ -244,13 +289,13 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
         "prompt-studio"
       );
 
-      if (!useCleanupModel) {
-        setTestResult(t("promptStudio.test.disabledReasoning"));
+      if (!cleanupEnabled) {
+        publishResult(t("promptStudio.test.disabledReasoning"));
         return;
       }
 
       if (!isCloudMode && managedCleanup.kind === "manual" && !cleanupModel) {
-        setTestResult(t("promptStudio.test.noModelSelected"));
+        publishResult(t("promptStudio.test.noModelSelected"));
         return;
       }
 
@@ -262,7 +307,7 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
         if (providerConfig.baseStorageKey) {
           const baseUrl = (effectiveSettings.cleanupCloudBaseUrl || "").trim();
           if (!baseUrl) {
-            setTestResult(
+            publishResult(
               t("promptStudio.test.baseUrlMissing", {
                 provider:
                   cleanupProvider === "custom"
@@ -277,39 +322,33 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
 
       const modelToUse = isCloudMode ? cleanupModel || "auto" : cleanupModel;
 
-      const previous = customPrompt;
-      setCustomPrompt(kind, editedPrompt === defaultPrompt ? "" : editedPrompt);
-      try {
-        const result = await ReasoningService.processText(testText, modelToUse, agentName, {
-          inferenceScope: "dictationCleanup",
-          ...getCleanupLanguageContext(
-            effectiveSettings.preferredLanguage,
-            effectiveSettings.chineseScriptPreference
-          ),
-          requireCompleteOutput: true,
-          disableThinking: effectiveSettings.cleanupDisableThinking,
-          reasoningEffort: effectiveSettings.cleanupReasoningEffort,
-        });
-        setTestResult(result);
-      } finally {
-        setCustomPrompt(kind, previous);
-      }
+      const result = await ReasoningService.processText(testText, modelToUse, agentName, {
+        inferenceScope: "dictationCleanup",
+        ...getCleanupLanguageContext(
+          effectiveSettings.preferredLanguage,
+          effectiveSettings.chineseScriptPreference
+        ),
+        requireCompleteOutput: true,
+        disableThinking: effectiveSettings.cleanupDisableThinking,
+        reasoningEffort: effectiveSettings.cleanupReasoningEffort,
+        cleanupPrompt: promptOverride,
+      });
+      publishResult(result);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       logger.error("PromptStudio test failed", { error: errorMessage }, "prompt-studio");
       const typed = error as { code?: string; provider?: string };
-      setTestResult(
+      publishResult(
         typed?.code === "API_KEY_MISSING"
           ? t("promptStudio.test.apiKeyMissing", { provider: typed.provider })
           : t("promptStudio.test.failed", { error: errorMessage })
       );
     } finally {
-      setIsLoading(false);
+      if (request === testRequest.current) setIsLoading(false);
     }
   };
 
   const isCustomPrompt = customPrompt.length > 0;
-  const currentPrompt = customPrompt || defaultPrompt;
 
   const tabs = [
     { id: "current" as const, label: t("promptStudio.tabs.view"), icon: Eye },
@@ -318,7 +357,7 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
   ];
 
   return (
-    <div className={className}>
+    <div ref={bindStudio} className={className}>
       <AlertDialog
         open={alertDialog.open}
         onOpenChange={(open) => !open && hideAlertDialog()}
@@ -411,9 +450,16 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
 
             <div className="px-5 py-4">
               <Textarea
+                aria-label={t(
+                  isCustomPrompt
+                    ? "promptStudio.view.customPrompt"
+                    : "promptStudio.view.defaultPrompt"
+                )}
                 dir="auto"
                 value={editedPrompt}
-                onChange={(e) => setEditedPrompt(e.target.value)}
+                onChange={(e) =>
+                  setDraft(e.target.value === currentPrompt ? null : { kind, text: e.target.value })
+                }
                 rows={16}
                 className="font-mono text-xs leading-relaxed"
                 placeholder={t("promptStudio.edit.placeholder")}
@@ -439,40 +485,26 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
         {activeTab === "test" &&
           (() => {
             // Each kind reports the scope that actually runs it.
-            const testIsCloud = isTranslate
-              ? isCloudTranslation
-              : isAgent
-                ? isCloudDictationAgent
-                : isCloudMode;
-            const testModel = isTranslate
-              ? managedTranslation.kind === "managed"
-                ? managedTranslation.model
-                : translationModel
-              : isAgent
-                ? managedAgent.kind === "managed"
-                  ? managedAgent.model
-                  : dictationAgentModel
-                : cleanupModel;
             const agentDisplayProvider = isAgent
               ? resolveDictationAgentInference(
                   {
                     useDictationAgent,
-                    dictationAgentMode,
-                    dictationAgentProvider,
-                    dictationAgentModel,
+                    dictationAgentMode: configuredMode,
+                    dictationAgentProvider: configuredProvider,
+                    dictationAgentModel: testModel,
                     enterpriseSetupMode,
                   },
-                  { isCloudAgent: isCloudDictationAgent }
+                  { isCloudAgent: testIsCloud }
                 ).displayProvider
               : "";
             const translationDisplayProvider = isTranslate
               ? resolveDictationTranslationInference(
                   {
-                    translationMode,
-                    translationProvider,
+                    translationMode: configuredMode,
+                    translationProvider: configuredProvider,
                     enterpriseSetupMode,
                   },
-                  { isCloudTranslation }
+                  { isCloudTranslation: testIsCloud }
                 ).displayProvider
               : "";
             const cleanupDisplayProvider =
@@ -567,6 +599,7 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
                     )}
                   </div>
                   <Textarea
+                    aria-label={t("promptStudio.test.inputLabel")}
                     dir="auto"
                     value={testText}
                     onChange={(e) => setTestText(e.target.value)}

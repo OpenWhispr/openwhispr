@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useRegistryVersion } from "../hooks/useRegistryVersion";
 import { useTranslation } from "react-i18next";
 import type {
@@ -81,6 +81,8 @@ interface ReasoningModelSelectorProps {
   mode?: "cloud" | "local";
   modelNeeds?: readonly ModelCapability[];
   scope?: InferenceScope;
+  // The scope whose settings the pick is saved to, when the list isn't laid out for that scope.
+  selectionScope?: InferenceScope;
 }
 
 function GpuStatusBadge() {
@@ -97,39 +99,62 @@ function GpuStatusBadge() {
     () => localStorage.getItem("llamaVulkanBannerDismissed") === "true"
   );
   const platform = getCachedPlatform();
+  const visible = usePanelVisible();
+  const requests = useRef({ status: 0, action: 0 });
 
   useEffect(() => {
+    if ((!visible && !activating) || downloading) return;
+    let cancelled = false;
     const poll = () => {
+      const request = ++requests.current.status;
+      const isCurrent = () => !cancelled && request === requests.current.status;
       window.electronAPI
         ?.llamaServerStatus?.()
-        .then(setServerStatus)
+        .then((status) => {
+          if (isCurrent()) setServerStatus(status);
+        })
         .catch(() => {});
       if (platform !== "darwin") {
         window.electronAPI
           ?.getLlamaVulkanStatus?.()
-          .then(setVulkanStatus)
+          .then((status) => {
+            if (isCurrent()) setVulkanStatus(status);
+          })
           .catch(() => {});
       }
     };
     poll();
-    const id = setInterval(poll, 5000);
-    return () => clearInterval(id);
-  }, [platform]);
+    const id = setInterval(poll, activating ? 1000 : 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [platform, visible, activating, downloading]);
 
   useEffect(() => {
+    let cancelled = false;
     if (platform !== "darwin") {
       window.electronAPI
         ?.detectVulkanGpu?.()
-        .then(setGpuResult)
+        .then((result) => {
+          if (!cancelled) setGpuResult(result);
+        })
         .catch(() => {});
     }
+    return () => {
+      cancelled = true;
+    };
   }, [platform]);
 
   useEffect(() => {
+    const owner = requests.current;
     const cleanup = window.electronAPI?.onLlamaVulkanDownloadProgress?.((data) => {
       setProgress(data);
     });
-    return () => cleanup?.();
+    return () => {
+      owner.action++;
+      cleanup?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -143,49 +168,52 @@ function GpuStatusBadge() {
       setActivating(false);
       setActivationFailed(true);
     }, 10000);
-    const fastPoll = setInterval(() => {
-      window.electronAPI
-        ?.llamaServerStatus?.()
-        .then(setServerStatus)
-        .catch(() => {});
-      window.electronAPI
-        ?.getLlamaVulkanStatus?.()
-        .then(setVulkanStatus)
-        .catch(() => {});
-    }, 1000);
-    return () => {
-      clearTimeout(timeout);
-      clearInterval(fastPoll);
-    };
+    return () => clearTimeout(timeout);
   }, [activating, serverStatus?.gpuAccelerated, vulkanStatus?.downloaded]);
 
   const handleDownload = async () => {
+    const action = ++requests.current.action;
+    requests.current.status++;
+    const isCurrent = () => action === requests.current.action;
     setDownloading(true);
     setError(null);
     try {
       const result = await window.electronAPI?.downloadLlamaVulkanBinary?.();
       if (result?.success) {
-        setVulkanStatus((prev) => (prev ? { ...prev, downloaded: true } : prev));
+        if (isCurrent()) {
+          requests.current.status++;
+          setVulkanStatus((prev) => (prev ? { ...prev, downloaded: true } : prev));
+        }
+        // The pack is installed: finish the native reset even if Settings closed.
         await window.electronAPI?.llamaGpuReset?.();
+        if (!isCurrent()) return;
+        requests.current.status++;
         setActivating(true);
         setActivationFailed(false);
-      } else if (result && !result.cancelled) {
+      } else if (isCurrent() && result && !result.cancelled) {
         setError(result.error || t("gpu.activationFailed"));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("gpu.activationFailed"));
+      if (isCurrent()) setError(err instanceof Error ? err.message : t("gpu.activationFailed"));
     } finally {
-      setDownloading(false);
-      setProgress(null);
+      if (isCurrent()) {
+        setDownloading(false);
+        setProgress(null);
+      }
     }
   };
 
   const handleDelete = async () => {
+    const action = ++requests.current.action;
+    requests.current.status++;
     await window.electronAPI?.deleteLlamaVulkanBinary?.();
+    if (action !== requests.current.action) return;
+    requests.current.status++;
     setVulkanStatus((prev) => (prev ? { ...prev, downloaded: false } : prev));
   };
 
   const handleRetry = async () => {
+    requests.current.status++;
     setActivationFailed(false);
     setActivating(true);
     await window.electronAPI?.llamaGpuReset?.();
@@ -355,6 +383,7 @@ export default function ReasoningModelSelector({
   mode,
   modelNeeds,
   scope,
+  selectionScope = scope,
 }: ReasoningModelSelectorProps) {
   const registryVersion = useRegistryVersion();
   const { t } = useTranslation();
@@ -380,10 +409,8 @@ export default function ReasoningModelSelector({
   const [selectedCloudProvider, setSelectedCloudProvider] = useState("openai");
   const [selectedLocalProvider, setSelectedLocalProvider] = useState(defaultLocalProvider);
   const policyState = usePolicySnapshot();
-  const providerAllowed = useCallback(
-    (providerId: string) => isProviderAllowedByPolicy(policyState, "llm", providerId),
-    [policyState]
-  );
+  const providerAllowed = (providerId: string) =>
+    isProviderAllowedByPolicy(policyState, "llm", providerId);
 
   const cloudProviderTabs = useMemo(
     () =>
@@ -405,11 +432,6 @@ export default function ReasoningModelSelector({
   const cloudProviders = cloudProviderTabs;
   const cloudProviderFallback = reconcileProviderSelection(selectedCloudProvider, cloudProviders);
   const displayedCloudProvider = cloudProviderFallback ?? selectedCloudProvider;
-  const {
-    models: tinfoilModels,
-    loading: tinfoilModelsLoading,
-    error: tinfoilModelsError,
-  } = useTinfoilModels(displayedCloudProvider === "tinfoil");
   const modeTabs = [
     ...(isModeAllowedByPolicy(policyState, "llm", "providers") && cloudProviders.length > 0
       ? [{ id: "cloud", name: t("reasoning.mode.cloud") }]
@@ -423,6 +445,15 @@ export default function ReasoningModelSelector({
     (modeTabs.some((tab) => tab.id === selectedMode)
       ? selectedMode
       : (modeTabs[0]?.id as "cloud" | "local" | undefined));
+
+  const visible = usePanelVisible();
+  const {
+    models: tinfoilModels,
+    loading: tinfoilModelsLoading,
+    error: tinfoilModelsError,
+  } = useTinfoilModels(
+    visible && effectiveMode === "cloud" && displayedCloudProvider === "tinfoil"
+  );
 
   // One key per hosted provider, shared with every other panel. OpenRouter and Custom check
   // themselves in OpenAICompatiblePanel.
@@ -459,7 +490,6 @@ export default function ReasoningModelSelector({
   const hostedKey = hostedKeys[displayedCloudProvider];
   const keyDraft = useCredentialDraft();
   const typedKey = keyDraft.value(displayedCloudProvider, hostedKey?.value ?? "");
-  const visible = usePanelVisible();
   const editing = useFocusHold();
   // A tab that is only being browsed has no model of this panel's: the key alone is checked.
   const checkedModel = localReasoningProvider === displayedCloudProvider ? reasoningModel : "";
@@ -787,6 +817,7 @@ export default function ReasoningModelSelector({
             onModelSelect={handleModelSelect}
             onProviderSelect={handleLocalProviderChange}
             modelType="llm"
+            selectionScope={selectionScope}
             colorScheme="purple"
           />
           <GpuStatusBadge />

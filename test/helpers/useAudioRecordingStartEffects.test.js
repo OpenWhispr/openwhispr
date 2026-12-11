@@ -68,7 +68,15 @@ export default class FakeAudioManager {
     });
   }
   stopStreamingCaptureDuringStart() {
-    if (globalThis.__startRoute.provider !== "assemblyai" || !this.state.isRecording) return false;
+    const isGptLive =
+      globalThis.__startRoute.provider === "openai-realtime" &&
+      globalThis.__startRoute.mode === "byok" &&
+      globalThis.__startRoute.model === "gpt-live-transcribe";
+    if (
+      (globalThis.__startRoute.provider !== "assemblyai" && !isGptLive) ||
+      !this.state.isRecording
+    )
+      return false;
     globalThis.__startEvents.push("mic-stopped");
     this.report({ isRecording: false, isProcessing: true, isStreaming: false });
     return true;
@@ -101,10 +109,23 @@ export const resumeContextIfNeeded = async () => null;
 const RECORDING = { isRecording: true, isProcessing: false, isStreaming: true };
 const IDLE = { isRecording: false, isProcessing: false, isStreaming: false };
 
-const MANAGED_ORUKEET = { streaming: true, provider: "orukeet", mode: "openwhispr" };
+const MANAGED_HOSTED_STT = { streaming: true, provider: "hosted-stt", mode: "openwhispr" };
+const MANAGED_GEMINI = { streaming: true, provider: "gemini", mode: "openwhispr" };
+const BYOK_GEMINI = {
+  streaming: true,
+  provider: "gemini",
+  mode: "byok",
+  model: "gemini-3.5-transcribe-live",
+};
 const SARVAM = { streaming: true, provider: "sarvam", mode: "byok" };
+const BYOK_GPT_LIVE = {
+  streaming: true,
+  provider: "openai-realtime",
+  mode: "byok",
+  model: "gpt-live-transcribe",
+};
 
-async function mountHook(t, route = MANAGED_ORUKEET, options) {
+async function mountHook(t, route = MANAGED_HOSTED_STT, options) {
   let root = null;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
@@ -126,6 +147,10 @@ async function mountHook(t, route = MANAGED_ORUKEET, options) {
         resumeMediaPlayback: () => globalThis.__startEvents.push("resume"),
         registerCancelHotkey: () => globalThis.__startEvents.push("register"),
         unregisterCancelHotkey: () => globalThis.__startEvents.push("unregister"),
+        updateDictationPreview: async (text) => {
+          globalThis.__previewUpdates?.push(text);
+          return { success: true };
+        },
       },
     },
   });
@@ -151,10 +176,14 @@ async function mountHook(t, route = MANAGED_ORUKEET, options) {
     },
   });
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  useSettingsStore.setState({ pauseMediaOnDictation: true, cloudTranscriptionMode: route.mode });
+  useSettingsStore.setState({
+    pauseMediaOnDictation: true,
+    cloudTranscriptionMode: route.mode,
+    ...(route.model ? { cloudTranscriptionModel: route.model } : {}),
+  });
   const { useAudioRecording } = await vite.ssrLoadModule("/hooks/useAudioRecording.js");
 
-  const hook = {};
+  const hook = { useSettingsStore };
   function Harness() {
     // A stable identity: the hook rebuilds its AudioManager when the toast changes.
     const [toast, setToast] = React.useState(() => () => {});
@@ -178,8 +207,11 @@ async function settle() {
 const STARTED = ["pause", "register", "start"];
 
 for (const [name, route] of [
-  ["managed Orukeet", MANAGED_ORUKEET],
+  ["managed Hosted STT", MANAGED_HOSTED_STT],
+  ["managed Gemini Live", MANAGED_GEMINI],
+  ["BYOK Gemini Live", BYOK_GEMINI],
   ["Sarvam", SARVAM],
+  ["BYOK GPT-Live-Transcribe", BYOK_GPT_LIVE],
 ]) {
   test(`${name}: cue, media pause and Escape act when recording begins, not when the connect finishes`, async (t) => {
     const hook = await mountHook(t, route);
@@ -378,21 +410,27 @@ test("a stop during the connect resumes media and releases Escape", async (t) =>
   assert.equal(events.at(-2), "unregister");
 });
 
-test("Sarvam push-to-talk release reaches capture before the handshake completes", async (t) => {
-  const hook = await mountHook(t, SARVAM);
-  let released;
-  globalThis.__startOnStart = (manager) => {
-    manager.report({ ...RECORDING, isStreamingStartInProgress: true });
-    void hook.api.stopRecording();
-    released = !manager.getState().isRecording;
-    manager.finishStart(true);
-  };
-  await React.act(async () => {
-    await hook.api.startRecording();
+for (const [name, route] of [
+  ["Sarvam", SARVAM],
+  ["managed Gemini Live", MANAGED_GEMINI],
+  ["BYOK Gemini Live", BYOK_GEMINI],
+]) {
+  test(`${name} push-to-talk release reaches capture before the handshake completes`, async (t) => {
+    const hook = await mountHook(t, route);
+    let released;
+    globalThis.__startOnStart = (manager) => {
+      manager.report({ ...RECORDING, isStreamingStartInProgress: true });
+      void hook.api.stopRecording();
+      released = !manager.getState().isRecording;
+      manager.finishStart(true);
+    };
+    await React.act(async () => {
+      await hook.api.startRecording();
+    });
+    assert.equal(released, true);
+    assert.equal(globalThis.__startEvents.filter((event) => event === "stop").length, 1);
   });
-  assert.equal(released, true);
-  assert.equal(globalThis.__startEvents.filter((event) => event === "stop").length, 1);
-});
+}
 
 test("Escape during the connect cancels, resumes media and releases the hotkey", async (t) => {
   const hook = await mountHook(t);
@@ -443,7 +481,7 @@ test("recording state outside a start, such as mic recovery, changes nothing", a
 
 for (const [name, route] of [
   ["another streaming provider", { streaming: true, provider: "deepgram", mode: "openwhispr" }],
-  ["Orukeet with the user's own key", { streaming: true, provider: "orukeet", mode: "byok" }],
+  ["Hosted STT with the user's own key", { streaming: true, provider: "hosted-stt", mode: "byok" }],
   ["batch recording", { streaming: false, provider: "deepgram", mode: "openwhispr" }],
 ]) {
   test(`${name} keeps acting when the start resolves`, async (t) => {
@@ -490,4 +528,32 @@ test("a manager rebuilt mid-recording releases Escape and media, and the next st
     await hook.api.startRecording();
   });
   assert.deepEqual(globalThis.__startEvents, STARTED);
+});
+
+test("streaming commits update the live preview immediately when a turn finalizes", async (t) => {
+  globalThis.__previewUpdates = [];
+  t.after(() => {
+    delete globalThis.__previewUpdates;
+  });
+  const hook = await mountHook(t, MANAGED_GEMINI);
+  hook.useSettingsStore.setState({
+    showTranscriptionPreview: true,
+    cloudTranscriptionMode: "openwhispr",
+  });
+
+  let activeManager;
+  globalThis.__startOnStart = (manager) => {
+    activeManager = manager;
+    manager.streamingSupportsLivePartials = true;
+    manager.report(RECORDING);
+    manager.finishStart(true);
+  };
+  await React.act(async () => {
+    await hook.api.startRecording();
+  });
+  await React.act(async () => {
+    activeManager.streamingFinalText = "First turn settled.";
+    activeManager.callbacks.onStreamingCommit?.("First turn settled.");
+  });
+  assert.deepEqual(globalThis.__previewUpdates, ["First turn settled."]);
 });

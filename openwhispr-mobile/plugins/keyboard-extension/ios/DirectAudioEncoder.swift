@@ -4,7 +4,7 @@ import Foundation
 enum DirectAudioEncoder {
   private static let blockSamples = 16_000
 
-  /// Reads the PCM file in blocks, multiplies by `gain` with clamping to Int16, and writes
+  /// Reads the PCM file in blocks, multiplies by `gain`, limited to Int16, and writes
   /// AAC (16 kHz, mono, 32 kbps — what the app uploads today) to `m4aURL`, replacing any file
   /// there. Never loads the whole take into memory.
   static func encodeAAC(pcmURL: URL, m4aURL: URL, gain: Float) throws {
@@ -18,6 +18,11 @@ enum DirectAudioEncoder {
     try write(from: input, to: partial, gain: gain)
     try? FileManager.default.removeItem(at: m4aURL)
     try FileManager.default.moveItem(at: partial, to: m4aURL)
+  }
+
+  /// One sample as it is encoded: multiplied by `gain` and limited to Int16.
+  static func boosted(_ sample: Int16, gain: Float) -> Int16 {
+    Int16(DirectGain.limited(Float(sample) * gain).rounded())
   }
 
   /// Where a take is encoded before it is moved into place: "<name>.partial.m4a". The name
@@ -55,8 +60,7 @@ enum DirectAudioEncoder {
       block.withUnsafeBytes { raw in
         let samples = raw.bindMemory(to: Int16.self)
         for index in 0..<frames {
-          let boosted = Float(Int16(littleEndian: samples[index])) * gain
-          channel[index] = Int16(max(-32_768, min(32_767, boosted.rounded())))
+          channel[index] = boosted(Int16(littleEndian: samples[index]), gain: gain)
         }
       }
       buffer.frameLength = AVAudioFrameCount(frames)

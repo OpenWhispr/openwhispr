@@ -167,6 +167,9 @@ test("the socket URL asks for 24 kHz PCM, VAD commits and word timestamps", () =
   const pinned = new URL(streaming.buildWebSocketUrl({ language: "bg" }));
   assert.equal(pinned.searchParams.get("language_code"), "bg");
 
+  const tagalog = new URL(streaming.buildWebSocketUrl({ language: "tl" }));
+  assert.equal(tagalog.searchParams.get("language_code"), "fil");
+
   const routed = new URL(streaming.buildWebSocketUrl({ model: "scribe_v2_realtime" }));
   assert.equal(
     routed.searchParams.get("model_id"),
@@ -288,6 +291,8 @@ test("stopping commits the words heard since the last commit and waits for them"
     const commit = session.chunks.find((chunk) => chunk.commit);
     assert.ok(commit, "a final commit was sent");
     assert.deepEqual(finals, ["trailing words"]);
+    assert.equal(streaming.lastFinalStatus, "completed");
+    assert.equal(streaming.model, "scribe_v3_live");
     assert.equal(result.text, "trailing words");
     assert.equal(streaming.isConnected, false);
   });
@@ -343,6 +348,7 @@ test("a final commit for quiet audio that is never answered holds the stop only 
     assert.ok((await received(streaming, sessions[0])).some((chunk) => chunk.commit));
     t.mock.timers.tick(1);
     assert.equal((await stopped).text, "");
+    assert.equal(streaming.lastFinalStatus, "failed");
   });
 });
 
@@ -362,6 +368,8 @@ test("a stop that asks for no commit closes at once and delivers nothing more", 
     const closed = once(session.socket, "close");
     // Nothing moves the mocked clock, so a stop that waited for a transcript would not return.
     await streaming.disconnect({ commit: false });
+    assert.equal(streaming.lastFinalStatus, "aborted");
+    assert.equal(streaming.model, "scribe_v3_live");
     await closed;
     t.mock.timers.tick(PLAIN_COMMIT_GRACE_MS);
     assert.equal(
@@ -728,7 +736,7 @@ test("a stop before the socket exists drops the audio the start was holding", as
   streaming.sendAudio(Buffer.alloc(FRAME_BYTES));
 
   await streaming.disconnect();
-
+  assert.equal(streaming.lastFinalStatus, "failed");
   assert.equal(
     streaming.sendAudio(Buffer.alloc(FRAME_BYTES)),
     false,
@@ -1587,6 +1595,8 @@ test("a stop that asks for no commit drops the audio still queued", async (t) =>
 
     const closed = once(session.socket, "close");
     await streaming.disconnect({ commit: false });
+    assert.equal(streaming.lastFinalStatus, "aborted");
+    assert.equal(streaming.model, "scribe_v3_live");
     await closed;
     assert.deepEqual(session.chunks, []);
   });
@@ -1733,6 +1743,9 @@ for (const [name, end] of [
       await end(session, streaming, t);
       // Not at the last sample sent, two seconds on, nor behind a stop's own commits.
       assert.deepEqual(await final, { text: "Cut off", timestamp: startedAt + 1000 });
+      if (name === "a stop the server never answers") {
+        assert.equal(streaming.lastFinalStatus, "failed");
+      }
     });
   });
 }

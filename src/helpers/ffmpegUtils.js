@@ -433,13 +433,160 @@ function parseFfmpegDuration(stderr) {
   return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
 }
 
-function splitAudioFile(inputPath, outputDir, options = {}) {
+function parseSilenceIntervals(stderr) {
+  if (!stderr) return [];
+  const intervals = [];
+  let pendingStart = null;
+  const lines = String(stderr).split(/\r?\n/);
+  for (const line of lines) {
+    const startMatch = line.match(/silence_start:\s*([0-9]+(?:\.[0-9]+)?)/);
+    if (startMatch) {
+      const start = Number(startMatch[1]);
+      if (Number.isFinite(start)) pendingStart = start;
+      continue;
+    }
+    const endMatch = line.match(/silence_end:\s*([0-9]+(?:\.[0-9]+)?)/);
+    if (endMatch && pendingStart !== null) {
+      const end = Number(endMatch[1]);
+      if (Number.isFinite(end) && end > pendingStart) {
+        intervals.push({
+          start: pendingStart,
+          end,
+          duration: end - pendingStart,
+          midpoint: (pendingStart + end) / 2,
+        });
+      }
+      pendingStart = null;
+    }
+  }
+  return intervals;
+}
+
+function chooseSilenceSplitTimes(
+  durationSeconds,
+  segmentDuration,
+  silenceIntervals,
+  searchWindowSeconds = 15
+) {
+  if (
+    !Number.isFinite(durationSeconds) ||
+    !Number.isFinite(segmentDuration) ||
+    segmentDuration <= 0 ||
+    durationSeconds <= segmentDuration + 10
+  ) {
+    return [];
+  }
+  const splitTimes = [];
+  let lastSplit = 0;
+  const minGap = segmentDuration * 0.5;
+  for (let target = segmentDuration; target < durationSeconds - 10; target += segmentDuration) {
+    const windowStart = Math.max(lastSplit + minGap, target - searchWindowSeconds);
+    const windowEnd = Math.min(durationSeconds - 5, target + searchWindowSeconds);
+    let best = null;
+    for (const iv of silenceIntervals) {
+      if (iv.midpoint < windowStart || iv.midpoint > windowEnd) continue;
+      const dist = Math.abs(iv.midpoint - target);
+      if (
+        !best ||
+        iv.duration > best.duration + 0.15 ||
+        (Math.abs(iv.duration - best.duration) <= 0.15 && dist < best.dist)
+      ) {
+        best = { midpoint: iv.midpoint, duration: iv.duration, dist };
+      }
+    }
+    const chosen = best ? best.midpoint : target;
+    splitTimes.push(Number(chosen.toFixed(3)));
+    lastSplit = chosen;
+  }
+  return splitTimes;
+}
+
+function findSilenceSplitPoints(inputPath, options = {}) {
+  const { segmentDuration = 600, searchWindowSeconds = 15, signal } = options;
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(createAbortError());
+      return;
+    }
+    const ffmpegPath = getFFmpegPath();
+    if (!ffmpegPath) {
+      resolve({ splitTimes: [], durationSeconds: null });
+      return;
+    }
+    const args = [
+      "-i",
+      inputPath,
+      "-vn",
+      "-af",
+      "silencedetect=noise=-35dB:d=0.35",
+      "-f",
+      "null",
+      "-",
+    ];
+    const proc = spawn(ffmpegPath, args, {
+      stdio: ["ignore", "ignore", "pipe"],
+      windowsHide: true,
+    });
+    let stderr = "";
+    const onAbort = () => {
+      try {
+        proc.kill("SIGKILL");
+      } catch {}
+      reject(createAbortError());
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    proc.stderr.on("data", (data) => {
+      stderr += data.toString();
+    });
+    proc.on("error", () => {
+      signal?.removeEventListener("abort", onAbort);
+      if (signal?.aborted) return;
+      resolve({ splitTimes: [], durationSeconds: null });
+    });
+    proc.on("close", (code) => {
+      signal?.removeEventListener("abort", onAbort);
+      if (signal?.aborted) return;
+      if (code !== 0) {
+        resolve({ splitTimes: [], durationSeconds: null });
+        return;
+      }
+      const durationSeconds = parseFfmpegDuration(stderr);
+      const intervals = parseSilenceIntervals(stderr);
+      const splitTimes = chooseSilenceSplitTimes(
+        durationSeconds,
+        segmentDuration,
+        intervals,
+        searchWindowSeconds
+      );
+      resolve({ splitTimes, durationSeconds });
+    });
+  });
+}
+
+async function splitAudioFile(inputPath, outputDir, options = {}) {
   // audioOnly drops any video track and the file's tags. Without it ffmpeg
   // keeps the video stream, turns every frame into a PNG and embeds one in the
   // first piece, which costs minutes on a long screen recording, and copies the
   // tags (titles, comments, a phone video's location) into every piece. Off by
   // default so the Cloud upload path keeps its current behaviour.
-  const { segmentDuration = 600, audioBitrate = "128k", signal, audioOnly = false } = options;
+  const {
+    segmentDuration = 600,
+    audioBitrate = "128k",
+    signal,
+    audioOnly = false,
+    snapToSilence = false,
+    silenceSearchWindowSeconds = 15,
+  } = options;
+
+  let splitTimes = [];
+  if (snapToSilence) {
+    const detected = await findSilenceSplitPoints(inputPath, {
+      segmentDuration,
+      searchWindowSeconds: silenceSearchWindowSeconds,
+      signal,
+    });
+    splitTimes = detected.splitTimes;
+  }
 
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -461,8 +608,9 @@ function splitAudioFile(inputPath, outputDir, options = {}) {
       ...(audioOnly ? ["-vn", "-map_metadata", "-1"] : []),
       "-f",
       "segment",
-      "-segment_time",
-      String(segmentDuration),
+      ...(splitTimes.length > 0
+        ? ["-segment_times", splitTimes.join(",")]
+        : ["-segment_time", String(segmentDuration)]),
       "-c:a",
       "libmp3lame",
       "-b:a",
@@ -480,6 +628,7 @@ function splitAudioFile(inputPath, outputDir, options = {}) {
       outputDir,
       segmentDuration,
       audioBitrate,
+      silenceSplits: splitTimes.length,
     });
 
     const proc = spawn(ffmpegPath, args, {
@@ -537,8 +686,12 @@ function splitAudioFile(inputPath, outputDir, options = {}) {
       }
 
       const durationSeconds = parseFfmpegDuration(stderr);
+      const chunkOffsets =
+        splitTimes.length > 0 && chunks.length <= splitTimes.length + 1
+          ? [0, ...splitTimes.slice(0, chunks.length - 1)]
+          : chunks.map((_, i) => i * segmentDuration);
       debugLogger.debug("FFmpeg split complete", { chunkCount: chunks.length, durationSeconds });
-      resolve({ chunkPaths: chunks, durationSeconds });
+      resolve({ chunkPaths: chunks, chunkOffsets, durationSeconds });
     });
   });
 }
@@ -633,6 +786,9 @@ module.exports = {
   convertToM4a,
   convertBufferToM4a,
   splitAudioFile,
+  findSilenceSplitPoints,
+  parseSilenceIntervals,
+  chooseSilenceSplitTimes,
   parseFfmpegDuration,
   wavToFloat32Samples,
   computeFloat32RMS,

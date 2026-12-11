@@ -373,3 +373,19 @@ export function asProviderError(err, ctx) {
   classified.cause = err;
   return classified;
 }
+
+// OpenWhispr Cloud answers with its own code or an HTTP status, which keep their
+// meaning (sign-in, limits, policy). A failure with neither never reached it, so
+// it is worded as a network failure rather than shown as net::ERR_*.
+export function asCloudNetworkError(err) {
+  if (
+    !err ||
+    typeof err !== "object" ||
+    (typeof err.code === "string" && err.code) ||
+    err.status !== undefined ||
+    err.statusCode !== undefined
+  ) {
+    return err;
+  }
+  return asProviderError(err, { provider: "OpenWhispr", surface: "transcription" });
+}

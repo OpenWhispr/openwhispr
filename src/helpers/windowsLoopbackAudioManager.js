@@ -10,10 +10,8 @@ const TRANSIENT_CAPABILITY_TTL_MS = 30000;
 const SAMPLE_RATE = 24000;
 const BINARY_NAME = "windows-system-audio-helper.exe";
 
-// Captures system audio on Windows via a native WASAPI process-loopback
-// helper. Unlike Chromium's display-media loopback (which only hears the
-// default render device), process loopback hears every application on every
-// output device and excludes OpenWhispr's own audio.
+// The native helper mixes WASAPI loopback streams from all active render
+// endpoints, including the communications device used by the meeting app.
 class WindowsLoopbackAudioManager {
   constructor() {
     this.process = null;
@@ -70,7 +68,7 @@ class WindowsLoopbackAudioManager {
     }
 
     // Definitive probe results are cached for the session. Transient failures
-    // (the helper's own activation timeout, a spawn failure, a probe that hung)
+    // (busy/reconfiguring output devices, an activation timeout, or a launch failure)
     // are cached only briefly so a momentary audio-stack hiccup can't pin the
     // native path "unavailable" until restart, while still bounding how often
     // IPC capability checks can respawn the probe.
@@ -113,7 +111,7 @@ class WindowsLoopbackAudioManager {
       return true;
     }
 
-    return /activation_timeout/i.test(capability.error || "");
+    return /activation_timeout|no_loopback_endpoint/i.test(capability.error || "");
   }
 
   async start({ onChunk, onError, onWarning } = {}) {
@@ -130,6 +128,8 @@ class WindowsLoopbackAudioManager {
     }
 
     const binaryPath = this.resolveBinary();
+    // Older helpers use this PID to exclude OpenWhispr. Endpoint loopback
+    // captures the complete device mix and accepts the same command line.
     const args = [
       "start",
       "--exclude-pid",

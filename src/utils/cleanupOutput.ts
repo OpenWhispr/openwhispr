@@ -109,3 +109,19 @@ export function assertPlausibleCleanupOutput(rawText: string, output: string): v
     ...(messageKey ? { messageKey } : {}),
   });
 }
+
+const COMBINED_TRUNCATION_MIN_SPOKEN_WORDS = 60;
+const COMBINED_TRUNCATION_MIN_RATIO = 0.25;
+
+/**
+ * Safety net for inline streaming-gateway cleanup: if a multi-sentence dictation
+ * comes back far shorter than spoken (e.g. a partial-session slice), return false
+ * so audioManager seamlessly falls back to /api/reason on the full transcript
+ * without raising an error toast or blocking genuine self-corrections.
+ */
+export function isPlausibleCombinedCleanup(rawText: string, cleanupText: string): boolean {
+  const spokenCount = comparisonTokens(rawText).filter((token) => !FILLER_WORDS.has(token)).length;
+  if (spokenCount < COMBINED_TRUNCATION_MIN_SPOKEN_WORDS) return true;
+  const outputTokens = comparisonTokens(cleanupText);
+  return outputTokens.length >= spokenCount * COMBINED_TRUNCATION_MIN_RATIO;
+}

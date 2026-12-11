@@ -74,9 +74,9 @@ enum DirectDictationRequests {
     fields.append(("cleanup", "full"))
     fields.append(("cleanupEnabled", "1"))
     fields.append(("cleanupTimeoutMs", cleanupTimeoutMs))
+    // Pass spoken language only; omit cleanupLocale (UI locale) so the API uses the default English base prompt.
     if let language = config.cleanup.language {
       fields.append(("cleanupLanguage", language))
-      fields.append(("cleanupLocale", language))
     }
     if !config.dictionary.personal.isEmpty {
       fields.append(("customDictionary", jsonArray(config.dictionary.personal)))
@@ -134,9 +134,9 @@ enum DirectDictationRequests {
     ]
     if !config.dictionary.personal.isEmpty { payload["customDictionary"] = config.dictionary.personal }
     if !config.dictionary.shared.isEmpty { payload["sharedDictionary"] = config.dictionary.shared }
+    // Pass spoken language only; omit locale (UI locale) so the API uses the default English base prompt.
     if let language = config.cleanup.language {
       payload["language"] = language
-      payload["locale"] = language
     }
     if let tone = appliedTone(context) { payload["tone"] = tone }
 

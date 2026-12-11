@@ -72,6 +72,7 @@ class ParakeetServerManager {
     this.cohereOnnxServer = new CohereOnnxServer();
     this.dictionaryProvider = () => [];
     this.hotwordsRefreshTimer = null;
+    this.coreMlReloadTimer = null;
   }
 
   shouldUseCohereOnnx(modelName) {
@@ -133,6 +134,39 @@ class ParakeetServerManager {
           });
         });
     }, HOTWORDS_REFRESH_DELAY_MS);
+  }
+
+  // Reloads a running CoreML server in the background once idle after an in-place
+  // bundle upgrade, so active dictations are never interrupted.
+  reloadCoreMlSoon(modelName) {
+    clearTimeout(this.coreMlReloadTimer);
+    this.coreMlReloadTimer = setTimeout(() => {
+      this.coreMlReloadTimer = null;
+      if (
+        this.coreMlServer.startupPromise ||
+        this.coreMlServer.stoppingPromise ||
+        this.coreMlServer.activeTranscriptions.size > 0
+      ) {
+        this.reloadCoreMlSoon(modelName);
+        return;
+      }
+      if (!this.coreMlServer.ready || this.coreMlServer.modelName !== modelName) return;
+      const coreMlDir = getCoreMlModelDir(path.join(this.getModelsDir(), modelName));
+      const stopSignal = this.coreMlServer.stopSignal;
+      this.coreMlServer
+        .reload(modelName, coreMlDir)
+        .then((reloaded) => {
+          if (reloaded === false && !stopSignal.aborted) this.reloadCoreMlSoon(modelName);
+        })
+        .catch((error) => {
+          if (stopSignal.aborted) return;
+          debugLogger.warn("Failed to reload parakeet-coreml with upgraded bundle", {
+            modelName,
+            error: error.message,
+          });
+        });
+    }, HOTWORDS_REFRESH_DELAY_MS);
+    this.coreMlReloadTimer.unref?.();
   }
 
   getBinaryPath(runtime) {
@@ -236,16 +270,20 @@ class ParakeetServerManager {
       throwIfAborted();
       const runtime = getModelRuntime(modelName);
       if (useCohereOnnx) {
-        if (this.wsServer.process) await this.wsServer.stop();
-        if (this.coreMlServer.process) await this.coreMlServer.stop();
+        if (this.wsServer.process || this.wsServer.startupPromise) await this.wsServer.stop();
+        if (this.coreMlServer.process || this.coreMlServer.startupPromise)
+          await this.coreMlServer.stop();
         await this.cohereOnnxServer.start(modelName, modelDir);
       } else if (useCoreMl) {
-        if (this.wsServer.process) await this.wsServer.stop();
-        if (this.cohereOnnxServer.child) await this.cohereOnnxServer.stop();
+        if (this.wsServer.process || this.wsServer.startupPromise) await this.wsServer.stop();
+        if (this.cohereOnnxServer.child || this.cohereOnnxServer.startupPromise)
+          await this.cohereOnnxServer.stop();
         await this.coreMlServer.start(modelName, getCoreMlModelDir(modelDir));
       } else {
-        if (this.coreMlServer.process) await this.coreMlServer.stop();
-        if (this.cohereOnnxServer.child) await this.cohereOnnxServer.stop();
+        if (this.coreMlServer.process || this.coreMlServer.startupPromise)
+          await this.coreMlServer.stop();
+        if (this.cohereOnnxServer.child || this.cohereOnnxServer.startupPromise)
+          await this.cohereOnnxServer.stop();
         // Awaiting unconditionally also covers a startup's warm-up completion.
         await this.wsServer.start(
           modelName,
@@ -356,15 +394,16 @@ class ParakeetServerManager {
         return {
           success: false,
           reason:
-            "Cohere Transcribe 2 Nano requires ONNX Runtime, which is unavailable on this architecture.",
+            "Cohere Transcribe 2 requires ONNX Runtime, which is unavailable on this architecture.",
         };
       }
       if (!this.isModelDownloaded(modelName)) {
         return { success: false, reason: `Model "${modelName}" not downloaded` };
       }
       try {
-        if (this.wsServer.process) await this.wsServer.stop();
-        if (this.coreMlServer.process) await this.coreMlServer.stop();
+        if (this.wsServer.process || this.wsServer.startupPromise) await this.wsServer.stop();
+        if (this.coreMlServer.process || this.coreMlServer.startupPromise)
+          await this.coreMlServer.stop();
         await this.cohereOnnxServer.start(modelName, modelDir);
         return { success: true, port: null, backend: "onnx-runtime" };
       } catch (error) {
@@ -375,8 +414,9 @@ class ParakeetServerManager {
 
     if (this.shouldUseCoreMl(modelName)) {
       try {
-        if (this.wsServer.process) await this.wsServer.stop();
-        if (this.cohereOnnxServer.child) await this.cohereOnnxServer.stop();
+        if (this.wsServer.process || this.wsServer.startupPromise) await this.wsServer.stop();
+        if (this.cohereOnnxServer.child || this.cohereOnnxServer.startupPromise)
+          await this.cohereOnnxServer.stop();
         await this.coreMlServer.start(modelName, getCoreMlModelDir(modelDir));
         return { success: true, port: this.coreMlServer.port, backend: "coreml-ane" };
       } catch (error) {
@@ -394,8 +434,10 @@ class ParakeetServerManager {
     }
 
     try {
-      if (this.coreMlServer.process) await this.coreMlServer.stop();
-      if (this.cohereOnnxServer.child) await this.cohereOnnxServer.stop();
+      if (this.coreMlServer.process || this.coreMlServer.startupPromise)
+        await this.coreMlServer.stop();
+      if (this.cohereOnnxServer.child || this.cohereOnnxServer.startupPromise)
+        await this.cohereOnnxServer.stop();
       await this.wsServer.start(
         modelName,
         modelDir,
@@ -413,6 +455,8 @@ class ParakeetServerManager {
   async stopServer() {
     clearTimeout(this.hotwordsRefreshTimer);
     this.hotwordsRefreshTimer = null;
+    clearTimeout(this.coreMlReloadTimer);
+    this.coreMlReloadTimer = null;
     await Promise.all([
       this.wsServer.stop(),
       this.coreMlServer.stop(),

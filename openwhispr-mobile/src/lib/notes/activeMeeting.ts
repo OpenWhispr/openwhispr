@@ -1,8 +1,7 @@
 /**
  * A module-level view of the running meeting for callers that are not React: sign-out and account
- * deletion must settle a meeting before credentials go, and the warm-resume logic must not send the
- * user Home mid-meeting. Kept free of React and data imports so the auth store can use it without
- * an import cycle; the session provider registers itself here.
+ * deletion must settle a meeting before credentials go. Kept free of React and data imports so the
+ * auth store can use it without an import cycle; the session provider registers itself here.
  */
 export interface ActiveMeetingHandle {
   isActive: () => boolean;

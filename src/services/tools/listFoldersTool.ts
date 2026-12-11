@@ -18,9 +18,10 @@ export function createListFoldersTool(scope: NoteScope): ToolDefinition {
 
     async execute(): Promise<ToolResult> {
       try {
-        const [allFolders, allSpaces] = await Promise.all([
+        const [allFolders, allSpaces, rawCounts] = await Promise.all([
           window.electronAPI.getFolders(),
           window.electronAPI.getSpaces?.() ?? Promise.resolve([]),
+          window.electronAPI.getFolderNoteCounts?.().catch(() => null) ?? Promise.resolve(null),
         ]);
         const folders = allFolders.filter((folder) => spaceIds.has(folder.space_id));
         const spaces = allSpaces.filter((space) => spaceIds.has(space.id));
@@ -30,6 +31,13 @@ export function createListFoldersTool(scope: NoteScope): ToolDefinition {
         if (folders.some((folder) => privateSpaces.has(folder.space_id))) {
           await scope.protectNotes?.([], true);
         }
+        const countByFolderId = rawCounts
+          ? new Map(
+              rawCounts
+                .filter((row) => row.folder_id != null && spaceIds.has(row.space_id))
+                .map((row) => [row.folder_id as number, row.count])
+            )
+          : null;
         const spaceNameById = new Map(spaces.map((s) => [s.id, s.name]));
         const folderNameById = new Map(folders.map((f) => [f.id, f.name]));
         const data = folders.map((f) => ({
@@ -38,6 +46,8 @@ export function createListFoldersTool(scope: NoteScope): ToolDefinition {
           parent:
             f.parent_folder_id == null ? null : (folderNameById.get(f.parent_folder_id) ?? null),
           space: spaceNameById.get(f.space_id) ?? null,
+          ...(countByFolderId ? { note_count: countByFolderId.get(f.id) ?? 0 } : {}),
+          ...(f.is_default ? { is_default: true } : {}),
         }));
         const displayText = data.length
           ? `Folders: ${data

@@ -316,3 +316,74 @@ test("a Sarvam upload keeps local speaker turns when one timed phrase covers bot
     );
   });
 });
+
+test("M8: cloud file upload normalizes language hint, bounds dictionary prompt, and preserves missing-audio markers on failedChunks", async (t) => {
+  const { window } = installBrowserGlobals(t);
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-file-m8-test-",
+    mockModules: { "/lib/auth": "export const withSessionRefresh = (fn) => fn();" },
+  });
+  const { transcribeFile, transcribeFileWithSpeakers } = await vite.ssrLoadModule(
+    "/services/fileTranscription.ts"
+  );
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    customDictionary: Array.from({ length: 140 }, (_, i) => `Term${i}`),
+  });
+
+  const capturedCloudOpts = [];
+  window.electronAPI.transcribeAudioFileCloud = async (_path, opts) => {
+    capturedCloudOpts.push(opts);
+    return {
+      success: true,
+      text: "Hello world. [missing audio 4:00-8:00] Goodbye world.",
+      failedChunks: 1,
+      totalChunks: 3,
+      segments: [
+        { text: "Hello world.", start: 0, end: 10 },
+        { text: "Goodbye world.", start: 480, end: 490 },
+      ],
+    };
+  };
+
+  const cloudCfg = {
+    ...byokConfig(),
+    isOpenWhisprCloud: true,
+    language: "es-MX",
+  };
+
+  // Regional locale narrows to base ISO code; dictionary prompt is capped at 100 terms.
+  await transcribeFile("/tmp/cloud.mp3", cloudCfg, false);
+  assert.equal(capturedCloudOpts[0].language, "es");
+  assert.equal(capturedCloudOpts[0].prompt.split(", ").length, 100);
+
+  // Sarvam-only language code (brx) is omitted for OpenWhispr Cloud rather than sent raw.
+  await transcribeFile("/tmp/cloud.mp3", { ...cloudCfg, language: "brx" }, false, {
+    language: "brx",
+  });
+  assert.equal(capturedCloudOpts[1].language, undefined);
+
+  // Partial cloud upload with failedChunks > 0 must not overwrite result.text with segment-only output.
+  let mergeCalledWithText = null;
+  window.electronAPI.diarizeAudioFile = async () => ({
+    success: true,
+    durationSeconds: 500,
+    segments: [
+      { start: 0, end: 250, speaker: "speaker_0" },
+      { start: 250, end: 500, speaker: "speaker_1" },
+    ],
+  });
+  window.electronAPI.mergeSpeakerText = async (_spans, text) => {
+    mergeCalledWithText = text;
+    return { success: true, text: `[Speaker 1] 0:00 - 8:20\n${text}` };
+  };
+
+  const diarizedPartial = await transcribeFileWithSpeakers(
+    "/tmp/cloud.mp3",
+    cloudCfg,
+    { enabled: true, localModelsReady: true, numSpeakers: null },
+    500
+  );
+  assert.equal(mergeCalledWithText, "Hello world. [missing audio 4:00-8:00] Goodbye world.");
+  assert.ok(diarizedPartial.text.includes("[missing audio 4:00-8:00]"));
+});

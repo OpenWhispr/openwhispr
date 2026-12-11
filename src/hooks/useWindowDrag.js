@@ -1,49 +1,44 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 
 export const useWindowDrag = () => {
   const [isDragging, setIsDragging] = useState(false);
+  const draggingRef = useRef(false);
+
+  const stopDrag = useCallback(() => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    setIsDragging(false);
+    window.electronAPI?.stopWindowDrag?.();
+  }, []);
 
   const handleMouseDown = (e) => {
     if (e.button === 0) {
-      // Left mouse button
+      draggingRef.current = true;
       setIsDragging(true);
-      window.electronAPI.startWindowDrag?.();
+      window.electronAPI?.startWindowDrag?.();
       e.preventDefault();
     }
   };
 
-  const handleMouseUp = () => {
-    if (isDragging) {
-      setIsDragging(false);
-      window.electronAPI.stopWindowDrag?.();
-    }
-  };
-
   const handleClick = (e) => {
-    // Prevent any click actions - use hotkey only
     e.preventDefault();
   };
 
-  // Set up global mouse up listener when dragging
   useEffect(() => {
-    if (isDragging) {
-      const handleGlobalMouseUp = () => {
-        setIsDragging(false);
-        window.electronAPI.stopWindowDrag?.();
-      };
+    document.addEventListener("mouseup", stopDrag);
+    window.addEventListener("blur", stopDrag);
 
-      document.addEventListener("mouseup", handleGlobalMouseUp);
-
-      return () => {
-        document.removeEventListener("mouseup", handleGlobalMouseUp);
-      };
-    }
-  }, [isDragging]);
+    return () => {
+      document.removeEventListener("mouseup", stopDrag);
+      window.removeEventListener("blur", stopDrag);
+      stopDrag();
+    };
+  }, [stopDrag]);
 
   return {
     isDragging,
     handleMouseDown,
-    handleMouseUp,
+    handleMouseUp: stopDrag,
     handleClick,
   };
 };
