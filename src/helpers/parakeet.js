@@ -87,6 +87,10 @@ function getValidModelNames() {
   return Object.keys(modelRegistryData.parakeetModels);
 }
 
+function isWsServerBusy(server) {
+  return server.startupPromise || server.stoppingPromise || server.activeTranscriptions.size > 0;
+}
+
 function createParakeetDownload(model, report) {
   const { signal, abort } = createDownloadSignal();
   const download = {
@@ -1081,31 +1085,38 @@ class ParakeetManager {
             modelConfig
           );
           const wsServer = this.serverManager?.wsServer;
+          const isServingUpgradeTarget = () =>
+            (wsServer?.starting?.modelName ?? wsServer?.modelName) === modelName &&
+            (wsServer.process || wsServer.startupPromise);
           let wasServingModel = false;
-          while (
-            wsServer &&
-            (wsServer.process || wsServer.startupPromise) &&
-            (wsServer.modelName === modelName || wsServer.starting?.modelName === modelName)
-          ) {
+          while (isServingUpgradeTarget()) {
             await this._waitForIdleWsServer(modelName, signal);
             if (signal.aborted) {
               throw Object.assign(new Error("Upgrade cancelled"), { isAbort: true });
             }
+            // A new transcription can claim the server while the idle wait yields.
+            if (!isServingUpgradeTarget()) break;
+            if (isWsServerBusy(wsServer)) continue;
             assertLocalModelOperation(this);
             wasServingModel = true;
             await wsServer.stop();
           }
-          if (!wasServingModel) {
-            assertLocalModelOperation(this);
+          if (signal.aborted) {
+            throw Object.assign(new Error("Upgrade cancelled"), { isAbort: true });
           }
+          assertLocalModelOperation(this);
 
           await swapDirectoryAtomically(stagedModelDir, modelPath, backupDir);
 
+          const { running, starting } = this.serverManager.getServerStatus();
           if (
             wasServingModel &&
             !signal.aborted &&
-            !this.serverManager.getServerStatus().running &&
-            !this.serverManager.getServerStatus().starting
+            !running &&
+            !starting &&
+            ![wsServer, this.serverManager.coreMlServer, this.serverManager.cohereOnnxServer].some(
+              (server) => server?.activeTranscriptions?.size
+            )
           ) {
             this.serverManager.startServer(modelName, settings?.language).catch((error) => {
               debugLogger.warn("Post-upgrade WS server warm failed (non-fatal)", {
@@ -1159,10 +1170,8 @@ class ParakeetManager {
     const wsServer = this.serverManager?.wsServer;
     while (
       wsServer &&
-      (wsServer.modelName === modelName || wsServer.starting?.modelName === modelName) &&
-      (wsServer.startupPromise ||
-        wsServer.stoppingPromise ||
-        wsServer.activeTranscriptions.size > 0)
+      (wsServer.starting?.modelName ?? wsServer.modelName) === modelName &&
+      isWsServerBusy(wsServer)
     ) {
       if (signal?.aborted) {
         throw Object.assign(new Error("Upgrade cancelled"), { isAbort: true });
