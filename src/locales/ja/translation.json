@@ -139,7 +139,8 @@
       "windowsKeyListenerMissing": "\"{{hotkey}}\" には Windows のキーリスナーが必要ですが、このインストールにはありません。通常のキーを使うショートカットを選んでください。",
       "updateFailedCheckFormat": "「{{hotkey}}」へのホットキーの更新に失敗しました。形式が正しいか確認してください。",
       "trySuggestions": "お試しください: {{suggestions}}",
-      "slotConflict": "このホットキーは既に{{slot}}で使用されています。"
+      "slotConflict": "このホットキーは既に{{slot}}で使用されています。",
+      "cosmicConfigReadOnly": "OpenWhispr は COSMIC のショートカット設定を保存できませんでした。~/.config/cosmic に書き込み権限があるか確認してください。"
     }
   },
   "systemSettings": {
@@ -1612,7 +1613,6 @@
     "waylandClipboardTitle": "Wayland でのクリップボードモード",
     "windowsReady": "Windows は自動貼り付けに標準対応しています。設定は不要です！",
     "withoutToolPrefix": "このツールがない場合、OpenWhispr はテキストをクリップボードにコピーします。Ctrl+V で手動で貼り付けてください。",
-    "wtypeCosmicTerminalsDescription": "COSMIC では、Warp などのターミナルは wtype 経由でのみ貼り付けを受け取ります。その他のアプリには wtype なしで貼り付けられます。",
     "wtypeFallbackDescription": "この wlroots 系コンポジターでは wtype が推奨される自動貼り付け方法です。代替手段も利用できますが、信頼性が低い場合があります。",
     "xwaylandAppsOnly": "自動貼り付けは XWayland アプリのみで動作します",
     "wlClipboardTitle": "Wayland アプリに貼り付けるには wl-clipboard をインストールしてください",
@@ -2065,7 +2065,10 @@
         "linuxPttSetupNote": "コマンド実行後、Linux のユーザーアカウントからログアウトし、再度ログインしてください。",
         "hyprlandConfigWriteWarningTitle": "Hyprland のキーバインドは永続化されません",
         "hyprlandConfigWriteWarningDescription": "OpenWhispr は {{path}} に書き込めないため、Hyprland の設定を再読み込みするとキーバインドは維持されません。ファイルが存在し、書き込み可能であることを確認してください。",
-        "hyprlandUnbindDescription": "Hyprland では、OpenWhispr が選択したショートカットを使用します。同じキーの組み合わせを使う既存の Hyprland バインドは、OpenWhispr がショートカットを登録すると解除されます。"
+        "hyprlandUnbindDescription": "Hyprland では、OpenWhispr が選択したショートカットを使用します。同じキーの組み合わせを使う既存の Hyprland バインドは、OpenWhispr がショートカットを登録すると解除されます。",
+        "waylandXWaylandOnlyTitle": "Wayland アプリではコンポジターのショートカット設定または入力アクセスが必要です",
+        "waylandXWaylandOnlyDescription": "この Wayland デスクトップでは、XWayland ウィンドウにフォーカスがある間のみショートカットを検出できます。すべてのアプリで音声入力するには、コンポジター設定に次のコマンドを割り当ててください:",
+        "waylandInputGroupOption": "または、キーボード入力デバイスへのアクセスを許可して OpenWhispr のタップ・ホールド両方のショートカットを直接有効にします（実行後に一度ログアウトして再ログインしてください）:"
       },
       "meetingHotkey": {
         "title": "ミーティングモードホットキー",

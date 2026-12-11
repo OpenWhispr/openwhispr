@@ -21,6 +21,9 @@ export interface HotkeyModeInfo {
   pushToTalkUnavailableReason: string | null;
   /** Linux only: the evdev listener cannot read /dev/input, which Hold needs. */
   linuxInputAccessDenied: boolean;
+  /** Unmanaged Wayland without /dev/input access: globalShortcut works only in XWayland apps. */
+  waylandXWaylandOnly: boolean;
+  compositorBindCommand: string;
   hyprlandConfigStatus: HyprlandConfigStatus | null;
   /** False until main has answered; the defaults above are optimistic placeholders. */
   loaded: boolean;
@@ -34,6 +37,8 @@ const DEFAULT_INFO: HotkeyModeInfo = {
   supportsPushToTalk: true,
   pushToTalkUnavailableReason: null,
   linuxInputAccessDenied: false,
+  waylandXWaylandOnly: false,
+  compositorBindCommand: "open-whispr --toggle-dictation",
   hyprlandConfigStatus: null,
   loaded: false,
 };
@@ -66,6 +71,8 @@ export function useHotkeyModeInfo(scope: string, hotkey?: string): HotkeyModeInf
           supportsPushToTalk: info.supportsPushToTalk,
           pushToTalkUnavailableReason: info.pushToTalkUnavailableReason,
           linuxInputAccessDenied: info.linuxInputAccessDenied ?? false,
+          waylandXWaylandOnly: info.waylandXWaylandOnly ?? false,
+          compositorBindCommand: info.compositorBindCommand ?? "open-whispr --toggle-dictation",
           hyprlandConfigStatus,
           loaded: true,
         });
