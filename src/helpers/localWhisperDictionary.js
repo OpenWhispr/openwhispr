@@ -34,6 +34,12 @@ function normalizeTiers(dictionary) {
   });
 }
 
+// Per-segment text (meeting chunks) would still hold what was stripped, so a
+// changed result goes without it.
+function withText({ segments: _segments, ...result }, text) {
+  return { ...result, text };
+}
+
 function omitInitialPrompt(options) {
   if (!options || !("initialPrompt" in options)) return options;
   const { initialPrompt: _ignored, ...rest } = options;
@@ -121,10 +127,10 @@ async function transcribeWithDictionary(
 
   if (onEcho === "discard") {
     if ((strictEcho && !singleTerm) || fragment.isPromptFragment) {
-      return { ...result, text: "" };
+      return withText(result, "");
     }
     const stripped = stripTrailingDictionaryEcho(result.text, spec.prompt, spec.dictionaryWords);
-    return stripped === result.text ? result : { ...result, text: stripped };
+    return stripped === result.text ? result : withText(result, stripped);
   }
 
   if (strictEcho || isFragmentEcho) {
@@ -161,7 +167,128 @@ async function transcribeWithDictionary(
   }
 
   const stripped = stripTrailingDictionaryEcho(result.text, spec.prompt, spec.dictionaryWords);
-  return stripped === result.text ? result : { ...result, text: stripped };
+  return stripped === result.text ? result : withText(result, stripped);
 }
 
-module.exports = { buildLocalWhisperDictionaryPrompt, transcribeWithDictionary };
+// ---- Meeting chunks -------------------------------------------------------
+// A meeting decodes a continuous stream in pause-cut chunks. Each chunk's prompt
+// is the dictionary plus the tail of the previous transcribed chunk of the same
+// source, so a name or sentence split across a cut keeps its spelling and case.
+
+// Characters of the previous chunk worth carrying. Whisper conditions on little
+// more, and a longer tail mainly raises the odds of it being recited back.
+const MEETING_CONTEXT_MAX_CHARS = 200;
+
+const normalizeForCompare = (text) =>
+  String(text ?? "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+// The last `maxChars` of `text`, starting at a word boundary.
+function tailAtWordBoundary(text, maxChars) {
+  const clean = String(text ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (maxChars <= 0 || !clean) return "";
+  if (clean.length <= maxChars) return clean;
+  const tail = clean.slice(-maxChars);
+  const firstSpace = tail.indexOf(" ");
+  // A tail that starts mid-word and holds no boundary is not worth sending.
+  return firstSpace === -1 ? "" : tail.slice(firstSpace + 1).trim();
+}
+
+// Per-source memory of the last transcribed text. Cleared on meeting start/reset.
+function createMeetingPromptContext() {
+  const tails = new Map();
+  return {
+    get: (source) => tails.get(source) || "",
+    remember(source, text) {
+      const tail = tailAtWordBoundary(text, MEETING_CONTEXT_MAX_CHARS);
+      if (tail) tails.set(source, tail);
+    },
+    reset: () => tails.clear(),
+  };
+}
+
+// Dictionary first (it has priority and is never shortened by the context), then
+// the previous chunk's tail in whatever room is left of Whisper's decoder window.
+// A dictionary that fills the window leaves no room, so no context is sent.
+async function buildMeetingChunkPrompt(dictionary, context) {
+  const spec = await buildPromptSpec(dictionary);
+  const { WHISPER_DECODER_PROMPT_CHARS } = await loadCap();
+  const room = WHISPER_DECODER_PROMPT_CHARS - (spec ? spec.prompt.length + 1 : 0);
+  const contextTail = tailAtWordBoundary(context, Math.min(MEETING_CONTEXT_MAX_CHARS, room));
+  const prompt = [spec?.prompt, contextTail].filter(Boolean).join(" ") || null;
+  return { prompt, spec, contextTail };
+}
+
+// Whether the decoded text is the prompt (or part of it) coming back out:
+// null for ordinary speech, "single-term" when it could just as well be one
+// dictionary entry someone said, otherwise "echo".
+async function classifyMeetingEcho(text, { spec, contextTail }) {
+  if (spec) {
+    const {
+      matchesDictionaryPrompt,
+      isLikelyDictionaryPromptFragment,
+      isSingleKeytermUtterance,
+      stripTrailingDictionaryEcho,
+    } = await loadEcho();
+    if (spec.echoPrompts.some((prompt) => matchesDictionaryPrompt(text, prompt))) {
+      return isSingleKeytermUtterance(text, spec.dictionaryWords) ? "single-term" : "echo";
+    }
+    if (isLikelyDictionaryPromptFragment(text, spec.prompt)) return "echo";
+    if (stripTrailingDictionaryEcho(text, spec.prompt, spec.dictionaryWords) !== text) {
+      return "echo";
+    }
+  }
+  // Quiet audio makes Whisper repeat the text it was primed with.
+  const normalizedText = normalizeForCompare(text);
+  const normalizedContext = normalizeForCompare(contextTail);
+  if (!normalizedText || !normalizedContext.includes(normalizedText)) return null;
+  return normalizedText.split(" ").length >= 3 || normalizedText === normalizedContext
+    ? "echo"
+    : null;
+}
+
+// Decodes a meeting chunk with dictionary + previous-chunk context. A result
+// that only recites the prompt is decoded once more without it. Unlike the file
+// paths above, that retry keeps VAD: a continuous meeting stream is full of
+// silence that Whisper would otherwise fill with invented sentences.
+async function transcribeMeetingChunkWithPrompt(
+  whisperManager,
+  audio,
+  options,
+  dictionary,
+  context = ""
+) {
+  const built = await buildMeetingChunkPrompt(dictionary, context);
+  if (!built.prompt) return whisperManager.transcribeLocalWhisper(audio, options);
+
+  const result = await whisperManager.transcribeLocalWhisper(audio, {
+    ...options,
+    initialPrompt: built.prompt,
+  });
+  if (!result?.success || typeof result.text !== "string" || !result.text.trim()) return result;
+
+  const echo = await classifyMeetingEcho(result.text, built);
+  if (!echo) return result;
+
+  const retry = await whisperManager.transcribeLocalWhisper(audio, options);
+  if (echo !== "single-term" || !retry?.success || !retry.text?.trim()) return retry;
+
+  // A dictionary entry that was really said keeps its spelling, unless the
+  // unprompted decode heard clearly more than that.
+  const { analyzeDictionaryPromptFragment } = await loadEcho();
+  const words = (text) => analyzeDictionaryPromptFragment(text, built.spec.prompt).uniqueWordCount;
+  return words(retry.text) >= words(result.text) + MIN_UNIQUE_WORD_GAIN ? retry : result;
+}
+
+module.exports = {
+  buildLocalWhisperDictionaryPrompt,
+  transcribeWithDictionary,
+  createMeetingPromptContext,
+  buildMeetingChunkPrompt,
+  transcribeMeetingChunkWithPrompt,
+};

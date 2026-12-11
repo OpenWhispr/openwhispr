@@ -240,6 +240,21 @@ test("strips trailing dictionary prompt recitals after real speech", async () =>
   assert.equal(mDiscard.calls.length, 1);
 });
 
+test("a stripped recital takes the segments that still hold it with it", async () => {
+  const manager = fakeManager([
+    {
+      success: true,
+      text: "Thanks for joining today. OpenWhispr, Parakeet.",
+      segments: [
+        { start: 0, end: 1, text: "Thanks for joining today." },
+        { start: 1, end: 2, text: "OpenWhispr, Parakeet." },
+      ],
+    },
+  ]);
+  const result = await transcribeWithDictionary(manager, "buf", { segments: true }, DICT);
+  assert.deepEqual(result, { success: true, text: "Thanks for joining today." });
+});
+
 test("aborted signal skips echo retry", async () => {
   const controller = new AbortController();
   const calls = [];
@@ -267,4 +282,173 @@ test("failure, blank-text, and null results pass through untouched; invalid onEc
     transcribeWithDictionary(m, "buf", {}, DICT, { onEcho: "drop" }),
     RangeError
   );
+});
+
+// ---- Meeting chunks -------------------------------------------------------
+const {
+  createMeetingPromptContext,
+  buildMeetingChunkPrompt,
+  transcribeMeetingChunkWithPrompt,
+} = require("../../src/helpers/localWhisperDictionary");
+
+const DE_DICT = ["Schellhas van Kisfeld", "Schellhas Consulting", "OpenWhispr"];
+
+test("meeting prompt: dictionary first, previous chunk's tail last", async () => {
+  const { prompt } = await buildMeetingChunkPrompt(DE_DICT, "wir sprachen über die Angebote.");
+  assert.equal(prompt, `${DE_DICT.join(", ")} wir sprachen über die Angebote.`);
+});
+
+test("meeting prompt: context alone without a dictionary, null with neither", async () => {
+  assert.equal((await buildMeetingChunkPrompt([], "hallo zusammen")).prompt, "hallo zusammen");
+  assert.equal((await buildMeetingChunkPrompt([], "")).prompt, null);
+});
+
+test("meeting prompt: a small dictionary leaves room for a bounded context tail", async () => {
+  const small = await buildMeetingChunkPrompt(DE_DICT, "wort ".repeat(100));
+  assert.ok(small.prompt.startsWith(DE_DICT.join(", ")));
+  assert.ok(small.contextTail.length <= 200);
+  assert.ok(small.prompt.length <= 550);
+});
+
+test("meeting prompt: a dictionary that fills the window is sent whole, without context", async () => {
+  const many = Array.from({ length: 400 }, (_, i) => `Wort${i}`);
+  const full = await buildMeetingChunkPrompt(many, "wir sprachen über die Angebote.");
+  assert.equal(full.contextTail, "");
+  assert.equal(full.prompt, await buildLocalWhisperDictionaryPrompt(many));
+  assert.ok(full.prompt.endsWith("Wort399"));
+});
+
+test("meeting prompt: personal words follow shared ones, context comes last", async () => {
+  const { prompt } = await buildMeetingChunkPrompt(
+    [["Kisfeld"], ["Teamwort"], ["Firmenwort"]],
+    "und dann."
+  );
+  assert.equal(prompt, "Firmenwort, Teamwort, Kisfeld und dann.");
+});
+
+test("meeting context: per source, word-boundary tail, reset clears", () => {
+  const ctx = createMeetingPromptContext();
+  ctx.remember("mic", "eins zwei drei");
+  ctx.remember("system", `${"x".repeat(150)} anfang ${"y".repeat(10)} ende`);
+  assert.equal(ctx.get("mic"), "eins zwei drei");
+  assert.ok(ctx.get("system").length <= 200);
+  assert.ok(!ctx.get("system").startsWith("xx") || ctx.get("system").length <= 200);
+  ctx.remember("mic", "   ");
+  assert.equal(ctx.get("mic"), "eins zwei drei");
+  ctx.reset();
+  assert.equal(ctx.get("mic"), "");
+  assert.equal(ctx.get("system"), "");
+});
+
+test("meeting chunk: sends dictionary + context as initialPrompt", async () => {
+  const m = fakeManager([{ success: true, text: "Das ist der nächste Satz." }]);
+  const r = await transcribeMeetingChunkWithPrompt(
+    m,
+    "wav",
+    { model: "turbo", language: "de", segments: true },
+    DE_DICT,
+    "vorheriger Satz."
+  );
+  assert.equal(r.text, "Das ist der nächste Satz.");
+  assert.equal(m.calls.length, 1);
+  assert.equal(m.calls[0].options.initialPrompt, `${DE_DICT.join(", ")} vorheriger Satz.`);
+  assert.equal(m.calls[0].options.segments, true);
+});
+
+test("meeting chunk: no dictionary and no context sends no prompt", async () => {
+  const m = fakeManager([{ success: true, text: "Hallo." }]);
+  await transcribeMeetingChunkWithPrompt(m, "wav", { model: "turbo" }, [], "");
+  assert.equal("initialPrompt" in m.calls[0].options, false);
+});
+
+test("meeting chunk: a recited dictionary is decoded again without the prompt", async () => {
+  const m = fakeManager([
+    { success: true, text: DE_DICT.join(", ") },
+    { success: true, text: "Guten Tag." },
+  ]);
+  const r = await transcribeMeetingChunkWithPrompt(m, "wav", { model: "turbo" }, DE_DICT, "ctx");
+  assert.equal(r.text, "Guten Tag.");
+  assert.equal(m.calls.length, 2);
+  assert.equal("initialPrompt" in m.calls[1].options, false);
+});
+
+test("meeting chunk: a recited fragment of the dictionary is retried", async () => {
+  const m = fakeManager([
+    { success: true, text: "Schellhas Consulting, " },
+    { success: true, text: "" },
+  ]);
+  const r = await transcribeMeetingChunkWithPrompt(m, "wav", { model: "turbo" }, DE_DICT, "");
+  assert.equal(r.text, "");
+  assert.equal(m.calls.length, 2);
+});
+
+test("meeting chunk: a repeat of the context is retried without prompt", async () => {
+  const m = fakeManager([
+    { success: true, text: "wir sprachen über die Angebote" },
+    { success: true, text: "Ja, genau." },
+  ]);
+  const r = await transcribeMeetingChunkWithPrompt(
+    m,
+    "wav",
+    { model: "turbo" },
+    [],
+    "gestern wir sprachen über die Angebote."
+  );
+  assert.equal(r.text, "Ja, genau.");
+  assert.equal(m.calls.length, 2);
+});
+
+test("meeting chunk: real speech containing a dictionary name is kept", async () => {
+  const m = fakeManager([
+    { success: true, text: "Ich arbeite bei Schellhas Consulting in Berlin." },
+  ]);
+  const r = await transcribeMeetingChunkWithPrompt(m, "wav", { model: "turbo" }, DE_DICT, "x y z");
+  assert.equal(r.text, "Ich arbeite bei Schellhas Consulting in Berlin.");
+  assert.equal(m.calls.length, 1);
+});
+
+test("meeting chunk: failures and empty results pass through untouched", async () => {
+  const m = fakeManager([{ success: false, error: "boom" }]);
+  const r = await transcribeMeetingChunkWithPrompt(m, "wav", {}, DE_DICT, "");
+  assert.equal(r.success, false);
+  assert.equal(m.calls.length, 1);
+});
+
+test("meeting chunk: a recital of only the personal words is retried, keeping VAD", async () => {
+  const shared = Array.from({ length: 20 }, (_, i) => `Teamwort${i}`);
+  const m = fakeManager([
+    { success: true, text: DE_DICT.join(", ") },
+    { success: true, text: "Guten Tag." },
+  ]);
+  const options = { model: "turbo", vadEnabled: true };
+  const r = await transcribeMeetingChunkWithPrompt(m, "wav", options, [DE_DICT, shared], "");
+  assert.equal(r.text, "Guten Tag.");
+  assert.equal(m.calls[1].options.vadEnabled, true);
+});
+
+test("meeting chunk: a trailing recital is caught while context is in the prompt", async () => {
+  const m = fakeManager([
+    { success: true, text: `Bis morgen. ${DE_DICT.slice(0, 2).join(", ")}` },
+    { success: true, text: "Bis morgen." },
+  ]);
+  const r = await transcribeMeetingChunkWithPrompt(m, "wav", {}, DE_DICT, "vorheriger Satz.");
+  assert.equal(r.text, "Bis morgen.");
+  assert.equal(m.calls.length, 2);
+});
+
+test("meeting chunk: one spoken dictionary entry keeps its spelling", async () => {
+  const cases = [
+    ["Open Whisper.", "OpenWhispr"],
+    ["", ""],
+    ["Das war OpenWhisper von gestern.", "Das war OpenWhisper von gestern."],
+  ];
+  for (const [unprompted, expected] of cases) {
+    const m = fakeManager([
+      { success: true, text: "OpenWhispr" },
+      { success: true, text: unprompted },
+    ]);
+    const r = await transcribeMeetingChunkWithPrompt(m, "wav", {}, ["OpenWhispr"], "");
+    assert.equal(r.text, expected);
+    assert.equal(m.calls.length, 2);
+  }
 });
