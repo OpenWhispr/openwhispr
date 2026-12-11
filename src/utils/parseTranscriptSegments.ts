@@ -1,6 +1,6 @@
 import type { TranscriptSegment } from "../stores/meetingRecordingStore";
-import { normalizeTranscriptSegments } from "./transcriptSpeakerState";
-import logger from "./logger";
+import { normalizeTranscriptSegments } from "./transcriptSpeakerState.ts";
+import logger from "./logger.ts";
 export function parseTranscriptSegments(raw: string): TranscriptSegment[] {
   if (!raw.startsWith("[")) return [];
   try {

@@ -2,10 +2,12 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const {
+  mergeSessionDiarization,
   resolveDiarizationTarget,
   selectBaseSegments,
   withoutRemovedSegments,
 } = require("../../src/utils/diarizationCompletion.ts");
+const { mergeTranscriptSegments } = require("../../src/utils/transcriptSpeakerState.ts");
 
 // Issue #1495: a delayed diarization result must be saved to the note that
 // owns the recording session, never to whichever note happens to be rendered.
@@ -323,7 +325,7 @@ test("a name locked onto a live speaker stays only with the voice it went to", a
 
   assert.deepEqual(merged, [
     ["speaker_1", "Alice", true],
-    ["speaker_0", null, false],
+    ["speaker_0", undefined, false],
     ["speaker_2", "Bob", false],
   ]);
 });
@@ -351,4 +353,285 @@ test("lines the user gave another name keep it when their live speaker is split"
       ["Carol", true],
     ]
   );
+});
+
+// A live line that post-call diarization cut into a row per speaker arrives as
+// consecutive parts naming the line's text.
+const SPLIT_PARENT = "Speaker A starts here. Speaker B answers right away.";
+const RECORDING_START_MS = 1_700_000_000_000;
+
+const splitParts = (overrides = [{}, {}]) =>
+  [
+    { text: "Speaker A starts here.", timestamp: 5, speaker: "speaker_0" },
+    { text: "Speaker B answers right away.", timestamp: 11, speaker: "speaker_1" },
+  ].map((part, index) => ({
+    id: `segment-1-part-${index}`,
+    source: "system",
+    speakerStatus: "confirmed",
+    splitGroupId: "segment-1",
+    splitParentText: SPLIT_PARENT,
+    ...part,
+    ...overrides[index],
+  }));
+
+const liveRow = (overrides = {}) => ({
+  id: "seg-2",
+  text: SPLIT_PARENT,
+  source: "system",
+  timestamp: RECORDING_START_MS + 5_000,
+  speaker: "speaker_0",
+  ...overrides,
+});
+
+const micRow = (id, text, seconds) => ({
+  live: { id, text, source: "mic", timestamp: RECORDING_START_MS + seconds * 1000, speaker: "you" },
+  diarized: { id: `segment-${id}`, text, source: "mic", timestamp: seconds, speaker: "you" },
+});
+
+test("split parts replace their live line in place, the first keeping its id", () => {
+  const opening = micRow("seg-1", "Opening remark.", 0);
+  const closing = micRow("seg-3", "Closing line.", 20);
+
+  const merged = mergeTranscriptSegments(
+    [opening.live, liveRow({ recorderName: "Chad" }), closing.live],
+    [opening.diarized, ...splitParts(), closing.diarized]
+  );
+
+  assert.deepEqual(
+    merged.map((row) => [row.text, row.speaker, row.timestamp]),
+    [
+      ["Opening remark.", "you", 0],
+      ["Speaker A starts here.", "speaker_0", 5],
+      ["Speaker B answers right away.", "speaker_1", 11],
+      ["Closing line.", "you", 20],
+    ]
+  );
+  assert.equal(merged[1].id, "seg-2");
+  assert.notEqual(merged[2].id, "seg-2");
+  assert.equal(merged[2].recorderName, "Chad");
+  for (const row of merged) {
+    assert.equal(row.splitGroupId, undefined);
+    assert.equal(row.splitParentText, undefined);
+  }
+});
+
+test("a line the user locked stays whole, picks the dominant speaker across alternating parts, and keeps mid-turn late rows ordered", () => {
+  const lateMic = { id: "segment-9", text: "Late mic line.", source: "mic", timestamp: 12 };
+  const locked = liveRow({
+    speakerName: "Alice",
+    speakerLocked: true,
+    speakerLockSource: "user",
+  });
+
+  const merged = mergeTranscriptSegments([locked], [...splitParts(), lateMic]);
+
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].text, SPLIT_PARENT);
+  assert.equal(merged[0].speakerName, "Alice");
+  assert.equal(merged[0].speakerLocked, true);
+  assert.equal(merged[0].timestamp, 5, "seconds, like every other merged row");
+  assert.equal(merged[0].speaker, "speaker_1", "the voice heard for most of the line");
+  assert.equal(merged[1].text, "Late mic line.", "a later line stays after it");
+
+  // 3-part alternating turn: speaker_0 speaks 40 chars total vs speaker_1's 25 chars.
+  const alternatingParent =
+    "Speaker A starts here. Speaker B replies briefly. Speaker A finishes up.";
+  const alternatingParts = [
+    {
+      id: "seg-a0",
+      text: "Speaker A starts here.",
+      source: "system",
+      timestamp: 5,
+      speaker: "speaker_0",
+      splitGroupId: "segment-1",
+      splitParentText: alternatingParent,
+    },
+    {
+      id: "seg-a1",
+      text: "Speaker B replies briefly.",
+      source: "system",
+      timestamp: 10,
+      speaker: "speaker_1",
+      splitGroupId: "segment-1",
+      splitParentText: alternatingParent,
+    },
+    {
+      id: "seg-a2",
+      text: "Speaker A finishes up.",
+      source: "system",
+      timestamp: 15,
+      speaker: "speaker_0",
+      splitGroupId: "segment-1",
+      splitParentText: alternatingParent,
+    },
+  ];
+  const alternatingLocked = mergeTranscriptSegments(
+    [liveRow({ text: alternatingParent, speakerName: "Alice", speakerLocked: true })],
+    alternatingParts
+  );
+  assert.equal(alternatingLocked[0].speaker, "speaker_0");
+
+  // A late unmatched row spoken between two parts of an unlocked split lands between them.
+  const midTurnMic = { id: "segment-mid", text: "Uh-huh.", source: "mic", timestamp: 8 };
+  const closing = micRow("seg-3", "Closing line.", 20);
+  const chronological = mergeTranscriptSegments(
+    [liveRow(), closing.live],
+    [...splitParts(), midTurnMic, closing.diarized]
+  );
+  assert.deepEqual(
+    chronological.map((row) => [row.text, row.timestamp]),
+    [
+      ["Speaker A starts here.", 5],
+      ["Uh-huh.", 8],
+      ["Speaker B answers right away.", 11],
+      ["Closing line.", 20],
+    ]
+  );
+});
+
+test("a lock from naming a live speaker follows the voice the name went to, while a per-turn lock to another name stays whole", () => {
+  const locked = liveRow({
+    speakerName: "Alice",
+    speakerLocked: true,
+    speakerLockSource: "user",
+  });
+
+  // Main cleared the live name on every line, and named speaker_0's voice Alice.
+  const merged = mergeTranscriptSegments(
+    [locked],
+    splitParts([{ speakerName: null }, { speakerName: null }]),
+    { speaker_0: { speaker: "speaker_0", name: "Alice" } }
+  );
+
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].speakerName, "Alice");
+  assert.equal(merged[0].speakerLocked, true);
+  assert.equal(merged[1].speaker, "speaker_1");
+  assert.equal(merged[1].speakerName, undefined);
+  assert.equal(merged[1].speakerLocked, false);
+
+  // Per-turn lock to "Carol" does not match splitLiveSpeakers' "Alice", so the row stays whole.
+  const customLocked = liveRow({
+    speakerName: "Carol",
+    speakerLocked: true,
+    speakerLockSource: "user",
+  });
+  const keptWhole = mergeTranscriptSegments(
+    [customLocked],
+    splitParts([{ speakerName: null }, { speakerName: null }]),
+    { speaker_0: { speaker: "speaker_0", name: "Alice" } }
+  );
+  assert.equal(keptWhole.length, 1);
+  assert.equal(keptWhole[0].text, SPLIT_PARENT);
+  assert.equal(keptWhole[0].speakerName, "Carol");
+  assert.equal(keptWhole[0].speakerLocked, true);
+});
+
+test("an unlocked user live name stays on at most one voice and never clobbers another voice's profile match", () => {
+  const named = liveRow({ speakerName: "Dana", speakerNameFromUser: true, suggestedName: "Dan" });
+
+  // Renderer-only rename (main sends speakerName: undefined on both parts): only speaker_0 keeps Dana.
+  const rendererOnly = mergeTranscriptSegments([named], splitParts([{}, { suggestedName: null }]));
+  assert.equal(rendererOnly[0].speakerName, "Dana");
+  assert.equal(rendererOnly[0].speakerNameFromUser, true);
+  assert.equal(rendererOnly[1].speakerName, undefined);
+  assert.equal(rendererOnly[1].speakerNameFromUser, undefined);
+  assert.equal(rendererOnly[1].suggestedName, undefined);
+
+  // Unmatched live speaker under splitLiveSpeakers: Dana stays off Bob's profile match.
+  const unmatchedWithProfile = mergeTranscriptSegments(
+    [named],
+    splitParts([{ speakerName: null }, { speakerName: "Bob" }]),
+    {}
+  );
+  assert.equal(unmatchedWithProfile[0].speakerName, "Dana");
+  assert.equal(unmatchedWithProfile[0].speakerNameFromUser, true);
+  assert.equal(unmatchedWithProfile[1].speakerName, "Bob");
+  assert.equal(unmatchedWithProfile[1].speakerNameFromUser, undefined);
+
+  // Unmatched live speaker with both parts unnamed: only the dominant speaker keeps Dana, not both.
+  const unmatchedUnnamed = mergeTranscriptSegments(
+    [named],
+    splitParts([{ speakerName: null }, { speakerName: null }]),
+    undefined,
+    {}
+  );
+  assert.equal(unmatchedUnnamed[0].speakerName, undefined);
+  assert.equal(unmatchedUnnamed[1].speakerName, "Dana");
+  assert.equal(unmatchedUnnamed[1].speakerNameFromUser, true);
+
+  // Main already placed Dana on the longest voice (speaker_1) and nulled speaker_0: no duplication.
+  const mainPlacedOnSecond = mergeTranscriptSegments(
+    [named],
+    splitParts([{ speakerName: null }, { speakerName: "Dana" }])
+  );
+  assert.equal(mainPlacedOnSecond[0].speakerName, undefined);
+  assert.equal(mainPlacedOnSecond[1].speakerName, "Dana");
+  assert.equal(mainPlacedOnSecond[1].speakerNameFromUser, true);
+
+  // Explicit splitLiveSpeakers / reconciledLiveSpeakerIds map beats dominantSplitPart (speaker_0 is shorter)
+  // and preserves the renderer's chosen display name even when main applied a profile name ("Chad" vs "You").
+  const selfNamed = liveRow({ speakerName: "You", speakerNameFromUser: true });
+  const mappedSplit = mergeTranscriptSegments(
+    [selfNamed],
+    splitParts([{ speakerName: "Chad" }, { speakerName: null }]),
+    { speaker_0: { speaker: "speaker_0", name: "Chad" } }
+  );
+  assert.equal(mappedSplit[0].speakerName, "You");
+  assert.equal(mappedSplit[0].speakerNameFromUser, true);
+  assert.equal(mappedSplit[1].speakerName, undefined);
+
+  const mappedReconciled = mergeTranscriptSegments(
+    [selfNamed],
+    splitParts([{ speakerName: "Chad" }, { speakerName: null }]),
+    undefined,
+    { speaker_0: "speaker_0" }
+  );
+  assert.equal(mappedReconciled[0].speakerName, "You");
+  assert.equal(mappedReconciled[0].speakerNameFromUser, true);
+  assert.equal(mappedReconciled[1].speakerName, undefined);
+
+  // Speakerless live row with speakerNameFromUser still places the user name on only the dominant part.
+  const speakerless = liveRow({
+    speaker: undefined,
+    speakerName: "Dana",
+    speakerNameFromUser: true,
+  });
+  const mergedSpeakerless = mergeTranscriptSegments([speakerless], splitParts());
+  assert.equal(mergedSpeakerless[0].speakerName, undefined);
+  assert.equal(mergedSpeakerless[1].speakerName, "Dana");
+  assert.equal(mergedSpeakerless[1].speakerNameFromUser, true);
+});
+
+test("applying the same split result again changes nothing", () => {
+  const once = mergeTranscriptSegments([liveRow()], splitParts());
+  const twice = mergeTranscriptSegments(once, splitParts());
+  assert.deepEqual(twice, once);
+});
+
+test("parts whose live line is gone are added once each", () => {
+  const merged = mergeTranscriptSegments([liveRow({ text: "Edited by the user." })], splitParts());
+  assert.deepEqual(
+    merged.map((row) => row.text),
+    ["Edited by the user.", "Speaker A starts here.", "Speaker B answers right away."]
+  );
+});
+
+test("a split in a resumed note leaves the other recordings' rows alone and reports the growth", () => {
+  const earlier = { id: "stored-0", text: SPLIT_PARENT, source: "system", timestamp: 1 };
+  const later = { id: "stored-9", text: "Later recording.", source: "mic", timestamp: 99 };
+
+  const result = mergeSessionDiarization({
+    existing: [earlier, liveRow(), later],
+    seedLength: 1,
+    sessionEnd: 2,
+    segments: splitParts(),
+  });
+
+  assert.equal(result.removedCount, -1);
+  assert.deepEqual(
+    result.segments.map((row) => row.text),
+    [SPLIT_PARENT, "Speaker A starts here.", "Speaker B answers right away.", "Later recording."]
+  );
+  assert.deepEqual(result.segments[0], earlier);
 });

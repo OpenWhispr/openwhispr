@@ -24,7 +24,7 @@ async function setup(t) {
         t: (key, params) => (params ? key + JSON.stringify(params) : key),
         i18n: { language: "en" },
       });`,
-      "/icons": ["User", "Zap", "Building2", "CreditCard", "Loader2", "ChevronDown"]
+      "/icons": ["CreditCard", "Loader2", "ChevronDown"]
         .map((name) => `export const ${name} = () => null;`)
         .join("\n"),
     },
@@ -70,7 +70,7 @@ const buttons = (container) => [...container.querySelectorAll("button")];
 const findButton = (container, text) => buttons(container).find((b) => b.textContent === text);
 const isPrimary = (button) => button.className.includes("text-on-solid");
 
-test("free solo: Subscribe to Pro is the only primary button, words meter shown, no Billing Details", async (t) => {
+test("free solo: Usage renders above the Plans grid, with no Current Plan block or Billing Details", async (t) => {
   const { container, render } = await setup(t);
   await render(
     ready({
@@ -81,14 +81,15 @@ test("free solo: Subscribe to Pro is the only primary button, words meter shown,
       usage: [{ kind: "words", used: 100, limit: 2000, remaining: 1900, tone: "normal" }],
     })
   );
-  const primaries = buttons(container).filter(isPrimary);
-  assert.equal(primaries.length, 1);
-  assert.equal(primaries[0].textContent, `${P}.actions.subscribePro`);
-  assert.ok(findButton(container, "settingsPage.billing.tiles.createWorkspace"));
+  assert.doesNotMatch(container.textContent, new RegExp(`${P}.blocks.currentPlan`));
   assert.match(container.textContent, new RegExp(`${P}.usage.wordsValue`));
   assert.ok(container.querySelector('[style*="width"]'), "the meter rendered");
   assert.doesNotMatch(container.textContent, new RegExp(`${P}.blocks.billingDetails`));
   assert.ok(container.querySelector('[data-testid="grid"]'));
+  assert.ok(
+    container.textContent.indexOf(`${P}.blocks.usage`) < container.textContent.indexOf("GRID"),
+    "Usage precedes the Plans grid"
+  );
 });
 
 test("meeting hours render as a meter with the reset date, and as Unlimited on unlimited plans", async (t) => {
@@ -135,7 +136,7 @@ test("a covered member can use an enabled creator link without seeing the plans 
   assert.doesNotMatch(container.textContent, /affiliate\./);
 });
 
-test("covered + Stripe Pro: warning banner with Cancel Pro, which reports cancelPro", async (t) => {
+test("covered + Stripe Pro: warning banner with Cancel Pro, Usage above Grid, and Billing Details below", async (t) => {
   const { container, render, actions } = await setup(t);
   await render(
     ready({
@@ -165,14 +166,15 @@ test("covered + Stripe Pro: warning banner with Cancel Pro, which reports cancel
   assert.equal(isPrimary(cancel), false);
   await React.act(async () => cancel.click());
   assert.deepEqual(actions, [{ kind: "cancelPro" }]);
-  assert.equal(buttons(container).filter(isPrimary).length, 0);
-  // Manage billing is secondary and dates are formatted before they reach t().
-  assert.ok(findButton(container, `${P}.actions.manageBilling`));
+  assert.ok(
+    container.textContent.indexOf("GRID") < container.textContent.indexOf(`${P}.blocks.billingDetails`),
+    "Plans grid precedes Billing Details"
+  );
   assert.match(container.textContent, /D\(2026-12-20\)/);
 });
 
-test("store App Store: Manage in App Store button and App Store in the details", async (t) => {
-  const { container, render, actions } = await setup(t);
+test("store App Store: App Store and formatted renewal date appear in Billing Details", async (t) => {
+  const { container, render } = await setup(t);
   await render(
     ready({
       tier: "pro",
@@ -185,10 +187,6 @@ test("store App Store: Manage in App Store button and App Store in the details",
       ],
     })
   );
-  const manage = findButton(container, "settingsPage.account.billing.manageInAppStore");
-  assert.ok(manage);
-  await React.act(async () => manage.click());
-  assert.deepEqual(actions, [{ kind: "manageInStore", store: "app_store" }]);
   assert.match(container.textContent, new RegExp(`${P}.blocks.billingDetails`));
   assert.match(container.textContent, new RegExp(`${P}.stores.appStore`));
   assert.match(container.textContent, /D\(2026-12-20\)/);
@@ -214,18 +212,30 @@ test("failed: Retry reports retry", async (t) => {
   assert.deepEqual(actions, [{ kind: "retry" }]);
 });
 
-test("loading: skeletons, no buttons, and the wrapper says it is busy", async (t) => {
+test("loading: Usage skeleton, no buttons, and the wrapper says it is busy", async (t) => {
   const { container, render } = await setup(t);
   await render({ kind: "loading" });
   assert.equal(buttons(container).length, 0);
-  assert.ok(container.querySelectorAll(".animate-pulse").length >= 3);
+  assert.ok(container.querySelectorAll(".animate-pulse").length >= 2);
   assert.ok(container.querySelector('[aria-busy="true"]'));
 });
 
-test("a busy action spins its button", async (t) => {
+test("a busy action spins its banner button", async (t) => {
   const { container, render } = await setup(t);
-  await render(ready({ actions: [{ kind: "subscribePro" }] }), { busyAction: "subscribePro" });
-  const button = findButton(container, `${P}.actions.subscribePro`);
+  await render(
+    ready({
+      banners: [
+        {
+          id: "paymentFailed",
+          tone: "destructive",
+          titleKey: "banners.paymentFailed.title",
+          action: { kind: "updatePayment" },
+        },
+      ],
+    }),
+    { busyAction: "updatePayment" }
+  );
+  const button = findButton(container, `${P}.actions.updatePayment`);
   assert.equal(button.disabled, true);
   assert.equal(button.getAttribute("aria-busy"), "true");
 });
@@ -237,14 +247,6 @@ test("a words row with no known limit is skipped, and the Usage block with it", 
   );
   assert.doesNotMatch(container.textContent, new RegExp(`${P}.usage.wordsValue`));
   assert.doesNotMatch(container.textContent, new RegExp(`${P}.blocks.usage`));
-});
-
-test("no price from the model, no price line", async (t) => {
-  const { container, render } = await setup(t);
-  await render(ready({ tier: "business", price: null }));
-  assert.doesNotMatch(container.textContent, /price\./);
-  await render(ready({ tier: "pro", price: null }));
-  assert.doesNotMatch(container.textContent, /price\./);
 });
 
 test("a destructive banner is an alert, any other a status", async (t) => {
@@ -266,8 +268,13 @@ test("while one portal action opens, every portal button is disabled and only it
   const { container, render } = await setup(t);
   const state = ready({
     tier: "pro",
-    actions: [{ kind: "manageBilling" }, { kind: "business", action: { kind: "createWorkspace" } }],
     banners: [
+      {
+        id: "ending",
+        tone: "warning",
+        titleKey: "banners.ending.title",
+        action: { kind: "keepPlan", plan: "Pro" },
+      },
       {
         id: "coveredPaying",
         tone: "warning",
@@ -278,15 +285,13 @@ test("while one portal action opens, every portal button is disabled and only it
   });
   await render(state, { busyAction: "cancelPro" });
   const cancel = findButton(container, `${P}.actions.cancelPro`);
-  const manage = findButton(container, `${P}.actions.manageBilling`);
-  const business = findButton(container, "settingsPage.billing.tiles.createWorkspace");
+  const keep = findButton(container, `${P}.actions.keepPlan{"plan":"Pro"}`);
   assert.equal(cancel.disabled, true);
   assert.equal(cancel.getAttribute("aria-busy"), "true");
-  assert.equal(manage.disabled, true);
-  assert.equal(manage.getAttribute("aria-busy"), null);
-  assert.equal(business.disabled, false);
+  assert.equal(keep.disabled, true);
+  assert.equal(keep.getAttribute("aria-busy"), null);
   await render(state);
-  assert.equal(findButton(container, `${P}.actions.manageBilling`).disabled, false);
+  assert.equal(findButton(container, `${P}.actions.keepPlan{"plan":"Pro"}`).disabled, false);
 });
 
 test("a banner renders the body key the model chose", async (t) => {
@@ -310,7 +315,7 @@ test("a banner renders the body key the model chose", async (t) => {
   assert.doesNotMatch(container.textContent, /coveredPayingUnnamed\.body/);
 });
 
-test("a banner's date reaches t() formatted", async (t) => {
+test("a banner's date and day count reach t() formatted and numeric", async (t) => {
   const { container, render } = await setup(t);
   await render(
     ready({
@@ -321,24 +326,14 @@ test("a banner's date reaches t() formatted", async (t) => {
           tone: "warning",
           titleKey: "banners.coveredPaying.title",
           bodyKey: "banners.coveredPaying.body",
-          params: { workspace: "Acme", date: PERIOD_END },
+          params: { workspace: "Acme", date: PERIOD_END, days: "1" },
         },
       ],
     })
   );
   assert.match(container.textContent, new RegExp(`${P}.banners.coveredPaying.body`));
   assert.match(container.textContent, /"date":"D\(2026-12-20\)"/);
-});
-
-test("the trial badge's day count reaches t() as a number, for its plural forms", async (t) => {
-  const { container, render } = await setup(t);
-  await render(
-    ready({
-      tier: "pro",
-      badge: { key: "badges.trial", params: { days: "1" }, tone: "info" },
-    })
-  );
-  assert.match(container.textContent, new RegExp(`${P}.badges.trial\\{[^}]*"count":1[,}]`));
+  assert.match(container.textContent, /"count":1[,}]/);
 });
 
 test("scheduled Business cancellation renders the final invoice, balance and Keep Business", async (t) => {

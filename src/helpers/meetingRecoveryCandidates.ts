@@ -1,6 +1,6 @@
 import { getRunnableSpeechModel } from "../models/registryData";
 import { resolveMeetingLocalModel } from "./meetingTranscriptionRouting";
-import { resolveSherpaModelLanguage } from "./sherpaModelLanguage.js";
+import { getSherpaSupportedLanguages } from "./sherpaModelLanguage.js";
 import { getManagedTranscriptionResolution } from "../services/managedTranscription";
 import {
   isAudioFeatureAllowed,
@@ -15,7 +15,7 @@ import type {
   ParakeetCheckResult,
   WhisperModelResult,
 } from "../types/electron";
-import { getBaseLanguageCode, WHISPER_LANGUAGES } from "../utils/languageSupport";
+import { getUnsupportedSpeechLanguages, WHISPER_LANGUAGES } from "../utils/languageSupport";
 
 const whisperLanguages = [...WHISPER_LANGUAGES].filter((code) => !code.includes("-"));
 
@@ -67,17 +67,15 @@ function describeCandidate(
   }
   if (!isLocalModelAllowedByPolicy(policy, "transcription", modelId)) return null;
 
-  const language = getBaseLanguageCode(settings.preferredLanguage);
-  const fixedLanguage = resolveSherpaModelLanguage(sherpa, language);
-  const languages: readonly string[] = fixedLanguage
-    ? [fixedLanguage]
-    : (sherpa?.supportedLanguages ?? whisperLanguages);
-  const expectedLanguages = language ? [language] : settings.spokenLanguages;
+  const languages: readonly string[] = sherpa
+    ? (getSherpaSupportedLanguages(sherpa, settings.preferredLanguage) ?? [])
+    : whisperLanguages;
   if (
-    expectedLanguages.some((code) => {
-      const base = typeof code === "string" && getBaseLanguageCode(code.toLowerCase());
-      return base && !languages.includes(base);
-    })
+    getUnsupportedSpeechLanguages(
+      new Set(languages),
+      settings.preferredLanguage,
+      settings.spokenLanguages
+    ).length > 0
   )
     return null;
   const provider = sherpa

@@ -306,6 +306,34 @@ export function getNotesFooterAction({
 }
 
 /**
+ * The Assistant shortcut step's forward action. Setting an assistant shortcut is
+ * optional, so the step offers Skip while empty and switches to Continue once a
+ * key is confirmed.
+ */
+export function getAssistantHotkeyFooterAction({
+  setupDecisionPending,
+  assistantHotkeyConfirmed,
+}: {
+  setupDecisionPending: boolean;
+  assistantHotkeyConfirmed: boolean;
+}): "skip" | "continue" | "loading" {
+  if (setupDecisionPending) return "loading";
+  return assistantHotkeyConfirmed ? "continue" : "skip";
+}
+
+/**
+ * Skipping assistant-hotkey leaves no voice-assistant shortcut registered, so
+ * onboarding steps past assistant-demo (whose prompt requires that shortcut)
+ * straight to whatever follows it on the route.
+ */
+export function getStepAfterSkippingAssistantHotkey(
+  route: OnboardingStepId[]
+): OnboardingStepId | null {
+  const fromStep = route.includes("assistant-demo") ? "assistant-demo" : "assistant-hotkey";
+  return getNextOnboardingStep(fromStep, route);
+}
+
+/**
  * The step whose Continue commits the setup decision: it leads into setup-choice,
  * or ends the route once a confirmed Enterprise workspace has removed that step.
  * Advancing from it before the workspace resolves could show setup-choice to a

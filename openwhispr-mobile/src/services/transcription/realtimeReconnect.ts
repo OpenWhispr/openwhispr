@@ -191,3 +191,59 @@ export function applyLegOffset<T extends object>(event: T, offsetMs: number): T 
   if (typeof next.audio_end_ms === 'number') next.audio_end_ms += offsetMs;
   return next as unknown as T;
 }
+
+/**
+ * Piecewise linear map from a leg's sent-audio clock (`audio_start_ms` / `audio_end_ms`)
+ * back onto the monotonic recording capture clock. Degenerates to a single constant
+ * offset when no silence stretches are suppressed, and stays 0 ms drift across
+ * silence-gated stretches so offline FluidAudio alignment remains exact.
+ */
+export class LegCaptureTimeline {
+  private anchors: Array<{ legAudioMs: number; captureMs: number }> = [];
+
+  constructor(initialCaptureMs = 0) {
+    this.anchors.push({ legAudioMs: 0, captureMs: initialCaptureMs });
+  }
+
+  reset(initialCaptureMs: number): void {
+    this.anchors = [{ legAudioMs: 0, captureMs: initialCaptureMs }];
+  }
+
+  record(legAudioMs: number, captureMs: number): void {
+    const last = this.anchors[this.anchors.length - 1];
+    if (last && Math.abs(captureMs - legAudioMs - (last.captureMs - last.legAudioMs)) < 1) {
+      return;
+    }
+    if (last && legAudioMs <= last.legAudioMs) {
+      last.captureMs = captureMs;
+      return;
+    }
+    this.anchors.push({ legAudioMs, captureMs });
+  }
+
+  toCaptureMs(legAudioMs: number): number {
+    let chosen = this.anchors[0];
+    for (let i = this.anchors.length - 1; i >= 0; i--) {
+      if (this.anchors[i].legAudioMs <= legAudioMs) {
+        chosen = this.anchors[i];
+        break;
+      }
+    }
+    return chosen.captureMs + (legAudioMs - chosen.legAudioMs);
+  }
+}
+
+export function applyLegTimeline<T extends object>(event: T, timeline: LegCaptureTimeline): T {
+  const src = event as LegOffsetEvent;
+  if (typeof src.audio_start_ms !== 'number' && typeof src.audio_end_ms !== 'number') {
+    return event;
+  }
+  const next = { ...src };
+  if (typeof next.audio_start_ms === 'number') {
+    next.audio_start_ms = Math.round(timeline.toCaptureMs(next.audio_start_ms));
+  }
+  if (typeof next.audio_end_ms === 'number') {
+    next.audio_end_ms = Math.round(timeline.toCaptureMs(next.audio_end_ms));
+  }
+  return next as unknown as T;
+}

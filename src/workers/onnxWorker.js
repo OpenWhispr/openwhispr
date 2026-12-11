@@ -111,10 +111,11 @@ function l2Normalize(vec) {
     sumSq += vec[i] * vec[i];
   }
   const norm = Math.sqrt(sumSq);
-  if (norm > 0 && Number.isFinite(norm)) {
-    for (let i = 0; i < vec.length; i++) {
-      vec[i] /= norm;
-    }
+  if (!(norm > 0 && Number.isFinite(norm))) {
+    return null;
+  }
+  for (let i = 0; i < vec.length; i++) {
+    vec[i] /= norm;
   }
   return vec;
 }
@@ -170,13 +171,21 @@ async function extractOneSpeakerEmbedding(samplesBuffer) {
     ? wrapTileFbank(fbank.features, fbank.numFrames, SPEAKER_GPU_FIXED_FRAMES)
     : fbank.features;
 
-  const feeds = {
-    [speakerInputName]: new ort.Tensor("float32", featureData, [1, numFrames, FBANK_NUM_MELS]),
-  };
-  const results = await speakerSession.run(feeds);
-  const output = results[Object.keys(results)[0]];
-  const data = l2Normalize(new Float32Array(output.data));
-  return data.buffer;
+  const inputTensor = new ort.Tensor("float32", featureData, [1, numFrames, FBANK_NUM_MELS]);
+  let results = null;
+  try {
+    results = await speakerSession.run({ [speakerInputName]: inputTensor });
+    const output = results[Object.keys(results)[0]];
+    const data = l2Normalize(new Float32Array(output.data));
+    return data?.buffer ?? null;
+  } finally {
+    inputTensor.dispose?.();
+    if (results) {
+      for (const tensor of Object.values(results)) {
+        tensor?.dispose?.();
+      }
+    }
+  }
 }
 
 async function speakerExtract({ samplesBuffer }) {
@@ -218,21 +227,26 @@ async function speakerExtractBatch({ samplesBuffers = [] }) {
         for (let b = slice.length; b < SPEAKER_GPU_BATCH_SIZE; b += 1) {
           batchTensorData.set(padSrc, b * stride);
         }
-        const feeds = {
-          [speakerInputName]: new ort.Tensor("float32", batchTensorData, [
-            SPEAKER_GPU_BATCH_SIZE,
-            SPEAKER_GPU_FIXED_FRAMES,
-            FBANK_NUM_MELS,
-          ]),
-        };
-        const results = await speakerSession.run(feeds);
-        const output = results[Object.keys(results)[0]];
-        const embDim = output.dims?.[1] || Math.floor(output.data.length / SPEAKER_GPU_BATCH_SIZE);
-        for (let b = 0; b < slice.length; b += 1) {
-          const emb = l2Normalize(
-            new Float32Array(output.data.subarray(b * embDim, (b + 1) * embDim))
-          );
-          embeddingBuffers[slice[b].index] = emb.buffer;
+        const inputTensor = new ort.Tensor("float32", batchTensorData, [
+          SPEAKER_GPU_BATCH_SIZE,
+          SPEAKER_GPU_FIXED_FRAMES,
+          FBANK_NUM_MELS,
+        ]);
+        let results;
+        try {
+          results = await speakerSession.run({ [speakerInputName]: inputTensor });
+          const output = results[Object.keys(results)[0]];
+          const embDim =
+            output.dims?.[1] || Math.floor(output.data.length / SPEAKER_GPU_BATCH_SIZE);
+          for (let b = 0; b < slice.length; b += 1) {
+            const embedding = l2Normalize(
+              new Float32Array(output.data.subarray(b * embDim, (b + 1) * embDim))
+            );
+            embeddingBuffers[slice[b].index] = embedding?.buffer ?? null;
+          }
+        } finally {
+          inputTensor.dispose?.();
+          for (const tensor of Object.values(results ?? {})) tensor?.dispose?.();
         }
       }
       return { embeddingBuffers };
@@ -499,10 +513,22 @@ async function textEmbed({ text }) {
     attention_mask: new ort.Tensor("int64", attentionMask, [1, length]),
     token_type_ids: new ort.Tensor("int64", tokenTypeIds, [1, length]),
   };
-  const results = await textSession.run(feeds);
-  const output = results.last_hidden_state ?? results.output_0;
-  const embedding = meanPoolAndNormalize(output.data, length, TEXT_EMBED_DIM);
-  return { embeddingBuffer: embedding.buffer };
+  let results = null;
+  try {
+    results = await textSession.run(feeds);
+    const output = results.last_hidden_state ?? results.output_0;
+    const embedding = meanPoolAndNormalize(output.data, length, TEXT_EMBED_DIM);
+    return { embeddingBuffer: embedding.buffer };
+  } finally {
+    for (const tensor of Object.values(feeds)) {
+      tensor?.dispose?.();
+    }
+    if (results) {
+      for (const tensor of Object.values(results)) {
+        tensor?.dispose?.();
+      }
+    }
+  }
 }
 
 async function textUnload() {

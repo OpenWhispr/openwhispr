@@ -15,6 +15,7 @@ import { notesRepository, spacesRepository } from '@/data';
 import type { Note, Folder, NoteUpdate, Space } from '@/data';
 import type { ConflictedNote, NewSegment, Segment, Speaker, SpeakerProfile } from '@/data/types';
 import type { CalendarParticipant } from '@/data/calendarTypes';
+import type { LocalModelKey } from '@/lib/localModelCatalog';
 import type { Diarizer } from '@/lib/diarization/diarizer';
 import {
   captureMeetingAccount,
@@ -579,17 +580,22 @@ const backfillCloudMeeting = async (
   stopped: boolean;
 }> => {
   try {
+    const preferredLanguage = getPreferredTranscriptionLanguage();
     const { segments, failed, failedWindows, stopped } = await backfillDroppedAudio(
       recordingUri,
       droppedWindows,
-      createCloudPostPassDeps(getPreferredTranscriptionLanguage()),
-      { shouldStop },
+      createCloudPostPassDeps(preferredLanguage),
+      { shouldStop, language: preferredLanguage },
     );
-    const pieces = splitWindows(droppedWindows, BACKFILL_CHUNK_MS, BACKFILL_MIN_MS).length;
+    const eligiblePieces = splitWindows(droppedWindows, BACKFILL_CHUNK_MS, BACKFILL_MIN_MS);
+    const eligibleMs = windowsMs(eligiblePieces);
     const outcome = {
       addedWindows: segments.map(({ startMs, endMs }) => ({ startMs, endMs })),
       failedWindows,
-      progressed: failed < pieces,
+      progressed:
+        failed < eligiblePieces.length ||
+        segments.length > 0 ||
+        (eligibleMs > 0 && windowsMs(failedWindows) < eligibleMs),
       stopped: stopped === true,
     };
     // A note deleted meanwhile has lost its segments; writing would bring them back.
@@ -877,6 +883,8 @@ interface NotesStore {
   isDiarizerAvailable: () => Promise<boolean>;
   isDiarizerModelReady: () => Promise<boolean>;
   isLocalAsrModelReady: () => Promise<boolean>;
+  /** The speech model a private meeting still needs downloaded; null when that isn't what's missing. */
+  missingMeetingAsrModel: () => Promise<LocalModelKey | null>;
   downloadDiarizerModel: () => Promise<void>;
   isDiarizerModelDownloading: () => boolean;
   deleteDiarizerModel: () => Promise<void>;
@@ -1864,6 +1872,12 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
     const LocalTranscriptionService = loadLocalTranscriptionService();
     if (!LocalTranscriptionService.isAvailable()) return false;
     return LocalTranscriptionService.isReadyForLanguage();
+  },
+
+  missingMeetingAsrModel: async () => {
+    const LocalTranscriptionService = loadLocalTranscriptionService();
+    if (!LocalTranscriptionService.isAvailable()) return null;
+    return LocalTranscriptionService.missingMeetingModel();
   },
 
   // Shared, so a second caller can't start another download into the same model folder.

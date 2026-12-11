@@ -42,9 +42,13 @@ let voices = new Map();
 let voicesUnreadable = false;
 let embeddingModelAvailable = false;
 let profiles = [];
+let extractCentroidCalls = 0;
+const { bufferToFloat32 } = require("../../src/helpers/speakerEmbeddings");
 const speakerEmbeddingsStub = {
+  bufferToFloat32,
   isAvailable: () => embeddingModelAvailable,
   extractClusterCentroids: async () => {
+    extractCentroidCalls += 1;
     if (voicesUnreadable) throw new Error("ONNX worker crashed");
     return voices;
   },
@@ -146,13 +150,15 @@ function diarizeMeeting(
   }));
 }
 
-const speakersOf = (lines) => [...new Set(lines.map((line) => line.speaker))].sort();
+const speakersOf = (lines) =>
+  [...new Set(lines.map((line) => line.speaker).filter(Boolean))].sort();
 
 test.beforeEach(() => {
   voices = new Map();
   voicesUnreadable = false;
   embeddingModelAvailable = false;
   profiles = [];
+  extractCentroidCalls = 0;
 });
 
 // #2641: with the count left at its default, every remote voice ended up as
@@ -540,6 +546,29 @@ test("with a count, a cluster without a readable voice doesn't take a voice's pl
   assert.notEqual(speakerAt(lines, 600), speakerAt(lines, 0));
 });
 
+test("CAM++ cluster centroids are extracted only once per meeting (reused across merge/cap/renumber)", async () => {
+  embeddingModelAvailable = true;
+  voices = new Map([
+    ["speaker_00", [1, 0]],
+    ["speaker_01", [0.99, 0.14]],
+    ["speaker_02", [0, 1]],
+  ]);
+  const output = [
+    ...turns(["speaker_00"], 10, 6),
+    ...startingAt(200, turns(["speaker_01"], 5, 6)),
+    ...startingAt(320, turns(["speaker_02"], 10, 6)),
+  ];
+
+  const { lines } = await diarizeMeeting(output);
+
+  assert.equal(
+    extractCentroidCalls,
+    1,
+    "Pass 2 must reuse Pass 1 centroids without re-running CAM++"
+  );
+  assert.equal(speakersOf(lines).length, 2);
+});
+
 // With no count a one-on-one is the likeliest call. A sliver clustering splits
 // off the one remote voice can sound unlike the rest of it.
 test("a sliver split off a one-on-one's voice doesn't become a second speaker", async () => {
@@ -739,4 +768,51 @@ test("a voice live identification split in two is still one speaker after the ca
 
   assert.equal(speakersOf(lines).length, 2);
   assert.equal(speakerAt(lines, 13), speakerAt(lines, 0));
+});
+
+test("background completion persists split turns once and preserves a locked speaker in SQLite", (t) => {
+  const { createDb } = require("./harness/db");
+  const db = createDb(t);
+  if (!db) return;
+  const { id } = db.saveNote("Meeting", "", "meeting").note;
+  const handlers = Object.assign(Object.create(IPCHandlers.prototype), { databaseManager: db });
+  const parentText = "I'll take the first item. I'll take the second.";
+  const locked = {
+    source: "system",
+    text: "A correction.",
+    speakerName: "Sam",
+    speakerLocked: true,
+  };
+  const echo = { source: "mic", text: "A correction.", timestamp: START_MS };
+  db.updateNote(id, {
+    transcript: JSON.stringify([{ source: "system", text: parentText }, locked, echo]),
+  });
+  const split = { source: "system", splitGroupId: "turn", splitParentText: parentText };
+  const payload = {
+    segments: [
+      { ...split, text: "I'll take the first item.", speaker: "speaker_0", timestamp: 1 },
+      { ...split, text: "I'll take the second.", speaker: "speaker_1", timestamp: 6 },
+      {
+        source: "system",
+        text: locked.text,
+        speaker: "speaker_1",
+        speakerName: "Pat",
+        timestamp: 11,
+      },
+    ],
+    removedSegments: [echo],
+    speakerEmbeddings: { speaker_0: [1, 0] },
+  };
+  handlers._persistBackgroundDiarizationToDb(id, payload);
+  const saved = db.getNote(id).transcript;
+  const rows = JSON.parse(saved);
+  assert.deepEqual(
+    rows.map((s) => [s.text, s.speaker]),
+    payload.segments.map((s) => [s.text, s.speaker])
+  );
+  assert.equal(rows[2].speakerName, "Sam");
+  assert.equal(rows[2].speakerLocked, true);
+  assert.equal(db.getNoteSpeakerEmbeddings(id).length, 1);
+  handlers._persistBackgroundDiarizationToDb(id, payload);
+  assert.equal(db.getNote(id).transcript, saved);
 });

@@ -297,11 +297,51 @@ const uploadWithRetry = async (
   }
 };
 
+const parseCloudSegments = (rawSegments: unknown): WhisperSegment[] | undefined => {
+  if (!Array.isArray(rawSegments) || rawSegments.length === 0) return undefined;
+  const parsed: WhisperSegment[] = [];
+  for (const item of rawSegments) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as {
+      start?: unknown;
+      end?: unknown;
+      t0?: unknown;
+      t1?: unknown;
+      text?: unknown;
+    };
+    const text = typeof rec.text === 'string' ? rec.text.trim() : '';
+    if (!text) continue;
+    if (
+      typeof rec.start === 'number' &&
+      Number.isFinite(rec.start) &&
+      typeof rec.end === 'number' &&
+      Number.isFinite(rec.end)
+    ) {
+      const t0 = Math.max(0, Math.round(rec.start * 100));
+      const t1 = Math.max(t0, Math.round(rec.end * 100));
+      parsed.push({ text, t0, t1 });
+    } else if (
+      typeof rec.t0 === 'number' &&
+      Number.isFinite(rec.t0) &&
+      typeof rec.t1 === 'number' &&
+      Number.isFinite(rec.t1)
+    ) {
+      const t0 = Math.max(0, Math.round(rec.t0));
+      const t1 = Math.max(t0, Math.round(rec.t1));
+      parsed.push({ text, t0, t1 });
+    }
+  }
+  return parsed.length > 0 ? parsed : undefined;
+};
+
 // Minimal status/text extraction for chunk uploads, which hit the plain
-// transcribe endpoint and only need the raw text back (no fused cleanup or
-// server-timing parsing — those are single-shot concerns).
+// transcribe endpoint and only need the raw text (and optional timed segments)
+// back (no fused cleanup or server-timing parsing — those are single-shot concerns).
 // Null when the chunk heard no speech.
-const parseChunkTranscriptionText = (response: { status: number; body: string }): string | null => {
+const parseChunkTranscription = (response: {
+  status: number;
+  body: string;
+}): { text: string; segments?: WhisperSegment[] } | null => {
   // One silent stretch of a long recording is no words, not a failed transcription;
   // throwing here would discard every other chunk's text.
   if (
@@ -330,7 +370,9 @@ const parseChunkTranscriptionText = (response: { status: number; body: string })
     console.error('API transcription error:', response.body);
     throw new TranscriptionApiError('transcribe', response.status, response.body);
   }
-  return parseJsonBody(response.body).text ?? '';
+  const body = parseJsonBody(response.body);
+  const segments = parseCloudSegments(body.segments);
+  return { text: body.text ?? '', ...(segments ? { segments } : {}) };
 };
 
 const stitchChunkTexts = (texts: string[]): string => texts.join(' ').replace(/\s+/g, ' ').trim();
@@ -732,11 +774,14 @@ export class TranscriptionService {
       );
     }
 
+    const segments = parseCloudSegments(data.segments);
+
     return {
       text,
       originalText: originalText || undefined,
       duration: 0,
       provider: 'cloud',
+      ...(segments ? { segments } : {}),
       endpoint: endpointPath,
       cleanupApplied,
       fusedCleanup: options.fusedCleanup || false,
@@ -797,6 +842,7 @@ export class TranscriptionService {
   ): Promise<TranscriptionResponse> {
     try {
       const texts: string[] = new Array(chunkUris.length);
+      const chunkSegments: Array<WhisperSegment[] | undefined> = new Array(chunkUris.length);
       let nextIndex = 0;
       let firstError: unknown = null;
       let heardNoSpeech = false;
@@ -826,9 +872,10 @@ export class TranscriptionService {
                 ),
               'transcribe',
             );
-            const chunkText = parseChunkTranscriptionText(response);
-            if (chunkText === null) heardNoSpeech = true;
-            texts[index] = chunkText ?? '';
+            const parsedChunk = parseChunkTranscription(response);
+            if (parsedChunk === null) heardNoSpeech = true;
+            texts[index] = parsedChunk?.text ?? '';
+            chunkSegments[index] = parsedChunk?.segments;
           } catch (error) {
             firstError ??= error;
             return;
@@ -844,16 +891,26 @@ export class TranscriptionService {
       // show their no-speech state rather than saving an empty transcript.
       if (!text && heardNoSpeech) throw new Error('No speech detected');
       if (chunkSeconds === null) return { text, duration: 0, provider: 'cloud' };
-      // Per-chunk times let a meeting place this text on its recording's clock. They are
-      // nominal: the native splitter starts a new chunk only at a decoded-buffer boundary,
-      // so each chunk overshoots by up to about a second. Fine for coarse placement, not
-      // for alignment.
+      // Per-chunk times let a meeting place this text on its recording's clock. When
+      // the server returned phrase-level segments, shift them by the chunk offset.
       const segments: WhisperSegment[] = [];
       texts.forEach((chunkText, index) => {
+        const offsetCs = index * chunkSeconds * 100;
+        const subSegments = chunkSegments[index];
+        if (subSegments && subSegments.length > 0) {
+          for (const seg of subSegments) {
+            segments.push({
+              text: seg.text,
+              t0: offsetCs + seg.t0,
+              t1: offsetCs + seg.t1,
+            });
+          }
+          return;
+        }
         if (!chunkText.trim()) return;
         segments.push({
           text: chunkText,
-          t0: index * chunkSeconds * 100,
+          t0: offsetCs,
           t1: (index + 1) * chunkSeconds * 100,
         });
       });
@@ -965,9 +1022,10 @@ export class TranscriptionService {
       responseFormat: 'text+raw+timings',
     };
 
+    // Pass spoken language only; omit cleanupLocale (UI locale) so the API uses
+    // the default English base prompt.
     if (cleanupLanguage) {
       extraParameters.cleanupLanguage = cleanupLanguage;
-      extraParameters.cleanupLocale = cleanupLanguage;
     }
     // Teammates' words go in their own field, which the API quotes as data; a
     // personal-only request is what it always was.

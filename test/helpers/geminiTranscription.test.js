@@ -222,3 +222,23 @@ test("canonical mime types map onto Gemini's documented ones", async () => {
 
   assert.equal(requestBody(calls).input[0].mime_type, "audio/mp3");
 });
+
+test("supports gemini-transcribe-1 and guards against live WebSocket model IDs on Interactions API", async () => {
+  const t1 = makeFetch({ status: "completed", output_text: "transcribe 1" });
+  const res1 = await transcribeWithGemini(
+    { audioBuffer: AUDIO, model: "gemini-transcribe-1", contentType: "audio/webm", apiKey: "k" },
+    t1.fetchImpl
+  );
+  assert.equal(requestBody(t1.calls).model, "gemini-transcribe-1");
+  assert.equal(res1.model, "gemini-transcribe-1");
+
+  for (const liveId of ["gemini-transcribe-live-1", "gemini-3.5-transcribe-live"]) {
+    const fallback = makeFetch({ status: "completed", output_text: "fallback" });
+    const resFallback = await transcribeWithGemini(
+      { audioBuffer: AUDIO, model: liveId, contentType: "audio/webm", apiKey: "k" },
+      fallback.fetchImpl
+    );
+    assert.equal(requestBody(fallback.calls).model, "gemini-3.5-transcribe");
+    assert.equal(resFallback.model, "gemini-3.5-transcribe");
+  }
+});

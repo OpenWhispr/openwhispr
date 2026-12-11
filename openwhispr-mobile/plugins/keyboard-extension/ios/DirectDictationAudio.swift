@@ -7,8 +7,6 @@ final class PcmFileWriter {
 
   private let handle: FileHandle
   private(set) var sampleCount = 0
-  /// Largest absolute sample value seen, 0...32768.
-  private(set) var peakSample = 0
   private var closed = false
 
   var durationMs: Int { sampleCount * 1000 / Self.sampleRate }
@@ -22,13 +20,6 @@ final class PcmFileWriter {
   func append(_ pcm: Data) throws {
     guard !closed, !pcm.isEmpty else { return }
     try handle.write(contentsOf: pcm)
-    pcm.withUnsafeBytes { raw in
-      let samples = raw.bindMemory(to: Int16.self)
-      for sample in samples {
-        let magnitude = abs(Int(Int16(littleEndian: sample)))
-        if magnitude > peakSample { peakSample = magnitude }
-      }
-    }
     sampleCount += pcm.count / 2
   }
 
@@ -50,6 +41,21 @@ enum DirectGain {
   /// so the bars use the typical shortfall of a capture without voice processing (25 dB).
   static let displayBoost: Float = 17.8
 
+  /// Where the limiter starts to bend: above the target, so speech at its measured peak passes
+  /// unchanged.
+  private static let limiterKnee: Float = 0.8 * 32_767
+
+  /// A boosted sample held inside Int16. The peak a take is measured at leaves out its
+  /// transients (a tap, a plosive, a burst of laughter), which then overshoot: above 0.8 of full
+  /// scale they are rounded off rather than cut flat, levelling out by about 1.4 times full scale.
+  static func limited(_ boosted: Float) -> Float {
+    let magnitude = abs(boosted)
+    guard magnitude > limiterKnee else { return boosted }
+    let room = 32_767 - limiterKnee
+    let bent = limiterKnee + room * tanh((magnitude - limiterKnee) / room)
+    return boosted < 0 ? -bent : bent
+  }
+
   /// clamp(targetPeak / peakSample, 1, maximum); 1 when peakSample is 0.
   static func factor(peakSample: Int) -> Float {
     guard peakSample > 0 else { return 1 }
@@ -70,9 +76,21 @@ struct SpeechActivity: Equatable {
 /// instead of read back from a file: the same 20 ms frames, thresholds and reasons, so the
 /// keyboard and the app agree on what counts as no speech.
 struct SpeechActivityMeter {
+  /// The sustained level is the median frame peak of the loudest 140 ms stretch. A finger tap on
+  /// the record or confirm button next to the mic lasts up to ~40 ms, so it reaches at most 3 of
+  /// any 7 frames wherever it falls in the take and can't set that level.
+  private static let sustainedPeakWindowFrames = 7
+  /// How far above the sustained level a frame may stand and still count as speech (9.5 dB). The
+  /// peak of a word of 110 ms and up stays inside it; a shorter one reads as its next-loudest
+  /// frame. A full-scale tap on quiet raw capture stands 20 dB and more above the speech around
+  /// it and is left out, but a tap's decaying tail or a softer tap inside the band is taken as
+  /// speech, which costs at most 9.5 dB of gain.
+  private static let transientPeakRatio = 3.0
+
   private let sampleRate: Int
   private let frameLength: Int
   private var frameDbValues: [Double] = []
+  private var framePeakSamples: [Int] = []
   private var analyzedSamples = 0
   private var pending: [Int16] = []
   private var totalSamples = 0
@@ -95,6 +113,29 @@ struct SpeechActivityMeter {
       start += frameLength
     }
     if start > 0 { pending.removeFirst(start) }
+  }
+
+  /// Peak sample (0...32768) of the take's speech: the loudest 20 ms frame that isn't a
+  /// transient spike (such as tapping the record/confirm button next to the bottom mic), which
+  /// still tracks even a single short spoken word inside a long pause.
+  func representativePeakSample() -> Int {
+    var peaks = framePeakSamples
+    if !pending.isEmpty {
+      var trailingPeak = 0
+      for sample in pending {
+        trailingPeak = max(trailingPeak, abs(Int(sample)))
+      }
+      peaks.append(trailingPeak)
+    }
+    guard !peaks.isEmpty else { return 0 }
+    let window = min(Self.sustainedPeakWindowFrames, peaks.count)
+    var sustained = 0
+    for start in 0...(peaks.count - window) {
+      let median = peaks[start..<(start + window)].sorted()[window / 2]
+      sustained = max(sustained, median)
+    }
+    let ceiling = Int(Double(sustained) * Self.transientPeakRatio)
+    return peaks.lazy.filter { $0 <= ceiling }.max() ?? sustained
   }
 
   /// `gain`: the factor the take will be amplified by before it is sent. The check judges the
@@ -150,12 +191,16 @@ struct SpeechActivityMeter {
   private mutating func addFrame(_ frame: ArraySlice<Int16>) {
     guard !frame.isEmpty else { return }
     var sumSquares = 0.0
+    var framePeak = 0
     for sample in frame {
+      let magnitude = abs(Int(sample))
+      if magnitude > framePeak { framePeak = magnitude }
       let value = Double(sample) / Double(Int16.max)
       sumSquares += value * value
     }
     let rms = (sumSquares / Double(frame.count)).squareRoot()
     frameDbValues.append(20 * log10(max(rms, 0.000_001)))
+    framePeakSamples.append(framePeak)
     analyzedSamples += frame.count
   }
 
@@ -167,21 +212,16 @@ struct SpeechActivityMeter {
   }
 }
 
-/// Speech and peak of a take already on disk, for one whose keyboard died before encoding it.
+/// Speech and speech peak of a take already on disk, for one whose keyboard died before encoding it.
 enum PcmFileScan {
   static func scan(_ url: URL) throws -> (activity: SpeechActivity, peakSample: Int) {
     let handle = try FileHandle(forReadingFrom: url)
     defer { try? handle.close() }
     var meter = SpeechActivityMeter()
-    var peak = 0
     while let chunk = try handle.read(upToCount: 64 * 1024), !chunk.isEmpty {
       meter.add(chunk)
-      chunk.withUnsafeBytes { raw in
-        for sample in raw.bindMemory(to: Int16.self) {
-          peak = max(peak, abs(Int(Int16(littleEndian: sample))))
-        }
-      }
     }
+    let peak = meter.representativePeakSample()
     return (meter.result(gain: DirectGain.factor(peakSample: peak)), peak)
   }
 }

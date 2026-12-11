@@ -139,7 +139,8 @@
       "windowsKeyListenerMissing": "\"{{hotkey}}\" には Windows のキーリスナーが必要ですが、このインストールにはありません。通常のキーを使うショートカットを選んでください。",
       "updateFailedCheckFormat": "「{{hotkey}}」へのホットキーの更新に失敗しました。形式が正しいか確認してください。",
       "trySuggestions": "お試しください: {{suggestions}}",
-      "slotConflict": "このホットキーは既に{{slot}}で使用されています。"
+      "slotConflict": "このホットキーは既に{{slot}}で使用されています。",
+      "cosmicConfigReadOnly": "OpenWhispr は COSMIC のショートカット設定を保存できませんでした。~/.config/cosmic に書き込み権限があるか確認してください。"
     }
   },
   "systemSettings": {
@@ -278,7 +279,26 @@
         "title": "OpenWhispr Assistant を設定",
         "titleLineOne": "セットアップ",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "頼みごとを話すだけ。OpenWhispr Assistant が結果を書きます。"
+        "description": "画面を理解し、深く考え、文章を整えて操作までこなす AI のショートカット。",
+        "highlights": {
+          "models": {
+            "title": "深く考えられる高性能な AI モデル",
+            "description": "言いたいことはあるのに言葉が出ないときも、ざっくり話すだけで下書きや返信に。"
+          },
+          "screen": {
+            "title": "画面認識と選択テキストの編集",
+            "description": "表示中の画面を読み取るほか、選択した文章や話した内容を書き換えます。"
+          },
+          "context": {
+            "title": "カレンダーと会議メモを確認",
+            "description": "来週の空き時間を調べたり、直近の打ち合わせから次の対応を抜き出したりできます。"
+          },
+          "tools": {
+            "title": "普段使うツールでそのまま実行",
+            "description": "Linear や GitHub の課題作成、Salesforce の更新も声だけで。"
+          }
+        },
+        "comingSoon": "さらに多くの連携を近日公開"
       },
       "hotkey": {
         "capture": "使いたいキーを押してください",
@@ -303,25 +323,36 @@
           "subject": "来週コーヒーでも？",
           "senderName": "マリア・アルバレス",
           "recipient": "宛先: 自分",
-          "body": "こんにちは！昨日のミートアップでお会いできてうれしかったです。来週、少しコーヒーでもご一緒しませんか？ご都合の良い日時を教えてください。\n\nマリア",
+          "body": "こんにちは！昨日はお会いできてうれしかったです。来週、ローンチについて30分ほどコーヒーかオンラインでお話ししませんか？ご都合の良い時間帯をいくつか教えてください。\n\nマリア",
           "reply": "返信"
+        },
+        "followupEmail": {
+          "subject": "プロジェクト進捗の共有について確認",
+          "senderName": "アレックス・リベラ",
+          "body": "こんにちは！プロジェクトの進捗報告を送る前に最終調整をしています。2点だけ確認させてください。全文の下書きと要点のどちらを先に共有すべきでしょうか？また、フィードバック用にサラも入れてよいですか？\n\nアレックス"
+        },
+        "screenContext": {
+          "title": "画面コンテキストをオンにする",
+          "description": "Gmail や Slack などどのアプリでも、誰からどんな連絡が来たか説明せずに「これに返信して」と話すだけ。ショートカットを押した瞬間だけ画面を確認し、保存されることはありません。",
+          "relaunchTitle": "再起動して画面コンテキストを有効化",
+          "relaunchDescription": "macOS で画面を読み取るには一度アプリの再起動が必要です。再起動後はこのステップにそのまま戻ります。"
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "{{hotkey}} を押して返信を頼んでください。アシスタントが画面上のメールを読み取り、カレンダーで空き時間を確認します。",
-            "prompt": "「返信して、来週の空いている時間をいくつか提案して」と話してみてください。"
+            "description": "{{hotkey}} を押して返したい内容を話してください。OpenWhispr が画面を読み取り、カレンダーを確認して、空き時間入りの返信に仕上げます。",
+            "prompt": "「ぜひ話したいと返信して、来週空いている時間をいくつか伝えて」と話してみてください。"
           },
           "screen": {
-            "description": "{{hotkey}} を押して返信を頼んでください。アシスタントが画面上のメールをそのまま読み取ります。",
-            "prompt": "「ぜひと返信して、水曜日の午後を提案して」と話してみてください。"
+            "description": "{{hotkey}} を押して返したい内容を話してください。うまく言い回せなくても、OpenWhispr が画面のメールを読んで返信を書きます。",
+            "prompt": "「今は要点だけ共有しよう、あとサラも入れてと返信して」と話してみてください。"
           },
           "calendar": {
-            "description": "{{hotkey}} を押して返信を頼んでください。アシスタントがカレンダーで空き時間を確認し、返信を書きます。",
-            "prompt": "「マリアに返信して、来週の空いている時間をいくつか提案して」と話してみてください。"
+            "description": "{{hotkey}} を押して返したい内容を話してください。OpenWhispr がカレンダーの空き時間を確認し、ざっくりした一言を送れるメールに整えます。",
+            "prompt": "「マリアにローンチの件ぜひ話したいと返信して、来週の空いている時間をいくつか伝えて」と話してみてください。"
           },
           "general": {
-            "description": "{{hotkey}} を押して返信を頼んでください。アシスタントが代わりに書きます。",
-            "prompt": "「マリアにぜひと返信して、水曜日の午後を提案して」と話してみてください。"
+            "description": "{{hotkey}} を押して返したい内容を話してください。うまく言い回せなくても、OpenWhispr が短い一言を送れるメールに整えます。",
+            "prompt": "「アレックスに、今は要点だけ共有してサラも入れてと返信して」と話してみてください。"
           }
         }
       },
@@ -364,15 +395,28 @@
         },
         "cloud": {
           "title": "OpenWhispr Cloud",
-          "description": "毎週 2,000 語を無料で利用できます。設定はデバイス間で同期されます。",
+          "description": "最速かつ最も正確な音声文字起こし。",
           "continue": "無料で続ける",
-          "signIn": "サインインしてクラウドを使う",
+          "signIn": "無料でサインイン",
           "features": {
-            "fast": "最速、セットアップ不要",
-            "privacy": "Privacy-focused processing",
-            "sync": "設定をデバイス間で同期",
-            "features": "ノートとアクションの AI 機能"
-          }
+            "fast": "すぐに使えて、空き容量も不要",
+            "privacy": "プライベート · SOC 2 / HIPAA / ISO 27001",
+            "sync": "ノートと文字起こしをすべての端末で同期",
+            "assistant": "高度な音声アシスタントと画面認識ディクテーション",
+            "screenAware": "画面上の名前や文脈を認識するディクテーション"
+          },
+          "pros": {
+            "accuracyLanguage": "{{language}}で最大50%高精度",
+            "accuracyMultilingual": "選択した言語で最大50%高精度",
+            "accuracyEnglish": "固有名詞やアクセントの誤認識が最大半分に",
+            "accuracyUnset": "100以上の言語で最大50%高精度"
+          },
+          "freePlan": {
+            "heading": "無料プランに含まれる内容",
+            "dictation": "週2,000語のクラウド音声入力",
+            "meetings": "月5時間の会議文字起こし"
+          },
+          "noCardRequired": "クレジットカード不要"
         },
         "byok": {
           "title": "自前のキー",
@@ -380,14 +424,24 @@
         },
         "local": {
           "title": "デバイス上で実行",
-          "description": "プライベートなオフライン文字起こし。空き容量が {{minimumSpace}} GB 以上必要です。",
-          "badge": "無料",
+          "description": "プライベートで無料のオフライン文字起こし。",
+          "badge": "オフライン",
           "download": "モデルをダウンロード",
           "features": {
-            "device": "デバイス上で動作",
-            "offline": "設定後はオフラインで動作",
-            "setup": "このコンピュータに合わせて設定",
-            "free": "ずっと無料で使える"
+            "device": "音声は100%このPC内で処理され外部に出ません",
+            "offline": "セットアップ後はどこでもオフラインで動作",
+            "free": "業界最高水準のローカルモデルが完全無料",
+            "flagshipModels": "OpenWhispr Ribbon 1、Cohere Transcribe 2 など多数"
+          },
+          "tradeoffs": {
+            "space": "最低{{minimumSpace}} GBの空き容量が必要",
+            "accuracyLanguage": "{{language}}の精度は最大50%低下",
+            "accuracyMultilingual": "多言語の精度は最大50%低下",
+            "accuracyEnglish": "固有名詞・訛り・専門用語で誤認識が増えやすい",
+            "accuracyUnset": "英語以外の精度は最大50%低下",
+            "battery": "音声入力中にバッテリーを少し消費",
+            "assistant": "基本的な音声アシスタントのみ（画面認識なし）",
+            "screenAware": "画面認識ディクテーションには非対応"
           }
         },
         "showMore": "その他のオプションを表示",
@@ -458,8 +512,8 @@
       },
       "localSetup": {
         "title": "おすすめの設定",
-        "subtitle": "お使いの {{computer}} と {{language}} に合わせて選びました。これらのモデルはこのデバイス上で動作します。",
-        "subtitleOrganizationText": "お使いの {{computer}} と {{language}} に合わせて選びました。ディクテーションはこのデバイス上で動作し、チャットと AI ノートは組織が選んだサービスを使います。",
+        "subtitle": "お使いの端末と言語設定に合わせて、速度と精度のバランスが最適なモデルを選択しました。",
+        "subtitleOrganizationText": "お使いの端末と言語設定に合わせて選択しました。音声入力はこの端末で動作し、チャットとノートは組織のサービスを使用します。",
         "computer": {
           "chip": "チップ",
           "processor": "プロセッサ",
@@ -507,7 +561,8 @@
           "download": "モデルをダウンロード",
           "downloading": "ダウンロード中",
           "proceed": "次へ進む",
-          "noSpace": "空き容量が不足しています"
+          "noSpace": "空き容量が不足しています",
+          "useCloud": "代わりに OpenWhispr Cloud を使う"
         },
         "retry": "再試行",
         "retryRow": "{{row}}を再試行",
@@ -994,6 +1049,10 @@
     "customInUseHint": "引き続きカスタムエンドポイントが使用されています。{{provider}} に切り替えるにはモデルを選択してください。",
     "customProvider": "カスタム",
     "providerUnavailable": "ここでは {{provider}} を利用できません。モデルを選択するとプロバイダーを切り替えられます。",
+    "languageUnsupported": "{{languages}}には対応していません",
+    "providerLanguageUnsupported": "{{provider}} のモデルは{{languages}}に対応していません。",
+    "noLocalLanguageSupport": "{{languages}}に対応するローカルモデルはありません。",
+    "tryProvider": "{{provider}} を試す",
     "fallback": {
       "whisperModelDescription": "モデル",
       "parakeetModelDescription": "NVIDIA Parakeet モデル"
@@ -1597,7 +1656,6 @@
     "waylandClipboardTitle": "Wayland でのクリップボードモード",
     "windowsReady": "Windows は自動貼り付けに標準対応しています。設定は不要です！",
     "withoutToolPrefix": "このツールがない場合、OpenWhispr はテキストをクリップボードにコピーします。Ctrl+V で手動で貼り付けてください。",
-    "wtypeCosmicTerminalsDescription": "COSMIC では、Warp などのターミナルは wtype 経由でのみ貼り付けを受け取ります。その他のアプリには wtype なしで貼り付けられます。",
     "wtypeFallbackDescription": "この wlroots 系コンポジターでは wtype が推奨される自動貼り付け方法です。代替手段も利用できますが、信頼性が低い場合があります。",
     "xwaylandAppsOnly": "自動貼り付けは XWayland アプリのみで動作します",
     "wlClipboardTitle": "Wayland アプリに貼り付けるには wl-clipboard をインストールしてください",
@@ -1790,7 +1848,8 @@
           "annualEquivalent": "$20",
           "cta": "営業に問い合わせる",
           "upgradeCta": "Enterpriseにアップグレード",
-          "askOwner": "{{name}}さんにワークスペースのアップグレードを依頼してください。"
+          "askOwner": "{{name}}さんにワークスペースのアップグレードを依頼してください。",
+          "startingPrice": "$24〜"
         },
         "yourWorkspacePlan": "ワークスペースのプラン",
         "manage": "管理",
@@ -1811,6 +1870,10 @@
           "yr": "yr",
           "cancel": "キャンセル",
           "confirm": "確認"
+        },
+        "planAnnualToggle": "{{plan}} の年払い",
+        "free": {
+          "price": "$0"
         }
       },
       "signOut": {
@@ -2050,7 +2113,10 @@
         "linuxPttSetupNote": "コマンド実行後、Linux のユーザーアカウントからログアウトし、再度ログインしてください。",
         "hyprlandConfigWriteWarningTitle": "Hyprland のキーバインドは永続化されません",
         "hyprlandConfigWriteWarningDescription": "OpenWhispr は {{path}} に書き込めないため、Hyprland の設定を再読み込みするとキーバインドは維持されません。ファイルが存在し、書き込み可能であることを確認してください。",
-        "hyprlandUnbindDescription": "Hyprland では、OpenWhispr が選択したショートカットを使用します。同じキーの組み合わせを使う既存の Hyprland バインドは、OpenWhispr がショートカットを登録すると解除されます。"
+        "hyprlandUnbindDescription": "Hyprland では、OpenWhispr が選択したショートカットを使用します。同じキーの組み合わせを使う既存の Hyprland バインドは、OpenWhispr がショートカットを登録すると解除されます。",
+        "waylandXWaylandOnlyTitle": "Wayland アプリではコンポジターのショートカット設定または入力アクセスが必要です",
+        "waylandXWaylandOnlyDescription": "この Wayland デスクトップでは、XWayland ウィンドウにフォーカスがある間のみショートカットを検出できます。すべてのアプリで音声入力するには、コンポジター設定に次のコマンドを割り当ててください:",
+        "waylandInputGroupOption": "または、キーボード入力デバイスへのアクセスを許可して OpenWhispr のタップ・ホールド両方のショートカットを直接有効にします（実行後に一度ログアウトして再ログインしてください）:"
       },
       "meetingHotkey": {
         "title": "ミーティングモードホットキー",
@@ -2821,7 +2887,7 @@
         "discoveryTitle": "ドメインでの検索許可",
         "discoverySubtitle": "同じメールドメインのメンバーがこのワークスペースを見つけて参加リクエストを送れるようにするかどうかを設定します。",
         "discoveryDomainLabel": "{{domain}} に公開",
-        "discoveryDescription": "{{domain}} のメールアドレスで登録したユーザーがこのワークスペースを見つけて参加をリクエストできます。管理者は「メンバー」から承認できます。",
+        "discoveryDescription": "{{domain}} のメールアドレスで登録したユーザーがこのワークスペースを見つけて参加をリクエストできます。管理者は「ユーザー → メンバー」から承認できます。",
         "discoveryOtherDomain": "{{domain}} に公開",
         "discoveryOtherDescription": "{{domain}} のメールアドレスを持つメンバーがこのワークスペースを見つけて参加をリクエストできます。",
         "discoveryDisable": "無効にする",
@@ -3247,7 +3313,8 @@
             "connectors": "Gmail・Slack・Linear・GitHub のコネクタ",
             "apiMcp": "個人 API、MCP、リモート CLI",
             "emailSupport": "メールサポート"
-          }
+          },
+          "callout": "∞ 無制限のクラウド音声入力"
         },
         "business": {
           "includes": "Pro の全機能に加えて",
@@ -3257,27 +3324,48 @@
             "workspaceApi": "ワークスペース API アクセス",
             "sharedDictionary": "共有辞書とスニペット",
             "groupsPolicies": "グループとワークスペースのポリシー",
-            "hipaaBaa": "ワークスペース単位の署名済み BAA による HIPAA 対応",
+            "hipaaBaa": "署名済み BAA 付き HIPAA 準拠",
             "prioritySupport": "優先サポート"
-          }
+          },
+          "callout": "∞ 無制限のクラウド会議記録"
         },
         "enterprise": {
           "includes": "Business の全機能に加えて",
           "features": {
             "ssoScim": "SSO と SCIM プロビジョニング",
             "auditMdm": "監査ログと管理配布（MDM）",
-            "orgHipaa": "組織全体の署名済み BAA による HIPAA 対応",
+            "orgHipaa": "SOC 2 Type II・HIPAA・ISO 27001",
             "adminControls": "共有と API アクセスの管理者コントロール",
             "modelControls": "モデルの管理（ローカル限定を含む）",
             "hostedModels": "Azure・Bedrock・Vertex 上のホスト型モデル",
             "retention": "組織全体の保持期間と自動削除",
             "analyticsSupport": "利用状況の分析と専任サポート",
             "freeAdminSeats": "IT 管理者の無料シート"
-          }
+          },
+          "subline": "年払いのみ · ボリューム割引あり",
+          "callout": "高度なセキュリティと管理"
         },
         "pricePerMember": "{{price}} / メンバー / 月",
         "pricePerMemberYearly": "{{price}} / メンバー / 月（年払い）",
-        "forWorkspace": "{{workspace}} の場合: 月額 {{amount}}"
+        "forWorkspace": "{{workspace}} の場合: 月額 {{amount}}",
+        "currentPlanBadge": "現在のプラン",
+        "perMonthUnit": "/ 月",
+        "perSeatUnit": "/ 席 / 月",
+        "perMemberUnit": "/ 名 / 月",
+        "savingWithAnnual": "年払いで 17% お得",
+        "billedMonthly": "月払い",
+        "free": {
+          "subline": "ずっと無料 · カード不要",
+          "includes": "無料で含まれる機能",
+          "features": {
+            "localDictation": "PC 上での無制限のローカル音声入力",
+            "cloudWords": "週 2,000 語のクラウド音声入力",
+            "meetingHours": "月 5 時間のクラウド会議文字起こし",
+            "syncAndAi": "デバイス間同期、AI チャット、音声アシスタント",
+            "byokDictionary": "カスタム辞書と独自の API キー"
+          },
+          "callout": "ローカル音声入力・ずっと無料"
+        }
       },
       "personal": {
         "blocks": {
@@ -3519,12 +3607,6 @@
         }
       },
       "workspacePlan": {
-        "tags": {
-          "free": "ローカルディクテーション、ずっと無料",
-          "pro": "クラウドディクテーション無制限",
-          "business": "会議の文字起こし無制限",
-          "enterprise": "SSO と管理機能"
-        },
         "everyone": "{{workspace}} の全員が {{plan}} を利用できます。",
         "everyoneJustYou": "{{workspace}} の全員が {{plan}} を利用できます。今のところメンバーはあなただけです。",
         "yourPlan": {
@@ -3610,20 +3692,22 @@
         "turbo_q5": "ダウンロードサイズ 3 分の 1 の Turbo"
       },
       "transcription": {
-        "openai_gpt_transcribe": "最新かつ最も正確な文字起こし",
-        "openai_gpt_live_transcribe": "音声入力向けのリアルタイム文字起こし",
-        "openai_gpt_4o_mini_transcribe": "高速で正確な文字起こし",
-        "openai_gpt_4o_transcribe": "最も正確な文字起こし",
-        "openai_whisper_1": "オリジナル Whisper モデル",
+        "openai_gpt_transcribe": "録音済み音声向けの最新文字起こしモデル",
+        "openai_gpt_live_transcribe": "最新のライブ文字起こしモデル",
+        "openai_gpt_4o_mini_transcribe": "従来のライブ文字起こしモデル",
+        "openai_gpt_4o_transcribe": "従来のライブ文字起こしモデル",
+        "openai_whisper_1": "従来の文字起こしモデル",
         "groq_whisper_large_v3_turbo": "リアルタイムの 216 倍速",
         "groq_whisper_large_v3": "Large v3 モデル、高速かつ高精度",
         "sarvam_v4": "インドの22言語、各地の英語、辞書の用語に対応",
         "sarvam_v3": "インドの22言語とインド英語に対応",
         "mistral_voxtral_mini_latest": "高速多言語文字起こし",
+        "gemini_transcribe_1": "Google最高精度の音声文字起こし（88言語対応）",
+        "gemini_transcribe_live_1": "低遅延リアルタイムストリーミング文字起こし（88言語対応）",
         "gemini_3_5_transcribe": "GoogleのGemini音声文字起こし",
         "elevenlabs_scribe_v3": "最も高精度な多言語文字起こし",
         "elevenlabs_scribe_v2": "高精度な多言語文字起こし",
-        "elevenlabs_scribe_v3_live": "ノート録音向けのリアルタイム文字起こし",
+        "elevenlabs_scribe_v3_live": "リアルタイム多言語文字起こし",
         "cohere_transcribe_2_0": "高精度な多言語文字起こし（14言語・自動検出）",
         "cohere_transcribe_2_0_nano": "高速・軽量な多言語文字起こし（14言語・自動検出）",
         "gemini_3_5_transcribe_live": "リアルタイムストリーミング文字起こし",
@@ -3636,8 +3720,8 @@
         "assemblyai_dictation": "1回の呼び出しで文字起こしと整形、32言語",
         "assemblyai_universal_3_5_pro": "最高精度のリアルタイム、18言語",
         "assemblyai_universal_3_6_pro": "最高精度のリアルタイム、32言語",
-        "mistral_voxtral_mini_transcribe_3_0": "50 以上の言語に対応した高速文字起こし（プレビュー）",
-        "mistral_voxtral_small_transcribe_3_0": "最も高精度な Voxtral、50 以上の言語（プレビュー）",
+        "mistral_voxtral_mini_transcribe_3_0": "50以上の言語での高速文字起こし",
+        "mistral_voxtral_small_transcribe_3_0": "最も高精度な Voxtral、50以上の言語に対応",
         "openrouter_mistralai_voxtral_mini_transcribe_3_0": "Mistral の高速・高精度な多言語文字起こし",
         "openrouter_nvidia_nemotron_3_5_transcribe": "NVIDIA の低コストな文字起こし（40 言語）",
         "openrouter_deepgram_nova_3": "Deepgram の高速な多言語文字起こし",
@@ -3648,7 +3732,17 @@
         "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA の最も低コストな多言語文字起こし",
         "zoom_scribe_multilingual": "10言語に対応したリアルタイムおよびファイルの文字起こし（言語の自動検出付き）",
         "zoom_scribe_single_language": "指定した言語でのリアルタイム・ファイル文字起こし",
-        "zoom_scribe_en_pro": "英語で最高精度。Zoom Scribe のプレミアムモデルへのアクセスが必要です。"
+        "zoom_scribe_en_pro": "英語で最高精度。Zoom Scribe のプレミアムモデルへのアクセスが必要です。",
+        "deepgram_nova_3_medical": "臨床・医療向けのリアルタイム文字起こし",
+        "assemblyai_stt_3_7_realtime": "最新の高精度リアルタイム文字起こし（32言語）",
+        "assemblyai_stt_3_7_realtime_agent": "音声入力と音声エージェント向けの低遅延ターン検出（32言語）",
+        "openrouter_openai_gpt_transcribe": "OpenAI の高精度な多言語文字起こし",
+        "openrouter_google_gemini_3_5_transcribe": "Google の Gemini 音声認識",
+        "openrouter_cohere_transcribe_2": "Cohere の高精度な多言語文字起こし",
+        "openrouter_cohere_transcribe_2_nano": "Cohere の高速・軽量な多言語文字起こし",
+        "openrouter_microsoft_mai_transcribe_2_5": "Microsoft の高精度な多言語文字起こし",
+        "openrouter_x_ai_grok_stt_2_0": "xAI の高速かつ高精度な音声認識",
+        "openrouter_qwen_audio_3_1_asr_flash": "Qwen の高速な多言語音声認識"
       },
       "cloud": {
         "openai_gpt_5_2": "強力な推論モデル",
@@ -3656,7 +3750,7 @@
         "openai_gpt_5_nano": "超高速、低レイテンシー",
         "openai_gpt_4_1": "強力なベースライン、100 万トークンコンテキスト",
         "openai_gpt_4_1_mini": "小型 GPT-4.1 モデル",
-        "anthropic_claude_fable_5_1": "Anthropic の最も高性能なモデル、Mythos クラス",
+        "anthropic_claude_fable_5_1": "Mythos クラスのフラッグシップモデル（1M コンテキスト）",
         "anthropic_claude_fable_5": "前世代の Mythos クラスのフラッグシップ",
         "anthropic_claude_opus_5_5": "複雑な推論向けの最新 Opus モデル、100 万トークンコンテキスト",
         "anthropic_claude_sonnet_5_5": "最新の Sonnet：日常業務向けの高速かつ高性能なモデル、100 万トークンコンテキスト",
@@ -3676,7 +3770,7 @@
         "groq_openai_gpt_oss_120b": "OpenAI のオープンソースフラッグシップ、500 T/秒",
         "groq_qwen_qwen3_8_27b": "高速 Qwen モデル、450 T/秒、131K コンテキスト",
         "groq_openai_gpt_oss_20b": "高速オープンソースモデル、1000 T/秒",
-        "openai_gpt_6_astra": "コーディングと研究のための OpenAI の最も高性能なモデル",
+        "openai_gpt_6_astra": "前世代の Astra フラッグシップ（コーディング・PC操作・リサーチ、1M コンテキスト）",
         "openai_gpt_5_6_sol": "複雑なコーディングと研究のためのフラッグシップ GPT-5.6",
         "openai_gpt_5_6_terra": "日常業務向けのバランス型 GPT-5.6",
         "openai_gpt_5_6_luna": "最速かつ最も低コストの GPT-5.6",
@@ -3700,11 +3794,18 @@
         "gemini_gemini_3_8_flash": "最も高性能な Flash モデル",
         "gemini_gemini_4_argon": "Google の最先端推論モデル",
         "tinfoil_kimi_k3": "ネイティブ推論と画像理解に対応したプライベートな Moonshot フラッグシップ、256K コンテキスト",
-        "tinfoil_kimi_k3_1_pro": "長期的なコーディングとエージェント作業向けのプライベートな Moonshot フラッグシップ、256K コンテキスト",
-        "tinfoil_deepseek_v4_1_flash": "推論を任意で使えるプライベートで高速な DeepSeek モデル、1M コンテキスト"
+        "tinfoil_kimi_k3_1_pro": "長期コーディングとエージェント作業向けのプライベート Moonshot フラッグシップ（1M コンテキスト）",
+        "tinfoil_deepseek_v4_1_flash": "推論を任意で使えるプライベートで高速な DeepSeek モデル、1M コンテキスト",
+        "openai_gpt_6_2_astra": "コーディング、PC操作、リサーチ向けの OpenAI 最高性能モデル（1M コンテキスト）",
+        "openai_gpt_6_2_sol": "低コストで Astra に迫るチャット・エージェント性能（1M コンテキスト）",
+        "openai_gpt_6_1_terra": "性能・速度・コストのバランスに優れた GPT-6.1（1M コンテキスト）",
+        "anthropic_claude_fable_5_2": "Anthropic 最高性能モデル、Mythos クラス（1M コンテキスト）",
+        "gemini_gemini_4_carbon": "Google の最先端推論モデル（1M コンテキスト）",
+        "gemini_gemini_4_neon": "高度なコーディングと推論向けの最先端 Gemini 4（1M コンテキスト）",
+        "gemini_gemini_4_hydrogen": "日常のコーディングとエージェント作業向けの高速・高効率 Gemini 4（1M コンテキスト）"
       },
       "enterprise": {
-        "bedrock_claude_fable_5": "最も高性能な Claude モデル。最も難しいアシスタントタスクに最適です。",
+        "bedrock_claude_fable_5": "複雑なアシスタント作業向けの前世代 Mythos クラス Claude モデル。",
         "bedrock_claude_haiku_4_5": "前世代の Haiku。テキスト整形向けの高速で低コストなモデルです。",
         "bedrock_claude_sonnet_5": "前世代の Sonnet。アシスタントタスク向けの高速で有能なモデルです。",
         "bedrock_claude_opus_4_8": "最高性能。複雑なアシスタントタスクに最適です。",
@@ -3716,7 +3817,13 @@
         "bedrock_claude_opus_5_5": "最高性能。複雑なアシスタントタスクに最適です。",
         "vertex_gemini_3_8_flash": "Vertex 経由で最も高性能な Flash モデル",
         "vertex_gemini_3_5_flash_lite": "Vertex 経由で最速かつ最も低コストのモデル",
-        "vertex_gemini_4_argon": "Vertex 経由の Google 最先端推論モデル"
+        "vertex_gemini_4_argon": "Vertex 経由の Google 最先端推論モデル",
+        "bedrock_claude_fable_5_2": "Mythos クラスの最高性能 Claude モデル。最も高度なアシスタント作業に最適。",
+        "bedrock_claude_fable_5_1": "複雑なアシスタント作業向けの Mythos クラス Claude フラッグシップモデル。",
+        "vertex_gemini_3_6_flash": "Vertex 経由の高速・高性能 Flash モデル",
+        "vertex_gemini_4_carbon": "Vertex 経由の Google 最先端推論モデル",
+        "vertex_gemini_4_neon": "Vertex 経由の高度なコーディング・推論向け最先端 Gemini 4",
+        "vertex_gemini_4_hydrogen": "Vertex 経由のコーディング・エージェント向け高速 Gemini 4"
       },
       "local": {
         "qwen_qwen3_5_9b_q4_k_m": "強力なハイブリッドモデル",
@@ -4473,8 +4580,35 @@
       "externalAttendeesBlocked": "この会議には組織外の参加者がいます。組織のポリシーにより、この会議の文字起こしは許可されていません。",
       "externalAttendeesUnverifiable": "OpenWhispr は招待者全員の所属を確認できませんでした。組織で文字起こしが許可されているのは内部会議のみです。",
       "externalAttendeesStopped": "組織外の人が招待されているため、録音を停止しました。引き続きメモを取れます。",
+      "participantNoticeRequired": "録音前に参加者全員にお知らせください",
+      "participantNoticeRefused": "組織のポリシーにより、録音前に全員へ知らせる必要があります。確認のため、もう一度録音を開始してください。",
+      "participantNotice": "この会議では OpenWhispr を使って文字起こしを行います。",
+      "participantNoticeInstructions": "次の通知文を読み上げるか、会議のチャットに投稿してください。全員に伝えた後に録音が始まります。",
+      "copyParticipantNotice": "通知文をコピー",
+      "confirmParticipantNotice": "全員に伝えました",
+      "participantNoticeCopied": "通知文をコピーしました。会議のチャットに貼り付けて送信するか、読み上げてください。全員に伝えた後に録音が始まります。",
+      "participantNoticeCopiedLimited": "通知文をコピーしましたが、一部のアプリでは貼り付けられない場合があります。貼り付けられない場合は読み上げてください。全員に伝えた後に録音が始まります。",
+      "participantNoticeCopyFailed": "通知文をコピーできませんでした。代わりに読み上げてください。全員に伝えた後に録音が始まります。",
+      "participantNoticeCopiedLabel": "コピー済み",
+      "retryParticipantNotice": "もう一度送信",
+      "participantNoticePosted": "会議チャットに参加者への通知を送信しました",
+      "participantNoticePostedInClient": "{{client}} チャットに参加者への通知を送信しました",
+      "participantNoticeReasons": {
+        "permissionDenied": "アクセシビリティ権限が付与されていないため、OpenWhispr は自動送信できませんでした。システム設定で許可するか、手動で全員に伝えてください。",
+        "unsupportedPlatform": "このデバイスではチャットへの自動通知はまだ利用できません。録音前に全員へ伝えてください。",
+        "unsupportedClient": "この会議アプリではチャットへの自動通知はまだ利用できません。録音前に全員へ伝えてください。",
+        "noActiveMeeting": "アクティブな Zoom または Microsoft Teams の会議が見つかりませんでした。対面または別のアプリで会議している場合は、録音前に全員へ伝えてください。",
+        "lobbyWaiting": "まだ会議の待機室にいるようです。会議に参加してから再試行するか、参加後に全員へ伝えてください。",
+        "ambiguousMeeting": "複数のアクティブな会議ウィンドウが開いているため、OpenWhispr は自動送信しませんでした。",
+        "chatDisabled": "会議チャットが無効になっているため、OpenWhispr は通知を送信できませんでした。",
+        "privateChatOnly": "会議チャットの送信先が「全員」になっていないため、OpenWhispr は通知を送信できませんでした。",
+        "draftPresent": "会議チャットに未送信の下書きがあるため、OpenWhispr は上書きしませんでした。",
+        "deliveryUncertain": "チャットへの通知送信を確認できませんでした。再送信する前に会議チャットを確認してください。",
+        "chatUnavailable": "OpenWhispr は会議チャットに通知を自動送信できませんでした。"
+      },
       "internalAttendeesQuestion": "この会議の参加者は全員、あなたの組織に所属していますか？",
       "internalAttendeesConfirm": "はい、開始します",
+      "internalAttendeesContinue": "はい、続行します",
       "recordingDisabledByOrg": "組織によって会議の録音が無効にされています。",
       "stoppedSarvamKeyChanged": "Sarvam の API キーが変更されたため、録音を停止しました。",
       "recordingInAnotherNote": "別のノートで録音中です。ここで録音を開始するには、先にそちらの録音を停止してください。",
@@ -4582,7 +4716,32 @@
       "nameOrEmailPlaceholder": "名前またはメールを入力",
       "addContact": "連絡先を追加",
       "save": "保存",
-      "cancel": "キャンセル"
+      "cancel": "キャンセル",
+      "rosterTitle": "話者",
+      "unmappedCount": "{{count}} 名未設定",
+      "turnCount_one": "{{count}} 件の発言",
+      "turnCount_other": "{{count}} 件の発言",
+      "firstAt": "初回 {{time}}",
+      "confirmSuggestion": "{{name}} を確定",
+      "dismissSuggestion": "候補を閉じる",
+      "scopeAria": "話者ラベルの適用範囲",
+      "scopeAllTurns_one": "全 {{count}} 件の発言",
+      "scopeAllTurns_other": "全 {{count}} 件の発言",
+      "scopeThisTurn": "この発言のみ",
+      "mergeWith": "統合先…",
+      "splitTurnAction": "この発言を分割…",
+      "splitShort": "分割",
+      "splitPointLabel": "「{{sentence}}」の後で分割",
+      "splitSecondSpeaker": "2人目の話者",
+      "splitAssignSecondTo": "後半の話者を選択",
+      "splitOtherSpeaker": "その他…",
+      "splitConfirm": "分割する",
+      "waitingForSpeakersBeforeSummary": "要約を生成する前に話者の識別完了を待っています…",
+      "generateNow": "今すぐ生成",
+      "summaryOutOfSyncBanner": "話者名が更新されました",
+      "summaryUpdated": "新しい話者名で要約を更新しました",
+      "updateSummaryAction": "要約を更新",
+      "regenerateSummaryAction": "再生成"
     },
     "overview": {
       "subtitle": {
@@ -5485,7 +5644,32 @@
       "salesforce_update_fieldsName": "Salesforceの項目更新",
       "salesforce_update_fieldsStatus": "Salesforceの項目更新を準備中…",
       "salesforce_present_briefingName": "概要の要点",
-      "salesforce_present_briefingStatus": "概要の根拠を選んでいます…"
+      "salesforce_present_briefingStatus": "概要の根拠を選んでいます…",
+      "list_notesName": "ノート一覧",
+      "list_notesStatus": "ノート一覧を取得中...",
+      "delete_noteName": "ノートを削除",
+      "delete_noteStatus": "ノートを削除中...",
+      "list_foldersStatus": "フォルダーを取得中...",
+      "create_folderName": "フォルダーを作成",
+      "create_folderStatus": "フォルダーを作成中...",
+      "update_folderName": "フォルダーを更新",
+      "update_folderStatus": "フォルダーを更新中...",
+      "delete_folderName": "フォルダーを削除",
+      "delete_folderStatus": "フォルダーを削除中...",
+      "list_dictionaryName": "辞書を表示",
+      "list_dictionaryStatus": "辞書を読み込み中...",
+      "list_snippetsName": "スニペット一覧",
+      "list_snippetsStatus": "スニペットを読み込み中...",
+      "list_skillsName": "スキル一覧",
+      "list_skillsStatus": "スキルを確認中…",
+      "inspect_skillName": "スキルを確認",
+      "inspect_skillStatus": "スキルファイルを読み込み中…",
+      "toggle_skillName": "スキルの切り替え",
+      "toggle_skillStatus": "スキルを更新中…",
+      "delete_skillName": "スキルを削除",
+      "delete_skillStatus": "スキルを削除中…",
+      "manageFolderName": "フォルダを管理",
+      "manageFolderStatus": "フォルダを更新中"
     },
     "turn": {
       "reasoning": "推論",
@@ -5594,6 +5778,51 @@
       "folderCreated": "フォルダー「{{folder}}」が作成されました。",
       "failed": "ノートを保存できませんでした。",
       "notSaved": "何も保存されていません。"
+    },
+    "confirmation": {
+      "deleteRequiresChat": "削除するにはアクティブなチャットでの確認が必要です",
+      "actionRequiresChat": "確認にはアクティブなチャットが必要です",
+      "deletionCancelled": "削除をキャンセルしました",
+      "actionCancelled": "操作をキャンセルしました",
+      "untitledNote": "無題のノート #{{id}}",
+      "titlesAndMore": "{{titles}} ほか {{more}} 件",
+      "deleteNoteSinglePrompt": "「{{title}}」を完全に削除しますか？",
+      "deleteNoteSingleSharedPrompt": "「{{title}}」を完全に削除しますか？（共有／Teamspace — 他のメンバーもアクセスできなくなります）",
+      "deleteNoteSingleConfirm": "ノートを削除",
+      "deleteNotesBatchPrompt_one": "{{count}} 件のノート（{{titles}}）を完全に削除しますか？",
+      "deleteNotesBatchPrompt_other": "{{count}} 件のノート（{{titles}}）を完全に削除しますか？",
+      "deleteNotesBatchAllSharedPrompt_one": "{{count}} 件のノート（{{titles}}）を完全に削除しますか？（共有／Teamspace — 他のメンバーもアクセスできなくなります）",
+      "deleteNotesBatchAllSharedPrompt_other": "{{count}} 件のノート（{{titles}}）を完全に削除しますか？（共有／Teamspace — 他のメンバーもアクセスできなくなります）",
+      "deleteNotesBatchSomeSharedPrompt_one": "{{count}} 件のノート（{{titles}}）を完全に削除しますか？（うち {{sharedCount}} 件は共有／Teamspace）",
+      "deleteNotesBatchSomeSharedPrompt_other": "{{count}} 件のノート（{{titles}}）を完全に削除しますか？（うち {{sharedCount}} 件は共有／Teamspace）",
+      "deleteNotesBatchConfirm_one": "{{count}} 件のノートを削除",
+      "deleteNotesBatchConfirm_other": "{{count}} 件のノートを削除",
+      "deleteSkillPrompt": "スキル「{{displayName}}」（{{name}}）とすべての関連ファイルを完全に削除しますか？",
+      "deleteSkillConfirm": "「{{displayName}}」を削除",
+      "createFolderTeamspacePrompt": "Teamspace「{{space}}」にフォルダ「{{folder}}」を作成しますか？（チームメンバーに表示されます）",
+      "createFolderConfirm": "フォルダを作成",
+      "folderChangeRename": "名前を「{{name}}」に変更",
+      "folderChangeNest": "「{{parent}}」配下に移動",
+      "folderChangeUnparent": "最上位階層へ移動",
+      "folderChangeMoveSpace": "「{{space}}」へ移動",
+      "updateFolderTeamspacePrompt": "フォルダ「{{folder}}」を更新しますか（{{changes}}）？Teamspace のメンバーにも反映されます。",
+      "updateFolderConfirm": "フォルダを更新",
+      "folderTargetSimple": "フォルダ「{{folder}}」",
+      "folderTargetTeam": "Teamspace「{{space}}」のフォルダ「{{folder}}」",
+      "folderTargetSubfolders_one": "フォルダ「{{folder}}」とサブフォルダ {{count}} 件",
+      "folderTargetSubfolders_other": "フォルダ「{{folder}}」とサブフォルダ {{count}} 件",
+      "folderTargetSubfoldersTeam_one": "Teamspace「{{space}}」のフォルダ「{{folder}}」とサブフォルダ {{count}} 件",
+      "folderTargetSubfoldersTeam_other": "Teamspace「{{space}}」のフォルダ「{{folder}}」とサブフォルダ {{count}} 件",
+      "deleteFolderEmptyPrompt": "{{target}}（空）を削除しますか？",
+      "deleteFolderAndNotesPrompt_one": "{{target}}を削除し、中のノート {{count}} 件も完全に削除しますか？",
+      "deleteFolderAndNotesPrompt_other": "{{target}}を削除し、中のノート {{count}} 件も完全に削除しますか？",
+      "deleteFolderMoveNotesPrompt_one": "{{target}}を削除しますか？（先にノート {{count}} 件を「{{destination}}」へ移動します）",
+      "deleteFolderMoveNotesPrompt_other": "{{target}}を削除しますか？（先にノート {{count}} 件を「{{destination}}」へ移動します）",
+      "deleteFolderUnfileNotesPrompt_one": "{{target}}を削除しますか？（ノート {{count}} 件は未整理のままルートに残します）",
+      "deleteFolderUnfileNotesPrompt_other": "{{target}}を削除しますか？（ノート {{count}} 件は未整理のままルートに残します）",
+      "deleteFolderConfirm": "フォルダを削除",
+      "deleteFolderWithNotesConfirm_one": "フォルダとノート {{count}} 件を削除",
+      "deleteFolderWithNotesConfirm_other": "フォルダとノート {{count}} 件を削除"
     }
   },
   "agentWindow": {
@@ -5738,6 +5967,51 @@
         "label": "クラウド",
         "description": "API キーを使ってデバイス間で同期します。",
         "proRequired": "クラウドモードで CLI を利用するには有料プランへのアップグレードが必要です。"
+      },
+      "pathStatus": {
+        "found": "PATH にあり",
+        "notFound": "PATH に未登録",
+        "refresh": "CLI とスキルの状態を更新"
+      },
+      "nodeRequirement": "Node.js 20 以降が必要です。インストール後に openwhispr が見つからない場合は、npm のグローバル bin フォルダを PATH に追加してください。",
+      "agentSkill": {
+        "label": "エージェントスキル",
+        "skillToggleLabel": "インストールするスキルを選択",
+        "skills": {
+          "cli": "CLI スキル",
+          "api": "API スキル"
+        },
+        "cliDescription": "OpenWhispr CLI スキルをインストールすると、コーディングエージェントがローカルやクラウドのノートを読み書きできるようになります。",
+        "apiDescription": "HTTP REST API やリモート MCP サーバーを直接呼び出すエージェント向けに OpenWhispr API スキルをインストールします。",
+        "status": {
+          "installed": "インストール済み",
+          "updateAvailable": "更新あり",
+          "notInstalled": "未インストール",
+          "symlink": "シンボリックリンク管理",
+          "invalid": "非対応のパス"
+        },
+        "install": "インストール",
+        "update": "更新",
+        "remove": "削除",
+        "installAria": "{{agent}} にスキルをインストール",
+        "updateAria": "{{agent}} のスキルを更新",
+        "removeAria": "{{agent}} からスキルを削除",
+        "loadError": "エージェントスキルの状態を確認できませんでした。",
+        "retry": "再試行",
+        "installedToast": "{{agent}} にスキルをインストールしました",
+        "updatedToast": "{{agent}} のスキルを更新しました",
+        "removedToast": "{{agent}} からスキルを削除しました",
+        "overwriteTitle": "{{agent}} の既存スキルを置き換えますか？",
+        "overwriteDescription": "{{path}} に同梱版と異なる SKILL.md が見つかりました。置き換えますか？",
+        "overwriteConfirm": "置き換える",
+        "errors": {
+          "permission": "エージェントのスキルフォルダに書き込めませんでした（権限エラー）。",
+          "noSpace": "ディスクの空き容量が不足しているためスキルをインストールできませんでした。",
+          "symlink": "シンボリックリンクされたスキルファイルまたはフォルダの変更は拒否されました。",
+          "invalidTarget": "そのパスにファイル以外の項目が存在するため、スキルを変更できませんでした。",
+          "unavailable": "同梱のスキルファイルがこのビルドに含まれていません。",
+          "unknown": "エージェントスキルの操作を完了できませんでした。もう一度お試しください。"
+        }
       }
     },
     "plan": {

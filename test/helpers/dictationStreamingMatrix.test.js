@@ -20,6 +20,8 @@ const RENDERER_STREAMING_PROVIDERS = [
   "deepgram",
   "assemblyai",
   "openai-realtime",
+  "hosted-stt",
+  "elevenlabs-realtime",
   "gemini",
   "sarvam",
   "corti",
@@ -28,7 +30,11 @@ const RENDERER_STREAMING_PROVIDERS = [
 
 // Providers that share the dictation-realtime-* IPC channels and therefore
 // need a fetchRealtimeToken entry under exactly their renderer name.
-const SHARED_CHANNEL_PROVIDERS = ["openai-realtime", "tinfoil-realtime"];
+const SHARED_CHANNEL_PROVIDERS = [
+  "openai-realtime",
+  "elevenlabs-realtime",
+  "tinfoil-realtime",
+];
 
 const SETTINGS_DEFAULTS = {
   cloudTranscriptionProvider: "openai",
@@ -90,11 +96,85 @@ const RESOLUTION_MATRIX = [
     "gemini",
   ],
   [
+    "gemini-transcribe-live-1 routes to gemini in managed mode",
+    {
+      settings: settingsWith({
+        cloudTranscriptionProvider: "gemini",
+        cloudTranscriptionModel: "gemini-transcribe-live-1",
+      }),
+    },
+    "gemini",
+  ],
+  [
+    "gemini-transcribe-live-1 routes to gemini in BYOK mode",
+    {
+      settings: settingsWith({
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "gemini",
+        cloudTranscriptionModel: "gemini-transcribe-live-1",
+      }),
+    },
+    "gemini",
+  ],
+  [
     "gemini's batch model keeps the dictation default (HTTP, not streaming)",
     {
       settings: settingsWith({
         cloudTranscriptionProvider: "gemini",
         cloudTranscriptionModel: "gemini-3.5-transcribe",
+      }),
+    },
+    "openai-realtime",
+  ],
+  [
+    "gemini-transcribe-1 batch model stays off gemini streaming in managed mode",
+    {
+      settings: settingsWith({
+        cloudTranscriptionProvider: "gemini",
+        cloudTranscriptionModel: "gemini-transcribe-1",
+      }),
+    },
+    "openai-realtime",
+  ],
+  [
+    "gemini-transcribe-1 batch model stays off gemini streaming in BYOK mode",
+    {
+      settings: settingsWith({
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "gemini",
+        cloudTranscriptionModel: "gemini-transcribe-1",
+      }),
+    },
+    "openai-realtime",
+  ],
+  [
+    "elevenlabs Scribe v3 Live in BYOK mode streams over elevenlabs-realtime",
+    {
+      settings: settingsWith({
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "elevenlabs",
+        cloudTranscriptionModel: "scribe_v3_live",
+      }),
+    },
+    "elevenlabs-realtime",
+  ],
+  [
+    "elevenlabs batch Scribe v3 stays off elevenlabs-realtime",
+    {
+      settings: settingsWith({
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "elevenlabs",
+        cloudTranscriptionModel: "scribe_v3",
+      }),
+    },
+    "openai-realtime",
+  ],
+  [
+    "elevenlabs Scribe v3 Live on OpenWhispr Cloud stays on the managed path",
+    {
+      settings: settingsWith({
+        cloudTranscriptionProvider: "elevenlabs",
+        cloudTranscriptionModel: "scribe_v3_live",
       }),
     },
     "openai-realtime",
@@ -241,9 +321,9 @@ const METERING_MATRIX = [
     false,
   ],
   [
-    "managed orukeet",
-    { sttConfig: { dictation: { mode: "streaming" }, streamingProvider: "orukeet" } },
-    "orukeet",
+    "managed hosted-stt",
+    { sttConfig: { dictation: { mode: "streaming" }, streamingProvider: "hosted-stt" } },
+    "hosted-stt",
     true,
   ],
   [
@@ -253,7 +333,7 @@ const METERING_MATRIX = [
     true,
   ],
   [
-    "self-hosted orukeet",
+    "self-hosted hosted-stt",
     {
       settings: settingsWith({
         cloudTranscriptionMode: "byok",
@@ -262,7 +342,7 @@ const METERING_MATRIX = [
         cloudTranscriptionBaseUrl: "http://localhost:9000",
       }),
     },
-    "orukeet",
+    "hosted-stt",
     false,
   ],
 ];
@@ -416,7 +496,7 @@ test("closure: every personal meeting provider has a token entry", async () => {
   }
 });
 
-test("Orukeet options mark only a configured Self-Hosted route for custom headers", async () => {
+test("Hosted STT options mark only a configured Self-Hosted route for custom headers", async () => {
   const { buildStreamingSessionOptions } = await loadRouting();
   const settings = {
     cloudTranscriptionMode: "byok",
@@ -426,7 +506,7 @@ test("Orukeet options mark only a configured Self-Hosted route for custom header
   };
   for (const transcriptionMode of ["providers", "self-hosted"]) {
     const options = buildStreamingSessionOptions({
-      providerName: "orukeet",
+      providerName: "hosted-stt",
       settings: { ...settings, transcriptionMode },
       language: "auto",
     });
@@ -437,7 +517,7 @@ test("Orukeet options mark only a configured Self-Hosted route for custom header
     );
   }
   const options = buildStreamingSessionOptions({
-    providerName: "orukeet",
+    providerName: "hosted-stt",
     settings: {
       ...settings,
       transcriptionMode: "self-hosted",

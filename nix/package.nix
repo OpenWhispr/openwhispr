@@ -46,6 +46,9 @@ appimageTools.wrapType2 {
     substituteInPlace $out/share/applications/${pname}.desktop \
       --replace-fail 'Exec=AppRun --no-sandbox' 'Exec=${pname} --no-sandbox'
 
+    mkdir -p $out/bin
+    ln -sf ${pname} $out/bin/open-whispr
+
     cp -r ${appimageContents}/usr/share/icons $out/share/icons
   '';
 

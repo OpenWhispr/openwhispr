@@ -72,6 +72,12 @@ import {
   getSelectedASROrganization,
   usesParakeetManager,
 } from "../helpers/localASROrganization";
+import { getSherpaSupportedLanguages } from "../helpers/sherpaModelLanguage.js";
+import {
+  formatLanguageList,
+  getUnsupportedSpeechLanguages,
+  WHISPER_LANGUAGES,
+} from "../utils/languageSupport";
 import { getRemoteProviderIcon } from "../utils/providerIcons";
 import { createExternalLinkHandler } from "../utils/externalLinks";
 import { API_ENDPOINTS, normalizeBaseUrl } from "../config/constants";
@@ -92,6 +98,7 @@ import { isGpuLaunchBlockedByWindows } from "../utils/whisperGpuFailureHint";
 import { pickWhisperGpuBackend } from "../utils/whisperGpuPack";
 import logger from "../utils/logger";
 import { isZoomScribeSingleLanguageModel } from "../helpers/zoomScribeProtocol.js";
+import { isOpenAiLiveTranscribeModel } from "../models/appTranscriptionProviders.js";
 import { isListedModel } from "../models/legacyModels";
 import type { LocalTranscriptionProvider, ParakeetCheckResult } from "../types/electron";
 
@@ -192,6 +199,7 @@ interface LocalModelCardProps {
   legacy?: boolean;
   provider: string;
   languageLabel?: string;
+  languageIncompatible?: boolean;
   modelCardUrl?: string;
   onSelect: () => void;
   onDelete: () => void;
@@ -219,6 +227,7 @@ function LocalModelCard({
   legacy,
   provider,
   languageLabel,
+  languageIncompatible = false,
   modelCardUrl,
   onSelect,
   onDelete,
@@ -227,6 +236,10 @@ function LocalModelCard({
   styles: cardStyles,
 }: LocalModelCardProps) {
   const { t } = useTranslation();
+  const languageLabelId = useId();
+  const visibleLanguageLabel = !policyBlocked && !unavailable ? languageLabel : undefined;
+  const isLanguageIncompatible =
+    !policyBlocked && !unavailable && (languageIncompatible || Boolean(visibleLanguageLabel));
   const handleClick = () => {
     if (!policyBlocked && !unavailable && isDownloaded && !isSelected) {
       onSelect();
@@ -249,6 +262,7 @@ function LocalModelCard({
       <button
         type="button"
         aria-label={name}
+        aria-describedby={visibleLanguageLabel ? languageLabelId : undefined}
         aria-pressed={isSelected && !unavailable && !policyBlocked}
         aria-disabled={policyBlocked || unavailable || undefined}
         disabled={!isDownloaded}
@@ -276,7 +290,11 @@ function LocalModelCard({
           )}
         </div>
 
-        <div className="flex-1 min-w-0 flex items-center gap-1.5">
+        <div
+          className={`flex-1 min-w-0 flex items-center gap-1.5 ${
+            visibleLanguageLabel && !isSelected ? "opacity-75" : ""
+          }`}
+        >
           <ProviderIcon provider={provider} className="w-3.5 h-3.5 shrink-0" />
           <span
             className={`font-semibold text-sm ${legacy ? "text-secondary" : "text-primary"} truncate tracking-tight`}
@@ -286,7 +304,7 @@ function LocalModelCard({
           <span className="text-xs text-secondary/70 tabular-nums shrink-0">
             {actualSizeMb ? `${actualSizeMb}MB` : size}
           </span>
-          {recommended && !policyBlocked && (
+          {recommended && !policyBlocked && !isLanguageIncompatible && (
             <span className={cardStyles.badges.recommended}>{t("common.recommended")}</span>
           )}
           {policyBlocked && (
@@ -298,9 +316,6 @@ function LocalModelCard({
             <span className="text-xs font-medium text-secondary px-1.5 py-0.5 bg-surface-tertiary rounded-sm shrink-0">
               {t("models.legacy")}
             </span>
-          )}
-          {languageLabel && (
-            <span className="text-xs text-secondary/70 font-medium shrink-0">{languageLabel}</span>
           )}
         </div>
 
@@ -346,6 +361,15 @@ function LocalModelCard({
           )}
         </div>
       </div>
+      {visibleLanguageLabel && (
+        <p
+          id={languageLabelId}
+          className={`ms-7 me-2 ${modelCardUrl ? "mb-1" : "mb-2"} -mt-1 flex items-start gap-1.5 text-xs font-medium text-amber pointer-events-none`}
+        >
+          <CircleAlert size={12} className="mt-0.5 shrink-0 text-amber-solid" />
+          <span>{visibleLanguageLabel}</span>
+        </p>
+      )}
       {modelCardUrl && (
         <a
           href={modelCardUrl}
@@ -531,6 +555,15 @@ const TINFOIL_AUDIO_DOCS_URL = "https://docs.tinfoil.sh/models/audio";
 const LOCAL_PROVIDER_TABS: Array<{ id: string; name: string; disabled?: boolean }> =
   LOCAL_ASR_ORGANIZATIONS;
 
+const COMPATIBLE_PROVIDER_PRIORITY: readonly string[] = [
+  "openwhispr",
+  "oruk",
+  "nvidia",
+  "whisper",
+  "cohere",
+];
+const MAX_COMPATIBLE_PROVIDER_SUGGESTIONS = 2;
+
 interface ModeToggleProps {
   useLocalWhisper: boolean;
   onModeChange: (useLocal: boolean) => void;
@@ -640,7 +673,7 @@ export default function TranscriptionModelPicker({
   streamingOnly = false,
 }: TranscriptionModelPickerProps) {
   const registryVersion = useRegistryVersion();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const switchCloudTranscriptionProvider = useSettingsStore(
     (s) => s.switchCloudTranscriptionProvider
   );
@@ -684,6 +717,9 @@ export default function TranscriptionModelPicker({
   const customTranscriptionApiKey = useSettingsStore((s) => s.customTranscriptionApiKey);
   const setCustomTranscriptionApiKey = useSettingsStore((s) => s.setCustomTranscriptionApiKey);
   const isSignedIn = useSettingsStore((s) => s.isSignedIn);
+  const preferredLanguage = useSettingsStore((s) => s.preferredLanguage);
+  const spokenLanguages = useSettingsStore((s) => s.spokenLanguages);
+  const uiLanguage = i18n?.language || "en";
   const effectiveLocal = mode === "local" ? true : mode === "cloud" ? false : useLocalWhisper;
   const [localModels, setLocalModels] = useState<LocalModel[]>([]);
   const [parakeetModels, setParakeetModels] = useState<LocalModel[]>([]);
@@ -1783,6 +1819,13 @@ export default function TranscriptionModelPicker({
     const allowedModels = currentCloudProvider.models.filter((model) =>
       modelAllowed(displayedCloudProvider, model.id)
     );
+    // Promote GPT-Live in the picker independently of Note Recording's fallback order.
+    if (displayedCloudProvider === "openai") {
+      allowedModels.sort(
+        (a, b) =>
+          Number(isOpenAiLiveTranscribeModel(b.id)) - Number(isOpenAiLiveTranscribeModel(a.id))
+      );
+    }
     const standardZoomModel =
       allowedModels.find(
         (model) => model.id === displayedCloudModel && isZoomScribeSingleLanguageModel(model.id)
@@ -1850,6 +1893,85 @@ export default function TranscriptionModelPicker({
     );
   }, [effectiveLocal, whisperDownloads, parakeetDownloads]);
 
+  const getCompatibleLocalProviders = () => {
+    const hasWhisperSupport =
+      getUnsupportedSpeechLanguages(WHISPER_LANGUAGES, preferredLanguage, spokenLanguages)
+        .length === 0 &&
+      Object.entries(WHISPER_MODEL_INFO).some(
+        ([id, info]) =>
+          !info.legacy && isLocalModelAllowedByPolicy(policyState, "transcription", id)
+      );
+
+    return localProviderTabs
+      .filter((tab) => {
+        if (tab.id === internalLocalProvider || tab.disabled) return false;
+        if (tab.id === "whisper") return hasWhisperSupport;
+        if (parakeetCapability?.supported === false) return false;
+        return Object.entries(PARAKEET_MODEL_INFO).some(([id, info]) => {
+          if (getASRModelOrganization(id) !== tab.id || info.legacy) return false;
+          if (!isLocalModelAllowedByPolicy(policyState, "transcription", id)) return false;
+          if (info.modelType === "cohere-transcribe-v2") {
+            if (parakeetCapability?.cohereOnnxSupported === false) return false;
+          } else if (parakeetCapability?.runtimes?.[info.runtime ?? "offline"] === false) {
+            return false;
+          }
+          const supported = getSherpaSupportedLanguages(info, preferredLanguage);
+          return Boolean(
+            supported &&
+            getUnsupportedSpeechLanguages(new Set(supported), preferredLanguage, spokenLanguages)
+              .length === 0
+          );
+        });
+      })
+      .sort((a, b) => {
+        const aRank = COMPATIBLE_PROVIDER_PRIORITY.indexOf(a.id);
+        const bRank = COMPATIBLE_PROVIDER_PRIORITY.indexOf(b.id);
+        return (aRank === -1 ? Infinity : aRank) - (bRank === -1 ? Infinity : bRank);
+      })
+      .slice(0, MAX_COMPATIBLE_PROVIDER_SUGGESTIONS);
+  };
+
+  const renderLanguageUnsupportedBanner = (unsupportedCodes: string[]) => {
+    const compatibleProviders = getCompatibleLocalProviders();
+    const activeTabName =
+      localProviderTabs.find((tab) => tab.id === internalLocalProvider)?.name ??
+      internalLocalProvider;
+    const languages = formatLanguageList(unsupportedCodes, uiLanguage);
+
+    return (
+      <div
+        role="status"
+        className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-solid/40 bg-amber-solid/5 px-2.5 py-2"
+      >
+        <div className="flex items-start gap-2 min-w-0 text-xs font-medium text-amber">
+          <CircleAlert size={14} className="mt-0.5 shrink-0 text-amber-solid" />
+          <span>
+            {compatibleProviders.length > 0
+              ? t("transcription.providerLanguageUnsupported", {
+                  provider: activeTabName,
+                  languages,
+                })
+              : t("transcription.noLocalLanguageSupport", { languages })}
+          </span>
+        </div>
+        {compatibleProviders.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            {compatibleProviders.map((provider) => (
+              <button
+                key={provider.id}
+                type="button"
+                onClick={() => handleLocalProviderChange(provider.id)}
+                className="rounded border border-amber-solid/35 bg-surface-primary/80 px-2 py-0.5 text-xs font-medium text-primary hover:border-amber-solid/60 hover:bg-surface-primary transition-colors"
+              >
+                {t("transcription.tryProvider", { provider: provider.name })}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const renderLocalModels = () => {
     const modelsToRender: LocalModel[] =
       localModels.length === 0
@@ -1861,72 +1983,86 @@ export default function TranscriptionModelPicker({
           }))
         : localModels;
 
+    const visibleModels = modelsToRender.filter((model) => {
+      const info = WHISPER_MODEL_INFO[model.model];
+      const present = hasModelFiles(model);
+      return (
+        (present || isLocalModelAllowedByPolicy(policyState, "transcription", model.model)) &&
+        isListedModel(
+          info ?? {},
+          model.model === selectedLocalModel,
+          present || isDownloadingModel(model.model)
+        )
+      );
+    });
+
+    const whisperUnsupported = getUnsupportedSpeechLanguages(
+      WHISPER_LANGUAGES,
+      preferredLanguage,
+      spokenLanguages
+    );
+    const hasAvailableModel = visibleModels.some(
+      (model) =>
+        model.success !== false &&
+        isLocalModelAllowedByPolicy(policyState, "transcription", model.model)
+    );
+    const allIncompatible = hasAvailableModel && whisperUnsupported.length > 0;
+
     return (
       <div className="space-y-0.5">
-        {modelsToRender
-          .filter((model) => {
-            const info = WHISPER_MODEL_INFO[model.model];
-            const present = hasModelFiles(model);
-            return (
-              (present || isLocalModelAllowedByPolicy(policyState, "transcription", model.model)) &&
-              isListedModel(
-                info ?? {},
-                model.model === selectedLocalModel,
-                present || isDownloadingModel(model.model)
-              )
-            );
-          })
-          .map((model) => {
-            const modelId = model.model;
-            const info = WHISPER_MODEL_INFO[modelId] ?? {
-              name: modelId,
-              description: t("transcription.fallback.whisperModelDescription"),
-              size: t("common.unknown"),
-              recommended: false,
-              legacy: false,
-            };
+        {allIncompatible && renderLanguageUnsupportedBanner(whisperUnsupported)}
+        {visibleModels.map((model) => {
+          const modelId = model.model;
+          const info = WHISPER_MODEL_INFO[modelId] ?? {
+            name: modelId,
+            description: t("transcription.fallback.whisperModelDescription"),
+            size: t("common.unknown"),
+            recommended: false,
+            legacy: false,
+          };
 
-            return (
-              <LocalModelCard
-                key={modelId}
-                modelId={modelId}
-                name={info.name}
-                description={info.description}
-                size={info.size}
-                actualSizeMb={model.size_mb}
-                isSelected={
-                  modelId === selectedLocalModel &&
-                  isLocalModelAllowedByPolicy(policyState, "transcription", modelId)
-                }
-                policyBlocked={!isLocalModelAllowedByPolicy(policyState, "transcription", modelId)}
-                policyRefusal={localModelRowRefusal(policyState, "transcription")}
-                isDownloaded={model.downloaded ?? false}
-                filesPresent={hasModelFiles(model)}
-                unavailable={model.success === false}
-                isDownloading={isDownloadingModel(modelId)}
-                isCancelling={isCancellingModel(modelId)}
-                isInstalling={whisperDownloads[modelId]?.phase === "installing"}
-                recommended={info.recommended}
-                legacy={info.legacy}
-                provider="whisper"
-                onSelect={() => handleWhisperModelSelect(modelId)}
-                onDelete={() => handleDelete("whisper", modelId)}
-                onDownload={() => {
-                  const lease = captureTranscriptionSelectionLease(transcriptionContext);
-                  void downloadModel(modelId, (downloadedId) => {
-                    setLocalModels((prev) =>
-                      prev.map((m) => (m.model === downloadedId ? { ...m, downloaded: true } : m))
-                    );
-                    if (lease.isCurrent()) {
-                      handleWhisperModelSelect(downloadedId);
-                    }
-                  }).finally(() => lease.release());
-                }}
-                onCancel={() => cancelDownload(modelId)}
-                styles={styles}
-              />
-            );
-          })}
+          return (
+            <LocalModelCard
+              key={modelId}
+              modelId={modelId}
+              name={info.name}
+              description={info.description}
+              size={info.size}
+              actualSizeMb={model.size_mb}
+              isSelected={
+                modelId === selectedLocalModel &&
+                isLocalModelAllowedByPolicy(policyState, "transcription", modelId)
+              }
+              policyBlocked={!isLocalModelAllowedByPolicy(policyState, "transcription", modelId)}
+              policyRefusal={localModelRowRefusal(policyState, "transcription")}
+              isDownloaded={model.downloaded ?? false}
+              filesPresent={hasModelFiles(model)}
+              unavailable={model.success === false}
+              isDownloading={isDownloadingModel(modelId)}
+              isCancelling={isCancellingModel(modelId)}
+              isInstalling={whisperDownloads[modelId]?.phase === "installing"}
+              recommended={info.recommended}
+              legacy={info.legacy}
+              provider="whisper"
+              languageIncompatible={whisperUnsupported.length > 0}
+              onSelect={() => handleWhisperModelSelect(modelId)}
+              onDelete={() => handleDelete("whisper", modelId)}
+              onDownload={() => {
+                const lease = captureTranscriptionSelectionLease(transcriptionContext);
+                void downloadModel(modelId, (downloadedId) => {
+                  setLocalModels((prev) =>
+                    prev.map((m) => (m.model === downloadedId ? { ...m, downloaded: true } : m))
+                  );
+                  if (lease.isCurrent()) {
+                    handleWhisperModelSelect(downloadedId);
+                  }
+                }).finally(() => lease.release());
+              }}
+              onCancel={() => cancelDownload(modelId)}
+              styles={styles}
+            />
+          );
+        })}
       </div>
     );
   };
@@ -1944,80 +2080,109 @@ export default function TranscriptionModelPicker({
         : parakeetModels
     ).filter((model) => getASRModelOrganization(model.model) === internalLocalProvider);
 
+    const rows = modelsToRender
+      .filter((model) => {
+        const info = PARAKEET_MODEL_INFO[model.model];
+        const present = hasModelFiles(model);
+        return (
+          (present || isLocalModelAllowedByPolicy(policyState, "transcription", model.model)) &&
+          isListedModel(
+            info ?? {},
+            model.model === selectedLocalModel,
+            present || isDownloadingParakeetModel(model.model)
+          )
+        );
+      })
+      .map((model) => {
+        const modelId = model.model;
+        const info = PARAKEET_MODEL_INFO[modelId] ?? {
+          name: modelId,
+          description: t("transcription.fallback.parakeetModelDescription"),
+          modelCardUrl: undefined,
+          size: t("common.unknown"),
+          language: "en",
+          recommended: false,
+          legacy: false,
+        };
+        const policyBlocked = !isLocalModelAllowedByPolicy(policyState, "transcription", modelId);
+        const unavailable =
+          model.success === false ||
+          parakeetCapability?.supported === false ||
+          (PARAKEET_MODEL_INFO[modelId]?.modelType === "cohere-transcribe-v2" &&
+            parakeetCapability?.cohereOnnxSupported === false);
+        const supportedLanguages = getSherpaSupportedLanguages(
+          PARAKEET_MODEL_INFO[modelId],
+          preferredLanguage
+        );
+        const unsupported = supportedLanguages
+          ? getUnsupportedSpeechLanguages(
+              new Set(supportedLanguages),
+              preferredLanguage,
+              spokenLanguages
+            )
+          : [];
+        return { model, modelId, info, policyBlocked, unavailable, unsupported };
+      });
+
+    const availableRows = rows.filter((row) => !row.policyBlocked && !row.unavailable);
+    const unsupportedKey = (codes: readonly string[]) =>
+      [...new Set(codes.map((code) => code.toLowerCase()))].sort().join(",");
+    const firstUnsupported = availableRows[0]?.unsupported ?? [];
+    const firstUnsupportedKey = unsupportedKey(firstUnsupported);
+    const useTabBanner =
+      availableRows.length > 0 &&
+      firstUnsupported.length > 0 &&
+      availableRows.every((row) => unsupportedKey(row.unsupported) === firstUnsupportedKey);
+
     return (
       <div className="space-y-0.5">
-        {modelsToRender
-          .filter((model) => {
-            const info = PARAKEET_MODEL_INFO[model.model];
-            const present = hasModelFiles(model);
-            return (
-              (present || isLocalModelAllowedByPolicy(policyState, "transcription", model.model)) &&
-              isListedModel(
-                info ?? {},
-                model.model === selectedLocalModel,
-                present || isDownloadingParakeetModel(model.model)
-              )
-            );
-          })
-          .map((model) => {
-            const modelId = model.model;
-            const info = PARAKEET_MODEL_INFO[modelId] ?? {
-              name: modelId,
-              description: t("transcription.fallback.parakeetModelDescription"),
-              modelCardUrl: undefined,
-              size: t("common.unknown"),
-              language: "en",
-              recommended: false,
-              legacy: false,
-            };
-
-            return (
-              <LocalModelCard
-                key={modelId}
-                modelId={modelId}
-                name={info.name}
-                description={info.description}
-                size={info.size}
-                actualSizeMb={model.size_mb}
-                isSelected={
-                  modelId === selectedLocalModel &&
-                  isLocalModelAllowedByPolicy(policyState, "transcription", modelId)
+        {useTabBanner && renderLanguageUnsupportedBanner(firstUnsupported)}
+        {rows.map(({ model, modelId, info, policyBlocked, unavailable, unsupported }) => (
+          <LocalModelCard
+            key={modelId}
+            modelId={modelId}
+            name={info.name}
+            description={info.description}
+            size={info.size}
+            actualSizeMb={model.size_mb}
+            isSelected={modelId === selectedLocalModel && !policyBlocked}
+            policyBlocked={policyBlocked}
+            policyRefusal={localModelRowRefusal(policyState, "transcription")}
+            unavailable={unavailable}
+            isDownloaded={model.downloaded ?? false}
+            filesPresent={hasModelFiles(model)}
+            isDownloading={isDownloadingParakeetModel(modelId)}
+            isCancelling={isCancellingParakeetModel(modelId)}
+            isInstalling={parakeetDownloads[modelId]?.phase === "installing"}
+            recommended={info.recommended}
+            legacy={info.legacy}
+            provider={getASRModelOrganization(modelId)}
+            languageIncompatible={unsupported.length > 0}
+            languageLabel={
+              !useTabBanner && unsupported.length > 0
+                ? t("transcription.languageUnsupported", {
+                    languages: formatLanguageList(unsupported, uiLanguage),
+                  })
+                : undefined
+            }
+            modelCardUrl={info.modelCardUrl}
+            onSelect={() => handleParakeetModelSelect(modelId)}
+            onDelete={() => handleDelete("parakeet", modelId)}
+            onDownload={() => {
+              const lease = captureTranscriptionSelectionLease(transcriptionContext);
+              void downloadParakeetModel(modelId, (downloadedId) => {
+                setParakeetModels((prev) =>
+                  prev.map((m) => (m.model === downloadedId ? { ...m, downloaded: true } : m))
+                );
+                if (lease.isCurrent()) {
+                  handleParakeetModelSelect(downloadedId);
                 }
-                policyBlocked={!isLocalModelAllowedByPolicy(policyState, "transcription", modelId)}
-                policyRefusal={localModelRowRefusal(policyState, "transcription")}
-                unavailable={
-                  model.success === false ||
-                  parakeetCapability?.supported === false ||
-                  (PARAKEET_MODEL_INFO[modelId]?.modelType === "cohere-transcribe-v2" &&
-                    parakeetCapability?.cohereOnnxSupported === false)
-                }
-                isDownloaded={model.downloaded ?? false}
-                filesPresent={hasModelFiles(model)}
-                isDownloading={isDownloadingParakeetModel(modelId)}
-                isCancelling={isCancellingParakeetModel(modelId)}
-                isInstalling={parakeetDownloads[modelId]?.phase === "installing"}
-                recommended={info.recommended}
-                legacy={info.legacy}
-                provider={getASRModelOrganization(modelId)}
-                modelCardUrl={info.modelCardUrl}
-                onSelect={() => handleParakeetModelSelect(modelId)}
-                onDelete={() => handleDelete("parakeet", modelId)}
-                onDownload={() => {
-                  const lease = captureTranscriptionSelectionLease(transcriptionContext);
-                  void downloadParakeetModel(modelId, (downloadedId) => {
-                    setParakeetModels((prev) =>
-                      prev.map((m) => (m.model === downloadedId ? { ...m, downloaded: true } : m))
-                    );
-                    if (lease.isCurrent()) {
-                      handleParakeetModelSelect(downloadedId);
-                    }
-                  }).finally(() => lease.release());
-                }}
-                onCancel={() => cancelParakeetDownload(modelId)}
-                styles={styles}
-              />
-            );
-          })}
+              }).finally(() => lease.release());
+            }}
+            onCancel={() => cancelParakeetDownload(modelId)}
+            styles={styles}
+          />
+        ))}
       </div>
     );
   };

@@ -8,12 +8,6 @@ on:
     branches:
       - main
   workflow_dispatch:
-    inputs:
-      version:
-        description: 'Version tag (e.g., 1.0.0)'
-        required: false
-        default: '1.2.0'
-        type: string
 
 permissions:
   contents: write
@@ -24,6 +18,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The release tag comes from the source so behavior changes ship under a
+      # new tag and download-windows-system-audio-helper.js (pinned to the same
+      # constant) can never silently pick up a binary built from older source.
+      - name: Read binary version from source
+        id: version
+        run: |
+          $match = Select-String -Path resources/windows-system-audio-helper.c -Pattern 'HELPER_VERSION "([0-9.]+)"'
+          if (-not $match) {
+            Write-Error "HELPER_VERSION not found in resources/windows-system-audio-helper.c"
+            exit 1
+          }
+          "version=$($match.Matches[0].Groups[1].Value)" >> $env:GITHUB_OUTPUT
+        shell: pwsh
+
       - name: Setup MSVC
         uses: microsoft/setup-msbuild@v3
 
@@ -32,7 +40,7 @@ jobs:
 
       - name: Compile Windows System Audio Helper
         run: |
-          cl /O2 /nologo resources/windows-system-audio-helper.c /Fe:windows-system-audio-helper.exe ole32.lib mmdevapi.lib
+          cl /O2 /nologo resources/windows-system-audio-helper.c /Fe:windows-system-audio-helper.exe ole32.lib
         shell: cmd
 
       - name: Verify binary
@@ -48,13 +56,25 @@ jobs:
 
       - name: Smoke test probe
         run: |
+          Start-Service Audiosrv -ErrorAction SilentlyContinue
           $output = & .\windows-system-audio-helper.exe probe
+          if ($LASTEXITCODE -ne 0) { throw "Probe exited with code $LASTEXITCODE" }
           Write-Host "Probe output: $output"
-          if ($output -notmatch '"ok":') {
-            Write-Error "Probe did not return JSON"
-            exit 1
+          $probe = $output | ConvertFrom-Json -ErrorAction Stop
+          $valid = $probe.ok -eq $true -and
+            $probe.supportsSystemAudio -eq $true -and
+            $probe.supportsNativeCapture -eq $true -and
+            $probe.source -eq 'wasapi-endpoint-loopback'
+          if (-not $valid) {
+            throw "Unexpected loopback capability: $output"
+          }
+          $version = (& .\windows-system-audio-helper.exe version | Out-String).Trim()
+          if ($version -ne $env:SOURCE_VERSION) {
+            throw "version printed '$version', expected '$env:SOURCE_VERSION'"
           }
         shell: pwsh
+        env:
+          SOURCE_VERSION: ${{ steps.version.outputs.version }}
 
       - name: Create zip archive
         run: |
@@ -67,18 +87,36 @@ jobs:
           name: windows-system-audio-helper
           path: windows-system-audio-helper-win32-x64.zip
 
+      # A push never replaces a published binary: downloads pin to the tag, so
+      # rebuilding it in place would ship different code under the same version.
+      - name: Check release tag
+        id: release
+        run: |
+          $tag = "windows-system-audio-helper-v$env:SOURCE_VERSION"
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          $skip = $LASTEXITCODE -eq 0 -and $env:EVENT_NAME -eq 'push'
+          if ($skip) {
+            Write-Host "::warning::$tag is already published. Bump HELPER_VERSION in resources/windows-system-audio-helper.c to publish this build."
+          }
+          "skip=$($skip.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          $global:LASTEXITCODE = 0
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_VERSION: ${{ steps.version.outputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+
       - name: Create or update release
+        if: steps.release.outputs.skip != 'true'
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: windows-system-audio-helper-v${{ inputs.version || '1.2.0' }}
-          name: Windows System Audio Helper v${{ inputs.version || '1.2.0' }}
+          tag_name: windows-system-audio-helper-v${{ steps.version.outputs.version }}
+          name: Windows System Audio Helper v${{ steps.version.outputs.version }}
           body: |
             Prebuilt Windows system audio helper binary for meeting transcription.
 
-            Captures system audio via WASAPI process loopback (exclude mode),
-            hearing every application on every output device while excluding
-            OpenWhispr's own audio. Requires Windows 10 2004 or later; older
-            systems automatically fall back to Chromium display-media loopback.
+            Captures media and call audio from all active Windows output devices
+            using WASAPI endpoint loopback, including calls on Bluetooth headsets.
           files: windows-system-audio-helper-win32-x64.zip
           make_latest: false
         env:
