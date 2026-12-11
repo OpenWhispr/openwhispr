@@ -5,21 +5,10 @@ const { app } = require("electron");
 const debugLogger = require("./debugLogger");
 const { normalizeUiLanguage } = require("./i18nMain");
 const secretCrypto = require("./secretCrypto");
-const { BYOK_API_KEYS } = require("../config/secretKeys");
+const { BYOK_API_KEYS, SECRET_STORE_KEYS_BY_ENV } = require("../config/secretKeys");
+const { broadcastToWindows } = require("./windowBroadcast");
 
-const SECRET_KEYS = [
-  ...BYOK_API_KEYS.map((k) => k.env),
-  "CORTI_CLIENT_ID",
-  "CORTI_CLIENT_SECRET",
-  "CUSTOM_TRANSCRIPTION_API_KEY",
-  "SELF_HOSTED_STT_HEADERS",
-  "CUSTOM_CLEANUP_API_KEY",
-  "BEDROCK_ACCESS_KEY_ID",
-  "BEDROCK_SECRET_ACCESS_KEY",
-  "BEDROCK_SESSION_TOKEN",
-  "AZURE_OPENAI_API_KEY",
-  "VERTEX_API_KEY",
-];
+const SECRET_KEYS = Object.keys(SECRET_STORE_KEYS_BY_ENV);
 
 const SECRET_KEY_SET = new Set(SECRET_KEYS);
 
@@ -74,6 +63,9 @@ const ENV_UNSAFE_VALUE = /[\r\n\u2028\u2029\0]/;
 // Module-level so writes are serialized across all instances — hotkeyManager
 // creates its own EnvironmentManager alongside the main.js singleton.
 let envWriteQueue = Promise.resolve();
+const secretWriteQueues = new Map();
+const secretVersions = new Map();
+const failedPersistKeys = new Set();
 
 class EnvironmentManager {
   constructor() {
@@ -164,8 +156,6 @@ class EnvironmentManager {
       return;
     }
 
-    process.env[envVarName] = value;
-
     const dir = this._getSecureKeysDir();
     await fsPromises.mkdir(dir, { recursive: true });
 
@@ -178,7 +168,6 @@ class EnvironmentManager {
   }
 
   async _deleteSecretKey(envVarName) {
-    delete process.env[envVarName];
     try {
       await fsPromises.unlink(this._getSecretFilePath(envVarName));
     } catch (error) {
@@ -230,14 +219,19 @@ class EnvironmentManager {
     );
   }
 
-  _writeEnvFileAtomic(envPath) {
+  _writeEnvFileAtomic(envPath, uiLanguage) {
     // Concurrent write+rename pairs share the same .env.tmp path, and the
     // loser's rename throws ENOENT (#903).
-    envWriteQueue = envWriteQueue.catch(() => {}).then(() => this._writeEnvFile(envPath));
+    envWriteQueue = envWriteQueue
+      .catch(() => {})
+      .then(async () => {
+        await this._writeEnvFile(envPath, uiLanguage);
+        if (uiLanguage) process.env.UI_LANGUAGE = uiLanguage;
+      });
     return envWriteQueue;
   }
 
-  async _writeEnvFile(envPath) {
+  async _writeEnvFile(envPath, uiLanguage) {
     // Only strip plaintext secrets once migration has fully completed —
     // otherwise a partial-migration recovery can lose unencrypted secrets.
     const stripSecrets =
@@ -245,11 +239,11 @@ class EnvironmentManager {
     let envContent = "# OpenWhispr Environment Variables\n";
     for (const key of PERSISTED_KEYS) {
       if (stripSecrets && SECRET_KEY_SET.has(key)) continue;
-      if (!process.env[key]) continue;
-      let value =
-        key === "SELF_HOSTED_STT_HEADERS" && !process.env[key].startsWith("base64:")
-          ? `base64:${Buffer.from(process.env[key], "utf8").toString("base64")}`
-          : process.env[key];
+      let value = key === "UI_LANGUAGE" ? (uiLanguage ?? process.env[key]) : process.env[key];
+      if (!value) continue;
+      if (key === "SELF_HOSTED_STT_HEADERS" && !value.startsWith("base64:")) {
+        value = `base64:${Buffer.from(value, "utf8").toString("base64")}`;
+      }
       // A trailing line break (a pasted key) was always dropped when read back.
       value = value.replace(/[\r\n]+$/, "");
       if (!value) continue;
@@ -269,20 +263,70 @@ class EnvironmentManager {
   }
 
   _saveKey(envVarName, key) {
-    if (SECRET_KEY_SET.has(envVarName) && this._encryptionAvailable()) {
-      this._saveSecretKey(envVarName, key).catch((error) => {
+    if (typeof key !== "string") return { success: false, code: "INVALID_SECRET" };
+    const changed = this._getKey(envVarName) !== key;
+    // Publish in-memory truth synchronously; queued disk writes must never restore old values.
+    if (key) process.env[envVarName] = key;
+    else delete process.env[envVarName];
+    if (!SECRET_KEY_SET.has(envVarName)) return { success: true };
+
+    if (!changed && !failedPersistKeys.has(envVarName)) {
+      const version = secretVersions.get(envVarName) ?? 0;
+      const pending = secretWriteQueues.get(envVarName);
+      if (!pending) return Promise.resolve({ success: true, version });
+      return pending.then(
+        () => ({ success: true, version }),
+        () => ({ success: false, code: "SECRET_PERSIST_FAILED", version })
+      );
+    }
+
+    const version = changed
+      ? (secretVersions.get(envVarName) ?? 0) + 1
+      : (secretVersions.get(envVarName) ?? 0);
+    if (changed) {
+      secretVersions.set(envVarName, version);
+      try {
+        broadcastToWindows("secret-key-changed", {
+          key: SECRET_STORE_KEYS_BY_ENV[envVarName],
+          version,
+        });
+      } catch {
+        debugLogger.warn(
+          "Failed to publish credential metadata",
+          { key: envVarName },
+          "environment"
+        );
+      }
+    }
+    const persist = (secretWriteQueues.get(envVarName) ?? Promise.resolve())
+      .catch(() => {})
+      .then(() =>
+        this._encryptionAvailable()
+          ? this._saveSecretKey(envVarName, key)
+          : this._writeEnvFileAtomic(path.join(app.getPath("userData"), ".env"))
+      );
+    secretWriteQueues.set(envVarName, persist);
+    return persist.then(
+      () => {
+        if (secretWriteQueues.get(envVarName) === persist) {
+          secretWriteQueues.delete(envVarName);
+          failedPersistKeys.delete(envVarName);
+        }
+        return { success: true, version };
+      },
+      (error) => {
+        if (secretWriteQueues.get(envVarName) === persist) {
+          secretWriteQueues.delete(envVarName);
+          failedPersistKeys.add(envVarName);
+        }
         debugLogger.error(
-          "Failed to persist encrypted secret",
+          "Failed to persist secret",
           { key: envVarName, error: error.message },
           "environment"
         );
-      });
-    } else if (key) {
-      process.env[envVarName] = key;
-    } else {
-      delete process.env[envVarName];
-    }
-    return { success: true };
+        return { success: false, code: "SECRET_PERSIST_FAILED", version };
+      }
+    );
   }
 
   getCortiClientId() {
@@ -508,11 +552,15 @@ class EnvironmentManager {
     return language ? normalizeUiLanguage(language) : "";
   }
 
-  saveUiLanguage(language) {
+  async saveUiLanguage(language) {
     const normalized = normalizeUiLanguage(language);
-    const result = this._saveKey("UI_LANGUAGE", normalized);
-    this.saveAllKeysToEnvFile().catch(() => {});
-    return { ...result, language: normalized };
+    try {
+      await this._writeEnvFileAtomic(path.join(app.getPath("userData"), ".env"), normalized);
+      return { success: true, language: normalized };
+    } catch (error) {
+      debugLogger.warn("Failed to save UI language", { error }, "environment");
+      return { success: false, language: normalized };
+    }
   }
 
   async saveAllKeysToEnvFile() {
@@ -567,6 +615,8 @@ class EnvironmentManager {
   }
 
   async clearAllPersistedData() {
+    await Promise.allSettled([...secretWriteQueues.values(), envWriteQueue]);
+    failedPersistKeys.clear();
     for (const envVarName of PERSISTED_KEYS) {
       delete process.env[envVarName];
     }

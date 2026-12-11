@@ -16,10 +16,11 @@ const FALLBACK_SEARCH_MS = 3000;
 // Quiet is relative to the chunk's own audio, so a noisy room or music under
 // the speech still has pauses. The floor keeps digital silence from setting a
 // threshold of zero; the cap keeps a chunk of continuous speech, whose quietest
-// frames are still speech, from passing for silence.
+// frames are still speech, from passing for silence. At 0.3 the cap took softly
+// spoken syllables in a loud recording for a pause and cut inside a word.
 const MIN_QUIET_RMS = 0.003;
 const NOISE_FLOOR_FACTOR = 3;
-const SPEECH_LEVEL_FACTOR = 0.3;
+const SPEECH_LEVEL_FACTOR = 0.15;
 
 const LOCAL_CHUNK_LIMITS = {
   // The mic echo check sees the mic history of the last 12 s only.
@@ -127,10 +128,25 @@ function takeLocalChunk(entries, { source = "system", final = false } = {}) {
   return { entries: taken, rest };
 }
 
-// Rows for one decoded chunk. whisper.cpp's segments (seconds from the chunk
-// start) each start at their own capture time; a result without them, as from
-// sherpa models or an older LAN server, stays one row at the chunk start.
-function toLocalMeetingSegments(result, chunkStartedAt, chunkDurationMs, speech = {}) {
+// When the audio `offsetMs` into a chunk was captured. A source that delivered
+// nothing for a while leaves a gap between entries that the joined audio doesn't
+// have, so the offset is looked up in the entries. On a boundary, a start belongs
+// to the entry that follows and an end to the one before.
+function captureTimeAt(entries, offsetMs, { isEnd = false } = {}) {
+  let remaining = offsetMs;
+  for (const { buffer, startAt } of entries) {
+    const durationMs = bytesToMs(buffer.length);
+    if (isEnd ? remaining <= durationMs : remaining < durationMs) return startAt + remaining;
+    remaining -= durationMs;
+  }
+  const last = entries[entries.length - 1];
+  return last.startAt + bytesToMs(last.buffer.length);
+}
+
+// Rows for one decoded chunk of `entries`. whisper.cpp's segments (seconds from
+// the chunk start) each start at their own capture time; a result without them,
+// as from sherpa models, stays one row.
+function toLocalMeetingSegments(result, entries, speech = {}) {
   const text = typeof result?.text === "string" ? result.text.trim() : "";
   const segments = Array.isArray(result?.segments)
     ? result.segments.filter((segment) => segment?.text?.trim())
@@ -148,19 +164,21 @@ function toLocalMeetingSegments(result, chunkStartedAt, chunkDurationMs, speech 
     }
     // The chunk start is where its audio begins, not where speech begins, so
     // diarization keeps the window up to the next row for it.
-    return [{ text, timestamp: chunkStartedAt, timestampIsSpeechStart: false }];
+    return [{ text, timestamp: entries[0].startAt, timestampIsSpeechStart: false }];
   }
-  const clamp = (offsetMs) => Math.min(Math.max(0, offsetMs), Math.max(0, chunkDurationMs));
+  const chunkDurationMs = entries.reduce((ms, { buffer }) => ms + bytesToMs(buffer.length), 0);
+  const clamp = (offsetMs) => Math.min(Math.max(0, offsetMs), chunkDurationMs);
   return segments.map((segment) => {
     const startMs = clamp(Number.isFinite(segment.start) ? segment.start * 1000 : 0);
     const timed = {
       text: segment.text.trim(),
-      timestamp: Math.round(chunkStartedAt + startMs),
+      timestamp: Math.round(captureTimeAt(entries, startMs)),
       timestampIsSpeechStart: true,
     };
     // The end lets per-line speaker assignment hear only this line's voice.
     if (Number.isFinite(segment.end) && segment.end * 1000 > startMs) {
-      timed.endTimestamp = Math.round(chunkStartedAt + clamp(segment.end * 1000));
+      const endMs = clamp(segment.end * 1000);
+      timed.endTimestamp = Math.round(captureTimeAt(entries, endMs, { isEnd: true }));
     }
     return timed;
   });

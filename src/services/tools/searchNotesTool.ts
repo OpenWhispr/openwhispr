@@ -3,7 +3,13 @@ import type { NoteScope } from "./noteScope";
 import type { NoteItem, SpaceItem } from "../../types/electron";
 import type { ContainerScope } from "../../types/chat";
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "./ToolRegistry";
-import { resolveLocalNoteId, resolveSpace } from "./utils";
+import {
+  availableFolders,
+  findFolder,
+  folderLabels,
+  resolveLocalNoteId,
+  resolveScopedSpace,
+} from "./utils";
 import { withoutAttendeesFence } from "../../utils/noteAttendees";
 import { getValidatedAuthGeneration } from "../../lib/authRequestContext";
 
@@ -30,12 +36,17 @@ export function createSearchNotesTool(options: SearchToolOptions): ToolDefinitio
   const { useCloudSearch, fixedScope } = options;
   const scopeSpaceIds = new Set(options.scopeSpaceIds);
 
-  const spaceParameter = fixedScope
+  const scopeParameters = fixedScope
     ? {}
     : {
         space: {
           type: "string",
           description: "Space name to search within. Omit to search all accessible spaces.",
+        },
+        folder: {
+          type: "string",
+          description:
+            'Optional folder name or "Parent / Child" label to restrict the search to one folder.',
         },
       };
 
@@ -43,7 +54,7 @@ export function createSearchNotesTool(options: SearchToolOptions): ToolDefinitio
     name: "search_notes",
     description: fixedScope
       ? "Search the notes in the folder or space the user is currently viewing, using semantic search. Understands meaning and context, not just keywords. Returns matching notes with title, date, relevance score, space, and a preview of content."
-      : "Search the user's notes using semantic search. Understands meaning and context, not just keywords. Searches every space the user can access by default; pass space to search within a single space. Returns matching notes with title, date, relevance score, space, and a preview of content.",
+      : "Search the user's notes using semantic search. Understands meaning and context, not just keywords. Searches every space the user can access by default; pass space or folder to narrow the search. Returns matching notes with title, date, relevance score, space, folder, and a preview of content.",
     parameters: {
       type: "object",
       properties: {
@@ -56,7 +67,7 @@ export function createSearchNotesTool(options: SearchToolOptions): ToolDefinitio
           type: "number",
           description: "Maximum number of results to return (default 5)",
         },
-        ...spaceParameter,
+        ...scopeParameters,
       },
       required: ["query"],
       additionalProperties: false,
@@ -78,6 +89,11 @@ export function createSearchNotesTool(options: SearchToolOptions): ToolDefinitio
           ? Math.min(Math.max(Math.floor(args.limit), 1), MAX_SEARCH_LIMIT)
           : 5;
       const spaceName = fixedScope ? undefined : (args.space as string | undefined);
+      const folderName = fixedScope
+        ? undefined
+        : typeof args.folder === "string" && args.folder.trim()
+          ? args.folder.trim()
+          : undefined;
 
       // Only spaces in scope can be named, listed or searched.
       const spaces = ((await window.electronAPI.getSpaces?.()) ?? []).filter((s) =>
@@ -87,15 +103,30 @@ export function createSearchNotesTool(options: SearchToolOptions): ToolDefinitio
       let space: SpaceItem | undefined;
       if (fixedScope) {
         space = spaces.find((s) => s.id === fixedScope.spaceId);
-      } else if (spaceName) {
-        const resolved = resolveSpace(spaces, spaceName);
-        if (resolved.error) {
-          return { success: false, data: null, displayText: resolved.error };
-        }
+      } else if (spaceName?.trim()) {
+        const resolved = resolveScopedSpace(spaces, spaceName);
+        if (resolved.error) return { success: false, data: null, displayText: resolved.error };
         space = resolved.space;
       }
-      const searchSpaceIds = spacesToSearch(space, spaces, scopeSpaceIds, !!fixedScope);
-      const folderId = fixedScope?.folderId ?? null;
+      let searchSpaceIds = spacesToSearch(space, spaces, scopeSpaceIds, !!fixedScope);
+      let folderId = fixedScope?.folderId ?? null;
+      if (folderName) {
+        const candidateFolders = ((await window.electronAPI.getFolders?.()) ?? []).filter((f) =>
+          searchSpaceIds.includes(f.space_id)
+        );
+        if (!isCurrent()) return CANCELLED_SEARCH;
+        const matchedFolder = findFolder(candidateFolders, folderName);
+        if (!matchedFolder) {
+          return {
+            success: false,
+            data: null,
+            displayText: `Folder "${folderName}" not found. ${availableFolders(candidateFolders)}`,
+          };
+        }
+        folderId = matchedFolder.id;
+        searchSpaceIds = [matchedFolder.space_id];
+        space = spaces.find((s) => s.id === matchedFolder.space_id) ?? space;
+      }
 
       const searchSpaces = spaces.filter((candidate) => searchSpaceIds.includes(candidate.id));
       const privateSpaces = searchSpaces.filter((candidate) => candidate.kind === "private");
@@ -229,12 +260,26 @@ async function executeLocalSearch(
   const inScope = notes.filter((note) => spaceIds.includes(note.space_id));
   await protectNotes?.(inScope);
   if (!isCurrent()) return CANCELLED_SEARCH;
+  const rawFolders = window.electronAPI.getFolders
+    ? await window.electronAPI.getFolders().catch(() => null)
+    : null;
+  if (!isCurrent()) return CANCELLED_SEARCH;
+  const labelByFolderId = rawFolders
+    ? new Map(
+        folderLabels(rawFolders.filter((f) => spaceIds.includes(f.space_id))).map(
+          ({ folder, label }) => [folder.id, label]
+        )
+      )
+    : null;
   const results = inScope.map((note) => ({
     id: note.id,
     title: withoutAttendeesFence(note.title),
     date: note.created_at,
     type: note.note_type,
     space: spaceNameById.get(note.space_id) ?? null,
+    ...(labelByFolderId
+      ? { folder: note.folder_id == null ? null : (labelByFolderId.get(note.folder_id) ?? null) }
+      : {}),
     content: withoutAttendeesFence(
       (note.enhanced_content || note.content).slice(0, MAX_CONTENT_LENGTH)
     ),

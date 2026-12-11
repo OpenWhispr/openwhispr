@@ -36,6 +36,16 @@ struct DirectDictationConfig: Equatable {
     let prompt: String
   }
 
+  /// The parts of the voice assistant's system prompt that don't depend on the field
+  /// (`composerPromptParts` in the app). Present only when the keyboard may run the assistant
+  /// itself: a Cloud snapshot whose assistant runs on OpenWhispr Cloud.
+  struct Assistant: Equatable {
+    let promptPrefix: String
+    let promptSuffix: String
+    /// Tone id ("formal", "casual", ...) to its prompt sentence.
+    let tones: [String: String]
+  }
+
   let userId: String
   let engine: Engine
   let appVersion: String?
@@ -44,6 +54,12 @@ struct DirectDictationConfig: Equatable {
   let dictionary: Dictionary
   let snippets: [Snippet]
   let translation: Translation
+  /// nil for snapshots written before the keyboard could run the assistant, and whenever the app
+  /// keeps the assistant for itself.
+  var assistant: Assistant? = nil
+  /// The user chose to dictate here while other audio plays: the take pauses it, and the
+  /// keyboard asks iOS to resume it afterwards. False keeps the handoff, which mixes with it.
+  var pausesOtherAudio = false
 
   /// nil unless the JSON parses, `version == 2`, `enabled == true` and `userId` is non-empty.
   /// A Cloud snapshot also needs `apiBaseUrl` to be https (or http on localhost / 127.0.0.1);
@@ -76,8 +92,18 @@ struct DirectDictationConfig: Equatable {
       translation: Translation(
         enabled: raw.translation?.enabled ?? false,
         prompt: raw.translation?.prompt ?? ""
-      )
+      ),
+      assistant: decodeAssistant(raw, engine: engine),
+      pausesOtherAudio: raw.pauseOtherAudio ?? false
     )
+  }
+
+  // Only a Cloud snapshot has a server to ask; a Local one never carries the assistant.
+  private static func decodeAssistant(_ raw: Raw, engine: Engine) -> Assistant? {
+    guard case .cloud = engine, let prompt = raw.assistant?.prompt, let prefix = nonEmpty(prompt.prefix) else {
+      return nil
+    }
+    return Assistant(promptPrefix: prefix, promptSuffix: prompt.suffix ?? "", tones: prompt.tones ?? [:])
   }
 
   // A missing `engine` is not read as Cloud: version 2 always writes it, so its absence means
@@ -138,6 +164,16 @@ struct DirectDictationConfig: Equatable {
       let prompt: String?
     }
 
+    struct RawAssistant: Decodable {
+      struct RawPrompt: Decodable {
+        let prefix: String?
+        let suffix: String?
+        let tones: [String: String]?
+      }
+
+      let prompt: RawPrompt?
+    }
+
     let version: Int?
     let enabled: Bool?
     let engine: String?
@@ -150,5 +186,7 @@ struct DirectDictationConfig: Equatable {
     let dictionary: RawDictionary?
     let snippets: [RawSnippet]?
     let translation: RawTranslation?
+    let assistant: RawAssistant?
+    let pauseOtherAudio: Bool?
   }
 }

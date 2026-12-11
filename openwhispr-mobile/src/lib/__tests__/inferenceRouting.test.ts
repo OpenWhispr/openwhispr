@@ -319,3 +319,21 @@ it('sends an On-Device upload outside Local Mode to the provider saved for clean
     modelId: 'gpt-5-mini',
   });
 });
+
+it('preserves local cleanup modelId across Cloud, BYOK, and On-Device transcription providers', () => {
+  const { snapshotTextInference } =
+    require('../inferenceRouting') as typeof import('../inferenceRouting');
+  mockUser = { id: 'u', isAnonymous: false };
+  mockProcessing.activeMode = 'cloud';
+
+  for (const modelId of ['openwhispr-text-edit-0.8b-v1-q8_0', 'apple-fm'] as const) {
+    mockState.config.inference = { cleanup: { mode: 'local', modelId } };
+    for (const provider of ['cloud', 'byok', 'local'] as const) {
+      expect(snapshotTextInference(provider).cleanupRoute).toEqual({
+        mode: 'local',
+        scope: 'cleanup',
+        modelId,
+      });
+    }
+  }
+});

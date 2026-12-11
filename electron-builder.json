@@ -19,6 +19,7 @@
     "main.js",
     "preload.js",
     "package.json",
+    "model-registry/lib/cohereOnnxManifest.cjs",
     "model-registry/lib/qwen3AsrManifest.cjs",
     "node_modules/**/*",
     "src/dist/**/*",
@@ -125,6 +126,7 @@
         "macos-managed-policy",
         "macos-calendar-listener",
         "macos-text-monitor",
+        "macos-meeting-chat",
         "macos-window-bounds",
         "macos-media-remote",
         "MediaRemoteAdapter.framework/**",
@@ -137,6 +139,7 @@
         "windows-mic-listener*",
         "windows-system-audio-helper*",
         "windows-text-monitor*",
+        "windows-meeting-chat*",
         "windows-fast-paste*",
         "all-MiniLM-L6-v2/**/*",
         "diarization-models/**/*",
@@ -153,6 +156,11 @@
     {
       "from": "resources/mediaremote-adapter/LICENSE",
       "to": "bin/mediaremote-adapter.LICENSE"
+    },
+    {
+      "from": "agent-skills",
+      "to": "agent-skills",
+      "filter": ["*/SKILL.md"]
     }
   ],
   "mac": {
@@ -214,7 +222,8 @@
       "--filesystem=xdg-documents",
       "--filesystem=xdg-download",
       "--talk-name=org.freedesktop.Notifications",
-      "--talk-name=org.freedesktop.portal.Desktop"
+      "--talk-name=org.freedesktop.portal.Desktop",
+      "--own-name=com.openwhispr.App"
     ]
   },
   "deb": {
@@ -244,6 +253,8 @@
       "_build_id_links none",
       "--rpm-tag",
       "Recommends: ydotool",
+      "--rpm-tag",
+      "Recommends: dbus-tools",
       "--rpm-tag",
       "Requires: libpipewire-0.3.so.0()(64bit)",
       "--rpm-tag",

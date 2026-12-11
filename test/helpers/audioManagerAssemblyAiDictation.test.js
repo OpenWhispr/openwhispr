@@ -265,7 +265,12 @@ test("the user's own cleanup prompt or tone keeps the app's cleanup", async (t) 
 test("the assistant's name, with no assistant to hear it, is still cleaned", async (t) => {
   const { window, dictate, setSettings } = await loadCleanupManager(t);
   window.localStorage.setItem("agentName", "Sam");
-  setSettings({ cleanupMode: "providers", cleanupProvider: "openai", cleanupModel: "" });
+  setSettings({
+    agentName: "Sam",
+    cleanupMode: "providers",
+    cleanupProvider: "openai",
+    cleanupModel: "",
+  });
 
   assert.equal(
     await dictate("um hey Sam can we move the meeting", "Hey Sam, can we move it?"),

@@ -139,7 +139,8 @@
       "windowsKeyListenerMissing": "「{{hotkey}}」需要 Windows 按鍵監聽程式，但此安裝中缺少該元件。請選擇包含一般按鍵的快捷鍵。",
       "updateFailedCheckFormat": "無法將快速鍵更新為「{{hotkey}}」。請檢查格式是否有效。",
       "trySuggestions": "試試看：{{suggestions}}",
-      "slotConflict": "此快捷鍵已用於{{slot}}。"
+      "slotConflict": "此快捷鍵已用於{{slot}}。",
+      "cosmicConfigReadOnly": "OpenWhispr 無法將快捷鍵儲存至 COSMIC 設定檔。請確認 ~/.config/cosmic 具有寫入權限。"
     }
   },
   "systemSettings": {
@@ -152,18 +153,33 @@
   },
   "upgradePrompt": {
     "paymentFailed": "我們無法處理你的付款",
-    "weeklyLimit": "你已達到每週雲端使用上限",
+    "weeklyLimit": "你已用完本週的免費字數",
     "pastDueDescription": "你目前使用的是免費方案，別擔心，每週仍有 {{limit}} 字的額度。\n更新付款方式即可恢復無限制的 Pro 方案。",
-    "limitDescription": "已使用 {{used}} / {{limit}} 字。\n你的轉錄已儲存並貼上。",
+    "limitDescription": "你上一次的聽寫已儲存並貼上。升級即可繼續使用雲端聽寫。",
     "updatePayment": "更新付款方式",
-    "updatePaymentDescription": "恢復無限制的 Pro 轉錄。",
     "upgradeToPro": "升級至 Pro",
-    "upgradeDescription": "無限轉錄，每月最低 $8 起。",
-    "useApiKey": "使用你自己的 API Key",
-    "useApiKeyDescription": "自備金鑰，無限使用。",
-    "switchToLocal": "切換至本機模式",
-    "switchToLocalDescription": "離線轉錄，無任何限制。",
-    "rollingWeeklyLimit": "滾動式每週額度"
+    "rollingWeeklyLimit": "滾動式每週額度",
+    "notNow": "暫不",
+    "twoMonthsFree": "免費 2 個月",
+    "plans": {
+      "pro": "無限雲端聽寫，每月 20 小時雲端會議",
+      "business": "無限會議轉錄、工作區角色與優先支援"
+    },
+    "summary": {
+      "fullYear": "{{plan}}，12 個月 × {{price}}",
+      "dueToday": "今日應付",
+      "fullYearMembers": "{{plan}}，{{members}}，12 個月 × {{price}}",
+      "monthMembers": "{{plan}}，{{members}}，每月 {{price}}"
+    },
+    "renewsYearly": "按年自動續訂。可隨時取消。付款將在瀏覽器中開啟。",
+    "renewsMonthly": "按月自動續訂。可隨時取消。付款將在瀏覽器中開啟。",
+    "businessNote": "Business 按工作區席位計費，你將在{{section}}中設定。",
+    "workspace": {
+      "title": "升級 {{workspace}}",
+      "justYou": "{{workspace}} 中的每個人都會獲得此方案。目前只有你一人。",
+      "everyone": "{{workspace}} 中的每個人都會獲得此方案：{{members}}。",
+      "askDescription": "只有擁有者和管理員可以升級 {{workspace}}。升級後，每個人都能使用無限雲端聽寫。"
+    }
   },
   "windowControls": {
     "minimize": "最小化",
@@ -263,7 +279,26 @@
         "title": "設定 OpenWhispr Assistant",
         "titleLineOne": "設定",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "說出你的請求，OpenWhispr Assistant 會為你寫好結果。"
+        "description": "用專屬快捷鍵喚醒能讀懂螢幕、深度思考、改寫文字並付諸行動的 AI。",
+        "highlights": {
+          "models": {
+            "title": "更強大的深度思考 AI 模型",
+            "description": "知道想說什麼卻不知怎麼措辭？隨口說出大意即可起草或回覆。"
+          },
+          "screen": {
+            "title": "螢幕感知與選取即改",
+            "description": "讀取目前螢幕內容，或直接改寫你選取或口述的任何文字。"
+          },
+          "context": {
+            "title": "查看你的行事曆與會議紀錄",
+            "description": "查詢下週空檔時間，或從最近的通話紀錄中提取待辦事項。"
+          },
+          "tools": {
+            "title": "直接在你常用的工具中執行操作",
+            "description": "用語音建立 Linear 或 GitHub 事項，並直接更新 Salesforce。"
+          }
+        },
+        "comingSoon": "更多整合即將推出"
       },
       "hotkey": {
         "capture": "請按下你想使用的按鍵",
@@ -288,25 +323,36 @@
           "subject": "下週喝杯咖啡？",
           "senderName": "Maria Alvarez",
           "recipient": "寄給我",
-          "body": "嗨！很高興昨天在聚會上認識你。下週有空一起喝杯咖啡嗎？告訴我你什麼時間方便。\n\nMaria",
+          "body": "嗨！很高興昨天見到你。下週方便約個 30 分鐘喝杯咖啡或通個電話聊聊產品發表嗎？告訴我幾個你方便的時間吧。\n\nMaria",
           "reply": "回覆"
+        },
+        "followupEmail": {
+          "subject": "關於專案進度更新的快速確認",
+          "senderName": "Alex Rivera",
+          "body": "嗨！我正在為專案進度做最後整理，寄出前快速確認一下：我們要先分享完整草稿還是重點摘要就好？另外需要把 Sarah 加進來提供意見嗎？\n\nAlex"
+        },
+        "screenContext": {
+          "title": "開啟螢幕脈絡",
+          "description": "在 Gmail、Slack 或任何應用程式裡只要說聲「回覆這則訊息」，不必再解釋是誰寄的或問了什麼。僅在按下快捷鍵時讀取畫面，絕不儲存。",
+          "relaunchTitle": "重新啟動以完成開啟螢幕脈絡",
+          "relaunchDescription": "macOS 需要快速重新啟動一次，助理才能讀取你的螢幕。重新啟動後會直接回到這一步。"
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "按 {{hotkey}} 並請它回覆。助理會讀取螢幕上的郵件，並在你的行事曆中查找空閒時間。",
-            "prompt": "試著說：「回覆並建議幾個我下週有空的時間。」"
+            "description": "按 {{hotkey}} 說出你想回覆的意思。OpenWhispr 會讀取螢幕、查看你的行事曆，並將口頭想法整理成附上空檔時間的回覆。",
+            "prompt": "試著說：「回覆說我很樂意，並分享幾個我下週有空的時間。」"
           },
           "screen": {
-            "description": "按 {{hotkey}} 並請它回覆。助理會直接從你的螢幕讀取這封郵件。",
-            "prompt": "試著說：「回覆說我很願意，並建議週三下午。」"
+            "description": "按 {{hotkey}} 說出你想回覆的意思，不必煩惱怎麼措辭。OpenWhispr 會讀取螢幕上的郵件並替你寫好回覆。",
+            "prompt": "試著說：「回覆說目前先分享重點摘要就好，然後把 Sarah 也加進來。」"
           },
           "calendar": {
-            "description": "按 {{hotkey}} 並請它回覆。助理會在你的行事曆中查找空閒時間並寫好回覆。",
-            "prompt": "試著說：「回覆 Maria 並建議幾個我下週有空的時間。」"
+            "description": "按 {{hotkey}} 說出你想回覆的意思。OpenWhispr 會查看行事曆空檔，將口頭想法整理成可直接寄出的郵件。",
+            "prompt": "試著說：「回覆 Maria 說我很樂意聊聊發表的事，並分享幾個我下週有空的時間。」"
           },
           "general": {
-            "description": "按 {{hotkey}} 並請它回覆。助理會替你寫好。",
-            "prompt": "試著說：「回覆 Maria 說我很願意，並建議週三下午。」"
+            "description": "按 {{hotkey}} 說出你想回覆的意思，不必煩惱怎麼措辭。OpenWhispr 會把隨口一說整理成可直接寄出的郵件。",
+            "prompt": "試著說：「回覆 Alex 說目前先分享重點摘要就好，然後把 Sarah 也加進來。」"
           }
         }
       },
@@ -349,15 +395,28 @@
         },
         "cloud": {
           "title": "OpenWhispr Cloud",
-          "description": "每週獲得 2,000 個免費字數。你的設定會在各裝置間保持同步。",
+          "description": "我們最快、最準確的語音轉寫體驗。",
           "continue": "免費繼續",
-          "signIn": "登入以使用雲端",
+          "signIn": "免費登入",
           "features": {
-            "fast": "最快，無需設定",
-            "privacy": "Privacy-focused processing",
-            "sync": "設定在各裝置間同步",
-            "features": "為筆記與動作提供的 AI 功能"
-          }
+            "fast": "即刻可用，無需佔用磁碟空間",
+            "privacy": "預設私密 · SOC 2、HIPAA 與 ISO 27001",
+            "sync": "跨裝置同步你的筆記與轉寫內容",
+            "assistant": "進階語音助理與螢幕感知聽寫",
+            "screenAware": "辨識螢幕人名與上下文的智慧聽寫"
+          },
+          "pros": {
+            "accuracyLanguage": "{{language}}辨識準確率最高提升 50%",
+            "accuracyMultilingual": "所選語言辨識準確率最高提升 50%",
+            "accuracyEnglish": "人名與口音辨識錯誤減少多達一半",
+            "accuracyUnset": "支援 100+ 種語言，準確率最高提升 50%"
+          },
+          "freePlan": {
+            "heading": "免費版包含",
+            "dictation": "每週 2,000 字雲端聽寫額度",
+            "meetings": "每月 5 小時會議記錄"
+          },
+          "noCardRequired": "無需綁定信用卡"
         },
         "byok": {
           "title": "自備金鑰",
@@ -365,14 +424,24 @@
         },
         "local": {
           "title": "在你的裝置上",
-          "description": "私密的離線逐字稿。至少需要 {{minimumSpace}} GB 可用空間。",
-          "badge": "免費",
+          "description": "私密、免費的離線語音轉寫。",
+          "badge": "離線",
           "download": "下載模型",
           "features": {
-            "device": "在你的裝置上執行",
-            "offline": "設定完成後可離線使用",
-            "setup": "為這台電腦量身設定",
-            "free": "永久免費使用"
+            "device": "音訊 100% 留在本機電腦，完全私密",
+            "offline": "設定完成後隨時隨地離線可用",
+            "free": "業界領先的本機模型，100% 免費",
+            "flagshipModels": "包含 OpenWhispr Ribbon 1、Cohere Transcribe 2 等"
+          },
+          "tradeoffs": {
+            "space": "至少需要 {{minimumSpace}} GB 磁碟空間",
+            "accuracyLanguage": "{{language}}準確率最多低 50%",
+            "accuracyMultilingual": "多語言準確率最多低 50%",
+            "accuracyEnglish": "人名、口音和專業詞彙錯誤較多",
+            "accuracyUnset": "非英語準確率最多低 50%",
+            "battery": "聽寫時會輕微增加電池耗電",
+            "assistant": "基礎語音助理，不支援螢幕感知聽寫",
+            "screenAware": "不支援螢幕感知聽寫"
           }
         },
         "showMore": "顯示更多選項",
@@ -443,8 +512,8 @@
       },
       "localSetup": {
         "title": "我們推薦以下設定",
-        "subtitle": "根據你的 {{computer}} 和 {{language}} 挑選。這些模型在這台裝置上執行。",
-        "subtitleOrganizationText": "根據你的 {{computer}} 和 {{language}} 挑選。聽寫在這台裝置上執行；聊天和 AI 筆記使用你的組織選擇的服務。",
+        "subtitle": "根據你的裝置配置與語言偏好，我們推薦以下模型以獲得最佳速度與準確率。",
+        "subtitleOrganizationText": "根據你的裝置配置與語言偏好推薦。聽寫在本機執行，聊天與筆記使用你所在組織的服務。",
         "computer": {
           "chip": "晶片",
           "processor": "處理器",
@@ -492,7 +561,8 @@
           "download": "下載模型",
           "downloading": "正在下載",
           "proceed": "繼續",
-          "noSpace": "可用空間不足"
+          "noSpace": "可用空間不足",
+          "useCloud": "改用 OpenWhispr Cloud"
         },
         "retry": "重試",
         "retryRow": "重試{{row}}",
@@ -695,7 +765,7 @@
     },
     "limit": {
       "weeklyTitle": "已達本週雲端上限",
-      "weeklyDescription": "你的額度為滾動式重置。升級至 Pro 或使用自己的 API Key 即可無限使用。"
+      "weeklyDescription": "你的額度為滾動式重置。升級至 Pro 即可無限使用。"
     },
     "accessibilityMissing": {
       "title": "需要輔助使用權限",
@@ -979,6 +1049,10 @@
     "customInUseHint": "目前仍在使用你的自訂端點。選擇一個模型即可切換至 {{provider}}。",
     "customProvider": "自訂",
     "providerUnavailable": "此處無法使用 {{provider}}。選擇一個模型即可切換服務商。",
+    "languageUnsupported": "不支援{{languages}}",
+    "providerLanguageUnsupported": "{{provider}} 模型不支援{{languages}}。",
+    "noLocalLanguageSupport": "沒有支援{{languages}}的本機模型。",
+    "tryProvider": "試試 {{provider}}",
     "fallback": {
       "whisperModelDescription": "模型",
       "parakeetModelDescription": "NVIDIA Parakeet 模型"
@@ -1005,6 +1079,9 @@
     },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr 會將詞典中符合條件的詞條傳送給 ElevenLabs。包含這些詞條時，ElevenLabs 會加收 20% 的費用。"
+    },
+    "zoom": {
+      "premiumNote": "English Pro 需要 Zoom Scribe 進階模型權限。"
     }
   },
   "hooks": {
@@ -1016,7 +1093,6 @@
         "offline": "你目前離線",
         "agentUnavailable": "助理無法使用",
         "screenContextSkipped": "已略過螢幕內容",
-        "cloudLimitReached": "已達本週雲端上限",
         "providerRateLimited": "服務商速率限制",
         "outOfCredits": "餘額不足",
         "micPermissionDenied": "麥克風存取遭拒",
@@ -1031,7 +1107,8 @@
       "errorActions": {
         "viewTranscript": "查看轉錄",
         "openSoundSettings": "聲音設定",
-        "soundSettingsFailed": "無法開啟設定"
+        "soundSettingsFailed": "無法開啟設定",
+        "upgrade": "升級"
       },
       "noAudio": {
         "title": "我們沒聽清楚",
@@ -1069,6 +1146,7 @@
         "sessionExpired": "OpenWhispr Cloud 工作階段無法使用。請至「設定」重新登入。",
         "offline": "你目前離線。雲端轉錄需要網際網路連線。",
         "dailyLimitReached": "已達今日的轉錄上限。請明天再試或升級你的方案。",
+        "cloudLimitReachedSaved": "你的錄音已儲存在歷史記錄中。升級即可轉錄。",
         "providerRateLimited": "你的轉錄服務商限制了請求頻率。請稍候再試。",
         "openRouterOutOfCredits": "你的 OpenRouter 帳戶餘額不足。請在 openrouter.ai 儲值後再試一次。",
         "chunkLoss": "網路問題導致錄音大部分遺失。請從歷史記錄中重新轉錄。",
@@ -1539,7 +1617,6 @@
       "description": "外接麥克風可能造成延遲或降低轉錄品質",
       "label": "優先使用內建麥克風"
     },
-    "selectPlaceholder": "選擇麥克風",
     "systemDefault": "系統預設",
     "unknownDevice": "未知裝置",
     "using": "使用中：{{device}}",
@@ -1579,7 +1656,6 @@
     "waylandClipboardTitle": "Wayland 剪貼簿模式",
     "windowsReady": "Windows 內建支援自動貼上。不需要額外設定！",
     "withoutToolPrefix": "若未安裝此工具，OpenWhispr 會將文字複製到剪貼簿。你可以使用 Ctrl+V 手動貼上。",
-    "wtypeCosmicTerminalsDescription": "在 COSMIC 上，Warp 等終端機只能透過 wtype 接收貼上的文字。其他應用程式不需要 wtype 即可貼上。",
     "wtypeFallbackDescription": "wtype 是此 wlroots 合成器上的首選自動貼上方式。有備用方案可用，但可能較不可靠。",
     "xwaylandAppsOnly": "自動貼上僅適用於 XWayland 應用程式",
     "wlClipboardTitle": "安裝 wl-clipboard 以貼上到 Wayland 應用程式",
@@ -1592,7 +1668,7 @@
       "reset": "重設",
       "save": "儲存"
     },
-    "defaultTestInput": "嘿 Whispr，今天天氣怎麼樣？",
+    "defaultTestInput": "呃我們明天下午三點半開會討論一下預算吧",
     "dialogs": {
       "reset": {
         "description": "提示詞已重設為預設值。",
@@ -1604,10 +1680,8 @@
       }
     },
     "edit": {
-      "agentNameLabel": "助理名稱：",
       "cautionLabel": "注意",
       "cautionTextPrefix": "修改此提示詞可能影響轉錄品質。",
-      "cautionTextSuffix": "請保留 {{agentName}} 佔位符以維持助理偵測功能。",
       "placeholder": "輸入你的自訂系統提示詞..."
     },
     "tabs": {
@@ -1616,7 +1690,6 @@
       "view": "檢視"
     },
     "test": {
-      "addressHint": "試試對「{{agentName}}」說話以測試指令模式",
       "aiModels": "AI 模型",
       "baseUrlMissing": "缺少 {{provider}} 的 URL。請在 AI 模型設定中新增。",
       "cleanup": "文字整理",
@@ -1791,10 +1864,12 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "自訂",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "聯繫銷售",
           "upgradeCta": "升級至 Enterprise",
-          "askOwner": "請 {{name}} 升級您的工作區。"
+          "askOwner": "請 {{name}} 升級您的工作區。",
+          "startingPrice": "$24 起"
         },
         "yourWorkspacePlan": "你的工作區方案",
         "manage": "管理",
@@ -1815,6 +1890,10 @@
           "yr": "年",
           "cancel": "取消",
           "confirm": "確認"
+        },
+        "planAnnualToggle": "{{plan}} 年繳計費",
+        "free": {
+          "price": "$0"
         }
       },
       "user": "使用者",
@@ -1868,27 +1947,6 @@
           "noPassword": "此帳戶尚未設定密碼。",
           "generic": "發生錯誤，請再試一次。"
         }
-      }
-    },
-    "agentConfig": {
-      "agentName": "助理名稱",
-      "description": "為你的 AI 助理取個名字，這樣你可以在語音輸入時直接呼叫它",
-      "dialogs": {
-        "updatedDescription": "你的助理現在叫做「{{name}}」。說「Hey {{name}}」加上你的指令即可使用。",
-        "updatedTitle": "助理名稱已更新"
-      },
-      "examplesTitle": "範例",
-      "helper": "選個簡短、自然、好說的名字",
-      "howItWorksDescription": "當你說「Hey {{agentName}}」加上一個指令時，選取的文字會安全地取代為結果。其他請求會在助理視窗中開啟。",
-      "howItWorksTitle": "運作方式",
-      "instructionMode": "指令",
-      "placeholder": "例如 Jarvis、Nova、Atlas...",
-      "save": "儲存",
-      "title": "語音助理",
-      "examples": {
-        "formalEmail": "Hey {{agentName}}，撰寫一封關於預算的正式郵件",
-        "professional": "先選取文字，再說：Hey {{agentName}}，讓這個更專業",
-        "bulletPoints": "Hey {{agentName}}，將這個轉換成要點列表"
       }
     },
     "aiModels": {
@@ -2011,7 +2069,6 @@
       "clearDictionaryTitle": "清除詞典？",
       "clearDictionaryDescription": "這將移除自訂詞典中的所有字詞。此操作無法復原。",
       "clearAll": "全部清除",
-      "agentNameAutoManaged": "自動管理 — 與助理名稱同步",
       "removeWord": "移除字詞",
       "noWords": "尚無字詞",
       "wordsAppearHere": "你新增的字詞將顯示在這裡",
@@ -2056,7 +2113,10 @@
         "linuxPttSetupNote": "執行指令後，請登出你的 Linux 使用者帳號，然後重新登入。",
         "hyprlandConfigWriteWarningTitle": "Hyprland 按鍵綁定不會保留",
         "hyprlandConfigWriteWarningDescription": "OpenWhispr 無法寫入 {{path}}，因此重新載入 Hyprland 設定後按鍵綁定不會保留。請確認該檔案存在且可寫入。",
-        "hyprlandUnbindDescription": "在 Hyprland 上，OpenWhispr 會佔用所選快捷鍵。當 OpenWhispr 註冊該快捷鍵時，任何使用相同按鍵組合的既有 Hyprland 綁定都會被解除。"
+        "hyprlandUnbindDescription": "在 Hyprland 上，OpenWhispr 會佔用所選快捷鍵。當 OpenWhispr 註冊該快捷鍵時，任何使用相同按鍵組合的既有 Hyprland 綁定都會被解除。",
+        "waylandXWaylandOnlyTitle": "Wayland 應用程式需要設定合成器快捷鍵或授予輸入權限",
+        "waylandXWaylandOnlyDescription": "在此 Wayland 桌面上，OpenWhispr 僅在 XWayland 視窗聚焦時才能偵測快捷鍵。請在合成器設定中綁定以下指令以在任何應用程式中聽寫：",
+        "waylandInputGroupOption": "或者授予鍵盤輸入裝置存取權限，讓 OpenWhispr 的輕按與按住快捷鍵直接生效（執行後請登出並重新登入）："
       },
       "meetingHotkey": {
         "title": "會議模式快捷鍵",
@@ -2823,7 +2883,24 @@
         "leaveTitle": "離開工作區",
         "leaveDescription": "將自己從此工作區移除。你將失去其 Teamspace 的存取權。",
         "leave": "離開工作區",
-        "leaving": "離開中…"
+        "leaving": "離開中…",
+        "discoveryTitle": "網域探索",
+        "discoverySubtitle": "控制使用相同電子郵件網域的同事是否能探索此工作區並申請加入。",
+        "discoveryDomainLabel": "對 {{domain}} 可見",
+        "discoveryDescription": "任何使用 {{domain}} 電子郵件註冊的使用者都能探索此工作區並申請加入。管理員可在「人員 → 成員」中審核申請。",
+        "discoveryOtherDomain": "對 {{domain}} 可見",
+        "discoveryOtherDescription": "使用 {{domain}} 電子郵件的同事可以探索此工作區並申請加入。",
+        "discoveryDisable": "停用",
+        "discoveryEnabled": "已開啟網域探索",
+        "discoveryDisabled": "已關閉網域探索",
+        "discoveryDomainRemoved": "已關閉對 {{domain}} 的探索",
+        "discoveryNotAllowed": "只能為你自己已驗證的工作電子郵件網域開啟探索。",
+        "discoverySsoEnforced": "此工作區要求使用 SSO，成員需透過你的身分識別提供者加入。無法開啟網域探索。",
+        "discoveryConflict": "探索設定已變更，請再試一次。",
+        "discoveryTooMany": "一個工作區最多可對 5 個電子郵件網域可見。",
+        "discoveryDefaultWorkspace": "你的個人工作區無法設為可探索。",
+        "discoverySsoRequired": "請使用公司的單一登入（SSO）登入後再變更網域探索設定。",
+        "discoveryDisableDomain": "停用 {{domain}} 的網域探索"
       },
       "members": {
         "description": "已使用 {{count}} / {{seats}} 個席次。",
@@ -3231,30 +3308,63 @@
         "pro": {
           "includes": "包含 Free 全部功能，另加",
           "features": {
-            "unlimitedCloud": "無限雲端轉錄",
-            "syncDevices": "跨裝置同步",
-            "publicLinks": "筆記公開連結",
-            "apiMcp": "個人 API 與 MCP 存取",
-            "mobileApp": "行動應用程式"
-          }
+            "unlimitedCloud": "無限雲端聽寫",
+            "meetingHours": "每月 20 小時雲端會議轉錄",
+            "connectors": "Gmail、Slack、Linear 和 GitHub 連接器",
+            "apiMcp": "個人 API、MCP 和遠端 CLI",
+            "emailSupport": "電子郵件支援"
+          },
+          "callout": "∞ 無限雲端語音聽寫"
         },
         "business": {
           "includes": "包含 Pro 全部功能，另加",
           "features": {
-            "workspaceRoles": "工作區角色與成員",
-            "assistantMode": "助理模式",
-            "chatOverData": "與您的資料對話",
+            "unlimitedMeetings": "無限雲端會議轉錄",
+            "salesforce": "Salesforce 整合",
+            "workspaceApi": "工作區 API 存取",
+            "sharedDictionary": "共用字典和片段",
+            "groupsPolicies": "群組和工作區政策",
+            "hipaaBaa": "符合 HIPAA 並提供簽署的 BAA",
             "prioritySupport": "優先支援"
-          }
+          },
+          "callout": "∞ 無限雲端會議轉寫"
         },
         "enterprise": {
           "includes": "包含 Business 全部功能，另加",
           "features": {
-            "managedCredits": "託管 API 額度",
-            "ssoCompliance": "SSO 與合規",
-            "adminControls": "管理控制與政策",
-            "dedicatedSupport": "專屬支援"
-          }
+            "ssoScim": "SSO 和 SCIM 佈建",
+            "auditMdm": "稽核記錄和受管部署（MDM）",
+            "orgHipaa": "SOC 2 Type II、HIPAA 與 ISO 27001",
+            "adminControls": "共用和 API 存取的管理控制",
+            "modelControls": "模型控制，包括僅限本機",
+            "hostedModels": "託管於 Azure、Bedrock 或 Vertex 的模型",
+            "retention": "全組織資料保留和自動刪除",
+            "analyticsSupport": "使用分析和專屬支援",
+            "freeAdminSeats": "IT 管理員免費席位"
+          },
+          "subline": "按年計費 · 支援階梯折扣",
+          "callout": "企業級安全與管理控制"
+        },
+        "pricePerMember": "{{price}} / 成員 / 月",
+        "pricePerMemberYearly": "{{price}} / 成員 / 月，按年計費",
+        "forWorkspace": "{{workspace}}：每月 {{amount}}",
+        "currentPlanBadge": "目前方案",
+        "perMonthUnit": "/ 月",
+        "perSeatUnit": "/ 席 / 月",
+        "perMemberUnit": "/ 人 / 月",
+        "savingWithAnnual": "年繳現省 17%",
+        "billedMonthly": "按月計費",
+        "free": {
+          "subline": "永久免費 · 無需綁卡",
+          "includes": "免費包含",
+          "features": {
+            "localDictation": "電腦端無限量本機語音聽寫",
+            "cloudWords": "每週 2,000 字雲端語音聽寫",
+            "meetingHours": "每月 5 小時雲端會議轉寫",
+            "syncAndAi": "跨裝置同步、AI 對話與語音助理",
+            "byokDictionary": "自訂詞典與自有 API 金鑰"
+          },
+          "callout": "本機聽寫，永久免費"
         }
       },
       "personal": {
@@ -3285,8 +3395,14 @@
           "unlimited": "無限制",
           "wordsValue": "{{used}} / {{limit}} 個字詞",
           "wordsLeft": "過去 7 天還剩 {{remaining}} 個字詞",
-          "rolling": "以過去 7 天計算。本機模型和您自己的 API 金鑰不受限制。",
-          "limitReached": "已達上限。本機模型和您自己的 API 金鑰仍可使用。"
+          "rolling": "以過去 7 天計算。",
+          "limitReached": "已達上限。",
+          "cloudDictation": "雲端聽寫",
+          "cloudMeetings": "雲端會議轉錄",
+          "meetingHoursValue": "{{used}} / {{limit}} 小時",
+          "meetingHoursMonthly": "將於 {{date}} 重設。",
+          "meetingHoursAlmost": "即將達到本月上限。",
+          "meetingHoursReached": "已達上限，將於 {{date}} 重設。"
         },
         "stores": {
           "appStore": "App Store",
@@ -3305,7 +3421,6 @@
         "price": {
           "trialStarts": "{{date}}開始計費",
           "trialYearlyStarts": "{{date}}起按年計費",
-          "free": "$0",
           "billedYearly": "按年計費"
         },
         "banners": {
@@ -3371,7 +3486,7 @@
           },
           "weeklyLimit": {
             "title": "已達每週上限",
-            "body": "隨著 7 天前的字詞移出統計，雲端轉錄會逐步恢復。本機模型和您自己的 API 金鑰仍可使用。"
+            "body": "隨著 7 天前的字詞移出統計，雲端轉錄會逐步恢復。"
           }
         },
         "details": {
@@ -3409,7 +3524,6 @@
         "planLine": {
           "seatPrice": "每席每月 {{price}}",
           "customPricing": "客製化定價",
-          "free": "$0",
           "invoicedByOpenWhispr": "由 OpenWhispr 開立發票",
           "paidBy": "由 {{workspace}} 付費",
           "personalApplies": "適用您的個人方案"
@@ -3491,6 +3605,59 @@
           "paidSeat": "付費席位",
           "noPaidSeat": "無付費席位"
         }
+      },
+      "workspacePlan": {
+        "everyone": "{{workspace}} 中的每個人都享有 {{plan}}。",
+        "everyoneJustYou": "{{workspace}} 中的每個人都享有 {{plan}}。目前只有你一人。",
+        "yourPlan": {
+          "own": "你透過自己的方案享有 {{plan}}。",
+          "workspace": "你透過 {{workspace}} 享有 {{plan}}。"
+        },
+        "billedToYou": "由你付費",
+        "billedByAppStore": "由你透過 App Store 付費",
+        "billedByPlayStore": "由你透過 Google Play 付費",
+        "billedByStore": "由你透過手機的應用程式商店付費",
+        "perMonth": "每月 {{amount}}",
+        "perYear": "每年 {{amount}}",
+        "memberCount_one": "{{count}} 位成員",
+        "memberCount_other": "{{count}} 位成員",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "{{date}} 續訂",
+        "managedBy": "{{workspace}} 的帳單由 {{owner}} 管理。",
+        "actions": {
+          "upgrade": "升級",
+          "askOwner": "請 {{owner}} 升級",
+          "changePlan": "變更方案"
+        },
+        "banners": {
+          "weeklyLimitBody": "每天的字數只計入 7 天。立即升級，享受無限雲端聽寫。",
+          "weeklyLimitAskBody": "{{workspace}} 目前為 {{plan}}。升級後，每個人都能享受無限雲端聽寫。",
+          "paymentFailedBody": "請更新付款方式，讓 {{workspace}} 中的每個人繼續使用 {{plan}}。",
+          "memberPaymentFailedTitle": "{{workspace}} 的付款未成功",
+          "memberPaymentFailedBody": "重試付款期間，每個人仍可使用 {{plan}}。",
+          "endingBody": "屆時 {{workspace}} 中的每個人都將轉為免費方案。"
+        },
+        "ask": {
+          "subject": "升級 {{workspace}}？",
+          "body": "{{owner}}，你好：\n\n能否在 OpenWhispr 中升級 {{workspace}}？升級後每個人都能使用無限雲端聽寫。可在「設定」的「方案與帳單」中操作。",
+          "failed": "無法開啟你的郵件應用程式。請寄信至 {{email}} 提出請求。"
+        },
+        "errors": {
+          "subscriptionActive": "此工作區已有方案。請在「方案與帳單」中變更。"
+        }
+      },
+      "changePlan": {
+        "title": "變更 {{workspace}} 的方案",
+        "description": "工作區中的所有人會一起變更。",
+        "current": "目前方案",
+        "newBill": "{{plan}}，{{members}}",
+        "prorated": "本週期剩餘時間按比例計費",
+        "credit": "本週期剩餘時間的折抵額",
+        "note": "將計入 {{date}} 的下一張帳單。",
+        "noteUndated": "將計入下一張帳單。",
+        "confirm": "切換到 {{plan}}",
+        "done": "{{workspace}} 現已使用 {{plan}}。",
+        "previewFailed": "無法載入新價格。"
       }
     }
   },
@@ -3501,6 +3668,8 @@
     "legacyHint": "已不再提供。切換到其他模型後將不再顯示。",
     "descriptions": {
       "cohere": {
+        "cohere_transcribe_2_0_nano": "快速輕量的多語言本地語音辨識，支援自動語言偵測（14 種語言，450M）",
+        "cohere_transcribe_2_0": "高精度多語言本地語音辨識，支援自動語言偵測與語碼轉換（14 種語言，2B）",
         "cohere_transcribe_03_2026": "最準確的本地語音辨識(平均 WER 5.42%,支援 14 種語言)。不支援自動語言偵測"
       },
       "parakeet": {
@@ -3509,7 +3678,8 @@
         "nemotron_speech_streaming_en_0_6b": "NVIDIA Nemotron 英語串流語音辨識",
         "nemotron_3_5_asr_streaming_0_6b": "NVIDIA Nemotron 多語言串流語音辨識，自動語言偵測（15 種語言）",
         "orukeet": "針對多語言語音辨識微調的 Parakeet",
-        "parakeet_tdt_110m_en": "適用於低階裝置的輕量英語 ASR，含標點"
+        "parakeet_tdt_110m_en": "適用於低階裝置的輕量英語 ASR，含標點",
+        "ribbon_1": "OpenWhispr 快速 25 種語言語音模型，專為聽寫與口述程式碼訓練"
       },
       "whisper": {
         "tiny": "最快速，品質較低",
@@ -3522,19 +3692,24 @@
         "turbo_q5": "下載大小僅為三分之一的 Turbo"
       },
       "transcription": {
-        "openai_gpt_transcribe": "最新、最準確的轉錄",
-        "openai_gpt_4o_mini_transcribe": "快速且準確的轉錄",
-        "openai_gpt_4o_transcribe": "最高準確度的轉錄",
-        "openai_whisper_1": "原始 Whisper 模型",
+        "openai_gpt_transcribe": "適用於錄製音訊的最新轉錄模型",
+        "openai_gpt_live_transcribe": "最新即時轉錄模型",
+        "openai_gpt_4o_mini_transcribe": "舊版即時轉錄模型",
+        "openai_gpt_4o_transcribe": "舊版即時轉錄模型",
+        "openai_whisper_1": "舊版轉錄模型",
         "groq_whisper_large_v3_turbo": "216 倍即時速度",
         "groq_whisper_large_v3": "Large v3 模型，快速且精準",
         "sarvam_v4": "支援 22 種印度語言、全球英語口音和詞典提示",
         "sarvam_v3": "支援 22 種印度語言和印度英語",
         "mistral_voxtral_mini_latest": "快速多語言轉錄",
+        "gemini_transcribe_1": "Google 最精準的語音轉文字，支援 88 種語言",
+        "gemini_transcribe_live_1": "低延遲即時串流語音轉文字，支援 88 種語言",
         "gemini_3_5_transcribe": "Google Gemini 語音轉文字",
         "elevenlabs_scribe_v3": "最精準的多語言轉錄",
         "elevenlabs_scribe_v2": "精準的多語言轉錄",
-        "elevenlabs_scribe_v3_live": "用於筆記錄音的即時轉錄",
+        "elevenlabs_scribe_v3_live": "即時多語言轉錄",
+        "cohere_transcribe_2_0": "高精度多語言轉錄（14種語言，自動偵測）",
+        "cohere_transcribe_2_0_nano": "快速輕量多語言轉錄（14種語言，自動偵測）",
         "gemini_3_5_transcribe_live": "即時串流語音轉文字",
         "corti_transcribe": "臨床級醫療轉錄",
         "xai_grok_stt": "xAI 高精度語音辨識",
@@ -3545,8 +3720,8 @@
         "assemblyai_dictation": "一次呼叫完成轉錄與整理，支援 32 種語言",
         "assemblyai_universal_3_5_pro": "最高精度即時轉錄，支援 18 種語言",
         "assemblyai_universal_3_6_pro": "最高精度即時轉錄，支援 32 種語言",
-        "mistral_voxtral_mini_transcribe_3_0": "支援 50 多種語言的快速轉錄（預覽版）",
-        "mistral_voxtral_small_transcribe_3_0": "最準確的 Voxtral，支援 50 多種語言（預覽版）",
+        "mistral_voxtral_mini_transcribe_3_0": "支援 50 多種語言的快速轉錄",
+        "mistral_voxtral_small_transcribe_3_0": "最精準的 Voxtral 模型，支援 50 多種語言",
         "openrouter_mistralai_voxtral_mini_transcribe_3_0": "Mistral 的快速、精準多語言轉錄",
         "openrouter_nvidia_nemotron_3_5_transcribe": "NVIDIA 的低成本轉錄，支援 40 種語言",
         "openrouter_deepgram_nova_3": "Deepgram 的快速多語言轉錄",
@@ -3554,7 +3729,20 @@
         "openrouter_elevenlabs_scribe_v2": "ElevenLabs 的精準轉錄，支援 90 多種語言",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "Mistral 的大型多語言轉錄模型",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "NVIDIA 的低成本轉錄，支援歐洲語言",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA 成本最低的多語言轉錄"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA 成本最低的多語言轉錄",
+        "zoom_scribe_multilingual": "支援 10 種語言的即時與檔案轉寫，可自動偵測語言",
+        "zoom_scribe_single_language": "指定語種的即時和檔案轉寫",
+        "zoom_scribe_en_pro": "英文最高精度，需要 Zoom Scribe 進階模型權限。",
+        "deepgram_nova_3_medical": "臨床與醫療即時轉錄",
+        "assemblyai_stt_3_7_realtime": "最新高精準度即時轉錄，支援 32 種語言",
+        "assemblyai_stt_3_7_realtime_agent": "適用於聽寫與語音代理的低延遲話輪偵測，32 種語言",
+        "openrouter_openai_gpt_transcribe": "OpenAI 的高精準多語言轉錄",
+        "openrouter_google_gemini_3_5_transcribe": "Google Gemini 語音轉文字",
+        "openrouter_cohere_transcribe_2": "Cohere 的高精準度多語言轉錄",
+        "openrouter_cohere_transcribe_2_nano": "Cohere 的快速輕量多語言轉錄",
+        "openrouter_microsoft_mai_transcribe_2_5": "Microsoft 的高精準度多語言轉錄",
+        "openrouter_x_ai_grok_stt_2_0": "xAI 的快速精準語音辨識",
+        "openrouter_qwen_audio_3_1_asr_flash": "Qwen 的快速多語言語音辨識"
       },
       "cloud": {
         "openai_gpt_5_2": "強大的推理模型",
@@ -3562,7 +3750,7 @@
         "openai_gpt_5_nano": "超快速，低延遲",
         "openai_gpt_4_1": "穩健基礎，1M 上下文",
         "openai_gpt_4_1_mini": "較小的 GPT-4.1 模型",
-        "anthropic_claude_fable_5_1": "Anthropic 最強大的模型，Mythos 級",
+        "anthropic_claude_fable_5_1": "Mythos 等級旗艦模型，1M 上下文",
         "anthropic_claude_fable_5": "上一代 Mythos 級旗艦模型",
         "anthropic_claude_opus_5_5": "最新 Opus 模型，適合複雜推理，1M 上下文",
         "anthropic_claude_sonnet_5_5": "最新 Sonnet：快速強大，適合日常工作，1M 上下文",
@@ -3582,7 +3770,7 @@
         "groq_openai_gpt_oss_120b": "OpenAI 開源旗艦，500 T/sec",
         "groq_qwen_qwen3_8_27b": "快速 Qwen 模型，450 T/sec，131K 上下文",
         "groq_openai_gpt_oss_20b": "快速開源模型，1000 T/sec",
-        "openai_gpt_6_astra": "OpenAI 最強大的模型，適用於編碼與研究",
+        "openai_gpt_6_astra": "上一代 Astra 旗艦程式設計、電腦操作與研究模型，1M 上下文",
         "openai_gpt_5_6_sol": "旗艦 GPT-5.6，適用於複雜編碼與研究",
         "openai_gpt_5_6_terra": "均衡的 GPT-5.6，適合日常工作",
         "openai_gpt_5_6_luna": "速度最快、成本最低的 GPT-5.6",
@@ -3606,11 +3794,18 @@
         "gemini_gemini_3_8_flash": "最強 Flash 模型",
         "gemini_gemini_4_argon": "Google 前沿推理模型",
         "tinfoil_kimi_k3": "私密的 Moonshot 旗艦模型，原生推理與視覺能力，256K 上下文",
-        "tinfoil_kimi_k3_1_pro": "私密的 Moonshot 旗艦模型，適合長週期程式設計與智能體任務，256K 上下文",
-        "tinfoil_deepseek_v4_1_flash": "私密的快速 DeepSeek 模型，可選推理，1M 上下文"
+        "tinfoil_kimi_k3_1_pro": "適用於長週期程式設計與代理工作的私密 Moonshot 旗艦，1M 上下文",
+        "tinfoil_deepseek_v4_1_flash": "私密的快速 DeepSeek 模型，可選推理，1M 上下文",
+        "openai_gpt_6_2_astra": "OpenAI 最強大的程式設計、電腦操作與研究模型，1M 上下文",
+        "openai_gpt_6_2_sol": "以更低成本提供接近 Astra 的對話與代理能力，1M 上下文",
+        "openai_gpt_6_1_terra": "兼顧能力、速度與成本的 GPT-6.1 模型，1M 上下文",
+        "anthropic_claude_fable_5_2": "Anthropic 最強模型，Mythos 等級，1M 上下文",
+        "gemini_gemini_4_carbon": "Google 前沿推理模型，1M 上下文",
+        "gemini_gemini_4_neon": "適用於複雜程式設計與推理的前沿 Gemini 4，1M 上下文",
+        "gemini_gemini_4_hydrogen": "適用於日常程式設計與代理工作的快速高效 Gemini 4，1M 上下文"
       },
       "enterprise": {
-        "bedrock_claude_fable_5": "最強大的 Claude 模型。最適合最具挑戰性的助理任務。",
+        "bedrock_claude_fable_5": "上一代適用於複雜助理任務的 Mythos 等級 Claude 模型。",
         "bedrock_claude_haiku_4_5": "上一代 Haiku。快速且低成本，適合文字清理。",
         "bedrock_claude_sonnet_5": "上一代 Sonnet。快速強大，適合助理任務。",
         "bedrock_claude_opus_4_8": "最高智能。適用於複雜的助理任務。",
@@ -3622,7 +3817,13 @@
         "bedrock_claude_opus_5_5": "最高智慧。最適合複雜的助理任務。",
         "vertex_gemini_3_8_flash": "透過 Vertex 提供的最強 Flash 模型",
         "vertex_gemini_3_5_flash_lite": "透過 Vertex 提供的速度最快、成本最低的模型",
-        "vertex_gemini_4_argon": "透過 Vertex 提供的 Google 前沿推理模型"
+        "vertex_gemini_4_argon": "透過 Vertex 提供的 Google 前沿推理模型",
+        "bedrock_claude_fable_5_2": "最強 Mythos 等級 Claude 模型，最適合最艱難的助理任務。",
+        "bedrock_claude_fable_5_1": "適用於複雜助理任務的 Mythos 等級 Claude 旗艦模型。",
+        "vertex_gemini_3_6_flash": "透過 Vertex 提供的快速高能力 Flash 模型",
+        "vertex_gemini_4_carbon": "透過 Vertex 提供的 Google 前沿推理模型",
+        "vertex_gemini_4_neon": "透過 Vertex 提供的複雜程式設計與推理前沿 Gemini 4",
+        "vertex_gemini_4_hydrogen": "透過 Vertex 提供的快速高效程式設計與代理 Gemini 4"
       },
       "local": {
         "qwen_qwen3_5_9b_q4_k_m": "強大的混合模型",
@@ -3669,7 +3870,10 @@
         "mistral_ministral_3_14b_instruct_2512_q4_k_m": "Mistral 的 14B 模型，支援工具呼叫，256K 上下文",
         "mistral_ministral_3_8b_instruct_2512_q4_k_m": "無思考過程的快速模型，適用於清理與工具呼叫",
         "mistral_ministral_3_3b_instruct_2512_q4_k_m": "小巧快速，適合聽寫文字清理",
-        "gemma_gemma_4_12b_it_qat_q4_0": "Google 官方 QAT 建置，最適合 16 GB 裝置"
+        "gemma_gemma_4_12b_it_qat_q4_0": "Google 官方 QAT 建置，最適合 16 GB 裝置",
+        "openwhispr_text_edit_0_8b_v1_q8_0": "OpenWhispr 最快的清理模型，專為聽寫訓練",
+        "openwhispr_text_edit_2b_v1_q4_k_m": "OpenWhispr 均衡的清理模型，專為聽寫訓練",
+        "openwhispr_text_edit_4b_v1_q4_k_m": "OpenWhispr 最準確的清理模型，專為聽寫訓練"
       },
       "diarization": {
         "segmentation": "用於說話者分離的語音邊界偵測",
@@ -4263,7 +4467,6 @@
       "description": "轉錄與結構化摘要",
       "back": "返回",
       "restrictedByOrg": "會議轉錄已被您的組織限制。",
-      "unsupportedSelfHosted": "筆記錄音尚不支援自架端點。請開啟設定，選擇本機或支援串流的服務商。",
       "unsupportedProvider": "筆記錄音無法使用 {{provider}} 進行即時轉錄。請開啟設定，選擇本機或支援串流的服務商。",
       "noProviderSelected": "尚未為筆記錄音選擇服務商。請開啟設定，選擇本機或支援串流的服務商。",
       "signInRequired": "筆記錄音需要登入，請先登入。",
@@ -4293,14 +4496,46 @@
       "externalAttendeesBlocked": "這場會議有組織外部的人員參加。你的組織不允許轉錄這類會議。",
       "externalAttendeesUnverifiable": "OpenWhispr 無法確認所有受邀者的身分。你的組織僅允許轉錄內部會議。",
       "externalAttendeesStopped": "由於受邀者中有組織外部的人員，錄音已停止。你仍可繼續做筆記。",
+      "participantNoticeRequired": "錄音前請告知所有人",
+      "participantNoticeRefused": "您的組織要求在錄音前告知所有人。請重新開始錄音以確認。",
+      "participantNotice": "我正在使用 OpenWhispr 將這場會議轉成逐字稿。",
+      "participantNoticeInstructions": "請朗讀以下通知，或將其傳送至會議聊天室。告知所有人後即開始錄音。",
+      "copyParticipantNotice": "複製通知",
+      "confirmParticipantNotice": "我已告知所有人",
+      "participantNoticeCopied": "已複製通知。請將其貼到會議聊天室並送出，或朗讀通知。告知所有人後即開始錄音。",
+      "participantNoticeCopiedLimited": "已複製通知，但部分應用程式可能無法貼上。如果無法貼上，請朗讀通知。告知所有人後即開始錄音。",
+      "participantNoticeCopyFailed": "無法複製通知。請改為朗讀通知。告知所有人後即開始錄音。",
+      "participantNoticeCopiedLabel": "已複製",
+      "retryParticipantNotice": "重試傳送",
+      "participantNoticePosted": "已在會議聊天室傳送參與者通知",
+      "participantNoticePostedInClient": "已在 {{client}} 聊天室傳送參與者通知",
+      "participantNoticeReasons": {
+        "permissionDenied": "由於未授予輔助使用權限，OpenWhispr 無法自動傳送通知。請在系統設定中授權，或自行告知所有人。",
+        "unsupportedPlatform": "此裝置暫不支援自動傳送聊天室通知。請在錄音前告知所有人。",
+        "unsupportedClient": "此會議應用程式暫不支援自動傳送聊天室通知。請在錄音前告知所有人。",
+        "noActiveMeeting": "找不到進行中的 Zoom 或 Microsoft Teams 會議。如果您正在面對面開會或使用其他應用程式，請在錄音前告知所有人。",
+        "lobbyWaiting": "您似乎仍在會議等候室中。請先加入會議，或加入後告知所有人。",
+        "ambiguousMeeting": "目前開啟了多個進行中的會議視窗，因此 OpenWhispr 未自動傳送通知。",
+        "chatDisabled": "會議聊天室似乎已停用，因此 OpenWhispr 無法傳送通知。",
+        "privateChatOnly": "會議聊天室未設為「所有人」，因此 OpenWhispr 未傳送通知。",
+        "draftPresent": "您在會議聊天室中有未傳送的草稿，因此 OpenWhispr 未覆寫它。",
+        "deliveryUncertain": "OpenWhispr 無法確認通知是否已在聊天室傳送。請先檢查會議聊天室再決定是否重新傳送。",
+        "chatUnavailable": "OpenWhispr 無法自動在會議聊天室傳送通知。"
+      },
       "internalAttendeesQuestion": "這場會議的所有參與者都屬於你的組織嗎？",
       "internalAttendeesConfirm": "是，開始",
+      "internalAttendeesContinue": "是，繼續",
       "recordingDisabledByOrg": "您的組織已停用會議錄音。",
       "stoppedSarvamKeyChanged": "Sarvam API 金鑰已變更，錄製已停止。",
       "recordingInAnotherNote": "另一則筆記正在錄音。請先停止該錄音，再於此處開始錄音。",
       "recordingSwitched": "已停止錄製「{{title}}」，以轉寫此會議。",
       "recordingSwitchedUntitled": "已停止先前的錄製，以轉寫此會議。",
       "noteUnavailable": "此筆記已無法使用，因此未開始錄製。",
+      "meetingLimitReached": "本月的雲端會議轉錄時數已用完。升級即可繼續在雲端轉錄會議。",
+      "meetingHoursUsedUp": {
+        "title": "本月的雲端會議時數已用完",
+        "description": "這場會議已完整轉錄。升級即可繼續在雲端轉錄會議。"
+      },
       "stoppedAccountChanged": "由於您已登出或切換了帳號，錄音已停止。",
       "stoppedPolicyUnresolved": "由於無法檢查您的組織設定，錄音已停止。",
       "stoppedWorkspaceChanged": "由於您切換了工作區，錄音已停止。",
@@ -4547,7 +4782,32 @@
         "incAria": "增加預期發言人數",
         "decAria": "減少預期發言人數"
       },
-      "consentNotice": "錄製他人時請務必徵得同意"
+      "consentNotice": "錄製他人時請務必徵得同意",
+      "rosterTitle": "發言者",
+      "unmappedCount": "{{count}} 位未命名",
+      "turnCount_one": "{{count}} 則發言",
+      "turnCount_other": "{{count}} 則發言",
+      "firstAt": "首次出現於 {{time}}",
+      "confirmSuggestion": "確認 {{name}}",
+      "dismissSuggestion": "略過建議",
+      "scopeAria": "套用發言者標籤範圍",
+      "scopeAllTurns_one": "全部 {{count}} 則發言",
+      "scopeAllTurns_other": "全部 {{count}} 則發言",
+      "scopeThisTurn": "僅此則發言",
+      "mergeWith": "合併至…",
+      "splitTurnAction": "拆分此則發言…",
+      "splitShort": "拆分",
+      "splitPointLabel": "在「{{sentence}}」後拆分",
+      "splitSecondSpeaker": "第二位發言者",
+      "splitAssignSecondTo": "將後半段指派給",
+      "splitOtherSpeaker": "其他…",
+      "splitConfirm": "確認拆分",
+      "waitingForSpeakersBeforeSummary": "正在等待發言者辨識完成後產生摘要…",
+      "generateNow": "立即產生",
+      "summaryOutOfSyncBanner": "發言者名稱已更新",
+      "summaryUpdated": "摘要已使用新的發言者名稱更新",
+      "updateSummaryAction": "更新摘要",
+      "regenerateSummaryAction": "重新產生"
     },
     "overview": {
       "subtitle": {
@@ -4645,7 +4905,53 @@
         "signoffTrigger": "簽名",
         "signoffText": "祝好，Alex · alex@example.com"
       },
-      "addPlaceholder": "新增觸發詞——「我的行事曆連結」「簽名」"
+      "addPlaceholder": "新增觸發詞——「我的行事曆連結」「簽名」",
+      "whenISay": "當我說出",
+      "insertTextLabel": "插入文字",
+      "slashHint": "輸入 / 插入變數",
+      "previewLabel": "即時預覽",
+      "variablesCount_other": "{{count}} 個變數",
+      "variables": {
+        "buttonLabel": "變數",
+        "insertButton": "插入變數",
+        "searchPlaceholder": "搜尋變數…",
+        "noResults": "找不到符合的變數",
+        "emptyClipboard": "剪貼簿是空的",
+        "signInToFill": "登入後自動填入",
+        "categories": {
+          "context": "情境",
+          "datetime": "日期與時間",
+          "profile": "個人檔案"
+        },
+        "items": {
+          "clipboard": "剪貼簿",
+          "date": "今天日期",
+          "date_iso": "ISO 日期",
+          "date_long": "完整日期",
+          "time": "目前時間",
+          "datetime": "日期與時間",
+          "weekday": "星期幾",
+          "timezone": "時區",
+          "name": "你的姓名",
+          "first_name": "名字",
+          "email": "你的電子郵件"
+        }
+      },
+      "presets": {
+        "label": "試試預設",
+        "signoffLabel": "郵件結尾",
+        "signoffTrigger": "郵件結尾",
+        "signoffGreeting": "祝好，",
+        "referralLabel": "推薦連結",
+        "referralTrigger": "分享 OpenWhispr",
+        "referralReplacement": "試試 OpenWhispr — 透過我的連結可免費獲得一個月：{{link}}",
+        "quickLinkLabel": "快速連結",
+        "quickLinkTrigger": "分享連結",
+        "quickLinkPrefix": "看看這個："
+      },
+      "search": "搜尋片段",
+      "searchPlaceholder": "搜尋片段…",
+      "variablesCount_one": "{{count}} 個變數"
     },
     "emptyTitle": "將詞語加入字典",
     "emptyDescription": "新增希望{{agentName}}始終辨識正確的詞：名字、工具、縮寫。",
@@ -4971,7 +5277,7 @@
     "settings": "設定",
     "getHelp": "說明",
     "limitReached": "已達本週雲端上限",
-    "limitReachedDescription": "升級至 Pro 或使用自己的 API Key 即可無限使用。",
+    "limitReachedDescription": "升級至 Pro 即可無限使用。",
     "viewPlans": "查看方案",
     "upgradeTitle": "升級至 Pro",
     "upgradeDescription": "無限量、更準確、更快速的轉錄。",
@@ -5095,6 +5401,7 @@
         "localOnlyDescription": "請寫信到 support@openwhispr.com。應用程式版本與作業系統會自動填入草稿。",
         "unverifiedDescription": "驗證電子郵件後可直接在這裡傳送,也可以寫信到 support@openwhispr.com。應用程式版本與作業系統會自動填入草稿。",
         "send": "寫信給支援團隊",
+        "copyAddress": "複製地址",
         "signIn": "登入"
       }
     },
@@ -5208,7 +5515,7 @@
   },
   "dictationAgent": {
     "enabled": "啟用語音助理",
-    "enabledDescription": "向你的助理口述指令。選取的文字會傳送到所設定的模型並就地編輯。說出 \"{{agentName}}\" 即可啟用。",
+    "enabledDescription": "使用語音助理快捷鍵執行指令、提問或就地編輯選取的文字。",
     "screenContext": {
       "title": "螢幕內容",
       "description": "在語音助理指令中附上目前螢幕的截圖。",
@@ -5223,7 +5530,7 @@
     },
     "prompt": {
       "title": "助理提示詞",
-      "description": "偵測到喚醒詞時使用的系統提示詞。若未設定則使用內建預設值。"
+      "description": "用於語音助理內嵌編輯的系統提示詞。留空時會回復為內建預設值。"
     }
   },
   "agentMode": {
@@ -5331,7 +5638,32 @@
       "salesforce_update_fieldsName": "Salesforce欄位更新",
       "salesforce_update_fieldsStatus": "正在準備Salesforce欄位更新…",
       "salesforce_present_briefingName": "簡報結論",
-      "salesforce_present_briefingStatus": "正在選擇簡報依據…"
+      "salesforce_present_briefingStatus": "正在選擇簡報依據…",
+      "list_notesName": "列出筆記",
+      "list_notesStatus": "正在列出筆記...",
+      "delete_noteName": "刪除筆記",
+      "delete_noteStatus": "正在刪除筆記...",
+      "list_foldersStatus": "正在讀取資料夾...",
+      "create_folderName": "建立資料夾",
+      "create_folderStatus": "正在建立資料夾...",
+      "update_folderName": "更新資料夾",
+      "update_folderStatus": "正在更新資料夾...",
+      "delete_folderName": "刪除資料夾",
+      "delete_folderStatus": "正在刪除資料夾...",
+      "list_dictionaryName": "查看詞典",
+      "list_dictionaryStatus": "正在讀取詞典...",
+      "list_snippetsName": "列出片段",
+      "list_snippetsStatus": "正在讀取片段...",
+      "list_skillsName": "列出技能",
+      "list_skillsStatus": "正在讀取技能清單…",
+      "inspect_skillName": "檢視技能檔案",
+      "inspect_skillStatus": "正在讀取技能檔案…",
+      "toggle_skillName": "切換技能狀態",
+      "toggle_skillStatus": "正在更新技能…",
+      "delete_skillName": "刪除技能",
+      "delete_skillStatus": "正在刪除技能…",
+      "manageFolderName": "管理資料夾",
+      "manageFolderStatus": "正在更新資料夾"
     },
     "turn": {
       "reasoning": "推理過程",
@@ -5440,6 +5772,51 @@
       "folderCreated": "已建立資料夾「{{folder}}」。",
       "failed": "無法儲存筆記。",
       "notSaved": "未儲存任何內容。"
+    },
+    "confirmation": {
+      "deleteRequiresChat": "刪除操作需要在進行中的對話裡由使用者確認",
+      "actionRequiresChat": "此操作需要在進行中的對話裡確認",
+      "deletionCancelled": "已取消刪除",
+      "actionCancelled": "已取消操作",
+      "untitledNote": "未命名筆記 #{{id}}",
+      "titlesAndMore": "{{titles}} 等另外 {{more}} 則",
+      "deleteNoteSinglePrompt": "永久刪除「{{title}}」？",
+      "deleteNoteSingleSharedPrompt": "永久刪除「{{title}}」（共用／Teamspace — 其他成員也將失去存取權限）？",
+      "deleteNoteSingleConfirm": "刪除筆記",
+      "deleteNotesBatchPrompt_one": "永久刪除 {{count}} 則筆記（{{titles}}）？",
+      "deleteNotesBatchPrompt_other": "永久刪除 {{count}} 則筆記（{{titles}}）？",
+      "deleteNotesBatchAllSharedPrompt_one": "永久刪除 {{count}} 則筆記（{{titles}}）（共用／Teamspace — 其他成員也將失去存取權限）？",
+      "deleteNotesBatchAllSharedPrompt_other": "永久刪除 {{count}} 則筆記（{{titles}}）（共用／Teamspace — 其他成員也將失去存取權限）？",
+      "deleteNotesBatchSomeSharedPrompt_one": "永久刪除 {{count}} 則筆記（{{titles}}）（其中 {{sharedCount}} 則為共用／Teamspace）？",
+      "deleteNotesBatchSomeSharedPrompt_other": "永久刪除 {{count}} 則筆記（{{titles}}）（其中 {{sharedCount}} 則為共用／Teamspace）？",
+      "deleteNotesBatchConfirm_one": "刪除 {{count}} 則筆記",
+      "deleteNotesBatchConfirm_other": "刪除 {{count}} 則筆記",
+      "deleteSkillPrompt": "永久刪除技能「{{displayName}}」（{{name}}）及其所有檔案？",
+      "deleteSkillConfirm": "刪除「{{displayName}}」",
+      "createFolderTeamspacePrompt": "在 Teamspace「{{space}}」中建立資料夾「{{folder}}」（團隊成員皆可看見）？",
+      "createFolderConfirm": "建立資料夾",
+      "folderChangeRename": "重新命名為「{{name}}」",
+      "folderChangeNest": "移至「{{parent}}」下",
+      "folderChangeUnparent": "移至最上層",
+      "folderChangeMoveSpace": "移至「{{space}}」",
+      "updateFolderTeamspacePrompt": "更新資料夾「{{folder}}」（{{changes}}）？Teamspace 成員將會看到此變更。",
+      "updateFolderConfirm": "更新資料夾",
+      "folderTargetSimple": "資料夾「{{folder}}」",
+      "folderTargetTeam": "Teamspace「{{space}}」中的資料夾「{{folder}}」",
+      "folderTargetSubfolders_one": "資料夾「{{folder}}」與 {{count}} 個子資料夾",
+      "folderTargetSubfolders_other": "資料夾「{{folder}}」與 {{count}} 個子資料夾",
+      "folderTargetSubfoldersTeam_one": "Teamspace「{{space}}」中的資料夾「{{folder}}」與 {{count}} 個子資料夾",
+      "folderTargetSubfoldersTeam_other": "Teamspace「{{space}}」中的資料夾「{{folder}}」與 {{count}} 個子資料夾",
+      "deleteFolderEmptyPrompt": "刪除{{target}}（空）？",
+      "deleteFolderAndNotesPrompt_one": "刪除{{target}}並永久刪除其中的 {{count}} 則筆記？",
+      "deleteFolderAndNotesPrompt_other": "刪除{{target}}並永久刪除其中的 {{count}} 則筆記？",
+      "deleteFolderMoveNotesPrompt_one": "刪除{{target}}（先將其中的 {{count}} 則筆記移至「{{destination}}」）？",
+      "deleteFolderMoveNotesPrompt_other": "刪除{{target}}（先將其中的 {{count}} 則筆記移至「{{destination}}」）？",
+      "deleteFolderUnfileNotesPrompt_one": "刪除{{target}}（將其中的 {{count}} 則筆記保留在根目錄未歸檔狀態）？",
+      "deleteFolderUnfileNotesPrompt_other": "刪除{{target}}（將其中的 {{count}} 則筆記保留在根目錄未歸檔狀態）？",
+      "deleteFolderConfirm": "刪除資料夾",
+      "deleteFolderWithNotesConfirm_one": "刪除資料夾與 {{count}} 則筆記",
+      "deleteFolderWithNotesConfirm_other": "刪除資料夾與 {{count}} 則筆記"
     }
   },
   "agentWindow": {
@@ -5584,6 +5961,51 @@
         "label": "雲端",
         "description": "使用 API 金鑰在多台裝置間同步。",
         "proRequired": "升級到付費方案以在雲端模式下使用 CLI。"
+      },
+      "pathStatus": {
+        "found": "已在 PATH 中",
+        "notFound": "未在 PATH 中",
+        "refresh": "重新整理 CLI 與技能狀態"
+      },
+      "nodeRequirement": "需要 Node.js 20 或更新版本。如果安裝後找不到 openwhispr，請將 npm 全域 bin 目錄加入 PATH。",
+      "agentSkill": {
+        "label": "Agent 技能",
+        "skillToggleLabel": "選擇要安裝的技能",
+        "skills": {
+          "cli": "CLI 技能",
+          "api": "API 技能"
+        },
+        "cliDescription": "安裝 OpenWhispr CLI 技能，讓程式碼代理知道如何在本機或雲端讀取與管理你的筆記。",
+        "apiDescription": "為直接呼叫 HTTP REST API 或遠端 MCP 伺服器的代理安裝 OpenWhispr API 技能。",
+        "status": {
+          "installed": "已安裝",
+          "updateAvailable": "有可用更新",
+          "notInstalled": "未安裝",
+          "symlink": "透過符號連結管理",
+          "invalid": "不支援的路徑"
+        },
+        "install": "安裝",
+        "update": "更新",
+        "remove": "移除",
+        "installAria": "為 {{agent}} 安裝技能",
+        "updateAria": "為 {{agent}} 更新技能",
+        "removeAria": "從 {{agent}} 移除技能",
+        "loadError": "無法檢查代理技能狀態。",
+        "retry": "重試",
+        "installedToast": "已為 {{agent}} 安裝技能",
+        "updatedToast": "已為 {{agent}} 更新技能",
+        "removedToast": "已從 {{agent}} 移除技能",
+        "overwriteTitle": "取代 {{agent}} 的現有技能？",
+        "overwriteDescription": "在 {{path}} 中找到與內建版本不同的現有 SKILL.md。要取代嗎？",
+        "overwriteConfirm": "取代",
+        "errors": {
+          "permission": "無法寫入代理技能資料夾（權限不足）。",
+          "noSpace": "磁碟空間不足，無法安裝技能。",
+          "symlink": "已拒絕修改符號連結指向的技能檔案或資料夾。",
+          "invalidTarget": "該路徑存在非檔案項目，無法修改技能。",
+          "unavailable": "此建置版本未包含內建技能檔案。",
+          "unknown": "無法完成代理技能變更，請重試。"
+        }
       }
     },
     "plan": {
@@ -6756,7 +7178,8 @@
       "workspaces": "工作區",
       "add": "新增工作區",
       "invitePeople": "邀請成員",
-      "unavailable": "工作區暫時無法使用。"
+      "unavailable": "工作區暫時無法使用。",
+      "join": "加入工作區"
     },
     "create": {
       "title": "建立工作區",
@@ -6765,7 +7188,10 @@
       "namePlaceholder": "Acme Corp",
       "submit": "建立工作區",
       "submitting": "建立中…",
-      "errorTitle": "無法建立工作區"
+      "errorTitle": "無法建立工作區",
+      "discoverableLabel": "允許任何使用 {{domain}} 電子郵件的人探索此工作區",
+      "discoverableHint": "同事可以申請加入，每筆申請都須由管理員核准。",
+      "discoverableRefused": "工作區已以私密方式建立。網域探索僅適用於已驗證的公司電子郵件網域。"
     },
     "created": {
       "title": "工作區已建立",
@@ -6847,13 +7273,16 @@
         "requestFailed": "無法邀請 {{email}}。請檢查你的網路連線後再試。",
         "refused": "無法邀請 {{email}}：{{reason}}"
       },
-      "sending": "正在邀請…"
+      "sending": "正在邀請…",
+      "memberCost": "接受邀請後帳單將增加 {{members}} · 預計按比例收取 {{amount}}。",
+      "memberCostUnpriced": "接受邀請後帳單將增加 {{members}}。"
     },
     "join": {
       "title": "加入你的團隊",
-      "domainTitle": "你的團隊已在 OpenWhispr",
-      "description": "這些工作區中有與你相同電子郵件網域的成員。",
+      "domainTitle": "{{domain}} 的工作區",
+      "description": "管理員已將這些工作區設為對 {{domain}} 可見。申請加入後，管理員會審核你的請求。",
       "invitedDescription": "有人邀請你加入一個工作區。",
+      "mixedDescription": "有人邀請你加入一個工作區。管理員也將其他工作區設為對 {{domain}} 可見：申請加入後，管理員會審核你的請求。",
       "invitedBy": "{{inviter}} 邀請你擔任{{role}}",
       "memberCount_one": "{{count}} 位成員",
       "memberCount_other": "{{count}} 位成員",
@@ -6866,7 +7295,8 @@
       "notNow": "暫不",
       "successTitle": "已加入",
       "successDescription": "你現在是 {{workspace}} 的成員。",
-      "errorTitle": "無法加入"
+      "errorTitle": "無法加入",
+      "descriptionFallback": "管理員已將這些工作區設為對你的電子郵件網域可見。申請加入後，管理員會審核你的請求。"
     },
     "accept": {
       "title": "加入工作區",
@@ -7131,7 +7561,8 @@
     "details": {
       "provider": "服務商",
       "requestId": "請求 ID"
-    }
+    },
+    "modelUnavailable": "目前帳號無法使用 {{provider}} 的「{{model}}」，可能需要進階模型權限。"
   },
   "toneStyle": {
     "title": "語氣與風格",

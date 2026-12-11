@@ -71,10 +71,10 @@ const FAMILIES: Array<ModelFamilyConstraints & { match: RegExp }> = [
   },
   {
     family: "gemini-no-minimal",
-    match: /gemini-(3\.8-flash|4-argon|3\.1-pro)/,
-    // These Gemini models take low|medium|high only and reject "minimal", so low
-    // is the floor (ai.google.dev/gemini-api/docs/generate-content/thinking for
-    // 3.8 Flash and 4 Argon; 3.1 Pro already uses low in the native provider).
+    match: /gemini-(3\.8-flash|4-|3\.1-pro)/,
+    // These Gemini models reject "minimal", so low is the floor
+    // (ai.google.dev/gemini-api/docs/generate-content/thinking for 3.8 Flash and
+    // Gemini 4; 3.1 Pro already uses low in the native provider).
     reasoningEffort: { suppressValue: "low" },
   },
   {

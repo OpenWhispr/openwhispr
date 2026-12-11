@@ -20,6 +20,8 @@ const RENDERER_STREAMING_PROVIDERS = [
   "deepgram",
   "assemblyai",
   "openai-realtime",
+  "hosted-stt",
+  "elevenlabs-realtime",
   "gemini",
   "sarvam",
   "corti",
@@ -28,7 +30,11 @@ const RENDERER_STREAMING_PROVIDERS = [
 
 // Providers that share the dictation-realtime-* IPC channels and therefore
 // need a fetchRealtimeToken entry under exactly their renderer name.
-const SHARED_CHANNEL_PROVIDERS = ["openai-realtime", "tinfoil-realtime"];
+const SHARED_CHANNEL_PROVIDERS = [
+  "openai-realtime",
+  "elevenlabs-realtime",
+  "tinfoil-realtime",
+];
 
 const SETTINGS_DEFAULTS = {
   cloudTranscriptionProvider: "openai",
@@ -90,11 +96,85 @@ const RESOLUTION_MATRIX = [
     "gemini",
   ],
   [
+    "gemini-transcribe-live-1 routes to gemini in managed mode",
+    {
+      settings: settingsWith({
+        cloudTranscriptionProvider: "gemini",
+        cloudTranscriptionModel: "gemini-transcribe-live-1",
+      }),
+    },
+    "gemini",
+  ],
+  [
+    "gemini-transcribe-live-1 routes to gemini in BYOK mode",
+    {
+      settings: settingsWith({
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "gemini",
+        cloudTranscriptionModel: "gemini-transcribe-live-1",
+      }),
+    },
+    "gemini",
+  ],
+  [
     "gemini's batch model keeps the dictation default (HTTP, not streaming)",
     {
       settings: settingsWith({
         cloudTranscriptionProvider: "gemini",
         cloudTranscriptionModel: "gemini-3.5-transcribe",
+      }),
+    },
+    "openai-realtime",
+  ],
+  [
+    "gemini-transcribe-1 batch model stays off gemini streaming in managed mode",
+    {
+      settings: settingsWith({
+        cloudTranscriptionProvider: "gemini",
+        cloudTranscriptionModel: "gemini-transcribe-1",
+      }),
+    },
+    "openai-realtime",
+  ],
+  [
+    "gemini-transcribe-1 batch model stays off gemini streaming in BYOK mode",
+    {
+      settings: settingsWith({
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "gemini",
+        cloudTranscriptionModel: "gemini-transcribe-1",
+      }),
+    },
+    "openai-realtime",
+  ],
+  [
+    "elevenlabs Scribe v3 Live in BYOK mode streams over elevenlabs-realtime",
+    {
+      settings: settingsWith({
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "elevenlabs",
+        cloudTranscriptionModel: "scribe_v3_live",
+      }),
+    },
+    "elevenlabs-realtime",
+  ],
+  [
+    "elevenlabs batch Scribe v3 stays off elevenlabs-realtime",
+    {
+      settings: settingsWith({
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "elevenlabs",
+        cloudTranscriptionModel: "scribe_v3",
+      }),
+    },
+    "openai-realtime",
+  ],
+  [
+    "elevenlabs Scribe v3 Live on OpenWhispr Cloud stays on the managed path",
+    {
+      settings: settingsWith({
+        cloudTranscriptionProvider: "elevenlabs",
+        cloudTranscriptionModel: "scribe_v3_live",
       }),
     },
     "openai-realtime",
@@ -154,6 +234,14 @@ const RESOLUTION_MATRIX = [
       sttConfig: { streamingProvider: "assemblyai" },
     },
     "assemblyai",
+  ],
+  [
+    "managed gemini rollout overrides stale OpenAI realtime model",
+    {
+      settings: settingsWith({ cloudTranscriptionModel: "gpt-4o-mini-transcribe" }),
+      sttConfig: { dictation: { mode: "streaming" }, streamingProvider: "gemini" },
+    },
+    "gemini",
   ],
 ];
 
@@ -233,13 +321,19 @@ const METERING_MATRIX = [
     false,
   ],
   [
-    "managed orukeet",
-    { sttConfig: { dictation: { mode: "streaming" }, streamingProvider: "orukeet" } },
-    "orukeet",
+    "managed hosted-stt",
+    { sttConfig: { dictation: { mode: "streaming" }, streamingProvider: "hosted-stt" } },
+    "hosted-stt",
     true,
   ],
   [
-    "self-hosted orukeet",
+    "managed gemini rollout",
+    { sttConfig: { dictation: { mode: "streaming" }, streamingProvider: "gemini" } },
+    "gemini",
+    true,
+  ],
+  [
+    "self-hosted hosted-stt",
     {
       settings: settingsWith({
         cloudTranscriptionMode: "byok",
@@ -248,7 +342,7 @@ const METERING_MATRIX = [
         cloudTranscriptionBaseUrl: "http://localhost:9000",
       }),
     },
-    "orukeet",
+    "hosted-stt",
     false,
   ],
 ];
@@ -391,8 +485,9 @@ test("closure: every personal meeting provider has a token entry", async () => {
   const { REALTIME_TOKEN_PROVIDERS } = await loadTokens();
   const { ALLOWED_MEETING_PROVIDERS } = await loadMeeting();
   for (const provider of ALLOWED_MEETING_PROVIDERS) {
-    // Enterprise uses the profile's socket factory, covered by enterpriseAudioTransport.test.js.
-    if (provider === "local" || provider === "enterprise-realtime") continue;
+    // Local, self-hosted HTTP batch, and enterprise profiles open no token-minted socket.
+    if (provider === "local" || provider === "self-hosted" || provider === "enterprise-realtime")
+      continue;
     assert.equal(
       typeof REALTIME_TOKEN_PROVIDERS[provider],
       "function",
@@ -401,7 +496,7 @@ test("closure: every personal meeting provider has a token entry", async () => {
   }
 });
 
-test("Orukeet options mark only a configured Self-Hosted route for custom headers", async () => {
+test("Hosted STT options mark only a configured Self-Hosted route for custom headers", async () => {
   const { buildStreamingSessionOptions } = await loadRouting();
   const settings = {
     cloudTranscriptionMode: "byok",
@@ -411,7 +506,7 @@ test("Orukeet options mark only a configured Self-Hosted route for custom header
   };
   for (const transcriptionMode of ["providers", "self-hosted"]) {
     const options = buildStreamingSessionOptions({
-      providerName: "orukeet",
+      providerName: "hosted-stt",
       settings: { ...settings, transcriptionMode },
       language: "auto",
     });
@@ -422,7 +517,7 @@ test("Orukeet options mark only a configured Self-Hosted route for custom header
     );
   }
   const options = buildStreamingSessionOptions({
-    providerName: "orukeet",
+    providerName: "hosted-stt",
     settings: {
       ...settings,
       transcriptionMode: "self-hosted",
@@ -454,4 +549,24 @@ test("options: sarvam resolves a model left by another provider before connectin
   const v3 = build("saaras:v3");
   assert.equal(v3.model, "saaras:v3");
   assert.equal(v3.keyterms, undefined);
+});
+
+test("options: managed gemini forwards pipelineOptions while BYOK gemini omits them", async () => {
+  const { buildStreamingSessionOptions } = await loadRouting();
+  const pipelineOptions = { language: "en", customDictionary: ["OpenWhispr"] };
+  const managed = buildStreamingSessionOptions({
+    providerName: "gemini",
+    settings: settingsWith({ cloudTranscriptionMode: "openwhispr" }),
+    language: "en",
+    pipelineOptions,
+  });
+  assert.deepEqual(managed.pipelineOptions, pipelineOptions);
+
+  const byok = buildStreamingSessionOptions({
+    providerName: "gemini",
+    settings: settingsWith({ cloudTranscriptionMode: "byok" }),
+    language: "en",
+    pipelineOptions,
+  });
+  assert.equal(byok.pipelineOptions, undefined);
 });

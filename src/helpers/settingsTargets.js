@@ -5,13 +5,20 @@ export const SETTINGS_TARGETS = Object.freeze(
   /** @type {const} */ ([
     "llms",
     "speechToText",
+    "hotkeys",
     "privacyData",
+    "dictionary",
+    "snippets",
     "integrations.connectors",
     "integrations.calendars",
+    "integrations.skills",
   ])
 );
 
 export const isSettingsTarget = (value) => SETTINGS_TARGETS.includes(value);
+
+// The weekly Cloud limit dialog, which the dictation panel's Upgrade opens in the control panel.
+export const UPGRADE_PROMPT_TARGET = "upgradePrompt";
 
 export const PLANS_BILLING_TARGET = "plansBilling";
 export const PLANS_BILLING_WORKSPACE_PREFIX = "plansBilling:workspace:";

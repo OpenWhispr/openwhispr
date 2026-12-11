@@ -1,6 +1,7 @@
 import { AppState } from 'react-native';
 import { API_ENDPOINTS } from '@/config/constants';
 import { requiresRealAccount } from '@/lib/accountAccess';
+import { cloudAccessFor, workflowSelection, workflowSwitchedOff } from '@/lib/aiWorkflows';
 import { getClientVersionHeader } from '@/lib/apiClient';
 import { buildDictationHintTiers, buildLlmDictionary } from '@/lib/dictationHints';
 import { snapshotTranscriptionJob } from '@/lib/inferenceRouting';
@@ -9,7 +10,10 @@ import {
   refreshKeyboardLocalEngine,
   subscribeKeyboardLocalEngine,
 } from '@/lib/keyboardLocalEngine';
-import { keyboardDirectDictationEnabled } from '@/lib/keyboardDirectSetting';
+import {
+  keyboardDirectDictationEnabled,
+  keyboardDirectPauseAudioEnabled,
+} from '@/lib/keyboardDirectSetting';
 import { isToneApplicable } from '@/lib/keyboardTone';
 import { isTranslationApplicable } from '@/lib/keyboardTranslation';
 import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
@@ -49,9 +53,33 @@ function overWordLimit(): boolean {
   return usage.limit > 0 && usage.wordsRemaining <= 0;
 }
 
+// The voice assistant's route as the app would run it: the keyboard can only send it to
+// OpenWhispr Cloud, which takes the assistant from a signed-in account only.
+function assistantInputs(
+  config: ReturnType<typeof useConfigStore.getState>['config'],
+  user: ReturnType<typeof useAuthStore.getState>['user'],
+  activeMode: ReturnType<typeof useProcessingModeStore.getState>['activeMode'],
+): KeyboardDirectInputs['assistant'] {
+  const cloudAccess = cloudAccessFor(user);
+  const onCloud =
+    !!config &&
+    !workflowSwitchedOff(config, 'agent') &&
+    cloudAccess === 'account' &&
+    workflowSelection(config, 'agent', activeMode, cloudAccess).mode === 'openwhispr';
+  // As AgentComposerService: no snippet triggers, and a language only when exactly one is set.
+  const words = onCloud ? buildLlmDictionary(false) : { personal: [], shared: [] };
+  const languages = config?.languages;
+  return {
+    onCloud,
+    dictionary: { personal: words.personal, shared: words.shared },
+    language: languages?.length === 1 ? languages[0] : null,
+  };
+}
+
 export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
   const config = useConfigStore.getState().config;
   const { user, sessionCookie } = useAuthStore.getState();
+  const { activeMode } = useProcessingModeStore.getState();
   const cleanupEnabled = config?.cleanupEnabled ?? true;
   const snippetState = useSnippetsStore.getState();
   const llm = buildLlmDictionary(INCLUDE_SNIPPET_TRIGGERS);
@@ -60,6 +88,7 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
   const guest = requiresRealAccount(user);
   return {
     settingEnabled: keyboardDirectDictationEnabled(config),
+    pauseOtherAudio: keyboardDirectPauseAudioEnabled(config),
     userId: guest ? null : (user?.id ?? null),
     hasSessionCookie: Boolean(sessionCookie?.trim()),
     route,
@@ -72,7 +101,7 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     apiBaseUrl: API_ENDPOINTS.OPENWHISPR_API,
     appVersion: getClientVersionHeader()['x-openwhispr-version'] ?? null,
     language,
-    toneApplies: isToneApplicable(useProcessingModeStore.getState().activeMode, cleanupEnabled),
+    toneApplies: isToneApplicable(activeMode, cleanupEnabled),
     dictionary: {
       personal: llm.personal,
       shared: llm.shared,
@@ -89,6 +118,7 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
       cleanupUnavailable: route?.cleanupUnavailable ?? false,
       guest,
     }),
+    assistant: assistantInputs(config, user, activeMode),
   };
 }
 

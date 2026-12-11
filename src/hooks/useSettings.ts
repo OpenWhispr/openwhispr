@@ -4,8 +4,14 @@ import {
   useSettingsStore,
   initializeSettings,
   selectLocalServerPrefs,
+  selectDictationSpeechPrefs,
 } from "../stores/settingsStore";
 import logger from "../utils/logger";
+import { subscribeAgentNameChanges } from "../utils/agentName";
+import { appendCleanupSuffixes, getCleanupSystemPrompt } from "../config/prompts";
+import { getCleanupPromptProfile } from "../config/cleanupPromptProfiles";
+import { getCleanupLanguageContext } from "../utils/chineseScript";
+import { getLlmDictionaryWords, type Snippet } from "../utils/snippets";
 import { useLocalStorage } from "./useLocalStorage";
 import type {
   ChineseScriptPreference,
@@ -13,7 +19,6 @@ import type {
   InferenceMode,
   SelfHostedType,
 } from "../types/electron";
-import type { Snippet } from "../utils/snippets";
 import type { SharedHintWords } from "../utils/sharedDictionaryHints";
 import {
   effectiveAudioRetentionDays,
@@ -106,7 +111,9 @@ export interface ApiKeySettings {
   tinfoilApiKey: string;
   deepgramApiKey: string;
   assemblyaiApiKey: string;
+  zoomScribeApiKey: string;
   elevenlabsApiKey: string;
+  cohereApiKey: string;
   customTranscriptionApiKey: string;
   cleanupCustomApiKey: string;
 }
@@ -151,7 +158,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
   );
 
   // One-time initialization: sync API keys, dictation key, activation mode,
-  // UI language, and dictionary from the main process / SQLite.
+  // and dictionary from the main process / SQLite.
   useEffect(() => {
     initializeSettings().catch((err) => {
       logger.warn(
@@ -161,6 +168,8 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
       );
     });
   }, []);
+
+  useEffect(subscribeAgentNameChanges, []);
 
   // Refresh the in-memory store from main-process broadcasts (auto-learn, sync
   // pulls) without re-triggering a sync — that would loop, since pulls emit the
@@ -223,24 +232,65 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
 
   // Sync startup pre-warming preferences to main process. Every window sends
   // policy-effective local models for all scopes before main decides to stop the shared server.
-  const useLocalWhisper = useSettingsStore((settings) => settings.useLocalWhisper);
-  const localTranscriptionProvider = useSettingsStore(
-    (settings) => settings.localTranscriptionProvider
-  );
-  const whisperModel = useSettingsStore((settings) => settings.whisperModel);
-  const parakeetModel = useSettingsStore((settings) => settings.parakeetModel);
-  const cohereModel = useSettingsStore((settings) => settings.cohereModel);
   const preferredLanguage = useSettingsStore((settings) => settings.preferredLanguage);
   const keepLocalModelLoaded = useSettingsStore((settings) => settings.keepLocalModelLoaded);
   const policySnapshot = usePolicySnapshot();
+  const dictationSpeechPrefs = useSettingsStore(
+    useShallow((state) => selectDictationSpeechPrefs(state, policySnapshot))
+  );
   const localServerPrefs = useSettingsStore(
     useShallow((state) => selectLocalServerPrefs(state, policySnapshot))
   );
   // Also observe managed route changes, which change these prefs without a settings
   // write, so assigning or removing a managed provider updates the main process.
   useEnterpriseIdentityStore(
-    useShallow(() => selectLocalServerPrefs(useSettingsStore.getState(), policySnapshot))
+    useShallow(() => ({
+      ...selectLocalServerPrefs(useSettingsStore.getState(), policySnapshot),
+      ...selectDictationSpeechPrefs(useSettingsStore.getState(), policySnapshot),
+    }))
   );
+  const localCleanupPrompt = useSettingsStore((state) => {
+    if (
+      !localServerPrefs.useCleanupModel ||
+      localServerPrefs.cleanupMode !== "local" ||
+      !localServerPrefs.cleanupModel
+    ) {
+      return undefined;
+    }
+    const sourceLanguage =
+      state.useDictationTranslation && state.translationTargetLanguage?.trim()
+        ? state.translationSourceLanguage
+        : state.preferredLanguage;
+    const { language, cleanupScript } = getCleanupLanguageContext(
+      sourceLanguage,
+      state.chineseScriptPreference
+    );
+    const dictionaryWords = getLlmDictionaryWords(state, { includeTriggers: true });
+    const uiLanguage = state.uiLanguage || "en";
+    const profile = getCleanupPromptProfile(localServerPrefs.cleanupModel, {
+      inferenceScope: "dictationCleanup",
+      hasCustomCleanupPrompt: !!state.customPrompts.cleanup,
+    });
+    if (profile) {
+      return profile.appendsCleanupSuffixes
+        ? appendCleanupSuffixes(profile.systemPrompt, {
+            customDictionary: dictionaryWords,
+            language,
+            uiLanguage,
+            toneStyle: null,
+            cleanupScript,
+          })
+        : profile.systemPrompt;
+    }
+    return getCleanupSystemPrompt(
+      state.agentName,
+      dictionaryWords,
+      language,
+      uiLanguage,
+      null,
+      cleanupScript
+    );
+  });
   const policySettled = isPolicySettled(policySnapshot);
   // A sign-out before the policy fetch starts leaves the policy idle, so only
   // the cleared account scope says this window's deferred sync can now apply.
@@ -256,19 +306,12 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
   useEffect(() => {
     if (typeof window === "undefined" || !window.electronAPI?.syncStartupPreferences) return;
 
-    const model =
-      localTranscriptionProvider === "nvidia"
-        ? parakeetModel
-        : localTranscriptionProvider === "cohere"
-          ? cohereModel
-          : whisperModel;
     window.electronAPI
       .syncStartupPreferences({
-        useLocalWhisper,
-        localTranscriptionProvider,
-        model: model || undefined,
+        ...dictationSpeechPrefs,
         language: preferredLanguage || undefined,
         ...localServerPrefs,
+        localCleanupPrompt,
         keepLocalModelLoaded,
         policySettled,
       })
@@ -280,13 +323,10 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
         )
       );
   }, [
-    useLocalWhisper,
-    localTranscriptionProvider,
-    whisperModel,
-    parakeetModel,
-    cohereModel,
+    dictationSpeechPrefs,
     preferredLanguage,
     localServerPrefs,
+    localCleanupPrompt,
     keepLocalModelLoaded,
     policySettled,
     signOuts,
@@ -312,13 +352,3 @@ export function useAutoLearnCorrections(): AutoLearnCorrectionsValue {
   if (!value) throw new Error("useAutoLearnCorrections must be used within SettingsProvider");
   return value;
 }
-
-// Temporary compatibility hook for SettingsPage while section extraction lands in a follow-up PR.
-// Subscribes in the caller rather than SettingsProvider so unrelated views do not re-render.
-export function useSettings() {
-  const autoLearn = useAutoLearnCorrections();
-  const store = useSettingsStore();
-  return { ...store, ...autoLearn };
-}
-
-export type SettingsValue = ReturnType<typeof useSettings>;

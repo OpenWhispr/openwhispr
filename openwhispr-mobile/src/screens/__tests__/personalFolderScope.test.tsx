@@ -79,7 +79,7 @@ jest.mock('@react-native-menu/menu', () =>
 );
 jest.mock('@/components/notes/SyncStatusLabel', () => ({ SyncStatusLabel: () => null }));
 jest.mock('@/hooks/useCalendarConnectCard', () => ({
-  useCalendarConnectCard: () => ({ visible: false, dismiss: jest.fn() }),
+  useCalendarConnectCard: () => ({ visible: false }),
 }));
 jest.mock('@/hooks/useTodaysMeetings', () => ({
   useTodaysMeetings: () => ({ connected: false, meetings: [], now: new Date() }),

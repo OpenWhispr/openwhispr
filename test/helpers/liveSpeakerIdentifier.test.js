@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
 const { downsample24kTo16k, pcm16ToFloat32 } = require("../../src/utils/audioUtils");
+const { bufferToFloat32 } = require("../../src/helpers/speakerEmbeddings");
 
 const identifierModulePath = require.resolve("../../src/helpers/liveSpeakerIdentifier");
 const originalLoad = Module._load;
@@ -40,6 +41,7 @@ function loadIdentifier(options = {}) {
         MAX_EMBEDDING_SECONDS: 8,
         isAvailable: () => true,
         cosineSimilarity,
+        bufferToFloat32,
         extractEmbeddingFromSamples: options.extractEmbeddingFromSamples || (async () => null),
       };
     }
@@ -370,7 +372,7 @@ test("the VAD session caps ORT to a single sequential thread", async (t) => {
 // force must bypass only the interval gate, never the minimum-samples check.
 const LIVE_ID_MIN_SAMPLES = Math.round(16000 * 1.6);
 const LIVE_ID_INTERVAL_SAMPLES = 16000;
-const MAX_EMBEDDING_SAMPLES = 16000 * 8; // MAX_EMBEDDING_SECONDS stubbed to 8
+const LIVE_ID_WINDOW_SAMPLES = 16000 * 3;
 
 function loadIdentifierCapturingEmbeddings() {
   const embeddingInputs = [];
@@ -424,9 +426,129 @@ test("identification embeds the exact tail of the concatenated speech chunks", a
   chunks.forEach((chunk, i) => flat.set(chunk, i * 40000));
   assert.deepEqual(
     embeddingInputs[0],
-    flat.subarray(flat.length - MAX_EMBEDDING_SAMPLES),
-    "the embedding window must stay byte-identical to the pre-fix concat + slice"
+    flat.subarray(flat.length - LIVE_ID_WINDOW_SAMPLES),
+    "live identification embeds the trailing 3 s window so mid-turn speaker changes are not diluted"
   );
+});
+
+// Speaker A (amplitude 0.1) talks for `aSeconds`, then B (0.2) takes over with no VAD pause.
+async function runContinuousTwoSpeakerTurn(aSeconds, bSeconds) {
+  const { LiveSpeakerIdentifier } = loadIdentifier({
+    extractEmbeddingFromSamples: async (samples) => {
+      let sum = 0;
+      for (let i = 0; i < samples.length; i++) sum += samples[i];
+      return sum / samples.length < 0.15 ? voiceA : voiceB;
+    },
+  });
+  const identifier = new LiveSpeakerIdentifier();
+  identifier.setSpeakerLimit({ maxSpeakers: 4, gated: true });
+  // Pre-confirm two speakers so both are known in-meeting voices.
+  identifier._resolveSpeakerForEmbedding(voiceA, {
+    updateCentroid: true,
+    segment: { seconds: 4, startTime: 0, endTime: 4 },
+  });
+  identifier._resolveSpeakerForEmbedding(voiceB, {
+    updateCentroid: true,
+    segment: { seconds: 12, startTime: 5, endTime: 17 },
+  });
+
+  identifier._getVadProbability = async () => 1;
+  const emitted = [];
+  identifier.onSpeakerIdentified = (event) => emitted.push(event);
+
+  const turnStart = 20;
+  let cursor = 16000 * turnStart;
+  for (const [seconds, amplitude] of [
+    [aSeconds, 0.1],
+    [bSeconds, 0.2],
+  ]) {
+    for (let i = 0; i < Math.ceil((16000 * seconds) / 512); i++) {
+      identifier.sampleCursor = cursor + 512;
+      await identifier._processWindow(new Float32Array(512).fill(amplitude), cursor, cursor + 512);
+      cursor += 512;
+    }
+  }
+  return { emitted, turnStart, changeAt: turnStart + aSeconds };
+}
+
+for (const aSeconds of [4, 40]) {
+  test(`a ${aSeconds} s turn splits at the speaker change without a VAD pause`, async () => {
+    const { emitted, turnStart, changeAt } = await runContinuousTwoSpeakerTurn(aSeconds, 5);
+
+    const finalA = emitted.find((e) => e.speakerId === "speaker_0" && !e.tentative);
+    const speakerBEvents = emitted.filter((e) => e.speakerId === "speaker_1");
+    assert.ok(finalA, "Speaker A's prefix is finalized at the mid-stream split");
+    assert.ok(speakerBEvents.length >= 1, "Speaker B is identified mid-turn without a silence gap");
+
+    assert.equal(finalA.speechStartTime, turnStart);
+    assert.ok(
+      Math.abs(finalA.speechEndTime - changeAt) <= 1,
+      `the split (${finalA.speechEndTime}) lands at the change (${changeAt}), however long A spoke`
+    );
+    for (const event of speakerBEvents) {
+      assert.equal(event.speechStartTime, finalA.speechEndTime, "B starts where A's prefix ended");
+    }
+    assert.ok(
+      emitted.every((e) => e.speakerId === "speaker_0" || e.speakerId === "speaker_1"),
+      "no third speaker is minted from the tail"
+    );
+  });
+}
+
+test("gated mode does not split a turn on two consecutive unrelated unrecognized live windows", async () => {
+  const voiceA = new Float32Array([1, 0, 0, 0]);
+  const noise1 = new Float32Array([0, 1, 0, 0]);
+  const noise2 = new Float32Array([0, 0, 1, 0]);
+  let probe = 0;
+  const { LiveSpeakerIdentifier } = loadIdentifier({
+    extractEmbeddingFromSamples: async () => {
+      probe += 1;
+      if (probe <= 2) return voiceA;
+      if (probe === 3) return noise1;
+      if (probe === 4) return noise2;
+      return voiceA;
+    },
+  });
+  const identifier = new LiveSpeakerIdentifier();
+  identifier.enabled = true;
+  identifier.gated = true;
+  identifier.maxSpeakers = 4;
+  identifier._getVadProbability = async () => 1.0;
+
+  const emitted = [];
+  identifier.onSpeakerIdentified = (event) => emitted.push(event);
+
+  let cursor = 16000 * 10;
+  for (let i = 0; i < Math.ceil((16000 * 6) / 512); i++) {
+    identifier.sampleCursor = cursor + 512;
+    await identifier._processWindow(new Float32Array(512).fill(0.1), cursor, cursor + 512);
+    cursor += 512;
+  }
+
+  assert.equal(
+    emitted.filter((e) => e.finalized).length,
+    0,
+    "orthogonal unrecognized probes must not split Speaker A's turn"
+  );
+});
+
+test("a short-prefix split advances segmentStartSample past Speaker A instead of stealing their range", async () => {
+  const { LiveSpeakerIdentifier } = loadIdentifier();
+  const identifier = new LiveSpeakerIdentifier();
+  identifier.enabled = true;
+  identifier.speechActive = true;
+  identifier.currentSegmentSpeakerId = "speaker_0";
+  identifier.segmentStartSample = 0;
+  identifier.segmentEndSample = 16000 * 4;
+  identifier.firstDivergentSample = 16000 * 1; // 1.0 s < MIN_SEGMENT_SAMPLES (1.5 s)
+  const allSamples = new Float32Array(16000 * 4).fill(0.2);
+
+  await identifier._splitActiveSpeechSegment(allSamples);
+
+  assert.equal(identifier.segmentStartSample, 16000 * 1);
+  assert.equal(identifier.segmentEndSample, 16000 * 4);
+  assert.equal(identifier.speechChunks[0].length, 16000 * 3);
+  assert.equal(identifier.currentSegmentSpeakerId, null);
 });
 
 test("distinct voices are folded into one cluster when the session cap is 1", () => {
@@ -1094,4 +1216,68 @@ test("an enrolled overflow voice cannot train the weakly matching speaker it is 
   await speak(enrolledVoice);
   assert.deepEqual(identifier.getSpeakerEmbedding("speaker_0"), voiceA);
   assert.equal(identifier.getConfirmedSpeakerCount(), 2);
+});
+
+test("ad-hoc strictMatch profiles require 0.68 similarity and 0.06 margin", () => {
+  const { LiveSpeakerIdentifier } = loadIdentifier();
+  const identifier = new LiveSpeakerIdentifier();
+  const query = new Float32Array([1, 0, 0]);
+
+  // 0.65 similarity passes calendar-attendee matching (0.60) but fails strict ad-hoc matching (0.68).
+  const borderVoice = new Float32Array([0.65, Math.sqrt(1 - 0.65 * 0.65), 0]);
+  identifier.getSpeakerProfiles = () => [
+    { id: 1, display_name: "Alice", embedding: borderVoice, strictMatch: false },
+  ];
+  assert.equal(identifier._findStoredProfileMatch(query)?.display_name, "Alice");
+
+  identifier.getSpeakerProfiles = () => [
+    { id: 1, display_name: "Alice", embedding: borderVoice, strictMatch: true },
+  ];
+  assert.equal(identifier._findStoredProfileMatch(query), null);
+
+  // 0.75 similarity with >= 0.06 margin matches strict ad-hoc profile; narrow 0.04 margin rejects.
+  const strongVoice = new Float32Array([0.75, Math.sqrt(1 - 0.75 * 0.75), 0]);
+  const runnerUpTight = new Float32Array([0.71, 0, Math.sqrt(1 - 0.71 * 0.71)]);
+  const runnerUpFar = new Float32Array([0.65, 0, Math.sqrt(1 - 0.65 * 0.65)]);
+
+  identifier.getSpeakerProfiles = () => [
+    { id: 1, display_name: "Alice", embedding: strongVoice, strictMatch: true },
+    { id: 2, display_name: "Bob", embedding: runnerUpTight, strictMatch: true },
+  ];
+  assert.equal(identifier._findStoredProfileMatch(query), null);
+
+  identifier.getSpeakerProfiles = () => [
+    { id: 1, display_name: "Alice", embedding: strongVoice, strictMatch: true },
+    { id: 2, display_name: "Bob", embedding: runnerUpFar, strictMatch: true },
+  ];
+  assert.equal(identifier._findStoredProfileMatch(query)?.display_name, "Alice");
+});
+
+test("bufferToFloat32 and stored profile matching handle unaligned SQLite BLOBs without RangeError", () => {
+  const { LiveSpeakerIdentifier } = loadIdentifier();
+  const identifier = new LiveSpeakerIdentifier();
+  const query = new Float32Array([1, 0, 0, 0]);
+
+  // Construct a Buffer with byteOffset % 4 === 1 (unaligned).
+  const raw = Buffer.from(query.buffer);
+  const padded = Buffer.alloc(raw.length + 1);
+  raw.copy(padded, 1);
+  const unaligned = padded.subarray(1);
+  assert.equal(unaligned.byteOffset % 4, 1);
+
+  const decoded = bufferToFloat32(unaligned);
+  assert.ok(decoded instanceof Float32Array);
+  assert.deepEqual([...decoded], [1, 0, 0, 0]);
+
+  // Invalid / non-multiple-of-4-byte buffers return null safely.
+  assert.equal(bufferToFloat32(Buffer.alloc(3)), null);
+  assert.equal(bufferToFloat32(Buffer.alloc(0)), null);
+  assert.equal(bufferToFloat32(null), null);
+
+  // _findStoredProfileMatch matches unaligned profile BLOBs and skips malformed ones cleanly.
+  identifier.getSpeakerProfiles = () => [
+    { id: 1, display_name: "Corrupt", embedding: Buffer.alloc(3) },
+    { id: 2, display_name: "Unaligned Alice", embedding: unaligned },
+  ];
+  assert.equal(identifier._findStoredProfileMatch(query)?.display_name, "Unaligned Alice");
 });

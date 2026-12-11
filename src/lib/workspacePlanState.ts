@@ -170,7 +170,6 @@ function resolveBadge(facts: Facts, now: number): WorkspacePlanState["badge"] {
 function resolvePlanLine(facts: Facts): WorkspacePlanState["planLine"] {
   const { workspace, role, tier, stripe, provisioned, paidSeat } = facts;
   if (role === "owner") {
-    if (tier === "free") return { key: "planLine.free" };
     if (provisioned) return { key: "planLine.invoicedByOpenWhispr" };
     if (stripe && tier === "enterprise") return { key: "planLine.customPricing" };
     return null;
@@ -295,7 +294,8 @@ function membersRows(facts: Facts): WorkspaceUsageRow[] {
 }
 
 function resolveUsage(facts: Facts): WorkspaceUsageRow[] {
-  const { role, tier, paidSeat } = facts;
+  const { role, tier, paidSeat, stripe } = facts;
+  if (tier === "enterprise") return role !== "member" && stripe ? [seatsRow(facts)] : [];
   if (role === "member") return paidSeat ? [{ kind: "unlimited" }] : [];
   return tier === "free" ? membersRows(facts) : [seatsRow(facts)];
 }

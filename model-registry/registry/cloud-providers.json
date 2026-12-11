@@ -4,9 +4,67 @@
     "name": "OpenAI",
     "models": [
       {
+        "id": "gpt-6.2-astra",
+        "name": "GPT-6.2 Astra",
+        "description": "OpenAI's most capable model for coding, computer use, and research, 1M context",
+        "descriptionKey": "models.descriptions.cloud.openai_gpt_6_2_astra",
+        "tokenParam": "max_completion_tokens",
+        "supportsTemperature": false,
+        "supportsVision": true,
+        "reasoningEffort": {
+          "options": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "defaultValue": "medium"
+        }
+      },
+      {
+        "id": "gpt-6.2-sol",
+        "name": "GPT-6.2 Sol",
+        "description": "Near-Astra capability for chat and agentic work at lower cost, 1M context",
+        "descriptionKey": "models.descriptions.cloud.openai_gpt_6_2_sol",
+        "tokenParam": "max_completion_tokens",
+        "supportsTemperature": false,
+        "supportsVision": true,
+        "reasoningEffort": {
+          "options": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "defaultValue": "medium"
+        }
+      },
+      {
+        "id": "gpt-6.1-terra",
+        "name": "GPT-6.1 Terra",
+        "description": "Balanced GPT-6.1 capability, speed, and cost, 1M context",
+        "descriptionKey": "models.descriptions.cloud.openai_gpt_6_1_terra",
+        "tokenParam": "max_completion_tokens",
+        "supportsTemperature": false,
+        "supportsVision": true,
+        "reasoningEffort": {
+          "options": [
+            "none",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "defaultValue": "medium"
+        }
+      },
+      {
         "id": "gpt-6-astra",
         "name": "GPT-6 Astra",
-        "description": "OpenAI's most capable model for coding, computer use, and research, 1M context",
+        "description": "Previous Astra flagship for coding, computer use, and research, 1M context",
         "descriptionKey": "models.descriptions.cloud.openai_gpt_6_astra",
         "tokenParam": "max_completion_tokens",
         "supportsTemperature": false,
@@ -228,16 +286,24 @@
         "replacement": "gpt-6-luna"
       }
     ],
-    "defaultModel": "gpt-6-astra"
+    "defaultModel": "gpt-6.2-astra"
   },
   {
     "id": "anthropic",
     "name": "Anthropic",
     "models": [
       {
+        "id": "claude-fable-5-2",
+        "name": "Claude Fable 5.2",
+        "description": "Anthropic's most capable model, Mythos-class, 1M context",
+        "descriptionKey": "models.descriptions.cloud.anthropic_claude_fable_5_2",
+        "supportsTemperature": false,
+        "supportsVision": true
+      },
+      {
         "id": "claude-fable-5-1",
         "name": "Claude Fable 5.1",
-        "description": "Anthropic's most capable model, Mythos-class, 1M context",
+        "description": "Mythos-class flagship model, 1M context",
         "descriptionKey": "models.descriptions.cloud.anthropic_claude_fable_5_1",
         "supportsTemperature": false,
         "supportsVision": true
@@ -360,7 +426,7 @@
         "supportsVision": true
       }
     ],
-    "defaultModel": "claude-fable-5-1"
+    "defaultModel": "claude-fable-5-2"
   },
   {
     "id": "gemini",
@@ -400,6 +466,85 @@
         }
       },
       {
+        "id": "gemini-4-carbon",
+        "name": "Gemini 4 Carbon",
+        "description": "Google's frontier reasoning model, 1M context",
+        "descriptionKey": "models.descriptions.cloud.gemini_gemini_4_carbon",
+        "minAppVersion": "1.12.1",
+        "supportsThinking": true,
+        "supportsVision": true,
+        "reasoningEffort": {
+          "options": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "defaultValue": "medium"
+        },
+        "thinkingFloor": {
+          "level": "low"
+        }
+      },
+      {
+        "id": "gemini-4-neon",
+        "name": "Gemini 4 Neon",
+        "description": "Frontier Gemini 4 for complex coding and reasoning, 1M context",
+        "descriptionKey": "models.descriptions.cloud.gemini_gemini_4_neon",
+        "minAppVersion": "1.12.1",
+        "supportsThinking": true,
+        "supportsVision": true,
+        "reasoningEffort": {
+          "options": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "defaultValue": "high"
+        },
+        "thinkingFloor": {
+          "level": "low"
+        }
+      },
+      {
+        "id": "gemini-4-hydrogen",
+        "name": "Gemini 4 Hydrogen",
+        "description": "Fast, efficient Gemini 4 for everyday coding and agentic work, 1M context",
+        "descriptionKey": "models.descriptions.cloud.gemini_gemini_4_hydrogen",
+        "minAppVersion": "1.12.1",
+        "supportsThinking": true,
+        "supportsVision": true,
+        "reasoningEffort": {
+          "options": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "defaultValue": "high"
+        },
+        "thinkingFloor": {
+          "level": "low"
+        }
+      },
+      {
+        "id": "gemini-3.5-flash-lite",
+        "name": "Gemini 3.5 Flash Lite",
+        "description": "Fastest, most cost-effective 3.5 model",
+        "descriptionKey": "models.descriptions.cloud.gemini_gemini_3_5_flash_lite",
+        "supportsThinking": true,
+        "supportsVision": true,
+        "reasoningEffort": {
+          "options": [
+            "minimal",
+            "low",
+            "medium",
+            "high"
+          ],
+          "defaultValue": "minimal"
+        }
+      },
+      {
         "id": "gemini-4-argon",
         "name": "Gemini 4 Argon",
         "description": "Google's frontier reasoning model",
@@ -413,7 +558,8 @@
             "high"
           ],
           "defaultValue": "medium"
-        }
+        },
+        "legacy": true
       },
       {
         "id": "gemini-3.5-flash",
@@ -432,23 +578,6 @@
           "defaultValue": "medium"
         },
         "legacy": true
-      },
-      {
-        "id": "gemini-3.5-flash-lite",
-        "name": "Gemini 3.5 Flash Lite",
-        "description": "Fastest, most cost-effective 3.5 model",
-        "descriptionKey": "models.descriptions.cloud.gemini_gemini_3_5_flash_lite",
-        "supportsThinking": true,
-        "supportsVision": true,
-        "reasoningEffort": {
-          "options": [
-            "minimal",
-            "low",
-            "medium",
-            "high"
-          ],
-          "defaultValue": "minimal"
-        }
       },
       {
         "id": "gemini-3.1-pro-preview",
@@ -503,7 +632,8 @@
         "name": "Gemini 2.5 Flash Lite",
         "description": "Lowest latency and cost",
         "descriptionKey": "models.descriptions.cloud.gemini_gemini_2_5_flash_lite",
-        "supportsVision": true
+        "supportsVision": true,
+        "legacy": true
       },
       {
         "id": "gemma-4-31b-it",
@@ -595,12 +725,21 @@
       {
         "id": "kimi-k3-1-pro",
         "name": "Kimi K3.1 Pro",
-        "description": "Private Moonshot flagship for long-horizon coding and agentic work, 256K context",
+        "description": "Private Moonshot flagship for long-horizon coding and agentic work, 1M context",
         "tokenParam": "max_tokens",
         "supportsTemperature": true,
         "descriptionKey": "models.descriptions.cloud.tinfoil_kimi_k3_1_pro",
         "supportsThinking": true,
         "minAppVersion": "1.12.1"
+      },
+      {
+        "id": "deepseek-v4-1-flash",
+        "name": "DeepSeek V4.1 Flash",
+        "description": "Private fast DeepSeek model with optional reasoning, 1M context",
+        "tokenParam": "max_tokens",
+        "supportsTemperature": true,
+        "descriptionKey": "models.descriptions.cloud.tinfoil_deepseek_v4_1_flash",
+        "supportsThinking": true
       },
       {
         "id": "gpt-oss-120b",
@@ -619,6 +758,14 @@
         "supportsTemperature": true,
         "descriptionKey": "models.descriptions.cloud.tinfoil_gemma4_31b",
         "supportsThinking": true
+      },
+      {
+        "id": "llama3-3-70b",
+        "name": "Llama 3.3 70B",
+        "description": "Private conversational model with tool calling, 128K context",
+        "tokenParam": "max_tokens",
+        "supportsTemperature": true,
+        "descriptionKey": "models.descriptions.cloud.tinfoil_llama3_3_70b"
       },
       {
         "id": "kimi-k3",

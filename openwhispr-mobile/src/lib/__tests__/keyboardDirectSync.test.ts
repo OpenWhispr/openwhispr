@@ -1,4 +1,7 @@
 import { DEFAULT_TRANSLATE_PROMPT } from '@/config/prompts/registry';
+import { buildComposerSystemPrompt } from '@/services/agent/composerPrompt';
+import * as fs from 'fs';
+import * as path from 'path';
 import {
   buildKeyboardDirectConfig,
   startKeyboardDirectSync,
@@ -20,6 +23,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
 function inputs(overrides: Partial<KeyboardDirectInputs> = {}): KeyboardDirectInputs {
   return {
     settingEnabled: true,
+    pauseOtherAudio: false,
     userId: 'u1',
     hasSessionCookie: true,
     route: { provider: 'cloud', cleanupMode: 'openwhispr', cleanupUnavailable: false },
@@ -40,11 +44,33 @@ function inputs(overrides: Partial<KeyboardDirectInputs> = {}): KeyboardDirectIn
     localEngine: null,
     localLanguageHint: null,
     translationApplies: false,
+    assistant: { onCloud: false, dictionary: { personal: [], shared: [] }, language: null },
     ...overrides,
   };
 }
 
 describe('buildKeyboardDirectConfig', () => {
+  it('carries the pause-audio choice only while the path is on', () => {
+    expect(buildKeyboardDirectConfig(inputs({ pauseOtherAudio: true })).pauseOtherAudio).toBe(true);
+    expect(
+      buildKeyboardDirectConfig(inputs({ pauseOtherAudio: true, settingEnabled: false }))
+        .pauseOtherAudio,
+    ).toBe(false);
+    expect(
+      buildKeyboardDirectConfig(inputs({ pauseOtherAudio: true, userId: null })).pauseOtherAudio,
+    ).toBe(false);
+    expect(
+      buildKeyboardDirectConfig(
+        inputs({
+          pauseOtherAudio: true,
+          route: { provider: 'local', cleanupMode: 'local', cleanupUnavailable: false },
+          localEngine: { engine: 'parakeet', version: 'v2' },
+          hasSessionCookie: false,
+        }),
+      ).pauseOtherAudio,
+    ).toBe(true);
+  });
+
   it('enables the path when every condition holds', () => {
     expect(buildKeyboardDirectConfig(inputs())).toEqual({
       version: 2,
@@ -64,6 +90,109 @@ describe('buildKeyboardDirectConfig', () => {
       },
       snippets: [{ trigger: 'my email', replacement: 'a@b.co' }],
       translation: { enabled: false, prompt: '' },
+      assistant: null,
+      pauseOtherAudio: false,
+    });
+  });
+
+  describe('assistant', () => {
+    const onCloud = {
+      onCloud: true,
+      dictionary: { personal: ['Kubernetes'], shared: ['Gizmo'] },
+      language: 'en',
+    };
+
+    // The keyboard joins the parts as DirectAssistant.swift does; the result must be the prompt
+    // the app's composer would send for the same field.
+    function assemble(
+      parts: { prefix: string; suffix: string; tones: Record<string, string> },
+      tone: string,
+      blocks: string[],
+    ): string {
+      return [parts.prefix, ...blocks, parts.tones[tone] ?? '', parts.suffix]
+        .filter((part) => part !== '')
+        .join('\n\n');
+    }
+
+    it('carries the composer prompt parts when the assistant runs on Cloud', () => {
+      const { assistant } = buildKeyboardDirectConfig(inputs({ assistant: onCloud }));
+      expect(assistant).not.toBeNull();
+      expect(assistant!.prompt.tones).not.toHaveProperty('default');
+      const options = {
+        customDictionary: ['Kubernetes'],
+        sharedDictionary: ['Gizmo'],
+        language: 'en',
+      };
+      expect(assemble(assistant!.prompt, 'default', [])).toBe(buildComposerSystemPrompt(options));
+      for (const tone of ['formal', 'casual', 'very_casual', 'excited'] as const) {
+        expect(assemble(assistant!.prompt, tone, [])).toBe(
+          buildComposerSystemPrompt({ ...options, tone }),
+        );
+      }
+      expect(
+        assemble(assistant!.prompt, 'casual', [
+          'REWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. The instruction says how to transform it.\n\nOld draft',
+          "FIELD CONTEXT:\nThe following is text near the cursor — match its tone and thread, don't repeat it.\nBefore cursor: Hi Sam\nAfter cursor: Thanks",
+        ]),
+      ).toBe(
+        buildComposerSystemPrompt({
+          ...options,
+          tone: 'casual',
+          selectedText: ' Old draft ',
+          contextBefore: ' Hi Sam ',
+          contextAfter: ' Thanks ',
+        }),
+      );
+      const swift = fs.readFileSync(
+        path.resolve(__dirname, '../../../plugins/keyboard-extension/ios/DirectAssistant.swift'),
+        'utf8',
+      );
+      expect(swift).toContain(
+        'REWRITE TARGET:\\nThe following text is selected in the field — your output replaces it exactly. The instruction says how to transform it.\\n\\n\\(selectedText)',
+      );
+      expect(swift).toContain(
+        "The following is text near the cursor — match its tone and thread, don't repeat it.",
+      );
+      expect(swift).toContain('Before cursor: \\(contextBefore)');
+      expect(swift).toContain('After cursor: \\(contextAfter)');
+    });
+
+    it('has no suffix without words or a language', () => {
+      const { assistant } = buildKeyboardDirectConfig(
+        inputs({
+          assistant: { onCloud: true, dictionary: { personal: [], shared: [] }, language: null },
+        }),
+      );
+      expect(assistant?.prompt.suffix).toBe('');
+      expect(assemble(assistant!.prompt, 'default', [])).toBe(buildComposerSystemPrompt({}));
+    });
+
+    it('keeps the handoff when the assistant does not run on Cloud', () => {
+      expect(
+        buildKeyboardDirectConfig(inputs({ assistant: { ...onCloud, onCloud: false } })).assistant,
+      ).toBeNull();
+    });
+
+    it('keeps the handoff when the keyboard cannot dictate by itself', () => {
+      expect(
+        buildKeyboardDirectConfig(inputs({ settingEnabled: false, assistant: onCloud })).assistant,
+      ).toBeNull();
+      expect(
+        buildKeyboardDirectConfig(inputs({ hasSessionCookie: false, assistant: onCloud }))
+          .assistant,
+      ).toBeNull();
+    });
+
+    it('keeps the handoff for a Local snapshot, which never reaches the network', () => {
+      const config = buildKeyboardDirectConfig(
+        inputs({
+          route: { provider: 'local', cleanupMode: null, cleanupUnavailable: false },
+          localEngine: { engine: 'parakeet', version: 'v3' } as KeyboardDirectInputs['localEngine'],
+          assistant: onCloud,
+        }),
+      );
+      expect(config.enabled).toBe(true);
+      expect(config.assistant).toBeNull();
     });
   });
 
@@ -207,6 +336,26 @@ describe('buildKeyboardDirectConfig in Local Mode', () => {
     expect(config.local).toEqual({ model: 'parakeet-v3', languageHint: 'de' });
   });
 
+  it('local route with Ribbon 1 maps to openwhispr-ribbon-1', () => {
+    const config = buildKeyboardDirectConfig(
+      inputs({
+        route: localRoute,
+        language: 'fr',
+        localEngine: { engine: 'parakeet', version: 'ribbon-1' },
+        localLanguageHint: 'fr',
+        hasSessionCookie: false,
+      }),
+    );
+    expect(config).toMatchObject({
+      version: 2,
+      enabled: true,
+      disabledReason: null,
+      engine: 'local',
+      local: { model: 'openwhispr-ribbon-1', languageHint: 'fr' },
+      userId: 'u1',
+    });
+  });
+
   it('never asks the keyboard to clean up a local take', () => {
     const config = buildKeyboardDirectConfig(
       inputs({ route: localRoute, localEngine: { engine: 'parakeet', version: 'v2' } }),
@@ -237,9 +386,8 @@ describe('buildKeyboardDirectConfig in Local Mode', () => {
   });
 
   it('Local mode with Whisper keeps the handoff', () => {
-    const config = buildKeyboardDirectConfig(
-      inputs({ route: localRoute, localEngine: { engine: 'whisper' } }),
-    );
+    const localEngine: KeyboardDirectInputs['localEngine'] = { engine: 'whisper' };
+    const config = buildKeyboardDirectConfig(inputs({ route: localRoute, localEngine }));
     expect(config).toMatchObject({
       enabled: false,
       disabledReason: 'local_engine_unsupported',
@@ -364,6 +512,23 @@ describe('startKeyboardDirectSync', () => {
     expect(JSON.parse(sync.written[1])).toMatchObject({
       enabled: false,
       disabledReason: 'setting_off',
+    });
+    sync.stop();
+  });
+
+  it('rewrites when only pauseOtherAudio flips', () => {
+    const sync = harness(inputs());
+    sync.change({ pauseOtherAudio: true });
+    expect(sync.written).toHaveLength(2);
+    expect(JSON.parse(sync.written[1])).toMatchObject({
+      enabled: true,
+      pauseOtherAudio: true,
+    });
+    sync.change({ pauseOtherAudio: false });
+    expect(sync.written).toHaveLength(3);
+    expect(JSON.parse(sync.written[2])).toMatchObject({
+      enabled: true,
+      pauseOtherAudio: false,
     });
     sync.stop();
   });

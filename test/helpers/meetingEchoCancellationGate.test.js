@@ -20,7 +20,6 @@ async function startMeetingAec(meetingConnectionOptions, exercise) {
     meetingClockByPcm: new WeakMap(),
     ...require("../../src/helpers/meetingCaptureClock"),
     meetingPendingMicChunks: [],
-    flushPendingMeetingMicChunks() {},
     meetingAecManager: {
       isAvailable: () => true,
       processMicBuffer: () => true,
@@ -34,11 +33,18 @@ async function startMeetingAec(meetingConnectionOptions, exercise) {
   };
   vm.createContext(context);
   const mic = source.slice(
-    source.indexOf("const processMeetingMicWithAec ="),
+    source.indexOf("const feedMeetingAecMic ="),
     source.indexOf("const stopLiveSpeakerIdentification =")
   );
+  // Release held chunks at once; meetingMicReferenceAlignment covers the hold.
+  const flush = `globalThis.flushPendingMeetingMicChunks = () => {
+    while (meetingPendingMicChunks.length) {
+      const next = meetingPendingMicChunks.shift();
+      if (next.viaAec) feedMeetingAecMic(next.buffer, next.capturedAt, next.queuedAt);
+    }
+  };`;
   vm.runInContext(
-    `${startMeetingAecSource}; ${mic}; globalThis.run = startMeetingAec; globalThis.mic = processMeetingMicWithAec;`,
+    `${startMeetingAecSource}; ${mic}; ${flush} globalThis.run = startMeetingAec; globalThis.mic = processMeetingMicWithAec;`,
     context
   );
   const started = await context.run("loopback");
@@ -67,5 +73,29 @@ test("Sarvam dates AEC output from buffered mic input across a capture gap", asy
     output(Buffer.alloc(4800));
     output(Buffer.alloc(4800));
     assert.deepEqual(times, [1000, 61000, 61100]);
+  });
+});
+
+test("when AEC is enabled, meetingEchoLeakDetector analyzes post-AEC audio instead of raw pre-AEC audio", async () => {
+  const analyzed = [];
+  await startMeetingAec({ aecEnabled: true }, (context, output) => {
+    context.meetingEchoLeakDetector = {
+      analyzeMicChunk: (buf) => analyzed.push(String(buf)),
+    };
+    context.dispatchMeetingAudioBuffer = () => {};
+    context.mic(Buffer.from("raw-pre-aec"), 1000);
+    assert.deepEqual(analyzed, [], "raw pre-AEC audio must not be fed to echo detector");
+    output(Buffer.from("cleaned-post-aec"));
+    assert.deepEqual(analyzed, ["cleaned-post-aec"]);
+  });
+});
+
+test("non-Sarvam AEC preserves pre-hold capture timestamps across local and cloud modes", async () => {
+  await startMeetingAec({ aecEnabled: true }, (context, output) => {
+    const times = [];
+    context.dispatchMeetingAudioBuffer = (_chunk, _source, _synthetic, at) => times.push(at);
+    context.mic(Buffer.alloc(4800), 5000);
+    output(Buffer.alloc(4800));
+    assert.deepEqual(times, [5000]);
   });
 });

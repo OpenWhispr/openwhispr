@@ -5,6 +5,7 @@ import {
   downloadParakeetModel,
   stagedParakeetBytes,
 } from './parakeetModelDownloader';
+import { LOCAL_MODEL_TITLES } from '../../lib/localModelCatalog';
 import { refreshKeyboardEngine } from './keyboardEngineRefresh';
 import { tokenTimingsToWhisperSegments } from './parakeetSegments';
 
@@ -94,6 +95,9 @@ export class LocalParakeetService {
     if (this.currentVersion === version) {
       return;
     }
+    // Native prepare releases the loaded engine before loading the new one, so a failed load
+    // leaves nothing warm.
+    this.currentVersion = null;
     await ParakeetASR.prepare(version);
     this.currentVersion = version;
   }
@@ -110,9 +114,11 @@ export class LocalParakeetService {
     if (!(await ParakeetASR.isModelDownloaded(options.version))) {
       // Message must satisfy isLocalModelMissingError so the Home screen's
       // download-or-cloud-once fallback prompt keeps working.
-      throw new Error(
-        `Model "Parakeet ${options.version}" is not available. Please download it first from Settings.`,
-      );
+      const label =
+        options.version === 'ribbon-1'
+          ? LOCAL_MODEL_TITLES['openwhispr-ribbon-1']
+          : `Parakeet ${options.version}`;
+      throw new Error(`Model "${label}" is not available. Please download it first from Settings.`);
     }
 
     return this.runExclusive(async () => {

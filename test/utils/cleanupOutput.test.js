@@ -84,3 +84,82 @@ test("cleanup leaves legitimate, ambiguous, and out-of-scope output alone", asyn
     assert.doesNotThrow(() => assertValidCleanupOutput(raw, output), output);
   }
 });
+
+test("isPlausibleCombinedCleanup rejects partial-session slices on long dictations while assertValidCleanupOutput preserves self-corrections", async () => {
+  const { assertValidCleanupOutput, isPlausibleCombinedCleanup } =
+    await import("../../src/utils/cleanupOutput.ts");
+  // Spoken self-corrections on 30-50 word dictations must never throw in assertValidCleanupOutput.
+  const selfCorrectionRaw =
+    "Hey Sarah can we move the product sync to Thursday at two thirty PM Eastern actually wait never mind scratch all of that let us just keep it on Friday morning";
+  assert.doesNotThrow(() =>
+    assertValidCleanupOutput(selfCorrectionRaw, "Hey Sarah, let's just keep it on Friday morning.")
+  );
+
+  // A 300-word dictation whose inline gateway cleanup only returned a 12-word tail
+  // fails isPlausibleCombinedCleanup so audioManager falls back to /api/reason.
+  const longDictation = Array.from(
+    { length: 60 },
+    (_, i) => `idea${i} about shipping the product`
+  ).join(" ");
+  const truncatedTail = "Idea58 about shipping the product. Idea59 about shipping the product.";
+  assert.equal(isPlausibleCombinedCleanup(longDictation, truncatedTail), false);
+
+  const conciseRewrite = Array.from(
+    { length: 30 },
+    (_, i) => `Idea${i} about shipping the product.`
+  ).join(" ");
+  assert.equal(isPlausibleCombinedCleanup(longDictation, conciseRewrite), true);
+  assert.equal(isPlausibleCombinedCleanup(RAW, "Friday."), true);
+});
+
+test("the wider check rejects an empty answer to real speech", async () => {
+  const { assertPlausibleCleanupOutput } = await import("../../src/utils/cleanupOutput.ts");
+  for (const output of ["", "   \n", "..."]) {
+    assert.throws(() => assertPlausibleCleanupOutput(RAW, output), {
+      code: "CLEANUP_OUTPUT_INVALID",
+      messageKey: "hooks.audioRecording.errorDescriptions.cleanupEmptyReply",
+    });
+  }
+});
+
+test("the wider check accepts an empty answer to filler or a few words", async () => {
+  const { assertPlausibleCleanupOutput } = await import("../../src/utils/cleanupOutput.ts");
+  for (const raw of ["um uh", "um so yeah uh like okay", "uh thank you", "", "hmm okay so well"]) {
+    assert.doesNotThrow(() => assertPlausibleCleanupOutput(raw, ""), raw);
+  }
+});
+
+test("the wider check rejects an answer far longer than what was said", async () => {
+  const { assertPlausibleCleanupOutput } = await import("../../src/utils/cleanupOutput.ts");
+  for (const [raw, output] of [
+    [RAW, `${CLEAN} ${CLEAN} ${CLEAN}`],
+    [
+      "write a haiku about autumn",
+      "Crisp leaves drift and fall, golden light on quiet paths, the year breathes out slow.",
+    ],
+    [
+      LONG_RAW,
+      `${LONG_CLEAN} Here is a summary of the key points you raised, along with some suggestions for next steps.`,
+    ],
+  ]) {
+    assert.throws(() => assertPlausibleCleanupOutput(raw, output), {
+      code: "CLEANUP_OUTPUT_INVALID",
+      message: /far more text/,
+    });
+  }
+});
+
+test("the wider check accepts ordinary cleanup, including modest growth", async () => {
+  const { assertPlausibleCleanupOutput } = await import("../../src/utils/cleanupOutput.ts");
+  for (const [raw, output] of [
+    [RAW, CLEAN],
+    [LONG_RAW, LONG_CLEAN],
+    // Short dictations may grow past 1.5x while staying short.
+    ["thx c u 2moro", "Thanks, see you tomorrow at the office."],
+    ["send it", "Send it."],
+    // Numbers and abbreviations spelled out.
+    ["meet at 3 pm on the 5th re q3 kpis", "Meet at three PM on the fifth regarding Q3 KPIs."],
+  ]) {
+    assert.doesNotThrow(() => assertPlausibleCleanupOutput(raw, output), output);
+  }
+});

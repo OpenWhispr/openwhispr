@@ -28,6 +28,7 @@ const { getSafeTempDir } = require("./safeTempDir");
 const { convertToWav, isPcm16Mono16kWav } = require("./ffmpegUtils");
 const { createAbortError } = require("./abortError");
 const sidecarPidFile = require("./sidecarPidFile");
+const { lowerWindowsInferencePriority } = require("./windowsInferencePriority");
 const { BIN_SUBDIR: CUDA_BIN_SUBDIR } = require("./whisperCudaManager");
 const { BIN_SUBDIR: VULKAN_BIN_SUBDIR } = require("./whisperVulkanManager");
 const { sanitizeWhisperVadConfig, DEFAULT_WHISPER_VAD_CONFIG } = require("./whisperVadConfig");
@@ -363,8 +364,10 @@ const srtSeconds = (value) => {
 };
 
 // Turns whisper-server's srt output into the json shape with per-segment times
-// (seconds from the audio start). Silence comes back as an empty body.
+// (seconds from the audio start). Silence comes back as an empty body. A JSON
+// body (an error, or a server that ignores the format) is passed on as it is.
 function parseSrtResponse(data) {
+  if (String(data).trimStart().startsWith("{")) return JSON.parse(data);
   const segments = [];
   for (const block of String(data)
     .replace(/\r/g, "")
@@ -742,6 +745,7 @@ class WhisperServerManager extends EventEmitter {
         cwd: serverBinaryDir,
         detached: process.platform !== "win32",
       });
+      lowerWindowsInferencePriority(this.process?.pid);
     } catch (error) {
       launchError = error;
       this.process = null;
@@ -952,7 +956,9 @@ class WhisperServerManager extends EventEmitter {
   }
 
   async waitForReady(getProcessInfo, timeoutMs = STARTUP_TIMEOUT_MS) {
-    const startTime = Date.now();
+    // The wall clock can be stepped mid-startup (network time sync); elapsed
+    // time is monotonic, so a step can neither expire nor extend the timeout.
+    const startTime = performance.now();
     let pollCount = 0;
 
     // Poll every 100ms during startup (faster than ongoing health checks at 5000ms)
@@ -995,12 +1001,12 @@ class WhisperServerManager extends EventEmitter {
     const markReady = () => {
       this.ready = true;
       debugLogger.debug("whisper-server ready", {
-        startupTimeMs: Date.now() - startTime,
+        startupTimeMs: Math.round(performance.now() - startTime),
         pollCount,
       });
     };
 
-    while (Date.now() - startTime < timeoutMs) {
+    while (performance.now() - startTime < timeoutMs) {
       await assertStarting();
       pollCount++;
       const portAnswered = await this.checkHealth();

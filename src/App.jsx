@@ -350,9 +350,11 @@ export default function App() {
       !dictationErrorPillHandoffActive &&
       !liveTranscript.mounted
     ) {
-      // Delay briefly so processing can start after recording stops without a flash
+      // Delay briefly so processing can start after recording stops without a flash.
+      // onlyIfIdle prevents a stale timer firing across IPC from hiding a newly
+      // started dictation.
       hideTimeout = setTimeout(() => {
-        window.electronAPI?.hideWindow?.();
+        window.electronAPI?.hideWindow?.({ onlyIfIdle: true });
       }, 500);
     } else if (!floatingIconAutoHide && prevAutoHideRef.current) {
       window.electronAPI?.showDictationPanel?.();
@@ -546,8 +548,8 @@ export default function App() {
               variant={panelOpen ? "panel" : "floating"}
               state={commonPillState}
               expanded={!panelOpen && isCompactPill}
-              collapseToLogo={listeningEntrance.collapseToLogo}
-              waveformVisible={listeningEntrance.waveformVisible}
+              collapseToLogo={!panelOpen && listeningEntrance.collapseToLogo}
+              waveformVisible={panelOpen || listeningEntrance.waveformVisible}
               waveformOnlyWhileRecording={panelMounted}
               integratedWithPanel={liveTranscript.open}
               liquidFused={cancelSkinActive}

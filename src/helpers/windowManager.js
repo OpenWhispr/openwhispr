@@ -7,6 +7,7 @@ const {
   meetingDestinationContext,
 } = require("./meetingNotificationDestination");
 const { createLinuxWindowInputRegion } = require("./linuxWindowInputRegion");
+const { getLinuxSessionInfo } = require("./linuxSession");
 const { createWin32WindowShape } = require("./win32WindowShape");
 // Aliased: this class has an openExternalUrl method wrapping the helper.
 const { openExternalUrl: openUrlInExternalBrowser } = require("./externalUrlOpener");
@@ -33,7 +34,12 @@ const {
   isDictationRecording,
 } = require("./dictationLifecycle");
 const { DEV_SERVER_PORT } = DevServerManager;
-const DRAG_MOVE_TOLERANCE_PX = 2;
+const DRAG_MOVE_TOLERANCE_PX = 5;
+// Fractional DPI can round getBounds() outward by up to 2 DIPs (see win32WindowShape.js).
+const BASE_SIZE_TOLERANCE_DIP = 2;
+const DISPLAY_EVENTS = ["display-metrics-changed", "display-removed", "display-added"];
+const IDLE_SCREEN_FOLLOW_INTERVAL_MS = 400;
+const PARKED_CURSOR_WAKE_DISTANCE_PX = 24;
 const ERR_ABORTED = -3;
 const {
   MAIN_WINDOW_CONFIG,
@@ -117,7 +123,7 @@ class WindowManager {
     // Set by main.js: the assistant's own window (agentWindowManager.js).
     this.agentWindow = null;
     this.hotkeyManager = new HotkeyManager();
-    this.dragManager = new DragManager();
+    this.dragManager = new DragManager({ startThresholdPx: DRAG_MOVE_TOLERANCE_PX });
     this._mainWindowPlacementCoordinator = new MainWindowPlacementCoordinator();
     this.isQuitting = false;
     this.loadErrorShown = false;
@@ -128,14 +134,20 @@ class WindowManager {
     this._floatingIconAutoHide = false;
     this._panelStartPosition = "bottom-right";
     this._activeHorizontalDirection = null;
+    this._mainWindowInteractive = false;
+    this._idleScreenFollowTimer = null;
+    this._parkedCursorPoint = null;
     this._isDictatingToggle = false;
     this._dictationLifecycleState = DICTATION_LIFECYCLE.IDLE;
     this._dictationAttempt = null;
+    this._externalStartPending = false;
+    this._externalStartTimer = null;
     this._pendingMeetingNoteNavigation = null;
     this._pendingNoteNavigation = null;
 
     app.on("before-quit", () => {
       this.isQuitting = true;
+      this._stopIdleScreenFollow();
       this.hotkeyManager.unregisterAll();
     });
   }
@@ -147,13 +159,8 @@ class WindowManager {
       await this._reanchorMainWindow();
       this.agentWindow?.refit();
     });
-    const cursorPos = screen.getCursorScreenPoint();
-    const display = plasmaWorkAreas.resolve(screen.getDisplayNearestPoint(cursorPos));
-    const position = WindowPositionUtil.getMainWindowPosition(
-      display,
-      null,
-      this._panelStartPosition
-    );
+    const display = this._getCursorDisplay() || screen.getPrimaryDisplay();
+    const position = this._getDesiredMainWindowBounds(display);
 
     this.mainWindow = new BrowserWindow({
       ...MAIN_WINDOW_CONFIG,
@@ -238,6 +245,8 @@ class WindowManager {
       return;
     }
 
+    this._mainWindowInteractive = Boolean(shouldCapture);
+
     if (process.platform === "win32") {
       // Windows click-through forwarding is unreliable for this floating panel.
       this.mainWindow.setIgnoreMouseEvents(false);
@@ -281,6 +290,7 @@ class WindowManager {
       return visible;
     }
     if (process.platform !== "linux") return false;
+    this._mainWindowInteractive = region === null;
     try {
       // Electron reapplies this flag on every bounds, state and theme change. Clear it for
       // full-window input and let the helper set the exact clickable area for a collapsed pill.
@@ -386,7 +396,7 @@ class WindowManager {
       return { success: false, code: "INVALID_REQUEST" };
     }
     const win = owner.window;
-    const display = screen.getDisplayMatching(win.getBounds());
+    const display = plasmaWorkAreas.resolve(screen.getDisplayMatching(win.getBounds()));
     const bounds = fitMeetingNotificationWindow(
       state.contentHeight,
       display.workArea || display.bounds
@@ -510,9 +520,22 @@ class WindowManager {
     return this._mainWindowResizeQueue;
   }
 
+  _getCursorDisplay() {
+    if (
+      typeof screen.getCursorScreenPoint !== "function" ||
+      typeof screen.getDisplayNearestPoint !== "function"
+    ) {
+      return null;
+    }
+    return plasmaWorkAreas.resolve(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()));
+  }
+
   // The pill is bottom-anchored, so the display that owns its bottom-center
   // point is the one that must keep it through resizes and repositions.
   _getMainWindowDisplayFor(bounds) {
+    if (typeof screen.getDisplayNearestPoint !== "function") {
+      return null;
+    }
     return plasmaWorkAreas.resolve(
       screen.getDisplayNearestPoint({
         x: bounds.x + bounds.width / 2,
@@ -617,10 +640,9 @@ class WindowManager {
     if (
       sizeKey !== "BASE" &&
       !this._baseBoundsBeforeResize &&
-      currentBounds.width === WINDOW_SIZES.BASE.width &&
-      currentBounds.height === WINDOW_SIZES.BASE.height
+      this._isMainWindowAtBaseSize(currentBounds)
     ) {
-      this._baseBoundsBeforeResize = { ...currentBounds };
+      this._baseBoundsBeforeResize = { ...currentBounds, ...WINDOW_SIZES.BASE };
       this._activeHorizontalDirection = resolveHorizontalWindowDirection(
         currentBounds,
         display,
@@ -723,6 +745,18 @@ class WindowManager {
     // use down/up phases and resolve their primary hotkey from the active slot.
     return async (triggeredHotkey, phase) => {
       if (this.hotkeyManager.isInListeningMode()) {
+        return;
+      }
+      if (phase === "start") {
+        this.startDictationExternal();
+        return;
+      }
+      if (phase === "stop") {
+        this.stopDictationExternal();
+        return;
+      }
+      if (phase === "cancel") {
+        this.cancelDictationExternal();
         return;
       }
       if (this.isDictationProcessing()) {
@@ -1071,6 +1105,9 @@ class WindowManager {
       if (this._dictationAttempt !== attempt) return false;
     }
     if (nextState === DICTATION_LIFECYCLE.IDLE) this._dictationAttempt = null;
+    if (nextState !== DICTATION_LIFECYCLE.PREPARING) {
+      this._clearExternalStartPending();
+    }
     if (nextState === this._dictationLifecycleState) return true;
 
     this._dictationLifecycleState = nextState;
@@ -1088,6 +1125,18 @@ class WindowManager {
   // Preparing, recording or processing: the agent window stays off the mic.
   isDictationActive() {
     return this._dictationLifecycleState !== DICTATION_LIFECYCLE.IDLE;
+  }
+
+  getDictationLifecycleState() {
+    return this._dictationLifecycleState;
+  }
+
+  _clearExternalStartPending() {
+    this._externalStartPending = false;
+    if (this._externalStartTimer) {
+      clearTimeout(this._externalStartTimer);
+      this._externalStartTimer = null;
+    }
   }
 
   // Talking to the assistant is the user recording too: it must not read as a
@@ -1200,6 +1249,105 @@ class WindowManager {
     }
   }
 
+  startDictationExternal() {
+    if (!this._isOnboardingInputAllowed("dictation")) return false;
+    if (this._shouldBlockDictationInput()) return false;
+    if (this.hotkeyManager.isInListeningMode()) return false;
+    if (this.isDictationProcessing()) return false;
+    if (
+      this._isDictatingToggle ||
+      this._dictationLifecycleState === DICTATION_LIFECYCLE.RECORDING ||
+      this._dictationLifecycleState === DICTATION_LIFECYCLE.PREPARING ||
+      this._externalStartPending
+    ) {
+      return true;
+    }
+    this._clearExternalStartPending();
+    this._externalStartPending = true;
+    this._externalStartTimer = setTimeout(() => {
+      this._externalStartPending = false;
+      this._externalStartTimer = null;
+    }, 1500);
+    this._externalStartTimer.unref?.();
+    this.sendPrepareDictation({ inputKind: "dictation" });
+    this.sendStartDictation();
+    return true;
+  }
+
+  stopDictationExternal() {
+    if (this.hotkeyManager.isInListeningMode()) return false;
+    if (this.winPushState?.active) {
+      this.handleWindowsPushKeyUp(undefined);
+      return true;
+    }
+    if (this.macCompoundPushState?.active) {
+      this.forceStopMacCompoundPush("external");
+      return true;
+    }
+    if (
+      this._dictationLifecycleState === DICTATION_LIFECYCLE.PREPARING ||
+      (this._externalStartPending && !this._isDictatingToggle)
+    ) {
+      this._clearExternalStartPending();
+      this.sendCancelDictationPreparation();
+      this.hideDictationPanel();
+      this.setDictationLifecycleState(DICTATION_LIFECYCLE.IDLE);
+      return true;
+    }
+    if (
+      this._isDictatingToggle ||
+      this._dictationLifecycleState === DICTATION_LIFECYCLE.RECORDING
+    ) {
+      this._clearExternalStartPending();
+      this.sendStopDictation();
+      return true;
+    }
+    return false;
+  }
+
+  cancelDictationExternal() {
+    if (this.hotkeyManager.isInListeningMode()) return false;
+    const hadPendingStart = this._externalStartPending;
+    this._clearExternalStartPending();
+
+    let hadActivePush = false;
+    let wasPushRecording = false;
+    if (this.winPushState?.active) {
+      hadActivePush = true;
+      wasPushRecording = Boolean(this.winPushState.isRecording);
+      if (this.winPushState.safetyTimeoutId) {
+        clearTimeout(this.winPushState.safetyTimeoutId);
+      }
+      this.winPushState = null;
+    }
+    if (this.macCompoundPushState?.active) {
+      hadActivePush = true;
+      wasPushRecording = wasPushRecording || Boolean(this.macCompoundPushState.isRecording);
+      if (this.macCompoundPushState.safetyTimeoutId) {
+        clearTimeout(this.macCompoundPushState.safetyTimeoutId);
+      }
+      this.macCompoundPushState = null;
+    }
+
+    const isPreparing =
+      this._dictationLifecycleState === DICTATION_LIFECYCLE.PREPARING ||
+      hadPendingStart ||
+      (hadActivePush && !wasPushRecording);
+    const isRecording =
+      wasPushRecording ||
+      this._isDictatingToggle ||
+      this._dictationLifecycleState === DICTATION_LIFECYCLE.RECORDING;
+
+    if (!isPreparing && !isRecording) return false;
+
+    this.sendCancelDictation();
+    if (!isRecording) {
+      this.hideDictationPanel();
+      this.setDictationLifecycleState(DICTATION_LIFECYCLE.IDLE);
+    }
+    return true;
+  }
+
   getActivationMode() {
     return this._cachedActivationMode;
   }
@@ -1232,13 +1380,16 @@ class WindowManager {
     if (this.hotkeyManager.isInListeningMode()) return;
     const activationMode = this.getActivationMode();
     const nativeListenerKeys = this.hotkeyManager.getNativeListenerKeys(activationMode);
-    // Native desktop shortcuts replace the low-level listener in tap mode. In
-    // push mode, keep the dictation listener as a release-event fallback; the
-    // push state machine makes duplicate backend and low-level phases harmless.
+    // Native desktop shortcuts replace the low-level listener in tap mode (except
+    // COSMIC's transient `cancel` slot, which uses evdev when available). In push
+    // mode, keep the dictation listener as a release-event fallback.
     const keys = this.hotkeyManager.isUsingNativeShortcut()
-      ? activationMode === "push"
-        ? nativeListenerKeys.filter((key) => this.hotkeyManager.slotHasHotkey("dictation", key))
-        : []
+      ? nativeListenerKeys.filter(
+          (key) =>
+            (activationMode === "push" && this.hotkeyManager.slotHasHotkey("dictation", key)) ||
+            (this.hotkeyManager.isUsingCosmic?.() &&
+              this.hotkeyManager.slotHasHotkey("cancel", key))
+        )
       : nativeListenerKeys;
     if (process.platform === "win32" && this.windowsKeyManager) {
       this.windowsKeyManager.setKeys(keys);
@@ -1249,6 +1400,7 @@ class WindowManager {
 
   setFloatingIconAutoHide(enabled) {
     this._floatingIconAutoHide = Boolean(enabled);
+    this._syncIdleScreenFollow();
   }
 
   getMainWindowHorizontalDirection() {
@@ -1268,22 +1420,44 @@ class WindowManager {
     );
   }
 
+  _resolveSettingsTargetDisplay(fallbackBounds) {
+    if (
+      this.controlPanelWindow &&
+      !this.controlPanelWindow.isDestroyed() &&
+      this.controlPanelWindow.isVisible?.() &&
+      typeof this.controlPanelWindow.getBounds === "function" &&
+      typeof screen.getDisplayMatching === "function"
+    ) {
+      return plasmaWorkAreas.resolve(
+        screen.getDisplayMatching(this.controlPanelWindow.getBounds())
+      );
+    }
+    return this._getCursorDisplay() || this._getMainWindowDisplayFor(fallbackBounds);
+  }
+
   setPanelStartPosition(position) {
     this._panelStartPosition = position || "bottom-right";
     this._mainWindowPlacementCoordinator.resetManualPosition();
     this._activeHorizontalDirection = null;
-    // Reposition the window immediately
-    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+    this._parkedCursorPoint = null;
+    if (
+      this.mainWindow &&
+      !this.mainWindow.isDestroyed() &&
+      typeof this.mainWindow.getBounds === "function"
+    ) {
       const currentBounds = this.mainWindow.getBounds();
-      const display = this._getMainWindowDisplayFor(currentBounds);
-      const newPos = WindowPositionUtil.getMainWindowPosition(
-        display,
-        { width: currentBounds.width, height: currentBounds.height },
-        this._panelStartPosition
-      );
-      this._clearRendererResizeMask();
-      this.mainWindow.setBounds(newPos);
-      this._notifyMainWindowHorizontalDirection();
+      const currentDisplay = this._getMainWindowDisplayFor(currentBounds);
+      const display = this._resolveSettingsTargetDisplay(currentBounds);
+      if (display) {
+        this._updateParkedCursorGuard(display);
+        const newPos = WindowPositionUtil.getMainWindowPosition(
+          display,
+          this._normalizeMainWindowSize(currentBounds),
+          this._panelStartPosition
+        );
+        this._moveMainWindowTo(newPos, display, currentDisplay);
+        this.agentWindow?.refit();
+      }
     }
   }
 
@@ -1349,15 +1523,20 @@ class WindowManager {
       const draggedBounds = this.mainWindow.getBounds();
       const start = this._dragStartBounds;
       // Every pill click goes through start/stopWindowDrag; only an actual
-      // move hands position ownership to the user.
+      // move hands position ownership to the user on the display it landed on.
       const moved =
-        !start ||
-        Math.abs(draggedBounds.x - start.x) > DRAG_MOVE_TOLERANCE_PX ||
-        Math.abs(draggedBounds.y - start.y) > DRAG_MOVE_TOLERANCE_PX;
+        Boolean(start) &&
+        Math.hypot(draggedBounds.x - start.x, draggedBounds.y - start.y) > DRAG_MOVE_TOLERANCE_PX;
       if (moved) {
-        this._mainWindowPlacementCoordinator.markManuallyPositioned();
+        const normalizedBounds = {
+          ...draggedBounds,
+          ...this._normalizeMainWindowSize(draggedBounds),
+        };
+        const display = this._getMainWindowDisplayFor(normalizedBounds);
+        this._mainWindowPlacementCoordinator.markManuallyPositioned(display?.id, normalizedBounds);
         this._baseBoundsBeforeResize = null;
         this._lastResizeBounds = { ...draggedBounds };
+        this._parkedCursorPoint = null;
       }
     }
     this._dragStartBounds = null;
@@ -1581,8 +1760,8 @@ class WindowManager {
   // into, which on a multi-monitor desk is often not the one the mouse rests on.
   // Falls back to the cursor when the target has no readable window (non-macOS,
   // no target captured yet, or an app with no ordinary window).
-  async _resolveActiveDisplay(targetPidPromise) {
-    let pid = this.textEditMonitor?.lastTargetPid;
+  async _resolveActiveDisplay(targetPidPromise, { useLastTarget = true } = {}) {
+    let pid = useLastTarget ? this.textEditMonitor?.lastTargetPid : null;
     if (targetPidPromise) {
       try {
         pid = await targetPidPromise;
@@ -1591,19 +1770,17 @@ class WindowManager {
       }
     }
     const bounds = pid ? await this.textEditMonitor.getTargetWindowBounds(pid) : null;
-    return plasmaWorkAreas.resolve(
-      bounds
-        ? screen.getDisplayMatching(bounds)
-        : screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-    );
+    return bounds
+      ? plasmaWorkAreas.resolve(screen.getDisplayMatching(bounds))
+      : this._getCursorDisplay();
   }
 
-  _repositionToActiveDisplay(targetPidPromise) {
+  _repositionToActiveDisplay(targetPidPromise, options) {
     // A panel edit that leaves the root work area unchanged raises no display
     // event, so look again on every show; a change re-anchors the pill.
     void plasmaWorkAreas.refresh();
     return this._mainWindowPlacementCoordinator.request(
-      () => this._resolveActiveDisplay(targetPidPromise),
+      () => this._resolveActiveDisplay(targetPidPromise, options),
       (activeDisplay, isCurrent) =>
         this._enqueueMainWindowMutation(() =>
           this._performActiveDisplayReposition(activeDisplay, isCurrent)
@@ -1611,18 +1788,73 @@ class WindowManager {
     );
   }
 
-  _performActiveDisplayReposition(activeDisplay, isCurrent) {
+  _isMainWindowAtBaseSize(bounds) {
+    return (
+      Math.abs(bounds.width - WINDOW_SIZES.BASE.width) <= BASE_SIZE_TOLERANCE_DIP &&
+      Math.abs(bounds.height - WINDOW_SIZES.BASE.height) <= BASE_SIZE_TOLERANCE_DIP
+    );
+  }
+
+  _normalizeMainWindowSize(bounds) {
+    return this._isMainWindowAtBaseSize(bounds)
+      ? { width: WINDOW_SIZES.BASE.width, height: WINDOW_SIZES.BASE.height }
+      : { width: bounds.width, height: bounds.height };
+  }
+
+  _getDesiredMainWindowBounds(display, customSize = null) {
+    const size = customSize || WINDOW_SIZES.BASE;
+    const saved = this._mainWindowPlacementCoordinator.getManualPosition(display?.id);
+    if (!saved) {
+      return WindowPositionUtil.getMainWindowPosition(display, size, this._panelStartPosition);
+    }
+    let x = saved.x;
+    const y = saved.y + saved.height - size.height;
+    if (size.width !== saved.width) {
+      if (this._panelStartPosition === "center") {
+        x = Math.round(saved.x + saved.width / 2 - size.width / 2);
+      } else if (
+        resolveHorizontalWindowDirection(saved, display, this._panelStartPosition) === "right"
+      ) {
+        x = saved.x + saved.width - size.width;
+      }
+    }
+    return {
+      ...WindowPositionUtil.clampToWorkArea({ x, y, ...size }, display),
+      ...size,
+    };
+  }
+
+  _updateParkedCursorGuard(activeDisplay) {
+    if (typeof screen.getCursorScreenPoint !== "function") {
+      this._parkedCursorPoint = null;
+      return;
+    }
+    const cursorDisplay = this._getCursorDisplay();
+    this._parkedCursorPoint =
+      cursorDisplay && cursorDisplay.id !== activeDisplay.id ? screen.getCursorScreenPoint() : null;
+  }
+
+  _performActiveDisplayReposition(activeDisplay, isCurrent, { fromIdleFollow = false } = {}) {
     if (
       !isCurrent() ||
-      this.dragManager.isDragActive() ||
+      this.dragManager?.isDragActive?.() ||
       !this.mainWindow ||
-      this.mainWindow.isDestroyed()
+      this.mainWindow.isDestroyed() ||
+      typeof this.mainWindow.getBounds !== "function" ||
+      !activeDisplay
     ) {
       return { applied: false, reason: "superseded" };
     }
 
     const currentBounds = this.mainWindow.getBounds();
     const currentDisplay = this._getMainWindowDisplayFor(currentBounds);
+    if (!currentDisplay) {
+      return { applied: false, reason: "unavailable" };
+    }
+
+    if (!fromIdleFollow) {
+      this._updateParkedCursorGuard(activeDisplay);
+    }
 
     if (currentDisplay.id === activeDisplay.id) {
       // Nearest-display math can't tell "on this display" from "just past its
@@ -1631,59 +1863,63 @@ class WindowManager {
       // overlay vanished. Pull it back before showing it.
       const clamped = WindowPositionUtil.clampToWorkArea(currentBounds, currentDisplay);
       if (clamped.x !== currentBounds.x || clamped.y !== currentBounds.y) {
-        const clampedBounds = { ...currentBounds, ...clamped };
-        this._clearRendererResizeMask();
-        this.mainWindow.setBounds(clampedBounds);
-        this._lastResizeBounds = { ...clampedBounds };
-        this._baseBoundsBeforeResize = null;
-        return { applied: true, bounds: clampedBounds };
+        return this._moveMainWindowTo({ ...currentBounds, ...clamped }, currentDisplay);
       }
       return { applied: false, reason: "same-display" };
     }
 
-    const newPos = WindowPositionUtil.getMainWindowPosition(
+    const newPos = this._getDesiredMainWindowBounds(
       activeDisplay,
-      { width: currentBounds.width, height: currentBounds.height },
-      this._panelStartPosition
+      this._normalizeMainWindowSize(currentBounds)
     );
     debugLogger.debug(
       "[WindowManager] Moving dictation panel to the active display",
       { from: currentBounds, to: newPos, displayId: activeDisplay.id },
       "window"
     );
-    return this._moveMainWindowTo(newPos);
+    return this._moveMainWindowTo(newPos, activeDisplay, currentDisplay);
   }
 
-  _moveMainWindowTo(newPos) {
+  _moveMainWindowTo(newPos, display = null, previousDisplay = null) {
     this._clearRendererResizeMask();
     this.mainWindow.setBounds(newPos);
-    // This is an intentional native move, not a drag. Keep resize restoration
-    // from treating the old display's bounds as the user's desired base state.
+    // Windows rescales bounds under the old DPI during a cross-DPI move (WM_DPICHANGED).
+    if (
+      process.platform === "win32" &&
+      previousDisplay &&
+      display &&
+      previousDisplay.id !== display.id &&
+      previousDisplay.scaleFactor !== display.scaleFactor
+    ) {
+      this.mainWindow.setBounds(newPos);
+    }
     this._lastResizeBounds = { ...newPos };
-    this._baseBoundsBeforeResize = null;
+    this._baseBoundsBeforeResize =
+      display && !this._isMainWindowAtBaseSize(newPos)
+        ? this._getDesiredMainWindowBounds(display, WINDOW_SIZES.BASE)
+        : null;
     this._activeHorizontalDirection = null;
     this._notifyMainWindowHorizontalDirection();
     return { applied: true, bounds: newPos };
   }
 
-  // Corrected work areas can arrive after the pill was placed: plasmashell
-  // answers after startup, or a panel changed. An auto-placed pill moves to its
-  // display's anchor; one the user dragged stays where they put it.
+  // Re-clamp dragged spots or re-anchor default spots after work-area or monitor changes.
   _reanchorMainWindow() {
     return this._enqueueMainWindowMutation(() => {
       if (
         !this.mainWindow ||
         this.mainWindow.isDestroyed() ||
-        this.dragManager.isDragActive() ||
-        this._mainWindowPlacementCoordinator.hasManualPosition()
+        typeof this.mainWindow.getBounds !== "function" ||
+        this.dragManager?.isDragActive?.()
       ) {
         return;
       }
       const currentBounds = this.mainWindow.getBounds();
-      const newPos = WindowPositionUtil.getMainWindowPosition(
-        this._getMainWindowDisplayFor(currentBounds),
-        { width: currentBounds.width, height: currentBounds.height },
-        this._panelStartPosition
+      const display = this._getMainWindowDisplayFor(currentBounds);
+      if (!display) return;
+      const newPos = this._getDesiredMainWindowBounds(
+        display,
+        this._normalizeMainWindowSize(currentBounds)
       );
       if (newPos.x === currentBounds.x && newPos.y === currentBounds.y) return;
       debugLogger.debug(
@@ -1691,8 +1927,102 @@ class WindowManager {
         { from: currentBounds, to: newPos },
         "window"
       );
-      this._moveMainWindowTo(newPos);
+      this._moveMainWindowTo(newPos, display);
     });
+  }
+
+  _shouldRunIdleScreenFollow() {
+    // Under XWayland, X11 cursor queries freeze while native Wayland windows hold pointer focus.
+    if (process.platform === "linux" && getLinuxSessionInfo().isWayland) {
+      return false;
+    }
+    if (
+      this.isQuitting ||
+      this._onboardingActive ||
+      this._floatingIconAutoHide ||
+      !this.mainWindow ||
+      this.mainWindow.isDestroyed() ||
+      typeof this.mainWindow.isVisible !== "function" ||
+      !this.mainWindow.isVisible() ||
+      this.mainWindow.isMinimized?.() ||
+      typeof screen.getAllDisplays !== "function" ||
+      typeof screen.getCursorScreenPoint !== "function" ||
+      typeof screen.getDisplayNearestPoint !== "function"
+    ) {
+      return false;
+    }
+    return screen.getAllDisplays().length > 1;
+  }
+
+  _syncIdleScreenFollow() {
+    if (!this._shouldRunIdleScreenFollow()) {
+      this._stopIdleScreenFollow();
+      return;
+    }
+    if (this._idleScreenFollowTimer) return;
+    this._idleScreenFollowTimer = setInterval(() => {
+      void this._tickIdleScreenFollow();
+    }, IDLE_SCREEN_FOLLOW_INTERVAL_MS);
+    this._idleScreenFollowTimer.unref?.();
+  }
+
+  _stopIdleScreenFollow() {
+    if (this._idleScreenFollowTimer) {
+      clearInterval(this._idleScreenFollowTimer);
+      this._idleScreenFollowTimer = null;
+    }
+  }
+
+  async _tickIdleScreenFollow() {
+    if (!this._shouldRunIdleScreenFollow()) {
+      this._stopIdleScreenFollow();
+      return { applied: false };
+    }
+    if (
+      this._mainWindowPlacementCoordinator?.isPending?.() ||
+      this.isDictationActive() ||
+      this.macCompoundPushState?.active ||
+      this.winPushState?.active ||
+      this.dragManager?.isDragActive?.() ||
+      this._mainWindowInteractive ||
+      typeof this.mainWindow.getBounds !== "function"
+    ) {
+      return { applied: false };
+    }
+    const currentBounds = this.mainWindow.getBounds();
+    if (!this._isMainWindowAtBaseSize(currentBounds)) {
+      return { applied: false };
+    }
+    const currentDisplay = this._getMainWindowDisplayFor(currentBounds);
+    if (!currentDisplay) {
+      return { applied: false };
+    }
+
+    const cursor = screen.getCursorScreenPoint();
+    const cursorDisplay = plasmaWorkAreas.resolve(screen.getDisplayNearestPoint(cursor));
+    if (!cursorDisplay || cursorDisplay.id === currentDisplay.id) {
+      this._parkedCursorPoint = null;
+      return { applied: false };
+    }
+
+    if (this._parkedCursorPoint) {
+      const movedDistance = Math.hypot(
+        cursor.x - this._parkedCursorPoint.x,
+        cursor.y - this._parkedCursorPoint.y
+      );
+      if (movedDistance <= PARKED_CURSOR_WAKE_DISTANCE_PX) {
+        return { applied: false };
+      }
+      this._parkedCursorPoint = null;
+    }
+
+    return this._mainWindowPlacementCoordinator.request(
+      async () => cursorDisplay,
+      (targetDisplay, isCurrent) =>
+        this._enqueueMainWindowMutation(() =>
+          this._performActiveDisplayReposition(targetDisplay, isCurrent, { fromIdleFollow: true })
+        )
+    );
   }
 
   // hide() also hides Chromium's child input window (Chrome_RenderWidgetHostHWND),
@@ -1717,10 +2047,15 @@ class WindowManager {
 
   showDictationPanel(options = {}) {
     if (this._onboardingActive) return;
-    const { focus = false, reposition = false, targetPidPromise } = options;
+    const {
+      focus = false,
+      reposition = false,
+      targetPidPromise,
+      useLastTarget = Boolean(targetPidPromise),
+    } = options;
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
     if (reposition) {
-      void this._repositionToActiveDisplay(targetPidPromise);
+      void this._repositionToActiveDisplay(targetPidPromise, { useLastTarget });
     }
     if (this.mainWindow.isMinimized()) {
       this.mainWindow.restore();
@@ -1735,6 +2070,7 @@ class WindowManager {
     if (focus) {
       this.mainWindow.focus();
     }
+    this._syncIdleScreenFollow();
   }
 
   setOnboardingActive(active) {
@@ -1747,6 +2083,7 @@ class WindowManager {
 
     if (nextActive) {
       this._onboardingActive = true;
+      this._stopIdleScreenFollow();
       this.sendCancelDictation();
       this._hideNormalAppSurfaces();
       return true;
@@ -1756,7 +2093,7 @@ class WindowManager {
     this.sendCancelDictation();
     this.hideDictationPanel();
     this._onboardingActive = false;
-    if (!this._floatingIconAutoHide) this.showDictationPanel();
+    if (!this._floatingIconAutoHide) this.showDictationPanel({ reposition: true });
     this.requestCancelShortcutApproval();
     this.agentWindow?.prewarm();
     return true;
@@ -1988,9 +2325,16 @@ class WindowManager {
     dockManager.setControlPanelVisible(false);
   }
 
-  hideDictationPanel() {
+  hideDictationPanel({ onlyIfIdle = false } = {}) {
+    if (
+      onlyIfIdle &&
+      (this.isDictationActive() || this.macCompoundPushState?.active || this.winPushState?.active)
+    ) {
+      return;
+    }
     this._mainWindowPlacementCoordinator.cancelPending();
     if (this.mainWindow && !this.mainWindow.isDestroyed()) this.mainWindow.hide();
+    this._stopIdleScreenFollow();
   }
 
   isDictationPanelVisible() {
@@ -2033,6 +2377,13 @@ class WindowManager {
       }
     }
 
+    const onDisplayChanged = () => {
+      if (this.mainWindow !== win || win.isDestroyed()) return;
+      void this._reanchorMainWindow?.()?.then(() => this.agentWindow?.refit());
+      this._syncIdleScreenFollow?.();
+    };
+    for (const event of DISPLAY_EVENTS) screen.on?.(event, onDisplayChanged);
+
     // Safety timeout: force show the window if ready-to-show doesn't fire within 10 seconds
     const showTimeout = setTimeout(() => {
       if (
@@ -2041,7 +2392,7 @@ class WindowManager {
         !this.mainWindow.isVisible() &&
         !this._floatingIconAutoHide
       ) {
-        this.showDictationPanel();
+        this.showDictationPanel?.({ reposition: true });
       }
     }, 10000);
 
@@ -2049,22 +2400,29 @@ class WindowManager {
       clearTimeout(showTimeout);
       this.enforceMainWindowOnTop();
       if (!this.mainWindow.isVisible() && !this._floatingIconAutoHide) {
-        this.showDictationPanel();
+        this.showDictationPanel?.({ reposition: true });
       }
     });
 
     win.on("show", () => {
       this.enforceMainWindowOnTop();
-      if (process.platform === "win32") this._restoreWin32MainWindowClicks();
+      if (process.platform === "win32") this._restoreWin32MainWindowClicks?.();
+      this._syncIdleScreenFollow?.();
     });
+
+    win.on("hide", () => this._stopIdleScreenFollow?.());
+    win.on("minimize", () => this._stopIdleScreenFollow?.());
+    win.on("restore", () => this._syncIdleScreenFollow?.());
 
     win.on("focus", () => this.enforceMainWindowOnTop());
 
     win.on("closed", () => {
       clearTimeout(showTimeout);
+      for (const event of DISPLAY_EVENTS) screen.removeListener?.(event, onDisplayChanged);
       if (this.mainWindow !== win) return;
-      this.setDictationLifecycleState(DICTATION_LIFECYCLE.IDLE);
-      this.dragManager.cleanup();
+      this._stopIdleScreenFollow?.();
+      this.setDictationLifecycleState?.(DICTATION_LIFECYCLE.IDLE);
+      this.dragManager?.cleanup?.();
       this.mainWindow = null;
     });
   }
@@ -2109,8 +2467,10 @@ class WindowManager {
       this._notificationReadyFallback = null;
     }
 
-    const display = screen.getPrimaryDisplay();
-    const position = WindowPositionUtil.getNotificationPosition(display);
+    void plasmaWorkAreas.refresh();
+    const position = WindowPositionUtil.getNotificationPosition(
+      this._getCursorDisplay() || screen.getPrimaryDisplay()
+    );
 
     const win = new BrowserWindow({
       ...NOTIFICATION_WINDOW_CONFIG,
@@ -2194,11 +2554,9 @@ class WindowManager {
         revision: owner.layoutRevision,
       });
     };
-    for (const event of ["display-metrics-changed", "display-removed", "display-added"])
-      screen.on(event, refit);
+    for (const event of DISPLAY_EVENTS) screen.on(event, refit);
     win.on("closed", () => {
-      for (const event of ["display-metrics-changed", "display-removed", "display-added"])
-        screen.removeListener(event, refit);
+      for (const event of DISPLAY_EVENTS) screen.removeListener(event, refit);
     });
 
     // Everything past the load addresses `win` directly: a replacement taking

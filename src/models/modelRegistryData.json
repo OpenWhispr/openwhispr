@@ -191,10 +191,78 @@
       "extractDir": "sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11",
       "runtime": "online"
     },
+    "cohere-transcribe-2.0-nano": {
+      "name": "Cohere Transcribe 2 Nano",
+      "description": "Fast, compact multilingual ASR with auto language detection (14 languages, 450M)",
+      "descriptionKey": "models.descriptions.cohere.cohere_transcribe_2_0_nano",
+      "minAppVersion": "1.12.4",
+      "size": "482MB",
+      "sizeMb": 482,
+      "expectedSizeBytes": 284767339,
+      "language": "multilingual",
+      "supportedLanguages": [
+        "ar",
+        "de",
+        "el",
+        "en",
+        "es",
+        "fr",
+        "it",
+        "ja",
+        "ko",
+        "nl",
+        "pl",
+        "pt",
+        "vi",
+        "zh"
+      ],
+      "downloadUrl": "https://huggingface.co/whisperian/cohere-transcribe-2.0-nano-onnx/resolve/d3beeb71aba1920e59e2e3b83ecae8a5501c42bf/manifest.json",
+      "extractDir": "cohere-transcribe-2.0-nano",
+      "runtime": "offline",
+      "modelType": "cohere-transcribe-v2",
+      "recommended": true,
+      "sha256": "ab3f434734deb2dcaa79f08d1100abe6800c309ec5635a6781126f15728ba0a6",
+      "license": "Apache-2.0",
+      "modelCardUrl": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano"
+    },
+    "cohere-transcribe-2.0": {
+      "name": "Cohere Transcribe 2",
+      "description": "High-accuracy multilingual ASR with auto language detection and code-switching (14 languages, 2B)",
+      "descriptionKey": "models.descriptions.cohere.cohere_transcribe_2_0",
+      "minAppVersion": "1.12.6",
+      "size": "3.5GB",
+      "sizeMb": 3465,
+      "expectedSizeBytes": 2295561822,
+      "language": "multilingual",
+      "supportedLanguages": [
+        "ar",
+        "de",
+        "el",
+        "en",
+        "es",
+        "fr",
+        "it",
+        "ja",
+        "ko",
+        "nl",
+        "pl",
+        "pt",
+        "vi",
+        "zh"
+      ],
+      "downloadUrl": "https://huggingface.co/whisperian/cohere-transcribe-2.0-onnx/resolve/071338ee1b32442cd2d9b2af49a00eed86765284/config.json",
+      "extractDir": "cohere-transcribe-2.0",
+      "runtime": "offline",
+      "modelType": "cohere-transcribe-v2",
+      "sha256": "621e79bf763d438eb635d3500311f520db256026bdcf7e30226867ba5f7671f0",
+      "license": "Apache-2.0",
+      "modelCardUrl": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0"
+    },
     "cohere-transcribe-03-2026": {
       "name": "Cohere Transcribe 2B",
       "description": "Most accurate local ASR (5.42% avg WER, 14 languages). No auto language detection",
       "descriptionKey": "models.descriptions.cohere.cohere_transcribe_03_2026",
+      "legacy": true,
       "size": "2.7GB",
       "sizeMb": 2700,
       "expectedSizeBytes": 1699791751,
@@ -259,7 +327,6 @@
       "manifestUrl": "https://huggingface.co/oruk/orukeet/resolve/55a984d46f68323301837194ce647c702f55facc/onnx/manifest.json",
       "runtime": "offline",
       "sherpaModelType": "nemo_transducer",
-      "recommended": true,
       "license": "CC-BY-SA-4.0",
       "modelCardUrl": "https://huggingface.co/oruk/orukeet",
       "organization": {
@@ -289,17 +356,125 @@
         "id": "oruk",
         "name": "Oruk"
       }
+    },
+    "openwhispr-ribbon-1": {
+      "name": "Ribbon 1",
+      "description": "OpenWhispr's fast 25-language speech model, trained for dictation and spoken code",
+      "descriptionKey": "models.descriptions.parakeet.ribbon_1",
+      "minAppVersion": "1.12.5",
+      "size": "509MB",
+      "sizeMb": 508.5324,
+      "expectedSizeBytes": 508532411,
+      "language": "multilingual",
+      "supportedLanguages": [
+        "bg",
+        "hr",
+        "cs",
+        "da",
+        "nl",
+        "en",
+        "et",
+        "fi",
+        "fr",
+        "de",
+        "el",
+        "hu",
+        "it",
+        "lv",
+        "lt",
+        "mt",
+        "pl",
+        "pt",
+        "ro",
+        "sk",
+        "sl",
+        "es",
+        "sv",
+        "ru",
+        "uk"
+      ],
+      "downloadUrl": "https://huggingface.co/OpenWhispr/ribbon-1/resolve/ba14e13d579ab6c5966abcd178a82bf4487cad90/onnx/sherpa-onnx-ribbon-1-int8.tar.bz2",
+      "extractDir": "sherpa-onnx-ribbon-1-int8",
+      "manifestUrl": "https://huggingface.co/OpenWhispr/ribbon-1/resolve/a3feadd1ca72ec8b2224ee3968f44c861aaef714/config.json",
+      "runtime": "offline",
+      "sherpaModelType": "nemo_transducer",
+      "recommended": true,
+      "sha256": "903f8f3e2c96fb60d6916c4d4c85bbc1ec3d9eef9d887f6fb766761bd3b58695",
+      "license": "AGPL-3.0",
+      "modelCardUrl": "https://huggingface.co/OpenWhispr/ribbon-1",
+      "organization": {
+        "id": "openwhispr",
+        "name": "OpenWhispr"
+      }
     }
   },
   "cloudProviders": [
     {
       "id": "openai",
       "name": "OpenAI",
-      "defaultModel": "gpt-6-astra",
+      "defaultModel": "gpt-6.2-astra",
       "models": [
         {
-          "name": "GPT-6 Astra",
+          "name": "GPT-6.2 Astra",
           "description": "OpenAI's most capable model for coding, computer use, and research, 1M context",
+          "descriptionKey": "models.descriptions.cloud.openai_gpt_6_2_astra",
+          "id": "gpt-6.2-astra",
+          "supportsVision": true,
+          "tokenParam": "max_completion_tokens",
+          "supportsTemperature": false,
+          "reasoningEffort": {
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "defaultValue": "medium"
+          }
+        },
+        {
+          "name": "GPT-6.2 Sol",
+          "description": "Near-Astra capability for chat and agentic work at lower cost, 1M context",
+          "descriptionKey": "models.descriptions.cloud.openai_gpt_6_2_sol",
+          "id": "gpt-6.2-sol",
+          "supportsVision": true,
+          "tokenParam": "max_completion_tokens",
+          "supportsTemperature": false,
+          "reasoningEffort": {
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "defaultValue": "medium"
+          }
+        },
+        {
+          "name": "GPT-6.1 Terra",
+          "description": "Balanced GPT-6.1 capability, speed, and cost, 1M context",
+          "descriptionKey": "models.descriptions.cloud.openai_gpt_6_1_terra",
+          "id": "gpt-6.1-terra",
+          "supportsVision": true,
+          "tokenParam": "max_completion_tokens",
+          "supportsTemperature": false,
+          "reasoningEffort": {
+            "options": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "defaultValue": "medium"
+          }
+        },
+        {
+          "name": "GPT-6 Astra",
+          "description": "Previous Astra flagship for coding, computer use, and research, 1M context",
           "descriptionKey": "models.descriptions.cloud.openai_gpt_6_astra",
           "id": "gpt-6-astra",
           "supportsVision": true,
@@ -526,11 +701,19 @@
     {
       "id": "anthropic",
       "name": "Anthropic",
-      "defaultModel": "claude-fable-5-1",
+      "defaultModel": "claude-fable-5-2",
       "models": [
         {
-          "name": "Claude Fable 5.1",
+          "name": "Claude Fable 5.2",
           "description": "Anthropic's most capable model, Mythos-class, 1M context",
+          "descriptionKey": "models.descriptions.cloud.anthropic_claude_fable_5_2",
+          "id": "claude-fable-5-2",
+          "supportsVision": true,
+          "supportsTemperature": false
+        },
+        {
+          "name": "Claude Fable 5.1",
+          "description": "Mythos-class flagship model, 1M context",
           "descriptionKey": "models.descriptions.cloud.anthropic_claude_fable_5_1",
           "id": "claude-fable-5-1",
           "supportsVision": true,
@@ -694,9 +877,89 @@
           }
         },
         {
+          "name": "Gemini 4 Carbon",
+          "description": "Google's frontier reasoning model, 1M context",
+          "descriptionKey": "models.descriptions.cloud.gemini_gemini_4_carbon",
+          "minAppVersion": "1.12.1",
+          "id": "gemini-4-carbon",
+          "supportsThinking": true,
+          "supportsVision": true,
+          "reasoningEffort": {
+            "options": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "defaultValue": "medium"
+          },
+          "thinkingFloor": {
+            "level": "low"
+          }
+        },
+        {
+          "name": "Gemini 4 Neon",
+          "description": "Frontier Gemini 4 for complex coding and reasoning, 1M context",
+          "descriptionKey": "models.descriptions.cloud.gemini_gemini_4_neon",
+          "minAppVersion": "1.12.1",
+          "id": "gemini-4-neon",
+          "supportsThinking": true,
+          "supportsVision": true,
+          "reasoningEffort": {
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "defaultValue": "high"
+          },
+          "thinkingFloor": {
+            "level": "low"
+          }
+        },
+        {
+          "name": "Gemini 4 Hydrogen",
+          "description": "Fast, efficient Gemini 4 for everyday coding and agentic work, 1M context",
+          "descriptionKey": "models.descriptions.cloud.gemini_gemini_4_hydrogen",
+          "minAppVersion": "1.12.1",
+          "id": "gemini-4-hydrogen",
+          "supportsThinking": true,
+          "supportsVision": true,
+          "reasoningEffort": {
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "defaultValue": "high"
+          },
+          "thinkingFloor": {
+            "level": "low"
+          }
+        },
+        {
+          "name": "Gemini 3.5 Flash Lite",
+          "description": "Fastest, most cost-effective 3.5 model",
+          "descriptionKey": "models.descriptions.cloud.gemini_gemini_3_5_flash_lite",
+          "id": "gemini-3.5-flash-lite",
+          "supportsThinking": true,
+          "supportsVision": true,
+          "reasoningEffort": {
+            "options": [
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ],
+            "defaultValue": "minimal"
+          }
+        },
+        {
           "name": "Gemini 4 Argon",
           "description": "Google's frontier reasoning model",
           "descriptionKey": "models.descriptions.cloud.gemini_gemini_4_argon",
+          "legacy": true,
           "id": "gemini-4-argon",
           "supportsThinking": true,
           "supportsVision": true,
@@ -725,23 +988,6 @@
               "high"
             ],
             "defaultValue": "medium"
-          }
-        },
-        {
-          "name": "Gemini 3.5 Flash Lite",
-          "description": "Fastest, most cost-effective 3.5 model",
-          "descriptionKey": "models.descriptions.cloud.gemini_gemini_3_5_flash_lite",
-          "id": "gemini-3.5-flash-lite",
-          "supportsThinking": true,
-          "supportsVision": true,
-          "reasoningEffort": {
-            "options": [
-              "minimal",
-              "low",
-              "medium",
-              "high"
-            ],
-            "defaultValue": "minimal"
           }
         },
         {
@@ -796,6 +1042,7 @@
           "name": "Gemini 2.5 Flash Lite",
           "description": "Lowest latency and cost",
           "descriptionKey": "models.descriptions.cloud.gemini_gemini_2_5_flash_lite",
+          "legacy": true,
           "id": "gemini-2.5-flash-lite",
           "supportsVision": true
         },
@@ -887,10 +1134,19 @@
         },
         {
           "name": "Kimi K3.1 Pro",
-          "description": "Private Moonshot flagship for long-horizon coding and agentic work, 256K context",
+          "description": "Private Moonshot flagship for long-horizon coding and agentic work, 1M context",
           "descriptionKey": "models.descriptions.cloud.tinfoil_kimi_k3_1_pro",
           "minAppVersion": "1.12.1",
           "id": "kimi-k3-1-pro",
+          "supportsThinking": true,
+          "tokenParam": "max_tokens",
+          "supportsTemperature": true
+        },
+        {
+          "name": "DeepSeek V4.1 Flash",
+          "description": "Private fast DeepSeek model with optional reasoning, 1M context",
+          "descriptionKey": "models.descriptions.cloud.tinfoil_deepseek_v4_1_flash",
+          "id": "deepseek-v4-1-flash",
           "supportsThinking": true,
           "tokenParam": "max_tokens",
           "supportsTemperature": true
@@ -910,6 +1166,14 @@
           "descriptionKey": "models.descriptions.cloud.tinfoil_gemma4_31b",
           "id": "gemma4-31b",
           "supportsThinking": true,
+          "tokenParam": "max_tokens",
+          "supportsTemperature": true
+        },
+        {
+          "name": "Llama 3.3 70B",
+          "description": "Private conversational model with tool calling, 128K context",
+          "descriptionKey": "models.descriptions.cloud.tinfoil_llama3_3_70b",
+          "id": "llama3-3-70b",
           "tokenParam": "max_tokens",
           "supportsTemperature": true
         },
@@ -989,8 +1253,20 @@
           "id": "us.anthropic.claude-opus-5-5"
         },
         {
-          "name": "Claude Fable 5",
+          "name": "Claude Fable 5.2",
           "description": "Most capable Claude model, Mythos-class. Best for the hardest Agent Mode tasks.",
+          "descriptionKey": "models.descriptions.enterprise.bedrock_claude_fable_5_2",
+          "id": "us.anthropic.claude-fable-5-2"
+        },
+        {
+          "name": "Claude Fable 5.1",
+          "description": "Mythos-class flagship Claude model for complex Agent Mode tasks.",
+          "descriptionKey": "models.descriptions.enterprise.bedrock_claude_fable_5_1",
+          "id": "us.anthropic.claude-fable-5-1"
+        },
+        {
+          "name": "Claude Fable 5",
+          "description": "Previous Mythos-class Claude model for complex Agent Mode tasks.",
           "descriptionKey": "models.descriptions.enterprise.bedrock_claude_fable_5",
           "id": "us.anthropic.claude-fable-5"
         },
@@ -1051,6 +1327,33 @@
           "id": "gemini-3.8-flash"
         },
         {
+          "name": "Gemini 3.6 Flash",
+          "description": "Fast, high-capability Flash model via Vertex",
+          "descriptionKey": "models.descriptions.enterprise.vertex_gemini_3_6_flash",
+          "id": "gemini-3.6-flash"
+        },
+        {
+          "name": "Gemini 4 Carbon",
+          "description": "Google's frontier reasoning model via Vertex",
+          "descriptionKey": "models.descriptions.enterprise.vertex_gemini_4_carbon",
+          "minAppVersion": "1.12.1",
+          "id": "gemini-4-carbon"
+        },
+        {
+          "name": "Gemini 4 Neon",
+          "description": "Frontier Gemini 4 for complex coding and reasoning via Vertex",
+          "descriptionKey": "models.descriptions.enterprise.vertex_gemini_4_neon",
+          "minAppVersion": "1.12.1",
+          "id": "gemini-4-neon"
+        },
+        {
+          "name": "Gemini 4 Hydrogen",
+          "description": "Fast, efficient Gemini 4 for coding and agentic work via Vertex",
+          "descriptionKey": "models.descriptions.enterprise.vertex_gemini_4_hydrogen",
+          "minAppVersion": "1.12.1",
+          "id": "gemini-4-hydrogen"
+        },
+        {
           "name": "Gemini 3.5 Flash Lite",
           "description": "Fastest, lowest-cost model via Vertex",
           "descriptionKey": "models.descriptions.enterprise.vertex_gemini_3_5_flash_lite",
@@ -1060,6 +1363,7 @@
           "name": "Gemini 4 Argon",
           "description": "Google's frontier reasoning model via Vertex",
           "descriptionKey": "models.descriptions.enterprise.vertex_gemini_4_argon",
+          "legacy": true,
           "id": "gemini-4-argon"
         },
         {
@@ -1087,28 +1391,36 @@
       "baseUrl": "https://api.openai.com/v1",
       "models": [
         {
-          "name": "GPT Transcribe",
-          "description": "Newest, most accurate transcription",
+          "name": "GPT-Live-Transcribe",
+          "description": "Latest live transcription model",
+          "descriptionKey": "models.descriptions.transcription.openai_gpt_live_transcribe",
+          "minAppVersion": "1.12.6",
+          "id": "gpt-live-transcribe",
+          "streaming": true
+        },
+        {
+          "name": "GPT-Transcribe",
+          "description": "Latest transcription model for recorded audio",
           "descriptionKey": "models.descriptions.transcription.openai_gpt_transcribe",
           "id": "gpt-transcribe"
         },
         {
           "name": "GPT-4o Mini Transcribe",
-          "description": "Fast and accurate transcription",
+          "description": "Legacy live transcription model",
           "descriptionKey": "models.descriptions.transcription.openai_gpt_4o_mini_transcribe",
           "id": "gpt-4o-mini-transcribe",
           "streaming": true
         },
         {
           "name": "GPT-4o Transcribe",
-          "description": "Most accurate transcription",
+          "description": "Legacy live transcription model",
           "descriptionKey": "models.descriptions.transcription.openai_gpt_4o_transcribe",
           "id": "gpt-4o-transcribe",
           "streaming": true
         },
         {
           "name": "Whisper",
-          "description": "Original Whisper model",
+          "description": "Legacy transcription model",
           "descriptionKey": "models.descriptions.transcription.openai_whisper_1",
           "id": "whisper-1"
         }
@@ -1162,13 +1474,13 @@
         },
         {
           "name": "Voxtral Mini Transcribe 3",
-          "description": "Fast transcription in 50+ languages (preview)",
+          "description": "Fast transcription in 50+ languages",
           "descriptionKey": "models.descriptions.transcription.mistral_voxtral_mini_transcribe_3_0",
           "id": "voxtral-mini-transcribe-3-0"
         },
         {
           "name": "Voxtral Small Transcribe 3",
-          "description": "Most accurate Voxtral, 50+ languages (preview)",
+          "description": "Most accurate Voxtral, 50+ languages",
           "descriptionKey": "models.descriptions.transcription.mistral_voxtral_small_transcribe_3_0",
           "id": "voxtral-small-transcribe-3-0"
         }
@@ -1177,10 +1489,23 @@
     {
       "id": "gemini",
       "name": "Gemini",
-      "defaultModel": "gemini-3.5-transcribe",
+      "defaultModel": "gemini-transcribe-1",
       "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
       "batchModel": "gemini-3.5-transcribe",
       "models": [
+        {
+          "name": "Gemini Transcribe 1",
+          "description": "Google's most accurate speech-to-text, 88 languages",
+          "descriptionKey": "models.descriptions.transcription.gemini_transcribe_1",
+          "id": "gemini-transcribe-1"
+        },
+        {
+          "name": "Gemini Transcribe Live 1",
+          "description": "Low-latency realtime streaming speech-to-text, 88 languages",
+          "descriptionKey": "models.descriptions.transcription.gemini_transcribe_live_1",
+          "id": "gemini-transcribe-live-1",
+          "streaming": true
+        },
         {
           "name": "Gemini 3.5 Transcribe",
           "description": "Google's Gemini speech-to-text",
@@ -1239,6 +1564,13 @@
           "descriptionKey": "models.descriptions.transcription.deepgram_nova_3",
           "id": "nova-3",
           "streaming": true
+        },
+        {
+          "name": "Nova-3 Medical",
+          "description": "Clinical and medical realtime transcription",
+          "descriptionKey": "models.descriptions.transcription.deepgram_nova_3_medical",
+          "id": "nova-3-medical",
+          "streaming": true
         }
       ]
     },
@@ -1253,6 +1585,20 @@
           "description": "Highest accuracy realtime, 32 languages",
           "descriptionKey": "models.descriptions.transcription.assemblyai_universal_3_6_pro",
           "id": "universal-3-6-pro",
+          "streaming": true
+        },
+        {
+          "name": "Universal-3.7 Realtime",
+          "description": "Latest high-accuracy realtime transcription, 32 languages",
+          "descriptionKey": "models.descriptions.transcription.assemblyai_stt_3_7_realtime",
+          "id": "assemblyai-stt-3-7-realtime",
+          "streaming": true
+        },
+        {
+          "name": "Universal-3.7 Realtime Agent",
+          "description": "Low-latency turn detection for dictation and voice agents, 32 languages",
+          "descriptionKey": "models.descriptions.transcription.assemblyai_stt_3_7_realtime_agent",
+          "id": "assemblyai-stt-3-7-realtime-agent",
           "streaming": true
         },
         {
@@ -1349,6 +1695,55 @@
           "descriptionKey": "models.descriptions.transcription.openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b",
           "minAppVersion": "1.12.0",
           "id": "nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b"
+        },
+        {
+          "name": "GPT Transcribe",
+          "description": "OpenAI's accurate multilingual transcription",
+          "descriptionKey": "models.descriptions.transcription.openrouter_openai_gpt_transcribe",
+          "minAppVersion": "1.12.0",
+          "id": "openai/gpt-transcribe"
+        },
+        {
+          "name": "Gemini 3.5 Transcribe",
+          "description": "Google's Gemini speech-to-text",
+          "descriptionKey": "models.descriptions.transcription.openrouter_google_gemini_3_5_transcribe",
+          "minAppVersion": "1.12.0",
+          "id": "google/gemini-3.5-transcribe"
+        },
+        {
+          "name": "Cohere Transcribe 2",
+          "description": "Cohere's high-accuracy multilingual transcription",
+          "descriptionKey": "models.descriptions.transcription.openrouter_cohere_transcribe_2",
+          "minAppVersion": "1.12.0",
+          "id": "cohere/transcribe-2"
+        },
+        {
+          "name": "Cohere Transcribe 2 Nano",
+          "description": "Cohere's fast, lightweight multilingual transcription",
+          "descriptionKey": "models.descriptions.transcription.openrouter_cohere_transcribe_2_nano",
+          "minAppVersion": "1.12.0",
+          "id": "cohere/transcribe-2-nano"
+        },
+        {
+          "name": "MAI-Transcribe 2.5",
+          "description": "Microsoft's high-accuracy multilingual transcription",
+          "descriptionKey": "models.descriptions.transcription.openrouter_microsoft_mai_transcribe_2_5",
+          "minAppVersion": "1.12.0",
+          "id": "microsoft/mai-transcribe-2.5"
+        },
+        {
+          "name": "Grok STT 2.0",
+          "description": "xAI's fast, accurate speech recognition",
+          "descriptionKey": "models.descriptions.transcription.openrouter_x_ai_grok_stt_2_0",
+          "minAppVersion": "1.12.0",
+          "id": "x-ai/grok-stt-2.0"
+        },
+        {
+          "name": "Qwen Audio 3.1 ASR Flash",
+          "description": "Qwen's fast multilingual speech recognition",
+          "descriptionKey": "models.descriptions.transcription.openrouter_qwen_audio_3_1_asr_flash",
+          "minAppVersion": "1.12.0",
+          "id": "qwen/qwen-audio-3.1-asr-flash"
         }
       ]
     }
@@ -1404,6 +1799,7 @@
           "name": "Qwen3.5 0.8B",
           "description": "Tiny Qwen3.5 for the fastest cleanup",
           "descriptionKey": "models.descriptions.local.qwen_qwen3_5_0_8b_q4_k_m",
+          "legacy": true,
           "id": "qwen3.5-0.8b-q4_k_m",
           "size": "0.58GB",
           "sizeBytes": 579615840,
@@ -1999,6 +2395,60 @@
           "quantization": "q8_0",
           "contextLength": 32768,
           "hfRepo": "LiquidAI/LFM2.5-230M-GGUF"
+        }
+      ]
+    },
+    {
+      "id": "openwhispr-local",
+      "name": "OpenWhispr",
+      "defaultModel": "openwhispr-text-edit-2b-v1-q4_k_m",
+      "baseUrl": "https://huggingface.co",
+      "models": [
+        {
+          "name": "OpenWhispr Text Edit 0.8B",
+          "description": "OpenWhispr's fastest cleanup model, trained for dictation",
+          "descriptionKey": "models.descriptions.local.openwhispr_text_edit_0_8b_v1_q8_0",
+          "minAppVersion": "1.12.4",
+          "id": "openwhispr-text-edit-0.8b-v1-q8_0",
+          "size": "0.81GB",
+          "sizeBytes": 811843616,
+          "fileName": "openwhispr-text-edit-0.8b-v1-Q8_0.gguf",
+          "quantization": "q8_0",
+          "contextLength": 262144,
+          "hfRepo": "OpenWhispr/openwhispr-text-edit-0.8b-GGUF",
+          "revision": "10d3c105d746f24f3ea7e18b151fef77ef62a39b",
+          "sha256": "679ae96080489d6f97fd50222d59f9b25a7401973325ae383e700e127ecf989b"
+        },
+        {
+          "name": "OpenWhispr Text Edit 2B",
+          "description": "OpenWhispr's balanced cleanup model, trained for dictation",
+          "descriptionKey": "models.descriptions.local.openwhispr_text_edit_2b_v1_q4_k_m",
+          "minAppVersion": "1.12.4",
+          "id": "openwhispr-text-edit-2b-v1-q4_k_m",
+          "size": "1.3GB",
+          "sizeBytes": 1274396960,
+          "fileName": "openwhispr-text-edit-2b-v1-Q4_K_M.gguf",
+          "quantization": "q4_k_m",
+          "contextLength": 262144,
+          "hfRepo": "OpenWhispr/openwhispr-text-edit-2b-GGUF",
+          "revision": "c4bd05d030210d4da0389a15e17e991e0d932c1b",
+          "recommended": true,
+          "sha256": "2e5df29a27a68d005b2fc32cc65c879f36b0f3cedf1d38f2e82bc838b6723f98"
+        },
+        {
+          "name": "OpenWhispr Text Edit 4B",
+          "description": "OpenWhispr's most accurate cleanup model, trained for dictation",
+          "descriptionKey": "models.descriptions.local.openwhispr_text_edit_4b_v1_q4_k_m",
+          "minAppVersion": "1.12.4",
+          "id": "openwhispr-text-edit-4b-v1-q4_k_m",
+          "size": "2.7GB",
+          "sizeBytes": 2708804800,
+          "fileName": "openwhispr-text-edit-4b-v1-Q4_K_M.gguf",
+          "quantization": "q4_k_m",
+          "contextLength": 262144,
+          "hfRepo": "OpenWhispr/openwhispr-text-edit-4b-GGUF",
+          "revision": "eb4ff9bb5187ff4f2b29f2fd26b8d2096a773d80",
+          "sha256": "a277a013b8861eca54726d38bb5bfa81e1f6aebeb8318e0e73cec3e9a66bdc86"
         }
       ]
     }
