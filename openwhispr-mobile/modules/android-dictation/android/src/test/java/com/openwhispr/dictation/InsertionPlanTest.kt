@@ -145,6 +145,40 @@ class InsertionPlanTest {
     assertEquals(InsertMethod.SET_TEXT, InsertionPlan.method(setText = false, paste = false))
   }
 
+  @Test fun aFieldWhoseTextMayBePartialIsNeverSet() {
+    // Obsidian's note (CodeMirror in a WebView) lists set-text and paste, but shows accessibility only its laid-out lines.
+    assertEquals(InsertMethod.PASTE, InsertionPlan.method(setText = true, paste = true, partial = true))
+    assertEquals(InsertMethod.PASTE, InsertionPlan.method(setText = false, paste = true, partial = true))
+    // No paste: nothing is written, rather than set-text over text it can't see.
+    assertNull(InsertionPlan.method(setText = true, paste = false, partial = true))
+    assertNull(InsertionPlan.method(setText = false, paste = false, partial = true))
+  }
+
+  @Test fun aFieldInsideAWebViewReadsAsPartial() {
+    assertTrue(InsertionPlan.partialText(listOf("android.widget.EditText", "android.view.View", "android.webkit.WebView")))
+    assertTrue(InsertionPlan.partialText(listOf("android.webkit.WebView")))
+    // Native boxes report all their text.
+    assertFalse(InsertionPlan.partialText(listOf("android.widget.EditText", "android.widget.FrameLayout", null)))
+    assertFalse(InsertionPlan.partialText(emptyList()))
+  }
+
+  @Test fun aPartialReadWithItsLinesAndBlankLinesMissingIsNeverWrittenBack() {
+    // Allu's note, as Obsidian shows it to accessibility once paragraph 1 has scrolled away: paragraphs 2 to 5,
+    // their blank lines left out. Setting the field's text to the plan would delete paragraph 1 and every blank line.
+    val note = "P1.\n\nP2.\n\nP3.\n\nP4.\n\nP5 start. After this."
+    val shown = "P2.\nP3.\nP4.\nP5 start. After this."
+    val caret = shown.indexOf(" After")
+    val plan = InsertionPlan.plan(shown, caret, caret, shown, caret, caret, "This is a test.")!!
+    assertFalse(plan.text.contains("P1."))
+    assertFalse(plan.text.contains("\n\n"))
+    // So such a field is pasted into, and the paste carries the dictated words alone: nothing of the note is rewritten.
+    assertEquals(InsertMethod.PASTE, InsertionPlan.method(setText = true, paste = true, partial = true))
+    val pasted = InsertionPlan.pasted(plan, caret)
+    assertEquals(" This is a test.", pasted)
+    val after = note.replace("P5 start.", "P5 start.$pasted")
+    assertTrue(after.startsWith("P1.\n\nP2.\n\nP3.\n\nP4.\n\n"))
+  }
+
   @Test fun aPasteCarriesOnlyTheDictatedWordsWithTheirLeadingSpace() {
     val atCaret = InsertionPlan.plan("Hello", 5, 5, "Hello", 5, 5, "world")!!
     assertEquals(" world", InsertionPlan.pasted(atCaret, 5))

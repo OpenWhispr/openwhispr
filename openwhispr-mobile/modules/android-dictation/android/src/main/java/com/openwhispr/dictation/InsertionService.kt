@@ -17,6 +17,8 @@ class InsertionService : AccessibilityService() {
     private const val TAG = "OpenWhisprLearn"
     /** How long after a paste the clipboard gets its earlier content back: after the editor has read it. */
     private const val CLIPBOARD_RESTORE_MS = 600L
+    /** How far above a field [isPartial] looks for a WebView; web editors sit a few dozen levels deep at most. */
+    private const val PARTIAL_ANCESTOR_DEPTH = 60
   }
   private data class Target(val node: AccessibilityNodeInfo, val text: String, val start: Int, val end: Int)
   private var target: Target? = null
@@ -50,13 +52,30 @@ class InsertionService : AccessibilityService() {
    * text: a box whose text is real takes it, and the words then go after it; WhatsApp's empty message box,
    * whose "Message" is only a placeholder, has no such text to put a caret in, and still reads as empty.
    */
-  private fun resolvedField(node: AccessibilityNodeInfo): Field {
+  private fun resolvedField(node: AccessibilityNodeInfo, partial: Boolean = isPartial(node)): Field {
     val field = readField(node)
     val text = node.text?.toString().orEmpty()
+    // The end of a part of the text is not the end of the field: leave a web editor's caret where it is.
+    if (partial) return field
     if (!InsertionPlan.caretHidden(text, node.textSelectionStart, node.textSelectionEnd, node.isShowingHintText)) return field
     val placed = runCatching { select(node, text.length, text.length) }.getOrDefault(false)
     DebugLog.event('I', "ins", "caret_hidden", "pkg" to node.packageName, "chars" to text.length, "placed" to placed)
     return if (placed) Field(text, text.length, text.length) else field
+  }
+
+  /** [InsertionPlan.partialText] for [node]: it, or a node above it, is a WebView. */
+  private fun isPartial(node: AccessibilityNodeInfo): Boolean {
+    val classes = mutableListOf<String?>(node.className?.toString())
+    var parent = runCatching { node.parent }.getOrNull()
+    var depth = 0
+    while (parent != null && depth++ < PARTIAL_ANCESTOR_DEPTH) {
+      classes += parent.className?.toString()
+      val up = runCatching { parent.parent }.getOrNull()
+      parent.recycle()
+      parent = up
+    }
+    parent?.recycle()
+    return InsertionPlan.partialText(classes)
   }
 
   override fun onServiceConnected() { DebugLog.init(this); instance = this; DebugLog.event('I', "app", "accessibility.connected"); refreshTyping(); DictationService.emit?.invoke("onStatusChange", emptyMap()) }
@@ -289,9 +308,9 @@ class InsertionService : AccessibilityService() {
    */
   fun insert(text: String, highlight: Boolean = false, run: String? = null, done: (Boolean) -> Unit) {
     val pkg = targetApp
-    var method = InsertMethod.SET_TEXT
+    var method: InsertMethod? = InsertMethod.SET_TEXT
     fun outcome(ok: Boolean, reason: String) {
-      DebugLog.event(if (ok) 'I' else 'W', "ins", "result", "run" to run, "method" to method.wire, "ok" to ok,
+      DebugLog.event(if (ok) 'I' else 'W', "ins", "result", "run" to run, "method" to (method?.wire ?: "none"), "ok" to ok,
         "reason" to reason, "pkg" to pkg, "chars" to text.length)
       done(ok)
     }
@@ -300,18 +319,23 @@ class InsertionService : AccessibilityService() {
     val current = focusedField()
     if (current == null) { clearTarget(); return outcome(false, "no_focus") }
     if (!current.isEditable || current.isPassword) { current.recycle(); clearTarget(); return outcome(false, "not_editable") }
-    val (currentText, start, end) = resolvedField(current)
+    val partial = isPartial(current)
+    val (currentText, start, end) = resolvedField(current, partial)
     val plan = if (current != captured.node) null
       else InsertionPlan.plan(captured.text, captured.start, captured.end, currentText, start, end, text)
     if (plan == null) { current.recycle(); clearTarget(); return outcome(false, if (current != captured.node) "field_changed" else "no_plan") }
     val result = plan.text
     val actions = current.actionList.map { it.id }
-    method = InsertionPlan.method(AccessibilityNodeInfo.ACTION_SET_TEXT in actions, AccessibilityNodeInfo.ACTION_PASTE in actions)
+    method = InsertionPlan.method(
+      AccessibilityNodeInfo.ACTION_SET_TEXT in actions, AccessibilityNodeInfo.ACTION_PASTE in actions, partial,
+    )
+    // A field whose text may be partial and that takes no paste: writing it could delete what it doesn't show.
+    val write = method ?: run { current.recycle(); clearTarget(); return outcome(false, "partial_no_paste") }
     val wordsStart = plan.cursor - (result.length - (currentText.length - (end - start)))
     // A paste into a paged note can fill the page and carry on onto a page accessibility doesn't show.
-    val paged = method == InsertMethod.PASTE && pkg in InsertionPlan.PAGED_NOTE_APPS &&
+    val paged = write == InsertMethod.PASTE && pkg in InsertionPlan.PAGED_NOTE_APPS &&
       runCatching { focusIsContainer() }.getOrDefault(false)
-    val inserted = when (method) {
+    val inserted = when (write) {
       InsertMethod.SET_TEXT -> current.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
         putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, result)
       }).also { ok ->
@@ -323,7 +347,7 @@ class InsertionService : AccessibilityService() {
       InsertMethod.PASTE -> paste(current, InsertionPlan.pasted(plan, start))
     }
     clearTarget()
-    if (!inserted) { current.recycle(); return outcome(false, "${method.wire}_refused") }
+    if (!inserted) { current.recycle(); return outcome(false, "${write.wire}_refused") }
     // Some editors acknowledge an action without applying it. Verify the result, reading the field again a
     // few times, since some (Samsung Notes' note body) report the new text a moment late. Only the reads
     // repeat: never retry a write, because that can duplicate text in another application.

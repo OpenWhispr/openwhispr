@@ -104,8 +104,29 @@ object InsertionPlan {
    * How the words go into the field: set its text, or paste them at the caret. Paste only for a field that
    * takes paste but not set-text (Samsung Notes' note body), so a field is never written twice by trying
    * one after the other; a field that lists neither is asked to set its text, as always.
+   *
+   * Setting a field's text replaces all of it with what the service read plus the words, so it is safe only
+   * when the read was the whole field. A [partial] field may show accessibility only part of its text: a web
+   * editor (Obsidian's CodeMirror note) reports just the lines it has laid out, with its blank lines left out,
+   * so setting its text deleted the rest of the note and every paragraph break. Such a field only ever gets a
+   * paste, which adds the words at its own caret and touches nothing else; one that takes no paste is not
+   * written at all (null), and the words stay in OpenWhispr.
    */
-  fun method(setText: Boolean, paste: Boolean) = if (paste && !setText) InsertMethod.PASTE else InsertMethod.SET_TEXT
+  fun method(setText: Boolean, paste: Boolean, partial: Boolean = false): InsertMethod? = when {
+    partial -> if (paste) InsertMethod.PASTE else null
+    paste && !setText -> InsertMethod.PASTE
+    else -> InsertMethod.SET_TEXT
+  }
+
+  /**
+   * Whether a field's text as accessibility reads it may be only part of what it holds: a field drawn by a
+   * WebView (an app built on web pages, like Obsidian, or a page in a browser), given the class names of the
+   * field and the nodes above it. A web page decides what it shows accessibility, and editors built on
+   * contenteditable report only what they have laid out.
+   */
+  fun partialText(classNames: List<String?>) = classNames.any { it == WEB_VIEW_CLASS }
+
+  private const val WEB_VIEW_CLASS = "android.webkit.WebView"
 
   /**
    * When the service reads a field after writing to it, in ms after the write and then after each read: some
