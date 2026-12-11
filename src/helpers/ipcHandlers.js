@@ -7549,7 +7549,7 @@ class IPCHandlers {
     ipcMain.handle("set-auto-start-enabled", async (event, enabled) => {
       try {
         autoStart.setAutoStartEnabled(enabled);
-        debugLogger.debug("Auto-start setting updated", { enabled });
+        debugLogger.info("Auto-start setting updated", { enabled });
         return { success: true };
       } catch (error) {
         debugLogger.error("Error setting auto-start:", error);
