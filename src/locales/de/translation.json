@@ -290,14 +290,15 @@
             "description": "Liest Ihren Bildschirm oder schreibt markierten und diktierten Text um."
           },
           "context": {
-            "title": "Kalender, Notizen & OpenWhispr steuern",
-            "description": "Freie Zeiten prüfen, Calls zusammenfassen oder Wörterbuch & Snippets pflegen."
+            "title": "Prüft Kalender & Meeting-Notizen",
+            "description": "Freie Zeiten nächste Woche finden oder Follow-ups aus Calls holen."
+          },
+          "tools": {
+            "title": "Handelt direkt in Ihren Tools",
+            "description": "Linear- oder GitHub-Issues anlegen und Salesforce per Sprache aktualisieren."
           }
         },
-        "integrations": {
-          "title": "Weitere Integrationen folgen bald",
-          "subtitle": "Wird mit jedem Update besser"
-        }
+        "comingSoon": "Weitere Integrationen folgen bald"
       },
       "hotkey": {
         "capture": "Drücken Sie die Taste, die Sie verwenden möchten",

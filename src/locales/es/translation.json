@@ -290,14 +290,15 @@
             "description": "Lee tu pantalla o reescribe cualquier texto seleccionado o dictado."
           },
           "context": {
-            "title": "Calendarios, notas y control de OpenWhispr",
-            "description": "Mira huecos libres, resume llamadas o actualiza diccionario y fragmentos."
+            "title": "Consulta tu calendario y notas de reuniones",
+            "description": "Busca huecos la semana que viene o saca pendientes de una llamada."
+          },
+          "tools": {
+            "title": "Actúa en las herramientas que usas",
+            "description": "Crea tareas en Linear o GitHub y actualiza Salesforce con tu voz."
           }
         },
-        "integrations": {
-          "title": "Más integraciones próximamente",
-          "subtitle": "Mejor con cada versión"
-        }
+        "comingSoon": "Más integraciones próximamente"
       },
       "hotkey": {
         "capture": "Pulsa la tecla que quieras usar",

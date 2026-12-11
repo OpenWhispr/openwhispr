@@ -290,14 +290,15 @@
             "description": "表示中の画面を読み取るほか、選択した文章や話した内容を書き換えます。"
           },
           "context": {
-            "title": "カレンダー・会議メモ・OpenWhispr 操作",
-            "description": "空き時間の確認、会議の要約、辞書やスニペットの更新まで声で完結。"
+            "title": "カレンダーと会議メモを確認",
+            "description": "来週の空き時間を調べたり、直近の打ち合わせから次の対応を抜き出したりできます。"
+          },
+          "tools": {
+            "title": "普段使うツールでそのまま実行",
+            "description": "Linear や GitHub の課題作成、Salesforce の更新も声だけで。"
           }
         },
-        "integrations": {
-          "title": "さらに多くの連携を順次追加",
-          "subtitle": "アップデートごとに進化中"
-        }
+        "comingSoon": "さらに多くの連携を近日公開"
       },
       "hotkey": {
         "capture": "使いたいキーを押してください",

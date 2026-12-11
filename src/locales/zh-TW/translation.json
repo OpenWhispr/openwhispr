@@ -290,14 +290,15 @@
             "description": "讀取目前螢幕內容，或直接改寫你選取、寫下或口述的任何文字。"
           },
           "context": {
-            "title": "行事曆、會議紀錄與操控 OpenWhispr",
-            "description": "查詢空檔時間、整理通話重點，或用語音更新詞典與常用片段。"
+            "title": "查看你的行事曆與會議紀錄",
+            "description": "查詢下週空檔時間，或從最近的通話紀錄中提取待辦事項。"
+          },
+          "tools": {
+            "title": "直接在你常用的工具中執行操作",
+            "description": "用語音建立 Linear 或 GitHub 事項，並直接更新 Salesforce。"
           }
         },
-        "integrations": {
-          "title": "更多整合即將推出",
-          "subtitle": "每次更新都更強大"
-        }
+        "comingSoon": "更多整合即將推出"
       },
       "hotkey": {
         "capture": "請按下你想使用的按鍵",

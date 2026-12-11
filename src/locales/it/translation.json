@@ -290,14 +290,15 @@
             "description": "Legge lo schermo o riscrive qualsiasi testo selezionato o dettato."
           },
           "context": {
-            "title": "Calendari, note e controllo di OpenWhispr",
-            "description": "Controlla gli orari liberi, riassumi chiamate o aggiorna dizionario e snippet."
+            "title": "Controlla calendario e note delle riunioni",
+            "description": "Trova orari liberi o recupera i prossimi passi da una chiamata."
+          },
+          "tools": {
+            "title": "Agisce negli strumenti che usi",
+            "description": "Crea ticket su Linear o GitHub e aggiorna Salesforce con la voce."
           }
         },
-        "integrations": {
-          "title": "Altre integrazioni in arrivo",
-          "subtitle": "Sempre migliore a ogni rilascio"
-        }
+        "comingSoon": "Altre integrazioni in arrivo"
       },
       "hotkey": {
         "capture": "Premi il tasto che vuoi usare",

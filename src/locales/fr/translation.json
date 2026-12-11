@@ -290,14 +290,15 @@
             "description": "Lit votre écran ou réécrit tout texte sélectionné ou dicté."
           },
           "context": {
-            "title": "Agendas, notes et contrôle d’OpenWhispr",
-            "description": "Vérifiez vos créneaux, résumez un appel ou gérez dictionnaire et extraits."
+            "title": "Consulte votre agenda et vos notes de réunion",
+            "description": "Trouvez vos créneaux libres ou les suites d’un appel récent."
+          },
+          "tools": {
+            "title": "Agit dans les outils que vous utilisez",
+            "description": "Créez des tickets Linear ou GitHub et mettez à jour Salesforce à la voix."
           }
         },
-        "integrations": {
-          "title": "Plus d’intégrations bientôt",
-          "subtitle": "Toujours meilleur à chaque version"
-        }
+        "comingSoon": "Plus d’intégrations bientôt"
       },
       "hotkey": {
         "capture": "Appuyez sur la touche que vous souhaitez utiliser",

@@ -290,14 +290,15 @@
             "description": "Reads your screen, or rewrites any text you select or dictate."
           },
           "context": {
-            "title": "Calendars, notes & OpenWhispr control",
-            "description": "Check open times, recap calls, or update dictionary & snippets."
+            "title": "Checks your calendar & meeting notes",
+            "description": "Find open times next week or pull follow-ups from a recent call."
+          },
+          "tools": {
+            "title": "Takes action in the tools you use",
+            "description": "Create Linear or GitHub issues and update Salesforce by voice."
           }
         },
-        "integrations": {
-          "title": "More integrations coming soon",
-          "subtitle": "Getting better every release"
-        }
+        "comingSoon": "More integrations coming soon"
       },
       "hotkey": {
         "capture": "Press the key you want to use",

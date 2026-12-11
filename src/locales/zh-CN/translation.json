@@ -290,14 +290,15 @@
             "description": "读取当前屏幕内容，或直接改写你选中、写下或口述的任何文字。"
           },
           "context": {
-            "title": "日历、会议纪要与操控 OpenWhispr",
-            "description": "查询空闲时间、总结通话，或用语音更新词典与快捷短语。"
+            "title": "查看你的日历与会议纪要",
+            "description": "查询下周空闲时间，或从最近的通话纪要中提取跟进事项。"
+          },
+          "tools": {
+            "title": "直接在你常用的工具中执行操作",
+            "description": "用语音创建 Linear 或 GitHub 事项，并直接更新 Salesforce。"
           }
         },
-        "integrations": {
-          "title": "更多集成即将推出",
-          "subtitle": "随每次版本更新持续进化"
-        }
+        "comingSoon": "更多集成即将推出"
       },
       "hotkey": {
         "capture": "请按下你想使用的按键",

@@ -148,7 +148,7 @@ export default function ShortcutSetupStep({
   return (
     <div
       className={`mx-auto flex w-full max-w-lg flex-col items-center text-center ${
-        dense ? "mt-3.5" : "mt-6"
+        dense ? "mt-3" : "mt-6"
       }`}
     >
       {candidate ? (
@@ -166,7 +166,7 @@ export default function ShortcutSetupStep({
       ) : (
         <div
           className={`relative flex w-full items-center justify-center border-2 border-dashed border-[var(--onboarding-control-border)] bg-[var(--onboarding-surface)] px-5 ${
-            dense ? "h-[6.5rem] rounded-2xl" : "h-44 rounded-3xl"
+            dense ? "h-24 rounded-2xl" : "h-44 rounded-3xl"
           }`}
         >
           {captureInput}

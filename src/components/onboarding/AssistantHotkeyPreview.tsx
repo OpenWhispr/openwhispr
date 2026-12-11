@@ -2,12 +2,18 @@ import { useTranslation } from "react-i18next";
 import { FileText } from "../icons";
 import { getPlatform } from "../../utils/platform";
 import appleCalendarIcon from "../../assets/icons/apple-calendar.webp";
+import asanaIcon from "../../assets/icons/apps/asana.svg";
+import attioIcon from "../../assets/icons/apps/attio.svg";
 import chatgptIcon from "../../assets/icons/apps/chatgpt.svg";
 import claudeIcon from "../../assets/icons/apps/claude.svg";
 import gmailIcon from "../../assets/icons/apps/gmail.svg";
+import hubspotIcon from "../../assets/icons/apps/hubspot.svg";
+import jiraIcon from "../../assets/icons/apps/jira.svg";
 import linearIcon from "../../assets/icons/apps/linear.svg";
 import notionIcon from "../../assets/icons/apps/notion.svg";
 import slackIcon from "../../assets/icons/apps/slack.svg";
+import stripeIcon from "../../assets/icons/apps/stripe.svg";
+import zendeskIcon from "../../assets/icons/apps/zendesk.svg";
 import githubIcon from "../../assets/icons/github.svg";
 import googleCalendarIcon from "../../assets/icons/google-calendar.svg";
 import microsoftCalendarIcon from "../../assets/icons/microsoft-calendar.webp";
@@ -31,10 +37,19 @@ const SCREEN_BADGES: readonly BadgeSpec[] = [
   { id: "notion", kind: "full", src: notionIcon },
 ];
 
-const INTEGRATION_BADGES: readonly BadgeSpec[] = [
+const TOOL_BADGES: readonly BadgeSpec[] = [
   { id: "linear", kind: "full", src: linearIcon },
-  { id: "github", kind: "framed", src: githubIcon, glyphClassName: "size-3.5" },
-  { id: "salesforce", kind: "framed", src: salesforceIcon, glyphClassName: "size-4" },
+  { id: "github", kind: "framed", src: githubIcon, glyphClassName: "size-4" },
+  { id: "salesforce", kind: "framed", src: salesforceIcon, glyphClassName: "size-[18px]" },
+];
+
+const COMING_SOON_BADGES: readonly BadgeSpec[] = [
+  { id: "hubspot", kind: "full", src: hubspotIcon },
+  { id: "attio", kind: "full", src: attioIcon },
+  { id: "stripe", kind: "full", src: stripeIcon },
+  { id: "jira", kind: "full", src: jiraIcon },
+  { id: "asana", kind: "full", src: asanaIcon },
+  { id: "zendesk", kind: "full", src: zendeskIcon },
 ];
 
 function BadgeCluster({
@@ -44,8 +59,8 @@ function BadgeCluster({
   badges: readonly BadgeSpec[];
   compact?: boolean;
 }) {
-  const tileSize = compact ? "size-6" : "size-7";
-  const pxSize = compact ? 24 : 28;
+  const tileSize = compact ? "size-[22px]" : "size-7";
+  const pxSize = compact ? 22 : 28;
 
   return (
     <div className="flex shrink-0 items-center gap-1.5" aria-hidden="true">
@@ -147,25 +162,31 @@ export default function AssistantHotkeyPreview() {
       description: t("onboarding.rehaul.assistantHotkey.highlights.context.description"),
       badges: contextBadges,
     },
+    {
+      id: "tools",
+      title: t("onboarding.rehaul.assistantHotkey.highlights.tools.title"),
+      description: t("onboarding.rehaul.assistantHotkey.highlights.tools.description"),
+      badges: TOOL_BADGES,
+    },
   ];
 
   return (
-    <section className="mx-auto mt-3.5 w-full max-w-lg shrink-0 overflow-hidden rounded-2xl border border-[var(--onboarding-control-border)] bg-[var(--onboarding-surface-secondary)]">
-      <ul className="px-4 py-2.5">
+    <section className="mx-auto mt-3 w-full max-w-lg shrink-0 overflow-hidden rounded-2xl border border-[var(--onboarding-control-border)] bg-[var(--onboarding-surface-secondary)]">
+      <ul className="px-4 py-2">
         {highlights.map((item, index) => (
           <li
             key={item.id}
             className={`flex items-center justify-between gap-3.5 ${
               index === 0
-                ? "pb-2"
-                : "border-t border-[var(--onboarding-control-border)] py-2 last:pb-0"
+                ? "pb-1.5"
+                : "border-t border-[var(--onboarding-control-border)] py-1.5 last:pb-0"
             }`}
           >
             <div className="min-w-0 flex-1 text-start">
-              <p className="text-[13px] font-medium leading-[1.32] text-[var(--onboarding-text-primary)]">
+              <p className="text-[13px] font-medium leading-[1.3] text-[var(--onboarding-text-primary)]">
                 {item.title}
               </p>
-              <p className="mt-0.5 text-xs leading-[1.35] text-[var(--onboarding-text-secondary)]">
+              <p className="mt-0.5 text-xs leading-[1.32] text-[var(--onboarding-text-secondary)]">
                 {item.description}
               </p>
             </div>
@@ -175,13 +196,10 @@ export default function AssistantHotkeyPreview() {
       </ul>
 
       <div className="flex items-center justify-between gap-3 border-t border-[var(--onboarding-control-border)] bg-[var(--onboarding-surface)] px-4 py-2 text-start">
-        <p className="min-w-0 text-xs leading-[1.35] text-[var(--onboarding-text-secondary)]">
-          <span className="font-medium text-[var(--onboarding-text-primary)]">
-            {t("onboarding.rehaul.assistantHotkey.integrations.title")}
-          </span>{" "}
-          · {t("onboarding.rehaul.assistantHotkey.integrations.subtitle")}
+        <p className="min-w-0 text-xs font-medium leading-[1.35] text-[var(--onboarding-text-secondary)]">
+          {t("onboarding.rehaul.assistantHotkey.comingSoon")}
         </p>
-        <BadgeCluster badges={INTEGRATION_BADGES} compact />
+        <BadgeCluster badges={COMING_SOON_BADGES} compact />
       </div>
     </section>
   );
