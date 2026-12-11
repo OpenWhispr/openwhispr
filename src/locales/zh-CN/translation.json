@@ -279,7 +279,26 @@
         "title": "设置 OpenWhispr Assistant",
         "titleLineOne": "设置",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "说出你的请求，OpenWhispr Assistant 会为你写好结果。"
+        "description": "用专属快捷键唤醒能读懂屏幕、深度思考、改写文字并付诸行动的 AI。",
+        "highlights": {
+          "models": {
+            "title": "更强大的深度思考 AI 模型",
+            "description": "知道想说什么却不知怎么措辞？随口说出大意即可起草或回复。"
+          },
+          "screen": {
+            "title": "屏幕感知与选中即改",
+            "description": "读取当前屏幕内容，或直接改写你选中、写下或口述的任何文字。"
+          },
+          "context": {
+            "title": "查看你的日历与会议纪要",
+            "description": "查询下周空闲时间，或从最近的通话纪要中提取跟进事项。"
+          },
+          "tools": {
+            "title": "直接在你常用的工具中执行操作",
+            "description": "用语音创建 Linear 或 GitHub 事项，并直接更新 Salesforce。"
+          }
+        },
+        "comingSoon": "更多集成即将推出"
       },
       "hotkey": {
         "capture": "请按下你想使用的按键",
@@ -320,19 +339,19 @@
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "按 {{hotkey}} 并请它回复。OpenWhispr 会读取屏幕上的邮件、查看你的日历，并用你有空的时间写好回复。",
+            "description": "按 {{hotkey}} 说出你想回复的意思。OpenWhispr 会读取屏幕、查看你的日历，并把口头想法整理成带空闲时间的回复。",
             "prompt": "试着说：“回复说我很乐意，并分享几个我下周有空的时间。”"
           },
           "screen": {
-            "description": "按 {{hotkey}} 用你自己的话回答。OpenWhispr 会读取屏幕上的邮件并为你写好完整回复。",
+            "description": "按 {{hotkey}} 说出你想回复的意思，不必斟酌措辞。OpenWhispr 会读取屏幕上的邮件并为你写好回复。",
             "prompt": "试着说：“回复说先只发重点摘要，另外把 Sarah 也拉进来吧。”"
           },
           "calendar": {
-            "description": "按 {{hotkey}} 说出你想回复的内容。OpenWhispr 会检查你日历中的空闲时间并写好完整回复。",
+            "description": "按 {{hotkey}} 说出你想回复的意思。OpenWhispr 会查看日历中的空闲时间，把口头想法整理成可直接发送的邮件。",
             "prompt": "试着说：“回复 Maria 说我很乐意聊聊发布的事，并分享几个我下周有空的时间。”"
           },
           "general": {
-            "description": "按 {{hotkey}} 说出回复大意即可。OpenWhispr 会把简短口述整理成可直接发送的回复。",
+            "description": "按 {{hotkey}} 说出你想回复的意思，不必斟酌措辞。OpenWhispr 会把随口一说整理成可直接发送的邮件。",
             "prompt": "试着说：“回复 Alex 说先只发重点摘要，另外把 Sarah 也拉进来吧。”"
           }
         }

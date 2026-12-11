@@ -63,12 +63,14 @@ import { signOut } from "../lib/auth";
 import logger from "../utils/logger";
 import {
   COMPACT_STEPS,
+  getAssistantHotkeyFooterAction,
   getNextOnboardingStep,
   getNotesFooterAction,
   getOnboardingProgress,
   canLeaveRequiredModels,
   getOnboardingRoute,
   getOnboardingWindowMode,
+  getStepAfterSkippingAssistantHotkey,
   isSetupDecisionStep,
   reconcileStepWithRoute,
   resetOnboardingProgress,
@@ -442,9 +444,18 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   );
   const compact = COMPACT_STEPS.has(currentStepId);
   const windowMode = getOnboardingWindowMode(currentStepId);
-  const setupDecisionPending =
-    workspaceResolutionPending && isSetupDecisionStep(currentStepId, route);
+  const commitsSetupDecision =
+    isSetupDecisionStep(currentStepId, route) ||
+    (currentStepId === "assistant-hotkey" &&
+      !assistantHotkeyConfirmed &&
+      route.includes("assistant-demo") &&
+      isSetupDecisionStep("assistant-demo", route));
+  const setupDecisionPending = workspaceResolutionPending && commitsSetupDecision;
   const notesFooterAction = getNotesFooterAction({ setupDecisionPending, hasConnectedCalendar });
+  const assistantHotkeyFooterAction = getAssistantHotkeyFooterAction({
+    setupDecisionPending,
+    assistantHotkeyConfirmed,
+  });
   // Screen context only reaches the model once macOS has been relaunched after
   // the grant; until then the demo must not promise the assistant can see the card.
   const screenContextActive =
@@ -911,6 +922,26 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       }
       setDictationHotkeyConfirmed(true);
     } else if (currentStepId === "assistant-hotkey") {
+      if (!assistantHotkeyConfirmed) {
+        if (settings.voiceAgentKey) {
+          const result = await settings.setVoiceAgentKey("");
+          if (!result.success) {
+            showFatalError(result.message || t("onboarding.rehaul.hotkey.inUse"));
+            return;
+          }
+        }
+        const nextAfterSkip = getStepAfterSkippingAssistantHotkey(route);
+        if (nextAfterSkip) {
+          goTo(nextAfterSkip);
+          return;
+        }
+        if (skipSetupChoiceForEnterprise) {
+          await finalizeOnboarding("managed");
+          return;
+        }
+        if (session.setupMode) await finalizeOnboarding(session.setupMode);
+        return;
+      }
       if (parseHotkeyList(settings.voiceAgentKey)[0] !== assistantHotkey) {
         const result = await settings.setVoiceAgentKey(
           serializeHotkeyList([
@@ -948,6 +979,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   }, [
     applyReasoningSelectionToAllScopes,
     assistantHotkey,
+    assistantHotkeyConfirmed,
     currentStepId,
     dictationHotkey,
     finalizeOnboarding,
@@ -987,7 +1019,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       case "dictation-demo":
         return dictationDemoSuccess;
       case "assistant-hotkey":
-        return assistantHotkeyConfirmed;
+        return assistantHotkeyFooterAction === "continue";
       case "assistant-demo":
         return assistantDemoSuccess;
       case "notes":
@@ -1118,14 +1150,14 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       case "assistant-hotkey": {
         const assistant = currentStepId === "assistant-hotkey";
         return (
-          <div className="flex h-full min-h-0 w-full flex-col pt-2">
+          <div className={`flex h-full min-h-0 w-full flex-col ${assistant ? "pt-1" : "pt-2"}`}>
             <OnboardingStepHeader
               title={t(
                 assistant
                   ? "onboarding.rehaul.assistantHotkey.title"
                   : "onboarding.rehaul.dictationHotkey.title"
               )}
-              // The assistant step's preview image needs the room a two-line header takes.
+              // The assistant step's value-prop card needs the room a two-line header takes.
               titleLines={
                 assistant
                   ? undefined
@@ -1442,29 +1474,35 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   };
 
   const hasShellNavigation = !compact;
-  const hotkeyStep = currentStepId === "dictation-hotkey" || currentStepId === "assistant-hotkey";
+  const dictationHotkeyStep = currentStepId === "dictation-hotkey";
+  const assistantHotkeyStep = currentStepId === "assistant-hotkey";
   const demoStep = currentStepId === "dictation-demo" || currentStepId === "assistant-demo";
   const notesStep = currentStepId === "notes";
-  const inlineGatedStep = hotkeyStep || demoStep;
+  const inlineGatedStep = dictationHotkeyStep || demoStep;
   const choiceStep = currentStepId === "setup-choice";
   const inlineProviderStep =
     currentStepId === "byok-dictation" ||
     currentStepId === "byok-assistant" ||
     currentStepId === "local-setup";
-  // Choice/provider pages own their forward action. Hotkey/demo pages withhold
-  // Continue until complete; Notes does the same until a calendar is connected.
+  // Choice/provider pages own their forward action. Dictation hotkey and demos
+  // withhold Continue until complete; Notes and Assistant hotkey are optional, so
+  // they start with Skip and switch to Continue once configured.
   const showsContinue =
     hasShellNavigation &&
     !choiceStep &&
     !inlineProviderStep &&
     (!inlineGatedStep || canContinue || setupDecisionPending) &&
-    (!notesStep || notesFooterAction !== "skip");
-  // Practice remains skippable if it cannot complete. Calendar connections are
-  // optional, so Notes starts with Skip and replaces it with Continue on connect.
-  // While the setup decision is pending, a disabled Continue stands in for Skip.
+    (!notesStep || notesFooterAction !== "skip") &&
+    (!assistantHotkeyStep || assistantHotkeyFooterAction !== "skip");
+  // Practice remains skippable if it cannot complete. Calendar connections and the
+  // Assistant shortcut are optional, so both start with Skip and replace it with
+  // Continue once configured. While the setup decision is pending, a disabled
+  // Continue stands in for Skip.
   const showsSkip =
     !setupDecisionPending &&
-    ((demoStep && !canContinue) || (notesStep && notesFooterAction === "skip"));
+    ((demoStep && !canContinue) ||
+      (notesStep && notesFooterAction === "skip") ||
+      (assistantHotkeyStep && assistantHotkeyFooterAction === "skip"));
 
   return (
     <>

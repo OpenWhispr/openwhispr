@@ -279,7 +279,26 @@
         "title": "Configurer OpenWhispr Assistant",
         "titleLineOne": "Configurez",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "Formulez une demande. OpenWhispr Assistant rédige le résultat pour vous."
+        "description": "Votre raccourci vers une IA qui voit votre écran, réfléchit mieux, édite et agit.",
+        "highlights": {
+          "models": {
+            "title": "Des modèles d’IA plus puissants pour approfondir",
+            "description": "Vous savez quoi dire, pas comment ? Parlez brut pour rédiger ou répondre."
+          },
+          "screen": {
+            "title": "Lecture d’écran et édition sur sélection",
+            "description": "Lit votre écran ou réécrit tout texte sélectionné ou dicté."
+          },
+          "context": {
+            "title": "Consulte votre agenda et vos notes de réunion",
+            "description": "Trouvez vos créneaux libres ou les suites d’un appel récent."
+          },
+          "tools": {
+            "title": "Agit dans les outils que vous utilisez",
+            "description": "Créez des tickets Linear ou GitHub et mettez à jour Salesforce à la voix."
+          }
+        },
+        "comingSoon": "Plus d’intégrations bientôt"
       },
       "hotkey": {
         "capture": "Appuyez sur la touche que vous souhaitez utiliser",
@@ -320,19 +339,19 @@
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "Appuyez sur {{hotkey}} et demandez une réponse. OpenWhispr lit l’e-mail à l’écran, vérifie votre agenda et répond avec vos créneaux libres.",
+            "description": "Appuyez sur {{hotkey}} et dites ce que vous voulez répondre. OpenWhispr lit votre écran, vérifie votre agenda et transforme votre idée en réponse avec vos créneaux libres.",
             "prompt": "Essayez de dire : « Réponds que ce serait avec plaisir et propose quelques créneaux où je suis libre la semaine prochaine. »"
           },
           "screen": {
-            "description": "Appuyez sur {{hotkey}} et répondez avec vos mots. OpenWhispr lit l’e-mail sur votre écran et rédige toute la réponse pour vous.",
+            "description": "Appuyez sur {{hotkey}} et dites ce que vous voulez répondre, même sans savoir comment le formuler. OpenWhispr lit l’e-mail à l’écran et le rédige pour vous.",
             "prompt": "Essayez de dire : « Réponds qu’on partage juste les grandes lignes pour l’instant, et oui, ajoute Sarah. »"
           },
           "calendar": {
-            "description": "Appuyez sur {{hotkey}} et dites quoi écrire. OpenWhispr vérifie vos disponibilités dans l’agenda et rédige toute la réponse.",
+            "description": "Appuyez sur {{hotkey}} et dites ce que vous voulez répondre. OpenWhispr vérifie vos disponibilités et transforme votre idée en e-mail prêt à envoyer.",
             "prompt": "Essayez de dire : « Réponds à Maria que je parlerais volontiers du lancement et propose quelques créneaux libres la semaine prochaine. »"
           },
           "general": {
-            "description": "Appuyez sur {{hotkey}} et donnez l’essentiel de votre réponse. OpenWhispr transforme une idée parlée en message prêt à envoyer.",
+            "description": "Appuyez sur {{hotkey}} et dites ce que vous voulez répondre, même sans savoir comment le formuler. OpenWhispr transforme une idée rapide en e-mail prêt à envoyer.",
             "prompt": "Essayez de dire : « Réponds à Alex qu’on partage juste les grandes lignes pour l’instant, et oui, ajoute Sarah. »"
           }
         }

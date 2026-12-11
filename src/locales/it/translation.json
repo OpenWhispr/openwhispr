@@ -279,7 +279,26 @@
         "title": "Configura OpenWhispr Assistant",
         "titleLineOne": "Configura",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "Pronuncia una richiesta. OpenWhispr Assistant scrive il risultato per te."
+        "description": "La tua scorciatoia per un’IA che legge lo schermo, ragiona a fondo, modifica testo e agisce.",
+        "highlights": {
+          "models": {
+            "title": "Modelli di IA più potenti per ragionare a fondo",
+            "description": "Sai cosa dire, ma non come? Parla a ruota libera per bozze e risposte."
+          },
+          "screen": {
+            "title": "Lettura dello schermo e modifica su selezione",
+            "description": "Legge lo schermo o riscrive qualsiasi testo selezionato o dettato."
+          },
+          "context": {
+            "title": "Controlla calendario e note delle riunioni",
+            "description": "Trova orari liberi o recupera i prossimi passi da una chiamata."
+          },
+          "tools": {
+            "title": "Agisce negli strumenti che usi",
+            "description": "Crea ticket su Linear o GitHub e aggiorna Salesforce con la voce."
+          }
+        },
+        "comingSoon": "Altre integrazioni in arrivo"
       },
       "hotkey": {
         "capture": "Premi il tasto che vuoi usare",
@@ -320,19 +339,19 @@
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "Premi {{hotkey}} e chiedi una risposta. OpenWhispr legge l’e-mail sullo schermo, controlla il tuo calendario e risponde con i tuoi orari liberi.",
+            "description": "Premi {{hotkey}} e di’ cosa vuoi rispondere. OpenWhispr legge lo schermo, controlla il tuo calendario e trasforma un pensiero veloce in una risposta con i tuoi orari liberi.",
             "prompt": "Prova a dire: «Rispondi che mi farebbe piacere e indica alcuni orari in cui sono libero la prossima settimana»."
           },
           "screen": {
-            "description": "Premi {{hotkey}} e rispondi a parole tue. OpenWhispr legge l’e-mail sullo schermo e scrive l’intera risposta per te.",
+            "description": "Premi {{hotkey}} e di’ cosa vuoi rispondere, anche se non sai bene come formularlo. OpenWhispr legge l’e-mail sullo schermo e la scrive per te.",
             "prompt": "Prova a dire: «Rispondi di condividere solo i punti principali per ora, e sì, aggiungi pure Sarah»."
           },
           "calendar": {
-            "description": "Premi {{hotkey}} e di’ cosa scrivere. OpenWhispr controlla gli orari liberi nel tuo calendario e scrive la risposta completa.",
+            "description": "Premi {{hotkey}} e di’ cosa vuoi rispondere. OpenWhispr controlla gli orari liberi nel calendario e trasforma un pensiero veloce in un’e-mail pronta da inviare.",
             "prompt": "Prova a dire: «Rispondi a Maria che parlerei volentieri del lancio e indica alcuni orari liberi la prossima settimana»."
           },
           "general": {
-            "description": "Premi {{hotkey}} e di’ in breve cosa vuoi rispondere. OpenWhispr trasforma un pensiero parlato in una risposta pronta da inviare.",
+            "description": "Premi {{hotkey}} e di’ cosa vuoi rispondere, anche se non sai bene come formularlo. OpenWhispr trasforma un pensiero veloce in un’e-mail pronta da inviare.",
             "prompt": "Prova a dire: «Rispondi ad Alex di condividere solo i punti principali per ora, e sì, aggiungi pure Sarah»."
           }
         }

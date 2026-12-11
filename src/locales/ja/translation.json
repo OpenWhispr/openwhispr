@@ -279,7 +279,26 @@
         "title": "OpenWhispr Assistant を設定",
         "titleLineOne": "セットアップ",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "頼みごとを話すだけ。OpenWhispr Assistant が結果を書きます。"
+        "description": "画面を理解し、深く考え、文章を整えて操作までこなす AI のショートカット。",
+        "highlights": {
+          "models": {
+            "title": "深く考えられる高性能な AI モデル",
+            "description": "言いたいことはあるのに言葉が出ないときも、ざっくり話すだけで下書きや返信に。"
+          },
+          "screen": {
+            "title": "画面認識と選択テキストの編集",
+            "description": "表示中の画面を読み取るほか、選択した文章や話した内容を書き換えます。"
+          },
+          "context": {
+            "title": "カレンダーと会議メモを確認",
+            "description": "来週の空き時間を調べたり、直近の打ち合わせから次の対応を抜き出したりできます。"
+          },
+          "tools": {
+            "title": "普段使うツールでそのまま実行",
+            "description": "Linear や GitHub の課題作成、Salesforce の更新も声だけで。"
+          }
+        },
+        "comingSoon": "さらに多くの連携を近日公開"
       },
       "hotkey": {
         "capture": "使いたいキーを押してください",
@@ -320,19 +339,19 @@
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "{{hotkey}} を押して返信を頼んでください。OpenWhispr が画面のメールを読み取り、カレンダーの空き時間を調べて返信を書きます。",
+            "description": "{{hotkey}} を押して返したい内容を話してください。OpenWhispr が画面を読み取り、カレンダーを確認して、空き時間入りの返信に仕上げます。",
             "prompt": "「ぜひ話したいと返信して、来週空いている時間をいくつか伝えて」と話してみてください。"
           },
           "screen": {
-            "description": "{{hotkey}} を押して自分の言葉で答えてください。OpenWhispr が画面のメールを読み取り、返信全文を作成します。",
+            "description": "{{hotkey}} を押して返したい内容を話してください。うまく言い回せなくても、OpenWhispr が画面のメールを読んで返信を書きます。",
             "prompt": "「今は要点だけ共有しよう、あとサラも入れてと返信して」と話してみてください。"
           },
           "calendar": {
-            "description": "{{hotkey}} を押して伝えたい内容を話してください。OpenWhispr がカレンダーの空き時間を確認して返信全文を書きます。",
+            "description": "{{hotkey}} を押して返したい内容を話してください。OpenWhispr がカレンダーの空き時間を確認し、ざっくりした一言を送れるメールに整えます。",
             "prompt": "「マリアにローンチの件ぜひ話したいと返信して、来週の空いている時間をいくつか伝えて」と話してみてください。"
           },
           "general": {
-            "description": "{{hotkey}} を押して要件だけ話してください。OpenWhispr が短い一言をそのまま送れる返信に整えます。",
+            "description": "{{hotkey}} を押して返したい内容を話してください。うまく言い回せなくても、OpenWhispr が短い一言を送れるメールに整えます。",
             "prompt": "「アレックスに、今は要点だけ共有してサラも入れてと返信して」と話してみてください。"
           }
         }

@@ -274,6 +274,58 @@ test("notes starts with Skip and switches to Continue after a calendar connects"
   );
 });
 
+test("assistant-hotkey starts with Skip, switches to Continue on confirm, and skips past assistant-demo", async () => {
+  const {
+    getAssistantHotkeyFooterAction,
+    getOnboardingRoute,
+    getStepAfterSkippingAssistantHotkey,
+  } = await load();
+
+  assert.equal(
+    getAssistantHotkeyFooterAction({
+      setupDecisionPending: false,
+      assistantHotkeyConfirmed: false,
+    }),
+    "skip"
+  );
+  assert.equal(
+    getAssistantHotkeyFooterAction({
+      setupDecisionPending: false,
+      assistantHotkeyConfirmed: true,
+    }),
+    "continue"
+  );
+  assert.equal(
+    getAssistantHotkeyFooterAction({
+      setupDecisionPending: true,
+      assistantHotkeyConfirmed: false,
+    }),
+    "loading"
+  );
+  assert.equal(
+    getAssistantHotkeyFooterAction({
+      setupDecisionPending: true,
+      assistantHotkeyConfirmed: true,
+    }),
+    "loading"
+  );
+
+  const standardRoute = getOnboardingRoute({
+    authPath: "account",
+    setupMode: null,
+    agentAllowed: true,
+  });
+  assert.equal(getStepAfterSkippingAssistantHotkey(standardRoute), "setup-choice");
+
+  const enterpriseRoute = getOnboardingRoute({
+    authPath: "account",
+    setupMode: null,
+    agentAllowed: true,
+    skipSetupChoice: true,
+  });
+  assert.equal(getStepAfterSkippingAssistantHotkey(enterpriseRoute), null);
+});
+
 test("enterprise workspace entitlement requires a current paid entitlement", async () => {
   const { isEnterpriseWorkspaceEntitled } = await load();
   assert.equal(isEnterpriseWorkspaceEntitled({ plan: "enterprise", status: "active" }), true);
