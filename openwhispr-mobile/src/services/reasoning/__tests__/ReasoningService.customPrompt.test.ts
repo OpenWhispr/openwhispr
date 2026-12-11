@@ -94,6 +94,13 @@ describe('ReasoningService custom cleanup prompt on the wire', () => {
     expect(body).not.toHaveProperty('promptMode');
   });
 
+  it('sends language without locale on /api/reason when locale is omitted', async () => {
+    await ReasoningService.processText({ text: 'hola', language: 'es' });
+    const body = lastBody();
+    expect(body.language).toBe('es');
+    expect(body).not.toHaveProperty('locale');
+  });
+
   it('sends no purpose when the caller names none', async () => {
     await ReasoningService.processText({ text: 'hi', systemPrompt: 'raw override' });
     expect(lastBody()).not.toHaveProperty('purpose');

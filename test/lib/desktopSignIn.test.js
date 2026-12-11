@@ -2,6 +2,9 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { createRendererServer, installBrowserGlobals } = require("./rendererTestHarness");
 
+const STATE = "s".repeat(43);
+const CHALLENGE = "c".repeat(43);
+
 for (const [path, prefix] of [
   ["", ""],
   ["/", ""],
@@ -22,6 +25,11 @@ for (const [path, prefix] of [
       window: {
         electronAPI: {
           getOAuthProtocol: async () => "openwhispr-dev",
+          beginDesktopOAuthSignIn: async () => ({
+            state: STATE,
+            codeChallenge: CHALLENGE,
+            expiresAt: Date.now() + 60_000,
+          }),
           getPlatform: () => "win32",
           openExternal: (url) => urls.push(new URL(url)),
         },
@@ -39,10 +47,16 @@ for (const [path, prefix] of [
     assert.equal(sso.searchParams.get("email"), email);
     for (const url of urls) {
       assert.equal(url.origin, origin);
+      const callback = new URL(url.searchParams.get("callbackURL"));
       assert.equal(
-        url.searchParams.get("callbackURL"),
-        "https://openwhispr.com/auth/desktop-callback?protocol=openwhispr-dev"
+        `${callback.origin}${callback.pathname}`,
+        "https://openwhispr.com/auth/desktop-callback"
       );
+      assert.equal(callback.searchParams.get("protocol"), "openwhispr-dev");
+      assert.equal(callback.searchParams.get("code_challenge"), CHALLENGE);
+      assert.equal(callback.searchParams.get("state"), STATE);
+      assert.equal(callback.searchParams.has("desktop_state"), false);
+      assert.equal(callback.searchParams.has("code_verifier"), false);
     }
   });
 }

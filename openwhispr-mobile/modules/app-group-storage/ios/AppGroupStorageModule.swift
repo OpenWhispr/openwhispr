@@ -134,6 +134,8 @@ public class AppGroupStorageModule: Module {
   public func definition() -> ModuleDefinition {
     Name("AppGroupStorage")
 
+    Constant("supportsKeyboardDirectPauseAudio") { true }
+
     Events(
       "onRecordingStopped",
       "onRecordingError",
@@ -982,6 +984,16 @@ public class AppGroupStorageModule: Module {
       return false
     }
 
+    // Re-check cancellation right before committing a Darwin clip: if the keyboard's startup
+    // timeout already fired and fell back to direct dictation while the engine was starting,
+    // abort here so the two recorders never fight over the microphone.
+    if trigger == "darwin.startNotification",
+       let defaults = UserDefaults(suiteName: appGroupId),
+       defaults.string(forKey: "keyboard_cancel_requested") == "1" {
+      logMarker("startRecording.abortedCancelled", extra: "trigger=\(trigger) jobId=\(jobId)")
+      return false
+    }
+
     let recordingTarget: (AVAudioFile, URL)
     do {
       recordingTarget = try createRecordingFile()
@@ -1068,13 +1080,48 @@ public class AppGroupStorageModule: Module {
     clearPendingStartRequest()
     addDarwinStartObserver()
 
-    let engineRunning = isAudioEngineRunning() && isInputFlowing()
+    let durationMs = max(0, Int64((ProcessInfo.processInfo.systemUptime - startedUptime) * 1000))
+    let capturedAudioMs = targetSampleRate > 0 ? Double(writtenFrames) / targetSampleRate * 1000 : 0
+    let defaults = UserDefaults(suiteName: appGroupId)
+    let cancelRequested = defaults?.string(forKey: "keyboard_cancel_requested") == "1"
+    let stopOutcome = RecordingStopPolicy.evaluate(
+      isAudioInterruption: isAudioInterruption,
+      cancelRequested: cancelRequested,
+      writtenFrames: writtenFrames,
+      capturedAudioMs: capturedAudioMs,
+      durationMs: durationMs,
+      minSpeechDurationMs: Self.minSpeechDurationMs
+    )
+    let shouldReleaseWarmMic: Bool
+    switch stopOutcome {
+    case .stalledZeroFrames, .cancelledBeforeSpeech(releaseWarmMic: true):
+      shouldReleaseWarmMic = true
+    case .transcribe, .interruptedBeforeSpeech, .cancelledBeforeSpeech(releaseWarmMic: false):
+      shouldReleaseWarmMic = false
+    }
+    if shouldReleaseWarmMic {
+      releaseWarmMic(reason: "stopRecording.zeroFrames")
+    }
+
+    let engineRunning = !shouldReleaseWarmMic && isAudioEngineRunning() && isInputFlowing()
     setSharedRecordingState(active: false, ready: engineRunning, clearStopRequested: true, clearAudioLevel: true)
 
     if let fileUrl {
-      let durationMs = max(0, Int64((ProcessInfo.processInfo.systemUptime - startedUptime) * 1000))
-      let capturedAudioMs = targetSampleRate > 0 ? Double(writtenFrames) / targetSampleRate * 1000 : 0
-      if isAudioInterruption && (writtenFrames == 0 || capturedAudioMs < Self.minSpeechDurationMs) {
+      switch stopOutcome {
+      case let .cancelledBeforeSpeech(releaseWarmMic):
+        try? FileManager.default.removeItem(at: fileUrl)
+        defaults?.removeObject(forKey: "keyboard_cancel_requested")
+        defaults?.synchronize()
+        endBackgroundTask()
+        setKeyboardStatus("idle")
+        sendEvent("onRecordingError", [
+          "message": "Recording was cancelled before speech could be captured"
+        ])
+        logMarker(
+          releaseWarmMic ? "stopRecording.cancelledStalledZeroFrames" : "stopRecording.cancelledBeforeSpeech",
+          extra: "reason=\(reason) frames=\(writtenFrames) audioMs=\(Int(capturedAudioMs)) durationMs=\(durationMs)"
+        )
+      case .interruptedBeforeSpeech, .stalledZeroFrames:
         try? FileManager.default.removeItem(at: fileUrl)
         endBackgroundTask()
         setKeyboardStatus("error", detail: "recording_interrupted")
@@ -1082,10 +1129,10 @@ public class AppGroupStorageModule: Module {
           "message": "Recording was interrupted before speech could be captured"
         ])
         logMarker(
-          "stopRecording.interruptedBeforeSpeech",
+          stopOutcome == .stalledZeroFrames ? "stopRecording.stalledZeroFrames" : "stopRecording.interruptedBeforeSpeech",
           extra: "reason=\(reason) frames=\(writtenFrames) audioMs=\(Int(capturedAudioMs)) durationMs=\(durationMs)"
         )
-      } else {
+      case .transcribe:
         endBackgroundTask()
         backgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "OpenWhisprTranscription") {
           self.endBackgroundTask()

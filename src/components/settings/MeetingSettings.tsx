@@ -19,6 +19,7 @@ import type { InferenceModeOption } from "../ui/SettingsSection";
 import { Toggle } from "../ui/toggle";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import TranscriptionModelPicker from "../TranscriptionModelPicker";
+import SelfHostedPanel from "../SelfHostedPanel";
 import type { InferenceMode } from "../../types/electron";
 import {
   getMeetingStreamingTranscriptionProviders,
@@ -119,6 +120,12 @@ export function MeetingTranscriptionPanel() {
     meetingCloudTranscriptionBaseUrl,
     setMeetingCloudTranscriptionBaseUrl,
     setMeetingCloudTranscriptionMode,
+    meetingRemoteTranscriptionUrl,
+    setMeetingRemoteTranscriptionUrl,
+    meetingRemoteTranscriptionModel,
+    setMeetingRemoteTranscriptionModel,
+    selfHostedHeaders,
+    setSelfHostedSttHeaders,
     enterpriseTranscriptionSetupMode,
   } = useSettingsStore(
     useShallow((s) => ({
@@ -136,6 +143,12 @@ export function MeetingTranscriptionPanel() {
       meetingCloudTranscriptionBaseUrl: s.meetingCloudTranscriptionBaseUrl,
       setMeetingCloudTranscriptionBaseUrl: s.setMeetingCloudTranscriptionBaseUrl,
       setMeetingCloudTranscriptionMode: s.setMeetingCloudTranscriptionMode,
+      meetingRemoteTranscriptionUrl: s.meetingRemoteTranscriptionUrl,
+      setMeetingRemoteTranscriptionUrl: s.setMeetingRemoteTranscriptionUrl,
+      meetingRemoteTranscriptionModel: s.meetingRemoteTranscriptionModel,
+      setMeetingRemoteTranscriptionModel: s.setMeetingRemoteTranscriptionModel,
+      selfHostedHeaders: s.selfHostedSttHeaders?.meeting,
+      setSelfHostedSttHeaders: s.setSelfHostedSttHeaders,
       enterpriseTranscriptionSetupMode: s.enterpriseTranscriptionSetupMode,
     }))
   );
@@ -173,6 +186,12 @@ export function MeetingTranscriptionPanel() {
         description: t("settingsPage.transcription.modes.localDesc"),
         icon: <Cpu className="w-4 h-4" />,
       },
+      {
+        id: "self-hosted",
+        label: t("settingsPage.transcription.modes.selfHosted"),
+        description: t("settingsPage.transcription.modes.selfHostedDesc"),
+        icon: <Network className="w-4 h-4" />,
+      },
       ...(enterpriseAvailable
         ? [
             {
@@ -183,14 +202,6 @@ export function MeetingTranscriptionPanel() {
             },
           ]
         : []),
-      {
-        id: "self-hosted",
-        label: t("settingsPage.transcription.modes.selfHosted"),
-        description: t("settingsPage.transcription.modes.selfHostedDesc"),
-        icon: <Network className="w-4 h-4" />,
-        disabled: true,
-        badge: t("common.comingSoon"),
-      },
     ],
     "transcription",
     meetingTranscriptionMode,
@@ -201,7 +212,6 @@ export function MeetingTranscriptionPanel() {
   );
   const handleTranscriptionModeSelect = (mode: InferenceMode) => {
     if (!isModeAllowed(mode)) return;
-    if (mode === "self-hosted") return;
     if (mode === "openwhispr" && !isSignedIn) {
       requestSignIn();
       return;
@@ -308,6 +318,17 @@ export function MeetingTranscriptionPanel() {
       {managed.kind === "manual" &&
         effectiveTranscriptionMode === "local" &&
         renderTranscriptionPicker("local")}
+      {managed.kind === "manual" && effectiveTranscriptionMode === "self-hosted" && (
+        <SelfHostedPanel
+          service="transcription"
+          url={meetingRemoteTranscriptionUrl}
+          onUrlChange={setMeetingRemoteTranscriptionUrl}
+          model={meetingRemoteTranscriptionModel}
+          onModelChange={setMeetingRemoteTranscriptionModel}
+          headers={selfHostedHeaders}
+          onHeadersChange={(rows) => setSelfHostedSttHeaders("meeting", rows)}
+        />
+      )}
       <MeetingSpeakerDetectionRow />
       <MeetingMicChannelRow />
       <MeetingEchoCancellationRow />

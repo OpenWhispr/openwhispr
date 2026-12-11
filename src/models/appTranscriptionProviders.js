@@ -60,9 +60,7 @@ const APP_TRANSCRIPTION_PROVIDERS = [
     name: "ElevenLabs",
     baseUrl: "https://api.elevenlabs.io/v1",
     defaultModel: "scribe_v3",
-    // Dictation sends this, and the Upload screen labels it, in place of a realtime or
-    // unlisted selection. Upload and Retry requests go through resolveByokModel instead,
-    // so its ElevenLabs fallback must change with this.
+    // Batch fallback model for realtime or unlisted selections; keep in sync with resolveByokModel.
     batchModel: "scribe_v3",
     models: [
       {
@@ -72,17 +70,17 @@ const APP_TRANSCRIPTION_PROVIDERS = [
         descriptionKey: "models.descriptions.transcription.elevenlabs_scribe_v3",
       },
       {
+        id: "scribe_v3_live",
+        name: "Scribe v3 Live",
+        description: "Realtime multilingual transcription",
+        descriptionKey: "models.descriptions.transcription.elevenlabs_scribe_v3_live",
+        streaming: true,
+      },
+      {
         id: "scribe_v2",
         name: "Scribe v2",
         description: "Accurate multilingual transcription",
         descriptionKey: "models.descriptions.transcription.elevenlabs_scribe_v2",
-      },
-      {
-        id: "scribe_v3_live",
-        name: "Scribe v3 Live",
-        description: "Live transcription for note recording",
-        descriptionKey: "models.descriptions.transcription.elevenlabs_scribe_v3_live",
-        streaming: true,
       },
     ],
   },
@@ -131,12 +129,19 @@ export function isUploadOnlyTranscriptionModel(providerId, modelId) {
   return UPLOAD_ONLY_MODELS.get(providerId)?.includes(modelId) ?? false;
 }
 
-// ElevenLabs realtime models stream only in Note Recording and have no batch endpoint:
-// dictation, onboarding and Audio Upload never offer them, and a batch request for one
-// takes the provider default. The catalog has no field for this, so the rule goes by the
-// id, which also holds for a model a publication lists.
-export function isNoteRecordingOnlyTranscriptionModel(providerId, modelId) {
-  return providerId === "elevenlabs" && /_(realtime|live)$/.test(modelId);
+// Catalog entries carry no batch-support flag, so match ElevenLabs realtime IDs by suffix.
+export function isElevenLabsRealtimeSelection(providerId, modelId) {
+  return (
+    providerId === "elevenlabs" && typeof modelId === "string" && /_(realtime|live)$/.test(modelId)
+  );
+}
+
+export function isOpenAiLiveTranscribeModel(modelId) {
+  return typeof modelId === "string" && /^gpt-live-transcribe(?:-|$)/.test(modelId);
+}
+
+export function isOpenAiLiveTranscribeSelection(providerId, modelId) {
+  return providerId === "openai" && isOpenAiLiveTranscribeModel(modelId);
 }
 
 /**
@@ -150,11 +155,38 @@ export function isNoteRecordingOnlyTranscriptionModel(providerId, modelId) {
  * @returns {Model[]}
  */
 export function transcriptionModelsForContext(providerId, models, context) {
-  if (context === "meeting") return models.filter((model) => model.streaming);
-  const batchModels = models.filter(
-    (model) => !isNoteRecordingOnlyTranscriptionModel(providerId, model.id)
+  const normalized =
+    providerId === "openai"
+      ? models.map((model) =>
+          model.id === "gpt-transcribe" && model.name === "GPT Transcribe"
+            ? { ...model, name: "GPT-Transcribe" }
+            : model
+        )
+      : models;
+
+  if (context === "meeting") {
+    const streaming = normalized.filter((model) => model.streaming);
+    if (providerId !== "openai") return streaming;
+    // Keep the existing fallback for users who have not selected GPT-Live-Transcribe.
+    return streaming.sort(
+      (a, b) =>
+        Number(isOpenAiLiveTranscribeModel(a.id)) - Number(isOpenAiLiveTranscribeModel(b.id))
+    );
+  }
+  if (context === "dictation") {
+    const dictation = normalized.filter(
+      (model) => !isUploadOnlyTranscriptionModel(providerId, model.id)
+    );
+    return providerId === "openai"
+      ? dictation.sort(
+          (a, b) =>
+            Number(isOpenAiLiveTranscribeModel(b.id)) - Number(isOpenAiLiveTranscribeModel(a.id))
+        )
+      : dictation;
+  }
+  return normalized.filter(
+    (model) =>
+      !isOpenAiLiveTranscribeSelection(providerId, model.id) &&
+      !isElevenLabsRealtimeSelection(providerId, model.id)
   );
-  if (context === "dictation")
-    return batchModels.filter((model) => !isUploadOnlyTranscriptionModel(providerId, model.id));
-  return batchModels;
 }

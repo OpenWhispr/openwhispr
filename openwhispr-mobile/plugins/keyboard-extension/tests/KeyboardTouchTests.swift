@@ -99,6 +99,7 @@ private final class FakeDirectDictation: DirectDictationControlling {
   func discardHeld() { heldDiscards += 1 }
   func fieldChanged() {}
   var state: DirectDictationState = .idle
+  var isStartingOverBluetooth = false
   var onStateChange: ((DirectDictationState) -> Void)?
   var onLevel: ((Float) -> Void)?
   var onText: ((String) -> Void)?
@@ -109,19 +110,25 @@ private final class FakeDirectDictation: DirectDictationControlling {
   /// What `attaches` was when the last `start()` ran.
   var attachesAtStart: Int?
   var starts = 0
+  var startHook: (() -> Void)?
   var confirms = 0
   var cancels = 0
   var appears = 0
   var disappears = 0
   var warmUps = 0
+  var prepareCaptures = 0
+  var cancelPreparedCaptures = 0
   var releases = 0
 
   func attach(to view: UIView) { attaches += 1 }
   func warmUp() { warmUps += 1 }
+  func prepareCapture() { prepareCaptures += 1 }
+  func cancelPreparedCapture() { cancelPreparedCaptures += 1 }
   func releaseLocalModelWhenIdle() { releases += 1 }
   func start() {
     starts += 1
     attachesAtStart = attaches
+    startHook?()
   }
   func confirm() { confirms += 1 }
   func cancel() { cancels += 1 }
@@ -380,9 +387,20 @@ private extension KeyboardViewController {
   var touchTestPillTitle: String? { recordButton.configuration?.title }
   var touchTestPillOpensApp: Bool { pillOpensApp }
   var touchTestPillActions: [String] { recordButton.actions(forTarget: self, forControlEvent: .touchUpInside) ?? [] }
+  var touchTestPillTouchDownActions: [String] { recordButton.actions(forTarget: self, forControlEvent: .touchDown) ?? [] }
+  var touchTestPillTouchCancelActions: [String] {
+    (recordButton.actions(forTarget: self, forControlEvent: .touchUpOutside) ?? [])
+      + (recordButton.actions(forTarget: self, forControlEvent: .touchCancel) ?? [])
+      + (recordButton.actions(forTarget: self, forControlEvent: .touchDragExit) ?? [])
+  }
   var touchTestCanvasShown: Bool { recordingCanvas.isUserInteractionEnabled }
+  var touchTestCanvasCaption: String? { recordingCaptionLabel.text }
   func touchTestTapDirectPill() { handleDirectRecordTapped() }
+  func touchTestTouchDownDirectPill() { handleDirectRecordTouchDown() }
+  func touchTestTouchCancelDirectPill() { handleDirectRecordTouchCancel() }
+  func touchTestPressRecordButton(_ gesture: UILongPressGestureRecognizer) { handleRecordButtonPress(gesture) }
   func touchTestTapDarwinPill() { handleDarwinRecordTapped() }
+  func touchTestTriggerDarwinFallback() { handleDarwinStartFallback() }
   func touchTestTapMeetingPill() { handleMeetingRecordingTapped() }
   func touchTestTapAgentButton() { handleAgentButtonTapped() }
   func touchTestTapFollowUp() { handleAgentReviewFollowUpTapped() }
@@ -400,6 +418,13 @@ private extension KeyboardViewController {
   func touchTestTapConfirm() { handleStopRecordingTapped() }
   func touchTestTapCancel() { handleCancelRecordingTapped() }
   func touchTestDirectWillDisappear() { directKeyboardWillDisappear() }
+  func touchTestShowLongRunning() { showLongRunningRecordState(title: "Transcribing") }
+  func touchTestShowAgentWriting() { showAgentWritingState() }
+  func touchTestStartAgentInPlace() { startAgentRecordingInPlace() }
+  static var touchTestDirectOwner: KeyboardViewController? {
+    get { directOwner }
+    set { directOwner = newValue }
+  }
   var touchTestOptionsButton: KeyButton { optionsButton }
   func touchTestRefreshOptions() { refreshOptionsButton() }
   /// What the options menu's deferred element hands UIKit each time the menu opens.
@@ -1526,12 +1551,130 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
   keyboard.touchTestSetHostIsOwnApp(false)
   keyboard.touchTestRefreshPill()
 
+  // viewWillAppear warms WebKit and any on-device model during the slide-in animation.
+  let attachesBeforeWillAppear = direct.attaches
+  let warmUpsBeforeWillAppear = direct.warmUps
+  keyboard.viewWillAppear(false)
+  checks.check("direct: viewWillAppear warms and attaches ahead of viewDidAppear",
+    direct.warmUps == warmUpsBeforeWillAppear + 1 && direct.attaches == attachesBeforeWillAppear + 1)
+
+  // Direct pill binds UIControl touch-down / cancel targets in lockstep with touchUpInside.
+  checks.check("direct: pill registers touchDown prewarm action",
+    keyboard.touchTestPillTouchDownActions == ["handleDirectRecordTouchDown"])
+  checks.check("direct: pill registers touchUpOutside, touchCancel and touchDragExit prewarm cancel actions",
+    keyboard.touchTestPillTouchCancelActions == Array(repeating: "handleDirectRecordTouchCancel", count: 3))
+
+  let preparesBeforePress = direct.prepareCaptures
+  let cancelsBeforePress = direct.cancelPreparedCaptures
+  keyboard.touchTestTouchDownDirectPill()
+  checks.check("direct: touch-down prewarms capture", direct.prepareCaptures == preparesBeforePress + 1)
+  keyboard.touchTestTouchCancelDirectPill()
+  checks.check("direct: touchUpOutside/touchCancel drops prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforePress + 1)
+
+  let pillPress = TestLongPress(target: nil, action: nil)
+  keyboard.touchTestTouchDownDirectPill()
+  pillPress.state = .cancelled
+  keyboard.touchTestPressRecordButton(pillPress)
+  checks.check("direct: cancelled press gesture drops prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforePress + 2)
+
+  // Flipping the pill off the .direct route mid-touch cancels any active prewarm immediately.
+  let cancelsBeforeRouteFlip = direct.cancelPreparedCaptures
+  keyboard.touchTestTouchDownDirectPill()
+  direct.canRecordHere = false
+  keyboard.touchTestRefreshPill()
+  checks.check("direct: flipping pill off direct route cancels prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforeRouteFlip + 1)
+  direct.canRecordHere = true
+  keyboard.touchTestRefreshPill()
+  checks.check("direct: staying on direct route does not cancel prewarm",
+    direct.cancelPreparedCaptures == cancelsBeforeRouteFlip + 1)
+  direct.hasHeldDictation = true
+  keyboard.touchTestRefreshPill()
+  checks.check("direct: switching pill to held dictation cancels prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforeRouteFlip + 2)
+  direct.hasHeldDictation = false
+  keyboard.touchTestRefreshPill()
+
+  // States that take the pill's targets away mid-press drop the prewarm, since no lift reports.
+  let cancelsBeforeTargetsCleared = direct.cancelPreparedCaptures
+  keyboard.touchTestShowLongRunning()
+  checks.check("direct: long-running status cancels prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforeTargetsCleared + 1)
+  keyboard.touchTestShowAgentWriting()
+  checks.check("direct: assistant writing cancels prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforeTargetsCleared + 2)
+  keyboard.touchTestRefreshPill()
+
+  // A keyboard that isn't the direct owner still drops a prewarm its own pill started.
+  let cancelsBeforeNonOwner = direct.cancelPreparedCaptures
+  let ownerBeforeNonOwner = KeyboardViewController.touchTestDirectOwner
+  KeyboardViewController.touchTestDirectOwner = nil
+  keyboard.touchTestDirectWillDisappear()
+  checks.check("direct: non-owner keyboard disappearing cancels prewarmed capture",
+    direct.cancelPreparedCaptures == cancelsBeforeNonOwner + 1)
+  KeyboardViewController.touchTestDirectOwner = ownerBeforeNonOwner
+
+  // An assistant recording that starts in place takes the pill's targets too.
+  do {
+    let inPlace = KeyboardViewController.makeLaidOutKeyboard(width: 402)
+    let inPlaceDirect = FakeDirectDictation()
+    inPlace.touchTestUseDirect(inPlaceDirect)
+    inPlace.touchTestStartAgentInPlace()
+    checks.check("direct: in-place assistant recording cancels prewarmed capture",
+      inPlaceDirect.cancelPreparedCaptures == 1)
+  }
+
+  // Built-in/wired mic skips the "Starting" pill flash and opens the canvas immediately.
+  direct.isStartingOverBluetooth = false
+  direct.push(.starting)
+  checks.check("direct: non-Bluetooth starting opens the canvas immediately", keyboard.touchTestCanvasShown)
+  checks.check("direct: canvas says Starting until the mic is live",
+    keyboard.touchTestCanvasCaption == "Starting…")
+  let attachesWhileStarting = direct.attaches
+  keyboard.viewWillAppear(false)
+  checks.check("direct: viewWillAppear skips re-attach while direct take is active",
+    direct.attaches == attachesWhileStarting)
+  let cancelsBeforeStartingCancel = direct.cancels
+  keyboard.touchTestTapCancel()
+  checks.check("direct: cancel during non-Bluetooth starting forwards to direct.cancel",
+    direct.cancels == cancelsBeforeStartingCancel + 1)
+  direct.push(.idle)
+  checks.check("direct: cancel during starting hides the canvas", !keyboard.touchTestCanvasShown)
+
+  direct.push(.starting)
+  let confirmsBeforeStartingConfirm = direct.confirms
+  keyboard.touchTestTapConfirm()
+  checks.check("direct: confirm during non-Bluetooth starting forwards to direct.confirm",
+    direct.confirms == confirmsBeforeStartingConfirm + 1)
+  direct.push(.failed(.captureUnavailable))
+  checks.check("direct: starting -> captureUnavailable hides canvas and offers app handoff",
+    !keyboard.touchTestCanvasShown && keyboard.touchTestPillTitle == "Tap to open app")
+  direct.push(.idle)
+
+  direct.push(.starting)
+  direct.push(.recording)
+  checks.check("direct: starting -> recording keeps the canvas open", keyboard.touchTestCanvasShown)
+  checks.check("direct: canvas says Listening once the mic is live",
+    keyboard.touchTestCanvasCaption == "Listening")
+  direct.push(.idle)
+
+  // Bluetooth routes keep "Starting" until the headset HFP link is live.
+  direct.isStartingOverBluetooth = true
+  direct.push(.starting)
+  checks.check("direct: Bluetooth starting shows Starting pill until link is live",
+    !keyboard.touchTestCanvasShown && keyboard.touchTestPillTitle == "Starting")
+  direct.isStartingOverBluetooth = false
+
   direct.push(.recording)
   checks.check("direct: recording shows the canvas", keyboard.touchTestCanvasShown)
+  let confirmsBeforeRecording = direct.confirms
   keyboard.touchTestTapConfirm()
-  checks.check("direct: the check mark confirms", direct.confirms == 1)
+  checks.check("direct: the check mark confirms", direct.confirms == confirmsBeforeRecording + 1)
+  let cancelsBeforeRecording = direct.cancels
   keyboard.touchTestTapCancel()
-  checks.check("direct: the cross cancels", direct.cancels == 1)
+  checks.check("direct: the cross cancels", direct.cancels == cancelsBeforeRecording + 1)
 
   direct.push(.transcribing)
   checks.check("direct: transcribing hides the canvas", !keyboard.touchTestCanvasShown)
@@ -1572,6 +1715,137 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
   keyboard.touchTestTapDirectPill()
   checks.check("direct: a declined tap leaves a working pill", keyboard.touchTestPillActions == ["handleDirectRecordTapped"])
   direct.state = .idle
+
+  // A warm background session that expires while the keyboard sits open switches the pill back
+  // to direct dictation on the next poll, and tapping before that poll still falls straight into
+  // direct dictation instead of posting a doomed Darwin start.
+  let defaults = KeyboardHandoffProvider.shared.sharedDefaults()
+  checks.check("direct: the App Group suite opens", defaults != nil)
+  if let defaults {
+    let keys = [
+      "background_session_ready",
+      "background_session_heartbeat",
+      "containing_app_foreground_at_ms",
+      MeetingCaptureLease.heartbeatKey,
+      "keyboard_recording_job_id",
+      "keyboard_recording_active",
+      "keyboard_recording_heartbeat",
+      "keyboard_start_requested_at_ms",
+      "keyboard_stop_requested",
+      "keyboard_stop_requested_at_ms",
+      "keyboard_cancel_requested",
+      "keyboard_transcription_status",
+      "keyboard_transcription_status_updated_at_ms",
+      "keyboard_transcription_error",
+      "keyboard_audio_level",
+      "keyboard_pending_transcript",
+      "keyboard_pending_transcript_job_id",
+      "keyboard_orphaned_raw_transcript",
+      "keyboard_orphaned_raw_transcript_job_id",
+      "keyboard_agent_request",
+    ]
+    let saved = keys.map { defaults.object(forKey: $0) }
+    defer {
+      for (key, value) in zip(keys, saved) {
+        if let value { defaults.set(value, forKey: key) }
+        else { defaults.removeObject(forKey: key) }
+      }
+      defaults.synchronize()
+    }
+    for key in keys { defaults.removeObject(forKey: key) }
+    let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+    direct.canRecordHere = true
+    keyboard.touchTestRefreshPill()
+    checks.check("direct: live background session wires Darwin tap",
+      keyboard.touchTestPillActions == ["handleDarwinRecordTapped"])
+
+    // Stale heartbeat (>5s) with background_session_ready still "1": poll switches pill to direct.
+    defaults.set(String(nowMs - 10_000), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+    keyboard.touchTestPoll()
+    checks.check("direct: poll switches pill from stale background heartbeat to direct",
+      keyboard.touchTestPillActions == ["handleDirectRecordTapped"])
+
+    // Background session expires right before tap (before poll runs): Darwin tap starts direct.
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+    keyboard.touchTestRefreshPill()
+    defaults.set("0", forKey: "background_session_ready")
+    defaults.synchronize()
+    let startsBeforeStaleDarwin = direct.starts
+    direct.startHook = { direct.push(.starting) }
+    keyboard.touchTestTapDarwinPill()
+    direct.startHook = nil
+    checks.check("direct: stale Darwin tap starts direct dictation instead of Darwin handoff",
+      direct.starts == startsBeforeStaleDarwin + 1 && !keyboard.touchTestDarwinStartPending && keyboard.touchTestCanvasShown)
+    direct.push(.idle)
+
+    // Darwin fallback (app died inside the 5s heartbeat window) seamlessly starts direct dictation
+    // instead of flashing "Tap to open app" when direct dictation is available.
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+    keyboard.touchTestRefreshPill()
+    keyboard.touchTestTapDarwinPill()
+    checks.check("direct: Darwin start initially pending", keyboard.touchTestDarwinStartPending)
+    let startsBeforeFallback = direct.starts
+    direct.startHook = { direct.push(.starting) }
+    keyboard.touchTestTriggerDarwinFallback()
+    direct.startHook = nil
+    checks.check("direct: Darwin fallback hands off to direct dictation when eligible",
+      direct.starts == startsBeforeFallback + 1 && !keyboard.touchTestDarwinStartPending && keyboard.touchTestCanvasShown)
+
+    // A late remote recording finishing in the app while direct dictation is active is cancelled
+    // rather than adopted over the direct take.
+    defaults.set("1", forKey: "keyboard_recording_active")
+    defaults.set(String(nowMs), forKey: "keyboard_recording_heartbeat")
+    defaults.removeObject(forKey: "keyboard_cancel_requested")
+    defaults.synchronize()
+    keyboard.touchTestPoll()
+    checks.check("direct: poll cancels late remote recording during active direct take",
+      defaults.string(forKey: "keyboard_cancel_requested") == "1" && keyboard.touchTestCanvasShown)
+    defaults.set("0", forKey: "keyboard_recording_active")
+    defaults.synchronize()
+    direct.push(.idle)
+
+    // Darwin fallback inside OpenWhispr (via containing_app_foreground_at_ms when hostIsOwnApp misses)
+    // shows "Try again" without opening the app.
+    defaults.set(String(nowMs), forKey: "containing_app_foreground_at_ms")
+    defaults.synchronize()
+    keyboard.touchTestTriggerDarwinFallback()
+    checks.check("direct: self-hosted Darwin fallback via foreground heartbeat reads Try again",
+      keyboard.touchTestPillTitle == "Try again" && !keyboard.touchTestPillOpensApp && !keyboard.touchTestPillLinkLive)
+    defaults.removeObject(forKey: "containing_app_foreground_at_ms")
+
+    // Darwin fallback during a meeting shows the meeting hint rather than "Tap to open app".
+    defaults.set(String(nowMs), forKey: MeetingCaptureLease.heartbeatKey)
+    defaults.synchronize()
+    keyboard.touchTestTriggerDarwinFallback()
+    checks.check("direct: Darwin fallback during a meeting shows meeting hint",
+      keyboard.touchTestPillTitle == MeetingCaptureLease.unavailableHint && !keyboard.touchTestPillLinkLive)
+    defaults.removeObject(forKey: MeetingCaptureLease.heartbeatKey)
+
+    // When direct dictation is NOT available, Darwin fallback shows a tappable "Tap to open app".
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+    direct.canRecordHere = false
+    keyboard.touchTestRefreshPill()
+    keyboard.touchTestTapDarwinPill()
+    keyboard.touchTestTriggerDarwinFallback()
+    checks.check("direct: Darwin fallback without direct dictation shows tappable Tap to open app",
+      !keyboard.touchTestDarwinStartPending
+        && keyboard.touchTestPillTitle == "Tap to open app"
+        && keyboard.touchTestPillOpensApp
+        && keyboard.touchTestPillLinkLive
+        && keyboard.touchTestPillActions.isEmpty)
+    direct.canRecordHere = true
+    keyboard.touchTestRefreshPill()
+  }
 
   // iOS recreated the keyboard mid-take: the new one picks the take up.
   direct.state = .recording

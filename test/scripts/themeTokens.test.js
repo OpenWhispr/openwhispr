@@ -63,14 +63,12 @@ test("no source file uses a color name from before the Figma names", () => {
 
 test("raw Tailwind palette colors stay out of components", () => {
   // Colors with no Figma variable yet: medal and speaker hues, and the share card's artwork.
-  const literalColorFiles = new Set(
-    [
-      "LeaderboardPodium.tsx",
-      "LeaderboardSection.tsx",
-      "LeaderboardShareDialog.tsx",
-      "notes/MeetingTranscriptChat.tsx",
-    ].map((file) => path.join("src", "components", file))
-  );
+  const literalColorFiles = new Set([
+    path.join("src", "components", "LeaderboardPodium.tsx"),
+    path.join("src", "components", "LeaderboardSection.tsx"),
+    path.join("src", "components", "LeaderboardShareDialog.tsx"),
+    path.join("src", "utils", "speakerRoster.ts"),
+  ]);
   const hues =
     "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";
   const paletteClass = new RegExp(`(?<![\\w-])[a-z-]+-(?:${hues})-\\d{2,3}(?![\\w-])`, "g");

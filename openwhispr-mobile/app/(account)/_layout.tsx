@@ -100,7 +100,7 @@ export default function AccountLayout() {
       <Stack.Screen name="privacy" options={{ title: 'Privacy & Data', headerLargeTitle: false }} />
       <Stack.Screen
         name="model-download"
-        options={{ title: 'Transcription Models', headerLargeTitle: false }}
+        options={{ title: 'On-Device Models', headerLargeTitle: false }}
       />
       <Stack.Screen
         name="diarization-model"

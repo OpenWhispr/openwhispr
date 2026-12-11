@@ -26,6 +26,8 @@ import type {
 import { cn } from "../lib/utils";
 import { getCachedPlatform, showInFolderLabelKey } from "../../utils/platform";
 import { formatMmSs } from "../../utils/formatDuration";
+import { describeProviderError } from "../../utils/describeProviderError";
+import { asCloudNetworkError } from "../../helpers/providerHttpErrors.js";
 
 const platform = getCachedPlatform();
 
@@ -108,11 +110,14 @@ export default function TranscriptionItem({
     errorCode === "CUSTOM_ENDPOINT_INVALID";
   const isLimitError = errorCode === "LIMIT_REACHED";
   const isOfflineError = errorCode === "OFFLINE";
-  // The saved message is English; show the translated one.
+  // The saved message is English; show the translated one. A row saved before
+  // main worded Cloud network failures kept only the bare net::ERR_* name.
   const errorText =
     errorCode === "OPENROUTER_OUT_OF_CREDITS"
       ? t("hooks.audioRecording.errorDescriptions.openRouterOutOfCredits")
-      : item.error_message;
+      : !errorCode && item.error_message
+        ? describeProviderError(asCloudNetworkError(new Error(item.error_message)), t).description
+        : item.error_message;
 
   const retryLabel = t(
     item.route_kind === "translation"

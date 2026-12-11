@@ -28,6 +28,7 @@ import WorkspaceSwitcher from "./WorkspaceSwitcher";
 import { usePlansBillingRequest } from "./settings/billing/usePlansBillingRequest";
 import { useAuth } from "../hooks/useAuth";
 import { workspaceCan } from "../lib/capabilities";
+import { usesWorkspacePlanCard } from "../lib/workspacePlanCard";
 import { settingsWorkspace } from "../lib/workspaceSwitcher";
 import {
   buildSettingsNav,
@@ -127,10 +128,18 @@ export default function SettingsModal({
 
   if (!activeSection) return null;
 
+  const widePlansBilling =
+    activeSection === "plansBilling" &&
+    (!activeWorkspace ||
+      (activeWorkspace.plan !== "enterprise" &&
+        workspaceCan(activeWorkspace, "manage_billing") &&
+        usesWorkspacePlanCard(activeWorkspace)));
+
   return (
     <SidebarModal<SettingsSectionType>
       open
       onOpenChange={onOpenChange}
+      wide={widePlansBilling}
       title={t("settingsModal.title")}
       sidebarItems={sidebarItems}
       activeSection={activeSection}

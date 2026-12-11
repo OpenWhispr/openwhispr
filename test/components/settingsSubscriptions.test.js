@@ -108,6 +108,20 @@ test("SettingsProvider owns initialization and external synchronization once", a
             dictationAgentModel: state.dictationAgentModel,
           };
         }
+        export function selectDictationSpeechPrefs(state) {
+          const model = state.useLocalWhisper
+            ? state.localTranscriptionProvider === "nvidia"
+              ? state.parakeetModel
+              : state.localTranscriptionProvider === "cohere"
+                ? state.cohereModel
+                : state.whisperModel
+            : "";
+          return {
+            useLocalWhisper: state.useLocalWhisper,
+            localTranscriptionProvider: state.localTranscriptionProvider,
+            model: model || undefined,
+          };
+        }
         globalThis.__settingsLifecycleStore = useSettingsStore;
         export const getSettings = () => useSettingsStore.getState();
         let hasInitialized = false;

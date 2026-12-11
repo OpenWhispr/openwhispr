@@ -19,6 +19,8 @@ import { getDictationAgentName } from '@/lib/dictationAgent';
 import {
   keyboardDirectDictationEnabled,
   keyboardDirectDictationSupported,
+  keyboardDirectPauseAudioEnabled,
+  keyboardDirectPauseAudioSupported,
 } from '@/lib/keyboardDirectSetting';
 import {
   KEYBOARD_TYPING_LANGUAGES,
@@ -107,10 +109,12 @@ function confirmClearLearnedWords(): void {
 
 const DIRECT_DICTATION_HELP_TITLE = 'When OpenWhispr still opens';
 
-function explainDirectDictation(): void {
+function explainDirectDictation(supportsPauseAudio: boolean): void {
   Alert.alert(
     DIRECT_DICTATION_HELP_TITLE,
-    'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, Parakeet types your words without cleanup and the assistant uses the app.\n\nThe app still opens for Bring Your Own Key, Whisper, a custom cleanup prompt or when other audio is playing. You can’t record from the keyboard while OpenWhispr records a meeting.',
+    supportsPauseAudio
+      ? 'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe app still opens for Bring Your Own Key, Whisper, a custom cleanup prompt, or when other audio is playing unless Pause audio to dictate is on. You can’t record from the keyboard while OpenWhispr records a meeting.'
+      : 'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe app still opens for Bring Your Own Key, Whisper, a custom cleanup prompt, or when other audio is playing. You can’t record from the keyboard while OpenWhispr records a meeting.',
   );
 }
 
@@ -130,6 +134,9 @@ export default function KeyboardSettingsScreen() {
   const supportsDirectDictation = keyboardDirectDictationSupported();
   const directDictation = keyboardDirectDictationEnabled(config);
   const handleToggleDirectDictation = useConfigToggle('keyboardDirectDictation');
+  const supportsPauseAudio = keyboardDirectPauseAudioSupported();
+  const pausesAudio = keyboardDirectPauseAudioEnabled(config);
+  const handleTogglePauseAudio = useConfigToggle('keyboardDirectPauseAudio');
   const [dictationMode, setDictationMode] = useState(() => LiveActivity.isDictationModeEnabled());
 
   return (
@@ -172,7 +179,7 @@ export default function KeyboardSettingsScreen() {
                 hitSlop={10}
                 accessibilityRole="button"
                 accessibilityLabel={DIRECT_DICTATION_HELP_TITLE}
-                onPress={explainDirectDictation}
+                onPress={() => explainDirectDictation(supportsPauseAudio)}
                 style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
               >
                 <SystemIcon
@@ -188,6 +195,23 @@ export default function KeyboardSettingsScreen() {
                 accessibilityLabel="Dictate in place"
                 value={directDictation}
                 onValueChange={handleToggleDirectDictation}
+              />
+            }
+            showChevron={false}
+          />
+        ) : null}
+        {supportsPauseAudio && directDictation ? (
+          <SettingsRow
+            iconStyle="line"
+            icon="pause.circle"
+            mdIcon="CirclePause"
+            title="Pause audio to dictate"
+            description="Beta. Pauses music or a podcast while you dictate or use the voice assistant in the keyboard, then tries to resume it (some apps stay paused). When off, the app opens and your audio keeps playing."
+            rightElement={
+              <SettingsSwitch
+                accessibilityLabel="Pause audio to dictate"
+                value={pausesAudio}
+                onValueChange={handleTogglePauseAudio}
               />
             }
             showChevron={false}

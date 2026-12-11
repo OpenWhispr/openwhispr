@@ -80,6 +80,16 @@ function fixture(
     },
     "./hyprlandShortcut": Hyprland,
     "./kdeShortcut": { isKDE: () => backend === "KDE" },
+    "./cosmicShortcut": { isCosmic: () => backend === "COSMIC" },
+    "./linuxDbusService": class {
+      async start() {
+        return true;
+      }
+      setSlotCallback() {}
+      setHandlers() {}
+      close() {}
+    },
+    "./linuxSession": require("../../src/helpers/linuxSession"),
     "./i18nMain": { i18nMain: { t: (key) => key } },
     "./hotkeyList": require("../../src/helpers/hotkeyList"),
     "./hotkeyRepeatGate": require("../../src/helpers/hotkeyRepeatGate"),

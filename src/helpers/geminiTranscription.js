@@ -7,9 +7,14 @@ const {
   redactProviderBody,
 } = require("./providerHttpErrors");
 
-// gemini-3.5-transcribe is only served by the Interactions API; there is no
-// generateContent or OpenAI-compatible endpoint for it.
+// Gemini batch transcription models (gemini-transcribe-1, gemini-3.5-transcribe)
+// are served by the Interactions API; Live models only exist on WebSockets.
 const GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
+const DEFAULT_BATCH_MODEL = "gemini-3.5-transcribe";
+
+function isGeminiLiveModelId(model) {
+  return typeof model === "string" && /-live(?:-\d+)?$/i.test(model.trim());
+}
 
 // Gemini documents audio/mp3 and audio/aac instead of the audio/mpeg and
 // audio/mp4 types the rest of the pipeline uses.
@@ -45,7 +50,9 @@ async function transcribeWithGemini(
     });
   }
 
-  const resolvedModel = model || "gemini-3.5-transcribe";
+  const trimmedModel = typeof model === "string" ? model.trim() : "";
+  const resolvedModel =
+    trimmedModel && !isGeminiLiveModelId(trimmedModel) ? trimmedModel : DEFAULT_BATCH_MODEL;
   const transcriptionConfig = {};
   if (language && language !== "auto") {
     transcriptionConfig.language_codes = [language];

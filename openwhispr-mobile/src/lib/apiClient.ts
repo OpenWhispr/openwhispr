@@ -27,7 +27,7 @@ const POLICY_VERSION = '1';
 // private-workspace-placement: every workspace's Private, not just the default's, since the
 // notes screens keep each workspace's Private folders apart (see lib/privateWorkspaces.ts).
 const CAPABILITIES_HEADER = 'x-openwhispr-capabilities';
-const CAPABILITIES = ['private-workspace-placement'];
+const CAPABILITIES = ['private-workspace-placement', 'meeting-gemini-v1'];
 
 /**
  * Returns the client identification headers sent on every request: the app

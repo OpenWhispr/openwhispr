@@ -322,6 +322,102 @@ test("required sign-in permits email discovery only on configured control origin
   }
 });
 
+test("required sign-in permits desktop sign-in token exchange on control origins only", () => {
+  const pending = {
+    deviceReady: true,
+    deviceManaged: true,
+    success: false,
+    status: "error",
+    code: "POLICY_SIGN_IN_REQUIRED",
+  };
+  const origins = ["https://auth.example"];
+
+  for (const basePath of [null, "/", "/api/auth"]) {
+    assert.equal(
+      devicePolicyNetworkAllowed(
+        pending,
+        "https://auth.example/api/desktop-signin/token",
+        origins,
+        basePath
+      ),
+      true
+    );
+    assert.equal(
+      devicePolicyNetworkAllowed(
+        pending,
+        "https://auth.example/api/desktop-signin/google",
+        origins,
+        basePath
+      ),
+      false
+    );
+    assert.equal(
+      devicePolicyNetworkAllowed(
+        pending,
+        "https://auth.example/api/desktop-signin/token/extra",
+        origins,
+        basePath
+      ),
+      false
+    );
+  }
+
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      pending,
+      "https://auth.example/tenant/api/desktop-signin/token",
+      origins,
+      "/tenant/api/auth"
+    ),
+    true
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      pending,
+      "https://auth.example/api/desktop-signin/token",
+      origins,
+      "/tenant/api/auth"
+    ),
+    true
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      pending,
+      "https://auth.example/tenant/api/desktop-signin/google",
+      origins,
+      "/tenant/api/auth"
+    ),
+    false
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      pending,
+      "https://auth.example/tenant/api/desktop-signin/token",
+      origins,
+      "/tenant"
+    ),
+    true
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      pending,
+      "https://other.example/api/desktop-signin/token",
+      origins,
+      "/api/auth"
+    ),
+    false
+  );
+  assert.equal(
+    devicePolicyNetworkAllowed(
+      pending,
+      "https://other.example/tenant/api/desktop-signin/token",
+      origins,
+      "/tenant/api/auth"
+    ),
+    false
+  );
+});
+
 test("the network guard enforces only a device policy, and not while a verdict loads", () => {
   const provider = "https://api.openai.com/v1/audio/transcriptions";
   const failed = resolveEffectivePolicy(absentDevice, { success: false, code: "X" }, member);
@@ -614,6 +710,7 @@ test("effective attendee policy preserves both sources and reloads legacy cached
   assert.equal(mergePolicies([workspace]).meetings.externalAttendees, "allowed");
   assert.deepEqual(mergePolicies([workspace, device]).meetings, {
     transcriptionStart: "automatic",
+    participantNotification: "off",
     externalAttendees: "blocked",
     internalDomains: ["example.com", "sub.example.com"],
   });
@@ -629,4 +726,31 @@ test("effective attendee policy preserves both sources and reloads legacy cached
   const result = await manager.getPolicy({ held: true });
   assert.equal(result.policy.meetings.externalAttendees, "allowed");
   assert.deepEqual(result.policy.meetings.internalDomains, []);
+});
+
+test("notification defaults off and either policy can require it, including a future string", () => {
+  const legacy = defaultDevicePolicy();
+  delete legacy.meetings;
+  const off = { ...legacy, meetings: { participantNotification: "off" } };
+  assert.equal(mergePolicies([legacy, off]).meetings.participantNotification, "off");
+  for (const mode of ["required", "future"]) {
+    const strict = { ...legacy, meetings: { participantNotification: mode } };
+    for (const sources of [
+      [strict, off],
+      [off, strict],
+    ]) {
+      assert.equal(mergePolicies(sources).meetings.participantNotification, "required");
+    }
+  }
+});
+
+test("an MDM-required notice survives the device reader and a workspace that leaves it off", () => {
+  const device = normalizeDeviceValues(require("./fixtures/admin-mdm-device-values.json"));
+  const workspace = defaultDevicePolicy();
+  workspace.meetings = { participantNotification: "off" };
+  for (const result of [
+    resolveEffectivePolicy(device, null, guest),
+    resolveEffectivePolicy(device, { success: true, managed: true, policy: workspace }, member),
+  ])
+    assert.equal(result.policy.meetings.participantNotification, "required");
 });

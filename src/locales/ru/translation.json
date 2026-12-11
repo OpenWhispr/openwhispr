@@ -139,7 +139,8 @@
       "windowsKeyListenerMissing": "«{{hotkey}}» требует слушателя клавиш Windows, которого нет в этой установке. Выберите сочетание с обычной клавишей.",
       "updateFailedCheckFormat": "Не удалось обновить горячую клавишу на «{{hotkey}}». Проверьте правильность формата.",
       "trySuggestions": "Попробуйте: {{suggestions}}",
-      "slotConflict": "Эта горячая клавиша уже используется для {{slot}}."
+      "slotConflict": "Эта горячая клавиша уже используется для {{slot}}.",
+      "cosmicConfigReadOnly": "OpenWhispr не удалось сохранить сочетание клавиш в настройках COSMIC. Проверьте права на запись в ~/.config/cosmic."
     }
   },
   "systemSettings": {
@@ -278,7 +279,26 @@
         "title": "Настройте OpenWhispr Assistant",
         "titleLineOne": "Настройте",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "Скажите, что нужно. OpenWhispr Assistant напишет результат за вас."
+        "description": "Ваше сочетание для ИИ, который видит экран, глубже думает, правит текст и действует.",
+        "highlights": {
+          "models": {
+            "title": "Более мощные модели ИИ для глубоких задач",
+            "description": "Знаете суть, но не формулировку? Наговорите мысль для черновика или ответа."
+          },
+          "screen": {
+            "title": "Контекст экрана и правка выделенного текста",
+            "description": "Читает ваш экран или переписывает любой выделенный или надиктованный текст."
+          },
+          "context": {
+            "title": "Сверяется с календарём и заметками встреч",
+            "description": "Ищите свободные окна или вытягивайте итоги недавнего созвона."
+          },
+          "tools": {
+            "title": "Действует в привычных вам сервисах",
+            "description": "Создавайте задачи в Linear и GitHub и обновляйте Salesforce голосом."
+          }
+        },
+        "comingSoon": "Новые интеграции совсем скоро"
       },
       "hotkey": {
         "capture": "Нажмите клавишу, которую хотите использовать",
@@ -303,25 +323,36 @@
           "subject": "Кофе на следующей неделе?",
           "senderName": "Мария Альварес",
           "recipient": "мне",
-          "body": "Привет! Было здорово познакомиться на митапе вчера. Не хотите выпить кофе на следующей неделе? Напишите, когда вам удобно.\n\nМария",
+          "body": "Привет! Было здорово познакомиться вчера. Как насчёт встретиться на кофе или созвониться минут на 30 на следующей неделе, чтобы обсудить запуск? Напишите пару удобных вариантов времени.\n\nМария",
           "reply": "Ответить"
+        },
+        "followupEmail": {
+          "subject": "Короткий вопрос по обновлению проекта",
+          "senderName": "Алекс Ривера",
+          "body": "Привет! Дорабатываю обновление по проекту перед отправкой. Короткий вопрос: поделимся полным черновиком или пока только главными тезисами, и подключить ли Сару для обратной связи?\n\nАлекс"
+        },
+        "screenContext": {
+          "title": "Включите контекст экрана",
+          "description": "Просто скажите «ответь на это» в Gmail, Slack или любом другом приложении — без пересказа, кто вам написал и о чём спросил. Экран считывается только при нажатии клавиши и нигде не сохраняется.",
+          "relaunchTitle": "Перезапустите приложение, чтобы включить контекст экрана",
+          "relaunchDescription": "macOS требует быстрого перезапуска, чтобы помощник смог видеть экран. Вы сразу вернётесь к этому шагу."
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "Нажмите {{hotkey}} и попросите ответить. Помощник прочитает письмо с экрана и проверит свободное время в вашем календаре.",
-            "prompt": "Попробуйте сказать: «Ответь и предложи несколько свободных окон на следующей неделе»."
+            "description": "Нажмите {{hotkey}} и скажите, что хотите ответить. OpenWhispr прочитает экран, сверится с календарём и оформит ответ со свободным временем.",
+            "prompt": "Попробуйте сказать: «Ответь, что я с удовольствием, и поделись свободными окнами на следующей неделе»."
           },
           "screen": {
-            "description": "Нажмите {{hotkey}} и попросите ответить. Помощник прочитает письмо прямо с вашего экрана.",
-            "prompt": "Попробуйте сказать: «Ответь, что я с удовольствием, и предложи среду после обеда»."
+            "description": "Нажмите {{hotkey}} и скажите суть ответа, даже если пока не знаете, как сформулировать. OpenWhispr прочитает письмо на экране и напишет за вас.",
+            "prompt": "Попробуйте сказать: «Ответь, что пока отправим только главные тезисы, и да, подключи Сару»."
           },
           "calendar": {
-            "description": "Нажмите {{hotkey}} и попросите ответить. Помощник проверит свободное время в календаре и напишет ответ.",
-            "prompt": "Попробуйте сказать: «Ответь Марии и предложи несколько свободных окон на следующей неделе»."
+            "description": "Нажмите {{hotkey}} и скажите, что хотите ответить. OpenWhispr проверит свободные окна в календаре и превратит вашу мысль в готовое письмо.",
+            "prompt": "Попробуйте сказать: «Ответь Марии, что я рад обсудить запуск, и поделись свободными окнами на следующей неделе»."
           },
           "general": {
-            "description": "Нажмите {{hotkey}} и попросите ответить. Помощник напишет ответ за вас.",
-            "prompt": "Попробуйте сказать: «Ответь Марии, что я с удовольствием, и предложи среду после обеда»."
+            "description": "Нажмите {{hotkey}} и скажите суть ответа, даже если пока не знаете, как сформулировать. OpenWhispr превратит короткую мысль в готовое письмо.",
+            "prompt": "Попробуйте сказать: «Ответь Алексу, что пока отправим только главные тезисы, и да, подключи Сару»."
           }
         }
       },
@@ -364,15 +395,28 @@
         },
         "cloud": {
           "title": "OpenWhispr Cloud",
-          "description": "2 000 бесплатных слов каждую неделю. Ваши настройки синхронизируются между устройствами.",
+          "description": "Наша самая быстрая и точная транскрибация.",
           "continue": "Продолжить бесплатно",
-          "signIn": "Войдите, чтобы использовать Облако",
+          "signIn": "Войти бесплатно",
           "features": {
-            "fast": "Самый быстрый вариант, без настройки",
-            "privacy": "Privacy-focused processing",
-            "sync": "Синхронизация настроек между устройствами",
-            "features": "ИИ-функции для заметок и действий"
-          }
+            "fast": "Мгновенная настройка, не занимает место",
+            "privacy": "Приватно · SOC 2, HIPAA и ISO 27001",
+            "sync": "Синхронизация заметок и расшифровок между устройствами",
+            "assistant": "Продвинутый ассистент и учёт контекста экрана",
+            "screenAware": "Диктовка с учётом имён и контекста на экране"
+          },
+          "pros": {
+            "accuracyLanguage": "До 50% точнее для языка: {{language}}",
+            "accuracyMultilingual": "До 50% точнее на выбранных языках",
+            "accuracyEnglish": "До 2 раз меньше ошибок в именах и акцентах",
+            "accuracyUnset": "До 50% точнее более чем на 100 языках"
+          },
+          "freePlan": {
+            "heading": "Бесплатный план включает",
+            "dictation": "2 000 слов облачной диктовки в неделю",
+            "meetings": "5 часов записи встреч в месяц"
+          },
+          "noCardRequired": "Банковская карта не требуется"
         },
         "byok": {
           "title": "Свой ключ",
@@ -380,14 +424,24 @@
         },
         "local": {
           "title": "На вашем устройстве",
-          "description": "Приватная расшифровка офлайн. Нужно не менее {{minimumSpace}} ГБ свободного места.",
-          "badge": "Бесплатно",
+          "description": "Приватная бесплатная офлайн-транскрибация.",
+          "badge": "Офлайн",
           "download": "Скачать модели",
           "features": {
-            "device": "Работает на вашем устройстве",
-            "offline": "После настройки работает офлайн",
-            "setup": "Настройка под этот компьютер",
-            "free": "Бесплатно навсегда"
+            "device": "Аудио на 100% остаётся на вашем компьютере",
+            "offline": "Работает без интернета после настройки",
+            "free": "Передовые локальные модели, 100% бесплатно",
+            "flagshipModels": "OpenWhispr Ribbon 1, Cohere Transcribe 2 и другие"
+          },
+          "tradeoffs": {
+            "space": "Нужно минимум {{minimumSpace}} ГБ свободного места",
+            "accuracyLanguage": "Точность до 50% ниже ({{language}})",
+            "accuracyMultilingual": "Точность до 50% ниже на разных языках",
+            "accuracyEnglish": "Больше ошибок в именах, акцентах и терминах",
+            "accuracyUnset": "Точность до 50% ниже вне английского",
+            "battery": "Небольшой расход заряда батареи при диктовке",
+            "assistant": "Базовый ассистент, без контекста экрана",
+            "screenAware": "Диктовка без учёта контекста экрана"
           }
         },
         "showMore": "Показать больше вариантов",
@@ -458,8 +512,8 @@
       },
       "localSetup": {
         "title": "Рекомендуем эти настройки",
-        "subtitle": "Подобрано для вашего устройства «{{computer}}» и языка: {{language}}. Эти модели работают на этом устройстве.",
-        "subtitleOrganizationText": "Подобрано для вашего устройства «{{computer}}» и языка: {{language}}. Диктовка работает на этом устройстве, а чат и ИИ-заметки используют сервис, выбранный вашей организацией.",
+        "subtitle": "Мы подобрали эти модели под ваше устройство и выбранные языки для лучшей скорости и точности.",
+        "subtitleOrganizationText": "Подобрано под ваше устройство и языки. Диктовка работает локально, а заметки и чат используют сервис вашей организации.",
         "computer": {
           "chip": "Чип",
           "processor": "Процессор",
@@ -507,7 +561,8 @@
           "download": "Скачать модели",
           "downloading": "Загрузка",
           "proceed": "Продолжить",
-          "noSpace": "Недостаточно свободного места"
+          "noSpace": "Недостаточно свободного места",
+          "useCloud": "Использовать OpenWhispr Cloud"
         },
         "retry": "Повторить",
         "retryRow": "Повторить: {{row}}",
@@ -994,6 +1049,10 @@
     "customInUseHint": "Сейчас используется ваша пользовательская конечная точка. Выберите модель, чтобы перейти на {{provider}}.",
     "customProvider": "Пользовательский",
     "providerUnavailable": "{{provider}} здесь использовать нельзя. Выберите модель, чтобы сменить провайдера.",
+    "languageUnsupported": "Не поддерживает {{languages}}",
+    "providerLanguageUnsupported": "Модели {{provider}} не поддерживают {{languages}}.",
+    "noLocalLanguageSupport": "Ни одна локальная модель не поддерживает {{languages}}.",
+    "tryProvider": "Попробовать {{provider}}",
     "fallback": {
       "whisperModelDescription": "Модель",
       "parakeetModelDescription": "Модель NVIDIA Parakeet"
@@ -1597,7 +1656,6 @@
     "waylandClipboardTitle": "Режим буфера обмена в Wayland",
     "windowsReady": "Windows поддерживает автоматическую вставку из коробки. Настройка не требуется!",
     "withoutToolPrefix": "Без этого инструмента OpenWhispr скопирует текст в буфер обмена. Вы сможете вставить его вручную с помощью Ctrl+V.",
-    "wtypeCosmicTerminalsDescription": "В COSMIC терминалы, такие как Warp, получают вставляемый текст только через wtype. В остальные приложения вставка уже работает без него.",
     "wtypeFallbackDescription": "wtype — предпочтительный способ автоматической вставки для этого композитора wlroots. Доступен резервный вариант, но он может быть менее надёжным.",
     "xwaylandAppsOnly": "автоматическая вставка работает только для приложений XWayland",
     "wlClipboardTitle": "Установите wl-clipboard, чтобы вставлять текст в приложения Wayland",
@@ -1810,7 +1868,8 @@
           "annualEquivalent": "$20",
           "cta": "Связаться с отделом продаж",
           "upgradeCta": "Перейти на Enterprise",
-          "askOwner": "Попросите {{name}} обновить план вашего рабочего пространства."
+          "askOwner": "Попросите {{name}} обновить план вашего рабочего пространства.",
+          "startingPrice": "От $24"
         },
         "yourWorkspacePlan": "Тариф вашего рабочего пространства",
         "manage": "Управлять",
@@ -1831,6 +1890,10 @@
           "yr": "yr",
           "cancel": "Отмена",
           "confirm": "Подтвердить"
+        },
+        "planAnnualToggle": "Годовая оплата {{plan}}",
+        "free": {
+          "price": "$0"
         }
       },
       "user": "Пользователь",
@@ -2050,7 +2113,10 @@
         "linuxPttSetupNote": "После выполнения команды выйдите из своей учётной записи пользователя Linux, затем войдите снова.",
         "hyprlandConfigWriteWarningTitle": "Привязки клавиш Hyprland не будут сохраняться",
         "hyprlandConfigWriteWarningDescription": "OpenWhispr не может записывать в {{path}}, поэтому привязки клавиш не сохранятся после перезагрузки конфигурации Hyprland. Убедитесь, что файл существует и доступен для записи.",
-        "hyprlandUnbindDescription": "В Hyprland OpenWhispr резервирует выбранное сочетание клавиш. Любая существующая привязка Hyprland, использующая ту же комбинацию, будет удалена, когда OpenWhispr зарегистрирует своё сочетание."
+        "hyprlandUnbindDescription": "В Hyprland OpenWhispr резервирует выбранное сочетание клавиш. Любая существующая привязка Hyprland, использующая ту же комбинацию, будет удалена, когда OpenWhispr зарегистрирует своё сочетание.",
+        "waylandXWaylandOnlyTitle": "Для приложений Wayland нужна привязка в композиторе или доступ к вводу",
+        "waylandXWaylandOnlyDescription": "В этом сеансе Wayland OpenWhispr слышит сочетания клавиш только когда в фокусе окно XWayland. Привяжите эту команду в конфигурации композитора, чтобы диктовать в любом приложении:",
+        "waylandInputGroupOption": "Либо предоставьте доступ к устройствам ввода клавиатуры, чтобы режимы нажатия и удержания OpenWhispr работали напрямую (после этого выйдите из системы и войдите снова):"
       },
       "meetingHotkey": {
         "title": "Горячая клавиша режима встречи",
@@ -3340,7 +3406,8 @@
             "connectors": "Коннекторы для Gmail, Slack, Linear и GitHub",
             "apiMcp": "Персональный API, MCP и удалённый CLI",
             "emailSupport": "Поддержка по электронной почте"
-          }
+          },
+          "callout": "∞ Безлимитная облачная диктовка"
         },
         "business": {
           "includes": "Всё из Pro, а также",
@@ -3350,27 +3417,48 @@
             "workspaceApi": "Доступ к API рабочего пространства",
             "sharedDictionary": "Общий словарь и сниппеты",
             "groupsPolicies": "Группы и политики рабочего пространства",
-            "hipaaBaa": "HIPAA с подписанным BAA для вашего рабочего пространства",
+            "hipaaBaa": "Соответствие HIPAA с подписанным BAA",
             "prioritySupport": "Приоритетная поддержка"
-          }
+          },
+          "callout": "∞ Безлимит облачных встреч"
         },
         "enterprise": {
           "includes": "Всё из Business, а также",
           "features": {
             "ssoScim": "SSO и подготовка пользователей через SCIM",
             "auditMdm": "Журналы аудита и управляемое развёртывание (MDM)",
-            "orgHipaa": "HIPAA для всей организации с подписанным BAA",
+            "orgHipaa": "SOC 2 Type II, HIPAA и ISO 27001",
             "adminControls": "Административный контроль общего доступа и доступа к API",
             "modelControls": "Управление моделями, включая только локальные",
             "hostedModels": "Размещённые модели в Azure, Bedrock или Vertex",
             "retention": "Хранение и автоудаление данных для всей организации",
             "analyticsSupport": "Аналитика использования и выделенная поддержка",
             "freeAdminSeats": "Бесплатные места для ИТ-администраторов"
-          }
+          },
+          "subline": "За год · Скидки за объём",
+          "callout": "Безопасность и контроль"
         },
         "pricePerMember": "{{price}} / участник / месяц",
         "pricePerMemberYearly": "{{price}} / участник / месяц при оплате за год",
-        "forWorkspace": "Для {{workspace}}: {{amount}} в месяц"
+        "forWorkspace": "Для {{workspace}}: {{amount}} в месяц",
+        "currentPlanBadge": "Текущий тариф",
+        "perMonthUnit": "/ мес.",
+        "perSeatUnit": "/ место / мес.",
+        "perMemberUnit": "/ участн. / мес.",
+        "savingWithAnnual": "Экономия 17% за год",
+        "billedMonthly": "Помесячная оплата",
+        "free": {
+          "subline": "Бесплатно · Без карты",
+          "includes": "Доступно бесплатно",
+          "features": {
+            "localDictation": "Безлимитная локальная диктовка на компьютере",
+            "cloudWords": "2 000 слов облачной диктовки в неделю",
+            "meetingHours": "5 часов облачной расшифровки встреч в месяц",
+            "syncAndAi": "Синхронизация устройств, ИИ-чат и голосовой ассистент",
+            "byokDictionary": "Личный словарь и собственные API-ключи"
+          },
+          "callout": "Локальная диктовка бесплатно"
+        }
       },
       "personal": {
         "blocks": {
@@ -3620,12 +3708,6 @@
         }
       },
       "workspacePlan": {
-        "tags": {
-          "free": "Локальная диктовка, бесплатно навсегда",
-          "pro": "Безлимитная облачная диктовка",
-          "business": "Безлимитная расшифровка встреч",
-          "enterprise": "SSO и управление для администраторов"
-        },
         "everyone": "У всех в {{workspace}} тариф {{plan}}.",
         "everyoneJustYou": "У всех в {{workspace}} тариф {{plan}}. Пока это только вы.",
         "yourPlan": {
@@ -3690,6 +3772,7 @@
     "descriptions": {
       "cohere": {
         "cohere_transcribe_2_0_nano": "Быстрое компактное многоязычное распознавание речи с автоопределением языка (14 языков, 450M)",
+        "cohere_transcribe_2_0": "Высокоточное многоязычное распознавание речи с автоопределением и переключением языков (14 языков, 2B)",
         "cohere_transcribe_03_2026": "Самое точное локальное распознавание речи (средний WER 5,42%, 14 языков). Без автоопределения языка"
       },
       "parakeet": {
@@ -3712,19 +3795,22 @@
         "turbo_q5": "Turbo при трети объёма загрузки"
       },
       "transcription": {
-        "openai_gpt_transcribe": "Новейшая и самая точная транскрипция",
-        "openai_gpt_4o_mini_transcribe": "Быстрая и точная транскрипция",
-        "openai_gpt_4o_transcribe": "Максимально точная транскрипция",
-        "openai_whisper_1": "Оригинальная модель Whisper",
+        "openai_gpt_transcribe": "Новейшая модель транскрибации аудиозаписей",
+        "openai_gpt_live_transcribe": "Новейшая модель транскрибации в реальном времени",
+        "openai_gpt_4o_mini_transcribe": "Предыдущая модель транскрибации в реальном времени",
+        "openai_gpt_4o_transcribe": "Предыдущая модель транскрибации в реальном времени",
+        "openai_whisper_1": "Предыдущая модель транскрибации",
         "groq_whisper_large_v3_turbo": "Скорость в 216 раз быстрее реального времени",
         "groq_whisper_large_v3": "Модель Large v3, быстрая и точная",
         "sarvam_v4": "22 индийских языка, международный английский и подсказки из словаря",
         "sarvam_v3": "22 индийских языка и индийский английский",
         "mistral_voxtral_mini_latest": "Быстрая многоязычная транскрипция",
+        "gemini_transcribe_1": "Самое точное распознавание речи от Google, 88 языков",
+        "gemini_transcribe_live_1": "Потоковое распознавание речи с низкой задержкой, 88 языков",
         "gemini_3_5_transcribe": "Распознавание речи Gemini от Google",
         "elevenlabs_scribe_v3": "Самая точная многоязычная транскрипция",
         "elevenlabs_scribe_v2": "Точная многоязычная транскрипция",
-        "elevenlabs_scribe_v3_live": "Транскрипция в реальном времени для записи заметок",
+        "elevenlabs_scribe_v3_live": "Многоязычная транскрипция в реальном времени",
         "cohere_transcribe_2_0": "Высокоточная многоязычная транскрипция (14 языков, автоопределение)",
         "cohere_transcribe_2_0_nano": "Быстрая лёгкая многоязычная транскрипция (14 языков, автоопределение)",
         "gemini_3_5_transcribe_live": "Распознавание речи в реальном времени",
@@ -3737,8 +3823,8 @@
         "assemblyai_dictation": "Транскрипция и очистка за один запрос, 32 языка",
         "assemblyai_universal_3_5_pro": "Максимальная точность в реальном времени, 18 языков",
         "assemblyai_universal_3_6_pro": "Максимальная точность в реальном времени, 32 языка",
-        "mistral_voxtral_mini_transcribe_3_0": "Быстрая транскрипция на 50+ языках (предварительная версия)",
-        "mistral_voxtral_small_transcribe_3_0": "Самый точный Voxtral, 50+ языков (предварительная версия)",
+        "mistral_voxtral_mini_transcribe_3_0": "Быстрая транскрипция на 50+ языках",
+        "mistral_voxtral_small_transcribe_3_0": "Самая точная модель Voxtral, 50+ языков",
         "openrouter_mistralai_voxtral_mini_transcribe_3_0": "Быстрая и точная многоязычная транскрипция от Mistral",
         "openrouter_nvidia_nemotron_3_5_transcribe": "Недорогая транскрипция от NVIDIA на 40 языках",
         "openrouter_deepgram_nova_3": "Быстрая многоязычная транскрипция Deepgram",
@@ -3749,7 +3835,17 @@
         "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "Самая недорогая многоязычная транскрипция от NVIDIA",
         "zoom_scribe_multilingual": "Транскрипция в реальном времени и файлов на 10 языках с автоопределением языка",
         "zoom_scribe_single_language": "Транскрипция в реальном времени и из файлов на выбранном языке",
-        "zoom_scribe_en_pro": "Максимальная точность для английского. Требуется доступ к премиум-моделям Zoom Scribe."
+        "zoom_scribe_en_pro": "Максимальная точность для английского. Требуется доступ к премиум-моделям Zoom Scribe.",
+        "deepgram_nova_3_medical": "Клиническая и медицинская транскрипция в реальном времени",
+        "assemblyai_stt_3_7_realtime": "Новейшая высокоточная транскрипция в реальном времени, 32 языка",
+        "assemblyai_stt_3_7_realtime_agent": "Определение реплик с низкой задержкой для диктовки и голосовых агентов, 32 языка",
+        "openrouter_openai_gpt_transcribe": "Точная многоязычная транскрипция от OpenAI",
+        "openrouter_google_gemini_3_5_transcribe": "Распознавание речи Gemini от Google",
+        "openrouter_cohere_transcribe_2": "Высокоточная многоязычная транскрипция от Cohere",
+        "openrouter_cohere_transcribe_2_nano": "Быстрая и лёгкая многоязычная транскрипция от Cohere",
+        "openrouter_microsoft_mai_transcribe_2_5": "Высокоточная многоязычная транскрипция от Microsoft",
+        "openrouter_x_ai_grok_stt_2_0": "Быстрое и точное распознавание речи от xAI",
+        "openrouter_qwen_audio_3_1_asr_flash": "Быстрое многоязычное распознавание речи от Qwen"
       },
       "cloud": {
         "openai_gpt_5_2": "Сильная модель рассуждения",
@@ -3757,7 +3853,7 @@
         "openai_gpt_5_nano": "Сверхбыстрая, низкая задержка",
         "openai_gpt_4_1": "Надёжная базовая модель, контекст 1M",
         "openai_gpt_4_1_mini": "Компактная версия GPT-4.1",
-        "anthropic_claude_fable_5_1": "Самая мощная модель Anthropic, класс Mythos",
+        "anthropic_claude_fable_5_1": "Флагманская модель класса Mythos, контекст 1M",
         "anthropic_claude_fable_5": "Предыдущая флагманская модель класса Mythos",
         "anthropic_claude_opus_5_5": "Новейшая модель Opus для сложных рассуждений, контекст 1M",
         "anthropic_claude_sonnet_5_5": "Новейший Sonnet: быстрый и мощный для повседневной работы, контекст 1M",
@@ -3777,7 +3873,7 @@
         "groq_openai_gpt_oss_120b": "Открытая флагманская модель OpenAI, 500 т/с",
         "groq_qwen_qwen3_8_27b": "Быстрая модель Qwen, 450 т/с, контекст 131K",
         "groq_openai_gpt_oss_20b": "Быстрая открытая модель, 1000 т/с",
-        "openai_gpt_6_astra": "Самая мощная модель OpenAI для программирования и исследований",
+        "openai_gpt_6_astra": "Предыдущий флагман Astra для кода, работы с ПК и исследований, контекст 1M",
         "openai_gpt_5_6_sol": "Флагманская GPT-5.6 для сложного программирования и исследований",
         "openai_gpt_5_6_terra": "Сбалансированная GPT-5.6 для повседневной работы",
         "openai_gpt_5_6_luna": "Самая быстрая и недорогая GPT-5.6",
@@ -3801,11 +3897,18 @@
         "gemini_gemini_3_8_flash": "Самая мощная модель Flash",
         "gemini_gemini_4_argon": "Передовая модель рассуждений Google",
         "tinfoil_kimi_k3": "Приватная флагманская модель Moonshot со встроенными рассуждениями и зрением, контекст 256K",
-        "tinfoil_kimi_k3_1_pro": "Приватная флагманская модель Moonshot для долгих задач программирования и агентной работы, контекст 256K",
-        "tinfoil_deepseek_v4_1_flash": "Приватная быстрая модель DeepSeek с необязательными рассуждениями, контекст 1M"
+        "tinfoil_kimi_k3_1_pro": "Приватный флагман Moonshot для длительного программирования и агентов, контекст 1M",
+        "tinfoil_deepseek_v4_1_flash": "Приватная быстрая модель DeepSeek с необязательными рассуждениями, контекст 1M",
+        "openai_gpt_6_2_astra": "Самая мощная модель OpenAI для кода, работы с ПК и исследований, контекст 1M",
+        "openai_gpt_6_2_sol": "Возможности уровня Astra для чата и агентов по меньшей цене, контекст 1M",
+        "openai_gpt_6_1_terra": "Баланс возможностей, скорости и цены в линейке GPT-6.1, контекст 1M",
+        "anthropic_claude_fable_5_2": "Самая мощная модель Anthropic класса Mythos, контекст 1M",
+        "gemini_gemini_4_carbon": "Передовая рассуждающая модель Google, контекст 1M",
+        "gemini_gemini_4_neon": "Передовая модель Gemini 4 для сложного кода и рассуждений, контекст 1M",
+        "gemini_gemini_4_hydrogen": "Быстрая и эффективная Gemini 4 для повседневного кода и агентов, контекст 1M"
       },
       "enterprise": {
-        "bedrock_claude_fable_5": "Самая мощная модель Claude. Лучше всего для самых сложных задач помощника.",
+        "bedrock_claude_fable_5": "Предыдущая модель Claude класса Mythos для сложных задач Ассистента.",
         "bedrock_claude_haiku_4_5": "Предыдущая Haiku. Быстрая и дешёвая для очистки текста.",
         "bedrock_claude_sonnet_5": "Предыдущая Sonnet. Быстрая и мощная для задач помощника.",
         "bedrock_claude_opus_4_8": "Максимальный интеллект. Для сложных задач помощника.",
@@ -3817,7 +3920,13 @@
         "bedrock_claude_opus_5_5": "Максимальный интеллект. Лучше всего для сложных задач помощника.",
         "vertex_gemini_3_8_flash": "Самая мощная модель Flash через Vertex",
         "vertex_gemini_3_5_flash_lite": "Самая быстрая и недорогая модель через Vertex",
-        "vertex_gemini_4_argon": "Передовая модель рассуждений Google через Vertex"
+        "vertex_gemini_4_argon": "Передовая модель рассуждений Google через Vertex",
+        "bedrock_claude_fable_5_2": "Самая мощная модель Claude класса Mythos. Лучший выбор для сложнейших задач Ассистента.",
+        "bedrock_claude_fable_5_1": "Флагманская модель Claude класса Mythos для сложных задач Ассистента.",
+        "vertex_gemini_3_6_flash": "Быстрая и способная модель Flash через Vertex",
+        "vertex_gemini_4_carbon": "Передовая рассуждающая модель Google через Vertex",
+        "vertex_gemini_4_neon": "Передовая Gemini 4 для сложного кода и рассуждений через Vertex",
+        "vertex_gemini_4_hydrogen": "Быстрая и эффективная Gemini 4 для кода и агентов через Vertex"
       },
       "local": {
         "qwen_qwen3_5_9b_q4_k_m": "Мощная гибридная модель",
@@ -4469,7 +4578,6 @@
       "description": "Транскрипции и структурированные резюме",
       "back": "Назад",
       "restrictedByOrg": "Транскрипция встреч ограничена вашей организацией.",
-      "unsupportedSelfHosted": "Запись заметок пока не может использовать собственный сервер. Откройте настройки и выберите локальный режим или потоковый провайдер.",
       "unsupportedProvider": "Запись заметок не может использовать {{provider}} для live-расшифровки. Откройте настройки и выберите локальный режим или потоковый провайдер.",
       "noProviderSelected": "Для записи заметок не выбран провайдер. Откройте настройки и выберите локальный режим или потоковый провайдер.",
       "signInRequired": "Для записи заметок нужно войти в аккаунт. Пожалуйста, войдите.",
@@ -4499,8 +4607,35 @@
       "externalAttendeesBlocked": "На встречу приглашены люди не из вашей организации. Ваша организация запрещает расшифровку таких встреч.",
       "externalAttendeesUnverifiable": "OpenWhispr не удалось проверить всех приглашённых. Ваша организация разрешает расшифровку только внутренних встреч.",
       "externalAttendeesStopped": "Запись остановлена, поскольку на встречу приглашён человек не из вашей организации. Вы можете продолжать делать заметки.",
+      "participantNoticeRequired": "Предупредите всех перед началом записи",
+      "participantNoticeRefused": "Ваша организация требует предупредить всех перед началом записи. Запустите запись снова для подтверждения.",
+      "participantNotice": "Я использую OpenWhispr для расшифровки этой встречи.",
+      "participantNoticeInstructions": "Прочитайте уведомление вслух или отправьте его в чат встречи. Запись начнётся, когда вы предупредите всех.",
+      "copyParticipantNotice": "Скопировать уведомление",
+      "confirmParticipantNotice": "Все предупреждены",
+      "participantNoticeCopied": "Уведомление скопировано. Вставьте его в чат встречи и отправьте или прочитайте вслух. Запись начнётся, когда вы предупредите всех.",
+      "participantNoticeCopiedLimited": "Уведомление скопировано, но некоторые приложения могут не вставить его. Если вставить не получится, прочитайте его вслух. Запись начнётся, когда вы предупредите всех.",
+      "participantNoticeCopyFailed": "Не удалось скопировать уведомление. Прочитайте его вслух. Запись начнётся, когда вы предупредите всех.",
+      "participantNoticeCopiedLabel": "Скопировано",
+      "retryParticipantNotice": "Попробовать снова",
+      "participantNoticePosted": "Уведомление участников отправлено в чат встречи",
+      "participantNoticePostedInClient": "Уведомление участников отправлено в чат {{client}}",
+      "participantNoticeReasons": {
+        "permissionDenied": "OpenWhispr не смог отправить сообщение автоматически, так как не предоставлен доступ к Универсальному доступу. Выдайте разрешение в Системных настройках или предупредите участников вручную.",
+        "unsupportedPlatform": "Автоматические уведомления в чате пока недоступны на этом устройстве. Предупредите всех перед началом записи.",
+        "unsupportedClient": "Автоматические уведомления в чате пока недоступны для этого приложения. Предупредите всех перед началом записи.",
+        "noActiveMeeting": "Активная встреча Zoom или Microsoft Teams не найдена. Если встреча проходит лично или в другом приложении, предупредите всех перед записью.",
+        "lobbyWaiting": "Похоже, вы всё ещё находитесь в зале ожидания. Сначала войдите во встречу или предупредите всех после подключения.",
+        "ambiguousMeeting": "Открыто несколько активных окон встреч, поэтому OpenWhispr не отправил уведомление автоматически.",
+        "chatDisabled": "Чат встречи, похоже, отключён, поэтому OpenWhispr не смог отправить уведомление.",
+        "privateChatOnly": "В чате встречи не выбран получатель «Все», поэтому OpenWhispr не отправил уведомление.",
+        "draftPresent": "В чате встречи есть неотправленный черновик, поэтому OpenWhispr не стал его перезаписывать.",
+        "deliveryUncertain": "OpenWhispr не смог подтвердить отправку уведомления в чат. Проверьте чат встречи перед повторной отправкой.",
+        "chatUnavailable": "OpenWhispr не смог автоматически отправить уведомление в чат встречи."
+      },
       "internalAttendeesQuestion": "Все участники этой встречи из вашей организации?",
       "internalAttendeesConfirm": "Да, начать",
+      "internalAttendeesContinue": "Да, продолжить",
       "recordingDisabledByOrg": "Запись встреч отключена вашей организацией.",
       "stoppedSarvamKeyChanged": "Запись остановлена, так как изменился API-ключ Sarvam.",
       "recordingInAnotherNote": "В другой заметке идёт запись. Остановите её, прежде чем начать запись здесь.",
@@ -4760,7 +4895,36 @@
         "incAria": "Увеличить ожидаемое число участников",
         "decAria": "Уменьшить ожидаемое число участников"
       },
-      "consentNotice": "Всегда получайте согласие при записи других людей"
+      "consentNotice": "Всегда получайте согласие при записи других людей",
+      "rosterTitle": "Спикеры",
+      "unmappedCount": "{{count}} без имени",
+      "turnCount_one": "{{count}} реплика",
+      "turnCount_few": "{{count}} реплики",
+      "turnCount_many": "{{count}} реплик",
+      "turnCount_other": "{{count}} реплики",
+      "firstAt": "впервые в {{time}}",
+      "confirmSuggestion": "Подтвердить {{name}}",
+      "dismissSuggestion": "Отклонить подсказку",
+      "scopeAria": "Применить имя спикера к",
+      "scopeAllTurns_one": "Все реплики ({{count}})",
+      "scopeAllTurns_few": "Все {{count}} реплики",
+      "scopeAllTurns_many": "Все {{count}} реплик",
+      "scopeAllTurns_other": "Все {{count}} реплик",
+      "scopeThisTurn": "Только эта реплика",
+      "mergeWith": "Объединить с…",
+      "splitTurnAction": "Разделить реплику…",
+      "splitShort": "Разделить",
+      "splitPointLabel": "Разделить после «{{sentence}}»",
+      "splitSecondSpeaker": "Второй спикер",
+      "splitAssignSecondTo": "Назначить вторую часть",
+      "splitOtherSpeaker": "Другой…",
+      "splitConfirm": "Разделить",
+      "waitingForSpeakersBeforeSummary": "Ожидание определения спикеров перед созданием сводки…",
+      "generateNow": "Создать сейчас",
+      "summaryOutOfSyncBanner": "Имена спикеров обновлены",
+      "summaryUpdated": "Сводка обновлена с новыми именами спикеров",
+      "updateSummaryAction": "Обновить сводку",
+      "regenerateSummaryAction": "Создать заново"
     },
     "overview": {
       "subtitle": {
@@ -4911,8 +5075,8 @@
         "quickLinkTrigger": "Поделиться ссылкой",
         "quickLinkPrefix": "Посмотри:"
       },
-      "search": "Поиск фрагментов",
-      "searchPlaceholder": "Поиск фрагментов…"
+      "search": "Поиск сниппетов",
+      "searchPlaceholder": "Поиск сниппетов…"
     },
     "emptyTitle": "Добавьте слова в словарь",
     "emptyDescription": "Добавьте слова, которые {{agentName}} всегда должен распознавать: имена, инструменты, аббревиатуры.",
@@ -5657,7 +5821,32 @@
       "salesforce_update_fieldsName": "Обновления полей Salesforce",
       "salesforce_update_fieldsStatus": "Подготовка обновлений полей Salesforce…",
       "salesforce_present_briefingName": "Выводы сводки",
-      "salesforce_present_briefingStatus": "Выбор подтверждений для сводки…"
+      "salesforce_present_briefingStatus": "Выбор подтверждений для сводки…",
+      "list_notesName": "Список заметок",
+      "list_notesStatus": "Загрузка списка заметок...",
+      "delete_noteName": "Удалить заметку",
+      "delete_noteStatus": "Удаление заметки...",
+      "list_foldersStatus": "Загрузка папок...",
+      "create_folderName": "Создать папку",
+      "create_folderStatus": "Создание папки...",
+      "update_folderName": "Обновить папку",
+      "update_folderStatus": "Обновление папки...",
+      "delete_folderName": "Удалить папку",
+      "delete_folderStatus": "Удаление папки...",
+      "list_dictionaryName": "Список словаря",
+      "list_dictionaryStatus": "Чтение словаря...",
+      "list_snippetsName": "Список сниппетов",
+      "list_snippetsStatus": "Чтение сниппетов...",
+      "list_skillsName": "Список навыков",
+      "list_skillsStatus": "Загрузка навыков…",
+      "inspect_skillName": "Просмотр навыка",
+      "inspect_skillStatus": "Чтение файлов навыка…",
+      "toggle_skillName": "Переключить навык",
+      "toggle_skillStatus": "Обновление навыка…",
+      "delete_skillName": "Удалить навык",
+      "delete_skillStatus": "Удаление навыка…",
+      "manageFolderName": "Управление папкой",
+      "manageFolderStatus": "Обновление папок"
     },
     "turn": {
       "reasoning": "Рассуждение",
@@ -5768,6 +5957,71 @@
       "folderCreated": "Папка «{{folder}}» создана.",
       "failed": "Не удалось сохранить заметку.",
       "notSaved": "Ничего не сохранено."
+    },
+    "confirmation": {
+      "deleteRequiresChat": "Для удаления требуется подтверждение пользователя в активном чате",
+      "actionRequiresChat": "Для подтверждения требуется активный чат",
+      "deletionCancelled": "Удаление отменено",
+      "actionCancelled": "Действие отменено",
+      "untitledNote": "Заметка без названия #{{id}}",
+      "titlesAndMore": "{{titles}} и ещё {{more}}",
+      "deleteNoteSinglePrompt": "Удалить «{{title}}» навсегда?",
+      "deleteNoteSingleSharedPrompt": "Удалить «{{title}}» навсегда (общая/Teamspace — доступ потеряют и другие участники)?",
+      "deleteNoteSingleConfirm": "Удалить заметку",
+      "deleteNotesBatchPrompt_one": "Удалить навсегда {{count}} заметку ({{titles}})?",
+      "deleteNotesBatchPrompt_few": "Удалить навсегда {{count}} заметки ({{titles}})?",
+      "deleteNotesBatchPrompt_many": "Удалить навсегда {{count}} заметок ({{titles}})?",
+      "deleteNotesBatchPrompt_other": "Удалить навсегда {{count}} заметок ({{titles}})?",
+      "deleteNotesBatchAllSharedPrompt_one": "Удалить навсегда {{count}} заметку ({{titles}}) (общие/Teamspace — доступ потеряют и другие участники)?",
+      "deleteNotesBatchAllSharedPrompt_few": "Удалить навсегда {{count}} заметки ({{titles}}) (общие/Teamspace — доступ потеряют и другие участники)?",
+      "deleteNotesBatchAllSharedPrompt_many": "Удалить навсегда {{count}} заметок ({{titles}}) (общие/Teamspace — доступ потеряют и другие участники)?",
+      "deleteNotesBatchAllSharedPrompt_other": "Удалить навсегда {{count}} заметок ({{titles}}) (общие/Teamspace — доступ потеряют и другие участники)?",
+      "deleteNotesBatchSomeSharedPrompt_one": "Удалить навсегда {{count}} заметку ({{titles}}) (общих/Teamspace: {{sharedCount}})?",
+      "deleteNotesBatchSomeSharedPrompt_few": "Удалить навсегда {{count}} заметки ({{titles}}) (общих/Teamspace: {{sharedCount}})?",
+      "deleteNotesBatchSomeSharedPrompt_many": "Удалить навсегда {{count}} заметок ({{titles}}) (общих/Teamspace: {{sharedCount}})?",
+      "deleteNotesBatchSomeSharedPrompt_other": "Удалить навсегда {{count}} заметок ({{titles}}) (общих/Teamspace: {{sharedCount}})?",
+      "deleteNotesBatchConfirm_one": "Удалить {{count}} заметку",
+      "deleteNotesBatchConfirm_few": "Удалить {{count}} заметки",
+      "deleteNotesBatchConfirm_many": "Удалить {{count}} заметок",
+      "deleteNotesBatchConfirm_other": "Удалить {{count}} заметок",
+      "deleteSkillPrompt": "Удалить навык «{{displayName}}» ({{name}}) и все его файлы навсегда?",
+      "deleteSkillConfirm": "Удалить «{{displayName}}»",
+      "createFolderTeamspacePrompt": "Создать папку «{{folder}}» в Teamspace «{{space}}» (будет видна участникам команды)?",
+      "createFolderConfirm": "Создать папку",
+      "folderChangeRename": "переименовать в «{{name}}»",
+      "folderChangeNest": "вложить в «{{parent}}»",
+      "folderChangeUnparent": "переместить на верхний уровень",
+      "folderChangeMoveSpace": "переместить в «{{space}}»",
+      "updateFolderTeamspacePrompt": "Обновить папку «{{folder}}» ({{changes}})? Участники Teamspace увидят это изменение.",
+      "updateFolderConfirm": "Обновить папку",
+      "folderTargetSimple": "папку «{{folder}}»",
+      "folderTargetTeam": "папку «{{folder}}» в Teamspace «{{space}}»",
+      "folderTargetSubfolders_one": "папку «{{folder}}» и {{count}} подпапку",
+      "folderTargetSubfolders_few": "папку «{{folder}}» и {{count}} подпапки",
+      "folderTargetSubfolders_many": "папку «{{folder}}» и {{count}} подпапок",
+      "folderTargetSubfolders_other": "папку «{{folder}}» и {{count}} подпапок",
+      "folderTargetSubfoldersTeam_one": "папку «{{folder}}» и {{count}} подпапку в Teamspace «{{space}}»",
+      "folderTargetSubfoldersTeam_few": "папку «{{folder}}» и {{count}} подпапки в Teamspace «{{space}}»",
+      "folderTargetSubfoldersTeam_many": "папку «{{folder}}» и {{count}} подпапок в Teamspace «{{space}}»",
+      "folderTargetSubfoldersTeam_other": "папку «{{folder}}» и {{count}} подпапок в Teamspace «{{space}}»",
+      "deleteFolderEmptyPrompt": "Удалить {{target}} (пустую)?",
+      "deleteFolderAndNotesPrompt_one": "Удалить {{target}} и НАВСЕГДА УДАЛИТЬ {{count}} заметку внутри неё?",
+      "deleteFolderAndNotesPrompt_few": "Удалить {{target}} и НАВСЕГДА УДАЛИТЬ {{count}} заметки внутри неё?",
+      "deleteFolderAndNotesPrompt_many": "Удалить {{target}} и НАВСЕГДА УДАЛИТЬ {{count}} заметок внутри неё?",
+      "deleteFolderAndNotesPrompt_other": "Удалить {{target}} и НАВСЕГДА УДАЛИТЬ {{count}} заметок внутри неё?",
+      "deleteFolderMoveNotesPrompt_one": "Удалить {{target}} (сначала переместив {{count}} заметку в «{{destination}}»)?",
+      "deleteFolderMoveNotesPrompt_few": "Удалить {{target}} (сначала переместив {{count}} заметки в «{{destination}}»)?",
+      "deleteFolderMoveNotesPrompt_many": "Удалить {{target}} (сначала переместив {{count}} заметок в «{{destination}}»)?",
+      "deleteFolderMoveNotesPrompt_other": "Удалить {{target}} (сначала переместив {{count}} заметок в «{{destination}}»)?",
+      "deleteFolderUnfileNotesPrompt_one": "Удалить {{target}} (оставив {{count}} заметку без папки в корне)?",
+      "deleteFolderUnfileNotesPrompt_few": "Удалить {{target}} (оставив {{count}} заметки без папки в корне)?",
+      "deleteFolderUnfileNotesPrompt_many": "Удалить {{target}} (оставив {{count}} заметок без папки в корне)?",
+      "deleteFolderUnfileNotesPrompt_other": "Удалить {{target}} (оставив {{count}} заметок без папки в корне)?",
+      "deleteFolderConfirm": "Удалить папку",
+      "deleteFolderWithNotesConfirm_one": "Удалить папку и {{count}} заметку",
+      "deleteFolderWithNotesConfirm_few": "Удалить папку и {{count}} заметки",
+      "deleteFolderWithNotesConfirm_many": "Удалить папку и {{count}} заметок",
+      "deleteFolderWithNotesConfirm_other": "Удалить папку и {{count}} заметок"
     }
   },
   "agentWindow": {
@@ -5916,6 +6170,51 @@
         "label": "Облако",
         "description": "Синхронизируйте устройства с помощью API-ключа.",
         "proRequired": "Перейдите на платный план, чтобы использовать CLI в облачном режиме."
+      },
+      "pathStatus": {
+        "found": "В PATH",
+        "notFound": "Нет в PATH",
+        "refresh": "Обновить статус CLI и навыка"
+      },
+      "nodeRequirement": "Требуется Node.js 20 или новее. Если openwhispr не находится после установки, добавьте глобальную папку bin npm в PATH.",
+      "agentSkill": {
+        "label": "Навык для агента",
+        "skillToggleLabel": "Выберите навык для установки",
+        "skills": {
+          "cli": "Навык CLI",
+          "api": "Навык API"
+        },
+        "cliDescription": "Установите навык OpenWhispr CLI, чтобы агент программирования знал, как читать и управлять заметками локально или в облаке.",
+        "apiDescription": "Установите навык OpenWhispr API для агентов, которые напрямую вызывают HTTP REST API или удалённый MCP-сервер.",
+        "status": {
+          "installed": "Установлен",
+          "updateAvailable": "Доступно обновление",
+          "notInstalled": "Не установлен",
+          "symlink": "Управляется через симлинк",
+          "invalid": "Неподдерживаемый путь"
+        },
+        "install": "Установить",
+        "update": "Обновить",
+        "remove": "Удалить",
+        "installAria": "Установить навык для {{agent}}",
+        "updateAria": "Обновить навык для {{agent}}",
+        "removeAria": "Удалить навык из {{agent}}",
+        "loadError": "Не удалось проверить статус навыков агента.",
+        "retry": "Повторить",
+        "installedToast": "Навык установлен для {{agent}}",
+        "updatedToast": "Навык обновлён для {{agent}}",
+        "removedToast": "Навык удалён из {{agent}}",
+        "overwriteTitle": "Заменить существующий навык для {{agent}}?",
+        "overwriteDescription": "В {{path}} найден файл SKILL.md, отличающийся от встроенной версии. Заменить его?",
+        "overwriteConfirm": "Заменить",
+        "errors": {
+          "permission": "Не удалось записать в папку навыков агента (нет прав).",
+          "noSpace": "Не удалось установить навык: на диске недостаточно места.",
+          "symlink": "Отклонено изменение файла или папки навыка, являющихся символической ссылкой.",
+          "invalidTarget": "Не удалось изменить навык: по этому пути находится объект, не являющийся файлом.",
+          "unavailable": "Встроенный файл навыка недоступен в этой сборке.",
+          "unknown": "Не удалось выполнить изменение навыка агента. Попробуйте ещё раз."
+        }
       }
     },
     "plan": {

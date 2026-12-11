@@ -863,10 +863,11 @@ test("a run blocked by policy says why and where to choose, not that no model is
 
 test("a summary is written in the run's language, else the Summary language setting, else the material's", async (t) => {
   const { noteOutputLanguageInstruction } = await import("../../src/helpers/noteOutputLanguage.js");
-  const { store, calls, updates } = await loadStore(t, STORED_NOTE, {
-    uiLanguage: "de",
+  const { store, calls, updates, vite } = await loadStore(t, STORED_NOTE, {
     noteSummaryLanguage: "fr",
   });
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({ uiLanguage: "de" });
   const runs = [
     [901, undefined, noteOutputLanguageInstruction("fr", "de")],
     [902, "ja", noteOutputLanguageInstruction("ja", "de")],

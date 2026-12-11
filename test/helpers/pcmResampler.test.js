@@ -155,3 +155,20 @@ test("odd PCM byte boundaries preserve samples at 44.1 kHz and reuse rational ph
   output.push(split.flush());
   assert.deepEqual(Buffer.concat(output), expected);
 });
+
+test("process accepts Buffer without mutating caller bytes and handles Uint8Array/empty inputs", async () => {
+  const { PcmResampler } = await load();
+  const resampler = new PcmResampler({ inputRate: 24000, outputRate: 16000 });
+  const input = toPcm16(seededNoise(300, 11));
+  const snapshot = Buffer.from(input);
+  const outFromBuf = resampler.process(input);
+  assert.deepEqual(input, snapshot, "caller Buffer must not be mutated");
+  assert.equal(resampler.process(null).length, 0);
+  assert.equal(resampler.process(undefined).length, 0);
+
+  const u8Resampler = new PcmResampler({ inputRate: 24000, outputRate: 16000 });
+  const outFromU8 = u8Resampler.process(
+    new Uint8Array(input.buffer, input.byteOffset, input.length)
+  );
+  assert.deepEqual(outFromU8, outFromBuf);
+});

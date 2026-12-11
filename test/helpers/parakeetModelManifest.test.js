@@ -7,6 +7,7 @@ const vm = require("node:vm");
 const { createRequire } = require("node:module");
 const registry = require("../../src/models/modelRegistryData.json");
 const { getRequiredModelFiles } = require("../../src/helpers/parakeetModelInfo");
+const { getCoreMlModelSpec } = require("../../src/helpers/parakeetCoreMlCatalog");
 
 const MODEL = "orukeet-v0.1.0";
 const info = registry.parakeetModels[MODEL];
@@ -50,8 +51,14 @@ function setup(t, options = {}) {
     // The fixture isn't a real archive; these tests are about the manifest around it.
     "./modelArchiveIntegrity": { async validateModelArchive() {} },
     "./parakeetServer": class {
+      constructor() {
+        this.coreMlServer = { isAvailable: () => !!options.coreMl };
+      }
       isModelDownloaded(name) {
-        return fs.existsSync(path.join(root, name, "tokens.txt"));
+        return (
+          fs.existsSync(path.join(root, name, "tokens.txt")) ||
+          fs.existsSync(path.join(root, name, "coreml", "parakeet_vocab.json"))
+        );
       }
       getServerStatus() {
         return { running: !!options.running, starting: false };
@@ -64,6 +71,28 @@ function setup(t, options = {}) {
         calls.events.push("warm");
       }
     },
+    ...(options.coreMl
+      ? {
+          "./parakeetCoreMlCatalog": {
+            isAppleSiliconMac: () => true,
+            getCoreMlModelSpec: (name) => options.coreMlSpec ?? getCoreMlModelSpec(name),
+            getCoreMlModelDir: (dir) => path.join(dir, "coreml"),
+          },
+          "./parakeetCoreMlDownloader": {
+            async downloadCoreMlModel({ modelDir, signal }) {
+              if (options.cancel) {
+                signal.aborted = true;
+                throw Object.assign(new Error("cancelled"), { isAbort: true });
+              }
+              if (options.downloadError) throw new Error("download failed");
+              fs.mkdirSync(path.join(modelDir, "coreml"), { recursive: true });
+              fs.writeFileSync(path.join(modelDir, "coreml", "parakeet_vocab.json"), "{}");
+              if (options.abortDuringInstall) downloadControl.abort();
+              calls.events.push("downloaded-coreml");
+            },
+          },
+        }
+      : {}),
     "./downloadUtils": {
       async downloadFile(url, target, { signal }) {
         calls.downloads.push(url);
@@ -154,12 +183,17 @@ function setup(t, options = {}) {
   };
 }
 
-test("Orukeet manifest is pinned beside its existing archive; other models are not opted in", () => {
+test("Orukeet and Ribbon 1 manifests are pinned; other models are not opted in", () => {
   assert.equal(info.manifestUrl, new URL("manifest.json", info.downloadUrl).href);
   assert.match(info.manifestUrl, /\/resolve\/[a-f0-9]{40}\/onnx\/manifest\.json$/);
+  const ribbon = registry.parakeetModels["openwhispr-ribbon-1"];
+  assert.match(
+    ribbon.manifestUrl,
+    /^https:\/\/huggingface\.co\/OpenWhispr\/ribbon-1\/resolve\/[a-f0-9]{40}\/config\.json$/
+  );
   assert.deepEqual(
     Object.keys(registry.parakeetModels).filter((id) => registry.parakeetModels[id].manifestUrl),
-    [MODEL]
+    [MODEL, "openwhispr-ribbon-1"]
   );
 });
 
@@ -354,4 +388,90 @@ test("manifest collection does not hijack a running model server", async (t) => 
   await h.settled();
   assert.equal(h.calls.warms, 0);
   assert.equal(h.calls.manifests.length, 1);
+});
+
+test("CoreML fresh install fetches manifest once, validates CoreML artifact metadata, and saves sidecar", async (t) => {
+  const ribbonId = "openwhispr-ribbon-1";
+  const ribbonSpec = getCoreMlModelSpec(ribbonId);
+  const ribbonInfo = registry.parakeetModels[ribbonId];
+  const ribbonConfig = {
+    model_id: "OpenWhispr/ribbon-1",
+    archive: path.posix.basename(new URL(ribbonInfo.downloadUrl).pathname),
+    extract_dir: ribbonInfo.extractDir,
+    archive_bytes: ribbonInfo.expectedSizeBytes,
+    archive_sha256: ribbonInfo.sha256,
+    artifacts: {
+      coreml: {
+        [ribbonSpec.manifestArtifact]: {
+          archive: path.posix.basename(new URL(ribbonSpec.archiveUrl).pathname),
+          extract_dir: ribbonSpec.archiveRoot,
+          archive_bytes: ribbonSpec.expectedSizeBytes,
+          archive_sha256: ribbonSpec.sha256,
+        },
+      },
+    },
+  };
+
+  const h = setup(t, {
+    coreMl: true,
+    fetch: async () => Response.json(ribbonConfig),
+  });
+  const result = await h.manager.downloadParakeetModel(ribbonId);
+  await h.settled();
+
+  assert.equal(result.success, true);
+  assert.equal(result.backend, "coreml-ane");
+  assert.deepEqual(h.calls.events, ["downloaded-coreml", "warm", "manifest"]);
+  assert.equal(h.calls.manifests.length, 1);
+  assert.equal(h.calls.manifests[0].url, ribbonSpec.manifestUrl ?? ribbonInfo.manifestUrl);
+  assert.equal(h.calls.manifests[0].init.credentials, "omit");
+  assert.equal(h.calls.manifests[0].init.cache, "no-store");
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(path.join(h.root, ribbonId, "download-manifest.json"))),
+    ribbonConfig
+  );
+
+  // Already-installed CoreML model never refetches the manifest.
+  await h.manager.downloadParakeetModel(ribbonId);
+  assert.equal(h.calls.manifests.length, 1);
+});
+
+test("CoreML install skips manifest when cancelled, failed, mismatched, or not opted in", async (t) => {
+  const ribbonId = "openwhispr-ribbon-1";
+  const ribbonSpec = getCoreMlModelSpec(ribbonId);
+
+  // Non-opted-in CoreML zip model (Orukeet has manifestUrl for ONNX, no manifestArtifact)
+  const hOrukeet = setup(t, { coreMl: true });
+  assert.equal((await hOrukeet.manager.downloadParakeetModel(MODEL)).success, true);
+  await hOrukeet.settled();
+  assert.equal(hOrukeet.calls.manifests.length, 0);
+
+  // Aborted CoreML install never pings manifest
+  const hAborted = setup(t, { coreMl: true, abortDuringInstall: true });
+  assert.equal((await hAborted.manager.downloadParakeetModel(ribbonId)).success, true);
+  await hAborted.settled();
+  assert.equal(hAborted.calls.manifests.length, 0);
+
+  // Mismatched CoreML sha256 leaves the installed model usable without writing sidecar
+  const badShaConfig = {
+    artifacts: {
+      coreml: {
+        [ribbonSpec.manifestArtifact]: {
+          archive: path.posix.basename(new URL(ribbonSpec.archiveUrl).pathname),
+          extract_dir: ribbonSpec.archiveRoot,
+          archive_bytes: ribbonSpec.expectedSizeBytes,
+          archive_sha256: "b".repeat(64),
+        },
+      },
+    },
+  };
+  const hBadSha = setup(t, {
+    coreMl: true,
+    fetch: async () => Response.json(badShaConfig),
+  });
+  assert.equal((await hBadSha.manager.downloadParakeetModel(ribbonId)).success, true);
+  await hBadSha.settled();
+  assert.equal(hBadSha.calls.manifests.length, 1);
+  assert.equal(hBadSha.calls.errors.length, 1);
+  assert.equal(fs.existsSync(path.join(hBadSha.root, ribbonId, "download-manifest.json")), false);
 });
