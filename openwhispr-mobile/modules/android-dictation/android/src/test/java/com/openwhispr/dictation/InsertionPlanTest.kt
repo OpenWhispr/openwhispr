@@ -151,4 +151,26 @@ class InsertionPlanTest {
     val overSelection = InsertionPlan.plan("Hiyou", 2, 5, "Hiyou", 2, 5, "friend")!!
     assertEquals("friend", InsertionPlan.pasted(overSelection, 2))
   }
+
+  @Test fun aFieldWithNoCaretReadsBackWithItsText() {
+    // Reddit's search box (Compose) reports no caret (-1, -1) while holding the words just written.
+    assertEquals("Best hiking trails.", InsertionPlan.readBack("Best hiking trails.", -1, -1, showingHint = false))
+    assertTrue(InsertionPlan.landed("", InsertionPlan.readBack("Best hiking trails.", -1, -1, false), "Best hiking trails."))
+    // A hint shown as text is still nothing, caret or not.
+    assertEquals("", InsertionPlan.readBack("Search Reddit", -1, -1, showingHint = true))
+    // With a caret, it reads as field() does.
+    assertEquals("Hi there", InsertionPlan.readBack("Hi there", 8, 8, showingHint = false))
+    assertEquals("", InsertionPlan.readBack("Search…", 0, 0, showingHint = false))
+  }
+
+  @Test fun aComposeBoxWithWordsButNoCaretKeepsItsWords() {
+    // Reddit's search box holds "Best hiking trails." and reports no caret until it has accessibility focus.
+    assertTrue(InsertionPlan.caretHidden("Best hiking trails.", -1, -1, showingHint = false))
+    assertFalse(InsertionPlan.caretHidden("", -1, -1, showingHint = false))
+    assertFalse(InsertionPlan.caretHidden("Search", -1, -1, showingHint = true))
+    assertFalse(InsertionPlan.caretHidden("Hi", 2, 2, showingHint = false))
+    // Once the box takes a caret at its end, the words go after its text, not over it.
+    assertEquals(Insertion("Best hiking trails. Near Cape Town.", 35),
+      InsertionPlan.plan("Best hiking trails.", 19, 19, "Best hiking trails.", 19, 19, "Near Cape Town."))
+  }
 }

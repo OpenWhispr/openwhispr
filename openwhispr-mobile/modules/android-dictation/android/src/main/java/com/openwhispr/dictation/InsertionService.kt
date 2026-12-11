@@ -37,6 +37,28 @@ class InsertionService : AccessibilityService() {
       node.hintText?.toString(),
     )
 
+  private fun readBack(node: AccessibilityNodeInfo): String =
+    InsertionPlan.readBack(
+      node.text?.toString().orEmpty(), node.textSelectionStart, node.textSelectionEnd, node.isShowingHintText,
+      node.hintText?.toString(),
+    )
+
+  /**
+   * [readField], except for a field that shows text but no caret. Jetpack Compose text boxes (Reddit's search
+   * and comment boxes) report a caret only to a screen reader, so one with words in it read as an empty
+   * placeholder, and dictation wrote over the words. Such a field is asked to put its caret at the end of its
+   * text: a box whose text is real takes it, and the words then go after it; WhatsApp's empty message box,
+   * whose "Message" is only a placeholder, has no such text to put a caret in, and still reads as empty.
+   */
+  private fun resolvedField(node: AccessibilityNodeInfo): Field {
+    val field = readField(node)
+    val text = node.text?.toString().orEmpty()
+    if (!InsertionPlan.caretHidden(text, node.textSelectionStart, node.textSelectionEnd, node.isShowingHintText)) return field
+    val placed = runCatching { select(node, text.length, text.length) }.getOrDefault(false)
+    DebugLog.event('I', "ins", "caret_hidden", "pkg" to node.packageName, "chars" to text.length, "placed" to placed)
+    return if (placed) Field(text, text.length, text.length) else field
+  }
+
   override fun onServiceConnected() { DebugLog.init(this); instance = this; DebugLog.event('I', "app", "accessibility.connected"); refreshTyping(); DictationService.emit?.invoke("onStatusChange", emptyMap()) }
   // Focus and window changes only decide whether the bubble shows. They check whether the focused
   // field takes text and isn't a password. A field's text is read when dictation starts, and again
@@ -142,7 +164,12 @@ class InsertionService : AccessibilityService() {
     focus.recycle()
     return inner
   }
-  /** The text box inside [container], read breadth first a few levels down; never descends into a text box. */
+  /**
+   * The text box inside [container]: first a few levels down, where an unambiguous box counts (Samsung Notes);
+   * then, when that finds none, further down for the one box marked focused. Jetpack Compose apps (Reddit's
+   * search and comment boxes) report their whole screen as the input-focused node, with the focused text box
+   * many levels below it. Never descends into a text box.
+   */
   private fun containedField(container: AccessibilityNodeInfo): AccessibilityNodeInfo? {
     val found = mutableListOf<AccessibilityNodeInfo>()
     var level = listOf(container)
@@ -160,7 +187,36 @@ class InsertionService : AccessibilityService() {
     level.forEach { if (it !== container) it.recycle() }
     val pick = BubblePolicy.containedField(found.map { it.isFocused })
     found.forEachIndexed { i, node -> if (i != pick) node.recycle() }
-    return pick?.let { found[it] }
+    if (pick != null) return found[pick]
+    val deep = focusedFieldBelow(container)
+    if (deep == null) DebugLog.event('I', "ins", "no_contained_field", "pkg" to container.packageName,
+      "container" to container.className, "boxes" to found.size)
+    return deep
+  }
+  /** The text box marked focused anywhere below [container], read breadth first up to [BubblePolicy.DEEP_FIELD_NODES] nodes. */
+  private fun focusedFieldBelow(container: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    val queue = ArrayDeque<AccessibilityNodeInfo>()
+    var read = 0
+    var pick: AccessibilityNodeInfo? = null
+    fun expand(node: AccessibilityNodeInfo) {
+      for (i in 0 until node.childCount) {
+        if (pick != null || read++ >= BubblePolicy.DEEP_FIELD_NODES) return
+        val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+        when {
+          !child.isEditable -> queue.addLast(child)
+          BubblePolicy.deepField(child.isFocused) -> pick = child
+          else -> child.recycle()
+        }
+      }
+    }
+    expand(container)
+    while (pick == null && queue.isNotEmpty() && read < BubblePolicy.DEEP_FIELD_NODES) {
+      val node = queue.removeFirst()
+      expand(node); node.recycle()
+    }
+    queue.forEach { it.recycle() }
+    if (pick != null) DebugLog.event('I', "ins", "deep_field", "pkg" to container.packageName, "read" to read)
+    return pick
   }
   /** Whether the input-focused node is a container around the text box (Samsung Notes' note body), not the box. */
   private fun focusIsContainer(): Boolean {
@@ -176,7 +232,7 @@ class InsertionService : AccessibilityService() {
     val node = focusedField() ?: return ""
     targetApp = node.packageName?.toString().orEmpty()
     if (!node.isEditable || node.isPassword) { node.recycle(); return "" }
-    val (text, start, end) = readField(node)
+    val (text, start, end) = resolvedField(node)
     if (start < 0 || end < start || end > text.length) {
       node.recycle(); return ""
     }
@@ -244,7 +300,7 @@ class InsertionService : AccessibilityService() {
     val current = focusedField()
     if (current == null) { clearTarget(); return outcome(false, "no_focus") }
     if (!current.isEditable || current.isPassword) { current.recycle(); clearTarget(); return outcome(false, "not_editable") }
-    val (currentText, start, end) = readField(current)
+    val (currentText, start, end) = resolvedField(current)
     val plan = if (current != captured.node) null
       else InsertionPlan.plan(captured.text, captured.start, captured.end, currentText, start, end, text)
     if (plan == null) { current.recycle(); clearTarget(); return outcome(false, if (current != captured.node) "field_changed" else "no_plan") }
@@ -272,7 +328,7 @@ class InsertionService : AccessibilityService() {
     // few times, since some (Samsung Notes' note body) report the new text a moment late. Only the reads
     // repeat: never retry a write, because that can duplicate text in another application.
     fun verify(attempt: Int) {
-      val after = runCatching { if (current.refresh()) readField(current).text else null }.getOrNull()
+      val after = runCatching { if (current.refresh()) readBack(current) else null }.getOrNull()
       val landed = after != null && InsertionPlan.landed(currentText, after, text)
       val last = attempt + 1 >= InsertionPlan.VERIFY_DELAYS_MS.size
       // Only once the field has had its time to report the paste, so text still arriving isn't taken for a page end.

@@ -48,6 +48,14 @@ class BubblePolicyTest {
     assertNull(BubblePolicy.containedField(listOf(true, true)))
   }
 
+  @Test fun deepBelowAComposeScreenOnlyTheFocusedTextBoxTakesDictation() {
+    // Reddit: the input-focused node is the whole Compose screen; its search or reply box sits far below.
+    assertTrue(BubblePolicy.deepField(focused = true))
+    // A lone box deep in a screen may be any field on it, so it isn't taken just for being alone.
+    assertFalse(BubblePolicy.deepField(focused = false))
+    assertTrue(BubblePolicy.DEEP_FIELD_NODES > BubblePolicy.CONTAINED_FIELD_NODES)
+  }
+
   @Test fun releasedBubbleSettlesOnTheNearestEdge() {
     assertTrue(BubblePolicy.dockRight(700f, 1080))
     assertFalse(BubblePolicy.dockRight(300f, 1080))
