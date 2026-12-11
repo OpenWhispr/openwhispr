@@ -43,7 +43,7 @@ import { usePolicyStore } from "../stores/policyStore";
 import { getOnboardingDemoKind } from "../utils/onboardingDemo";
 import {
   buildLiveTranscriptionPreview,
-  shouldShowByokStreamingPreview,
+  shouldShowStreamingPreview,
 } from "../utils/transcriptionPreview";
 import { canStartDictation } from "../utils/dictationReadiness";
 import { recordCleanupFailure } from "../stores/cleanupFailureStore";
@@ -946,10 +946,11 @@ export const useAudioRecording = (toast, options = {}) => {
         const settings = getSettings();
         if (
           audioManagerRef.current?.getStreamingProviderName?.() !== "tinfoil-realtime" &&
-          shouldShowByokStreamingPreview(
+          shouldShowStreamingPreview(
             settings.showTranscriptionPreview,
             settings.cloudTranscriptionMode,
-            !!audioManagerRef.current?.voiceAgentRequested
+            !!audioManagerRef.current?.voiceAgentRequested,
+            audioManagerRef.current?.streamingSupportsLivePartials !== false
           )
         ) {
           const previewText = buildLiveTranscriptionPreview(

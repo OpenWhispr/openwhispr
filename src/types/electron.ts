@@ -4085,7 +4085,12 @@ declare global {
       geminiStreamingStart?: (
         options?: DictationRealtimeSessionOptions & { forceNew?: boolean }
       ) => Promise<
-        { success: boolean; usedWarmConnection?: boolean; error?: string } & PolicyFailureMetadata
+        {
+          success: boolean;
+          usedWarmConnection?: boolean;
+          supportsLivePartials?: boolean;
+          error?: string;
+        } & PolicyFailureMetadata
       >;
       geminiStreamingSend?: (audioBuffer: ArrayBuffer) => void;
       geminiStreamingFinalize?: () => Promise<{

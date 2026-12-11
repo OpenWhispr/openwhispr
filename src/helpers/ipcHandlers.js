@@ -19175,8 +19175,17 @@ class IPCHandlers {
         streaming.connectionKey = geminiConnectionKey(options);
         streaming.cleanupOptions = isManaged ? options.pipelineOptions : undefined;
         streaming.authFence = fence;
+        const resolveAcquiredLivePartials = (value) =>
+          value && typeof value === "object"
+            ? typeof value.supportsLivePartials === "boolean"
+              ? value.supportsLivePartials
+              : typeof value.routedBackend === "string"
+                ? value.routedBackend === "vertex-gemini-live"
+                : true
+            : true;
         const acquired = await fetchRealtimeToken(event, tokenOptions);
         ownProductStream(streaming);
+        streaming.supportsLivePartials = resolveAcquiredLivePartials(acquired);
         const connectCreds =
           acquired && typeof acquired === "object"
             ? {
@@ -19193,10 +19202,14 @@ class IPCHandlers {
           ...options,
           ...connectCreds,
           model: geminiConnectionModel(options),
-          refreshToken: ({ rotated = false } = {}) => {
-            if (!rotated || !isManaged) return fetchRealtimeToken(event, tokenOptions);
-            const { cleanupOptions: _omit, ...rotatedTokenOptions } = tokenOptions;
-            return fetchRealtimeToken(event, rotatedTokenOptions);
+          refreshToken: async ({ rotated = false } = {}) => {
+            const nextTokenOptions =
+              !rotated || !isManaged
+                ? tokenOptions
+                : (({ cleanupOptions: _omit, ...rest }) => rest)(tokenOptions);
+            const refreshed = await fetchRealtimeToken(event, nextTokenOptions);
+            streaming.supportsLivePartials = resolveAcquiredLivePartials(refreshed);
+            return refreshed;
           },
         });
       })().finally(() => {
@@ -19275,7 +19288,11 @@ class IPCHandlers {
         for (const buffer of geminiStartAudio) streaming.sendAudio(buffer);
         geminiSendDropCount = 0;
         debugLogger.debug("Gemini streaming started", { usedWarmConnection }, "streaming");
-        return { success: true, usedWarmConnection };
+        return {
+          success: true,
+          usedWarmConnection,
+          supportsLivePartials: streaming.supportsLivePartials !== false,
+        };
       } catch (error) {
         geminiRecordingActive = false;
         debugLogger.error("Gemini streaming start error", { error: error.message });

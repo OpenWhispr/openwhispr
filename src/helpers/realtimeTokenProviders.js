@@ -192,6 +192,9 @@ const REALTIME_TOKEN_PROVIDERS = {
           websocketUrl: gatewayUrl,
           ...(typeof data.model === "string" ? { model: data.model } : {}),
           ...(typeof data.routedBackend === "string" ? { routedBackend: data.routedBackend } : {}),
+          ...(typeof data.supportsLivePartials === "boolean"
+            ? { supportsLivePartials: data.supportsLivePartials }
+            : {}),
           cleanup: data.cleanup === true,
           cleanupModel: data.cleanupModel,
         };
