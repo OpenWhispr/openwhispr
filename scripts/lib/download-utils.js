@@ -318,9 +318,6 @@ async function extractZip(zipPath, destDir) {
       .pipe(unzipper.Extract({ path: destDir }))
       .promise();
   } else {
-    // argv form: shell-form `"${destDir}"` expands $VARS / backticks inside
-    // double quotes (macOS/Linux), so paths like cache_$HOME_bin extract to
-    // the wrong directory. Same class as Windows Expand-Archive quoting.
     execFileSync("unzip", ["-o", zipPath, "-d", destDir], { stdio: "inherit" });
   }
 }
