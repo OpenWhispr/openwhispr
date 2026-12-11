@@ -969,6 +969,7 @@ class AudioManager {
     this.streamingCleanupFns = [];
     this.streamingFinalText = "";
     this.streamingPartialText = "";
+    this.streamingSupportsLivePartials = true;
     this.streamingTextBump = null;
     this.streamingTextDebounce = null;
     this.cachedMicDeviceId = null;
@@ -2535,19 +2536,18 @@ class AudioManager {
       // cannot be aborted. Keep the lifecycle truthfully busy until that await
       // observes the generation change and exits; advertising idle while the
       // stop promise still blocks a new recording makes hotkeys appear broken.
-      if (this._streamingStopPromise) return true;
+      if (this._streamingStopPromise) {
+        if (this._streamingStopMode === "finalize") {
+          window.electronAPI?.dismissDictationPreview?.();
+        }
+        return true;
+      }
 
       this.isProcessing = false;
       this.onStateChange?.({ isRecording: false, isProcessing: false });
       // finalizeBatchRecording's earlier cleanupPreview() call (without
-      // dismiss:true) already put the live-transcript panel in a "hold"
-      // state — meant to keep showing the final/cleanup text, not close it.
-      // onError used to be what actually closed the panel on a failure; the
-      // processAudio cancel guard means onError never fires for a cancel, so
-      // the close has to happen here instead, independent of onError. Only
-      // reached when _streamingStopPromise was falsy above, i.e. never for a
-      // streaming session (recording or finalizing) — its own preview
-      // lifecycle is untouched by this call.
+      // dismiss:true) put the live-transcript panel in a "hold" state, and the
+      // processAudio cancel guard skips onError, so dismiss the preview here.
       window.electronAPI?.dismissDictationPreview?.();
       return true;
     }
@@ -6330,6 +6330,7 @@ class AudioManager {
       //    events are lost during the connect handshake.
       this.streamingFinalText = "";
       this.streamingPartialText = "";
+      this.streamingSupportsLivePartials = true;
       this.streamingTextBump = null;
       this.streamingTextDebounce = null;
 
@@ -6474,6 +6475,10 @@ class AudioManager {
           sessionOptions.sarvamCaptureId = this._activeStreamingConfig.sarvamCaptureId;
         }
         const res = await provider.start(sessionOptions);
+        this.streamingSupportsLivePartials = res?.supportsLivePartials !== false;
+        if (!this.streamingSupportsLivePartials) {
+          window.electronAPI?.hideDictationPreview?.();
+        }
         // The user is gone: no upgrade prompt, session refresh or retry for this answer.
         if (startWasCancelled()) return res;
 
@@ -6974,6 +6979,7 @@ class AudioManager {
       : null;
     const analyticsOccurredAt = new Date(this.recordingStartTime || Date.now());
     const keepFencedTranscript = (overrideTranscript) => {
+      window.electronAPI?.dismissDictationPreview?.();
       const fencedText =
         typeof overrideTranscript === "string"
           ? overrideTranscript
@@ -6989,6 +6995,7 @@ class AudioManager {
       return true;
     };
     const abandonFinalization = async () => {
+      window.electronAPI?.dismissDictationPreview?.();
       if (!sameOwner()) keepFencedTranscript();
       this.cleanupStreamingAudio();
       this.cleanupStreamingListeners(sessionId);
@@ -7962,6 +7969,7 @@ class AudioManager {
     this.streamingCleanupFns = [];
     this.streamingFinalText = "";
     this.streamingPartialText = "";
+    this.streamingSupportsLivePartials = true;
     this.streamingTextBump = null;
     clearTimeout(this.streamingTextDebounce);
     this.streamingTextDebounce = null;
