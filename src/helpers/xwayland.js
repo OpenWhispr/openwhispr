@@ -15,7 +15,7 @@ function shouldForceXWayland(argv) {
 }
 
 function shouldResolveScale(argv) {
-  return !argv.some((arg) => arg.startsWith(SCALE_PREFIX));
+  return !argv.some((arg) => arg === "--force-device-scale-factor" || arg.startsWith(SCALE_PREFIX));
 }
 
 function runHyprctl(args) {
@@ -36,7 +36,7 @@ function runHyprctl(args) {
 // Only compositors we can also ask whether they scale XWayland are probed.
 // Handing this flag to one that already upscales (Mutter, KWin) would apply
 // the scale twice, so an unrecognised compositor is left alone.
-function scalesXWaylandSurfaces(run) {
+function forcesZeroXWaylandScaling(run) {
   const option = run(["getoption", "xwayland:force_zero_scaling"]);
   return typeof option === "string" && /^\s*(?:bool|int):\s*(?:1|true)\s*$/m.test(option);
 }
@@ -62,7 +62,7 @@ function focusedMonitorScale(run) {
 // `run` is injected by the tests; it takes hyprctl argv and returns stdout.
 function resolveXWaylandScale(run = runHyprctl) {
   if (!process.env.HYPRLAND_INSTANCE_SIGNATURE) return null;
-  if (!scalesXWaylandSurfaces(run)) return null;
+  if (!forcesZeroXWaylandScaling(run)) return null;
 
   const scale = focusedMonitorScale(run);
   // A 1x display needs no flag, and Chromium treats the value as a float, so

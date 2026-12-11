@@ -26,8 +26,12 @@ const MONITORS = [
   "",
 ].join("\n");
 
-function setupLauncher({ zeroScaling = "bool: true", monitors = MONITORS, hyprctl = true } = {}) {
+function setupLauncher(
+  t,
+  { zeroScaling = "bool: true", monitors = MONITORS, hyprctl = true } = {}
+) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "linux-launcher-scale-test-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const appDir = path.join(tmp, "app");
   const stubBin = path.join(tmp, "stub-bin");
   const argsFile = path.join(tmp, "args.txt");
@@ -64,8 +68,8 @@ function setupLauncher({ zeroScaling = "bool: true", monitors = MONITORS, hyprct
   return { tmp, stubBin, argsFile, wrapperPath };
 }
 
-function runLauncher(ctx, env = {}) {
-  cp.spawnSync(ctx.wrapperPath, [], {
+function runLauncher(ctx, { env = {}, args = [] } = {}) {
+  cp.spawnSync(ctx.wrapperPath, args, {
     encoding: "utf8",
     env: {
       ...process.env,
@@ -86,47 +90,64 @@ function scaleFlags(args) {
 test(
   "forces the focused monitor's scale when the compositor hands XWayland raw pixels",
   { skip: !isLinux },
-  () => {
-    const args = runLauncher(setupLauncher());
+  (t) => {
+    const args = runLauncher(setupLauncher(t), { env: { LC_ALL: "de_DE.UTF-8" } });
 
     assert.deepEqual(scaleFlags(args), [`${SCALE_FLAG}=1.6`]);
   }
 );
 
-test("leaves a compositor that upscales XWayland alone", { skip: !isLinux }, () => {
-  const args = runLauncher(setupLauncher({ zeroScaling: "bool: false" }));
+test("leaves a compositor that upscales XWayland alone", { skip: !isLinux }, (t) => {
+  const args = runLauncher(setupLauncher(t, { zeroScaling: "bool: false" }));
 
   assert.deepEqual(scaleFlags(args), []);
 });
 
-test("does not probe a session that is not Hyprland", { skip: !isLinux }, () => {
-  const args = runLauncher(setupLauncher(), { HYPRLAND_INSTANCE_SIGNATURE: "" });
+test("does not probe a session that is not Hyprland", { skip: !isLinux }, (t) => {
+  const args = runLauncher(setupLauncher(t), { env: { HYPRLAND_INSTANCE_SIGNATURE: "" } });
 
   assert.deepEqual(scaleFlags(args), []);
 });
 
-test("does not probe an X11 session", { skip: !isLinux }, () => {
-  const args = runLauncher(setupLauncher(), { XDG_SESSION_TYPE: "x11" });
+test("does not probe an X11 session", { skip: !isLinux }, (t) => {
+  const args = runLauncher(setupLauncher(t), { env: { XDG_SESSION_TYPE: "x11" } });
 
   assert.deepEqual(scaleFlags(args), []);
 });
 
-test("survives a session with no hyprctl on PATH", { skip: !isLinux }, () => {
-  const args = runLauncher(setupLauncher({ hyprctl: false }));
+test("survives a session with no hyprctl on PATH", { skip: !isLinux }, (t) => {
+  const args = runLauncher(setupLauncher(t, { hyprctl: false }));
 
   assert.deepEqual(scaleFlags(args), []);
 });
 
-test("an unscaled display needs no flag", { skip: !isLinux }, () => {
-  const monitors = ["Monitor eDP-1 (ID 0):", "\tscale: 1.0", "\tfocused: yes", ""].join("\n");
-  const args = runLauncher(setupLauncher({ monitors }));
-
-  assert.deepEqual(scaleFlags(args), []);
+test("an unscaled or malformed display needs no flag", { skip: !isLinux }, (t) => {
+  for (const scale of ["1.0", "bogus"]) {
+    const monitors = ["Monitor eDP-1 (ID 0):", `\tscale: ${scale}`, "\tfocused: yes", ""].join(
+      "\n"
+    );
+    const args = runLauncher(setupLauncher(t, { monitors }));
+    assert.deepEqual(scaleFlags(args), []);
+  }
 });
 
-test("a user flag wins over the probe", { skip: !isLinux }, () => {
-  const ctx = setupLauncher();
-  fs.writeFileSync(path.join(ctx.tmp, "xdg", `${BINARY_NAME}-flags.conf`), `${SCALE_FLAG}=2\n`);
+test("a user flag in flags.conf or CLI wins over the probe", { skip: !isLinux }, (t) => {
+  const ctx = setupLauncher(t);
+  assert.deepEqual(scaleFlags(runLauncher(ctx, { args: [`${SCALE_FLAG}=2`] })), [
+    `${SCALE_FLAG}=2`,
+  ]);
 
-  assert.deepEqual(scaleFlags(runLauncher(ctx)), [`${SCALE_FLAG}=2`]);
+  fs.writeFileSync(path.join(ctx.tmp, "xdg", `${BINARY_NAME}-flags.conf`), `${SCALE_FLAG}=1.5\n`);
+  assert.deepEqual(scaleFlags(runLauncher(ctx)), [`${SCALE_FLAG}=1.5`]);
+});
+
+test("native Wayland override skips XWayland scale forcing", { skip: !isLinux }, (t) => {
+  const ctx = setupLauncher(t);
+  assert.deepEqual(scaleFlags(runLauncher(ctx, { args: ["--ozone-platform=wayland"] })), []);
+
+  fs.writeFileSync(
+    path.join(ctx.tmp, "xdg", `${BINARY_NAME}-flags.conf`),
+    "--ozone-platform=wayland\n"
+  );
+  assert.deepEqual(scaleFlags(runLauncher(ctx)), []);
 });
