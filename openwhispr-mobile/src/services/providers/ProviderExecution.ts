@@ -230,8 +230,11 @@ async function prepareRoute(
   return { endpoint, apiKey: await apiKeyForRoute(route, getCredential) };
 }
 
-function authHeaders(apiKey: string | null): Record<string, string> {
-  return apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
+function authHeaders(apiKey: string | null, endpoint: string): Record<string, string> {
+  if (!apiKey) return {};
+  return isAzureOpenAIEndpoint(endpoint)
+    ? { 'api-key': apiKey }
+    : { Authorization: `Bearer ${apiKey}` };
 }
 
 function checkResponse(route: ProviderRoute, requestUrl: string, response: Response): Response {
@@ -439,7 +442,7 @@ async function requestChat(
     buildApiUrl(endpoint, '/chat/completions'),
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders(apiKey) },
+      headers: { 'Content-Type': 'application/json', ...authHeaders(apiKey, endpoint) },
       body: JSON.stringify({
         model: route.modelId,
         messages: [{ role: 'system', content: input.systemPrompt }, ...conversation],
@@ -482,7 +485,7 @@ async function transcribe(
         '_',
       ),
       parameters,
-      headers: authHeaders(apiKey),
+      headers: authHeaders(apiKey, endpoint),
       routeSnapshot: input.routeSnapshot,
       recoveryAudioUri: input.audioUri,
       signal: input.signal,
@@ -523,7 +526,7 @@ async function listModels(
   const { route } = input;
   const response = await safeRequest(dependencies, route, buildApiUrl(endpoint, '/models'), {
     method: 'GET',
-    headers: authHeaders(apiKey),
+    headers: authHeaders(apiKey, endpoint),
     signal: input.signal,
   });
   const payload = objectValue(await parseJson(response, route.providerId));

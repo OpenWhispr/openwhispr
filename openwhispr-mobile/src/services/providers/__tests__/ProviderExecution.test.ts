@@ -244,7 +244,7 @@ describe('ProviderExecution batch transcription adapters', () => {
     expect(fileRequests[0]?.url).toBe(
       `${origin}/openai/deployments/gpt-transcribe/audio/transcriptions?api-version=2025-03-01-preview`,
     );
-    expect(fileRequests[0]?.headers.Authorization).toBe('Bearer fixture-key');
+    expect(fileRequests[0]?.headers).toEqual({ 'api-key': 'fixture-key' });
   });
 
   test('reports an empty transcript as no speech rather than a provider failure', async () => {

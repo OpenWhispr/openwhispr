@@ -2,6 +2,7 @@ import {
   buildApiUrl,
   buildAzureTranscriptionUrl,
   DEFAULT_AZURE_TRANSCRIPTION_API_VERSION,
+  getModelListBaseCandidates,
   isAzureOpenAIEndpoint,
   isSecureHttpEndpoint,
   normalizeBaseUrl,
@@ -51,4 +52,16 @@ it('builds Azure deployment transcription URLs with default api-version', () => 
     `https://r.cognitiveservices.azure.com/openai/deployments/whisper-1/audio/transcriptions?api-version=${DEFAULT_AZURE_TRANSCRIPTION_API_VERSION}`,
   );
   expect(buildAzureTranscriptionUrl('https://r.openai.azure.com/openai/v1', '')).toBeNull();
+  expect(
+    buildAzureTranscriptionUrl(
+      normalizeBaseUrl('https://r.openai.azure.com/openai/deployments/pinned/audio/transcriptions'),
+      'whisper-1',
+    ),
+  ).toBe(
+    `https://r.openai.azure.com/openai/deployments/pinned/audio/transcriptions?api-version=${DEFAULT_AZURE_TRANSCRIPTION_API_VERSION}`,
+  );
+  expect(getModelListBaseCandidates('https://r.openai.azure.com/')).toEqual([
+    'https://r.openai.azure.com',
+    'https://r.openai.azure.com/openai/v1',
+  ]);
 });

@@ -133,22 +133,6 @@ const ensureV1Suffix = (base: string): string => {
   return joinUrlDecorators(path.endsWith('/v1') ? path : `${path}/v1`, query, hash);
 };
 
-// Ordered bases to try when listing models from an OpenAI-compatible server.
-// Self-hosted servers (LM Studio, Ollama, vLLM) serve the API under /v1 even
-// when users enter the bare origin, and LM Studio's native REST base
-// (/api/v1 or /api/v0) has its OpenAI-compatible sibling at /v1.
-export const getModelListBaseCandidates = (base: string): string[] => {
-  const normalized = normalizeBaseUrl(base);
-  if (!normalized) return [];
-  const { path, query, hash } = splitUrlDecorators(normalized);
-  const nativeApiMatch = path.match(/^(.+?)\/api\/v[01]$/i);
-  if (nativeApiMatch) {
-    return [normalized, joinUrlDecorators(`${nativeApiMatch[1]}/v1`, query, hash)];
-  }
-  const withV1 = ensureV1Suffix(normalized);
-  return withV1 === normalized ? [normalized] : [normalized, withV1];
-};
-
 const AZURE_HOST_SUFFIXES = [
   '.openai.azure.com',
   '.cognitiveservices.azure.com',
@@ -166,6 +150,31 @@ export function isAzureOpenAIEndpoint(url: string): boolean {
   }
 }
 
+// Ordered bases to try when listing models from an OpenAI-compatible server.
+// Self-hosted servers (LM Studio, Ollama, vLLM) serve the API under /v1 even
+// when users enter the bare origin, and LM Studio's native REST base
+// (/api/v1 or /api/v0) has its OpenAI-compatible sibling at /v1.
+export const getModelListBaseCandidates = (base: string): string[] => {
+  const normalized = normalizeBaseUrl(base);
+  if (!normalized) return [];
+  const { path, query, hash } = splitUrlDecorators(normalized);
+  if (isAzureOpenAIEndpoint(normalized)) {
+    const urlPath = new URL(normalized).pathname.replace(/\/+$/, '');
+    if (!urlPath) {
+      return [normalized, joinUrlDecorators(`${path}/openai/v1`, query, hash)];
+    }
+    if (/^\/openai\/deployments\/[^/]+$/i.test(urlPath)) {
+      return [normalized];
+    }
+  }
+  const nativeApiMatch = path.match(/^(.+?)\/api\/v[01]$/i);
+  if (nativeApiMatch) {
+    return [normalized, joinUrlDecorators(`${nativeApiMatch[1]}/v1`, query, hash)];
+  }
+  const withV1 = ensureV1Suffix(normalized);
+  return withV1 === normalized ? [normalized] : [normalized, withV1];
+};
+
 export function buildAzureTranscriptionUrl(
   base: string,
   deployment: string,
@@ -174,18 +183,23 @@ export function buildAzureTranscriptionUrl(
   try {
     const parsed = new URL(base);
     const path = parsed.pathname.replace(/\/+$/, '');
-
-    if (/\/audio\/(transcriptions|translations)$/i.test(path)) {
-      return parsed.toString();
-    }
-
-    const name = (deployment || '').trim();
-    if (!name) return null;
-
     const version =
       parsed.searchParams.get('api-version') ||
       (apiVersion || '').trim() ||
       DEFAULT_AZURE_TRANSCRIPTION_API_VERSION;
+
+    if (/\/audio\/(transcriptions|translations)$/i.test(path)) {
+      if (!parsed.searchParams.get('api-version')) {
+        parsed.searchParams.set('api-version', version);
+      }
+      return parsed.toString();
+    }
+
+    const pinnedDeployment = path.match(/^\/openai\/deployments\/([^/]+)$/i)?.[1];
+    const name = (
+      pinnedDeployment ? decodeURIComponent(pinnedDeployment) : deployment || ''
+    ).trim();
+    if (!name) return null;
 
     return `${parsed.origin}/openai/deployments/${encodeURIComponent(
       name,
