@@ -5743,6 +5743,7 @@
       "reasoning": "Razonamiento",
       "stopped": "Detenido",
       "stepLimit": "En pausa tras alcanzar el número máximo de pasos.",
+      "outputLimit": "Esta respuesta se detuvo al alcanzar el límite de salida del modelo.",
       "continue": "Continuar",
       "continueMessage": "Continúa",
       "failed": "Esta respuesta falló.",

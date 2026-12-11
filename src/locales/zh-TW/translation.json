@@ -5667,6 +5667,7 @@
       "reasoning": "推理過程",
       "stopped": "已停止",
       "stepLimit": "已達到最大步驟數，已暫停。",
+      "outputLimit": "此回覆因達到模型的輸出上限而中止。",
       "continue": "繼續",
       "continueMessage": "繼續",
       "failed": "此回覆失敗。",
