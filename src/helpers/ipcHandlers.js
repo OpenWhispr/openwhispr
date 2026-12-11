@@ -5802,7 +5802,15 @@ class IPCHandlers {
           }
           const real = resolveAllowedAudioPath(filePath);
           if (!real) return { success: false, error: "File path not allowed" };
-          return await this.transcribeLocalFile(real, { ...options, signal });
+          return await this.transcribeLocalFile(real, {
+            ...options,
+            signal,
+            onProgress: (payload) => {
+              if (!event.sender.isDestroyed()) {
+                event.sender.send("upload-transcription-progress", payload);
+              }
+            },
+          });
         } catch (error) {
           if (error?.name === "AbortError" || signal?.aborted) {
             debugLogger.debug("Local audio file transcription cancelled", {
@@ -6753,7 +6761,7 @@ class IPCHandlers {
           );
 
           try {
-            await convertToWav(filePath, wavPath, { sampleRate: 16000, channels: 1 });
+            await convertToWav(filePath, wavPath, { sampleRate: 16000, channels: 1, signal });
             if (signal?.aborted) {
               return { success: false, error: "Cancelled", code: "UPLOAD_CANCELLED" };
             }

@@ -1,5 +1,6 @@
 const fs = require("fs");
 const fsPromises = require("fs").promises;
+const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
 const { pipeline } = require("node:stream/promises");
@@ -332,10 +333,13 @@ class DiarizationManager {
 
     const segPath = this._resolveModelPath(SEGMENTATION_ONNX);
     const embPath = this._resolveModelPath(EMBEDDING_ONNX);
+    const numThreads = Math.min(4, Math.max(1, Math.floor((os.cpus()?.length || 4) / 2)));
 
     const args = [
       `--segmentation.pyannote-model=${segPath}`,
+      `--segmentation.num-threads=${numThreads}`,
       `--embedding.model=${embPath}`,
+      `--embedding.num-threads=${numThreads}`,
       // Clustering always picks the count: a forced one splits short utterances
       // from long ones instead of one voice from another (#2021).
       "--clustering.num-clusters=-1",
