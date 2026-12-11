@@ -1117,14 +1117,14 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       case "assistant-hotkey": {
         const assistant = currentStepId === "assistant-hotkey";
         return (
-          <div className="flex h-full min-h-0 w-full flex-col pt-2">
+          <div className={`flex h-full min-h-0 w-full flex-col ${assistant ? "pt-1" : "pt-2"}`}>
             <OnboardingStepHeader
               title={t(
                 assistant
                   ? "onboarding.rehaul.assistantHotkey.title"
                   : "onboarding.rehaul.dictationHotkey.title"
               )}
-              // The assistant step's preview image needs the room a two-line header takes.
+              // The assistant step's value-prop card needs the room a two-line header takes.
               titleLines={
                 assistant
                   ? undefined

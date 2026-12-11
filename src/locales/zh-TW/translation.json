@@ -279,7 +279,21 @@
         "title": "設定 OpenWhispr Assistant",
         "titleLineOne": "設定",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "說出你的請求，OpenWhispr Assistant 會為你寫好結果。"
+        "description": "設定第二組快捷鍵，隨時呼叫更強大的 AI 模型幫你起草內容、回覆訊息，或查看行事曆與會議紀錄。",
+        "highlights": {
+          "drafts": {
+            "title": "處理草稿與回覆",
+            "description": "知道想說什麼、卻不知怎麼措辭？隨口說出大意，就能獲得清楚得體、可直接寄出的訊息。"
+          },
+          "context": {
+            "title": "查看你的行事曆與會議紀錄",
+            "description": "不必切換應用程式，就能詢問下週空檔，或從最近的通話紀錄整理待辦事項。"
+          },
+          "models": {
+            "title": "呼叫更強大的深度思考 AI 模型",
+            "description": "在目前工作畫面直接腦力激盪、提問，或改寫選取的文字。"
+          }
+        }
       },
       "hotkey": {
         "capture": "請按下你想使用的按鍵",
@@ -320,19 +334,19 @@
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "按 {{hotkey}} 並請它回覆。OpenWhispr 會讀取螢幕上的郵件、查看你的行事曆，並附上你有空的時間寫好回覆。",
+            "description": "按 {{hotkey}} 說出你想回覆的意思。OpenWhispr 會讀取螢幕、查看你的行事曆，並將口頭想法整理成附上空檔時間的回覆。",
             "prompt": "試著說：「回覆說我很樂意，並分享幾個我下週有空的時間。」"
           },
           "screen": {
-            "description": "按 {{hotkey}} 用你自己的話回答。OpenWhispr 會讀取螢幕上的郵件並替你寫好完整回覆。",
+            "description": "按 {{hotkey}} 說出你想回覆的意思，不必煩惱怎麼措辭。OpenWhispr 會讀取螢幕上的郵件並替你寫好回覆。",
             "prompt": "試著說：「回覆說目前先分享重點摘要就好，然後把 Sarah 也加進來。」"
           },
           "calendar": {
-            "description": "按 {{hotkey}} 說出要回覆的內容。OpenWhispr 會查看你行事曆中的空檔並寫好完整回覆。",
+            "description": "按 {{hotkey}} 說出你想回覆的意思。OpenWhispr 會查看行事曆空檔，將口頭想法整理成可直接寄出的郵件。",
             "prompt": "試著說：「回覆 Maria 說我很樂意聊聊發表的事，並分享幾個我下週有空的時間。」"
           },
           "general": {
-            "description": "按 {{hotkey}} 說出回覆大意即可。OpenWhispr 會把簡短口述整理成可直接寄出的回覆。",
+            "description": "按 {{hotkey}} 說出你想回覆的意思，不必煩惱怎麼措辭。OpenWhispr 會把隨口一說整理成可直接寄出的郵件。",
             "prompt": "試著說：「回覆 Alex 說目前先分享重點摘要就好，然後把 Sarah 也加進來。」"
           }
         }

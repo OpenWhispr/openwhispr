@@ -279,7 +279,21 @@
         "title": "Set up OpenWhispr Assistant",
         "titleLineOne": "Set up",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "Speak a request. OpenWhispr Assistant writes the result for you."
+        "description": "Use a second shortcut whenever you want more powerful AI models to help you write, reply, or check your calendar and meeting notes.",
+        "highlights": {
+          "drafts": {
+            "title": "Work on drafts and replies",
+            "description": "Know what you want to say, just not how to say it? Speak it rough and get a clear, ready-to-send message."
+          },
+          "context": {
+            "title": "Checks your calendar and meeting notes",
+            "description": "Ask when you’re free next week or pull follow-ups from a recent call without switching apps."
+          },
+          "models": {
+            "title": "More powerful AI models for deeper thinking",
+            "description": "Brainstorm ideas, ask questions, or rewrite highlighted text right where you’re working."
+          }
+        }
       },
       "hotkey": {
         "capture": "Press the key you want to use",
@@ -320,19 +334,19 @@
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "Press {{hotkey}} and ask for a reply. OpenWhispr reads the email on your screen, checks your calendar, and writes back with times you’re free.",
+            "description": "Press {{hotkey}} and say what you want to reply. OpenWhispr reads your screen, checks your calendar, and turns a rough thought into a reply with times you’re free.",
             "prompt": "Try saying: “Reply that I’d love to, and share a few times next week when I’m free.”"
           },
           "screen": {
-            "description": "Press {{hotkey}} and answer in your own words. OpenWhispr reads the email on your screen and writes the full reply for you.",
+            "description": "Press {{hotkey}} and say what you want to reply, even if you’re not sure how to word it. OpenWhispr reads the email on your screen and writes it for you.",
             "prompt": "Try saying: “Reply let’s share just the highlights for now, and yes, loop Sarah in.”"
           },
           "calendar": {
-            "description": "Press {{hotkey}} and say what to write. OpenWhispr checks your calendar for open times and writes the full reply.",
+            "description": "Press {{hotkey}} and say what you want to reply. OpenWhispr checks your calendar for open times and turns a rough thought into a ready-to-send email.",
             "prompt": "Try saying: “Reply to Maria that I’d love to catch up on the launch, and share a few times next week when I’m free.”"
           },
           "general": {
-            "description": "Press {{hotkey}} and say the gist of your answer. OpenWhispr turns a quick spoken thought into a ready-to-send reply.",
+            "description": "Press {{hotkey}} and say what you want to reply, even if you’re not sure how to word it. OpenWhispr turns a quick rough thought into a ready-to-send email.",
             "prompt": "Try saying: “Reply to Alex that we should share just the highlights for now, and yes, loop Sarah in.”"
           }
         }
