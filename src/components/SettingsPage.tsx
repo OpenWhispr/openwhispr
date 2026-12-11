@@ -1636,18 +1636,18 @@ export default function SettingsPage({
     : null;
   const billingEnabled =
     Boolean(AUTH_URL) && activeSection === "plansBilling" && isLoaded && !planView;
+  const covering = coveringWorkspaces(usage?.entitledWorkspaceIds, billingWorkspaces);
+  const coveredByEnterprise = covering.some((workspace) => workspace.plan === "enterprise");
   const { state: personalState, refreshSummary: refreshPersonalSummary } = usePersonalPlanBilling({
     enabled: billingEnabled,
     view: billingView.kind,
     signedIn: Boolean(isSignedIn),
     usage: usage ?? null,
-    coveringWorkspaceNames: coveringWorkspaces(usage?.entitledWorkspaceIds, billingWorkspaces).map(
-      (workspace) => workspace.name
-    ),
+    coveringWorkspaceNames: covering.map((workspace) => workspace.name),
     businessAction: businessTile,
-    hasWorkspacePlanAction: Boolean(
-      businessAction || enterpriseAction || enterpriseTile.kind === "viewWorkspace"
-    ),
+    hasWorkspacePlanAction:
+      !coveredByEnterprise &&
+      Boolean(businessAction || enterpriseAction || enterpriseTile.kind === "viewWorkspace"),
   });
   const { openBillingPortal, isOpening: isOpeningBilling } = useBillingPortal(
     usage,

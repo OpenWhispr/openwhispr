@@ -72,7 +72,6 @@ export type ProCardAction =
       onClick: (interval: BillingIntervalChoice) => void;
     }
   | ManageCardAction
-  | { kind: "askOwner"; owner: string; onClick: () => void }
   | { kind: "current" }
   | { kind: "covered" }
   | { kind: "signIn" }
@@ -82,8 +81,7 @@ export type ProCardAction =
 export type BusinessCardAction =
   | BusinessTileAction
   | { kind: "checkout"; primary?: boolean; busy: boolean; disabled: boolean }
-  | ManageCardAction
-  | { kind: "askOwner"; owner: string; onClick: () => void };
+  | ManageCardAction;
 
 /** The personal tile's actions, plus a workspace view's own Enterprise purchase dialog. */
 export type EnterpriseCardAction = EnterpriseTileAction | { kind: "checkout"; disabled: boolean };
@@ -481,10 +479,6 @@ export function PlansGrid({
     </PillButton>
   ) : pro.kind === "manage" ? (
     manageButton(pro)
-  ) : pro.kind === "askOwner" ? (
-    <PillButton variant="secondary" onClick={pro.onClick} className={CARD_BUTTON}>
-      {t("settingsPage.billing.workspacePlan.actions.askOwner", { owner: pro.owner })}
-    </PillButton>
   ) : pro.kind === "signIn" ? (
     onSignIn && (
       <PillButton variant="primary" onClick={onSignIn} className={CARD_BUTTON}>
@@ -517,10 +511,6 @@ export function PlansGrid({
         </PillButton>
       ) : business.kind === "manage" ? (
         manageButton(business)
-      ) : business.kind === "askOwner" ? (
-        <PillButton variant="secondary" onClick={business.onClick} className={CARD_BUTTON}>
-          {t("settingsPage.billing.workspacePlan.actions.askOwner", { owner: business.owner })}
-        </PillButton>
       ) : business.kind === "workspacePlan" ? (
         <PlanLabel>{t(`${PRICING}.yourWorkspacePlan`)}</PlanLabel>
       ) : business.kind === "viewWorkspace" ? (

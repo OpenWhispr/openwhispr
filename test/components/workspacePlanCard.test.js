@@ -59,7 +59,9 @@ async function render(t, { workspace, usage = USAGE, summary, workspaces = [] } 
         return { summary: globalThis.__planCardTest.summary, refresh: () => {} };
       };`,
       "/lib/authRequestContext": "export const getValidatedAuthGeneration = () => 7;",
-      "/lib/auth": "export const openAdminConsole = async () => {};",
+      "/lib/auth": `export const openAdminConsole = async () => {
+        globalThis.__planCardTest.consoleOpens = (globalThis.__planCardTest.consoleOpens ?? 0) + 1;
+      };`,
       "/services/cloudApi": "export class CloudApiError extends Error {}",
       "/stores/workspaceStore": `
         export const useWorkspaceStore = (selector) =>
@@ -239,20 +241,25 @@ test("a plan from another workspace says which workspace covers the person", asy
   assert.match(text(), /You have Business through Globex\./);
 });
 
-test("a member of a Free workspace asks whoever manages billing, with no member-total pricing", async (t) => {
-  const { state, card, buttons, click, text } = await render(t, {
-    workspace: { ...FREE, role: "member" },
+for (const role of ["member", "admin"]) {
+  test(`a ${role} of a Free workspace sees Usage and Current Plan with Ask owner, never the pricing grid`, async (t) => {
+    const { state, card, click, text } = await render(t, {
+      workspace: { ...FREE, role },
+    });
+
+    assert.equal(card("free"), null);
+    assert.equal(card("pro"), null);
+    assert.equal(card("business"), null);
+    assert.equal(card("enterprise"), null);
+    assert.match(text(), /Current Plan/);
+    assert.match(text(), /Maya Rao manages Acme's billing\./);
+    assert.doesNotMatch(text(), /Upgrade to Pro|Upgrade to Business|Contact Sales|per member/);
+
+    await click("Ask Maya Rao");
+    assert.equal(state.opened.length, 1);
+    assert.match(state.opened[0], /^mailto:maya@acme\.co\?subject=Upgrade%20Acme%3F/);
   });
-
-  assert.match(text(), /Maya Rao manages Acme's billing\./);
-  assert.ok(!buttons().includes("Upgrade to Pro"));
-  assert.ok(!buttons().includes("Upgrade to Business"));
-  assert.doesNotMatch(text(), /per member|\/ member \//);
-
-  await click("Ask Maya Rao", card("pro"));
-  assert.equal(state.opened.length, 1);
-  assert.match(state.opened[0], /^mailto:maya@acme\.co\?subject=Upgrade%20Acme%3F/);
-});
+}
 
 test("at the weekly limit the banner holds Upgrade alongside the plan cards", async (t) => {
   const { state, buttons, click, text } = await render(t, {
@@ -312,22 +319,8 @@ test("an owner of a Business workspace can downgrade to Pro or Free and manage B
   assert.deepEqual(state.portals, [["w1", 7]]);
 });
 
-test("an admin of a paid workspace changes the plan on Business but leaves billing to the owner", async (t) => {
-  const { state, card, buttons, click, text } = await render(t, {
-    workspace: { ...PRO, role: "admin" },
-  });
-
-  assert.ok(buttons(card("business")).includes("Upgrade to Business"));
-  assert.ok(!buttons().includes("Manage billing"));
-  assert.ok(!buttons(card("free")).includes("Downgrade"));
-  assert.match(text(), /6 members · renews Jan 5, 2027/);
-
-  await click("Upgrade to Business", card("business"));
-  assert.deepEqual(state.planChanges, ["pro"]);
-});
-
-test("an admin of a paid workspace reads the bill, as the owner does", async (t) => {
-  const { state, text } = await render(t, {
+test("an admin of a paid workspace sees Current Plan and the bill, without pricing options or Manage billing", async (t) => {
+  const { state, card, buttons, text } = await render(t, {
     workspace: { ...PRO, role: "admin" },
     summary: {
       interval: "monthly",
@@ -338,7 +331,23 @@ test("an admin of a paid workspace reads the bill, as the owner does", async (t)
   });
 
   assert.deepEqual([...new Set(state.summaryReads)], [true]);
+  assert.equal(card("pro"), null);
+  assert.equal(card("business"), null);
+  assert.match(text(), /Current Plan/);
+  assert.match(text(), /Managed account/);
   assert.match(text(), /\$48\.00 a month6 members × \$8\.00 · renews Jan 5, 2027/);
+  assert.deepEqual(
+    buttons().filter((label) =>
+      [
+        "Manage billing",
+        "Upgrade to Pro",
+        "Upgrade to Business",
+        "Downgrade",
+        "Contact Sales",
+      ].includes(label)
+    ),
+    []
+  );
 });
 
 test("a member of a paid workspace never asks for the bill", async (t) => {
@@ -346,20 +355,59 @@ test("a member of a paid workspace never asks for the bill", async (t) => {
   assert.deepEqual([...new Set(state.summaryReads)], [false]);
 });
 
-test("a member of a paid workspace reads the plan and who manages it", async (t) => {
+test("a member of a paid workspace sees Current Plan and who manages it, with no pricing options", async (t) => {
   const { card, buttons, text } = await render(t, {
     workspace: { ...PRO, plan: "business", role: "member" },
   });
 
-  assert.equal(card("business").getAttribute("data-current"), "true");
+  assert.equal(card("business"), null);
+  assert.match(text(), /Current Plan/);
+  assert.match(text(), /Managed account/);
   assert.match(text(), /Everyone in Acme has Business\./);
   assert.match(text(), /Maya Rao manages Acme's billing\./);
   assert.deepEqual(
     buttons().filter((label) =>
-      ["Manage billing", "Upgrade to Pro", "Upgrade to Business", "Downgrade"].includes(label)
+      [
+        "Manage billing",
+        "Upgrade to Pro",
+        "Upgrade to Business",
+        "Downgrade",
+        "Contact Sales",
+      ].includes(label)
     ),
     []
   );
+});
+
+test("Enterprise owner sees only Enterprise Current Plan with Manage billing and Open console, without Usage or pricing options", async (t) => {
+  const owner = await render(t, {
+    workspace: { ...PRO, plan: "enterprise" },
+    usage: { ...USAGE, plan: "enterprise", isSubscribed: true, limit: -1, wordsRemaining: -1 },
+  });
+  assert.equal(owner.card("free"), null);
+  assert.equal(owner.card("pro"), null);
+  assert.equal(owner.card("business"), null);
+  assert.equal(owner.card("enterprise"), null);
+  assert.doesNotMatch(owner.text(), /Usage/);
+  assert.match(owner.text(), /Current Plan/);
+  assert.match(owner.text(), /Everyone in Acme has Enterprise\./);
+  await owner.click("Manage billing");
+  await owner.click("Open console");
+  assert.deepEqual(owner.state.portals, [["w1", 7]]);
+  assert.equal(owner.state.consoleOpens, 1);
+});
+
+test("Enterprise member sees only Enterprise Current Plan with Managed badge, without Usage or pricing options", async (t) => {
+  const member = await render(t, {
+    workspace: { ...PRO, plan: "enterprise", role: "member" },
+    usage: { ...USAGE, plan: "enterprise", isSubscribed: true, limit: -1, wordsRemaining: -1 },
+  });
+  assert.doesNotMatch(member.text(), /Usage/);
+  assert.equal(member.card("pro"), null);
+  assert.match(member.text(), /Managed account/);
+  assert.match(member.text(), /Everyone in Acme has Enterprise\./);
+  assert.match(member.text(), /Maya Rao manages Acme's billing\./);
+  assert.deepEqual(member.buttons(), []);
 });
 
 test("a failed payment keeps the plan and offers the owner Update payment", async (t) => {
