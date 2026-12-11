@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { CreditCard } from "../../icons";
+import { Building2, CreditCard, ExternalLink, Shield, User, Zap } from "../../icons";
 import { useToast } from "../../ui/useToast";
 import UpgradePrompt from "../../UpgradePrompt";
 import {
@@ -10,6 +10,7 @@ import {
   BillingRow,
   BillingSkeleton,
   PillButton,
+  PlanName,
 } from "./BillingUi";
 import { formatBillingDate, storeManageLabelKey } from "./billingFormat";
 import type { BillingTone } from "./billingTones";
@@ -28,10 +29,11 @@ import { useBillingSummary } from "../../../hooks/useBillingSummary";
 import { useUsage } from "../../../hooks/useUsage";
 import { useWorkspaceBillingRedirect } from "../../../hooks/useWorkspaceBillingRedirect";
 import { workspaceCan } from "../../../lib/capabilities";
+import { openAdminConsole } from "../../../lib/auth";
 import { CONTACT_SALES_URL } from "../../../lib/contactSales";
 import { cloudUsageRows } from "../../../lib/personalPlanState";
 import { storeSubscriptionsUrl } from "../../../lib/upsell";
-import { coveringWorkspaces } from "../../../lib/workspaceBilling";
+import { coveringWorkspaces, isEnterpriseConsoleAvailable } from "../../../lib/workspaceBilling";
 import {
   askOwnerAction,
   billsPerMember,
@@ -49,6 +51,12 @@ import { formatAmount } from "../../../utils/formatAmount";
 
 const WP = "settingsPage.billing.workspacePlan";
 const WORKSPACE_COPY = "settingsPage.billing.workspace";
+const TIER_ICONS = {
+  free: User,
+  pro: Zap,
+  business: Building2,
+  enterprise: Shield,
+} as const;
 
 type RedirectKind =
   | "manageBilling"
@@ -102,6 +110,7 @@ export default function WorkspacePlanCard({
   const redirect = useWorkspaceBillingRedirect<RedirectKind>(refreshSummary);
   const [dialog, setDialog] = useState<"upgrade" | "changePlan" | null>(null);
   const [downgradingPersonal, setDowngradingPersonal] = useState(false);
+  const [openingConsole, setOpeningConsole] = useState(false);
 
   // While main moves to another workspace, usage can still describe the one just left.
   const scopedUsage =
@@ -247,9 +256,26 @@ export default function WorkspacePlanCard({
     );
   }
 
+  const isEnterprise = card.tier === "enterprise";
+  const showsPlansGrid = canManageBilling && !isEnterprise;
+  const showConsole = isEnterpriseConsoleAvailable(workspace);
+
+  async function handleOpenConsole(): Promise<void> {
+    setOpeningConsole(true);
+    try {
+      await openAdminConsole();
+    } finally {
+      setOpeningConsole(false);
+    }
+  }
+
   function renderBanner(banner: PlanCardBanner): ReactElement {
     const params = { workspace: workspace.name, plan: planName };
-    const action = banner.action ? renderAction(banner.action) : undefined;
+    const resolvedAction =
+      !showsPlansGrid && banner.action?.kind === "upgrade"
+        ? askOwnerAction(workspace)
+        : banner.action;
+    const action = resolvedAction ? renderAction(resolvedAction) : undefined;
     switch (banner.kind) {
       case "weeklyLimit":
         return (
@@ -257,7 +283,7 @@ export default function WorkspacePlanCard({
             tone="warning"
             title={t("upgradePrompt.weeklyLimit")}
             body={t(
-              banner.action?.kind === "upgrade"
+              resolvedAction?.kind === "upgrade"
                 ? `${WP}.banners.weeklyLimitBody`
                 : `${WP}.banners.weeklyLimitAskBody`,
               params
@@ -314,7 +340,10 @@ export default function WorkspacePlanCard({
       );
     }
     if (manager) return t(`${WP}.managedBy`, { owner: manager, workspace: workspace.name });
-    if (tier === "free") return null;
+    if (tier === "free") {
+      const owner = !canManageBilling ? workspace.billing_manager?.trim() || null : null;
+      return owner ? t(`${WP}.managedBy`, { owner, workspace: workspace.name }) : null;
+    }
     const parts = [
       bill
         ? t(`${WP}.membersTimesPrice`, {
@@ -329,7 +358,7 @@ export default function WorkspacePlanCard({
 
   const stripe = Boolean(workspace.stripe_subscription_id);
   const lapsedOnStripe = card.tier === "free" && workspace.billing_model === "members" && stripe;
-  const ask = !canUpgrade ? askOwnerAction(workspace) : null;
+  const ask = !canManageBilling ? askOwnerAction(workspace) : null;
   const manageAction = card.actions.find(
     (action) =>
       action.kind === "manageBilling" ||
@@ -398,13 +427,7 @@ export default function WorkspacePlanCard({
             disabled: redirectBusy,
             onClick: (interval) => startWorkspaceCheckout("pro", interval),
           }
-        : ask
-          ? {
-              kind: "askOwner",
-              owner: ask.owner,
-              onClick: () => askOwner(ask, workspace.name),
-            }
-          : { kind: "none" }
+        : { kind: "none" }
       : card.tier === "pro"
         ? card.payer.kind === "trial" && canUpgrade
           ? {
@@ -442,13 +465,7 @@ export default function WorkspacePlanCard({
             busy: redirect.busy === "checkoutBusiness",
             disabled: redirectBusy,
           }
-        : ask
-          ? {
-              kind: "askOwner",
-              owner: ask.owner,
-              onClick: () => askOwner(ask, workspace.name),
-            }
-          : { kind: "none" }
+        : { kind: "none" }
       : card.tier === "pro"
         ? card.payer.kind === "workspace" && canUpgrade && stripe
           ? { kind: "checkout", primary: true, busy: false, disabled: redirectBusy }
@@ -501,54 +518,104 @@ export default function WorkspacePlanCard({
           (action) => action.kind === "managePersonalBilling" || action.kind === "manageInStore"
         )
       : undefined;
-  const showsBillingContext = Boolean(coverage || card.bill || detail || ownPlanAction);
+  const showsBillingContext =
+    showsPlansGrid && Boolean(coverage || card.bill || detail || ownPlanAction);
+  const summaryActions = !showsPlansGrid
+    ? card.actions.flatMap((action): PlanCardAction[] => {
+        if (action.kind === "changePlan") return [];
+        if (action.kind === "upgrade") return ask ? [ask] : [];
+        return [action];
+      })
+    : [];
+  const showManagedBadge = !canManageBilling && card.tier !== "free";
 
   return (
     <div className="flex flex-col gap-5">
       {card.banner && renderBanner(card.banner)}
 
-      {scopedUsage && (
+      {scopedUsage && !isEnterprise && (
         <CloudUsageBlock
           rows={cloudUsageRows(scopedUsage, scopedUsage.isSubscribed)}
           formatDate={formatDate}
         />
       )}
 
-      <PlansGrid
-        isSignedIn
-        currentTier={card.tier}
-        currentBadge={currentBadge}
-        free={freeCard}
-        pro={proCard}
-        business={businessCard}
-        businessDowngrade={null}
-        onBusinessAction={handleBusinessAction}
-        enterprise={
-          card.tier === "enterprise"
-            ? {
-                action: { kind: "workspacePlan" },
-                manage:
-                  canManageBilling && stripe
-                    ? { kind: "stripePortal", workspaceId: workspace.id }
-                    : null,
-                entitled: true,
-              }
-            : {
-                action: { kind: "contactSales", ownerName: !canUpgrade ? card.manager : null },
-                manage: null,
-                entitled: false,
-              }
-        }
-        onEnterprise={() => openLink(CONTACT_SALES_URL)}
-        onRefreshEntitlement={onRefreshEntitlement}
-        yearly={yearly}
-        onYearlyChange={onYearlyChange}
-        members={
-          canUpgrade && card.members && card.members > 1
-            ? { workspace: workspace.name, count: card.members }
-            : undefined
-        }
-      />
+      {showsPlansGrid ? (
+        <PlansGrid
+          isSignedIn
+          currentTier={card.tier}
+          currentBadge={currentBadge}
+          free={freeCard}
+          pro={proCard}
+          business={businessCard}
+          businessDowngrade={null}
+          onBusinessAction={handleBusinessAction}
+          enterprise={{
+            action: { kind: "contactSales", ownerName: null },
+            manage: null,
+            entitled: false,
+          }}
+          onEnterprise={() => openLink(CONTACT_SALES_URL)}
+          onRefreshEntitlement={onRefreshEntitlement}
+          yearly={yearly}
+          onYearlyChange={onYearlyChange}
+          members={
+            card.members && card.members > 1
+              ? { workspace: workspace.name, count: card.members }
+              : undefined
+          }
+        />
+      ) : (
+        <BillingBlock title={t("settingsPage.billing.personal.blocks.currentPlan")}>
+          <BillingBox>
+            <BillingRow>
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <PlanName icon={TIER_ICONS[card.tier]} name={planName} badge={currentBadge} />
+                {coverage && (
+                  <p dir="auto" className="text-xs text-secondary">
+                    {coverage}
+                  </p>
+                )}
+              </div>
+              {(showManagedBadge || showConsole || summaryActions.length > 0) && (
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                  {showManagedBadge && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-brand-solid/10 px-2 py-0.5 text-[10px] font-medium text-brand">
+                      <Shield aria-hidden="true" className="size-3" />
+                      {t(`${WORKSPACE_COPY}.managedAccount`)}
+                    </span>
+                  )}
+                  {summaryActions.map(renderAction)}
+                  {showConsole && (
+                    <PillButton
+                      variant="secondary"
+                      icon={ExternalLink}
+                      busy={openingConsole}
+                      onClick={() => void handleOpenConsole()}
+                    >
+                      {t(`${WORKSPACE_COPY}.actions.openConsole`)}
+                    </PillButton>
+                  )}
+                </div>
+              )}
+            </BillingRow>
+            {(card.bill || detail) && (
+              <BillingRow>
+                <p dir="auto" className="min-w-0 text-xs text-secondary">
+                  {card.bill && (
+                    <span className="me-2 text-sm font-medium text-primary tabular-nums">
+                      {t(card.bill.interval === "annual" ? `${WP}.perYear` : `${WP}.perMonth`, {
+                        amount: formatAmount(card.bill.amount, card.bill.currency),
+                      })}
+                    </span>
+                  )}
+                  {detail}
+                </p>
+              </BillingRow>
+            )}
+          </BillingBox>
+        </BillingBlock>
+      )}
 
       {showsBillingContext && (
         <BillingBlock title={t(`${WORKSPACE_COPY}.billingDetails`)}>
