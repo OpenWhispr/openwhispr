@@ -202,6 +202,25 @@ test("CohereOnnxServer falls back to CPU on GPU load failure and reports status 
   await server.stop();
 });
 
+test("stopping Nano permits a fresh DirectML worker for 2B in the same app session", async () => {
+  const { forkWorker, spawns } = makeFakeWorkerFactory(async (msg) => {
+    if (msg.method === "load") return { ok: true, provider: msg.payload.provider };
+    return { text: "second model" };
+  });
+  const server = new CohereOnnxServer({ availabilityCheck: () => true, forkWorker });
+  try {
+    await server.start("cohere-transcribe-2.0-nano", "/models/nano", { provider: "dml" });
+    await server.stop();
+    assert.ok(!server.stoppingPromise, "a completed stop cannot block the next model load");
+    await server.start("cohere-transcribe-2.0", "/models/2b", { provider: "dml" });
+    assert.equal(server.getStatus().gpuBackend, "dml");
+    assert.equal(spawns.length, 2);
+    assert.equal(spawns[0].child.killed, true);
+  } finally {
+    await server.stop();
+  }
+});
+
 test("CohereOnnxServer tracks proven GPU transcriptions, respawns on gpuUuid change, and retries on CPU on runtime crash", async () => {
   let failNextGpuTranscribe = false;
   const { forkWorker, spawns } = makeFakeWorkerFactory(async (msg) => {

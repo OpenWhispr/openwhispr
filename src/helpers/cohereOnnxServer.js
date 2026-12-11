@@ -62,7 +62,6 @@ class CohereOnnxServer extends EventEmitter {
     this._transcribedGpuKeys = new Set();
     this.startupPromise = null;
     this.starting = null;
-    this.stoppingPromise = null;
     this.stopController = new AbortController();
     this.activeTranscriptions = new Set();
     this.pending = new Map();
@@ -404,21 +403,18 @@ class CohereOnnxServer extends EventEmitter {
   async _policyAllowedStart(modelName, modelDir, gpuOptions, stopSignal) {
     const { provider, cudaLibDir, gpuUuid } = gpuOptions;
 
-    while (this.startupPromise || this.stoppingPromise) {
-      if (this.stoppingPromise) await this.stoppingPromise;
+    while (this.startupPromise) {
       if (stopSignal.aborted) throw createAbortError("Cohere ONNX server stopped");
-      if (this.startupPromise) {
-        if (
-          this.starting?.modelName === modelName &&
-          this.starting?.modelDir === modelDir &&
-          this.starting?.provider === provider &&
-          this.starting?.cudaLibDir === cudaLibDir &&
-          this.starting?.gpuUuid === gpuUuid
-        ) {
-          return this.startupPromise;
-        }
-        await this.startupPromise.catch(() => {});
+      if (
+        this.starting?.modelName === modelName &&
+        this.starting?.modelDir === modelDir &&
+        this.starting?.provider === provider &&
+        this.starting?.cudaLibDir === cudaLibDir &&
+        this.starting?.gpuUuid === gpuUuid
+      ) {
+        return this.startupPromise;
       }
+      await this.startupPromise.catch(() => {});
     }
     if (stopSignal.aborted) throw createAbortError("Cohere ONNX server stopped");
 
@@ -602,6 +598,7 @@ class CohereOnnxServer extends EventEmitter {
     this.stopController.abort();
     this.stopController = new AbortController();
     const startup = this.startupPromise;
+    this.starting = null;
     this.activeTranscriptions.clear();
     this._clearIdleTimer();
 
@@ -626,22 +623,12 @@ class CohereOnnxServer extends EventEmitter {
     }
     this.pending.clear();
 
-    this.stoppingPromise = (async () => {
-      try {
-        try {
-          port?.close();
-        } catch {}
-        if (child) {
-          try {
-            child.kill();
-          } catch {}
-        }
-      } finally {
-        this.stoppingPromise = null;
-      }
-    })();
-
-    await this.stoppingPromise;
+    try {
+      port?.close();
+    } catch {}
+    try {
+      child?.kill();
+    } catch {}
     await startup?.catch(() => {});
     if (wasRunning) {
       this.emit("gpu-status-changed", this.getStatus());
