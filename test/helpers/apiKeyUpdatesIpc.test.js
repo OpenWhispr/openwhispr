@@ -3007,7 +3007,8 @@ test("a local decode retains its speaker through a later identification and meet
   });
   assert.equal(started.success, true);
   const capturedAt = Date.now();
-  const audio = new Int16Array(24_000).fill(2000);
+  // One second of speech, then enough silence for a pause cut at 5 s.
+  const audio = new Int16Array(24_000 * 5).fill(2000, 0, 24_000);
   eventHandlers.get("meeting-transcription-send")(
     { sender: editor },
     audio.buffer,

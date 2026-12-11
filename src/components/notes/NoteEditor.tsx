@@ -120,6 +120,7 @@ import {
   applyTranscriptSpeakerPatch,
   isYouSpeakerName,
   lockTranscriptSpeaker,
+  nameTranscriptSpeaker,
   serializeTranscriptSegments,
 } from "../../utils/transcriptSpeakerState";
 import {
@@ -1118,13 +1119,7 @@ export default function NoteEditor({
 
       const currentSegments = displaySegments.map((s) =>
         s.speaker === speakerId && (!scopeSelfSpeaker || s.recorderName === recorderName)
-          ? lockTranscriptSpeaker(s, {
-              speakerName: displayName,
-              speaker: speakerId,
-              speakerIsPlaceholder: false,
-              suggestedName: undefined,
-              suggestedProfileId: undefined,
-            })
+          ? nameTranscriptSpeaker(s, speakerId, displayName)
           : s
       );
       await persistDisplaySegments(currentSegments);

@@ -22,10 +22,7 @@ const { PROVIDER_ERROR_CODES } = require("../../src/helpers/providerHttpErrors.j
 const { pcm16ToWav } = require("../../src/utils/audioUtils");
 const { computeChunkStats, resolveMicChunkAction } = require("../../src/helpers/meetingMicGate");
 const { localBufferEntry, describeLocalChunk } = require("../../src/helpers/meetingLocalChunk");
-const {
-  fragmentFilterLanguages,
-  isWrongScriptFragment,
-} = require("../../src/helpers/meetingFragmentFilter");
+const { fragmentFilterLanguages } = require("../../src/helpers/meetingFragmentFilter");
 const { defaultDevicePolicy } = require("../../src/helpers/managedDevicePolicy");
 const { productOperationAllowed, realtimeSelection } = require("../../src/helpers/productPolicy");
 const { makeSine, toInt16Buffer } = require("./harness/pcmFixtures");
@@ -541,7 +538,7 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
     BrowserWindow: { fromWebContents: () => win },
     win,
     ALLOWED_MEETING_PROVIDERS: new Set(["local", "self-hosted"]),
-    LOCAL_MEETING_CHUNK_INTERVAL_MS: 5000,
+    ...require("../../src/helpers/meetingLocalChunking"),
     localBufferEntry,
     describeLocalChunk,
     pcm16ToWav,
@@ -549,7 +546,6 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
     resolveMicChunkAction,
     isLocalModelPolicyRefusal: () => false,
     fragmentFilterLanguages,
-    isWrongScriptFragment,
     isTransientSelfHostedMeetingError,
     requeueSelfHostedEntries,
     resolveSelfHostedMeetingRoute,

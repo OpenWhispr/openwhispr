@@ -39,6 +39,17 @@ function createMeetingCaptureClock(bytesPerMs = 48) {
       );
       return offsetMs + (gap?.skippedMs ?? 0);
     },
+    // The reverse of elapsedMs: where in the recording the audio captured at that
+    // time sits. A time inside a pause maps to where the recording resumes.
+    offsetMs(elapsedMs) {
+      let skipped = 0;
+      for (const gap of gaps) {
+        if (elapsedMs < gap.offsetMs + skipped) break;
+        if (elapsedMs < gap.offsetMs + gap.skippedMs) return gap.offsetMs;
+        skipped = gap.skippedMs;
+      }
+      return elapsedMs - skipped;
+    },
   };
 }
 
