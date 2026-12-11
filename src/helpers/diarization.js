@@ -8,7 +8,11 @@ const debugLogger = require("./debugLogger");
 const { runSystemTar } = require("./systemTar");
 const { removeExtractDir, resetExtractDir } = require("./extractDirReset");
 const { downloadFile, createDownloadSignal, checkDiskSpace } = require("./downloadUtils");
-const { resolveBinaryPath, gracefulStopProcess } = require("../utils/serverUtils");
+const {
+  resolveBinaryPath,
+  gracefulStopProcess,
+  getAvailableParallelism,
+} = require("../utils/serverUtils");
 const { getModelsDirForService } = require("./modelDirUtils");
 const { convertToWav } = require("./ffmpegUtils");
 const { getSafeTempDir } = require("./safeTempDir");
@@ -333,7 +337,7 @@ class DiarizationManager {
 
     const segPath = this._resolveModelPath(SEGMENTATION_ONNX);
     const embPath = this._resolveModelPath(EMBEDDING_ONNX);
-    const numThreads = Math.min(4, Math.max(1, Math.floor((os.cpus()?.length || 4) / 2)));
+    const numThreads = Math.min(4, Math.max(1, Math.floor(getAvailableParallelism() / 2)));
 
     const args = [
       `--segmentation.pyannote-model=${segPath}`,
@@ -375,6 +379,14 @@ class DiarizationManager {
         windowsHide: true,
         detached: process.platform !== "win32",
       });
+
+      if (Number.isInteger(proc.pid) && proc.pid > 0) {
+        try {
+          os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+        } catch {
+          // Best-effort background priority so diarization yields to UI and audio.
+        }
+      }
 
       this._processes.add(proc);
       sidecarPidFile.write("diarization", proc.pid);
