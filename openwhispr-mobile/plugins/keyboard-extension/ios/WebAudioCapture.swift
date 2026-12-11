@@ -41,16 +41,21 @@ final class WebAudioCapture: NSObject {
   private var webView: WKWebView?
   private var isReady = false
   private var isCapturing = false
+  private var hasDispatchedJSCapture = false
   private(set) var isPrewarming = false
+  private(set) var isReleasingAudio = false
   private var prewarmStarted = false
   private var prewarmAudio: [(Data, Float)] = []
   private var prewarmTimer: Timer?
+  private var releaseTimer: Timer?
   private var startWhenReady = false
   private var activeCaptureId = 0
   private var lastCaptureId = 0
   private var heartbeat: Timer?
 
   private static let prewarmTimeoutSeconds: TimeInterval = 2.0
+  private static let releaseTimeoutSeconds: TimeInterval = 1.5
+  private static let teardownReleaseSeconds: TimeInterval = 0.5
   private static let maxPrewarmAudioChunks = 25
 
   /// The web view must live in the keyboard's view hierarchy for WebKit to capture. It is made
@@ -129,7 +134,10 @@ final class WebAudioCapture: NSObject {
       startWhenReady = false
       return
     }
-    webView?.evaluateJavaScript("if (window.stopCapture) stopCapture(); 0", completionHandler: nil)
+    if hasDispatchedJSCapture, let webView {
+      markReleasingAudio(timeout: Self.releaseTimeoutSeconds)
+      webView.evaluateJavaScript("if (window.stopCapture) stopCapture(); 0", completionHandler: nil)
+    }
     finish(reason: "stopped", resetWebView: false)
   }
 
@@ -142,6 +150,7 @@ final class WebAudioCapture: NSObject {
   deinit {
     heartbeat?.invalidate()
     prewarmTimer?.invalidate()
+    releaseTimer?.invalidate()
   }
 
   private func makeWebView() -> WKWebView {
@@ -171,6 +180,8 @@ final class WebAudioCapture: NSObject {
   }
 
   private func beginCapture() {
+    clearReleasingAudio()
+    hasDispatchedJSCapture = true
     heartbeat?.invalidate()
     startWhenReady = false
     activeCaptureId += 1
@@ -203,7 +214,9 @@ final class WebAudioCapture: NSObject {
     prewarmTimer = nil
     startWhenReady = false
     let wasCapturing = isCapturing
+    let hadJSCapture = hasDispatchedJSCapture
     isCapturing = false
+    hasDispatchedJSCapture = false
     isPrewarming = false
     prewarmStarted = false
     prewarmAudio.removeAll()
@@ -213,13 +226,22 @@ final class WebAudioCapture: NSObject {
       // A wedged WebKit audio context/session survives keyboard dismissals because the extension
       // process stays alive; discard this web view so the next attempt gets a fresh WebContent
       // process and audio session.
-      teardownWebView()
+      teardownWebView(wasCapturingJS: hadJSCapture)
     }
     guard wasCapturing else { return }
     onEnded?(reason)
   }
 
-  private func teardownWebView() {
+  private func teardownWebView(wasCapturingJS: Bool = false) {
+    let shouldHoldReleaseWindow = (wasCapturingJS || hasDispatchedJSCapture || isReleasingAudio) && webView != nil
+    hasDispatchedJSCapture = false
+    if shouldHoldReleaseWindow {
+      // The script message handler is removed below, so `released` cannot arrive; hold a short
+      // bounded window while WebKit's GPU process asynchronously releases its audio session.
+      markReleasingAudio(timeout: Self.teardownReleaseSeconds)
+    } else {
+      clearReleasingAudio()
+    }
     guard let webView else { return }
     webView.evaluateJavaScript("if (window.stopCapture) stopCapture(); 0", completionHandler: nil)
     webView.stopLoading()
@@ -243,6 +265,7 @@ final class WebAudioCapture: NSObject {
       guard !isCapturing, !isPrewarming,
         let id = (message["id"] as? NSNumber)?.intValue, id == lastCaptureId
       else { return }
+      clearReleasingAudio()
       onAudioReleased?((message["late"] as? Bool) == true)
       return
     }
@@ -275,6 +298,22 @@ final class WebAudioCapture: NSObject {
     default:
       break
     }
+  }
+
+  private func markReleasingAudio(timeout: TimeInterval) {
+    releaseTimer?.invalidate()
+    isReleasingAudio = true
+    let timer = Timer(timeInterval: timeout, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated { self?.clearReleasingAudio() }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    releaseTimer = timer
+  }
+
+  private func clearReleasingAudio() {
+    releaseTimer?.invalidate()
+    releaseTimer = nil
+    isReleasingAudio = false
   }
 
   private static let page = """
