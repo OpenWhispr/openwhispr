@@ -5717,6 +5717,10 @@ class IPCHandlers {
             return { success: false, error: "Invalid URL", code: "INVALID_URL" };
           }
           const { download } = require("./urlAudioDownloader");
+          const policySnapshot = this.effectivePolicyManager?.getCurrent?.();
+          const allowSelfUpdate =
+            !(policySnapshot?.managed && policySnapshot?.policy?.updates?.mode === "it_managed") &&
+            this.updateManager?.updateMode !== "it_managed";
           const result = await download(
             url,
             (progress) => {
@@ -5724,7 +5728,8 @@ class IPCHandlers {
                 event.sender.send("url-download-progress", { ...progress, downloadId: id });
               }
             },
-            signal
+            signal,
+            { allowSelfUpdate }
           );
           return { success: true, ...result };
         } catch (error) {
@@ -15265,18 +15270,16 @@ class IPCHandlers {
 
     // Pre-warm: fetch tokens + connect WebSockets before user hits record
     const prepareMeetingTranscription = async (event, options = {}, signal) => {
+      const isRecordingActive = () => meetingStartedAt != null || Boolean(meetingLocalTimer);
       const isRecordingOrStarting = () =>
-        meetingStartedAt != null ||
-        Boolean(meetingLocalTimer) ||
-        meetingTranscriptionStartInProgress;
+        isRecordingActive() || meetingTranscriptionStartInProgress;
 
-      if (isRecordingOrStarting() || meetingTranscriptionPrepareInProgress) {
-        debugLogger.debug(
-          "Meeting transcription prepare already in progress or recording active, ignoring"
-        );
+      if (meetingTranscriptionStartInProgress || meetingTranscriptionPrepareInProgress) {
+        debugLogger.debug("Meeting transcription prepare already in progress, ignoring");
         return { success: false, error: "Operation in progress" };
       }
 
+      const wasRecordingAtEntry = isRecordingActive();
       const prepareGeneration = (this._meetingPrepareGeneration || 0) + 1;
       this._meetingPrepareGeneration = prepareGeneration;
       const cancelController =
@@ -15295,7 +15298,8 @@ class IPCHandlers {
         prepareGeneration !== this._meetingPrepareGeneration ||
         cancelController.signal.aborted ||
         signal?.aborted ||
-        isRecordingOrStarting();
+        meetingTranscriptionStartInProgress ||
+        (!wasRecordingAtEntry && isRecordingActive());
 
       const preparePromise = (async () => {
         let timeoutHandle = null;
@@ -15348,12 +15352,18 @@ class IPCHandlers {
           if (
             isMeetingStreamingConnected(systemAudioMode) &&
             meetingConnectionKey === requestedConnectionKey &&
-            (!isCloudMeteredMeeting(options) ||
+            (isRecordingActive() ||
+              !isCloudMeteredMeeting(options) ||
               (Boolean(meetingPreparedSessionId) &&
                 (!explicitSessionId || meetingPreparedSessionId === explicitSessionId)))
           ) {
             debugLogger.debug("Meeting transcription already prepared (warm connections)");
             return { success: true, alreadyPrepared: true };
+          }
+
+          if (isRecordingActive()) {
+            debugLogger.debug("Meeting recording active, skipping mismatched prepare");
+            return { success: false, error: "Operation in progress" };
           }
 
           const timeoutController = new AbortController();
@@ -16341,6 +16351,7 @@ class IPCHandlers {
         const noteIdSnapshot = meetingNoteId;
         const speakerIndexBaseSnapshot = meetingSpeakerIndexBase;
         this.activeMeetingSpeakerConfig = null;
+        resetMeetingLocalState();
 
         // Fire-and-forget background diarization (or notify skip)
         this._startOrSkipDiarization(

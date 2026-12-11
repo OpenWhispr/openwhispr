@@ -1387,7 +1387,8 @@ class WindowManager {
       ? nativeListenerKeys.filter(
           (key) =>
             (activationMode === "push" && this.hotkeyManager.slotHasHotkey("dictation", key)) ||
-            (this.hotkeyManager.isUsingCosmic() && this.hotkeyManager.slotHasHotkey("cancel", key))
+            (this.hotkeyManager.isUsingCosmic?.() &&
+              this.hotkeyManager.slotHasHotkey("cancel", key))
         )
       : nativeListenerKeys;
     if (process.platform === "win32" && this.windowsKeyManager) {

@@ -287,7 +287,7 @@
           },
           "screen": {
             "title": "Bildschirmkontext & Markieren zum Bearbeiten",
-            "description": "Liest Ihren Bildschirm oder schreibt markierten und diktierten Text um."
+            "description": "Liest Ihren Bildschirm oder schreibt markierten oder diktierten Text um."
           },
           "context": {
             "title": "Prüft Kalender & Meeting-Notizen",
@@ -339,7 +339,7 @@
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "Drücken Sie {{hotkey}} und sagen Sie kurz, was Sie antworten möchten. OpenWhispr liest die E-Mail auf dem Bildschirm, prüft Ihren Kalender und schlägt freie Zeiten vor.",
+            "description": "Drücken Sie {{hotkey}} und sagen Sie kurz, was Sie antworten möchten. OpenWhispr liest Ihren Bildschirm, prüft Ihren Kalender und macht aus einem groben Gedanken eine Antwort mit Ihren freien Zeiten.",
             "prompt": "Sagen Sie zum Beispiel: „Antworte, dass ich gern dabei bin, und nenne ein paar freie Zeiten nächste Woche.“"
           },
           "screen": {
@@ -407,7 +407,7 @@
           },
           "pros": {
             "accuracyLanguage": "Bis zu 50 % genauer auf {{language}}",
-            "accuracyMultilingual": "Bis zu 50 % genauer in deinen Sprachen",
+            "accuracyMultilingual": "Bis zu 50 % genauer in Ihren Sprachen",
             "accuracyEnglish": "Bis zu 2x weniger Fehler bei Namen und Akzenten",
             "accuracyUnset": "Bis zu 50 % genauer in über 100 Sprachen"
           },
@@ -428,7 +428,7 @@
           "badge": "Offline",
           "download": "Modelle herunterladen",
           "features": {
-            "device": "Audio bleibt zu 100 % privat auf deinem Gerät",
+            "device": "Audio bleibt zu 100 % privat auf Ihrem Gerät",
             "offline": "Funktioniert nach dem Einrichten überall offline",
             "free": "Führende lokale Modelle, 100 % kostenlos",
             "flagshipModels": "OpenWhispr Ribbon 1, Cohere Transcribe 2 u. v. m."
@@ -512,8 +512,8 @@
       },
       "localSetup": {
         "title": "Wir empfehlen diese Einstellungen",
-        "subtitle": "Passend zu deinem Gerät und deinen Spracheinstellungen haben wir diese Modelle für beste Geschwindigkeit und Genauigkeit gewählt.",
-        "subtitleOrganizationText": "Passend zu deinem Gerät und deinen Sprachen. Diktate laufen lokal, Chat und Notizen nutzen den Dienst deiner Organisation.",
+        "subtitle": "Passend zu Ihrem Gerät und Ihren Spracheinstellungen haben wir diese Modelle für beste Geschwindigkeit und Genauigkeit gewählt.",
+        "subtitleOrganizationText": "Passend zu Ihrem Gerät und Ihren Sprachen. Diktate laufen lokal, Chat und Notizen nutzen den Dienst Ihrer Organisation.",
         "computer": {
           "chip": "Chip",
           "processor": "Prozessor",
@@ -2228,7 +2228,7 @@
         "leave": "Workspace verlassen",
         "leaving": "Verlasse…",
         "discoveryTitle": "Domain-Sichtbarkeit",
-        "discoverySubtitle": "Lege fest, ob Teammitglieder mit derselben E-Mail-Domain diesen Workspace finden und eine Beitrittsanfrage senden können.",
+        "discoverySubtitle": "Legen Sie fest, ob Teammitglieder mit derselben E-Mail-Domain diesen Workspace finden und eine Beitrittsanfrage senden können.",
         "discoveryDomainLabel": "Sichtbar für {{domain}}",
         "discoveryDescription": "Jede Person, die sich mit einer {{domain}}-E-Mail anmeldet, kann diesen Workspace finden und um Beitritt bitten. Admins prüfen Anfragen unter Personen → Mitglieder.",
         "discoveryOtherDomain": "Sichtbar für {{domain}}",
@@ -2237,12 +2237,12 @@
         "discoveryEnabled": "Domain-Sichtbarkeit aktiviert",
         "discoveryDisabled": "Domain-Sichtbarkeit deaktiviert",
         "discoveryDomainRemoved": "Sichtbarkeit für {{domain}} deaktiviert",
-        "discoveryNotAllowed": "Die Sichtbarkeit kann nur für die Domain deiner eigenen bestätigten geschäftlichen E-Mail aktiviert werden.",
-        "discoverySsoEnforced": "Dieser Workspace erfordert SSO, daher treten Personen über deinen Identitätsanbieter bei. Die Domain-Sichtbarkeit kann nicht aktiviert werden.",
-        "discoveryConflict": "Die Sichtbarkeitseinstellungen haben sich geändert. Versuche es erneut.",
+        "discoveryNotAllowed": "Die Sichtbarkeit kann nur für die Domain Ihrer eigenen bestätigten geschäftlichen E-Mail aktiviert werden.",
+        "discoverySsoEnforced": "Dieser Workspace erfordert SSO, daher treten Personen über Ihren Identitätsanbieter bei. Die Domain-Sichtbarkeit kann nicht aktiviert werden.",
+        "discoveryConflict": "Die Sichtbarkeitseinstellungen haben sich geändert. Versuchen Sie es erneut.",
         "discoveryTooMany": "Ein Workspace kann für höchstens 5 E-Mail-Domains sichtbar sein.",
-        "discoveryDefaultWorkspace": "Dein persönlicher Workspace kann nicht sichtbar gemacht werden.",
-        "discoverySsoRequired": "Melde dich mit dem Single Sign-On deines Unternehmens an, um die Domain-Sichtbarkeit zu ändern.",
+        "discoveryDefaultWorkspace": "Ihr persönlicher Workspace kann nicht sichtbar gemacht werden.",
+        "discoverySsoRequired": "Melden Sie sich mit dem Single Sign-On Ihres Unternehmens an, um die Domain-Sichtbarkeit zu ändern.",
         "discoveryDisableDomain": "Sichtbarkeit für {{domain}} deaktivieren"
       },
       "members": {
@@ -2888,7 +2888,7 @@
         "hyprlandUnbindDescription": "Unter Hyprland beansprucht OpenWhispr die ausgewählte Tastenkombination. Jede vorhandene Hyprland-Belegung mit derselben Tastenkombination wird aufgehoben, wenn OpenWhispr seine Tastenkombination registriert.",
         "waylandXWaylandOnlyTitle": "Wayland-Apps benötigen ein Compositor-Tastenkürzel oder Eingabezugriff",
         "waylandXWaylandOnlyDescription": "Auf diesem Wayland-Desktop erkennt OpenWhispr Tastenkürzel nur, solange ein XWayland-Fenster fokussiert ist. Binden Sie diesen Befehl in Ihrer Compositor-Konfiguration, um überall zu diktieren:",
-        "waylandInputGroupOption": "Oder gewähren Sie Zugriff auf Tastatureingabegeräte, damit die Tap- und Hold-Tastenkürzel von OpenWhispr direkt funktionieren (danach ab- und wieder anmelden):"
+        "waylandInputGroupOption": "Oder gewähren Sie Zugriff auf Tastatureingabegeräte, damit die Tastenkürzel für Tippen und Gedrückt halten von OpenWhispr direkt funktionieren (danach ab- und wieder anmelden):"
       },
       "meetingHotkey": {
         "title": "Meeting-Modus-Hotkey",
@@ -5375,7 +5375,6 @@
       "scopeAria": "Sprecherlabel anwenden auf",
       "scopeAllTurns_one": "Dieser {{count}} Beitrag",
       "scopeAllTurns_other": "Alle {{count}} Beiträge",
-      "scopeAllTurns": "Alle {{count}} Beiträge",
       "scopeThisTurn": "Nur diesen Beitrag",
       "mergeWith": "Zusammenführen mit…",
       "splitTurnAction": "Beitrag teilen…",
@@ -6019,8 +6018,8 @@
       "delete_folderStatus": "Ordner wird gelöscht...",
       "list_dictionaryName": "Wörterbuch anzeigen",
       "list_dictionaryStatus": "Wörterbuch wird gelesen...",
-      "list_snippetsName": "Textbausteine anzeigen",
-      "list_snippetsStatus": "Textbausteine werden gelesen...",
+      "list_snippetsName": "Snippets auflisten",
+      "list_snippetsStatus": "Snippets werden gelesen...",
       "list_skillsName": "Skills auflisten",
       "list_skillsStatus": "Skills werden geladen…",
       "inspect_skillName": "Skill prüfen",
@@ -6139,6 +6138,51 @@
       "folderCreated": "Der Ordner „{{folder}}“ wurde erstellt.",
       "failed": "Die Notiz konnte nicht gespeichert werden.",
       "notSaved": "Es wurde nichts gespeichert."
+    },
+    "confirmation": {
+      "deleteRequiresChat": "Das Löschen erfordert Ihre Bestätigung in einem aktiven Chat",
+      "actionRequiresChat": "Die Bestätigung erfordert einen aktiven Chat",
+      "deletionCancelled": "Löschen abgebrochen",
+      "actionCancelled": "Aktion abgebrochen",
+      "untitledNote": "Unbenannte Notiz #{{id}}",
+      "titlesAndMore": "{{titles}} und {{more}} weitere",
+      "deleteNoteSinglePrompt": "„{{title}}“ dauerhaft löschen?",
+      "deleteNoteSingleSharedPrompt": "„{{title}}“ dauerhaft löschen (geteilt/Teamspace – entzieht auch anderen den Zugriff)?",
+      "deleteNoteSingleConfirm": "Notiz löschen",
+      "deleteNotesBatchPrompt_one": "{{count}} Notiz ({{titles}}) dauerhaft löschen?",
+      "deleteNotesBatchPrompt_other": "{{count}} Notizen ({{titles}}) dauerhaft löschen?",
+      "deleteNotesBatchAllSharedPrompt_one": "{{count}} Notiz ({{titles}}) dauerhaft löschen (geteilt/Teamspace – entzieht auch anderen den Zugriff)?",
+      "deleteNotesBatchAllSharedPrompt_other": "{{count}} Notizen ({{titles}}) dauerhaft löschen (geteilt/Teamspace – entzieht auch anderen den Zugriff)?",
+      "deleteNotesBatchSomeSharedPrompt_one": "{{count}} Notiz ({{titles}}) dauerhaft löschen ({{sharedCount}} geteilt/Teamspace)?",
+      "deleteNotesBatchSomeSharedPrompt_other": "{{count}} Notizen ({{titles}}) dauerhaft löschen ({{sharedCount}} geteilt/Teamspace)?",
+      "deleteNotesBatchConfirm_one": "{{count}} Notiz löschen",
+      "deleteNotesBatchConfirm_other": "{{count}} Notizen löschen",
+      "deleteSkillPrompt": "Skill „{{displayName}}“ ({{name}}) und alle zugehörigen Dateien dauerhaft löschen?",
+      "deleteSkillConfirm": "„{{displayName}}“ löschen",
+      "createFolderTeamspacePrompt": "Ordner „{{folder}}“ im Teamspace „{{space}}“ erstellen (für Teammitglieder sichtbar)?",
+      "createFolderConfirm": "Ordner erstellen",
+      "folderChangeRename": "umbenennen in „{{name}}“",
+      "folderChangeNest": "unter „{{parent}}“ einordnen",
+      "folderChangeUnparent": "auf oberste Ebene verschieben",
+      "folderChangeMoveSpace": "nach „{{space}}“ verschieben",
+      "updateFolderTeamspacePrompt": "Ordner „{{folder}}“ aktualisieren ({{changes}})? Mitglieder des Teamspace sehen diese Änderung.",
+      "updateFolderConfirm": "Ordner aktualisieren",
+      "folderTargetSimple": "Ordner „{{folder}}“",
+      "folderTargetTeam": "Ordner „{{folder}}“ im Teamspace „{{space}}“",
+      "folderTargetSubfolders_one": "Ordner „{{folder}}“ und {{count}} Unterordner",
+      "folderTargetSubfolders_other": "Ordner „{{folder}}“ und {{count}} Unterordner",
+      "folderTargetSubfoldersTeam_one": "Ordner „{{folder}}“ und {{count}} Unterordner im Teamspace „{{space}}“",
+      "folderTargetSubfoldersTeam_other": "Ordner „{{folder}}“ und {{count}} Unterordner im Teamspace „{{space}}“",
+      "deleteFolderEmptyPrompt": "{{target}} (leer) löschen?",
+      "deleteFolderAndNotesPrompt_one": "{{target}} löschen und {{count}} enthaltene Notiz DAUERHAFT LÖSCHEN?",
+      "deleteFolderAndNotesPrompt_other": "{{target}} löschen und {{count}} enthaltene Notizen DAUERHAFT LÖSCHEN?",
+      "deleteFolderMoveNotesPrompt_one": "{{target}} löschen ({{count}} Notiz wird zuvor nach „{{destination}}“ verschoben)?",
+      "deleteFolderMoveNotesPrompt_other": "{{target}} löschen ({{count}} Notizen werden zuvor nach „{{destination}}“ verschoben)?",
+      "deleteFolderUnfileNotesPrompt_one": "{{target}} löschen ({{count}} Notiz bleibt ungeordnet auf oberster Ebene erhalten)?",
+      "deleteFolderUnfileNotesPrompt_other": "{{target}} löschen ({{count}} Notizen bleiben ungeordnet auf oberster Ebene erhalten)?",
+      "deleteFolderConfirm": "Ordner löschen",
+      "deleteFolderWithNotesConfirm_one": "Ordner & {{count}} Notiz löschen",
+      "deleteFolderWithNotesConfirm_other": "Ordner & {{count}} Notizen löschen"
     }
   },
   "agentWindow": {

@@ -95,7 +95,7 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
     // uploads follow the API's existing exception to the backup restriction.
     const backupOnly =
       (!["GET", "DELETE"].includes(method) &&
-        (/^\/api\/(transcriptions|dictionary|snippets|conversations)\/(create|batch-create|update|messages)$/.test(
+        (/^\/api\/(transcriptions|dictionary|snippets|skills|conversations)\/(create|batch-create|update|messages)$/.test(
           path
         ) ||
           /^\/api\/v1\/(dictionary|snippets)\/(create|[^/]+)$/.test(path) ||

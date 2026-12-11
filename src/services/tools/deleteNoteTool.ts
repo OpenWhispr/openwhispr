@@ -1,3 +1,4 @@
+import i18n from "../../i18n";
 import { NoteSharingService } from "../NoteSharingService";
 import { syncService } from "../SyncService.js";
 import type { NoteItem } from "../../types/electron";
@@ -35,7 +36,7 @@ function parseNoteIds(args: Record<string, unknown>): number[] | null {
 
 function formatNoteTitle(note: NoteItem): string {
   const clean = withoutAttendeesFence(note.title ?? "").trim();
-  return clean || `Untitled note #${note.id}`;
+  return clean || i18n.t("agentMode.confirmation.untitledNote", { id: note.id });
 }
 
 export function createDeleteNoteTool(scope: NoteScope): ToolDefinition {
@@ -120,18 +121,47 @@ export function createDeleteNoteTool(scope: NoteScope): ToolDefinition {
         const sharedCount = audiences.filter(othersCanRead).length;
         const titles = notes.slice(0, 4).map((note) => `"${formatNoteTitle(note)}"`);
         const moreCount = notes.length - titles.length;
-        const targetLabel =
+        const titlesList =
+          moreCount > 0
+            ? i18n.t("agentMode.confirmation.titlesAndMore", {
+                titles: titles.join(", "),
+                more: moreCount,
+              })
+            : titles.join(", ");
+        const prompt =
           notes.length === 1
-            ? titles[0]
-            : `${notes.length} notes (${titles.join(", ")}${moreCount > 0 ? ` and ${moreCount} more` : ""})`;
-        const audienceNote =
-          sharedCount > 0
-            ? ` (${sharedCount === notes.length ? "shared/teamspace — removes access for others too" : `${sharedCount} shared/teamspace`})`
-            : "";
+            ? sharedCount > 0
+              ? i18n.t("agentMode.confirmation.deleteNoteSingleSharedPrompt", {
+                  title: formatNoteTitle(notes[0]),
+                })
+              : i18n.t("agentMode.confirmation.deleteNoteSinglePrompt", {
+                  title: formatNoteTitle(notes[0]),
+                })
+            : sharedCount === 0
+              ? i18n.t("agentMode.confirmation.deleteNotesBatchPrompt", {
+                  count: notes.length,
+                  titles: titlesList,
+                })
+              : sharedCount === notes.length
+                ? i18n.t("agentMode.confirmation.deleteNotesBatchAllSharedPrompt", {
+                    count: notes.length,
+                    titles: titlesList,
+                  })
+                : i18n.t("agentMode.confirmation.deleteNotesBatchSomeSharedPrompt", {
+                    count: notes.length,
+                    titles: titlesList,
+                    sharedCount,
+                  });
 
         const refused = await confirmDestructiveAction(context, {
-          prompt: `Permanently delete ${targetLabel}${audienceNote}?`,
-          confirmLabel: notes.length === 1 ? "Delete note" : `Delete ${notes.length} notes`,
+          kind: "delete",
+          prompt,
+          confirmLabel:
+            notes.length === 1
+              ? i18n.t("agentMode.confirmation.deleteNoteSingleConfirm")
+              : i18n.t("agentMode.confirmation.deleteNotesBatchConfirm", {
+                  count: notes.length,
+                }),
         });
         if (refused) return refused;
 
