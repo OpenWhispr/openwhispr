@@ -1144,20 +1144,7 @@ test("mergeTranscriptSegments treats explicit null speaker fields as clear and n
 });
 
 test("R2-H3: splitLiveSpeakers does not unlock a user-locked row on explicit null speaker clear, and main skips speakerless rows on split", async () => {
-  const { createServer } = require("vite");
-  const vite = await createServer({
-    root: path.resolve(__dirname, "../../src"),
-    server: { middlewareMode: true },
-    appType: "custom",
-    logLevel: "silent",
-    optimizeDeps: { noDiscovery: true },
-  });
-  let mergeTranscriptSegments;
-  try {
-    ({ mergeTranscriptSegments } = await vite.ssrLoadModule("/utils/transcriptSpeakerState.ts"));
-  } finally {
-    await vite.close();
-  }
+  const { mergeTranscriptSegments } = await import("../../src/utils/transcriptSpeakerState.ts");
 
   const existing = [
     {

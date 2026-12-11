@@ -180,9 +180,9 @@ Until then, release the main key first: for Ctrl+Shift+D, lift D while Ctrl and 
 
 **macOS:**
 
-1. Grant Screen Recording permission: System Settings → Privacy & Security → Screen Recording → enable OpenWhispr
-2. Restart the app after granting permission
-3. Ensure Google Calendar is connected in Integrations
+1. Grant Screen & System Audio Recording permission: System Settings → Privacy & Security → Screen & System Audio Recording → enable OpenWhispr
+2. Restart the app after granting permission if audio capture was already running
+3. Connect Google Calendar, Microsoft Outlook, or Apple Calendar in Integrations if you want calendar-based meeting prompts
 
 **Windows:**
 
@@ -194,10 +194,10 @@ Until then, release the main key first: for Ctrl+Shift+D, lift D while Ctrl and 
 
 **All Platforms:**
 
-1. Check that meeting detection is enabled in settings
-2. Verify your OpenAI API key is valid (required for Realtime API transcription)
-3. Ensure your meeting app (Zoom, Teams, FaceTime) is running — process detection looks for known meeting applications
-4. If auto-detection fails, you can manually start recording from the in-app meeting prompt (an always-on-top overlay card — it works even with Focus/Do Not Disturb on and never appears in screen shares)
+1. Check that meeting detection is enabled in Settings → Meetings
+2. Verify your selected Note Recording transcription mode (OpenWhispr Cloud, an on-device speech model, a self-hosted endpoint, or a streaming BYOK/enterprise provider) is configured and ready
+3. Ensure your meeting app (Zoom, Teams, Meet, Webex, Slack, FaceTime) is running — process and mic detection watch active calls
+4. If auto-detection doesn't appear, start recording manually from Notes or the in-app meeting prompt (an always-on-top overlay card that never appears in screen shares)
 
 ### Voice Assistant Issues
 
@@ -222,7 +222,7 @@ Until then, release the main key first: for Ctrl+Shift+D, lift D while Ctrl and 
 
 **Antivirus / Windows Defender blocking binaries:**
 
-whisper.cpp and FFmpeg may be quarantined silently. Add OpenWhispr to exclusions: Settings → Virus & threat protection → Exclusions.
+`whisper-server`, `sherpa-onnx`, `llama-server`, and FFmpeg may be quarantined silently. Add OpenWhispr to exclusions: Settings → Virus & threat protection → Exclusions.
 
 **Permission errors:**
 
@@ -232,9 +232,9 @@ Right-click OpenWhispr → Run as administrator (or set permanently in Propertie
 
 Allow OpenWhispr through Windows Firewall when using cloud transcription providers.
 
-**Firewall prompt for sherpa-onnx (local Parakeet transcription):**
+**Firewall prompt for sherpa-onnx (local Ribbon 1, Parakeet, and Cohere transcription):**
 
-Windows may ask whether to allow `sherpa-onnx-ws-win32-x64` on public and private networks the first time local Parakeet transcription starts. The bundled sherpa-onnx server only serves OpenWhispr itself over `127.0.0.1`, but it has no loopback-only bind option, so Windows sees it listening on all interfaces. Either choice is safe — Windows never filters loopback traffic, so transcription works even if you click Cancel. All-users installs register a firewall rule that blocks outside access and suppresses the prompt entirely; per-user installs may still see it once.
+Windows may ask whether to allow `sherpa-onnx-ws-win32-x64` on public and private networks the first time local ONNX speech transcription starts. The bundled sherpa-onnx server only serves OpenWhispr itself over `127.0.0.1`, but it has no loopback-only bind option, so Windows sees it listening on all interfaces. Either choice is safe — Windows never filters loopback traffic, so transcription works even if you click Cancel. All-users installs register a firewall rule that blocks outside access and suppresses the prompt entirely; per-user installs may still see it once.
 
 **Complete reset (after uninstalling):**
 

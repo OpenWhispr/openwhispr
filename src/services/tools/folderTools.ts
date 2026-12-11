@@ -1,4 +1,5 @@
 import { joinFolderPath, splitFolderPath } from "../../components/notes/shared";
+import i18n from "../../i18n";
 import { syncService } from "../SyncService.js";
 import { readActiveWorkspaceId } from "../../stores/workspaceStore";
 import type { FolderItem, NoteItem, NoteWriteGuard, SpaceItem } from "../../types/electron";
@@ -230,8 +231,12 @@ export function createManageFolderTool(scope: NoteScope): ToolDefinition {
 
           if (teamSpace) {
             const refused = await confirmDestructiveAction(context, {
-              prompt: `Create folder "${fullLabel}" in teamspace "${teamSpace.name}" (visible to team members)?`,
-              confirmLabel: "Create folder",
+              kind: "action",
+              prompt: i18n.t("agentMode.confirmation.createFolderTeamspacePrompt", {
+                folder: fullLabel,
+                space: teamSpace.name,
+              }),
+              confirmLabel: i18n.t("agentMode.confirmation.createFolderConfirm"),
             });
             if (refused) return refused;
           }
@@ -301,14 +306,24 @@ export function createManageFolderTool(scope: NoteScope): ToolDefinition {
 
           if (space?.kind === "team" || destinationSpace?.kind === "team") {
             const summaryParts = [
-              newName ? `rename to "${newName}"` : "",
-              parentArg ? `nest under "${parentArg}"` : "",
-              unparent ? "promote to top-level" : "",
-              destinationSpace ? `move to "${destinationSpace.name}"` : "",
+              newName ? i18n.t("agentMode.confirmation.folderChangeRename", { name: newName }) : "",
+              parentArg
+                ? i18n.t("agentMode.confirmation.folderChangeNest", { parent: parentArg })
+                : "",
+              unparent ? i18n.t("agentMode.confirmation.folderChangeUnparent") : "",
+              destinationSpace
+                ? i18n.t("agentMode.confirmation.folderChangeMoveSpace", {
+                    space: destinationSpace.name,
+                  })
+                : "",
             ].filter(Boolean);
             const refused = await confirmDestructiveAction(context, {
-              prompt: `Update folder "${folder.name}" (${summaryParts.join(", ")})? Teamspace members will see this change.`,
-              confirmLabel: "Update folder",
+              kind: "action",
+              prompt: i18n.t("agentMode.confirmation.updateFolderTeamspacePrompt", {
+                folder: folder.name,
+                changes: summaryParts.join(", "),
+              }),
+              confirmLabel: i18n.t("agentMode.confirmation.updateFolderConfirm"),
             });
             if (refused) return refused;
           }
@@ -437,26 +452,54 @@ export function createManageFolderTool(scope: NoteScope): ToolDefinition {
           return failure("move_notes_to must name a different folder than the one being deleted");
         }
 
-        const subfolderText =
+        const target =
           subfolders.length > 0
-            ? ` and ${subfolders.length} ${subfolders.length === 1 ? "subfolder" : "subfolders"}`
-            : "";
-        const impactText =
+            ? space?.kind === "team"
+              ? i18n.t("agentMode.confirmation.folderTargetSubfoldersTeam", {
+                  folder: folder.name,
+                  count: subfolders.length,
+                  space: space.name,
+                })
+              : i18n.t("agentMode.confirmation.folderTargetSubfolders", {
+                  folder: folder.name,
+                  count: subfolders.length,
+                })
+            : space?.kind === "team"
+              ? i18n.t("agentMode.confirmation.folderTargetTeam", {
+                  folder: folder.name,
+                  space: space.name,
+                })
+              : i18n.t("agentMode.confirmation.folderTargetSimple", {
+                  folder: folder.name,
+                });
+        const deletePrompt =
           notesInside.length === 0
-            ? " (empty)"
+            ? i18n.t("agentMode.confirmation.deleteFolderEmptyPrompt", { target })
             : deleteContents
-              ? ` and PERMANENTLY DELETE ${notesInside.length} ${notesInside.length === 1 ? "note" : "notes"} inside it`
+              ? i18n.t("agentMode.confirmation.deleteFolderAndNotesPrompt", {
+                  target,
+                  count: notesInside.length,
+                })
               : moveNotesTo
-                ? ` (moving ${notesInside.length} ${notesInside.length === 1 ? "note" : "notes"} to "${moveNotesTo}" first)`
-                : ` (keeping ${notesInside.length} ${notesInside.length === 1 ? "note" : "notes"} unfiled at root)`;
-        const spaceText = space?.kind === "team" ? ` in teamspace "${space.name}"` : "";
+                ? i18n.t("agentMode.confirmation.deleteFolderMoveNotesPrompt", {
+                    target,
+                    count: notesInside.length,
+                    destination: moveNotesTo,
+                  })
+                : i18n.t("agentMode.confirmation.deleteFolderUnfileNotesPrompt", {
+                    target,
+                    count: notesInside.length,
+                  });
 
         const refused = await confirmDestructiveAction(context, {
-          prompt: `Delete folder "${folder.name}"${subfolderText}${spaceText}${impactText}?`,
+          kind: "delete",
+          prompt: deletePrompt,
           confirmLabel:
             notesInside.length > 0 && deleteContents
-              ? `Delete folder & ${notesInside.length} notes`
-              : "Delete folder",
+              ? i18n.t("agentMode.confirmation.deleteFolderWithNotesConfirm", {
+                  count: notesInside.length,
+                })
+              : i18n.t("agentMode.confirmation.deleteFolderConfirm"),
         });
         if (refused) return refused;
 

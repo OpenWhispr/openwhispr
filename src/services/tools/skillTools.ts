@@ -1,4 +1,5 @@
 import { estimateNoteTokens, planNoteChunks } from "../../helpers/noteChunking";
+import i18n from "../../i18n";
 import { syncAfterLocalWrite } from "../syncAfterLocalWrite";
 import { buildSkillBlock, buildSkillFileBlock } from "../../utils/skillContext";
 import { dictionaryWordKey } from "../../utils/snippets";
@@ -631,8 +632,14 @@ export function createDeleteSkillTool(deps: SkillToolDeps): ToolDefinition {
       if (!skill) return failure(`No skill named "${requested}"`);
 
       const refused = await confirmDestructiveAction(context, {
-        prompt: `Permanently delete the "${skill.displayName}" skill (${skill.name}) and all its files?`,
-        confirmLabel: `Delete "${skill.displayName}"`,
+        kind: "delete",
+        prompt: i18n.t("agentMode.confirmation.deleteSkillPrompt", {
+          displayName: skill.displayName,
+          name: skill.name,
+        }),
+        confirmLabel: i18n.t("agentMode.confirmation.deleteSkillConfirm", {
+          displayName: skill.displayName,
+        }),
       });
       if (refused) return refused;
 
