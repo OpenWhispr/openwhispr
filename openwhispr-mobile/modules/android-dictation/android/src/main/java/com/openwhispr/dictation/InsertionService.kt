@@ -17,8 +17,8 @@ class InsertionService : AccessibilityService() {
     private const val TAG = "OpenWhisprLearn"
     /** How long after a paste the clipboard gets its earlier content back: after the editor has read it. */
     private const val CLIPBOARD_RESTORE_MS = 600L
-    /** How far above a field [isPartial] looks for a WebView; web editors sit a few dozen levels deep at most. */
-    private const val PARTIAL_ANCESTOR_DEPTH = 60
+    /** Only a guard against a cycle: [isPartial] walks to the window's root, and a tree deeper counts as partial. */
+    private const val PARTIAL_ANCESTOR_LIMIT = 500
   }
   private data class Target(val node: AccessibilityNodeInfo, val text: String, val start: Int, val end: Int)
   private var target: Target? = null
@@ -63,19 +63,23 @@ class InsertionService : AccessibilityService() {
     return if (placed) Field(text, text.length, text.length) else field
   }
 
-  /** [InsertionPlan.partialText] for [node]: it, or a node above it, is a WebView. */
+  /** [InsertionPlan.partialText] for [node]: it is multi-line, and it or a node above it is a WebView. */
   private fun isPartial(node: AccessibilityNodeInfo): Boolean {
+    if (!node.isMultiLine) return false
     val classes = mutableListOf<String?>(node.className?.toString())
+    // Up to the window's root: a field nested deeper than any fixed limit must still be found inside its WebView.
     var parent = runCatching { node.parent }.getOrNull()
     var depth = 0
-    while (parent != null && depth++ < PARTIAL_ANCESTOR_DEPTH) {
+    while (parent != null && depth++ < PARTIAL_ANCESTOR_LIMIT) {
       classes += parent.className?.toString()
+      if (InsertionPlan.partialText(true, classes)) { parent.recycle(); return true }
       val up = runCatching { parent.parent }.getOrNull()
       parent.recycle()
       parent = up
     }
-    parent?.recycle()
-    return InsertionPlan.partialText(classes)
+    // A tree deeper than the limit is treated as partial: never set text that may not be all there.
+    parent?.let { it.recycle(); return true }
+    return InsertionPlan.partialText(true, classes)
   }
 
   override fun onServiceConnected() { DebugLog.init(this); instance = this; DebugLog.event('I', "app", "accessibility.connected"); refreshTyping(); DictationService.emit?.invoke("onStatusChange", emptyMap()) }
@@ -309,8 +313,10 @@ class InsertionService : AccessibilityService() {
   fun insert(text: String, highlight: Boolean = false, run: String? = null, done: (Boolean) -> Unit) {
     val pkg = targetApp
     var method: InsertMethod? = InsertMethod.SET_TEXT
+    var partial = false
     fun outcome(ok: Boolean, reason: String) {
-      DebugLog.event(if (ok) 'I' else 'W', "ins", "result", "run" to run, "method" to (method?.wire ?: "none"), "ok" to ok,
+      DebugLog.event(if (ok) 'I' else 'W', "ins", "result", "run" to run, "method" to (method?.wire ?: "none"),
+        "partial" to partial, "ok" to ok,
         "reason" to reason, "pkg" to pkg, "chars" to text.length)
       done(ok)
     }
@@ -319,7 +325,7 @@ class InsertionService : AccessibilityService() {
     val current = focusedField()
     if (current == null) { clearTarget(); return outcome(false, "no_focus") }
     if (!current.isEditable || current.isPassword) { current.recycle(); clearTarget(); return outcome(false, "not_editable") }
-    val partial = isPartial(current)
+    partial = isPartial(current)
     val (currentText, start, end) = resolvedField(current, partial)
     val plan = if (current != captured.node) null
       else InsertionPlan.plan(captured.text, captured.start, captured.end, currentText, start, end, text)
@@ -353,7 +359,8 @@ class InsertionService : AccessibilityService() {
     // repeat: never retry a write, because that can duplicate text in another application.
     fun verify(attempt: Int) {
       val after = runCatching { if (current.refresh()) readBack(current) else null }.getOrNull()
-      val landed = after != null && InsertionPlan.landed(currentText, after, text)
+      val landed = after != null &&
+        (if (partial) InsertionPlan.landedInPart(currentText, after, text) else InsertionPlan.landed(currentText, after, text))
       val last = attempt + 1 >= InsertionPlan.VERIFY_DELAYS_MS.size
       // Only once the field has had its time to report the paste, so text still arriving isn't taken for a page end.
       val ranOn = !landed && last && after != null && paged && InsertionPlan.ranOnPastPage(currentText, start, after, text)
@@ -369,7 +376,8 @@ class InsertionService : AccessibilityService() {
       // Dictionary's C11: watch the field for a word the user fixes after the paste.
       // Not after a page run-on: the box holds only part of the words, and text reflowing between pages
       // would read as an edit.
-      if (verified && !ranOn && !current.isPassword) runCatching { startWatch(current, after!!) }
+      // Nor in a field that shows only part of its text: scrolling changes which lines it shows.
+      if (verified && !ranOn && !partial && !current.isPassword) runCatching { startWatch(current, after!!) }
       current.recycle(); complete(verified)
     }
     handler.postDelayed({ verify(0) }, InsertionPlan.VERIFY_DELAYS_MS[0])

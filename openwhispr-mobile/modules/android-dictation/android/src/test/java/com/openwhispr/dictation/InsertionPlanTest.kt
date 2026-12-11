@@ -154,12 +154,14 @@ class InsertionPlanTest {
     assertNull(InsertionPlan.method(setText = false, paste = false, partial = true))
   }
 
-  @Test fun aFieldInsideAWebViewReadsAsPartial() {
-    assertTrue(InsertionPlan.partialText(listOf("android.widget.EditText", "android.view.View", "android.webkit.WebView")))
-    assertTrue(InsertionPlan.partialText(listOf("android.webkit.WebView")))
+  @Test fun aMultiLineFieldInsideAWebViewReadsAsPartial() {
+    assertTrue(InsertionPlan.partialText(true, listOf("android.widget.EditText", "android.view.View", "android.webkit.WebView")))
+    assertTrue(InsertionPlan.partialText(true, listOf("android.webkit.WebView")))
+    // A single-line web box (a search box) reports its whole value.
+    assertFalse(InsertionPlan.partialText(false, listOf("android.widget.EditText", "android.webkit.WebView")))
     // Native boxes report all their text.
-    assertFalse(InsertionPlan.partialText(listOf("android.widget.EditText", "android.widget.FrameLayout", null)))
-    assertFalse(InsertionPlan.partialText(emptyList()))
+    assertFalse(InsertionPlan.partialText(true, listOf("android.widget.EditText", "android.widget.FrameLayout", null)))
+    assertFalse(InsertionPlan.partialText(true, emptyList()))
   }
 
   @Test fun aPartialReadWithItsLinesAndBlankLinesMissingIsNeverWrittenBack() {
@@ -177,6 +179,18 @@ class InsertionPlanTest {
     assertEquals(" This is a test.", pasted)
     val after = note.replace("P5 start.", "P5 start.$pasted")
     assertTrue(after.startsWith("P1.\n\nP2.\n\nP3.\n\nP4.\n\n"))
+  }
+
+  @Test fun aLongPasteIntoAPartialFieldCountsWhenItsEndIsShown() {
+    val words = (1..60).joinToString(" ") { "word$it" } + "."
+    // Obsidian shows the lines around the caret after the paste: the end of the words, not their start.
+    val before = "Paragraph 23 ends here."
+    val after = (40..60).joinToString(" ") { "word$it" } + ". Paragraph 23 ends here."
+    assertFalse(InsertionPlan.landed(before, after, words))
+    assertTrue(InsertionPlan.landedInPart(before, after, words))
+    // A field that didn't change, or shows none of the words, still hasn't taken them.
+    assertFalse(InsertionPlan.landedInPart(before, before, words))
+    assertFalse(InsertionPlan.landedInPart(before, "Something else.", words))
   }
 
   @Test fun aPasteCarriesOnlyTheDictatedWordsWithTheirLeadingSpace() {

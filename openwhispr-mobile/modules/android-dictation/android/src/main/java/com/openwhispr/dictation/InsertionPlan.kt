@@ -74,6 +74,19 @@ object InsertionPlan {
   }
 
   /**
+   * [landed], for a field that shows accessibility only part of its text ([partialText]). A web editor keeps the
+   * caret in view, so after a long paste it shows the end of the words while their start has scrolled out of the
+   * lines it reports: the words count as in when the field changed and now shows their last [PARTIAL_TAIL] letters.
+   */
+  fun landedInPart(before: String, after: String, dictated: String): Boolean {
+    if (landed(before, after, dictated)) return true
+    val words = squash(dictated)
+    return words.isNotEmpty() && after != before && squash(after).contains(words.takeLast(PARTIAL_TAIL))
+  }
+
+  private const val PARTIAL_TAIL = 80
+
+  /**
    * Whether a paste into a paged note (Samsung Notes' note body) filled the page and carried on onto the next one.
    * Samsung Notes shows accessibility one text box, holding the first page only, so the words that ran onto the
    * next page can't be read back: the box ends with the start of the words, put in at [caret], and nothing else.
@@ -119,12 +132,13 @@ object InsertionPlan {
   }
 
   /**
-   * Whether a field's text as accessibility reads it may be only part of what it holds: a field drawn by a
-   * WebView (an app built on web pages, like Obsidian, or a page in a browser), given the class names of the
-   * field and the nodes above it. A web page decides what it shows accessibility, and editors built on
-   * contenteditable report only what they have laid out.
+   * Whether a field's text as accessibility reads it may be only part of what it holds: a multi-line field
+   * drawn by a WebView (an app built on web pages, like Obsidian, or a page in a browser), given the class names
+   * of the field and the nodes above it. A web page decides what it shows accessibility, and editors built on
+   * contenteditable report only what they have laid out. A single-line web box (a search box) reports its whole
+   * value, and keeps set-text, which leaves the clipboard alone.
    */
-  fun partialText(classNames: List<String?>) = classNames.any { it == WEB_VIEW_CLASS }
+  fun partialText(multiLine: Boolean, classNames: List<String?>) = multiLine && classNames.any { it == WEB_VIEW_CLASS }
 
   private const val WEB_VIEW_CLASS = "android.webkit.WebView"
 
