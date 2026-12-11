@@ -176,18 +176,6 @@ enum GlobeSystemAction {
     }
 }
 
-enum FnTransition {
-    case down, up, ignoredFlag
-}
-
-func fnTransition(keyCode: UInt16, hasFnFlag: Bool, fnIsDown: Bool) -> FnTransition? {
-    // Injected or remote events (e.g. arrow keys carry the fn flag) can leave a stale
-    // fn flag on later modifier events; only the Fn key itself may start a press.
-    if hasFnFlag && !fnIsDown { return keyCode == 63 ? .down : .ignoredFlag }
-    if !hasFnFlag && fnIsDown { return .up }
-    return nil
-}
-
 func applyConfiguration(_ config: ListenerConfig) {
     suppressedMouseButtons = config.mouseButtons
     updateMouseEventTap()
@@ -205,6 +193,8 @@ if launchOptions.restoreLeftoverPreferenceOnly {
     GlobeSystemAction.restore()
     exit(0)
 }
+
+let fnKeyCode: UInt16 = 63
 
 let rightModifiers: [(UInt16, NSEvent.ModifierFlags, String)] = [
     (61, .option, "RightOption"),
@@ -300,22 +290,18 @@ func updateMouseEventTap() {
 guard let monitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: { event in
     let flags = event.modifierFlags
     let containsFn = flags.contains(.function)
-
     let keyCode = event.keyCode
 
-    if let transition = fnTransition(keyCode: keyCode, hasFnFlag: containsFn, fnIsDown: fnIsDown) {
-        switch transition {
-        case .down:
-            fnIsDown = true
-            fnInterrupted = false
-            emit("FN_DOWN")
-        case .up:
-            fnIsDown = false
-            fnInterrupted = false
-            emit("FN_UP")
-        case .ignoredFlag:
-            break
-        }
+    // Arrow/navigation and remote-injected modifier events can carry `.function`
+    // on non-Fn keys; only the Fn key itself may start a press.
+    if containsFn && !fnIsDown && keyCode == fnKeyCode {
+        fnIsDown = true
+        fnInterrupted = false
+        emit("FN_DOWN")
+    } else if !containsFn && fnIsDown {
+        fnIsDown = false
+        fnInterrupted = false
+        emit("FN_UP")
     }
 
     for (code, flag, name) in rightModifiers {
