@@ -13,6 +13,8 @@ import { SettingsProvider } from "./hooks/useSettings";
 import { bindDocumentLanguage } from "./utils/i18nDocument";
 
 import i18n from "./i18n";
+import { initializeUiLanguage } from "./locales/uiLanguageRuntime";
+import { useSettingsStore } from "./stores/settingsStore";
 // Self-hosted so it works offline and makes no network call — the "opsz" build
 // carries Inter's optical-size axis, so large display text picks up the Inter
 // Display shaping automatically. Declaring the face is global; only the
@@ -24,26 +26,27 @@ import "./index.css";
 
 bindDocumentLanguage(i18n, document.documentElement, import.meta.hot);
 
-const root = ReactDOM.createRoot(document.getElementById("root"));
-root.render(
-  <React.StrictMode>
-    <ErrorBoundary>
-      <I18nextProvider i18n={i18n}>
-        <I18nDirectionProvider>
-          <SettingsProvider>
-            <ToastProvider>
-              <RetiredModelSwitchToastListener />
-              <CleanupFailureToastListener />
-              <GpuPackMigrationToastListener />
-              <AppRouter />
-            </ToastProvider>
-          </SettingsProvider>
-        </I18nDirectionProvider>
-      </I18nextProvider>
-    </ErrorBoundary>
-  </React.StrictMode>
-);
+const syncUiLanguage = (uiLanguage) => useSettingsStore.setState({ uiLanguage });
+i18n.on("languageChanged", syncUiLanguage);
 
-if (import.meta.hot) {
-  import.meta.hot.accept();
-}
+void initializeUiLanguage().then(() => {
+  const root = ReactDOM.createRoot(document.getElementById("root"));
+  root.render(
+    <React.StrictMode>
+      <ErrorBoundary>
+        <I18nextProvider i18n={i18n}>
+          <I18nDirectionProvider>
+            <SettingsProvider>
+              <ToastProvider>
+                <RetiredModelSwitchToastListener />
+                <CleanupFailureToastListener />
+                <GpuPackMigrationToastListener />
+                <AppRouter />
+              </ToastProvider>
+            </SettingsProvider>
+          </I18nDirectionProvider>
+        </I18nextProvider>
+      </ErrorBoundary>
+    </React.StrictMode>
+  );
+});

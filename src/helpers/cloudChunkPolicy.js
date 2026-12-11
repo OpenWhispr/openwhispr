@@ -158,6 +158,38 @@ function assembleChunkTranscript(
   return (preserveWhitespace ? transcript : transcript.replace(/\s+/g, " ")).trim();
 }
 
+// Shifts per-chunk timed segments onto the source audio timeline using exact
+// chunk spans; falls back to one chunk-bounded span when a provider returns
+// plain text only.
+function assembleChunkSegments(results, spans) {
+  const segments = [];
+  for (let i = 0; i < results.length; i++) {
+    const result = results[i];
+    if (result == null || result === SILENT_CHUNK) continue;
+    const span = spans?.[i];
+    const chunkStart = Number.isFinite(span?.start) ? span.start : 0;
+    const chunkEnd = Number.isFinite(span?.end) && span.end > chunkStart ? span.end : null;
+    if (Array.isArray(result.segments) && result.segments.length > 0) {
+      let added = 0;
+      for (const seg of result.segments) {
+        const text = typeof seg?.text === "string" ? seg.text.trim() : "";
+        if (!text || !Number.isFinite(seg.start) || !Number.isFinite(seg.end)) continue;
+        const start = chunkStart + Math.max(0, seg.start);
+        const rawEnd = chunkStart + Math.max(seg.start, seg.end);
+        const end = chunkEnd != null ? Math.min(chunkEnd, Math.max(start, rawEnd)) : rawEnd;
+        segments.push({ start, end, text });
+        added += 1;
+      }
+      if (added > 0) continue;
+    }
+    const text = typeof result.text === "string" ? result.text.trim() : "";
+    if (text && chunkEnd != null) {
+      segments.push({ start: chunkStart, end: chunkEnd, text });
+    }
+  }
+  return segments;
+}
+
 function chunkRetryDelayMs(attempt, random = Math.random) {
   const base = Math.min(
     CLOUD_CHUNK_BACKOFF_BASE_MS * CLOUD_CHUNK_BACKOFF_FACTOR ** (attempt - 1),
@@ -256,6 +288,7 @@ module.exports = {
   isTeardownCollateral,
   summarizeChunkResults,
   assembleChunkTranscript,
+  assembleChunkSegments,
   chunkRetryDelayMs,
   abortableSleep,
   createTeardownGate,

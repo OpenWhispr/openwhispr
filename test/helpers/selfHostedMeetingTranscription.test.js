@@ -588,6 +588,8 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
     let meetingReclusterTimer = null;
     let meetingOneOnOneAttendee = null;
     let meetingOneOnOneProfileBound = false;
+    let meetingOneOnOneConfirmedTurns = 0;
+    let meetingOneOnOneConfirmedSeconds = 0;
     let meetingNoteId = null;
     let meetingSpeakerIndexBase = 0;
     let meetingStartedAt = null;
@@ -606,6 +608,7 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
     let meetingMicDiarizationStream = null;
     let meetingMicDiarizationStartedAt = null;
     let meetingSystemAudioHeard = false;
+    let meetingAnySystemAudioHeard = false;
     let meetingPendingMicChunks = [];
     let meetingSystemChunkReceivedAt = null;
     let meetingAecEnabled = false;
@@ -628,6 +631,7 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
     const stopMeetingReconnect = noop;
     const discardMeetingPcm = asyncNoop;
     const meetingSystemAudioHandover = { reset: noop };
+    const meetingSustainedSystemAudio = { reset: noop };
     const meetingEchoLeakDetector = { reset: noop, isSystemSpeaking: () => false };
     const resolveOneOnOneAttendeeForNote = () => null;
     const isMeetingStreamingConnected = () => false;

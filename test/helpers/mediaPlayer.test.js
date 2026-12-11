@@ -476,6 +476,51 @@ test("win32: toggle sends the media key asynchronously", async () => {
   assert.equal(await toggling, true);
 });
 
+test("win32: all PowerShell media helpers drop inherited PSModulePath and execution policy", async (t) => {
+  const originalModulePath = process.env.PSModulePath;
+  const originalExecPolicy = process.env.PSExecutionPolicyPreference;
+  process.env.PSModulePath = "C:\\Program Files\\PowerShell\\7\\Modules";
+  process.env.PSExecutionPolicyPreference = "AllSigned";
+  t.after(() => {
+    if (originalModulePath === undefined) delete process.env.PSModulePath;
+    else process.env.PSModulePath = originalModulePath;
+    if (originalExecPolicy === undefined) delete process.env.PSExecutionPolicyPreference;
+    else process.env.PSExecutionPolicyPreference = originalExecPolicy;
+  });
+
+  const assertIsolatedEnv = (options) => {
+    assert.ok(options.env, "expected PowerShell spawn to pass an isolated env");
+    assert.equal(
+      Object.keys(options.env).some((key) => key.toLowerCase() === "psmodulepath"),
+      false
+    );
+    assert.equal(
+      Object.keys(options.env).some((key) => key.toLowerCase() === "psexecutionpolicypreference"),
+      false
+    );
+  };
+
+  const { mediaPlayer, calls } = loadMediaPlayer("win32");
+
+  const pausing = mediaPlayer.pauseMedia();
+  const pauseCall = await waitForCall(calls, 0);
+  assertIsolatedEnv(pauseCall.options);
+  pauseCall.child.finish(0, "Spotify.exe\n");
+  assert.equal(await pausing, true);
+
+  const resuming = mediaPlayer.resumeMedia();
+  const resumeCall = await waitForCall(calls, 1);
+  assertIsolatedEnv(resumeCall.options);
+  resumeCall.child.finish(0, "OK\n");
+  assert.equal(await resuming, true);
+
+  const toggling = mediaPlayer.toggleMedia();
+  const keyCall = await waitForCall(calls, 2);
+  assertIsolatedEnv(keyCall.options);
+  keyCall.child.finish(0);
+  assert.equal(await toggling, true);
+});
+
 // macOS never blocked the main thread, but it was already async and therefore
 // already raced: _pauseMacOS only sets _didPause after two perl spawns, so a
 // resume arriving in that window saw _didPause false, returned early, and left

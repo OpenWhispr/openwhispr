@@ -136,15 +136,52 @@ class SpeakerEmbeddings {
     return this._extractEmbeddingFromSamples(capped);
   }
 
+  // Subtracts intervals overlapped by any other speaker so cluster centroids are
+  // extracted from clean solo speech whenever possible.
+  _subtractOtherSpeakerOverlaps(segment, allSegments) {
+    let intervals = [{ start: segment.start, end: segment.end }];
+    for (const other of allSegments) {
+      if (other.speaker === segment.speaker) continue;
+      if (other.end <= segment.start || other.start >= segment.end) continue;
+      const next = [];
+      for (const cur of intervals) {
+        if (other.end <= cur.start || other.start >= cur.end) {
+          next.push(cur);
+          continue;
+        }
+        if (other.start > cur.start) next.push({ start: cur.start, end: other.start });
+        if (other.end < cur.end) next.push({ start: other.end, end: cur.end });
+      }
+      intervals = next;
+      if (intervals.length === 0) break;
+    }
+    return intervals.filter((iv) => iv.end - iv.start >= MIN_SEGMENT_SECONDS);
+  }
+
   // One voice per diarized cluster, from its longest segments. Reads only the
   // audio each embedding uses: an upload's WAV runs about 115 MB an hour. A
   // cluster whose extraction fails goes without a voice; the others keep theirs.
   async extractClusterCentroids(wavPath, segments, { signal = null } = {}) {
-    const bySpeaker = new Map();
+    const soloBySpeaker = new Map();
+    const rawBySpeaker = new Map();
     for (const segment of segments) {
       if (segment.end - segment.start < MIN_SEGMENT_SECONDS) continue;
-      if (!bySpeaker.has(segment.speaker)) bySpeaker.set(segment.speaker, []);
-      bySpeaker.get(segment.speaker).push(segment);
+      if (!rawBySpeaker.has(segment.speaker)) rawBySpeaker.set(segment.speaker, []);
+      rawBySpeaker.get(segment.speaker).push(segment);
+
+      const soloSpans = this._subtractOtherSpeakerOverlaps(segment, segments);
+      if (soloSpans.length > 0) {
+        if (!soloBySpeaker.has(segment.speaker)) soloBySpeaker.set(segment.speaker, []);
+        for (const span of soloSpans) {
+          soloBySpeaker.get(segment.speaker).push({ ...segment, start: span.start, end: span.end });
+        }
+      }
+    }
+
+    const bySpeaker = new Map();
+    for (const [speaker, rawSegments] of rawBySpeaker) {
+      const soloSegments = soloBySpeaker.get(speaker);
+      bySpeaker.set(speaker, soloSegments?.length ? soloSegments : rawSegments);
     }
 
     const centroids = new Map();
@@ -225,7 +262,7 @@ class SpeakerEmbeddings {
         break;
       }
 
-      offset += 8 + chunkSize;
+      offset += 8 + chunkSize + (chunkSize & 1);
     }
 
     return { sampleRate, dataOffset };
@@ -263,7 +300,43 @@ class SpeakerEmbeddings {
   }
 }
 
+const MIN_EMBEDDING_NORM = 1e-8;
+
+function bufferToFloat32(buf) {
+  if (!buf) return null;
+  if (buf instanceof Float32Array) {
+    return buf.length > 0 ? buf : null;
+  }
+  if (!ArrayBuffer.isView(buf) || buf.BYTES_PER_ELEMENT !== 1) return null;
+  if (buf.byteLength === 0 || buf.byteLength % 4 !== 0) return null;
+  if (buf.byteOffset % 4 === 0) {
+    return new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
+  }
+  const aligned = new Uint8Array(buf.byteLength);
+  aligned.set(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+  return new Float32Array(aligned.buffer);
+}
+
+function normalizeEmbedding(vec) {
+  if (!vec || typeof vec.length !== "number" || vec.length === 0) return null;
+  let sumSq = 0;
+  for (let i = 0; i < vec.length; i += 1) {
+    const value = vec[i];
+    if (typeof value !== "number" || !Number.isFinite(value)) return null;
+    sumSq += value * value;
+  }
+  const norm = Math.sqrt(sumSq);
+  if (!Number.isFinite(norm) || norm <= MIN_EMBEDDING_NORM) return null;
+  const unit = new Float32Array(vec.length);
+  for (let i = 0; i < vec.length; i += 1) {
+    unit[i] = vec[i] / norm;
+  }
+  return unit;
+}
+
 const instance = new SpeakerEmbeddings();
 module.exports = instance;
 module.exports.SpeakerEmbeddings = SpeakerEmbeddings;
 module.exports.MAX_EMBEDDING_SECONDS = MAX_EMBEDDING_SECONDS;
+module.exports.bufferToFloat32 = bufferToFloat32;
+module.exports.normalizeEmbedding = normalizeEmbedding;

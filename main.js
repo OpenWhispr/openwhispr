@@ -7,8 +7,15 @@ require("./src/helpers/authSessionUrl").captureShellEnv(process.env);
 const { XWAYLAND_FLAG, shouldForceXWayland } = require("./src/helpers/xwayland");
 const { createHotkeyRepeatGate } = require("./src/helpers/hotkeyRepeatGate");
 const { shouldDisableGpuCompositing } = require("./src/helpers/linuxGpuCompositing");
+const {
+  parseLinuxControlArgv,
+  dispatchLinuxControlAction,
+} = require("./src/helpers/linuxCliControl");
 
-if (shouldForceXWayland(process.argv)) {
+const initialLinuxControl =
+  process.platform === "linux" ? parseLinuxControlArgv(process.argv.slice(1)) : null;
+
+if (!initialLinuxControl && shouldForceXWayland(process.argv)) {
   const { spawn } = require("child_process");
   spawn(process.execPath, [...process.argv.slice(1), XWAYLAND_FLAG], {
     stdio: "inherit",
@@ -252,22 +259,28 @@ function registerOpenWhisprProtocol() {
 // system MIME database for an actual handler. This keeps OAuth enabled where the
 // callback can resolve and correctly gated where it can't.
 const linuxSchemeHandler =
-  process.platform === "linux"
+  process.platform === "linux" && !initialLinuxControl
     ? registerLinuxUrlSchemeHandler(OAUTH_PROTOCOL, getProtocolAppArgs())
     : null;
-const protocolRegistered =
-  linuxSchemeHandler?.registered || registerOpenWhisprProtocol() || isOAuthSchemeRegistered();
-if (!protocolRegistered) {
+const protocolRegistered = initialLinuxControl
+  ? false
+  : linuxSchemeHandler?.registered || registerOpenWhisprProtocol() || isOAuthSchemeRegistered();
+if (!initialLinuxControl && !protocolRegistered) {
   console.warn(`[Auth] Failed to register ${OAUTH_PROTOCOL}:// protocol handler`);
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 
 if (!gotSingleInstanceLock) {
-  console.warn(
-    "[Startup] Could not acquire the single-instance lock; another OpenWhispr instance may already be running. Exiting."
-  );
+  if (!initialLinuxControl) {
+    console.warn(
+      "[Startup] Could not acquire the single-instance lock; another OpenWhispr instance may already be running. Exiting."
+    );
+  }
   app.exit(0);
+} else if (initialLinuxControl) {
+  process.stderr.write("OpenWhispr is not running.\n");
+  app.exit(1);
 }
 
 const isLiveWindow = (window) => window && !window.isDestroyed();
@@ -776,6 +789,18 @@ function initializeCoreManagers() {
   if (process.platform === "linux") {
     windowManager.hotkeyManager.nativeListenerProbe = (hotkey) =>
       linuxKeyManager.checkAvailability(hotkey);
+    const linuxDbus = windowManager.hotkeyManager._getOrCreateLinuxDbusService();
+    linuxDbus.setHandlers({
+      startDictation: () => windowManager.startDictationExternal(),
+      stopDictation: () => windowManager.stopDictationExternal(),
+      cancelDictation: () => windowManager.cancelDictationExternal(),
+      getStatus: () => windowManager.getDictationLifecycleState(),
+    });
+    linuxDbus.setDefaultSlotCallback("voiceAgent", () => windowManager.sendToggleVoiceAgent());
+    linuxDbus.setDefaultSlotCallback("translation", () => windowManager.sendToggleTranslation());
+    linuxDbus.setDefaultSlotCallback("meeting", () => {
+      void windowManager.startManualMeeting({ activate: false, startSource: "hotkey" });
+    });
   } else if (process.platform === "win32") {
     windowManager.hotkeyManager.nativeListenerProbe = () => windowsKeyManager.checkAvailability();
   }
@@ -1655,32 +1680,37 @@ async function startApp() {
   let activationModeChangeQueue = Promise.resolve();
   ipcMain.on("activation-mode-changed", (_event, mode) => {
     activationModeChangeQueue = activationModeChangeQueue
-      .then(async () => {
-        const success = await windowManager.setActivationModeCache(mode);
-        const effectiveMode = windowManager.getActivationMode();
-        if (success) {
-          environmentManager.saveActivationMode(effectiveMode);
-        } else {
-          const listenerStartupFailed =
-            process.platform === "win32" &&
-            windowsKeyManager?.checkAvailability().reason === "startup_failed";
-          // The renderer optimistically saved the requested mode. A session-only
-          // Linux fallback must keep the saved Hold when a retry is refused.
-          const linuxSessionFallback =
-            process.platform === "linux" &&
-            effectiveMode !== environmentManager.getActivationMode();
-          for (const browserWindow of BrowserWindow.getAllWindows()) {
-            if (!browserWindow.isDestroyed()) {
-              browserWindow.webContents.send("setting-updated", {
-                key: "activationMode",
-                value: effectiveMode,
-                persist: !listenerStartupFailed && !linuxSessionFallback,
-              });
+      .then(() => {
+        const run = async () => {
+          const success = await windowManager.setActivationModeCache(mode);
+          const effectiveMode = windowManager.getActivationMode();
+          if (success) {
+            environmentManager.saveActivationMode(effectiveMode);
+          } else {
+            const listenerStartupFailed =
+              process.platform === "win32" &&
+              windowsKeyManager?.checkAvailability().reason === "startup_failed";
+            // The renderer optimistically saved the requested mode. A session-only
+            // Linux fallback must keep the saved Hold when a retry is refused.
+            const linuxSessionFallback =
+              process.platform === "linux" &&
+              effectiveMode !== environmentManager.getActivationMode();
+            for (const browserWindow of BrowserWindow.getAllWindows()) {
+              if (!browserWindow.isDestroyed()) {
+                browserWindow.webContents.send("setting-updated", {
+                  key: "activationMode",
+                  value: effectiveMode,
+                  persist: !listenerStartupFailed && !linuxSessionFallback,
+                });
+              }
             }
           }
-        }
-        windowManager.resetWindowsPushState();
-        windowManager.reconcileNativeKeyListeners();
+          windowManager.resetWindowsPushState();
+          windowManager.reconcileNativeKeyListeners();
+        };
+        return windowManager.hotkeyManager?.runExclusive
+          ? windowManager.hotkeyManager.runExclusive(run)
+          : run();
       })
       .catch((err) => {
         debugLogger.error("Failed to change activation mode", { error: err.message }, "hotkey");
@@ -1840,23 +1870,25 @@ async function startApp() {
   }
 
   ipcMain.handle("register-meeting-hotkey", async (_event, hotkey) => {
-    if (hotkey) {
-      const result = await hotkeyManager.registerSlot("meeting", hotkey, meetingHotkeyCallback, {
-        atomic: true,
-      });
-      windowManager.reconcileNativeKeyListeners();
-      if (result.success) {
-        environmentManager.saveMeetingKey(hotkey);
+    return hotkeyManager.runExclusive(async () => {
+      if (hotkey) {
+        const result = await hotkeyManager.registerSlot("meeting", hotkey, meetingHotkeyCallback, {
+          atomic: true,
+        });
+        windowManager.reconcileNativeKeyListeners();
+        if (result.success) {
+          environmentManager.saveMeetingKey(hotkey);
+          return { success: true };
+        }
+        return { success: false, message: result.error };
+      } else {
+        const removed = await hotkeyManager.unregisterSlot("meeting");
+        if (removed === false) return { success: false };
+        environmentManager.saveMeetingKey("");
+        windowManager.reconcileNativeKeyListeners();
         return { success: true };
       }
-      return { success: false, message: result.error };
-    } else {
-      const removed = await hotkeyManager.unregisterSlot("meeting");
-      if (removed === false) return { success: false };
-      environmentManager.saveMeetingKey("");
-      windowManager.reconcileNativeKeyListeners();
-      return { success: true };
-    }
+    });
   });
 
   // Phase 2: Initialize remaining managers after windows are visible
@@ -2360,6 +2392,8 @@ async function startApp() {
         windowManager.sendToggleTranslation();
       } else if (hotkeyManager.slotHasHotkey("meeting", key)) {
         windowManager.startManualMeeting({ activate: false, startSource: "hotkey" });
+      } else if (hotkeyManager.slotHasHotkey("cancel", key)) {
+        hotkeyManager.slots.get("cancel")?.callback?.(key);
       }
     };
 
@@ -2437,8 +2471,10 @@ async function startApp() {
           "[Push-to-Talk] Linux key listener has no permission to access input devices"
         );
         // GNOME, KDE and Hyprland run this listener only as a spare release
-        // source in Hold; their own shortcut still presses and releases.
-        if (!hotkeyManager.reliesOnLinuxKeyListener()) return;
+        // source in Hold; COSMIC Hold and unmanaged sessions depend on it.
+        const cosmicHold =
+          hotkeyManager.isUsingCosmic() && windowManager.getActivationMode() === "push";
+        if (!hotkeyManager.reliesOnLinuxKeyListener() && !cosmicHold) return;
         // Settings owns the recovery (toast, Hold disabled, back to Tap) and it
         // renders in the control panel, not the pill this event used to reach.
         for (const browserWindow of BrowserWindow.getAllWindows()) {
@@ -2451,7 +2487,7 @@ async function startApp() {
       // A desktop backend still owns the press and release. With evdev, keep
       // working alternates and leave Hold only if the primary can no longer hold.
       nativeKeyManager.on("unrecognized-key", (key) => {
-        if (!hotkeyManager.reliesOnLinuxKeyListener()) return;
+        if (!hotkeyManager.reliesOnLinuxKeyListener() && !hotkeyManager.isUsingCosmic()) return;
         if (windowManager.getActivationMode() !== "push") return;
         if (!hotkeyManager.slotHasHotkey("dictation", key)) return;
         reportLinuxHotkeyRefusal(key, hotkeyManager.getPushToTalkUnavailableReason(key));
@@ -2505,6 +2541,13 @@ if (gotSingleInstanceLock) {
   app.on("second-instance", async (_event, commandLine) => {
     await app.whenReady();
     if (!windowManager) {
+      return;
+    }
+
+    const linuxControl =
+      process.platform === "linux" ? parseLinuxControlArgv(commandLine.slice(1)) : null;
+    if (linuxControl) {
+      dispatchLinuxControlAction(linuxControl.action, windowManager);
       return;
     }
 
@@ -2672,6 +2715,7 @@ if (gotSingleInstanceLock) {
         new Promise((resolve) => setTimeout(resolve, 1500)),
       ]),
     ]).finally(() => {
+      ipcHandlers?.cleanupActiveDiarizationSpoolsSync?.();
       ipcHandlers?._noteFilesSync?.flushSync();
       app.exit(0);
     });
@@ -2679,6 +2723,7 @@ if (gotSingleInstanceLock) {
 }
 
 function performSyncTeardown() {
+  ipcHandlers?.cleanupActiveDiarizationSpoolsSync?.();
   ipcHandlers?._noteFilesSync?.flushSync();
   registryLoader?.stop();
   disposeRegistryIpc?.();

@@ -139,7 +139,8 @@
       "windowsKeyListenerMissing": "\"{{hotkey}}\" nécessite l'écouteur de touches Windows, absent de cette installation. Choisissez un raccourci avec une touche classique.",
       "updateFailedCheckFormat": "Impossible de mettre à jour le raccourci vers \"{{hotkey}}\". Vérifiez que le format est valide.",
       "trySuggestions": "Essayez : {{suggestions}}",
-      "slotConflict": "Ce raccourci est déjà utilisé pour {{slot}}."
+      "slotConflict": "Ce raccourci est déjà utilisé pour {{slot}}.",
+      "cosmicConfigReadOnly": "OpenWhispr n'a pas pu enregistrer votre raccourci dans la configuration COSMIC. Vérifiez que ~/.config/cosmic est accessible en écriture."
     }
   },
   "systemSettings": {
@@ -278,7 +279,26 @@
         "title": "Configurer OpenWhispr Assistant",
         "titleLineOne": "Configurez",
         "titleLineTwo": "OpenWhispr Assistant",
-        "description": "Formulez une demande. OpenWhispr Assistant rédige le résultat pour vous."
+        "description": "Votre raccourci vers une IA qui voit votre écran, réfléchit mieux, édite et agit.",
+        "highlights": {
+          "models": {
+            "title": "Des modèles d’IA plus puissants pour approfondir",
+            "description": "Vous savez quoi dire, pas comment ? Parlez brut pour rédiger ou répondre."
+          },
+          "screen": {
+            "title": "Lecture d’écran et édition sur sélection",
+            "description": "Lit votre écran ou réécrit tout texte sélectionné ou dicté."
+          },
+          "context": {
+            "title": "Consulte votre agenda et vos notes de réunion",
+            "description": "Trouvez vos créneaux libres ou les suites d’un appel récent."
+          },
+          "tools": {
+            "title": "Agit dans les outils que vous utilisez",
+            "description": "Créez des tickets Linear ou GitHub et mettez à jour Salesforce à la voix."
+          }
+        },
+        "comingSoon": "Plus d’intégrations bientôt"
       },
       "hotkey": {
         "capture": "Appuyez sur la touche que vous souhaitez utiliser",
@@ -303,25 +323,36 @@
           "subject": "Un café la semaine prochaine ?",
           "senderName": "Maria Alvarez",
           "recipient": "à moi",
-          "body": "Bonjour ! Ravie de vous avoir rencontré au meetup hier. Seriez-vous disponible pour un café rapide la semaine prochaine ? Dites-moi ce qui vous convient.\n\nMaria",
+          "body": "Bonjour ! Ravie de vous avoir rencontré hier. Seriez-vous partant pour un café ou un appel de 30 minutes la semaine prochaine afin de parler du lancement ? Dites-moi quels créneaux vous conviennent.\n\nMaria",
           "reply": "Répondre"
+        },
+        "followupEmail": {
+          "subject": "Petite question sur le point d’avancement",
+          "senderName": "Alex Rivera",
+          "body": "Bonjour ! Je finalise le point sur le projet avant de l’envoyer. Petite question : vaut-il mieux partager le brouillon complet ou seulement les grandes lignes, et dois-je ajouter Sarah pour avis ?\n\nAlex"
+        },
+        "screenContext": {
+          "title": "Activer le contexte d’écran",
+          "description": "Dites simplement « réponds à ça » dans Gmail, Slack ou n’importe quelle application sans répéter qui vous écrit ni ce qu’on vous demande. Consulté uniquement quand vous appuyez sur votre raccourci, jamais enregistré.",
+          "relaunchTitle": "Redémarrez pour activer le contexte d’écran",
+          "relaunchDescription": "macOS nécessite un bref redémarrage avant que l’assistant puisse lire votre écran. Vous reviendrez directement à cette étape."
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "Appuyez sur {{hotkey}} et demandez une réponse. L’assistant lit l’e-mail affiché à l’écran et cherche vos créneaux libres dans votre agenda.",
-            "prompt": "Essayez de dire : « Réponds en proposant quelques créneaux libres la semaine prochaine. »"
+            "description": "Appuyez sur {{hotkey}} et dites ce que vous voulez répondre. OpenWhispr lit votre écran, vérifie votre agenda et transforme votre idée en réponse avec vos créneaux libres.",
+            "prompt": "Essayez de dire : « Réponds que ce serait avec plaisir et propose quelques créneaux où je suis libre la semaine prochaine. »"
           },
           "screen": {
-            "description": "Appuyez sur {{hotkey}} et demandez une réponse. L’assistant lit l’e-mail directement sur votre écran.",
-            "prompt": "Essayez de dire : « Réponds que ce serait avec plaisir et propose mercredi après-midi. »"
+            "description": "Appuyez sur {{hotkey}} et dites ce que vous voulez répondre, même sans savoir comment le formuler. OpenWhispr lit l’e-mail à l’écran et le rédige pour vous.",
+            "prompt": "Essayez de dire : « Réponds qu’on partage juste les grandes lignes pour l’instant, et oui, ajoute Sarah. »"
           },
           "calendar": {
-            "description": "Appuyez sur {{hotkey}} et demandez une réponse. L’assistant cherche vos créneaux libres dans votre agenda et rédige la réponse.",
-            "prompt": "Essayez de dire : « Réponds à Maria en proposant quelques créneaux libres la semaine prochaine. »"
+            "description": "Appuyez sur {{hotkey}} et dites ce que vous voulez répondre. OpenWhispr vérifie vos disponibilités et transforme votre idée en e-mail prêt à envoyer.",
+            "prompt": "Essayez de dire : « Réponds à Maria que je parlerais volontiers du lancement et propose quelques créneaux libres la semaine prochaine. »"
           },
           "general": {
-            "description": "Appuyez sur {{hotkey}} et demandez une réponse. L’assistant la rédige pour vous.",
-            "prompt": "Essayez de dire : « Réponds à Maria que ce serait avec plaisir et propose mercredi après-midi. »"
+            "description": "Appuyez sur {{hotkey}} et dites ce que vous voulez répondre, même sans savoir comment le formuler. OpenWhispr transforme une idée rapide en e-mail prêt à envoyer.",
+            "prompt": "Essayez de dire : « Réponds à Alex qu’on partage juste les grandes lignes pour l’instant, et oui, ajoute Sarah. »"
           }
         }
       },
@@ -364,15 +395,28 @@
         },
         "cloud": {
           "title": "OpenWhispr Cloud",
-          "description": "Bénéficiez de 2 000 mots gratuits par semaine. Vos réglages restent synchronisés entre vos appareils.",
+          "description": "Notre transcription la plus rapide et précise.",
           "continue": "Continuer gratuitement",
-          "signIn": "Connectez-vous pour utiliser Cloud",
+          "signIn": "Se connecter gratuitement",
           "features": {
-            "fast": "Le plus rapide, aucune configuration",
-            "privacy": "Privacy-focused processing",
-            "sync": "Réglages synchronisés entre appareils",
-            "features": "Fonctions d’IA pour les notes et les actions"
-          }
+            "fast": "Installation immédiate, aucun espace requis",
+            "privacy": "Privé · SOC 2, HIPAA et ISO 27001",
+            "sync": "Synchronisez notes et transcriptions sur vos appareils",
+            "assistant": "Assistant vocal avancé et dictée contextuelle",
+            "screenAware": "Dictée consciente de l’écran et du contexte"
+          },
+          "pros": {
+            "accuracyLanguage": "Jusqu'à 50 % plus précis en {{language}}",
+            "accuracyMultilingual": "Jusqu'à 50 % plus précis dans vos langues",
+            "accuracyEnglish": "Jusqu'à 2x moins d'erreurs sur noms et accents",
+            "accuracyUnset": "Jusqu'à 50 % plus précis dans plus de 100 langues"
+          },
+          "freePlan": {
+            "heading": "Le forfait gratuit inclut",
+            "dictation": "2 000 mots par semaine de dictée Cloud",
+            "meetings": "5 heures de réunion par mois"
+          },
+          "noCardRequired": "Aucune carte bancaire requise"
         },
         "byok": {
           "title": "Apportez votre propre clé",
@@ -380,14 +424,24 @@
         },
         "local": {
           "title": "Sur votre appareil",
-          "description": "Transcription privée hors ligne. Nécessite au moins {{minimumSpace}} Go d’espace libre.",
-          "badge": "Gratuit",
+          "description": "Transcription hors ligne privée et gratuite.",
+          "badge": "Hors ligne",
           "download": "Télécharger les modèles",
           "features": {
-            "device": "Fonctionne sur votre appareil",
-            "offline": "Fonctionne hors ligne après la configuration",
-            "setup": "Configuré pour cet ordinateur",
-            "free": "Gratuit pour toujours"
+            "device": "L'audio reste 100 % privé sur votre ordinateur",
+            "offline": "Fonctionne hors ligne après configuration",
+            "free": "Modèles locaux de pointe, 100 % gratuits",
+            "flagshipModels": "OpenWhispr Ribbon 1, Cohere Transcribe 2 et plus"
+          },
+          "tradeoffs": {
+            "space": "Nécessite au moins {{minimumSpace}} Go d'espace disque",
+            "accuracyLanguage": "Jusqu'à 50 % moins précis en {{language}}",
+            "accuracyMultilingual": "Jusqu'à 50 % moins précis selon la langue",
+            "accuracyEnglish": "Plus d'erreurs sur les noms, accents et termes",
+            "accuracyUnset": "Jusqu'à 50 % moins précis hors anglais",
+            "battery": "Légère consommation de batterie à la dictée",
+            "assistant": "Assistant vocal basique, sans contexte d’écran",
+            "screenAware": "Pas de contexte d’écran à la dictée"
           }
         },
         "showMore": "Afficher plus d’options",
@@ -458,8 +512,8 @@
       },
       "localSetup": {
         "title": "Nous vous recommandons ces réglages",
-        "subtitle": "Choisis pour votre {{computer}} et {{language}}. Ces modèles s’exécutent sur cet appareil.",
-        "subtitleOrganizationText": "Choisis pour votre {{computer}} et {{language}}. La dictée s’exécute sur cet appareil ; le chat et les notes IA utilisent le service choisi par votre organisation.",
+        "subtitle": "Selon votre appareil et vos langues, nous avons sélectionné ces modèles pour une vitesse et une précision optimales.",
+        "subtitleOrganizationText": "Selon votre appareil et vos langues. La dictée reste locale, tandis que le chat et les notes utilisent le service de votre organisation.",
         "computer": {
           "chip": "Puce",
           "processor": "Processeur",
@@ -507,7 +561,8 @@
           "download": "Télécharger les modèles",
           "downloading": "Téléchargement",
           "proceed": "Continuer",
-          "noSpace": "Espace libre insuffisant"
+          "noSpace": "Espace libre insuffisant",
+          "useCloud": "Utiliser OpenWhispr Cloud à la place"
         },
         "retry": "Réessayer",
         "retryRow": "Réessayer {{row}}",
@@ -994,6 +1049,10 @@
     "customInUseHint": "Votre endpoint personnalisé est toujours utilisé. Choisissez un modèle pour passer à {{provider}}.",
     "customProvider": "Personnalisé",
     "providerUnavailable": "{{provider}} ne peut pas être utilisé ici. Choisissez un modèle pour changer de fournisseur.",
+    "languageUnsupported": "Ne prend pas en charge {{languages}}",
+    "providerLanguageUnsupported": "Les modèles {{provider}} ne prennent pas en charge {{languages}}.",
+    "noLocalLanguageSupport": "Aucun modèle local ne prend en charge {{languages}}.",
+    "tryProvider": "Essayer {{provider}}",
     "fallback": {
       "whisperModelDescription": "Modèle",
       "parakeetModelDescription": "Modèle NVIDIA Parakeet"
@@ -1691,7 +1750,6 @@
     "waylandClipboardTitle": "Mode presse-papiers sur Wayland",
     "windowsReady": "Windows prend en charge le collage automatique nativement. Aucune configuration requise !",
     "withoutToolPrefix": "Sans cet outil, OpenWhispr copiera le texte dans le presse-papiers. Vous pourrez ensuite coller manuellement avec Ctrl+V.",
-    "wtypeCosmicTerminalsDescription": "Sous COSMIC, les terminaux comme Warp ne reçoivent le texte collé que via wtype. Les autres applications collent déjà sans lui.",
     "wtypeFallbackDescription": "wtype est la méthode de collage automatique recommandée pour ce compositeur wlroots. Une solution de repli est disponible, mais elle peut être moins fiable.",
     "xwaylandAppsOnly": "le collage automatique fonctionne uniquement pour les apps XWayland",
     "wlClipboardTitle": "Installez wl-clipboard pour coller dans les applications Wayland",
@@ -2568,7 +2626,8 @@
           "annualEquivalent": "$20",
           "cta": "Contacter les ventes",
           "upgradeCta": "Passer à Enterprise",
-          "askOwner": "Demandez à {{name}} de mettre à niveau votre espace de travail."
+          "askOwner": "Demandez à {{name}} de mettre à niveau votre espace de travail.",
+          "startingPrice": "Dès $24"
         },
         "yourWorkspacePlan": "Le forfait de votre espace de travail",
         "manage": "Gérer",
@@ -2589,6 +2648,10 @@
           "yr": "yr",
           "cancel": "Annuler",
           "confirm": "Confirmer"
+        },
+        "planAnnualToggle": "Facturation annuelle {{plan}}",
+        "free": {
+          "price": "$0"
         }
       },
       "signOut": {
@@ -2828,7 +2891,10 @@
         "linuxPttSetupNote": "Après avoir exécuté la commande, déconnectez-vous de votre compte utilisateur Linux, puis reconnectez-vous.",
         "hyprlandConfigWriteWarningTitle": "Les raccourcis Hyprland ne seront pas conservés",
         "hyprlandConfigWriteWarningDescription": "OpenWhispr ne peut pas écrire dans {{path}} ; les raccourcis ne survivront donc pas à un rechargement de la configuration Hyprland. Vérifiez que le fichier existe et qu'il est accessible en écriture.",
-        "hyprlandUnbindDescription": "Sous Hyprland, OpenWhispr réserve le raccourci sélectionné. Tout raccourci Hyprland existant utilisant la même combinaison de touches sera supprimé quand OpenWhispr enregistrera son raccourci."
+        "hyprlandUnbindDescription": "Sous Hyprland, OpenWhispr réserve le raccourci sélectionné. Tout raccourci Hyprland existant utilisant la même combinaison de touches sera supprimé quand OpenWhispr enregistrera son raccourci.",
+        "waylandXWaylandOnlyTitle": "Les applications Wayland nécessitent un raccourci du compositeur ou un accès aux entrées",
+        "waylandXWaylandOnlyDescription": "Sur ce bureau Wayland, OpenWhispr ne détecte les raccourcis que lorsqu'une fenêtre XWayland a le focus. Associez cette commande dans la configuration de votre compositeur pour dicter partout :",
+        "waylandInputGroupOption": "Ou accordez l'accès aux périphériques d'entrée clavier pour que les raccourcis Appuyer et Maintenir d'OpenWhispr fonctionnent directement (déconnectez-vous puis reconnectez-vous ensuite) :"
       },
       "meetingHotkey": {
         "title": "Raccourci mode réunion",
@@ -3348,7 +3414,8 @@
             "connectors": "Connecteurs pour Gmail, Slack, Linear et GitHub",
             "apiMcp": "API personnelle, MCP et CLI à distance",
             "emailSupport": "Support par e-mail"
-          }
+          },
+          "callout": "∞ Dictée cloud illimitée"
         },
         "business": {
           "includes": "Tout ce que propose Pro, plus",
@@ -3358,27 +3425,48 @@
             "workspaceApi": "Accès à l'API de l'espace de travail",
             "sharedDictionary": "Dictionnaire et extraits partagés",
             "groupsPolicies": "Groupes et règles de l'espace de travail",
-            "hipaaBaa": "HIPAA avec un BAA signé pour votre espace de travail",
+            "hipaaBaa": "Conforme HIPAA avec BAA signé",
             "prioritySupport": "Support prioritaire"
-          }
+          },
+          "callout": "∞ Réunions cloud illimitées"
         },
         "enterprise": {
           "includes": "Tout ce que propose Business, plus",
           "features": {
             "ssoScim": "SSO et provisionnement SCIM",
             "auditMdm": "Journaux d'audit et déploiement géré (MDM)",
-            "orgHipaa": "HIPAA pour toute l'organisation avec un BAA signé",
+            "orgHipaa": "SOC 2 Type II, HIPAA et ISO 27001",
             "adminControls": "Contrôles d'administration du partage et de l'accès à l'API",
             "modelControls": "Contrôle des modèles, y compris en local uniquement",
             "hostedModels": "Modèles hébergés sur Azure, Bedrock ou Vertex",
             "retention": "Conservation et suppression automatique pour toute l'organisation",
             "analyticsSupport": "Statistiques d'utilisation et support dédié",
             "freeAdminSeats": "Places gratuites pour les administrateurs informatiques"
-          }
+          },
+          "subline": "Annuel · Tarifs dégressifs",
+          "callout": "Sécurité et contrôle"
         },
         "pricePerMember": "{{price}} / membre / mois",
         "pricePerMemberYearly": "{{price}} / membre / mois, facturation annuelle",
-        "forWorkspace": "Pour {{workspace}} : {{amount}} par mois"
+        "forWorkspace": "Pour {{workspace}} : {{amount}} par mois",
+        "currentPlanBadge": "Forfait actuel",
+        "perMonthUnit": "/ mois",
+        "perSeatUnit": "/ poste / mois",
+        "perMemberUnit": "/ membre / mois",
+        "savingWithAnnual": "-17 % avec l'annuel",
+        "billedMonthly": "Facturé au mois",
+        "free": {
+          "subline": "Gratuit · Sans carte",
+          "includes": "Inclus gratuitement",
+          "features": {
+            "localDictation": "Dictée locale illimitée sur votre ordinateur",
+            "cloudWords": "2 000 mots de dictée cloud par semaine",
+            "meetingHours": "5 heures de transcription cloud de réunions par mois",
+            "syncAndAi": "Synchronisation multi-appareils, chat IA et assistant",
+            "byokDictionary": "Dictionnaire personnalisé et vos propres clés API"
+          },
+          "callout": "Dictée locale, gratuite à vie"
+        }
       },
       "personal": {
         "blocks": {
@@ -3620,12 +3708,6 @@
         }
       },
       "workspacePlan": {
-        "tags": {
-          "free": "Dictée locale, gratuite pour toujours",
-          "pro": "Dictée cloud illimitée",
-          "business": "Transcription de réunions illimitée",
-          "enterprise": "SSO et contrôles d’administration"
-        },
         "everyone": "Tout le monde dans {{workspace}} a {{plan}}.",
         "everyoneJustYou": "Tout le monde dans {{workspace}} a {{plan}}. Pour l’instant, il n’y a que vous.",
         "yourPlan": {
@@ -3716,20 +3798,22 @@
         "turbo_q5": "Turbo pour un tiers du téléchargement"
       },
       "transcription": {
-        "openai_gpt_transcribe": "Transcription la plus récente et précise",
-        "openai_gpt_live_transcribe": "Transcription en direct pour la dictée",
-        "openai_gpt_4o_mini_transcribe": "Transcription rapide et précise",
-        "openai_gpt_4o_transcribe": "Transcription la plus précise",
-        "openai_whisper_1": "Modèle Whisper original",
+        "openai_gpt_transcribe": "Dernier modèle de transcription pour les enregistrements audio",
+        "openai_gpt_live_transcribe": "Dernier modèle de transcription en direct",
+        "openai_gpt_4o_mini_transcribe": "Ancien modèle de transcription en direct",
+        "openai_gpt_4o_transcribe": "Ancien modèle de transcription en direct",
+        "openai_whisper_1": "Ancien modèle de transcription",
         "groq_whisper_large_v3": "Reconnaissance vocale haute précision",
         "groq_whisper_large_v3_turbo": "Vitesse 216x en temps réel",
         "sarvam_v4": "22 langues indiennes, anglais international et termes du dictionnaire",
         "sarvam_v3": "22 langues indiennes et anglais indien",
         "mistral_voxtral_mini_latest": "Transcription multilingue rapide",
+        "gemini_transcribe_1": "Reconnaissance vocale la plus précise de Google, 88 langues",
+        "gemini_transcribe_live_1": "Reconnaissance vocale en streaming temps réel à faible latence, 88 langues",
         "gemini_3_5_transcribe": "Reconnaissance vocale Gemini de Google",
         "elevenlabs_scribe_v3": "La transcription multilingue la plus précise",
         "elevenlabs_scribe_v2": "Transcription multilingue précise",
-        "elevenlabs_scribe_v3_live": "Transcription en direct pour l'enregistrement de notes",
+        "elevenlabs_scribe_v3_live": "Transcription multilingue en temps réel",
         "cohere_transcribe_2_0": "Transcription multilingue haute précision (14 langues, détection automatique)",
         "cohere_transcribe_2_0_nano": "Transcription multilingue rapide et légère (14 langues, détection automatique)",
         "gemini_3_5_transcribe_live": "Reconnaissance vocale en streaming temps réel",
@@ -3742,8 +3826,8 @@
         "assemblyai_dictation": "Transcription et nettoyage en un seul appel, 32 langues",
         "assemblyai_universal_3_5_pro": "Précision maximale en temps réel, 18 langues",
         "assemblyai_universal_3_6_pro": "Précision maximale en temps réel, 32 langues",
-        "mistral_voxtral_mini_transcribe_3_0": "Transcription rapide dans plus de 50 langues (aperçu)",
-        "mistral_voxtral_small_transcribe_3_0": "Le Voxtral le plus précis, plus de 50 langues (aperçu)",
+        "mistral_voxtral_mini_transcribe_3_0": "Transcription rapide dans plus de 50 langues",
+        "mistral_voxtral_small_transcribe_3_0": "Le Voxtral le plus précis, plus de 50 langues",
         "openrouter_mistralai_voxtral_mini_transcribe_3_0": "Transcription multilingue rapide et précise de Mistral",
         "openrouter_nvidia_nemotron_3_5_transcribe": "Transcription économique de NVIDIA en 40 langues",
         "openrouter_deepgram_nova_3": "Transcription multilingue rapide de Deepgram",
@@ -3754,7 +3838,17 @@
         "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "La transcription multilingue la plus économique de NVIDIA",
         "zoom_scribe_multilingual": "Transcription en temps réel et de fichiers en 10 langues, avec détection automatique",
         "zoom_scribe_single_language": "Transcription en direct et de fichiers dans une langue sélectionnée",
-        "zoom_scribe_en_pro": "Précision maximale en anglais. Nécessite l’accès aux modèles premium de Zoom Scribe."
+        "zoom_scribe_en_pro": "Précision maximale en anglais. Nécessite l’accès aux modèles premium de Zoom Scribe.",
+        "deepgram_nova_3_medical": "Transcription clinique et médicale en temps réel",
+        "assemblyai_stt_3_7_realtime": "Dernière transcription en temps réel haute précision, 32 langues",
+        "assemblyai_stt_3_7_realtime_agent": "Détection de tour à faible latence pour la dictée et les agents vocaux, 32 langues",
+        "openrouter_openai_gpt_transcribe": "Transcription multilingue précise d'OpenAI",
+        "openrouter_google_gemini_3_5_transcribe": "Reconnaissance vocale Gemini de Google",
+        "openrouter_cohere_transcribe_2": "Transcription multilingue haute précision de Cohere",
+        "openrouter_cohere_transcribe_2_nano": "Transcription multilingue rapide et légère de Cohere",
+        "openrouter_microsoft_mai_transcribe_2_5": "Transcription multilingue haute précision de Microsoft",
+        "openrouter_x_ai_grok_stt_2_0": "Reconnaissance vocale rapide et précise de xAI",
+        "openrouter_qwen_audio_3_1_asr_flash": "Reconnaissance vocale multilingue rapide de Qwen"
       },
       "cloud": {
         "openai_gpt_5_2": "Modèle de raisonnement performant",
@@ -3762,7 +3856,7 @@
         "openai_gpt_5_nano": "Ultra-rapide, faible latence",
         "openai_gpt_4_1": "Base solide, contexte 1M",
         "openai_gpt_4_1_mini": "Modèle GPT-4.1 plus petit",
-        "anthropic_claude_fable_5_1": "Le modèle le plus performant d'Anthropic, classe Mythos",
+        "anthropic_claude_fable_5_1": "Modèle phare de classe Mythos, contexte 1M",
         "anthropic_claude_fable_5": "Ancien modèle phare de classe Mythos",
         "anthropic_claude_opus_5_5": "Dernier modèle Opus pour le raisonnement complexe, contexte 1M",
         "anthropic_claude_sonnet_5_5": "Dernier Sonnet : rapide et performant au quotidien, contexte 1M",
@@ -3782,7 +3876,7 @@
         "groq_openai_gpt_oss_120b": "Modèle phare open source d'OpenAI, 500 T/s",
         "groq_qwen_qwen3_8_27b": "Modèle Qwen rapide, 450 T/s, contexte 131K",
         "groq_openai_gpt_oss_20b": "Modèle open source rapide, 1000 T/s",
-        "openai_gpt_6_astra": "Le modèle le plus performant d'OpenAI pour le codage et la recherche",
+        "openai_gpt_6_astra": "Précédent fleuron Astra pour le code, l'ordinateur et la recherche, contexte 1M",
         "openai_gpt_5_6_sol": "GPT-5.6 phare pour le codage et la recherche complexes",
         "openai_gpt_5_6_terra": "GPT-5.6 équilibré pour le travail quotidien",
         "openai_gpt_5_6_luna": "Le GPT-5.6 le plus rapide et le plus économique",
@@ -3806,11 +3900,18 @@
         "gemini_gemini_3_8_flash": "Le modèle Flash le plus performant",
         "gemini_gemini_4_argon": "Le modèle de raisonnement de pointe de Google",
         "tinfoil_kimi_k3": "Modèle phare privé de Moonshot avec raisonnement natif et vision, contexte 256K",
-        "tinfoil_kimi_k3_1_pro": "Modèle phare privé de Moonshot pour le codage au long cours et le travail agentique, contexte 256K",
-        "tinfoil_deepseek_v4_1_flash": "Modèle DeepSeek privé et rapide avec raisonnement facultatif, contexte 1M"
+        "tinfoil_kimi_k3_1_pro": "Fleuron privé de Moonshot pour le code au long cours et les agents, contexte 1M",
+        "tinfoil_deepseek_v4_1_flash": "Modèle DeepSeek privé et rapide avec raisonnement facultatif, contexte 1M",
+        "openai_gpt_6_2_astra": "Le modèle le plus performant d'OpenAI pour le code, l'ordinateur et la recherche, contexte 1M",
+        "openai_gpt_6_2_sol": "Capacité proche d'Astra pour le chat et les agents à moindre coût, contexte 1M",
+        "openai_gpt_6_1_terra": "Équilibre entre capacité, vitesse et coût avec GPT-6.1, contexte 1M",
+        "anthropic_claude_fable_5_2": "Le modèle le plus performant d'Anthropic, classe Mythos, contexte 1M",
+        "gemini_gemini_4_carbon": "Modèle de raisonnement de pointe de Google, contexte 1M",
+        "gemini_gemini_4_neon": "Gemini 4 de pointe pour le code et le raisonnement complexes, contexte 1M",
+        "gemini_gemini_4_hydrogen": "Gemini 4 rapide et efficace pour le code et les agents au quotidien, contexte 1M"
       },
       "enterprise": {
-        "bedrock_claude_fable_5": "Le modèle Claude le plus performant. Idéal pour les tâches d'assistant les plus difficiles.",
+        "bedrock_claude_fable_5": "Précédent modèle Claude de classe Mythos pour les tâches complexes de l'Assistant.",
         "bedrock_claude_haiku_4_5": "Haiku précédent. Rapide et économique pour nettoyer le texte.",
         "bedrock_claude_sonnet_5": "Sonnet précédent. Rapide et performant pour les tâches d'assistant.",
         "bedrock_claude_opus_4_8": "Intelligence maximale. Pour les tâches d'assistant complexes.",
@@ -3822,7 +3923,13 @@
         "bedrock_claude_opus_5_5": "Intelligence maximale. Idéal pour les tâches d'assistant complexes.",
         "vertex_gemini_3_8_flash": "Le modèle Flash le plus performant via Vertex",
         "vertex_gemini_3_5_flash_lite": "Le modèle le plus rapide et le plus économique via Vertex",
-        "vertex_gemini_4_argon": "Le modèle de raisonnement de pointe de Google via Vertex"
+        "vertex_gemini_4_argon": "Le modèle de raisonnement de pointe de Google via Vertex",
+        "bedrock_claude_fable_5_2": "Le modèle Claude le plus performant, classe Mythos. Idéal pour les tâches complexes de l'Assistant.",
+        "bedrock_claude_fable_5_1": "Modèle phare Claude de classe Mythos pour les tâches complexes de l'Assistant.",
+        "vertex_gemini_3_6_flash": "Modèle Flash rapide et performant via Vertex",
+        "vertex_gemini_4_carbon": "Modèle de raisonnement de pointe de Google via Vertex",
+        "vertex_gemini_4_neon": "Gemini 4 de pointe pour le code et le raisonnement complexes via Vertex",
+        "vertex_gemini_4_hydrogen": "Gemini 4 rapide et efficace pour le code et les agents via Vertex"
       },
       "local": {
         "qwen_qwen3_5_9b_q4_k_m": "Modèle hybride puissant",
@@ -4981,8 +5088,35 @@
       "externalAttendeesBlocked": "Cette réunion inclut des personnes extérieures à votre organisation. Votre organisation interdit sa transcription.",
       "externalAttendeesUnverifiable": "OpenWhispr n’a pas pu vérifier toutes les personnes invitées. Votre organisation autorise uniquement la transcription des réunions internes.",
       "externalAttendeesStopped": "L’enregistrement s’est arrêté car une personne extérieure à votre organisation figure parmi les invités. Vous pouvez continuer à prendre des notes.",
+      "participantNoticeRequired": "Prévenez tout le monde avant d’enregistrer",
+      "participantNoticeRefused": "Votre organisation exige de prévenir tout le monde avant d’enregistrer. Relancez l’enregistrement pour confirmer.",
+      "participantNotice": "J’utilise OpenWhispr pour transcrire cette réunion.",
+      "participantNoticeInstructions": "Lisez l’annonce à voix haute ou envoyez-la dans le chat de la réunion. L’enregistrement démarre une fois que vous avez prévenu tout le monde.",
+      "copyParticipantNotice": "Copier l’annonce",
+      "confirmParticipantNotice": "J’ai prévenu tout le monde",
+      "participantNoticeCopied": "Annonce copiée. Collez-la dans le chat de la réunion et envoyez-la, ou lisez-la à voix haute. L’enregistrement démarre une fois que vous avez prévenu tout le monde.",
+      "participantNoticeCopiedLimited": "Annonce copiée, mais certaines applications ne pourront peut-être pas la coller. Si le collage ne fonctionne pas, lisez-la à voix haute. L’enregistrement démarre une fois que vous avez prévenu tout le monde.",
+      "participantNoticeCopyFailed": "Impossible de copier l’annonce. Lisez-la à voix haute. L’enregistrement démarre une fois que vous avez prévenu tout le monde.",
+      "participantNoticeCopiedLabel": "Copié",
+      "retryParticipantNotice": "Réessayer l’envoi",
+      "participantNoticePosted": "Avis aux participants publié dans le chat de la réunion",
+      "participantNoticePostedInClient": "Avis aux participants publié dans le chat {{client}}",
+      "participantNoticeReasons": {
+        "permissionDenied": "OpenWhispr n’a pas pu publier automatiquement car l’accès Accessibilité n’est pas accordé. Autorisez l’accès dans Réglages Système ou prévenez tout le monde vous-même.",
+        "unsupportedPlatform": "Les avis automatiques dans le chat ne sont pas encore disponibles sur cet appareil. Prévenez tout le monde avant d’enregistrer.",
+        "unsupportedClient": "Les avis automatiques dans le chat ne sont pas encore disponibles pour cette application de réunion. Prévenez tout le monde avant d’enregistrer.",
+        "noActiveMeeting": "Aucune réunion Zoom ou Microsoft Teams active n’a été trouvée. Si vous êtes en personne ou dans une autre application, prévenez tout le monde avant d’enregistrer.",
+        "lobbyWaiting": "Vous semblez toujours être dans la salle d’attente. Rejoignez d’abord la réunion ou prévenez tout le monde une fois connecté.",
+        "ambiguousMeeting": "Plusieurs fenêtres de réunion actives sont ouvertes, OpenWhispr n’a donc pas publié automatiquement.",
+        "chatDisabled": "Le chat de la réunion semble désactivé, OpenWhispr n’a donc pas pu publier l’avis.",
+        "privateChatOnly": "Le chat de la réunion n’est pas réglé sur Tout le monde, OpenWhispr n’a donc pas publié l’avis.",
+        "draftPresent": "Vous avez un message non envoyé dans le chat de la réunion, OpenWhispr ne l’a donc pas écrasé.",
+        "deliveryUncertain": "OpenWhispr n’a pas pu confirmer si l’avis a été envoyé dans le chat. Vérifiez le chat avant de le renvoyer.",
+        "chatUnavailable": "OpenWhispr n’a pas pu publier automatiquement l’avis dans le chat de la réunion."
+      },
       "internalAttendeesQuestion": "Toutes les personnes présentes à cette réunion font-elles partie de votre organisation ?",
       "internalAttendeesConfirm": "Oui, commencer",
+      "internalAttendeesContinue": "Oui, continuer",
       "recordingDisabledByOrg": "L’enregistrement des réunions est désactivé par votre organisation.",
       "stoppedSarvamKeyChanged": "L’enregistrement s’est arrêté car la clé API Sarvam a changé.",
       "recordingInAnotherNote": "Un enregistrement est en cours dans une autre note. Arrêtez-le avant d’en démarrer un ici.",
@@ -5238,7 +5372,32 @@
         "incAria": "Augmenter le nombre d'intervenants attendus",
         "decAria": "Diminuer le nombre d'intervenants attendus"
       },
-      "consentNotice": "Obtenez toujours le consentement avant d'enregistrer d'autres personnes"
+      "consentNotice": "Obtenez toujours le consentement avant d'enregistrer d'autres personnes",
+      "rosterTitle": "Intervenants",
+      "unmappedCount": "{{count}} sans nom",
+      "turnCount_one": "{{count}} intervention",
+      "turnCount_other": "{{count}} interventions",
+      "firstAt": "première fois à {{time}}",
+      "confirmSuggestion": "Confirmer {{name}}",
+      "dismissSuggestion": "Ignorer la suggestion",
+      "scopeAria": "Appliquer le nom d’intervenant à",
+      "scopeAllTurns_one": "{{count}} intervention",
+      "scopeAllTurns_other": "Toutes les {{count}} interventions",
+      "scopeThisTurn": "Uniquement ce passage",
+      "mergeWith": "Fusionner avec…",
+      "splitTurnAction": "Diviser ce passage…",
+      "splitShort": "Diviser",
+      "splitPointLabel": "Diviser après « {{sentence}} »",
+      "splitSecondSpeaker": "Second intervenant",
+      "splitAssignSecondTo": "Attribuer la seconde partie à",
+      "splitOtherSpeaker": "Autre…",
+      "splitConfirm": "Diviser",
+      "waitingForSpeakersBeforeSummary": "En attente des noms d’intervenants avant de générer le résumé…",
+      "generateNow": "Générer maintenant",
+      "summaryOutOfSyncBanner": "Noms des intervenants mis à jour",
+      "summaryUpdated": "Résumé mis à jour avec les nouveaux noms des intervenants",
+      "updateSummaryAction": "Mettre à jour le résumé",
+      "regenerateSummaryAction": "Régénérer"
     },
     "overview": {
       "subtitle": {
@@ -5383,8 +5542,8 @@
         "quickLinkPrefix": "Regarde ça :"
       },
       "variablesCount_many": "{{count}} variables",
-      "search": "Rechercher des extraits",
-      "searchPlaceholder": "Rechercher des extraits…"
+      "search": "Rechercher des snippets",
+      "searchPlaceholder": "Rechercher des snippets…"
     },
     "emptyTitle": "Ajoutez des mots à votre dictionnaire",
     "emptyDescription": "Ajoutez les mots que {{agentName}} doit toujours reconnaître : noms, outils, acronymes.",
@@ -5877,7 +6036,32 @@
       "salesforce_update_fieldsName": "Mises à jour de champs Salesforce",
       "salesforce_update_fieldsStatus": "Préparation des mises à jour de champs Salesforce…",
       "salesforce_present_briefingName": "Conclusions de la synthèse",
-      "salesforce_present_briefingStatus": "Sélection des éléments de la synthèse…"
+      "salesforce_present_briefingStatus": "Sélection des éléments de la synthèse…",
+      "list_notesName": "Lister les notes",
+      "list_notesStatus": "Lecture de la liste des notes...",
+      "delete_noteName": "Supprimer la note",
+      "delete_noteStatus": "Suppression de la note...",
+      "list_foldersStatus": "Lecture des dossiers...",
+      "create_folderName": "Créer un dossier",
+      "create_folderStatus": "Création du dossier...",
+      "update_folderName": "Modifier le dossier",
+      "update_folderStatus": "Mise à jour du dossier...",
+      "delete_folderName": "Supprimer le dossier",
+      "delete_folderStatus": "Suppression du dossier...",
+      "list_dictionaryName": "Lister le dictionnaire",
+      "list_dictionaryStatus": "Lecture du dictionnaire...",
+      "list_snippetsName": "Lister les snippets",
+      "list_snippetsStatus": "Lecture des snippets...",
+      "list_skillsName": "Lister les compétences",
+      "list_skillsStatus": "Lecture des compétences…",
+      "inspect_skillName": "Inspecter la compétence",
+      "inspect_skillStatus": "Lecture des fichiers de compétence…",
+      "toggle_skillName": "Activer/désactiver la compétence",
+      "toggle_skillStatus": "Mise à jour de la compétence…",
+      "delete_skillName": "Supprimer la compétence",
+      "delete_skillStatus": "Suppression de la compétence…",
+      "manageFolderName": "Gérer le dossier",
+      "manageFolderStatus": "Mise à jour des dossiers"
     },
     "turn": {
       "reasoning": "Raisonnement",
@@ -5986,6 +6170,51 @@
       "folderCreated": "Le dossier « {{folder}} » a été créé.",
       "failed": "Impossible d'enregistrer la note.",
       "notSaved": "Rien n'a été enregistré."
+    },
+    "confirmation": {
+      "deleteRequiresChat": "La suppression nécessite une confirmation dans une discussion active",
+      "actionRequiresChat": "La confirmation nécessite une discussion active",
+      "deletionCancelled": "Suppression annulée",
+      "actionCancelled": "Action annulée",
+      "untitledNote": "Note sans titre n°{{id}}",
+      "titlesAndMore": "{{titles}} et {{more}} de plus",
+      "deleteNoteSinglePrompt": "Supprimer définitivement « {{title}} » ?",
+      "deleteNoteSingleSharedPrompt": "Supprimer définitivement « {{title}} » (partagée/Teamspace — retire aussi l’accès aux autres) ?",
+      "deleteNoteSingleConfirm": "Supprimer la note",
+      "deleteNotesBatchPrompt_one": "Supprimer définitivement {{count}} note ({{titles}}) ?",
+      "deleteNotesBatchPrompt_other": "Supprimer définitivement {{count}} notes ({{titles}}) ?",
+      "deleteNotesBatchAllSharedPrompt_one": "Supprimer définitivement {{count}} note ({{titles}}) (partagée/Teamspace — retire aussi l’accès aux autres) ?",
+      "deleteNotesBatchAllSharedPrompt_other": "Supprimer définitivement {{count}} notes ({{titles}}) (partagées/Teamspace — retire aussi l’accès aux autres) ?",
+      "deleteNotesBatchSomeSharedPrompt_one": "Supprimer définitivement {{count}} note ({{titles}}) ({{sharedCount}} partagée/Teamspace) ?",
+      "deleteNotesBatchSomeSharedPrompt_other": "Supprimer définitivement {{count}} notes ({{titles}}) ({{sharedCount}} partagées/Teamspace) ?",
+      "deleteNotesBatchConfirm_one": "Supprimer {{count}} note",
+      "deleteNotesBatchConfirm_other": "Supprimer {{count}} notes",
+      "deleteSkillPrompt": "Supprimer définitivement la compétence « {{displayName}} » ({{name}}) et tous ses fichiers ?",
+      "deleteSkillConfirm": "Supprimer « {{displayName}} »",
+      "createFolderTeamspacePrompt": "Créer le dossier « {{folder}} » dans le Teamspace « {{space}} » (visible par les membres de l’équipe) ?",
+      "createFolderConfirm": "Créer le dossier",
+      "folderChangeRename": "renommer en « {{name}} »",
+      "folderChangeNest": "placer sous « {{parent}} »",
+      "folderChangeUnparent": "placer à la racine",
+      "folderChangeMoveSpace": "déplacer vers « {{space}} »",
+      "updateFolderTeamspacePrompt": "Mettre à jour le dossier « {{folder}} » ({{changes}}) ? Les membres du Teamspace verront ce changement.",
+      "updateFolderConfirm": "Mettre à jour le dossier",
+      "folderTargetSimple": "le dossier « {{folder}} »",
+      "folderTargetTeam": "le dossier « {{folder}} » dans le Teamspace « {{space}} »",
+      "folderTargetSubfolders_one": "le dossier « {{folder}} » et {{count}} sous-dossier",
+      "folderTargetSubfolders_other": "le dossier « {{folder}} » et {{count}} sous-dossiers",
+      "folderTargetSubfoldersTeam_one": "le dossier « {{folder}} » et {{count}} sous-dossier dans le Teamspace « {{space}} »",
+      "folderTargetSubfoldersTeam_other": "le dossier « {{folder}} » et {{count}} sous-dossiers dans le Teamspace « {{space}} »",
+      "deleteFolderEmptyPrompt": "Supprimer {{target}} (vide) ?",
+      "deleteFolderAndNotesPrompt_one": "Supprimer {{target}} et SUPPRIMER DÉFINITIVEMENT {{count}} note qu’il contient ?",
+      "deleteFolderAndNotesPrompt_other": "Supprimer {{target}} et SUPPRIMER DÉFINITIVEMENT {{count}} notes qu’il contient ?",
+      "deleteFolderMoveNotesPrompt_one": "Supprimer {{target}} ({{count}} note sera d’abord déplacée vers « {{destination}} ») ?",
+      "deleteFolderMoveNotesPrompt_other": "Supprimer {{target}} ({{count}} notes seront d’abord déplacées vers « {{destination}} ») ?",
+      "deleteFolderUnfileNotesPrompt_one": "Supprimer {{target}} ({{count}} note sera conservée non classée à la racine) ?",
+      "deleteFolderUnfileNotesPrompt_other": "Supprimer {{target}} ({{count}} notes seront conservées non classées à la racine) ?",
+      "deleteFolderConfirm": "Supprimer le dossier",
+      "deleteFolderWithNotesConfirm_one": "Supprimer le dossier et {{count}} note",
+      "deleteFolderWithNotesConfirm_other": "Supprimer le dossier et {{count}} notes"
     }
   },
   "agentWindow": {
@@ -6130,6 +6359,51 @@
         "label": "Cloud",
         "description": "Synchronisez vos appareils avec votre clé API.",
         "proRequired": "Passez à un plan payant pour utiliser la CLI en mode cloud."
+      },
+      "pathStatus": {
+        "found": "Dans PATH",
+        "notFound": "Absent du PATH",
+        "refresh": "Actualiser l'état du CLI et du skill"
+      },
+      "nodeRequirement": "Nécessite Node.js 20 ou ultérieur. Si openwhispr reste introuvable après l'installation, ajoutez votre dossier bin global npm au PATH.",
+      "agentSkill": {
+        "label": "Skill d'agent",
+        "skillToggleLabel": "Choisir le skill à installer",
+        "skills": {
+          "cli": "Skill CLI",
+          "api": "Skill API"
+        },
+        "cliDescription": "Installez le skill CLI OpenWhispr pour que votre agent de code sache lire et gérer vos notes en local ou dans le cloud.",
+        "apiDescription": "Installez le skill API OpenWhispr pour les agents qui appellent directement l'API REST HTTP ou le serveur MCP distant.",
+        "status": {
+          "installed": "Installé",
+          "updateAvailable": "Mise à jour disponible",
+          "notInstalled": "Non installé",
+          "symlink": "Géré par lien symbolique",
+          "invalid": "Chemin non pris en charge"
+        },
+        "install": "Installer",
+        "update": "Mettre à jour",
+        "remove": "Supprimer",
+        "installAria": "Installer le skill pour {{agent}}",
+        "updateAria": "Mettre à jour le skill pour {{agent}}",
+        "removeAria": "Supprimer le skill de {{agent}}",
+        "loadError": "Impossible de vérifier l'état des skills d'agent.",
+        "retry": "Réessayer",
+        "installedToast": "Skill installé pour {{agent}}",
+        "updatedToast": "Skill mis à jour pour {{agent}}",
+        "removedToast": "Skill supprimé de {{agent}}",
+        "overwriteTitle": "Remplacer le skill existant pour {{agent}} ?",
+        "overwriteDescription": "Un fichier SKILL.md différent de la version fournie existe déjà dans {{path}}. Le remplacer ?",
+        "overwriteConfirm": "Remplacer",
+        "errors": {
+          "permission": "Impossible d'écrire dans le dossier de skills de l'agent (permission refusée).",
+          "noSpace": "Impossible d'installer le skill car le disque est plein.",
+          "symlink": "Modification refusée sur un fichier ou dossier de skill en lien symbolique.",
+          "invalidTarget": "Impossible de modifier le skill car cet emplacement n'est pas un fichier.",
+          "unavailable": "Le fichier skill fourni n'est pas disponible dans cette version.",
+          "unknown": "Impossible d'appliquer la modification au skill d'agent. Réessayez."
+        }
       }
     },
     "plan": {

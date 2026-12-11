@@ -1,8 +1,12 @@
 const fs = require("fs");
 const debugLogger = require("./debugLogger");
 const speakerEmbeddings = require("./speakerEmbeddings");
-const { MAX_EMBEDDING_SECONDS } = speakerEmbeddings;
-const { downsample24kTo16k, pcm16ToFloat32 } = require("../utils/audioUtils");
+const { MAX_EMBEDDING_SECONDS, bufferToFloat32 } = speakerEmbeddings;
+const {
+  createDownsample24kTo16kState,
+  downsample24kTo16k,
+  pcm16ToFloat32,
+} = require("../utils/audioUtils");
 const { MAX_SPEAKER_COUNT } = require("../constants/speakerDetection.json");
 const { normalizeSpeakerIndexBase } = require("./speakerIndexBase");
 
@@ -37,15 +41,23 @@ const MIN_SEGMENT_SECONDS = 1.5;
 const MIN_SEGMENT_SAMPLES = Math.round(SAMPLE_RATE * MIN_SEGMENT_SECONDS);
 const LIVE_IDENTIFICATION_MIN_SECONDS = 1.6;
 const LIVE_IDENTIFICATION_MIN_SAMPLES = Math.round(SAMPLE_RATE * LIVE_IDENTIFICATION_MIN_SECONDS);
+const LIVE_IDENTIFICATION_WINDOW_SECONDS = 3.0;
+const LIVE_IDENTIFICATION_WINDOW_SAMPLES = Math.round(
+  SAMPLE_RATE * LIVE_IDENTIFICATION_WINDOW_SECONDS
+);
 const LIVE_IDENTIFICATION_INTERVAL_SECONDS = 1.0;
 const LIVE_IDENTIFICATION_INTERVAL_SAMPLES = Math.round(
   SAMPLE_RATE * LIVE_IDENTIFICATION_INTERVAL_SECONDS
 );
+const LIVE_SPEAKER_CHANGE_CONFIRMATIONS = 2;
+// A sliding window flips to the new voice once that voice fills a little over half of it, so
+// the change sits about this share of a window before the first window that disagreed.
+const SPEAKER_CHANGE_WINDOW_SHARE = 0.65;
 const MAX_EMBEDDING_SAMPLES = SAMPLE_RATE * MAX_EMBEDDING_SECONDS;
 const SPEECH_CHUNKS_MAX_SAMPLES = MAX_EMBEDDING_SAMPLES * 4;
-const SPEECH_THRESHOLD = 0.15;
-const SILENCE_THRESHOLD = 0.08;
-const SILENCE_WINDOWS_TO_END = 24;
+const SPEECH_THRESHOLD = 0.25;
+const SILENCE_THRESHOLD = 0.15;
+const SILENCE_WINDOWS_TO_END = 12;
 // Minimum cosine to treat a live segment as an existing speaker (a voice already
 // heard in this meeting, or a stored profile). Calibrated for the zh-en "advanced"
 // CAM++ with Kaldi fbank: on real meetings, 0.60 kept wrong profile matches near
@@ -53,6 +65,9 @@ const SILENCE_WINDOWS_TO_END = 24;
 // was tuned to the previous model, whose embeddings sat in such a narrow cone that
 // most different speakers still cleared it.
 const MATCH_THRESHOLD = 0.6;
+// Stricter bar for ad-hoc calls without calendar attendee filtering (larger search pool).
+const AD_HOC_PROFILE_MATCH_THRESHOLD = 0.68;
+const AD_HOC_PROFILE_MATCH_MARGIN = 0.06;
 // Merging two in-meeting voices has no runner-up margin to lean on, so it needs a
 // stricter bar: at 0.70 fewer than 1% of voices had a different speaker that close.
 const RECLUSTER_THRESHOLD = 0.7;
@@ -153,12 +168,30 @@ function cloneFloat32Array(value) {
   return new Float32Array(value);
 }
 
-function addToRunningMean(mean, count, embedding) {
-  const next = new Float32Array(embedding.length);
-  for (let i = 0; i < embedding.length; i += 1) {
-    next[i] = (mean[i] * count + embedding[i]) / (count + 1);
+function l2NormalizeEmbedding(value) {
+  const out = new Float32Array(value.length);
+  let sumSq = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    sumSq += value[i] * value[i];
   }
-  return next;
+  const norm = Math.sqrt(sumSq);
+  if (norm > 0 && Number.isFinite(norm)) {
+    for (let i = 0; i < value.length; i += 1) {
+      out[i] = value[i] / norm;
+    }
+    return out;
+  }
+  out.set(value);
+  return out;
+}
+
+function addToRunningMean(mean, count, embedding) {
+  const normalized = l2NormalizeEmbedding(embedding);
+  const next = new Float32Array(normalized.length);
+  for (let i = 0; i < normalized.length; i += 1) {
+    next[i] = (mean[i] * count + normalized[i]) / (count + 1);
+  }
+  return l2NormalizeEmbedding(next);
 }
 
 function normalizeVadShape(shape) {
@@ -176,7 +209,7 @@ function normalizeVadStateName(name) {
 }
 
 function getBufferFloat32View(buffer) {
-  return new Float32Array(buffer.buffer, buffer.byteOffset, buffer.byteLength / 4);
+  return bufferToFloat32(buffer);
 }
 
 class LiveSpeakerIdentifier {
@@ -187,6 +220,7 @@ class LiveSpeakerIdentifier {
     this.onSpeakerIdentified = null;
     this.getSpeakerProfiles = null;
     this.pcmRemainder = Buffer.alloc(0);
+    this.resampleState = createDownsample24kTo16kState();
     this.audioRemainder = new Float32Array(0);
     this.vadStateInputs = [];
     this.vadStateOutputs = [];
@@ -205,6 +239,11 @@ class LiveSpeakerIdentifier {
     this.nextLiveIndex = 0;
     this.currentSegmentSpeakerId = null;
     this.currentSegmentForced = false;
+    this.divergentLiveWindows = 0;
+    this.firstDivergentSample = 0;
+    this.divergentSpeakerId = null;
+    this.divergentEmbedding = null;
+    this.lastSplitSample = 0;
     this.lastLiveIdentificationSample = 0;
     this._diarizationManager = null;
     this.maxSpeakers = MAX_SPEAKER_COUNT;
@@ -363,7 +402,7 @@ class LiveSpeakerIdentifier {
           merged[k] = (keepEmb[k] * keepCount + removeEmb[k] * removeCount) / totalCount;
         }
 
-        this.transientEmbeddings.set(keepId, merged);
+        this.transientEmbeddings.set(keepId, l2NormalizeEmbedding(merged));
         this.transientCounts.set(keepId, totalCount);
         this.transientEmbeddings.delete(removeId);
         this.transientCounts.delete(removeId);
@@ -385,6 +424,9 @@ class LiveSpeakerIdentifier {
 
         if (this.currentSegmentSpeakerId === removeId) {
           this.currentSegmentSpeakerId = keepId;
+        }
+        if (this.divergentSpeakerId === removeId) {
+          this.divergentSpeakerId = keepId;
         }
 
         removed.add(removeId);
@@ -464,6 +506,11 @@ class LiveSpeakerIdentifier {
       this.speechChunks = [];
       this.currentSegmentSpeakerId = null;
       this.currentSegmentForced = false;
+      this.divergentLiveWindows = 0;
+      this.firstDivergentSample = 0;
+      this.divergentSpeakerId = null;
+      this.divergentEmbedding = null;
+      this.lastSplitSample = 0;
       this._resetVadRuntimeState();
       if (!next) {
         // Padding on the last enabled turn must not take the first disabled line.
@@ -532,6 +579,7 @@ class LiveSpeakerIdentifier {
     this.enabledFromSample = 0;
     this.queue = Promise.resolve();
     this.pcmRemainder = Buffer.alloc(0);
+    this.resampleState = createDownsample24kTo16kState();
     this.audioRemainder = new Float32Array(0);
     this.speechChunks = [];
     this.speechActive = false;
@@ -548,6 +596,11 @@ class LiveSpeakerIdentifier {
     this.nextLiveIndex = 0;
     this.currentSegmentSpeakerId = null;
     this.currentSegmentForced = false;
+    this.divergentLiveWindows = 0;
+    this.firstDivergentSample = 0;
+    this.divergentSpeakerId = null;
+    this.divergentEmbedding = null;
+    this.lastSplitSample = 0;
     this.lastLiveIdentificationSample = 0;
     this._resetVadRuntimeState();
   }
@@ -580,7 +633,7 @@ class LiveSpeakerIdentifier {
     this.pcmRemainder = Buffer.from(pending.subarray(usableBytes));
     if (!usableBytes) return;
 
-    const downsampled = downsample24kTo16k(pending.subarray(0, usableBytes));
+    const downsampled = downsample24kTo16k(pending.subarray(0, usableBytes), this.resampleState);
     if (!downsampled.length) return;
 
     this.audioRemainder = appendFloat32(this.audioRemainder, pcm16ToFloat32(downsampled));
@@ -629,6 +682,11 @@ class LiveSpeakerIdentifier {
     this.silenceWindows = 0;
     this.currentSegmentSpeakerId = null;
     this.currentSegmentForced = false;
+    this.divergentLiveWindows = 0;
+    this.firstDivergentSample = 0;
+    this.divergentSpeakerId = null;
+    this.divergentEmbedding = null;
+    this.lastSplitSample = 0;
     this.lastLiveIdentificationSample = 0;
   }
 
@@ -717,8 +775,8 @@ class LiveSpeakerIdentifier {
 
     const allSamples = concatFloat32Arrays(this.speechChunks);
     const currentSamples =
-      allSamples.length > MAX_EMBEDDING_SAMPLES
-        ? allSamples.subarray(allSamples.length - MAX_EMBEDDING_SAMPLES)
+      allSamples.length > LIVE_IDENTIFICATION_WINDOW_SAMPLES
+        ? allSamples.subarray(allSamples.length - LIVE_IDENTIFICATION_WINDOW_SAMPLES)
         : allSamples;
 
     const embedding = await speakerEmbeddings.extractEmbeddingFromSamples(currentSamples);
@@ -730,6 +788,41 @@ class LiveSpeakerIdentifier {
     // A voice held as a candidate gets no live label, but its windows still
     // count toward the throttle, or every VAD window re-extracts an embedding.
     this.lastLiveIdentificationSample = this.segmentEndSample;
+
+    const speakerChanged =
+      this.currentSegmentSpeakerId !== null && resolved?.speakerId !== this.currentSegmentSpeakerId;
+
+    if (speakerChanged && allSamples.length > LIVE_IDENTIFICATION_WINDOW_SAMPLES) {
+      const divergentSpeakerId = resolved?.speakerId ?? null;
+      const sameDivergentSpeaker =
+        this.divergentLiveWindows > 0 &&
+        divergentSpeakerId === this.divergentSpeakerId &&
+        (divergentSpeakerId !== null ||
+          (this.divergentEmbedding !== null &&
+            speakerEmbeddings.cosineSimilarity(embedding, this.divergentEmbedding) >=
+              AUTO_MATCH_THRESHOLD));
+      // The confirming windows must agree on who took over, or one noisy window after
+      // another would split a single speaker's turn.
+      if (!sameDivergentSpeaker) {
+        this.divergentLiveWindows = 1;
+        this.divergentSpeakerId = divergentSpeakerId;
+        this.divergentEmbedding = divergentSpeakerId === null ? embedding : null;
+        this.firstDivergentSample =
+          this.segmentEndSample -
+          Math.round(LIVE_IDENTIFICATION_WINDOW_SAMPLES * SPEAKER_CHANGE_WINDOW_SHARE);
+      } else {
+        this.divergentLiveWindows += 1;
+      }
+      if (this.divergentLiveWindows < LIVE_SPEAKER_CHANGE_CONFIRMATIONS) {
+        return;
+      }
+      await this._splitActiveSpeechSegment(allSamples);
+    } else {
+      this.divergentLiveWindows = 0;
+      this.firstDivergentSample = 0;
+      this.divergentSpeakerId = null;
+      this.divergentEmbedding = null;
+    }
     if (!resolved?.speakerId) {
       return;
     }
@@ -743,11 +836,47 @@ class LiveSpeakerIdentifier {
       displayName: resolved.displayName || null,
       startTime: Math.max(
         this.enabledFromSample / SAMPLE_RATE,
+        this.lastSplitSample / SAMPLE_RATE,
         this.segmentStartSample / SAMPLE_RATE - LIVE_WINDOW_PADDING_SECONDS
       ),
       endTime: this.segmentEndSample / SAMPLE_RATE + LIVE_WINDOW_PADDING_SECONDS,
       ...this._segmentSpeechRange(),
     });
+  }
+
+  async _splitActiveSpeechSegment(allSamples) {
+    // The buffer keeps only the latest audio of a long segment, so its first sample is not
+    // the segment's start.
+    const bufferStartSample = this.segmentEndSample - allSamples.length;
+    const prefixLength = Math.max(
+      0,
+      Math.min(allSamples.length, this.firstDivergentSample - bufferStartSample)
+    );
+    const splitSample = bufferStartSample + prefixLength;
+    const savedEndSample = this.segmentEndSample;
+    const tailSamples = cloneFloat32Array(allSamples.subarray(prefixLength));
+
+    if (prefixLength >= MIN_SEGMENT_SAMPLES) {
+      this.speechChunks = [allSamples.subarray(0, prefixLength)];
+      this.segmentEndSample = splitSample;
+      await this._finalizeSpeechSegment();
+    }
+
+    // Even when the prefix is too short to finalize on its own (or embedding returns null),
+    // advance the segment start past the previous speaker's audio so the new speaker never
+    // steals earlier rows or absorbs the old speaker's voice into its centroid.
+    this.currentSegmentSpeakerId = null;
+    this.currentSegmentForced = false;
+    this.divergentLiveWindows = 0;
+    this.firstDivergentSample = 0;
+    this.divergentSpeakerId = null;
+    this.divergentEmbedding = null;
+    this.speechActive = true;
+    this.lastSplitSample = splitSample;
+    this.segmentStartSample = splitSample;
+    this.segmentEndSample = savedEndSample;
+    this.speechChunks = [tailSamples];
+    this.lastLiveIdentificationSample = savedEndSample;
   }
 
   // The window an identification covers is padded on both sides, so it reaches
@@ -779,6 +908,7 @@ class LiveSpeakerIdentifier {
 
     const startTime = Math.max(
       this.enabledFromSample / SAMPLE_RATE,
+      this.lastSplitSample / SAMPLE_RATE,
       this.segmentStartSample / SAMPLE_RATE - LIVE_WINDOW_PADDING_SECONDS
     );
     const endTime = this.segmentEndSample / SAMPLE_RATE + LIVE_WINDOW_PADDING_SECONDS;
@@ -805,12 +935,18 @@ class LiveSpeakerIdentifier {
         speakerId,
         displayName,
         ...window,
+        finalized: true,
         ...(rejudged && { rejudged: true }),
       });
     }
 
     this.currentSegmentSpeakerId = null;
     this.currentSegmentForced = false;
+    this.divergentLiveWindows = 0;
+    this.firstDivergentSample = 0;
+    this.divergentSpeakerId = null;
+    this.divergentEmbedding = null;
+    this.lastSplitSample = 0;
     this.lastLiveIdentificationSample = 0;
   }
 
@@ -864,7 +1000,7 @@ class LiveSpeakerIdentifier {
             ? new Float32Array(profile.embedding)
             : getBufferFloat32View(profile.embedding);
 
-      if (!profileEmbedding.length) continue;
+      if (!profileEmbedding?.length) continue;
 
       const similarity = speakerEmbeddings.cosineSimilarity(embedding, profileEmbedding);
       if (similarity > bestSimilarity) {
@@ -876,8 +1012,10 @@ class LiveSpeakerIdentifier {
       }
     }
 
-    return bestSimilarity >= MATCH_THRESHOLD &&
-      bestSimilarity - secondBestSimilarity >= MATCH_MARGIN
+    if (!bestProfile) return null;
+    const threshold = bestProfile.strictMatch ? AD_HOC_PROFILE_MATCH_THRESHOLD : MATCH_THRESHOLD;
+    const margin = bestProfile.strictMatch ? AD_HOC_PROFILE_MATCH_MARGIN : MATCH_MARGIN;
+    return bestSimilarity >= threshold && bestSimilarity - secondBestSimilarity >= margin
       ? bestProfile
       : null;
   }
@@ -908,15 +1046,31 @@ class LiveSpeakerIdentifier {
   _matchOrCreateSpeaker(embedding, options) {
     const { updateCentroid = false, segment = null } = options;
 
-    // Reconsider a tentative live match on the whole segment. The legacy
-    // threshold still takes precedence; a weaker match must first give an
-    // enrolled attendee's voice a chance.
-    const stickySpeaker =
-      !segment || !this.gated || this.currentSegmentForced ? this.currentSegmentSpeakerId : null;
-    let speakerId = stickySpeaker || this._findTransientMatch(embedding);
-    let forced = Boolean(stickySpeaker && this.currentSegmentForced);
+    // Live windows and finished segments both evaluate the current embedding so
+    // back-to-back speakers without a long VAD pause can switch mid-stream.
+    // Only an ungated live turn whose active speaker still clears AUTO_MATCH_THRESHOLD
+    // stays sticky against minor intra-turn drift.
+    let speakerId = this._findTransientMatch(embedding);
+    let forced = false;
+    let stickyMatch = false;
+    if (
+      !speakerId &&
+      !segment &&
+      !this.gated &&
+      this.currentSegmentSpeakerId &&
+      !this.currentSegmentForced
+    ) {
+      const activeCentroid = this.transientEmbeddings.get(this.currentSegmentSpeakerId);
+      if (
+        activeCentroid &&
+        speakerEmbeddings.cosineSimilarity(embedding, activeCentroid) >= AUTO_MATCH_THRESHOLD
+      ) {
+        speakerId = this.currentSegmentSpeakerId;
+        stickyMatch = true;
+      }
+    }
     const weakMatch =
-      !stickySpeaker &&
+      !stickyMatch &&
       speakerId &&
       this.gated &&
       speakerEmbeddings.cosineSimilarity(embedding, this.transientEmbeddings.get(speakerId)) <
@@ -1032,7 +1186,12 @@ class LiveSpeakerIdentifier {
       candidate.count += 1;
     } else {
       if (this._candidates.length >= MAX_CANDIDATES) this._dropWeakestCandidate();
-      candidate = { centroid: cloneFloat32Array(embedding), count: 1, seconds: 0, windows: [] };
+      candidate = {
+        centroid: l2NormalizeEmbedding(embedding),
+        count: 1,
+        seconds: 0,
+        windows: [],
+      };
       this._candidates.push(candidate);
     }
     candidate.seconds += segment.seconds;
@@ -1169,7 +1328,7 @@ class LiveSpeakerIdentifier {
   _assignSpeakerId(embedding, count = 1) {
     const speakerId = `speaker_${this.nextLiveIndex}`;
     this.nextLiveIndex += 1;
-    this.transientEmbeddings.set(speakerId, cloneFloat32Array(embedding));
+    this.transientEmbeddings.set(speakerId, l2NormalizeEmbedding(embedding));
     this.transientCounts.set(speakerId, count);
     return speakerId;
   }

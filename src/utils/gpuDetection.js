@@ -2,6 +2,7 @@ const { execFile } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const debugLogger = require("../helpers/debugLogger");
+const { windowsPowerShellEnv } = require("../helpers/windowsPowerShell");
 const { readActiveGpu } = require("./vulkanDetection");
 
 // The shipped CUDA whisper build (release 0.0.9 and later) carries kernels for Pascal
@@ -155,7 +156,7 @@ function queryWmiVideoControllers(execFileImpl) {
         "-Command",
         "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name",
       ],
-      { timeout: 15000, windowsHide: true },
+      { timeout: 15000, windowsHide: true, env: windowsPowerShellEnv() },
       (error, stdout) => resolve({ error, stdout: stdout || "" })
     );
   });

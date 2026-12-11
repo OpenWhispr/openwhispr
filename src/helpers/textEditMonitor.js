@@ -366,7 +366,7 @@ class TextEditMonitor extends EventEmitter {
   }
 
   /**
-   * macOS: the target app's largest on-screen window rect, used to decide which
+   * macOS: the target app's frontmost on-screen window rect, used to decide which
    * display the user is working on. Resolves to null when the app has no
    * ordinary window (or off macOS), leaving the caller to fall back to the
    * cursor. Cached over the same press-time burst as captureTargetPid, so the

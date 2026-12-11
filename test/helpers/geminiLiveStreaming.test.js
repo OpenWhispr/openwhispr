@@ -5,12 +5,19 @@ const { WebSocketServer } = require("ws");
 const {
   GeminiLiveStreaming,
   buildGeminiLiveUrl,
+  closeFrameError,
   isAllowedGeminiGatewayUrl,
+  resolveGeminiLiveModel,
   GEMINI_GATEWAY_PROTOCOL,
+  MAX_MEETING_COMPLETED_SEGMENTS,
   MAX_WARM_SOCKET_AGE_MS,
   SESSION_ROTATE_AGE_MS,
   SESSION_FORCE_ROTATE_AGE_MS,
+  GATEWAY_MEETING_PREEMPT_MS,
 } = require("../../src/helpers/geminiLiveStreaming");
+const { computePcm16Rms } = require("../../src/utils/audioUtils");
+const { PcmResampler } = require("../../src/helpers/pcmResampler");
+const { sendMeetingStreamingAudio } = require("../../src/helpers/meetingStreamingProviders");
 
 const FRAME = Buffer.alloc(1600); // one 50ms worklet frame at 16kHz s16le (silence)
 const LOUD_FRAME = Buffer.alloc(1600, 0x20); // same frame at speech level (~0.25 RMS)
@@ -225,6 +232,44 @@ test("setup: a non-Gemini model id never reaches the wire", async () => {
     streaming.buildSetupMessage({ model: "gemini-3.5-transcribe-live" }).setup.model,
     "models/gemini-3.5-transcribe-live"
   );
+  assert.equal(
+    streaming.buildSetupMessage({ mode: "openwhispr", model: "gemini-transcribe-live-1" }).setup
+      .model,
+    "models/gemini-transcribe-live-1"
+  );
+  // Direct ephemeral-token fallback: server-returned resolvedModel overrides stale client model.
+  assert.equal(
+    streaming.buildSetupMessage({
+      mode: "openwhispr",
+      model: "gemini-3.5-transcribe-live",
+      resolvedModel: "gemini-transcribe-live-1",
+    }).setup.model,
+    "models/gemini-transcribe-live-1"
+  );
+  // Batch Gemini IDs and non-Gemini gateway backend IDs never leak into Live setup.model.
+  for (const invalidLiveId of [
+    "gemini-3.5-transcribe",
+    "gemini-transcribe-1",
+    "MAI-Transcribe-2-Streaming",
+  ]) {
+    assert.equal(
+      resolveGeminiLiveModel({ mode: "openwhispr", resolvedModel: invalidLiveId }),
+      "gemini-3.5-transcribe-live"
+    );
+  }
+});
+
+test("managed direct ephemeral token connect sends server-returned gemini-transcribe-live-1 in setup", async () => {
+  await withServer(async ({ streaming, received }) => {
+    await streaming.connect({
+      token: "auth_tokens/ephemeral-live1",
+      mode: "openwhispr",
+      model: "gemini-3.5-transcribe-live",
+      resolvedModel: "gemini-transcribe-live-1",
+    });
+    assert.equal(received[0].setup.model, "models/gemini-transcribe-live-1");
+    assert.equal(streaming.currentModel, "gemini-transcribe-live-1");
+  });
 });
 
 test("audio: cold-start buffering is bounded at three seconds of PCM", async () => {
@@ -1234,4 +1279,708 @@ test("in-flight rotation awaits token refresh on stop, preserves buffered audio,
     streaming.cleanup();
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+function makeSinePcm16(sampleRate, freqHz, durationMs, amplitude = 16000) {
+  const sampleCount = Math.round((sampleRate * durationMs) / 1000);
+  const samples = new Int16Array(sampleCount);
+  for (let i = 0; i < sampleCount; i++) {
+    samples[i] = Math.round(amplitude * Math.sin((2 * Math.PI * freqHz * i) / sampleRate));
+  }
+  return Buffer.from(samples.buffer);
+}
+
+test("PcmResampler 24k->16k passes speech frequencies and attenuates aliasing frequencies", () => {
+  const resampleAll = (pcm24k, chunkBytes = pcm24k.length) => {
+    const resampler = new PcmResampler({ inputRate: 24000, outputRate: 16000 });
+    const chunks = [];
+    for (let offset = 0; offset < pcm24k.length; offset += chunkBytes) {
+      chunks.push(resampler.process(pcm24k.subarray(offset, offset + chunkBytes)));
+    }
+    chunks.push(resampler.flush());
+    return Buffer.concat(chunks);
+  };
+
+  const speech24k = makeSinePcm16(24000, 1000, 100);
+  const speech16k = resampleAll(speech24k, 1600);
+  assert.equal(speech16k.length, (speech24k.length / 2) * (16000 / 24000) * 2);
+  const speechGain =
+    computePcm16Rms(speech16k.subarray(64, speech16k.length - 64)) / computePcm16Rms(speech24k);
+  assert.ok(
+    speechGain > 0.95 && speechGain < 1.05,
+    `expected ~1.0 gain at 1kHz, got ${speechGain}`
+  );
+
+  // 10 kHz sits above 16 kHz's 8 kHz Nyquist and must be attenuated instead of folding to 6 kHz.
+  const alias24k = makeSinePcm16(24000, 10000, 100);
+  const alias16k = resampleAll(alias24k);
+  const aliasGain =
+    computePcm16Rms(alias16k.subarray(64, alias16k.length - 64)) / computePcm16Rms(alias24k);
+  assert.ok(aliasGain < 0.02, `expected strong attenuation at 10kHz, got gain=${aliasGain}`);
+});
+
+test("meeting mode: downsamples 24k->16k, flushes tail on stop without double-emitting, strips restated suffixes, and keeps gateway open past 8.5 min", async () => {
+  let clock = 10_000_000;
+  const server = new WebSocketServer({
+    host: "127.0.0.1",
+    port: 0,
+    handleProtocols: (protocols) =>
+      protocols.has(GEMINI_GATEWAY_PROTOCOL) ? GEMINI_GATEWAY_PROTOCOL : false,
+  });
+  await new Promise((resolve) => server.once("listening", resolve));
+  let connections = 0;
+  const received = [];
+  server.on("connection", (socket) => {
+    connections++;
+    socket.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      received.push(msg);
+      if (msg.setup) {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      if (msg.realtimeInput?.audio && received.filter((m) => m.realtimeInput?.audio).length === 1) {
+        socket.send(
+          JSON.stringify({
+            serverContent: {
+              inputTranscription: { text: "First turn.", speechStartOffsetMs: 1250 },
+            },
+          })
+        );
+        socket.send(
+          JSON.stringify({
+            serverContent: {
+              inputTranscription: { text: "Second turn.", speechStartOffsetMs: 4500 },
+            },
+          })
+        );
+        socket.send(
+          JSON.stringify({
+            serverContent: {
+              inputTranscription: {
+                text: "Third line one.\nThird line two.",
+                speechStartOffsetMs: 7000,
+              },
+            },
+          })
+        );
+        // Full-session restatement on turn 4 AND post-rotation suffix restatement both strip cleanly.
+        socket.send(
+          JSON.stringify({
+            serverContent: {
+              interimInputTranscription: {
+                text: "First turn.Second turn.Third line one.\nThird line two.Fourth partial",
+              },
+            },
+          })
+        );
+        socket.send(
+          JSON.stringify({
+            serverContent: {
+              interimInputTranscription: {
+                text: "Third line one.\nThird line two.Rotated partial",
+              },
+            },
+          })
+        );
+        socket.send(
+          JSON.stringify({
+            serverContent: {
+              inputTranscription: { text: "Fourth turn.", speechStartOffsetMs: 9100 },
+            },
+          })
+        );
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+      }
+      if (msg.realtimeInput?.audioStreamEnd) {
+        socket.send(
+          JSON.stringify({
+            serverContent: {
+              inputTranscription: { text: "Final flushed words.", speechStartOffsetMs: 12_000 },
+            },
+          })
+        );
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+      }
+    });
+  });
+
+  const gatewayUrl = `ws://127.0.0.1:${server.address().port}/v1/gemini/live`;
+  const streaming = new GeminiLiveStreaming({ now: () => clock });
+  const finals = [];
+  const partials = [];
+  let expiredCalls = 0;
+  streaming.onFinalTranscript = (text, ts) => finals.push({ text, ts });
+  streaming.onPartialTranscript = (text) => partials.push(text);
+  streaming.onSessionExpired = () => expiredCalls++;
+
+  try {
+    await streaming.connect({
+      mode: "openwhispr",
+      token: "gw_meeting_session_token_123456",
+      gatewayUrl,
+      meetingMode: true,
+      inputSampleRate: 24000,
+      streamLabel: "mic",
+      keyterms: ["OpenWhispr", "Priya Nair"],
+      omitLanguage: true,
+    });
+
+    assert.deepEqual(received[0].setup.inputAudioTranscription, {
+      mode: "VERBATIM",
+      customVocabulary: ["OpenWhispr", "Priya Nair"],
+    });
+
+    // Even a tiny sub-lookahead first chunk (< 32 samples) anchors sessionStartedAt and increments caller audioBytesSent.
+    const tinyFirst = Buffer.alloc(20, 1);
+    assert.equal(sendMeetingStreamingAudio(streaming, tinyFirst, 500_000), true);
+    assert.equal(streaming.sessionStartedAt, 500_000);
+    assert.equal(streaming.audioBytesSent, 20);
+
+    const pcm24k = makeSinePcm16(24000, 1000, 50); // 2400 bytes at 24 kHz
+    assert.equal(sendMeetingStreamingAudio(streaming, pcm24k, 500_020), true);
+    assert.equal(
+      streaming.sessionStartedAt,
+      500_000,
+      "second chunk must not overwrite sessionStartedAt"
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    assert.deepEqual(finals, [
+      { text: "First turn.", ts: 501_250 },
+      { text: "Second turn.", ts: 504_500 },
+      { text: "Third line one.\nThird line two.", ts: 507_000 },
+      { text: "Fourth turn.", ts: 509_100 },
+    ]);
+    assert.deepEqual(partials, ["Fourth partial", "Rotated partial"]);
+
+    // Gateway session disables client-side rotation and 8.5-min proactive expiry,
+    // then proactively requests Cloud Run socket renewal at 55 minutes (before 60-min LB cap).
+    clock += SESSION_ROTATE_AGE_MS + 60_000;
+    const tailSpeech = makeSinePcm16(24000, 900, 50, 12000);
+    assert.equal(sendMeetingStreamingAudio(streaming, tailSpeech, 500_000 + 600_000), true);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(connections, 1, "gateway session must not self-rotate client-side");
+    assert.equal(expiredCalls, 0, "gateway session must not fire onSessionExpired at 8.5 min");
+
+    clock += GATEWAY_MEETING_PREEMPT_MS;
+    const preEmptSilence = Buffer.alloc(0);
+    assert.equal(sendMeetingStreamingAudio(streaming, preEmptSilence, 500_000 + 3_400_000), true);
+    assert.equal(expiredCalls, 0, "zero-byte flush alone does not fire pre-empt");
+    const tinyCheck = Buffer.alloc(2, 0);
+    assert.equal(sendMeetingStreamingAudio(streaming, tinyCheck, 500_000 + 3_400_050), true);
+    assert.equal(expiredCalls, 1, "gateway session fires proactive onSessionExpired at 55 min");
+
+    // Stop flushes PcmResampler lookahead so total wire samples equal exact 2/3 of 24 kHz input,
+    // awaits the final turn, and never double-emits the final segment.
+    await streaming.disconnect({ commit: true });
+    const totalInputSamples =
+      (tinyFirst.length + pcm24k.length + tailSpeech.length + tinyCheck.length) / 2;
+    const totalWireBytes = audioFrames(received).reduce(
+      (sum, f) => sum + Buffer.from(f.realtimeInput.audio.data, "base64").length,
+      0
+    );
+    assert.equal(totalWireBytes, Math.ceil((totalInputSamples * 2) / 3) * 2);
+    assert.equal(finals.length, 5);
+    assert.deepEqual(finals[4], { text: "Final flushed words.", ts: 512_000 });
+
+    // Memory bound check: completedSegments never grows past MAX_MEETING_COMPLETED_SEGMENTS.
+    const capCheck = new GeminiLiveStreaming();
+    capCheck.meetingMode = true;
+    for (let i = 0; i < MAX_MEETING_COMPLETED_SEGMENTS + 15; i++) {
+      capCheck.handleMessage(
+        Buffer.from(JSON.stringify({ serverContent: { inputTranscription: { text: `Seg ${i}` } } }))
+      );
+    }
+    assert.equal(capCheck.completedSegments.length, MAX_MEETING_COMPLETED_SEGMENTS);
+  } finally {
+    streaming.cleanup();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("meeting mode direct BYOK: speech-onset timestamps on quiet system audio, proactive expiry, and 24k takeUnsentAudio replay without double-resampling", async () => {
+  let clock = 2_000_000;
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await new Promise((resolve) => server.once("listening", resolve));
+  let connections = 0;
+  const wireFrames = [];
+  server.on("connection", (socket) => {
+    connections++;
+    let audioCount = 0;
+    socket.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.setup) {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      if (msg.realtimeInput?.audio) {
+        wireFrames.push(Buffer.from(msg.realtimeInput.audio.data, "base64"));
+        audioCount++;
+        if (audioCount === 1) {
+          setTimeout(() => {
+            socket.send(
+              JSON.stringify({
+                serverContent: { inputTranscription: { text: "Direct spoken turn." } },
+              })
+            );
+            socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+          }, 20);
+        }
+      }
+    });
+  });
+
+  const aborted = new GeminiLiveStreaming({ now: () => clock });
+  aborted.beginConnecting({ inputSampleRate: 24000 });
+  const chunk24k = makeSinePcm16(24000, 600, 100, 200); // 4800 bytes at 24 kHz, quiet system speech (~0.004 RMS)
+  for (let i = 0; i < 35; i++) aborted.sendAudio(chunk24k, { capturedAt: 1000 + i * 100 });
+  assert.equal(aborted.coldStartBufferSize, 3 * 24000 * 2);
+  const unsent = aborted.takeUnsentAudio();
+  assert.equal(unsent.length, 30);
+  assert.equal(
+    unsent[0].buffer.length,
+    4800,
+    "cold-start buffer stores raw 24 kHz pre-resampled PCM"
+  );
+  assert.equal(unsent[0].capturedAt, 1000);
+  assert.deepEqual(aborted.takeUnsentAudio(), []);
+
+  const streaming = new GeminiLiveStreaming({ now: () => clock });
+  streaming.buildWebSocketUrl = ({ token }) =>
+    `ws://127.0.0.1:${server.address().port}/?key=${token}`;
+  const finals = [];
+  const expired = [];
+  streaming.onFinalTranscript = (text, ts) => finals.push({ text, ts });
+  streaming.onSessionExpired = (info) => expired.push(info);
+
+  try {
+    await streaming.connect({
+      mode: "byok",
+      token: "AI-BYOK-KEY",
+      meetingMode: true,
+      streamLabel: "system",
+      inputSampleRate: 24000,
+    });
+
+    // Replay the first unsent 24 kHz chunk into the replacement session: must resample 24k->16k ONCE (3200 bytes total after flush),
+    // and quiet system-loopback audio (~0.004 RMS < 0.012 mic threshold) still stamps _turnSpeechStartAt!
+    assert.equal(
+      sendMeetingStreamingAudio(streaming, unsent[0].buffer, unsent[0].capturedAt),
+      true
+    );
+    clock = 2_005_000;
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    assert.deepEqual(finals, [{ text: "Direct spoken turn.", ts: 1000 }]);
+
+    clock = 2_000_000 + SESSION_ROTATE_AGE_MS + 1000;
+    assert.equal(sendMeetingStreamingAudio(streaming, Buffer.alloc(2400), clock), true);
+    assert.equal(sendMeetingStreamingAudio(streaming, Buffer.alloc(2400), clock + 50), true);
+    assert.deepEqual(expired, [{ proactive: true }]);
+    assert.equal(connections, 1, "direct BYOK meeting must delegate reconnect to ipcHandlers");
+
+    await streaming.disconnect({ commit: true });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const totalWireBytes = wireFrames.reduce((sum, b) => sum + b.length, 0);
+    // 4800 + 2400 + 2400 = 9600 bytes at 24 kHz -> exact 6400 bytes at 16 kHz (never 4266 double-resampled bytes).
+    assert.equal(totalWireBytes, 6400);
+  } finally {
+    streaming.cleanup();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("GeminiLiveStreaming anchors gateway speech offsets to captureClock.firstSampleAt rather than stale sessionStartedAt", () => {
+  const streaming = new GeminiLiveStreaming({ now: () => 500_000 });
+  const finals = [];
+  streaming.meetingMode = true;
+  streaming.inputSampleRate = 16000;
+  streaming.onFinalTranscript = (text, startTs, endTs) => finals.push({ text, startTs, endTs });
+  streaming.sessionStartedAt = 100_000; // earlier than captureClock.firstSampleAt
+  streaming.captureClock = {
+    firstSampleAt: 105_000,
+    elapsedMs: (offsetMs) => offsetMs,
+  };
+  streaming.audioBytesSent = 16000 * 2 * 5; // 5000ms sent
+
+  streaming.handleMessage(
+    JSON.stringify({
+      serverContent: {
+        inputTranscription: {
+          text: "Anchored turn.",
+          speechStartOffsetMs: 1000,
+          speechEndOffsetMs: 2500,
+        },
+      },
+    })
+  );
+
+  assert.deepEqual(finals, [{ text: "Anchored turn.", startTs: 106_000, endTs: 107_500 }]);
+});
+
+test("C3: disconnect cancels in-flight connect pendingReject before cleanup on commit true/false", async () => {
+  for (const commit of [true, false]) {
+    const streaming = new GeminiLiveStreaming();
+    let closed = false;
+    streaming.ws = {
+      readyState: 0, // CONNECTING
+      close() {
+        closed = true;
+      },
+    };
+    streaming.isConnecting = true;
+    const pending = new Promise((resolve, reject) => {
+      streaming.pendingResolve = resolve;
+      streaming.pendingReject = reject;
+    });
+
+    await streaming.disconnect({ commit });
+    await assert.rejects(pending, /Realtime connection cancelled/);
+    assert.equal(closed, true);
+    assert.equal(streaming.pendingReject, null);
+  }
+
+  // Fast-path commit:false while a disconnect is already in flight also rejects pending connect.
+  const streaming = new GeminiLiveStreaming();
+  let releaseFinalize;
+  streaming.ws = { readyState: 1, close() {} };
+  streaming.finalizeAndWait = () =>
+    new Promise((resolve) => {
+      releaseFinalize = resolve;
+    });
+  const firstDisconnect = streaming.disconnect({ commit: true });
+  const pending = new Promise((resolve, reject) => {
+    streaming.pendingResolve = resolve;
+    streaming.pendingReject = reject;
+  });
+  streaming.disconnect({ commit: false });
+  await assert.rejects(pending, /Realtime connection cancelled/);
+  releaseFinalize();
+  await firstDisconnect;
+});
+
+test("H1: closeFrameError tags transient close frames with networkCode", () => {
+  const transient1011 = closeFrameError(1011, "Upstream unavailable", { isGateway: true });
+  assert.equal(transient1011.code, "TRANSIENT_CLOSE");
+  assert.equal(transient1011.networkCode, "UPSTREAM_UNAVAILABLE");
+
+  const auth1011 = closeFrameError(1011, "Token expired", { isGateway: true });
+  assert.equal(auth1011.code, "AUTH_EXPIRED");
+  assert.equal(auth1011.networkCode, undefined);
+
+  const drop1006 = closeFrameError(1006, "", { isGateway: true });
+  assert.equal(drop1006.networkCode, "ECONNRESET");
+
+  const restart1012 = closeFrameError(1012, "Service restart", { isGateway: true });
+  assert.equal(restart1012.networkCode, "UPSTREAM_UNAVAILABLE");
+});
+
+test("M1: _awaitTurnEnd skips 800ms meeting silence short-probe on gateway sessions", async () => {
+  const gateway = new GeminiLiveStreaming();
+  gateway.meetingMode = true;
+  gateway._isGatewaySession = true;
+  gateway._consecutiveSilentAudioMs = 1000;
+  gateway._audioStreamEndSentAt = Date.now();
+  gateway._reopenedWithoutPartial = false;
+
+  setTimeout(() => {
+    gateway._resolveTurnEnd();
+  }, 950);
+  const start = Date.now();
+  await gateway._awaitTurnEnd();
+  const settledAt = Date.now() - start;
+  assert.ok(
+    settledAt >= 880,
+    `gateway session should wait past 800ms probe, settled in ${settledAt}ms`
+  );
+
+  // Non-gateway direct meeting session still takes the 800ms short-probe.
+  const direct = new GeminiLiveStreaming();
+  direct.meetingMode = true;
+  direct._isGatewaySession = false;
+  direct._consecutiveSilentAudioMs = 1000;
+  direct._audioStreamEndSentAt = Date.now();
+  const directStart = Date.now();
+  await direct._awaitTurnEnd();
+  const directElapsed = Date.now() - directStart;
+  assert.ok(
+    directElapsed < 1300,
+    `direct meeting session should short-probe at ~800ms, took ${directElapsed}ms`
+  );
+});
+
+test("M2: meeting mic uses 0.008 RMS reopen threshold while dictation uses 0.012", () => {
+  // ~0.0095 RMS PCM16 frame: above meeting mic (0.008) but below dictation (0.012).
+  const midFrame = makeSinePcm16(16000, 500, 50, 440);
+  const rms = computePcm16Rms(midFrame);
+  assert.ok(rms > 0.008 && rms < 0.012, `expected RMS between 0.008 and 0.012, got ${rms}`);
+
+  const makeConnected = ({ meetingMode, streamLabel }) => {
+    const s = new GeminiLiveStreaming();
+    s.ws = { readyState: 1, send() {} };
+    s.isConnected = true;
+    s.meetingMode = meetingMode;
+    s.streamLabel = streamLabel;
+    s._turnEnded = true;
+    return s;
+  };
+
+  const meetingMic = makeConnected({ meetingMode: true, streamLabel: "mic" });
+  meetingMic.sendAudio(midFrame, 1000);
+  assert.equal(meetingMic._turnEnded, false, "meeting mic should reopen at 0.0095 RMS");
+
+  const dictation = makeConnected({ meetingMode: false, streamLabel: null });
+  dictation.sendAudio(midFrame, 1000);
+  assert.equal(dictation._turnEnded, true, "dictation should stay closed at 0.0095 RMS");
+});
+
+test("L12 & R1-M5: connect 1011 retry and rotation clear stale targetLanguage/omitLanguage/gateway fields and abort on disconnect", async () => {
+  const retryClient = new GeminiLiveStreaming();
+  const openCalls = [];
+  retryClient._openSocket = async (opts) => {
+    openCalls.push(opts);
+    if (openCalls.length === 1) {
+      throw Object.assign(new Error("transient"), {
+        code: "TRANSIENT_CLOSE",
+        networkCode: "UPSTREAM_UNAVAILABLE",
+      });
+    }
+  };
+
+  // Object refresh without targetLanguage/omitLanguage clears stale values from initial options.
+  await retryClient.connect({
+    mode: "openwhispr",
+    token: "tok_1234567890123456",
+    gatewayUrl: "wss://old.openwhispr.com/v1/gemini/live",
+    resolvedModel: "gemini-3.5-transcribe-live",
+    targetLanguage: "es",
+    omitLanguage: true,
+    refreshToken: async () => ({
+      token: "tok_refreshed_123456",
+      gatewayUrl: "wss://new.openwhispr.com/v1/gemini/live",
+      model: "MAI-Transcribe-2-Streaming",
+    }),
+  });
+
+  assert.equal(openCalls.length, 2);
+  assert.equal(retryClient.currentModel, "MAI-Transcribe-2-Streaming");
+  assert.equal(openCalls[1].gatewayUrl, "wss://new.openwhispr.com/v1/gemini/live");
+  assert.equal(openCalls[1].websocketUrl, "wss://new.openwhispr.com/v1/gemini/live");
+  assert.equal(openCalls[1].targetLanguage, undefined);
+  assert.equal(openCalls[1].omitLanguage, undefined);
+
+  // String-token fallback clears gatewayUrl, websocketUrl, resolvedModel, expectCleanup, targetLanguage, omitLanguage.
+  const stringFallbackClient = new GeminiLiveStreaming();
+  const stringOpenCalls = [];
+  stringFallbackClient._openSocket = async (opts) => {
+    stringOpenCalls.push(opts);
+    if (stringOpenCalls.length === 1) {
+      throw Object.assign(new Error("transient"), { code: "AUTH_EXPIRED" });
+    }
+  };
+  await stringFallbackClient.connect({
+    mode: "openwhispr",
+    token: "tok_1234567890123456",
+    gatewayUrl: "wss://old.openwhispr.com/v1/gemini/live",
+    websocketUrl: "wss://old.openwhispr.com/v1/gemini/live",
+    resolvedModel: "MAI-Transcribe-2-Streaming",
+    expectCleanup: true,
+    targetLanguage: "es",
+    omitLanguage: true,
+    refreshToken: async () => "auth_tokens/direct_ephemeral_token",
+  });
+  assert.equal(stringOpenCalls.length, 2);
+  assert.equal(stringOpenCalls[1].token, "auth_tokens/direct_ephemeral_token");
+  assert.equal(stringOpenCalls[1].gatewayUrl, undefined);
+  assert.equal(stringOpenCalls[1].websocketUrl, undefined);
+  assert.equal(stringOpenCalls[1].resolvedModel, undefined);
+  assert.equal(stringOpenCalls[1].expectCleanup, false);
+  assert.equal(stringOpenCalls[1].targetLanguage, undefined);
+  assert.equal(stringOpenCalls[1].omitLanguage, undefined);
+  assert.equal(stringFallbackClient._isGatewaySession, false);
+  assert.equal(stringFallbackClient._expectGatewayCleanup, false);
+
+  // Rotation applies explicit targetLanguage/omitLanguage and clears stale ones when omitted.
+  const rotateClient = new GeminiLiveStreaming();
+  const connectCalls = [];
+  rotateClient.connect = async (opts) => {
+    connectCalls.push(opts);
+  };
+  rotateClient._connectOptions = {
+    mode: "openwhispr",
+    token: "tok_old_123456789012",
+    gatewayUrl: "wss://old.openwhispr.com/v1/gemini/live",
+    websocketUrl: "wss://old.openwhispr.com/v1/gemini/live",
+    targetLanguage: "de",
+    omitLanguage: false,
+    refreshToken: async () => ({
+      token: "tok_rot_123456789012",
+      gatewayUrl: "wss://rotated.openwhispr.com/v1/gemini/live",
+      model: "MAI-Transcribe-2-Streaming",
+      targetLanguage: "fr",
+      omitLanguage: true,
+    }),
+  };
+  await rotateClient._rotateBeforeSessionCap();
+  assert.equal(connectCalls.length, 1);
+  assert.equal(connectCalls[0].gatewayUrl, "wss://rotated.openwhispr.com/v1/gemini/live");
+  assert.equal(connectCalls[0].websocketUrl, "wss://rotated.openwhispr.com/v1/gemini/live");
+  assert.equal(connectCalls[0].resolvedModel, "MAI-Transcribe-2-Streaming");
+  assert.equal(connectCalls[0].targetLanguage, "fr");
+  assert.equal(connectCalls[0].omitLanguage, true);
+
+  rotateClient._connectOptions = {
+    ...rotateClient._connectOptions,
+    targetLanguage: "fr",
+    omitLanguage: true,
+    refreshToken: async () => ({
+      token: "tok_rot_2_1234567890",
+      gatewayUrl: "wss://rotated2.openwhispr.com/v1/gemini/live",
+      model: "MAI-Transcribe-2-Streaming",
+    }),
+  };
+  await rotateClient._rotateBeforeSessionCap();
+  assert.equal(connectCalls.length, 2);
+  assert.equal(connectCalls[1].targetLanguage, undefined);
+  assert.equal(connectCalls[1].omitLanguage, undefined);
+
+  // Disconnect while refreshToken() is pending during 1011 retry aborts without opening an orphan socket.
+  const cancelledClient = new GeminiLiveStreaming();
+  let cancelledOpenCount = 0;
+  let resolveRefresh;
+  cancelledClient._openSocket = async () => {
+    cancelledOpenCount += 1;
+    if (cancelledOpenCount === 1) {
+      throw Object.assign(new Error("transient"), { code: "TRANSIENT_CLOSE" });
+    }
+  };
+  const pendingConnect = cancelledClient.connect({
+    mode: "openwhispr",
+    token: "tok_1234567890123456",
+    refreshToken: () =>
+      new Promise((resolve) => {
+        resolveRefresh = resolve;
+      }),
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  await cancelledClient.disconnect({ commit: false });
+  resolveRefresh({ token: "tok_late_123456789012" });
+  await assert.rejects(pendingConnect, /Realtime connection cancelled/);
+  assert.equal(cancelledOpenCount, 1, "must not open a second socket after disconnect");
+  assert.equal(cancelledClient.bufferingAudio, false);
+});
+
+const meetingTurn = (now) => {
+  const streaming = new GeminiLiveStreaming({ now });
+  streaming.meetingMode = true;
+  streaming.sessionStartedAt = now();
+  const finals = [];
+  streaming.onFinalTranscript = (text, timestamp, endTimestamp, options) =>
+    finals.push({ text, sentenceTimings: options?.sentenceTimings ?? null });
+  const partial = (text) =>
+    streaming.handleMessage(
+      JSON.stringify({ serverContent: { interimInputTranscription: { text } } })
+    );
+  const final = (text) =>
+    streaming.handleMessage(JSON.stringify({ serverContent: { inputTranscription: { text } } }));
+  return { streaming, finals, partial, final };
+};
+
+test("meeting finals carry the time each sentence ended in the partials", () => {
+  let clock = 100_000;
+  const { streaming, finals, partial, final } = meetingTurn(() => clock);
+
+  // Audio capture time (_turnSpeechEndAt) takes precedence over wall-clock decode time.
+  clock = 101_500;
+  streaming._turnSpeechEndAt = 101_000;
+  partial("Hello there.");
+  clock = 105_000;
+  streaming._turnSpeechEndAt = 104_500;
+  partial("Hello there. How are");
+  clock = 107_600;
+  streaming._turnSpeechEndAt = 107_000;
+  partial("Hello there. How are you doing? Great");
+  clock = 115_000;
+  final("Hello there. How are you doing? Great thanks.");
+
+  assert.deepEqual(finals[0].sentenceTimings, [
+    // Stamped with audio time when the partial ended at the sentence, not wall clock.
+    { charEnd: "Hello there.".length, atMs: 101_000 },
+    { charEnd: "Hello there. How are you doing?".length, atMs: 107_000 },
+  ]);
+});
+
+test("a revised partial drops moved anchors without re-stamping buried sentences, and turns reset cleanly", () => {
+  let clock = 100_000;
+  const { streaming, finals, partial, final } = meetingTurn(() => clock);
+
+  partial("Yes. No. Maybe so");
+  clock = 103_000;
+  partial("Yes, no, maybe so. And then");
+  final("Yes, no, maybe so. And then we left.");
+  assert.deepEqual(finals[0].sentenceTimings, [{ charEnd: 18, atMs: 103_000 }]);
+
+  // "3." looked like a sentence end until the next partial; the final text says otherwise.
+  partial("It costs 3.");
+  partial("It costs 3.5 dollars today");
+  final("It costs 3.5 dollars today");
+  assert.equal(finals[1].sentenceTimings, null);
+
+  // A prefix revision late in a long turn must not re-stamp earlier sentences with current time.
+  clock = 104_000;
+  partial("first sentence here.");
+  clock = 108_000;
+  partial("first sentence here. Second sentence here.");
+  clock = 129_000;
+  partial(
+    "First sentence here. Second sentence here. And now the second speaker has been talking for a long time without stopping"
+  );
+  final(
+    "First sentence here. Second sentence here. And now the second speaker has been talking for a long time without stopping."
+  );
+  assert.equal(finals[2].sentenceTimings, null);
+
+  // Final text that diverges while keeping the exact same sentence-end offset (10)
+  // drops the stale anchor via _keepSentenceAnchorsWithin(finalText).
+  clock = 131_000;
+  partial("Alpha one.");
+  clock = 135_000;
+  partial("Alpha one. Delta two");
+  final("Bravo two. Charlie three.");
+  assert.equal(finals[3].sentenceTimings, null);
+
+  // generationComplete clears anchors even when the next turn starts with the exact same sentence.
+  clock = 140_000;
+  partial("Yes.");
+  partial("Yes. First turn.");
+  streaming.handleMessage(JSON.stringify({ serverContent: { generationComplete: true } }));
+  clock = 150_000;
+  partial("Yes.");
+  final("Yes. Second turn.");
+  assert.deepEqual(finals[4].sentenceTimings, [{ charEnd: 4, atMs: 150_000 }]);
+
+  // Unfinalized open turn flushed on disconnect still carries its recorded sentenceTimings.
+  clock = 160_000;
+  partial("Tail sentence one.");
+  clock = 164_000;
+  partial("Tail sentence one. Tail two");
+  streaming._emitOpenTurnTail();
+  assert.deepEqual(finals[5].sentenceTimings, [
+    { charEnd: "Tail sentence one.".length, atMs: 160_000 },
+  ]);
+});
+
+test("dictation finals carry no sentence times", () => {
+  const streaming = new GeminiLiveStreaming();
+  const calls = [];
+  streaming.onFinalTranscript = (...args) => calls.push(args);
+  streaming.handleMessage(
+    JSON.stringify({ serverContent: { interimInputTranscription: { text: "One. Two" } } })
+  );
+  streaming.handleMessage(
+    JSON.stringify({ serverContent: { inputTranscription: { text: "One. Two." } } })
+  );
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][3], undefined);
 });

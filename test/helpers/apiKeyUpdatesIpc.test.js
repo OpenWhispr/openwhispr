@@ -126,7 +126,7 @@ class FakeStreaming {
 }
 FakeStreaming.normalizeLanguage =
   require("../../src/helpers/openaiRealtimeStreaming").normalizeLanguage;
-class FakeOrukeet extends FakeStreaming {}
+class FakeHostedStt extends FakeStreaming {}
 
 const modulePath = require.resolve("../../src/helpers/ipcHandlers");
 // Meetings resolve their streaming clients through this table instead.
@@ -188,8 +188,8 @@ Module._load = function (request, parent, isMain) {
   }
   if (parent?.filename === modulePath) {
     if (streamingModules.includes(request)) return FakeStreaming;
-    if (request === "./orukeetStreaming")
-      return { OrukeetStreaming: FakeOrukeet, MANAGED_STREAM_OPTIONS: {} };
+    if (request === "./hostedSttStreaming")
+      return { HostedSttStreaming: FakeHostedStt, MANAGED_STREAM_OPTIONS: {} };
     if (request === "./geminiLiveStreaming")
       return {
         ...originalLoad.call(this, request, parent, isMain),
@@ -1116,6 +1116,92 @@ test("gemini: a warm socket never crosses between managed and BYOK", async (t) =
   result = await invoke("gemini-streaming-start", { mode: "openwhispr" });
   assert.equal(result.usedWarmConnection, false);
   assert.equal(target.geminiStreaming.token, "token-Bearer account");
+  await invoke("gemini-streaming-stop");
+});
+
+test("gemini: warmup only vouches for live-partial capability when the warm socket matches the requested language", async (t) => {
+  withManagedApi(t);
+  target.geminiStreaming = null;
+  const originalFetch = electron.net.fetch;
+  t.after(async () => {
+    electron.net.fetch = originalFetch;
+    await invoke("gemini-streaming-stop");
+  });
+  electron.net.fetch = async (url, init) => {
+    if (url.endsWith("/api/gemini-live-token")) {
+      const body = JSON.parse(init.body || "{}");
+      const batched = body.language === "ru";
+      return {
+        ok: true,
+        json: async () => ({
+          token: `tok-${body.language || "auto"}`,
+          websocketUrl: "wss://gateway.openwhispr.test/v1/live",
+          supportsLivePartials: !batched,
+        }),
+      };
+    }
+    return originalFetch(url, init);
+  };
+
+  const enWarm = await invoke("gemini-streaming-warmup", { mode: "openwhispr", language: "en" });
+  assert.equal(enWarm.success, true);
+  assert.equal(enWarm.supportsLivePartials, true);
+
+  const enRepeat = await invoke("gemini-streaming-warmup", { mode: "openwhispr", language: "en" });
+  assert.equal(enRepeat.alreadyWarm, true);
+  assert.equal(enRepeat.supportsLivePartials, true);
+
+  const ruWarm = await invoke("gemini-streaming-warmup", { mode: "openwhispr", language: "ru" });
+  assert.equal(ruWarm.alreadyWarm, true);
+  assert.equal(ruWarm.supportsLivePartials, undefined);
+
+  const ruStart = await invoke("gemini-streaming-start", { mode: "openwhispr", language: "ru" });
+  assert.equal(ruStart.usedWarmConnection, false);
+  assert.equal(ruStart.supportsLivePartials, false);
+});
+
+test("gemini: stopping during a cold token mint aborts the start immediately without dialing a socket", async (t) => {
+  withManagedApi(t);
+  target.geminiStreaming = null;
+  const originalFetch = electron.net.fetch;
+  const mintEntered = deferred();
+  const mintGate = deferred();
+  let connected = false;
+  const originalConnect = FakeStreaming.prototype.connect;
+  t.after(() => {
+    electron.net.fetch = originalFetch;
+    FakeStreaming.prototype.connect = originalConnect;
+    mintGate.resolve();
+  });
+  FakeStreaming.prototype.connect = async function (options) {
+    connected = true;
+    return originalConnect.call(this, options);
+  };
+  electron.net.fetch = async (url, init) => {
+    if (url.endsWith("/api/gemini-live-token")) {
+      mintEntered.resolve();
+      await mintGate.promise;
+      return {
+        ok: true,
+        json: async () => ({
+          token: "late-token",
+          websocketUrl: "wss://gateway.openwhispr.test/v1/live",
+        }),
+      };
+    }
+    return originalFetch(url, init);
+  };
+
+  const starting = invoke("gemini-streaming-start", { mode: "openwhispr", language: "en" });
+  await mintEntered.promise;
+  await invoke("gemini-streaming-stop");
+  const startRes = await starting;
+  mintGate.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(startRes.success, false);
+  assert.equal(startRes.code, "TRANSCRIPTION_CANCELLED");
+  assert.equal(connected, false);
 });
 
 for (const inFlight of [false, true]) {
@@ -1204,7 +1290,7 @@ for (const [provider, saveChannel, mode] of [
   ["openai-realtime", "save-openai-key", "byok"],
   ["tinfoil-realtime", "save-tinfoil-key", "byok"],
   ["tinfoil-realtime", "save-tinfoil-key", "openwhispr"],
-  ["orukeet", "save-custom-transcription-key", "byok"],
+  ["hosted-stt", "save-custom-transcription-key", "byok"],
 ]) {
   const options = { mode, provider, baseUrl: "https://example.com/v1" };
 
@@ -2647,6 +2733,236 @@ test("an in-person confirmation surfaces the control panel before asking", async
     ["panel", undefined],
     ["sheet", 2],
   ]);
+});
+
+test("the in-person question answers yes, and says continue when a notice follows", async (t) => {
+  const policy = defaultDevicePolicy();
+  target.databaseManager = { getNote: () => ({ calendar_event_id: null }) };
+  target.windowManager = { controlPanelWindow: windows[1], showControlPanel() {} };
+  const dialogs = [];
+  electron.dialog.showMessageBox = async (_parent, dialog) => {
+    dialogs.push(dialog);
+    return { response: 1 };
+  };
+  t.after(() => {
+    delete target.databaseManager;
+    delete target.windowManager;
+    delete electron.dialog.showMessageBox;
+  });
+  for (const participantNotification of ["off", "required"]) {
+    policy.meetings = { externalAttendees: "blocked", participantNotification };
+    setWorkspacePolicy({ success: true, managed: true, policy });
+    await invoke("check-meeting-recording-start", {
+      sessionId: participantNotification,
+      noteId: 41,
+    });
+  }
+  assert.deepEqual(
+    dialogs.map(({ buttons, noLink }) => [buttons[0], noLink]),
+    [
+      [i18nMain.t("notes.meeting.internalAttendeesConfirm"), true],
+      [i18nMain.t("notes.meeting.internalAttendeesContinue"), true],
+    ]
+  );
+});
+
+test("in-app participant notice keeps the gate closed until automatic post or member confirmation, and only main supplies audit proof", async (t) => {
+  resetMeeting(t);
+  const policy = defaultDevicePolicy();
+  policy.meetings = { participantNotification: "required" };
+  setWorkspacePolicy({ success: true, managed: true, policy });
+  invoke("save-deepgram-key", "A");
+  const options = {
+    provider: "deepgram-realtime",
+    mode: "byok",
+    sessionId: "manual-notice",
+    noteId: 23,
+  };
+  const started = [];
+  const prompts = [];
+  const answers = ["cancel", "retry", "confirm"];
+  const autoAttempts = [];
+  const originalWindowManager = target.windowManager;
+  const originalNotifier = target._meetingParticipantNotifier;
+  target.windowManager = { controlPanelWindow: windows[1], showControlPanel() {} };
+  target._meetingParticipantNotifier = {
+    attemptAutomaticNotice: async ({ noticeText }) => {
+      autoAttempts.push(noticeText);
+      return { status: "fallback", reason: "no_active_meeting", client: "zoom" };
+    },
+  };
+  editor.send = (channel, payload) => {
+    if (channel === "meeting-participant-notice-prompt") {
+      assert.equal(target._meetingAdmission.checkStart(editor, options).success, false);
+      prompts.push(payload);
+      const action = answers.shift();
+      queueMicrotask(() => {
+        eventHandlers.get("answer-meeting-participant-notice")(
+          { sender: editor },
+          { sessionId: payload.sessionId, action }
+        );
+      });
+    }
+  };
+  target.meetingAuditLog = {
+    recordingStarted: (entry) => started.push(entry),
+    recordingStopped() {},
+    recordingRefused() {},
+  };
+  t.after(() => {
+    target.windowManager = originalWindowManager;
+    target._meetingParticipantNotifier = originalNotifier;
+    delete editor.send;
+    delete target.meetingAuditLog;
+  });
+  assert.equal(
+    (await invoke("check-meeting-recording-start", options)).code,
+    "AUDIO_OPERATION_CANCELLED"
+  );
+  assert.equal(
+    (
+      await invoke("meeting-transcription-start", {
+        ...options,
+        notificationMethod: "told-by-member",
+      })
+    ).code,
+    "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED"
+  );
+  assert.deepEqual(started, []);
+  assert.deepEqual(await invoke("check-meeting-recording-start", options), {
+    success: true,
+    notificationMethod: "told-by-member",
+  });
+  assert.equal((await invoke("meeting-transcription-start", options)).success, true);
+  assert.deepEqual(started, [
+    {
+      sessionId: options.sessionId,
+      noteId: 23,
+      trigger: undefined,
+      notificationMethod: "told-by-member",
+    },
+  ]);
+  const notice = i18nMain.t("notes.meeting.participantNotice");
+  assert.equal(prompts.length, 3);
+  assert.ok(
+    prompts.every((prompt) => prompt.notice === notice && prompt.reason === "no_active_meeting")
+  );
+  assert.deepEqual(autoAttempts, [notice, notice, notice]);
+  await invoke("meeting-transcription-stop", options.sessionId);
+
+  // Automatic chat post admits directly without prompting and audits posted-by-openwhispr.
+  const autoEvents = [];
+  editor.send = (channel, payload) => autoEvents.push([channel, payload]);
+  target._meetingParticipantNotifier = {
+    attemptAutomaticNotice: async () => ({ status: "posted", client: "zoom" }),
+  };
+  const autoOptions = { ...options, sessionId: "auto-notice", noteId: 24 };
+  assert.deepEqual(await invoke("check-meeting-recording-start", autoOptions), {
+    success: true,
+    notificationMethod: "posted-by-openwhispr",
+  });
+  assert.equal((await invoke("meeting-transcription-start", autoOptions)).success, true);
+  assert.deepEqual(started.at(-1), {
+    sessionId: autoOptions.sessionId,
+    noteId: 24,
+    trigger: undefined,
+    notificationMethod: "posted-by-openwhispr",
+  });
+  assert.ok(
+    autoEvents.some(
+      ([channel, payload]) =>
+        channel === "meeting-participant-notice-posted" &&
+        payload.sessionId === "auto-notice" &&
+        payload.client === "zoom"
+    )
+  );
+  await invoke("meeting-transcription-stop", autoOptions.sessionId);
+});
+
+test("meeting-transcription-send drops audio without an admitted start and main-revoked starts audit refusals", async (t) => {
+  resetMeeting(t);
+  const policy = defaultDevicePolicy();
+  policy.meetings = { participantNotification: "required" };
+  setWorkspacePolicy({ success: true, managed: true, policy });
+  invoke("save-deepgram-key", "A");
+  const refused = [];
+  target.meetingAuditLog = {
+    recordingStarted() {},
+    recordingStopped() {},
+    recordingRefused: (entry) => refused.push(entry),
+  };
+  t.after(() => {
+    delete target.meetingAuditLog;
+  });
+
+  // Pre-warming streaming without meeting-transcription-start cannot forward audio.
+  await invoke("meeting-transcription-prepare", {
+    provider: "deepgram-realtime",
+    mode: "byok",
+  });
+  const sentChunks = [];
+  for (const streaming of meetingStreams()) {
+    streaming.sendAudio = (buf) => {
+      sentChunks.push(buf);
+      return true;
+    };
+  }
+  eventHandlers.get("meeting-transcription-send")(
+    { sender: editor },
+    new Uint8Array(4800).buffer,
+    "mic"
+  );
+  assert.deepEqual(sentChunks, [], "unadmitted prepared streams must drop audio");
+
+  // Pending start revoked when participantNotification flips on writes a refusal audit entry.
+  policy.meetings = { participantNotification: "off" };
+  setWorkspacePolicy({ success: true, managed: true, policy });
+  const pending = { sessionId: "revoked-pending", noteId: 91 };
+  assert.equal((await invoke("check-meeting-recording-start", pending)).success, true);
+  policy.meetings = { participantNotification: "required" };
+  setWorkspacePolicy({ success: true, managed: true, policy });
+  target._meetingAdmission.recheck();
+  assert.deepEqual(refused, [
+    {
+      reason: "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED",
+      trigger: undefined,
+      noteId: 91,
+    },
+  ]);
+
+  // Aborting an active participant notice prompt dismisses the dialog and resolves as cancelled.
+  const opened = Promise.withResolvers();
+  const dismissed = [];
+  const originalWindowManager = target.windowManager;
+  const originalNotifier = target._meetingParticipantNotifier;
+  target.windowManager = { controlPanelWindow: windows[1], showControlPanel() {} };
+  target._meetingParticipantNotifier = {
+    attemptAutomaticNotice: async () => ({
+      status: "fallback",
+      reason: "unsupported_client",
+      client: null,
+    }),
+  };
+  editor.send = (channel, payload) => {
+    if (channel === "meeting-participant-notice-prompt") {
+      opened.resolve(payload);
+    } else if (channel === "meeting-participant-notice-dismiss") {
+      dismissed.push(payload);
+    }
+  };
+  t.after(() => {
+    target.windowManager = originalWindowManager;
+    target._meetingParticipantNotifier = originalNotifier;
+    delete editor.send;
+  });
+  const pendingNotice = invoke("check-meeting-recording-start", {
+    sessionId: "aborted-notice",
+    noteId: 92,
+  });
+  await opened.promise;
+  target._meetingAdmission.cancelPending();
+  assert.equal((await pendingNotice).code, "AUDIO_OPERATION_CANCELLED");
+  assert.deepEqual(dismissed, [{ sessionId: "aborted-notice" }]);
 });
 
 test("a local decode retains its speaker through a later identification and meeting stop", async (t) => {

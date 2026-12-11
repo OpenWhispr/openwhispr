@@ -9,7 +9,7 @@ import { create } from "zustand";
 import { resolveSarvamMode, type SarvamMode } from "../utils/sarvam.js";
 import { GENERATE_NOTES_KEY } from "../helpers/builtinActions";
 import { API_ENDPOINTS } from "../config/constants";
-import i18n, { normalizeUiLanguage } from "../i18n";
+import { selectUiLanguage } from "../locales/uiLanguageRuntime";
 import { readStoredAccountScopeUserId } from "../lib/authAccountScope";
 import { ensureAgentNameInDictionary } from "../utils/agentName";
 import { chooseDictionaryStartupAction } from "../helpers/dictionaryStartup";
@@ -76,7 +76,6 @@ import {
 } from "../helpers/meetingTranscriptionRouting";
 import { STREAMING_ONLY_PROVIDERS } from "../helpers/transcriptionRoute";
 import {
-  isDictationOnlyTranscriptionModel,
   isUploadOnlyTranscriptionModel,
   transcriptionModelsForContext,
 } from "../models/appTranscriptionProviders.js";
@@ -194,7 +193,6 @@ function transcriptionProviderModels(
   return transcriptionModelsForContext(providerId, models, context);
 }
 
-// A provider can offer a separate Note Recording model that dictation never selects.
 function canInheritDictationProviderForMeeting(providerId: string): boolean {
   return (
     MEETING_TRANSCRIPTION_POLICY_CATALOG.byokProviders.includes(providerId) &&
@@ -574,6 +572,16 @@ function initializeAutoUpdatesDefault() {
 }
 
 initializeAutoUpdatesDefault();
+
+// Live transcription preview defaults on for new installs only. Existing
+// installs that already finished onboarding keep it off unless opted in.
+export function initializeTranscriptionPreviewDefault() {
+  if (!isBrowser || localStorage.getItem("showTranscriptionPreview") !== null) return;
+  const isExistingInstall = localStorage.getItem("onboardingCompleted") === "true";
+  localStorage.setItem("showTranscriptionPreview", String(!isExistingInstall));
+}
+
+initializeTranscriptionPreviewDefault();
 
 const BOOLEAN_SETTINGS = new Set([
   "useLocalWhisper",
@@ -1933,9 +1941,7 @@ export const MAX_TRANSLATION_TARGETS = 5;
 
 export const useSettingsStore = create<SettingsState>()((set, get) => ({
   agentName: readString("agentName", "OpenWhispr").trim() || "OpenWhispr",
-  uiLanguage: normalizeUiLanguage(
-    isBrowser ? localStorage.getItem("uiLanguage") || i18n.language : null
-  ),
+  uiLanguage: "en",
   useLocalWhisper: readBoolean("useLocalWhisper", false),
   whisperModel: readString("whisperModel", "base"),
   localTranscriptionProvider: readLocalProvider("localTranscriptionProvider"),
@@ -2685,21 +2691,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     set({ snippets });
   },
 
-  setUiLanguage: (language: string) => {
-    const normalized = normalizeUiLanguage(language);
-    if (isBrowser) localStorage.setItem("uiLanguage", normalized);
-    set({ uiLanguage: normalized });
-    void i18n.changeLanguage(normalized);
-    if (isBrowser && window.electronAPI?.setUiLanguage) {
-      window.electronAPI.setUiLanguage(normalized).catch((err) => {
-        logger.warn(
-          "Failed to sync UI language to main process",
-          { error: (err as Error).message },
-          "settings"
-        );
-      });
-    }
-  },
+  setUiLanguage: selectUiLanguage,
 
   setOpenaiApiKey: createSecretSetter("openaiApiKey", "openai"),
   setAnthropicApiKey: createSecretSetter("anthropicApiKey", "anthropic"),
@@ -3127,13 +3119,14 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     );
     s.setTranscriptionMode(mode);
     const hasSelfHostedServer = mode === "self-hosted" && Boolean(remoteTranscriptionUrl.trim());
-    const dictationOnlyModel = isDictationOnlyTranscriptionModel(
-      cloudTranscriptionProvider,
-      cloudTranscriptionModel
-    );
-    const mirroredModel = (context: "meeting" | "upload") =>
-      dictationOnlyModel
-        ? defaultTranscriptionModel(cloudTranscriptionProvider, context)
+    const uploadModel =
+      mode === "providers" &&
+      !transcriptionModelBelongsToProvider(
+        cloudTranscriptionProvider,
+        cloudTranscriptionModel,
+        "upload"
+      )
+        ? defaultTranscriptionModel(cloudTranscriptionProvider, "upload")
         : cloudTranscriptionModel;
     const applyToMeeting =
       mode === "self-hosted"
@@ -3145,7 +3138,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       s.setMeetingLocalTranscriptionProvider(localTranscriptionProvider);
       s.setMeetingCloudTranscriptionMode(cloudTranscriptionMode);
       s.setMeetingCloudTranscriptionProvider(cloudTranscriptionProvider);
-      s.setMeetingCloudTranscriptionModel(mirroredModel("meeting"));
+      s.setMeetingCloudTranscriptionModel(cloudTranscriptionModel);
       if (hasSelfHostedServer) {
         s.setMeetingRemoteTranscriptionUrl(remoteTranscriptionUrl);
         s.setMeetingRemoteTranscriptionModel(remoteTranscriptionModel);
@@ -3161,7 +3154,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     s.setUploadLocalTranscriptionProvider(localTranscriptionProvider);
     s.setUploadCloudTranscriptionMode(cloudTranscriptionMode);
     s.setUploadCloudTranscriptionProvider(cloudTranscriptionProvider);
-    s.setUploadCloudTranscriptionModel(mirroredModel("upload"));
+    s.setUploadCloudTranscriptionModel(uploadModel);
     if (hasSelfHostedServer) {
       s.setUploadRemoteTranscriptionUrl(remoteTranscriptionUrl);
       s.setUploadRemoteTranscriptionModel(remoteTranscriptionModel);
@@ -3173,7 +3166,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       for (const { context } of TRANSCRIPTION_CONTEXT_KEYS) {
         if (context !== "meeting" || applyToMeeting) {
           memory[`${context}:${cloudTranscriptionProvider}`] =
-            context === "dictation" ? cloudTranscriptionModel : mirroredModel(context);
+            context === "upload" ? uploadModel : cloudTranscriptionModel;
         }
       }
       persistTranscriptionModelMemory(memory);
@@ -4763,24 +4756,6 @@ export async function initializeSettings(): Promise<void> {
       );
     }
 
-    // Sync UI language from main process
-    try {
-      const envLanguage = await window.electronAPI.getUiLanguage?.();
-      const resolved = normalizeUiLanguage(envLanguage || state.uiLanguage);
-      if (resolved !== state.uiLanguage) {
-        if (isBrowser) localStorage.setItem("uiLanguage", resolved);
-        useSettingsStore.setState({ uiLanguage: resolved });
-      }
-      await i18n.changeLanguage(resolved);
-    } catch (err) {
-      logger.warn(
-        "Failed to sync UI language on startup",
-        { error: (err as Error).message },
-        "settings"
-      );
-      void i18n.changeLanguage(normalizeUiLanguage(state.uiLanguage));
-    }
-
     const migratedLang = isBrowser ? localStorage.getItem("preferredLanguage") : null;
     if (migratedLang && migratedLang !== state.preferredLanguage) {
       useSettingsStore.setState({ preferredLanguage: migratedLang });
@@ -4985,7 +4960,7 @@ export async function initializeSettings(): Promise<void> {
       return;
 
     const { key, newValue } = event;
-    if (key === "gcalAccounts" || key === "mcalAccounts") return;
+    if (key === "gcalAccounts" || key === "mcalAccounts" || key === "uiLanguage") return;
 
     if (key.startsWith("customPrompt.")) {
       const kind = key.slice("customPrompt.".length) as PromptKind;
@@ -5041,10 +5016,6 @@ export async function initializeSettings(): Promise<void> {
     }
 
     useSettingsStore.setState({ [key]: value });
-
-    if (key === "uiLanguage" && typeof value === "string") {
-      void i18n.changeLanguage(value);
-    }
   });
 
   void window.electronAPI
@@ -5072,6 +5043,7 @@ export async function initializeSettings(): Promise<void> {
 
   // Sync settings pushed from main process (e.g., hotkey changed in control panel)
   window.electronAPI?.onSettingUpdated?.((data) => {
+    if (data.key === "uiLanguage") return;
     const state = useSettingsStore.getState();
     if (
       data.key in state &&
