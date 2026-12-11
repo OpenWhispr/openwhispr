@@ -141,21 +141,26 @@ static AtspiAccessible *find_focused(AtspiAccessible *accessible) {
 /* The editable probe vouches for the app a paste will reach, so it looks only
  * inside that process's first ACTIVE window. A FOCUSED state left behind in
  * another app must not count, even when the target window has nothing focused
- * or exposes no accessibility at all. */
+ * or exposes no accessibility at all. A target_pid of 0 takes the first ACTIVE
+ * window of any app: monitor mode has no pid, and a plain global search returns
+ * whichever app is listed first with a FOCUSED node (on KDE, a plasmashell
+ * button), never the field the paste went into (#3133). */
 static AtspiAccessible *find_focused_in_active_window(AtspiAccessible *desktop, gint target_pid) {
     int app_count = atspi_accessible_get_child_count(desktop, NULL);
     for (int i = 0; i < app_count; i++) {
         AtspiAccessible *app = atspi_accessible_get_child_at_index(desktop, i, NULL);
         if (!app) continue;
-        GError *pid_error = NULL;
-        gint pid = atspi_accessible_get_process_id(app, &pid_error);
-        if (pid_error) {
-            g_error_free(pid_error);
-            pid = 0;
-        }
-        if (pid != target_pid) {
-            g_object_unref(app);
-            continue;
+        if (target_pid) {
+            GError *pid_error = NULL;
+            gint pid = atspi_accessible_get_process_id(app, &pid_error);
+            if (pid_error) {
+                g_error_free(pid_error);
+                pid = 0;
+            }
+            if (pid != target_pid) {
+                g_object_unref(app);
+                continue;
+            }
         }
         int window_count = atspi_accessible_get_child_count(app, NULL);
         for (int j = 0; j < window_count; j++) {
@@ -166,9 +171,13 @@ static AtspiAccessible *find_focused_in_active_window(AtspiAccessible *desktop, 
             if (states) g_object_unref(states);
             if (active) {
                 AtspiAccessible *focused = find_focused(win);
-                g_object_unref(win);
-                g_object_unref(app);
-                return focused;
+                /* The probe answers for its pid's window alone; monitor mode
+                 * goes on to the next ACTIVE window. */
+                if (focused || target_pid) {
+                    g_object_unref(win);
+                    g_object_unref(app);
+                    return focused;
+                }
             }
             g_object_unref(win);
         }
@@ -177,24 +186,111 @@ static AtspiAccessible *find_focused_in_active_window(AtspiAccessible *desktop, 
     return NULL;
 }
 
-static char *read_text_value(AtspiText *text_iface) {
+/* U+FFFC OBJECT REPLACEMENT CHARACTER, in UTF-8. */
+#define EMBEDDED_OBJECT_CHAR "\xEF\xBF\xBC"
+#define MAX_EMBED_DEPTH 12
+
+static int is_block_role(AtspiAccessible *accessible) {
+    AtspiRole role = atspi_accessible_get_role(accessible, NULL);
+    return role == ATSPI_ROLE_PARAGRAPH || role == ATSPI_ROLE_HEADING ||
+           role == ATSPI_ROLE_LIST_ITEM || role == ATSPI_ROLE_SECTION ||
+           role == ATSPI_ROLE_BLOCK_QUOTE;
+}
+
+static AtspiAccessible *embedded_object_at(AtspiHypertext *hypertext, int offset) {
+    int link_index = atspi_hypertext_get_link_index(hypertext, offset, NULL);
+    if (link_index < 0) return NULL;
+    AtspiHyperlink *link = atspi_hypertext_get_link(hypertext, link_index, NULL);
+    if (!link) return NULL;
+    AtspiAccessible *object = atspi_hyperlink_get_object(link, 0, NULL);
+    g_object_unref(link);
+    return object;
+}
+
+/* Reads at most MAX_OUTPUT_CHARS characters of a node's text. NULL on error. */
+static char *read_node_text(AtspiText *text) {
     GError *error = NULL;
-
-    int char_count = atspi_text_get_character_count(text_iface, &error);
+    int count = atspi_text_get_character_count(text, &error);
     if (error) {
         g_error_free(error);
         return NULL;
     }
-    if (char_count <= 0) return NULL;
-
-    int limit = char_count < MAX_OUTPUT_CHARS ? char_count : MAX_OUTPUT_CHARS;
-    char *value = atspi_text_get_text(text_iface, 0, limit, &error);
+    if (count <= 0) return g_strdup("");
+    int limit = count < MAX_OUTPUT_CHARS ? count : MAX_OUTPUT_CHARS;
+    char *value = atspi_text_get_text(text, 0, limit, &error);
     if (error) {
         g_error_free(error);
+        g_free(value);
         return NULL;
     }
-
     return value;
+}
+
+/* Chromium/Electron rich-text fields (contenteditable chat composers such as
+ * T3 Code's) report one U+FFFC per paragraph and keep the text in the embedded
+ * children. Expand each U+FFFC of `value` into its object's text, one line per
+ * block, so the monitor sees what the user edits instead of a constant
+ * placeholder. A U+FFFC whose object can't be resolved stays as it is. Returns
+ * 0 when a child's text can't be read, so the caller skips this poll instead of
+ * reporting a field that only looks emptied. */
+static int append_expanded_text(AtspiAccessible *accessible, const char *value, GString *out, int depth) {
+    AtspiHypertext *hypertext = NULL;
+    if (depth < MAX_EMBED_DEPTH && strstr(value, EMBEDDED_OBJECT_CHAR)) {
+        hypertext = atspi_accessible_get_hypertext_iface(accessible);
+    }
+
+    int ok = 1;
+    int offset = 0;
+    for (const char *p = value; ok && *p && out->len < MAX_OUTPUT_CHARS * 4; offset++) {
+        const char *next = g_utf8_next_char(p);
+        AtspiAccessible *child = NULL;
+        if (hypertext && strncmp(p, EMBEDDED_OBJECT_CHAR, 3) == 0) {
+            child = embedded_object_at(hypertext, offset);
+        }
+        if (child) {
+            AtspiText *child_text = atspi_accessible_get_text_iface(child);
+            char *child_value = child_text ? read_node_text(child_text) : g_strdup("");
+            if (child_text) g_object_unref(child_text);
+            if (child_value) {
+                if (is_block_role(child) && out->len > 0 && out->str[out->len - 1] != '\n') {
+                    g_string_append_c(out, '\n');
+                }
+                ok = append_expanded_text(child, child_value, out, depth + 1);
+                g_free(child_value);
+            } else {
+                ok = 0;
+            }
+            g_object_unref(child);
+        } else {
+            g_string_append_len(out, p, next - p);
+        }
+        p = next;
+    }
+
+    if (hypertext) g_object_unref(hypertext);
+    return ok;
+}
+
+static char *read_text_value(AtspiAccessible *accessible, AtspiText *text_iface) {
+    char *value = read_node_text(text_iface);
+    if (!value || !*value) {
+        g_free(value);
+        return NULL;
+    }
+    if (!strstr(value, EMBEDDED_OBJECT_CHAR)) return value;
+
+    GString *expanded = g_string_new(NULL);
+    int ok = append_expanded_text(accessible, value, expanded, 0);
+    g_free(value);
+    if (!ok) {
+        g_string_free(expanded, TRUE);
+        return NULL;
+    }
+    if (g_utf8_strlen(expanded->str, -1) > MAX_OUTPUT_CHARS) {
+        g_string_truncate(expanded,
+                          g_utf8_offset_to_pointer(expanded->str, MAX_OUTPUT_CHARS) - expanded->str);
+    }
+    return g_string_free(expanded, FALSE);
 }
 
 /* Refuses libatspi's direct connections opened after atspi_init(), for releases
@@ -258,11 +354,9 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    AtspiAccessible *focused = NULL;
-    if (probe_editable) {
-        focused = find_focused_in_active_window(desktop, target_pid);
-    } else {
-        /* Search for focused element across all applications */
+    AtspiAccessible *focused = find_focused_in_active_window(desktop, probe_editable ? target_pid : 0);
+    if (!focused && !probe_editable) {
+        /* No ACTIVE window exposes a focused node: search across all applications */
         int app_count = atspi_accessible_get_child_count(desktop, &error);
         if (error) {
             g_error_free(error);
@@ -369,7 +463,7 @@ int main(int argc, char **argv) {
     }
 
     /* Read initial value */
-    char *last_value = read_text_value(text_iface);
+    char *last_value = read_text_value(focused, text_iface);
     if (!last_value) {
         printf("NO_VALUE\n");
         fflush(stdout);
@@ -393,7 +487,7 @@ int main(int argc, char **argv) {
 
         usleep(POLL_INTERVAL_MS * 1000);
 
-        char *current_value = read_text_value(text_iface);
+        char *current_value = read_text_value(focused, text_iface);
         if (!current_value) continue;
 
         if (strcmp(current_value, last_value) != 0) {
