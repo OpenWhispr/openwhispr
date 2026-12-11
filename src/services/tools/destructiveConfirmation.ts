@@ -1,7 +1,15 @@
+import i18n from "../../i18n";
 import { requestInteraction } from "../../stores/agentInteractionStore";
 import { spokenCardReply } from "../../utils/spokenCardReply";
 import { unansweredResult } from "./interactionTools";
 import type { ToolExecutionContext, ToolResult } from "./ToolRegistry";
+
+export interface DestructiveConfirmationOptions {
+  kind?: "delete" | "action";
+  prompt: string;
+  confirmLabel: string;
+  cancelLabel?: string;
+}
 
 function isSpokenConfirmation(answer: unknown, confirmLabel: string): boolean {
   if (typeof answer !== "string") return false;
@@ -19,20 +27,19 @@ function isSpokenConfirmation(answer: unknown, confirmLabel: string): boolean {
  */
 export async function confirmDestructiveAction(
   context: ToolExecutionContext | undefined,
-  options: {
-    prompt: string;
-    confirmLabel: string;
-    cancelLabel?: string;
-  }
+  options: DestructiveConfirmationOptions
 ): Promise<ToolResult | null> {
-  const isDelete = /^delete\b/i.test(options.confirmLabel.trim());
+  const isDelete =
+    options.kind !== undefined
+      ? options.kind === "delete"
+      : /^delete\b/i.test(options.confirmLabel.trim());
   if (!context) {
     return {
       success: false,
       data: null,
       displayText: isDelete
-        ? "Deletion requires user confirmation in an active chat"
-        : "Confirmation requires an active chat",
+        ? i18n.t("agentMode.confirmation.deleteRequiresChat")
+        : i18n.t("agentMode.confirmation.actionRequiresChat"),
     };
   }
 
@@ -45,7 +52,10 @@ export async function confirmDestructiveAction(
         prompt: options.prompt.slice(0, 300),
         options: [
           { id: "delete", label: options.confirmLabel.slice(0, 120) },
-          { id: "cancel", label: (options.cancelLabel ?? "Cancel").slice(0, 120) },
+          {
+            id: "cancel",
+            label: (options.cancelLabel ?? i18n.t("common.cancel")).slice(0, 120),
+          },
         ],
       },
     ],
@@ -63,7 +73,9 @@ export async function confirmDestructiveAction(
         status: "cancelled_by_user",
         guidance: `The user cancelled the ${isDelete ? "deletion" : "action"}. Do not retry unless the user asks again.`,
       },
-      displayText: isDelete ? "Deletion cancelled" : "Action cancelled",
+      displayText: isDelete
+        ? i18n.t("agentMode.confirmation.deletionCancelled")
+        : i18n.t("agentMode.confirmation.actionCancelled"),
     };
   }
 

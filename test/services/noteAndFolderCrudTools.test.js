@@ -343,3 +343,75 @@ test("manage_folder creates, updates, and deletes folders safely without losing 
   assert.deepEqual(deletedFolders, [2]);
   assert.equal(notes[0].folder_id, null, "note preserved unfiled at space root");
 });
+
+test("confirmation cards localize prompts, buttons, and cancel outcomes while keeping LLM data in English", async () => {
+  const i18nMod = await import("../../src/i18n.ts");
+  const i18n = i18nMod.default?.default ?? i18nMod.default;
+  const { answerQuestions, updateInteractionDraft, useAgentInteractionStore } =
+    await import("../../src/stores/agentInteractionStore.ts");
+  const { createDeleteNoteTool } = await import("../../src/services/tools/deleteNoteTool.ts");
+  const { createManageFolderTool } = await import("../../src/services/tools/folderTools.ts");
+
+  global.window = {
+    location: { origin: "https://desktop.test" },
+    electronAPI: {
+      getSpaces: async () => [
+        { id: 1, name: "Private", kind: "private" },
+        { id: 2, name: "Design", kind: "team" },
+      ],
+      getNote: async (id) =>
+        id === 7 ? { id: 7, title: "議事録", space_id: 1, deleted_at: null } : null,
+      getFolders: async () => [],
+      getNoteWriteGuard: async () => ({ accountId: "acc-1" }),
+      deleteNote: async () => ({ success: true }),
+    },
+  };
+
+  await i18n.changeLanguage("ja");
+  try {
+    const nextCtx = makeTurnContext("msg-ja");
+
+    const delCtx = nextCtx();
+    const pendingDel = createDeleteNoteTool({ spaceIds: [1] }).execute({ id: 7 }, delCtx);
+    await new Promise((r) => setImmediate(r));
+    const delKey = `msg-ja::${delCtx.toolCallId}`;
+    const delQuestion = useAgentInteractionStore.getState().entries[delKey].payload.questions[0];
+    assert.equal(delQuestion.prompt, "「議事録」を完全に削除しますか？");
+    assert.deepEqual(delQuestion.options, [
+      { id: "delete", label: "ノートを削除" },
+      { id: "cancel", label: "キャンセル" },
+    ]);
+    updateInteractionDraft(delKey, { confirm: "cancel" });
+    answerQuestions(delKey);
+    const delCancelled = await pendingDel;
+    assert.equal(delCancelled.data.status, "cancelled_by_user");
+    assert.match(delCancelled.data.guidance, /cancelled the deletion/);
+    assert.equal(delCancelled.displayText, "削除をキャンセルしました");
+
+    const folderCtx = nextCtx();
+    const pendingFolder = createManageFolderTool({
+      spaceIds: [1, 2],
+      privateWorkspaceId: null,
+    }).execute({ action: "create", folder: "Specs", space: "Design" }, folderCtx);
+    await new Promise((r) => setImmediate(r));
+    const folderKey = `msg-ja::${folderCtx.toolCallId}`;
+    const folderQuestion =
+      useAgentInteractionStore.getState().entries[folderKey].payload.questions[0];
+    assert.equal(
+      folderQuestion.prompt,
+      "Teamspace「Design」にフォルダ「Specs」を作成しますか？（チームメンバーに表示されます）"
+    );
+    assert.deepEqual(folderQuestion.options, [
+      { id: "delete", label: "フォルダを作成" },
+      { id: "cancel", label: "キャンセル" },
+    ]);
+    updateInteractionDraft(folderKey, { confirm: "cancel" });
+    answerQuestions(folderKey);
+    const folderCancelled = await pendingFolder;
+    assert.equal(folderCancelled.data.status, "cancelled_by_user");
+    assert.match(folderCancelled.data.guidance, /cancelled the action/);
+    assert.equal(folderCancelled.displayText, "操作をキャンセルしました");
+  } finally {
+    await i18n.changeLanguage("en");
+  }
+});
