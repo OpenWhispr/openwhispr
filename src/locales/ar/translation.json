@@ -4512,15 +4512,28 @@
         },
         "cloud": {
           "title": "OpenWhispr Cloud",
-          "description": "احصل على 2,000 كلمة مجانية كل أسبوع. تظل إعداداتك متزامنة عبر الأجهزة.",
+          "description": "أسرع وأدق تحويل للصوت إلى نص لدينا.",
           "continue": "المتابعة مجانًا",
-          "signIn": "تسجيل الدخول لاستخدام السحابة",
+          "signIn": "سجّل الدخول مجاناً",
           "features": {
-            "fast": "الأسرع، لا يتطلب إعدادًا",
-            "privacy": "خصوصية واضحة وعدم الاحتفاظ بأي بيانات",
-            "sync": "مزامنة الإعدادات عبر الأجهزة",
-            "features": "ميزات الذكاء الاصطناعي للملاحظات والإجراءات"
-          }
+            "fast": "إعداد فوري دون الحاجة لمساحة تخزين",
+            "privacy": "خاص · SOC 2 و HIPAA و ISO 27001",
+            "sync": "مزامنة ملاحظاتك ونصوصك عبر جميع أجهزتك",
+            "assistant": "مساعد صوتي متقدم وإملاء واعٍ بمحتوى الشاشة",
+            "screenAware": "إملاء واعٍ بالأسماء والسياق على الشاشة"
+          },
+          "pros": {
+            "accuracyLanguage": "أدق بما يصل إلى 50% في {{language}}",
+            "accuracyMultilingual": "أدق بما يصل إلى 50% عبر لغاتك",
+            "accuracyEnglish": "أخطاء أقل بمرتين في الأسماء واللهجات",
+            "accuracyUnset": "أدق بما يصل إلى 50% في أكثر من 100 لغة"
+          },
+          "freePlan": {
+            "heading": "تشمل الخطة المجانية",
+            "dictation": "2,000 كلمة أسبوعياً للإملاء السحابي",
+            "meetings": "5 ساعات اجتماعات شهرياً"
+          },
+          "noCardRequired": "لا يلزم وجود بطاقة ائتمان"
         },
         "byok": {
           "title": "إحضار مفتاحك الخاص",
@@ -4528,14 +4541,24 @@
         },
         "local": {
           "title": "على جهازك",
-          "description": "تفريغ محلي خاص بدون إنترنت. يتطلب مساحة خالية تبلغ {{minimumSpace}} غيغابايت على الأقل.",
-          "badge": "مجاني",
+          "description": "نسخ صوتي خاص ومجاني دون إنترنت.",
+          "badge": "دون إنترنت",
           "download": "تنزيل النماذج",
           "features": {
-            "device": "يعمل على جهازك",
-            "offline": "يعمل بدون إنترنت بعد الإعداد",
-            "setup": "إعداد مخصّص لهذا الحاسوب",
-            "free": "مجاني للاستخدام إلى الأبد"
+            "device": "يبقى الصوت خاصاً 100% على جهازك",
+            "offline": "يعمل دون إنترنت في أي مكان بعد الإعداد",
+            "free": "نماذج محلية رائدة ومجانية بالكامل",
+            "flagshipModels": "يشمل OpenWhispr Ribbon 1 و Cohere Transcribe 2 والمزيد"
+          },
+          "tradeoffs": {
+            "space": "يتطلب مساحة تخزين لا تقل عن {{minimumSpace}} غيغابايت",
+            "accuracyLanguage": "أقل دقة بما يصل إلى 50% في {{language}}",
+            "accuracyMultilingual": "أقل دقة بما يصل إلى 50% عبر اللغات",
+            "accuracyEnglish": "أخطاء أكثر في الأسماء واللهجات والمصطلحات",
+            "accuracyUnset": "أقل دقة بما يصل إلى 50% خارج الإنجليزية",
+            "battery": "استهلاك طفيف للبطارية أثناء الإملاء",
+            "assistant": "مساعد صوتي أساسي، بدون وعي بمحتوى الشاشة",
+            "screenAware": "لا يدعم الإملاء الواعي بمحتوى الشاشة"
           }
         },
         "showMore": "إظهار المزيد من الخيارات",
@@ -4606,8 +4629,8 @@
       },
       "localSetup": {
         "title": "نوصي بهذه الإعدادات",
-        "subtitle": "اخترناها لجهاز {{computer}} وللغة {{language}}. تعمل هذه النماذج على هذا الجهاز.",
-        "subtitleOrganizationText": "اخترناها لجهاز {{computer}} وللغة {{language}}. يعمل الإملاء على هذا الجهاز، أما الدردشة والملاحظات الذكية فتستخدم الخدمة التي اختارتها مؤسستك.",
+        "subtitle": "بناءً على جهازك وتفضيلات اللغة لديك، اخترنا هذه النماذج لمنحك أفضل سرعة ودقة.",
+        "subtitleOrganizationText": "بناءً على جهازك وتفضيلات اللغة لديك. يعمل الإملاء محلياً، بينما تستخدم الملاحظات والدردشة خدمة مؤسستك.",
         "computer": {
           "chip": "الشريحة",
           "processor": "المعالج",
@@ -4655,7 +4678,8 @@
           "download": "تنزيل النماذج",
           "downloading": "جارٍ التنزيل",
           "proceed": "متابعة",
-          "noSpace": "المساحة الحرة غير كافية"
+          "noSpace": "المساحة الحرة غير كافية",
+          "useCloud": "استخدام OpenWhispr Cloud بدلاً من ذلك"
         },
         "retry": "إعادة المحاولة",
         "retryRow": "إعادة محاولة {{row}}",
@@ -5732,7 +5756,8 @@
           "annualEquivalent": "$20",
           "cta": "اتصل بالمبيعات",
           "upgradeCta": "الترقية إلى Enterprise",
-          "askOwner": "اطلب من {{name}} ترقية مساحة العمل الخاصة بك."
+          "askOwner": "اطلب من {{name}} ترقية مساحة العمل الخاصة بك.",
+          "startingPrice": "من $24"
         },
         "yourWorkspacePlan": "خطة مساحة العمل الخاصة بك",
         "manage": "إدارة",
@@ -5753,6 +5778,10 @@
           "yr": "سنة",
           "cancel": "إلغاء",
           "confirm": "تأكيد"
+        },
+        "planAnnualToggle": "فوترة سنوية لخطة {{plan}}",
+        "free": {
+          "price": "$0"
         }
       },
       "signOut": {
@@ -6544,7 +6573,8 @@
             "connectors": "موصلات لـ Gmail وSlack وLinear وGitHub",
             "apiMcp": "API شخصية وMCP وواجهة CLI عن بُعد",
             "emailSupport": "دعم عبر البريد الإلكتروني"
-          }
+          },
+          "callout": "∞ إملاء سحابي غير محدود"
         },
         "business": {
           "includes": "كل ما في Pro، بالإضافة إلى",
@@ -6554,27 +6584,48 @@
             "workspaceApi": "وصول إلى API مساحة العمل",
             "sharedDictionary": "قاموس ومقتطفات مشتركة",
             "groupsPolicies": "المجموعات وسياسات مساحة العمل",
-            "hipaaBaa": "HIPAA مع اتفاقية BAA موقّعة لمساحة عملك",
+            "hipaaBaa": "متوافق مع HIPAA مع اتفاقية BAA موقّعة",
             "prioritySupport": "دعم ذو أولوية"
-          }
+          },
+          "callout": "∞ اجتماعات سحابية غير محدودة"
         },
         "enterprise": {
           "includes": "كل ما في Business، بالإضافة إلى",
           "features": {
             "ssoScim": "SSO وتوفير المستخدمين عبر SCIM",
             "auditMdm": "سجلات التدقيق والنشر المُدار (MDM)",
-            "orgHipaa": "HIPAA على مستوى المؤسسة مع اتفاقية BAA موقّعة",
+            "orgHipaa": "SOC 2 Type II و HIPAA و ISO 27001",
             "adminControls": "عناصر تحكم المسؤول في المشاركة والوصول إلى API",
             "modelControls": "التحكم في النماذج، بما في ذلك المحلية فقط",
             "hostedModels": "نماذج مستضافة على Azure أو Bedrock أو Vertex",
             "retention": "الاحتفاظ والحذف التلقائي على مستوى المؤسسة",
             "analyticsSupport": "تحليلات الاستخدام ودعم مخصص",
             "freeAdminSeats": "مقاعد مجانية لمسؤولي تقنية المعلومات"
-          }
+          },
+          "subline": "فوترة سنوية · خصومات للكميات",
+          "callout": "الأمان والتحكم للمؤسسات"
         },
         "pricePerMember": "{{price}} / عضو / شهر",
         "pricePerMemberYearly": "{{price}} / عضو / شهر، تُدفع سنويًا",
-        "forWorkspace": "لـ {{workspace}}: {{amount}} شهريًا"
+        "forWorkspace": "لـ {{workspace}}: {{amount}} شهريًا",
+        "currentPlanBadge": "الخطة الحالية",
+        "perMonthUnit": "/ شهر",
+        "perSeatUnit": "/ مقعد / شهر",
+        "perMemberUnit": "/ عضو / شهر",
+        "savingWithAnnual": "توفير 17% سنويًا",
+        "billedMonthly": "فوترة شهرية",
+        "free": {
+          "subline": "مجاني · بدون بطاقة",
+          "includes": "متضمن مجانًا",
+          "features": {
+            "localDictation": "إملاء محلي غير محدود على جهازك",
+            "cloudWords": "2,000 كلمة إملاء سحابي أسبوعيًا",
+            "meetingHours": "5 ساعات شهريًا لتفريغ الاجتماعات سحابيًا",
+            "syncAndAi": "مزامنة عبر الأجهزة ودردشة الذكاء الاصطناعي والمساعد",
+            "byokDictionary": "قاموس مخصص ومفاتيح API الخاصة بك"
+          },
+          "callout": "إملاء محلي مجاني للأبد"
+        }
       },
       "personal": {
         "blocks": {
@@ -6832,12 +6883,6 @@
         }
       },
       "workspacePlan": {
-        "tags": {
-          "free": "إملاء محلي، مجاني دائمًا",
-          "pro": "إملاء سحابي غير محدود",
-          "business": "تفريغ غير محدود للاجتماعات",
-          "enterprise": "SSO وأدوات تحكم للمسؤولين"
-        },
         "everyone": "كل من في {{workspace}} لديه {{plan}}.",
         "everyoneJustYou": "كل من في {{workspace}} لديه {{plan}}. حاليًا أنت فقط.",
         "yourPlan": {

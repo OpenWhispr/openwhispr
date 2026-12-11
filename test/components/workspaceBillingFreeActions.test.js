@@ -206,7 +206,9 @@ async function setup(t) {
       variant: button.getAttribute("data-variant"),
     }));
   const gridButtonElements = (plan) => [
-    ...container.querySelectorAll(`[data-plans-grid] [data-plan="${plan}"] button`),
+    ...container.querySelectorAll(
+      `[data-plans-grid] [data-plan="${plan}"] button:not([role="switch"])`
+    ),
   ];
   const gridButtons = (plan) =>
     gridButtonElements(plan).map((button) => ({
@@ -455,7 +457,7 @@ test("the grid's Business starts the tier-named Business checkout for this works
   await render(freeWorkspace("free-ws"));
   await resolveCount("free-ws", [member("owner"), member("other")], []);
   await clickGrid("business", UPGRADE);
-  assert.deepEqual(state.checkoutCalls, [["free-ws", "monthly", { tier: "business" }]]);
+  assert.deepEqual(state.checkoutCalls, [["free-ws", "annual", { tier: "business" }]]);
   assert.deepEqual(state.opened, ["https://stripe.test/checkout"]);
 });
 
