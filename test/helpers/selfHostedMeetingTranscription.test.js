@@ -20,6 +20,7 @@ const {
 } = require("../../src/helpers/selfHostedSttHeaders.js");
 const { PROVIDER_ERROR_CODES } = require("../../src/helpers/providerHttpErrors.js");
 const { pcm16ToWav } = require("../../src/utils/audioUtils");
+const { joinTranscriptSegments } = require("../../src/utils/transcriptJoiner.js");
 const { computeChunkStats, resolveMicChunkAction } = require("../../src/helpers/meetingMicGate");
 const { localBufferEntry, describeLocalChunk } = require("../../src/helpers/meetingLocalChunk");
 const {
@@ -398,6 +399,24 @@ test("slicePcm16kBuffers splits oversized buffers into <=30 s sample-aligned sli
     slices.reduce((sum, buf) => sum + buf.length, 0),
     sixtyFiveSeconds.length
   );
+
+  // When speech crosses the 30 s limit after a clean pause at ~28 s, the cut snaps to the pause.
+  const speechBefore = toInt16Buffer(
+    makeSine({ durationMs: 27_800, sampleRate: 16000, amplitude: 0.35 })
+  );
+  const pause = Buffer.alloc(16_000 * 2 * 0.4); // 400 ms silence at 27.8–28.2 s
+  const speechAcross30s = toInt16Buffer(
+    makeSine({ durationMs: 6_000, sampleRate: 16000, amplitude: 0.35 })
+  );
+  const withPause = Buffer.concat([speechBefore, pause, speechAcross30s]);
+  const pauseSlices = slicePcm16kBuffers(withPause);
+  assert.equal(pauseSlices.length, 2);
+  const firstSliceSec = pauseSlices[0].length / (16_000 * 2);
+  assert.ok(
+    firstSliceSec >= 27.8 && firstSliceSec <= 28.2,
+    `expected cut inside 27.8–28.2s pause, got ${firstSliceSec}s`
+  );
+  assert.equal(pauseSlices[0].length + pauseSlices[1].length, withPause.length);
 });
 
 test("requeueSelfHostedEntries retries each entry at most once within a bounded byte budget", () => {
@@ -545,6 +564,7 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
     localBufferEntry,
     describeLocalChunk,
     pcm16ToWav,
+    joinTranscriptSegments,
     computeChunkStats,
     resolveMicChunkAction,
     isLocalModelPolicyRefusal: () => false,

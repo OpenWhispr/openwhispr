@@ -3,10 +3,21 @@ const {
   MEETING_MIC_SILENCE_PEAK,
   computeChunkStats,
 } = require("./meetingMicGate");
+const { findQuietestEnergyWindow } = require("./parakeetSegmentation");
 
 const BYTES_PER_SAMPLE = 2;
 const DEFAULT_SAMPLE_RATE = 24000;
 const DEFAULT_FRAME_MS = 100;
+
+const SLICE_FRAME_MS = 20;
+const MIN_FRESH_CHUNK_MS = 3200;
+const MAX_FRESH_CHUNK_MS = 5600;
+const PAUSE_SILENCE_MS = 240;
+const VALLEY_WINDOW_MS = 100;
+const VALLEY_SEARCH_MS = 2000;
+const POST_VALLEY_PAD_MS = 60;
+const OVERLAP_PREFIX_MS = 480;
+const SEAM_EDGE_PUNCT_RE = /^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu;
 
 function bufferDurationMs(buffer, sampleRate = DEFAULT_SAMPLE_RATE) {
   return ((buffer.length / BYTES_PER_SAMPLE) * 1000) / sampleRate;
@@ -23,19 +34,38 @@ function isAudible({ rms, peak }) {
   return rms >= MEETING_MIC_SILENCE_RMS || peak >= MEETING_MIC_SILENCE_PEAK;
 }
 
+function alignEvenBytes(bytes) {
+  return Math.max(0, bytes - (bytes % BYTES_PER_SAMPLE));
+}
+
 function describeLocalChunk(
   entries,
   { sampleRate = DEFAULT_SAMPLE_RATE, frameMs = DEFAULT_FRAME_MS } = {}
 ) {
   if (!entries.length) return null;
 
+  let overlapMs = 0;
+  let contentStartAt = entries[0].startAt;
+  const freshEntries = [];
+  for (const entry of entries) {
+    if (entry.isOverlapPrefix && freshEntries.length === 0) {
+      overlapMs += bufferDurationMs(entry.buffer, sampleRate);
+    } else {
+      freshEntries.push(entry);
+    }
+  }
+  if (freshEntries.length > 0) {
+    contentStartAt = freshEntries[0].startAt;
+  }
+
+  const metricEntries = freshEntries.length > 0 ? freshEntries : entries;
   const frameBytes = Math.round((frameMs / 1000) * sampleRate) * BYTES_PER_SAMPLE;
   let speechStartAt = null;
   let speechEndAt = null;
   let audibleSumSq = 0;
   let audibleSamples = 0;
 
-  for (const { buffer, startAt } of entries) {
+  for (const { buffer, startAt } of metricEntries) {
     const entryEndAt = startAt + bufferDurationMs(buffer, sampleRate);
     // Frames never cross entries, so a gap between entries can't shift later frames' times.
     for (let offset = 0, index = 0; offset < buffer.length; offset += frameBytes, index += 1) {
@@ -59,10 +89,373 @@ function describeLocalChunk(
     pcm: Buffer.concat(entries.map(({ buffer }) => buffer)),
     startAt,
     endAt,
-    speechStartAt: speechStartAt ?? startAt,
+    contentStartAt,
+    overlapMs,
+    speechStartAt: speechStartAt ?? contentStartAt,
     speechEndAt: speechEndAt ?? endAt,
     audibleRms,
   };
 }
 
-module.exports = { bufferDurationMs, localBufferEntry, describeLocalChunk };
+function splitEntriesAtByteOffset(entries, cutBytes, sampleRate) {
+  const alignedCut = alignEvenBytes(cutBytes);
+  const head = [];
+  const tail = [];
+  let seen = 0;
+  let cutWallTime = entries[0]?.startAt ?? 0;
+
+  for (const entry of entries) {
+    const len = entry.buffer.length;
+    if (seen + len <= alignedCut) {
+      head.push(entry);
+      seen += len;
+      cutWallTime = entry.startAt + bufferDurationMs(entry.buffer, sampleRate);
+      continue;
+    }
+    if (seen < alignedCut) {
+      const take = alignEvenBytes(alignedCut - seen);
+      if (take > 0) {
+        const headBuf = entry.buffer.subarray(0, take);
+        head.push({ ...entry, buffer: headBuf });
+        cutWallTime = entry.startAt + bufferDurationMs(headBuf, sampleRate);
+      }
+      if (take < len) {
+        const tailBuf = entry.buffer.subarray(take);
+        tail.push({
+          buffer: tailBuf,
+          startAt: entry.startAt + bufferDurationMs(entry.buffer.subarray(0, take), sampleRate),
+        });
+      }
+      seen = alignedCut;
+      continue;
+    }
+    tail.push(entry);
+  }
+
+  return { head, tail, cutWallTime };
+}
+
+function buildOverlapPrefixEntry(entriesBeforeCut, overlapBytes, sampleRate) {
+  if (!entriesBeforeCut.length || overlapBytes <= 0) return null;
+  const slices = [];
+  let needed = alignEvenBytes(overlapBytes);
+  let nextStartAt = null;
+
+  for (let i = entriesBeforeCut.length - 1; i >= 0 && needed > 0; i -= 1) {
+    const entry = entriesBeforeCut[i];
+    const entryEndAt = entry.startAt + bufferDurationMs(entry.buffer, sampleRate);
+    // Stop walking backward across a capture gap so the prefix stays contiguous audio.
+    if (nextStartAt !== null && Math.abs(nextStartAt - entryEndAt) > 50) {
+      break;
+    }
+    const take = Math.min(entry.buffer.length, alignEvenBytes(needed));
+    if (take <= 0) break;
+    const sub = entry.buffer.subarray(entry.buffer.length - take);
+    slices.push(sub);
+    needed -= take;
+    nextStartAt =
+      entry.startAt +
+      bufferDurationMs(entry.buffer.subarray(0, entry.buffer.length - take), sampleRate);
+  }
+
+  if (!slices.length || nextStartAt === null) return null;
+  slices.reverse();
+  return {
+    buffer: Buffer.concat(slices),
+    startAt: nextStartAt,
+    isOverlapPrefix: true,
+  };
+}
+
+// Emits a chunk as soon as >= minFreshMs of new audio ends in or contains a
+// natural >= pauseSilenceMs silence (zero overlap needed), or at >= maxFreshMs
+// cuts at the quietest 100 ms energy valley and carries an overlapMs prefix onto
+// remainingEntries so continuous or overlapping multi-speaker speech never slices
+// a word in half.
+function takeReadyLocalChunk(
+  entries,
+  {
+    sampleRate = DEFAULT_SAMPLE_RATE,
+    minFreshMs = MIN_FRESH_CHUNK_MS,
+    maxFreshMs = MAX_FRESH_CHUNK_MS,
+    pauseSilenceMs = PAUSE_SILENCE_MS,
+    valleyWindowMs = VALLEY_WINDOW_MS,
+    valleySearchMs = VALLEY_SEARCH_MS,
+    postValleyPadMs = POST_VALLEY_PAD_MS,
+    overlapMs = OVERLAP_PREFIX_MS,
+    force = false,
+  } = {}
+) {
+  if (!entries?.length) return null;
+
+  const overlapEntries = [];
+  const freshEntries = [];
+  for (const entry of entries) {
+    if (entry.isOverlapPrefix && freshEntries.length === 0) {
+      overlapEntries.push(entry);
+    } else {
+      freshEntries.push(entry);
+    }
+  }
+  if (!freshEntries.length) return null;
+
+  const freshBytes = freshEntries.reduce((sum, e) => sum + e.buffer.length, 0);
+  const bytesPerMs = (sampleRate * BYTES_PER_SAMPLE) / 1000;
+  const freshMs = freshBytes / bytesPerMs;
+
+  if (force) {
+    const freshProbe = describeLocalChunk(freshEntries, { sampleRate });
+    const chosen = freshProbe?.audibleRms == null ? freshEntries : entries;
+    return {
+      chunk: describeLocalChunk(chosen, { sampleRate }),
+      consumedEntries: freshEntries,
+      remainingEntries: [],
+    };
+  }
+
+  if (freshMs < minFreshMs) return null;
+
+  const frameBytes = alignEvenBytes(Math.round(SLICE_FRAME_MS * bytesPerMs));
+  const freshPcm = Buffer.concat(freshEntries.map((e) => e.buffer));
+  const totalFrames = Math.floor(freshPcm.length / frameBytes);
+  if (totalFrames === 0) return null;
+
+  const frameAudible = new Array(totalFrames);
+  const frameEnergy = new Float64Array(totalFrames);
+  let anyFreshAudible = false;
+  for (let i = 0; i < totalFrames; i += 1) {
+    const off = i * frameBytes;
+    const stats = computeChunkStats(freshPcm.subarray(off, off + frameBytes));
+    const audible = isAudible(stats);
+    frameAudible[i] = audible;
+    frameEnergy[i] = stats.rms * stats.rms;
+    if (audible) anyFreshAudible = true;
+  }
+
+  // Pure silence: wait until maxFreshMs, then drain without carrying stale speech overlap.
+  if (!anyFreshAudible) {
+    if (freshMs < maxFreshMs) return null;
+    return {
+      chunk: describeLocalChunk(freshEntries, { sampleRate }),
+      consumedEntries: freshEntries,
+      remainingEntries: [],
+    };
+  }
+
+  const minFreshFrames = Math.ceil(minFreshMs / SLICE_FRAME_MS);
+  const pauseFrames = Math.max(1, Math.ceil(pauseSilenceMs / SLICE_FRAME_MS));
+
+  // 1. Prefer the latest clean silence pause (>= pauseSilenceMs) at or past minFreshMs.
+  let latestPauseMidFrame = null;
+  let silentStart = null;
+  for (let i = 0; i <= totalFrames; i += 1) {
+    const isSilent = i < totalFrames && !frameAudible[i];
+    if (isSilent) {
+      silentStart ??= i;
+      continue;
+    }
+    if (silentStart !== null) {
+      const runLen = i - silentStart;
+      if (runLen >= pauseFrames) {
+        const mid = Math.floor((silentStart + i) / 2);
+        if (mid >= minFreshFrames) {
+          latestPauseMidFrame = mid;
+        } else if (i - Math.ceil(pauseFrames / 2) >= minFreshFrames) {
+          // Long silence spanning across minFreshFrames: cut inside the silent run past minFreshMs.
+          latestPauseMidFrame = Math.min(i - 1, Math.max(minFreshFrames, mid));
+        }
+      }
+      silentStart = null;
+    }
+  }
+
+  if (latestPauseMidFrame !== null) {
+    const cutBytes = Math.min(freshPcm.length, latestPauseMidFrame * frameBytes);
+    const { head, tail } = splitEntriesAtByteOffset(freshEntries, cutBytes, sampleRate);
+    return {
+      chunk: describeLocalChunk([...overlapEntries, ...head], { sampleRate }),
+      consumedEntries: head,
+      remainingEntries: tail,
+    };
+  }
+
+  // 2. No natural pause yet: wait up to maxFreshMs before cutting through active speech.
+  if (freshMs < maxFreshMs) return null;
+
+  // 3. Continuous or overlapping multi-speaker speech: find the quietest 100 ms valley
+  // in the trailing search window, cut slightly past the dip, and carry an overlap prefix.
+  const valleyFrames = Math.max(1, Math.round(valleyWindowMs / SLICE_FRAME_MS));
+  const searchFrames = Math.max(valleyFrames, Math.round(valleySearchMs / SLICE_FRAME_MS));
+  const padFrames = Math.round(postValleyPadMs / SLICE_FRAME_MS);
+  const searchStart = Math.max(
+    minFreshFrames,
+    Math.min(totalFrames - valleyFrames, totalFrames - searchFrames)
+  );
+  const searchEnd = Math.max(searchStart, totalFrames - valleyFrames);
+
+  const found = findQuietestEnergyWindow(frameEnergy, valleyFrames, {
+    fromFrame: searchStart,
+    toFrame: totalFrames,
+  });
+  const bestStart = found ? found.runStart : searchEnd;
+  const valleyMidFrame = found
+    ? found.midFrame
+    : Math.floor((searchEnd + searchEnd + valleyFrames) / 2);
+  let valleyAllSilent = true;
+  for (let k = bestStart; k < Math.min(totalFrames, bestStart + valleyFrames); k += 1) {
+    if (frameAudible[k]) {
+      valleyAllSilent = false;
+      break;
+    }
+  }
+
+  const cutFrame = valleyAllSilent
+    ? valleyMidFrame
+    : Math.min(totalFrames, valleyMidFrame + padFrames);
+  const cutBytes = Math.min(freshPcm.length, Math.max(frameBytes, cutFrame * frameBytes));
+  const { head, tail } = splitEntriesAtByteOffset(freshEntries, cutBytes, sampleRate);
+  const chunkEntries = [...overlapEntries, ...head];
+
+  const overlapEntry = valleyAllSilent
+    ? null
+    : buildOverlapPrefixEntry(chunkEntries, Math.round(overlapMs * bytesPerMs), sampleRate);
+  const remainingEntries = overlapEntry ? [overlapEntry, ...tail] : tail;
+
+  return {
+    chunk: describeLocalChunk(chunkEntries, { sampleRate }),
+    consumedEntries: head,
+    remainingEntries,
+  };
+}
+
+function normalizeSeamWord(word) {
+  return String(word || "")
+    .replace(SEAM_EDGE_PUNCT_RE, "")
+    .toLowerCase();
+}
+
+// Removes boundary words already emitted at the tail of the previous chunk when
+// an audio overlap prefix (overlapMs > 0) was carried across a mid-speech cut.
+function deduplicateChunkSeam(
+  previousText,
+  nextText,
+  { overlapMs = 0, sentenceTimings = null, maxOverlapWords = 10 } = {}
+) {
+  const trimmedNext = String(nextText || "").trim();
+  if (!trimmedNext) return { text: "", sentenceTimings: null };
+  if (!(overlapMs > 0)) {
+    return { text: trimmedNext, sentenceTimings };
+  }
+
+  let workingText = trimmedNext;
+  let workingTimings = Array.isArray(sentenceTimings) ? sentenceTimings : null;
+
+  // Drop sub-chunk timing spans that ended strictly inside the already-emitted overlap window.
+  if (workingTimings && workingTimings.length > 0) {
+    const cutoffMs = Math.max(0, overlapMs - 40);
+    const kept = workingTimings.filter(
+      (s) => !(Number.isFinite(s?.endOffsetMs) && s.endOffsetMs <= cutoffMs)
+    );
+    if (kept.length !== workingTimings.length) {
+      workingTimings = kept.length > 0 ? kept : null;
+      if (kept.length === 0) return { text: "", sentenceTimings: null };
+      if (kept.every((s) => typeof s?.text === "string" && s.text.trim())) {
+        workingText = kept
+          .map((s) => s.text.trim())
+          .join(" ")
+          .trim();
+      }
+    }
+  }
+
+  const prevTrimmed = String(previousText || "").trim();
+  if (!prevTrimmed || !workingText) {
+    return { text: workingText, sentenceTimings: workingTimings };
+  }
+
+  const prevNorm = prevTrimmed.split(/\s+/).map(normalizeSeamWord).filter(Boolean);
+  const nextWords = workingText.split(/\s+/).filter(Boolean);
+  const nextNormWithIdx = [];
+  for (let i = 0; i < nextWords.length; i += 1) {
+    const norm = normalizeSeamWord(nextWords[i]);
+    if (norm) nextNormWithIdx.push({ norm, rawIndex: i });
+  }
+
+  if (!prevNorm.length || !nextNormWithIdx.length) {
+    return { text: workingText, sentenceTimings: workingTimings };
+  }
+
+  const firstTimingStartsInOverlap =
+    workingTimings?.[0] &&
+    Number.isFinite(workingTimings[0].startOffsetMs) &&
+    workingTimings[0].startOffsetMs < overlapMs;
+
+  const limit = Math.min(prevNorm.length, nextNormWithIdx.length, maxOverlapWords);
+  for (let k = limit; k >= 1; k -= 1) {
+    let matched = true;
+    for (let i = 0; i < k; i += 1) {
+      if (prevNorm[prevNorm.length - k + i] !== nextNormWithIdx[i].norm) {
+        matched = false;
+        break;
+      }
+    }
+    if (!matched) continue;
+    if (k === 1) {
+      const word = nextNormWithIdx[0].norm;
+      if (word.length < 3 && !/\d/.test(word) && !firstTimingStartsInOverlap) {
+        continue;
+      }
+    }
+    if (k === nextNormWithIdx.length) {
+      return { text: "", sentenceTimings: null };
+    }
+    const cutRawIndex = nextNormWithIdx[k].rawIndex;
+    const dedupedText = nextWords.slice(cutRawIndex).join(" ").trim();
+    if (
+      workingTimings &&
+      workingTimings.length > 0 &&
+      typeof workingTimings[0]?.text === "string"
+    ) {
+      let remainingDrop = cutRawIndex;
+      const adjustedTimings = [];
+      for (const span of workingTimings) {
+        if (remainingDrop <= 0) {
+          adjustedTimings.push(span);
+          continue;
+        }
+        const spanWords = String(span.text || "")
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean);
+        if (spanWords.length <= remainingDrop) {
+          remainingDrop -= spanWords.length;
+        } else {
+          adjustedTimings.push({
+            ...span,
+            text: spanWords.slice(remainingDrop).join(" "),
+            ...(Number.isFinite(span.startOffsetMs)
+              ? { startOffsetMs: Math.max(span.startOffsetMs, overlapMs) }
+              : {}),
+          });
+          remainingDrop = 0;
+        }
+      }
+      workingTimings = adjustedTimings.length > 0 ? adjustedTimings : null;
+    }
+    return { text: dedupedText, sentenceTimings: workingTimings };
+  }
+
+  return { text: workingText, sentenceTimings: workingTimings };
+}
+
+module.exports = {
+  MIN_FRESH_CHUNK_MS,
+  MAX_FRESH_CHUNK_MS,
+  PAUSE_SILENCE_MS,
+  OVERLAP_PREFIX_MS,
+  bufferDurationMs,
+  localBufferEntry,
+  describeLocalChunk,
+  takeReadyLocalChunk,
+  deduplicateChunkSeam,
+};
