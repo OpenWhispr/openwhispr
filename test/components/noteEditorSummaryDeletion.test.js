@@ -716,7 +716,33 @@ test("the copy button copies the tab that is shown", async (t) => {
   await click("transcript");
   await copy();
 
-  assert.deepEqual(written, [NOTE.enhanced_content, NOTE.content, "transcript 1 as md"]);
+  assert.deepEqual(written, [NOTE.enhanced_content, NOTE.content, "transcript 1 as clean"]);
+  await unmount();
+});
+
+function findTranscriptCopyFormat(tree, format) {
+  let item = null;
+  walk(tree, (node) => {
+    if (!item && node.key === format && typeof node.props.onClick === "function") item = node;
+  });
+  return item;
+}
+
+test("the transcript copies without timestamps until the user picks the other format", async (t) => {
+  const written = installClipboard(t);
+  const { render, click, latest, unmount } = await loadNoteEditor(t);
+  await render(undefined, { note: { ...NOTE, transcript: '[{"text":"hello"}]' } });
+  await click("transcript");
+  assert.equal(
+    findCopyButton(latest()).props["aria-label"],
+    "notes.editor.copyTranscriptWithoutTimestamps"
+  );
+
+  await React.act(async () => findTranscriptCopyFormat(latest(), "md").props.onClick());
+  assert.equal(localStorage.getItem("transcriptCopyFormat"), "md");
+  await React.act(async () => findCopyButton(latest()).props.onClick());
+
+  assert.deepEqual(written, ["transcript 1 as md", "transcript 1 as md"]);
   await unmount();
 });
 

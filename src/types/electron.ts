@@ -2420,7 +2420,7 @@ declare global {
       ) => Promise<{ success: boolean; error?: string }>;
       formatTranscript: (
         noteId: number,
-        format: "txt" | "srt" | "json" | "md",
+        format: "clean" | "txt" | "srt" | "json" | "md",
         options?: { recorderLabel?: string }
       ) => Promise<{ success: boolean; content?: string; error?: string }>;
       exportDictionary: (words: string[]) => Promise<{ success: boolean; error?: string }>;

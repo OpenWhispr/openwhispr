@@ -1883,6 +1883,9 @@ class IPCHandlers {
     const recorderLabel =
       typeof options?.recorderLabel === "string" ? options.recorderLabel.trim() : "";
     const formatOptions = { recorderLabel };
+    if (format === "clean") {
+      return transcriptFormatter.formatClean(note, segments, speakerMappings, formatOptions);
+    }
     if (format === "txt") {
       return transcriptFormatter.formatTxt(note, segments, speakerMappings, formatOptions);
     }
