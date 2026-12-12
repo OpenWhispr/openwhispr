@@ -3,6 +3,7 @@ const fs = require("fs");
 const path = require("path");
 const debugLogger = require("../helpers/debugLogger");
 const { windowsPowerShellEnv } = require("../helpers/windowsPowerShell");
+const { readActiveGpu } = require("./vulkanDetection");
 
 // The shipped CUDA whisper build (release 0.0.9 and later) carries kernels for Pascal
 // (compute capability 6.1) and newer; 6.1's embedded PTX also covers Volta via
@@ -13,14 +14,31 @@ const { windowsPowerShellEnv } = require("../helpers/windowsPowerShell");
 // with CUDA_ARCHITECTURES in OpenWhispr/whisper.cpp's build-binaries.yml.
 const MIN_CUDA_COMPUTE_CAP = 6.1;
 
+// ONNX Runtime 1.24+ ships CUDA 13.0 provider kernels targeting Turing (sm_75)
+// and newer, and CUDA 13 requires an NVIDIA R580+ Linux driver. Pascal (6.1)
+// and Volta (7.0) cards remain eligible for Whisper CUDA 12 above, while ONNX
+// CUDA stays gated on >= 7.5 and driver >= 580.
+const MIN_ONNX_CUDA_COMPUTE_CAP = 7.5;
+const MIN_ONNX_CUDA_DRIVER_MAJOR = 580;
+
+// Microsoft Basic Render Driver (WARP software rasterizer) vendor ID.
+const MICROSOFT_SOFTWARE_VENDOR_ID = 0x1414;
+
 let cachedGpuInfo = null;
 let cachedGpuList = null;
 let cachedSmiPath; // undefined = unresolved, null = no nvidia-smi anywhere
+let cachedDirectMlInfo = null;
 
 function clearCache() {
   cachedGpuInfo = null;
   cachedGpuList = null;
   cachedSmiPath = undefined;
+  cachedDirectMlInfo = null;
+}
+
+function parseDriverMajor(driverVersion) {
+  const match = /^\s*(\d+)/.exec(String(driverVersion || ""));
+  return match ? parseInt(match[1], 10) : NaN;
 }
 
 function runNvidiaSmi(smiPath, fields, execFileImpl) {
@@ -90,6 +108,7 @@ function parseNvidiaSmiGpuInfo(stdout) {
   if (parts.length < 3) return { hasNvidiaGpu: false };
 
   const computeCap = parts.length >= 4 ? parseFloat(parts[3]) : NaN;
+  const driverMajor = parseDriverMajor(parts[1]);
   return {
     hasNvidiaGpu: true,
     gpuName: parts[0],
@@ -97,6 +116,11 @@ function parseNvidiaSmiGpuInfo(stdout) {
     vramMb: parseInt(parts[2], 10) || undefined,
     ...(Number.isFinite(computeCap) ? { computeCap } : {}),
     cudaSupported: Number.isFinite(computeCap) && computeCap >= MIN_CUDA_COMPUTE_CAP,
+    onnxCudaSupported:
+      Number.isFinite(computeCap) &&
+      computeCap >= MIN_ONNX_CUDA_COMPUTE_CAP &&
+      Number.isFinite(driverMajor) &&
+      driverMajor >= MIN_ONNX_CUDA_DRIVER_MAJOR,
   };
 }
 
@@ -169,6 +193,7 @@ async function detectNvidiaGpu(deps = {}) {
         source: resolved.source,
         hasNvidiaGpu: cachedGpuInfo.hasNvidiaGpu,
         cudaSupported: cachedGpuInfo.cudaSupported,
+        onnxCudaSupported: cachedGpuInfo.onnxCudaSupported,
       });
       return cachedGpuInfo;
     }
@@ -198,6 +223,32 @@ async function detectNvidiaGpu(deps = {}) {
 
   cachedGpuInfo = { hasNvidiaGpu: false };
   return cachedGpuInfo;
+}
+
+// DirectML runs on any DirectX 12 hardware GPU on Windows (NVIDIA, AMD, Intel,
+// Qualcomm). Exclude Microsoft's Basic Render Driver (0x1414) so VMs/headless
+// sessions without a hardware adapter do not falsely offer GPU acceleration.
+async function detectDirectMlGpu(deps = {}) {
+  const customDeps = Boolean(deps.platform || deps.readActiveGpuImpl);
+  if (!customDeps && cachedDirectMlInfo) return cachedDirectMlInfo;
+
+  const platform = deps.platform || process.platform;
+  if (platform !== "win32") {
+    const result = { available: false };
+    if (!customDeps) cachedDirectMlInfo = result;
+    return result;
+  }
+
+  const readActiveGpuImpl = deps.readActiveGpuImpl || readActiveGpu;
+  const activeGpu = await readActiveGpuImpl();
+  const available = Boolean(
+    activeGpu && activeGpu.vendorId && activeGpu.vendorId !== MICROSOFT_SOFTWARE_VENDOR_ID
+  );
+  const result = available
+    ? { available: true, deviceName: activeGpu.deviceName }
+    : { available: false };
+  if (!customDeps) cachedDirectMlInfo = result;
+  return result;
 }
 
 async function listNvidiaGpus(deps = {}) {
@@ -250,11 +301,15 @@ async function listNvidiaGpus(deps = {}) {
 
 module.exports = {
   detectNvidiaGpu,
+  detectDirectMlGpu,
   listNvidiaGpus,
   resolveNvidiaSmiPath,
   parseNvidiaSmiGpuInfo,
+  parseDriverMajor,
   parseWmiVideoControllers,
   isCudaCapableGpuName,
   clearCache,
   MIN_CUDA_COMPUTE_CAP,
+  MIN_ONNX_CUDA_COMPUTE_CAP,
+  MIN_ONNX_CUDA_DRIVER_MAJOR,
 };

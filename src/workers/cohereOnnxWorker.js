@@ -18,6 +18,40 @@ const SELF_CACHE_KEY_RE = /^input\.cache\.self_attention_cache\.layers\.(\d+)\.k
 
 const intraOpNumThreads = Math.min(4, Math.max(2, Math.floor((os.cpus()?.length || 4) / 2)));
 
+const { normalizeOnnxProvider } = require("../helpers/onnxSpawnEnv");
+const { createDirectMlSession } = require("./cohereDirectMlSession");
+
+// Explicit EP lists without CPU fallback for GPU providers: if CUDA or DirectML
+// fails to initialize, ORT throws so CohereOnnxServer records the failure and
+// respawns on CPU cleanly instead of misreporting GPU acceleration.
+function buildSessionOptions(provider, manifest) {
+  const ep = normalizeOnnxProvider(provider);
+  const graphOptimizationLevel = isNanoModel(manifest) ? "all" : "basic";
+  if (ep === "cuda") {
+    return {
+      executionProviders: [{ name: "cuda", deviceId: 0 }],
+      executionMode: "sequential",
+      intraOpNumThreads,
+      graphOptimizationLevel,
+    };
+  }
+  if (ep === "dml") {
+    return {
+      executionProviders: [{ name: "dml", deviceId: 0 }],
+      enableMemPattern: false,
+      executionMode: "sequential",
+      intraOpNumThreads,
+      graphOptimizationLevel,
+    };
+  }
+  return {
+    executionProviders: ["cpu"],
+    intraOpNumThreads,
+    executionMode: "sequential",
+    graphOptimizationLevel,
+  };
+}
+
 function toPositiveInt(value) {
   const n = Number(value);
   return Number.isSafeInteger(n) && n > 0 ? n : null;
@@ -86,6 +120,7 @@ function createCohereOnnxRunner(getOrt) {
   let cacheInitSession = null;
   let decoderSession = null;
   let loadedModelDir = null;
+  let loadedProvider = "cpu";
   let frontendFloat32 = null;
   let manifest = null;
   let decodeTokens = null;
@@ -97,6 +132,7 @@ function createCohereOnnxRunner(getOrt) {
     cacheInitSession = null;
     decoderSession = null;
     loadedModelDir = null;
+    loadedProvider = "cpu";
     frontendFloat32 = null;
     manifest = null;
     decodeTokens = null;
@@ -107,9 +143,16 @@ function createCohereOnnxRunner(getOrt) {
     return { ok: true };
   }
 
-  async function load({ modelDir }) {
-    if (encoderSession && cacheInitSession && decoderSession && loadedModelDir === modelDir) {
-      return { ok: true };
+  async function load({ modelDir, provider = "cpu" }) {
+    const nextProvider = normalizeOnnxProvider(provider);
+    if (
+      encoderSession &&
+      cacheInitSession &&
+      decoderSession &&
+      loadedModelDir === modelDir &&
+      loadedProvider === nextProvider
+    ) {
+      return { ok: true, provider: loadedProvider, numDecoderLayers: cacheSpec?.numDecoderLayers };
     }
     await unload();
     const ort = getOrt();
@@ -128,27 +171,33 @@ function createCohereOnnxRunner(getOrt) {
     const nextDecoderFn = createTokenDecoder(JSON.parse(tokenizerText));
 
     // Upstream CPU benchmarks favor full graph optimization for Nano and basic
-    // optimization for the 48-layer 2B encoder; disabling the arena on encoder and
-    // cache_init keeps peak RSS down while preserving arena speed for decoding.
-    const baseSessionOptions = {
-      intraOpNumThreads,
-      executionMode: "sequential",
-      graphOptimizationLevel: isNanoModel(nextManifest) ? "all" : "basic",
+    // optimization for the 48-layer 2B encoder; disabling the CPU arena on encoder
+    // and cache_init keeps peak RSS down while preserving arena speed for decoding.
+    const baseSessionOptions = buildSessionOptions(nextProvider, nextManifest);
+    const encInitOptions =
+      nextProvider === "cpu"
+        ? { ...baseSessionOptions, enableCpuMemArena: false }
+        : baseSessionOptions;
+    const decOptions =
+      nextProvider === "cpu"
+        ? { ...baseSessionOptions, enableCpuMemArena: true }
+        : baseSessionOptions;
+
+    const createSession = (stage, options) => {
+      const file = path.join(modelDir, stage, "model.onnx");
+      if (nextProvider !== "dml") return ort.InferenceSession.create(file, options);
+      return createDirectMlSession(
+        ort,
+        file,
+        options,
+        nextManifest.files?.[`${stage}/model.onnx`]?.sha256
+      );
     };
 
     const settled = await Promise.allSettled([
-      ort.InferenceSession.create(path.join(modelDir, "encoder", "model.onnx"), {
-        ...baseSessionOptions,
-        enableCpuMemArena: false,
-      }),
-      ort.InferenceSession.create(path.join(modelDir, "cache_init", "model.onnx"), {
-        ...baseSessionOptions,
-        enableCpuMemArena: false,
-      }),
-      ort.InferenceSession.create(path.join(modelDir, "decoder", "model.onnx"), {
-        ...baseSessionOptions,
-        enableCpuMemArena: true,
-      }),
+      createSession("encoder", encInitOptions),
+      createSession("cache_init", encInitOptions),
+      createSession("decoder", decOptions),
     ]);
     const rejected = settled.find((item) => item.status === "rejected");
     if (rejected) {
@@ -165,6 +214,7 @@ function createCohereOnnxRunner(getOrt) {
     cacheInitSession = init;
     decoderSession = dec;
     loadedModelDir = modelDir;
+    loadedProvider = nextProvider;
     frontendFloat32 = nextFrontend;
     manifest = nextManifest;
     decodeTokens = nextDecoderFn;
@@ -179,7 +229,7 @@ function createCohereOnnxRunner(getOrt) {
     } catch (error) {
       console.error(`Cohere ONNX warm-up failed: ${error?.message || error}`);
     }
-    return { ok: true };
+    return { ok: true, provider: loadedProvider, numDecoderLayers: cacheSpec.numDecoderLayers };
   }
 
   async function transcribeChunk(ort, samples, promptIds, maxDecodeSteps) {
@@ -306,7 +356,11 @@ function createCohereOnnxRunner(getOrt) {
     return Boolean(encoderSession && cacheInitSession && decoderSession);
   }
 
-  return { load, transcribe, unload, isLoaded };
+  function getProvider() {
+    return loadedProvider;
+  }
+
+  return { load, transcribe, unload, isLoaded, getProvider };
 }
 
 function startWorker() {
@@ -320,7 +374,7 @@ function startWorker() {
   let queue = Promise.resolve();
 
   const handlers = {
-    ping: () => ({ ok: true, loaded: runner.isLoaded() }),
+    ping: () => ({ ok: true, loaded: runner.isLoaded(), provider: runner.getProvider() }),
     load: (payload) => runner.load(payload),
     transcribe: (payload) => runner.transcribe(payload),
     unload: () => runner.unload(),
@@ -363,4 +417,8 @@ if (process.parentPort) {
   startWorker();
 }
 
-module.exports = { createCohereOnnxRunner };
+module.exports = {
+  createCohereOnnxRunner,
+  buildSessionOptions,
+  resolveSelfAttentionCacheSpec,
+};

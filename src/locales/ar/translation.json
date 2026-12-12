@@ -7934,6 +7934,7 @@
     "enableBackend": "تفعيل {{backend}}",
     "cudaDescription": "تسريع CUDA لوحدات معالجة الرسومات NVIDIA المدعومة. يتطلب تعريف NVIDIA حديثًا ومتوافقًا.",
     "vulkanDescription": "تسريع Vulkan لوحدات معالجة الرسومات المتوافقة من AMD وIntel وNVIDIA.",
+    "directmlDescription": "تسريع DirectML لوحدات معالجة الرسومات المتوافقة مع DirectX 12 على Windows.",
     "activationFailed": "تسريع GPU غير متاح",
     "activationFailedDescription": "انتقل OpenWhispr إلى استخدام وحدة المعالجة المركزية (CPU) للتفريغ الصوتي.",
     "reasoningActivationFailedDescription": "انتقل OpenWhispr إلى استخدام وحدة المعالجة المركزية (CPU) للمعالجة.",
@@ -7945,6 +7946,7 @@
     "removeFailed": "تعذّرت إزالة جميع ملفات {{backend}}، لذا تم إيقاف تسريع {{backend}}. لتحرير المساحة، أغلق OpenWhispr واحذف هذا المجلد:",
     "blockedByWindows": "حظر Windows هذا الملف. قد يحظر التحكم الذكي في التطبيقات أو سياسة للتحكم في التطبيقات أو برنامج مكافحة الفيروسات حزم GPU التي تم تنزيلها.",
     "remove": "إزالة",
+    "disable": "تعطيل",
     "dismiss": "ليس الآن",
     "cancel": "إلغاء"
   },

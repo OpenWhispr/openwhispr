@@ -72,9 +72,17 @@ class ParakeetServerManager {
     this.wsServer = new ParakeetWsServer();
     this.coreMlServer = new ParakeetCoreMlServer();
     this.cohereOnnxServer = new CohereOnnxServer();
+    this._resolveOnnxGpuStartOptions = () => ({ provider: "cpu", cudaLibDir: null, gpuUuid: null });
     this.dictionaryProvider = () => [];
     this.hotwordsRefreshTimer = null;
     this.coreMlReloadTimer = null;
+  }
+
+  setOnnxGpuOptionsResolver(resolver) {
+    this._resolveOnnxGpuStartOptions =
+      typeof resolver === "function"
+        ? resolver
+        : () => ({ provider: "cpu", cudaLibDir: null, gpuUuid: null });
   }
 
   shouldUseCohereOnnx(modelName) {
@@ -275,7 +283,7 @@ class ParakeetServerManager {
         if (this.wsServer.process || this.wsServer.startupPromise) await this.wsServer.stop();
         if (this.coreMlServer.process || this.coreMlServer.startupPromise)
           await this.coreMlServer.stop();
-        await this.cohereOnnxServer.start(modelName, modelDir);
+        await this.cohereOnnxServer.start(modelName, modelDir, this._resolveOnnxGpuStartOptions());
       } else if (useCoreMl) {
         if (this.wsServer.process || this.wsServer.startupPromise) await this.wsServer.stop();
         if (this.cohereOnnxServer.child || this.cohereOnnxServer.startupPromise)
@@ -445,7 +453,7 @@ class ParakeetServerManager {
         if (this.wsServer.process || this.wsServer.startupPromise) await this.wsServer.stop();
         if (this.coreMlServer.process || this.coreMlServer.startupPromise)
           await this.coreMlServer.stop();
-        await this.cohereOnnxServer.start(modelName, modelDir);
+        await this.cohereOnnxServer.start(modelName, modelDir, this._resolveOnnxGpuStartOptions());
         return { success: true, port: null, backend: "onnx-runtime" };
       } catch (error) {
         debugLogger.error("Failed to start Cohere ONNX worker", { error: error.message });

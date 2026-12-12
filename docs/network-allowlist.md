@@ -55,6 +55,7 @@ installs.
 | `huggingface.co`                                        | HTTPS    | 443  | Ribbon 1 (ONNX and Core ML), OpenWhispr Text Edit (GGUF), Whisper GGML, Parakeet, Cohere Transcribe 2 and 2 Nano, Fourier, GGUF, and embedding models. |
 | `cdn-lfs.huggingface.co`, `cdn-lfs-us-1.huggingface.co` | HTTPS    | 443  | HuggingFace large-file CDN (LFS-backed model files).                                                                                                   |
 | `github.com`, `objects.githubusercontent.com`           | HTTPS    | 443  | sherpa-onnx, llama.cpp, whisper.cpp, and Qdrant binaries (GitHub releases).                                                                            |
+| `files.pythonhosted.org`                                | HTTPS    | 443  | Optional Linux NVIDIA CUDA 13.0 / cuDNN 9.13 shared libraries for ONNX Runtime GPU acceleration (Cohere Transcribe 2 Nano and 2B).                     |
 
 ## Required for Google Calendar (optional feature)
 

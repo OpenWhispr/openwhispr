@@ -1,4 +1,4 @@
-import { useState, useEffect, useId, useCallback, useMemo, useRef, type ReactNode } from "react";
+import { useState, useEffect, useId, useCallback, useMemo, useRef } from "react";
 import { SARVAM_MODES } from "../utils/sarvam.js";
 import { useRegistryVersion } from "../hooks/useRegistryVersion";
 import { isAwaitingCatalog } from "../models/modelLifecycle.js";
@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { Button } from "./ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
-import { Download, Trash2, Cloud, Lock, X, Zap, Check, CircleAlert } from "./icons";
+import { Download, Trash2, Cloud, Lock, X, CircleAlert } from "./icons";
 import { ProviderIcon } from "./ui/ProviderIcon";
 import { LocalModelPolicyNotice } from "./ui/LocalModelPolicyNotice";
 import { ProviderTabs } from "./ui/ProviderTabs";
@@ -20,7 +20,6 @@ import { useDialogs } from "../hooks/useDialogs";
 import {
   LOCAL_MODELS_CHANGED_EVENT,
   useModelDownload,
-  type DownloadProgress,
   type LocalModelsChange,
 } from "../hooks/useModelDownload";
 import {
@@ -93,9 +92,7 @@ import {
   useConnectionAutoCheck,
   type ProviderConnectionConfig,
 } from "../hooks/useConnectionAutoCheck";
-import { getCachedPlatform } from "../utils/platform";
-import { isGpuLaunchBlockedByWindows } from "../utils/whisperGpuFailureHint";
-import { pickWhisperGpuBackend } from "../utils/whisperGpuPack";
+import { useTranscriptionGpuCard, renderTranscriptionGpuCard } from "./TranscriptionGpuCard";
 import logger from "../utils/logger";
 import { isZoomScribeSingleLanguageModel } from "../helpers/zoomScribeProtocol.js";
 import { isOpenAiLiveTranscribeModel } from "../models/appTranscriptionProviders.js";
@@ -602,57 +599,6 @@ function ModeToggle({ useLocalWhisper, onModeChange }: ModeToggleProps) {
   );
 }
 
-interface GpuWarningRowProps {
-  title: string;
-  description: string;
-  actionLabel: string;
-  onAction: () => void;
-  onRemove: () => void;
-  disabled?: boolean;
-  children?: ReactNode;
-}
-
-function GpuWarningRow({
-  title,
-  description,
-  actionLabel,
-  onAction,
-  onRemove,
-  disabled = false,
-  children,
-}: GpuWarningRowProps) {
-  const { t } = useTranslation();
-  return (
-    <div className="flex items-start justify-between gap-3">
-      <div className="flex min-w-0 items-start gap-2">
-        <CircleAlert size={15} className="mt-0.5 shrink-0 text-amber-solid" />
-        <div className="min-w-0">
-          <p className="text-xs font-medium text-primary">{title}</p>
-          <p className="mt-0.5 text-xs leading-snug text-secondary">{description}</p>
-          {children}
-          <Button
-            onClick={onAction}
-            disabled={disabled}
-            size="sm"
-            className="mt-2 h-7 px-3 text-xs"
-          >
-            {actionLabel}
-          </Button>
-        </div>
-      </div>
-      <Button
-        onClick={onRemove}
-        disabled={disabled}
-        size="sm"
-        variant="ghost"
-        className="h-6 shrink-0 px-2 text-xs text-secondary hover:text-red"
-      >
-        {t("gpu.remove")}
-      </Button>
-    </div>
-  );
-}
-
 export default function TranscriptionModelPicker({
   transcriptionContext = "dictation",
   selectedCloudProvider,
@@ -730,51 +676,14 @@ export default function TranscriptionModelPicker({
   );
   const hasLoadedRef = useRef(false);
   const hasLoadedParakeetRef = useRef(false);
-  const [gpuBackend, setGpuBackend] = useState<"cuda" | "vulkan" | null>(null);
-  const [gpuDownloaded, setGpuDownloaded] = useState(false);
-  const [gpuDownloading, setGpuDownloading] = useState(false);
-  const [gpuProgress, setGpuProgress] = useState<DownloadProgress>({
-    downloadedBytes: 0,
-    totalBytes: 0,
-    percentage: 0,
-  });
-  const [gpuDismissed, setGpuDismissed] = useState(false);
-  // The pack fell back to CPU on this machine (persisted by main until retried)
-  const [gpuFailed, setGpuFailed] = useState(false);
-  // The whisper-server error line main saved with that failure (#1736)
-  const [gpuFailReason, setGpuFailReason] = useState<string | null>(null);
-  // An older release installed the pack and this version can't use it (#2424)
-  const [gpuNeedsUpdate, setGpuNeedsUpdate] = useState(false);
-  // Why the last pack download failed (cleared by the next attempt)
-  const [gpuDownloadError, setGpuDownloadError] = useState<string | null>(null);
-  // A Remove that left the pack's files on disk: main switched the pack off,
-  // and the user can delete the folder by hand (#3511). Kept across re-reads
-  // until the next pack action or the same backend is re-enabled elsewhere.
-  const [gpuRemoveFailure, setGpuRemoveFailure] = useState<{
-    backend: string;
-    path: string;
-  } | null>(null);
-  // The running download was started before Settings was last opened, so no
-  // pending call here will report its end: its status is polled instead
-  const [gpuResumedDownload, setGpuResumedDownload] = useState(false);
-  const gpuDownloadCancelledRef = useRef(false);
-  // Remove awaits server stop and ~1.5 s of delete retries on locked Windows files
-  const [gpuDeleting, setGpuDeleting] = useState(false);
-  const gpuDeletingRef = useRef(false);
-  // A server reload with the new backend is in flight (Vulkan cold starts are slow)
-  const [gpuActivating, setGpuActivating] = useState(false);
-  // Live truth from the running server; "active" is never inferred from a download
-  const [gpuActive, setGpuActive] = useState(false);
   const visible = usePanelVisible();
-  const gpuRequests = useRef({ status: 0, pack: 0, action: 0, fallback: 0 });
-  const gpuBackendName = gpuBackend === "cuda" ? "CUDA" : "Vulkan";
-  const gpuRemoveFailureBody = gpuRemoveFailure && (
-    <>
-      <p>{t("gpu.removeFailed", { backend: gpuRemoveFailure.backend })}</p>
-      <p dir="ltr" className="mt-1 break-all font-mono text-[11px] text-secondary select-text">
-        {gpuRemoveFailure.path}
-      </p>
-    </>
+  const whisperGpuCard = useTranscriptionGpuCard(
+    "whisper",
+    effectiveLocal && internalLocalProvider === "whisper"
+  );
+  const onnxGpuCard = useTranscriptionGpuCard(
+    "onnx",
+    effectiveLocal && internalLocalProvider === "cohere"
   );
 
   useEffect(() => {
@@ -1252,274 +1161,6 @@ export default function TranscriptionModelPicker({
       window.removeEventListener(LOCAL_MODELS_CHANGED_EVENT, refresh);
     };
   }, [loadLocalModels, loadParakeetModels]);
-
-  const readGpuStatus = useCallback(async () => {
-    const request = ++gpuRequests.current.pack;
-    try {
-      const [cuda, vulkan] = await Promise.all([
-        window.electronAPI?.getCudaWhisperStatus?.(),
-        window.electronAPI?.getVulkanWhisperStatus?.(),
-      ]);
-      if (request !== gpuRequests.current.pack) return;
-      // No pack to show or offer hides the card. A re-read can land here after
-      // another card removed the pack this one shows, so reset, never keep it.
-      const backend = pickWhisperGpuBackend(cuda, vulkan);
-      const status = backend === "cuda" ? cuda : backend === "vulkan" ? vulkan : null;
-      setGpuBackend(backend);
-      setGpuDownloaded(!!status?.downloaded);
-      setGpuFailed(!!status?.gpuFailed);
-      setGpuFailReason(status?.gpuFailReason ?? null);
-      setGpuNeedsUpdate(!!status?.needsUpdate);
-      // A failed attempt's error must not outlive the state it was about
-      setGpuDownloadError(null);
-      // Clear a stale remove-failure notice if another tab re-enabled this pack
-      setGpuRemoveFailure((prev) =>
-        prev &&
-        backend &&
-        (backend === "cuda" ? "CUDA" : "Vulkan") === prev.backend &&
-        (status?.downloaded || status?.downloading)
-          ? null
-          : prev
-      );
-      // A download is still running that no pending call here may report the
-      // end of: one started before Settings was opened, or on another card
-      if (status?.downloading) {
-        setGpuDownloading(true);
-        setGpuResumedDownload(true);
-      }
-    } catch {}
-  }, []);
-
-  useEffect(() => {
-    if (!effectiveLocal || internalLocalProvider !== "whisper") return;
-    if (getCachedPlatform() === "darwin") return;
-    const owner = gpuRequests.current;
-    readGpuStatus();
-    // Retry on the fallback pop-up, or Remove on another card, changes the
-    // packs or the saved failure while this card stays mounted (#1736)
-    const dispose = window.electronAPI?.onWhisperGpuStatusChanged?.(readGpuStatus);
-    return () => {
-      owner.pack++;
-      dispose?.();
-    };
-  }, [effectiveLocal, internalLocalProvider, readGpuStatus]);
-
-  useEffect(() => {
-    if (!gpuDownloading || !gpuBackend) return;
-    const subscribe =
-      gpuBackend === "cuda"
-        ? window.electronAPI?.onCudaDownloadProgress
-        : window.electronAPI?.onVulkanWhisperDownloadProgress;
-    return subscribe?.((data) => setGpuProgress(data));
-  }, [gpuDownloading, gpuBackend]);
-
-  useEffect(() => {
-    if (!gpuResumedDownload || !gpuBackend) return;
-    let cancelled = false;
-    const id = setInterval(async () => {
-      const request = ++gpuRequests.current.pack;
-      try {
-        const status =
-          gpuBackend === "cuda"
-            ? await window.electronAPI?.getCudaWhisperStatus?.()
-            : await window.electronAPI?.getVulkanWhisperStatus?.();
-        if (cancelled || request !== gpuRequests.current.pack || !status || status.downloading)
-          return;
-        setGpuResumedDownload(false);
-        setGpuDownloading(false);
-        setGpuDownloaded(status.downloaded);
-        setGpuFailed(!!status.gpuFailed);
-        setGpuFailReason(status.gpuFailReason ?? null);
-        setGpuNeedsUpdate(!!status.needsUpdate);
-        if (status.downloaded) {
-          setGpuRemoveFailure((prev) =>
-            prev && prev.backend === (gpuBackend === "cuda" ? "CUDA" : "Vulkan") ? null : prev
-          );
-        }
-      } catch {}
-    }, 1000);
-    return () => {
-      cancelled = true;
-      clearInterval(id);
-    };
-  }, [gpuResumedDownload, gpuBackend]);
-
-  // Live server state: "GPU acceleration active" reflects what the server is
-  // actually running on, not just that a pack is on disk (a crashed GPU server
-  // silently falls back to CPU). Faster poll while an activation is in flight.
-  // Polls again at once when a re-read switches the card to another pack.
-  useEffect(() => {
-    if (
-      !effectiveLocal ||
-      internalLocalProvider !== "whisper" ||
-      !gpuDownloaded ||
-      (!visible && !gpuActivating) ||
-      gpuDownloading
-    )
-      return;
-    let cancelled = false;
-    const poll = () => {
-      const request = ++gpuRequests.current.status;
-      window.electronAPI
-        ?.whisperServerStatus?.()
-        .then((status) => {
-          if (cancelled || request !== gpuRequests.current.status) return;
-          setGpuActive(!!status?.gpuAccelerated);
-          if (status?.gpuAccelerated) setGpuActivating(false);
-        })
-        .catch(() => {});
-    };
-    poll();
-    const id = setInterval(poll, gpuActivating ? 1000 : 5000);
-    return () => {
-      cancelled = true;
-      clearInterval(id);
-    };
-  }, [
-    effectiveLocal,
-    internalLocalProvider,
-    gpuDownloaded,
-    gpuActivating,
-    visible,
-    gpuDownloading,
-    gpuBackend,
-  ]);
-
-  // Safety valve: a Vulkan cold start can take up to ~2 minutes (see #698);
-  // past that the live status or a fallback notification settles the state.
-  useEffect(() => {
-    if (!gpuActivating) return;
-    const timeout = setTimeout(() => setGpuActivating(false), 150_000);
-    return () => clearTimeout(timeout);
-  }, [gpuActivating]);
-
-  // Main falls back to CPU (and remembers it) when a GPU server crashes. It
-  // saves the failure before it notifies, so the re-read shows the pack main
-  // now reports in use, exactly as reopening Settings would (#1736).
-  useEffect(() => {
-    const owner = gpuRequests.current;
-    const onFallback = () => {
-      gpuRequests.current.status++;
-      gpuRequests.current.pack++;
-      gpuRequests.current.fallback++;
-      setGpuFailed(true);
-      // Never show the previous failure's reason while the new one loads
-      setGpuFailReason(null);
-      setGpuActivating(false);
-      setGpuActive(false);
-      readGpuStatus();
-    };
-    const disposeCuda = window.electronAPI?.onCudaFallbackNotification?.(onFallback);
-    const disposeVulkan = window.electronAPI?.onGpuFallbackNotification?.(onFallback);
-    return () => {
-      owner.action++;
-      owner.pack++;
-      disposeCuda?.();
-      disposeVulkan?.();
-    };
-  }, [readGpuStatus]);
-
-  const handleGpuDownload = async () => {
-    if (gpuDeletingRef.current) return;
-    const action = ++gpuRequests.current.action;
-    const fallback = gpuRequests.current.fallback;
-    gpuRequests.current.status++;
-    gpuRequests.current.pack++;
-    setGpuDownloading(true);
-    setGpuResumedDownload(false);
-    setGpuDownloadError(null);
-    setGpuRemoveFailure(null);
-    gpuDownloadCancelledRef.current = false;
-    try {
-      const result =
-        gpuBackend === "cuda"
-          ? await window.electronAPI?.downloadCudaWhisperBinary?.()
-          : await window.electronAPI?.downloadVulkanWhisperBinary?.();
-      if (action !== gpuRequests.current.action) return;
-      gpuRequests.current.status++;
-      gpuRequests.current.pack++;
-      if (result?.success) {
-        setGpuDownloaded(true);
-        setGpuNeedsUpdate(false);
-        if (fallback === gpuRequests.current.fallback) {
-          setGpuFailed(false);
-          // Main reloads only when a server is loaded; otherwise the pack is ready.
-          setGpuActivating(!!result.willRestart);
-        }
-      } else if (result && !gpuDownloadCancelledRef.current) {
-        setGpuDownloadError(result.error ?? "");
-      }
-    } finally {
-      if (action === gpuRequests.current.action) setGpuDownloading(false);
-    }
-  };
-
-  const handleGpuRetry = async () => {
-    if (gpuDeletingRef.current) return;
-    const action = ++gpuRequests.current.action;
-    const fallback = gpuRequests.current.fallback;
-    gpuRequests.current.status++;
-    gpuRequests.current.pack++;
-    setGpuFailed(false);
-    setGpuRemoveFailure(null);
-    const result = await window.electronAPI?.whisperGpuRetry?.();
-    if (action !== gpuRequests.current.action || fallback !== gpuRequests.current.fallback) return;
-    gpuRequests.current.status++;
-    setGpuActivating(!!result?.willRestart);
-  };
-
-  const handleGpuDelete = async () => {
-    if (gpuDeletingRef.current) return;
-    gpuDeletingRef.current = true;
-    const action = ++gpuRequests.current.action;
-    gpuRequests.current.status++;
-    const packRequest = ++gpuRequests.current.pack;
-    setGpuDeleting(true);
-    setGpuRemoveFailure(null);
-    // Main stops the old server before removing its pack.
-    setGpuActivating(false);
-    setGpuActive(false);
-    const removedBackendName = gpuBackendName;
-    try {
-      const result =
-        gpuBackend === "cuda"
-          ? await window.electronAPI?.deleteCudaWhisperBinary?.()
-          : await window.electronAPI?.deleteVulkanWhisperBinary?.();
-      if (action !== gpuRequests.current.action) return;
-      const lockedPath = result?.error && result?.path ? result.path : null;
-      if (lockedPath) {
-        setGpuRemoveFailure({ backend: removedBackendName, path: lockedPath });
-      }
-      if (result?.success || lockedPath) {
-        // Main broadcasts the pack change before replying; if that re-read
-        // already ran (and may have selected another installed pack), keep it.
-        if (gpuRequests.current.pack === packRequest) {
-          setGpuDownloaded(false);
-          setGpuFailed(false);
-          setGpuFailReason(null);
-          setGpuNeedsUpdate(false);
-          setGpuDownloadError(null);
-          setGpuActivating(false);
-          setGpuActive(false);
-        }
-      }
-    } catch (error) {
-      logger.error("Failed to remove GPU pack", error);
-    } finally {
-      gpuDeletingRef.current = false;
-      if (action === gpuRequests.current.action) setGpuDeleting(false);
-    }
-  };
-
-  const handleGpuCancel = async () => {
-    const action = gpuRequests.current.action;
-    gpuRequests.current.pack++;
-    gpuDownloadCancelledRef.current = true;
-    setGpuResumedDownload(false);
-    if (gpuBackend === "cuda") await window.electronAPI?.cancelCudaWhisperDownload?.();
-    else await window.electronAPI?.cancelVulkanWhisperDownload?.();
-    if (action === gpuRequests.current.action) setGpuDownloading(false);
-  };
 
   const {
     downloads: whisperDownloads,
@@ -2441,151 +2082,8 @@ export default function TranscriptionModelPicker({
           />
           {progressDisplay}
 
-          {gpuDownloading && internalLocalProvider === "whisper" && (
-            <div>
-              <DownloadProgressBar modelName="GPU acceleration" progress={gpuProgress} />
-              <div className="px-2.5 pb-1 flex justify-end">
-                <button
-                  onClick={handleGpuCancel}
-                  className="text-xs text-secondary hover:text-primary transition-colors"
-                >
-                  {t("gpu.cancel")}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {internalLocalProvider === "whisper" &&
-            !gpuDismissed &&
-            !gpuDownloading &&
-            gpuBackend && (
-              <div
-                className={`rounded-md border p-2.5 ${
-                  (gpuDownloaded ? gpuFailed : gpuNeedsUpdate)
-                    ? "border-amber-solid/40 bg-amber-solid/5"
-                    : "border-default bg-surface-secondary"
-                }`}
-              >
-                {gpuDownloaded ? (
-                  gpuFailed ? (
-                    <GpuWarningRow
-                      title={t("gpu.activationFailed")}
-                      description={t("gpu.activationFailedDescription")}
-                      actionLabel={t("gpu.retryActivation")}
-                      onAction={handleGpuRetry}
-                      onRemove={handleGpuDelete}
-                      disabled={gpuDeleting}
-                    >
-                      {gpuFailReason && (
-                        <p
-                          dir="ltr"
-                          className="mt-1 wrap-break-word font-mono text-[11px] leading-snug text-secondary"
-                        >
-                          {gpuFailReason}
-                        </p>
-                      )}
-                      {isGpuLaunchBlockedByWindows(gpuFailReason, getCachedPlatform()) && (
-                        <p className="mt-1 text-xs leading-snug text-secondary">
-                          {t("gpu.blockedByWindows")}
-                        </p>
-                      )}
-                    </GpuWarningRow>
-                  ) : (
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5">
-                        {gpuActivating ? (
-                          <>
-                            <span className="inline-block w-1.5 h-1.5 rounded-full shrink-0 bg-brand-solid animate-pulse" />
-                            <span className="text-xs font-medium text-primary">
-                              {t("gpu.activatingBackend", { backend: gpuBackendName })}
-                            </span>
-                          </>
-                        ) : gpuActive ? (
-                          <>
-                            <Check size={13} className="text-green-solid" />
-                            <span className="text-xs font-medium text-primary">
-                              {t("gpu.activeBackend", { backend: gpuBackendName })}
-                            </span>
-                          </>
-                        ) : (
-                          <>
-                            <span className="inline-block w-1.5 h-1.5 rounded-full shrink-0 bg-brand-solid" />
-                            <span className="text-xs font-medium text-primary">
-                              {t("gpu.readyBackend", { backend: gpuBackendName })}
-                            </span>
-                          </>
-                        )}
-                      </div>
-                      <Button
-                        onClick={handleGpuDelete}
-                        disabled={gpuDeleting}
-                        size="sm"
-                        variant="ghost"
-                        className="h-6 px-2 text-xs text-secondary hover:text-red"
-                      >
-                        {t("gpu.remove")}
-                      </Button>
-                    </div>
-                  )
-                ) : gpuNeedsUpdate ? (
-                  <GpuWarningRow
-                    title={t("gpu.redownloadNeeded")}
-                    description={t("gpu.redownloadNeededDescription")}
-                    actionLabel={t("gpu.redownloadButton")}
-                    onAction={handleGpuDownload}
-                    onRemove={handleGpuDelete}
-                    disabled={gpuDeleting}
-                  />
-                ) : (
-                  <div className="flex items-start gap-2.5">
-                    <Zap size={13} className="text-brand-solid shrink-0 mt-0.5" />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-xs font-medium text-primary">
-                        {t("gpu.transcriptionBanner")}
-                      </p>
-                      <p className="mt-0.5 text-xs leading-snug text-secondary">
-                        {t(gpuBackend === "cuda" ? "gpu.cudaDescription" : "gpu.vulkanDescription")}
-                      </p>
-                      <div className="flex items-center gap-2 mt-1.5">
-                        <Button
-                          onClick={handleGpuDownload}
-                          disabled={gpuDeleting}
-                          size="sm"
-                          variant="default"
-                          className="h-6 px-2.5 text-xs"
-                        >
-                          {t("gpu.enableBackend", { backend: gpuBackendName })}
-                        </Button>
-                        <button
-                          onClick={() => setGpuDismissed(true)}
-                          className="text-xs text-secondary hover:text-primary transition-colors"
-                        >
-                          {t("gpu.dismiss")}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-                {!gpuDownloaded && gpuDownloadError !== null && (
-                  <p className="mt-2 text-xs leading-snug text-red">
-                    {t("gpu.downloadFailed")}
-                    {gpuDownloadError && ` ${gpuDownloadError}`}
-                  </p>
-                )}
-                {gpuRemoveFailureBody && (
-                  <div className="mt-2 text-xs leading-snug text-red">{gpuRemoveFailureBody}</div>
-                )}
-              </div>
-            )}
-
-          {internalLocalProvider === "whisper" &&
-            !gpuDownloading &&
-            (gpuDismissed || !gpuBackend) &&
-            gpuRemoveFailureBody && (
-              <div className="rounded-md border border-default bg-surface-secondary p-2.5 text-xs leading-snug text-red">
-                {gpuRemoveFailureBody}
-              </div>
-            )}
+          {internalLocalProvider === "whisper" && renderTranscriptionGpuCard(whisperGpuCard, t)}
+          {internalLocalProvider === "cohere" && renderTranscriptionGpuCard(onnxGpuCard, t)}
 
           <div>
             {internalLocalProvider === "whisper" && renderLocalModels()}

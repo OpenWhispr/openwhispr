@@ -151,3 +151,74 @@ test("a bundled whisper-server already on the GPU takes back the offer once it s
   });
   assert.equal(availability.transcription, false);
 });
+
+test("local cohere transcription offers the GPU banner on eligible Linux CUDA or Windows DirectML", async (t) => {
+  let root = null;
+  t.after(async () => {
+    if (root) await React.act(async () => root.unmount());
+  });
+  let onnxStatus = {
+    platform: "linux",
+    arch: "x64",
+    gpuInfo: { hasNvidiaGpu: true, cudaSupported: true, onnxCudaSupported: true },
+    cuda: { supported: true, downloaded: false, bundledGpu: false },
+    directml: { supported: false, available: false, enabled: false },
+  };
+  let notifyOnnxChanged = null;
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        async getOnnxGpuStatus() {
+          return onnxStatus;
+        },
+        onOnnxGpuStatusChanged(cb) {
+          notifyOnnxChanged = cb;
+          return () => {
+            notifyOnnxChanged = null;
+          };
+        },
+      },
+    },
+  });
+  const container = installHookDom(t);
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-gpu-banner-onnx-test-",
+  });
+  const { useGpuBannerAvailability } = await vite.ssrLoadModule(
+    "/hooks/useGpuBannerAvailability.ts"
+  );
+  const props = {
+    settings: {
+      useLocalWhisper: true,
+      localTranscriptionProvider: "cohere",
+      useCleanupModel: false,
+      cleanupMode: "openwhispr",
+      useDictationAgent: false,
+      dictationAgentMode: "openwhispr",
+    },
+    agentAllowedByPolicy: true,
+    dismissed: false,
+    settingsOpen: false,
+    platform: "linux",
+  };
+  let availability;
+  function Harness() {
+    availability = useGpuBannerAvailability(props);
+    return null;
+  }
+  root = createRoot(container);
+  await React.act(async () => {
+    root.render(React.createElement(Harness));
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  assert.equal(availability.transcription, true);
+
+  onnxStatus = { ...onnxStatus, cuda: { ...onnxStatus.cuda, downloaded: true } };
+  await React.act(async () => {
+    notifyOnnxChanged();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  assert.equal(availability.transcription, false);
+});

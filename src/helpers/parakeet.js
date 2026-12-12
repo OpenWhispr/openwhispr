@@ -6,6 +6,7 @@ const {
   localModelOperationSignal,
   bindLocalModelDownload,
 } = require("./localModelPolicyGate");
+const { EventEmitter } = require("node:events");
 const fs = require("fs");
 const fsPromises = require("fs").promises;
 const path = require("path");
@@ -85,12 +86,109 @@ function getValidModelNames() {
   return Object.keys(modelRegistryData.parakeetModels);
 }
 
-class ParakeetManager {
+function resolveFailedOnnxGpuBackends(value) {
+  return String(value || "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+class ParakeetManager extends EventEmitter {
   constructor() {
+    super();
     this.currentDownloadProcess = null;
     this.backgroundUpgradeProcess = null;
     this.isInitialized = false;
     this.serverManager = new ParakeetServerManager();
+    this._onnxCudaManager = null;
+    this._sessionOnnxGpuFailures = new Map();
+    this.serverManager.setOnnxGpuOptionsResolver?.(() => this.resolveOnnxGpuStartOptions());
+    this.serverManager.cohereOnnxServer?.on?.(
+      "onnx-gpu-fallback",
+      ({ backend, proven, reason } = {}) => {
+        if (proven && backend) {
+          this._sessionOnnxGpuFailures.set(backend, reason || null);
+        }
+      }
+    );
+  }
+
+  setOnnxGpuManager(onnxCudaManager) {
+    this._onnxCudaManager = onnxCudaManager || null;
+  }
+
+  getFailedOnnxGpuBackends() {
+    return [
+      ...new Set([
+        ...resolveFailedOnnxGpuBackends(process.env.ONNX_GPU_FAILED),
+        ...this._sessionOnnxGpuFailures.keys(),
+      ]),
+    ];
+  }
+
+  getSessionOnnxGpuFailureReason(backend) {
+    return this._sessionOnnxGpuFailures.get(backend) ?? null;
+  }
+
+  forgetSessionOnnxGpuFailures(backend) {
+    if (backend) this._sessionOnnxGpuFailures.delete(backend);
+    else this._sessionOnnxGpuFailures.clear();
+  }
+
+  resolveOnnxGpuStartOptions() {
+    const failed = this.getFailedOnnxGpuBackends();
+
+    const cudaEnabled = (process.env.ONNX_CUDA_ENABLED || "").toLowerCase() !== "false";
+    const cudaLibDir = this._onnxCudaManager?.getCudaLibDir?.() || null;
+    if (cudaEnabled && !failed.includes("cuda") && cudaLibDir) {
+      return {
+        provider: "cuda",
+        cudaLibDir,
+        gpuUuid: process.env.TRANSCRIPTION_GPU_UUID || null,
+      };
+    }
+
+    const dmlEnabled = (process.env.ONNX_DML_ENABLED || "").toLowerCase() === "true";
+    const dmlBundled = !!this._onnxCudaManager?.isDirectMlBundled?.();
+    if (dmlEnabled && !failed.includes("dml") && dmlBundled) {
+      return {
+        provider: "dml",
+        cudaLibDir: null,
+        gpuUuid: null,
+      };
+    }
+
+    return { provider: "cpu", cudaLibDir: null, gpuUuid: null };
+  }
+
+  resolveOnnxGpuPackInUse() {
+    const { provider } = this.resolveOnnxGpuStartOptions();
+    if (provider === "cuda") return "cuda";
+    if (provider === "dml") return "dml";
+    const failed = this.getFailedOnnxGpuBackends();
+    const cudaEnabled = (process.env.ONNX_CUDA_ENABLED || "").toLowerCase() !== "false";
+    if (cudaEnabled && failed.includes("cuda") && this._onnxCudaManager?.isDownloaded?.()) {
+      return "cuda";
+    }
+    const dmlEnabled = (process.env.ONNX_DML_ENABLED || "").toLowerCase() === "true";
+    if (dmlEnabled && failed.includes("dml") && this._onnxCudaManager?.isDirectMlBundled?.()) {
+      return "dml";
+    }
+    return null;
+  }
+
+  async restartCohereOnnxWithGpuPreference(modelName) {
+    const targetModel =
+      modelName ||
+      this.serverManager.cohereOnnxServer.modelName ||
+      this.serverManager.cohereOnnxServer.starting?.modelName ||
+      null;
+    if (!targetModel || !this.serverManager.shouldUseCohereOnnx(targetModel)) {
+      return { success: true, restarted: false };
+    }
+    await this.serverManager.cohereOnnxServer.stop();
+    const result = await this.startServer(targetModel);
+    return { ...result, restarted: true };
   }
 
   getModelsDir() {
@@ -1444,3 +1542,4 @@ class ParakeetManager {
 
 module.exports = ParakeetManager;
 module.exports.PARAKEET_DISK_SPACE_FACTOR = PARAKEET_DISK_SPACE_FACTOR;
+module.exports.resolveFailedOnnxGpuBackends = resolveFailedOnnxGpuBackends;

@@ -338,12 +338,14 @@ const { PermissionGuideManager } = require("./src/helpers/permissionGuideManager
 const { AgentWindowManager } = require("./src/helpers/agentWindowManager");
 const WhisperCudaManager = require("./src/helpers/whisperCudaManager");
 const WhisperVulkanManager = require("./src/helpers/whisperVulkanManager");
+const OnnxCudaManager = require("./src/helpers/onnxCudaManager");
 const {
   migrateLegacyBinDir,
   detectOrphanedGpuPacks,
   detectOutdatedGpuPacks,
 } = require("./src/helpers/gpuBinaryManager");
 const { resetWhisperGpuFailureOnUpgrade } = require("./src/helpers/whisperGpuUpgradeReset");
+const { resetOnnxGpuFailureOnUpgrade } = require("./src/helpers/onnxGpuUpgradeReset");
 const GoogleCalendarManager = require("./src/helpers/googleCalendarManager");
 const MicrosoftCalendarManager = require("./src/helpers/microsoftCalendarManager");
 const AppleCalendarManager = require("./src/helpers/appleCalendarManager");
@@ -393,6 +395,7 @@ let textEditMonitor = null;
 let selectionManager = null;
 let whisperCudaManager = null;
 let whisperVulkanManager = null;
+let onnxCudaManager = null;
 let googleCalendarManager = null;
 let microsoftCalendarManager = null;
 let appleCalendarManager = null;
@@ -604,6 +607,7 @@ function initializeCoreManagers() {
   if (process.platform !== "darwin") {
     whisperCudaManager = new WhisperCudaManager();
     whisperVulkanManager = new WhisperVulkanManager();
+    onnxCudaManager = new OnnxCudaManager();
     // Heal installs from before GPU packs got per-pack directories; must run
     // before startup pre-warm resolves any GPU binary path.
     const LlamaVulkanManager = require("./src/helpers/llamaVulkanManager");
@@ -628,22 +632,39 @@ function initializeCoreManagers() {
         enabledEnvVar: "WHISPER_CUDA_ENABLED",
         group: "whisper",
         backend: "cuda",
+        failedEnvVar: "WHISPER_GPU_FAILED",
       },
       {
         manager: whisperVulkanManager,
         enabledEnvVar: "WHISPER_VULKAN_ENABLED",
         group: "whisper",
         backend: "vulkan",
+        failedEnvVar: "WHISPER_GPU_FAILED",
+      },
+      {
+        manager: onnxCudaManager,
+        enabledEnvVar: "ONNX_CUDA_ENABLED",
+        group: "onnx",
+        backend: "cuda",
+        failedEnvVar: "ONNX_GPU_FAILED",
       },
       { manager: llamaVulkanManager, enabledEnvVar: "LLAMA_VULKAN_ENABLED" },
     ];
     // A pack whose backend failed here and then vanished (a distro launcher
     // deletes it, #2168) was no loss: drop its flag as a delete would, so no
     // notice names it, even after an upgrade clears the remembered failure.
-    const failedBackends = WhisperManager.resolveFailedGpuBackends(process.env.WHISPER_GPU_FAILED);
-    for (const { manager, enabledEnvVar, backend } of gpuPacks) {
+    const failedWhisperBackends = WhisperManager.resolveFailedGpuBackends(
+      process.env.WHISPER_GPU_FAILED
+    );
+    const failedOnnxBackends = ParakeetManager.resolveFailedOnnxGpuBackends(
+      process.env.ONNX_GPU_FAILED
+    );
+    for (const { manager, enabledEnvVar, backend, failedEnvVar } of gpuPacks) {
+      const failedList =
+        failedEnvVar === "ONNX_GPU_FAILED" ? failedOnnxBackends : failedWhisperBackends;
       if (
-        failedBackends.includes(backend) &&
+        backend &&
+        failedList.includes(backend) &&
         process.env[enabledEnvVar] === "true" &&
         !manager.isDownloaded() &&
         !manager.needsUpdate()
@@ -669,13 +690,17 @@ function initializeCoreManagers() {
     const outdatedPacks = detectOutdatedGpuPacks(gpuPacks);
     if (outdatedPacks.length > 0) {
       const whisperInUse = !!process.env.LOCAL_WHISPER_MODEL;
+      const cohereInUse = process.env.LOCAL_TRANSCRIPTION_PROVIDER === "cohere";
+      const notifiedPacks = outdatedPacks.filter((name) =>
+        name === onnxCudaManager.config.name ? cohereInUse : whisperInUse
+      );
       debugLogger.info("GPU packs from an older release need re-downloading", {
         packs: outdatedPacks,
-        notified: whisperInUse,
+        notified: notifiedPacks.length > 0,
       });
-      if (whisperInUse) {
+      if (notifiedPacks.length > 0) {
         require("./src/helpers/gpuPackMigrationNotice").recordOnce(
-          outdatedPacks,
+          notifiedPacks,
           `outdated-${app.getVersion()}`
         );
       }
@@ -684,6 +709,9 @@ function initializeCoreManagers() {
     whisperManager.setGpuBinaryManagers({ cuda: whisperCudaManager, vulkan: whisperVulkanManager });
   }
   parakeetManager = new ParakeetManager();
+  if (onnxCudaManager) {
+    parakeetManager.setOnnxGpuManager(onnxCudaManager);
+  }
   diarizationManager = new DiarizationManager();
   calendarReminderScheduler = new CalendarReminderScheduler(databaseManager);
   googleCalendarManager = new GoogleCalendarManager(
@@ -794,6 +822,7 @@ function initializeCoreManagers() {
     selectionManager,
     whisperCudaManager,
     whisperVulkanManager,
+    onnxCudaManager,
     googleCalendarManager,
     microsoftCalendarManager,
     appleCalendarManager,
@@ -1629,6 +1658,7 @@ async function startApp() {
   // After any upgrade the GPU gets one fresh attempt: clear the remembered
   // failure before the whisper pre-warm below resolves its GPU backend.
   resetWhisperGpuFailureOnUpgrade(environmentManager);
+  resetOnnxGpuFailureOnUpgrade(environmentManager);
   registerSidecars();
   startAuthBridgeServer();
 

@@ -84,10 +84,15 @@ test("a policy-blocked agent gets no offer — its settings tab is hidden", asyn
   assert.equal(offers.intelligence, null);
 });
 
-test("local whisper transcription is eligible for the transcription GPU offer", async () => {
-  const offers = await offersWith({ useLocalWhisper: true });
+test("local whisper and cohere transcription are eligible for the transcription GPU offer", async () => {
+  const whisper = await offersWith({ useLocalWhisper: true });
+  assert.equal(whisper.transcription, true);
 
-  assert.equal(offers.transcription, true);
+  const cohere = await offersWith({
+    useLocalWhisper: true,
+    localTranscriptionProvider: "cohere",
+  });
+  assert.equal(cohere.transcription, true);
 });
 
 test("cloud transcription and non-whisper local providers are not eligible", async () => {

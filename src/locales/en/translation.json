@@ -5814,6 +5814,7 @@
     "enableBackend": "Enable {{backend}}",
     "cudaDescription": "CUDA acceleration for supported NVIDIA GPUs. Requires a current compatible NVIDIA driver.",
     "vulkanDescription": "Vulkan acceleration for compatible AMD, Intel, and NVIDIA GPUs.",
+    "directmlDescription": "DirectML acceleration for compatible DirectX 12 GPUs on Windows.",
     "activationFailed": "GPU acceleration unavailable",
     "activationFailedDescription": "OpenWhispr switched to CPU transcription.",
     "reasoningActivationFailedDescription": "OpenWhispr switched to CPU processing.",
@@ -5825,6 +5826,7 @@
     "removeFailed": "Couldn't remove all {{backend}} files, so {{backend}} acceleration is now off. To free the space, quit OpenWhispr and delete this folder:",
     "blockedByWindows": "Windows blocked this file. Smart App Control, an application control policy or antivirus software can block downloaded GPU packs.",
     "remove": "Remove",
+    "disable": "Disable",
     "dismiss": "Not now",
     "cancel": "Cancel"
   },

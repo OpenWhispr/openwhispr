@@ -36,7 +36,10 @@ export function eligibleGpuOffers(inputs: GpuOfferInputs): GpuOffers {
     inputs.agentAllowedByPolicy &&
     inputs.dictationAgentMode === "local";
   return {
-    transcription: inputs.useLocalWhisper && inputs.localTranscriptionProvider === "whisper",
+    transcription:
+      inputs.useLocalWhisper &&
+      (inputs.localTranscriptionProvider === "whisper" ||
+        inputs.localTranscriptionProvider === "cohere"),
     intelligence: cleanupLocal ? "cleanup" : agentLocal ? "dictationAgent" : null,
   };
 }

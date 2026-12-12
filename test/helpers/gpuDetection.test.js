@@ -3,16 +3,20 @@ const assert = require("node:assert/strict");
 
 const {
   parseNvidiaSmiGpuInfo,
+  parseDriverMajor,
+  detectDirectMlGpu,
   parseWmiVideoControllers,
   isCudaCapableGpuName,
   MIN_CUDA_COMPUTE_CAP,
+  MIN_ONNX_CUDA_COMPUTE_CAP,
+  MIN_ONNX_CUDA_DRIVER_MAJOR,
 } = require("../../src/utils/gpuDetection.js");
 
 // The CUDA pack must only be offered to cards its build actually carries
 // kernels for. A Pascal card passing this gate cost two days of debugging
 // ("GPU acceleration active" while every transcription crashed).
 
-test("Turing and newer report cudaSupported", () => {
+test("Turing and newer report cudaSupported and onnxCudaSupported with R580+ driver", () => {
   const info = parseNvidiaSmiGpuInfo("NVIDIA GeForce RTX 4090, 582.66, 24564, 8.9");
   assert.deepEqual(info, {
     hasNvidiaGpu: true,
@@ -21,7 +25,62 @@ test("Turing and newer report cudaSupported", () => {
     vramMb: 24564,
     computeCap: 8.9,
     cudaSupported: true,
+    onnxCudaSupported: true,
   });
+});
+
+test("ONNX CUDA floor requires sm_75+ AND NVIDIA R580+ driver", () => {
+  assert.equal(MIN_ONNX_CUDA_COMPUTE_CAP, 7.5);
+  assert.equal(MIN_ONNX_CUDA_DRIVER_MAJOR, 580);
+  assert.equal(parseDriverMajor("620.73.04"), 620);
+  assert.equal(parseDriverMajor("580.65.06"), 580);
+  assert.equal(Number.isNaN(parseDriverMajor("N/A")), true);
+
+  // Turing + R580+ -> eligible
+  const rtx2070 = parseNvidiaSmiGpuInfo("NVIDIA GeForce RTX 2070, 580.00, 8192, 7.5");
+  assert.equal(rtx2070.cudaSupported, true);
+  assert.equal(rtx2070.onnxCudaSupported, true);
+
+  // Turing + older R575 driver -> Whisper CUDA 12 ok, ONNX CUDA 13 rejected
+  const oldDriver = parseNvidiaSmiGpuInfo("NVIDIA GeForce RTX 2070, 575.57.08, 8192, 7.5");
+  assert.equal(oldDriver.cudaSupported, true);
+  assert.equal(oldDriver.onnxCudaSupported, false);
+
+  // Pascal 6.1 + R580+ driver -> Whisper CUDA 12 ok, ONNX CUDA 13 rejected
+  const pascal = parseNvidiaSmiGpuInfo("NVIDIA GeForce GTX 1080 Ti, 582.66, 11264, 6.1");
+  assert.equal(pascal.cudaSupported, true);
+  assert.equal(pascal.onnxCudaSupported, false);
+
+  // Volta 7.0 + R580+ driver -> Whisper CUDA 12 ok, ONNX CUDA 13 rejected
+  const volta = parseNvidiaSmiGpuInfo("NVIDIA TITAN V, 582.66, 12288, 7.0");
+  assert.equal(volta.cudaSupported, true);
+  assert.equal(volta.onnxCudaSupported, false);
+});
+
+test("detectDirectMlGpu returns available only on Windows with a non-software GPU", async () => {
+  const linux = await detectDirectMlGpu({
+    platform: "linux",
+    readActiveGpuImpl: async () => ({ vendorId: 0x10de, deviceName: "RTX 2070" }),
+  });
+  assert.deepEqual(linux, { available: false });
+
+  const winHardware = await detectDirectMlGpu({
+    platform: "win32",
+    readActiveGpuImpl: async () => ({ vendorId: 0x1002, deviceName: "AMD Radeon RX 7800 XT" }),
+  });
+  assert.deepEqual(winHardware, { available: true, deviceName: "AMD Radeon RX 7800 XT" });
+
+  const winSoftware = await detectDirectMlGpu({
+    platform: "win32",
+    readActiveGpuImpl: async () => ({ vendorId: 0x1414, deviceName: "Microsoft Basic Render Driver" }),
+  });
+  assert.deepEqual(winSoftware, { available: false });
+
+  const winNone = await detectDirectMlGpu({
+    platform: "win32",
+    readActiveGpuImpl: async () => null,
+  });
+  assert.deepEqual(winNone, { available: false });
 });
 
 test("Pascal is CUDA-supported since the 0.0.10 build ships sm_61 kernels", () => {

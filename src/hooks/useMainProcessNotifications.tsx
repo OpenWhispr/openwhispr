@@ -69,7 +69,7 @@ export function useMainProcessNotifications({
       }
     );
 
-    const showGpuFallbackToast = () => {
+    const showGpuFallbackToast = (retryFn?: () => Promise<{ success?: boolean } | undefined>) => {
       let toastId: string;
       toastId = toast({
         title: t("app.toasts.gpuFallback.title"),
@@ -82,7 +82,7 @@ export function useMainProcessNotifications({
             dismissOnClick: false,
             onClick: async () => {
               try {
-                const result = await window.electronAPI?.whisperGpuRetry?.();
+                const result = await retryFn?.();
                 if (result?.success) dismiss(toastId);
               } catch {
                 // silently fail — toast stays up for another attempt
@@ -92,10 +92,18 @@ export function useMainProcessNotifications({
         ],
       });
     };
-    const unsubscribeCudaFallback =
-      window.electronAPI?.onCudaFallbackNotification?.(showGpuFallbackToast);
-    const unsubscribeGpuFallback =
-      window.electronAPI?.onGpuFallbackNotification?.(showGpuFallbackToast);
+    const showWhisperGpuFallbackToast = () =>
+      showGpuFallbackToast(() => window.electronAPI?.whisperGpuRetry?.());
+    const showOnnxGpuFallbackToast = () =>
+      showGpuFallbackToast(() => window.electronAPI?.onnxGpuRetry?.());
+    const unsubscribeCudaFallback = window.electronAPI?.onCudaFallbackNotification?.(
+      showWhisperGpuFallbackToast
+    );
+    const unsubscribeGpuFallback = window.electronAPI?.onGpuFallbackNotification?.(
+      showWhisperGpuFallbackToast
+    );
+    const unsubscribeOnnxGpuFallback =
+      window.electronAPI?.onOnnxGpuFallbackNotification?.(showOnnxGpuFallbackToast);
 
     const unsubscribeCorrections = window.electronAPI?.onCorrectionsLearned?.((words) => {
       if (words && words.length > 0) {
@@ -130,6 +138,7 @@ export function useMainProcessNotifications({
       unsubscribeListenerBlocked?.();
       unsubscribeCudaFallback?.();
       unsubscribeGpuFallback?.();
+      unsubscribeOnnxGpuFallback?.();
       unsubscribeCorrections?.();
     };
   }, [toast, dismiss, t]);
