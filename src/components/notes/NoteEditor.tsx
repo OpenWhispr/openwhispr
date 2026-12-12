@@ -240,6 +240,12 @@ function LiveMeetingTranscriptChat({
   );
 }
 
+/** What a summary run takes from the editor besides its template. */
+export interface NoteRunOptions {
+  /** "auto" or a language code; unset follows the Summary language setting. */
+  summaryLanguage?: string;
+}
+
 interface NoteEditorProps {
   note: NoteItem;
   onTitleChange: (sourceNoteId: number, title: string) => void;
@@ -255,7 +261,7 @@ interface NoteEditorProps {
   onExportTranscript?: (format: "txt" | "srt" | "json" | "md", recorderLabel?: string) => void;
   enhancement?: Enhancement;
   /** Runs a template, or an action that edits the summary, on this note. */
-  onRunNoteAction?: (action: ActionItem) => void;
+  onRunNoteAction?: (action: ActionItem, options?: NoteRunOptions) => void;
   onManageActions?: (kind: ActionKind) => void;
   actionProcessingState?: ActionProcessingState;
   actionName?: string | null;
@@ -284,7 +290,7 @@ interface NoteEditorProps {
   /** Saves the owner's debounced autosaves now; rejects when a save fails. */
   onFlushPendingSaves?: (noteId: number) => Promise<void>;
   pendingSummaryAction?: ActionItem | null;
-  onQueuePendingSummary?: (noteId: number, action: ActionItem) => void;
+  onQueuePendingSummary?: (noteId: number, action: ActionItem, options?: NoteRunOptions) => void;
   onClearPendingSummary?: (noteId: number) => void;
 }
 
@@ -371,9 +377,9 @@ export default function NoteEditor({
     ? (pendingSummaryAction ?? null)
     : (localPendingSummariesByNote[note.id] ?? null);
   const queuePendingSummaryForNote = useCallback(
-    (targetNoteId: number, action: ActionItem) => {
+    (targetNoteId: number, action: ActionItem, options?: NoteRunOptions) => {
       if (onQueuePendingSummary) {
-        onQueuePendingSummary(targetNoteId, action);
+        onQueuePendingSummary(targetNoteId, action, options);
         return;
       }
       setLocalPendingSummariesByNote((prev) => ({ ...prev, [targetNoteId]: action }));
@@ -565,6 +571,7 @@ export default function NoteEditor({
   const segmentScrollRef = useRef<HTMLDivElement>(null);
   const segmentContainerRef = useRef<HTMLDivElement>(null);
   const summaryTabRef = useRef<HTMLDivElement>(null);
+  const summaryCalloutRef = useRef<HTMLDivElement>(null);
   const [indicatorStyle, setIndicatorStyle] = useState<React.CSSProperties>({ opacity: 0 });
   const scheduleUiUpdate = useCallback((callback: () => void) => {
     const frameId = window.requestAnimationFrame(callback);
@@ -593,6 +600,13 @@ export default function NoteEditor({
   const templates = useActionsOfKind("template");
   const noteActions = useActionsOfKind("action");
   const defaultSummaryTemplateId = useSettingsStore((state) => state.defaultSummaryTemplateId);
+  // The picker's language applies to this note's next summary runs; other notes
+  // keep the Summary language setting.
+  const noteSummaryLanguage = useSettingsStore((state) => state.noteSummaryLanguage);
+  const [summaryLanguageByNote, setSummaryLanguageByNote] = useState<Record<number, string>>({});
+  const summaryLanguage = summaryLanguageByNote[note.id] ?? noteSummaryLanguage;
+  const chooseSummaryLanguage = (language: string) =>
+    setSummaryLanguageByNote((prev) => ({ ...prev, [note.id]: language }));
   const defaultTemplate = resolveDefaultTemplate(templates, defaultSummaryTemplateId);
   const noteTemplate = resolveTemplate(templates, note.enhancement_template_id);
   const isDefaultAiSummary = defaultTemplate?.translation_key === GENERATE_NOTES_KEY;
@@ -876,7 +890,7 @@ export default function NoteEditor({
       return;
     }
     clearPendingSummaryForNote(note.id);
-    onRunNoteAction?.(activePendingSummary);
+    onRunNoteAction?.(activePendingSummary, { summaryLanguage });
   }, [
     activePendingSummary,
     canEditNote,
@@ -888,18 +902,20 @@ export default function NoteEditor({
     isRecording,
     note.id,
     onRunNoteAction,
+    summaryLanguage,
   ]);
 
   const requestNoteAction = useCallback(
     (action: ActionItem) => {
       const isSummaryAction = action.kind === "template" || action.output === "summary";
+      const options = isSummaryAction ? { summaryLanguage } : undefined;
       if (isDiarizing && isSummaryAction) {
-        queuePendingSummaryForNote(note.id, action);
+        queuePendingSummaryForNote(note.id, action, options);
         return;
       }
-      onRunNoteAction?.(action);
+      onRunNoteAction?.(action, options);
     },
-    [isDiarizing, note.id, onRunNoteAction, queuePendingSummaryForNote]
+    [isDiarizing, note.id, onRunNoteAction, queuePendingSummaryForNote, summaryLanguage]
   );
 
   const youLabel = t("notes.speaker.you");
@@ -2285,10 +2301,13 @@ export default function NoteEditor({
                       <TemplatePicker
                         templates={templates}
                         current={noteTemplate}
-                        onRun={(template) => requestNoteAction(template)}
+                        onRun={requestNoteAction}
                         onManage={() => onManageActions?.("template")}
                         disabled={isActionRunning}
                         alignTo={summaryTabRef}
+                        summaryLanguage={summaryLanguage}
+                        summaryLanguageSetting={noteSummaryLanguage}
+                        onSummaryLanguageChange={chooseSummaryLanguage}
                       >
                         <button
                           type="button"
@@ -2715,26 +2734,54 @@ export default function NoteEditor({
               showSummaryCallout &&
               defaultTemplate &&
               selectedSegmentIds.size === 0 && (
-                <Button
-                  className="h-9 max-w-full min-w-0 gap-2 px-4 text-sm"
-                  aria-label={summaryCalloutLabel}
-                  onClick={() => requestNoteAction(defaultTemplate)}
-                >
-                  <AlignLeft size={16} className="shrink-0" />
-                  <span className="truncate">
-                    {isDefaultAiSummary ? (
-                      summaryCalloutLabel
-                    ) : (
-                      <BidiInterpolatedText
-                        text={t("notes.editor.generateWithTemplate", {
-                          template: BIDI_VALUE_TOKEN,
-                        })}
-                        value={getActionName(defaultTemplate, t)}
-                        dir="auto"
-                      />
+                // The arrow opens the AI Summary tab's menu, so another template and the
+                // summary language can be chosen before the first summary.
+                <div ref={summaryCalloutRef} className="flex max-w-full min-w-0">
+                  <Button
+                    className={cn(
+                      "h-9 max-w-full min-w-0 gap-2 px-4 text-sm",
+                      templates.length > 0 && "rounded-e-none pe-3"
                     )}
-                  </span>
-                </Button>
+                    aria-label={summaryCalloutLabel}
+                    onClick={() => requestNoteAction(defaultTemplate)}
+                  >
+                    <AlignLeft size={16} className="shrink-0" />
+                    <span className="truncate">
+                      {isDefaultAiSummary ? (
+                        summaryCalloutLabel
+                      ) : (
+                        <BidiInterpolatedText
+                          text={t("notes.editor.generateWithTemplate", {
+                            template: BIDI_VALUE_TOKEN,
+                          })}
+                          value={getActionName(defaultTemplate, t)}
+                          dir="auto"
+                        />
+                      )}
+                    </span>
+                  </Button>
+                  {templates.length > 0 && (
+                    <TemplatePicker
+                      templates={templates}
+                      current={defaultTemplate}
+                      onRun={requestNoteAction}
+                      onManage={() => onManageActions?.("template")}
+                      disabled={isActionRunning}
+                      alignTo={summaryCalloutRef}
+                      hasSummary={false}
+                      summaryLanguage={summaryLanguage}
+                      summaryLanguageSetting={noteSummaryLanguage}
+                      onSummaryLanguageChange={chooseSummaryLanguage}
+                    >
+                      <Button
+                        className="h-9 rounded-s-none border-s border-white/20 ps-2 pe-3"
+                        aria-label={t("notes.templates.select")}
+                      >
+                        <ChevronDown size={14} />
+                      </Button>
+                    </TemplatePicker>
+                  )}
+                </div>
               )
             }
             footnote={

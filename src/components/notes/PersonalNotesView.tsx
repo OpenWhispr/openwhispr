@@ -4,7 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 import { Plus, Sparkles } from "../icons";
 import { useToast } from "../ui/useToast";
 import { PanelResizeHandle } from "../ui/PanelResizeHandle";
-import NoteEditor from "./NoteEditor";
+import NoteEditor, { type NoteRunOptions } from "./NoteEditor";
 import { DeviceNoteView } from "./DeviceNoteView";
 import SpacesTree from "./SpacesTree";
 import { ContainerOverview } from "./overview/ContainerOverview";
@@ -237,9 +237,15 @@ export default function PersonalNotesView({
     {}
   );
   const pendingSummaryEpochRef = useRef(0);
-  const handleQueuePendingSummary = useCallback((noteId: number, action: ActionItem) => {
-    setPendingSummariesByNote((prev) => ({ ...prev, [noteId]: action }));
-  }, []);
+  // The language picked for a queued summary, kept for a run after its note closed.
+  const pendingSummaryOptionsRef = useRef<Record<number, NoteRunOptions | undefined>>({});
+  const handleQueuePendingSummary = useCallback(
+    (noteId: number, action: ActionItem, options?: NoteRunOptions) => {
+      pendingSummaryOptionsRef.current[noteId] = options;
+      setPendingSummariesByNote((prev) => ({ ...prev, [noteId]: action }));
+    },
+    []
+  );
   const handleClearPendingSummary = useCallback((noteId: number) => {
     setPendingSummariesByNote((prev) => {
       if (!(noteId in prev)) return prev;
@@ -1071,7 +1077,10 @@ export default function PersonalNotesView({
     async (
       targetNote: NoteItem,
       action: ActionItem,
-      options?: { transcriptOverride?: string | null; expectedEpoch?: number }
+      options?: NoteRunOptions & {
+        transcriptOverride?: string | null;
+        expectedEpoch?: number;
+      }
     ) => {
       const {
         recordingNoteId: liveNoteId,
@@ -1172,6 +1181,7 @@ export default function PersonalNotesView({
         knownPeople,
         fromSummary,
         material,
+        summaryLanguage: options?.summaryLanguage,
         allowTitleGeneration: isRegenerableNoteTitle(targetNote.title, [
           t("notes.list.untitledNote"),
           t("notes.list.newNote"),
@@ -1193,9 +1203,9 @@ export default function PersonalNotesView({
   );
 
   const runNoteAction = useCallback(
-    (action: ActionItem) => {
+    (action: ActionItem, options?: NoteRunOptions) => {
       if (!editorNote) return;
-      return runNoteActionForNote(editorNote, action);
+      return runNoteActionForNote(editorNote, action, options);
     },
     [editorNote, runNoteActionForNote]
   );
@@ -1241,6 +1251,7 @@ export default function PersonalNotesView({
           return;
         }
         await runNoteActionForNote(storedNote, pendingAction, {
+          ...pendingSummaryOptionsRef.current[noteId],
           transcriptOverride,
           expectedEpoch: epoch,
         });
