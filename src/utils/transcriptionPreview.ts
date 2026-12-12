@@ -1,4 +1,5 @@
 import type { InferenceMode } from "../types/electron";
+import { joinTranscriptSegments } from "./transcriptJoiner.js";
 
 export function supportsLiveTranscriptionPreview(
   mode: InferenceMode,
@@ -10,7 +11,9 @@ export function supportsLiveTranscriptionPreview(
 }
 
 export function buildLiveTranscriptionPreview(committedText = "", partialText = ""): string {
-  return [committedText.trim(), partialText.trim()].filter(Boolean).join(" ");
+  // The preview runs ahead of the transcript itself, so it joins the same way:
+  // Chinese turns stay unspaced while Latin words keep their space (#3196).
+  return joinTranscriptSegments([committedText.trim(), partialText.trim()]);
 }
 
 /**

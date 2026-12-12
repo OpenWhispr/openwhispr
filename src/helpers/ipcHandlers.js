@@ -420,6 +420,7 @@ const {
   createSustainedSystemAudioDetector,
 } = require("./meetingDiarizationInput");
 const { applySmartSpacing } = require("./smartSpacing");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 const { applyAutoLearnSetting } = require("./autoLearnSetting");
 const {
   DEFAULT_RETENTION_SETTINGS,
@@ -14834,7 +14835,7 @@ class IPCHandlers {
             });
             if (sliceResult?.text) parts.push(sliceResult.text);
           }
-          return { success: true, text: parts.join(" ") };
+          return { success: true, text: joinTranscriptSegments(parts) };
         }
         const wav = pcm16ToWav(pcm16k);
         if (isSherpaLocalProvider(meetingLocalProvider)) {
