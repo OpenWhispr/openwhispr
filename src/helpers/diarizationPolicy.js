@@ -150,8 +150,44 @@ function isCollapsedDiarization(segments) {
 // the larger cluster keeps its label. Clusters without a centroid stay as they
 // are. `countedVoices` is how many voices the user said there are: down to that
 // many, only pairs at CERTAIN_VOICE_MERGE_SIMILARITY still merge, so two of
-// the people counted aren't folded into one for sounding alike.
-function mergeClustersByVoice(segments, centroids, similarity, countedVoices = 0) {
+// the people counted aren't folded into one for sounding alike. Two clusters
+// that independently confirm-match different stored profiles or different named
+// live speakers stay apart as distinct people.
+function resolveKnownVoiceIdentity(voice, similarity, { profileVoices, liveVoices } = {}) {
+  if (!voice) return null;
+  if (profileVoices?.length > 0) {
+    const match = matchVoiceToProfile(voice, profileVoices, similarity);
+    if (match?.confirmed && match.profile?.id != null) {
+      return `profile:${match.profile.id}`;
+    }
+  }
+  if (liveVoices?.length > 0) {
+    let bestKey = null;
+    let bestScore = 0;
+    let runnerUpScore = 0;
+    for (const entry of liveVoices) {
+      if (!entry?.key || !entry?.voice) continue;
+      const score = similarity(voice, entry.voice);
+      if (score > bestScore) {
+        runnerUpScore = bestScore;
+        bestScore = score;
+        bestKey = entry.key;
+      } else if (score > runnerUpScore) {
+        runnerUpScore = score;
+      }
+    }
+    if (
+      bestKey &&
+      bestScore > VOICE_MATCH_SIMILARITY &&
+      bestScore - runnerUpScore >= PROFILE_MATCH_LEAD
+    ) {
+      return `live:${bestKey}`;
+    }
+  }
+  return null;
+}
+
+function mergeClustersByVoice(segments, centroids, similarity, countedVoices = 0, options = {}) {
   const { clusters } = summarizeClusters(segments);
   const groups = [...clusters]
     .filter(([speaker]) => centroids.has(speaker))
@@ -165,9 +201,16 @@ function mergeClustersByVoice(segments, centroids, similarity, countedVoices = 0
   for (;;) {
     const mergeSimilarity =
       groups.length > countedVoices ? VOICE_MERGE_SIMILARITY : CERTAIN_VOICE_MERGE_SIMILARITY;
+    const identities =
+      options?.profileVoices?.length || options?.liveVoices?.length
+        ? groups.map((group) => resolveKnownVoiceIdentity(group.voice, similarity, options))
+        : null;
     let closest = null;
     for (let i = 0; i < groups.length; i += 1) {
       for (let j = i + 1; j < groups.length; j += 1) {
+        if (identities && identities[i] && identities[j] && identities[i] !== identities[j]) {
+          continue;
+        }
         const score = similarity(groups[i].voice, groups[j].voice);
         if (score >= mergeSimilarity && (!closest || score > closest.score)) {
           closest = { i, j, score };
@@ -207,10 +250,7 @@ function mergeClustersByVoice(segments, centroids, similarity, countedVoices = 0
   );
 }
 
-// The stored profile closest to a voice, as { profile, confirmed }: confirmed
-// when it is a match, otherwise a suggestion. null when none is close enough.
-// `profileVoices` pairs each profile with its voice.
-function matchVoiceToProfile(voice, profileVoices, similarity) {
+function scoreVoiceAgainstProfiles(voice, profileVoices, similarity) {
   let best = null;
   let bestStrict = false;
   let bestScore = 0;
@@ -231,7 +271,71 @@ function matchVoiceToProfile(voice, profileVoices, similarity) {
   const matchThreshold = bestStrict ? STRICT_VOICE_MATCH_SIMILARITY : VOICE_MATCH_SIMILARITY;
   const matchLead = bestStrict ? STRICT_PROFILE_MATCH_LEAD : PROFILE_MATCH_LEAD;
   const confirmed = bestScore > matchThreshold && bestScore - runnerUpScore >= matchLead;
-  return { profile: best, confirmed };
+  return { profile: best, confirmed, score: bestScore };
+}
+
+// The stored profile closest to a voice, as { profile, confirmed }: confirmed
+// when it is a match, otherwise a suggestion. null when none is close enough.
+// `profileVoices` pairs each profile with its voice.
+function matchVoiceToProfile(voice, profileVoices, similarity) {
+  const scored = scoreVoiceAgainstProfiles(voice, profileVoices, similarity);
+  return scored ? { profile: scored.profile, confirmed: scored.confirmed } : null;
+}
+
+function normalizeClaimedName(name) {
+  return typeof name === "string" ? name.trim().toLowerCase() : "";
+}
+
+// Assigns stored profiles across a session's speaker clusters one-to-one,
+// confirmed matches and closest voices first, skipping profiles or display names
+// already bound in the same note so two distinct speakers never share one person.
+function assignProfilesToVoices(
+  clusterVoices,
+  profileVoices,
+  similarity,
+  { claimedProfileIds = null, claimedNames = null } = {}
+) {
+  const assignments = new Map();
+  if (!profileVoices?.length) return assignments;
+
+  const usedIds = new Set();
+  if (claimedProfileIds) {
+    for (const id of claimedProfileIds) {
+      if (id != null) usedIds.add(id);
+    }
+  }
+  const usedNames = new Set();
+  if (claimedNames) {
+    for (const name of claimedNames) {
+      const normalized = normalizeClaimedName(name);
+      if (normalized) usedNames.add(normalized);
+    }
+  }
+
+  const candidates = [];
+  for (const [speakerId, voice] of clusterVoices) {
+    if (!speakerId || !voice) continue;
+    const scored = scoreVoiceAgainstProfiles(voice, profileVoices, similarity);
+    if (scored) {
+      candidates.push({ speakerId, ...scored });
+    }
+  }
+
+  candidates.sort((a, b) =>
+    a.confirmed === b.confirmed ? b.score - a.score : a.confirmed ? -1 : 1
+  );
+
+  for (const { speakerId, profile, confirmed } of candidates) {
+    const profileId = profile?.id ?? null;
+    const normalizedName = normalizeClaimedName(profile?.display_name);
+    if (profileId != null && usedIds.has(profileId)) continue;
+    if (normalizedName && usedNames.has(normalizedName)) continue;
+    if (profileId != null) usedIds.add(profileId);
+    if (normalizedName) usedNames.add(normalizedName);
+    assignments.set(speakerId, { profile, confirmed });
+  }
+
+  return assignments;
 }
 
 // A cluster without a readable voice can't be told from clustering's split of
@@ -323,6 +427,7 @@ module.exports = {
   isCollapsedDiarization,
   mergeClustersByVoice,
   matchVoiceToProfile,
+  assignProfilesToVoices,
   dropVoicelessClustersOverCap,
   capSpeakerClustersByVoice,
 };
