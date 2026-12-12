@@ -623,6 +623,16 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getSpeakerMappings: (noteId) => ipcRenderer.invoke("get-speaker-mappings", noteId),
   setSpeakerMapping: (noteId, speakerId, displayName, email, profileId) =>
     ipcRenderer.invoke("set-speaker-mapping", noteId, speakerId, displayName, email, profileId),
+  lockLiveMeetingSegment: (noteId, segmentId, displayName, profileId, email, meta) =>
+    ipcRenderer.invoke(
+      "lock-live-meeting-segment",
+      noteId,
+      segmentId,
+      displayName,
+      profileId,
+      email,
+      meta
+    ),
   removeSpeakerMapping: (noteId, speakerId) =>
     ipcRenderer.invoke("remove-speaker-mapping", noteId, speakerId),
   getSpeakerProfiles: () => ipcRenderer.invoke("get-speaker-profiles"),
@@ -941,8 +951,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
       : ipcRenderer.invoke("capture-screen-context", options),
   setScreenContextEnabled: (enabled) => ipcRenderer.invoke("screen-context-set-enabled", enabled),
   toggleMediaPlayback: () => ipcRenderer.invoke("toggle-media-playback"),
-  pauseMediaPlayback: () => ipcRenderer.invoke("pause-media-playback"),
-  resumeMediaPlayback: () => ipcRenderer.invoke("resume-media-playback"),
+  pauseMediaPlayback: (sessionId) => ipcRenderer.invoke("pause-media-playback", sessionId),
+  resumeMediaPlayback: (sessionId, restore) =>
+    ipcRenderer.invoke("resume-media-playback", sessionId, restore),
   getModelCacheRoot: () => ipcRenderer.invoke("get-model-cache-root"),
   openWhisperModelsFolder: () => ipcRenderer.invoke("open-whisper-models-folder"),
   authClearSession: (expectedGeneration) =>
@@ -1325,7 +1336,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   startDictationPreview: (opts) => ipcRenderer.invoke("start-dictation-preview", opts),
   stopDictationPreview: (opts) => ipcRenderer.invoke("stop-dictation-preview", opts),
   dismissDictationPreview: () => ipcRenderer.invoke("dismiss-dictation-preview"),
-  updateDictationPreview: (text) => ipcRenderer.invoke("update-dictation-preview", text),
+  updateDictationPreview: (text, opts) =>
+    ipcRenderer.invoke("update-dictation-preview", text, opts),
   completeDictationPreview: (payload) => ipcRenderer.invoke("complete-dictation-preview", payload),
   hideDictationPreview: () => ipcRenderer.invoke("hide-dictation-preview"),
   sendDictationPreviewAudio: (data) => ipcRenderer.send("dictation-preview-audio", data),

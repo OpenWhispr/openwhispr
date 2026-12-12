@@ -3547,8 +3547,8 @@ declare global {
       }) => Promise<ScreenContextImage | null>;
       setScreenContextEnabled?: (enabled: boolean) => Promise<{ success: boolean }>;
       toggleMediaPlayback?: () => Promise<boolean>;
-      pauseMediaPlayback?: () => Promise<boolean>;
-      resumeMediaPlayback?: () => Promise<boolean>;
+      pauseMediaPlayback?: (sessionId: string) => Promise<boolean>;
+      resumeMediaPlayback?: (sessionId: string, restore: boolean) => Promise<boolean>;
       getModelCacheRoot?: () => Promise<string>;
       openWhisperModelsFolder?: () => Promise<{ success: boolean; error?: string }>;
 
@@ -4079,10 +4079,13 @@ declare global {
       ) => () => void;
 
       // Gemini Live Streaming
-      geminiStreamingWarmup?: (
-        options?: DictationRealtimeSessionOptions
-      ) => Promise<
-        { success: boolean; alreadyWarm?: boolean; error?: string } & PolicyFailureMetadata
+      geminiStreamingWarmup?: (options?: DictationRealtimeSessionOptions) => Promise<
+        {
+          success: boolean;
+          alreadyWarm?: boolean;
+          supportsLivePartials?: boolean;
+          error?: string;
+        } & PolicyFailureMetadata
       >;
       geminiStreamingStart?: (
         options?: DictationRealtimeSessionOptions & { forceNew?: boolean }
@@ -4556,6 +4559,21 @@ declare global {
         email?: string | null,
         profileId?: number | null
       ) => Promise<{ success: boolean; profileId: number | null }>;
+      lockLiveMeetingSegment?: (
+        noteId: number,
+        segmentId: string,
+        displayName: string,
+        profileId?: number | null,
+        email?: string | null,
+        meta?: {
+          speakerId?: string;
+          startTime?: number;
+          endTime?: number;
+          text?: string;
+          source?: "mic" | "system";
+          isYou?: boolean;
+        }
+      ) => Promise<{ success: boolean; speakerId?: string | null; profileId?: number | null }>;
       removeSpeakerMapping?: (noteId: number, speakerId: string) => Promise<{ success: boolean }>;
       getSpeakerProfiles?: () => Promise<
         Array<{
@@ -4821,7 +4839,10 @@ declare global {
         code?: string;
       }>;
       dismissDictationPreview?: () => Promise<{ success: boolean }>;
-      updateDictationPreview?: (text: string) => Promise<{ success: boolean }>;
+      updateDictationPreview?: (
+        text: string,
+        opts?: { openSession?: boolean }
+      ) => Promise<{ success: boolean }>;
       completeDictationPreview?: (payload: { text?: string }) => Promise<{ success: boolean }>;
       hideDictationPreview?: () => Promise<{ success: boolean }>;
       sendDictationPreviewAudio?: (data: ArrayBuffer) => void;

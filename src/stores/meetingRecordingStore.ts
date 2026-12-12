@@ -219,7 +219,7 @@ const MEETING_MIC_PRIMARY_AUDIO_CONSTRAINTS = {
   autoGainControl: false,
 } as const;
 
-const SYSTEM_SPEAKER_CARRY_FORWARD_MS = 2_500;
+const SYSTEM_SPEAKER_CARRY_FORWARD_MS = 1_500;
 
 const buildTranscriptText = (segments: TranscriptSegment[]) =>
   segments
@@ -656,6 +656,7 @@ let speakerIdentifications: SpeakerIdentification[] = [];
 const segmentRangeEnds = new Map<string, number>();
 // A point label based on padding or a tentative window can still move after naming.
 const unsettledPointRows = new Set<string>();
+const explicitlyLockedSegmentIds = new Set<string>();
 let nextPlaceholderSpeakerIndex = 0;
 // First speaker index this session owns; a resumed note's earlier sessions keep the
 // ids below it. Main may raise it (see _resolveMeetingSpeakerIndexBase).
@@ -1885,6 +1886,7 @@ async function startRecordingAttempt(
       speakerIdentifications = [];
       segmentRangeEnds.clear();
       unsettledPointRows.clear();
+      explicitlyLockedSegmentIds.clear();
       sessionSpeakerIndexBase = maxSpeakerIndex + 1;
       nextPlaceholderSpeakerIndex = sessionSpeakerIndexBase;
       recentSystemSpeaker = null;
@@ -2651,8 +2653,25 @@ async function startRecordingAttempt(
         if (!acceptsSessionEvents(sessionId)) return;
         reserveSpeakerIndex(data.speakerId);
         if (!data.retroactive) {
-          setSystemPartialSpeakerIdentity(data.speakerId, data.displayName ?? null);
-          rememberSystemSpeaker(data.speakerId, data.displayName ?? null, false, data.endTime);
+          const latestSystem = [...useMeetingRecordingStore.getState().segments]
+            .reverse()
+            .find((s) => s.source === "system");
+          const latestLockedEnd =
+            latestSystem && explicitlyLockedSegmentIds.has(latestSystem.id)
+              ? (segmentRangeEnds.get(latestSystem.id) ??
+                latestSystem.endTimestamp ??
+                latestSystem.timestamp ??
+                0)
+              : null;
+          const identOnset = data.speechStartTime ?? data.startTime;
+          const supersededByExplicitLock =
+            latestLockedEnd !== null &&
+            latestSystem?.speaker !== data.speakerId &&
+            identOnset < latestLockedEnd;
+          if (!supersededByExplicitLock) {
+            setSystemPartialSpeakerIdentity(data.speakerId, data.displayName ?? null);
+            rememberSystemSpeaker(data.speakerId, data.displayName ?? null, false, data.endTime);
+          }
         }
         speakerIdentifications = [
           ...pruneIdentifications(speakerIdentifications, data.endTime, data.retainFromTime),
@@ -3622,18 +3641,53 @@ export async function stopRecordingForPolicy(): Promise<void> {
   }
 }
 
+const mintOverrideSpeakerId = (): string => {
+  const suffix =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID().slice(0, 8)
+      : `${Date.now().toString(36).slice(-8)}`;
+  return `override_${suffix}`;
+};
+
 export function lockSpeaker(speakerId: string, displayName: string, recorderName?: string): void {
   if (!speakerId || !displayName) return;
+  const previousLockedName = speakerLocks.get(speakerId);
   if (speakerId !== "you" || recorderName === sessionRecorderName) {
     speakerLocks.set(speakerId, displayName);
   }
-  const next = useMeetingRecordingStore
-    .getState()
-    .segments.map((s) =>
-      s.speaker === speakerId && (speakerId !== "you" || s.recorderName === recorderName)
-        ? nameSpeakerRow(s, displayName)
-        : s
-    );
+  const currentSegments = useMeetingRecordingStore.getState().segments;
+  const clusterRows = currentSegments.filter(
+    (s) => s.speaker === speakerId && (speakerId !== "you" || s.recorderName === recorderName)
+  );
+  const distinctExplicitNames = new Set(
+    clusterRows
+      .filter((s) => explicitlyLockedSegmentIds.has(s.id) && s.speakerName)
+      .map((s) => s.speakerName!)
+  );
+  const hasMixedClusterRows = clusterRows.some(
+    (s) => !explicitlyLockedSegmentIds.has(s.id) || !s.speakerName || distinctExplicitNames.size > 1
+  );
+
+  let detachedOverrideId: string | null = null;
+  const next = currentSegments.map((s) => {
+    if (s.speaker !== speakerId || (speakerId === "you" && s.recorderName !== recorderName)) {
+      return s;
+    }
+    if (
+      explicitlyLockedSegmentIds.has(s.id) &&
+      s.speakerName &&
+      s.speakerName !== displayName &&
+      (previousLockedName ? s.speakerName !== previousLockedName : hasMixedClusterRows)
+    ) {
+      detachedOverrideId ??= mintOverrideSpeakerId();
+      return lockTranscriptSpeaker(s, {
+        speaker: detachedOverrideId,
+        speakerName: s.speakerName,
+        speakerIsPlaceholder: false,
+      });
+    }
+    return nameSpeakerRow(s, displayName);
+  });
   segmentsRefValue = next;
   useMeetingRecordingStore.setState({ segments: next });
   if (recentSystemSpeaker?.speakerId === speakerId) {
@@ -3646,6 +3700,92 @@ export function lockSpeaker(speakerId: string, displayName: string, recorderName
   if (systemPartialSpeakerIdValue === speakerId) {
     setSystemPartialSpeakerIdentity(speakerId, displayName);
   }
+}
+
+export function lockSegmentSpeaker(
+  segmentId: string,
+  displayName: string,
+  options?: { recorderName?: string; isYou?: boolean }
+): { speakerId: string; startTime?: number; endTime?: number } | null {
+  if (!segmentId || !displayName) return null;
+  const currentSegments = useMeetingRecordingStore.getState().segments;
+  const target = currentSegments.find((s) => s.id === segmentId);
+  if (!target) return null;
+
+  const normalizedName = displayName.trim().toLowerCase();
+  let targetSpeaker: string;
+  if (options?.isYou) {
+    targetSpeaker = "you";
+  } else {
+    let existingClusterId: string | undefined;
+    for (const [id, lockedName] of speakerLocks.entries()) {
+      if (id !== "you" && lockedName.trim().toLowerCase() === normalizedName) {
+        existingClusterId = id;
+        break;
+      }
+    }
+    if (!existingClusterId) {
+      existingClusterId = currentSegments.find(
+        (s) =>
+          s.id !== segmentId &&
+          s.speaker &&
+          s.speaker !== "you" &&
+          !s.speakerIsPlaceholder &&
+          s.speakerName?.trim().toLowerCase() === normalizedName
+      )?.speaker;
+    }
+
+    const otherSharesSpeaker =
+      !target.speaker ||
+      target.speaker === "you" ||
+      currentSegments.some((s) => s.id !== segmentId && s.speaker === target.speaker) ||
+      (speakerLocks.has(target.speaker) &&
+        speakerLocks.get(target.speaker)?.trim().toLowerCase() !== normalizedName);
+
+    targetSpeaker =
+      existingClusterId ?? (otherSharesSpeaker ? mintOverrideSpeakerId() : target.speaker!);
+  }
+
+  const endTime = segmentRangeEnds.get(segmentId) ?? target.endTimestamp;
+  const startTime = target.timestamp;
+
+  explicitlyLockedSegmentIds.add(segmentId);
+  unsettledPointRows.delete(segmentId);
+
+  const next = currentSegments.map((s) =>
+    s.id === segmentId
+      ? lockTranscriptSpeaker(s, {
+          speakerName: displayName,
+          speaker: targetSpeaker,
+          speakerIsPlaceholder: false,
+          suggestedName: undefined,
+          suggestedProfileId: undefined,
+          ...(options?.recorderName !== undefined ? { recorderName: options.recorderName } : {}),
+        })
+      : s
+  );
+  segmentsRefValue = next;
+  useMeetingRecordingStore.setState({ segments: next });
+
+  const latestSystem = [...next].reverse().find((s) => s.source === "system");
+  if (latestSystem?.id === segmentId && targetSpeaker !== "you") {
+    const refTime = endTime ?? startTime;
+    const nowWall = Date.now();
+    const updatedAt =
+      refTime != null && Math.abs(refTime - nowWall) > 60_000
+        ? refTime
+        : Math.max(refTime ?? 0, nowWall);
+    rememberSystemSpeaker(targetSpeaker, displayName, false, updatedAt);
+    if (systemPartialSpeakerIdValue && systemPartialSpeakerIdValue === target.speaker) {
+      setSystemPartialSpeakerIdentity(targetSpeaker, displayName);
+    }
+  }
+
+  return {
+    speakerId: targetSpeaker,
+    ...(startTime !== undefined ? { startTime } : {}),
+    ...(endTime !== undefined ? { endTime } : {}),
+  };
 }
 
 export function cancelPreparedTranscription(generation?: number | null): void {

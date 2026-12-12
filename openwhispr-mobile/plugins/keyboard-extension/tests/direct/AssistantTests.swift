@@ -69,7 +69,7 @@ extension DirectDictationTests {
         assistantParts, tone: "formal",
         field: DirectAssistantField(selectedText: " old text ", contextBefore: "Hi Sam ", contextAfter: "  ")
       ),
-      "BASE\n\nREWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. The instruction says how to transform it.\n\nold text\n\nFIELD CONTEXT:\nThe following is text near the cursor — match its tone and thread, don't repeat it.\nBefore cursor: Hi Sam\n\nBe formal.\n\nOutput in language code: en",
+      "BASE\n\nREWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. Apply the instruction to the entire selected text from start to finish without omitting later sentences or paragraphs unless asked, and preserve paragraph breaks unless the instruction asks to change them; ignore the 1–3 sentence default above.\n\nold text\n\nFIELD CONTEXT:\nThe following is text near the cursor — match its tone and thread, don't repeat it.\nBefore cursor: Hi Sam\n\nBe formal.\n\nOutput in language code: en",
       "prompt: selection, context before, tone"
     )
     let bare = DirectDictationConfig.Assistant(promptPrefix: "BASE", promptSuffix: "", tones: [:])
@@ -255,7 +255,7 @@ extension DirectDictationTests {
     expect(h.transport.sends.first?.request.url?.path, "/api/agent/stream", "assistant happy: agent endpoint")
     expect(sentMessages(h.transport.sends.first), ["user|write a hello"], "assistant happy: the instruction, trimmed")
     expect(sent["systemPrompt"] as? String,
-           "BASE\n\nREWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. The instruction says how to transform it.\n\nold\n\nOutput in language code: en",
+           "BASE\n\nREWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. Apply the instruction to the entire selected text from start to finish without omitting later sentences or paragraphs unless asked, and preserve paragraph breaks unless the instruction asks to change them; ignore the 1–3 sentence default above.\n\nold\n\nOutput in language code: en",
            "assistant happy: prompt carries the selection")
     h.transport.sends.first?.complete(200, stream(["Hello", "!"]))
     expect(h.state, .idle, "assistant happy: idle")
@@ -324,6 +324,27 @@ extension DirectDictationTests {
            "assistant: expired session, change")
     expect(h.state, .idle, "assistant: a refused start changes nothing")
     expect(h.dictation.regenerateAssistant(sessionId: "another"), .sessionExpired, "assistant: unknown session")
+
+    // Multi-paragraph selected text stays attached across regenerate and follow-up.
+    let s = AssistantHarness()
+    defer { s.h.cleanup() }
+    s.instruct("translate to french", field: DirectAssistantField(selectedText: "First paragraph.\n\nSecond paragraph."))
+    s.h.transport.sends.last?.complete(200, stream([#"Premier.\n\nDeuxieme."#]))
+    let selSession = s.results.last?.sessionId ?? ""
+    _ = s.h.dictation.regenerateAssistant(sessionId: selSession)
+    expect(
+      (sentJSON(s.h.transport.sends.last)["systemPrompt"] as? String)?.contains("First paragraph.\n\nSecond paragraph."),
+      true,
+      "assistant regenerate: keeps selectedText rewrite target"
+    )
+    s.h.transport.sends.last?.complete(200, stream([#"Alt premier.\n\nAlt deuxieme."#]))
+    s.instruct("make it formal", followUpOf: selSession)
+    expect(
+      (sentJSON(s.h.transport.sends.last)["systemPrompt"] as? String)?.contains("First paragraph.\n\nSecond paragraph."),
+      true,
+      "assistant follow-up: keeps selectedText rewrite target"
+    )
+    s.h.transport.sends.last?.complete(200, stream([#"Formel."#]))
   }
 
   static func assistantFailures() {
@@ -714,8 +735,38 @@ extension DirectDictationTests {
       defer { a.h.cleanup() }
       expect(a.h.dictation.startAssistant(field: .empty, followUpOf: nil) == nil, true, "start before capture fail")
       a.h.capture.ended("error")
+      expect(a.h.state, .starting, "first capture failure retries on fresh web view")
+      a.h.capture.ended("error")
       expect(a.h.state, .failed(.captureUnavailable), "capture failure reported")
       expect(a.h.dictation.assistantNeedsSignIn, false, "captureUnavailable does not set assistantNeedsSignIn")
+    }
+
+    // Assistant instruction recovers on fresh web view retry and skips retry if credentials are revoked.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      expect(a.h.dictation.startAssistant(field: .empty, followUpOf: nil) == nil, true, "assistant retry: starts")
+      a.h.capture.ended("failed: web content process terminated")
+      expect(a.h.state, .starting, "assistant retry: retries once on fresh web view")
+      a.h.capture.started()
+      a.h.feed(a.h.loud(seconds: 1))
+      a.h.dictation.confirm()
+      a.h.transport.uploads.last?.complete(200, #"{"text":"write hello"}"#)
+      a.h.transport.sends.last?.complete(200, stream(["Hello!"]))
+      expect(a.results.last?.versions, ["Hello!"], "assistant retry: completes stream after retry")
+
+      let revoked = AssistantHarness()
+      defer { revoked.h.cleanup() }
+      revoked.h.configJSON = assistantConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":true"#)
+      revoked.h.otherAudioPlaying = true
+      expect(revoked.h.dictation.startAssistant(field: .empty, followUpOf: nil) == nil, true, "assistant revoked: starts")
+      revoked.h.otherAudioPlaying = false
+      revoked.h.cookie = nil
+      revoked.h.capture.ended("failed: track-muted")
+      expect(revoked.h.state, .idle, "assistant revoked: cancels instead of retrying")
+      expect(revoked.h.capture.startCount, 1, "assistant revoked: does not reopen mic")
+      revoked.h.scheduler.advance(seconds: DirectAudioRoute.resumeOtherAudioDelay + 0.01)
+      expect(revoked.h.audioResumes, 1, "assistant revoked: still resumes paused audio")
     }
 
     // Failures arriving while hidden surface on return within 15s and expire after 15s or account switch.

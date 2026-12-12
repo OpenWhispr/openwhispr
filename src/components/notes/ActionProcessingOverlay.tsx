@@ -17,8 +17,12 @@ const OPAQUE_SUCCESS_CARD =
 interface ActionProcessingOverlayProps {
   state: ActionProcessingState;
   actionName: string | null;
+  /** Contextual note shown beneath the action title (e.g. waiting on speaker labels). */
+  statusLabel?: string | null;
   /** Set while a long note is summarised in parts. */
   progress?: NoteActionProgress | null;
+  /** Offered when a queued run can bypass a pre-step and start immediately. */
+  onRunNow?: () => void;
   /** Offered while processing: a run in parts takes minutes, and only quitting stopped it before. */
   onCancel?: () => void;
 }
@@ -26,7 +30,9 @@ interface ActionProcessingOverlayProps {
 export default function ActionProcessingOverlay({
   state,
   actionName,
+  statusLabel = null,
   progress = null,
+  onRunNow,
   onCancel,
 }: ActionProcessingOverlayProps) {
   const { t } = useTranslation();
@@ -119,7 +125,11 @@ export default function ActionProcessingOverlay({
         ) : (
           <>
             <span className="text-xs font-medium text-accent/80 tracking-tight">{actionName}</span>
-            {progress ? (
+            {statusLabel ? (
+              <span className="text-[11px] text-accent/70 tracking-tight text-center max-w-64">
+                {statusLabel}
+              </span>
+            ) : progress ? (
               <span className="text-[11px] text-accent/70 tracking-tight">
                 {t("notes.actions.chunkProgress", { step: progress.step, total: progress.total })}
               </span>
@@ -131,16 +141,31 @@ export default function ActionProcessingOverlay({
                 data-scanner-progress=""
               />
             </div>
-            {onCancel ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={onCancel}
-                className="h-6 px-2 text-[11px] text-accent/80 hover:text-accent hover:bg-accent-solid/8"
-              >
-                {t("common.cancel")}
-              </Button>
+            {onRunNow || onCancel ? (
+              <div className="flex items-center gap-1.5">
+                {onRunNow ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={onRunNow}
+                    className="h-6 px-2 text-[11px] text-accent/90 hover:text-accent hover:bg-accent-solid/8"
+                  >
+                    {t("notes.speaker.generateNow")}
+                  </Button>
+                ) : null}
+                {onCancel ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={onCancel}
+                    className="h-6 px-2 text-[11px] text-accent/80 hover:text-accent hover:bg-accent-solid/8"
+                  >
+                    {t("common.cancel")}
+                  </Button>
+                ) : null}
+              </div>
             ) : null}
           </>
         )}

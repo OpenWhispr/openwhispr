@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const debugLogger = require("./debugLogger");
 const { getModelsDirForService } = require("./modelDirUtils");
+const { hasCompleteDiarizationModels } = require("./diarizationModelsDir");
 const onnxWorkerClient = require("./onnxWorkerClient");
 const {
   EMBEDDING_DIM,
@@ -31,12 +32,22 @@ class SpeakerEmbeddings {
     this.idleTimer = null;
   }
 
+  getDevModelsDir() {
+    if (typeof __dirname !== "string") return null;
+    return path.resolve(__dirname, "..", "..", "resources", "bin", "diarization-models");
+  }
+
   getModelPath() {
     if (process.resourcesPath) {
       const bundledPath = path.join(process.resourcesPath, "bin", "diarization-models", MODEL_FILE);
       if (fs.existsSync(bundledPath)) {
         return bundledPath;
       }
+    }
+
+    const devModelsDir = this.getDevModelsDir();
+    if (hasCompleteDiarizationModels(devModelsDir, fs)) {
+      return path.join(devModelsDir, MODEL_FILE);
     }
 
     return path.join(getModelsDirForService("diarization"), MODEL_FILE);
@@ -127,8 +138,9 @@ class SpeakerEmbeddings {
     });
   }
 
-  async extractEmbeddingFromSamples(samples) {
-    if (samples.length < MIN_SEGMENT_SAMPLES) return null;
+  async extractEmbeddingFromSamples(samples, { minSeconds = MIN_SEGMENT_SECONDS } = {}) {
+    const minSamples = SAMPLE_RATE * minSeconds;
+    if (samples.length < minSamples) return null;
     const capped =
       samples.length > MAX_EMBEDDING_SAMPLES
         ? samples.subarray(samples.length - MAX_EMBEDDING_SAMPLES)

@@ -3,6 +3,7 @@
 // real SQLite database so tombstones and relocated rows follow production rules.
 const { createSessionOwners } = require("./harness/sessionOwners");
 const { withDevicePolicy } = require("./harness/devicePolicy");
+const { readSource } = require("./harness/sourceText");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -1417,11 +1418,18 @@ for (const transition of ["account switch", "scope sign-out", "token sign-out"])
   });
 }
 
+function mockQuitRequire(closeMediaPlayer) {
+  return (name) => {
+    assert.equal(name, "./src/helpers/mediaPlayer", "unexpected shutdown dependency");
+    return { close: closeMediaPlayer };
+  };
+}
+
 for (const mode of ["normal", "update", "held delete"]) {
   const updating = mode === "update";
   // Every quit, an update's included, also ends a live meeting as app-quit in
   // the audit log while its windows are still open.
-  test(`${mode} quit synchronously drains queued and deferred note writes once and closes the audit session`, async () => {
+  test(`${mode} quit synchronously drains queued and deferred note writes once and closes the audit session`, async (t) => {
     await enableMirror();
     await invoke("db-upsert-note-from-cloud", { id: 100, content: "body at quit" });
     const db = target.databaseManager;
@@ -1432,7 +1440,7 @@ for (const mode of ["normal", "update", "held delete"]) {
       return record(...args);
     };
     target.noteFiles.writeNote({ ...db.getNote(101), content: "local body at quit" });
-    const source = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
+    const source = readSource("main.js");
     const listener = source.slice(
       source.indexOf("  let isShuttingDown = false;"),
       source.indexOf("\n}\n\nfunction performSyncTeardown")
@@ -1443,7 +1451,9 @@ for (const mode of ["normal", "update", "held delete"]) {
     let exited = false;
     let bodyAtExit;
     let auditCloses = 0;
+    const closeMediaPlayer = t.mock.fn();
     const context = {
+      require: mockQuitRequire(closeMediaPlayer),
       app: {
         on: (event, callback) => callbacks.set(event, callback),
         exit: () => {
@@ -1520,6 +1530,7 @@ for (const mode of ["normal", "update", "held delete"]) {
     const recordsAtQuit = records;
     await settle();
     assert.equal(auditCloses, 1);
+    assert.equal(closeMediaPlayer.mock.callCount(), 1);
     assert.equal(
       records,
       recordsAtQuit + (mode === "held delete" ? 1 : 0),
@@ -1531,8 +1542,8 @@ for (const mode of ["normal", "update", "held delete"]) {
   });
 }
 
-test("before-quit stops in-flight meeting starts before closing the meeting audit log", async () => {
-  const source = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
+test("before-quit stops in-flight meeting starts before closing the meeting audit log", async (t) => {
+  const source = readSource("main.js");
   const listener = source.slice(
     source.indexOf("  let isShuttingDown = false;"),
     source.indexOf("\n}\n\nfunction performSyncTeardown")
@@ -1545,7 +1556,9 @@ test("before-quit stops in-flight meeting starts before closing the meeting audi
     releaseStop = resolve;
   });
   let exited = false;
+  const closeMediaPlayer = t.mock.fn();
   const context = {
+    require: mockQuitRequire(closeMediaPlayer),
     app: {
       on: (event, callback) => callbacks.set(event, callback),
       exit: () => {
@@ -1606,6 +1619,7 @@ test("before-quit stops in-flight meeting starts before closing the meeting audi
   releaseStop();
   await settle();
   assert.deepEqual(order, ["stopStarts:begin", "stopStarts:end", "audit:close"]);
+  assert.equal(closeMediaPlayer.mock.callCount(), 1);
   assert.equal(exited, true);
 });
 

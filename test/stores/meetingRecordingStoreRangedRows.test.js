@@ -311,3 +311,58 @@ test("a delayed local final uses the evidence retained for its outstanding decod
   assert.equal(rows()[0].speaker, "speaker_0");
   assert.equal(rows()[0].speakerName, "Ana");
 });
+
+test("lockSegmentSpeaker locks a single live turn to Chad without overwriting Josh, survives re-identification and cluster renames, and carries Chad forward", async (t) => {
+  const { store, identify, final, rows } = await startMeeting(t);
+  identify(A(T, T + 6500));
+  final({
+    text: "Hey Chad, ready to ship?",
+    source: "system",
+    timestamp: T + 500,
+    endTimestamp: T + 3500,
+  });
+  final({
+    text: "Yeah, push it now.",
+    source: "system",
+    timestamp: T + 3800,
+    endTimestamp: T + 6500,
+  });
+
+  // Name speaker_0 "Josh" across the cluster first (ranged rows stay speakerLocked=false, speakerNameFromUser=true).
+  store.lockSpeaker("speaker_0", "Josh");
+  assert.equal(rows()[0].speakerName, "Josh");
+  assert.equal(rows()[0].speakerLocked, false);
+  assert.equal(rows()[1].speakerName, "Josh");
+
+  // Reassign ONLY turn 2 ("Yeah, push it now.") to "Chad".
+  const chadTurnId = rows()[1].id;
+  const lockedResult = store.lockSegmentSpeaker(chadTurnId, "Chad");
+  assert.ok(lockedResult);
+  assert.ok(lockedResult.speakerId.startsWith("override_"));
+  assert.equal(lockedResult.startTime, T + 3800);
+  assert.equal(lockedResult.endTime, T + 6500);
+
+  // Turn 1 remains "Josh" on speaker_0; Turn 2 is unconditionally locked to "Chad" on its detached override id.
+  assert.equal(rows()[0].speaker, "speaker_0");
+  assert.equal(rows()[0].speakerName, "Josh");
+  assert.equal(rows()[1].speaker, lockedResult.speakerId);
+  assert.equal(rows()[1].speakerName, "Chad");
+  assert.equal(rows()[1].speakerLocked, true);
+  assert.equal(rows()[1].speakerLockSource, "user");
+
+  // Subsequent speaker_0 identifications or cluster-wide rename ("Josh" -> "Joshua") never clobber Chad's turn!
+  identify(A(T + 3500, T + 6600, "Josh"));
+  store.lockSpeaker("speaker_0", "Joshua");
+  assert.equal(rows()[0].speakerName, "Joshua");
+  assert.equal(rows()[1].speakerName, "Chad");
+  assert.equal(rows()[1].speaker, lockedResult.speakerId);
+
+  // If Chad immediately continues speaking within 1.5s, provisional carry-forward uses "Chad" instead of "Joshua"!
+  final({
+    text: "And ping QA once deployed.",
+    source: "system",
+    timestamp: T + 7200,
+  });
+  assert.equal(rows()[2].speakerName, "Chad");
+  assert.equal(rows()[2].speaker, lockedResult.speakerId);
+});

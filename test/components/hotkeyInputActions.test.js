@@ -85,6 +85,10 @@ test("hotkey inputs keep native listeners, validation, capture variants and roll
       await focus();
       await key("keydown", { key: "F8", code: "F8", ctrlKey: true, shiftKey: true });
       assert.equal(values.at(-1), "Control+Shift+F8");
+      await focus();
+      await key("keydown", { key: "Super", code: "MetaLeft", metaKey: false });
+      await key("keydown", { key: "<", code: "IntlBackslash", metaKey: false });
+      assert.equal(values.at(-1), platform === "darwin" ? "Command+<" : "Super+<");
       await render({ validate: () => "blocked" });
       await focus();
       const count = values.length;

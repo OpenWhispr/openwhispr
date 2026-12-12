@@ -5,6 +5,7 @@ const { createMeetingCaptureClock } = require("./meetingCaptureClock");
 const { PcmResampler } = require("./pcmResampler.js");
 const { findSentenceBoundaries, endsWithSentence } = require("./sentenceBoundaries.js");
 const { getRegistryData } = require("../models/registryData.js");
+const { EMBEDDING_DIM } = require("../constants/speakerDetection.json");
 const {
   closedBeforeReady,
   connectTimeoutError,
@@ -54,6 +55,32 @@ const SYSTEM_TURN_REOPEN_RMS = 0.002;
 const GEMINI_LIVE_MODEL = "gemini-3.5-transcribe-live";
 const GEMINI_GATEWAY_PROTOCOL = "openwhispr.gemini.v1";
 const GATEWAY_TOKEN_PATTERN = /^[A-Za-z0-9._-]{16,4096}$/;
+const DEFAULT_GATEWAY_MAX_SPEAKERS = 7;
+
+function decodeGatewaySpeakerEmbedding(raw) {
+  if (raw instanceof Float32Array) {
+    if (raw.length !== EMBEDDING_DIM) return null;
+    for (let i = 0; i < raw.length; i += 1) {
+      if (!Number.isFinite(raw[i])) return null;
+    }
+    return new Float32Array(raw);
+  }
+  if (typeof raw !== "string" || !raw) return null;
+  const buf = Buffer.from(raw, "base64");
+  if (buf.byteLength !== EMBEDDING_DIM * 4) return null;
+  const copy = new Uint8Array(buf.byteLength);
+  copy.set(buf);
+  const vec = new Float32Array(copy.buffer);
+  for (let i = 0; i < vec.length; i += 1) {
+    if (!Number.isFinite(vec[i])) return null;
+  }
+  return vec;
+}
+
+function encodeGatewaySpeakerEmbedding(vec) {
+  if (!(vec instanceof Float32Array) || vec.length !== EMBEDDING_DIM) return null;
+  return Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength).toString("base64");
+}
 
 function isAllowedGeminiGatewayUrl(rawUrl) {
   if (typeof rawUrl !== "string" || !rawUrl) return false;
@@ -182,6 +209,14 @@ class GeminiLiveStreaming {
     this.onSessionEnd = null;
     this.onSessionExpired = null;
     this.onConnectionLost = null;
+    this.onGatewaySpeakerDiarizationReady = null;
+    this.onSpeakerIdentification = null;
+    this.onSpeakerSummary = null;
+    this._isGatewaySession = false;
+    this.speakerDiarizationOptions = null;
+    this.gatewaySpeakerDiarizationActive = false;
+    this._gatewaySpeakerDiarizationSetupInfo = null;
+    this._gatewaySpeakerEmbeddings = new Map();
     this.pendingResolve = null;
     this.pendingReject = null;
     this.connectionTimeout = null;
@@ -306,15 +341,28 @@ class GeminiLiveStreaming {
     return buildGeminiLiveUrl(options);
   }
 
-  buildSetupMessage({
-    model,
-    resolvedModel,
-    mode,
-    language,
-    targetLanguage,
-    omitLanguage,
-    keyterms,
-  } = {}) {
+  get isGateway() {
+    return Boolean(this._isGatewaySession);
+  }
+
+  set isGateway(value) {
+    this._isGatewaySession = Boolean(value);
+  }
+
+  getSeedSpeakers() {
+    const seeds = [];
+    for (const [speakerId, vec] of this._gatewaySpeakerEmbeddings.entries()) {
+      const encoded = encodeGatewaySpeakerEmbedding(vec);
+      if (speakerId && encoded) {
+        seeds.push({ speakerId, embedding: encoded });
+      }
+    }
+    return seeds;
+  }
+
+  _buildSetupMessage(options = {}) {
+    const { model, resolvedModel, mode, language, targetLanguage, omitLanguage, keyterms } =
+      options;
     const customVocabulary = (keyterms || [])
       .map((term) => String(term).trim())
       .filter(Boolean)
@@ -329,13 +377,43 @@ class GeminiLiveStreaming {
     if (effectiveLanguage) inputAudioTranscription.languageCodes = [effectiveLanguage];
     if (customVocabulary.length) inputAudioTranscription.customVocabulary = customVocabulary;
 
+    const explicitOptionsProvided =
+      options &&
+      ("mode" in options ||
+        "gatewayUrl" in options ||
+        "websocketUrl" in options ||
+        "token" in options);
+    const isGatewaySession = explicitOptionsProvided
+      ? mode !== "byok" && Boolean(resolveGatewayEndpoint(options))
+      : this.isGateway;
+    const diarOpts = options?.speakerDiarizationOptions ?? this.speakerDiarizationOptions;
+    const includeSpeakerDiarization = Boolean(isGatewaySession && diarOpts?.enabled === true);
+    const seedSpeakers = includeSpeakerDiarization
+      ? diarOpts.seedSpeakers?.length
+        ? diarOpts.seedSpeakers
+        : this.getSeedSpeakers()
+      : [];
+
     return {
       setup: {
         model: `models/${resolveGeminiLiveModel({ model, resolvedModel, mode })}`,
         generationConfig: { responseModalities: ["TEXT"] },
         inputAudioTranscription,
+        ...(includeSpeakerDiarization
+          ? {
+              speakerDiarization: {
+                enabled: true,
+                maxSpeakers: diarOpts.maxSpeakers ?? DEFAULT_GATEWAY_MAX_SPEAKERS,
+                ...(seedSpeakers.length ? { seedSpeakers } : {}),
+              },
+            }
+          : {}),
       },
     };
+  }
+
+  buildSetupMessage(options = {}) {
+    return this._buildSetupMessage(options);
   }
 
   async connect(options = {}) {
@@ -368,6 +446,7 @@ class GeminiLiveStreaming {
       this.audioBytesSent = 0;
       this._hasRotated = false;
       this.sessionStartedAt = null;
+      this._gatewaySpeakerEmbeddings.clear();
       this.captureClock = this.meetingMode
         ? createMeetingCaptureClock(() => (this.inputSampleRate * 2) / 1000)
         : null;
@@ -378,6 +457,21 @@ class GeminiLiveStreaming {
         ? options.resolvedModel.trim()
         : resolveGeminiLiveModel(options);
     this._isGatewaySession = Boolean(mode !== "byok" && gatewayEndpoint);
+    if (options.speakerDiarizationOptions !== undefined) {
+      this.speakerDiarizationOptions = options.speakerDiarizationOptions;
+    }
+    if (
+      options.preserveTranscript &&
+      this.speakerDiarizationOptions?.enabled === true &&
+      this._gatewaySpeakerEmbeddings.size > 0
+    ) {
+      this.speakerDiarizationOptions = {
+        ...this.speakerDiarizationOptions,
+        seedSpeakers: this.getSeedSpeakers(),
+      };
+    }
+    this.gatewaySpeakerDiarizationActive = false;
+    this._gatewaySpeakerDiarizationSetupInfo = null;
     this._sessionMaxMs =
       options.sessionMaxMs ??
       (this._isGatewaySession && this.meetingMode
@@ -567,7 +661,7 @@ class GeminiLiveStreaming {
         if (this.ws !== socket) return;
         // Audio sent before setupComplete is discarded by the server, so the
         // setup message is the only thing that goes out on open.
-        socket.send(JSON.stringify(this.buildSetupMessage(options)));
+        socket.send(JSON.stringify(this._buildSetupMessage(options)));
       });
 
       socket.on("message", (data) => {
@@ -619,14 +713,38 @@ class GeminiLiveStreaming {
     });
   }
 
+  _mapOffsetToEpochMs(offsetMs, endExclusive = false) {
+    if (typeof offsetMs !== "number" || !Number.isFinite(offsetMs) || offsetMs < 0) {
+      return null;
+    }
+    const totalSentAudioMs = (this.audioBytesSent / (this.inputSampleRate * 2)) * 1000;
+    const useClock = Boolean(
+      this.captureClock &&
+      this.captureClock.firstSampleAt !== null &&
+      offsetMs <= totalSentAudioMs + 250
+    );
+    const origin = useClock ? this.captureClock.firstSampleAt : this.sessionStartedAt;
+    if (origin === null) return null;
+    const elapsed = useClock ? this.captureClock.elapsedMs(offsetMs, endExclusive) : offsetMs;
+    return Math.round(origin + elapsed);
+  }
+
   // The complete server vocabulary is `setupComplete` plus
   // `serverContent.{speechState, interimInputTranscription, inputTranscription,
-  // generationComplete}` (plus `serverContent.cleanup` on our regional gateway).
+  // generationComplete}` (plus `serverContent.cleanup`, `speakerIdentification`,
+  // and `speakerSummary` on our regional gateway).
   handleMessage(data) {
     try {
       const message = JSON.parse(data.toString());
 
-      if (message.setupComplete) this._markConnected();
+      if (message.setupComplete) {
+        if (this.isGateway && message.setupComplete?.speakerDiarization?.enabled === true) {
+          this.gatewaySpeakerDiarizationActive = true;
+          this._gatewaySpeakerDiarizationSetupInfo = message.setupComplete.speakerDiarization;
+          this.onGatewaySpeakerDiarizationReady?.(message.setupComplete.speakerDiarization);
+        }
+        this._markConnected();
+      }
 
       const serverContent = message.serverContent;
       if (!serverContent) return;
@@ -661,23 +779,12 @@ class GeminiLiveStreaming {
         this._reopenedLoudFrames = 0;
         const speechStartOffsetMs = serverContent.inputTranscription?.speechStartOffsetMs;
         const speechEndOffsetMs = serverContent.inputTranscription?.speechEndOffsetMs;
-        const totalSentAudioMs = (this.audioBytesSent / (this.inputSampleRate * 2)) * 1000;
-        const mapOffsetToEpoch = (offsetMs, endExclusive = false) => {
-          if (typeof offsetMs !== "number" || !Number.isFinite(offsetMs) || offsetMs < 0) {
-            return null;
-          }
-          const useClock = Boolean(
-            this.captureClock &&
-            this.captureClock.firstSampleAt !== null &&
-            offsetMs <= totalSentAudioMs + 250
-          );
-          const origin = useClock ? this.captureClock.firstSampleAt : this.sessionStartedAt;
-          if (origin === null) return null;
-          const elapsed = useClock ? this.captureClock.elapsedMs(offsetMs, endExclusive) : offsetMs;
-          return Math.round(origin + elapsed);
-        };
-        const mappedStart = this.meetingMode ? mapOffsetToEpoch(speechStartOffsetMs, false) : null;
-        const mappedEnd = this.meetingMode ? mapOffsetToEpoch(speechEndOffsetMs, true) : null;
+        const mappedStart = this.meetingMode
+          ? this._mapOffsetToEpochMs(speechStartOffsetMs, false)
+          : null;
+        const mappedEnd = this.meetingMode
+          ? this._mapOffsetToEpochMs(speechEndOffsetMs, true)
+          : null;
         let finalTimestamp;
         if (mappedStart !== null) {
           finalTimestamp = mappedStart;
@@ -732,6 +839,63 @@ class GeminiLiveStreaming {
         serverContent.asrMetadata.model.trim()
       ) {
         this.currentModel = serverContent.asrMetadata.model.trim();
+      }
+
+      if (
+        this.isGateway &&
+        serverContent.speakerIdentification &&
+        typeof serverContent.speakerIdentification === "object"
+      ) {
+        const raw = serverContent.speakerIdentification;
+        const speakerId = typeof raw.speakerId === "string" ? raw.speakerId : null;
+        if (speakerId) {
+          const mapOffsetToSec = (offsetMs, endExclusive = false) => {
+            if (typeof offsetMs !== "number" || !Number.isFinite(offsetMs) || offsetMs < 0) {
+              return undefined;
+            }
+            const epochMs = this._mapOffsetToEpochMs(offsetMs, endExclusive);
+            return epochMs !== null ? epochMs / 1000 : offsetMs / 1000;
+          };
+          const startTimeSec = mapOffsetToSec(raw.startOffsetMs, false);
+          const endTimeSec = mapOffsetToSec(raw.endOffsetMs, true);
+          const speechStartTimeSec = mapOffsetToSec(raw.speechStartOffsetMs, false);
+          const speechEndTimeSec = mapOffsetToSec(raw.speechEndOffsetMs, true);
+          const embedding = decodeGatewaySpeakerEmbedding(raw.embedding);
+          if (embedding) {
+            if (!raw.tentative || !this._gatewaySpeakerEmbeddings.has(speakerId)) {
+              this._gatewaySpeakerEmbeddings.set(speakerId, embedding);
+            }
+          }
+          this.onSpeakerIdentification?.({
+            speakerId,
+            startTimeSec,
+            endTimeSec,
+            speechStartTimeSec,
+            speechEndTimeSec,
+            embedding,
+            tentative: Boolean(raw.tentative),
+            retroactive: Boolean(raw.retroactive),
+            rejudged: Boolean(raw.rejudged),
+          });
+        }
+      }
+
+      if (
+        this.isGateway &&
+        serverContent.speakerSummary &&
+        typeof serverContent.speakerSummary === "object"
+      ) {
+        const speakers = serverContent.speakerSummary.speakers;
+        if (Array.isArray(speakers)) {
+          for (const entry of speakers) {
+            const spkId = typeof entry?.speakerId === "string" ? entry.speakerId : null;
+            const emb = decodeGatewaySpeakerEmbedding(entry?.embedding);
+            if (spkId && emb) {
+              this._gatewaySpeakerEmbeddings.set(spkId, emb);
+            }
+          }
+        }
+        this.onSpeakerSummary?.(serverContent.speakerSummary);
       }
 
       // Gateway inline cleanup only dispatches after audioStreamEnd + turn settlement;
@@ -888,6 +1052,10 @@ class GeminiLiveStreaming {
       clearInterval(this.keepAliveInterval);
       this.keepAliveInterval = null;
     }
+  }
+
+  _rotateGatewaySocket() {
+    return this._rotateBeforeSessionCap();
   }
 
   _rotateBeforeSessionCap() {

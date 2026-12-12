@@ -674,7 +674,7 @@ class ClipboardManager {
     });
   }
 
-  _detectKdeWindowClass() {
+  _detectKdeWindowInfo() {
     if (this.commandExists("kdotool")) {
       try {
         const idResult = spawnSync("kdotool", ["getactivewindow"], { timeout: 1000 });
@@ -685,14 +685,19 @@ class ClipboardManager {
           });
           if (classResult.status === 0) {
             const cls = classResult.stdout.toString().toLowerCase().trim();
-            if (cls) return cls;
+            if (cls) {
+              const pidResult = spawnSync("kdotool", ["getwindowpid", winId], { timeout: 1000 });
+              const pid =
+                pidResult.status === 0 ? parseInt(pidResult.stdout.toString().trim(), 10) : null;
+              return { windowClass: cls, pid: Number.isFinite(pid) && pid > 0 ? pid : null };
+            }
           }
         }
       } catch {}
     }
 
     // Fallback (KDE 5 and 6): load a tiny script into KWin via D-Bus that
-    // prints the active window's resourceClass to the journal, read it back.
+    // prints the active window's class and PID to the journal, read it back.
     const qdbus = ["qdbus6", "qdbus"].find((cmd) => this.commandExists(cmd));
     if (qdbus) {
       const journalMarker = `OW_CLASS_${process.pid}`;
@@ -704,7 +709,7 @@ class ClipboardManager {
           this._kwinScriptPath = null;
           fs.writeFileSync(
             scriptPath,
-            `print("${journalMarker}:" + (workspace.activeWindow ? workspace.activeWindow.resourceClass : ""))`,
+            `var w = workspace.activeWindow || workspace.activeClient; print("${journalMarker}:" + JSON.stringify({ windowClass: w ? w.resourceClass : "", pid: w ? w.pid : 0 }))`,
             { mode: 0o600 }
           );
           this._kwinScriptPath = scriptPath;
@@ -734,7 +739,7 @@ class ClipboardManager {
             "cat",
           ];
 
-          let windowClass = null;
+          let windowInfo = null;
           // Try user journal first; fall back to system journal when
           // /var/log/journal/ is missing and entries land there instead.
           for (const prefix of [["--user"], []]) {
@@ -747,17 +752,22 @@ class ClipboardManager {
               for (let i = lines.length - 1; i >= 0; i--) {
                 const idx = lines[i].indexOf(`${journalMarker}:`);
                 if (idx !== -1) {
-                  const cls = lines[i]
-                    .slice(idx + journalMarker.length + 1)
-                    .trim()
-                    .toLowerCase();
-                  if (cls) {
-                    windowClass = cls;
+                  let info;
+                  try {
+                    info = JSON.parse(lines[i].slice(idx + journalMarker.length + 1));
+                  } catch {
+                    continue;
+                  }
+                  if (typeof info?.windowClass !== "string") continue;
+                  const windowClass = info.windowClass.toLowerCase().trim();
+                  const pid = Number.isFinite(info.pid) && info.pid > 0 ? info.pid : null;
+                  if (windowClass) {
+                    windowInfo = { windowClass, pid };
                     break;
                   }
                 }
               }
-              if (windowClass) break;
+              if (windowInfo) break;
             }
           }
 
@@ -766,7 +776,7 @@ class ClipboardManager {
             stdio: "pipe",
           });
 
-          if (windowClass) return windowClass;
+          if (windowInfo) return windowInfo;
         }
       } catch (err) {
         debugLogger.warn("KWin script fallback failed", { error: err?.message }, "clipboard");
@@ -776,17 +786,27 @@ class ClipboardManager {
     return null;
   }
 
-  _detectHyprlandWindowClass() {
+  _detectKdeWindowClass() {
+    return this._detectKdeWindowInfo()?.windowClass || null;
+  }
+
+  _detectHyprlandWindowInfo() {
     if (!this.commandExists("hyprctl")) return null;
     try {
       const result = spawnSync("hyprctl", ["activewindow", "-j"], { timeout: 1000 });
       if (result.status !== 0) return null;
       const win = JSON.parse(result.stdout.toString());
-      return win.class?.toLowerCase() || null;
+      const windowClass = win.class?.toLowerCase().trim() || null;
+      const pid = Number.isInteger(win.pid) && win.pid > 0 ? win.pid : null;
+      return windowClass || pid ? { windowClass, pid } : null;
     } catch (err) {
       debugLogger.warn("hyprctl window detection failed", { error: err?.message }, "clipboard");
       return null;
     }
+  }
+
+  _detectHyprlandWindowClass() {
+    return this._detectHyprlandWindowInfo()?.windowClass || null;
   }
 
   // A paste or copy chord injected while the user still holds a modifier reaches
@@ -1791,10 +1811,9 @@ class ClipboardManager {
       return Promise.resolve();
     };
 
-    // Pre-detect the target window BEFORE our window takes focus or blurs,
-    // so the fast-paste binary and fallback tools know where to send keystrokes.
+    // X11 needs the target before dispatch; Wayland probes only for an X11 fallback.
     // COSMIC's XWayland keeps naming the last X11 window while a native Wayland
-    // window has focus, so xdotool would name the wrong target there.
+    // window has focus, so xdotool would name the wrong target even as a fallback.
     const xdotoolSeesTarget = xdotoolExists && !(isWayland && (!xwaylandAvailable || isCosmic));
     const preDetectTargetWindow = () => {
       if (!xdotoolSeesTarget) return null;
@@ -1875,18 +1894,27 @@ class ClipboardManager {
 
     // A guarded paste must use the focus the final probe approved. Restoring
     // a window detected before that probe could redirect it after focus moved.
-    const targetWindowId = options.validateTarget ? null : preDetectTargetWindow();
-    let detectedWindowClass = preDetectWindowClass(targetWindowId);
+    const targetWindowId = isWayland || options.validateTarget ? null : preDetectTargetWindow();
+    let detectedWindowClass = isWayland ? null : preDetectWindowClass(targetWindowId);
+    let detectedWindowPid = isWayland ? null : preDetectWindowPid(targetWindowId);
 
     if (!detectedWindowClass && isKde) {
-      detectedWindowClass = this._detectKdeWindowClass();
+      const kdeWindow = Object.hasOwn(this, "_detectKdeWindowClass")
+        ? { windowClass: this._detectKdeWindowClass(), pid: null }
+        : this._detectKdeWindowInfo();
+      detectedWindowClass = kdeWindow?.windowClass || null;
+      detectedWindowPid = kdeWindow?.pid || null;
       if (detectedWindowClass) {
         debugLogger.debug("KDE window class detected", { detectedWindowClass }, "clipboard");
       }
     }
 
     if (!detectedWindowClass && isHyprland) {
-      detectedWindowClass = this._detectHyprlandWindowClass();
+      const hyprlandWindow = Object.hasOwn(this, "_detectHyprlandWindowClass")
+        ? { windowClass: this._detectHyprlandWindowClass(), pid: null }
+        : this._detectHyprlandWindowInfo();
+      detectedWindowClass = hyprlandWindow?.windowClass || null;
+      detectedWindowPid = hyprlandWindow?.pid || null;
       if (detectedWindowClass) {
         debugLogger.debug("Hyprland window class detected", { detectedWindowClass }, "clipboard");
       }
@@ -1900,40 +1928,35 @@ class ClipboardManager {
       }
     }
 
-    const detectedWindowPid = preDetectWindowPid(targetWindowId);
-    const detectedWindowComm = preDetectWindowComm(detectedWindowPid);
-    const detectedIsElectron = preDetectIsElectron(detectedWindowPid);
-    if (detectedIsElectron) {
-      this.safeLog("🪟 Electron window detected, using Shift+Insert paste", {
-        pid: detectedWindowPid,
-        windowClass: detectedWindowClass,
-      });
-    }
-    const windowSignals = [detectedWindowClass, detectedWindowComm].filter(Boolean);
-    const detectedIsVSCode = windowSignals.some((signal) =>
-      LINUX_VSCODE_CLASSES.has(signal.trim().toLowerCase())
-    );
-    const signalsMatch = (needle) => windowSignals.some((signal) => signal.includes(needle));
-    const detectedIsKonsole = signalsMatch("konsole");
-    const isTerminalTarget = windowSignals.some((signal) =>
-      this.isLinuxTerminalWindowClass(signal)
-    );
+    const classifyPasteTarget = (windowClass, pid) => {
+      const windowComm = preDetectWindowComm(pid);
+      const windowSignals = [windowClass, windowComm].filter(Boolean);
+      const isElectron = preDetectIsElectron(pid);
+      if (isElectron) {
+        this.safeLog("🪟 Electron window detected, using Shift+Insert paste", { pid, windowClass });
+      }
+      const isVSCode = windowSignals.some((signal) =>
+        LINUX_VSCODE_CLASSES.has(signal.trim().toLowerCase())
+      );
+      const isKonsole = windowSignals.some((signal) => signal.includes("konsole"));
+      const isTerminalTarget = windowSignals.some((signal) =>
+        this.isLinuxTerminalWindowClass(signal)
+      );
 
-    // Shift+Insert is the universal Linux paste shortcut — works in terminals and
-    // GUI apps, and (unlike Ctrl+V) is not intercepted by TUI agents like Codex,
-    // Claude Code, or OpenCode as "paste image". Use it whenever the target window
-    // can't be classified, or for Konsole which silently drops simulated Ctrl+Shift+V.
-    // Electron apps (VS Code, Cursor) host TUI terminals too, so route them to
-    // Shift+Insert on any desktop environment, even when their class is detected.
-    // COSMIC names the focused app but not its process, so Electron apps look like any
-    // other window there: only a known terminal leaves Shift+Insert.
-    const useShiftInsert =
-      // Match Omarchy's universal terminal paste, including Codex and Claude.
-      windowSignals.some(isOmarchyTerminalSignature) ||
-      detectedIsKonsole ||
-      detectedIsElectron ||
-      detectedIsVSCode ||
-      (isWayland && (windowSignals.length === 0 || (isCosmic && !isTerminalTarget)));
+      // Shift+Insert avoids TUI agents' image-paste shortcut and Konsole's Ctrl+Shift+V
+      // focus quirk. It also covers unclassified Wayland targets; COSMIC reports app
+      // identity but no PID, so there only a known terminal leaves Shift+Insert.
+      const useShiftInsert =
+        windowSignals.some(isOmarchyTerminalSignature) ||
+        isKonsole ||
+        isElectron ||
+        isVSCode ||
+        (isWayland && (windowSignals.length === 0 || (isCosmic && !isTerminalTarget)));
+      return { windowComm, windowSignals, isKonsole, isTerminalTarget, useShiftInsert };
+    };
+    const pasteTarget = classifyPasteTarget(detectedWindowClass, detectedWindowPid);
+    const { windowComm, windowSignals, isKonsole, isTerminalTarget, useShiftInsert } = pasteTarget;
+    const signalsMatch = (needle) => windowSignals.some((signal) => signal.includes(needle));
     const hyprlandShortcut = useShiftInsert
       ? { modifiers: "SHIFT", key: "Insert" }
       : isTerminalTarget
@@ -1965,12 +1988,26 @@ class ClipboardManager {
     // focus/grab quirk), and the native fast-paste binary uses XTest. Route Konsole+X11
     // through the xdotool fallback instead, which sends shift+Insert with
     // windowactivate --sync and reliably reaches the target window.
-    const skipFastPasteForKonsole = detectedIsKonsole && !isWayland;
+    const skipFastPasteForKonsole = isKonsole && !isWayland;
 
-    const appendModeFlag = (args) => {
-      if (useShiftInsert) args.push("--shift-insert");
-      else if (isTerminalTarget) args.push("--terminal");
+    const appendModeFlag = (args, target = pasteTarget) => {
+      if (target.useShiftInsert) args.push("--shift-insert");
+      else if (target.isTerminalTarget) args.push("--terminal");
     };
+
+    let xwaylandTarget;
+    const getXwaylandTarget = () =>
+      (xwaylandTarget ??= (() => {
+        // Only an unguarded fallback can target a specific XWayland window. Choose the
+        // shortcut for that window rather than reusing another window's compositor metadata.
+        const windowId = options.validateTarget ? null : preDetectTargetWindow();
+        if (!windowId) return { windowId, target: pasteTarget };
+        const target = classifyPasteTarget(
+          preDetectWindowClass(windowId),
+          preDetectWindowPid(windowId)
+        );
+        return { windowId, target: target.windowSignals.length ? target : pasteTarget };
+      })());
 
     // cosmic-comp ignores modifier state over zwp_virtual_keyboard_v1 (pop-os/cosmic-comp#2945),
     // causing wtype to type a bare "v" and exit 0, so restrict wtype to wlroots compositors
@@ -2192,9 +2229,10 @@ class ClipboardManager {
 
         // XTest/XWayland fallback: works for XWayland apps on any Wayland compositor
         if (xwaylandAvailable && !this.xtestTimedOut) {
+          const { windowId, target } = getXwaylandTarget();
           const xtestArgs = [];
-          if (targetWindowId) xtestArgs.push("--window", targetWindowId);
-          appendModeFlag(xtestArgs);
+          if (windowId) xtestArgs.push("--window", windowId);
+          appendModeFlag(xtestArgs, target);
 
           try {
             await spawnFastPaste(xtestArgs, "XTest/XWayland fallback");
@@ -2260,27 +2298,13 @@ class ClipboardManager {
     if (isTerminalTarget) {
       this.safeLog(`🖥️ Terminal detected: ${windowSignals.join(" | ")}`);
     }
-    const pasteKeys = useShiftInsert
-      ? "shift+Insert"
-      : isTerminalTarget
-        ? "ctrl+shift+v"
-        : "ctrl+v";
+    const pasteKeysFor = (target) =>
+      target.useShiftInsert ? "shift+Insert" : target.isTerminalTarget ? "ctrl+shift+v" : "ctrl+v";
 
     const canUseYdotool = ydotoolDaemonRunning;
     const canUseXdotool = isWayland ? xwaylandAvailable && xdotoolExists : xdotoolExists;
 
-    // windowactivate ensures the target window (not ours) receives the keystroke
-    const xdotoolArgs = targetWindowId
-      ? ["windowactivate", "--sync", targetWindowId, "key", pasteKeys]
-      : ["key", pasteKeys];
-
-    if (targetWindowId) {
-      this.safeLog(
-        `🎯 Targeting window ID ${targetWindowId} for paste (signals: ${windowSignals.join(" | ") || "none"})`
-      );
-    }
-
-    const xdotoolEntry = canUseXdotool ? [{ cmd: "xdotool", args: xdotoolArgs }] : [];
+    const xdotoolEntry = canUseXdotool ? [{ cmd: "xdotool" }] : [];
     const ydotoolEntry =
       canUseYdotool && !ydotoolAttempted ? [{ cmd: "ydotool", args: buildYdotoolArgs() }] : [];
 
@@ -2303,10 +2327,9 @@ class ClipboardManager {
         availableTools: available.map((c) => c.cmd),
         targetWindowId,
         detectedWindowClass,
-        detectedWindowComm,
+        detectedWindowComm: windowComm,
         inTerminal: isTerminalTarget,
         useShiftInsert,
-        pasteKeys,
       },
       "clipboard"
     );
@@ -2411,6 +2434,15 @@ class ClipboardManager {
     const failedAttempts = [];
     for (const tool of available) {
       try {
+        if (tool.cmd === "xdotool") {
+          const { windowId, target } = isWayland
+            ? getXwaylandTarget()
+            : { windowId: targetWindowId, target: pasteTarget };
+          const pasteKeys = pasteKeysFor(target);
+          tool.args = windowId
+            ? ["windowactivate", "--sync", windowId, "key", pasteKeys]
+            : ["key", pasteKeys];
+        }
         const pasteResult = await pasteWith(tool);
         this.safeLog(`✅ Paste successful using ${tool.cmd}`);
         debugLogger.info("Paste successful", { tool: tool.cmd }, "clipboard");

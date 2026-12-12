@@ -388,7 +388,9 @@ function linuxFileSystem(files, overrides = {}) {
     }),
     stat: async () => ({ uid: 0, mode: 0o755 }),
     open: async (filePath, flags) => {
-      assert.ok(flags & require("node:fs").constants.O_NOFOLLOW);
+      // Windows has no O_NOFOLLOW; everywhere else the reader must refuse symlinks.
+      const { O_NOFOLLOW } = require("node:fs").constants;
+      if (O_NOFOLLOW !== undefined) assert.ok(flags & O_NOFOLLOW);
       const value = files[filePath.split("/").at(-1)];
       if (value === undefined) throw Object.assign(new Error("missing"), { code: "ENOENT" });
       const data = Buffer.from(typeof value === "string" ? value : JSON.stringify(value));

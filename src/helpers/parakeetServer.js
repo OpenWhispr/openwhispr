@@ -23,6 +23,7 @@ const {
   isCoreMlBundleDownloaded,
 } = require("./parakeetCoreMlCatalog");
 const { splitAtPauses } = require("./parakeetSegmentation");
+const { buildSentenceTimingsFromTokens } = require("./parakeetWsResult");
 const {
   getModelRuntime,
   getModelType,
@@ -107,6 +108,26 @@ async function mapWithConcurrency(items, limit, fn) {
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
   return results;
+}
+
+function buildSegmentSentenceTimings(text, results, segments) {
+  const spoken = results
+    .map((result, index) => ({ result, segment: segments[index] }))
+    .filter(({ result }) => Boolean(result.text?.trim()));
+  if (!spoken.every(({ result }) => Array.isArray(result.tokenTimings))) return null;
+
+  // The splitter returns contiguous views. Anchor timings even if the first
+  // segment was silent or returned no text.
+  const startByte = segments[0].byteOffset;
+  const tokens = spoken.flatMap(({ result, segment }) => {
+    const offsetSeconds = (segment.byteOffset - startByte) / BYTES_PER_SAMPLE / SAMPLE_RATE;
+    return result.tokenTimings.map(({ token, startTime, endTime }) => ({
+      token,
+      startTime: Number(startTime) + offsetSeconds,
+      endTime: Number(endTime) + offsetSeconds,
+    }));
+  });
+  return buildSentenceTimingsFromTokens(text, tokens);
 }
 
 class ParakeetServerManager {
@@ -240,7 +261,7 @@ class ParakeetServerManager {
     return getRequiredModelFiles(modelName).every((file) => fileExists(path.join(modelDir, file)));
   }
 
-  async _ensureWav(audioBuffer) {
+  async _ensureWav(audioBuffer, { signal } = {}) {
     if (isPcm16Mono16kWav(audioBuffer)) return audioBuffer;
     const format = parseWavFormat(audioBuffer);
     if (format) debugLogger.debug("WAV input needs normalization", { format });
@@ -253,7 +274,7 @@ class ParakeetServerManager {
     }
 
     debugLogger.debug("Converting audio to WAV", { inputSize: audioBuffer.length });
-    return convertBufferToWav(audioBuffer);
+    return convertBufferToWav(audioBuffer, { signal });
   }
 
   async transcribe(audioBuffer, options = {}) {
@@ -278,7 +299,7 @@ class ParakeetServerManager {
   }
 
   async _policyAllowedTranscribe(audioBuffer, options = {}) {
-    const { modelName, language, backend, signal } = options;
+    const { modelName, language, backend, signal, onProgress } = options;
     const modelDir = path.join(this.getModelsDir(), modelName);
     if (!this.isModelDownloaded(modelName)) {
       throw new Error(`Parakeet model "${modelName}" not downloaded`);
@@ -295,7 +316,7 @@ class ParakeetServerManager {
 
     const releaseTranscription = backend.reserveTranscription();
     try {
-      const wavBuffer = await this._ensureWav(audioBuffer);
+      const wavBuffer = await this._ensureWav(audioBuffer, { signal });
       throwIfTranscriptionAborted(signal);
       await this._startBackend(backend, modelName, modelDir, language, {
         transcription: releaseTranscription,
@@ -310,13 +331,14 @@ class ParakeetServerManager {
         modelName,
         signal: useCoreMl ? AbortSignal.any([signal, backend.stopSignal]) : signal,
         language: backend === this.wsServer ? undefined : language,
+        onProgress,
       });
     } finally {
       releaseTranscription();
     }
   }
 
-  async _decodeAudio(samples, { backend, modelName, signal, language }) {
+  async _decodeAudio(samples, { backend, modelName, signal, language, onProgress }) {
     const runtime = getModelRuntime(modelName);
     const modelType = getModelType(modelName);
     const decode = (segment) => backend.transcribe(segment, SAMPLE_RATE, { signal, language });
@@ -336,13 +358,22 @@ class ParakeetServerManager {
           : MAX_SEGMENT_SECONDS;
     const segments = splitAtPauses(samples, { sampleRate: SAMPLE_RATE, maxSegmentSeconds });
     if (segments.length === 1) {
-      return this._decodeSingle(samples, rms, durationSeconds, signal, decode);
+      const { tokenTimings, ...result } = await this._decodeSingle(
+        samples,
+        rms,
+        durationSeconds,
+        signal,
+        decode
+      );
+      const sentenceTimings = buildSentenceTimingsFromTokens(result.text, tokenTimings);
+      return sentenceTimings ? { ...result, sentenceTimings } : result;
     }
     return this._decodeSegments(segments, durationSeconds, {
       modelType,
       signal,
       decode,
       concurrency: backend.maxConcurrentDecodes,
+      onProgress,
     });
   }
 
@@ -361,7 +392,11 @@ class ParakeetServerManager {
     return { ...retry, elapsed: (result.elapsed || 0) + (retry.elapsed || 0) };
   }
 
-  async _decodeSegments(segments, durationSeconds, { modelType, signal, decode, concurrency }) {
+  async _decodeSegments(
+    segments,
+    durationSeconds,
+    { modelType, signal, decode, concurrency, onProgress }
+  ) {
     const shortestSegmentBytes = Math.min(...segments.map((segment) => segment.length));
     debugLogger.debug("Parakeet segmenting long audio", {
       durationSeconds,
@@ -403,15 +438,27 @@ class ParakeetServerManager {
 
     // Segments are independent, so a minute of dictation decodes on the
     // server's work threads side by side instead of in four serial passes.
-    const results = await mapWithConcurrency(segments, concurrency, decodeSegment);
+    let chunksCompleted = 0;
+    const chunksTotal = segments.length;
+    onProgress?.({ chunksCompleted, chunksTotal });
+    const results = await mapWithConcurrency(segments, concurrency, async (segment, index) => {
+      const result = await decodeSegment(segment, index);
+      chunksCompleted++;
+      onProgress?.({ chunksCompleted, chunksTotal });
+      return result;
+    });
     const text = results
       .map((result) => result.text)
       .filter(Boolean)
       .join(" ");
     const elapsed = results.reduce((sum, result) => sum + (result.elapsed || 0), 0);
-    return results.some((result) => result.truncated)
-      ? { text, elapsed, truncated: true }
-      : { text, elapsed };
+    const sentenceTimings = buildSegmentSentenceTimings(text, results, segments);
+    return {
+      text,
+      elapsed,
+      ...(results.some((result) => result.truncated) ? { truncated: true } : {}),
+      ...(sentenceTimings ? { sentenceTimings } : {}),
+    };
   }
 
   async _startCoreMlBackend(modelName, modelDir, signal) {

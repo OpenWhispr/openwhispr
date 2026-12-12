@@ -984,6 +984,16 @@ public class AppGroupStorageModule: Module {
       return false
     }
 
+    // Re-check cancellation right before committing a Darwin clip: if the keyboard's startup
+    // timeout already fired and fell back to direct dictation while the engine was starting,
+    // abort here so the two recorders never fight over the microphone.
+    if trigger == "darwin.startNotification",
+       let defaults = UserDefaults(suiteName: appGroupId),
+       defaults.string(forKey: "keyboard_cancel_requested") == "1" {
+      logMarker("startRecording.abortedCancelled", extra: "trigger=\(trigger) jobId=\(jobId)")
+      return false
+    }
+
     let recordingTarget: (AVAudioFile, URL)
     do {
       recordingTarget = try createRecordingFile()

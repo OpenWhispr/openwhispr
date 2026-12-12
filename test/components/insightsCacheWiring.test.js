@@ -1,9 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const { join } = require("node:path");
-
-const read = (relativePath) => readFileSync(join(__dirname, "../..", relativePath), "utf8");
+const { readSource: read } = require("../helpers/harness/sourceText");
 
 // Reopening Insights paints what this session already fetched. What it must
 // never do is hide a newer answer the user asked for, or keep a board a gate

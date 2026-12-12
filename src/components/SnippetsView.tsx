@@ -201,9 +201,9 @@ function SnippetVariablePicker({
       <PopoverContent
         align="end"
         side="top"
-        className="w-72 sm:w-80 overflow-hidden rounded-xl border border-default/80 bg-surface-primary p-0 shadow-lg"
+        className="flex max-h-[var(--radix-popover-content-available-height)] w-72 flex-col overflow-hidden rounded-xl border border-default/80 bg-surface-primary p-0 shadow-lg sm:w-80"
       >
-        <div className="border-b border-default/60 p-2">
+        <div className="shrink-0 border-b border-default/60 p-2">
           <div className="relative">
             <Search
               size={12}
@@ -218,7 +218,13 @@ function SnippetVariablePicker({
             />
           </div>
         </div>
-        <div className="max-h-64 overflow-y-auto p-1.5">
+        <div
+          // The dialog's scroll lock cancels wheel and touchmove events outside the dialog, and
+          // this popover portals to document.body; stop them here so the list scrolls.
+          onWheel={(e) => e.stopPropagation()}
+          onTouchMove={(e) => e.stopPropagation()}
+          className="min-h-0 max-h-64 overflow-y-auto overscroll-contain p-1.5"
+        >
           {grouped.length === 0 ? (
             <p className="py-5 text-center text-xs text-secondary">
               {t("dictionary.snippets.variables.noResults")}

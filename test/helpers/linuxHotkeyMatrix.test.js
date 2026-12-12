@@ -281,11 +281,19 @@ test("cancelDictationExternal cancels active Push-to-Talk without transcribing v
     if (request === "electron") {
       return {
         app: { on() {}, getPath: () => "/tmp" },
-        screen: { on() {}, getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1000, height: 800 } }) },
+        screen: {
+          on() {},
+          getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1000, height: 800 } }),
+        },
         BrowserWindow: { getAllWindows: () => [] },
         shell: {},
         ipcMain: { on() {}, handle() {} },
-        globalShortcut: { register: () => true, unregister() {}, unregisterAll() {}, isRegistered: () => false },
+        globalShortcut: {
+          register: () => true,
+          unregister() {},
+          unregisterAll() {},
+          isRegistered: () => false,
+        },
       };
     }
     return originalLoad.call(this, request, parent, isMain);
@@ -430,4 +438,45 @@ test("initializeHotkey settles registrationReady on did-stop-loading when Electr
       }
     }
   );
+});
+
+test("ISO IntlBackslash (<) maps cleanly across KDE, GNOME, COSMIC, Hyprland, and XWayland capture", async () => {
+  const GnomeShortcutManager = require("../../src/helpers/gnomeShortcut");
+  const HyprlandShortcutManager = require("../../src/helpers/hyprlandShortcut");
+  const CosmicShortcutManager = require("../../src/helpers/cosmicShortcut");
+  const LinuxKeyManager = require("../../src/helpers/linuxKeyManager");
+  const { heldModifiersAfterKeyDown } = await loadHotkeyCapturePolicy();
+
+  assert.equal(KDEShortcutManager.convertToQtKeyCode("Super+<"), 0x10000000 | 0x3c);
+  assert.equal(GnomeShortcutManager.convertToGnomeFormat("Super+<"), "<Super>less");
+  assert.equal(GnomeShortcutManager.convertToGnomeFormat("Shift+<"), "greater");
+  assert.deepEqual(HyprlandShortcutManager.convertToHyprlandFormat("Super+<"), {
+    mods: "SUPER",
+    key: "less",
+    luaKeys: "SUPER + LESS",
+    bindKey: "SUPER, less",
+  });
+  assert.equal(CosmicShortcutManager.convertToCosmicBinding("Super+<")?.key, "less");
+  assert.equal(LinuxKeyManager.isRecognizedHotkey("Super+<"), true);
+
+  const afterSuper = heldModifiersAfterKeyDown({
+    code: "MetaLeft",
+    key: "Super",
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+  });
+  const afterIntlBackslash = heldModifiersAfterKeyDown(
+    {
+      code: "IntlBackslash",
+      key: "<",
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+    },
+    afterSuper
+  );
+  assert.deepEqual(afterIntlBackslash, { ctrl: false, meta: true, alt: false, shift: false });
 });
