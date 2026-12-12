@@ -173,6 +173,7 @@ import ProfileSection from "./settings/ProfileSection";
 import ToneStyleSection from "./settings/ToneStyleSection";
 import { formatAmount } from "../utils/formatAmount";
 import { enterpriseProviderName, getTranscriptionProvider } from "../models/ModelRegistry";
+import { isCustomRealtimeSelection } from "../helpers/dictationStreamingRouting";
 import { useManagedScopeResolution } from "../stores/enterpriseIdentityStore";
 import { supportsLiveTranscriptionPreview } from "../utils/transcriptionPreview";
 
@@ -479,6 +480,7 @@ function TranscriptionSection({
     cohereModel,
     setCohereModel,
     cloudTranscriptionBaseUrl,
+    cloudTranscriptionCustomRealtime,
     setCloudTranscriptionBaseUrl,
     transcriptionMode,
     setTranscriptionMode,
@@ -507,6 +509,7 @@ function TranscriptionSection({
       cohereModel: s.cohereModel,
       setCohereModel: s.setCohereModel,
       cloudTranscriptionBaseUrl: s.cloudTranscriptionBaseUrl,
+      cloudTranscriptionCustomRealtime: s.cloudTranscriptionCustomRealtime,
       setCloudTranscriptionBaseUrl: s.setCloudTranscriptionBaseUrl,
       transcriptionMode: s.transcriptionMode,
       setTranscriptionMode: s.setTranscriptionMode,
@@ -631,7 +634,13 @@ function TranscriptionSection({
   const selectedCloudModelStreams = Boolean(
     getTranscriptionProvider(cloudTranscriptionProvider)?.models.some(
       (model) => model.id === cloudTranscriptionModel && model.streaming
-    )
+    ) ||
+    isCustomRealtimeSelection({
+      cloudTranscriptionProvider,
+      cloudTranscriptionBaseUrl,
+      cloudTranscriptionModel,
+      cloudTranscriptionCustomRealtime,
+    })
   );
   const previewAvailable = supportsLiveTranscriptionPreview(
     effectiveTranscriptionMode,
