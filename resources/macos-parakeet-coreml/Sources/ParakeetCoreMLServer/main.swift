@@ -129,6 +129,7 @@ private actor TranscriberEngine {
 
         let t0 = CFAbsoluteTimeGetCurrent()
         let text: String
+        var tokenTimingsPayload: [[String: Any]]? = nil
         switch backend {
         case .tdt(let manager, let version, let supportsLanguageFilter):
             var state = TdtDecoderState.make()
@@ -137,15 +138,27 @@ private actor TranscriberEngine {
                 : nil
             let result = try await manager.transcribe(samples, decoderState: &state, language: language)
             text = result.text
+            if let timings = result.tokenTimings, !timings.isEmpty {
+                tokenTimingsPayload = timings.map { timing in
+                    [
+                        "token": timing.token,
+                        "startTime": timing.startTime,
+                        "endTime": timing.endTime,
+                    ]
+                }
+            }
         case .unified(let manager):
             text = try await manager.transcribe(samples)
         }
         let elapsedMs = Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded())
 
-        let obj: [String: Any] = [
+        var obj: [String: Any] = [
             "text": text,
             "processingMs": elapsedMs,
         ]
+        if let tokenTimingsPayload {
+            obj["tokenTimings"] = tokenTimingsPayload
+        }
         return try JSONSerialization.data(withJSONObject: obj)
     }
 }

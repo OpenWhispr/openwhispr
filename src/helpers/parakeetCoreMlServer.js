@@ -427,9 +427,14 @@ class ParakeetCoreMlServer {
             }
             try {
               const parsed = JSON.parse(raw);
+              const tokenTimings =
+                Array.isArray(parsed.tokenTimings) && parsed.tokenTimings.length > 0
+                  ? parsed.tokenTimings
+                  : undefined;
               finish(null, {
                 text: typeof parsed.text === "string" ? parsed.text : "",
                 elapsed: parsed.processingMs ?? Date.now() - startedAt,
+                ...(tokenTimings ? { tokenTimings } : {}),
               });
             } catch (parseErr) {
               finish(new Error(`Invalid JSON from parakeet-coreml: ${parseErr.message}`));

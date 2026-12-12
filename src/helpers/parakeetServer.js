@@ -23,6 +23,7 @@ const {
   isCoreMlBundleDownloaded,
 } = require("./parakeetCoreMlCatalog");
 const { splitAtPauses } = require("./parakeetSegmentation");
+const { buildSentenceTimingsFromTokens } = require("./parakeetWsResult");
 const {
   getModelRuntime,
   getModelType,
@@ -318,9 +319,18 @@ class ParakeetServerManager {
       const segments = splitAtPauses(samples, { sampleRate: SAMPLE_RATE, maxSegmentSeconds });
       const transcribeOpts = useCoreMl || useCohereOnnx ? { signal, language } : { signal };
 
+      const attachSentenceTimings = (decoded) => {
+        if (!decoded) return decoded;
+        const { tokenTimings, ...rest } = decoded;
+        const sentenceTimings = tokenTimings
+          ? buildSentenceTimingsFromTokens(rest.text, tokenTimings)
+          : null;
+        return sentenceTimings ? { ...rest, sentenceTimings } : rest;
+      };
+
       if (segments.length === 1) {
         const result = await activeServer.transcribe(samples, SAMPLE_RATE, transcribeOpts);
-        if (result.text?.trim()) return result;
+        if (result.text?.trim()) return attachSentenceTimings(result);
         throwIfAborted();
         // The RMS gate above already established audible audio, so an empty
         // decode here loses the whole dictation — retry once before giving up.
@@ -330,7 +340,10 @@ class ParakeetServerManager {
           samplesBytes: samples.length,
         });
         const retry = await activeServer.transcribe(samples, SAMPLE_RATE, transcribeOpts);
-        return { ...retry, elapsed: (result.elapsed || 0) + (retry.elapsed || 0) };
+        return attachSentenceTimings({
+          ...retry,
+          elapsed: (result.elapsed || 0) + (retry.elapsed || 0),
+        });
       }
 
       const shortestSegmentBytes = Math.min(...segments.map((segment) => segment.length));
@@ -384,9 +397,32 @@ class ParakeetServerManager {
         .filter(Boolean)
         .join(" ");
       const elapsed = results.reduce((sum, result) => sum + (result.elapsed || 0), 0);
-      return results.some((result) => result.truncated)
-        ? { text, elapsed, truncated: true }
-        : { text, elapsed };
+      const nonEmptyResults = results
+        .map((result, idx) => ({ result, segment: segments[idx] }))
+        .filter(({ result }) => Boolean(result.text?.trim()));
+      const canCombineTokens =
+        nonEmptyResults.length > 0 &&
+        nonEmptyResults.every(({ result }) => Array.isArray(result.tokenTimings));
+      const combinedTokens = canCombineTokens
+        ? nonEmptyResults.flatMap(({ result, segment }) => {
+            const offsetSec =
+              Math.max(0, segment.byteOffset - samples.byteOffset) / BYTES_PER_SAMPLE / SAMPLE_RATE;
+            return result.tokenTimings.map((tok) => ({
+              token: tok.token,
+              startTime: Number(tok.startTime) + offsetSec,
+              endTime: Number(tok.endTime) + offsetSec,
+            }));
+          })
+        : null;
+      const sentenceTimings = combinedTokens
+        ? buildSentenceTimingsFromTokens(text, combinedTokens)
+        : null;
+      return {
+        text,
+        elapsed,
+        ...(results.some((result) => result.truncated) ? { truncated: true } : {}),
+        ...(sentenceTimings ? { sentenceTimings } : {}),
+      };
     } finally {
       releaseTranscription();
     }

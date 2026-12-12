@@ -32,22 +32,28 @@ function describeLocalChunk(
   const frameBytes = Math.round((frameMs / 1000) * sampleRate) * BYTES_PER_SAMPLE;
   let speechStartAt = null;
   let speechEndAt = null;
+  let audibleSumSq = 0;
+  let audibleSamples = 0;
 
   for (const { buffer, startAt } of entries) {
     const entryEndAt = startAt + bufferDurationMs(buffer, sampleRate);
     // Frames never cross entries, so a gap between entries can't shift later frames' times.
     for (let offset = 0, index = 0; offset < buffer.length; offset += frameBytes, index += 1) {
       const frame = buffer.subarray(offset, Math.min(buffer.length, offset + frameBytes));
-      if (!isAudible(computeChunkStats(frame))) continue;
+      const stats = computeChunkStats(frame);
+      if (!isAudible(stats)) continue;
       const frameStartAt = startAt + index * frameMs;
       speechStartAt ??= frameStartAt;
       speechEndAt = Math.min(frameStartAt + frameMs, entryEndAt);
+      audibleSumSq += stats.rms * stats.rms * stats.sampleCount;
+      audibleSamples += stats.sampleCount;
     }
   }
 
   const last = entries[entries.length - 1];
   const startAt = entries[0].startAt;
   const endAt = last.startAt + bufferDurationMs(last.buffer, sampleRate);
+  const audibleRms = audibleSamples > 0 ? Math.sqrt(audibleSumSq / audibleSamples) : null;
 
   return {
     pcm: Buffer.concat(entries.map(({ buffer }) => buffer)),
@@ -55,6 +61,7 @@ function describeLocalChunk(
     endAt,
     speechStartAt: speechStartAt ?? startAt,
     speechEndAt: speechEndAt ?? endAt,
+    audibleRms,
   };
 }
 
