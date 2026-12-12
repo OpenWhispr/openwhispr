@@ -488,9 +488,16 @@ class ParakeetManager {
     }
 
     // Surfaced by the renderer as a partial-transcription warning toast.
-    return output.truncated
-      ? { success: true, text, warning: "truncated" }
-      : { success: true, text };
+    const sentenceTimings =
+      Array.isArray(output.sentenceTimings) && output.sentenceTimings.length > 0
+        ? output.sentenceTimings
+        : undefined;
+    return {
+      success: true,
+      text,
+      ...(output.truncated ? { warning: "truncated" } : {}),
+      ...(sentenceTimings ? { sentenceTimings } : {}),
+    };
   }
 
   async downloadParakeetModel(modelName, progressCallback = null) {

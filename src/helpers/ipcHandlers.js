@@ -14231,7 +14231,7 @@ class IPCHandlers {
 
     const matchEmbeddingAgainstLocalProfiles = (embedding) => {
       if (!(embedding instanceof Float32Array) || embedding.length === 0) return null;
-      let profiles = [];
+      let profiles;
       try {
         profiles = getLiveSpeakerProfiles() || [];
       } catch {
@@ -14516,16 +14516,24 @@ class IPCHandlers {
           const clock = this._meetingLiveSpeakerClock;
           const captureStart = clock?.firstSampleAt ?? meetingLiveSpeakerStartedAt;
           if (captureStart != null || startEpoch < 1e9) {
-            const startSec =
+            let startSec =
               startEpoch > 1e9
                 ? (clock?.streamOffsetMs?.(startEpoch - captureStart) ??
                     Math.max(0, startEpoch - captureStart)) / 1000
                 : startEpoch;
-            const endSec =
+            let endSec =
               endEpoch > 1e9
                 ? (clock?.streamOffsetMs?.(endEpoch - captureStart) ??
                     Math.max(0, endEpoch - captureStart)) / 1000
                 : endEpoch;
+            const spanSec = endSec - startSec;
+            if (spanSec > 15) {
+              startSec = endSec - 15;
+            } else if (spanSec >= 0.6 && spanSec < 1.0) {
+              const midSec = (startSec + endSec) / 2;
+              startSec = Math.max(0, midSec - 0.5);
+              endSec = startSec + 1.0;
+            }
             taught = await liveSpeakerIdentifier.teachSpeakerFromRange(startSec, endSec, {
               displayName,
               profileId,
@@ -14767,22 +14775,26 @@ class IPCHandlers {
       const pcm16k = downsample24kTo16k(pcm24k);
 
       const { rms, peak, sampleCount } = computeChunkStats(pcm16k);
-      const now = Date.now();
+      const effectiveRms =
+        chunk.audibleRms != null && Number.isFinite(chunk.audibleRms)
+          ? Math.max(rms, chunk.audibleRms)
+          : rms;
+      const chunkWindowMs = Math.max(1, chunk.endAt - chunk.startAt);
       const verdict = resolveMicChunkAction({
         mode: "local",
         source,
-        rms,
+        rms: effectiveRms,
         peak,
         sampleCount,
         isSystemSpeaking: () =>
-          meetingEchoLeakDetector.isSystemSpeaking(now - LOCAL_MEETING_CHUNK_INTERVAL_MS, now),
+          meetingEchoLeakDetector.isSystemSpeaking(chunk.startAt, chunk.endAt),
         bleedObserved:
           typeof meetingEchoLeakDetector !== "undefined"
-            ? !!meetingEchoLeakDetector.hasRecentBleed?.(now)
+            ? !!meetingEchoLeakDetector.hasRecentBleed?.(chunk.endAt)
             : true,
         localSpeechActive:
           typeof meetingEchoLeakDetector !== "undefined"
-            ? !!meetingEchoLeakDetector.hasRecentLocalSpeech?.(now, LOCAL_MEETING_CHUNK_INTERVAL_MS)
+            ? !!meetingEchoLeakDetector.hasRecentLocalSpeech?.(chunk.endAt, chunkWindowMs)
             : false,
       });
       if (verdict.action === "skip") {
@@ -14856,7 +14868,8 @@ class IPCHandlers {
             this.whisperManager,
             wav,
             whisperOptions,
-            dictionaryTiers
+            dictionaryTiers,
+            { onEcho: "discard" }
           );
         }
         return this.whisperManager.transcribeLocalWhisper(wav, whisperOptions);
@@ -14898,9 +14911,20 @@ class IPCHandlers {
             return;
           }
           const text = localDecision.text;
+          const sentenceTimings =
+            Array.isArray(result.sentenceTimings) && result.sentenceTimings.length > 0
+              ? result.sentenceTimings.map((s) => ({
+                  ...(s.text != null ? { text: s.text } : {}),
+                  startTime: Math.round(chunk.startAt + Number(s.startOffsetMs || 0)),
+                  endTime: Math.round(chunk.startAt + Number(s.endOffsetMs || 0)),
+                }))
+              : null;
           let micSuppression = null;
           if (source === "mic") {
             micSuppression = shouldSuppressMicTranscriptSegment(chunk.startAt, chunk.endAt);
+            if (micSuppression && this?._meetingPartialEchoTracker?.hasRecentTextEcho?.()) {
+              micSuppression = { ...micSuppression, recentTextEcho: true };
+            }
             debugLogger.debug("Local meeting transcription candidate", {
               source,
               text: text.slice(0, 80),
@@ -14921,7 +14945,15 @@ class IPCHandlers {
               return;
             }
 
-            if (shouldSkipDuplicateMicSegment(text, chunk.speechStartAt, micSuppression)) {
+            if (
+              shouldSkipDuplicateMicSegment(
+                text,
+                chunk.speechStartAt,
+                micSuppression,
+                chunk.speechEndAt
+              )
+            ) {
+              this?._meetingPartialEchoTracker?.recordConfirmedTextEcho?.();
               debugLogger.debug("Skipping duplicate local mic segment that matches system audio", {
                 text: text.slice(0, 80),
                 averageCorrelation: micSuppression.averageCorrelation?.toFixed(3),
@@ -14937,8 +14969,9 @@ class IPCHandlers {
           }
 
           if (source === "system") {
-            const pending = removePendingMicFinalsFor(text, chunk.speechStartAt);
+            const pending = removePendingMicFinalsFor(text, chunk.speechStartAt, chunk.speechEndAt);
             if (pending.length > 0) {
+              this?._meetingPartialEchoTracker?.recordConfirmedTextEcho?.();
               debugLogger.debug(
                 "Dropping buffered local mic segments after system transcript arrived",
                 {
@@ -14948,7 +14981,14 @@ class IPCHandlers {
               );
             }
 
-            const retracted = removeRacingMicEntriesFor(text, chunk.speechStartAt);
+            const retracted = removeRacingMicEntriesFor(
+              text,
+              chunk.speechStartAt,
+              chunk.speechEndAt
+            );
+            if (retracted.length > 0) {
+              this?._meetingPartialEchoTracker?.recordConfirmedTextEcho?.();
+            }
             for (const stale of retracted) {
               if (meetingLocalWin && !meetingLocalWin.isDestroyed()) {
                 meetingLocalWin.webContents.send("meeting-transcription-segment", {
@@ -14981,14 +15021,19 @@ class IPCHandlers {
             queuePendingMicFinal({
               text,
               timestamp: chunk.speechStartAt,
+              endTimestamp: chunk.speechEndAt,
+              ...(sentenceTimings ? { sentenceTimings } : {}),
               micSuppression,
               holdbackMs: LOCAL_RISKY_MIC_SEGMENT_HOLDBACK_MS,
-              emit: () =>
+              emit: (entry) =>
                 sendMeetingFinalSegment({
-                  text,
+                  text: entry?.text ?? text,
                   source,
-                  timestamp: chunk.speechStartAt,
-                  endTimestamp: chunk.speechEndAt,
+                  timestamp: entry?.timestamp ?? chunk.speechStartAt,
+                  endTimestamp: entry?.endTimestamp ?? chunk.speechEndAt,
+                  ...(entry?.sentenceTimings || sentenceTimings
+                    ? { sentenceTimings: entry?.sentenceTimings ?? sentenceTimings }
+                    : {}),
                   micSuppression,
                   send: sendLocalSegment,
                   includeInLocalTranscript: true,
@@ -15002,6 +15047,7 @@ class IPCHandlers {
             source,
             timestamp: chunk.speechStartAt,
             endTimestamp: chunk.speechEndAt,
+            ...(sentenceTimings ? { sentenceTimings } : {}),
             micSuppression,
             send: sendLocalSegment,
             includeInLocalTranscript: true,

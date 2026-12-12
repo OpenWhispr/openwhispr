@@ -59,6 +59,14 @@ test("a hole in the chunk doesn't pull later speech earlier", () => {
 test("a chunk with nothing audible uses the chunk's own bounds", () => {
   const chunk = describeLocalChunk(entriesFrom(silence2s, T));
   assert.deepEqual([chunk.speechStartAt, chunk.speechEndAt], [T, T + 2000]);
+  assert.equal(chunk.audibleRms, null);
+});
+
+test("audibleRms measures speech frames without dilution from surrounding silence", () => {
+  const onlySpeech = describeLocalChunk(entriesFrom(tone1s, T));
+  const padded = describeLocalChunk(entriesFrom(silenceToneSilence, T));
+  assert.ok(onlySpeech.audibleRms > 0.02);
+  assert.ok(Math.abs(padded.audibleRms - onlySpeech.audibleRms) < 1e-4);
 });
 
 test("an empty chunk is null", () => assert.equal(describeLocalChunk([]), null));

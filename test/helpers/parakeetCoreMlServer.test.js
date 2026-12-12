@@ -481,3 +481,37 @@ test(
     }
   }
 );
+
+test("ParakeetCoreMlServer forwards tokenTimings when returned by CoreML TDT sidecar", async () => {
+  const ParakeetCoreMlServer = loadWithElectronStub("../../src/helpers/parakeetCoreMlServer.js");
+  const stub = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          text: "First point. Second point.",
+          processingMs: 38,
+          tokenTimings: [
+            { token: " First", startTime: 0.1, endTime: 0.4 },
+            { token: " point.", startTime: 0.4, endTime: 0.8 },
+            { token: " Second", startTime: 1.2, endTime: 1.6 },
+            { token: " point.", startTime: 1.6, endTime: 2.0 },
+          ],
+        })
+      );
+    });
+  });
+  await new Promise((resolve) => stub.listen(0, "127.0.0.1", resolve));
+  const { port } = stub.address();
+  try {
+    const server = new ParakeetCoreMlServer();
+    server.port = port;
+    server.ready = true;
+    const res = await server.transcribe(Buffer.alloc(16000 * 4), 16000, { language: "en" });
+    assert.equal(res.text, "First point. Second point.");
+    assert.equal(res.tokenTimings.length, 4);
+  } finally {
+    stub.close();
+  }
+});
