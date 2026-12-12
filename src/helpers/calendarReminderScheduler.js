@@ -22,10 +22,58 @@ class CalendarReminderScheduler {
     this.nextMeetingTimer = null;
     this.meetingEndTimer = null;
     this.activeMeeting = null;
-    this.notifiedMeetings = new Set();
+    this.notifiedMeetings = new Map();
+  }
+
+  // A shared invitation has the same public ID for both accounts. Deliver
+  // it once to each, even if they switch back and forth before it starts.
+  _deliveryPrefix(provider) {
+    const owner = provider === "apple" ? null : (this.databaseManager.activeAccountId ?? null);
+    return `${provider}:${JSON.stringify(owner)}:`;
+  }
+
+  _deliveryKey(event) {
+    return this._deliveryPrefix(event.provider || "google") + event.id;
+  }
+
+  _currentEvent(event) {
+    // Upcoming includes meetings already underway. Always use the current
+    // account's copy, including changes to the title, join link and RSVP.
+    return this.databaseManager
+      .getUpcomingEvents(1)
+      .find((current) => notificationKey(current) === notificationKey(event));
+  }
+
+  refreshReminder(event, delivery) {
+    if (this.notifiedMeetings.get(this._deliveryKey(event)) !== delivery) return null;
+    const current = this._currentEvent(event);
+    return current && isReminderEligible(current) ? current : null;
+  }
+
+  // A reset can re-arm the same key before an older policy lookup returns.
+  // Only the original delivery can release its reservation.
+  cancelReminder(delivery) {
+    if (this.notifiedMeetings.get(delivery.key) === delivery) {
+      this.notifiedMeetings.delete(delivery.key);
+    }
   }
 
   scheduleNextMeeting() {
+    if (this.activeMeeting) {
+      this.reconcileProvider(this.activeMeeting.provider);
+    }
+    if (!this.activeMeeting) {
+      // A delivered meeting that became eligible again (re-accepted before or
+      // during the meeting) is active again, without a second reminder.
+      const delivered = this.databaseManager
+        .getUpcomingEvents(1)
+        .find((event) => this.notifiedMeetings.has(this._deliveryKey(event)));
+      if (delivered) {
+        this.activeMeeting = delivered;
+        this._scheduleMeetingEnd(delivered);
+      }
+    }
+
     if (this.nextMeetingTimer) {
       clearTimeout(this.nextMeetingTimer);
       this.nextMeetingTimer = null;
@@ -33,7 +81,7 @@ class CalendarReminderScheduler {
 
     const upcoming = this.databaseManager.getUpcomingEvents(1440);
     const next = upcoming.find(
-      (event) => isReminderEligible(event) && !this.notifiedMeetings.has(notificationKey(event))
+      (event) => isReminderEligible(event) && !this.notifiedMeetings.has(this._deliveryKey(event))
     );
     if (!next) return;
 
@@ -48,29 +96,23 @@ class CalendarReminderScheduler {
     }, delay);
   }
 
-  onMeetingStart(event) {
-    if (!isReminderEligible(event)) {
-      this.scheduleNextMeeting();
-      return;
-    }
-
-    const events = this.databaseManager.getActiveEvents();
-    const stillExists =
-      events.some((e) => notificationKey(e) === notificationKey(event)) ||
-      this.databaseManager
-        .getUpcomingEvents(1)
-        .some((e) => notificationKey(e) === notificationKey(event));
-
-    if (!stillExists) {
+  onMeetingStart(scheduled) {
+    const event = this._currentEvent(scheduled);
+    if (
+      !event ||
+      !isReminderEligible(event) ||
+      this.notifiedMeetings.has(this._deliveryKey(event))
+    ) {
       this.scheduleNextMeeting();
       return;
     }
 
     this.activeMeeting = event;
-    this.notifiedMeetings.add(notificationKey(event));
+    const delivery = { key: this._deliveryKey(event) };
+    this.notifiedMeetings.set(delivery.key, delivery);
 
     debugLogger.info("Calendar meeting reminder due", { summary: event.summary }, "calendar");
-    this.meetingDetectionEngine?.handleCalendarReminder(event);
+    this.meetingDetectionEngine?.handleCalendarReminder(event, delivery);
 
     this._scheduleMeetingEnd(event);
 
@@ -104,17 +146,13 @@ class CalendarReminderScheduler {
     };
   }
 
-  // Refresh or clear the cached active event after a provider replaces its
-  // rows. Keep notifiedMeetings intact so periodic snapshots cannot re-fire a
-  // reminder that was already delivered.
+  // Refresh or clear the cached active event on every schedule refresh. Keep
+  // notifiedMeetings intact so periodic snapshots cannot re-fire a reminder
+  // that was already delivered.
   reconcileProvider(provider) {
     if (!this.activeMeeting || this.activeMeeting.provider !== provider) return;
 
-    const key = notificationKey(this.activeMeeting);
-    const currentEvent = [
-      ...this.databaseManager.getActiveEvents(),
-      ...this.databaseManager.getUpcomingEvents(1),
-    ].find((event) => notificationKey(event) === key);
+    const currentEvent = this._currentEvent(this.activeMeeting);
 
     if (!currentEvent) {
       this.activeMeeting = null;
@@ -171,8 +209,8 @@ class CalendarReminderScheduler {
       this._clearMeetingEndTimer();
     }
 
-    const prefix = `${provider}:`;
-    for (const key of this.notifiedMeetings) {
+    const prefix = this._deliveryPrefix(provider);
+    for (const key of this.notifiedMeetings.keys()) {
       if (key.startsWith(prefix)) this.notifiedMeetings.delete(key);
     }
 

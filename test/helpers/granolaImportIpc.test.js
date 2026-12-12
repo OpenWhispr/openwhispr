@@ -1,3 +1,4 @@
+const { withDevicePolicy } = require("./harness/devicePolicy");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -18,6 +19,7 @@ const csvPaths = ["granola-000.csv", "granola-001.csv", "granola-002.csv"].map((
   return filePath;
 });
 let selectedCsvPaths = csvPaths;
+let nextDialog;
 
 const electronStub = {
   app: {
@@ -45,7 +47,8 @@ const electronStub = {
   },
   shell: {},
   dialog: {
-    showOpenDialog: async () => ({ canceled: false, filePaths: selectedCsvPaths }),
+    showOpenDialog: async () =>
+      nextDialog ? nextDialog() : { canceled: false, filePaths: selectedCsvPaths },
   },
   screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 0, height: 0 } }) },
   systemPreferences: { getMediaAccessStatus: () => "granted" },
@@ -82,14 +85,18 @@ test.before(() => {
   const IPCHandlers = require(handlersModulePath);
   const Ctor = IPCHandlers.default || IPCHandlers;
   target = {
+    _granolaImportPending: null,
+    _granolaImportRequest: 0,
     databaseManager: {
-      getExistingClientNoteIds: () => [],
+      getImportedClientNoteIds: () => [],
     },
   };
   Ctor.prototype.setupHandlers.call(
-    new Proxy(target, {
-      get: (value, property) => (property in value ? value[property] : anything()),
-    })
+    withDevicePolicy(
+      new Proxy(target, {
+        get: (value, property) => (property in value ? value[property] : anything()),
+      })
+    )
   );
   assert.ok(
     handlers.get("granola-import-pick-and-preview"),
@@ -102,7 +109,7 @@ test.after(() => {
   fs.rmSync(importDir, { recursive: true, force: true });
 });
 
-test("multi-file Granola preview allocates distinct fallback ids across files", async () => {
+test("multi-file Granola preview allocates distinct fallback ids that stay stable when file picker order changes", async () => {
   selectedCsvPaths = csvPaths;
   const result = await handlers.get("granola-import-pick-and-preview")({ sender: {} });
 
@@ -113,12 +120,7 @@ test("multi-file Granola preview allocates distinct fallback ids across files", 
     new Set(target._granolaImportPending.notes.map((note) => note.clientNoteId)).size,
     3
   );
-});
-
-test("multi-file Granola preview is stable when file picker order changes", async () => {
-  selectedCsvPaths = csvPaths;
-  await handlers.get("granola-import-pick-and-preview")({ sender: {} });
-  const firstIdsByContent = Object.fromEntries(
+  const idsByContent = Object.fromEntries(
     target._granolaImportPending.notes
       .map((note) => [note.content, note.clientNoteId])
       .sort(([leftContent], [rightContent]) => leftContent.localeCompare(rightContent))
@@ -132,5 +134,64 @@ test("multi-file Granola preview is stable when file picker order changes", asyn
       .sort(([leftContent], [rightContent]) => leftContent.localeCompare(rightContent))
   );
 
-  assert.deepEqual(reversedIdsByContent, firstIdsByContent);
+  assert.deepEqual(reversedIdsByContent, idsByContent);
+});
+
+test("a canceled picker invalidates the old preview and another window cannot run it", async () => {
+  const sender = {};
+  selectedCsvPaths = csvPaths;
+  await handlers.get("granola-import-pick-and-preview")({ sender });
+  let imports = 0;
+  target.databaseManager.importNotes = () => {
+    imports++;
+    return { imported: 0, skipped: 0, errors: [] };
+  };
+  assert.equal((await handlers.get("granola-import-run")({ sender: {} })).success, false);
+  assert.equal(imports, 0);
+  assert.equal((await handlers.get("granola-import-run")({ sender })).success, true);
+  assert.equal(imports, 1);
+
+  await handlers.get("granola-import-pick-and-preview")({ sender });
+  nextDialog = async () => ({ canceled: true, filePaths: [] });
+  try {
+    assert.equal(
+      (await handlers.get("granola-import-pick-and-preview")({ sender })).canceled,
+      true
+    );
+    assert.equal((await handlers.get("granola-import-run")({ sender })).success, false);
+    assert.equal(imports, 1);
+  } finally {
+    nextDialog = null;
+  }
+});
+
+test("an older picker cannot replace a newer preview", async () => {
+  const sender = {};
+  let resolveOld;
+  nextDialog = () => new Promise((resolve) => (resolveOld = resolve));
+  try {
+    const old = handlers.get("granola-import-pick-and-preview")({ sender });
+    nextDialog = async () => ({ canceled: true, filePaths: [] });
+    await handlers.get("granola-import-pick-and-preview")({ sender });
+    resolveOld({ canceled: false, filePaths: csvPaths });
+    await old;
+    assert.equal(target._granolaImportPending, null);
+  } finally {
+    nextDialog = null;
+  }
+});
+
+test("destroying the preview sender releases pending import notes", async () => {
+  const { EventEmitter } = require("node:events");
+  const sender = new EventEmitter();
+  sender.isDestroyed = () => false;
+  selectedCsvPaths = csvPaths;
+  const preview = await handlers.get("granola-import-pick-and-preview")({ sender });
+  assert.equal(preview.success, true);
+  assert.ok(target._granolaImportPending);
+
+  sender.emit("destroyed");
+  assert.equal(target._granolaImportPending, null);
+  const runResult = await handlers.get("granola-import-run")({ sender });
+  assert.deepEqual(runResult, { success: false, error: "NO_PENDING_IMPORT" });
 });

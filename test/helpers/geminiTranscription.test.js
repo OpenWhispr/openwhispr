@@ -73,6 +73,20 @@ test("language and keyterms land in transcription_config", async () => {
       custom_vocabulary: ["OpenWhispr", "Gizmo"],
     },
   });
+
+  const many = makeFetch({ status: "completed", output_text: "ok" });
+  await transcribeWithGemini(
+    {
+      audioBuffer: AUDIO,
+      keyterms: Array.from({ length: 130 }, (_, i) => `word-${i}`),
+      apiKey: "k",
+    },
+    many.fetchImpl
+  );
+  const vocab = requestBody(many.calls).generation_config.transcription_config.custom_vocabulary;
+  assert.equal(vocab.length, 100);
+  assert.equal(vocab[0], "word-30");
+  assert.equal(vocab[99], "word-129");
 });
 
 test("falls back to joining step text when output_text is absent", async () => {
@@ -116,20 +130,48 @@ test("HTTP statuses map to coded errors without leaking the key", async () => {
     );
   };
 
-  for (const status of [401, 403]) {
-    const error = await statusError(status);
-    assert.equal(error.code, "INVALID_KEY");
-    assert.equal(error.message.includes("sk-secret"), false);
-  }
+  const unauthorized = await statusError(401);
+  assert.equal(unauthorized.code, "PROVIDER_AUTH_FAILED");
+  assert.equal(unauthorized.message.includes("sk-secret"), false);
+
+  // A bare 403 with no key-signal body is access-denied, not an auth failure —
+  // the shared classifier only promotes 403 to PROVIDER_AUTH_FAILED when the
+  // body itself names an invalid/incorrect key.
+  const forbidden = await statusError(403);
+  assert.equal(forbidden.code, "PROVIDER_ACCESS_DENIED");
+  assert.equal(forbidden.message.includes("sk-secret"), false);
+
   assert.equal((await statusError(429)).code, "PROVIDER_RATE_LIMITED");
-  assert.equal((await statusError(500)).code, "SERVER_ERROR");
+  assert.equal((await statusError(500)).code, "PROVIDER_UNAVAILABLE");
 
   // Google's real answer to a bad key, captured from the live API.
   const badKey = await statusError(400, '{"error":{"reason":"API_KEY_INVALID"}}');
-  assert.equal(badKey.code, "INVALID_KEY");
+  assert.equal(badKey.code, "PROVIDER_AUTH_FAILED");
   assert.equal(badKey.message.includes("sk-secret"), false);
 
-  assert.equal((await statusError(400, "unsupported mime")).code, undefined);
+  assert.equal((await statusError(400, "unsupported mime")).code, "PROVIDER_BAD_REQUEST");
+});
+
+test("failures carry the classified key and Gemini as provider", async () => {
+  const fetchImpl = async () => ({
+    ok: false,
+    status: 400,
+    text: async () => '{"error":{"details":[{"reason":"API_KEY_INVALID"}]}}',
+  });
+  await assert.rejects(
+    () =>
+      transcribeWithGemini(
+        { audioBuffer: AUDIO, model: "m", contentType: "audio/mp3", apiKey: "k" },
+        fetchImpl
+      ),
+    (error) => {
+      assert.equal(error.messageKey, "providerErrors.authFailed");
+      assert.deepEqual(error.messageParams, { provider: "Gemini" });
+      assert.equal(error.settingsTarget, "speechToText");
+      assert.equal(error.technicalDetails.status, 400);
+      return true;
+    }
+  );
 });
 
 test("a failed interaction status rejects even on HTTP 200", async () => {
@@ -151,6 +193,25 @@ test("any non-completed status rejects instead of returning empty text", async (
   );
 });
 
+test("an HTTP failure logs its status and a redacted body", async (t) => {
+  const debugLogger = require("../../src/helpers/debugLogger");
+  const warnings = [];
+  t.mock.method(debugLogger, "warn", (message, meta) => warnings.push({ message, meta }));
+  const fetchImpl = async () => ({
+    ok: false,
+    status: 400,
+    text: async () => '{"error":{"message":"API key not valid: AIzaSyLeakedKey123"}}',
+  });
+
+  await assert.rejects(transcribeWithGemini({ audioBuffer: AUDIO, apiKey: "k" }, fetchImpl));
+
+  const failure = warnings.find(({ message }) => message === "Gemini transcription failed");
+  assert.ok(failure, "the failure must be logged");
+  assert.equal(failure.meta.status, 400);
+  assert.match(failure.meta.body, /API key not valid/);
+  assert.equal(failure.meta.body.includes("AIzaSyLeakedKey123"), false);
+});
+
 test("canonical mime types map onto Gemini's documented ones", async () => {
   const { fetchImpl, calls } = makeFetch({ status: "completed", output_text: "ok" });
 
@@ -160,4 +221,24 @@ test("canonical mime types map onto Gemini's documented ones", async () => {
   );
 
   assert.equal(requestBody(calls).input[0].mime_type, "audio/mp3");
+});
+
+test("supports gemini-transcribe-1 and guards against live WebSocket model IDs on Interactions API", async () => {
+  const t1 = makeFetch({ status: "completed", output_text: "transcribe 1" });
+  const res1 = await transcribeWithGemini(
+    { audioBuffer: AUDIO, model: "gemini-transcribe-1", contentType: "audio/webm", apiKey: "k" },
+    t1.fetchImpl
+  );
+  assert.equal(requestBody(t1.calls).model, "gemini-transcribe-1");
+  assert.equal(res1.model, "gemini-transcribe-1");
+
+  for (const liveId of ["gemini-transcribe-live-1", "gemini-3.5-transcribe-live"]) {
+    const fallback = makeFetch({ status: "completed", output_text: "fallback" });
+    const resFallback = await transcribeWithGemini(
+      { audioBuffer: AUDIO, model: liveId, contentType: "audio/webm", apiKey: "k" },
+      fallback.fetchImpl
+    );
+    assert.equal(requestBody(fallback.calls).model, "gemini-3.5-transcribe");
+    assert.equal(resFallback.model, "gemini-3.5-transcribe");
+  }
 });

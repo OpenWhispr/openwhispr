@@ -1,24 +1,44 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BarChart3, Cloud, CloudUpload, Flame, Gauge, Loader2, Mic2, Trophy } from "./icons";
+import { BarChart3, Clock3, Cloud, CloudUpload, Flame, Gauge, Mic2, Trophy } from "./icons";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../hooks/useAuth";
+import { useHotkey } from "../hooks/useHotkey";
 import { useInsightsSyncOptIn } from "../hooks/useInsightsSyncOptIn";
-import { useSettings } from "../hooks/useSettings";
-import { hasValidatedAuthContext } from "../lib/authRequestContext";
+import { useSettingsStore } from "../stores/settingsStore";
+import { getValidatedAuthGeneration, hasValidatedAuthContext } from "../lib/authRequestContext";
+import {
+  cacheInsightsSummary,
+  forgetCachedInsightsSummary,
+  getInsightsCacheVersion,
+  isInsightFresh,
+  isInsightsCacheCurrent,
+  readCachedInsightsSummary,
+  subscribeToInsightsCacheInvalidation,
+} from "../lib/insightsCache";
 import {
   getAccountAnalyticsSummary,
+  hasPendingAnalyticsErasures,
   subscribeToAnalyticsRefresh,
+  type AccountSummaryCache,
 } from "../services/AnalyticsService";
 import { syncService } from "../services/SyncService";
-import { buildAnalyticsActivityDays } from "../helpers/analytics";
+import {
+  buildAnalyticsActivityDays,
+  estimateMinutesSaved,
+  TYPING_WORDS_PER_MINUTE,
+} from "../helpers/analytics";
 import { canOfferAnalyticsClaim } from "../services/syncPassPolicy";
 import { effectiveLocalHistoryEnabled } from "../stores/policyRules";
 import { useLeaderboardParticipationStore } from "../stores/leaderboardParticipationStore";
 import { usePolicyStore } from "../stores/policyStore";
 import type { AnalyticsDailyBucket, AnalyticsSummary } from "../types/electron";
 import { cn } from "./lib/utils";
+import LeaderboardSkeleton from "./LeaderboardSkeleton";
 import { Button } from "./ui/button";
+import DictationHotkeyHint from "./ui/DictationHotkeyHint";
+import EmptyStateCard from "./ui/EmptyStateCard";
 import { PAGE_CONTENT_WIDTH_CLASS } from "./ui/pageWidth";
+import { Skeleton } from "./ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { Tooltip } from "./ui/tooltip";
 
@@ -31,11 +51,11 @@ interface InsightsViewProps {
 const LeaderboardView = lazy(() => import("./LeaderboardView"));
 
 const ACTIVITY_INTENSITY_CLASSES = [
-  "bg-foreground/6 dark:bg-white/6",
-  "bg-primary/25",
-  "bg-primary/45",
-  "bg-primary/70",
-  "bg-primary",
+  "bg-text-primary/6",
+  "bg-brand-solid/25",
+  "bg-brand-solid/45",
+  "bg-brand-solid/70",
+  "bg-brand-solid",
 ] as const;
 
 function dateFromLocalKey(value: string) {
@@ -43,10 +63,10 @@ function dateFromLocalKey(value: string) {
   return new Date(year, month - 1, day, 12);
 }
 
-function Heatmap({ daily }: { daily: AnalyticsDailyBucket[] }) {
+function Heatmap({ daily }: { daily: AnalyticsDailyBucket[] | null }) {
   const { t, i18n } = useTranslation();
   const calendar = useMemo(() => {
-    const days: ActivityDay[] = buildAnalyticsActivityDays(daily);
+    const days: ActivityDay[] = buildAnalyticsActivityDays(daily ?? []);
     const cells: Array<ActivityDay | null> = [
       ...Array(dateFromLocalKey(days[0].date).getDay()).fill(null),
       ...days,
@@ -100,7 +120,7 @@ function Heatmap({ daily }: { daily: AnalyticsDailyBucket[] }) {
     // silently discarded the per-day labels below it; the cells carry it now
     // and the group only names the chart.
     <div
-      className="overflow-x-auto rounded-sm pb-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/40"
+      className="overflow-x-auto rounded-sm pb-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand-solid/40"
       tabIndex={0}
       role="group"
       aria-label={t("insights.activityLabel")}
@@ -110,10 +130,7 @@ function Heatmap({ daily }: { daily: AnalyticsDailyBucket[] }) {
           <div aria-hidden="true" />
           <div className="grid h-4 gap-2" style={columnStyle} aria-hidden="true">
             {calendar.monthLabels.map((label, index) => (
-              <span
-                key={index}
-                className="truncate text-[10px] font-medium text-muted-foreground/70"
-              >
+              <span key={index} className="truncate text-[10px] font-medium text-secondary/70">
                 {label}
               </span>
             ))}
@@ -121,13 +138,19 @@ function Heatmap({ daily }: { daily: AnalyticsDailyBucket[] }) {
 
           <div className="grid grid-rows-7 gap-0.5" aria-hidden="true">
             {weekdayLabels.map((label) => (
-              <span key={label} className="flex items-center text-[10px] text-muted-foreground/70">
+              <span key={label} className="flex items-center text-[10px] text-secondary/70">
                 {label}
               </span>
             ))}
           </div>
 
-          <div className="grid gap-2" style={columnStyle}>
+          {/* Until the summary arrives every day reads as empty, so the cells pulse and
+              stay inert: no "0 words" tooltip or label for a day that isn't counted yet. */}
+          <div
+            className={cn("grid gap-2", !daily && "animate-pulse")}
+            style={columnStyle}
+            inert={!daily}
+          >
             {calendar.weeks.map((week, weekIndex) => (
               <div key={weekIndex} className="grid grid-rows-7 gap-0.5">
                 {week.map((day, dayIndex) => {
@@ -158,7 +181,7 @@ function Heatmap({ daily }: { daily: AnalyticsDailyBucket[] }) {
                             "size-6 rounded-sm",
                             ACTIVITY_INTENSITY_CLASSES[intensity],
                             day.date === calendar.todayDate &&
-                              "ring-1 ring-primary ring-offset-1 ring-offset-card"
+                              "ring-1 ring-brand-solid ring-offset-1 ring-offset-surface-primary"
                           )}
                         />
                       </Tooltip>
@@ -170,7 +193,7 @@ function Heatmap({ daily }: { daily: AnalyticsDailyBucket[] }) {
           </div>
         </div>
 
-        <div className="mt-2 flex items-center text-[10px] text-muted-foreground">
+        <div className="mt-2 flex items-center text-[10px] text-secondary">
           <div className="flex items-center gap-2">
             <span>{t("insights.activityLess")}</span>
             <div className="flex items-center gap-1" aria-hidden="true">
@@ -186,34 +209,196 @@ function Heatmap({ daily }: { daily: AnalyticsDailyBucket[] }) {
   );
 }
 
+// Under an hour in minutes, under ten as hours and minutes, then whole hours.
+function formatDuration(minutes: number, language: string): string {
+  const unit = (name: "hour" | "minute", value: number) =>
+    new Intl.NumberFormat(language, {
+      style: "unit",
+      unit: name,
+      unitDisplay: "narrow",
+      maximumFractionDigits: 0,
+    }).format(value);
+  const total = Math.round(minutes);
+  if (total < 60) return unit("minute", total);
+  if (total >= 600 || total % 60 === 0) return unit("hour", Math.round(total / 60));
+  return new Intl.ListFormat(language, { type: "unit", style: "narrow" }).format([
+    unit("hour", Math.floor(total / 60)),
+    unit("minute", total % 60),
+  ]);
+}
+
 function MetricCard({
   icon: Icon,
   label,
   value,
   detail,
   largeValue = false,
+  className,
 }: {
   icon: typeof BarChart3;
   label: string;
-  value: string;
-  detail: string;
+  // Null until the summary loads; the line holds a skeleton meanwhile.
+  value: string | null;
+  detail: string | null;
   largeValue?: boolean;
+  className?: string;
 }) {
   return (
-    <div className="rounded-xl border border-border/70 dark:border-white/10 bg-card/70 p-4">
-      <div className="flex items-center gap-2 text-muted-foreground">
+    <div className={cn("rounded-xl border border-default/70 bg-surface-primary/70 p-4", className)}>
+      <div className="flex items-center gap-2 text-secondary">
         <Icon size={14} />
         <span className="text-xs">{label}</span>
       </div>
       <p
         className={cn(
-          "mt-3 font-semibold tracking-tight text-foreground",
+          "mt-3 font-semibold tracking-tight text-primary",
           largeValue ? "text-3xl" : "text-2xl"
         )}
       >
-        {value}
+        {value ?? (
+          <Skeleton className={cn("inline-block w-20 align-middle", largeValue ? "h-7" : "h-6")} />
+        )}
       </p>
-      <p className="mt-1 text-[11px] text-muted-foreground/70">{detail}</p>
+      <p className="mt-1 text-[11px] text-secondary/70">
+        {detail ?? <Skeleton className="inline-block h-2.5 w-24 align-middle" />}
+      </p>
+    </div>
+  );
+}
+
+// The dashboard a user gets once they've dictated: the metric cards over the activity
+// heatmap. Null while the summary loads; every value holds a skeleton meanwhile.
+function UsageDashboard({ summary }: { summary: AnalyticsSummary | null }) {
+  const { t, i18n } = useTranslation();
+  // i18n.language, not the runtime default: the OS locale is not the language
+  // the app is being read in, so a Japanese UI rendered 12.3K where 1.2万
+  // belongs, next to correctly localized month labels in the same card.
+  const number = useMemo(
+    () => new Intl.NumberFormat(i18n.language, { notation: "compact", maximumFractionDigits: 1 }),
+    [i18n.language]
+  );
+
+  const minutesSaved = summary && estimateMinutesSaved(summary.totalWords, summary.averageWpm);
+
+  return (
+    <>
+      {!summary && (
+        <p role="status" className="sr-only">
+          {t("controlPanel.loading")}
+        </p>
+      )}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
+        <MetricCard
+          icon={Mic2}
+          label={t("insights.wordsSpoken")}
+          value={summary && number.format(summary.totalWords)}
+          detail={t("insights.allTime")}
+          largeValue
+          className="lg:col-span-3"
+        />
+        <MetricCard
+          icon={Clock3}
+          label={t("insights.timeSaved")}
+          value={
+            summary && (minutesSaved == null ? "—" : formatDuration(minutesSaved, i18n.language))
+          }
+          detail={t("insights.timeSavedDetail", { wpm: TYPING_WORDS_PER_MINUTE })}
+          largeValue
+          className="lg:col-span-3"
+        />
+        <MetricCard
+          icon={Gauge}
+          label={t("insights.wordsPerMinute")}
+          value={summary && (summary.averageWpm == null ? "—" : number.format(summary.averageWpm))}
+          detail={summary && t("insights.wpmCoverage", { count: summary.wpmCoveragePercent })}
+          className="lg:col-span-2"
+        />
+        <MetricCard
+          icon={BarChart3}
+          label={t("insights.dictations")}
+          value={summary && number.format(summary.totalDictations)}
+          detail={t("insights.allTime")}
+          className="lg:col-span-2"
+        />
+        <MetricCard
+          icon={Flame}
+          label={t("insights.currentStreak")}
+          value={summary && t("insights.days", { count: summary.currentStreakDays })}
+          detail={summary && t("insights.longestStreak", { count: summary.longestStreakDays })}
+          className="col-span-2"
+        />
+      </div>
+
+      <div className="mt-5 rounded-2xl border border-default/70 bg-surface-primary/70 px-5 py-2.5">
+        <h2 className="text-base font-medium text-primary">{t("insights.activity")}</h2>
+        <div className="mt-2">
+          <Heatmap daily={summary?.daily ?? null} />
+        </div>
+      </div>
+    </>
+  );
+}
+
+// 0 ≤ n < 1, stable per index, so the preview's heatmap is the same on every visit.
+function unitHash(index: number) {
+  let x = Math.imul(index ^ (index >>> 16), 0x45d9f3b);
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+  return ((x ^ (x >>> 16)) >>> 0) / 2 ** 32;
+}
+
+// Sample usage for the locked preview: a few months of dictation that is busier on
+// weekdays and picks up over time, so the heatmap reads like a real one.
+function buildPreviewSummary(): AnalyticsSummary {
+  const days = buildAnalyticsActivityDays([]);
+  const daily = days.map(({ date }, index) => {
+    const progress = index / (days.length - 1);
+    const weekday = dateFromLocalKey(date).getDay();
+    const chance = weekday === 0 || weekday === 6 ? 0.15 : 0.3 + progress * 0.55;
+    const words =
+      unitHash(index) < chance
+        ? Math.round((0.3 + unitHash(index + days.length) * 0.7) * (400 + progress * 1600))
+        : 0;
+    return { date, words, dictations: 0, spokenDurationMs: 0 };
+  });
+  return {
+    totalWords: daily.reduce((sum, day) => sum + day.words, 0),
+    totalDictations: 1260,
+    totalSpokenDurationMs: 0,
+    averageWpm: 142,
+    currentStreakDays: 12,
+    longestStreakDays: 21,
+    wpmCoveragePercent: 96,
+    daily,
+  };
+}
+
+// Before the first dictation: the dashboard as it will look, filled with sample
+// usage and locked behind a card that says how to start.
+function UsagePreview() {
+  const { t } = useTranslation();
+  const { hotkey } = useHotkey();
+  const summary = useMemo(buildPreviewSummary, []);
+
+  return (
+    <div className="relative">
+      <div
+        aria-hidden="true"
+        inert
+        className="pointer-events-none select-none opacity-50 blur-[1px] [mask-image:linear-gradient(to_bottom,#000_45%,transparent)]"
+      >
+        <UsageDashboard summary={summary} />
+      </div>
+      <div className="absolute inset-0 flex items-center justify-center p-6">
+        <EmptyStateCard
+          icon={BarChart3}
+          title={t("insights.emptyTitle")}
+          description={t("insights.emptyBody")}
+          headingLevel={2}
+          className="w-full max-w-sm bg-surface-primary/95 shadow-xl dark:bg-surface-secondary/95"
+        >
+          <DictationHotkeyHint hotkey={hotkey} className="text-[13px]" />
+        </EmptyStateCard>
+      </div>
     </div>
   );
 }
@@ -231,8 +416,13 @@ function YourUsage({
   onSyncErrorChange: (error: boolean) => void;
   syncActive: boolean;
 }) {
-  const { t, i18n } = useTranslation();
-  const [summary, setSummary] = useState<AnalyticsSummary | null>(null);
+  const { t } = useTranslation();
+  // Reopening Insights shows this session's last account summary while the next one loads.
+  const [summary, setSummary] = useState<AnalyticsSummary | null>(() =>
+    isLoaded && syncActive && accountId
+      ? (readCachedInsightsSummary(accountId)?.value ?? null)
+      : null
+  );
   const [loading, setLoading] = useState(true);
   const [syncError, setSyncError] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -241,73 +431,118 @@ function YourUsage({
   // A superseded load also bails before syncing, so two passes cannot share a
   // batch and leave the winner reading a summary the other has not finished.
   const requestIdRef = useRef(0);
+  const accountReadFailedRef = useRef(false);
+  const [cacheInvalidationRevision, setCacheInvalidationRevision] = useState(0);
 
-  const load = useCallback(async () => {
-    const requestId = ++requestIdRef.current;
-    setLoading(true);
-    setSyncError(false);
+  useEffect(
+    () =>
+      subscribeToInsightsCacheInvalidation((scope) => {
+        if (scope !== "all") return;
+        requestIdRef.current += 1;
+        setSummary(null);
+        setCacheInvalidationRevision((revision) => revision + 1);
+      }),
+    []
+  );
 
-    // The device read stands on its own. Folding it into the same catch as the
-    // cloud fetch meant a failed local read fell through to a summary of
-    // zeros — under a confident "On this device", with no error anywhere — and
-    // told the user their history was empty.
-    let local: AnalyticsSummary;
-    try {
-      local = await window.electronAPI.getAnalyticsSummary();
-    } catch (error) {
-      if (requestId !== requestIdRef.current) return;
-      console.error("Reading local Insights failed:", error);
-      setLoadFailed(true);
-      setLoading(false);
-      return;
-    }
-    if (requestId !== requestIdRef.current) return;
-    setLoadFailed(false);
+  const load = useCallback(
+    async (cache: AccountSummaryCache = "refresh") => {
+      const requestId = ++requestIdRef.current;
+      const cacheVersion = accountId ? getInsightsCacheVersion(accountId) : null;
+      setLoading(true);
+      setSyncError(false);
 
-    try {
-      if (isLoaded && syncActive) {
-        if (!(await syncService.syncAnalyticsNow())) {
-          throw new Error("Insights uploads are not enabled for this account");
-        }
-        const account = await getAccountAnalyticsSummary(accountId);
+      // The device read stands on its own. Folding it into the same catch as the
+      // cloud fetch meant a failed local read fell through to a summary of
+      // zeros — under a confident "On this device", with no error anywhere — and
+      // told the user their history was empty.
+      let local: AnalyticsSummary;
+      try {
+        local = await window.electronAPI.getAnalyticsSummary();
+      } catch (error) {
         if (requestId !== requestIdRef.current) return;
-        setSummary(account);
-      } else {
-        setSummary(local);
+        console.error("Reading local Insights failed:", error);
+        setLoadFailed(true);
+        setLoading(false);
+        return;
       }
-    } catch {
       if (requestId !== requestIdRef.current) return;
-      // Real device data, and the pill says the cloud is the part that failed.
-      setSummary(local);
-      setSyncError(true);
-    } finally {
-      if (requestId === requestIdRef.current) setLoading(false);
-    }
-  }, [accountId, isLoaded, syncActive]);
+      setLoadFailed(false);
 
-  useEffect(() => subscribeToAnalyticsRefresh(load, syncActive), [load, syncActive]);
+      try {
+        if (isLoaded && syncActive) {
+          if (!(await syncService.syncAnalyticsNow())) {
+            throw new Error("Insights uploads are not enabled for this account");
+          }
+          // Asked before the read: when nothing is owed now, the totals read next
+          // reflect every erasure. Not knowing counts as owed, since keeping the
+          // totals is only a shortcut.
+          const authGeneration = getValidatedAuthGeneration();
+          const erasuresPending =
+            accountId && authGeneration != null
+              ? await hasPendingAnalyticsErasures({ accountId, authGeneration }).catch(() => true)
+              : true;
+          if (requestId !== requestIdRef.current) return;
+          const account = await getAccountAnalyticsSummary(accountId, cache);
+          if (requestId !== requestIdRef.current) return;
+          if (accountId && cacheVersion != null) {
+            if (!isInsightsCacheCurrent(accountId, cacheVersion)) return;
+            // Totals the cloud may not have erased yet are shown but never kept, so
+            // a remount doesn't repaint them and the next focus check, which retries
+            // the erasure, isn't skipped.
+            if (erasuresPending) forgetCachedInsightsSummary(accountId);
+            else cacheInsightsSummary(accountId, account);
+          }
+          accountReadFailedRef.current = false;
+          setSummary(account);
+        } else {
+          setSummary(local);
+        }
+      } catch {
+        if (requestId !== requestIdRef.current) return;
+        // Real device data, and the pill says the cloud is the part that failed.
+        accountReadFailedRef.current = true;
+        setSummary(local);
+        setSyncError(true);
+      } finally {
+        if (requestId === requestIdRef.current) setLoading(false);
+      }
+    },
+    [accountId, isLoaded, syncActive]
+  );
+
+  useEffect(() => {
+    const unsubscribe = subscribeToAnalyticsRefresh((dataChanged) => {
+      // A check for other devices' changes can wait out a summary this fresh,
+      // unless the last account read failed.
+      if (
+        !dataChanged &&
+        !accountReadFailedRef.current &&
+        accountId &&
+        isInsightFresh(readCachedInsightsSummary(accountId))
+      )
+        return;
+      return load(dataChanged ? "refresh" : "allow");
+    }, syncActive);
+    return () => {
+      requestIdRef.current += 1;
+      unsubscribe();
+    };
+  }, [accountId, cacheInvalidationRevision, load, syncActive]);
 
   useEffect(() => {
     onSyncErrorChange(syncError);
   }, [onSyncErrorChange, syncError]);
 
-  // i18n.language, not the runtime default: the OS locale is not the language
-  // the app is being read in, so a Japanese UI rendered 12.3K where 1.2万
-  // belongs, next to correctly localized month labels in the same card.
-  const number = useMemo(
-    () => new Intl.NumberFormat(i18n.language, { notation: "compact", maximumFractionDigits: 1 }),
-    [i18n.language]
-  );
-
   if (loadFailed) {
     return (
-      <div className="rounded-lg border border-border bg-card/50 backdrop-blur-sm dark:bg-card/60">
+      <div className="rounded-lg border border-default bg-surface-primary/50 backdrop-blur-sm dark:bg-surface-primary/60">
         <div className="flex flex-col items-center justify-center gap-3 px-4 py-16 text-center">
-          <p className="max-w-sm text-sm text-muted-foreground">{t("insights.loadError")}</p>
+          <p className="max-w-sm text-sm text-secondary">{t("insights.loadError")}</p>
           <button
             type="button"
             onClick={() => void load()}
-            className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
+            className="rounded-md border border-default px-3 py-1.5 text-xs font-medium text-primary hover:bg-state-hover"
           >
             {t("common.retry")}
           </button>
@@ -316,78 +551,18 @@ function YourUsage({
     );
   }
 
-  if (!summary) {
-    return (
-      <div className="rounded-lg border border-border bg-card/50 backdrop-blur-sm dark:bg-card/60">
-        <div className="flex items-center justify-center gap-2 py-8">
-          <Loader2 size={14} className="animate-spin text-primary" />
-          <span className="text-sm text-muted-foreground">{t("controlPanel.loading")}</span>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <>
       {!dataRetentionEnabled && (
-        <div className="mb-5 rounded-lg border border-amber-500/30 bg-amber-500/5 dark:bg-amber-500/10 px-3.5 py-2.5 flex items-center gap-2.5">
-          <span className="text-amber-600 dark:text-amber-400 shrink-0 text-sm">⊘</span>
-          <p className="text-xs text-amber-700 dark:text-amber-300/90 leading-relaxed">
+        <div className="mb-5 rounded-lg border border-amber bg-amber-surface px-3.5 py-2.5 flex items-center gap-2.5">
+          <span className="text-amber shrink-0 text-sm">⊘</span>
+          <p className="text-xs text-amber leading-relaxed">
             {t("insights.dataRetentionDisabled")}
           </p>
         </div>
       )}
 
-      {summary.totalDictations === 0 ? (
-        <div className="rounded-lg border border-border bg-card/50 backdrop-blur-sm dark:bg-card/60">
-          <div className="flex flex-col items-center justify-center px-4 py-16 text-center">
-            <BarChart3 size={40} className="mb-4 text-foreground/45" aria-hidden="true" />
-            <h2 className="text-sm font-medium text-foreground">{t("insights.emptyTitle")}</h2>
-            <p className="mt-1.5 max-w-sm text-xs text-muted-foreground">
-              {t("insights.emptyBody")}
-            </p>
-          </div>
-        </div>
-      ) : (
-        <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <MetricCard
-              icon={Mic2}
-              label={t("insights.wordsSpoken")}
-              value={number.format(summary.totalWords)}
-              detail={t("insights.allTime")}
-              largeValue
-            />
-            <MetricCard
-              icon={Gauge}
-              label={t("insights.wordsPerMinute")}
-              value={summary.averageWpm == null ? "—" : number.format(summary.averageWpm)}
-              detail={t("insights.wpmCoverage", { count: summary.wpmCoveragePercent })}
-              largeValue
-            />
-            <MetricCard
-              icon={BarChart3}
-              label={t("insights.dictations")}
-              value={number.format(summary.totalDictations)}
-              detail={t("insights.allTime")}
-              largeValue
-            />
-            <MetricCard
-              icon={Flame}
-              label={t("insights.currentStreak")}
-              value={t("insights.days", { count: summary.currentStreakDays })}
-              detail={t("insights.longestStreak", { count: summary.longestStreakDays })}
-            />
-          </div>
-
-          <div className="mt-5 rounded-2xl border border-border/70 bg-card/70 px-5 py-2.5 dark:border-white/10">
-            <h2 className="text-base font-medium text-foreground">{t("insights.activity")}</h2>
-            <div className="mt-2">
-              <Heatmap daily={summary.daily} />
-            </div>
-          </div>
-        </>
-      )}
+      {summary?.totalDictations === 0 ? <UsagePreview /> : <UsageDashboard summary={summary} />}
     </>
   );
 }
@@ -396,7 +571,10 @@ export default function InsightsView({ onSignIn }: InsightsViewProps) {
   const { t } = useTranslation();
   const { isLoaded, isSignedIn, user } = useAuth();
   const authValidated = hasValidatedAuthContext();
-  const { dataRetentionEnabled: personalDataRetentionEnabled, insightsSyncEnabled } = useSettings();
+  const personalDataRetentionEnabled = useSettingsStore(
+    (settings) => settings.dataRetentionEnabled
+  );
+  const insightsSyncEnabled = useSettingsStore((settings) => settings.insightsSyncEnabled);
   const dataRetentionEnabled = usePolicyStore((policyState) =>
     effectiveLocalHistoryEnabled(policyState, personalDataRetentionEnabled)
   );
@@ -435,19 +613,19 @@ export default function InsightsView({ onSignIn }: InsightsViewProps) {
   return (
     <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex min-h-full flex-col px-6 py-6")}>
       <Tabs value={activeTab} onValueChange={setActiveTab} className="flex flex-1 flex-col">
-        <div className="flex min-h-8 items-center justify-between gap-4">
-          <TabsList className="h-7 p-0.5 rounded-[7px]">
-            <TabsTrigger value="usage" className="h-6 px-2.5 text-xs rounded-[5px]">
+        <div className="flex min-h-10 flex-wrap items-center justify-between gap-4">
+          <TabsList variant="pill">
+            <TabsTrigger value="usage" variant="pill">
               {t("insights.yourUsage")}
             </TabsTrigger>
-            <TabsTrigger value="leaderboard" className="h-6 px-2.5 text-xs rounded-[5px]">
+            <TabsTrigger value="leaderboard" variant="pill">
               {t("insights.leaderboard.title")}
             </TabsTrigger>
           </TabsList>
 
           {activeTab === "usage" ? (
             <div className="flex shrink-0 items-center gap-3">
-              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+              <div className="flex items-center gap-2 text-[11px] text-secondary">
                 <Cloud size={13} />
                 {syncStatusLabel}
               </div>
@@ -470,7 +648,7 @@ export default function InsightsView({ onSignIn }: InsightsViewProps) {
             participationReady &&
             participationError === null &&
             !participationEnabled && (
-              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+              <div className="flex items-center gap-2 text-[11px] text-secondary">
                 <Trophy size={13} />
                 {t(
                   participationLeavePending
@@ -491,13 +669,13 @@ export default function InsightsView({ onSignIn }: InsightsViewProps) {
             syncActive={syncActive}
           />
           {isLoaded && !syncActive && (
-            <p className="mt-auto pt-8 text-center text-[11px] text-muted-foreground/70">
+            <p className="mt-auto pt-8 text-center text-[11px] text-secondary/70">
               {t("insights.onDevicePrivacy")}
             </p>
           )}
         </TabsContent>
         <TabsContent value="leaderboard" className="mt-0">
-          <Suspense fallback={null}>
+          <Suspense fallback={isSignedIn ? <LeaderboardSkeleton /> : null}>
             <LeaderboardView
               enableInsightsSync={enableInsightsSync}
               insightsSyncEnabled={insightsSyncEnabled}

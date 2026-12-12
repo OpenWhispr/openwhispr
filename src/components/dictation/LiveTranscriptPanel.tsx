@@ -58,10 +58,10 @@ export function LiveTranscriptPanel({
         onMouseEnter={() => onHoldChange?.(true)}
         onMouseLeave={() => onHoldChange?.(false)}
         data-panel-scroll-region
-        className={`agent-chat-scroll min-h-0 flex-auto overflow-y-auto overscroll-contain px-5 pb-3 pt-8 transition-[opacity,transform] duration-200 ease-out ${
+        className={`agent-chat-scroll min-h-0 flex-auto overflow-y-auto overscroll-contain px-5 pb-3 pt-8 transition-[opacity,transform] duration-150 ease-out ${
           contentVisible
-            ? "translate-y-0 opacity-100 delay-75"
-            : "pointer-events-none translate-y-2 opacity-0 delay-0"
+            ? "translate-y-0 opacity-100"
+            : "pointer-events-none translate-y-2 opacity-0"
         }`}
         aria-label={t("transcriptionPreview.label")}
         aria-busy={shouldShimmer}
@@ -72,7 +72,7 @@ export function LiveTranscriptPanel({
           {text ? (
             <p
               dir="auto"
-              className="select-text whitespace-pre-wrap break-words text-base leading-relaxed text-foreground"
+              className="select-text whitespace-pre-wrap break-words text-base leading-relaxed text-primary"
             >
               <span>{shimmerParts.settled}</span>
               {shimmerParts.active && (
@@ -80,7 +80,7 @@ export function LiveTranscriptPanel({
               )}
             </p>
           ) : (
-            <p className="text-base leading-relaxed text-muted-foreground/55">
+            <p className="text-base leading-relaxed text-secondary/55">
               {t("transcriptionPreview.waitingForInput")}
             </p>
           )}
@@ -93,7 +93,7 @@ export function LiveTranscriptPanel({
         onMouseLeave={() => onHoldChange?.(false)}
       >
         <div
-          className={`flex items-center gap-2 transition-[opacity,transform] duration-200 ease-out ${
+          className={`flex items-center gap-2 transition-[opacity,transform] duration-150 ease-out ${
             controlsVisible
               ? "translate-x-0 opacity-100"
               : "pointer-events-none translate-x-2 rtl:-translate-x-2 opacity-0"
@@ -105,7 +105,7 @@ export function LiveTranscriptPanel({
             onClick={() => void handleCopy()}
             disabled={!controlsVisible || !text.trim()}
             tabIndex={controlsVisible ? 0 : -1}
-            className="inline-flex size-9 items-center justify-center rounded-full border border-border/35 bg-surface-1 text-muted-foreground shadow-[var(--shadow-card)] transition-colors hover:border-border/60 hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+            className="inline-flex size-9 items-center justify-center rounded-full border border-default/35 bg-surface-secondary text-secondary shadow-[var(--shadow-card)] transition-colors hover:border-default/60 hover:text-primary disabled:pointer-events-none disabled:opacity-35"
             aria-label={copied ? t("transcriptionPreview.copied") : t("transcriptionPreview.copy")}
           >
             {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
@@ -115,7 +115,7 @@ export function LiveTranscriptPanel({
             onClick={onCollapse}
             disabled={!controlsVisible}
             tabIndex={controlsVisible ? 0 : -1}
-            className="inline-flex size-9 items-center justify-center rounded-full border border-border/35 bg-surface-1 text-foreground shadow-[var(--shadow-card)] transition-colors hover:border-border/60 hover:bg-surface-2 disabled:pointer-events-none"
+            className="inline-flex size-9 items-center justify-center rounded-full border border-default/35 bg-surface-secondary text-primary shadow-[var(--shadow-card)] transition-colors hover:border-default/60 hover:bg-surface-tertiary disabled:pointer-events-none"
             aria-label={t("transcriptionPreview.collapse", { defaultValue: "Collapse transcript" })}
           >
             <ChevronDown className="size-4" />

@@ -1,20 +1,35 @@
 const fs = require("fs");
 const fsPromises = require("fs").promises;
+const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
+const { pipeline } = require("node:stream/promises");
 const debugLogger = require("./debugLogger");
 const { runSystemTar } = require("./systemTar");
+const { removeExtractDir, resetExtractDir } = require("./extractDirReset");
 const { downloadFile, createDownloadSignal, checkDiskSpace } = require("./downloadUtils");
-const { resolveBinaryPath, gracefulStopProcess } = require("../utils/serverUtils");
+const {
+  resolveBinaryPath,
+  gracefulStopProcess,
+  getAvailableParallelism,
+} = require("../utils/serverUtils");
 const { getModelsDirForService } = require("./modelDirUtils");
+const {
+  hasCompleteDiarizationModels,
+  getDevDiarizationModelsDir,
+} = require("./diarizationModelsDir");
 const { convertToWav } = require("./ffmpegUtils");
 const { getSafeTempDir } = require("./safeTempDir");
-const { applyConfirmedSpeaker } = require("./speakerAssignmentPolicy");
+const { applyConfirmedSpeaker, isSpeakerLocked } = require("./speakerAssignmentPolicy");
+const { pickSpeakerForWindow, splitMultiSpeakerTurn } = require("./diarizationTurnSplit");
+const { buildSpeakerRenumber } = require("./speakerIndexBase");
 const sidecarPidFile = require("./sidecarPidFile");
 const {
   transcriptsOverlap,
   transcriptsLooselyOverlap,
   buildMergedCandidates,
+  hasMultiWordEchoPhrase,
+  transcriptEchoesSystem,
 } = require("./transcriptText");
 const {
   computeTranscriptionTimeoutMs,
@@ -22,45 +37,42 @@ const {
 } = require("./transcriptionTimeout");
 
 const DIARIZATION_TIMEOUT_MS = 3600000; // 60 minutes
-const POST_MERGE_CONTEXT_WINDOW_MS = 6000;
-const POST_MERGE_CONTEXT_MERGE_LIMIT = 3;
+// splitMicEchoDuplicates runs on timestamps already normalized to seconds from
+// the start of the recording, so this window is in seconds too, though
+// buildMergedCandidates calls it windowMs.
+const ECHO_DUPLICATE_WINDOW_S = 6;
+const ECHO_DUPLICATE_MERGE_LIMIT = 3;
+// A transcript row lasts about as long as its words take to say (meeting
+// speech runs near 2.5 words a second).
+const SECONDS_PER_SPOKEN_WORD = 0.4;
+const MIN_ROW_SECONDS = 1;
+// Maximum distance (seconds) for nearest-speaker fallback when a transcript row
+// falls in a gap between diarization clusters; prevents snapping across long silences.
+const MAX_NEAREST_SPEAKER_DISTANCE_SECONDS = 5.0;
+const wordSegmenter = new Intl.Segmenter("und", { granularity: "word" });
 
-const dedupeMicAgainstSystem = (segments) => {
-  const systemSegments = segments.filter((seg) => seg.source === "system" && seg.text);
-  if (!systemSegments.length) return segments;
+function spokenSeconds(text) {
+  let words = 0;
+  for (const part of wordSegmenter.segment(text ?? "")) if (part.isWordLike) words += 1;
+  return Math.max(MIN_ROW_SECONDS, words * SECONDS_PER_SPOKEN_WORD);
+}
 
-  return segments.filter((seg) => {
-    if (seg.source !== "mic" || !seg.text) return true;
-    if (
-      !seg.likelyRenderBleed &&
-      !seg.hasBleedEvidence &&
-      seg.suppressionReason !== "double_talk"
-    ) {
-      return true;
-    }
-
-    const matcher =
-      seg.suppressionReason === "double_talk" ? transcriptsLooselyOverlap : transcriptsOverlap;
-    const candidates = buildMergedCandidates({
-      segments: systemSegments,
-      timestamp: seg.timestamp,
-      windowMs: POST_MERGE_CONTEXT_WINDOW_MS,
-      mergeLimit: POST_MERGE_CONTEXT_MERGE_LIMIT,
-    });
-    return !candidates.some((candidateText) => matcher(seg.text, candidateText));
-  });
-};
+const {
+  EMBEDDING_MODEL_FILE: EMBEDDING_ONNX,
+  EMBEDDING_MODEL_URL,
+} = require("../constants/speakerDetection.json");
+const { DEFAULT_CLUSTER_THRESHOLD } = require("./diarizationPolicy");
+// Embedding model shipped before the switch to the zh-en "advanced" CAM++; removed once
+// the current model is in place so upgrades don't leave ~30 MB behind.
+const LEGACY_EMBEDDING_ONNX = "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx";
 
 const SEGMENTATION_MODEL_URL =
   "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2";
-const EMBEDDING_MODEL_URL =
-  "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx";
 const SILERO_VAD_MODEL_URL =
   "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx";
 
 const SEGMENTATION_DIR = "sherpa-onnx-pyannote-segmentation-3-0";
 const SEGMENTATION_ONNX = path.join(SEGMENTATION_DIR, "model.onnx");
-const EMBEDDING_ONNX = "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx";
 const SILERO_VAD_ONNX = "silero_vad.onnx";
 
 class DiarizationManager {
@@ -102,12 +114,23 @@ class DiarizationManager {
     return path.join(process.resourcesPath, "bin", "diarization-models");
   }
 
+  getDevModelsDir() {
+    return getDevDiarizationModelsDir();
+  }
+
   _resolveModelPath(relativePath) {
     const bundledModelsDir = this.getBundledModelsDir();
     if (bundledModelsDir) {
       const bundledPath = path.join(bundledModelsDir, relativePath);
       if (fs.existsSync(bundledPath)) {
         return bundledPath;
+      }
+    }
+
+    if (this.getModelsDir === DiarizationManager.prototype.getModelsDir) {
+      const devModelsDir = this.getDevModelsDir();
+      if (hasCompleteDiarizationModels(devModelsDir, fs)) {
+        return path.join(devModelsDir, relativePath);
       }
     }
 
@@ -132,6 +155,11 @@ class DiarizationManager {
     const modelsDir = this.getModelsDir();
     await fsPromises.mkdir(modelsDir, { recursive: true });
 
+    const segArchivePath = path.join(modelsDir, `${SEGMENTATION_DIR}.tar.bz2`);
+    const segModelPath = path.join(modelsDir, SEGMENTATION_ONNX);
+    // A previous run may have quit after moving the model but before deleting its archive.
+    if (fs.existsSync(segModelPath)) await fsPromises.unlink(segArchivePath).catch(() => {});
+
     const modelsReady = this.isModelDownloaded();
     const vadReady = this.isVadModelDownloaded();
 
@@ -153,9 +181,6 @@ class DiarizationManager {
 
     try {
       // Download segmentation model (tar.bz2)
-      const segArchivePath = path.join(modelsDir, `${SEGMENTATION_DIR}.tar.bz2`);
-      const segModelPath = path.join(modelsDir, SEGMENTATION_ONNX);
-
       if (!fs.existsSync(segModelPath)) {
         await downloadFile(SEGMENTATION_MODEL_URL, segArchivePath, {
           timeout: 600000,
@@ -206,6 +231,7 @@ class DiarizationManager {
           },
         });
       }
+      await fsPromises.unlink(path.join(modelsDir, LEGACY_EMBEDDING_ONNX)).catch(() => {});
 
       if (!this.isVadModelDownloaded()) {
         try {
@@ -226,7 +252,7 @@ class DiarizationManager {
           });
         } catch (error) {
           if (error.isAbort) {
-            throw new Error("Download interrupted by user");
+            throw new Error("Download interrupted by user", { cause: error });
           }
           debugLogger.warn("Silero VAD model download failed", {
             error: error.message,
@@ -243,7 +269,7 @@ class DiarizationManager {
       return { success: true, path: modelsDir };
     } catch (error) {
       if (error.isAbort) {
-        throw new Error("Download interrupted by user");
+        throw new Error("Download interrupted by user", { cause: error });
       }
       if (progressCallback) {
         progressCallback({ type: "error", error: error.message });
@@ -254,20 +280,40 @@ class DiarizationManager {
     }
   }
 
+  // Unpacks into an emptied directory beside the models and moves its top-level
+  // files and directories into destDir. System tar follows links it finds on disk, so
+  // it never runs over destDir itself or over what an earlier attempt left behind.
   async _extractTarBz2(archivePath, destDir) {
+    const extractDir = path.join(destDir, "temp-extract-diarization");
     try {
-      await this._runSystemTar(archivePath, destDir);
-      return;
-    } catch (err) {
-      debugLogger.debug("System tar failed, falling back to JS extraction", {
-        error: err.message,
+      await resetExtractDir(extractDir);
+      try {
+        await this._runSystemTar(archivePath, extractDir);
+      } catch (err) {
+        debugLogger.debug("System tar failed, falling back to JS extraction", {
+          error: err.message,
+        });
+        await resetExtractDir(extractDir);
+        const { extractBzip2Tar } = require("./bzip2Tar");
+        await extractBzip2Tar(archivePath, extractDir);
+      }
+
+      for (const entry of await fsPromises.readdir(extractDir)) {
+        const from = path.join(extractDir, entry);
+        const stat = await fsPromises.lstat(from);
+        if (!stat.isDirectory() && !stat.isFile()) continue;
+        const to = path.join(destDir, entry);
+        await removeExtractDir(to);
+        await fsPromises.rename(from, to);
+      }
+    } finally {
+      await removeExtractDir(extractDir).catch((cleanupError) => {
+        debugLogger.warn("Could not remove diarization extract directory", {
+          extractDir,
+          error: cleanupError.message,
+        });
       });
     }
-
-    const unbzip2 = require("unbzip2-stream");
-    const tar = require("tar");
-    const { pipeline } = require("stream/promises");
-    await pipeline(fs.createReadStream(archivePath), unbzip2(), tar.x({ cwd: destDir }));
   }
 
   _runSystemTar(archivePath, destDir) {
@@ -284,7 +330,7 @@ class DiarizationManager {
   }
 
   async diarize(wavPath, options = {}) {
-    const { numSpeakers = -1, threshold = 0.55, signal = null } = options;
+    const { threshold = DEFAULT_CLUSTER_THRESHOLD, signal = null } = options;
 
     if (signal?.aborted) return [];
 
@@ -306,11 +352,16 @@ class DiarizationManager {
 
     const segPath = this._resolveModelPath(SEGMENTATION_ONNX);
     const embPath = this._resolveModelPath(EMBEDDING_ONNX);
+    const numThreads = Math.min(4, Math.max(1, Math.floor(getAvailableParallelism() / 2)));
 
     const args = [
       `--segmentation.pyannote-model=${segPath}`,
+      `--segmentation.num-threads=${numThreads}`,
       `--embedding.model=${embPath}`,
-      `--clustering.num-clusters=${numSpeakers}`,
+      `--embedding.num-threads=${numThreads}`,
+      // Clustering always picks the count: a forced one splits short utterances
+      // from long ones instead of one voice from another (#2021).
+      "--clustering.num-clusters=-1",
       `--clustering.cluster-threshold=${threshold}`,
       "--min-duration-on=0.2",
       "--min-duration-off=0.5",
@@ -319,7 +370,6 @@ class DiarizationManager {
 
     debugLogger.info("Starting diarization", {
       binaryPath,
-      numSpeakers,
       threshold,
       wavPath,
     });
@@ -344,6 +394,14 @@ class DiarizationManager {
         windowsHide: true,
         detached: process.platform !== "win32",
       });
+
+      if (Number.isInteger(proc.pid) && proc.pid > 0) {
+        try {
+          os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+        } catch {
+          // Best-effort background priority so diarization yields to UI and audio.
+        }
+      }
 
       this._processes.add(proc);
       sidecarPidFile.write("diarization", proc.pid);
@@ -429,35 +487,81 @@ class DiarizationManager {
     return segments;
   }
 
-  capSpeakerClusters(segments, cap) {
-    if (!cap || !segments?.length) return segments;
-    const totals = new Map();
-    for (const s of segments) {
-      totals.set(s.speaker, (totals.get(s.speaker) || 0) + (s.end - s.start));
-    }
-    if (totals.size <= cap) return segments;
+  // Splits out echo-flagged mic segments whose text matches nearby system audio.
+  // `removed` holds the same objects that were passed in, so callers can map
+  // them back to their original rows.
+  splitMicEchoDuplicates(segments) {
+    const systemSegments = segments.filter((seg) => seg.source === "system" && seg.text);
+    if (!systemSegments.length) return { kept: segments, removed: [] };
 
-    const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1]);
-    const keep = new Set(ranked.slice(0, cap).map(([sp]) => sp));
-    const primary = ranked[0][0];
-    return segments.map((s) => (keep.has(s.speaker) ? s : { ...s, speaker: primary }));
+    const checkEcho = (seg, allowThreeWordVerbatim) => {
+      const hasSystemSpeakingEchoRisk =
+        !!seg.systemSpeaking && hasMultiWordEchoPhrase(seg.text, { allowThreeWordVerbatim });
+      if (
+        seg.source !== "mic" ||
+        !seg.text ||
+        (!seg.likelyRenderBleed &&
+          !seg.hasBleedEvidence &&
+          !hasSystemSpeakingEchoRisk &&
+          seg.suppressionReason !== "double_talk")
+      ) {
+        return false;
+      }
+
+      const matcher =
+        seg.suppressionReason === "double_talk"
+          ? transcriptsLooselyOverlap
+          : seg.likelyRenderBleed || seg.hasBleedEvidence
+            ? transcriptsOverlap
+            : (micText, sysText) =>
+                transcriptEchoesSystem(micText, sysText, { allowThreeWordVerbatim });
+      const candidates = buildMergedCandidates({
+        segments: systemSegments,
+        timestamp: seg.timestamp,
+        endTimestamp: seg.endTimestamp ?? null,
+        windowMs: ECHO_DUPLICATE_WINDOW_S,
+        mergeLimit: ECHO_DUPLICATE_MERGE_LIMIT,
+      });
+      return candidates.some((candidateText) => matcher(seg.text, candidateText));
+    };
+
+    const kept = [];
+    const removed = [];
+    for (const seg of segments) {
+      (checkEcho(seg, Boolean(seg.recentTextEcho)) ? removed : kept).push(seg);
+    }
+
+    // If this session already had confirmed speaker-bleed echo duplicates, also
+    // strip neighboring 3-word verbatim echo tails (e.g. "discovering divine secrets").
+    if (removed.length > 0) {
+      const finalKept = [];
+      for (const seg of kept) {
+        if (seg.source === "mic" && seg.systemSpeaking && checkEcho(seg, true)) {
+          removed.push(seg);
+        } else {
+          finalKept.push(seg);
+        }
+      }
+      return { kept: finalKept, removed };
+    }
+    return { kept, removed };
   }
 
-  mergeWithTranscript(transcriptSegments, diarizationSegments, { diarizedSource = "system" } = {}) {
+  // Expects echo duplicates already removed with splitMicEchoDuplicates, so
+  // the caller can report them to the renderer.
+  mergeWithTranscript(
+    transcriptSegments,
+    diarizationSegments,
+    { diarizedSource = "system", speakerIndexBase = 0 } = {}
+  ) {
     if (!transcriptSegments || transcriptSegments.length === 0) return [];
-    const deduped = dedupeMicAgainstSystem(transcriptSegments);
     if (!diarizationSegments || diarizationSegments.length === 0) {
-      return deduped.map((seg) => ({ ...seg }));
+      return transcriptSegments.map((seg) => ({ ...seg }));
     }
 
-    // Build speaker renumbering map (e.g., speaker_00 → speaker_0)
+    // Renumber clusters (speaker_00 → speaker_0), offset past a resumed note's ids.
     const speakerSet = new Set(diarizationSegments.map((d) => d.speaker));
-    const speakerMap = new Map();
-    let idx = 0;
-    for (const sp of speakerSet) {
-      speakerMap.set(sp, `speaker_${idx}`);
-      idx++;
-    }
+    const speakerMap = buildSpeakerRenumber(speakerSet, speakerIndexBase);
 
     // Mic-mode softening: a single cluster on a mic-only session is the user
     // talking alone (e.g. a call where the remote never spoke audibly), so it
@@ -465,8 +569,8 @@ class DiarizationManager {
     const micSingleCluster = diarizedSource === "mic" && speakerSet.size === 1;
 
     const nextTimestampAt = (startIndex, source) => {
-      for (let i = startIndex + 1; i < deduped.length; i += 1) {
-        const candidate = deduped[i];
+      for (let i = startIndex + 1; i < transcriptSegments.length; i += 1) {
+        const candidate = transcriptSegments[i];
         if (candidate.source === source && candidate.timestamp != null) {
           return candidate.timestamp;
         }
@@ -474,7 +578,7 @@ class DiarizationManager {
       return null;
     };
 
-    return deduped.map((seg, index) => {
+    return transcriptSegments.flatMap((seg, index) => {
       const enriched = { ...seg };
 
       if (seg.source === "mic" && (diarizedSource !== "mic" || micSingleCluster)) {
@@ -482,51 +586,67 @@ class DiarizationManager {
           speaker: "you",
           speakerIsPlaceholder: false,
         });
-        return enriched;
+        return [enriched];
       }
 
       if (seg.source === diarizedSource && seg.timestamp != null) {
         const segStart = seg.timestamp;
-        const segEnd = nextTimestampAt(index, diarizedSource) ?? segStart + 2.5;
-        const midpoint = segStart + (segEnd - segStart) / 2;
-        let overlapSpeaker = null;
-        let nearestSpeaker = null;
-        let bestOverlap = 0;
-        let bestDistance = Number.POSITIVE_INFINITY;
-
-        for (const dSeg of diarizationSegments) {
-          const overlap = Math.min(segEnd, dSeg.end) - Math.max(segStart, dSeg.start);
-          if (overlap > bestOverlap) {
-            bestOverlap = overlap;
-            overlapSpeaker = dSeg.speaker;
-          }
-
-          const distance =
-            midpoint < dSeg.start
-              ? dSeg.start - midpoint
-              : midpoint > dSeg.end
-                ? midpoint - dSeg.end
-                : 0;
-
-          if (distance < bestDistance) {
-            bestDistance = distance;
-            nearestSpeaker = dSeg.speaker;
-          }
+        const nextStart = nextTimestampAt(index, diarizedSource);
+        // Completion times and audio-range starts aren't speech onsets; retain
+        // their original matching window until speech-aligned bounds are available.
+        let segEnd = nextStart ?? segStart + 2.5;
+        // A row that carries its own speech range is matched on exactly that audio.
+        const hasOwnRange = seg.endTimestamp != null && seg.endTimestamp > segStart;
+        if (hasOwnRange) {
+          segEnd = seg.endTimestamp;
+        } else if (seg.timestampIsSpeechStart !== false) {
+          const spokenEnd = segStart + spokenSeconds(seg.text);
+          // Exclude the pause after an onset-timed row from speaker matching.
+          segEnd =
+            nextStart != null && nextStart > segStart ? Math.min(nextStart, spokenEnd) : spokenEnd;
         }
-
-        // Tracked separately so the between-clusters fallback compares every
-        // distance instead of latching onto the first cluster it sees.
-        const bestSpeaker = overlapSpeaker ?? nearestSpeaker;
+        // Only a measured range says where in the audio each sentence was spoken.
+        const splitParts =
+          hasOwnRange &&
+          splitMultiSpeakerTurn(enriched, diarizationSegments, {
+            segStart,
+            segEnd,
+            speakerMap,
+            maxNearestDistance: MAX_NEAREST_SPEAKER_DISTANCE_SECONDS,
+          });
+        if (splitParts) {
+          return splitParts;
+        }
+        // Skip segments that ended at or before diarization audio started (e.g.
+        // pre-toggle speech) so they don't snap to the first diarized cluster.
+        const bestSpeaker =
+          segEnd > 0
+            ? pickSpeakerForWindow(
+                segStart,
+                segEnd,
+                diarizationSegments,
+                MAX_NEAREST_SPEAKER_DISTANCE_SECONDS
+              ).speaker
+            : null;
 
         if (bestSpeaker) {
           applyConfirmedSpeaker(enriched, {
             speaker: speakerMap.get(bestSpeaker) || bestSpeaker,
             speakerIsPlaceholder: false,
           });
+        } else if (!isSpeakerLocked(enriched)) {
+          // Pre-diarization or beyond the nearest-speaker cap: explicitly null out
+          // stale live speaker fields so the renderer clears them instead of keeping them.
+          enriched.speaker = null;
+          enriched.speakerName = null;
+          enriched.speakerStatus = null;
+          enriched.speakerIsPlaceholder = false;
+          enriched.suggestedName = null;
+          enriched.suggestedProfileId = null;
         }
       }
 
-      return enriched;
+      return [enriched];
     });
   }
 
@@ -542,20 +662,20 @@ class DiarizationManager {
     const inputWavPath = path.join(tempDir, `ow-diarize-${runId}-input.wav`);
     const wavPath = path.join(tempDir, `ow-diarize-${runId}.wav`);
 
-    // Stream: write 44-byte WAV header, then pipe raw PCM — avoids loading entire file into memory
     const header = this._createWavHeader(stat.size, inputSampleRate, 1);
-    await new Promise((resolve, reject) => {
-      const out = fs.createWriteStream(inputWavPath);
-      out.write(header);
-      const pcmStream = fs.createReadStream(rawPcmPath);
-      pcmStream.pipe(out);
-      out.on("finish", resolve);
-      out.on("error", reject);
-      pcmStream.on("error", reject);
-    });
-
     try {
+      await pipeline(
+        fs.createReadStream(rawPcmPath),
+        async function* (pcm) {
+          yield header;
+          yield* pcm;
+        },
+        fs.createWriteStream(inputWavPath, { mode: 0o600 })
+      );
       await convertToWav(inputWavPath, wavPath, { sampleRate: 16000, channels: 1 });
+    } catch (error) {
+      await fsPromises.unlink(wavPath).catch(() => {});
+      throw error;
     } finally {
       await fsPromises.unlink(inputWavPath).catch(() => {});
     }
@@ -603,6 +723,7 @@ class DiarizationManager {
     if (fs.existsSync(embPath)) {
       await fsPromises.unlink(embPath);
     }
+    await fsPromises.unlink(path.join(modelsDir, LEGACY_EMBEDDING_ONNX)).catch(() => {});
     if (fs.existsSync(vadPath)) {
       await fsPromises.unlink(vadPath);
     }

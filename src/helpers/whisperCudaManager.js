@@ -4,6 +4,20 @@ const { WHISPER_CPP_TAG, WINDOWS_MSVC_RUNTIME_LIBRARIES } = require("./whisperCp
 // Pinned so untested future binaries never auto-ship; bump together with the digests below
 // sha256 per release tag; tags without an entry fall back to the API-reported digest
 const EXPECTED_DIGESTS = {
+  // Windows binaries and NVIDIA CUDA DLLs Authenticode-signed via Azure Artifact Signing
+  "0.0.12": {
+    "whisper-server-win32-x64-cuda.zip":
+      "433347bb6f174bb4d9574271d7a8588b7b5244449315a94eb3bcc6d8d011a5b8",
+    "whisper-server-linux-x64-cuda.zip":
+      "0e58fb38921b4aed3537a43435a2209fa5095e90ec11f7ab6e863eafafb9d92d",
+  },
+  // Linux archive bundles the CUDA 12 runtime (cudart, cuBLAS, cuBLASLt)
+  "0.0.11": {
+    "whisper-server-win32-x64-cuda.zip":
+      "5d0ce15234aed4e30c075010c13dd23771fb5c714c48047e287306ab340eea9a",
+    "whisper-server-linux-x64-cuda.zip":
+      "702478df828069aca6e687b869b2f68d20105143328046cdb070551637b0b198",
+  },
   // Adds app-local MSVC runtime DLLs to the Windows archive
   "0.0.10": {
     "whisper-server-win32-x64-cuda.zip":
@@ -26,6 +40,13 @@ const EXPECTED_DIGESTS = {
   },
 };
 
+const EXPECTED_SIZES = {
+  "0.0.12": {
+    "whisper-server-win32-x64-cuda.zip": 772_931_574,
+    "whisper-server-linux-x64-cuda.zip": 800_070_911,
+  },
+};
+
 const BIN_SUBDIR = "whisper-cuda";
 
 class WhisperCudaManager extends GpuBinaryManager {
@@ -35,6 +56,7 @@ class WhisperCudaManager extends GpuBinaryManager {
       dirName: BIN_SUBDIR,
       releaseUrl: `https://api.github.com/repos/OpenWhispr/whisper.cpp/releases/tags/${WHISPER_CPP_TAG}`,
       expectedDigests: EXPECTED_DIGESTS[WHISPER_CPP_TAG],
+      expectedSizes: EXPECTED_SIZES[WHISPER_CPP_TAG],
       assets: {
         "win32-x64": {
           assetName: "whisper-server-win32-x64-cuda.zip",
@@ -48,6 +70,10 @@ class WhisperCudaManager extends GpuBinaryManager {
           binaryName: "whisper-server-linux-x64-cuda",
           outputName: "whisper-server-linux-x64-cuda",
           libPattern: /\.so(\.\d+)*$/,
+          // The CUDA 12 runtime the binary links, so hosts with another CUDA major
+          // (or no toolkit) can run it; only the driver's libcuda.so.1 comes from
+          // the system. Packs from whisper.cpp 0.0.10 and older lack them.
+          requiredLibraries: ["libcudart.so.12", "libcublas.so.12", "libcublasLt.so.12"],
         },
       },
     });
@@ -77,12 +103,13 @@ class WhisperCudaManager extends GpuBinaryManager {
     if (!this.isSupported()) {
       return { success: false, error: "Not supported on this platform" };
     }
-    const { deletedCount, freedBytes } = await super.delete();
+    const { deletedCount, freedBytes, error } = await super.delete();
     return {
-      success: deletedCount > 0,
+      success: !error,
       deleted_count: deletedCount,
       freed_bytes: freedBytes,
       freed_mb: Math.round(freedBytes / (1024 * 1024)),
+      ...(error ? { error, path: this.binDir } : {}),
     };
   }
 }

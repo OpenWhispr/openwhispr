@@ -18,7 +18,18 @@ test("dynamic prose and identity values keep their own direction", () => {
     ["src/components/ui/TranscriptionItem.tsx", /<p\s+dir="auto"[\s\S]*?\{item\.text\}/],
     ["src/components/ui/TranscriptionItem.tsx", /<p\s+dir="auto"[^>]*>\s*\{rawText\}/],
     ["src/components/CommandSearch.tsx", /<p\s+dir="auto"[^>]*>\s*\{transcript\.text\}/],
-    ["src/components/DictionaryView.tsx", /<span\s+dir="auto"[^>]*>\s*\{word\}/],
+    [
+      "src/components/dictionary/DictionaryWordList.tsx",
+      /<span\s+dir="auto"[^>]*>\s*\{row\.word\}/,
+    ],
+    [
+      "src/components/dictionary/DictionaryWordList.tsx",
+      /<span\s+dir="auto"[^>]*>\s*\{row\.otherLists > 0[\s\S]*?: row\.badge\}/,
+    ],
+    [
+      "src/components/dictionary/DictionaryListPicker.tsx",
+      /<span\s+dir="auto"[^>]*>\s*\{entry\.label\}/,
+    ],
     ["src/components/SnippetsView.tsx", /<span\s+dir="auto"[^>]*>\s*\{snippet\.trigger\}/],
     ["src/components/SnippetsView.tsx", /<span\s+dir="auto"[^>]*>\s*\{snippet\.replacement\}/],
     [
@@ -26,30 +37,28 @@ test("dynamic prose and identity values keep their own direction", () => {
       /<span\s+dir="auto"[^>]*>\s*\{displayName\}\s*<\/span>/,
     ],
     ["src/components/notes/SpacesTree.tsx", /<span\s+dir="auto"[^>]*>\s*\{title\}\s*<\/span>/],
-    [
-      "src/components/notes/SpacesTree.tsx",
-      /<span\s+dir="auto"[^>]*\s+title=\{workspace\.name\}[\s\S]*?\{workspace\.name\}/,
-    ],
     ["src/components/EmailVerificationStep.tsx", /<span\s+dir="ltr"[^>]*>\s*\{email\}/],
     [
-      "src/components/SettingsModal.tsx",
+      "src/components/SettingsPage.tsx",
       /<p\s+dir="auto"[^>]*>\s*\{user\.name \|\| t\("settingsPage\.account\.user"\)\}/,
     ],
-    ["src/components/SettingsModal.tsx", /<bdi dir="ltr">\{user\.email\}<\/bdi>/],
+    ["src/components/SettingsPage.tsx", /<bdi dir="ltr">\{user\.email\}<\/bdi>/],
     [
       "src/components/settings/WorkspaceMembersTab.tsx",
-      /<p\s+dir="auto"[^>]*>\s*\{member\.name \|\| member\.email\}/,
+      /<p\s+dir="auto"[^>]*>\s*<HighlightMatch\s+text=\{member\.name \|\| member\.email\}/,
     ],
     [
       "src/components/settings/WorkspaceMembersTab.tsx",
       /<p\s+dir="auto"[^>]*>\s*\{request\.name \?\? request\.email\}/,
     ],
-    ["src/components/settings/WorkspaceMembersTab.tsx", /<bdi dir="ltr">\{inv\.email\}<\/bdi>/],
     [
       "src/components/notes/UploadAudioView.tsx",
       /<p\s+dir="auto"[^>]*>\s*\{downloadProgress\.title\}/,
     ],
-    ["src/components/notes/UploadAudioView.tsx", /<span\s+dir="auto"[^>]*>\s*\{f\.name\}/],
+    [
+      "src/components/notes/UploadAudioView.tsx",
+      /<span\s+dir="auto"[^>]*>\s*\{folderPathLabel\(f, folders, t\)\}/,
+    ],
   ];
 
   for (const [file, pattern] of expectations) {
@@ -75,15 +84,19 @@ test("technical output values remain LTR inside an Arabic document", () => {
     ],
     ["src/components/ui/TechnicalErrorDetails.tsx", /<pre\s+dir="ltr"[\s\S]*?\{text\}/],
     ["src/components/ui/NixOsPasteInfo.tsx", /<div\s+dir="ltr"[\s\S]*?<pre/],
-    ["src/components/McpIntegrationCard.tsx", /<span\s+dir="ltr"[\s\S]*?\{MCP_URL\}/],
+    ["src/components/integrations/McpPane.tsx", /<CopyableCommand\s+command=\{MCP_URL\}/],
+    ["src/components/ui/CopyableCommand.tsx", /<div\s+dir="ltr"[\s\S]*?\{command\}/],
     [
       "src/components/settings/WorkspaceBillingCard.tsx",
       /<span\s+dir="ltr"[^>]*>\s*\{seatsUsed\} \/ \{seatsTotal\}/,
     ],
-    ["src/components/settings/WorkspaceMembersTab.tsx", /<bdi dir="ltr">\{member\.email\}<\/bdi>/],
     [
-      "src/components/dictation/AssistantPanel.tsx",
-      /<kbd\s+dir="ltr"[\s\S]*?\{readableVoiceHotkey\}/,
+      "src/components/settings/WorkspaceMembersTab.tsx",
+      /<bdi dir="ltr">\s*<HighlightMatch text=\{member\.email\}/,
+    ],
+    [
+      "src/components/settings/WorkspaceInvitationsTab.tsx",
+      /<bdi dir="ltr">\{invitation\.email\}<\/bdi>/,
     ],
     [
       "src/components/EnterpriseProviderConfig.tsx",
@@ -99,18 +112,25 @@ test("technical output values remain LTR inside an Arabic document", () => {
     ],
     [
       "src/components/notes/UploadAudioView.tsx",
-      /<p\s+dir="ltr"[^>]*max-w-50[^>]*>\s*\{file\.name\}/,
+      /<p\s+dir="ltr"[^>]*max-w-sm[^>]*>\s*\{file\.name\}/,
     ],
     ["src/components/ui/SidebarModal.tsx", /<span\s+dir="ltr"[\s\S]*?v\{version\}/],
     ["src/components/ui/ModelCardList.tsx", /<span\s+dir="ltr"[\s\S]*?\{model\.label\}/],
     [
       "src/components/onboarding/ProviderSetupStep.tsx",
-      /<span\s+dir="ltr">\s*\{models\.find[\s\S]*?\?\? selectedModel\}/,
+      /<span\s+dir="ltr">\s*\{models\.find\([^{}]*?=== (\w+)\)\?\.name \?\? \1\}\s*<\/span>/,
     ],
     [
       "src/components/onboarding/RequiredModelDownloadStep.tsx",
       /<span\s+dir="ltr"[\s\S]*?\{info\?\.name \?\? modelId\}/,
     ],
+    ["src/components/TranscriptionModelPicker.tsx", /<p\s+dir="ltr"[^>]*>\s*\{gpuFailReason\}/],
+    [
+      "src/components/skills/UploadSkillsScreen.tsx",
+      /<span\s+dir="ltr"[^>]*>\s*\{row\.preview\.fileName\}/,
+    ],
+    ["src/components/skills/SkillDetailDialog.tsx", /<span\s+dir="ltr"[^>]*>\s*\{file\.path\}/],
+    ["src/components/skills/CreateSkillScreen.tsx", /<span\s+dir="ltr"[^>]*>\s*\{file\.fileName\}/],
   ];
 
   for (const [file, pattern] of expectations) {
@@ -125,31 +145,27 @@ test("localized sentences isolate technical interpolations without changing word
       /<BidiInterpolatedText[\s\S]*?updateRequiredByOrg\.description[\s\S]*?value=\{policyMinAppVersion\}/,
     ],
     [
-      "src/components/SettingsPage.tsx",
+      "src/components/settings/HotkeysSection.tsx",
       /<BidiInterpolatedText[\s\S]*?hyprlandConfigWriteWarningDescription[\s\S]*?value=\{hyprlandConfigStatus\.path\}/,
     ],
     [
-      "src/components/SettingsPage.tsx",
+      "src/components/settings/HotkeysSection.tsx",
       /<BidiInterpolatedText[\s\S]*?resetToDefault[\s\S]*?value=\{formatHotkeyLabel\(effectiveDefaultHotkey\)\}/,
     ],
     [
-      "src/components/SettingsPage.tsx",
-      /<BidiInterpolatedText[\s\S]*?updates\.whatsNew[\s\S]*?value=\{updateInfo\.version\}/,
+      "src/components/settings/HotkeysSection.tsx",
+      /<BidiInterpolatedText[\s\S]*?gnomeHoldReleaseHint[\s\S]*?value=\{formatHotkeyLabel\(gnomeHoldReleaseKey\)\}/,
     ],
     [
-      "src/components/MemberRoster.tsx",
-      /<BidiInterpolatedText[\s\S]*?members\.inviteFooter[\s\S]*?value=\{addSearch\.trim\(\)\}/,
+      "src/components/settings/SystemUpdates.tsx",
+      /<BidiInterpolatedText[\s\S]*?updates\.whatsNew[\s\S]*?value=\{updateInfo\?\.version\}/,
     ],
     [
-      "src/components/notes/SpaceMembersPanel.tsx",
-      /<BidiInterpolatedText[\s\S]*?members\.invited[\s\S]*?value=\{invitedEmail\}/,
-    ],
-    [
-      "src/components/IntegrationsView.tsx",
+      "src/components/integrations/CalendarsPane.tsx",
       /<BidiInterpolatedText[\s\S]*?googleCalendar\.disconnectConfirm[\s\S]*?value=\{confirmDisconnectEmail\}/,
     ],
     [
-      "src/components/IntegrationsView.tsx",
+      "src/components/integrations/CalendarsPane.tsx",
       /<BidiInterpolatedText[\s\S]*?microsoftCalendar\.disconnectConfirm[\s\S]*?value=\{confirmMsDisconnectEmail\}/,
     ],
   ];
@@ -179,7 +195,9 @@ test("user-authored names and previews detect direction at their display boundar
     ["src/components/CommandSearch.tsx", /<span\s+dir="auto"[^>]*>\s*\{spaceLabel\(scopeSpace\)\}/],
     ["src/components/CommandSearch.tsx", /<span\s+dir="auto"[^>]*>\s*\{spaceLabel\(space\)\}/],
     ["src/components/CommandSearch.tsx", /<p\s+dir="auto"[^>]*>\s*\{target\.label\}/],
-    ["src/components/chat/ConversationItem.tsx", /<p\s+dir="auto"[^>]*>\s*\{conversation\.title\}/],
+    ["src/components/chat/ConversationItem.tsx", /<p\s+dir="auto"[^>]*>\s*\{title\}/],
+    ["src/components/chat/ConversationItem.tsx", /<span\s+dir="auto"[^>]*>\s*\{sourceNote\.title/],
+    ["src/components/chat/SourceNoteBar.tsx", /<span\s+dir="auto"[^>]*>\s*\{title\}/],
     [
       "src/components/chat/ConversationItem.tsx",
       /<p\s+dir="auto"[^>]*>\s*\{conversation\.preview\}/,
@@ -193,28 +211,51 @@ test("user-authored names and previews detect direction at their display boundar
     ["src/components/notes/MeetingTranscriptChat.tsx", /<span\s+dir="auto"[^>]*>\s*\{text\}/],
     [
       "src/components/notes/MeetingTranscriptChat.tsx",
-      /<span\s+dir="auto"[^>]*>\s*\{segment\.suggestedName\}/,
+      /<span\s+dir="auto"[^>]*>\s*\{suggestedLabel\}/,
     ],
     [
-      "src/components/notes/MeetingTranscriptChat.tsx",
-      /<span\s+dir="auto"[^>]*>\s*\{displayLabel\}/,
+      "src/components/notes/MeetingSpeakerControls.tsx",
+      /<span\s+dir="auto"[^>]*>\s*\{p\.displayName \|\| p\.email\}/,
+    ],
+    [
+      "src/components/notes/MeetingSpeakerControls.tsx",
+      /<span\s+dir="auto"[^>]*>\s*\{p\.display_name\}/,
     ],
     ["src/components/notes/CreateSpaceDialog.tsx", /<span\s+dir="auto"[^>]*>\s*\{item\.name\}/],
     ["src/components/notes/CreateSpaceDialog.tsx", /<p\s+dir="auto"[^>]*>\s*\{workspace\.name\}/],
-    ["src/components/notes/CreateSpaceDialog.tsx", /<span\s+dir="auto"[^>]*>\s*\{team\.name\}/],
-    ["src/components/notes/SpaceGroupsSection.tsx", /<span\s+dir="auto"[^>]*>\s*\{teamRef\.name\}/],
-    ["src/components/notes/SpaceGroupsSection.tsx", /<span\s+dir="auto"[^>]*>\s*\{team\.name\}/],
+    ["src/components/notes/SpaceMembersTable.tsx", /<span\s+dir="auto"[^>]*>\s*\{member\.name\}/],
+    ["src/components/notes/SpaceMembersTable.tsx", /<span\s+dir="auto"[^>]*>\s*\{team\.name\}/],
+    ["src/components/notes/SpaceMembersTable.tsx", /<span\s+dir="auto"[^>]*>\s*\{row\.teamName\}/],
+    // The page shows the name only in its input.
     [
-      "src/components/settings/WorkspaceSection.tsx",
-      /<h2\s+dir="auto"[^>]*>\s*\{workspace\.name\}/,
+      "src/components/settings/WorkspaceGeneralSection.tsx",
+      /<Input\s+id=\{nameId\}\s+dir="auto"\s+value=\{name\}/,
     ],
-    ["src/components/settings/WorkspaceSection.tsx", /<span\s+dir="auto"[^>]*>\s*\{w\.name\}/],
     ["src/components/notes/NoteEditor.tsx", /<span\s+dir="auto"[^>]*>\s*\{space\.name\}/],
     ["src/components/notes/NoteEditor.tsx", /<span\s+dir="auto"[^>]*>\s*\{folderName\}/],
     [
       "src/components/notes/NoteEditor.tsx",
-      /<span\s+dir="auto"[^>]*>\s*\{defaultFolderDisplayName\(folder, t\)\}/,
+      /<span\s+dir="auto"[^>]*>\s*\{folderPathLabel\(folder, folders, t\)\}/,
     ],
+    ["src/components/skills/SkillCards.tsx", /<p\s+dir="auto"[^>]*>\s*\{skill\.displayName\}/],
+    ["src/components/skills/SkillCards.tsx", /<p\s+dir="auto"[^>]*>\s*\{skill\.description\}/],
+    [
+      "src/components/skills/ManageSkillsScreen.tsx",
+      /<p\s+dir="auto"[^>]*>\s*\{skill\.displayName\}/,
+    ],
+    [
+      "src/components/skills/ManageSkillsScreen.tsx",
+      /<p\s+dir="auto"[^>]*>\s*\{skill\.description\}/,
+    ],
+    [
+      "src/components/skills/SkillDetailDialog.tsx",
+      /<span\s+dir="auto"[^>]*>\s*\{skill\.displayName\}/,
+    ],
+    [
+      "src/components/skills/SkillDetailDialog.tsx",
+      /<DialogDescription\s+dir="auto"[^>]*>\s*\{skill\.description\}/,
+    ],
+    ["src/components/chat/SkillChip.tsx", /<span\s+dir="auto"[^>]*>\s*\{name\}/],
   ];
 
   for (const [file, pattern] of expectations) {

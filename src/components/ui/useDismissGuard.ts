@@ -1,5 +1,8 @@
 import * as React from "react";
 
+// A host can dismiss its open child dialogs without discarding their underlying page.
+export const DialogDismissalsContext = React.createContext<Set<() => void> | null>(null);
+
 /**
  * Keeps a Radix dialog open when the click that dismissed a layer *above* it
  * lands on the dialog's own overlay.
@@ -35,17 +38,23 @@ export function hasLayerAbove(content: HTMLElement | null, doc: LayerProbe): boo
   return openDialogs.length > 0 && openDialogs[openDialogs.length - 1] !== content;
 }
 
+/** Toasts render outside every dialog, so Radix counts a press on one as an outside click. */
+function isToastPress(target: EventTarget | null): boolean {
+  return Boolean((target as Element | null)?.closest?.("[data-toast-viewport]"));
+}
+
 interface OutsideEvent {
   detail: { originalEvent: Event };
 }
 
-export function useDismissGuard<T extends HTMLElement>(forwardedRef?: React.ForwardedRef<T>) {
+export function useDismissGuard<T extends HTMLElement>() {
   const contentRef = React.useRef<T | null>(null);
   const layerWasAboveRef = React.useRef(false);
 
   React.useEffect(() => {
-    const snapshotLayersAbove = () => {
-      layerWasAboveRef.current = hasLayerAbove(contentRef.current, document);
+    const snapshotLayersAbove = (event: PointerEvent) => {
+      layerWasAboveRef.current =
+        isToastPress(event.target) || hasLayerAbove(contentRef.current, document);
     };
     document.addEventListener("pointerdown", snapshotLayersAbove, { capture: true });
     return () => {
@@ -53,15 +62,14 @@ export function useDismissGuard<T extends HTMLElement>(forwardedRef?: React.Forw
     };
   }, []);
 
-  /** Ref for the dialog content, composed with the caller's forwarded ref. */
-  const registerContent = React.useCallback(
-    (node: T | null) => {
-      contentRef.current = node;
-      if (typeof forwardedRef === "function") forwardedRef(node);
-      else if (forwardedRef) forwardedRef.current = node;
-    },
-    [forwardedRef]
-  );
+  /** Ref callback for the dialog content. */
+  const registerContent = React.useCallback((node: T | null) => {
+    contentRef.current = node;
+    if (!node) return;
+    return () => {
+      contentRef.current = null;
+    };
+  }, []);
 
   const shouldBlockDismiss = React.useCallback((event: OutsideEvent) => {
     // Focus-outside dismissals would read a snapshot left over from the last
@@ -71,4 +79,91 @@ export function useDismissGuard<T extends HTMLElement>(forwardedRef?: React.Forw
   }, []);
 
   return { registerContent, shouldBlockDismiss };
+}
+
+function survivesFocusTarget(node: HTMLElement | null): node is HTMLElement {
+  return Boolean(
+    node?.isConnected &&
+    !node.closest('[hidden], [inert], [data-state="closed"]') &&
+    !node.matches(":disabled")
+  );
+}
+
+/**
+ * Captures the control that opened a triggerless Radix dialog and restores
+ * focus to it (or its surviving parent dialog) on close without stealing focus
+ * from another dialog or an explicit handoff.
+ */
+export function useReturnFocus() {
+  const contentRef = React.useRef<HTMLElement | null>(null);
+  const lastContentRef = React.useRef<HTMLElement | null>(null);
+  const invokerRef = React.useRef<HTMLElement | null>(null);
+  const parentDialogRef = React.useRef<HTMLElement | null>(null);
+  const pendingCloseRestoreRef = React.useRef(false);
+
+  const captureInvoker = React.useCallback((clearWhenEmpty: boolean) => {
+    const active = document.activeElement;
+    if (contentRef.current?.contains(active)) return;
+    if (
+      typeof HTMLElement === "undefined" ||
+      !(active instanceof HTMLElement) ||
+      active === document.body
+    ) {
+      if (clearWhenEmpty) {
+        invokerRef.current = null;
+        parentDialogRef.current = null;
+      }
+      return;
+    }
+    invokerRef.current = active;
+    parentDialogRef.current = active.closest<HTMLElement>('[role="dialog"]');
+  }, []);
+
+  // Portal mounts its children after this commit. Capture before an input's
+  // autoFocus or Radix's FocusScope can replace the opening control, without
+  // clobbering a saved invoker while Radix's deferred close-focus timer is pending.
+  React.useLayoutEffect(() => {
+    if (!contentRef.current && !pendingCloseRestoreRef.current) captureInvoker(true);
+  });
+
+  const trackContent = React.useCallback((node: HTMLElement | null) => {
+    const hadContent = contentRef.current !== null;
+    contentRef.current = node;
+    if (node) {
+      lastContentRef.current = node;
+      pendingCloseRestoreRef.current = false;
+    } else if (hadContent) {
+      pendingCloseRestoreRef.current = true;
+    }
+  }, []);
+
+  const handleOpenAutoFocus = React.useCallback(() => {
+    captureInvoker(false);
+  }, [captureInvoker]);
+
+  const handleCloseAutoFocus = React.useCallback((event: Event) => {
+    pendingCloseRestoreRef.current = false;
+    const invoker = invokerRef.current;
+    const parentDialog = parentDialogRef.current;
+    invokerRef.current = null;
+    parentDialogRef.current = null;
+    if (event.defaultPrevented) return;
+    event.preventDefault();
+    const active = document.activeElement;
+    if (
+      active &&
+      active !== document.body &&
+      active.isConnected &&
+      !lastContentRef.current?.contains(active)
+    )
+      return;
+    const target = survivesFocusTarget(invoker)
+      ? invoker
+      : survivesFocusTarget(parentDialog)
+        ? parentDialog
+        : null;
+    target?.focus({ preventScroll: true });
+  }, []);
+
+  return { trackContent, handleOpenAutoFocus, handleCloseAutoFocus };
 }

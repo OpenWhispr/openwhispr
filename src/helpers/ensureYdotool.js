@@ -1,6 +1,8 @@
 const fs = require("fs");
 const os = require("os");
-const { spawnSync } = require("child_process");
+const { execFile } = require("child_process");
+const { promisify } = require("util");
+const execFileAsync = promisify(execFile);
 const { dialog } = require("electron");
 const { getLinuxSessionInfo } = require("./linuxSession");
 
@@ -8,80 +10,72 @@ function getLogger() {
   return require("./debugLogger");
 }
 
-function commandExists(name) {
+async function runCommand(file, args, timeout = 5000) {
   try {
-    return spawnSync("which", [name], { stdio: "pipe", timeout: 5000 }).status === 0;
+    const { stdout } = await execFileAsync(file, args, { timeout });
+    return stdout.trim();
   } catch {
-    return false;
+    return "";
   }
 }
 
-function isYdotooldRunning() {
-  try {
-    const result = spawnSync("systemctl", ["--user", "is-active", "ydotoold"], {
-      stdio: "pipe",
-      timeout: 5000,
-    });
-    if (result.stdout?.toString().trim() === "active") return true;
-  } catch {}
+function pathAccessible(file, mode) {
+  return fs.promises.access(file, mode).then(
+    () => true,
+    () => false
+  );
+}
 
-  try {
-    const result = spawnSync("systemctl", ["--user", "is-active", "ydotool"], {
-      stdio: "pipe",
-      timeout: 5000,
-    });
-    if (result.stdout?.toString().trim() === "active") return true;
-  } catch {}
+function commandExists(name) {
+  return runCommand("which", [name]).then(Boolean);
+}
 
-  try {
-    return spawnSync("pgrep", ["-x", "ydotoold"], { stdio: "pipe", timeout: 5000 }).status === 0;
-  } catch {}
-
-  return false;
+async function isYdotooldRunning() {
+  const [ydotooldService, ydotoolService, pgrepOutput] = await Promise.all([
+    runCommand("systemctl", ["--user", "is-active", "ydotoold"]),
+    runCommand("systemctl", ["--user", "is-active", "ydotool"]),
+    runCommand("pgrep", ["-x", "ydotoold"]),
+  ]);
+  return ydotooldService === "active" || ydotoolService === "active" || Boolean(pgrepOutput);
 }
 
 function serviceFileExists() {
+  const home = os.homedir();
   const paths = [
     "/usr/lib/systemd/user/ydotoold.service",
     "/usr/lib/systemd/user/ydotool.service",
-    `${os.homedir()}/.config/systemd/user/ydotoold.service`,
+    `${home}/.config/systemd/user/ydotoold.service`,
+    `${home}/.config/systemd/user/ydotool.service`,
   ];
-  return paths.some((p) => fs.existsSync(p));
+  return Promise.all(paths.map((file) => pathAccessible(file))).then((results) =>
+    results.some(Boolean)
+  );
 }
 
 function isUinputAccessible() {
-  try {
-    fs.accessSync("/dev/uinput", fs.constants.W_OK);
-    return true;
-  } catch {
-    return false;
-  }
+  return pathAccessible("/dev/uinput", fs.constants.W_OK);
 }
 
-function udevRuleExists() {
-  const ruleDirs = ["/etc/udev/rules.d", "/usr/lib/udev/rules.d", "/lib/udev/rules.d"];
-  for (const dir of ruleDirs) {
-    try {
-      const files = fs.readdirSync(dir);
-      for (const file of files) {
-        if (!file.endsWith(".rules")) continue;
-        try {
-          const content = fs.readFileSync(`${dir}/${file}`, "utf-8");
-          if (content.includes("uinput")) return true;
-        } catch {}
-      }
-    } catch {}
+function userInInputGroup() {
+  return runCommand("groups", []).then((groups) => groups.split(/\s+/).includes("input"));
+}
+
+async function hasUdevUinputRule() {
+  for (const dir of ["/etc/udev/rules.d", "/usr/lib/udev/rules.d", "/lib/udev/rules.d"]) {
+    for (const file of await fs.promises.readdir(dir).catch(() => [])) {
+      if (!file.endsWith(".rules")) continue;
+      const rule = await fs.promises.readFile(`${dir}/${file}`, "utf8").catch(() => "");
+      if (rule.includes("uinput")) return true;
+    }
   }
   return false;
 }
 
-function userInInputGroup() {
-  try {
-    const result = spawnSync("groups", [], { stdio: "pipe", timeout: 5000 });
-    return result.stdout?.toString().includes("input") ?? false;
-  } catch {
-    return false;
-  }
+async function detectNixOS() {
+  return (
+    (await pathAccessible("/etc/NIXOS")) ||
+    /^ID=("?)nixos\1$/m.test(await fs.promises.readFile("/etc/os-release", "utf8").catch(() => ""))
+  );
 }
 
 async function ensureYdotool() {
@@ -92,12 +86,15 @@ async function ensureYdotool() {
 
   const log = getLogger();
 
-  const hasYdotool = commandExists("ydotool");
-  const hasYdotoold = commandExists("ydotoold");
-  const daemonRunning = isYdotooldRunning();
-  const hasService = serviceFileExists();
-  const hasUinput = isUinputAccessible();
-  const hasGroup = userInInputGroup();
+  const [hasYdotool, hasYdotoold, daemonRunning, hasService, hasUinput, hasGroup] =
+    await Promise.all([
+      commandExists("ydotool"),
+      commandExists("ydotoold"),
+      isYdotooldRunning(),
+      serviceFileExists(),
+      isUinputAccessible(),
+      userInInputGroup(),
+    ]);
 
   log.debug(
     "ydotool check",
@@ -113,20 +110,13 @@ async function ensureYdotool() {
 
   // If the service exists and daemon is just not running, try to start it
   if (hasYdotoold && hasService && !daemonRunning) {
-    try {
-      spawnSync("systemctl", ["--user", "start", "ydotoold"], { stdio: "pipe", timeout: 10000 });
-      if (isYdotooldRunning()) {
+    for (const unit of ["ydotoold", "ydotool"]) {
+      await runCommand("systemctl", ["--user", "start", unit], 10000);
+      if (await isYdotooldRunning()) {
         log.info("ydotoold daemon started", {}, "clipboard");
         return;
       }
-    } catch {}
-    try {
-      spawnSync("systemctl", ["--user", "start", "ydotool"], { stdio: "pipe", timeout: 10000 });
-      if (isYdotooldRunning()) {
-        log.info("ydotool daemon started", {}, "clipboard");
-        return;
-      }
-    } catch {}
+    }
   }
 
   // Something is missing — build an informative message
@@ -174,32 +164,55 @@ async function ensureYdotool() {
   }
 }
 
-function isNixOS() {
-  try {
-    if (fs.existsSync("/etc/NIXOS")) return true;
-    const osRelease = fs.readFileSync("/etc/os-release", "utf8");
-    return /^ID=("?)nixos\1$/m.test(osRelease);
-  } catch {
-    return false;
-  }
-}
-
-function getYdotoolStatus() {
-  const hasYdotool = commandExists("ydotool");
-  const hasYdotoold = commandExists("ydotoold");
-  const hasWtype = commandExists("wtype");
-  const daemonRunning = isYdotooldRunning();
-  const hasService = serviceFileExists();
-  const hasUinput = isUinputAccessible();
-  const hasUdevRule = udevRuleExists();
-  const hasGroup = userInInputGroup();
-  const { isWayland, isKde, isWlroots } = getLinuxSessionInfo();
-
-  return {
-    isLinux: process.platform === "linux",
+async function getYdotoolStatus() {
+  const { isWayland, isKde, isWlroots, isCosmic, requiresWlCopy } = getLinuxSessionInfo();
+  const isLinux = process.platform === "linux";
+  const status = {
+    isLinux,
     isWayland,
     isKde,
     isWlroots,
+    isCosmic,
+    requiresWlCopy,
+    hasWlCopy: false,
+    hasYdotool: false,
+    hasYdotoold: false,
+    hasWtype: false,
+    daemonRunning: false,
+    hasService: false,
+    hasUinput: false,
+    hasUdevRule: false,
+    hasGroup: false,
+    isNixOS: false,
+  };
+  if (!isLinux || !isWayland) return status;
+
+  const [
+    hasYdotool,
+    hasYdotoold,
+    hasWtype,
+    hasWlCopy,
+    daemonRunning,
+    hasService,
+    hasUinput,
+    hasUdevRule,
+    hasGroup,
+    nixOS,
+  ] = await Promise.all([
+    commandExists("ydotool"),
+    commandExists("ydotoold"),
+    commandExists("wtype"),
+    (requiresWlCopy || isKde) && commandExists("wl-copy"),
+    isYdotooldRunning(),
+    serviceFileExists(),
+    isUinputAccessible(),
+    hasUdevUinputRule(),
+    userInInputGroup(),
+    detectNixOS(),
+  ]);
+  return {
+    ...status,
+    hasWlCopy: !!hasWlCopy,
     hasYdotool,
     hasYdotoold,
     hasWtype,
@@ -208,7 +221,7 @@ function getYdotoolStatus() {
     hasUinput,
     hasUdevRule,
     hasGroup,
-    isNixOS: isNixOS(),
+    isNixOS: nixOS,
   };
 }
 

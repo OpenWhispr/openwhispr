@@ -17,6 +17,11 @@
  * was in, even when something stole the foreground during transcription. This
  * mirrors the macOS PID capture/activate path and the Linux --window path.
  *
+ * --media-play-pause sends the play/pause media key instead, so media control
+ * keeps working where App Control runs PowerShell in Constrained Language
+ * Mode and blocks its Add-Type fallback. Callers must see media-key-v1 in
+ * --capabilities first: older builds ignore unknown flags and paste.
+ *
  * Compile with: cl /O2 windows-fast-paste.c /Fe:windows-fast-paste.exe user32.lib
  * Or with MinGW: gcc -O2 windows-fast-paste.c -o windows-fast-paste.exe -luser32
  */
@@ -84,6 +89,26 @@ static BOOL GetExeName(HWND hwnd, char* exeName, DWORD exeNameSize) {
     return TRUE;
 }
 
+/* The window title as one UTF-8 line, for the Tone & Style app classifier: a
+   browser's title names the site it shows. Control characters and the
+   Unicode line separators become spaces, so a title can't start a line of
+   its own in this output. */
+static BOOL GetWindowTitleUtf8(HWND hwnd, char* title, int titleSize) {
+    wchar_t wideTitle[512];
+    int wideLen = GetWindowTextW(hwnd, wideTitle, 512);
+    if (wideLen <= 0) return FALSE;
+    for (int i = 0; i < wideLen; i++) {
+        if (wideTitle[i] < 0x20 || wideTitle[i] == 0x2028 || wideTitle[i] == 0x2029) {
+            wideTitle[i] = L' ';
+        }
+    }
+
+    int len = WideCharToMultiByte(CP_UTF8, 0, wideTitle, wideLen, title, titleSize - 1, NULL, NULL);
+    if (len <= 0) return FALSE;
+    title[len] = '\0';
+    return TRUE;
+}
+
 static BOOL IsTerminalExe(const char* exeName) {
     for (int i = 0; TERMINAL_EXES[i] != NULL; i++) {
         if (_stricmp(exeName, TERMINAL_EXES[i]) == 0) {
@@ -93,11 +118,48 @@ static BOOL IsTerminalExe(const char* exeName) {
     return FALSE;
 }
 
+static BOOL IsExtendedVk(WORD vk) {
+    switch (vk) {
+        case VK_RCONTROL:
+        case VK_RMENU:
+        case VK_LWIN:
+        case VK_RWIN:
+        case VK_MEDIA_PLAY_PAUSE:
+        case VK_MEDIA_NEXT_TRACK:
+        case VK_MEDIA_PREV_TRACK:
+        case VK_VOLUME_MUTE:
+        case VK_VOLUME_DOWN:
+        case VK_VOLUME_UP:
+        case VK_INSERT:
+        case VK_DELETE:
+        case VK_HOME:
+        case VK_END:
+        case VK_PRIOR:
+        case VK_NEXT:
+        case VK_LEFT:
+        case VK_RIGHT:
+        case VK_UP:
+        case VK_DOWN:
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+/* Tag synthetic SendInput events so windows-key-listener ignores our own
+   paste/copy/modifier keystrokes without breaking external remappers, pedals,
+   Stream Decks, or programmable mouse buttons that also set LLKHF_INJECTED. */
+#define OPENWHISPR_INJECTED_EXTRA_INFO ((ULONG_PTR)0x4F574650)
+
 static void SetKey(INPUT* input, WORD vk, DWORD flags) {
     input->type = INPUT_KEYBOARD;
     input->ki.wVk = vk;
     input->ki.wScan = (WORD)MapVirtualKeyA(vk, MAPVK_VK_TO_VSC);
+    if (IsExtendedVk(vk)) {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
     input->ki.dwFlags = flags;
+    input->ki.dwExtraInfo = OPENWHISPR_INJECTED_EXTRA_INFO;
 }
 
 /* Modifier keys that may interfere with SendInput if held by the user's
@@ -112,13 +174,16 @@ static const WORD MODIFIER_VKS[] = {
 #define NUM_MODIFIERS (sizeof(MODIFIER_VKS) / sizeof(MODIFIER_VKS[0]))
 
 /* Release any modifier keys that are currently held down so they don't
-   contaminate the paste keystroke.  Returns the count of keys released;
-   the caller must pass the same arrays back to RestoreModifiers(). */
-static int ReleaseModifiers(INPUT* released, WORD* releasedVKs) {
+   contaminate the paste/copy keystroke (e.g. Ctrl+Win held -> Ctrl+Win+V).
+   We intentionally never re-press modifiers afterward: if the user physically
+   released a modifier during paste/copy, injecting a synthetic KEY_DOWN would
+   leave that modifier logically stuck down system-wide. */
+static void ReleaseModifiers(void) {
+    INPUT released[NUM_MODIFIERS];
+    ZeroMemory(released, sizeof(released));
     int count = 0;
     for (int i = 0; i < (int)NUM_MODIFIERS; i++) {
         if (GetAsyncKeyState(MODIFIER_VKS[i]) & 0x8000) {
-            releasedVKs[count] = MODIFIER_VKS[i];
             SetKey(&released[count], MODIFIER_VKS[i], KEYEVENTF_KEYUP);
             count++;
         }
@@ -126,18 +191,6 @@ static int ReleaseModifiers(INPUT* released, WORD* releasedVKs) {
     if (count > 0) {
         SendInput((UINT)count, released, sizeof(INPUT));
     }
-    return count;
-}
-
-/* Re-press modifier keys that were released by ReleaseModifiers(). */
-static void RestoreModifiers(WORD* releasedVKs, int count) {
-    if (count == 0) return;
-    INPUT restore[NUM_MODIFIERS];
-    ZeroMemory(restore, sizeof(restore));
-    for (int i = 0; i < count; i++) {
-        SetKey(&restore[i], releasedVKs[i], 0);
-    }
-    SendInput((UINT)count, restore, sizeof(INPUT));
 }
 
 static int SendPasteNormal(void) {
@@ -233,10 +286,23 @@ static int SendCopyTerminal(void) {
     return (SendInput(6, inputs, sizeof(INPUT)) == 6) ? 0 : 1;
 }
 
+/* The media key goes to the system's media session rather than the focused
+   window, so it needs no target restore or modifier release. */
+static int SendMediaPlayPause(void) {
+    INPUT inputs[2];
+    ZeroMemory(inputs, sizeof(inputs));
+
+    SetKey(&inputs[0], VK_MEDIA_PLAY_PAUSE, 0);
+    SetKey(&inputs[1], VK_MEDIA_PLAY_PAUSE, KEYEVENTF_KEYUP);
+
+    return (SendInput(2, inputs, sizeof(INPUT)) == 2) ? 0 : 1;
+}
+
 int main(int argc, char* argv[]) {
     BOOL detectOnly = FALSE;
     BOOL copyMode = FALSE;
     BOOL capabilitiesOnly = FALSE;
+    BOOL mediaPlayPause = FALSE;
     HWND restoreWindow = NULL;
 
     for (int i = 1; i < argc; i++) {
@@ -246,6 +312,8 @@ int main(int argc, char* argv[]) {
             copyMode = TRUE;
         } else if (strcmp(argv[i], "--capabilities") == 0) {
             capabilitiesOnly = TRUE;
+        } else if (strcmp(argv[i], "--media-play-pause") == 0) {
+            mediaPlayPause = TRUE;
         } else if (strcmp(argv[i], "--restore-window") == 0 && i + 1 < argc) {
             /* Base 16: the handle comes back exactly as --detect-only printed
                it with "TARGET %p" (hex, with or without an 0x prefix). */
@@ -254,7 +322,15 @@ int main(int argc, char* argv[]) {
     }
 
     if (capabilitiesOnly) {
-        printf("paste-v1 selection-copy-v1 target-identity-v1 focus-restore-v1\n");
+        printf("paste-v1 selection-copy-v1 target-identity-v1 focus-restore-v1 media-key-v1\n");
+        return 0;
+    }
+
+    if (mediaPlayPause) {
+        if (SendMediaPlayPause() != 0) {
+            fprintf(stderr, "ERROR: SendInput failed (error %lu)\n", GetLastError());
+            return 1;
+        }
         return 0;
     }
 
@@ -296,6 +372,11 @@ int main(int argc, char* argv[]) {
         if (gotExeName) {
             printf("EXE_NAME %s\n", exeName);
         }
+        /* 511 UTF-16 units take at most 1533 UTF-8 bytes. */
+        char title[1536];
+        if (GetWindowTitleUtf8(hwnd, title, sizeof(title))) {
+            printf("WINDOW_TITLE %s\n", title);
+        }
         printf("IS_TERMINAL %s\n", isTerminal ? "true" : "false");
         fflush(stdout);
         return 0;
@@ -304,11 +385,8 @@ int main(int argc, char* argv[]) {
     Sleep(10);
 
     /* Release any modifier keys held by the user's hotkey so they don't
-       contaminate the paste keystroke (e.g. Ctrl+Win held → Ctrl+Win+V). */
-    INPUT releasedInputs[NUM_MODIFIERS];
-    WORD  releasedVKs[NUM_MODIFIERS];
-    ZeroMemory(releasedInputs, sizeof(releasedInputs));
-    int releasedCount = ReleaseModifiers(releasedInputs, releasedVKs);
+       contaminate the paste/copy keystroke (e.g. Ctrl+Win held -> Ctrl+Win+V). */
+    ReleaseModifiers();
 
     int result;
     if (copyMode && isTerminal) {
@@ -320,8 +398,6 @@ int main(int argc, char* argv[]) {
     } else {
         result = SendPasteNormal();
     }
-
-    RestoreModifiers(releasedVKs, releasedCount);
 
     if (result != 0) {
         fprintf(stderr, "ERROR: SendInput failed (error %lu)\n", GetLastError());

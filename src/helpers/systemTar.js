@@ -37,6 +37,7 @@ function runSystemTar(
     timeoutMs = TIMEOUTS.INSTALL,
     killGraceMs = TAR_KILL_GRACE_MS,
     spawnImpl = spawn,
+    signal,
   } = {}
 ) {
   // Windows' bundled bsdtar can lack bz2lib and hang while invoking an
@@ -65,6 +66,7 @@ function runSystemTar(
           cwd,
           stdio: ["ignore", "ignore", "pipe"],
           windowsHide: true,
+          signal,
         }
       );
     } catch (err) {
@@ -89,7 +91,7 @@ function runSystemTar(
 
     const timeoutTimer = setTimeout(() => {
       timedOut = true;
-      killProcess(tarProcess, "SIGKILL");
+      killProcess(tarProcess, "SIGKILL", platform);
 
       // Normally close follows kill immediately. Do not let a broken process
       // implementation turn the safety timeout into another indefinite wait.

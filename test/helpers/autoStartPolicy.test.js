@@ -4,8 +4,11 @@ const assert = require("node:assert/strict");
 const {
   HIDDEN_LAUNCH_FLAG,
   getLoginItemArgs,
+  getLoginItemOptions,
   resolveAutoStartState,
   needsHiddenFlagMigration,
+  getUserLaunchItemNames,
+  getDuplicateMigratedLaunchItemNames,
   wasLaunchedHidden,
   getRelaunchOptions,
   getRelaunchWaiter,
@@ -15,6 +18,23 @@ const {
 // reads that pass different args than writes did always report openAtLogin false.
 test("Windows login items are read and written with the same args", () => {
   assert.deepEqual(getLoginItemArgs("win32"), [HIDDEN_LAUNCH_FLAG]);
+});
+
+// Electron 43 parses options.path with CommandLine::FromString().GetProgram(),
+// which truncates an unquoted `C:\Program Files\OpenWhispr\OpenWhispr.exe` to
+// `C:\Program` and false-matches unrelated Program Files startup entries (#3763).
+test("#3763: Windows login item options quote execPath with spaces without double-quoting", () => {
+  const exe = "C:\\Program Files\\OpenWhispr\\OpenWhispr.exe";
+  assert.deepEqual(getLoginItemOptions("win32", exe), {
+    path: `"${exe}"`,
+    args: [HIDDEN_LAUNCH_FLAG],
+  });
+  assert.deepEqual(getLoginItemOptions("win32", `"${exe}"`), {
+    path: `"${exe}"`,
+    args: [HIDDEN_LAUNCH_FLAG],
+  });
+  assert.deepEqual(getLoginItemOptions("darwin", "/Applications/OpenWhispr.app"), { args: [] });
+  assert.deepEqual(getLoginItemOptions("linux", "/usr/bin/open-whispr"), { args: [] });
 });
 
 test("platforms without a hidden-launch flag pass no args", () => {
@@ -119,6 +139,63 @@ test("migration is Windows-only", () => {
   );
 });
 
+test("#3763: machine-scope (HKLM) entries alone do not trigger HKCU migration", () => {
+  assert.equal(
+    needsHiddenFlagMigration({
+      platform: "win32",
+      loginItemSettings: {
+        openAtLogin: false,
+        executableWillLaunchAtLogin: true,
+        launchItems: [{ name: "OpenWhispr", scope: "machine", enabled: true, args: [] }],
+      },
+    }),
+    false
+  );
+  assert.equal(
+    needsHiddenFlagMigration({
+      platform: "win32",
+      loginItemSettings: {
+        openAtLogin: false,
+        executableWillLaunchAtLogin: true,
+        launchItems: [{ name: "OpenWhispr", scope: "user", enabled: true, args: [] }],
+      },
+    }),
+    true
+  );
+});
+
+test("#3763: user launch item helpers surface legacy HKCU names without touching machine entries", () => {
+  assert.deepEqual(
+    getUserLaunchItemNames({
+      launchItems: [
+        { name: "OpenWhispr", scope: "user", enabled: true },
+        { name: "OpenWhisprMachine", scope: "machine", enabled: true },
+        { name: "OpenWhispr", scope: "user", enabled: false },
+      ],
+    }),
+    ["OpenWhispr"]
+  );
+
+  assert.deepEqual(
+    getDuplicateMigratedLaunchItemNames({
+      beforeSettings: {
+        openAtLogin: false,
+        launchItems: [{ name: "LegacyFlagged", scope: "user", args: [HIDDEN_LAUNCH_FLAG] }],
+      },
+      afterSettings: {
+        openAtLogin: true,
+        launchItems: [
+          { name: "com.gizmolabs.openwhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
+          { name: "LegacyFlagged", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
+          { name: "LegacyUnflagged", scope: "user", args: [] },
+          { name: "MachineItem", scope: "machine", args: [] },
+        ],
+      },
+    }),
+    ["LegacyFlagged", "LegacyUnflagged"]
+  );
+});
+
 test("Windows and Linux detect a login launch from the flag on argv", () => {
   for (const platform of ["win32", "linux"]) {
     assert.equal(
@@ -186,25 +263,12 @@ test("an AppImage relaunches from the AppImage file, not its FUSE mount", () => 
   );
 });
 
-test("the Windows portable build relaunches from the portable exe, not its unpack dir", () => {
-  assert.deepEqual(
-    getRelaunchOptions({
-      argv: ["C:\\Users\\me\\AppData\\Local\\Temp\\2abc\\OpenWhispr.exe", HIDDEN_LAUNCH_FLAG],
-      protocol: "openwhispr",
-      portableExecutablePath: "D:\\Tools\\OpenWhispr-1.10.0.exe",
-    }),
-    { launcherPath: "D:\\Tools\\OpenWhispr-1.10.0.exe", args: [] }
-  );
-});
-
 test("the AppImage waiter outlives this process, then execs the file with its args", () => {
   assert.deepEqual(
     getRelaunchWaiter({
-      platform: "linux",
       launcherPath: "/home/user/OpenWhispr.AppImage",
       args: ["--no-sandbox"],
       pid: 4242,
-      ppid: 4200,
     }),
     {
       file: "/bin/sh",
@@ -214,49 +278,6 @@ test("the AppImage waiter outlives this process, then execs the file with its ar
         "4242",
         "/home/user/OpenWhispr.AppImage",
         "--no-sandbox",
-      ],
-    }
-  );
-});
-
-test("the portable waiter waits for the stub and quotes the path for PowerShell", () => {
-  assert.deepEqual(
-    getRelaunchWaiter({
-      platform: "win32",
-      launcherPath: "D:\\Tom's Tools\\OpenWhispr.exe",
-      args: ["--log-level=debug"],
-      pid: 4242,
-      ppid: 4200,
-      systemRoot: "D:\\Win",
-    }),
-    {
-      file: "D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-      args: [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "Wait-Process -Id 4200; Start-Process -FilePath 'D:\\Tom''s Tools\\OpenWhispr.exe' -ArgumentList '--log-level=debug'",
-      ],
-    }
-  );
-});
-
-test("the portable waiter runs the system PowerShell and omits -ArgumentList without args", () => {
-  assert.deepEqual(
-    getRelaunchWaiter({
-      platform: "win32",
-      launcherPath: "D:\\Tools\\OpenWhispr.exe",
-      args: [],
-      pid: 4242,
-      ppid: 4200,
-    }),
-    {
-      file: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-      args: [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "Wait-Process -Id 4200; Start-Process -FilePath 'D:\\Tools\\OpenWhispr.exe'",
       ],
     }
   );

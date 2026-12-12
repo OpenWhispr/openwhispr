@@ -2,8 +2,9 @@ const { execFile } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const debugLogger = require("../helpers/debugLogger");
+const { windowsPowerShellEnv } = require("../helpers/windowsPowerShell");
 
-// The shipped CUDA whisper build (release 0.0.10) carries kernels for Pascal
+// The shipped CUDA whisper build (release 0.0.9 and later) carries kernels for Pascal
 // (compute capability 6.1) and newer; 6.1's embedded PTX also covers Volta via
 // driver JIT. On cards below the floor the server starts, loads the model into
 // VRAM, then aborts on the first kernel launch with "no kernel image is
@@ -131,7 +132,7 @@ function queryWmiVideoControllers(execFileImpl) {
         "-Command",
         "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name",
       ],
-      { timeout: 15000, windowsHide: true },
+      { timeout: 15000, windowsHide: true, env: windowsPowerShellEnv() },
       (error, stdout) => resolve({ error, stdout: stdout || "" })
     );
   });

@@ -32,12 +32,31 @@ test("mouse button hotkeys are macOS-only and cannot combine with keyboard keys"
   assert.equal(validateHotkey("Control+MouseButton4", "darwin").valid, false);
 });
 
-test("shortcuts with more than three keys are rejected", async () => {
+test("shortcuts enforce platform key limits (five on macOS, three on Windows/Linux)", async () => {
   const { validateHotkey } = await load();
 
-  const result = validateHotkey("Ctrl+Alt+Shift+K", "win32");
-  assert.equal(result.valid, false);
-  assert.equal(result.errorCode, "TOO_MANY_KEYS");
+  assert.equal(validateHotkey("Command+Option+Shift+K", "darwin").valid, true);
+  assert.equal(validateHotkey("Command+Option+Control+Shift+K", "darwin").valid, true);
+  assert.equal(validateHotkey("GLOBE,Command+Option+Control+Shift+K", "darwin").valid, true);
+
+  const macTooMany = validateHotkey("Command+Option+Control+Shift+F8+K", "darwin");
+  assert.equal(macTooMany.valid, false);
+  assert.equal(macTooMany.error, "Shortcuts are limited to five keys.");
+  assert.equal(macTooMany.errorCode, "TOO_MANY_KEYS");
+
+  for (const [chord, platform] of [
+    ["Ctrl+Alt+Shift+K", "win32"],
+    ["Control+Super+Alt+K", "linux"],
+  ]) {
+    const result = validateHotkey(chord, platform);
+    assert.equal(result.valid, false, platform);
+    assert.equal(result.error, "Shortcuts are limited to three keys.");
+    assert.equal(result.errorCode, "TOO_MANY_KEYS", platform);
+  }
+
+  const macHyperOnly = validateHotkey("Command+Option+Control+Shift", "darwin");
+  assert.equal(macHyperOnly.valid, false);
+  assert.equal(macHyperOnly.errorCode, "MODIFIER_ONLY_UNSUPPORTED");
 });
 
 test("a bare letter needs a modifier — otherwise typing that letter anywhere would trigger dictation", async () => {
@@ -64,7 +83,7 @@ test("mixing left and right versions of the same modifier is rejected", async ()
   assert.equal(result.errorCode, "LEFT_RIGHT_MIX");
 });
 
-test("a single left-side modifier cannot be a hotkey, but a right-side one can (except on Linux)", async () => {
+test("a single left-side modifier cannot be a hotkey, but a right-side one can", async () => {
   const { validateHotkey } = await load();
 
   const left = validateHotkey("Control", "win32");
@@ -74,10 +93,10 @@ test("a single left-side modifier cannot be a hotkey, but a right-side one can (
   assert.equal(validateHotkey("RightOption", "darwin").valid, true);
   assert.equal(validateHotkey("RightAlt", "win32").valid, true);
 
-  // Right-side single modifiers need native listeners, which don't exist on Linux.
-  const linux = validateHotkey("RightAlt", "linux");
-  assert.equal(linux.valid, false);
-  assert.equal(linux.errorCode, "LEFT_MODIFIER_ONLY");
+  // Linux included: linux-key-listener watches right-side modifiers, and
+  // getNativeListenerKeys() routes them to it.
+  assert.equal(validateHotkey("RightAlt", "linux").valid, true);
+  assert.equal(validateHotkey("RightControl", "linux").valid, true);
 });
 
 test("two-modifier combos without a base key are valid", async () => {

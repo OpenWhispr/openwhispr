@@ -5,28 +5,50 @@ import { CopyableCommand } from "./CopyableCommand";
 
 interface LinuxPttSetupInfoProps {
   isAvailable: boolean;
+  /**
+   * GNOME holds through its shortcuts portal, so Hold already works there.
+   * Keyboard access only lets it stop when a modifier is released first.
+   */
+  releaseOrder?: boolean;
 }
 
-export default function LinuxPttSetupInfo({ isAvailable }: LinuxPttSetupInfoProps) {
+export default function LinuxPttSetupInfo({
+  isAvailable,
+  releaseOrder = false,
+}: LinuxPttSetupInfoProps) {
   const { t } = useTranslation();
 
   if (isAvailable) {
     return null;
   }
 
+  const textClass = releaseOrder ? "text-secondary" : "text-amber";
+
   return (
-    <InfoBox variant="warning" className="mt-3">
+    <InfoBox variant={releaseOrder ? "info" : "warning"} className="mt-3">
       <div className="flex items-start gap-3">
-        <Info className="w-6 h-6 text-warning dark:text-warning flex-shrink-0 mt-0.5" />
+        <Info
+          className={`w-6 h-6 flex-shrink-0 mt-0.5 ${
+            releaseOrder ? "text-brand-solid" : "text-amber-solid"
+          }`}
+        />
         <div className="flex-1">
-          <h3 className="font-semibold text-warning dark:text-warning">
-            {t("settingsPage.general.hotkey.linuxPttSetupTitle")}
+          <h3 className={`font-semibold ${releaseOrder ? "text-primary" : "text-amber"}`}>
+            {t(
+              releaseOrder
+                ? "settingsPage.general.hotkey.gnomeHoldSetupTitle"
+                : "settingsPage.general.hotkey.linuxPttSetupTitle"
+            )}
           </h3>
-          <p className="text-sm text-warning dark:text-warning mt-1">
-            {t("settingsPage.general.hotkey.linuxPttSetupDescription")}
+          <p className={`text-sm mt-1 ${textClass}`}>
+            {t(
+              releaseOrder
+                ? "settingsPage.general.hotkey.gnomeHoldSetupDescription"
+                : "settingsPage.general.hotkey.linuxPttSetupDescription"
+            )}
           </p>
           <CopyableCommand command="sudo usermod -aG input $USER" className="mt-3" />
-          <p className="text-sm text-warning dark:text-warning mt-3">
+          <p className={`text-sm mt-3 ${textClass}`}>
             {t("settingsPage.general.hotkey.linuxPttSetupNote")}
           </p>
         </div>
