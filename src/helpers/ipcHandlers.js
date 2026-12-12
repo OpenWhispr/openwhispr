@@ -22339,9 +22339,7 @@ class IPCHandlers {
         }
         let profileVoices = [];
         try {
-          if (this.databaseManager?.getSpeakerProfiles) {
-            profileVoices = this._speakerProfileVoices(noteId);
-          }
+          profileVoices = this._speakerProfileVoices(noteId) || [];
         } catch (_) {}
 
         const liveVoices = liveSpeakerState
