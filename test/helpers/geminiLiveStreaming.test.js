@@ -333,6 +333,38 @@ test("transcripts: partials replace, finals accumulate", async () => {
   );
 });
 
+test("zh-TW finals that arrive per character keep the characters together (#3196)", async () => {
+  await withServer(
+    async ({ streaming }) => {
+      const finals = [];
+      streaming.onFinalTranscript = (text) => finals.push(text);
+
+      await streaming.connect({ token: "t", mode: "byok" });
+      streaming.sendAudio(FRAME);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+
+      // A slow speaker makes the server close a turn per character, and the
+      // client must not turn each turn boundary into a space inside a word.
+      assert.equal(streaming.getFullTranscript(), "現在語音識別的速度真是快到沒朋友。 Gemini 3.5 很快");
+      assert.equal(finals.at(-1), "現在語音識別的速度真是快到沒朋友。 Gemini 3.5 很快");
+      assert.ok(!/現 在/.test(finals.at(-1)), finals.at(-1));
+    },
+    (socket, message) => {
+      if (message.setup) {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      if (!message.realtimeInput?.audio) return;
+      for (const text of [..."現在語音識別的速度真是快到沒朋友。"]) {
+        socket.send(JSON.stringify({ serverContent: { inputTranscription: { text } } }));
+      }
+      socket.send(
+        JSON.stringify({ serverContent: { inputTranscription: { text: "Gemini 3.5 很快" } } })
+      );
+    }
+  );
+});
+
 test("disconnect sends audioStreamEnd once and waits for the end of the turn", async () => {
   await withServer(
     async ({ streaming, received }) => {
