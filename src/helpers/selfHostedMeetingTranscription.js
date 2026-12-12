@@ -15,6 +15,9 @@ import {
   providerHttpError,
 } from "./providerHttpErrors.js";
 import { SCRIBE_SILENCE_MARKER } from "../utils/scribeSilence.js";
+import parakeetSegmentation from "./parakeetSegmentation.js";
+
+const { findQuietestEnergyWindow } = parakeetSegmentation;
 
 // A chunk is ~5 s of audio, so a server that needs longer than this is hung or
 // far slower than real time. Bounds how long a stop waits on the last chunk.
@@ -23,6 +26,10 @@ const MAX_CHUNK_SECONDS = 30;
 const PCM16_16K_BYTES_PER_SECOND = 16_000 * 2;
 export const SELF_HOSTED_MEETING_MAX_PCM16K_BYTES = MAX_CHUNK_SECONDS * PCM16_16K_BYTES_PER_SECOND;
 const MAX_REQUEUE_BYTES = MAX_CHUNK_SECONDS * 24_000 * 2;
+const PAUSE_FRAME_BYTES = 160 * 2; // 10 ms at 16 kHz s16le
+const PAUSE_WINDOW_FRAMES = 10; // 100 ms stretch
+const PAUSE_SEARCH_BYTES = 4 * PCM16_16K_BYTES_PER_SECOND;
+const PAUSE_ENERGY_RATIO = 0.5;
 
 export const SELF_HOSTED_MEETING_URL_MISSING = "SELF_HOSTED_MEETING_URL_MISSING";
 export const SELF_HOSTED_MEETING_URL_INVALID = "SELF_HOSTED_MEETING_URL_INVALID";
@@ -79,9 +86,27 @@ export function isTransientSelfHostedMeetingError(error) {
   return TRANSIENT_CODES.has(error?.code);
 }
 
+function findPcm16PauseCut(pcm, from, to) {
+  const frameCount = Math.floor((to - from) / PAUSE_FRAME_BYTES);
+  if (frameCount < PAUSE_WINDOW_FRAMES) return to;
+  const energies = new Float64Array(frameCount);
+  for (let f = 0; f < frameCount; f += 1) {
+    const start = from + f * PAUSE_FRAME_BYTES;
+    let sum = 0;
+    for (let i = start; i < start + PAUSE_FRAME_BYTES; i += 2) {
+      const sample = ((pcm[i] | (pcm[i + 1] << 8)) << 16) >> 16;
+      sum += sample * sample;
+    }
+    energies[f] = sum;
+  }
+  const found = findQuietestEnergyWindow(energies, PAUSE_WINDOW_FRAMES);
+  if (!found || found.quietestEnergy >= found.limitEnergy * PAUSE_ENERGY_RATIO) return to;
+  return from + found.midFrame * PAUSE_FRAME_BYTES;
+}
+
 /**
- * Splits a 16 kHz mono s16le PCM buffer into <=30 s slices so backpressure or
- * retries cannot produce a single oversized WAV upload.
+ * Splits a 16 kHz mono s16le PCM buffer into <=30 s slices, snapping cuts to
+ * the quietest 100 ms pause before the limit when speech crosses a boundary.
  * @param {Buffer | Uint8Array} pcm16k
  * @param {number} [maxBytes]
  */
@@ -89,8 +114,24 @@ export function slicePcm16kBuffers(pcm16k, maxBytes = SELF_HOSTED_MEETING_MAX_PC
   const alignedMax = Math.max(2, maxBytes - (maxBytes % 2));
   if (pcm16k.length <= alignedMax) return [pcm16k];
   const slices = [];
-  for (let offset = 0; offset < pcm16k.length; offset += alignedMax) {
-    slices.push(pcm16k.subarray(offset, Math.min(pcm16k.length, offset + alignedMax)));
+  let offset = 0;
+  const canSearchPause = alignedMax >= PAUSE_SEARCH_BYTES;
+  while (offset < pcm16k.length) {
+    const remaining = pcm16k.length - offset;
+    if (remaining <= alignedMax) {
+      slices.push(pcm16k.subarray(offset));
+      break;
+    }
+    const limit = offset + alignedMax;
+    const cut = canSearchPause
+      ? findPcm16PauseCut(
+          pcm16k,
+          Math.max(offset + PAUSE_FRAME_BYTES, limit - PAUSE_SEARCH_BYTES),
+          limit
+        )
+      : limit;
+    slices.push(pcm16k.subarray(offset, cut));
+    offset = cut;
   }
   return slices;
 }

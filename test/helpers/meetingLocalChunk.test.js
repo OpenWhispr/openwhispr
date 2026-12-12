@@ -5,6 +5,8 @@ const {
   bufferDurationMs,
   localBufferEntry,
   describeLocalChunk,
+  takeReadyLocalChunk,
+  deduplicateChunkSeam,
 } = require("../../src/helpers/meetingLocalChunk");
 const fx = require("./harness/pcmFixtures");
 
@@ -70,3 +72,77 @@ test("audibleRms measures speech frames without dilution from surrounding silenc
 });
 
 test("an empty chunk is null", () => assert.equal(describeLocalChunk([]), null));
+
+test("takeReadyLocalChunk cuts cleanly in a natural pause >= 240 ms without carrying overlap", () => {
+  // 3.4s speech + 300ms pause + 1.0s next phrase => cuts inside the 300ms pause with zero overlap
+  const buf = Buffer.concat([tone(3400), silence(300), tone(1000)]);
+  const entries = entriesFrom(buf, T);
+  const belowMin = takeReadyLocalChunk(entriesFrom(tone(2500), T));
+  assert.equal(belowMin, null, "holds when buffered fresh audio is below minFreshMs");
+
+  const ready = takeReadyLocalChunk(entries);
+  assert.ok(ready);
+  assert.equal(ready.chunk.overlapMs, 0);
+  assert.ok(ready.chunk.endAt >= T + 3450 && ready.chunk.endAt <= T + 3650);
+  assert.equal(
+    ready.remainingEntries.some((e) => e.isOverlapPrefix),
+    false,
+    "clean pause cut carries no overlap prefix"
+  );
+});
+
+test("takeReadyLocalChunk cuts at the quietest energy valley on continuous multi-speaker speech and carries an overlap prefix", () => {
+  // Continuous audible audio (5.8s) with a quieter dip around 4.5-4.6s (still audible, simulating cross-talk)
+  const loudA = fx.toInt16Buffer(fx.makeSine({ durationMs: 4500, amplitude: 0.4 }));
+  const dip = fx.toInt16Buffer(fx.makeSine({ durationMs: 120, amplitude: 0.04 }));
+  const loudB = fx.toInt16Buffer(fx.makeSine({ durationMs: 1200, amplitude: 0.4 }));
+  const entries = entriesFrom(Buffer.concat([loudA, dip, loudB]), T);
+
+  const first = takeReadyLocalChunk(entries);
+  assert.ok(first);
+  assert.ok(
+    first.chunk.endAt >= T + 4500 && first.chunk.endAt <= T + 4750,
+    `expected cut near valley (~4.6s), got ${first.chunk.endAt - T}ms`
+  );
+  assert.equal(first.remainingEntries[0]?.isOverlapPrefix, true);
+  assert.equal(bufferDurationMs(first.remainingEntries[0].buffer), 480);
+
+  // If silence follows the overlap prefix and Stop flushes, the stale overlap prefix is dropped.
+  const silentTail = [
+    ...first.remainingEntries.slice(0, 1),
+    ...entriesFrom(silence(1500), T + 4620),
+  ];
+  const flushedSilent = takeReadyLocalChunk(silentTail, { force: true });
+  assert.equal(flushedSilent.chunk.audibleRms, null);
+  assert.equal(flushedSilent.chunk.overlapMs, 0);
+});
+
+test("deduplicateChunkSeam strips overlapped boundary words and sub-chunk timings only when overlapMs > 0", () => {
+  // No overlap: deliberate word repetition across a natural pause is preserved.
+  const noOverlap = deduplicateChunkSeam("No.", "No, I disagree.", { overlapMs: 0 });
+  assert.equal(noOverlap.text, "No, I disagree.");
+
+  // Multi-word punctuation-insensitive seam deduplication with overlapMs > 0.
+  const multiWord = deduplicateChunkSeam(
+    "Would you be just ballpark footprint? It's sort of like a low",
+    "like a low millions if the team gets their druthers.",
+    { overlapMs: 480 }
+  );
+  assert.equal(multiWord.text, "millions if the team gets their druthers.");
+
+  // Sentence timings strictly inside overlapMs are pruned cleanly.
+  const timed = deduplicateChunkSeam(
+    "First sentence ends here.",
+    "ends here. Second sentence starts cleanly.",
+    {
+      overlapMs: 480,
+      sentenceTimings: [
+        { text: "ends here.", startOffsetMs: 0, endOffsetMs: 400 },
+        { text: "Second sentence starts cleanly.", startOffsetMs: 440, endOffsetMs: 2800 },
+      ],
+    }
+  );
+  assert.equal(timed.text, "Second sentence starts cleanly.");
+  assert.equal(timed.sentenceTimings.length, 1);
+  assert.equal(timed.sentenceTimings[0].text, "Second sentence starts cleanly.");
+});
