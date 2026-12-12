@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const {
+  formatClean,
   formatTxt,
   formatSrt,
   formatJson,
@@ -600,4 +601,28 @@ test("the export keeps an explicitly named movable self row separate from an aut
     result.segments.map((segment) => segment.speaker),
     ["Profile", "Recorder"]
   );
+});
+
+test("clean copy keeps one line per speaker turn without timestamps or a header", () => {
+  const output = formatClean(
+    { title: "Planning", created_at: "2026-01-01T00:00:00Z" },
+    [
+      { speaker: "speaker_0", timestamp: 0, text: "Hello there." },
+      { speaker: "speaker_0", timestamp: 30, text: "Still me." },
+      { speaker: "speaker_1", timestamp: 32, text: "Yeah." },
+    ],
+    { speaker_0: "Ada" }
+  );
+
+  assert.equal(output, "Ada: Hello there. Still me.\nSpeaker 2: Yeah.");
+});
+
+test("clean copy of a transcript with no speakers is plain paragraphs", () => {
+  const output = formatClean({}, [
+    { timestamp: 0, text: "First part." },
+    { timestamp: 1, text: "Same breath." },
+    { timestamp: 10, text: "Later." },
+  ]);
+
+  assert.equal(output, "First part. Same breath.\n\nLater.");
 });
