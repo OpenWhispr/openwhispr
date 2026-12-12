@@ -767,3 +767,41 @@ test("the Zoom input limit lets over-cap recordings reach the m4a transcode path
   assert.equal(byokFileSizeLimit("zoom"), 500 * 1024 * 1024);
   assert.ok(byokFileSizeLimit("zoom") > 60 * 1024 * 1024);
 });
+
+test("scheme-less custom and self-hosted transcription URLs resolve over https while plain http public hosts fail closed", async () => {
+  const azureRoute = await resolve({
+    cloudTranscriptionProvider: "custom",
+    cloudTranscriptionBaseUrl: "my-resource.cognitiveservices.azure.com/openai/v1",
+    cloudTranscriptionModel: "gpt-4o-transcribe",
+  });
+  assert.equal(azureRoute.transport, "http-batch");
+  assert.equal(
+    azureRoute.endpoint,
+    "https://my-resource.cognitiveservices.azure.com/openai/deployments/gpt-4o-transcribe/audio/transcriptions?api-version=2025-03-01-preview"
+  );
+  assert.deepEqual(azureRoute.auth, { scheme: "azure-api-key", keyRef: "custom" });
+
+  const customOpenAiRoute = await resolve({
+    cloudTranscriptionProvider: "custom",
+    cloudTranscriptionBaseUrl: "stt.example.com/v1",
+    cloudTranscriptionModel: "whisper-1",
+  });
+  assert.equal(customOpenAiRoute.transport, "http-batch");
+  assert.equal(customOpenAiRoute.endpoint, "https://stt.example.com/v1/audio/transcriptions");
+  assert.deepEqual(customOpenAiRoute.auth, { scheme: "bearer", keyRef: "custom" });
+
+  const selfHostedRoute = await resolve({
+    transcriptionMode: "self-hosted",
+    remoteTranscriptionUrl: "stt.company.internal/v1",
+    remoteTranscriptionModel: "whisper-large-v3",
+  });
+  assert.equal(selfHostedRoute.transport, "http-batch");
+  assert.equal(selfHostedRoute.endpoint, "https://stt.company.internal/v1/audio/transcriptions");
+
+  const insecureAzure = await resolve({
+    cloudTranscriptionProvider: "custom",
+    cloudTranscriptionBaseUrl: "http://my-resource.openai.azure.com",
+    cloudTranscriptionModel: "whisper-1",
+  });
+  assert.equal(insecureAzure.transport, "error");
+});
