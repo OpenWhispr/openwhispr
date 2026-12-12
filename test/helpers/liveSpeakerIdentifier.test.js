@@ -1379,3 +1379,84 @@ test("teachSpeakerFromRange slices the 60s ring buffer, promotes a dedicated clu
   assert.equal(resolvedNext.speakerId, "speaker_1");
   assert.equal(resolvedNext.displayName, "Chad");
 });
+
+test("Silero VAD carries new_h and new_c LSTM states across frames and reads array inputMetadata", async (t) => {
+  const capturedFeeds = [];
+  class FakeTensor {
+    constructor(type, data, dims) {
+      this.type = type;
+      this.data = data;
+      this.dims = dims;
+    }
+  }
+  const { LiveSpeakerIdentifier, restore } = loadIdentifier({
+    ort: () => ({
+      Tensor: FakeTensor,
+      InferenceSession: {
+        create: async () => ({
+          inputNames: ["x", "h", "c"],
+          outputNames: ["speech_probs", "new_h", "new_c"],
+          inputMetadata: [
+            { name: "x", shape: [1, 512] },
+            { name: "h", shape: [2, 1, 128] },
+            { name: "c", shape: [2, 1, 128] },
+          ],
+          run: async (feeds) => {
+            capturedFeeds.push({
+              h0: feeds.h.data[0],
+              c0: feeds.c.data[0],
+              hDims: feeds.h.dims,
+            });
+            return {
+              speech_probs: { data: new Float32Array([0.92]) },
+              new_h: { data: new Float32Array(256).fill(0.5) },
+              new_c: { data: new Float32Array(256).fill(0.25) },
+            };
+          },
+        }),
+      },
+    }),
+  });
+  t.after(restore);
+
+  const identifier = new LiveSpeakerIdentifier();
+  stubDownloadedModels(identifier);
+  assert.equal(await identifier.start(() => {}, {}), true);
+
+  const p1 = await identifier._getVadProbability(new Float32Array(512));
+  const p2 = await identifier._getVadProbability(new Float32Array(512));
+
+  assert.ok(Math.abs(p1 - 0.92) < 1e-5);
+  assert.ok(Math.abs(p2 - 0.92) < 1e-5);
+  assert.deepEqual(capturedFeeds[0], { h0: 0, c0: 0, hDims: [2, 1, 128] });
+  assert.deepEqual(
+    capturedFeeds[1],
+    { h0: 0.5, c0: 0.25, hDims: [2, 1, 128] },
+    "new_h and new_c must persist into the next 32ms VAD window instead of resetting to zeros"
+  );
+});
+
+test("an unnamed transient cluster upgrades in place when a cleaner subsequent window matches a stored profile", () => {
+  const { LiveSpeakerIdentifier } = loadIdentifier();
+  const identifier = new LiveSpeakerIdentifier();
+  identifier.setSpeakerLimit({ maxSpeakers: 4, gated: true });
+
+  const profileEmbedding = unit([1, 0, 0]);
+  identifier.getSpeakerProfiles = () => [
+    { id: 77, display_name: "Chamath", embedding: profileEmbedding, strictMatch: true },
+  ];
+
+  // Short noisy onset window: 0.64 to stored profile (< 0.68 ad-hoc strict bar), so speaker_0 starts unnamed.
+  const noisyOnset = unit([0.64, Math.sqrt(1 - 0.64 * 0.64), 0]);
+  const initial = identifier._resolveSpeakerForEmbedding(noisyOnset, { updateCentroid: false });
+  assert.equal(initial.speakerId, "speaker_0");
+  assert.equal(initial.displayName, null);
+
+  // Cleaner 3s window: > 0.60 to speaker_0 AND >= 0.68 to stored profile -> upgrades speaker_0 in place!
+  const cleanWindow = unit([0.92, Math.sqrt(1 - 0.92 * 0.92), 0]);
+  const upgraded = identifier._resolveSpeakerForEmbedding(cleanWindow, { updateCentroid: true });
+  assert.equal(upgraded.speakerId, "speaker_0", "must upgrade speaker_0 without minting speaker_1");
+  assert.equal(upgraded.displayName, "Chamath");
+  assert.equal(identifier.transientProfileIds.get("speaker_0"), 77);
+  assert.equal(identifier.getConfirmedSpeakerCount(), 1);
+});
