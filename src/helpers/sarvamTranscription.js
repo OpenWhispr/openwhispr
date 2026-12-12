@@ -6,6 +6,7 @@ const { getSafeTempDir } = require("./safeTempDir");
 const { mapVerboseSegments } = require("./uploadTimestamps");
 const { pcm16ToWav } = require("../utils/audioUtils");
 const { resolveSarvamMode, sarvamKeyterms, sarvamLanguage } = require("../utils/sarvam");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 const {
   CLOUD_CHUNK_MAX_LOSS_RATIO,
   SILENT_CHUNK,
@@ -309,7 +310,7 @@ async function transcribeWithSarvam({
           failedChunks,
           totalChunks: results.length,
         };
-      const text = responses.map((result) => result.text).join(" ");
+      const text = joinTranscriptSegments(responses.map((result) => result.text));
       return segments ? { text, segments } : { text };
     } finally {
       await pcm.close();

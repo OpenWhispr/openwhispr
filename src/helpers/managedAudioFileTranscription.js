@@ -4,6 +4,7 @@ const { getSafeTempDir } = require("./safeTempDir");
 const { splitAudioFile, convertToMp3 } = require("./ffmpegUtils");
 const { providerContentType, prepareProviderUpload } = require("./providerUploadAudio");
 const { CLOUD_CHUNK_MAX_LOSS_RATIO } = require("./cloudChunkPolicy");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 
 // Provider overload and dropped connections are retried; a chunk that still
 // fails is skipped and the job keeps the rest. DNS, certificate and proxy
@@ -203,7 +204,7 @@ async function transcribeManagedAudioFile({
       chunksTotal: chunkPaths.length,
       chunksCompleted: chunkPaths.length,
     });
-    const text = texts.filter(Boolean).join(" ");
+    const text = joinTranscriptSegments(texts.filter(Boolean));
     // Nothing got through, so the last refusal names the cause better than a loss count.
     if (failed.length === chunkPaths.length) throw lastError;
     // Past the cloud path's loss cap the "transcript" is more hole than content.

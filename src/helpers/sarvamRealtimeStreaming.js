@@ -8,6 +8,7 @@ const {
   tagWebSocketError,
 } = require("./streamingCloseError");
 const { createDownsample24kTo16kState, downsample24kTo16k } = require("../utils/audioUtils");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 const { captureStartFromDelivery, createMeetingCaptureClock } = require("./meetingCaptureClock");
 
 // Sarvam discards an audio frame over 16,000 bytes, and a stalled main process can
@@ -201,11 +202,12 @@ class SarvamRealtimeStreaming {
   }
 
   fullText() {
-    return [...this.utterances]
-      .sort(([a], [b]) => a - b)
-      .map(([, text]) => text)
-      .filter(Boolean)
-      .join(" ");
+    return joinTranscriptSegments(
+      [...this.utterances]
+        .sort(([a], [b]) => a - b)
+        .map(([, text]) => text)
+        .filter(Boolean)
+    );
   }
 
   emitFinal() {

@@ -3,6 +3,7 @@ const crypto = require("crypto");
 const debugLogger = require("./debugLogger");
 const { getCortiToken } = require("./cortiAuth");
 const { providerHttpError, redactProviderBody } = require("./providerHttpErrors");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 
 async function request(token, tenant, url, options = {}) {
   const response = await net.fetch(url, {
@@ -108,7 +109,9 @@ async function transcribeAudio({
       }
     );
 
-    return { text: (transcript.transcripts || []).map((utterance) => utterance.text).join(" ") };
+    return {
+      text: joinTranscriptSegments((transcript.transcripts || []).map((utterance) => utterance.text)),
+    };
   } finally {
     // Dictation audio must not persist on Corti's servers — deleting the
     // interaction cascades to its recordings and transcripts.

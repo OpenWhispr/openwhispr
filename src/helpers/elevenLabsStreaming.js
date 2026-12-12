@@ -16,6 +16,7 @@ const {
   sanitizeElevenLabsKeyterms,
 } = require("../utils/elevenLabsKeyterms.js");
 const { SCRIBE_SILENCE_MARKER } = require("../utils/scribeSilence.js");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 
 const REALTIME_URL = "wss://api.elevenlabs.io/v1/speech-to-text/realtime";
 const REALTIME_MODEL = "scribe_v3_live";
@@ -533,7 +534,7 @@ class ElevenLabsStreaming {
   commitSegment(text, timestamp) {
     if (text && text !== SCRIBE_SILENCE_MARKER) {
       this.completedSegments.push(text);
-      this.accumulatedText = this.completedSegments.join(" ");
+      this.accumulatedText = joinTranscriptSegments(this.completedSegments);
       this.onFinalTranscript?.(this.accumulatedText, timestamp);
       // The renderer clears the live partial on each final, including a delayed one.
       if (this.currentPartial) this.onPartialTranscript?.(this.currentPartial);

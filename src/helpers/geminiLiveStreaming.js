@@ -4,6 +4,7 @@ const { computePcm16Rms } = require("../utils/audioUtils");
 const { createMeetingCaptureClock } = require("./meetingCaptureClock");
 const { PcmResampler } = require("./pcmResampler.js");
 const { findSentenceBoundaries, endsWithSentence } = require("./sentenceBoundaries.js");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner.js");
 const { getRegistryData } = require("../models/registryData.js");
 const { EMBEDDING_DIM } = require("../constants/speakerDetection.json");
 const {
@@ -294,7 +295,9 @@ class GeminiLiveStreaming {
   // exists only as its partial, so the transcript keeps it rather than losing
   // everything since the last pause.
   getFullTranscript() {
-    return [...this.completedSegments, this._openTurnText()].filter(Boolean).join(" ");
+    // Chinese turns arrive as short runs, sometimes one character each, so a
+    // plain space join would space out every character (#3196).
+    return joinTranscriptSegments([...this.completedSegments, this._openTurnText()]);
   }
 
   // The partial sometimes restates the finalized turns first, run together
